@@ -28,6 +28,7 @@ import {RewriteAppUiStateService} from './rewrite-app-ui-state.service';
  imports:[MatButton,MatCheckbox,MatProgressBar,MatSort,MatSortHeader,MatTableModule,MatTooltip,
   OriginalWorkspaceFileIconComponent,OriginalToastContainerComponent],
  templateUrl:'./original-system-check-reports.component.html',
+ styleUrl:'./original-system-check-reports.component.css',
  styles:[`:host { display:block; min-width:0; } .columnhost { display:flex; flex-direction:column; }
   .flex-row { display:flex; flex-direction:row; } .flex-column { display:flex; flex-direction:column; }
   .mat-mdc-raised-button { min-width:100px; margin:2px; }

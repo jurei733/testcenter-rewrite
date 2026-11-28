@@ -1,0 +1,60 @@
+.report-detail-label {
+  display: none;
+}
+
+@media (max-width: 600px) {
+  .flex-row {
+    flex-wrap: wrap;
+  }
+
+  .mat-mdc-header-row,
+  .mat-mdc-row {
+    display: grid;
+    grid-template-columns: 48px minmax(0, 1.9fr) minmax(0, 1fr) 80px;
+    grid-template-areas:
+      "selection name name count"
+      "os os browser browser";
+    height: auto;
+    border-bottom: 1px solid var(--mat-table-row-item-outline-color, var(--mat-sys-outline));
+  }
+
+  .mat-mdc-header-cell,
+  .mat-mdc-cell {
+    min-width: 0;
+    min-height: 0;
+    padding: 4px 6px;
+    border-bottom: 0;
+    overflow-wrap: anywhere;
+    text-align: center;
+  }
+
+  .mat-column-selectCheckbox {
+    grid-area: selection;
+    justify-content: center;
+    padding-inline: 0;
+  }
+
+  .mat-column-syscheckLabel { grid-area: name; }
+  .mat-column-number { grid-area: count; }
+  .mat-column-details-os { grid-area: os; }
+  .mat-column-details-browser { grid-area: browser; }
+
+  mat-cell.flex-column {
+    align-self: start;
+    padding-bottom: 8px;
+  }
+
+  mat-cell.flex-column > div {
+    max-width: 100%;
+  }
+
+  .report-detail-label {
+    display: block;
+    font-weight: 600;
+  }
+
+  mat-header-cell:has(:focus-visible) {
+    outline: 2px solid var(--mat-sys-primary);
+    outline-offset: -2px;
+  }
+}

@@ -41,12 +41,18 @@
     <ng-container matColumnDef="details-os">
       <mat-header-cell *matHeaderCellDef mat-sort-header class="table-header" [style.justify-content]="'center'">Betriebssysteme</mat-header-cell>
       <mat-cell *matCellDef="let row" class="flex-column" [style.justify-content]="'center'">
+        @if (row.operatingSystemVersions.length) {
+          <span class="report-detail-label" aria-hidden="true">Betriebssysteme</span>
+        }
         @for (item of details(row.operatingSystemVersions); track item.value) { <div>{{item.value}}: {{item.count}}</div> }
       </mat-cell>
     </ng-container>
     <ng-container matColumnDef="details-browser">
       <mat-header-cell *matHeaderCellDef mat-sort-header class="table-header" [style.justify-content]="'center'">Browser</mat-header-cell>
       <mat-cell *matCellDef="let row" class="flex-column" [style.justify-content]="'center'">
+        @if (row.browserVersions.length) {
+          <span class="report-detail-label" aria-hidden="true">Browser</span>
+        }
         @for (item of details(row.browserVersions); track item.value) { <div>{{item.value}}: {{item.count}}</div> }
       </mat-cell>
     </ng-container>
