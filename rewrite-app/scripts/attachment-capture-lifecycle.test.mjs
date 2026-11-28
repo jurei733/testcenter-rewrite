@@ -19,6 +19,35 @@ const { outputText } = ts.transpileModule(`export const create = (AttachmentQrDe
   ${members}
 }`, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } });
 const { create } = await import(`data:text/javascript;base64,${Buffer.from(geometrySource.replace(/export /g, "") + outputText).toString("base64")}`);
+
+test("a requested camera that resumes after initial tab hiding is reused for the next native capture", async () => {
+  const source = new URL("../apps/web/src/app/native-monitor/native-attachment-capture.component.ts", import.meta.url);
+  const nativeAst = ts.createSourceFile(source.pathname, readFileSync(source, "utf8"), ts.ScriptTarget.ES2022, true);
+  const native = nativeAst.statements.find(node => ts.isClassDeclaration(node)
+    && node.name?.text === "NativeAttachmentCaptureComponent");
+  const methods = native.members.filter(node => ts.isMethodDeclaration(node)
+    && ["requestCamera", "resetTarget", "stopRequestedCamera"].includes(node.name.getText(nativeAst)));
+  const { outputText: nativeSource } = ts.transpileModule(`export class Host extends class {
+    cameraActive = false;
+    async startCamera() {}
+    resetTarget(resume) { this.resume = resume; }
+    stopCamera() {}
+  } {
+    resumeRequestedCamera = false;
+    ${methods.map(node => node.getText(nativeAst)).join("\n")}
+  }`, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } });
+  const { Host } = await import(`data:text/javascript;base64,${Buffer.from(nativeSource).toString("base64")}`);
+  const component = new Host();
+  await component.requestCamera();
+  // The initial request settled while hidden. The visibility callback later
+  // resumed the camera, which stopped again after capturing the first photo.
+  component.resetTarget();
+  assert.equal(component.resume, true);
+  component.stopRequestedCamera();
+  component.resetTarget();
+  assert.equal(component.resume, false);
+});
+
 const deferred = () => {
   let resolve, reject;
   const promise = new Promise((yes, no) => { resolve = yes; reject = no; });

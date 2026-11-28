@@ -108,7 +108,7 @@ type AttachmentScope = {
             <canvas #captureCanvas hidden></canvas>
             <div class="actions" *ngIf="!capturePreviewUrl">
               <button id="startAttachmentCameraButton" class="primary" type="button" [disabled]="busy || cameraActive || cameraStarting || cameraSwitching" (click)="startCamera()">Start camera</button>
-              <button id="stopAttachmentCameraButton" class="ghost" type="button" [disabled]="!cameraActive" (click)="stopCamera()">Stop camera</button>
+              <button id="stopAttachmentCameraButton" class="ghost" type="button" [disabled]="!cameraActive && !cameraStarting" (click)="stopCamera()">Stop camera</button>
               <button id="toggleAttachmentFlashButton" class="ghost" type="button" [disabled]="!cameraActive || !hasFlash || flashChanging" [attr.aria-pressed]="flashOn" (click)="toggleFlash()">{{ customText('gm_flash_checkbox', flashOn ? 'Turn flash off' : 'Turn flash on') }}</button>
             </div>
             <label *ngIf="!capturePreviewUrl && cameras.length > 1">
@@ -203,6 +203,7 @@ export class AttachmentCaptureComponent
   private scanInProgress = false;
   private cameraSelectionVersion = 0;
   private cameraDetailsVersion = 0;
+  private cameraRetryRequiresStart = false;
   private flashOperation: object | null = null;
   // Native encoding, QR decoding and HTTP can finish after a reset or switch.
   // Each result belongs to the scope, target and photo that started it.
@@ -229,6 +230,7 @@ export class AttachmentCaptureComponent
   cameraStarting = false;
   cameraSwitching = false;
   cameraMessage = "";
+  protected readonly cameraErrorFallback: string = "Camera or QR scan failed.";
   hasFlash = false;
   flashOn = false;
   busy = false;
@@ -304,52 +306,56 @@ export class AttachmentCaptureComponent
 
   async startCamera(): Promise<void> {
     if (this.busy || this.cameraActive || this.cameraStarting || this.cameraSwitching || !this.hasSessionScope) return;
-    this.cameraStarting = true;
-    this.cameraMessage = "Requesting camera access…";
+    this.destroyScanner();
+    this.cameraRetryRequiresStart = false;
     this.statusIsError = false;
-    try {
-      this.destroyScanner();
-      const scanner = this.scanner = new AttachmentCameraScanner(
-        this.cameraVideo.nativeElement,
-        result => this.handleScannedCode(result.data),
-        error => {
-          if (this.destroyRef.destroyed || this.scanner !== scanner) return;
-          this.cameraActive = false;
-          this.hasFlash = false;
-          this.flashOn = false;
-          this.status = this.describeCameraError(error);
-          this.statusIsError = true;
-          this.refreshView();
-        },
-        this.selectedCameraId || "environment",
-        undefined,
-        active => {
-          if (this.destroyRef.destroyed || this.scanner !== scanner) return;
-          this.cameraActive = active;
-          this.flashOperation = null;
-          this.hasFlash = false;
-          this.flashOn = false;
-          if (active) {
-            this.cameraMessage = "";
-            this.status = "Camera active. Align the printed QR code inside the frame.";
-            this.statusIsError = false;
-            void this.updateCameraDetails(scanner);
-          } else if (document.hidden) {
-            this.status = "Camera paused while this tab is hidden.";
-          }
-          this.refreshView();
-        }
-      );
-      await scanner.start();
-      if (this.destroyRef.destroyed || this.scanner !== scanner) { scanner.destroy(); return; }
-      this.cameraActive = scanner.isActive();
-      if (!this.cameraActive) this.status = "Camera paused while this tab is hidden.";
-    } catch (error) {
+    const startFailed = (error: unknown, resuming = false) => {
+      if (this.destroyRef.destroyed || this.scanner !== scanner) return;
+      this.cameraRetryRequiresStart = resuming;
       this.destroyScanner();
       this.onCameraStartFailure(error);
-    } finally {
-      this.cameraStarting = false;
       this.refreshView();
+    };
+    const scanner = this.scanner = new AttachmentCameraScanner(
+      this.cameraVideo.nativeElement,
+      result => this.handleScannedCode(result.data),
+      error => {
+        if (this.destroyRef.destroyed || this.scanner !== scanner) return;
+        this.status = this.describeCameraError(error);
+        this.statusIsError = true;
+        this.refreshView();
+      },
+      this.selectedCameraId || "environment",
+      undefined,
+      (active, starting) => {
+        if (this.destroyRef.destroyed || this.scanner !== scanner) return;
+        this.cameraActive = active;
+        this.cameraStarting = starting;
+        if (!starting) this.cameraSwitching = false;
+        this.flashOperation = null;
+        this.hasFlash = false;
+        this.flashOn = false;
+        if (active) {
+          this.cameraMessage = "";
+          this.status = "Camera active. Align the printed QR code inside the frame.";
+          this.statusIsError = false;
+          void this.updateCameraDetails(scanner);
+        } else if (starting) {
+          this.cameraMessage = document.hidden ? "Camera paused while this tab is hidden." : "Requesting camera access…";
+          this.status = this.cameraMessage;
+          this.statusIsError = false;
+        } else {
+          this.cameraMessage = "";
+        }
+        this.refreshView();
+      },
+      error => startFailed(error, true)
+    );
+    const version = this.cameraSelectionVersion;
+    try {
+      await scanner.start();
+    } catch (error) {
+      if (version === this.cameraSelectionVersion) startFailed(error);
     }
   }
 
@@ -362,7 +368,9 @@ export class AttachmentCaptureComponent
   stopCamera(): void {
     this.cameraSelectionVersion++;
     this.scanner?.stop();
+    this.cameraStarting = false;
     this.cameraSwitching = false;
+    this.cameraMessage = "";
     this.flashOperation = null;
     this.cameraActive = false;
     this.flashOn = false;
@@ -373,7 +381,7 @@ export class AttachmentCaptureComponent
 
   async selectCamera(): Promise<void> {
     // Choosing a device while stopped only sets the preference for Start.
-    if (!this.scanner || !this.selectedCameraId || !this.cameraActive || this.cameraSwitching) return;
+    if (!this.scanner || !this.selectedCameraId || !this.cameraActive || this.cameraStarting || this.cameraSwitching) return;
     const scanner = this.scanner;
     this.cameraSwitching = true;
     const version = ++this.cameraSelectionVersion;
@@ -387,6 +395,7 @@ export class AttachmentCaptureComponent
       this.flashOn = scanner.isFlashOn();
     } catch (error) {
       if (!current()) return;
+      this.cameraRetryRequiresStart = true;
       this.cameraActive = false;
       this.hasFlash = false;
       this.flashOn = false;
@@ -615,7 +624,7 @@ export class AttachmentCaptureComponent
     this.clearCapture();
     this.status = "Scan a QR code or enter an attachment code to begin.";
     this.statusIsError = false;
-    if (resumeCamera && !this.cameraActive) void this.startCamera();
+    if (resumeCamera && !this.cameraActive && !this.cameraRetryRequiresStart) void this.startCamera();
   }
 
   private async handleScannedCode(code: string): Promise<void> {
@@ -648,7 +657,8 @@ export class AttachmentCaptureComponent
     const version = ++this.cameraDetailsVersion;
     const selectionVersion = this.cameraSelectionVersion;
     const cameraId = scanner.getActiveCameraId();
-    const cameras = await QrScanner.listCameras(true).catch(() => []);
+    // Requesting missing labels can open a separate media stream.
+    const cameras = await QrScanner.listCameras(false).catch(() => []);
     const hasFlash = await scanner.hasFlash().catch(() => false);
     if (this.destroyRef.destroyed || this.scanner !== scanner || !scanner.isActive() ||
         version !== this.cameraDetailsVersion || selectionVersion !== this.cameraSelectionVersion ||
@@ -723,6 +733,7 @@ export class AttachmentCaptureComponent
     this.cameraSelectionVersion++;
     this.scanner?.destroy();
     this.scanner = null;
+    this.cameraStarting = false;
     this.cameraSwitching = false;
     this.flashOperation = null;
     this.cameraActive = false;
@@ -731,8 +742,8 @@ export class AttachmentCaptureComponent
   }
 
   private describeCameraError(error: unknown): string {
-    if (error instanceof Error) return error.message;
-    return typeof error === "string" ? error : "Camera or QR scan failed.";
+    const message = error instanceof Error ? error.message : typeof error === "string" ? error : "";
+    return message.trim() || this.cameraErrorFallback;
   }
 
   private arrayBufferToBase64(buffer: ArrayBuffer): string {

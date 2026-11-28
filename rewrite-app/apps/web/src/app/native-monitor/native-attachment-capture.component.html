@@ -58,7 +58,7 @@
         <details #captureOptions class="toolbar-section camera-options" [open]="captureOptionsOpen()"
           (toggle)="captureOptionsOpen.set(captureOptions.open)">
           <summary>Weitere Aufnahmeoptionen</summary>
-          @if (cameraActive) {
+          @if (cameraActive || cameraStarting) {
             <button id="stopAttachmentCameraButton" mat-button type="button" (click)="stopRequestedCamera()">Kamera stoppen</button>
           }
           <label>

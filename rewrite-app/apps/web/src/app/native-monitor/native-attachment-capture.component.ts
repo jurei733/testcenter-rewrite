@@ -29,6 +29,8 @@ export class NativeAttachmentCaptureComponent extends AttachmentCaptureComponent
   );
   readonly sidebarOpen = signal(!this.mobile().matches);
   readonly captureOptionsOpen = signal(false);
+  protected override readonly cameraErrorFallback =
+    "Aufnahme fehlgeschlagen. Starten Sie die Kamera erneut oder nutzen Sie die weiteren Aufnahmeoptionen.";
   private resumeRequestedCamera = false;
 
   constructor() {
@@ -36,9 +38,9 @@ export class NativeAttachmentCaptureComponent extends AttachmentCaptureComponent
     effect(() => { this.sidebarOpen.set(!this.mobile().matches); });
   }
 
-  async requestCamera(): Promise<void> {
-    await this.startCamera();
-    this.resumeRequestedCamera = this.cameraActive;
+  requestCamera(): Promise<void> {
+    this.resumeRequestedCamera = true;
+    return this.startCamera();
   }
 
   requestFlash(control: MatCheckbox): Promise<void> {

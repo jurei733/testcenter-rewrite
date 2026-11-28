@@ -390,8 +390,34 @@ test("failed visibility resume stays explicit and never rearms another media req
   await f.scanner.start(); visibility.change(true); visibility.change(false);
   for (let i = 0; i < 8; i++) await Promise.resolve();
   assert.deepEqual(f.errors, [failure]); assert.equal(f.scanner.isActive(), false);
+  visibility.change(true); visibility.change(false);
+  for (let i = 0; i < 8; i++) await Promise.resolve();
+  assert.equal(requests, 2); assert.deepEqual(f.errors, [failure]);
   assert.equal(f.timers.size, 0); f.scanner.destroy();
 });
+for (const failingRequest of ["initial start", "earlier resume"]) {
+  test(`the rejection of an ${failingRequest} cannot affect a newer visibility resume`, async () => {
+    const old = deferred(), visibility = visibilityFixture();
+    const delayedRequest = failingRequest === "initial start" ? 0 : 1;
+    let requests = 0;
+    const f = cameraFixture({ visibility, media: () => requests++ === delayedRequest ? old.promise : f.stream });
+    const starting = f.scanner.start();
+    if (delayedRequest) {
+      await starting;
+      visibility.change(true); visibility.change(false);
+    }
+    visibility.change(true); visibility.change(false);
+    for (let i = 0; i < 8; i++) await Promise.resolve();
+    assert.equal(f.scanner.isActive(), true);
+    old.reject(new DOMException("Old camera was unavailable", "NotReadableError"));
+    await starting;
+    for (let i = 0; i < 8; i++) await Promise.resolve();
+    assert.equal(f.video.srcObject, f.stream);
+    assert.equal(f.scanner.isActive(), true);
+    assert.deepEqual(f.errors, []);
+    f.scanner.destroy();
+  });
+}
 test("a visibility resume that wins before old permission completion cannot be stopped by that old start", async () => {
   const old = deferred(), visibility = visibilityFixture(); let request = 0;
   const f = cameraFixture({ visibility, media: () => request++ ? f.stream : old.promise });
@@ -415,11 +441,17 @@ test("hiding during pending video play cancels that start without a camera error
 const componentHost = dataModule(`
   export const Component = () => target => target, ViewChild = () => () => {};
   export const inject = token => globalThis.__attachmentCaptureHost[token.name];
+  export const effect = callback => callback(), toSignal = value => () => value;
+  export const signal = initial => Object.assign(() => initial, { set: value => { initial = value; } });
+  export const Breakpoints = {};
+  export class BreakpointObserver {}
   export class ChangeDetectorRef {} export class DestroyRef {} export class ElementRef {}
   export class AttachmentManagerService {} export class RewriteAppUiStateService {} export class NativeAttachmentContext {}
   export class RewriteAppOperatorAccessService {} export class ActivatedRoute {}
   export class InterfaceModeService {} export class ApplicationSettingsService {}
   export const CommonModule = {}, FormsModule = {}, RouterLink = {};
+  export const MatButton = {}, MatIconButton = {}, MatCheckbox = {}, MatFormField = {},
+    MatLabel = {}, MatOption = {}, MatSelect = {}, MatSidenavModule = {}, NativeMonitorIconComponent = {};
 `);
 const componentSource = ts.transpileModule(readFileSync(new URL(
   "../apps/web/src/app/attachment-capture.component.ts", import.meta.url), "utf8"), {
@@ -434,7 +466,14 @@ const componentSource = ts.transpileModule(readFileSync(new URL(
     .replace('"./attachment-qr-decoder"', JSON.stringify(decoderModule))
     .replace('"./attachment-page-geometry"', JSON.stringify(geometryModule)))));
 const { AttachmentCaptureComponent } = await import(dataModule(componentSource));
-const withCapture = async action => {
+const nativeSource = ts.transpileModule(readFileSync(new URL(
+  "../apps/web/src/app/native-monitor/native-attachment-capture.component.ts", import.meta.url), "utf8"), {
+  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, experimentalDecorators: true }
+}).outputText.replace(/"(?:@angular\/[^"]+|\.\/native-monitor-icon.component)"/g, JSON.stringify(componentHost))
+  .replace('"../attachment-capture.component"', JSON.stringify(dataModule(componentSource)))
+  .replace('"../attachment-custom-texts"', JSON.stringify(dataModule(productionSource("attachment-custom-texts"))));
+const { NativeAttachmentCaptureComponent } = await import(dataModule(nativeSource));
+const withCapture = async (action, Component = AttachmentCaptureComponent) => {
   const previous = globalThis.__attachmentCaptureHost;
   const destroy = { destroyed: false }; let lookups = 0, blobCallback;
   const stream = { getVideoTracks: () => [] }, video = { srcObject: stream, videoWidth: 640, videoHeight: 480 };
@@ -442,9 +481,10 @@ const withCapture = async action => {
     AttachmentManagerService: { async get() { lookups++; }, describeError: error => error.message },
     RewriteAppUiStateService: { workspace: { tenantKey: "owned", workspaceKey: "owned" }, ops: { adminSessionToken: "owned" } },
     RewriteAppOperatorAccessService: {}, ActivatedRoute: {}, DestroyRef: destroy,
+    BreakpointObserver: { observe: () => ({ matches: false }) },
     ChangeDetectorRef: { markForCheck() {} }
   };
-  const component = new AttachmentCaptureComponent();
+  const component = new Component();
   component.cameraActive = true;
   component.cameraVideo = { nativeElement: video };
   component.captureCanvas = { nativeElement: { getContext: () => ({ drawImage() {} }),
@@ -457,6 +497,210 @@ const withCapture = async action => {
     else globalThis.__attachmentCaptureHost = previous;
   }
 };
+
+const withCameraMedia = async (action, Component = NativeAttachmentCaptureComponent) => {
+  const requests = [];
+  const document = Object.assign(new EventTarget(), { hidden: false });
+  const visibility = hidden => {
+    document.hidden = hidden;
+    document.dispatchEvent(new Event("visibilitychange"));
+  };
+  const globals = {
+    document, window: { setTimeout: () => 1, clearTimeout() {} },
+    navigator: { mediaDevices: {
+      async enumerateDevices() {
+        return [
+          { kind: "videoinput", deviceId: "rear", label: "Rear" },
+          { kind: "videoinput", deviceId: "front", label: "Front" }
+        ];
+      },
+      getUserMedia(constraints) {
+        const request = { ...deferred(), constraints };
+        requests.push(request);
+        return request.promise;
+      }
+    } }
+  };
+  const descriptors = Object.fromEntries(Object.keys(globals).map(name =>
+    [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
+  for (const [name, value] of Object.entries(globals)) {
+    Object.defineProperty(globalThis, name, { configurable: true, value });
+  }
+  try {
+    await withCapture(async ({ component, video }) => {
+      component.nativeAttachment = { token: "owned" };
+      component.cameraActive = false;
+      Object.assign(video, { srcObject: null, style: {}, async play() {}, pause() {} });
+      const allow = index => {
+        const deviceId = requests[index].constraints.video.deviceId?.exact ?? "rear";
+        const track = { stops: 0, stop() { this.stops++; }, getSettings: () => ({ deviceId }) };
+        requests[index].resolve({ getTracks: () => [track], getVideoTracks: () => [track] });
+        return track;
+      };
+      const deny = index => requests[index].reject(new DOMException("fixture denied", "NotAllowedError"));
+      const returning = () => { visibility(true); visibility(false); };
+      const flush = () => new Promise(resolve => setImmediate(resolve));
+      await action({ component, video, allow, deny, returning, requests, flush, visibility });
+    }, Component);
+  } finally {
+    for (const [name, descriptor] of Object.entries(descriptors)) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else delete globalThis[name];
+    }
+  }
+};
+
+for (const lateResult of ["allow", "deny"]) {
+  test(`a late initial ${lateResult} preserves the latest native resume denial and only Start can retry`, async () => {
+    await withCameraMedia(async ({ component, video, allow, deny, returning, requests, flush }) => {
+      const initial = component.requestCamera();
+      returning();
+      deny(1);
+      await flush();
+      assert.equal(component.cameraStarting, false);
+      assert.match(component.status, /Kamerazugriff verweigert/);
+      const status = component.status;
+      const old = lateResult === "allow" ? allow(0) : deny(0);
+      await initial;
+      assert.equal(component.status, status);
+      assert.equal(component.statusIsError, true);
+      assert.equal(video.srcObject, null);
+      if (old) assert.equal(old.stops, 1);
+      returning();
+      component.resetTarget();
+      assert.equal(requests.length, 2);
+      const retry = component.requestCamera();
+      allow(2);
+      await retry;
+      assert.equal(component.cameraActive, true);
+    });
+  });
+}
+
+for (const stopDuring of ["pending", "active"]) {
+  test(`Stop during a native ${stopDuring} resume survives old requests and clears the retake intent`, async () => {
+    await withCameraMedia(async ({ component, video, allow, deny, returning, requests, flush }) => {
+      const initial = component.requestCamera();
+      returning();
+      assert.equal(component.cameraStarting, true);
+      assert.equal(component.cameraActive, false);
+      const resumed = stopDuring === "active" ? allow(1) : null;
+      if (resumed) await flush();
+      component.stopRequestedCamera();
+      assert.match(component.status, /^Camera stopped/);
+      const status = component.status;
+      deny(0);
+      const track = resumed ?? allow(1);
+      await initial;
+      await flush();
+      assert.equal(component.status, status);
+      assert.equal(component.statusIsError, false);
+      assert.equal(component.cameraStarting, false);
+      assert.equal(track.stops, 1);
+      assert.equal(video.srcObject, null);
+      returning();
+      component.resetTarget();
+      assert.equal(requests.length, 2);
+    });
+  });
+}
+
+test("the rewrite capture reset cannot retry a rejected automatic camera resume", async () => {
+  await withCameraMedia(async ({ component, allow, deny, returning, requests, flush }) => {
+    const initial = component.startCamera();
+    allow(0);
+    await initial;
+    returning();
+    deny(1);
+    await flush();
+    assert.equal(component.statusIsError, true);
+    component.resetTarget();
+    assert.equal(requests.length, 2);
+    const retry = component.startCamera();
+    allow(2);
+    await retry;
+    assert.equal(component.cameraActive, true);
+  }, AttachmentCaptureComponent);
+});
+
+test("New capture after a denied native device switch requires an explicit camera restart", async () => {
+  await withCameraMedia(async ({ component, video, allow, deny, returning, requests, flush }) => {
+    const initial = component.requestCamera();
+    const oldTrack = allow(0);
+    await initial;
+    await flush();
+    assert.equal(component.selectedCameraLabel, "Rear");
+
+    component.selectedCameraId = "front";
+    const switching = component.selectCamera();
+    assert.equal(requests[1].constraints.video.deviceId.exact, "front");
+    deny(1);
+    await switching;
+    assert.equal(oldTrack.stops, 1);
+    assert.equal(component.statusIsError, true);
+    assert.equal(video.srcObject, null);
+
+    component.resetTarget();
+    assert.equal(requests.length, 2);
+    returning();
+    component.resetTarget();
+    assert.equal(requests.length, 2);
+    assert.equal(component.statusIsError, false);
+    assert.equal(component.selectedCameraId, "front");
+    assert.equal(video.srcObject, null);
+
+    const retry = component.requestCamera();
+    assert.equal(requests.length, 3);
+    assert.equal(requests[2].constraints.video.deviceId.exact, "front");
+    const newTrack = allow(2);
+    await retry;
+    await flush();
+    assert.equal(component.cameraActive, true);
+    assert.equal(component.selectedCameraLabel, "Front");
+    assert.equal(video.srcObject.getVideoTracks()[0], newTrack);
+  });
+});
+
+for (const pause of ["Stop", "a hidden tab"]) {
+  test(`late unlabeled camera enumeration after ${pause} reads devices without media access`, async t => {
+    await withCameraMedia(async ({ component, video, allow, requests, flush, visibility }) => {
+      const devices = deferred();
+      const enumerate = t.mock.method(navigator.mediaDevices, "enumerateDevices", () => devices.promise);
+      const start = component.requestCamera();
+      const track = allow(0);
+      await start;
+      assert.equal(component.cameraActive, true);
+      assert.equal(enumerate.mock.callCount(), 1);
+      assert.equal(requests.length, 1);
+
+      if (pause === "Stop") component.stopRequestedCamera();
+      else visibility(true);
+      assert.equal(track.stops, 1);
+      assert.equal(video.srcObject, null);
+
+      devices.resolve([
+        { kind: "videoinput", deviceId: "rear", label: "" },
+        { kind: "videoinput", deviceId: "front", label: "" }
+      ]);
+      await flush();
+      assert.equal(requests.length, 1);
+      assert.deepEqual(component.cameras, []);
+      assert.equal(component.cameraActive, false);
+      assert.equal(video.srcObject, null);
+
+      if (pause !== "Stop") {
+        visibility(false);
+        const resumedTrack = allow(1);
+        await flush();
+        assert.equal(requests.length, 2);
+        assert.equal(video.srcObject.getVideoTracks()[0], resumedTrack);
+        assert.deepEqual(component.cameras, [
+          { id: "rear", label: "Default Camera" }, { id: "front", label: "Camera 2" }
+        ]);
+      }
+    });
+  });
+}
 
 test("late image encoding after route destruction cannot retain a preview or lookup a target", async () => {
   await withCapture(async ({ component, destroy, finishBlob, lookups }) => {
@@ -493,6 +737,13 @@ test("failed camera selection clears the active and flash indicators", async () 
     assert.equal(component.cameraActive, false); assert.equal(component.hasFlash, false);
     assert.equal(component.flashOn, false); assert.equal(component.status, "device unavailable");
     assert.equal(component.statusIsError, true);
+  });
+});
+
+test("a camera failure without browser error text still has a visible explanation", async () => {
+  await withCapture(async ({ component }) => {
+    assert.equal(component.describeCameraError(new DOMException("", "OverconstrainedError")),
+      "Camera or QR scan failed.");
   });
 });
 
