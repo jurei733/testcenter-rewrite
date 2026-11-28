@@ -147,9 +147,10 @@ export type {OriginalOperationalLogin} from './original-operational-login.js';
 export type {OriginalAuthenticationPort, OriginalAuthenticationState} from './original-authentication.js';
 import type {WorkspaceFilePublicationInput} from "./workspace-file-publication.js";
 import {
-  sourcePackageRetryReservationCode, type SourcePackageRetryAttempt, type SourcePackageRetryMutation
-} from "./source-package-retry.js";
-export { prepareSourcePackageRetryMutation } from "./source-package-retry.js";
+  sourcePackageImportActivityIds, sourcePackageImportActivityTypes, sourcePackageImportReservationCode,
+  type SourcePackageImportAttempt, type SourcePackageImportMutation
+} from "./source-package-import.js";
+export { prepareSourcePackageImportMutation, sourcePackageImportActivityIds, sourcePackageImportActivityTypes } from "./source-package-import.js";
 export {createWorkspaceFilePublicationRevision,prepareWorkspaceFilePublication} from "./workspace-file-publication.js";
 export {createContentReleaseActivationRevision,prepareContentReleaseActivation} from "./content-release-activation.js";
 import type {ContentReleaseActivationCommit} from "./content-release-activation.js";
@@ -1679,7 +1680,7 @@ export type FirstSliceRepository = import('./original-system-check.js').Original
     workspaceId: string
   ): Promise<SourcePackage[]>;
   saveSourcePackage(sourcePackage: SourcePackage): Promise<void>;
-  mutateSourcePackageRetry(mutation: SourcePackageRetryMutation): Promise<boolean>;
+  mutateSourcePackageImport(mutation: SourcePackageImportMutation): Promise<boolean>;
   reserveSourcePackageAssembly(input: {
     assembledSourcePackage: SourcePackage;
     assemblyActivityEvent: WorkspaceActivityEvent;
@@ -26258,11 +26259,52 @@ export const createFirstSliceServices = (
     });
   };
 
-  const sourcePackageRetryConflict = () => new FirstSliceError(
+  const sourcePackageImportConflict = (mode: SourcePackageImportAttempt["mode"]) => new FirstSliceError(
     409,
-    "source_package_retry_not_allowed",
-    "This source package changed or another import is in progress. Refresh the source package before retrying."
+    mode === "retry" ? "source_package_retry_not_allowed" : "source_package_import_conflict",
+    mode === "retry"
+      ? "This source package changed or another import is in progress. Refresh the source package before retrying."
+      : "This source package changed or another import is in progress. Refresh the source package before importing again."
   );
+
+  const readSourcePackageImportDraft = async (workspace: Workspace, sourcePackageId: string) => {
+    // Capture history before the source so a completed import with identical
+    // source bytes still invalidates a competing attempt.
+    const events = await repository.listWorkspaceActivityEventsByWorkspace(
+      workspace.tenantId, workspace.workspaceId, sourcePackageImportActivityTypes
+    );
+    const source = await requireSourcePackage(repository, sourcePackageId);
+    if (source.tenantId !== workspace.tenantId || source.workspaceId !== workspace.workspaceId) {
+      throw new FirstSliceError(
+        409,
+        "source_package_workspace_mismatch",
+        `Source package '${sourcePackageId}' does not belong to workspace '${workspace.workspaceKey}'.`
+      );
+    }
+    return { source, expectedImportActivityIds: sourcePackageImportActivityIds(source.sourcePackageId, events) };
+  };
+
+  const startSourcePackageImport = (
+    draft: Pick<SourcePackageImportAttempt, "source" | "expectedImportActivityIds">,
+    mode: SourcePackageImportAttempt["mode"]
+  ): SourcePackageImportAttempt => ({
+    ...draft,
+    mode,
+    job: {
+      importJobId: idGenerator(),
+      tenantId: draft.source.tenantId,
+      workspaceId: draft.source.workspaceId,
+      sourcePackageId: draft.source.sourcePackageId,
+      status: "running",
+      createdAt: now(),
+      finishedAt: null,
+      diagnostics: [createImportDiagnostic(
+        sourcePackageImportReservationCode,
+        mode === "retry" ? "Import retry in progress." : "Import in progress.",
+        "warning"
+      )]
+    }
+  });
 
   const createImportJobWithRelease = async (input: {
     tenantKey: string;
@@ -26271,17 +26313,11 @@ export const createFirstSliceServices = (
     dependencySourcePackageIds?: string[];
     dependencySelectionRevision?: string;
   }, options: {
-    resolveWorkspaceDependencies?: boolean;
     currentWorkspaceFilesOnly?: boolean;
     retry?: {
-      attempt: SourcePackageRetryAttempt;
+      workspace: Workspace;
+      attempt: SourcePackageImportAttempt;
       correctedSource: SourcePackage;
-      reservation: { requested: boolean };
-      dependency?: {
-        source: SourcePackage;
-        event: WorkspaceActivityEvent;
-        expectedRevision: string;
-      };
     };
   } = {}): Promise<CreateImportJobResult & { retrySourcePackage?: SourcePackage }> => {
     if (
@@ -26330,34 +26366,24 @@ export const createFirstSliceServices = (
         "dependencySourcePackageIds must not contain the root sourcePackageId."
       );
     }
-    const workspace = await requireWorkspace(
+    const { retry } = options;
+    const workspace = retry?.workspace ?? await requireWorkspace(
       repository,
       input.tenantKey,
       input.workspaceKey
     );
-    const { retry } = options;
-    const sourcePackage = retry?.dependency?.source ?? retry?.correctedSource ??
-      await requireSourcePackage(repository, input.sourcePackageId);
-
-    if (
-      sourcePackage.tenantId !== workspace.tenantId ||
-      sourcePackage.workspaceId !== workspace.workspaceId
-    ) {
-      throw new FirstSliceError(
-        409,
-        "source_package_workspace_mismatch",
-        `Source package '${input.sourcePackageId}' does not belong to workspace '${input.workspaceKey}'.`
-      );
-    }
-
-    const standaloneImportResolution = buildRuntimeSnapshot(sourcePackage, xmlValidationContext);
+    const attempt = retry?.attempt ?? startSourcePackageImport(
+      await readSourcePackageImportDraft(workspace, input.sourcePackageId), "import"
+    );
+    let sourcePackage = retry?.correctedSource ?? attempt.source;
+    let dependency: { source: SourcePackage; event: WorkspaceActivityEvent; expectedRevision: string } | undefined;
+    let standaloneImportResolution = buildRuntimeSnapshot(sourcePackage, xmlValidationContext);
     const sourceDocumentRejected = xmlValidationContext.profile === "original-19" &&
       standaloneImportResolution.diagnostics.some(diagnostic =>
         diagnostic.severity === "error" && diagnostic.code !== "source_document_runtime_structure_invalid");
     let workspaceDependencyDiagnostic: ImportJobDiagnostic | null = null;
     if (
       !sourceDocumentRejected &&
-      options.resolveWorkspaceDependencies !== false &&
       (standaloneImportResolution.runtimeSnapshot ||
         readStandaloneTestcenterFileIdentity(sourcePackage)?.fileType ===
           "Testtakers")
@@ -26430,62 +26456,24 @@ export const createFirstSliceServices = (
             }))
           }
         };
-        if (retry) {
-          return createImportJobWithRelease(
-            { ...input, sourcePackageId: dependencySnapshot.sourcePackageId },
-            {
-              resolveWorkspaceDependencies: false,
-              retry: {
-                ...retry,
-                dependency: {
-                  source: dependencySnapshot,
-                  event: assemblyActivityEvent,
-                  expectedRevision: createWorkspaceSourcePackageReferenceRevision({
-                    sourcePackages: workspaceSourcePackages,
-                    activityEvents: workspaceActivityEvents
-                  })
-                }
-              }
-            }
-          );
-        }
-        const reserved =
-          await repository.reserveSourcePackageAssembly({
-            assembledSourcePackage: dependencySnapshot,
-            assemblyActivityEvent,
-            expectedWorkspaceSourcePackageReferenceRevision:
-              createWorkspaceSourcePackageReferenceRevision({
-                sourcePackages: workspaceSourcePackages,
-                activityEvents: workspaceActivityEvents
-              })
-          });
-        if (!reserved) {
-          throw new FirstSliceError(
-            409,
-            "source_document_workspace_dependency_snapshot_conflict",
-            "Workspace dependencies changed while the immutable package was being prepared. Refresh the source packages and retry the import."
-          );
-        }
-        return createImportJobWithRelease(
-          {
-            tenantKey: input.tenantKey,
-            workspaceKey: input.workspaceKey,
-            sourcePackageId: dependencySnapshot.sourcePackageId
-          },
-          { resolveWorkspaceDependencies: false }
-        );
+        dependency = {
+          source: dependencySnapshot,
+          event: assemblyActivityEvent,
+          expectedRevision: createWorkspaceSourcePackageReferenceRevision({
+            sourcePackages: workspaceSourcePackages,
+            activityEvents: workspaceActivityEvents
+          })
+        };
+        sourcePackage = dependencySnapshot;
+        standaloneImportResolution = buildRuntimeSnapshot(sourcePackage, xmlValidationContext);
       }
     }
 
     const timestamp = now();
     const importJob: ImportJob = {
-      importJobId: retry?.attempt.job.importJobId ?? idGenerator(),
-      tenantId: workspace.tenantId,
-      workspaceId: workspace.workspaceId,
+      ...attempt.job,
       sourcePackageId: sourcePackage.sourcePackageId,
       status: "completed",
-      createdAt: retry?.attempt.job.createdAt ?? timestamp,
-      finishedAt: null,
       diagnostics: []
     };
     const importResolution: {
@@ -26499,25 +26487,23 @@ export const createFirstSliceServices = (
         }
       : standaloneImportResolution;
 
+    let reservationRequested = false;
     const persistImportOutcome = async (
       job: ImportJob,
       updatedSource: SourcePackage,
       contentRelease: ContentRelease | null,
       activity: Parameters<typeof buildWorkspaceActivity>[0]
     ): Promise<SourcePackage | undefined> => {
-      if (!retry) {
-        await repository.saveImportJob(job);
-        if (contentRelease) await repository.saveContentRelease(contentRelease);
-        await repository.saveSourcePackage(updatedSource);
-        await recordWorkspaceActivity(activity);
-        return;
-      }
-
-      const root = retry.dependency
-        ? { ...retry.correctedSource, status: updatedSource.status }
+      const root = dependency
+        ? (retry ? { ...retry.correctedSource, status: updatedSource.status } : attempt.source)
         : updatedSource;
-      const importActivity = buildWorkspaceActivity(activity);
-      const retryActivity = buildWorkspaceActivity({
+      const activityEvents = [];
+      if (dependency && !reservationRequested) activityEvents.push(dependency.event);
+      activityEvents.push(buildWorkspaceActivity(dependency ? {
+        ...activity,
+        details: { ...activity.details, rootSourcePackageId: root.sourcePackageId }
+      } : activity));
+      if (retry) activityEvents.push(buildWorkspaceActivity({
         tenantId: workspace.tenantId,
         workspaceId: workspace.workspaceId,
         eventType: "source_package_import_retried",
@@ -26528,29 +26514,25 @@ export const createFirstSliceServices = (
           importJobId: job.importJobId,
           stagedContentReleaseId: contentRelease?.contentReleaseId ?? null
         }
-      });
-      const committed = await repository.mutateSourcePackageRetry({
+      }));
+      const committed = await repository.mutateSourcePackageImport({
         kind: "complete",
-        attempt: retry.attempt,
+        attempt,
         checkedAt: now(),
-        requiresReservation: retry.reservation.requested,
+        requiresReservation: reservationRequested,
         updatedSource: root,
-        ...(retry.dependency ? {
+        ...(dependency ? {
           dependencySnapshot: updatedSource,
-          ...(retry.reservation.requested
-            ? { reservedDependencySource: retry.dependency.source }
-            : { expectedDependencyRevision: retry.dependency.expectedRevision })
+          ...(reservationRequested
+            ? { reservedDependencySource: dependency.source }
+            : { expectedDependencyRevision: dependency.expectedRevision })
         } : {}),
         importJob: job,
         contentRelease,
-        activityEvents: [
-          ...(retry.dependency && !retry.reservation.requested ? [retry.dependency.event] : []),
-          importActivity,
-          retryActivity
-        ]
+        activityEvents
       });
-      if (!committed) throw sourcePackageRetryConflict();
-      return root;
+      if (!committed) throw sourcePackageImportConflict(attempt.mode);
+      return retry ? root : undefined;
     };
 
     const failImport = async (
@@ -26586,12 +26568,8 @@ export const createFirstSliceServices = (
       };
     };
 
-    if (!importResolution.runtimeSnapshot) {
-      return failImport(importResolution.diagnostics);
-    }
-
-    const rosterDocuments =
-      extractTesttakersRosterDocumentsFromZipSourcePackage(
+    const rosterDocuments = importResolution.runtimeSnapshot
+      ? extractTesttakersRosterDocumentsFromZipSourcePackage(
         sourcePackage,
         importResolution.acceptedZipEntryPaths
           ? new Set(
@@ -26600,142 +26578,152 @@ export const createFirstSliceServices = (
               )
             )
           : undefined
-      );
-    let participantRosterImport: ParticipantRosterImportSummary | undefined;
-    if (rosterDocuments.length > 0) {
-      if (retry) {
-        // Roster writes precede the import outcome. Elect a single writer
-        // before any of those writes, even when the source itself is unchanged.
-        retry.reservation.requested = true;
-        if (!await repository.mutateSourcePackageRetry({
-          kind: "reserve", attempt: retry.attempt, checkedAt: now()
-        })) {
-          throw sourcePackageRetryConflict();
+      ) : [];
+    try {
+      // The existing dependency reservation is needed by ordinary imports and
+      // by roster imports, which write participants before the final outcome.
+      if (rosterDocuments.length > 0 || (dependency && !retry)) {
+        reservationRequested = true;
+        if (!await repository.mutateSourcePackageImport({ kind: "reserve", attempt, checkedAt: now() })) {
+          throw sourcePackageImportConflict(attempt.mode);
         }
-        if (retry.dependency && !await repository.reserveSourcePackageAssembly({
-          assembledSourcePackage: retry.dependency.source,
-          assemblyActivityEvent: retry.dependency.event,
-          expectedWorkspaceSourcePackageReferenceRevision: retry.dependency.expectedRevision
+        if (dependency && !await repository.reserveSourcePackageAssembly({
+          assembledSourcePackage: dependency.source,
+          assemblyActivityEvent: dependency.event,
+          expectedWorkspaceSourcePackageReferenceRevision: dependency.expectedRevision
         })) {
-          throw sourcePackageRetryConflict();
+          throw retry ? sourcePackageImportConflict(attempt.mode) : new FirstSliceError(
+            409,
+            "source_document_workspace_dependency_snapshot_conflict",
+            "Workspace dependencies changed while the immutable package was being prepared. Refresh the source packages and retry the import."
+          );
         }
       }
-      try {
-        const rosterImport =
-          await importParticipantRosterDocumentsForWorkspace({
-            tenantKey: input.tenantKey,
-            workspaceKey: input.workspaceKey,
-            rosterDocuments,
-            sourcePackageId: sourcePackage.sourcePackageId,
-            importJobId: importJob.importJobId
-          });
-        participantRosterImport = {
-          sourceFileNames: rosterDocuments.map(
-            rosterDocument => rosterDocument.sourceFileName
-          ),
-          importedCount: rosterImport.importedCount,
-          updatedCount: rosterImport.updatedCount,
-          operationalLoginCandidateCount:
-            rosterImport.operationalLoginCandidates.length
-        };
-      } catch (error) {
-        if (!(error instanceof FirstSliceError)) {
-          throw error;
+      if (!importResolution.runtimeSnapshot) return await failImport(importResolution.diagnostics);
+      let participantRosterImport: ParticipantRosterImportSummary | undefined;
+      if (rosterDocuments.length > 0) {
+        try {
+          const rosterImport =
+            await importParticipantRosterDocumentsForWorkspace({
+              tenantKey: input.tenantKey,
+              workspaceKey: input.workspaceKey,
+              rosterDocuments,
+              sourcePackageId: sourcePackage.sourcePackageId,
+              importJobId: importJob.importJobId
+            });
+          participantRosterImport = {
+            sourceFileNames: rosterDocuments.map(
+              rosterDocument => rosterDocument.sourceFileName
+            ),
+            importedCount: rosterImport.importedCount,
+            updatedCount: rosterImport.updatedCount,
+            operationalLoginCandidateCount:
+              rosterImport.operationalLoginCandidates.length
+          };
+        } catch (error) {
+          if (!(error instanceof FirstSliceError)) {
+            throw error;
+          }
+          return await failImport([
+            createImportDiagnostic(
+              "source_document_testtakers_import_failed",
+              `Testtakers import failed compatibility validation (${error.errorCode}).`
+            )
+          ]);
         }
-        return failImport([
-          createImportDiagnostic(
-            "source_document_testtakers_import_failed",
-            `Testtakers import failed compatibility validation (${error.errorCode}).`
-          )
-        ]);
       }
-    }
 
-    const completedImportJob: ImportJob = {
-      ...importJob,
-      status: "completed",
-      finishedAt: timestamp,
-      diagnostics: importResolution.diagnostics
-    };
-    if (importResolution.runtimeSnapshot.bookletEntries.length === 0) {
-      const systemCheckCount =
-        importResolution.runtimeSnapshot.systemCheckEntries?.length ?? 0;
+      const completedImportJob: ImportJob = {
+        ...importJob,
+        status: "completed",
+        finishedAt: timestamp,
+        diagnostics: importResolution.diagnostics
+      };
+      if (importResolution.runtimeSnapshot.bookletEntries.length === 0) {
+        const systemCheckCount =
+          importResolution.runtimeSnapshot.systemCheckEntries?.length ?? 0;
+        const retrySourcePackage = await persistImportOutcome(completedImportJob, {
+          ...sourcePackage,
+          contentStructure: {
+            bookletEntries: [],
+            ...(importResolution.runtimeSnapshot.playerEntries?.length
+              ? {
+                  playerEntries: importResolution.runtimeSnapshot.playerEntries
+                }
+              : {}),
+            systemCheckEntries:
+              importResolution.runtimeSnapshot.systemCheckEntries ?? []
+          },
+          status: "accepted"
+        }, null, {
+          tenantId: workspace.tenantId,
+          workspaceId: workspace.workspaceId,
+          eventType: "import_job_completed",
+          subjectType: "import_job",
+          subjectId: completedImportJob.importJobId,
+          summary: systemCheckCount > 0
+            ? `System-check definition import completed for '${sourcePackage.fileName}'.`
+            : `Import completed for '${sourcePackage.fileName}' without a content release.`,
+          details: {
+            sourcePackageId: sourcePackage.sourcePackageId,
+            contentReleaseId: null,
+            systemCheckCount,
+            acceptedZipEntryPaths:
+              importResolution.acceptedZipEntryPaths ?? null,
+            diagnostics: completedImportJob.diagnostics
+          }
+        });
+        return {
+          importJob: completedImportJob,
+          stagedContentRelease: null,
+          ...(retrySourcePackage ? { retrySourcePackage } : {}),
+          ...(participantRosterImport ? { participantRosterImport } : {})
+        };
+      }
+      const stagedContentRelease: ContentRelease = {
+        contentReleaseId: idGenerator(),
+        tenantId: workspace.tenantId,
+        workspaceId: workspace.workspaceId,
+        importJobId: completedImportJob.importJobId,
+        releaseLabel: `${sourcePackage.fileName} import`,
+        runtimeSnapshot: importResolution.runtimeSnapshot,
+        status: "staged",
+        createdAt: timestamp,
+        activatedAt: null
+      };
+
       const retrySourcePackage = await persistImportOutcome(completedImportJob, {
         ...sourcePackage,
-        contentStructure: {
-          bookletEntries: [],
-          ...(importResolution.runtimeSnapshot.playerEntries?.length
-            ? {
-                playerEntries: importResolution.runtimeSnapshot.playerEntries
-              }
-            : {}),
-          systemCheckEntries:
-            importResolution.runtimeSnapshot.systemCheckEntries ?? []
-        },
         status: "accepted"
-      }, null, {
+      }, stagedContentRelease, {
         tenantId: workspace.tenantId,
         workspaceId: workspace.workspaceId,
         eventType: "import_job_completed",
         subjectType: "import_job",
         subjectId: completedImportJob.importJobId,
-        summary: systemCheckCount > 0
-          ? `System-check definition import completed for '${sourcePackage.fileName}'.`
-          : `Import completed for '${sourcePackage.fileName}' without a content release.`,
+        summary: `Import completed for '${sourcePackage.fileName}'.`,
         details: {
           sourcePackageId: sourcePackage.sourcePackageId,
-          contentReleaseId: null,
-          systemCheckCount,
+          contentReleaseId: stagedContentRelease.contentReleaseId,
+          participantRosterImport: participantRosterImport ?? null,
           acceptedZipEntryPaths:
             importResolution.acceptedZipEntryPaths ?? null,
           diagnostics: completedImportJob.diagnostics
         }
       });
+
       return {
         importJob: completedImportJob,
-        stagedContentRelease: null,
+        stagedContentRelease,
         ...(retrySourcePackage ? { retrySourcePackage } : {}),
         ...(participantRosterImport ? { participantRosterImport } : {})
       };
-    }
-    const stagedContentRelease: ContentRelease = {
-      contentReleaseId: idGenerator(),
-      tenantId: workspace.tenantId,
-      workspaceId: workspace.workspaceId,
-      importJobId: completedImportJob.importJobId,
-      releaseLabel: `${sourcePackage.fileName} import`,
-      runtimeSnapshot: importResolution.runtimeSnapshot,
-      status: "staged",
-      createdAt: timestamp,
-      activatedAt: null
-    };
-
-    const retrySourcePackage = await persistImportOutcome(completedImportJob, {
-      ...sourcePackage,
-      status: "accepted"
-    }, stagedContentRelease, {
-      tenantId: workspace.tenantId,
-      workspaceId: workspace.workspaceId,
-      eventType: "import_job_completed",
-      subjectType: "import_job",
-      subjectId: completedImportJob.importJobId,
-      summary: `Import completed for '${sourcePackage.fileName}'.`,
-      details: {
-        sourcePackageId: sourcePackage.sourcePackageId,
-        contentReleaseId: stagedContentRelease.contentReleaseId,
-        participantRosterImport: participantRosterImport ?? null,
-        acceptedZipEntryPaths:
-          importResolution.acceptedZipEntryPaths ?? null,
-        diagnostics: completedImportJob.diagnostics
+    } catch (error) {
+      if (reservationRequested) {
+        await repository.mutateSourcePackageImport({ kind: "cancel", attempt });
       }
-    });
-
-    return {
-      importJob: completedImportJob,
-      stagedContentRelease,
-      ...(retrySourcePackage ? { retrySourcePackage } : {}),
-      ...(participantRosterImport ? { participantRosterImport } : {})
-    };
+      throw error;
+    }
   };
 
   const currentSystemCheckFiles = (sources: SourcePackage[], events: WorkspaceActivityEvent[]) => {
@@ -33182,23 +33170,8 @@ export const createFirstSliceServices = (
           input.tenantKey,
           input.workspaceKey
         );
-        // Read retry history before the source so an intervening correction
-        // cannot make an older source read look current, even if its bytes match.
-        const retryEvents = await repository.listWorkspaceActivityEventsByWorkspace(
-          workspace.tenantId, workspace.workspaceId, ["source_package_import_retried"]
-        );
-        const sourcePackage = await requireSourcePackage(repository, input.sourcePackageId);
-
-        if (
-          sourcePackage.tenantId !== workspace.tenantId ||
-          sourcePackage.workspaceId !== workspace.workspaceId
-        ) {
-          throw new FirstSliceError(
-            409,
-            "source_package_workspace_mismatch",
-            `Source package '${input.sourcePackageId}' does not belong to workspace '${input.workspaceKey}'.`
-          );
-        }
+        const draft = await readSourcePackageImportDraft(workspace, input.sourcePackageId);
+        const sourcePackage = draft.source;
         if (sourcePackage.status === "accepted") {
           throw new FirstSliceError(
             409,
@@ -33241,49 +33214,23 @@ export const createFirstSliceServices = (
           sourcePackage: updatedSourcePackage,
           excludedSourcePackageIds: [sourcePackage.sourcePackageId]
         });
-        const attempt: SourcePackageRetryAttempt = {
-          source: sourcePackage,
-          job: {
-            importJobId: idGenerator(),
-            tenantId: workspace.tenantId,
-            workspaceId: workspace.workspaceId,
-            sourcePackageId: sourcePackage.sourcePackageId,
-            status: "running",
-            createdAt: now(),
-            finishedAt: null,
-            diagnostics: [createImportDiagnostic(
-              sourcePackageRetryReservationCode, "Import retry in progress.", "warning"
-            )]
-          },
-          expectedRetryEventIds: retryEvents
-            .filter(event => event.subjectId === sourcePackage.sourcePackageId)
-            .map(event => event.activityEventId)
-        };
-
-        const reservation = { requested: false };
-        try {
-          const result = await createImportJobWithRelease({
-            tenantKey: input.tenantKey,
-            workspaceKey: input.workspaceKey,
-            sourcePackageId: updatedSourcePackage.sourcePackageId
-          }, { retry: { attempt, correctedSource: updatedSourcePackage, reservation } });
-          if (!result.retrySourcePackage) {
-            throw new Error("Source package retry completed without its committed source.");
-          }
-          return {
-            sourcePackage: result.retrySourcePackage,
-            importJob: result.importJob,
-            stagedContentRelease: result.stagedContentRelease,
-            ...(result.participantRosterImport
-              ? { participantRosterImport: result.participantRosterImport }
-              : {})
-          };
-        } catch (error) {
-          if (reservation.requested) {
-            await repository.mutateSourcePackageRetry({ kind: "cancel", attempt });
-          }
-          throw error;
+        const attempt = startSourcePackageImport(draft, "retry");
+        const result = await createImportJobWithRelease({
+          tenantKey: input.tenantKey,
+          workspaceKey: input.workspaceKey,
+          sourcePackageId: updatedSourcePackage.sourcePackageId
+        }, { retry: { workspace, attempt, correctedSource: updatedSourcePackage } });
+        if (!result.retrySourcePackage) {
+          throw new Error("Source package retry completed without its committed source.");
         }
+        return {
+          sourcePackage: result.retrySourcePackage,
+          importJob: result.importJob,
+          stagedContentRelease: result.stagedContentRelease,
+          ...(result.participantRosterImport
+            ? { participantRosterImport: result.participantRosterImport }
+            : {})
+        };
       },
       replaceSourcePackage: input => replaceSourcePackageInternal(input),
       uploadWorkspaceFile,

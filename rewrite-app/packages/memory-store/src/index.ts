@@ -62,7 +62,8 @@ import {
   prepareParticipantRunCommandApplication,
   matchesParticipantRunCommandScope,
   type ParticipantPresence,
-  prepareSourcePackageRetryMutation,
+  prepareSourcePackageImportMutation,
+  sourcePackageImportActivityIds,
   type FirstSliceRepository,
   type ParticipantAccessCredential
 } from "@testcenter-rewrite-app/application";
@@ -556,7 +557,7 @@ export const createInMemoryFirstSliceRepository = (): FirstSliceRepository => {
       state.sourcePackages.set(sourcePackage.sourcePackageId, sourcePackage);
       refreshOriginalWorkspaceContentCollection(state,sourcePackage,projectOriginalWorkspaceFile);
     },
-    async mutateSourcePackageRetry(mutation) {
+    async mutateSourcePackageImport(mutation) {
       const { source, job } = mutation.attempt;
       const scoped = (value: { tenantId: string; workspaceId: string }) =>
         value.tenantId === source.tenantId && value.workspaceId === source.workspaceId;
@@ -567,12 +568,10 @@ export const createInMemoryFirstSliceRepository = (): FirstSliceRepository => {
       const jobs = Array.from(state.importJobs.values()).filter(candidate =>
         scoped(candidate) && candidate.sourcePackageId === source.sourcePackageId);
       const events = Array.from(state.workspaceActivityEvents.values()).filter(scoped);
-      const retryEventIds = events.filter(event =>
-        event.eventType === "source_package_import_retried" && event.subjectId === source.sourcePackageId)
-        .map(event => event.activityEventId);
+      const importActivityIds = sourcePackageImportActivityIds(source.sourcePackageId, events);
       const expectedDependency = mutation.kind === "complete" ? mutation.reservedDependencySource : undefined;
       const currentDependency = expectedDependency ? state.sourcePackages.get(expectedDependency.sourcePackageId) ?? null : null;
-      const prepared = prepareSourcePackageRetryMutation(mutation, current, jobs, retryEventIds, currentDependency);
+      const prepared = prepareSourcePackageImportMutation(mutation, current, jobs, importActivityIds, currentDependency);
       if (!prepared) return false;
 
       const occupiedJob = state.importJobs.get(job.importJobId);

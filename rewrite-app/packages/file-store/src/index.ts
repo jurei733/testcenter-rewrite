@@ -78,7 +78,8 @@ import {
   prepareParticipantRunCommandApplication,
   matchesParticipantRunCommandScope,
   type ParticipantPresence,
-  prepareSourcePackageRetryMutation,
+  prepareSourcePackageImportMutation,
+  sourcePackageImportActivityIds,
   type FirstSliceRepository,
   type ParticipantAccessCredential
 } from "@testcenter-rewrite-app/application";
@@ -1339,7 +1340,7 @@ const createFileRepository = (
         refreshOriginalWorkspaceContentCollection(state,sourcePackage,projectOriginalWorkspaceFile);
       });
     },
-    async mutateSourcePackageRetry(mutation) {
+    async mutateSourcePackageImport(mutation) {
       return mutate(state => {
         const { source, job } = mutation.attempt;
         const scoped = (value: { tenantId: string; workspaceId: string }) =>
@@ -1351,12 +1352,10 @@ const createFileRepository = (
         const jobs = Object.values(state.importJobs).filter(candidate =>
           scoped(candidate) && candidate.sourcePackageId === source.sourcePackageId);
         const events = Object.values(state.workspaceActivityEvents).filter(scoped);
-        const retryEventIds = events.filter(event =>
-          event.eventType === "source_package_import_retried" && event.subjectId === source.sourcePackageId)
-          .map(event => event.activityEventId);
+        const importActivityIds = sourcePackageImportActivityIds(source.sourcePackageId, events);
         const expectedDependency = mutation.kind === "complete" ? mutation.reservedDependencySource : undefined;
         const currentDependency = expectedDependency ? state.sourcePackages[expectedDependency.sourcePackageId] ?? null : null;
-        const prepared = prepareSourcePackageRetryMutation(mutation, current, jobs, retryEventIds, currentDependency);
+        const prepared = prepareSourcePackageImportMutation(mutation, current, jobs, importActivityIds, currentDependency);
         if (!prepared) return false;
 
         const occupiedJob = state.importJobs[job.importJobId];

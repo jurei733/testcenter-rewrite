@@ -66,7 +66,9 @@ import {
   acknowledgeParticipantRunCommand,
   prepareParticipantRunCommandApplication,
   type ParticipantPresence,
-  prepareSourcePackageRetryMutation,
+  prepareSourcePackageImportMutation,
+  sourcePackageImportActivityIds,
+  sourcePackageImportActivityTypes,
   type FirstSliceRepository
 } from "@testcenter-rewrite-app/application";
 import type {
@@ -2881,7 +2883,7 @@ const createRepositoryFromPool = (pool: Pool): FirstSliceRepository => {
         }
       );
     },
-    async mutateSourcePackageRetry(mutation) {
+    async mutateSourcePackageImport(mutation) {
       const { source, job } = mutation.attempt;
       return withWorkspaceMutationLock(source.tenantId, source.workspaceId, async client => {
         const sourceScope = [source.tenantId, source.workspaceId, source.sourcePackageId] as const;
@@ -2889,13 +2891,15 @@ const createRepositoryFromPool = (pool: Pool): FirstSliceRepository => {
         if (!current) return false;
         const jobs = (await client.query(`SELECT * FROM import_jobs WHERE tenant_id = $1 AND workspace_id = $2 AND source_package_id = $3`, [...sourceScope])).rows
           .map(row => mapImportJob(row)!);
-        const retryEventIds = (await client.query(`SELECT activity_event_id FROM workspace_activity_events
-           WHERE tenant_id = $1 AND workspace_id = $2 AND subject_id = $3 AND event_type = 'source_package_import_retried'`, [...sourceScope])).rows
-          .map(row => String(row.activity_event_id));
+        const importActivity = (await client.query(`SELECT * FROM workspace_activity_events
+           WHERE tenant_id = $1 AND workspace_id = $2 AND event_type = ANY($3::text[])`,
+          [source.tenantId, source.workspaceId, sourcePackageImportActivityTypes])).rows
+          .map(row => mapWorkspaceActivityEvent(row)!);
+        const importActivityIds = sourcePackageImportActivityIds(source.sourcePackageId, importActivity);
         const expectedDependency = mutation.kind === "complete" ? mutation.reservedDependencySource : undefined;
         const currentDependency = expectedDependency ? mapSourcePackage((await client.query(`SELECT * FROM source_packages
             WHERE source_package_id = $1 FOR UPDATE`, [expectedDependency.sourcePackageId])).rows[0]) : null;
-        const prepared = prepareSourcePackageRetryMutation(mutation, current, jobs, retryEventIds, currentDependency);
+        const prepared = prepareSourcePackageImportMutation(mutation, current, jobs, importActivityIds, currentDependency);
         if (!prepared) return false;
 
         const removeReservations = async () => {

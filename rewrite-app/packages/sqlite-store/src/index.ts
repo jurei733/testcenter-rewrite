@@ -70,7 +70,9 @@ import {
   acknowledgeParticipantRunCommand,
   prepareParticipantRunCommandApplication,
   type ParticipantPresence,
-  prepareSourcePackageRetryMutation,
+  prepareSourcePackageImportMutation,
+  sourcePackageImportActivityIds,
+  sourcePackageImportActivityTypes,
   type FirstSliceRepository
 } from "@testcenter-rewrite-app/application";
 import type {
@@ -3024,7 +3026,7 @@ export const createSqliteFirstSliceStorage = (
       refreshOriginalWorkspaceContentType(database, {source:mapSourcePackage,event:mapWorkspaceActivityEvent}, sourcePackage.tenantId, sourcePackage.workspaceId);
       database.exec("COMMIT");}catch(error){rollbackAfterFailure(database,error);}
     },
-    async mutateSourcePackageRetry(mutation) {
+    async mutateSourcePackageImport(mutation) {
       const { source, job } = mutation.attempt;
       database.exec("BEGIN IMMEDIATE");
       try {
@@ -3034,13 +3036,16 @@ export const createSqliteFirstSliceStorage = (
           if (!current) return false;
           const jobs = (database.prepare(`SELECT * FROM import_jobs WHERE tenant_id = ? AND workspace_id = ? AND source_package_id = ?`).all(...sourceScope) as Record<string, unknown>[])
             .map(row => mapImportJob(row)!);
-          const retryEventIds = (database.prepare(`SELECT activity_event_id FROM workspace_activity_events
-             WHERE tenant_id = ? AND workspace_id = ? AND subject_id = ? AND event_type = 'source_package_import_retried'`).all(...sourceScope) as Record<string, unknown>[])
-            .map(row => String(row.activity_event_id));
+          const eventTypes = sourcePackageImportActivityTypes.map(() => "?").join(", ");
+          const importActivity = (database.prepare(`SELECT * FROM workspace_activity_events
+             WHERE tenant_id = ? AND workspace_id = ? AND event_type IN (${eventTypes})`)
+            .all(source.tenantId, source.workspaceId, ...sourcePackageImportActivityTypes) as Record<string, unknown>[])
+            .map(row => mapWorkspaceActivityEvent(row)!);
+          const importActivityIds = sourcePackageImportActivityIds(source.sourcePackageId, importActivity);
           const expectedDependency = mutation.kind === "complete" ? mutation.reservedDependencySource : undefined;
           const currentDependency = expectedDependency ? mapSourcePackage(database.prepare(`SELECT * FROM source_packages WHERE source_package_id = ?`)
               .get(expectedDependency.sourcePackageId) as Record<string, unknown> | undefined) : null;
-          const prepared = prepareSourcePackageRetryMutation(mutation, current, jobs, retryEventIds, currentDependency);
+          const prepared = prepareSourcePackageImportMutation(mutation, current, jobs, importActivityIds, currentDependency);
           if (!prepared) return false;
 
           const removeReservations = () => {

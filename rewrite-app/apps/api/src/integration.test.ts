@@ -776,7 +776,8 @@ const closeServer = async (
 };
 
 const createIsolatedServer = async (
-  environment: Record<string, string>
+  environment: Record<string, string>,
+  options?: Parameters<typeof createProductionApiServer>[0]
 ): Promise<{
   server: Awaited<ReturnType<typeof createProductionApiServer>>;
   baseUrl: string;
@@ -796,7 +797,7 @@ const createIsolatedServer = async (
     for (const [key, value] of Object.entries(environment)) {
       process.env[key] = value;
     }
-    const isolatedServer = await createProductionApiServer();
+    const isolatedServer = await createProductionApiServer(options);
     await new Promise<void>(resolve => {
       isolatedServer.listen(0, "127.0.0.1", () => resolve());
     });
@@ -13646,6 +13647,216 @@ test("competing source-package corrections keep one consistent import history", 
       }
     });
   }
+});
+
+test("ordinary imports and source-package corrections commit against the same draft", { timeout: 20_000 }, async t => {
+  let pauseSourceRead: ((id: string) => Promise<void>) | undefined;
+  const { server, baseUrl } = await createIsolatedServer({}, {
+    decorateRepository: repository => ({
+      ...repository,
+      async getSourcePackageById(id) {
+        const source = await repository.getSourcePackageById(id);
+        await pauseSourceRead?.(id);
+        return source;
+      }
+    })
+  });
+  t.after(() => closeServer(server));
+  const post = <T>(url: string, body: unknown) => requestJsonAt<T>(baseUrl, url, { method: "POST", body });
+  const get = async <T>(url: string) => {
+    const response = await requestJsonAt<T>(baseUrl, url);
+    assert.equal(response.status, 200);
+    return response.body;
+  };
+  const tenantKey = "f29-mixed-imports";
+  const workspacesUrl = `/api/v1/tenants/${tenantKey}/workspaces`;
+  assert.equal((await post("/api/v1/platform/tenants", { tenantKey, displayName: tenantKey })).status, 201);
+  const invalidDocument = '{"booklets":[]}';
+  const correctedDocument = { booklets: [{
+    bookletKey: "fixed-booklet", title: "Corrected booklet",
+    units: [{ unitKey: "fixed-unit", title: "Corrected unit" }]
+  }] };
+  const signal = () => {
+    let resolve!: () => void;
+    const promise = new Promise<void>(done => { resolve = done; });
+    return { promise, resolve };
+  };
+  const race = async <A, B>(sourcePackageId: string, first: () => Promise<A>, second: () => Promise<B>) => {
+    const gate = () => ({ read: signal(), resume: signal() });
+    const firstRead = gate();
+    const secondRead = gate();
+    const reads = [firstRead, secondRead];
+    pauseSourceRead = async id => {
+      const current = id === sourcePackageId ? reads.shift() : undefined;
+      if (current) {
+        current.read.resolve();
+        await current.resume.promise;
+      }
+    };
+    const firstRequest = first();
+    let secondRequest: Promise<B> | undefined;
+    try {
+      assert.equal(await Promise.race([firstRead.read.promise, firstRequest]), undefined);
+      secondRequest = second();
+      assert.equal(await Promise.race([secondRead.read.promise, secondRequest]), undefined);
+      firstRead.resume.resolve();
+      const winner = await firstRequest;
+      secondRead.resume.resolve();
+      return [winner, await secondRequest] as const;
+    } finally {
+      pauseSourceRead = undefined;
+      firstRead.resume.resolve();
+      secondRead.resume.resolve();
+      await Promise.allSettled([firstRequest, secondRequest]);
+    }
+  };
+
+  for (const first of ["correction", "ordinary"] as const) {
+    await t.test(`${first} writes first`, async () => {
+      const workspaceUrl = `${workspacesUrl}/${first}`;
+      assert.equal((await post(workspacesUrl, { workspaceKey: first, displayName: first })).status, 201);
+      const importUrl = `${workspaceUrl}/import-jobs`;
+      const releasesUrl = `${workspaceUrl}/content-releases`;
+      const upload = await post<CreateSourcePackageResponse>(`${workspaceUrl}/source-packages`, {
+        fileName: "original.json", mediaType: "application/json", sourceDocument: invalidDocument
+      });
+      assert.equal(upload.status, 201);
+      const sourcePackageId = upload.body.sourcePackage.sourcePackageId;
+      const sourceUrl = `${workspaceUrl}/source-packages/${sourcePackageId}`;
+      const ordinary = () => post<CreateImportJobResponse & { error?: string }>(importUrl, { sourcePackageId });
+      const correction = () => post<RetrySourcePackageImportResponse & { error?: string }>(`${sourceUrl}/retry-import`, {
+        fileName: "corrected.json", sourceDocument: correctedDocument
+      });
+      const original = await ordinary();
+      assert.equal(original.status, 201);
+      assert.equal(original.body.importJob.status, "failed");
+      assert.equal(original.body.importJob.diagnostics[0]?.code, "source_document_runtime_structure_invalid");
+      const originalJobUrl = `${importUrl}/${original.body.importJob.importJobId}`;
+
+      let corrected: RetrySourcePackageImportResponse;
+      const failedJobs = [original.body.importJob];
+      if (first === "correction") {
+        const [winner, stale] = await race(sourcePackageId, correction, ordinary);
+        assert.equal(stale.status, 409);
+        assert.equal(stale.body.error, "source_package_import_conflict");
+        assert.equal(winner.status, 200);
+        corrected = winner.body;
+      } else {
+        const [winner, stale] = await race(sourcePackageId, ordinary, correction);
+        assert.equal(stale.status, 409);
+        assert.equal(stale.body.error, "source_package_retry_not_allowed");
+        assert.equal(winner.status, 201);
+        assert.equal(winner.body.importJob.status, "failed");
+        assert.deepEqual(winner.body.importJob.diagnostics, original.body.importJob.diagnostics);
+        assert.equal(winner.body.stagedContentRelease, null);
+        failedJobs.push(winner.body.importJob);
+        assert.deepEqual((await get<ListContentReleasesResponse>(releasesUrl)).items, []);
+        const fresh = await correction();
+        assert.equal(fresh.status, 200);
+        corrected = fresh.body;
+      }
+
+      assert.equal(corrected.importJob.status, "completed");
+      const release = corrected.stagedContentRelease;
+      assert.ok(release);
+      assert.equal(release.status, "staged");
+      assert.equal(release.activatedAt, null);
+      const [source, jobs, releases, earlier, detail, activity] = await Promise.all([
+        get<GetSourcePackageResponse>(sourceUrl), get<ListImportJobsResponse>(importUrl),
+        get<ListContentReleasesResponse>(releasesUrl), get<GetImportJobResponse>(originalJobUrl),
+        get<GetContentReleaseResponse>(`${releasesUrl}/${release.contentReleaseId}`),
+        get<ListWorkspaceActivityEventsResponse>(`${workspaceUrl}/activity-events`)
+      ]);
+      const storedSource = source.sourcePackageDetail.sourcePackage;
+      assert.deepEqual(storedSource, corrected.sourcePackage);
+      assert.equal(storedSource.status, "accepted");
+      assert.equal(storedSource.fileName, "corrected.json");
+      assert.deepEqual(JSON.parse(storedSource.sourceDocument!), correctedDocument);
+      assert.deepEqual(jobs.items.map(item => item.importJob.importJobId).sort(),
+        [...failedJobs, corrected.importJob].map(job => job.importJobId).sort());
+      assert.deepEqual(earlier.importJobDetail.importJob, original.body.importJob);
+      assert.equal(earlier.importJobDetail.contentRelease, null);
+      assert.deepEqual(releases.items.map(item => item.contentRelease.contentReleaseId), [release.contentReleaseId]);
+      assert.deepEqual(detail.contentReleaseDetail.importJob, corrected.importJob);
+      assert.deepEqual(detail.contentReleaseDetail.sourcePackage, storedSource);
+      assert.deepEqual(detail.contentReleaseDetail.contentRelease, release);
+      const booklet = detail.contentReleaseDetail.contentRelease.runtimeSnapshot.bookletEntries[0];
+      assert.equal(booklet?.bookletKey, "fixed-booklet");
+      assert.equal(booklet?.displayLabel, "Corrected booklet");
+      assert.deepEqual(booklet?.unitEntries.map(unit => unit.unitKey), ["fixed-unit"]);
+      const events = activity.items.map(item => item.activityEvent);
+      assert.equal(events.filter(event => event.eventType === "source_package_import_retried").length, 1);
+      assert.equal(events.filter(event => event.eventType === "import_job_failed").length, failedJobs.length);
+      assert.equal(events.filter(event => event.eventType === "import_job_completed").length, 1);
+
+      const reimport = await ordinary();
+      assert.equal(reimport.status, 201);
+      assert.equal(reimport.body.importJob.status, "completed");
+      assert.notEqual(reimport.body.stagedContentRelease?.contentReleaseId, release.contentReleaseId);
+      assert.deepEqual(reimport.body.stagedContentRelease?.runtimeSnapshot, release.runtimeSnapshot);
+      assert.equal((await correction()).status, 409);
+    });
+  }
+
+  await t.test("ordinary dependency and roster import writes first", async () => {
+    const workspaceKey = "dependencies";
+    const workspaceUrl = `${workspacesUrl}/${workspaceKey}`;
+    assert.equal((await post(workspacesUrl, { workspaceKey, displayName: workspaceKey })).status, 201);
+    const upload = async (fileName: string, mediaType: string, sourceDocument: unknown) => {
+      const result = await post<CreateSourcePackageResponse>(`${workspaceUrl}/source-packages`, {
+        fileName, mediaType, sourceDocument
+      });
+      assert.equal(result.status, 201);
+      return result.body.sourcePackage;
+    };
+    const unit = await upload("MixedUnit.xml", "application/xml",
+      "<Unit><Metadata><Id>MIXED.UNIT</Id><Label>Mixed unit</Label></Metadata>" +
+      "<Definition>Synthetic definition</Definition></Unit>");
+    const booklet = await upload("MixedBooklet.xml", "application/xml",
+      "<Booklet><Metadata><Id>MIXED.BOOKLET</Id><Label>Mixed booklet</Label></Metadata>" +
+      '<Units><Unit id="MIXED.UNIT" label="Mixed unit" /></Units></Booklet>');
+    const roster = (name: string) => ({
+      metadata: { description: "Mixed import roster" },
+      groups: [{
+        id: "mixed-group", label: "Mixed group",
+        logins: [{ name, mode: "run-hot-return", booklets: [{ id: "MIXED.BOOKLET", codes: "mixed-code" }] }]
+      }]
+    });
+    const root = await upload("Testtakers-mixed.json", "application/json", roster("ordinary-login"));
+    const sourceUrl = `${workspaceUrl}/source-packages/${root.sourcePackageId}`;
+    const importUrl = `${workspaceUrl}/import-jobs`;
+    const [ordinary, staleCorrection] = await race(root.sourcePackageId,
+      () => post<CreateImportJobResponse>(importUrl, { sourcePackageId: root.sourcePackageId }),
+      () => post<{ error: string }>(`${sourceUrl}/retry-import`, { sourceDocument: roster("correction-login") }));
+    assert.equal(ordinary.status, 201);
+    assert.equal(ordinary.body.importJob.status, "completed", JSON.stringify(ordinary.body.importJob.diagnostics));
+    assert.equal(staleCorrection.status, 409);
+    assert.equal(staleCorrection.body.error, "source_package_retry_not_allowed");
+    assert.equal(ordinary.body.participantRosterImport?.importedCount, 1);
+    const snapshotId = ordinary.body.importJob.sourcePackageId;
+    assert.notEqual(snapshotId, root.sourcePackageId);
+    const [storedRoot, jobs, releases, entries, activity] = await Promise.all([
+      get<GetSourcePackageResponse>(sourceUrl), get<ListImportJobsResponse>(importUrl),
+      get<ListContentReleasesResponse>(`${workspaceUrl}/content-releases`),
+      get<{ items: Array<{ loginKey: string }> }>(`${workspaceUrl}/participant-roster`),
+      get<ListWorkspaceActivityEventsResponse>(`${workspaceUrl}/activity-events`)
+    ]);
+    assert.deepEqual(storedRoot.sourcePackageDetail.sourcePackage, root);
+    assert.deepEqual(entries.items.map(entry => entry.loginKey), ["ordinary-login"]);
+    assert.deepEqual(jobs.items.map(item => item.importJob), [ordinary.body.importJob]);
+    assert.deepEqual(releases.items.map(item => [item.contentRelease.status, item.sourcePackage?.sourcePackageId]),
+      [["staged", snapshotId]]);
+    assert.deepEqual(ordinary.body.stagedContentRelease?.runtimeSnapshot.bookletEntries.map(entry => entry.bookletKey),
+      ["MIXED.BOOKLET"]);
+    const events = activity.items.map(item => item.activityEvent);
+    const assemblies = events.filter(event => event.eventType === "source_package_assembled");
+    assert.deepEqual(assemblies.map(event => event.subjectId), [snapshotId]);
+    const members = assemblies[0]?.details.sourcePackages as Array<{ sourcePackageId: string }>;
+    assert.deepEqual(members.map(member => member.sourcePackageId).sort(),
+      [root.sourcePackageId, booklet.sourcePackageId, unit.sourcePackageId].sort());
+    const rosterEvents = events.filter(event => event.eventType === "participant_roster_imported");
+    assert.deepEqual(rosterEvents.map(event => event.details.importJobId), [ordinary.body.importJob.importJobId]);
+  });
 });
 
 test("competing source-package corrections keep an immutable dependency and roster origin", async () => {

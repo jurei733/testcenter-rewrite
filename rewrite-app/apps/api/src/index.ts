@@ -632,7 +632,7 @@ const createRepositoryFromEnvironment = async () => {
   };
 };
 
-const createApiRuntime = async () => {
+const createApiRuntime = async (options: ProductionApiServerOptions = {}) => {
   const requestLifecycle = createRequestLifecycle();
   const store = resolveStoreKind();
   const configuredPort = parsePortEnvironmentValue("PORT", 4310);
@@ -824,7 +824,7 @@ const createApiRuntime = async () => {
       )
     : undefined;
   const repositoryConfig = await createRepositoryFromEnvironment();
-  const repository = repositoryConfig.repository;
+  const repository = options.decorateRepository?.(repositoryConfig.repository) ?? repositoryConfig.repository;
   const proofOfWork = new ProofOfWorkManager(repository, {
     enabledScopes: proofOfWorkEnabledScopes,
     maxNumber: proofOfWorkMaxNumber,
@@ -4709,7 +4709,10 @@ const streamMonitorEvents = async (input: {
   pollHandle.unref();
 };
 
-type ProductionApiServerOptions = {originalSessionErrorId?: () => string};
+type ProductionApiServerOptions = {
+  originalSessionErrorId?: () => string;
+  decorateRepository?: (repository: FirstSliceRepository) => FirstSliceRepository;
+};
 
 const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntime>>, broadcaster?:NativeBroadcaster, options: ProductionApiServerOptions = {}) =>
   runtime.requestLifecycle.wrap(async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
@@ -10090,7 +10093,7 @@ const createNativeBroadcaster=(runtime:Awaited<ReturnType<typeof createApiRuntim
 
 export const createProductionApiServer = async (options: ProductionApiServerOptions = {}) =>
   {
-    const runtime = await createApiRuntime();
+    const runtime = await createApiRuntime(options);
     const broadcaster=createNativeBroadcaster(runtime);
     const server = createServer(createRequestHandler(runtime,broadcaster,options));broadcaster?.attach(server);
     applyHttpServerTimeouts(server, runtime);
