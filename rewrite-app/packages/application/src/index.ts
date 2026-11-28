@@ -1914,6 +1914,7 @@ export type FirstSliceDependencies = {
 type XmlValidationContext = {
   profile: XmlSchemaProfile;
   validateSchema?: OriginalXmlSchemaValidator;
+  includeSyntaxDetails?: boolean;
 };
 
 const ADMIN_SESSION_TTL_MS = 12 * 60 * 60 * 1_000;
@@ -11537,28 +11538,31 @@ const validateTestcenterXmlSourceDocument = (
     ];
   }
 
-  const parserErrors: string[] = [];
+  let parserError: { message: string; level?: string } | undefined;
   let document: XmlDocument | null = null;
   try {
     document = new DOMParser({
       onError(level, message) {
         if (!isXmlReplacementCharacterWarning(level, message)) {
-          parserErrors.push(`${level}: ${message}`);
+          parserError ??= { level, message };
         }
       }
     }).parseFromString(sourceDocument, "application/xml");
   } catch (error) {
-    parserErrors.push(error instanceof Error ? error.message : String(error));
+    parserError ??= { message: error instanceof Error ? error.message : String(error) };
   }
 
-  if (parserErrors.length > 0 || !document?.documentElement) {
+  if (parserError || !document?.documentElement) {
+    let detail: string | undefined;
+    if (parserError && context.includeSyntaxDetails) {
+      detail = parserError.message.replace(/\s+/g, " ").trim().slice(0, 240);
+    } else if (parserError && context.profile === "legacy-compatibility") {
+      detail = parserError.level ? `${parserError.level}: ${parserError.message}` : parserError.message;
+    }
     return [
       createImportDiagnostic(
         "source_document_xml_malformed",
-        `Source package '${sourceFileName}' contained malformed XML${
-          context.profile === "legacy-compatibility" && parserErrors[0]
-            ? `: ${parserErrors[0]}` : "."
-        }`
+        `Source package '${sourceFileName}' contained malformed XML${detail ? `: ${detail}` : "."}`
       )
     ];
   }
@@ -27988,7 +27992,7 @@ export const createFirstSliceServices = (
     return{sourceFileNames:rosterDocuments.map(row=>row.sourceFileName),importedCount:imported.importedCount,updatedCount:imported.updatedCount,
       operationalLoginCandidateCount:imported.operationalLoginCandidates.length};
   };
-  const validateWorkspaceFile = (source: SourcePackage) => {
+  const validateWorkspaceFile = (source: SourcePackage, context = xmlValidationContext) => {
     const decoded = decodePersistedSourceDocument(source);
     if (source.sourceDocument === null || !decoded) throw new FirstSliceError(400,
       'workspace_file_document_invalid', 'A workspace file requires actual source bytes.');
@@ -28001,7 +28005,7 @@ export const createFirstSliceServices = (
     if (/\.xml$/i.test(source.fileName)) {
       const diagnostics = [
         ...(/^data:/i.test(source.sourceDocument) ? validateXmlEncoding(decoded.bytes,file.sourceText ?? '',source.fileName,decoded.mediaType) : []),
-        ...validateTestcenterXmlSourceDocument(file.sourceText ?? '',source.fileName,xmlValidationContext)
+        ...validateTestcenterXmlSourceDocument(file.sourceText ?? '',source.fileName,context)
       ];
       if (diagnostics.some(value=>value.severity==='error') || file.fileType==='Resource' || file.fileType==='Package') {
         throw new FirstSliceError(400,'workspace_file_validation_failed',
@@ -28034,7 +28038,7 @@ export const createFirstSliceServices = (
     safe:isSafeRelativeArchivePath,normalize:normalizeZipEntryPath});
   type WorkspaceUploadScope = {tenantKey:string; workspaceKey:string};
   type WorkspaceUploadMember = {entryName:string; fileName:string; bytes:Uint8Array; archiveOrigin?:WorkspaceArchiveOrigin};
-  type WorkspaceUploadOptions = {archiveOrigin?:WorkspaceArchiveOrigin; authority?:OriginalWorkspaceWriteAuthority; deferAvailability?:boolean};
+  type WorkspaceUploadOptions = {archiveOrigin?:WorkspaceArchiveOrigin; authority?:OriginalWorkspaceWriteAuthority; deferAvailability?:boolean; includeXmlSyntaxDetails?:boolean};
   const encodedWorkspaceDocument = (bytes:Uint8Array, mediaType:string) =>
     'data:'+mediaType+';base64,'+Buffer.from(bytes.buffer,bytes.byteOffset,bytes.byteLength).toString('base64');
   const archiveInput = (workspace:Workspace,fileName:string,mediaType:string,sourceDocument:string):SourcePackage => ({
@@ -28100,10 +28104,11 @@ export const createFirstSliceServices = (
     for(const member of candidates){
       const unused=(member.order===1&&!supersededUnitMembers.has(member.index))||member.order===2||
         (member.order===0&&finalResourceCandidate.get(member.identifier)===member&&!usedResourceIds.has(member.identifier));
-      const validationReport=readWorkspaceFileReport(member.projected,{unused,...(/\.itcr\.zip$/i.test(member.fileName)?{archiveEntries:readZipEntries(Buffer.from(member.bytes.buffer,member.bytes.byteOffset,member.bytes.byteLength),10_000)?.length}:{})});
+      const readValidationReport=()=>readWorkspaceFileReport(member.projected,{unused,...(/\.itcr\.zip$/i.test(member.fileName)?{archiveEntries:readZipEntries(Buffer.from(member.bytes.buffer,member.bytes.byteOffset,member.bytes.byteLength),10_000)?.length}:{})});
       try{
         const result=await uploadPhysicalWorkspaceFile({...scope,fileName:member.fileName,mediaType:member.mediaType,sourceDocument:member.sourceDocument},
-          {archiveOrigin:member.archiveOrigin, authority, deferAvailability:true});
+          {archiveOrigin:member.archiveOrigin, authority, deferAvailability:true, includeXmlSyntaxDetails:true});
+        const validationReport=readValidationReport();
         const failed=result.importJob?.status==='failed';
         const messages=result.importJob?.diagnostics.filter(d=>d.severity==='error').map(d=>d.message)??[];
         const status=failed?'rejected':result.replacedSourcePackageId?'replaced':'imported';
@@ -28118,6 +28123,10 @@ export const createFirstSliceServices = (
         // optimistic-concurrency failures remain request failures.
         if(!(error instanceof FirstSliceError)||![400,409,413,422].includes(error.statusCode)||
           ['workspace_file_upload_conflict','workspace_file_roster_conflict','source_package_replacement_conflict','workspace_file_replacement_conflict','original_workspace_file_mutation_blocked'].includes(error.errorCode))throw error;
+        const malformedXml=error.errorCode==='workspace_file_validation_failed'
+          && (error.details as {diagnostics?:ImportJobDiagnostic[]}|undefined)?.diagnostics?.some(
+            diagnostic=>diagnostic.code==='source_document_xml_malformed');
+        const validationReport=malformedXml?{}:readValidationReport();
         const diagnostics=workspaceFileReportErrors(member.projected,error);
         if(error.errorCode==='workspace_file_identifier_duplicate'){
           const id=error.details&&typeof error.details==='object'&&'conflictingSourcePackageId'in error.details?error.details.conflictingSourcePackageId:null;
@@ -28188,7 +28197,7 @@ export const createFirstSliceServices = (
     return{report:entries.length?report:[] as [],containsErrors:publicationFailed||entries.some(entry=>entry.status==='rejected')};
   };
   const uploadPhysicalWorkspaceFile = async (input: Parameters<ContentIntakePort['uploadWorkspaceFile']>[0], options:WorkspaceUploadOptions={}): Promise<SingleWorkspaceFileUploadResult> => {
-    const {archiveOrigin,authority,deferAvailability}=options;
+    const {archiveOrigin,authority,deferAvailability,includeXmlSyntaxDetails}=options;
     const workspace = await requireWorkspace(repository,input.tenantKey,input.workspaceKey);
     assertWorkspaceUploadName(input.fileName);
     if (typeof input.sourceDocument!=='string') throw new FirstSliceError(400,
@@ -28197,7 +28206,8 @@ export const createFirstSliceServices = (
       fileName:input.fileName,mediaType:normalizeSourcePackageText(input.mediaType,'mediaType','source_package_media_type_required'),
       sourceDocument:input.sourceDocument,contentStructure:null,status:'uploaded',uploadedAt:now()};
     if(archiveOrigin&&/\.zip$/i.test(input.fileName)&&!/\.itcr\.zip$/i.test(input.fileName))sourcePackage.fileName='Resource/'+input.fileName;
-    const file = validateWorkspaceFile(sourcePackage);
+    const file = validateWorkspaceFile(sourcePackage,includeXmlSyntaxDetails
+      ? {...xmlValidationContext,includeSyntaxDetails:true} : xmlValidationContext);
     // Type folders let a Unit and Booklet share their original basename.
     sourcePackage.fileName = file.fileType+'/'+input.fileName;
     if (/\.xml$/i.test(input.fileName)) sourcePackage.mediaType='application/xml';

@@ -315,6 +315,28 @@ for(const kind of kinds)test(kind+': complete protected file catalog preserves b
       assert.equal(await send([['bad.bin',raw,'other']],400),'No Upload File in fileforvo');
       await send([['not-a-zip.zip',raw],...good],400);
       assert.equal((await api(scoped+'/files')).totalCount,0);
+      const beforeMalformed=await api(scoped+'/files');
+      const malformedWithInvalidByte=Buffer.concat([
+        Buffer.from('<Unit><Metadata><Id>BROKEN'),Buffer.from([0xff]),Buffer.from('</Id></Unit>')
+      ]);
+      const malformed=await send([
+        ['malformed.xml','<Unit><Metadata><Id>BROKEN</Id></Unit>'],
+        ['recoverable.xml','<Unit><Metadata><Id>BROKEN</Id></Metadata><Definition type=legacy/><BaseVariables><Variable type="attachment"/></BaseVariables></Unit>'],
+        ['invalid-bytes.xml',malformedWithInvalidByte]
+      ],207);
+      assert.deepEqual(Object.keys(malformed),['malformed.xml','recoverable.xml','invalid-bytes.xml']);
+      for(const [name,reason] of [['malformed.xml',/Opening and ending tag mismatch: "Metadata" != "Unit"/],
+        ['recoverable.xml',/attribute "legacy" missed quot/]]){
+        assert.deepEqual(Object.keys(malformed[name]),['error']);
+        assert.equal(malformed[name].error.length,1);
+        assert.match(malformed[name].error[0],reason);
+      }
+      assert.deepEqual(Object.keys(malformed['invalid-bytes.xml']),['error']);
+      const encodingAndSyntax=malformed['invalid-bytes.xml'].error;
+      assert.equal(encodingAndSyntax.length,2);
+      assert.match(encodingAndSyntax[0],/invalid byte sequence for XML encoding 'UTF-8'/);
+      assert.match(encodingAndSyntax[1],/Opening and ending tag mismatch: "Metadata" != "Unit"/);
+      assert.deepEqual(await api(scoped+'/files'),beforeMalformed);
       const mixed=await send([
         ['booklet.xml',fixtures[1][1]],['unit.xml',unit],['custom-player.html',player],...good,
         ['invalid.xml','<unknown/>'],['../outside.bin',raw]
