@@ -4,7 +4,7 @@
 }
 @if (view === 'results') {
 <app-original-toast-container />
-<div class="results-view">
+<div class="results-view" [class.long-group-labels]="hasLongGroupLabel">
 <div id="originalWorkspaceResults" class="columnhost flex-column" [attr.aria-busy]="controller.busy">
   <div class="flex-row">
     <button
@@ -60,6 +60,8 @@
 
   <mat-progress-bar mode="indeterminate" *ngIf="!resultDataSource"></mat-progress-bar>
 
+  <div class="results-table-scroll" role="region" aria-label="Ergebnisgruppen" tabindex="0"
+       (focusin)="revealResultsSortHeader($event)">
   <mat-table [dataSource]="resultDataSource" matSort>
     <ng-container matColumnDef="selectCheckbox">
       <mat-header-cell *matHeaderCellDef [style.max-width.px]="70">
@@ -79,7 +81,7 @@
 
     <ng-container matColumnDef="groupName">
       <mat-header-cell *matHeaderCellDef mat-sort-header class="table-header">Login-Gruppe</mat-header-cell>
-      <mat-cell *matCellDef="let element">
+      <mat-cell *matCellDef="let element" [attr.role]="'rowheader'">
         <span [matTooltip]="element.groupName">{{element.groupLabel}}</span>
       </mat-cell>
     </ng-container>
@@ -119,6 +121,7 @@
     <mat-header-row *matHeaderRowDef="displayedColumns"></mat-header-row>
     <mat-row *matRowDef="let row; columns: displayedColumns;"></mat-row>
   </mat-table>
+  </div>
 </div>
 
 </div>
