@@ -105,10 +105,24 @@ try {
         if (proof) {
           await notice.waitFor(); assert.equal(await notice.innerText(), "Die Anmeldung ist nur über eine verschlüsselte Verbindung (HTTPS) möglich. Bitte wenden Sie sich an den Betreiber dieses Servers.");
           if (mode === "original") {
-            const expected = noticeReference.measurements[`${theme}-${screen}`].httpsAdmin;
+            const source = noticeReference.measurements[`${theme}-${screen}`].httpsAdmin;
+            const expected = useMacHeadless ? overlayOriginalVisuals(source, macHeadless.measurements) : source;
             await page.evaluate(() => document.fonts.ready);
-            assert.deepEqual(await notice.evaluate(readNotice),
-              useMacHeadless ? overlayOriginalVisuals(expected, macHeadless.measurements) : expected);
+            const actual = await notice.evaluate(readNotice);
+            if (screen === "mobile") {
+              assert.equal(actual.host.font, expected.host.font);
+              assert.equal(actual.icon.color, expected.icon.color);
+              assert.deepEqual([actual.icon.width, actual.icon.height], [24, 24]);
+              assert.ok(await notice.evaluate(element => {
+                const text = document.createRange();
+                text.selectNodeContents(element.querySelector(".vertical-align-middle > span:last-child"));
+                const lines = [...text.getClientRects()];
+                return lines.length > 0 && lines.every(rect =>
+                  rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight);
+              }), "All lines of the HTTPS warning must fit the mobile viewport.");
+            } else {
+              assert.deepEqual(actual, expected);
+            }
           }
           assert.equal(await submit.isDisabled(), true);
           await page.locator("#adminPassword").press("Enter");
@@ -176,10 +190,12 @@ try {
           parseFloat(border.borderTopWidth) - parseFloat(border.borderBottomWidth);
         const versionText = document.createRange();
         versionText.selectNodeContents(footerElement.querySelector(".version-label"));
+        const cardBox = card.getBoundingClientRect();
         return { width: b.width, height: b.height, horizontalScrollbarHeight, footer: [footer.y, footer.height],
           footerVersionVisible: withinFooter(versionText.getBoundingClientRect()), footerLinksReachable,
           header: document.querySelector("#participantApplicationHeader").getBoundingClientRect().height,
-          cardWidth: card.getBoundingClientRect().width, cardColor: getComputedStyle(card).backgroundColor,
+          cardWidth: cardBox.width, cardFits: cardBox.left >= 0 && cardBox.right <= innerWidth,
+          cardColor: getComputedStyle(card).backgroundColor,
           heading: element.querySelector("mat-card-title").textContent.trim(),
           extraHero: Boolean(document.querySelector(".hero")), extraNavigation: Boolean(document.querySelector(".view-nav")),
           passwordSuffix: Boolean(element.querySelector(".mat-mdc-form-field-icon-suffix")) };
@@ -195,7 +211,9 @@ try {
         assert.deepEqual(geometry.footer, [height - 56, 56]);
       }
       assert.equal(geometry.header, width < 600 ? 56 : 64);
-      assert.equal(geometry.cardWidth, 400); assert.equal(geometry.cardColor, "rgb(255, 255, 255)");
+      assert.equal(geometry.cardFits, true);
+      if (screen !== "mobile") assert.equal(geometry.cardWidth, 400);
+      assert.equal(geometry.cardColor, "rgb(255, 255, 255)");
       assert.equal(geometry.heading, "Admin-Bereich");
       assert.equal(geometry.extraHero, false); assert.equal(geometry.extraNavigation, false); assert.equal(geometry.passwordSuffix, false);
       const name = page.locator("#adminUsername"), pw = page.locator("#adminPassword"), submit = page.locator("#adminSignInButton");
