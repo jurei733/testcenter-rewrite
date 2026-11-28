@@ -44,7 +44,7 @@ import {
   type TestSessionFilterListEntry,
   testSessionFilterListEntrySources, type Profile, isColumnOption, isViewOption, isYesNoOption
 } from './group-monitor.interfaces';
-import { TestSessionManager } from './test-session-manager/test-session-manager.service';
+import { GotoTimeLimitChangedError, TestSessionManager } from './test-session-manager/test-session-manager.service';
 import { BookletUtil } from './booklet/booklet.util';
 import { AddFilterDialogComponent } from './components/add-filter-dialog/add-filter-dialog.component';
 import {
@@ -368,7 +368,18 @@ export class GroupMonitorComponent implements OnInit, OnDestroy {
       takeUntil(fromEvent(scope, 'abort'))
     ).subscribe({
       next: () => { if (current()) this.selectNextBlock(); },
-      error: () => { this.appendMessage({ level: 'error', customtext: '', text: 'Der Sprung konnte nicht ausgeführt werden.' }); }
+      error: (error: unknown) => {
+        if (error instanceof GotoTimeLimitChangedError) {
+          const unit = error.maxMinutes === 1 ? 'Minute' : 'Minuten';
+          this.appendMessage({
+            level: 'warning',
+            customtext: '',
+            text: `Jetzt gilt eine Grenze von ${error.maxMinutes} ${unit}. Öffnen Sie den Zeitdialog erneut.`
+          });
+          return;
+        }
+        this.appendMessage({ level: 'error', customtext: '', text: 'Der Sprung konnte nicht ausgeführt werden.' });
+      }
     }));
   }
 

@@ -28,6 +28,12 @@ import type { TestSessionByDataTestId } from './test-session-manager.interfaces'
 
 type GotoDestination = {testId: string; alias: string; reopenLimit: number | null};
 
+export class GotoTimeLimitChangedError extends Error {
+  constructor(readonly maxMinutes: number) {
+    super('Die verfügbare Zeit des Zielblocks hat sich geändert.');
+  }
+}
+
 @Injectable()
 export class TestSessionManager {
   private readonly groupMonitorConfig=inject(GROUP_MONITOR_CONFIG);
@@ -337,7 +343,7 @@ export class TestSessionManager {
       const reopenLimit = TestSessionManager.reopenLimit(destinations);
       if (reopenLimit !== null && (newTimeLeft === undefined || !Number.isFinite(newTimeLeft) ||
         newTimeLeft <= 0 || newTimeLeft > reopenLimit)) {
-        return throwError(() => new Error('Die verfügbare Zeit des Zielblocks hat sich geändert.'));
+        return throwError(() => new GotoTimeLimitChangedError(reopenLimit));
       }
       const batches = new Map<string, {alias: string; description: string; ids: string[]}>();
       for (const destination of destinations) {

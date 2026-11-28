@@ -43,7 +43,7 @@ function load(relative){
 const {BackendService}=load('group-monitor/backend.service.ts');
 const {NativeMonitorHttpError,NativeMonitorSessionService}=load('native-session.service.ts');
 const {BookletService}=load('group-monitor/booklet/booklet.service.ts');
-const {TestSessionManager}=load('group-monitor/test-session-manager/test-session-manager.service.ts');
+const {GotoTimeLimitChangedError,TestSessionManager}=load('group-monitor/test-session-manager/test-session-manager.service.ts');
 const {GROUP_MONITOR_CONFIG}=load('group-monitor/group-monitor.config.ts');
 const {GroupMonitorComponent}=load('group-monitor/group-monitor.component.ts');
 const {MessageService}=load('shared/services/message.service.ts');
@@ -309,6 +309,22 @@ test('Goto retains the confirmed numeric identities and uses their latest adapti
  assert.equal(f.gotos.length,1);assert.equal(f.gotos[0].targets,f.tsm.checked);assert.equal(f.gotos[0].selection,selection);
  assert.equal(f.gotos[0].time,7);assert.equal(f.gotos[0].targets[0].data.testId,'9007199254740993');f.component.ngOnDestroy();
 });
+test('Goto explains the current limit after confirmation and retains the generic message for a failed write', () => {
+ const failures = [
+  [new GotoTimeLimitChangedError(3), 'warning', 'Jetzt gilt eine Grenze von 3 Minuten. Öffnen Sie den Zeitdialog erneut.'],
+  [Error('Owned command failure'), 'error', 'Der Sprung konnte nicht ausgeführt werden.']
+ ];
+ for (const [failure, level, text] of failures) {
+  const f = componentFixture();
+  f.params.next({'group-name':'A'});
+  selectGoto(f);
+  f.tsm.testCommandGoto = () => rx.throwError(() => failure);
+  f.component.testCommandGoto();
+  f.gotoDialog.next(5);
+  assert.deepEqual(f.component.messages, [{level, customtext:'', text}]);
+  f.component.ngOnDestroy();
+ }
+});
 test('a Booklet read survives repeated snapshots, but an unfinished replacement aborts and retries after disconnect',async t=>{
  clock(t);const {backend,session}=transport(),requests=[],snapshots=new rx.Subject();
  session.text=(...args)=>{const wait=deferred();requests.push({signal:args[5],wait});return wait.promise;};backend.observeSessionsMonitor=()=>snapshots;
@@ -382,7 +398,11 @@ test('Goto reopens only expired destination timers, including a differently auth
  const selection={element:alpha};
  assert.equal(f.manager.getGotoReopenLimit(selection,targets),3);
  for(const time of [undefined,4]){
-  await assert.rejects(rx.firstValueFrom(f.manager.testCommandGoto(selection,time,targets)),/verfügbare Zeit/);
+  await assert.rejects(rx.firstValueFrom(f.manager.testCommandGoto(selection,time,targets)), error => {
+   assert.ok(error instanceof GotoTimeLimitChangedError);
+   assert.equal(error.maxMinutes, 3);
+   return true;
+  });
  }
  assert.deepEqual(f.writes,[]);
  await rx.firstValueFrom(f.manager.testCommandGoto(selection,2,targets));
