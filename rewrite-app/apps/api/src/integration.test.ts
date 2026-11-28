@@ -1551,9 +1551,14 @@ test("Original 19 strict XSD intake validates imports and cannot be bypassed by 
     const releases = await requestJsonAt<any>(isolated.baseUrl, `${workspacePath}/content-releases`);
     assert.equal(releases.body.items.length, 0, "Rejected XML/projection must not stage a playable release");
 
+    const literalBookletTitle =
+      'Grüße aus Köln <?xml version="1.0" encoding="X-BOGUS"?> 2 < 5 <Title>text</Title> </Label> </Booklet>' +
+      ' <BookletKey>FAKE.BOOK</BookletKey> <Unit id="FAKE.UNIT"/> &lt;literal&gt; &#65; &#x03A9;';
     const playable = createZipBase64([
       { fileName: "STRICT.PLAY.xml", content: xml("Booklet", "testcenter-booklet-xml", "18.0",
-        '<Metadata><Id>STRICT.PLAY</Id><Label>Strict playable</Label></Metadata><Units><Unit id="STRICT.UNIT" label="Unit"/></Units>') },
+        '<Metadata><Id>STRICT.PLAY</Id><Label>Book<!--metadata-->let &#65; &#x03A9; &#x1F642; &amp;#65; &#x26;lt; ' +
+        'Prefix &amp; <!-- > <Title>ignored</Title> --><?test > ignored?><![CDATA[' + literalBookletTitle +
+        ']]><![CDATA[ &amp;]]> &lt;outside&gt; &amp;lt;</Label></Metadata><Units><Unit id="STRICT.UNIT" label="Unit"/></Units>') },
       { fileName: "STRICT.UNIT.xml", content: xml("Unit", "unit-xml", "17.6",
         '<Metadata><Id>STRICT.UNIT</Id><Label>Strict Unit</Label></Metadata><Definition player="verona-player-simple@6.0.4">Strict fixture</Definition>') },
       { fileName: "verona-player-simple-6.0.4.html",
@@ -1566,8 +1571,11 @@ test("Original 19 strict XSD intake validates imports and cannot be bypassed by 
     });
     const playableImport = await post(`${workspacePath}/import-jobs`, { sourcePackageId: playableUpload.body.sourcePackage.sourcePackageId });
     assert.equal(playableImport.body.importJob.status, "completed", JSON.stringify(playableImport.body));
-    assert.equal(playableImport.body.stagedContentRelease.runtimeSnapshot.bookletEntries[0].bookletKey, "STRICT.PLAY");
-    assert.equal(playableImport.body.stagedContentRelease.runtimeSnapshot.bookletEntries[0].unitEntries[0].unitKey, "STRICT.UNIT");
+    assert.ok(playableImport.body.stagedContentRelease, JSON.stringify(playableImport.body));
+    const [playableBooklet] = playableImport.body.stagedContentRelease.runtimeSnapshot.bookletEntries;
+    assert.equal(playableBooklet.bookletKey, "STRICT.PLAY");
+    assert.equal(playableBooklet.displayLabel, "Booklet A Ω 🙂 &#65; &lt; Prefix & " + literalBookletTitle + " &amp; <outside> &lt;");
+    assert.deepEqual(playableBooklet.unitEntries.map((entry: { unitKey: string }) => entry.unitKey), ["STRICT.UNIT"]);
     assert.equal(playableImport.body.participantRosterImport.importedCount, 1);
 
     const looseSources = [
@@ -32043,7 +32051,8 @@ test("source document import accepts testcenter-style XML aliases", async () => 
       sourceDocument: `
         <assessment xmlns:tc="https://example.testcenter.local/schema">
           <tc:test tc:identifier="test:wrapper">
-            <tc:testlet tc:key="booklet:alias" tc:title="Alias Booklet">
+            <tc:testlet tc:key="booklet:alias">
+              <tc:title>Alias<em marker=">">Booklet</em><![CDATA[<literal>]]>&amp; &quot;title&quot; &apos;name&apos; &#65; &#x03A9; Book<!--metadata-->let</tc:title>
               <tc:unitRef tc:ref="unit-alpha" tc:label="Alpha Unit" />
               <unitDefinition alias="unit-beta" displayName="Beta Unit" />
               <tc:item code="unit-beta" label="Duplicate Beta Unit" />
@@ -32101,7 +32110,7 @@ test("source document import accepts testcenter-style XML aliases", async () => 
       bookletEntries: [
         {
           bookletKey: "booklet:alias",
-          displayLabel: "Alias Booklet",
+          displayLabel: "Alias Booklet <literal>& \"title\" 'name' &#65; &#x03A9; Book let",
           unitEntries: [
             { unitKey: "unit-alpha", displayLabel: "Alpha Unit" },
             { unitKey: "unit-beta", displayLabel: "Beta Unit" },

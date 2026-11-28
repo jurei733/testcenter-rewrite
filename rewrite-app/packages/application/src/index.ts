@@ -10928,6 +10928,22 @@ const decodeXmlTextContent = (value: string): string =>
       .trim()
   );
 
+const xmlNonElementSection = /<!\[CDATA\[([\s\S]*?)\]\]>|<!--[\s\S]*?-->|<\?[\s\S]*?\?>/;
+const xmlTagBody = /(?:[^<>"']|"[^"]*"|'[^']*')*/;
+
+const decodeXmlBookletLabel = (value: string): string =>
+  decodeXmlAttributeValue(
+    value
+      .replace(
+        new RegExp(`${xmlNonElementSection.source}|<${xmlTagBody.source}>`, "g"),
+        // Escape CDATA ampersands so the shared entity decoder leaves them literal.
+        (_markup, cdata: string | undefined) =>
+          cdata === undefined ? " " : cdata.replace(/&/g, "&amp;")
+      )
+      .replace(/\s+/g, " ")
+      .trim()
+  );
+
 const parseXmlAttributes = (rawAttributes: string): Record<string, string> => {
   const attributes: Record<string, string> = {};
 
@@ -10989,25 +11005,34 @@ const readXmlChildText = (
   return undefined;
 };
 
-const readXmlChildTextPreservingEmpty = (
+const readXmlProjectedChildText = (
   content: string,
-  ...candidateTagNames: string[]
+  candidateTagNames: string[],
+  {
+    matchableContent = content,
+    decode = decodeXmlTextContent,
+    preserveEmpty = true
+  } = {}
 ): string | undefined => {
   for (const tagName of candidateTagNames) {
-    const pairedMatch = content.match(
+    const pairedRange = matchableContent.match(
       new RegExp(
-        `<((?:[a-zA-Z_][\\w.-]*:)?${tagName})\\b[^>]*>([\\s\\S]*?)<\\/\\1>`,
-        "i"
+        `<((?:[a-zA-Z_][\\w.-]*:)?${tagName})\\b${xmlTagBody.source}>([\\s\\S]*?)<\\/\\1>`,
+        "id"
       )
-    );
-    if (pairedMatch?.[2] !== undefined) {
-      return decodeXmlTextContent(pairedMatch[2]);
+    )?.indices?.[2];
+    if (pairedRange) {
+      const value = decode(content.slice(...pairedRange));
+      if (value || preserveEmpty) {
+        return value;
+      }
     }
     if (
+      preserveEmpty &&
       new RegExp(
-        `<(?:[a-zA-Z_][\\w.-]*:)?${tagName}\\b[^>]*/>`,
+        `<(?:[a-zA-Z_][\\w.-]*:)?${tagName}\\b${xmlTagBody.source}/>`,
         "i"
-      ).test(content)
+      ).test(matchableContent)
     ) {
       return "";
     }
@@ -15060,9 +15085,15 @@ type XmlBookletHierarchy = {
   unitTestletPaths: Map<string, string[]>;
 };
 
-const collectXmlBookletHierarchies = (
-  sourceDocument: string
-): Map<string, XmlBookletHierarchy> => {
+type XmlBookletDetails = {
+  hierarchies: Map<string, XmlBookletHierarchy>;
+  originalBookletDisplayLabel?: string;
+};
+
+const collectXmlBookletDetails = (
+  sourceDocument: string,
+  profile: XmlSchemaProfile
+): XmlBookletDetails => {
   const hierarchies = new Map<string, XmlBookletHierarchy>();
   let document: XmlDocument | null = null;
   try {
@@ -15073,19 +15104,26 @@ const collectXmlBookletHierarchies = (
       }
     }).parseFromString(sourceDocument, "application/xml");
   } catch {
-    return hierarchies;
+    return { hierarchies };
   }
   const root = document?.documentElement;
   if (!root) {
-    return hierarchies;
+    return { hierarchies };
   }
   const bookletElements = [
     ...(xmlElementLocalName(root).toLowerCase() === "booklet" ? [root] : []),
     ...xmlDescendantsNamed(root, "Booklet")
   ];
 
+  let originalBookletDisplayLabel: string | undefined;
   for (const booklet of bookletElements) {
     const metadata = xmlChildrenNamed(booklet, "Metadata")[0];
+    if (profile === "original-19" && booklet === root && root.nodeName === "Booklet" && !root.namespaceURI && metadata) {
+      const label = xmlChildrenNamed(metadata, "Label")[0];
+      if (label) {
+        originalBookletDisplayLabel = xmlElementDirectText(label).replace(/\s+/g, " ");
+      }
+    }
     const bookletKey =
       booklet.getAttribute("id")?.trim() ||
       (metadata ? xmlElementText(xmlChildrenNamed(metadata, "Id")[0]) : "");
@@ -15397,26 +15435,55 @@ const collectXmlBookletHierarchies = (
     });
   }
 
-  return hierarchies;
+  return { hierarchies, originalBookletDisplayLabel };
+};
+
+const matchXmlBookletElements = (
+  matchableDocument: string,
+  bookletTagNames: string
+) =>
+  matchableDocument.matchAll(new RegExp(
+    `<((?:[a-zA-Z_][\\w.-]*:)?(?:${bookletTagNames}))\\b([^>]*)>([\\s\\S]*?)<\\/\\1>`,
+    "dgi"
+  ));
+
+const maskXmlNonElementSections = (value: string): string =>
+  // Preserve offsets for slicing the original text after matching real tags.
+  value.replace(
+    new RegExp(xmlNonElementSection.source, "g"),
+    section => " ".repeat(section.length)
+  );
+
+const xmlBookletUnitPattern =
+  /<((?:[a-zA-Z_][\w.-]*:)?(?:unit|unitRef|unit-ref|unitReference|unitDefinition|assessmentItem|assessment-item|assessmentItemRef|assessment-item-ref|itemRef|item-ref|unitFile|unit-file|resource|file|item|task|module))\b([^>]*?)(?:\/>|>([\s\S]*?)<\/\1>)/dgi;
+
+const readXmlMatchedContent = (source: string, match: RegExpMatchArray): string => {
+  const range = match.indices?.[3];
+  return range ? source.slice(...range) : "";
 };
 
 const collectXmlBookletEntries = (
   sourceDocument: string,
-  bookletTagNames: string
+  matchableDocument: string,
+  bookletTagNames: string,
+  { hierarchies, originalBookletDisplayLabel }: XmlBookletDetails
 ): SourcePackageContentStructure["bookletEntries"] => {
   const bookletEntries: SourcePackageContentStructure["bookletEntries"] = [];
-  const hierarchies = collectXmlBookletHierarchies(sourceDocument);
 
-  const readBookletConfig = (bookletContent: string): Record<string, string> => {
-    const configContent = bookletContent.match(
-      /<((?:[a-zA-Z_][\w.-]*:)?BookletConfig)\b[^>]*>([\s\S]*?)<\/\1>/i
-    )?.[2];
-    if (!configContent) {
+  const readBookletConfig = (
+    bookletContent: string,
+    matchableBookletContent: string
+  ): Record<string, string> => {
+    const configRange = matchableBookletContent.match(
+      /<((?:[a-zA-Z_][\w.-]*:)?BookletConfig)\b[^>]*>([\s\S]*?)<\/\1>/id
+    )?.indices?.[2];
+    if (!configRange) {
       return {};
     }
+    const configContent = bookletContent.slice(...configRange);
     return Object.fromEntries(
-      [...configContent.matchAll(
-        /<((?:[a-zA-Z_][\w.-]*:)?Config)\b([^>]*?)(?:\/>|>([\s\S]*?)<\/\1>)/gi
+      [...matchableBookletContent.slice(...configRange).matchAll(
+        /<((?:[a-zA-Z_][\w.-]*:)?Config)\b([^>]*?)(?:\/>|>([\s\S]*?)<\/\1>)/dgi
       )].flatMap(configMatch => {
         const attributes = parseXmlAttributes(configMatch[2] ?? "");
         const key = normalizeManifestToken(
@@ -15424,27 +15491,22 @@ const collectXmlBookletEntries = (
         );
         const value = normalizeManifestToken(
           readXmlAttribute(attributes, "value") ??
-            decodeXmlTextContent(configMatch[3] ?? "")
+            decodeXmlTextContent(readXmlMatchedContent(configContent, configMatch))
         );
         return key ? [[key, value] as const] : [];
       })
     );
   };
 
-  for (const bookletMatch of sourceDocument.matchAll(
-    new RegExp(
-      `<((?:[a-zA-Z_][\\w.-]*:)?(?:${bookletTagNames}))\\b([^>]*)>([\\s\\S]*?)<\\/\\1>`,
-      "gi"
-    )
-  )) {
+  for (const bookletMatch of matchXmlBookletElements(matchableDocument, bookletTagNames)) {
+    const bookletContent = readXmlMatchedContent(sourceDocument, bookletMatch);
+    const matchableBookletContent = bookletMatch[3] ?? "";
     const bookletAttributes = parseXmlAttributes(bookletMatch[2] ?? "");
     const unitEntries: SourcePackageContentStructure["bookletEntries"][number]["unitEntries"] = [];
 
-    for (const unitMatch of (bookletMatch[3] ?? "").matchAll(
-      /<((?:[a-zA-Z_][\w.-]*:)?(?:unit|unitRef|unit-ref|unitReference|unitDefinition|assessmentItem|assessment-item|assessmentItemRef|assessment-item-ref|itemRef|item-ref|unitFile|unit-file|resource|file|item|task|module))\b([^>]*?)(?:\/>|>([\s\S]*?)<\/\1>)/gi
-    )) {
+    for (const unitMatch of matchableBookletContent.matchAll(xmlBookletUnitPattern)) {
       const unitAttributes = parseXmlAttributes(unitMatch[2] ?? "");
-      const unitContent = unitMatch[3] ?? "";
+      const unitContent = readXmlMatchedContent(bookletContent, unitMatch);
       const unitKey = readXmlUnitEntryKey(unitAttributes, unitContent);
       const originalUnitId = String(
         readXmlAttribute(
@@ -15506,12 +15568,9 @@ const collectXmlBookletEntries = (
           "name",
           "displayName"
         ) ??
-        readXmlChildTextPreservingEmpty(
+        readXmlProjectedChildText(
           unitContent,
-          "title",
-          "label",
-          "name",
-          "displayName"
+          ["title", "label", "name", "displayName"]
         );
       unitEntries.push({
         unitKey,
@@ -15543,28 +15602,32 @@ const collectXmlBookletEntries = (
           "alias",
           "code"
         ) ??
-          readXmlChildText(
-            bookletMatch[3] ?? "",
-            "bookletKey",
-            "bookletId",
-            "testletKey",
-            "testletId",
-            "assessmentTestKey",
-            "assessmentTestId",
-            "assessmentSectionKey",
-            "assessmentSectionId",
-            "sectionKey",
-            "sectionId",
-            "identifier",
-            "key",
-            "id",
-            "alias",
-            "code"
+          readXmlProjectedChildText(
+            bookletContent,
+            [
+              "bookletKey",
+              "bookletId",
+              "testletKey",
+              "testletId",
+              "assessmentTestKey",
+              "assessmentTestId",
+              "assessmentSectionKey",
+              "assessmentSectionId",
+              "sectionKey",
+              "sectionId",
+              "identifier",
+              "key",
+              "id",
+              "alias",
+              "code"
+            ],
+            { matchableContent: matchableBookletContent, preserveEmpty: false }
           ) ??
           ""
       ).trim();
     const hierarchy = hierarchies.get(bookletKey);
     const authoredDisplayLabel =
+      (bookletMatch[1] === "Booklet" ? originalBookletDisplayLabel : undefined) ??
       readXmlAttribute(
         bookletAttributes,
         "displayLabel",
@@ -15573,12 +15636,10 @@ const collectXmlBookletEntries = (
         "name",
         "displayName"
       ) ??
-      readXmlChildTextPreservingEmpty(
-        bookletMatch[3] ?? "",
-        "title",
-        "label",
-        "name",
-        "displayName"
+      readXmlProjectedChildText(
+        bookletContent,
+        ["title", "label", "name", "displayName"],
+        { matchableContent: matchableBookletContent, decode: decodeXmlBookletLabel }
       );
     bookletEntries.push({
       bookletKey,
@@ -15589,7 +15650,7 @@ const collectXmlBookletEntries = (
       ...(hierarchy && Object.keys(hierarchy.customTexts).length > 0
         ? { customTexts: hierarchy.customTexts }
         : {}),
-      config: readBookletConfig(bookletMatch[3] ?? ""),
+      config: readBookletConfig(bookletContent, matchableBookletContent),
       ...(hierarchy?.rootRestrictions
         ? { rootRestrictions: hierarchy.rootRestrictions }
         : {}),
@@ -15616,14 +15677,14 @@ const collectXmlBookletUnitContentPathCandidates = (
 ): Map<string, string[]> => {
   const candidatesByUnitKey = new Map<string, string[]>();
 
-  for (const bookletMatch of sourceDocument.matchAll(
-    /<((?:[a-zA-Z_][\w.-]*:)?(?:booklet|testlet|assessmentTest|assessment-test|assessmentSection|assessment-section|section))\b([^>]*)>([\s\S]*?)<\/\1>/gi
+  for (const bookletMatch of matchXmlBookletElements(
+    maskXmlNonElementSections(sourceDocument),
+    "booklet|testlet|assessmentTest|assessment-test|assessmentSection|assessment-section|section"
   )) {
-    for (const unitMatch of (bookletMatch[3] ?? "").matchAll(
-      /<((?:[a-zA-Z_][\w.-]*:)?(?:unit|unitRef|unit-ref|unitReference|unitDefinition|assessmentItem|assessment-item|assessmentItemRef|assessment-item-ref|itemRef|item-ref|unitFile|unit-file|resource|file|item|task|module))\b([^>]*?)(?:\/>|>([\s\S]*?)<\/\1>)/gi
-    )) {
+    const bookletContent = readXmlMatchedContent(sourceDocument, bookletMatch);
+    for (const unitMatch of (bookletMatch[3] ?? "").matchAll(xmlBookletUnitPattern)) {
       const unitAttributes = parseXmlAttributes(unitMatch[2] ?? "");
-      const unitContent = unitMatch[3] ?? "";
+      const unitContent = readXmlMatchedContent(bookletContent, unitMatch);
       const unitKey = readXmlUnitEntryKey(unitAttributes, unitContent);
       const unitIdentity = readXmlUnitEntryIdentity(unitAttributes, unitContent);
       const contentPath = String(
@@ -15805,7 +15866,8 @@ const parseSystemCheckSourceDocument = (
 };
 
 const normalizeParsedXmlContentStructure = (
-  sourceDocument: string
+  sourceDocument: string,
+  profile: XmlSchemaProfile
 ): ContentReleaseRuntimeSnapshot | null => {
   const systemCheckEntries = parseSystemCheckSourceDocument(sourceDocument);
   if (systemCheckEntries.length > 0) {
@@ -15814,13 +15876,19 @@ const normalizeParsedXmlContentStructure = (
       true
     );
   }
+  const matchableDocument = maskXmlNonElementSections(sourceDocument);
+  const bookletDetails = collectXmlBookletDetails(sourceDocument, profile);
   const explicitBookletEntries = collectXmlBookletEntries(
     sourceDocument,
-    "booklet|testlet"
+    matchableDocument,
+    "booklet|testlet",
+    bookletDetails
   );
   const assessmentTestBookletEntries = collectXmlBookletEntries(
     sourceDocument,
-    "assessmentTest|assessment-test"
+    matchableDocument,
+    "assessmentTest|assessment-test",
+    bookletDetails
   );
 
   if (explicitBookletEntries.length > 0) {
@@ -15837,7 +15905,9 @@ const normalizeParsedXmlContentStructure = (
 
   const sectionBookletEntries = collectXmlBookletEntries(
     sourceDocument,
-    "assessmentSection|assessment-section|section"
+    matchableDocument,
+    "assessmentSection|assessment-section|section",
+    bookletDetails
   );
 
   if (sectionBookletEntries.length > 0) {
@@ -15874,7 +15944,7 @@ const normalizeParsedXmlContentStructure = (
 
   return normalizeContentStructure(
     {
-      bookletEntries: collectXmlBookletEntries(sourceDocument, "test")
+      bookletEntries: collectXmlBookletEntries(sourceDocument, matchableDocument, "test", bookletDetails)
     },
     true
   );
@@ -19483,7 +19553,8 @@ const extractXmlManifestFromZipSourceDocument = (
 };
 
 const normalizeParsedZipXmlContentStructure = (
-  manifestExtraction: Extract<ZipManifestExtractionResult, { status: "found" }>
+  manifestExtraction: Extract<ZipManifestExtractionResult, { status: "found" }>,
+  profile: XmlSchemaProfile
 ): ContentReleaseRuntimeSnapshot | null => {
   const manifestResources = collectXmlManifestResources(
     manifestExtraction.manifestText
@@ -19511,7 +19582,8 @@ const normalizeParsedZipXmlContentStructure = (
   };
 
   let runtimeSnapshot = normalizeParsedXmlContentStructure(
-    manifestExtraction.manifestText
+    manifestExtraction.manifestText,
+    profile
   );
   const visitedReferencedEntryPaths = new Set<string>();
   const referencedRuntimeSnapshots = [...manifestResources.values()].flatMap(resource => {
@@ -19546,7 +19618,7 @@ const normalizeParsedZipXmlContentStructure = (
       collectXmlBookletUnitContentPathCandidates(sourceDocument)
     );
 
-    const referencedSnapshot = normalizeParsedXmlContentStructure(sourceDocument);
+    const referencedSnapshot = normalizeParsedXmlContentStructure(sourceDocument, profile);
     return referencedSnapshot ? [referencedSnapshot] : [];
   });
   const referencedBookletEntries = referencedRuntimeSnapshots.flatMap(
@@ -21177,7 +21249,7 @@ const deriveRuntimeSnapshotFromSourceDocument = (
       return { runtimeSnapshot: null, diagnostics };
     }
     return {
-      runtimeSnapshot: normalizeParsedXmlContentStructure(decodedSourceDocument),
+      runtimeSnapshot: normalizeParsedXmlContentStructure(decodedSourceDocument, context.profile),
       diagnostics
     };
   }
@@ -21225,7 +21297,8 @@ const deriveRuntimeSnapshotFromSourceDocument = (
         return { runtimeSnapshot: null, diagnostics };
       }
       const runtimeSnapshot = normalizeParsedZipXmlContentStructure(
-        acceptedManifestExtraction
+        acceptedManifestExtraction,
+        context.profile
       );
       const retainsStandaloneTestcenterEntries =
         entryAcceptance.rejectedEntryPaths.length === 0 &&
