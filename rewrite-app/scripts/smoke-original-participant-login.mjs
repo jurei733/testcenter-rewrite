@@ -35,7 +35,8 @@ const port = await new Promise((done, reject) => {
 const baseUrl = `http://127.0.0.1:${port}`;
 const server = spawn(process.execPath, [resolve("apps/api/dist/apps/api/src/index.js")], {
   cwd: frontendRoot,
-  env: { ...process.env, PORT: String(port), FIRST_SLICE_STORE: "sqlite",
+  env: { ...process.env, APP_BUILD_SHA: "963c8ab1d37f170f394257aa07437dbd6d935295",
+    PORT: String(port), FIRST_SLICE_STORE: "sqlite",
     FIRST_SLICE_SQLITE_FILE: join(root, "store.sqlite"), FIRST_SLICE_BOOTSTRAP_DEMO: "true",
     FIRST_SLICE_OPERATOR_AUTH_REQUIRED: "true", REQUIRE_LOGIN_PASSWORD: "false" },
   stdio: ["ignore", "ignore", "inherit"]
@@ -168,20 +169,29 @@ try {
         "Fresh participant entry must not prefill a synthetic developer login");
       assert.equal(await page.getByRole("button", { name: "Weiter", exact: true }).isDisabled(), true,
         "The empty Original name step must wait for the participant's input");
+      await page.getByText("Version Rewrite (963c8ab1d37f)", { exact: true }).waitFor();
       await page.evaluate(() => document.fonts.ready);
       const geometry = await page.locator("#originalParticipantLogin").evaluate(element => {
         const read = selector => element.querySelector(selector).getBoundingClientRect();
-        const footer = document.querySelector("#originalApplicationFooter").getBoundingClientRect();
+        const footerElement = document.querySelector("#originalApplicationFooter");
+        const footer = footerElement.getBoundingClientRect();
+        const withinFooter = box => box.width > 0 && box.left >= 0 && box.right <= innerWidth &&
+          box.top >= footer.top && box.bottom <= footer.bottom;
+        const links = Array.from(footerElement.querySelectorAll("nav a"));
+        const footerLinksReachable = links.length === 3 && links.every(link => {
+          const box = link.getBoundingClientRect();
+          return withinFooter(box) &&
+            link.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+        });
         const versionText = document.createRange();
-        versionText.selectNodeContents(document.querySelector("#originalApplicationFooter .version-label"));
+        versionText.selectNodeContents(footerElement.querySelector(".version-label"));
         const topbar = document.querySelector("#participantApplicationHeader").getBoundingClientRect();
         const h2 = element.querySelector("h2"), style = getComputedStyle(h2);
         const label = getComputedStyle(element.querySelector(".mdc-floating-label"));
         const icon = element.querySelector(".login-submit [matButtonIcon]");
         return { rootHeight: element.getBoundingClientRect().height,
           footer: [footer.y, footer.height], toolbarHeight: topbar.height,
-          versionBottom: versionText.getBoundingClientRect().bottom,
-          documentHeight: Math.max(document.body.scrollHeight, document.documentElement.scrollHeight),
+          footerVersionVisible: withinFooter(versionText.getBoundingClientRect()), footerLinksReachable,
           heading: [style.fontSize, style.fontWeight, style.lineHeight],
           direction: getComputedStyle(element).flexDirection, labelGap: label.gap,
           disabledOpacity: getComputedStyle(element.querySelector(".login-submit")).opacity,
@@ -190,10 +200,15 @@ try {
           columnWidth: read(".login-section").width, warningWidth: read(".help-box").width,
           warningSizing: getComputedStyle(element.querySelector(".help-box")).boxSizing };
       });
-      assert.equal(geometry.rootHeight, height - (width < 600 ? 56 : 64) - 56);
-      assert.deepEqual(geometry.footer, [height - 56, 56]);
-      assert.ok(geometry.versionBottom <= geometry.documentHeight + 1,
-        "The Original footer's wrapped text overflow must survive outside the inner scroll container");
+      assert.equal(geometry.rootHeight, height - (width < 600 ? 56 : 64) - geometry.footer[1]);
+      assert.equal(geometry.footer[0] + geometry.footer[1], height, "The footer ends at the viewport bottom");
+      assert.ok(geometry.footerVersionVisible, "The complete build identifier fits inside the footer");
+      assert.ok(geometry.footerLinksReachable, "All three footer links fit and are reachable by pointer");
+      if (width === 390) {
+        assert.ok(geometry.footer[1] > 56, "The long build identifier and footer links wrap on a narrow screen");
+      } else {
+        assert.deepEqual(geometry.footer, [height - 56, 56]);
+      }
       assert.equal(geometry.toolbarHeight, width < 600 ? 56 : 64);
       assert.deepEqual(geometry.heading, ["30px", "400", "normal"]);
       assert.equal(geometry.direction, "row");

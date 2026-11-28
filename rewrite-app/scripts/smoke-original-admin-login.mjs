@@ -36,7 +36,8 @@ const server = spawn(process.execPath, ["--input-type=module", "-e", `
   server.listen(0, '127.0.0.1', () => process.send({ port: server.address().port }));
   process.once('SIGTERM', () => server.close(() => process.exit(0)));
 `], { cwd: frontendRoot, stdio: ["ignore", "ignore", "inherit", "ipc"], env: {
-  ...process.env, PORT: "4310", FIRST_SLICE_STORE: "sqlite",
+  ...process.env, APP_BUILD_SHA: "963c8ab1d37f170f394257aa07437dbd6d935295",
+    PORT: "4310", FIRST_SLICE_STORE: "sqlite",
   FIRST_SLICE_SQLITE_FILE: join(artifacts, "store.sqlite"), FIRST_SLICE_BOOTSTRAP_DEMO: "true",
   FIRST_SLICE_OPERATOR_AUTH_REQUIRED: "true", FIRST_SLICE_PROOF_OF_WORK_SCOPES: proof ? "admin" : "",
   ...(proof ? { FIRST_SLICE_PROOF_OF_WORK_SECRET: "owned-original-admin-challenge-secret-not-production",
@@ -156,29 +157,43 @@ try {
       });
       await page.goto(`${baseUrl}/app/ops?ui=original&returnUrl=%2Fworkspace`, { waitUntil: "networkidle" });
       const root = page.locator("#originalAdminLogin"); await root.waitFor();
+      await page.getByText("Version Rewrite (963c8ab1d37f)", { exact: true }).waitFor();
       await page.evaluate(() => document.fonts.ready);
       const geometry = await root.evaluate(element => {
         const b = element.getBoundingClientRect(), card = element.querySelector("mat-card");
-        const footer = document.querySelector("#originalApplicationFooter").getBoundingClientRect();
+        const footerElement = document.querySelector("#originalApplicationFooter");
+        const footer = footerElement.getBoundingClientRect();
+        const withinFooter = box => box.width > 0 && box.left >= 0 && box.right <= innerWidth &&
+          box.top >= footer.top && box.bottom <= footer.bottom;
+        const links = Array.from(footerElement.querySelectorAll("nav a"));
+        const footerLinksReachable = links.length === 3 && links.every(link => {
+          const box = link.getBoundingClientRect();
+          return withinFooter(box) &&
+            link.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+        });
         const scroller = element.closest(".home-stage"), border = getComputedStyle(scroller);
         const horizontalScrollbarHeight = scroller.offsetHeight - scroller.clientHeight -
           parseFloat(border.borderTopWidth) - parseFloat(border.borderBottomWidth);
         const versionText = document.createRange();
-        versionText.selectNodeContents(document.querySelector("#originalApplicationFooter .version-label"));
+        versionText.selectNodeContents(footerElement.querySelector(".version-label"));
         return { width: b.width, height: b.height, horizontalScrollbarHeight, footer: [footer.y, footer.height],
-          versionBottom: versionText.getBoundingClientRect().bottom,
-          documentHeight: Math.max(document.body.scrollHeight, document.documentElement.scrollHeight),
+          footerVersionVisible: withinFooter(versionText.getBoundingClientRect()), footerLinksReachable,
           header: document.querySelector("#participantApplicationHeader").getBoundingClientRect().height,
           cardWidth: card.getBoundingClientRect().width, cardColor: getComputedStyle(card).backgroundColor,
           heading: element.querySelector("mat-card-title").textContent.trim(),
           extraHero: Boolean(document.querySelector(".hero")), extraNavigation: Boolean(document.querySelector(".view-nav")),
           passwordSuffix: Boolean(element.querySelector(".mat-mdc-form-field-icon-suffix")) };
       });
-      assert.equal(geometry.height, height - (width < 600 ? 56 : 64) - 56 - 14 - geometry.horizontalScrollbarHeight);
+      assert.equal(geometry.height, height - (width < 600 ? 56 : 64) - geometry.footer[1] - 14 - geometry.horizontalScrollbarHeight);
       assert.ok(Math.abs(geometry.width - width * .98) <= 1 / 64);
-      assert.deepEqual(geometry.footer, [height - 56, 56]);
-      assert.ok(geometry.versionBottom <= geometry.documentHeight + 1,
-        "The Original footer's wrapped text overflow must survive outside the inner scroll container");
+      assert.equal(geometry.footer[0] + geometry.footer[1], height, "The footer ends at the viewport bottom");
+      assert.ok(geometry.footerVersionVisible, "The complete build identifier fits inside the footer");
+      assert.ok(geometry.footerLinksReachable, "All three footer links fit and are reachable by pointer");
+      if (width === 390) {
+        assert.ok(geometry.footer[1] > 56, "The long build identifier and footer links wrap on a narrow screen");
+      } else {
+        assert.deepEqual(geometry.footer, [height - 56, 56]);
+      }
       assert.equal(geometry.header, width < 600 ? 56 : 64);
       assert.equal(geometry.cardWidth, 400); assert.equal(geometry.cardColor, "rgb(255, 255, 255)");
       assert.equal(geometry.heading, "Admin-Bereich");

@@ -21,16 +21,17 @@ import { parseJsonDocument, readStringValue } from "./rewrite-app-shell.readers"
   `,
   styles: [`
     :host { display: block; flex: 0 0 auto; }
-    footer { height: 24px; padding: 16px; box-sizing: content-box; color: var(--mat-sys-on-surface); background: var(--theme-gray-05, #F4F2F2);
-      display: flex; flex-direction: row; justify-content: space-between;
+    footer { padding: 16px; box-sizing: content-box; color: var(--mat-sys-on-surface); background: var(--theme-gray-05, #F4F2F2);
+      display: flex; flex-flow: row wrap; justify-content: space-between; row-gap: 12px;
       font-family: 'Nunito Sans', sans-serif; font-size: 16px; }
+    /* Keep the compact row when the version and links fit side by side. */
     .all-buttons { display: flex; flex-direction: row; justify-content: space-around;
-      align-items: center; }
+      align-items: center; height: 24px; }
 
     @media (width < 390px) {
       footer {
-        height: auto;
         flex-direction: column;
+        flex-wrap: nowrap;
         gap: 4px;
         padding: 8px 12px 12px;
       }
@@ -40,6 +41,7 @@ import { parseJsonDocument, readStringValue } from "./rewrite-app-shell.readers"
       }
 
       .all-buttons {
+        height: auto;
         justify-content: flex-start;
         flex-wrap: wrap;
       }
