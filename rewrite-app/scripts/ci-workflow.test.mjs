@@ -15,6 +15,19 @@ const baseline = JSON.parse(read("./fixtures/ci-coverage-baseline.json"));
 const actionVersions = JSON.parse(read("./fixtures/ci-action-versions.json"));
 const qualificationTiers = ['quick-extended-long','quick-extended'].map(id => workflow.jobs[id]);
 const qualificationRows = qualificationTiers.flatMap(job => job.strategy.matrix.include);
+test('Compose preflight validates the same bootstrap flags and password policy as the API',()=>{
+  const {services}=parse(read('../docker-compose.postgres.yml'));
+  const api=services['rewrite-app-api'].environment;
+  const preflight=services['rewrite-app-preflight'].environment;
+  for(const setting of [
+    'FIRST_SLICE_BOOTSTRAP_DEMO',
+    'FIRST_SLICE_ADMIN_PASSWORD_MIN_LENGTH',
+    'FIRST_SLICE_ADMIN_PASSWORD_PATTERN'
+  ]){
+    assert.notEqual(api[setting],undefined);
+    assert.equal(preflight[setting],api[setting],setting);
+  }
+});
 test('optional package/browser cache segments are bounded at every actual owner without weakening qualification',()=>{
  const users=[...Object.values(workflow.jobs).flatMap(job=>job.steps??[]),...action.runs.steps]
   .filter(step=>/^actions\/(setup-node|cache)@/.test(step.uses??''));
