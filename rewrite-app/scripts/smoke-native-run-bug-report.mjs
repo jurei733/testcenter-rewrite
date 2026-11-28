@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import {once} from 'node:events';
 import {mkdtemp, readFile, rm} from 'node:fs/promises';
+import {createServer} from 'node:http';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {chromium} from 'playwright';
@@ -26,6 +28,191 @@ const message = phase => [
 ].join(' ');
 const xml = (type, schema, body) =>
   `<${type} xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://w3id.org/iqb/spec/${schema}">${body}</${type}>`;
+const listen = async server => {
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  return 'http://127.0.0.1:' + server.address().port;
+};
+const close = server => server?.listening &&
+  new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+
+async function checkReplacementConfirmation(browser) {
+  const repository = 'synthetic-owner/f11-smoke';
+  const token = 'synthetic-f11-loopback';
+  const providerPath = `/repos/${repository}/issues`;
+  const issueUrl = `https://github.com/${repository}/issues/1`;
+  const submitPath = productionApiRoutes.system.submitBugReport;
+  const apiPosts = [], providerPosts = [], unexpectedRequests = [];
+  const originalFetch = globalThis.fetch;
+  const provider = createServer(async (request, response) => {
+    try {
+      assert.equal(request.method, 'POST');
+      assert.equal(request.url, providerPath);
+      assert.equal(request.headers.authorization, 'Bearer ' + token);
+      const chunks = [];
+      for await (const chunk of request) chunks.push(chunk);
+      providerPosts.push(JSON.parse(Buffer.concat(chunks).toString()).body);
+      response.writeHead(201, {'content-type': 'application/json'}).end(JSON.stringify({html_url: issueUrl}));
+    } catch (error) {
+      response.writeHead(500).end();
+      unexpectedRequests.push(error.message);
+    }
+  });
+  let api;
+  try {
+    const providerOrigin = await listen(provider);
+    globalThis.fetch = (input, options) => {
+      if (input === 'https://api.github.com' + providerPath && options?.method === 'POST') {
+        return originalFetch(providerOrigin + providerPath, {...options, redirect: 'error'});
+      }
+      unexpectedRequests.push(String(input));
+      throw Error('Unexpected server fetch in F11 smoke');
+    };
+    Object.assign(process.env, {
+      FIRST_SLICE_STORE: 'memory', FIRST_SLICE_XML_SCHEMA_DOWNLOAD: 'false',
+      BUG_REPORT_GITHUB_REPOSITORY: repository, BUG_REPORT_GITHUB_TOKEN: token
+    });
+    api = await createProductionApiServer();
+    api.prependListener('request', (request, response) => {
+      if (request.method !== 'POST' || request.url !== submitPath) return;
+      const post = {status: null};
+      apiPosts.push(post);
+      response.once('finish', () => { post.status = response.statusCode; });
+    });
+    const origin = await listen(api);
+
+    for (const input of ['touch', 'mouse', 'space']) {
+      apiPosts.length = providerPosts.length = 0;
+      const touch = input === 'touch';
+      const viewport = touch ? {width: 390, height: 844} : {width: 1280, height: 850};
+      const context = await browser.newContext({
+        locale: 'de-DE', viewport, isMobile: touch, hasTouch: touch, serviceWorkers: 'block'
+      });
+      try {
+        await context.route('**/*', route => {
+          const requestOrigin = new URL(route.request().url()).origin;
+          if (requestOrigin === origin) return route.continue();
+          unexpectedRequests.push(requestOrigin);
+          return route.abort('blockedbyclient');
+        });
+        const page = await context.newPage();
+        page.setDefaultTimeout(15000);
+        const browserPosts = [];
+        const isSubmission = request => request.method() === 'POST' && request.url() === origin + submitPath;
+        page.on('request', request => {
+          if (isSubmission(request)) browserPosts.push(request.postDataJSON().report);
+        });
+        const counts = () => ({browser: browserPosts.length, api: apiPosts.length, provider: providerPosts.length});
+        const zero = {browser: 0, api: 0, provider: 0};
+        const config = page.waitForResponse(origin + productionApiRoutes.system.getBugReportConfig);
+        await page.goto(origin + '/app/home');
+        assert.deepEqual(await (await config).json(), {enabled: true, target: repository});
+        const dialog = page.getByRole('dialog', {name: 'Ein unerwarteter Fehler ist aufgetreten.'});
+        const preview = dialog.locator('pre');
+        const send = dialog.getByRole('button', {name: 'Senden', exact: true});
+        const trigger = async label => {
+          const message = 'Synthetic F11 confirmation ' + label;
+          await page.evaluate(message => setTimeout(() => { throw Error(message); }, 0), message);
+          await preview.filter({hasText: '## Message\n' + message}).waitFor();
+          assert.equal(await send.getAttribute('aria-disabled'), 'false');
+          return preview.textContent();
+        };
+        const previewA = await trigger('A');
+        const sendA = await send.elementHandle();
+        await sendA.evaluate(button => {
+          const events = window.f11ConfirmationEvents = [];
+          const record = event => {
+            const current = document.getElementById(button.id);
+            events.push({
+              type: event.type, trusted: event.isTrusted, key: event.key, pointerType: event.pointerType,
+              preview: current === button ? 'A' : 'B',
+              target: event.target === button ? 'A' : event.target === current ? 'B' : 'other'
+            });
+          };
+          for (const type of ['pointerdown', 'pointerup', 'keydown', 'keyup', 'touchend', 'click']) {
+            document.addEventListener(type, record, true);
+          }
+          // Chrome can deliver touchend to the detached A button and then click B.
+          button.addEventListener('touchend', event => { if (!button.isConnected) record(event); });
+        });
+        await send.scrollIntoViewIfNeeded();
+        const box = await send.boundingBox();
+        const point = {x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2)};
+        const assertHit = () => send.evaluate((button, {x, y}) =>
+          button.contains(document.elementFromPoint(x, y)), point).then(hit => {
+          assert.ok(hit, `${input}: stationary pointer must hit the current Send button`);
+        });
+        if (input !== 'space') await assertHit();
+        const cdp = touch ? await context.newCDPSession(page) : undefined;
+        const down = {
+          touch: () => cdp.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: [point]}),
+          mouse: async () => { await page.mouse.move(point.x, point.y); await page.mouse.down(); },
+          space: async () => { await send.focus(); await page.keyboard.down('Space'); }
+        }[input];
+        const up = {
+          touch: () => cdp.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []}),
+          mouse: () => page.mouse.up(),
+          space: () => page.keyboard.up('Space')
+        }[input];
+
+        await down();
+        const previewB = await trigger('B');
+        assert.notEqual(previewB, previewA);
+        if (input !== 'space') await assertHit();
+        const beforeRelease = counts();
+        assert.deepEqual(beforeRelease, zero, `${input}: no submission before release`);
+        // Keep B visible and observe native click synthesis after the stale release.
+        const staleSubmission = page.waitForResponse(response => isSubmission(response.request()), {timeout: 750})
+          .catch(error => { if (error.name === 'TimeoutError') return null; throw error; });
+        await up();
+        const staleResponse = await staleSubmission;
+        const afterStaleRelease = counts();
+        const staleEvents = await page.evaluate(() => window.f11ConfirmationEvents);
+        const space = input === 'space';
+        assert.ok(staleEvents.some(event => event.trusted && event.preview === 'A' && event.target === 'A' &&
+          (space ? event.type === 'keydown' && event.key === ' ' :
+            event.type === 'pointerdown' && event.pointerType === input)), `${input}: press must start in A`);
+        assert.ok(staleEvents.some(event => event.trusted && event.preview === 'B' &&
+          (space ? event.type === 'keyup' && event.key === ' ' :
+            touch ? event.type === 'touchend' && event.target === 'A' :
+              event.type === 'pointerup' && event.pointerType === 'mouse' && event.target === 'B')),
+        `${input}: release must arrive while B is visible`);
+        const evidence = {check: 'replacement-confirmation', input, viewport, beforeRelease, afterStaleRelease,
+          staleStatus: staleResponse?.status() ?? null,
+          staleClickOnB: staleEvents.some(event => event.trusted && event.type === 'click' && event.target === 'B'),
+          staleSentPreviewB: browserPosts.includes(previewB) && providerPosts.includes(previewB.trim())};
+        if (staleResponse || Object.values(afterStaleRelease).some(Boolean)) console.log(JSON.stringify(evidence));
+        assert.deepEqual(afterStaleRelease, zero, `${input}: stale release must not submit B`);
+        assert.equal(staleResponse, null);
+
+        const freshSubmission = page.waitForResponse(response => isSubmission(response.request()));
+        await down();
+        await up();
+        const status = (await freshSubmission).status();
+        assert.equal(status, 201);
+        const issue = dialog.getByRole('link', {name: 'Gesendeten Bericht öffnen'});
+        assert.equal(await issue.getAttribute('href'), issueUrl);
+        const events = await page.evaluate(() => window.f11ConfirmationEvents);
+        const freshClickOnB = events.slice(staleEvents.length).some(event =>
+          event.trusted && event.type === 'click' && event.preview === 'B' && event.target === 'B');
+        assert.ok(freshClickOnB, `${input}: new confirmation must click B`);
+        assert.deepEqual(browserPosts, [previewB]);
+        assert.deepEqual(apiPosts, [{status: 201}]);
+        assert.deepEqual(providerPosts, [previewB.trim()]);
+        console.log(JSON.stringify({
+          ...evidence, afterFreshConfirmation: counts(), freshStatus: status, freshClickOnB, sentPreviewB: true
+        }));
+      } finally {
+        await context.close();
+      }
+    }
+    assert.deepEqual(unexpectedRequests, []);
+  } finally {
+    await Promise.all([close(api), close(provider)]);
+    globalThis.fetch = originalFetch;
+  }
+}
+
 let server, browser;
 try {
   const validator = await prepareOriginalXmlSchemaValidator(
@@ -96,8 +283,7 @@ try {
     REQUIRE_LOGIN_PASSWORD: 'false', BUG_REPORT_GITHUB_REPOSITORY: '', BUG_REPORT_GITHUB_TOKEN: ''
   });
   server = await createProductionApiServer();
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  const origin = 'http://127.0.0.1:' + server.address().port;
+  const origin = await listen(server);
   const channel = process.env.UI_SMOKE_BROWSER_CHANNEL || undefined;
   browser = await chromium.launch({headless: true, channel});
   const context = await browser.newContext({locale: 'de-DE', permissions: ['clipboard-read', 'clipboard-write']});
@@ -230,16 +416,16 @@ try {
   assert.doesNotMatch(await preview.textContent(), /marker-8|Previous errors/);
   assert.deepEqual(pageErrors, []);
   assert.deepEqual(submissions, []);
+  await context.close();
+  await checkReplacementConfirmation(browser);
   console.log(JSON.stringify({
     browser: browser.version(), browserChannel: channel || 'chromium', storage: 'sqlite',
     checks: ['native-player-error', 'keyboard-inspection', 'path-and-credential-redaction',
       'five-previous-errors', 'clipboard-and-download-match-preview', 'reload', 'same-actor-run-change',
-      'active-logout-and-new-actor', 'no-submission']
+      'active-logout-and-new-actor', 'no-submission', 'replacement-confirmation']
   }));
 } finally {
   await browser?.close();
-  if (server) {
-    await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
-  }
+  await close(server);
   await rm(scratch, {recursive: true, force: true});
 }

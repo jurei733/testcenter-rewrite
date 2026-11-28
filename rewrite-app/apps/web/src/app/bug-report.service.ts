@@ -23,6 +23,7 @@ export class BugReportService {
     target: null
   });
   readonly status = signal<BugReportStatus>({ kind: "idle", message: "" });
+  readonly delivery = signal<"ready" | "sending" | "sent">("ready");
   readonly issueUrl = signal<string | null>(null);
 
   private readonly api = inject(RewriteAppApiService);
@@ -68,11 +69,12 @@ export class BugReportService {
   }
 
   async copy(): Promise<void> {
+    const report = this.reportText();
     try {
-      await copyBugReportText(this.reportText());
-      this.status.set({ kind: "success", message: "Fehlerbericht kopiert." });
+      await copyBugReportText(report);
+      this.setLocalStatus(report, { kind: "success", message: "Fehlerbericht kopiert." });
     } catch {
-      this.status.set({
+      this.setLocalStatus(report, {
         kind: "error",
         message: "Der Fehlerbericht konnte nicht kopiert werden. Bitte herunterladen."
       });
@@ -80,19 +82,27 @@ export class BugReportService {
   }
 
   download(): void {
-    downloadBugReportText(this.reportText());
-    this.status.set({
+    const report = this.reportText();
+    downloadBugReportText(report);
+    this.setLocalStatus(report, {
       kind: "success",
       message: "Fehlerbericht heruntergeladen."
     });
   }
 
-  async submit(): Promise<void> {
-    if (!this.config().enabled || this.status().kind === "working") {
+  private setLocalStatus(report: string, status: BugReportStatus): void {
+    if (report === this.reportText() && this.delivery() !== "sending") {
+      this.status.set(status);
+    }
+  }
+
+  async submit(report: string): Promise<void> {
+    if (!this.isOpen() || !this.config().enabled || this.delivery() !== "ready" ||
+        report !== this.reportText()) {
       return;
     }
+    this.delivery.set("sending");
     this.status.set({ kind: "working", message: "Fehlerbericht wird gesendet …" });
-    this.issueUrl.set(null);
     try {
       const { payload } = await this.api.send<SubmitBugReportResponse>(
         "POST",
@@ -100,18 +110,26 @@ export class BugReportService {
         {
           title: `Testcenter runtime error ${this.readErrorId()}`,
           tag: "Runtime Error",
-          report: this.reportText()
+          report
         }
       );
+      if (report !== this.reportText()) {
+        return;
+      }
       this.issueUrl.set(payload.issueUrl);
       this.status.set({ kind: "success", message: payload.message });
+      this.delivery.set("sent");
     } catch (error) {
+      if (report !== this.reportText()) {
+        return;
+      }
       this.status.set({
         kind: "error",
         message: this.api.isApiError(error)
           ? error.message
           : "Der Fehlerbericht konnte nicht gesendet werden. Bitte herunterladen."
       });
+      this.delivery.set("ready");
     }
   }
 
@@ -141,6 +159,7 @@ export class BugReportService {
     }
     this.issueUrl.set(null);
     this.status.set({ kind: "idle", message: "" });
+    this.delivery.set("ready");
     this.isOpen.set(true);
   }
 

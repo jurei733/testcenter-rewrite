@@ -3343,30 +3343,45 @@ const publishBugReport = async (input: {
   token: string;
   request: SubmitBugReportRequest;
 }): Promise<string> => {
-  const githubResponse = await fetch(
-    `https://api.github.com/repos/${input.repository}/issues`,
-    {
-      method: "POST",
-      headers: {
-        Accept: "application/vnd.github+json",
-        Authorization: `Bearer ${input.token}`,
-        "Content-Type": "application/json",
-        "User-Agent": "testcenter-rewrite",
-        "X-GitHub-Api-Version": "2022-11-28"
-      },
-      body: JSON.stringify({
-        title: input.request.title,
-        body: redactBugReportText(input.request.report),
-        labels: ["Testcenter", input.request.tag]
-      }),
-      signal: AbortSignal.timeout(BUG_REPORT_GITHUB_TIMEOUT_MS)
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), BUG_REPORT_GITHUB_TIMEOUT_MS);
+  try {
+    const githubResponse = await fetch(
+      `https://api.github.com/repos/${input.repository}/issues`,
+      {
+        method: "POST",
+        headers: {
+          Accept: "application/vnd.github+json",
+          Authorization: `Bearer ${input.token}`,
+          "Content-Type": "application/json",
+          "User-Agent": "testcenter-rewrite",
+          "X-GitHub-Api-Version": "2022-11-28"
+        },
+        body: JSON.stringify({
+          title: redactBugReportText(input.request.title),
+          body: redactBugReportText(input.request.report),
+          labels: ["Testcenter", redactBugReportText(input.request.tag)]
+        }),
+        signal: controller.signal
+      }
+    );
+    // Cancel a stalled body even after fetch has resolved with the headers.
+    const responseBody = githubResponse.body?.pipeThrough(new TransformStream(), {
+      signal: controller.signal
+    });
+    const payload = await new Response(responseBody).json() as { html_url?: unknown } | null;
+    const issueUrl = payload?.html_url;
+    if (
+      !githubResponse.ok ||
+      typeof issueUrl !== "string" ||
+      !/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/issues\/[1-9]\d*$/.test(issueUrl)
+    ) {
+      throw new Error(`GitHub issue creation failed with HTTP ${githubResponse.status}.`);
     }
-  );
-  const payload = await githubResponse.json() as { html_url?: unknown };
-  if (!githubResponse.ok || typeof payload.html_url !== "string") {
-    throw new Error(`GitHub issue creation failed with HTTP ${githubResponse.status}.`);
+    return issueUrl;
+  } finally {
+    clearTimeout(timeout);
   }
-  return payload.html_url;
 };
 
 const resolveMetricsRouteLabel = (method: string, pathname: string): string => {
