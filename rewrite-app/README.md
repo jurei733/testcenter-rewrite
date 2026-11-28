@@ -1044,6 +1044,30 @@ metadata. Use a canonical hostname and unescaped mount path that the ingress
 serves. Runtime preflight and startup reject malformed hostnames, ambiguous
 mount paths, embedded credentials, queries and fragments.
 
+A signed-in Root can use `PATCH /system/config/app` and
+`PATCH /system/config/custom-texts`, also under the `/api` prefix. Send the
+native `AuthToken` header and a JSON object. Success is HTTP 200 with an empty
+body. Omitted fields keep their current values. A nonempty valid patch writes
+one settings update and one audit event together.
+
+The app route accepts `appTitle`, `themeName`, `legalNoticeHtml`,
+`privacyNotice`, `accessibilityNotice`, `globalWarningText`,
+`globalWarningExpiredDay` and `globalWarningExpiredHour`. A warning day may
+be a calendar date (`YYYY-MM-DD`) or the UTC ISO timestamp sent by the Original
+datepicker. Rewrite interprets the latter in `FIRST_SLICE_PARTICIPANT_TIME_ZONE`.
+A day without a prior or supplied hour starts at local midnight. An empty or
+null day clears expiration; an hour by itself needs a stored day. The public
+config represents expiration as a local day and hour.
+
+The custom-text route merges string overrides and uses the existing key and
+size validation. Empty strings are stored as overrides. The Original database
+also accepts arbitrary app keys, JSON-stringifies structured values, stores
+null text values, and stores the warning day and hour independently. Rewrite
+rejects unsupported app keys and non-string text values atomically, validates
+themes and representable expiration times, and applies the existing public
+notice HTML sanitizer and custom-text key filtering. Native settings writes
+share the same request size limit as Rewrite settings writes.
+
 For the first clean deployment, inject the initial platform-administrator
 password from a secret-manager-owned file rather than an environment value,
 image default, command-line argument, or checked-in file:

@@ -5087,6 +5087,7 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
         if(receipt.errorCode==='internal_error')metrics.errorCounts.internal+=1;else metrics.errorCounts.firstSlice+=1;
         logStructured(receipt.statusCode>=500?'error':'info','native_administration_error',{requestId,route:originalAdminRouteLabel(request.method??'',pathname),...receipt});
       },readBody:decode=>readJsonBody<unknown>(request,runtime.config.maxJsonBodyBytes,true,decode),
+        readSettingsBody: () => readJsonBody<unknown>(request, MAX_APPLICATION_SETTINGS_JSON_BODY_BYTES, true),
         propagateError:error=>error instanceof ClientRequestAbortedError||error instanceof RequestBodyTooLargeError,
         header:(name,value)=>response.setHeader(name,value),raw:(status,text,contentType)=>{response.writeHead(status,{...securityHeaders,'content-type':contentType});endResponse(response,text);}}))return;
       if(await handleOriginalSystemCheckHttp({request,pathname,services,readBody:()=>readJsonBody<unknown>(request,runtime.config.maxJsonBodyBytes,false),

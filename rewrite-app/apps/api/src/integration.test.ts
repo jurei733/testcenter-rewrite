@@ -988,6 +988,194 @@ test("native public system config projects bootstrap settings and safe notice HT
   }
 });
 
+test("native Root system config patches are scoped, authorized and atomic", async t => {
+  let postgresUrl: URL | undefined;
+  if (process.env.FIRST_SLICE_STORE === "postgres") {
+    const connectionString = process.env.FIRST_SLICE_POSTGRES_URL!;
+    const pool = new Pool({ connectionString });
+    const schema = "owned_root_settings_" + randomUUID().replaceAll("-", "");
+    t.after(async () => {
+      try {
+        await pool.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
+      } finally {
+        await pool.end();
+      }
+    });
+    await pool.query(`CREATE SCHEMA "${schema}"`);
+    postgresUrl = new URL(connectionString);
+    postgresUrl.searchParams.set("options", "-c search_path=" + schema);
+  }
+  const isolated = await createIsolatedServer({
+    FIRST_SLICE_OPERATOR_AUTH_REQUIRED: "true",
+    FIRST_SLICE_BOOTSTRAP_DEMO: "false",
+    FIRST_SLICE_BOOTSTRAP_ADMIN_USERNAME: "",
+    FIRST_SLICE_BOOTSTRAP_ADMIN_DISPLAY_NAME: "",
+    FIRST_SLICE_BOOTSTRAP_ADMIN_PASSWORD_FILE: "",
+    FIRST_SLICE_PROOF_OF_WORK_SCOPES: "",
+    FIRST_SLICE_PARTICIPANT_TIME_ZONE: "Europe/Berlin",
+    ...(process.env.FIRST_SLICE_STORE === "sqlite" ? { FIRST_SLICE_SQLITE_FILE: ":memory:" } : {}),
+    ...(postgresUrl ? { FIRST_SLICE_POSTGRES_URL: postgresUrl.toString() } : {})
+  });
+  const { baseUrl } = isolated;
+  const paths = ["/system/config/app", "/system/config/custom-texts"] as const;
+  const send = (path: string, method: string, token?: string, body?: unknown) =>
+    fetch(baseUrl + path, {
+      method, headers: {
+        ...(token ? {AuthToken: token} : {}),
+        ...(body === undefined ? {} : {"content-type": "application/json"})
+      },
+      body: body === undefined ? undefined : JSON.stringify(body)
+    });
+  const nativeLogin = async (name: string, password: string) => {
+    const response = await send("/session/admin", "PUT", undefined, { name, password });
+    assert.equal(response.status, 200);
+    const session = await response.json() as { token: string; access: Record<string, string[]> };
+    assert.ok(session.token);
+    return session;
+  };
+  const settings = async () => {
+    const result = await requestJsonAt<GetApplicationSettingsResponse>(
+      baseUrl, productionApiRoutes.system.getApplicationSettings
+    );
+    assert.equal(result.status, 200);
+    return result.body.applicationSettings;
+  };
+  const nativeSettings = async () => {
+    const result = await requestJsonAt<{appConfig: Record<string, string>; customTexts: Record<string, string>}>(
+      baseUrl, "/api/system/config"
+    );
+    assert.equal(result.status, 200);
+    const { appConfig, customTexts } = result.body;
+    return { appConfig, customTexts };
+  };
+  const expectEmptySuccess = async (pending: Promise<Response>) => {
+    const response = await pending;
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("content-type"), "text/html; charset=UTF-8");
+    assert.equal(response.headers.get("cache-control"), "private, no-store");
+    assert.equal(await response.text(), "");
+  };
+
+  try {
+    const name = "owned-native-settings-root";
+    const password = "OwnedNativeSettings123!";
+    const bootstrap = await requestJsonAt<{adminUser: {adminUserId: string}}>(baseUrl, productionApiRoutes.admin.bootstrap, {
+      method: "POST", body: { username: name, password }
+    });
+    assert.equal(bootstrap.status, 201);
+    const previousLogin = await nativeLogin(name, password);
+    const root = await nativeLogin(name, password);
+    assert.ok(Object.hasOwn(root.access, "superAdmin"));
+
+    const workspace = await send("/workspace", "PUT", root.token, {name: "Owned settings workspace"});
+    assert.equal(workspace.status, 201);
+    const workspaceId = Number(await workspace.text());
+    const other = { name: "owned-native-settings-admin", password: "OwnedWorkspace123!" };
+    const user = await send("/user", "PUT", root.token, {n: other.name, p: other.password});
+    assert.equal(user.status, 201);
+    const userId = await user.text();
+    const assignment = await send(`/user/${userId}/workspaces`, "PATCH", root.token, {
+      ws: [{id: workspaceId, role: "RW"}]
+    });
+    assert.equal(assignment.status, 200);
+    await assignment.text();
+    const nonRoot = await nativeLogin(other.name, other.password);
+    assert.deepEqual(nonRoot.access.workspaceAdmin, [String(workspaceId)]);
+    assert.ok(!Object.hasOwn(nonRoot.access, "superAdmin"));
+
+    const audit = async () => {
+      const result = await requestJsonAt<{items: Array<{actorAdminUserId: string; eventType: string}>}>(
+        baseUrl, productionApiRoutes.admin.listAuditEvents + "?eventType=application_settings_updated",
+        {headers: {authorization: `Bearer ${root.token}`}}
+      );
+      assert.equal(result.status, 200);
+      assert.ok(result.body.items.every(event => event.eventType === "application_settings_updated" &&
+        event.actorAdminUserId === bootstrap.body.adminUser.adminUserId));
+      return result.body.items.length;
+    };
+
+    const baseline = await settings();
+    assert.equal(await audit(), 0);
+    const app = {
+      appTitle: "Owned native title", themeName: "Sekundar", legalNoticeHtml: "<p>Legal</p>",
+      privacyNotice: "<p>Privacy</p>", accessibilityNotice: "<p>Access</p>", globalWarningText: "Notice",
+      globalWarningExpiredDay: "2050-06-12", globalWarningExpiredHour: "19"
+    };
+    const texts = {login_subtitle: "Owned text", gm_headline: "Owned monitor", owned_extra: "Novel key"};
+
+    for (const [index, path] of paths.entries()) {
+      for (const prefix of ["", "/api"]) {
+        const route = prefix + path;
+        const body = index === 0 ? app : texts;
+        for (const [token, expected] of [[undefined, 401], [nonRoot.token, 403], [previousLogin.token, 403]] as const) {
+          const response = await send(route, "PATCH", token, body);
+          assert.equal(response.status, expected);
+          await response.text();
+        }
+        const wrongMethod = await send(route, "GET", root.token);
+        assert.equal(wrongMethod.status, 405);
+        assert.equal(wrongMethod.headers.get("allow"), "PATCH");
+        await wrongMethod.text();
+        for (const noOp of [undefined, {}, ["ignored"], null]) {
+          await expectEmptySuccess(send(route, "PATCH", root.token, noOp));
+        }
+      }
+    }
+    assert.deepEqual(await settings(), baseline);
+    assert.equal(await audit(), 0);
+
+    await expectEmptySuccess(send(paths[0], "PATCH", root.token, app));
+    assert.equal(await audit(), 1);
+    assert.deepEqual(await nativeSettings(), {appConfig: app, customTexts: {}});
+    await expectEmptySuccess(send("/api" + paths[1], "PATCH", root.token, texts));
+    assert.equal(await audit(), 2);
+    assert.deepEqual(await nativeSettings(), {appConfig: app, customTexts: texts});
+
+    for (const [path, payload] of [
+      [paths[0], {appTitle: "Should not persist", themeName: "Unknown"}],
+      [paths[0], {appTitle: "Should not persist", customTexts: {login_subtitle: "Wrong category"}}],
+      [paths[0], {globalWarningText: "Should not persist", globalWarningExpiredDay: "2050-02-30"}],
+      [paths[1], {login_subtitle: "Should not persist", gm_headline: null}]
+    ] as const) {
+      const previous = await settings();
+      const response = await send(path, "PATCH", root.token, payload);
+      assert.equal(response.status, 400);
+      await response.text();
+      assert.deepEqual(await settings(), previous);
+      assert.equal(await audit(), 2);
+    }
+
+    // Both partial expiration patches use the latest stored pair under the settings write.
+    await Promise.all([
+      expectEmptySuccess(send("/api" + paths[0], "PATCH", root.token, {
+        globalWarningExpiredDay: "2050-06-13T22:00:00.000Z"
+      })),
+      expectEmptySuccess(send(paths[0], "PATCH", root.token, {globalWarningExpiredHour: "21"})),
+      expectEmptySuccess(send(paths[1], "PATCH", root.token, {login_subtitle: ""})),
+      expectEmptySuccess(send("/api" + paths[1], "PATCH", root.token, {gm_headline: "Concurrent text"}))
+    ]);
+    assert.equal(await audit(), 6);
+    assert.deepEqual(await nativeSettings(), {
+      appConfig: {...app, globalWarningExpiredDay: "2050-06-14", globalWarningExpiredHour: "21"},
+      customTexts: {...texts, login_subtitle: "", gm_headline: "Concurrent text"}
+    });
+    const updated = await settings();
+    assert.equal(updated.globalWarningExpiresAt, "2050-06-14T19:00:00.000Z");
+    assert.equal(updated.mainLogo, baseline.mainLogo);
+    assert.equal(updated.introHtml, baseline.introHtml);
+    assert.deepEqual(updated.assetAssignments, baseline.assetAssignments);
+
+    await expectEmptySuccess(send(paths[0], "PATCH", root.token, {globalWarningExpiredDay: null}));
+    assert.equal(await audit(), 7);
+    assert.equal((await settings()).globalWarningExpiresAt, null);
+    assert.deepEqual((await nativeSettings()).appConfig, {
+      ...app, globalWarningExpiredDay: "", globalWarningExpiredHour: ""
+    });
+  } finally {
+    await closeServer(isolated.server);
+  }
+});
+
 test("native public system config advertises the configured HTTPS mount through both aliases", async () => {
   const advertisedUrl = "https://testcenter.example.test/lab/api";
   const isolated = await createIsolatedServer({

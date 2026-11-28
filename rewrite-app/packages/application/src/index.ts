@@ -1393,6 +1393,11 @@ export type ApplicationSettingsPort = {
     globalWarningExpiresAt?: string | null;
   }): Promise<ApplicationSettings>;
   patchOriginalApplicationSettings(input: Partial<Omit<Parameters<ApplicationSettingsPort["updateApplicationSettings"]>[0], "sessionToken">> & {sessionToken:string}): Promise<ApplicationSettings>;
+  patchNativeSystemConfig(input: {
+    token: string;
+    category: "app" | "custom-texts";
+    body: Record<string, unknown>;
+  }): Promise<void>;
   listApplicationAssets(input: {
     sessionToken: string;
   }): Promise<ApplicationAsset[]>;
@@ -5842,6 +5847,70 @@ const normalizeGlobalWarningExpiration = (value: unknown): string | null => {
   }
   return new Date(timestamp).toISOString();
 };
+
+type ApplicationSettingsPatch = Omit<
+  Parameters<ApplicationSettingsPort["patchOriginalApplicationSettings"]>[0], "sessionToken" | "customTexts"
+> & { customTexts?: unknown };
+
+const nativeAppConfigTextKeys = [
+  "appTitle", "legalNoticeHtml", "privacyNotice", "accessibilityNotice", "globalWarningText"
+] as const;
+
+function nativeWarningExpiration(
+  day: unknown, hour: unknown, previous: string | null, timeZone: string
+): string | null | undefined {
+  if (day === undefined && hour === undefined) return undefined;
+  const invalid = () => new FirstSliceError(400, "application_warning_expiration_invalid",
+    "Warning expiration requires a valid local calendar day and an hour from 00 to 23.");
+  const previousTimestamp = Date.parse(previous ?? "");
+  const previousParts = Number.isFinite(previousTimestamp) ? readTimeZoneParts(previousTimestamp, timeZone) : null;
+  if (hour != null && (typeof hour !== "string" || !/^(?:[01]?\d|2[0-3])?$/u.test(hour))) throw invalid();
+  if (day === "" || day === null) return null;
+
+  let date = previousParts?.slice(0, 3);
+  if (typeof day === "string") {
+    if (/^\d{4}-\d{2}-\d{2}$/u.test(day)) {
+      date = day.split("-").map(Number);
+    } else {
+      // Angular's native datepicker serializes a Date as a UTC ISO timestamp.
+      const timestamp = new Date(day);
+      if (!Number.isFinite(timestamp.getTime()) || timestamp.toISOString() !== day) throw invalid();
+      date = readTimeZoneParts(timestamp.getTime(), timeZone).slice(0, 3);
+    }
+  } else if (day !== undefined) {
+    throw invalid();
+  }
+  if (!date) {
+    if (hour) throw invalid();
+    return null;
+  }
+  const wallHour = hour === undefined ? previousParts?.[3] ?? 0 : Number(hour ?? "");
+  const expiration = localDateTimeToIso([date[0]!, date[1]!, date[2]!, wallHour, 0, 0], timeZone);
+  if (!expiration) throw invalid();
+  return expiration;
+}
+
+function nativeAppConfigPatch(
+  body: Record<string, unknown>, previous: ApplicationSettings, timeZone: string
+): ApplicationSettingsPatch {
+  const patch: ApplicationSettingsPatch = {};
+  for (const [key, value] of Object.entries(body)) {
+    if (key === "globalWarningExpiredDay" || key === "globalWarningExpiredHour") continue;
+    if (key === "themeName") {
+      patch.themeName = normalizeApplicationTheme(value);
+      continue;
+    }
+    const field = nativeAppConfigTextKeys.find(candidate => candidate === key);
+    if (!field || typeof value !== "string") {
+      throw new FirstSliceError(400, "original_app_config_invalid", "Invalid native application setting.");
+    }
+    patch[field] = value;
+  }
+  patch.globalWarningExpiresAt = nativeWarningExpiration(
+    body.globalWarningExpiredDay, body.globalWarningExpiredHour, previous.globalWarningExpiresAt, timeZone
+  );
+  return patch;
+}
 
 const normalizeApplicationAssetInput = (input: {
   originalName: string;
@@ -27399,16 +27468,21 @@ export const createFirstSliceServices = (
 
 
   const updateApplicationSettings = async (
-    input: Parameters<ApplicationSettingsPort["patchOriginalApplicationSettings"]>[0], originalPatch=false
-  ):Promise<ApplicationSettings> => {
+    sessionToken: string,
+    patchFields: (previous: ApplicationSettings) => ApplicationSettingsPatch,
+    mode: "replace" | "patch" | "native-patch" = "replace"
+  ): Promise<ApplicationSettings> => {
     const currentSession = await requireActiveAdminSession(
       repository,
-      input.sessionToken,
-      now()
+      sessionToken,
+      now(),
+      { enforceAccessWindow: mode === "native-patch" }
     );
     requireAdminRole(currentSession.roleAssignments, ["platform_admin"]);
+    const originalPatch = mode !== "replace";
     return repository.mutateApplicationSettings(previous => {
       const previousSettings = previous ?? defaultApplicationSettings;
+      const input = patchFields(previousSettings);
       const updatedSettings: ApplicationSettings = {
         appTitle: originalPatch && input.appTitle === undefined ? previousSettings.appTitle : normalizeApplicationTitle(input.appTitle),
         mainLogo:
@@ -28574,8 +28648,13 @@ export const createFirstSliceServices = (
         if(!applicationAsset)throw new FirstSliceError(404,"application_asset_not_found","The requested application asset was not found.");
         return applicationAsset;
       },
-      updateApplicationSettings: input => updateApplicationSettings(input),
-      patchOriginalApplicationSettings: input => updateApplicationSettings(input,true)
+      updateApplicationSettings: input => updateApplicationSettings(input.sessionToken, () => input),
+      patchOriginalApplicationSettings: input => updateApplicationSettings(input.sessionToken, () => input, "patch"),
+      async patchNativeSystemConfig({ token, category, body }) {
+        await updateApplicationSettings(token, previous => category === "app"
+          ? nativeAppConfigPatch(body, previous, participantAccessTimeZone)
+          : { customTexts: body }, "native-patch");
+      }
     };
   const mutateAttachmentFile = async ({attachment, originalUnitId}: {attachment: WorkspaceAttachment; originalUnitId: string},
     change: AttachmentFileChange, occurredAt: string) => {
