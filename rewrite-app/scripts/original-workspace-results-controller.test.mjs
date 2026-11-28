@@ -194,6 +194,29 @@ test('combined Results keep one selection and export only exact selected group k
  assert.equal(await f.c.download('response'),null);
  assert.equal(f.calls.filter(call=>call.csv).length,4);
 });
+test('combined Results distinguish repeated labels without changing group identities or native labels',async()=>{
+ const rows=[{...row('A'),groupLabel:'Gemeinsam'},{...row('B'),groupLabel:'Gemeinsam'},row('C')];
+ const combined=fixture(call=>call.csv?new Blob(['owned data']):resultView(rows,true));
+ await combined.c.connect();
+ assert.deepEqual(combined.c.rows.map(item=>item.displayLabel),['Gemeinsam (A)','Gemeinsam (B)','Gruppe C']);
+ combined.c.check(combined.c.rows[1],true);
+ assert.ok(await combined.c.download('response'));
+ assert.deepEqual(combined.calls.at(-1).body,{groupKeys:['B']});
+ const native=fixture(()=>resultView(rows));
+ await native.c.connect();
+ assert.deepEqual(native.c.rows.map(item=>item.displayLabel),['Gemeinsam','Gemeinsam','Gruppe C']);
+});
+test('combined ZIP transport explains missing historical Unit state and uses a generic fallback for other conflicts',async()=>{
+ const path='/api/v1/tenants/t/workspaces/w/exports/original-results.zip';
+ const signal=new AbortController().signal;
+ for(const body of [{error:'original_unit_history_unknown'},{error:'other'},'malformed']){
+  const transport=createOriginalWorkspaceResultsTransport(async()=>new Response(
+   typeof body==='string'?body:JSON.stringify(body),{status:409,headers:{'Content-Type':'application/json'}}));
+  const message=typeof body==='object'&&body.error==='original_unit_history_unknown'?
+   /historische Aufgabenstände fehlen/:/fehlgeschlagen [(]409[)]/;
+  await assert.rejects(transport('POST',path,{groupKeys:['A']},'owned',signal,true),message);
+ }
+});
 test('combined Results send the full selection beyond the old query limit and reject oversized selections',async()=>{
  const f=fixture(call=>call.csv?new Blob(['owned data']):resultView(
   Array.from({length:MAX_SELECTED_RESULT_GROUPS+1},(_,i)=>row('Gruppe'+i)),true));

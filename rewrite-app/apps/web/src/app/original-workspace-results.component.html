@@ -81,7 +81,7 @@
         </mat-checkbox>
       </mat-header-cell>
       <mat-cell *matCellDef="let row; let i = index" [style.max-width.px]="70">
-        <mat-checkbox [disabled]="controller.busy" [aria-label]="'Ergebnisgruppe ' + row.groupLabel" (click)="$event.stopPropagation()"
+        <mat-checkbox [disabled]="controller.busy" [aria-label]="'Ergebnisgruppe ' + row.displayLabel" (click)="$event.stopPropagation()"
                       (change)="controller.check(row, $event.checked)"
                       [checked]="row.checked"
                       [attr.data-cy]="'results-checkbox' + i">
@@ -96,7 +96,7 @@
         <button #groupDetailsTrigger type="button" class="result-group-details" [matTooltip]="element.groupName"
           aria-haspopup="dialog"
           [attr.aria-controls]="controller.details?.group === element ? 'workspace-result-details' : null"
-          (click)="openGroupDetails(element, groupDetailsTrigger)">{{element.groupLabel}}</button>
+          (click)="openGroupDetails(element, groupDetailsTrigger)">{{element.displayLabel}}</button>
         } @else {
         <span [matTooltip]="element.groupName">{{element.groupLabel}}</span>
         }
@@ -143,7 +143,7 @@
 
 <ng-template #resultDetails>
   @if (controller.details; as details) {
-    <h2 mat-dialog-title id="workspace-result-details-title" tabindex="-1">Antworten für {{details.group.groupLabel}}</h2>
+    <h2 mat-dialog-title id="workspace-result-details-title" tabindex="-1">Antworten für {{details.group.displayLabel}}</h2>
     <mat-dialog-content>
       @if (details.problem) {
         <p role="alert">{{details.problem}}</p>

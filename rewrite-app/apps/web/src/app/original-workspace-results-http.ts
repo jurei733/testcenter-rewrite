@@ -12,12 +12,22 @@ export function createOriginalWorkspaceResultsTransport(fetcher:typeof fetch=glo
    method==='GET'&&/^\/workspace\/[1-9]\d*\/(?:results(?:\?view=complete)?|responses\/detailed|report\/(?:response|log|review)\?[^#]*)$/.test(path)||
    method==='DELETE'&&/^\/workspace\/[1-9]\d*\/responses(?:\/detailed)?$/.test(path);
   if(!token||!allowed&&!canonical)throw Error('Ungültige Anfrage der Ergebnisverwaltung.');
-  const accept=binary?(path.endsWith('/original-results.zip')?'application/zip':'text/csv'):'application/json';
+  const archive=path.endsWith('/original-results.zip');
+  const accept=binary?(archive?'application/zip':'text/csv'):'application/json';
   owner.throwIfAborted();const signal=AbortSignal.any([owner,AbortSignal.timeout(30000)]);
   const response=await fetcher(path,{method,signal,cache:'no-store',credentials:'omit',redirect:'error',
    headers:{...(canonical?{Authorization:'Bearer '+token}:{AuthToken:token}),Accept:accept,...body===undefined?{}:{'Content-Type':'application/json'}},
    ...body===undefined?{}:{body:JSON.stringify(body)}});
-  if(!response.ok){await response.body?.cancel();
+  if(!response.ok){
+   if(canonicalExport&&archive&&response.status===409){
+    const failure:unknown=await response.json().catch(()=>null);
+    signal.throwIfAborted();
+    if(failure&&typeof failure==='object'&&'error' in failure&&failure.error==='original_unit_history_unknown'){
+     throw Error('Das Ergebnisarchiv konnte nicht erstellt werden, weil für mindestens eine ausgewählte Gruppe historische Aufgabenstände fehlen.');
+    }
+   }else{
+    await response.body?.cancel();
+   }
    if(canonicalExport&&response.status===413)throw Error('Die Auswahl überschreitet die zulässige Exportgröße.');
    throw Error(response.status===401||response.status===403?
    'Die Anmeldung oder die Berechtigung ist nicht mehr gültig.':`Die Ergebnisanfrage ist fehlgeschlagen (${response.status}).`);}

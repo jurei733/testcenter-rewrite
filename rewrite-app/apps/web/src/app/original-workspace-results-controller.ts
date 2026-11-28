@@ -7,7 +7,7 @@ import {readOriginalGroupResultRows} from './original-group-result-rows';
 
 export type OriginalResultsView='results'|'tests';
 export type OriginalResultsScope={token:string;tenantKey:string;workspaceKey:string;view:OriginalResultsView};
-export type OriginalResultRow=OriginalGroupResult&{checked:boolean};
+export type OriginalResultRow=OriginalGroupResult&{checked:boolean;displayLabel:string};
 export type OriginalTestRow=OriginalAdminTestSession&{checked:boolean};
 type Owner=OriginalResultsScope&{epoch:number;abort:AbortController};
 type DeletionOutcome='deleted'|'failed'|'stale';
@@ -65,8 +65,20 @@ export class OriginalWorkspaceResultsController {
   const data=await this.request(o,'GET','/workspace/'+this.nativeId+(o.view==='results'?'/results?view=complete':'/responses/detailed'));
   if(o.view==='results'){
    if(!object(data)||typeof data['includesCanonical']!=='boolean')throw Error('Ungültige Ergebnisgruppen.');
-   this.rows=readOriginalGroupResultRows(data['items']).map(row=>({...row,checked:false}));
    this.includesCanonical=data['includesCanonical'];
+   const rows=readOriginalGroupResultRows(data['items']);
+   const repeatedLabels=new Set<string>();
+   if(this.includesCanonical){
+    const seenLabels=new Set<string>();
+    for(const row of rows){
+     if(seenLabels.has(row.groupLabel))repeatedLabels.add(row.groupLabel);
+     seenLabels.add(row.groupLabel);
+    }
+   }
+   this.rows=rows.map(row=>({
+    ...row,checked:false,
+    displayLabel:repeatedLabels.has(row.groupLabel)?row.groupLabel+' ('+row.groupName+')':row.groupLabel
+   }));
   }else{
    // PHP emits [] for empty results and a JSON array for contiguous numeric
    // group keys. Entries also handle __proto__ without using object assignment.
