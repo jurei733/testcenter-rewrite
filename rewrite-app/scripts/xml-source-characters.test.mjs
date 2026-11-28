@@ -166,23 +166,26 @@ for (const kind of kinds) test(`${kind}: XML distinguishes authored U+FFFD from 
       assert.equal(saved[0].questions[0].prompt, "Feedback �");
       retainedChecks.push({ scope, saved });
     });
-    await t.test("Original 19 preserves additional legacy code pages without accepting undefined bytes", async () => {
+    await t.test("Original 19 preserves additional legacy XML encodings", async t => {
       const validate = await prepareOriginalXmlSchemaValidator(resolve(process.env.FIRST_SLICE_XML_SCHEMA_CACHE || ".data/original-xml-schemas"), false);
       const strict = createFirstSliceServices({
         repository: storage.repository, xmlSchemaProfile: "original-19", originalXmlSchemaValidator: validate
       });
-      const importCheck = async (encoding, hex, percentEncoded = false) => {
+      const importCheck = async (encoding, label, {
+        prompt = label, transform = bytes => bytes, percentEncoded = false, mimeCharset = false
+      } = {}) => {
         const scope = { tenantKey: "owned", workspaceKey: "legacy-check-" + (++sequence) };
         await strict.platform.createWorkspace({ ...scope, displayName: "Legacy XML" });
-        const label = Buffer.from(hex, "hex");
-        const bytes = Buffer.concat([
-          Buffer.from(`<?xml version="1.0" encoding="${encoding}"?><SysCheck xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://w3id.org/iqb/spec/testcenter-syscheck-xml/18.0"><Metadata><Id>LEGACY.CHARACTER</Id><Label>`),
+        const declaration = mimeCharset ? "" : `<?xml version="1.0" encoding="${encoding}"?>`;
+        const bytes = transform(Buffer.concat([
+          Buffer.from(declaration + '<SysCheck xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://w3id.org/iqb/spec/testcenter-syscheck-xml/18.0"><Metadata><Id>LEGACY.CHARACTER</Id><Label>'),
           label, Buffer.from('</Label></Metadata><Config skipnetwork="true"><Q id="feedback" type="string" prompt="'),
-          label, Buffer.from('"/></Config></SysCheck>')
-        ]);
+          prompt, Buffer.from('"/></Config></SysCheck>')
+        ]));
+        const mediaType = mimeCharset ? "application/xml;charset=" + encoding : "application/xml";
         const sourceDocument = percentEncoded
-          ? "data:application/xml," + Array.from(bytes, byte => "%" + byte.toString(16).padStart(2, "0")).join("")
-          : "data:application/xml;base64," + bytes.toString("base64");
+          ? "data:" + mediaType + "," + Array.from(bytes, byte => "%" + byte.toString(16).padStart(2, "0")).join("")
+          : "data:" + mediaType + ";base64," + bytes.toString("base64");
         const source = await strict.contentIntake.createSourcePackage({ ...scope, fileName: "legacy.xml", mediaType: "application/xml", sourceDocument });
         const job = await strict.contentIntake.createImportJob({ ...scope, sourcePackageId: source.sourcePackageId });
         return { scope, job, checks: await strict.systemCheck.listSystemChecks(scope) };
@@ -194,7 +197,9 @@ for (const kind of kinds) test(`${kind}: XML distinguishes authored U+FFFD from 
         ["IBM720", "9fa6a2a09fa920e3a9a0ef", "اختبار عربي"],
         ["mac-cyrillic", "8ff0eee2e5f0eae020a2b6ff", "Проверка Ґґ¤"]
       ]) {
-        const { scope, job, checks } = await importCheck(encoding, hex, encoding === "mac-cyrillic");
+        const { scope, job, checks } = await importCheck(encoding, Buffer.from(hex, "hex"), {
+          percentEncoded: encoding === "mac-cyrillic"
+        });
         assert.equal(job.status, "completed", encoding + ": " + JSON.stringify(job.diagnostics));
         assert.equal(checks.length, 1);
         assert.equal(checks[0].displayLabel, label);
@@ -202,11 +207,89 @@ for (const kind of kinds) test(`${kind}: XML distinguishes authored U+FFFD from 
         retainedChecks.push({ scope, saved: checks });
       }
       for (const byte of ["80", "81", "84", "86", "8d", "8e", "8f", "90"]) {
-        const { job, checks } = await importCheck("IBM720", byte);
+        const { job, checks } = await importCheck("IBM720", Buffer.from(byte, "hex"));
         assert.equal(job.status, "failed");
         assert.ok(job.diagnostics.some(diagnostic => diagnostic.code === "source_document_xml_encoding_invalid_bytes"), byte);
         assert.deepEqual(checks, []);
       }
+      await t.test("ISO-2022-KR and ISO-2022-JP-2 retain labels and prompts across designations", async () => {
+        const kr = "\x0eGQ1[\x0f \x0e=CGh\x0f";
+        const jp2 = "\x1b$BF|K\\8l$N;n83\x1b(B";
+        for (const [encoding, labelBytes, promptBytes, label, prompt] of [
+          ["ISO-2022-KR", "\x1b$)C" + kr, kr, "한글 시험", "한글 시험"],
+          ["ISO-2022-JP-2", jp2, jp2, "日本語の試験", "日本語の試験"],
+          ["ISO-2022-JP-2", "\x1b$BF|\r\nF|\tF| F|\x1b(B", "prompt", "日\n日\t日 日", "prompt"],
+          ["ISO-2022-JP-2", "\x1b.A\x1bNi\r\n\x1bNi", "prompt", "é\né", "prompt"],
+          ["csISO2022KR", 'L \x1b$)C\x0eGQ\x0f ASCII \x0e"h1[\x0f', "Q \x0e=CGh\x0f!",
+            "L 한 ASCII ㉾글", "Q 시험!"],
+          ["csISO2022JP2", "L \x1b$@F|\x1b$B!A\x1b$(D0!\x1b$(CGQ\x1b$AVP\x1b.A\x1bNi!$\x1b.F\x1bNa\x1b(J\\~\x1b(B Z",
+            "\x1b.F\x1bNa ASCII \x1b$(D0!\x1b(B!", "L 日〜丂한中é・α¥‾ Z", "α ASCII 丂!"]
+        ]) {
+          const { scope, job, checks } = await importCheck(encoding, Buffer.from(labelBytes, "latin1"), {
+            prompt: Buffer.from(promptBytes, "latin1"), percentEncoded: encoding === "csISO2022JP2"
+          });
+          assert.equal(job.status, "completed", encoding + ": " + JSON.stringify(job.diagnostics));
+          assert.deepEqual(job.diagnostics, []);
+          assert.equal(checks.length, 1);
+          assert.equal(checks[0].displayLabel, label);
+          assert.equal(checks[0].questions[0].prompt, prompt);
+          retainedChecks.push({ scope, saved: checks });
+        }
+        const { job, checks } = await importCheck("ISO-2022-JP-2", Buffer.from(jp2, "latin1"), {
+          transform: bytes => Buffer.concat([bytes.subarray(0, 6), Buffer.alloc(1024, 0x20), bytes.subarray(6)])
+        });
+        assert.equal(job.status, "completed", JSON.stringify(job.diagnostics));
+        assert.equal(checks[0].displayLabel, "日本語の試験");
+        const romanEnd = await importCheck("ISO-2022-JP-2", Buffer.from(jp2, "latin1"), {
+          transform: bytes => Buffer.concat([bytes, Buffer.from("\x1b(J", "ascii")])
+        });
+        assert.equal(romanEnd.job.status, "completed", JSON.stringify(romanEnd.job.diagnostics));
+        assert.equal(romanEnd.checks[0].displayLabel, "日本語の試験");
+        const literal = '<?xml version="1.0" encoding="ISO-2022-JP-2"?> Grüß 日本';
+        const literalResult = await importCheck("UTF-8", Buffer.from("label-marker"), {
+          transform: bytes => Buffer.from(bytes.toString("utf8")
+            .replace('<?xml version="1.0" encoding="UTF-8"?>', "")
+            .replace("<Label>label-marker</Label>", "<Label><![CDATA[" + literal + "]]></Label>"))
+        });
+        assert.equal(literalResult.job.status, "completed", JSON.stringify(literalResult.job.diagnostics));
+        assert.equal(literalResult.checks[0].displayLabel, literal);
+      });
+      await t.test("ISO-2022 rejects malformed bytes and conflicting byte-order marks", async () => {
+        const assertRejected = async (encoding, label, diagnostic, options) => {
+          const { job, checks } = await importCheck(encoding, Buffer.from(label, "latin1"), options);
+          assert.equal(job.status, "failed", encoding + " " + JSON.stringify(label));
+          assert.deepEqual(job.diagnostics.map(row => row.code), [diagnostic]);
+          assert.deepEqual(checks, []);
+        };
+        const invalidBytes = "source_document_xml_encoding_invalid_bytes";
+        for (const label of [
+          "\x0eGQ\x0f", "\x1b$)D", "\x1b$)C\x0f", "\x1b$)C\x0e\x0f",
+          "\x1b$)C\x1b$)C", "\x1b$)C\x0eG\x0f", "\x1b$)C\x0eGQ\x0e\x0f", "\x1b$)C\x0eI!\x0f", "\x80"
+        ]) {
+          await assertRejected("ISO-2022-KR", label, invalidBytes, { prompt: Buffer.from("plain") });
+        }
+        for (const label of [
+          "\x0e", "\x1b$(Q", "\x1b$BF\x1b(B", "\x1b$B-!\x1b(B", '\x1b$A"!\x1b(B',
+          "\x1bNi", "\x1b.F\x1bN.", "\x1b.A\x1bN\x1f", "\x80"
+        ]) {
+          await assertRejected("ISO-2022-JP-2", label, invalidBytes);
+        }
+        for (const encoding of ["ISO-2022-KR", "ISO-2022-JP-2"]) {
+          await assertRejected(encoding, "plain", invalidBytes, {
+            transform: bytes => Buffer.concat([bytes, Buffer.from("\x1b$", "ascii")])
+          });
+          await assertRejected(encoding, "plain", "source_document_xml_encoding_unsupported", { mimeCharset: true });
+          for (const transform of [
+            bytes => Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), bytes]),
+            bytes => Buffer.concat([Buffer.from([0xfe, 0xff]), Buffer.from(bytes.toString(), "utf16le").swap16()])
+          ]) {
+            await assertRejected(encoding, "plain", "source_document_xml_encoding_mismatch", { transform });
+          }
+        }
+        await assertRejected("ISO-2022-KR", "plain", invalidBytes, {
+          transform: bytes => Buffer.concat([bytes, Buffer.from("\x1b$)C\x0eGQ", "ascii")])
+        });
+      });
     });
     await t.test("durable reopen retains exact authored characters and all release data", async () => {
       await storage.shutdown();

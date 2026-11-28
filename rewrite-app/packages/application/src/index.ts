@@ -196,6 +196,7 @@ import { isDeepStrictEqual, TextDecoder } from "node:util";
 import { inflateRawSync } from "node:zlib";
 
 import iconv from "iconv-lite";
+import { decodeIso2022XmlBytes, getIso2022XmlEncoding, isValidIso2022XmlBytes } from "./xml-iso2022.js";
 import { decodeUtf7XmlBytes, isUtf7XmlEncoding } from "./xml-utf7.js";
 import type { ParticipantAssignmentRunInitializer } from "./participant-assignment-runs.js";
 export { selectParticipantAssignmentRun, prepareParticipantAssignmentRunCreation } from "./participant-assignment-runs.js";
@@ -2970,13 +2971,22 @@ const detectSourceTextByteEncoding = (
   return null;
 };
 
-const readDeclaredXmlEncoding = (sourceDocument: string): string | null =>
-  sourceDocument.match(
-    /<\?xml\b[^>]*\bencoding\s*=\s*["']\s*([^"'\s]+)\s*["']/i
-  )?.[1] ?? null;
+const xmlEncodingPattern = /<\?xml\b[^>]*\bencoding\s*=\s*["']\s*([^"'\s]+)\s*["']/i;
 
 const normalizeSourceTextEncodingName = (value: string): string =>
   value.toLowerCase().replace(/_/g, "-");
+
+const readLeadingXmlEncoding = (sourceDocument: string): string | null =>
+  sourceDocument.match(/^<\?xml[ \t\r\n][\t\r\n\x20-\x7e]*?\?>/)?.[0]
+    ?.match(xmlEncodingPattern)?.[1] ?? null;
+
+const readDeclaredXmlEncoding = (sourceDocument: string): string | null => {
+  const encoding = sourceDocument.match(xmlEncodingPattern)?.[1];
+  if (!encoding) return null;
+  return getIso2022XmlEncoding(normalizeSourceTextEncodingName(encoding))
+    ? readLeadingXmlEncoding(sourceDocument)
+    : encoding;
+};
 
 const decodeUtf32Bytes = (
   bytes: Buffer,
@@ -3274,10 +3284,8 @@ const decodeSourceTextBytesWithDeclaredEncoding = (
 };
 
 const isSupportedSourceTextEncoding = (declaredEncoding: string): boolean =>
-  decodeSourceTextBytesWithDeclaredEncoding(
-    Buffer.alloc(0),
-    declaredEncoding
-  ) !== null;
+  Boolean(getIso2022XmlEncoding(normalizeSourceTextEncodingName(declaredEncoding))) ||
+  decodeSourceTextBytesWithDeclaredEncoding(Buffer.alloc(0), declaredEncoding) !== null;
 
 const decodeSourceTextBytes = (bytes: Buffer, mediaType?: string): string => {
   const detectedEncoding = detectSourceTextByteEncoding(bytes);
@@ -3321,6 +3329,19 @@ const decodeSourceTextBytes = (bytes: Buffer, mediaType?: string): string => {
   }
 
   const declarationProbe = bytes.subarray(0, 1024).toString("latin1");
+  if (declarationProbe.startsWith("<?xml")) {
+    // These stateful encodings are enabled by an ASCII XML declaration only.
+    const declarationEnd = bytes.indexOf("?>", 5);
+    const leadingEncoding = declarationEnd !== -1
+      ? readLeadingXmlEncoding(bytes.toString("latin1", 0, declarationEnd + 2))
+      : null;
+    const iso2022Encoding = leadingEncoding && getIso2022XmlEncoding(
+      normalizeSourceTextEncodingName(leadingEncoding)
+    );
+    if (iso2022Encoding) {
+      return decodeIso2022XmlBytes(bytes, iso2022Encoding) ?? bytes.toString("utf8");
+    }
+  }
   const declaredXmlEncoding = readDeclaredXmlEncoding(declarationProbe);
   const declaredEncoding = declaredXmlEncoding ??
     mediaType?.match(/;\s*charset\s*=\s*["']?([^;"'\s]+)/i)?.[1];
@@ -3361,7 +3382,7 @@ const readPersistedSourceText = (
 const encodeUnicodeSourceTextForAssembly = (sourceDocument: string): Buffer =>
   Buffer.from(
     sourceDocument.replace(
-      /(<\?xml\b[^>]*\bencoding\s*=\s*)(["'])[^"']+\2/i,
+      /^(\s*<\?xml[ \t\r\n][^>]*\bencoding\s*=\s*)(["'])[^"']+\2/i,
       "$1$2utf-8$2"
     ),
     "utf8"
@@ -9243,6 +9264,10 @@ const hasValidXmlByteSequence = (
   if (isUtf7XmlEncoding(effectiveEncoding)) {
     return decodeUtf7XmlBytes(encodedBytes) !== null;
   }
+  const iso2022Encoding = getIso2022XmlEncoding(effectiveEncoding);
+  if (iso2022Encoding) {
+    return isValidIso2022XmlBytes(encodedBytes, iso2022Encoding);
+  }
   if (ICONV_XML_ENCODING_NAMES.has(effectiveEncoding)) {
     // These single-byte pages cannot encode an authored U+FFFD. Some have
     // undefined bytes that iconv substitutes with it; reject before parsing.
@@ -9281,8 +9306,11 @@ const validateXmlEncoding = (
         ];
   }
 
+  const normalizedEncoding = normalizeSourceTextEncodingName(declaredEncoding);
   if (!isSupportedSourceTextEncoding(declaredEncoding) ||
-      (isUtf7XmlEncoding(normalizeSourceTextEncodingName(declaredEncoding)) &&
+      (getIso2022XmlEncoding(normalizedEncoding) &&
+       readLeadingXmlEncoding(decodedSourceDocument) !== declaredEncoding) ||
+      (isUtf7XmlEncoding(normalizedEncoding) &&
        (!readDeclaredXmlEncoding(decodedSourceDocument) ||
         !/^\s*<\?xml\b/i.test(decodedSourceDocument)))) {
     return [

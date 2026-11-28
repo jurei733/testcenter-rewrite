@@ -65,6 +65,38 @@ for(const kind of kinds)test(kind+': ordinary native ZIPs materialize physical f
       const owner=await prepare('mixed'),result=await put(owner,'mixed');assert.equal(result.archiveReport.rejectedCount,1,JSON.stringify(result.archiveReport));assert.equal(result.archiveReport.importedCount,4);
       assert.equal(result.archiveReport.entries.find(row=>row.entryName==='bad.xml').status,'rejected');const files=await catalog(owner);assert.equal(files.totalCount,4);assert.ok(!files.items.some(file=>file.fileName.endsWith('/bad.xml')));
     });
+    await t.test('a valid ISO-2022-KR ZIP member imports and its invalid sibling stays quarantined', async () => {
+      const owner = await prepare('iso2022-zip');
+      const sysCheck = (id, label) =>
+        '<SysCheck xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" ' +
+        'xsi:noNamespaceSchemaLocation="https://w3id.org/iqb/spec/testcenter-syscheck-xml/18.0">' +
+        '<Metadata><Id>' + id + '</Id><Label>' + label + '</Label></Metadata>' +
+        '<Config skipnetwork="true"><Q id="feedback" type="string" prompt="Feedback"/></Config></SysCheck>';
+      const xml = (id, label) => Buffer.from(
+        '<?xml version="1.0" encoding="ISO-2022-KR"?>' + sysCheck(id, '\x1b$)C' + label),
+        'ascii'
+      );
+      const literal = '<?xml version="1.0" encoding="ISO-2022-JP-2"?> Grüß 日本';
+      const archive = workspaceZip([
+        ['good.xml', xml('OWNED.ISO2022', '\x0eGQ1[\x0f')],
+        ['bad.xml', xml('OWNED.INVALID', '\x0eG\x0f')],
+        ['literal.xml', Buffer.from(sysCheck('OWNED.LITERAL', '<![CDATA[' + literal + ']]>'))],
+        ['independent.txt', 'Independent ZIP file']
+      ], {deflate: true});
+      const result = await services.contentIntake.uploadWorkspaceFile({
+        ...owner.scope,
+        fileName: 'stateful.zip',
+        mediaType: 'application/zip',
+        sourceDocument: 'data:application/zip;base64,' + archive.toString('base64')
+      });
+      assert.equal(result.archiveReport.importedCount, 3, JSON.stringify(result.archiveReport));
+      assert.equal(result.archiveReport.rejectedCount, 1);
+      assert.equal(result.archiveReport.entries.find(row => row.entryName === 'bad.xml').status, 'rejected');
+      assert.deepEqual((await catalog(owner)).items.map(file => file.fileName).sort(),
+        ['Resource/independent.txt', 'SysCheck/good.xml', 'SysCheck/literal.xml']);
+      assert.deepEqual((await services.systemCheck.listSystemChecks(owner.scope)).map(check => check.displayLabel).sort(),
+        [literal, '한글']);
+    });
     await t.test('ordinary nested ZIP stays a resource while nested ITCR installs scoped members',async()=>{
       const result=await put(own,'nested');assert.equal(result.archiveReport.rejectedCount,0,JSON.stringify(result.archiveReport));
       const resource=path=>services.originalTest.resource({groupToken:actor.groupToken,workspaceNumber:native.workspaceId,path});
