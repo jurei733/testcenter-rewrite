@@ -75,13 +75,34 @@ test(`real ${postgres ? "PostgreSQL" : "SQLite"} participant progress API preser
     const firstBooklet = content.bookletEntries[0].bookletKey;
     const second = { ...structuredClone(content.bookletEntries[0]), bookletKey: "owned-second" };
     second.unitEntries = second.unitEntries.map(unit => ({ ...unit, unitKey: `second-${unit.unitKey}` }));
-    content.bookletEntries.push(second);
+    const option = (optionKey, threshold) => ({
+      optionKey, displayLabel: optionKey, conditions: threshold === undefined ? [] : [{
+        source: { type: "Value", unitKey: "decision", variableKey: "var3", defaultValue: "" },
+        expression: { type: "greaterThan", value: threshold }
+      }]
+    });
+    const routeOptions = { "route-twenty": "20", "route-ten": "10", "route-fallback": "fallback" };
+    const adaptive = {
+      bookletKey: "owned-adaptive", displayLabel: "Adaptive option order",
+      stateEntries: [{
+        stateKey: "level", displayLabel: "Level", options: [option("20", "2"), option("10", "4"), option("fallback")]
+      }],
+      testletEntries: Object.entries(routeOptions).map(([testletKey, optionKey]) => ({
+        testletKey, displayLabel: testletKey, parentTestletKey: null,
+        restrictions: { show: { stateKey: "level", optionKey } }
+      })),
+      unitEntries: ["decision", ...Object.keys(routeOptions), "end"].map(unitKey => ({
+        ...content.bookletEntries[0].unitEntries[0], unitKey, displayLabel: unitKey,
+        testletPath: Object.hasOwn(routeOptions, unitKey) ? [unitKey] : []
+      }))
+    };
+    content.bookletEntries.push(second, adaptive);
     const uploaded = await request("POST", workspace + "/source-packages", { fileName: "commands.json", mediaType: "application/json", contentStructure: content }, operator, 201);
     const imported = await request("POST", workspace + "/import-jobs", { sourcePackageId: uploaded.sourcePackage.sourcePackageId }, operator, 201);
     await request("POST", workspace + `/content-releases/${imported.stagedContentRelease.contentReleaseId}/activate`, { activatedByActorId: "owned" }, operator);
     await request("POST", workspace + "/participant-roster", { rosterText: JSON.stringify(["selected", "other"].map(loginKey => ({
       loginKey, groupKey: "owned", displayName: loginKey, executionMode: "run-hot-return",
-      booklets: [{ id: firstBooklet }, { id: second.bookletKey }]
+      booklets: [{ id: firstBooklet }, { id: second.bookletKey }, { id: adaptive.bookletKey }]
     }))) }, operator, 201);
     const login = async loginKey => request("POST", routes.participant.signIn, { tenantKey, workspaceKey, loginKey });
     const selected = await login("selected"), other = await login("other");
@@ -93,6 +114,103 @@ test(`real ${postgres ? "PostgreSQL" : "SQLite"} participant progress API preser
     const savePath = testRunId => resolveRoutePath(routes.participant.saveProgress, { testRunId });
     const save = (body, token = selected.sessionToken, expected = 200, target = run.testRunId) => request('POST', savePath(target), body, token, expected);
     const repository = await readFreshRepository();
+    await t.test("F21: old adaptive routes survive reopening and progress until a new answer", async () => {
+      const run = await launch(selected, adaptive.bookletKey);
+      const ownedSave = (body, expected = 200, token = selected.sessionToken) =>
+        save({ status: "running", ...body }, token, expected, run.testRunId);
+      const answer = (value, captureTimestamp) => mergeCapturedVeronaUnitResponse("", {
+        captureTimestamp, unitState: { unitStateDataType: "iqb-standard@1.0",
+          dataParts: { answers: JSON.stringify([{ id: "var3", status: "VALUE_CHANGED", value }]) } }
+      });
+      const oldResponse = answer("5", 200);
+      const seed = (overrides = {}) => repository.saveTestRun({
+        ...run, currentUnitKey: "decision", unitResponses: { decision: oldResponse },
+        bookletStates: { level: "20" }, ...overrides
+      });
+      const project = async () => {
+        const { currentRunState: state } = await request("GET",
+          `/api/v1/participant/sessions/${sessionId}/current-state?testRunId=${run.testRunId}`, undefined, selected.sessionToken);
+        return { current: state.currentUnit.unitKey, level: state.testRun.bookletStates.level,
+          automatic: state.adaptiveStates[0].automaticOptionKey,
+          visible: state.bookletUnits.map(unit => unit.unitKey) };
+      };
+      const view = (current, level) => ({
+        current, level, automatic: "10", visible: ["decision", level === "10" ? "route-ten" : "route-twenty", "end"]
+      });
+      assert.equal(run.bookletStates.level, "fallback");
+      const { testRun: fresh } = await ownedSave({ responseUnitKey: "decision", unitResponse: oldResponse });
+      const freshOverlap = await project();
+
+      await seed();
+      const { testRun: resumed } = await request("POST",
+        resolveRoutePath(routes.participant.resumeSession, { participantSessionId: sessionId }),
+        { bookletKey: adaptive.bookletKey }, selected.sessionToken);
+      const reopened = await project();
+      const hidden = await ownedSave({ currentUnitKey: "route-ten" }, 409);
+      assert.ok(hidden.details.deniedReasons.includes("adaptive_unit_hidden"));
+      const before = await repository.getTestRunById(run.testRunId);
+      await ownedSave({ currentUnitKey: "route-twenty" }, 401, other.sessionToken);
+      assert.deepEqual(await repository.getTestRunById(run.testRunId), before);
+      const { testRun: advanced } = await ownedSave({ currentUnitKey: "route-twenty" });
+      const afterAdvance = await project();
+
+      await ownedSave({ currentUnitKey: "decision" });
+      const beforeRejected = await repository.getTestRunById(run.testRunId);
+      const newResponse = answer("6", 400);
+      const delivery = { deliveryId: randomUUID(), responseUnitKey: "decision", unitResponse: newResponse };
+      const rejected = await ownedSave({ ...delivery, currentUnitKey: "route-twenty" }, 409);
+      assert.ok(rejected.details.deniedReasons.includes("adaptive_unit_hidden"));
+      const afterRejected = await repository.getTestRunById(run.testRunId);
+      assert.deepEqual(afterRejected, beforeRejected);
+      const { testRun: accepted } = await ownedSave({ ...delivery, currentUnitKey: "route-ten" });
+      const afterNewAnswer = await project();
+
+      await seed({ currentUnitKey: "route-twenty" });
+      const { testRun: stayed } = await ownedSave({});
+      const afterStay = await project();
+
+      await seed();
+      const { testRun: stale } = await ownedSave({
+        responseOnly: true, responseUnitKey: "decision", unitResponse: answer("3", 100)
+      });
+      await seed();
+      const playerUpdate = mergeCapturedVeronaUnitResponse(oldResponse, {
+        captureTimestamp: 300, unitState: { presentationProgress: "complete" }
+      });
+      const { testRun: playerOnly } = await ownedSave({
+        responseOnly: true, responseUnitKey: "decision", unitResponse: playerUpdate
+      });
+
+      await seed({ bookletStates: {} });
+      const recovered = await project();
+      assert.deepEqual((await repository.getTestRunById(run.testRunId)).bookletStates, { level: "10" });
+      await seed({ bookletStates: { level: "retired" } });
+      const { testRun: repaired } = await ownedSave({ currentUnitKey: "route-ten" });
+      await seed({ presetBookletStates: { level: "20" } });
+      const { testRun: preset } = await ownedSave({ responseUnitKey: "decision", unitResponse: newResponse });
+
+      assert.deepEqual(freshOverlap, view("decision", "10"));
+      assert.deepEqual(fresh.bookletStates, { level: "10" });
+      assert.equal(resumed.testRunId, run.testRunId);
+      assert.deepEqual(resumed.bookletStates, { level: "20" });
+      assert.deepEqual(reopened, view("decision", "20"));
+      assert.deepEqual(afterAdvance, view("route-twenty", "20"));
+      assert.deepEqual(afterStay, view("route-twenty", "20"));
+      assert.deepEqual(advanced.bookletStates, { level: "20" });
+      assert.deepEqual(stayed.bookletStates, { level: "20" });
+      for (const saved of [advanced, stayed, stale, afterRejected]) {
+        assert.equal(saved.unitResponses.decision, oldResponse);
+        assert.deepEqual(saved.bookletStates, { level: "20" });
+      }
+      assert.equal(playerOnly.unitResponses.decision, playerUpdate);
+      assert.deepEqual(playerOnly.bookletStates, { level: "20" });
+      assert.equal(accepted.unitResponses.decision, newResponse);
+      assert.deepEqual(afterNewAnswer, view("route-ten", "10"));
+      assert.deepEqual(recovered, view("decision", "10"));
+      assert.deepEqual(repaired.bookletStates, { level: "10" });
+      assert.equal(preset.unitResponses.decision, newResponse);
+      assert.deepEqual(preset.bookletStates, { level: "20" });
+    });
     const old = { deliveryId: randomUUID(), responseUnitKey: run.currentUnitKey, status: 'running', unitResponse: 'Older HTTP answer Ä/β', responseTimestamp: 10 };
     await t.test('the route forwards capture time and ignores a distinct older opaque response', async () => {
       await save(old);

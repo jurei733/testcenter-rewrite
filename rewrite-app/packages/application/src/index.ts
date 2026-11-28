@@ -21560,6 +21560,21 @@ const hasCompleteBookletStatesSnapshot = (
     )
   );
 
+const hasAdaptiveResponseChange = (
+  previous: string | undefined,
+  next: string
+): boolean => {
+  if (previous === next) return false;
+  const before = parseVeronaUnitResponse(previous)?.unitState;
+  const after = parseVeronaUnitResponse(next)?.unitState;
+  // Evaluation consumes the response data type and reads data parts in order.
+  return before?.unitStateDataType !== after?.unitStateDataType ||
+    !isDeepStrictEqual(
+      Object.values(before?.dataParts ?? {}),
+      Object.values(after?.dataParts ?? {})
+    );
+};
+
 const resolveVisibleBookletUnits = (
   booklet: ContentReleaseBookletEntry | undefined,
   testRun: TestRun
@@ -35239,23 +35254,28 @@ export const createFirstSliceServices = (
         if (executionMode.saveResponses && responseUnitKey && nextUnitResponse != null) {
           nextUnitResponse = responseRun.unitResponses[responseUnitKey]!;
         }
-        const hasTransientEvaluation =
+        const hasAdaptiveInput =
           Object.keys(transientUnitResponses).length > 0 ||
-          Boolean(responseUnitKey && nextUnitResponse != null);
-        const transientEvaluationResponses = {
-          ...responseRun.unitResponses,
-          ...transientUnitResponses,
-          ...(responseUnitKey && nextUnitResponse != null
-            ? { [responseUnitKey]: nextUnitResponse }
-            : {})
-        };
-        const transientEvaluationRun =
-          hasTransientEvaluation
-            ? withEvaluatedBookletStates(booklet, {
-                ...responseRun,
-                unitResponses: transientEvaluationResponses
-              })
-            : responseRun;
+          Boolean(
+            responseUnitKey && nextUnitResponse != null &&
+            (!executionMode.saveResponses ||
+              hasAdaptiveResponseChange(testRun.unitResponses[responseUnitKey], nextUnitResponse))
+          );
+        // Use the same effective snapshot to authorize and commit navigation.
+        let evaluationRun = responseRun;
+        if (hasAdaptiveInput || !responseRun.bookletStates ||
+            !hasCompleteBookletStatesSnapshot(booklet, responseRun)) {
+          const unitResponses = executionMode.saveResponses
+            ? responseRun.unitResponses
+            : {
+                ...responseRun.unitResponses,
+                ...transientUnitResponses,
+                ...(responseUnitKey && nextUnitResponse != null
+                  ? { [responseUnitKey]: nextUnitResponse }
+                  : {})
+              };
+          evaluationRun = withEvaluatedBookletStates(booklet, { ...responseRun, unitResponses });
+        }
         let navigationTestRun = responseRun;
         let activatedLeaveLock: ReturnType<
           typeof resolveCurrentLeaveLock
@@ -35268,7 +35288,7 @@ export const createFirstSliceServices = (
           );
           requireBookletNavigationAllowed({
             contentRelease,
-            testRun: transientEvaluationRun,
+            testRun: evaluationRun,
             targetUnitKey: nextCurrentUnitKey,
             confirmTestletTimeLeave: input.confirmTestletTimeLeave,
             confirmTestletLeaveLock: input.confirmTestletLeaveLock
@@ -35317,14 +35337,6 @@ export const createFirstSliceServices = (
           }
         }
 
-        const nextUnitResponses = { ...navigationTestRun.unitResponses };
-        if (
-          executionMode.saveResponses &&
-          responseUnitKey &&
-          nextUnitResponse != null
-        ) {
-          nextUnitResponses[responseUnitKey] = nextUnitResponse;
-        }
         const reportedSharedParameters =
           nextUnitResponse == null
             ? undefined
@@ -35341,7 +35353,7 @@ export const createFirstSliceServices = (
           timestamp
         );
 
-        const evaluatedUpdatedRun = withEvaluatedBookletStates(booklet, {
+        const updatedRun: TestRun = {
           ...statusAdjustedRun,
           status: nextStatus,
           pauseSource:
@@ -35351,19 +35363,10 @@ export const createFirstSliceServices = (
                 : "participant"
               : undefined,
           currentUnitKey: nextCurrentUnitKey,
-          unitResponses: nextUnitResponses,
+          bookletStates: evaluationRun.bookletStates,
           sharedParameters: nextSharedParameters,
           updatedAt: timestamp
-        });
-        const updatedRun =
-          !executionMode.saveResponses &&
-          hasTransientEvaluation &&
-          transientEvaluationRun.bookletStates
-            ? {
-                ...evaluatedUpdatedRun,
-                bookletStates: transientEvaluationRun.bookletStates
-              }
-            : evaluatedUpdatedRun;
+        };
         const logTimestamp = Date.parse(timestamp);
         const runtimeLogBatches: Array<{
           unitKey?: string | null;
