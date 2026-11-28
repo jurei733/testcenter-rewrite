@@ -230,9 +230,7 @@ export class OriginalSystemAdministrationComponent implements OnChanges, OnDestr
           :kind==="delete-user"?await this.directory.deleteUser(user!.id,password)
           :await this.directory.changeSuperadmin(user!.id,password);
         if(result){
-          if(kind!=="superadmin"){
-            this.dialogs.getDialogById("globalConfirmationDialog")?.afterClosed().subscribe(()=>this.restoreDirectoryFocus(token,section));
-          }
+          this.dialogs.getDialogById("globalConfirmationDialog")?.afterClosed().subscribe(()=>this.restoreDirectoryFocus(token,section));
           return null;
         }
         const wrongPassword=this.directory.problemCode==="admin_password_confirmation_invalid";
