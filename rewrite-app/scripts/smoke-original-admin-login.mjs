@@ -250,6 +250,25 @@ try {
       process.stdout.write(`original_admin_login=${theme}/${screen}:passed\n`);
     }
   }
+  const infoContext = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  const infoPage = await infoContext.newPage();
+  const adminEntry = `${baseUrl}/app/ops?ui=original&returnUrl=%2Fworkspace`;
+  await infoPage.goto(adminEntry, { waitUntil: "networkidle" });
+  for (const [label, path, heading] of [
+    ["Barrierefreiheit", "accessibility", "Barrierefreiheit"],
+    ["Datenschutz", "privacy", "Datenschutz"],
+    ["Impressum", "legal-notice", "Rechtliches"],
+  ]) {
+    const link = infoPage.locator("#originalApplicationFooter").getByRole("link", { name: label, exact: true });
+    await link.click();
+    await infoPage.waitForURL(`${baseUrl}/app/native-info/${path}`);
+    await infoPage.getByRole("heading", { name: heading, exact: true }).waitFor();
+    await infoPage.goBack();
+    await infoPage.waitForURL(adminEntry);
+    await infoPage.locator("#originalAdminLogin").waitFor();
+  }
+  await infoContext.close();
+  process.stdout.write("original_admin_login=mobile-public-info-links:passed\n");
   for (const [name, window, expectedCode, copy] of [
     ["scheduled", { validFrom: new Date(Date.now() + 86_400_000).toISOString() }, 401, "Anmeldung abgelehnt. Anmeldedaten sind noch nicht freigeben."],
     ["expired", { validTo: new Date(Date.now() - 86_400_000).toISOString() }, 410, "Anmeldedaten sind abgelaufen"]

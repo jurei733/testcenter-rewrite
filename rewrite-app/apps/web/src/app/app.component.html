@@ -372,7 +372,7 @@
 
   @if (interfaceMode.mode() === 'original' && (isParticipantView || isOriginalAdminLogin || isOriginalNativeOperator)) {
     @if (isOriginalAdminLogin || (activeRouteView === 'participant' && !app.runtime.participantSessionId)) {
-      @defer (when true) { <app-original-footer /> }
+      @defer (when true) { <app-original-footer [noticePrefix]="isOriginalAdminLogin ? '/native-info' : ''" /> }
     }
   } @else {
     <footer class="application-footer">
