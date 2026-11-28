@@ -46,6 +46,12 @@ function isEmptyStarter(access:OriginalAccessSet|null):boolean {
   .missing-route { display: flex; justify-content: center; color: var(--mat-sys-on-surface); }
   .missing-route mat-card { width: 400px; max-width: 100%; margin-top: 80px; }
   .missing-route mat-card-content { overflow-wrap: anywhere; }
+  @media (width < 900px), (height < 500px) {
+    :host:has(app-native-code-login) .native-error {
+      margin: 0;
+      padding: 6px 16px;
+    }
+  }
  `,
  template:`<app-original-overlay-styles /><header><mat-toolbar data-cy="header"><div class="side">@if(!session.busy()&&!explicitLogin&&!showCode){@if(session.access();as access){<app-native-account-menu [access]="access" (logout)="logout()" />}}</div><div class="center">@if(publicHeader.title();as title){<h1>{{title}}</h1>}</div><div class="side logo"><a [routerLink]="logoDestination" aria-label="Gehe zur Startseite" (click)="logoClick()"><img [src]="settings.assetUrl('logo',settings.settings().mainLogo)" data-cy="logo" alt="Logo der Anwendung" matTooltip="Zur Startseite" matTooltipClass="original-application-logo-tooltip" /></a></div></mat-toolbar></header>
  @if(problem()){<p class="native-error" role="alert">{{problem()}}</p>}

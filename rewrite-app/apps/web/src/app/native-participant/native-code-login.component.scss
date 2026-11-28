@@ -65,3 +65,127 @@
 // Preserve Original text and Material disabled colours within this native view.
 :host { color: var(--mat-sys-on-surface); }
 :host ::ng-deep button:disabled { opacity: 1; }
+
+@media (width < 900px), (height < 500px) {
+  :host {
+    flex: 1 0 auto;
+    height: auto;
+    box-sizing: border-box;
+
+    .form {
+      flex: 1 1 0;
+      width: auto;
+      min-width: 0;
+      padding: 16px clamp(16px, 4vw, 32px);
+    }
+
+    &.alt-styling tc-code-input {
+      margin-top: 0;
+    }
+  }
+
+  .full-width tc-code-input {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .illustration {
+    flex: 0 0 28%;
+    min-width: 0;
+    width: auto;
+    box-sizing: border-box;
+  }
+
+  :host .form ::ng-deep {
+    tc-code-text-field-form {
+      padding: 0;
+
+      form {
+        gap: 12px;
+      }
+    }
+
+    .companion {
+      width: fit-content;
+      max-width: 100%;
+      height: auto;
+      align-items: center;
+      gap: 12px;
+      margin-top: 8px;
+
+      .companion-image {
+        align-self: center;
+        width: clamp(48px, 8vw, 64px);
+        height: auto;
+      }
+
+      .companion-speech-bubble {
+        position: static;
+        width: auto;
+        min-width: 0;
+        min-height: 0;
+        padding: 8px;
+        overflow-wrap: anywhere;
+
+        p {
+          margin: 0;
+        }
+
+        svg {
+          display: none;
+        }
+      }
+    }
+  }
+
+  :host .form.full-width ::ng-deep {
+    .alt-design.selected-values {
+      gap: 8px;
+      margin-bottom: 16px;
+
+      .spacer {
+        display: none;
+      }
+
+      fieldset {
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 8px;
+        min-inline-size: 0;
+        padding: 0;
+        margin: 0;
+      }
+
+      fieldset button.mat-mdc-fab {
+        width: 52px;
+        height: 52px;
+      }
+
+      .delete-button {
+        flex: 0 0 auto;
+      }
+    }
+
+    .alt-design.button-grid {
+      gap: 12px;
+
+      button.mat-mdc-fab {
+        width: 60px;
+        height: 60px;
+        box-shadow: 3px 2px 4px gray;
+      }
+    }
+
+    .alt-design.selected-values img,
+    .alt-design.button-grid button.mat-mdc-fab img {
+      width: 40px;
+      height: 40px;
+    }
+  }
+}
+
+@media (width < 600px) {
+  .illustration {
+    display: none;
+  }
+}
