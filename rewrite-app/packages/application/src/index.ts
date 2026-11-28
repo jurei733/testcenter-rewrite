@@ -12730,9 +12730,16 @@ const validateTestcenterXmlSourceDocument = (
         }
       }
     }
-    const variables = variableContainers.flatMap(container =>
-      xmlChildrenNamed(container, "Variable")
-    );
+    const variables = variableContainers
+      .flatMap(container => xmlChildrenNamed(container, "Variable"))
+      .map(element => {
+        const authoredId = element.getAttribute("id") ?? "";
+        // Before 14.10, xs:ID collapses XML whitespace before length and uniqueness checks.
+        const id = supportsExtendedVariableIds
+          ? authoredId
+          : authoredId.replace(/[\t\n\r ]+/gu, " ").replace(/^ | $/gu, "");
+        return { element, id };
+      });
     const variableTypes = new Set([
       "string",
       "integer",
@@ -12745,8 +12752,7 @@ const validateTestcenterXmlSourceDocument = (
       variableTypes.add("no-value");
     }
     const maximumVariableIdLength = supportsExtendedVariableIds ? 50 : 20;
-    for (const variable of variables) {
-      const variableId = variable.getAttribute("id") ?? "";
+    for (const { element: variable, id: variableId } of variables) {
       validateElementOnlyContent(
         variable,
         `Variable '${variableId || "unknown"}'`
@@ -12957,8 +12963,8 @@ const validateTestcenterXmlSourceDocument = (
     }
     diagnostics.push(
       ...validateUniqueTestcenterXmlValues(
-        variables.map(variable => ({
-          value: variable.getAttribute("id") ?? "",
+        variables.map(({ id }) => ({
+          value: id,
           label: "variable id"
         })),
         "testcenter_xml_variable_id_duplicate",
@@ -12968,9 +12974,7 @@ const validateTestcenterXmlSourceDocument = (
     if (
       !supportsExtendedVariableIds &&
       metadataId &&
-      variables.some(
-        variable => variable.getAttribute("id")?.trim() === metadataId
-      )
+      variables.some(({ id }) => id === metadataId)
     ) {
       diagnostics.push(
         createImportDiagnostic(

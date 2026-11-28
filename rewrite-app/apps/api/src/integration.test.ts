@@ -34,6 +34,7 @@ import {
   type GetContentReleaseResponse,
   type GetImportJobResponse,
   type GetSourcePackageResponse,
+  type UploadWorkspaceFileResponse,
   type CreateProofOfWorkChallengeResponse,
   type ProofOfWorkSolution,
   type RetrySourcePackageImportResponse,
@@ -878,6 +879,91 @@ test("protected compatibility intake rejects malformed SysCheck end tags without
       assert.equal(stored.body.sourcePackageDetail.sourcePackage.status, malformed ? "rejected" : "accepted");
     }
   } finally { await closeServer(isolated.server); }
+});
+
+test("historical Unit variable IDs use XML Schema whitespace in direct and ZIP intake", async t => {
+  const isolated = await createIsolatedServer({
+    FIRST_SLICE_STORE: "memory",
+    FIRST_SLICE_OPERATOR_AUTH_REQUIRED: "true",
+    FIRST_SLICE_BOOTSTRAP_DEMO: "true"
+  });
+  try {
+    const signedIn = await requestJsonAt<AdminSignInResponse>(isolated.baseUrl, "/api/v1/admin/auth/sign-in", {
+      method: "POST", body: { username: "demo-admin", password: "demo-admin-password" }
+    });
+    assert.equal(signedIn.status, 200);
+    const headers = { authorization: `Bearer ${signedIn.body.sessionToken}` };
+    const post = <T>(path: string, body: unknown) =>
+      requestJsonAt<T>(isolated.baseUrl, path, { method: "POST", headers, body });
+    const workspaces = "/api/v1/tenants/demo-tenant/workspaces";
+    const xml = (root: string, version: string, body: string) =>
+      `<${root} xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/iqb-berlin/testcenter/${version}/definitions/vo_${root}.xsd">${body}</${root}>`;
+    const booklet = xml("Booklet", "14.3.0",
+      '<Metadata><Id>UNIT-ID.BOOKLET</Id><Label>Booklet</Label></Metadata><Units><Unit id="UNIT-ID.UNIT" label="Unit"/></Units>');
+    const player = `<!doctype html><script type="application/ld+json">${createVeronaPlayerMetadataV2()}</script>`;
+    const playerFile = "verona-player-simple-6.0.4.html";
+    const variableId = "abcdefghijklmnopqrst";
+    const padded = `&#x9; ${variableId} &#xA;`;
+    const derived = `<DerivedVariables><Variable id="${variableId}" type="string"/></DerivedVariables>`;
+
+    for (const [name, version, id, extraVariables, errorCode] of [
+      ["collapsed-length-20", "14.3.0", padded, "", null],
+      ["collapsed-length-21", "14.3.0", ` ${variableId}u `, "", "testcenter_xml_variable_id_invalid"],
+      ["non-xml-whitespace", "14.3.0", `&#160;${variableId}`, "", "testcenter_xml_variable_id_invalid"],
+      ["collapsed-duplicate", "14.3.0", padded, derived, "testcenter_xml_variable_id_duplicate"],
+      ["distinct-string-keys", "14.10.0", padded, derived, null]
+    ] as const) {
+      await t.test(name, async () => {
+        const workspaceKey = `unit-id-${name}`;
+        const scope = `${workspaces}/${workspaceKey}`;
+        assert.equal((await post(workspaces, { workspaceKey, displayName: name })).status, 201);
+        assert.equal((await post(`${scope}/files`, {
+          fileName: playerFile, mediaType: "text/html", sourceDocument: player
+        })).status, 201);
+        const unit = xml("Unit", version,
+          '<Metadata><Id>UNIT-ID.UNIT</Id><Label>Unit</Label></Metadata>' +
+          '<Definition player="verona-player-simple@6.0.4">Definition</Definition>' +
+          `<BaseVariables><Variable id="${id}" type="string"/></BaseVariables>${extraVariables}`);
+        const direct = await post<UploadWorkspaceFileResponse | {
+          error: string; details: { diagnostics: Array<{ code: string; severity: string }> };
+        }>(`${scope}/files`, { fileName: "unit.xml", mediaType: "application/xml", sourceDocument: unit });
+        assert.equal(direct.status, errorCode ? 400 : 201, JSON.stringify(direct.body));
+        if ("error" in direct.body) {
+          assert.equal(direct.body.error, "workspace_file_validation_failed");
+          assert.deepEqual(direct.body.details.diagnostics.map(({ code, severity }) => [code, severity]),
+            [[errorCode, "error"]]);
+        } else {
+          assert.equal(direct.body.sourcePackage?.status, "accepted");
+        }
+
+        const archive = createZipBase64([
+          { fileName: "booklet.xml", content: booklet },
+          { fileName: "items/unit.xml", content: unit },
+          { fileName: playerFile, content: player }
+        ]);
+        const upload = await post<CreateSourcePackageResponse>(`${scope}/source-packages`, {
+          fileName: "unit-package.zip", mediaType: "application/zip",
+          sourceDocument: `data:application/zip;base64,${archive}`
+        });
+        assert.equal(upload.status, 201);
+        const imported = await post<CreateImportJobResponse>(`${scope}/import-jobs`, {
+          sourcePackageId: upload.body.sourcePackage.sourcePackageId
+        });
+        assert.equal(imported.status, 201);
+        assert.equal(imported.body.importJob.status, "completed");
+        assert.deepEqual(imported.body.importJob.diagnostics.map(({ code, severity }) => [code, severity]),
+          errorCode ? [[errorCode, "warning"], ["source_document_booklet_unit_missing", "warning"]] : []);
+        if (errorCode) {
+          assert.equal(imported.body.stagedContentRelease, null);
+        } else {
+          assert.equal(imported.body.stagedContentRelease?.runtimeSnapshot.bookletEntries[0]?.unitEntries[0]?.unitKey,
+            "UNIT-ID.UNIT");
+        }
+      });
+    }
+  } finally {
+    await closeServer(isolated.server);
+  }
 });
 
 test("native public system config projects bootstrap settings and safe notice HTML", async () => {
