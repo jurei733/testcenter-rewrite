@@ -4446,8 +4446,19 @@ const createRepositoryFromPool = (pool: Pool): FirstSliceRepository => {
   };
 };
 
-export const createPostgresFirstSliceStorage = async (connectionString: string) => {
+export { postgresDiagnosticCode } from "./postgres-error-code.js";
+
+export const createPostgresFirstSliceStorage = async (
+  connectionString: string,
+  onConnectionError?: (error: Error, clientState: "idle" | "checked_out") => void
+) => {
   const pool = new Pool({ connectionString });
+  // pg-pool has already discarded the failed idle client when it emits this event.
+  pool.on("error", error => onConnectionError?.(error, "idle"));
+  // Checked-out clients emit socket errors separately from their query rejections.
+  const onCheckedOutClientError = (error: Error) => onConnectionError?.(error, "checked_out");
+  pool.on("acquire", client => client.on("error", onCheckedOutClientError));
+  pool.on("release", (_error, client) => client.removeListener("error", onCheckedOutClientError));
   // pg-pool may resolve end() after removing idle clients from its array but
   // before their sockets close. Keep ownership until its public remove event,
   // which fires from the client's actual end callback, including connecting

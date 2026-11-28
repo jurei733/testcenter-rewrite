@@ -569,7 +569,9 @@ const bootstrapLocalDemoState = async (input: {
   }
 };
 
-const createRepositoryFromEnvironment = async () => {
+const createRepositoryFromEnvironment = async (
+  operationalEvents: { recentOperationalEvents: RuntimeOperationalEvent[] }
+) => {
   const store = resolveStoreKind();
 
   if (store === "file") {
@@ -611,7 +613,13 @@ const createRepositoryFromEnvironment = async () => {
         "FIRST_SLICE_POSTGRES_URL is required when FIRST_SLICE_STORE=postgres."
       );
     }
-    const storage = await createPostgresFirstSliceStorage(connectionString);
+    const storage = await createPostgresFirstSliceStorage(connectionString, (error, clientState) => {
+      recordRuntimeOperationalEvent(operationalEvents, "error", "postgres_pool_connection_error", {
+        storageKind: "postgres",
+        clientState,
+        code: runtimeErrorDetails(error, true).code ?? null
+      });
+    });
     return {
       kind: "postgres" as const,
       repository: storage.repository,
@@ -823,7 +831,8 @@ const createApiRuntime = async (options: ProductionApiServerOptions = {}) => {
         parseBooleanEnvironmentFlag("FIRST_SLICE_XML_SCHEMA_DOWNLOAD", true)
       )
     : undefined;
-  const repositoryConfig = await createRepositoryFromEnvironment();
+  const recentOperationalEvents: RuntimeOperationalEvent[] = [];
+  const repositoryConfig = await createRepositoryFromEnvironment({ recentOperationalEvents });
   const repository = options.decorateRepository?.(repositoryConfig.repository) ?? repositoryConfig.repository;
   const proofOfWork = new ProofOfWorkManager(repository, {
     enabledScopes: proofOfWorkEnabledScopes,
@@ -883,7 +892,20 @@ const createApiRuntime = async (options: ProductionApiServerOptions = {}) => {
     }
 
   } catch (error) {
-    await repositoryConfig.shutdown();
+    try {
+      await repositoryConfig.shutdown();
+    } catch (cleanupError) {
+      if (repositoryConfig.kind !== "postgres") throw cleanupError;
+      recordRuntimeOperationalEvent({ recentOperationalEvents }, "error", "storage_startup_cleanup_failed", {
+        storageKind: repositoryConfig.kind,
+        error: runtimeErrorDetails(cleanupError, true)
+      });
+      throw new AggregateError(
+        [error, cleanupError],
+        "API bootstrap and PostgreSQL cleanup failed.",
+        { cause: error }
+      );
+    }
     throw error;
   }
 
@@ -1017,7 +1039,7 @@ const createApiRuntime = async (options: ProductionApiServerOptions = {}) => {
     originalSessionProof,
     services,
     metrics: createRuntimeMetrics(),
-    recentOperationalEvents: [] as RuntimeOperationalEvent[],
+    recentOperationalEvents,
     lifecycle: {
       phase: "running" as "running" | "draining",
       shutdownRequestedAt: null as string | null
@@ -1332,7 +1354,7 @@ const logStructured = (
 };
 
 const recordRuntimeOperationalEvent = (
-  runtime: Awaited<ReturnType<typeof createApiRuntime>>,
+  runtime: { recentOperationalEvents: RuntimeOperationalEvent[] },
   level: "info" | "error",
   event: string,
   details: Record<string, unknown>
@@ -4972,14 +4994,15 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
           });
         } catch (error) {
           metrics.errorCounts.storageNotReady += 1;
+          const errorDetails = runtimeErrorDetails(error, runtime.repositoryConfig.kind === "postgres");
           recordRuntimeOperationalEvent(runtime, "error", "storage_readiness_failed", {
             requestId,
             method,
             route: routeLabel,
             path: request.url ?? null,
             storageKind: runtime.repositoryConfig.kind,
-            cause: error instanceof Error ? error.message : String(error),
-            error: runtimeErrorDetails(error)
+            cause: errorDetails.message,
+            error: errorDetails
           });
           sendError(
             response,
@@ -4988,7 +5011,7 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
             "Storage readiness check failed.",
             {
               storageKind: runtime.repositoryConfig.kind,
-              cause: error instanceof Error ? error.message : String(error)
+              cause: errorDetails.message
             }
           );
         }
@@ -10016,7 +10039,7 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
         route: routeLabel,
         path: request.url ?? null,
         storageKind: runtime.repositoryConfig.kind,
-        error: runtimeErrorDetails(error)
+        error: runtimeErrorDetails(error, runtime.repositoryConfig.kind === "postgres")
       });
       sendError(
         response,
@@ -10027,6 +10050,16 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
       );
     }
   });
+
+const recordStorageShutdownFailure = (
+  runtime: Awaited<ReturnType<typeof createApiRuntime>>,
+  error: unknown
+): void => {
+  recordRuntimeOperationalEvent(runtime, "error", "storage_shutdown_failed", {
+    storageKind: runtime.repositoryConfig.kind,
+    error: runtimeErrorDetails(error, runtime.repositoryConfig.kind === "postgres")
+  });
+};
 
 const applyHttpServerTimeouts = (
   server: ReturnType<typeof createServer>,
@@ -10049,12 +10082,7 @@ export const createProductionApiServer = async (options: ProductionApiServerOpti
     let shutdownPromise: Promise<void> | undefined;
     const shutdownRuntime = () => shutdownPromise ??= runtime.shutdown();
     server.once("close", () => {
-      void shutdownRuntime().catch(error => {
-        recordRuntimeOperationalEvent(runtime, "error", "storage_shutdown_failed", {
-          storageKind: runtime.repositoryConfig.kind,
-          error: runtimeErrorDetails(error)
-        });
-      });
+      void shutdownRuntime().catch(error => recordStorageShutdownFailure(runtime, error));
     });
     const close = server.close.bind(server);
     server.close = callback => {broadcaster?.close();return close(error => {
@@ -10067,7 +10095,12 @@ export const createProductionApiServer = async (options: ProductionApiServerOpti
   };
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const runtime = await createApiRuntime();
+  const runtime = await createApiRuntime().catch(error => {
+    if (process.env.FIRST_SLICE_STORE !== "postgres") throw error;
+    // Node reports top-level startup failures to stderr.
+    throw new Error("PostgreSQL API startup failed.", { cause: runtimeErrorDetails(error, true) });
+  });
+  const redactPostgres = runtime.repositoryConfig.kind === "postgres";
   const port = runtime.config.port;
   const shutdownDrainDelayMs = runtime.config.shutdownDrainDelayMs;
   const broadcaster=createNativeBroadcaster(runtime);
@@ -10083,18 +10116,31 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     }, 1_000);
     forceCloseHandle.unref();
 
-    server.close(async error => {
+    server.close(async closeError => {
       clearTimeout(forceCloseHandle);
+      let failed = Boolean(closeError);
+      if (closeError) {
+        if (redactPostgres) {
+          recordRuntimeOperationalEvent(runtime, "error", "http_server_close_failed", {
+            storageKind: runtime.repositoryConfig.kind,
+            error: runtimeErrorDetails(closeError, true)
+          });
+        } else {
+          process.stderr.write(`${String(closeError)}\n`);
+        }
+      }
       try {
         await runtime.shutdown();
-      } finally {
-        if (error) {
-          process.stderr.write(`${String(error)}\n`);
-          process.exit(1);
-          return;
-        }
+      } catch (error) {
+        failed = true;
+        recordStorageShutdownFailure(runtime, error);
+      }
+      if (!failed) {
         process.exit(0);
       }
+      process.exitCode = 1;
+      // Wait for the diagnostic writes before forcing exit.
+      process.stderr.write("", () => process.exit(1));
     });
   };
 
@@ -10116,7 +10162,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     setTimeout(() => {
       process.stderr.write("shutdown_timeout_exceeded\n");
       process.exit(1);
-    }, shutdownDrainDelayMs + 5_000).unref();
+    }, shutdownDrainDelayMs + 5_000);
   };
 
   process.on("SIGINT", () => shutdown("SIGINT"));
@@ -10124,7 +10170,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   process.on("uncaughtException", error => {
     recordRuntimeOperationalEvent(runtime, "error", "process_uncaught_exception", {
       storageKind: runtime.repositoryConfig.kind,
-      error: {
+      error: redactPostgres ? runtimeErrorDetails(error, true) : {
         name: error.name,
         message: error.message
       }
@@ -10135,7 +10181,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     recordRuntimeOperationalEvent(runtime, "error", "process_unhandled_rejection", {
       storageKind: runtime.repositoryConfig.kind,
       reason:
-        reason instanceof Error
+        redactPostgres ? runtimeErrorDetails(reason, true) : reason instanceof Error
           ? {
               name: reason.name,
               message: reason.message
