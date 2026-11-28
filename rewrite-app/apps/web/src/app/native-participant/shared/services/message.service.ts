@@ -81,4 +81,5 @@ export type ConfirmDialogData = DialogData & {
   confirmText? : string;
   cancelText? : string;
   safeMode?: boolean;
+  onConfirm?: () => void;
 };

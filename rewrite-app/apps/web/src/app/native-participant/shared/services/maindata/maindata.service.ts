@@ -23,7 +23,10 @@ export class MainDataService implements OnDestroy {
  private focus=()=>this.appWindowHasFocus$.next(true);private blur=()=>this.appWindowHasFocus$.next(false);
  constructor(){window.addEventListener('focus',this.focus);window.addEventListener('blur',this.blur);if(this.ownerScope.aborted)this.retire();else this.ownerScope.addEventListener('abort',this.retire,{once:true});}
  getAuthData(){return this.http.isCurrent&&!this.ownerScope.aborted?this.session.access() as unknown as AuthData|null:null;}
- get isFullScreen(){return !!document.fullscreenElement;}
+ get isFullScreen(){
+  const fullscreenDocument=document as Document & {webkitFullscreenElement?: Element | null};
+  return !!(document.fullscreenElement||fullscreenDocument.webkitFullscreenElement);
+ }
  set appError(value:AppError|null){this.appError$.next(value);}
  get appError(){return this.appError$.value;}
  reloadPage(_clearCache=true){if(this.http.isCurrent&&!this.ownerScope.aborted)window.location.reload();}

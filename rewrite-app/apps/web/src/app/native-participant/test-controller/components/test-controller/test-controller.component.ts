@@ -176,7 +176,7 @@ export class TestControllerComponent implements OnInit, OnDestroy {
           this.startAppFocusLogging();
           this.startConnectionStatusLogging();
           if (this.tcs.booklet?.config.ask_for_fullscreen !== 'OFF') {
-            await this.requestFullScreen();
+            this.requestFullScreen();
           }
         });
 
@@ -397,7 +397,7 @@ export class TestControllerComponent implements OnInit, OnDestroy {
         this.subscriptions[subscriptionKey] = null;
       });
     if (this.mainDataService.isFullScreen) {
-      document.exitFullscreen();
+      void this.exitFullScreen();
     }
     this.headerService.isHeaderHidden = false;
   }
@@ -412,45 +412,73 @@ export class TestControllerComponent implements OnInit, OnDestroy {
     }
   }
 
-  async setFullScreen(): Promise<void> {
-    if (this.mainDataService.isFullScreen) {
+  private async enterFullScreen(): Promise<string | undefined> {
+    if (!this.nativeHttp.isCurrent || this.mainDataService.isFullScreen) {
       return;
     }
-    const rootElem = document.documentElement;
-    if (!rootElem) {
-      return;
+    const root = document.documentElement as HTMLElement & {
+      webkitRequestFullscreen?: () => Promise<void> | void;
+    };
+    const request = typeof root?.requestFullscreen === 'function' ? root.requestFullscreen : root?.webkitRequestFullscreen;
+    if (typeof request !== 'function') {
+      return 'Vollbild ist in diesem Browser nicht verfügbar. Du kannst im aktuellen Fenster weiterarbeiten.';
     }
-    if ('requestFullscreen' in rootElem) {
-      await rootElem.requestFullscreen();
-      return;
+    try {
+      await request.call(root);
+    } catch {
+      return 'Vollbild konnte nicht gestartet werden. Du kannst im aktuellen Fenster weiterarbeiten.';
     }
-    if ('webkitRequestFullscreen' in rootElem) { // iOS
-      // eslint-disable-next-line @typescript-eslint/ban-ts-comment
-      // @ts-ignore
-      await rootElem.webkitRequestFullscreen();
+  }
+
+  private async exitFullScreen(): Promise<boolean> {
+    const fullscreenDocument = document as Document & { webkitExitFullscreen?: () => Promise<void> | void };
+    const exit = document.fullscreenElement && typeof document.exitFullscreen === 'function' ?
+      document.exitFullscreen : fullscreenDocument.webkitExitFullscreen;
+    if (typeof exit !== 'function') {
+      return false;
     }
+    try {
+      await exit.call(document);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private async showFullScreenFeedback(attempt: Promise<string | undefined>): Promise<void> {
+    const message = await attempt;
+    if (message) this.messageService.showSnackbar(message);
   }
 
   async toggleFullScreen(): Promise<void> {
-    if (this.mainDataService.isFullScreen) {
-      await document.exitFullscreen();
-    } else {
-      await this.setFullScreen();
+    if (!this.nativeHttp.isCurrent) return;
+    if (!this.mainDataService.isFullScreen) {
+      await this.showFullScreenFeedback(this.enterFullScreen());
+    } else if (!await this.exitFullScreen()) {
+      this.messageService.showSnackbar('Vollbild konnte nicht beendet werden. Verwende dafür die Vollbildsteuerung des Browsers.');
     }
   }
 
-  async requestFullScreen(): Promise<void> {
-    if (this.mainDataService.isFullScreen) {
+  private requestFullScreen(): void {
+    if (!this.nativeHttp.isCurrent || this.mainDataService.isFullScreen) {
       return;
     }
 
+    const channel = this.apiService.channel;
+    const lease = channel.ownedLease();
+    let attempt: Promise<string | undefined> | undefined;
     this.messageService.showConfirmDialog({
       title: 'Vollbild',
       content: this.cts.getCustomText('booklet_requestFullscreen'),
       confirmText: 'Ja',
-      cancelText: 'Nein'
-    }).subscribe(async (confirmed: boolean) => {
-      if (confirmed) await this.setFullScreen();
+      cancelText: 'Nein',
+      onConfirm: () => {
+        // The browser call needs the activation from the confirm button.
+        if (!lease || channel.isCurrent(lease)) attempt ??= this.enterFullScreen();
+      }
+    }).subscribe((confirmed: boolean) => {
+      // Announce the failure after the dialog releases the background live region.
+      if (confirmed && attempt) void this.showFullScreenFeedback(attempt);
     });
   }
 

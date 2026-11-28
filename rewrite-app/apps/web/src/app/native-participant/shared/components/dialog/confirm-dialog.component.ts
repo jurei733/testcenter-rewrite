@@ -36,11 +36,11 @@ import { NgTemplateOutlet } from '@angular/common';
         <button matButton="filled" [mat-dialog-close]="false" data-cy="dialog-cancel">
           {{ data.cancelText || 'Abbrechen' }}
         </button>
-        <button matButton="outlined" [mat-dialog-close]="true" data-cy="dialog-confirm">
+        <button matButton="outlined" [mat-dialog-close]="true" (click)="data.onConfirm?.()" data-cy="dialog-confirm">
           {{ data.confirmText || 'Bestätigen' }}
         </button>
       } @else {
-        <button matButton="outlined" [mat-dialog-close]="true" data-cy="dialog-confirm">
+        <button matButton="outlined" [mat-dialog-close]="true" (click)="data.onConfirm?.()" data-cy="dialog-confirm">
           {{ data.confirmText || 'Bestätigen' }}
         </button>
         <button matButton="outlined" [mat-dialog-close]="false" data-cy="dialog-cancel">
