@@ -169,6 +169,18 @@ test('An explicit Original participant login can replace a restored session and 
  assert.deepEqual(navigations,[{commands:['/native-start'],extras:{replaceUrl:true}}]);
  component.ngOnDestroy();
 });
+test('An explicit participant login passes the empty Starter subtitle only through current navigation',async()=>{
+ const Entry=entries.find(([kind])=>kind==='participant')[1];
+ const snapshot={data:{explicitLogin:true},queryParamMap:{get:()=>null}};
+ const {component,session}=fixture(Entry,snapshot);
+ const access={token:'empty',claims:{},flags:[],customTexts:{}};
+ session.loginParticipant=async()=>{session.access.set(access);return access;};
+ const navigations=[];
+ bindings.get('Router').navigate=async(commands,extras)=>{navigations.push({commands,extras});return true;};
+ await component.submit();
+ assert.deepEqual(navigations,[{commands:['/native-start'],extras:{replaceUrl:true,info:session.accessSignal}}]);
+ component.ngOnDestroy();
+});
 test('The logo on an explicit Original Starter preserves the pending-code session',()=>{
  const Entry=entries.find(([kind])=>kind==='participant')[1];
  const {component,session}=fixture(Entry,{data:{legacyEntry:'starter'}});

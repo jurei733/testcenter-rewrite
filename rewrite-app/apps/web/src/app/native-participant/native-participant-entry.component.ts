@@ -34,6 +34,11 @@ import {CustomtextService} from './shared/services/customtext/customtext.service
 import {NativePublicHeaderService} from '../native-public-header.service';
 import type {CodeInputType} from './app.interfaces';
 import {originalParticipantReturnPath} from './original-participant-bookmark';
+
+function isEmptyStarter(access:OriginalAccessSet|null):boolean {
+ return !!access&&!access.flags.includes('codeRequired')&&Object.keys(access.claims).length===0;
+}
+
 @Component({selector:'app-native-participant-entry',standalone:true,
  imports:[FormsModule,RouterLink,OriginalFooterComponent,NativeLoginBrowserNoticeComponent,AlertComponent,MatToolbar,MatTooltip,MatInput,MatFormField,MatLabel,MatSuffix,MatButton,MatIconButton,NativeAccountMenuComponent,MatIcon,OriginalOverlayStylesComponent,NativeStarterComponent,NativeCodeLoginComponent,MatCard,MatCardActions,MatCardContent,MatCardHeader,MatCardTitle],
  providers:[NativeLoginFailureService,AssetService,CustomtextService,NativeTestStarterService],styleUrls:['../native-monitor/native-monitor-entry.component.css','../original-login-theme.scss'],
@@ -65,12 +70,13 @@ import {originalParticipantReturnPath} from './original-participant-bookmark';
 export class NativeParticipantEntryComponent {
  readonly publicHeader=inject(NativePublicHeaderService);
  private clearStarterHeader:(()=>void)|undefined;
- private releaseLoginTab:(()=>void)|undefined;
+ private entryTabSubtitle:{value:string;release:()=>void}|undefined;
  readonly session=inject(NativeMonitorSessionService);readonly settings=inject(ApplicationSettingsService);
  readonly assets=inject(NativeAssetContext);
  private readonly cts=inject(CustomtextService);private readonly router=inject(Router);private readonly dialog=inject(MatDialog);
  private readonly activeRoute=inject(ActivatedRoute);
  private readonly route=this.activeRoute.snapshot;
+ private readonly starterLoginScope=this.router.getCurrentNavigation()?.extras.info;
  readonly directLoginName=this.route?.data.directLogin===true?this.route.queryParamMap.get('name'):null;
  readonly explicitLogin=this.route?.data.explicitLogin===true;
  readonly missingRoute=this.route?.data.notFound===true?this.route.queryParamMap.get('path')??'':null;
@@ -117,8 +123,14 @@ export class NativeParticipantEntryComponent {
   else if(!this.showCode)this.clearStarterHeader=this.publicHeader.setTitle('Übersicht');
   else{this.clearStarterHeader?.();this.clearStarterHeader=undefined;}
   const loginTitle=!this.directLoginName&&(!access||(this.showCode&&this.publicHeader.title()==='Anmelden'));
-  if(loginTitle)this.releaseLoginTab??=this.settings.claimTabSubtitle('Anmelden');
-  else{this.releaseLoginTab?.();this.releaseLoginTab=undefined;}
+  const emptyStarter=!this.directLoginName&&isEmptyStarter(access);
+  const keepsLoginTitle=emptyStarter&&
+   (this.entryTabSubtitle?.value==='Anmelden'||this.starterLoginScope===this.session.accessSignal);
+  const subtitle=loginTitle||keepsLoginTitle?'Anmelden':emptyStarter?'':undefined;
+  if(this.entryTabSubtitle?.value!==subtitle){
+   this.entryTabSubtitle?.release();
+   this.entryTabSubtitle=subtitle===undefined?undefined:{value:subtitle,release:this.settings.claimTabSubtitle(subtitle)};
+  }
  }
  async refreshStarter(){
   if(this.refreshing()||this.view.signal.aborted)return;
@@ -177,19 +189,24 @@ export class NativeParticipantEntryComponent {
    this.settings.claimTabSubtitle('Anmelden',this.session.accessSignal);
   }
   const returnTo=this.explicitLogin?this.activeRoute.snapshot.queryParamMap.get('returnTo'):null;
+  // The empty Starter inherits a same-document login subtitle. Carry the
+  // current access scope across the route replacement in transient navigation info.
+  const starterNavigation=isEmptyStarter(access)
+   ?{replaceUrl:true,info:this.session.accessSignal}
+   :{replaceUrl:true};
   if(returnTo){
    const destination=originalParticipantReturnPath(returnTo);
    const route=destination==='/native-start/dispatch'&&!access.flags.includes('codeRequired')
     ?'/native-start/starter':destination;
-   if(!await this.router.navigateByUrl(route,{replaceUrl:true})&&!this.view.signal.aborted&&this.session.access()===access){
-    await this.router.navigate(['/native-start'],{replaceUrl:true});
+   if(!await this.router.navigateByUrl(route,starterNavigation)&&!this.view.signal.aborted&&this.session.access()===access){
+    await this.router.navigate(['/native-start'],starterNavigation);
    }
    return;
   }
   await this.startSingleTest(access);
   await this.startSingleCheck(access);
   if(this.explicitLogin&&!this.view.signal.aborted&&this.session.access()===access){
-   await this.router.navigate(['/native-start'],{replaceUrl:true});
+   await this.router.navigate(['/native-start'],starterNavigation);
   }
  }
  get showCode(){return this.legacyEntry!=='starter'&&(this.session.access()?.flags.includes('codeRequired')??false);}
@@ -229,5 +246,5 @@ export class NativeParticipantEntryComponent {
   const retire=()=>{subscriptions.unsubscribe();ref.componentRef?.location.nativeElement.remove();ref.close();if(this.logoutCleanup===retire)this.logoutCleanup=undefined;};this.logoutCleanup=retire;subscriptions.add(fromEvent(scope,'abort').subscribe(retire));
   subscriptions.add(ref.afterClosed().pipe(take(1)).subscribe(result=>{retire();if(result&&!this.view.signal.aborted&&scope===this.session.accessSignal&&!scope.aborted){void this.session.logout().catch(error=>{if(!this.view.signal.aborted&&!this.session.access())this.problem.set(String(error));});}}));
  }
- ngOnDestroy(){this.view.abort();this.clearStarterHeader?.();this.releaseLoginTab?.();this.logoutCleanup?.();this.textScope?.removeEventListener('abort',this.clearTexts);this.clearTexts();}
+ ngOnDestroy(){this.view.abort();this.clearStarterHeader?.();this.entryTabSubtitle?.release();this.logoutCleanup?.();this.textScope?.removeEventListener('abort',this.clearTexts);this.clearTexts();}
 }

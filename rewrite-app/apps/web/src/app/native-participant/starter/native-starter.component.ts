@@ -16,7 +16,7 @@ import {AssetService} from '../shared/services/asset.service';
 import {CustomtextService} from '../shared/services/customtext/customtext.service';
 import {CustomtextPipe} from '../shared/pipes/customtext/customtext.pipe';
 import {NativeMonitorIconComponent as MatIcon} from '../../native-monitor/native-monitor-icon.component';
-import {AlertComponent} from '../../native-monitor/shared/components/alert/alert.component';
+import {AlertComponent} from '../shared/components/alert/alert.component';
 @Component({selector:'app-native-starter',standalone:true,
  imports:[MatButton,OriginalToastContainerComponent,TestCardComponent,AsyncPipe,NgTemplateOutlet,CustomtextPipe,MatAccordion,MatExpansionPanel,MatExpansionPanelHeader,MatExpansionPanelTitle,MatIcon,AlertComponent],
  providers:[NativeTestStarterService,AssetService,CustomtextService,OriginalToastService],styleUrls:['./starter.component.scss'],
