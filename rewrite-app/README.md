@@ -77,7 +77,11 @@ catalog and mode in the same storage mutation; SQL fault controls verify rollbac
 The captured Original reference includes61 actual HTTP requests and13 lifecycle
 states. Valid roster-only files no longer fail a synthetic Test runtime import;
 their operational Logins remain usable, and deleted physical Logins cannot
-resurrect through retained ordinary roster rows.
+resurrect through retained ordinary roster rows. Uploading a separate physical
+Testtakers file adds its Logins and monitor profiles to those of the other
+current files in the workspace. Uploading a replacement under the same filename
+replaces only that file's contributions. Operational credential registration
+is checked against the current revision of the physical Testtakers files.
 
 Native anonymous selection at `/app/r/check-starter` now preserves the Source
 empty/one/many states, including an explicit click when only one check exists.

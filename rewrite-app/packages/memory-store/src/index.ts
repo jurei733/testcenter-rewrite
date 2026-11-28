@@ -1,3 +1,4 @@
+import {readOriginalPhysicalTesttakers} from '@testcenter-rewrite-app/application';
 import {originalAttachmentHistoryProjector} from '@testcenter-rewrite-app/application';
 import {refreshOriginalWorkspaceContentCollection,readOriginalSystemCheckModeCollection,readOriginalSystemCheckDirectoryCollection,projectOriginalWorkspaceFile,type OriginalWorkspaceContentType} from '@testcenter-rewrite-app/application';
 import {deleteOriginalSystemCheckReportEventsFromCollections,transactOriginalSystemCheckCollections} from '@testcenter-rewrite-app/application';
@@ -959,9 +960,19 @@ export const createInMemoryFirstSliceRepository = (): FirstSliceRepository => {
       tenantId,
       workspaceId,
       candidates,
-      nativeLogins = []
+      nativeLogins = [],
+      expectedPhysicalRosterRevision
     ) {
       const privateLogins = prepareOriginalOperationalLogins(candidates, nativeLogins);
+      if (expectedPhysicalRosterRevision !== undefined) {
+        const scoped = (row: {tenantId: string; workspaceId: string}) =>
+          row.tenantId === tenantId && row.workspaceId === workspaceId;
+        const {revision} = readOriginalPhysicalTesttakers({
+          sourcePackages: Array.from(state.sourcePackages.values()).filter(scoped),
+          activityEvents: Array.from(state.workspaceActivityEvents.values()).filter(scoped)
+        });
+        if (revision !== expectedPhysicalRosterRevision) return false;
+      }
       if(privateLogins.length && !Array.from(state.workspacesByScope.values()).some(w=>w.tenantId===tenantId&&w.workspaceId===workspaceId))throw new Error('Native operational workspace no longer exists.');
       for (const candidate of candidates) validateApplicationAssetReferences(candidate.assetAssignments,Array.from(state.applicationAssets.values()),candidate.originalAssetAssignmentLayers);
       const modes=projectOriginalOperationalModes({tenantId,workspaceId},privateLogins,Array.from(state.participantSessions.values()),Array.from(state.testRuns.values()));
@@ -972,6 +983,7 @@ export const createInMemoryFirstSliceRepository = (): FirstSliceRepository => {
       for(const person of modes.participantSessions)state.participantSessions.set(person.participantSessionId,person);
       for(const run of modes.testRuns)state.testRuns.set(run.testRunId,run);
       state.originalOperationalLogins.set(`${tenantId}::${workspaceId}`, privateLogins);
+      return true;
     },
     async reserveOriginalCommandNumber(){const next=nextOriginalCommandNumber(state.originalNativeCommandCounter);state.originalNativeCommandCounter=next;return next;},
     async findOriginalCommandTarget(actor,testNumber){return findOriginalCommandTargetCollection(state,actor,testNumber);},

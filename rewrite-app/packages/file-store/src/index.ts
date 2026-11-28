@@ -1,3 +1,4 @@
+import {readOriginalPhysicalTesttakers} from '@testcenter-rewrite-app/application';
 import {originalAttachmentHistoryProjector} from '@testcenter-rewrite-app/application';
 import {refreshOriginalWorkspaceContentCollection,readOriginalSystemCheckModeCollection,readOriginalSystemCheckDirectoryCollection,projectOriginalWorkspaceFile,type OriginalWorkspaceContentType} from '@testcenter-rewrite-app/application';
 import {deleteOriginalSystemCheckReportEventsFromCollections,transactOriginalSystemCheckCollections} from '@testcenter-rewrite-app/application';
@@ -1812,10 +1813,20 @@ const createFileRepository = (
       tenantId,
       workspaceId,
       candidates,
-      nativeLogins = []
+      nativeLogins = [],
+      expectedPhysicalRosterRevision
     ) {
       const privateLogins = prepareOriginalOperationalLogins(candidates, nativeLogins);
-      await mutate(state => {
+      return mutate(state => {
+        if (expectedPhysicalRosterRevision !== undefined) {
+          const scoped = (row: {tenantId: string; workspaceId: string}) =>
+            row.tenantId === tenantId && row.workspaceId === workspaceId;
+          const {revision} = readOriginalPhysicalTesttakers({
+            sourcePackages: Object.values(state.sourcePackages).filter(scoped),
+            activityEvents: Object.values(state.workspaceActivityEvents).filter(scoped)
+          });
+          if (revision !== expectedPhysicalRosterRevision) return false;
+        }
         if(privateLogins.length && !Object.values(state.workspacesByScope).some(w=>w.tenantId===tenantId&&w.workspaceId===workspaceId))throw new Error('Native operational workspace no longer exists.');
         for(const candidate of candidates) validateApplicationAssetReferences(candidate.assetAssignments,Object.values(state.applicationAssets),candidate.originalAssetAssignmentLayers);
         const modes=projectOriginalOperationalModes({tenantId,workspaceId},privateLogins,Object.values(state.participantSessions),Object.values(state.testRuns));
@@ -1825,6 +1836,7 @@ const createFileRepository = (
         state.operationalLoginMigrationCandidates[
           `${tenantId}::${workspaceId}`
         ] = candidates;
+        return true;
       });
     },
     async reserveOriginalCommandNumber(){return mutate(state=>{const next=nextOriginalCommandNumber(state.originalNativeCommandCounter);state.originalNativeCommandCounter=next;return next;});},

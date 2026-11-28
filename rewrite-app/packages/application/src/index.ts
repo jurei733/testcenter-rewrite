@@ -1,4 +1,4 @@
-import {selectOriginalPhysicalWorkspaceFiles,readOriginalPhysicalLoginMode} from './original-workspace-content-type.js';
+import {selectOriginalPhysicalWorkspaceFiles,readOriginalPhysicalLoginMode,readOriginalPhysicalTesttakers} from './original-workspace-content-type.js';
 export * from './original-workspace-content-type.js';
 import {decodeSourceBase64} from './source-base64.js';
 import {createOriginalAssetPort} from './original-asset.js';
@@ -1765,8 +1765,9 @@ export type FirstSliceRepository = import('./original-system-check.js').Original
     tenantId: string,
     workspaceId: string,
     candidates: OriginalTestcenterOperationalLoginCandidate[],
-    nativeLogins?: import('./original-operational-login.js').OriginalOperationalLogin[]
-  ): Promise<void>;
+    nativeLogins?: import('./original-operational-login.js').OriginalOperationalLogin[],
+    expectedPhysicalRosterRevision?: string
+  ): Promise<boolean>;
   /** Private native identities; never serialized as public migration candidates. */
   listOriginalOperationalLoginsByWorkspace(tenantId: string, workspaceId: string): Promise<import('./original-operational-login.js').OriginalOperationalLogin[]>;
   getParticipantRosterPasswordHash(
@@ -25914,12 +25915,32 @@ export const createFirstSliceServices = (
       executionMode: result.testRun.executionMode, bookletAssignmentKey: result.testRun.bookletAssignmentKey } };
   };
 
+  const readPhysicalRoster = async (workspace: Workspace) => {
+    const [sourcePackages, activityEvents] = await Promise.all([
+      repository.listSourcePackagesByWorkspace(workspace.tenantId, workspace.workspaceId),
+      repository.listWorkspaceActivityEventsByWorkspace(workspace.tenantId, workspace.workspaceId)
+    ]);
+    const {sources, revision} = readOriginalPhysicalTesttakers({sourcePackages, activityEvents});
+    const documents = sources.flatMap(source => {
+      const file = projectWorkspaceFile(source);
+      return file.fileType === 'Testtakers' && file.sourceText !== null ? [{
+        sourcePackageId: source.sourcePackageId,
+        sourceFileName: file.fileName,
+        rosterText: file.sourceText
+      }] : [];
+    });
+    return {documents, revision};
+  };
+  const physicalRosterConflict = () => new FirstSliceError(409, 'workspace_file_roster_conflict',
+    'Testtakers files changed during registration. Refresh and retry.');
+
   const importParticipantRosterDocumentsForWorkspace = async (input: {
     tenantKey: string;
     workspaceKey: string;
     rosterDocuments: ParticipantRosterDocument[];
     sourcePackageId?: string;
     importJobId?: string;
+    physicalRoster?: {revision: string; siblingDocuments?: ParticipantRosterDocument[]};
   }) => {
     const workspace = await requireWorkspace(
       repository,
@@ -25927,12 +25948,15 @@ export const createFirstSliceServices = (
       input.workspaceKey
     );
     const parsedEntries = [] as ReturnType<typeof parseParticipantRosterText>;
-    const operationalLoginCandidates = [] as OriginalTestcenterOperationalLoginCandidate[];
+    const operationalLoginCandidates: OriginalTestcenterOperationalLoginCandidate[] = [];
+    const importedOperationalLoginCandidates: OriginalTestcenterOperationalLoginCandidate[] = [];
     const nativeEntries = new Set<ReturnType<typeof parseParticipantRosterText>[number]>();
     const nativeOperationalEntries = new Set<OriginalTestcenterOperationalLoginCandidate>();
     const nativeOperationalPasswords = new Map<OriginalTestcenterOperationalLoginCandidate, {password: string; profiles: import('@testcenter-rewrite-app/contracts').OriginalMonitorProfile[]}>();
 
-    for (const rosterDocument of input.rosterDocuments) {
+    const importedDocuments = new Set(input.rosterDocuments);
+    for (const rosterDocument of [...input.rosterDocuments, ...(input.physicalRoster?.siblingDocuments ?? [])]) {
+      const isImportedDocument = importedDocuments.has(rosterDocument);
       const jsonInspection = inspectParticipantRosterJsonSource(
         rosterDocument.rosterText
       );
@@ -25965,7 +25989,9 @@ export const createFirstSliceServices = (
           );
         }
       }
-      const documentEntries = parseParticipantRosterText(rosterDocument.rosterText);
+      // Sibling files already own their participants. Only their operational
+      // Logins are needed for this workspace-wide credential replacement.
+      const documentEntries = isImportedDocument ? parseParticipantRosterText(rosterDocument.rosterText) : [];
       const documentOperationalEntries = parseOriginalTestcenterOperationalLogins(rosterDocument.rosterText);
       // Only the server-validated Original XML path can establish native identity.
       // JSON flags and legacy XML cannot opt into this storage relationship.
@@ -25987,9 +26013,10 @@ export const createFirstSliceServices = (
       }
       parsedEntries.push(...documentEntries);
       operationalLoginCandidates.push(...documentOperationalEntries);
+      if (isImportedDocument) importedOperationalLoginCandidates.push(...documentOperationalEntries);
     }
 
-    if (parsedEntries.length === 0 && operationalLoginCandidates.length === 0) {
+    if (parsedEntries.length === 0 && importedOperationalLoginCandidates.length === 0) {
       throw new FirstSliceError(
         400,
         "participant_roster_empty",
@@ -26196,12 +26223,14 @@ export const createFirstSliceServices = (
       }
     }
 
-    await repository.replaceOperationalLoginMigrationCandidatesByWorkspace(
+    const registered = await repository.replaceOperationalLoginMigrationCandidatesByWorkspace(
       workspace.tenantId,
       workspace.workspaceId,
       operationalLoginCandidates,
-      nativeOperationalLogins
+      nativeOperationalLogins,
+      input.physicalRoster?.revision
     );
+    if (!registered) throw physicalRosterConflict();
 
     const migrationOnly = parsedEntries.length === 0;
     await recordWorkspaceActivity({
@@ -26211,14 +26240,14 @@ export const createFirstSliceServices = (
       subjectType: "workspace",
       subjectId: workspace.workspaceId,
       summary: migrationOnly
-        ? `Classified ${operationalLoginCandidates.length} operational login candidate${operationalLoginCandidates.length === 1 ? "" : "s"} for explicit account migration.`
+        ? `Classified ${importedOperationalLoginCandidates.length} operational login candidate${importedOperationalLoginCandidates.length === 1 ? "" : "s"} for explicit account migration.`
         : `Imported ${importedCount} and updated ${updatedCount} participant roster entries.`,
       details: {
         importedCount,
         updatedCount,
         parsedCount: parsedEntries.length,
         migrationOnly,
-        operationalLoginCandidateCount: operationalLoginCandidates.length,
+        operationalLoginCandidateCount: importedOperationalLoginCandidates.length,
         ...(input.sourcePackageId
           ? {
               sourcePackageId: input.sourcePackageId,
@@ -26234,7 +26263,7 @@ export const createFirstSliceServices = (
     return {
       importedCount,
       updatedCount,
-      operationalLoginCandidates,
+      operationalLoginCandidates: importedOperationalLoginCandidates,
       items: buildParticipantRosterReadItems(
         Array.from(entriesByLoginKey.values()),
         await getActiveWorkspaceRelease(
@@ -26608,13 +26637,28 @@ export const createFirstSliceServices = (
       let participantRosterImport: ParticipantRosterImportSummary | undefined;
       if (rosterDocuments.length > 0) {
         try {
+          // Loose files are validated and imported one at a time. Their
+          // operational credentials replace a workspace-wide index, so include
+          // the other current physical sources without importing them as part
+          // of this job or rewriting their participant rows.
+          let physicalRoster: Parameters<typeof importParticipantRosterDocumentsForWorkspace>[0]['physicalRoster'];
+          const root = attempt.source;
+          if (options.currentWorkspaceFilesOnly && root.fileName.startsWith('Testtakers/')) {
+            const {documents, revision} = await readPhysicalRoster(workspace);
+            if (!documents.some(document => document.sourcePackageId === root.sourcePackageId)) {
+              throw physicalRosterConflict();
+            }
+            physicalRoster = {revision, siblingDocuments: documents.filter(
+              document => document.sourcePackageId !== root.sourcePackageId)};
+          }
           const rosterImport =
             await importParticipantRosterDocumentsForWorkspace({
               tenantKey: input.tenantKey,
               workspaceKey: input.workspaceKey,
               rosterDocuments,
               sourcePackageId: sourcePackage.sourcePackageId,
-              importJobId: importJob.importJobId
+              importJobId: importJob.importJobId,
+              physicalRoster
             });
           participantRosterImport = {
             sourceFileNames: rosterDocuments.map(
@@ -26626,7 +26670,7 @@ export const createFirstSliceServices = (
               rosterImport.operationalLoginCandidates.length
           };
         } catch (error) {
-          if (!(error instanceof FirstSliceError)) {
+          if (!(error instanceof FirstSliceError) || error.errorCode === 'workspace_file_roster_conflict') {
             throw error;
           }
           return await failImport([
@@ -27857,11 +27901,15 @@ export const createFirstSliceServices = (
   };
   const importRosterOnlyWorkspaceFile = async (source:SourcePackage,scope:{tenantKey:string;workspaceKey:string}):Promise<ParticipantRosterImportSummary> => {
     const workspace=await requireWorkspace(repository,scope.tenantKey,scope.workspaceKey);
-    const [sourcePackages,activityEvents]=await Promise.all([repository.listSourcePackagesByWorkspace(workspace.tenantId,workspace.workspaceId),repository.listWorkspaceActivityEventsByWorkspace(workspace.tenantId,workspace.workspaceId)]);
-    const rosterDocuments=selectOriginalPhysicalWorkspaceFiles({sourcePackages,activityEvents}).map(projectWorkspaceFile)
-      .filter(file=>file.fileType==='Testtakers'&&file.sourceText!==null).map(file=>({sourceFileName:file.fileName,rosterText:file.sourceText!}));
-    if(!rosterDocuments.length){await repository.replaceOperationalLoginMigrationCandidatesByWorkspace(workspace.tenantId,workspace.workspaceId,[],[]);return{sourceFileNames:[],importedCount:0,updatedCount:0,operationalLoginCandidateCount:0};}
-    const imported=await importParticipantRosterDocumentsForWorkspace({...scope,sourcePackageId:source.sourcePackageId,rosterDocuments});
+    const {documents: rosterDocuments, revision} = await readPhysicalRoster(workspace);
+    if (!rosterDocuments.length) {
+      if (!await repository.replaceOperationalLoginMigrationCandidatesByWorkspace(
+        workspace.tenantId, workspace.workspaceId, [], [], revision
+      )) throw physicalRosterConflict();
+      return {sourceFileNames: [], importedCount: 0, updatedCount: 0, operationalLoginCandidateCount: 0};
+    }
+    const imported = await importParticipantRosterDocumentsForWorkspace({...scope, sourcePackageId: source.sourcePackageId,
+      rosterDocuments, physicalRoster: {revision}});
     return{sourceFileNames:rosterDocuments.map(row=>row.sourceFileName),importedCount:imported.importedCount,updatedCount:imported.updatedCount,
       operationalLoginCandidateCount:imported.operationalLoginCandidates.length};
   };
@@ -27994,7 +28042,7 @@ export const createFirstSliceServices = (
         // Validation failures belong to this member. Infrastructure, scope and
         // optimistic-concurrency failures remain request failures.
         if(!(error instanceof FirstSliceError)||![400,409,413,422].includes(error.statusCode)||
-          ['workspace_file_upload_conflict','source_package_replacement_conflict','workspace_file_replacement_conflict','original_workspace_file_mutation_blocked'].includes(error.errorCode))throw error;
+          ['workspace_file_upload_conflict','workspace_file_roster_conflict','source_package_replacement_conflict','workspace_file_replacement_conflict','original_workspace_file_mutation_blocked'].includes(error.errorCode))throw error;
         const diagnostics=workspaceFileReportErrors(member.projected,error);
         if(error.errorCode==='workspace_file_identifier_duplicate'){
           const id=error.details&&typeof error.details==='object'&&'conflictingSourcePackageId'in error.details?error.details.conflictingSourcePackageId:null;

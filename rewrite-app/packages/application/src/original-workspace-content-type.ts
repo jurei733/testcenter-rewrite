@@ -1,6 +1,7 @@
 import {DOMParser,type Element} from '@xmldom/xmldom';
 import type {SourcePackage,WorkspaceActivityEvent,Workspace,Tenant} from '@testcenter-rewrite-app/domain';
 import {buildWorkspaceFileCatalog,selectCurrentWorkspaceFiles,type WorkspaceCatalogInput} from './workspace-file-catalog.js';
+import {createWorkspaceFilePublicationRevision} from './workspace-file-publication.js';
 import type {OriginalWorkspaceNumberRecord} from './original-workspace-number.js';
 
 export type OriginalWorkspaceContentType='mixed'|'test'|'sysCheck';
@@ -12,6 +13,10 @@ export const selectOriginalPhysicalWorkspaceFiles=(files:Files)=>{
   event.eventType==='source_package_replaced'&&event.details.replacementMode==='workspace_file'&&typeof event.details.replacementSourcePackageId==='string'?[event.details.replacementSourcePackageId]:[]));
  return selectCurrentWorkspaceFiles(files.sourcePackages,files.activityEvents).filter(source=>ids.has(source.sourcePackageId)&&source.status!=='rejected');
 };
+export function readOriginalPhysicalTesttakers(files: Files): {sources: SourcePackage[]; revision: string} {
+ const sources = selectOriginalPhysicalWorkspaceFiles(files).filter(source => source.fileName.startsWith('Testtakers/'));
+ return {sources, revision: createWorkspaceFilePublicationRevision({sourcePackages:sources, activityEvents:[]})};
+}
 /** Source updates workspaces.content_type from valid physical Testtakers files,
  * independently of imported Login rows or any existing person sessions. */
 export function deriveOriginalWorkspaceContentType(files:Files,project:Project):OriginalWorkspaceContentType {

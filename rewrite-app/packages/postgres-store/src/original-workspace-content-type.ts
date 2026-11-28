@@ -1,5 +1,5 @@
 import type {Pool,PoolClient} from 'pg';
-import {deriveOriginalWorkspaceContentType,projectOriginalWorkspaceFile,type OriginalSystemCheckDirectorySnapshot} from '@testcenter-rewrite-app/application';
+import {readOriginalPhysicalTesttakers,deriveOriginalWorkspaceContentType,projectOriginalWorkspaceFile,type OriginalSystemCheckDirectorySnapshot} from '@testcenter-rewrite-app/application';
 import type {SourcePackage,WorkspaceActivityEvent} from '@testcenter-rewrite-app/domain';
 type Row=Record<string,unknown>;
 export type ContentMappers={source:(row:Row|undefined)=>SourcePackage|null;event:(row:Row|undefined)=>WorkspaceActivityEvent|null};
@@ -8,6 +8,9 @@ const files=async(db:PoolClient,map:ContentMappers,tenantId:string,workspaceId:s
  sourcePackages:(await db.query('SELECT * FROM source_packages WHERE tenant_id=$1 AND workspace_id=$2',[tenantId,workspaceId])).rows.map(map.source).filter(present),
  activityEvents:(await db.query('SELECT * FROM workspace_activity_events WHERE tenant_id=$1 AND workspace_id=$2',[tenantId,workspaceId])).rows.map(map.event).filter(present)
 });
+export async function readPhysicalRosterRevision(db:PoolClient,map:ContentMappers,tenantId:string,workspaceId:string) {
+ return readOriginalPhysicalTesttakers(await files(db,map,tenantId,workspaceId)).revision;
+}
 /** Caller owns the workspace lock and the physical catalog transaction. */
 export async function refreshOriginalWorkspaceContentType(db:PoolClient,map:ContentMappers,tenantId:string,workspaceId:string):Promise<void>{
  const type=deriveOriginalWorkspaceContentType(await files(db,map,tenantId,workspaceId),projectOriginalWorkspaceFile);

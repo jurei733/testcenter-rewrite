@@ -1,7 +1,7 @@
 import type {OriginalNativeUnit} from '@testcenter-rewrite-app/domain';
 import {originalAttachmentHistoryProjector} from '@testcenter-rewrite-app/application';
 import {readOriginalAttachmentMetadata, readOriginalAttachmentTestNumbers} from './original-attachment-files.js';
-import {refreshOriginalWorkspaceContentType,readOriginalSystemCheckDirectory} from './original-workspace-content-type.js';
+import {readPhysicalRosterRevision,refreshOriginalWorkspaceContentType,readOriginalSystemCheckDirectory} from './original-workspace-content-type.js';
 import {guardOriginalWorkspaceWrite} from './original-workspace-write.js';
 import {originalWorkspaceFileMutationLifetimeMs} from '@testcenter-rewrite-app/application';
 import {transactOriginalSystemCheck} from './original-system-check.js';
@@ -3796,11 +3796,14 @@ export const createSqliteFirstSliceStorage = (
       tenantId,
       workspaceId,
       candidates,
-      nativeLogins = []
+      nativeLogins = [],
+      expectedPhysicalRosterRevision
     ) {
       const privateLogins = prepareOriginalOperationalLogins(candidates, nativeLogins);
       return withAssetWrite(()=>{
         if(privateLogins.length && !database.prepare('SELECT workspace_id FROM workspaces WHERE tenant_id=? AND workspace_id=?').get(tenantId,workspaceId))throw new Error('Native operational workspace no longer exists.');
+        if (expectedPhysicalRosterRevision !== undefined &&
+            readPhysicalRosterRevision(database, {source:mapSourcePackage,event:mapWorkspaceActivityEvent}, tenantId, workspaceId) !== expectedPhysicalRosterRevision) return false;
         const assets=assetNames();
         for(const candidate of candidates)validateApplicationAssetReferences(candidate.assetAssignments,assets,candidate.originalAssetAssignmentLayers);
       database
@@ -3817,6 +3820,7 @@ export const createSqliteFirstSliceStorage = (
         database.prepare('UPDATE participant_sessions SET execution_mode=NULL,original_operational_mode=? WHERE tenant_id=? AND workspace_id=? AND original_login_key=?').run(login.loginMode,tenantId,workspaceId,login.loginKey);
         database.prepare('UPDATE test_runs SET execution_mode=NULL WHERE participant_session_id IN (SELECT participant_session_id FROM participant_sessions WHERE tenant_id=? AND workspace_id=? AND original_login_key=?) AND execution_mode IS NOT NULL').run(tenantId,workspaceId,login.loginKey);
       }
+        return true;
       });
     },
     async listOriginalOperationalLoginsByWorkspace(tenantId, workspaceId) {

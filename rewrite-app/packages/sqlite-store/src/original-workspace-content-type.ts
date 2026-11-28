@@ -1,5 +1,5 @@
 import type {DatabaseSync} from 'node:sqlite';
-import {deriveOriginalWorkspaceContentType,projectOriginalWorkspaceFile,type OriginalSystemCheckDirectorySnapshot} from '@testcenter-rewrite-app/application';
+import {readOriginalPhysicalTesttakers,deriveOriginalWorkspaceContentType,projectOriginalWorkspaceFile,type OriginalSystemCheckDirectorySnapshot} from '@testcenter-rewrite-app/application';
 import type {SourcePackage,WorkspaceActivityEvent} from '@testcenter-rewrite-app/domain';
 type Row=Record<string,unknown>;
 export type ContentMappers={source:(row:Row|undefined)=>SourcePackage|null;event:(row:Row|undefined)=>WorkspaceActivityEvent|null};
@@ -8,6 +8,9 @@ const files=(db:DatabaseSync,map:ContentMappers,tenantId:string,workspaceId:stri
  sourcePackages:db.prepare('SELECT * FROM source_packages WHERE tenant_id=? AND workspace_id=?').all(tenantId,workspaceId).map(map.source).filter(present),
  activityEvents:db.prepare('SELECT * FROM workspace_activity_events WHERE tenant_id=? AND workspace_id=?').all(tenantId,workspaceId).map(map.event).filter(present)
 });
+export function readPhysicalRosterRevision(db:DatabaseSync,map:ContentMappers,tenantId:string,workspaceId:string) {
+ return readOriginalPhysicalTesttakers(files(db,map,tenantId,workspaceId)).revision;
+}
 /** Caller owns the same write transaction as the physical catalog mutation. */
 export function refreshOriginalWorkspaceContentType(db:DatabaseSync,map:ContentMappers,tenantId:string,workspaceId:string):void{
  const type=deriveOriginalWorkspaceContentType(files(db,map,tenantId,workspaceId),projectOriginalWorkspaceFile);

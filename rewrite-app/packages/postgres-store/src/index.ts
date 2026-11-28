@@ -1,7 +1,7 @@
 import type {OriginalNativeUnit} from '@testcenter-rewrite-app/domain';
 import {originalAttachmentHistoryProjector} from '@testcenter-rewrite-app/application';
 import {readOriginalAttachmentMetadata, readOriginalAttachmentTestNumbers} from './original-attachment-files.js';
-import {refreshOriginalWorkspaceContentType,readOriginalSystemCheckDirectory} from './original-workspace-content-type.js';
+import {readPhysicalRosterRevision,refreshOriginalWorkspaceContentType,readOriginalSystemCheckDirectory} from './original-workspace-content-type.js';
 import {guardOriginalWorkspaceWrite} from './original-workspace-write.js';
 import {originalWorkspaceFileMutationLifetimeMs} from '@testcenter-rewrite-app/application';
 import {transactOriginalSystemCheck} from './original-system-check.js';
@@ -3628,11 +3628,20 @@ const createRepositoryFromPool = (pool: Pool): FirstSliceRepository => {
       tenantId,
       workspaceId,
       candidates,
-      nativeLogins = []
+      nativeLogins = [],
+      expectedPhysicalRosterRevision
     ) {
       const privateLogins = prepareOriginalOperationalLogins(candidates, nativeLogins);
       return withAssetWrite(async client=>{
-        if(privateLogins.length && !(await client.query('SELECT workspace_id FROM workspaces WHERE tenant_id=$1 AND workspace_id=$2 FOR NO KEY UPDATE',[tenantId,workspaceId])).rowCount)throw new Error('Native operational workspace no longer exists.');
+        if (privateLogins.length || expectedPhysicalRosterRevision !== undefined) {
+          const workspace = await client.query('SELECT workspace_id FROM workspaces WHERE tenant_id=$1 AND workspace_id=$2 FOR NO KEY UPDATE',[tenantId,workspaceId]);
+          if (!workspace.rowCount) {
+            if (expectedPhysicalRosterRevision !== undefined) return false;
+            throw new Error('Native operational workspace no longer exists.');
+          }
+        }
+        if (expectedPhysicalRosterRevision !== undefined &&
+            await readPhysicalRosterRevision(client, {source:mapSourcePackage,event:mapWorkspaceActivityEvent}, tenantId, workspaceId) !== expectedPhysicalRosterRevision) return false;
         const assets=await assetNames(client);
         for(const candidate of candidates)validateApplicationAssetReferences(candidate.assetAssignments,assets,candidate.originalAssetAssignmentLayers);
       await client.query(
@@ -3648,6 +3657,7 @@ const createRepositoryFromPool = (pool: Pool): FirstSliceRepository => {
         await client.query('UPDATE participant_sessions SET execution_mode=NULL,original_operational_mode=$1 WHERE tenant_id=$2 AND workspace_id=$3 AND original_login_key=$4',[login.loginMode,tenantId,workspaceId,login.loginKey]);
         await client.query('UPDATE test_runs SET execution_mode=NULL WHERE participant_session_id IN (SELECT participant_session_id FROM participant_sessions WHERE tenant_id=$1 AND workspace_id=$2 AND original_login_key=$3) AND execution_mode IS NOT NULL',[tenantId,workspaceId,login.loginKey]);
       }
+        return true;
       });
     },
     async listOriginalOperationalLoginsByWorkspace(tenantId, workspaceId) {
