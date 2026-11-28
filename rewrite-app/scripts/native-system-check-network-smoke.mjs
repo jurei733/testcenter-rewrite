@@ -53,13 +53,23 @@ export async function runNativeNetworkChecks({page, base, server, mark, reportBo
         if (row.id === 'DEFAULT') {
           const viewport = page.viewportSize();
           await page.setViewportSize({width: 320, height: viewport.height});
-          await page.waitForFunction(() => {
-            const card = document.querySelector('#originalSystemCheckReport > mat-card');
-            const box = card?.getBoundingClientRect();
-            return box && box.width > innerWidth && Math.abs(box.left + box.right - innerWidth) < 1 &&
-              document.documentElement.scrollWidth === innerWidth;
+          const reportFit = await page.locator('#originalSystemCheckReport > mat-card').evaluate(card => {
+            const {left, right} = card.getBoundingClientRect();
+            const documentWidth = document.documentElement.clientWidth;
+            const actions = [...card.querySelectorAll('mat-card-actions button')];
+            return {
+              cardFits: left >= 0 && right <= documentWidth,
+              contentFits: card.scrollWidth <= card.clientWidth,
+              pageFits: document.documentElement.scrollWidth === documentWidth,
+              bothActionsFit: actions.length === 2 && actions.every(button => {
+                const bounds = button.getBoundingClientRect();
+                return bounds.left >= left && bounds.right <= right;
+              }),
+            };
           });
+          assert.deepEqual(reportFit, {cardFits: true, contentFits: true, pageFits: true, bothActionsFit: true});
           await page.setViewportSize(viewport);
+          mark('native-system-check-report-fits-narrow-viewport');
         }
         const before = reportBodies.length;
         await page.locator('#saveSystemCheckReportButton').click(); await page.locator('#globalConfirmationTitle').waitFor();
