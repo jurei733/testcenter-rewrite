@@ -276,6 +276,51 @@ test('the first synchronous snapshot respects the group and code filters already
   assert.deepEqual(f.manager.checked.map(row=>row.data.testId),['1']);
  }finally{subscription.unsubscribe();f.manager.disconnect();}
 });
+test('native quick search ignores case while profile and custom substrings keep their case', () => {
+ const {backend, manager} = managerFixture();
+ const rows = [
+  ['3', 'f36-clara/C'], ['2', 'f36-ben/B'], ['1', 'f36-anna/A'],
+  ['4', 'f36-CLARA/D'], ['5', 'f36-clara/c']
+ ].map(([testId, personLabel]) => ({
+  testId, personLabel, groupName: 'A', bookletName: 'BOOK', timestamp: 0,
+  testState: {CONTROLLER: 'RUNNING', CONNECTION: 'POLLING'}
+ }));
+ backend.observeSessionsMonitor = () => rx.of(rows);
+ manager.filterOptions.profileClara = {
+  selected: true, source: 'profile',
+  filter: {id: 'profileClara', label: 'Hide uppercase CLARA', target: 'personLabel', value: 'CLARA', type: 'substring', not: false}
+ };
+ manager.filterOptions.customCode = {
+  selected: true, source: 'custom',
+  filter: {id: 'customCode', label: 'Hide lowercase code c', target: 'personLabel', value: '/c', type: 'substring', not: false}
+ };
+ const visible = () => manager.sessions.map(session => session.data.personLabel);
+ const checked = () => manager.checked.map(session => session.data.personLabel);
+ const search = quickFilter =>
+  GroupMonitorComponent.prototype.quickFilterOnUpdateModel.call({tsm: manager, quickFilter});
+ try {
+  manager.connect('A');
+  assert.deepEqual(visible(), ['f36-anna/A', 'f36-ben/B', 'f36-clara/C']);
+  manager.checkingOptions.autoCheckAll = false;
+  manager.checkAll();
+  search('clara');
+  assert.deepEqual(visible(), ['f36-clara/C'], 'lowercase query');
+  assert.deepEqual(checked(), ['f36-clara/C']);
+  search('CLARA');
+  assert.deepEqual(visible(), ['f36-clara/C'], 'uppercase query');
+  assert.deepEqual(checked(), ['f36-clara/C']);
+  search('ClArA/c');
+  assert.deepEqual(visible(), ['f36-clara/C'], 'mixed case including the code');
+  search('no such participant');
+  assert.deepEqual(visible(), []);
+  assert.deepEqual(checked(), []);
+  search('');
+  assert.deepEqual(visible(), ['f36-anna/A', 'f36-ben/B', 'f36-clara/C']);
+  assert.deepEqual(checked(), []);
+ } finally {
+  manager.disconnect();
+ }
+});
 test('finish returns to the actual native chooser after the existing delay',t=>{
  clock(t);const f=componentFixture();f.params.next({'group-name':'A'});f.component.finishEverythingCommand();f.confirmations.next(true);t.mock.timers.tick(1999);assert.deepEqual(f.navigated,[]);t.mock.timers.tick(1);assert.deepEqual(f.navigated,['/group-monitor']);assert.equal(f.component.isClosing,false);f.component.ngOnDestroy();
 });

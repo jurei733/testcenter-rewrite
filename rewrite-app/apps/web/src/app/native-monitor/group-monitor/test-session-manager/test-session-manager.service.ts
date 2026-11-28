@@ -19,6 +19,7 @@ import {
   type TestSession,
   type TestSessionFilter,
   type TestSessionFilterList,
+  type TestSessionFilterListEntry,
   type TestSessionSetStat,
   TestSessionsSuperStates
 } from '../group-monitor.interfaces';
@@ -80,7 +81,7 @@ export class TestSessionManager {
   };
 
   sortBy$: Subject<Sort>;
-  filters$: Subject<TestSessionFilter[]>;
+  filters$: Subject<TestSessionFilterListEntry[]>;
   filterOptions: TestSessionFilterList = {};
   checkingOptions: CheckingOptions = {
     enableAutoCheckAll: false,
@@ -106,7 +107,7 @@ export class TestSessionManager {
     this._checkedStats$ = new BehaviorSubject<TestSessionSetStat>(TestSessionManager.getEmptyStats());
     this._sessionsStats$ = new BehaviorSubject<TestSessionSetStat>(TestSessionManager.getEmptyStats());
     this.sortBy$ = new BehaviorSubject<Sort>({ direction: 'asc', active: 'personLabel' });
-    this.filters$ = new BehaviorSubject<TestSessionFilter[]>([]);
+    this.filters$ = new BehaviorSubject<TestSessionFilterListEntry[]>([]);
     this._clock$ = this.groupMonitorConfig.checkForIdleInterval ?
       interval(this.groupMonitorConfig.checkForIdleInterval).pipe(startWith(0)) :
       of(0);
@@ -200,7 +201,6 @@ export class TestSessionManager {
   refreshFilters(): void {
     this.filters$.next(Object.values(this.filterOptions)
       .filter(filterOption => filterOption.selected)
-      .map(filterOption => filterOption.filter)
     );
   }
 
@@ -216,13 +216,13 @@ export class TestSessionManager {
       });
   }
 
-  private static filterSessions(sessions: TestSession[], filters: TestSessionFilter[]): TestSession[] {
+  private static filterSessions(sessions: TestSession[], filters: TestSessionFilterListEntry[]): TestSession[] {
     return sessions
       .filter(session => session.data.testId && BigInt(session.data.testId) > -1n) // testsession without testId is deprecated
       .filter(session => !TestSessionManager.applyFilters(session, filters));
   }
 
-  private static applyFilters(session: TestSession, filters: TestSessionFilter[]): boolean {
+  private static applyFilters(session: TestSession, filters: TestSessionFilterListEntry[]): boolean {
     const regexTest = (regex: string, value: string): boolean => {
       try {
         return new RegExp(regex).test(value);
@@ -231,13 +231,15 @@ export class TestSessionManager {
       }
     };
     // eslint-disable-next-line @typescript-eslint/no-shadow
-    const apply = (subject: string, filter: TestSessionFilter, inverted: boolean = false): boolean => {
-      if (filter.not && !inverted) return !apply(subject, filter, true);
+    const apply = (subject: string, filter: TestSessionFilter, ignoreCase = false, inverted = false): boolean => {
+      if (filter.not && !inverted) return !apply(subject, filter, ignoreCase, true);
       if (Array.isArray(filter.value)) return filter.value.includes(subject);
       const object = filter.subValue ? filter.subValue : filter.value;
       switch (filter.type) {
         case 'substring':
-          return subject.includes(object);
+          return ignoreCase ?
+            subject.toLocaleLowerCase().includes(object.toLocaleLowerCase()) :
+            subject.includes(object);
         case 'equal':
           return subject === object;
         case 'regex':
@@ -246,11 +248,12 @@ export class TestSessionManager {
           return false;
       }
     };
-    const filterOut: TestSessionFilter | undefined = filters
-      .find((nextFilter: TestSessionFilter): boolean => {
+    const filterOut = filters
+      .find(({ filter: nextFilter, source }): boolean => {
         switch (nextFilter.target) {
-          case 'groupName':
           case 'personLabel':
+            return apply(session.data.personLabel || '', nextFilter, source === 'quick');
+          case 'groupName':
           case 'mode':
             return apply(session.data[nextFilter.target] || '', nextFilter);
           case 'bookletId':
