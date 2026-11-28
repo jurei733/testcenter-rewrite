@@ -174,22 +174,38 @@ export class OriginalSystemAdministrationComponent implements OnChanges, OnDestr
     if(this.directory.busy)return;
     this.directory.clearSelection(false);this.section=section;this.sectionSelected.emit(section);
   }
+  private ownsDirectoryDialog(token:string,section:AdministrationSection):boolean {
+    return !this.destroyed&&this.connectedToken===token&&this.sessionToken.trim()===token&&
+      this.state.ops.adminSessionToken.trim()===token&&this.section===section;
+  }
+  private restoreDirectoryFocus(token:string,section:AdministrationSection):void {
+    const button=this.directoryAdd?.nativeElement;
+    if(!this.ownsDirectoryDialog(token,section)||!button||button.disabled)return;
+    const {activeElement,body}=button.ownerDocument;
+    if(activeElement===body||activeElement?.matches(':disabled'))button.focus({preventScroll:true});
+  }
   private openEditor(kind: OriginalAdministrationEditorData["kind"], name = ""): void {
     if(this.destroyed || this.directory.busy || this.editor)return;
     const userId=this.directory.selectedAdminId,workspaceId=this.directory.selectedWorkspaceId;
-    const token=this.connectedToken;
+    const token=this.connectedToken,section=this.section;
     this.editor=this.dialogs.open(OriginalAdministrationEditorComponent,{
       width:"600px",panelClass:"original-administration-editor-dialog",
       data:{kind,name,isSelfService:kind==="reset-password"&&userId===this.directory.selfId,submit:async value=>{
-        if(this.destroyed || this.connectedToken!==token || this.sessionToken.trim()!==token)return "Die Anmeldung hat sich geändert. Bitte schließen Sie den Dialog.";
+        if(!this.ownsDirectoryDialog(token,section))return "Die Anmeldung hat sich geändert. Bitte schließen Sie den Dialog.";
         const result=kind==="create-user"?await this.directory.createUser(value.name,value.password)
           :kind==="create-workspace"?await this.directory.createWorkspace(value.name)
           :kind==="rename-workspace"?await this.directory.renameWorkspace(workspaceId,value.name)
           :await this.directory.resetPassword(userId,value.password,userId===this.directory.selfId?value.oldPassword:undefined);
-        return result?null:this.consumeDialogProblem();
+        if(result)return null;
+        return this.ownsDirectoryDialog(token,section)?this.consumeDialogProblem():"Die Anmeldung hat sich geändert. Bitte schließen Sie den Dialog.";
       }} satisfies OriginalAdministrationEditorData
     });
-    this.editor.afterClosed().subscribe(()=>{this.editor=null;});
+    this.editor.afterClosed().subscribe(accepted=>{
+      this.editor=null;
+      if(this.destroyed)return;
+      if(accepted&&kind!=="reset-password")this.restoreDirectoryFocus(token,section);
+      this.changed.markForCheck();
+    });
   }
   addUser(): void { this.openEditor("create-user"); }
   addWorkspace(): void { this.openEditor("create-workspace"); }
@@ -215,13 +231,7 @@ export class OriginalSystemAdministrationComponent implements OnChanges, OnDestr
           :await this.directory.changeSuperadmin(user!.id,password);
         if(result){
           if(kind!=="superadmin"){
-            this.dialogs.getDialogById("globalConfirmationDialog")?.afterClosed().subscribe(()=>{
-              const button=this.directoryAdd?.nativeElement;
-              if(!this.destroyed&&this.connectedToken===token&&this.sessionToken.trim()===token&&this.section===section&&
-                button&&button.ownerDocument.activeElement===button.ownerDocument.body){
-                button.focus({preventScroll:true});
-              }
-            });
+            this.dialogs.getDialogById("globalConfirmationDialog")?.afterClosed().subscribe(()=>this.restoreDirectoryFocus(token,section));
           }
           return null;
         }

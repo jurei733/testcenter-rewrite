@@ -76,9 +76,73 @@ test('all native CRUD actions use exact IDs and complete Source payloads, reload
  ]);
  const n=f.calls.length;assert.equal(await f.c.deleteUser('1','pw'),false);assert.equal(await f.c.changeSuperadmin('1','pw'),false);assert.equal(await f.c.deleteWorkspace('foreign-uuid','pw'),false);assert.equal(f.calls.length,n);
 });
-test('a committed creation with failed directory reload is acknowledged and never repeated automatically',async()=>{
- let fail=false;const f=fixture(call=>{if(fail&&call.path==='/users'&&call.method==='GET')throw Error('read failed');});await f.connect();fail=true;
- assert.equal(await f.c.createUser('new user','pw'),true);assert.equal(f.c.problemCode,'original_directory_refresh_failed');assert.equal(f.calls.filter(c=>c.method==='PUT').length,1);
+for(const {label,section,method,path,write,rows,target,neighbor} of [
+ {label:'admin creation',section:'users',method:'PUT',path:'/user',write:c=>c.createUser('new user','pw'),
+  rows:users,target:users[1],neighbor:users[2]},
+ {label:'workspace creation',section:'workspaces',method:'PUT',path:'/workspace',write:c=>c.createWorkspace('new workspace'),
+  rows:workspaces,target:workspaces[0],neighbor:workspaces[1]},
+ {label:'workspace rename',section:'workspaces',method:'PATCH',path:'/workspace/'+workspaces[0].id,
+  write:c=>c.renameWorkspace(workspaces[0].id,'renamed'),rows:workspaces,target:workspaces[0],neighbor:workspaces[1]}
+]){
+ test(label+' completes at acknowledgement and a pending refresh keeps a newer selection',async()=>{
+  const acknowledgement=defer(),readback=defer();
+  const f=fixture(call=>{
+   if(call.method===method&&call.path===path)return acknowledgement.promise;
+   if(call.path==='/'+section&&f.calls.some(request=>request.method===method))return readback.promise;
+  });
+  const select=id=>section==='users'?f.c.selectAdmin(id):f.c.selectWorkspace(id);
+  const selection=()=>section==='users'?f.c.selectedAdminId:f.c.selectedWorkspaceId;
+  const directory=()=>section==='users'?f.c.admins:f.c.workspaces;
+  await f.connect();
+  await select(target.id);
+  const pending=write(f.c);
+  assert.equal(f.c.busy,true);
+  assert.equal(selection(),target.id);
+  assert.equal(f.calls.filter(call=>call.path==='/'+section).length,1);
+  acknowledgement.resolve({value:method==='PUT'?'42':undefined});
+  assert.equal(await pending,true);
+  assert.equal(f.c.busy,false);
+  assert.ok(f.c.notice);
+  assert.equal(selection(),'');
+  assert.deepEqual(directory(),rows);
+  assert.equal(f.calls.filter(call=>call.path==='/'+section).length,2);
+  await select(neighbor.id);
+  f.c.togglePermissionRow(f.c.permissionRows(section)[0],'RW');
+  const committed=method==='PUT'?[...rows,{...target,id:'42',name:'new'}]:rows.map(row=>row===target?{...row,name:'renamed'}:row);
+  readback.resolve({value:committed});
+  await new Promise(setImmediate);
+  assert.equal(selection(),neighbor.id);
+  assert.equal(f.c.changes.size,1);
+  assert.deepEqual(directory(),committed);
+ });
+}
+test('a committed creation reports a failed directory reload without retrying the write',async()=>{
+ const readback=defer();
+ const f=fixture(call=>call.path==='/users'&&f.calls.some(request=>request.method==='PUT')?readback.promise:undefined);
+ await f.connect();
+ assert.equal(await f.c.createUser('new user','pw'),true);
+ assert.equal(f.c.problemCode,'');
+ readback.reject(Error('read failed'));
+ await new Promise(setImmediate);
+ assert.equal(f.c.problemCode,'original_directory_refresh_failed');
+ assert.equal(f.c.notice,'Administrator:in hinzugefügt');
+ assert.equal(f.calls.filter(c=>c.method==='PUT').length,1);
+});
+test('an older creation refresh cannot replace a directory refreshed by a newer rename',async()=>{
+ const late=defer();
+ const created={id:'42',name:'created',latest_modification_ts:null};
+ const renamed=workspaces.map((row,i)=>i===0?{...row,name:'renamed'}:row);
+ const f=fixture(call=>{
+  if(call.path!=='/workspaces')return;
+  if(f.calls.some(request=>request.method==='PATCH'))return {value:[...renamed,created]};
+  if(f.calls.some(request=>request.method==='PUT'))return late.promise;
+ });
+ await f.connect();
+ assert.equal(await f.c.createWorkspace('created'),true);
+ assert.equal(await f.c.renameWorkspace(workspaces[0].id,'renamed'),true);
+ late.resolve({value:[...workspaces,created]});
+ await new Promise(setImmediate);
+ assert.deepEqual(f.c.workspaces,[...renamed,created]);
 });
 for(const section of ['users','workspaces']){
  test(section+': delete acknowledges before refresh and keeps a new selection and draft',async()=>{
