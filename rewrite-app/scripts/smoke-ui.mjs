@@ -29,6 +29,7 @@ import { runCurrentOriginalBookletConfigSmoke } from "./current-original-booklet
 import { setWorkspaceAutoRefreshEnabled } from "./workspace-auto-refresh-smoke.mjs";
 import { createAttachmentQrCameraVideo } from "./attachment-camera-fixture.mjs";
 import { createServerRequestFailureGate } from "./server-request-failure-gate.mjs";
+import { runOriginalHashDirectLoginSmoke } from "./original-hash-direct-login-smoke.mjs";
 
 const participantHttpActor = createParticipantHttpTestActor();
 const fetch = participantHttpActor.fetch;
@@ -7668,6 +7669,20 @@ try {
   logStep("participant-entry-sign-in");
   const participantEntrySignInLoginKey = "student-entry-sign-in";
   const legacyShortLinkLoginKey = "student-legacy-short-link";
+  const canonicalShortLink = loginKey => `${baseUrl}/participant?${new URLSearchParams({
+    tenantKey: "",
+    workspaceKey: "",
+    loginKey,
+    legacyShortLink: "true"
+  })}`;
+  const waitForOpaqueCanonicalLink = participantPage => participantPage.waitForURL(url =>
+    url.pathname.endsWith("/participant") &&
+    Boolean(url.searchParams.get("participantSessionId")) &&
+    url.searchParams.size === 1 &&
+    url.hash === ""
+  );
+  const isCanonicalSignIn = response => response.request().method() === "POST" &&
+    new URL(response.url()).pathname === "/api/v1/participant/auth/sign-in";
   const participantEntrySignInGroupKey = "group:participant-entry-sign-in";
   const participantEntrySignInDisplayName = "Student Entry Sign In";
   await sendSmokeJsonAndDrain(
@@ -7690,6 +7705,10 @@ try {
       }
     }
   );
+  await runOriginalHashDirectLoginSmoke({
+    browser, frontendRoot, rejectedLoginName: legacyShortLinkLoginKey,
+    protectCode: configuredProofOfWorkScopes.has("second_code"), logStep
+  });
   logStep("participant-entry-legacy-short-link");
   const legacyShortLinkContext = await browser.newContext();
   participantHttpActor.observeContext(legacyShortLinkContext);
@@ -7714,17 +7733,20 @@ try {
     }
   );
   const legacyShortLinkPage = await legacyShortLinkContext.newPage();
-  await legacyShortLinkPage.goto(
-    `${baseUrl}/#/${encodeURIComponent(legacyShortLinkLoginKey)}`,
-    { waitUntil: "domcontentloaded" }
-  );
-  await legacyShortLinkPage.waitForURL(url =>
-    url.pathname.endsWith("/participant") &&
-    Boolean(url.searchParams.get("participantSessionId")) &&
-    url.searchParams.get("legacyShortLink") == null &&
-    url.searchParams.get("loginKey") == null &&
-    url.hash === ""
-  );
+  const [legacyShortLinkSignIn] = await Promise.all([
+    legacyShortLinkPage.waitForResponse(isCanonicalSignIn),
+    legacyShortLinkPage.goto(canonicalShortLink(legacyShortLinkLoginKey), { waitUntil: "domcontentloaded" })
+  ]);
+  assert.ok(legacyShortLinkSignIn.ok());
+  const canonicalShortLinkCredentials = legacyShortLinkSignIn.request().postDataJSON();
+  assert.equal(canonicalShortLinkCredentials.loginKey, legacyShortLinkLoginKey);
+  assert.equal(canonicalShortLinkCredentials.workspaceKey, "");
+  assert.equal(canonicalShortLinkCredentials.tenantKey, undefined);
+  assert.equal(canonicalShortLinkCredentials.groupKey, undefined);
+  await waitForOpaqueCanonicalLink(legacyShortLinkPage);
+  const { participantSession: canonicalShortLinkSession } = await legacyShortLinkSignIn.json();
+  assert.equal(new URL(legacyShortLinkPage.url()).searchParams.get("participantSessionId"),
+    canonicalShortLinkSession.participantSessionId);
   await legacyShortLinkPage.waitForFunction(
     () =>
       document.querySelector("#participantEntryStatus")?.textContent?.trim() ===
@@ -7740,6 +7762,7 @@ try {
     .filter({ hasText: "Student Legacy Short Link" })
     .waitFor();
   await legacyShortLinkContext.close();
+  logStep("participant-entry-canonical-short-link-passed");
   stopAfter("participant-entry-legacy-short-link");
 
   await page.goto(`${baseUrl}/participant`, { waitUntil: "domcontentloaded" });
@@ -8125,7 +8148,7 @@ try {
     .locator("#participantStarterScrollButton")
     .waitFor({ state: "detached" });
   await page.setViewportSize({ width: 1280, height: 720 });
-  await page.goto(`${baseUrl}/#/${encodeURIComponent(participantReviewLoginKey)}`, {
+  await page.goto(canonicalShortLink(participantReviewLoginKey), {
     waitUntil: "domcontentloaded"
   });
   await page.waitForFunction(
@@ -8244,7 +8267,7 @@ try {
       )
   );
   await page.locator("#participantRouteClearSessionButton").click();
-  await page.goto(`${baseUrl}/#/${encodeURIComponent(participantReviewLoginKey)}`, {
+  await page.goto(canonicalShortLink(participantReviewLoginKey), {
     waitUntil: "domcontentloaded"
   });
   await page.locator("#participantRouteDownloadReviewsButton").waitFor();
@@ -8610,27 +8633,29 @@ try {
   participantHttpActor.observeContext(codedLegacyContext);
   const codedLegacyPage = await codedLegacyContext.newPage();
   await codedLegacyPage.goto(
-    `${baseUrl}/#/${encodeURIComponent(codedParticipantLoginKey)}`,
+    canonicalShortLink(codedParticipantLoginKey),
     { waitUntil: "domcontentloaded" }
   );
   await codedLegacyPage.locator("#participantCodeKeypad").waitFor({ timeout: 15_000 });
   await codedLegacyPage.locator("#participantCodeKeypadValue-4").click();
   await codedLegacyPage.locator("#participantCodeKeypadValue-5").click();
-  await codedLegacyPage.locator("#participantCodeKeypadValue-6").click();
-  await codedLegacyPage.waitForURL(url =>
-    url.pathname.endsWith("/participant") &&
-    Boolean(url.searchParams.get("participantSessionId")) &&
-    url.searchParams.get("legacyShortLink") == null &&
-    url.searchParams.get("loginKey") == null &&
-    url.hash === ""
-  );
+  const [codedLegacySignIn] = await Promise.all([
+    codedLegacyPage.waitForResponse(isCanonicalSignIn),
+    codedLegacyPage.locator("#participantCodeKeypadValue-6").click()
+  ]);
+  assert.ok(codedLegacySignIn.ok());
+  await waitForOpaqueCanonicalLink(codedLegacyPage);
   const codedLegacySessionId = new URL(codedLegacyPage.url()).searchParams.get(
     "participantSessionId"
   );
   assert.ok(
     codedLegacySessionId,
-    "The legacy code link should be replaced with an opaque participant session link."
+    "The canonical code link should be replaced with an opaque participant session link."
   );
+  const { participantSession: codedLegacySession } = await codedLegacySignIn.json();
+  assert.equal(codedLegacySession.participantCode, "456");
+  assert.equal(codedLegacySession.participantSessionId, codedLegacySessionId);
+  assert.notEqual(codedLegacySessionId, codedParticipantSessionId);
   const codedLegacyStartedPayload = await pollJsonWithPredicate(
     `${baseUrl}/api/v1/participant/sessions/${codedLegacySessionId}/current-state`,
     payload =>
@@ -8661,6 +8686,7 @@ try {
     "Legacy-link participant codes must not be persisted in shell localStorage."
   );
   await codedLegacyContext.close();
+  logStep("participant-entry-canonical-short-link-code-passed");
   for (const scope of configuredProofOfWorkScopes) {
     assert.equal(
       observedProofOfWorkScopes.has(scope),
@@ -11767,6 +11793,7 @@ try {
     storageKey => localStorage.getItem(storageKey) === null,
     "testcenter-rewrite:participant-save-outbox:v1"
   );
+  logStep("participant-official-verona-6-player-passed");
   stopAfter("participant-original-verona-player");
 
   logStep("participant-official-verona-3-player");
@@ -12085,6 +12112,7 @@ try {
       .inputValue(),
     legacyPlayerResponse
   );
+  logStep("participant-official-verona-3-player-passed");
   stopAfter("participant-verona-3-player");
 
   logStep("participant-official-verona-2-4-5-players");
@@ -12405,6 +12433,7 @@ try {
         .inputValue(),
       protocolResponse
     );
+    logStep(`participant-official-verona-${apiMajor}-player-passed`);
   }
   stopAfter("participant-verona-2-5-players");
 
