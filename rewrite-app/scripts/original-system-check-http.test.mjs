@@ -189,9 +189,17 @@ for(const kind of kinds)test(kind+': actual protected native Systemcheck HTTP, p
   };
 
   await t.test('F44: protected historical import is stable after the clock advances and preserves historical dates',async t=>{
-   const initialTime='2026-11-28T11:00:00.000Z';
-   const laterTime='2026-11-28T11:00:01.200Z';
+   // Anchor the staged clock after existing reports, including those created earlier by this server.
+   const previousReportTimes=(await records()).map(event=>Date.parse(event.details.report.createdAt));
+   const initialSecond=Math.floor(Math.max(Date.now(), ...previousReportTimes.filter(Number.isFinite))/1000)+1;
+   const initialTime=new Date(initialSecond*1000).toISOString();
+   const laterTime=new Date(initialSecond*1000+1200).toISOString();
+   const initialSourceDate=new Intl.DateTimeFormat('sv-SE',{
+    timeZone:'Europe/Berlin',dateStyle:'short',timeStyle:'medium'
+   }).format(new Date(initialTime));
    t.mock.timers.enable({apis:['Date'],now:new Date(initialTime)});
+   await close();
+   await start();
    const admin=await signIn(adminCredentials.username,adminCredentials.password);
    const scopedOperator=async (username,accessMode)=>{
     const password='Owned initial import password!9',replacement='Owned changed import password!9';
@@ -233,7 +241,7 @@ for(const kind of kinds)test(kind+': actual protected native Systemcheck HTTP, p
     assert.equal(report.createdAt,report.fileModifiedAt);
    }
    assert.deepEqual(first.slice(2).map(report=>report.createdAt),[withFileDate.modifiedAt,'2024-02-01T11:00:00.000Z']);
-   assert.deepEqual(first.map(report=>report.sourceDate),['2026-11-28 12:00:00','2026-11-28 12:00:00','2024-02-03 11:00:00',withReportDate.report.date]);
+   assert.deepEqual(first.map(report=>report.sourceDate),[initialSourceDate,initialSourceDate,'2024-02-03 11:00:00',withReportDate.report.date]);
 
    // The historical writer used the display date as the digest input. Keep
    // fixtures for both generations of archived rows, with and without the wire document.
@@ -296,8 +304,8 @@ for(const kind of kinds)test(kind+': actual protected native Systemcheck HTTP, p
    const exported=await http('GET',exportPath,{bearer:reader});
    assert.doesNotMatch(exported.text,/owned-(old|rotated)-save-key/);
    const initialRow=exported.value.find(row=>row.responses?.answer==='A'&&row.fileData.some(field=>field.id==='filename'&&field.value===withoutDate.fileName));
-   assert.equal(initialRow.date,'2026-11-28 12:00:00');
-   assert.equal(initialRow.fileData.find(field=>field.id==='datestr').value,'2026-11-28 12:00:00');
+   assert.equal(initialRow.date,initialSourceDate);
+   assert.equal(initialRow.fileData.find(field=>field.id==='datestr').value,initialSourceDate);
   });
 
   await t.test('F44: parallel identical HTTP imports append one event with and without a file timestamp',async t=>{
