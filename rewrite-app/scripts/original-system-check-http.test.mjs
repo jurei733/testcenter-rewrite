@@ -19,14 +19,17 @@ const solve=challenge=>{for(let number=0;number<=challenge.maxNumber;number++)if
 for(const kind of kinds)test(kind+': actual protected native Systemcheck HTTP, persistence and body-wait authorization',async t=>{
  const dir=await mkdtemp(join(tmpdir(),'owned-system-check-http-')),namespace='owned_syscheck_http_'+randomUUID().replaceAll('-',''),pg=kind==='postgres'?new URL(process.env.FIRST_SLICE_POSTGRES_URL):null;
  pg?.searchParams.set('options','-c search_path='+namespace);pg?.searchParams.set('application_name',namespace);
- let server,storage,pool,repository,services,base,importReadBarrier;
+ let server,storage,pool,repository,services,base,importReadBarrier,reverseReportRead;
  const environment={FIRST_SLICE_STORE:kind,FIRST_SLICE_SQLITE_FILE:join(dir,'owned.sqlite'),FIRST_SLICE_BOOTSTRAP_DEMO:'false',FIRST_SLICE_OPERATOR_AUTH_REQUIRED:'true',FIRST_SLICE_XML_SCHEMA_PROFILE:'original-19',FIRST_SLICE_PARTICIPANT_TIME_ZONE:'Europe/Berlin',REQUIRE_LOGIN_PASSWORD:'false',
   FIRST_SLICE_PROOF_OF_WORK_SCOPES:'participant,second_code',FIRST_SLICE_PROOF_OF_WORK_SECRET:'owned-native-syscheck-http-proof-secret-2026-11-09',FIRST_SLICE_PROOF_OF_WORK_PREVIOUS_SECRET:'',FIRST_SLICE_PROOF_OF_WORK_MAX_NUMBER:'12',FIRST_SLICE_PROOF_OF_WORK_TTL_MS:'60000',...(pg?{FIRST_SLICE_POSTGRES_URL:pg.toString()}:{})};
  const start=async()=>{const previous=new Map(Object.keys(environment).map(key=>[key,process.env[key]]));try{Object.assign(process.env,environment);server=await createProductionApiServer({decorateRepository: repo => ({
    ...repo,
    async listWorkspaceActivityEventsByWorkspace(...args) {
     const rows=await repo.listWorkspaceActivityEventsByWorkspace(...args);
-    if (args[2]?.includes('system_check_report_saved')) await importReadBarrier?.();
+    if (args[2]?.includes('system_check_report_saved')) {
+     await importReadBarrier?.();
+     if (reverseReportRead) return rows.toReversed();
+    }
     return rows;
    }
   })});}finally{for(const[key,value]of previous)if(value===undefined)delete process.env[key];else process.env[key]=value;}
@@ -173,6 +176,105 @@ for(const kind of kinds)test(kind+': actual protected native Systemcheck HTTP, p
     const response=await fetch(base+reports+'?dataIds=R98.CHECK',{headers:{AuthToken:admin.token,Accept:'text/csv'}});
     assert.equal(response.status,200);
     return response.text();
+   }
+  });
+  await t.test('F44: native overview and selected exports agree across storage and request orders at equal times',async()=>{
+   const orderedScope={...scope,workspaceKey:'f44-order'};
+   const {tenantId,workspaceId}=await services.platform.createWorkspace({...orderedScope,displayName:'F44 order'});
+   const number=await repository.getOrCreateOriginalWorkspaceNumber({tenantId,workspaceId});
+   const admin=(await http('PUT','/session/admin',{body:{name:adminCredentials.username,password:adminCredentials.password}})).value;
+   await http('PATCH','/user/'+admin.id+'/workspaces',{token:admin.token,body:{ws:[
+    {id:Number(workspaceNumber),role:'RW'},{id:Number(number),role:'RO'}
+   ]}});
+   await services.contentIntake.uploadWorkspaceFile({...orderedScope,fileName:'f44-order.xml',mediaType:'application/xml',
+    sourceDocument:systemCheckXml('SysCheck','<Metadata><Id>F44.MIXED</Id><Label>Aktueller Check</Label></Metadata><Config savekey="owned-key" skipnetwork="true"><Q id="answer" type="string" prompt="Owned answer"/></Config>')});
+
+   const at='2020-02-17T11:01:31.000Z',modifiedAt='2019-01-01T12:00:00.000Z';
+   const entry=(label,value)=>({id:'answer',type:'string',label,value,warning:false});
+   // The import reads the workspace compilation before allocating its report and event.
+   const ids=['f44-compilation','a-history-report','activity-a-history','z-live-report','activity-B-live'];
+   const writer=()=>createFirstSliceServices({repository,originalXmlSchemaValidator:validator,now:()=>at,idGenerator:()=>{
+    const id=ids.shift();assert.ok(id,'Unexpected fixture ID allocation');return id;
+   }});
+   const imported=await writer().workspaceResults.importSystemCheckReport({...orderedScope,fileName:'00-history.json',modifiedAt,
+    report:{checkId:'F44.MIXED',checkLabel:'Historischer Check',title:'Importierter Bericht',date:at,
+     keyPhrase:'owned-history-key',responses:'',envData:[entry('Historische Spalte','Alt Ω')],
+     questionnaire:[entry('Zusatzspalte','Zusatzwert')]}});
+   await writer().originalSystemCheck.saveReport({workspaceNumber:number,checkName:'F44.MIXED',
+    body:{keyPhrase:'owned-key',title:'Aktueller Bericht',responses:'',questionnaire:[entry('Aktuelle Spalte','Neu; "Ω"')]}});
+   const events=await repository.listWorkspaceActivityEventsByWorkspace(tenantId,workspaceId,['system_check_report_saved']);
+   const current=events.find(event=>event.activityEventId==='activity-B-live').details.report;
+   assert.equal(imported.disposition,'imported');
+   assert.equal(imported.report.createdAt,at);assert.equal(current.createdAt,at);
+   assert.deepEqual(ids,[]);
+
+   const saved=async(activityEventId,checkId,checkLabel,title,extra={})=>{
+    const systemCheckReportId='report-'+activityEventId;
+    await repository.saveWorkspaceActivityEvent({tenantId,workspaceId,activityEventId,
+     eventType:'system_check_report_saved',actorId:null,subjectType:'system_check_report',subjectId:systemCheckReportId,
+     occurredAt:at,summary:'Synthetic order fixture',details:{report:{systemCheckReportId,tenantId,workspaceId,
+      sourcePackageId:'f44-fixture',checkId,checkLabel,title,responses:'',environment:[],network:[],questionnaire:[],unit:[],...extra}}});
+   };
+   await saved('01-archive','F44.ARCHIVE','Zweites Archivlabel','Zweiter Archivbericht',{originalFileName:'00-second.json'});
+   await saved('00-archive','F44.ARCHIVE','Erstes Archivlabel','Erster Archivbericht',{originalFileName:'99-first.json'});
+   await saved('activity-A-control','F44.CONTROL','Kontrolllabel','Kontrollbericht',{
+    createdAt:at,originalFileName:'control.json',questionnaire:[entry('Kontrollspalte','Kontrollwert')]
+   });
+
+   const prefix='/workspace/'+number,reportPath=prefix+'/report/sys-check';
+   const headers=['Titel','SysCheck-Id','SysCheck','Responses','DatumTS','Datum','FileName'];
+   const archive={headers:[],reports:[
+    ['Erster Archivbericht','F44.ARCHIVE','Erstes Archivlabel','','0','1970-01-01 01:00:00','99-first.json'],
+    ['Zweiter Archivbericht','F44.ARCHIVE','Zweites Archivlabel','','0','1970-01-01 01:00:00','00-second.json']
+   ]};
+   const mixed={headers:['Aktuelle Spalte','Historische Spalte','Zusatzspalte'],reports:[
+    ['Aktueller Bericht','F44.MIXED','Aktueller Check','','1581937291','2020-02-17 12:01:31','report_z-live-report.json','Neu; "Ω"'],
+    ['Importierter Bericht','F44.MIXED','Historischer Check','','1546344000','2019-01-01 13:00:00','00-history.json',undefined,'Alt Ω','Zusatzwert']
+   ]};
+   const control={headers:['Kontrollspalte'],reports:[
+    ['Kontrollbericht','F44.CONTROL','Kontrolllabel','','1581937291','2020-02-17 12:01:31','control.json','Kontrollwert']
+   ]};
+   const selections=[['einzeln',[mixed]],['mehrere',[mixed,archive]],['alle',[control,mixed,archive]]];
+   const orderGroups=(await http('GET',prefix+'/sys-check/reports/overview',{token:admin.token})).value;
+   const observations=[];
+   try {
+    for (const reversed of [false,true]) {
+     reverseReportRead=reversed;
+     for (const [selection,groups] of reversed?selections.toReversed():selections) {
+      const checkIds=groups.map(group=>group.reports[0][1]);
+      if (reversed) checkIds.reverse();
+      const query=new URLSearchParams({dataIds:checkIds.join(','),useNewVersion:'false'});
+      const url=reportPath+'?'+query;
+      const response=await fetch(base+url,{headers:{AuthToken:admin.token,Accept:'text/csv'}});
+      assert.equal(response.status,200);
+      assert.equal(response.headers.get('content-type'),'text/csv;charset=UTF-8');
+      const csv=Buffer.from(await response.arrayBuffer()).toString('utf8');
+      const json=(await http('GET',url,{token:admin.token})).value;
+      observations.push({selection,groups,checkIds,csv,json,reversed});
+     }
+    }
+    const reversedGroups=(await http('GET',prefix+'/sys-check/reports/overview',{token:admin.token})).value;
+    const summarize=rows=>rows.map(({id,label,count})=>[id,label,count]);
+    t.diagnostic(JSON.stringify({overview:summarize(orderGroups),reversedOverview:summarize(reversedGroups)}));
+    assert.deepEqual(reversedGroups,orderGroups);
+   } finally { reverseReportRead=false; }
+
+   assert.deepEqual(orderGroups.map(({id,label,count})=>[id,label,count]),[
+    ['F44.CONTROL','Kontrolllabel',1],['F44.MIXED','Aktueller Check',2],['F44.ARCHIVE','Erstes Archivlabel',2]
+   ]);
+   const csvLine=cells=>cells.map(value=>value===undefined?'':'"'+value.replaceAll('"','""')+'"').join(';');
+   for (const {selection,groups,checkIds,csv,json,reversed} of observations) {
+    const columns=[...headers,...groups.flatMap(group=>group.headers)];
+    const rows=groups.flatMap(group=>group.reports);
+    const lines=groups.flatMap(group=>{
+     const groupColumns=[...headers,...group.headers];
+     return group.reports.map(row=>csvLine(columns.map(column=>row[groupColumns.indexOf(column)])));
+    });
+    assert.equal(csv,'\uFEFF'+[csvLine(columns),...lines].join('\n'));
+    assert.deepEqual(json.map(({title,checkId,checkLabel})=>[title,checkId,checkLabel]),rows.map(row=>row.slice(0,3)));
+    assert.deepEqual(json,observations.find(row=>row.selection===selection).json);
+    t.diagnostic(JSON.stringify({selection,reversed,checkIds,columns,titles:json.map(row=>row.title),
+     csvSha256:createHash('sha256').update(csv).digest('hex')}));
    }
   });
   const workspacePath='/api/v1/tenants/'+scope.tenantKey+'/workspaces/'+scope.workspaceKey;

@@ -27179,6 +27179,7 @@ export const createFirstSliceServices = (
     checkIds?: string[];
     limit?: number;
     originalCheckIds?: string[] | null;
+    tieBreakByActivityEventId?: boolean;
   }): Promise<Array<{
     activityEventId: string;
     report: SystemCheckReport;
@@ -27227,9 +27228,13 @@ export const createFirstSliceServices = (
           native ? originalCheckIds === null || originalCheckIds.has(originalSystemCheckReportIdentity(record).id) :
             selectedCheckIds === null || selectedCheckIds.has(record.report.checkId.toUpperCase())
       )
-      .sort((left, right) =>
-        right.report.createdAt.localeCompare(left.report.createdAt)
-      );
+      .sort((left, right) => {
+        const newestFirst = right.report.createdAt.localeCompare(left.report.createdAt);
+        if (newestFirst !== 0 || !input.tieBreakByActivityEventId) return newestFirst;
+        // Native overview labels and export order share this persisted tie-breaker.
+        if (left.activityEventId === right.activityEventId) return 0;
+        return left.activityEventId < right.activityEventId ? -1 : 1;
+      });
     return input.limit == null ? records : records.slice(0, limit);
   };
 
@@ -32478,11 +32483,16 @@ export const createFirstSliceServices = (
         return exportSystemCheckReportsJson(input);
       },
       async exportOriginalSystemCheckReports({checkIds,format,...scope}) {
-        const records = await readSystemCheckReportRecords({...scope, originalCheckIds: checkIds});
+        const records = await readSystemCheckReportRecords({
+          ...scope, originalCheckIds: checkIds, tieBreakByActivityEventId: true
+        });
         return formatOriginalSystemCheckReports(records, format, legacySystemCheckFileData);
       },
       async listOriginalSystemCheckReportOverview(scope) {
-        return summarizeOriginalSystemCheckReports(await readSystemCheckReportRecords({...scope, originalCheckIds: null}));
+        const records = await readSystemCheckReportRecords({
+          ...scope, originalCheckIds: null, tieBreakByActivityEventId: true
+        });
+        return summarizeOriginalSystemCheckReports(records);
       },
       async getSystemCheckReportStatistics(input) {
         return buildSystemCheckReportStatistics(input);
