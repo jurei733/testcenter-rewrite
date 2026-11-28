@@ -23,6 +23,7 @@ export abstract class WebsocketBackendService<T> {
    revalidate:()=>this.http.verifyAccess(this.http.accessSignal),status:status=>this.connectionStatus$.next(status)
   }).subscribe(value=>data.next(value));return data.asObservable();
  }
- cutConnection(){this.subscription?.unsubscribe();this.subscription=undefined;this.data?.complete();this.data=undefined;this.connectionStatus$.next('initial');}
+ // Keep the last observed transport status through intentional teardown.
+ cutConnection(){this.subscription?.unsubscribe();this.subscription=undefined;this.data?.complete();this.data=undefined;}
  ngOnDestroy(){this.cutConnection();this.recovery.complete();this.connectionStatus$.complete();}
 }

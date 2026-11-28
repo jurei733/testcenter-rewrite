@@ -17,7 +17,7 @@ import { ThemeService } from '../../../shared/services/theme.service';
 import { CodeInputComponent } from '../../../shared/components/code-input/code-input.component';
 import { TestControllerService } from '../../services/test-controller.service';
 import { BackendService } from '../../services/backend.service';
-import { type NavigationState, type UnitEntryNavigation, isEqualNavigation } from '../../interfaces/test-controller.interfaces';
+import { type NavigationState, type Unit, type UnitEntryNavigation, isEqualNavigation } from '../../interfaces/test-controller.interfaces';
 import {
   isVeronaNavigationTarget, type SharedParameter,
   type VeronaNavigationDeniedReason,
@@ -53,6 +53,7 @@ export class UnithostComponent implements OnInit, OnDestroy {
   private unitEntry=0;
   private gotoCommandId:string|undefined;
   private changedUnit=false;
+  private replayLoadingOnMount = false;
   private ownsGoto?: () => boolean;
   private refreshTimer?: () => boolean;
   private playerLease:NativePlayerLease|undefined;
@@ -78,9 +79,13 @@ export class UnithostComponent implements OnInit, OnDestroy {
       if(this.destroyed||!this.mds.http.isCurrent)return;
       this.subscriptions.postMessage = this.mds.postMessage$
         .subscribe(messageEvent => {void this.handleIncomingMessage(messageEvent);});
-      this.subscriptions.routing = merge(this.route.queryParamMap, this.route.paramMap)
-        .pipe(map(() => this.route.snapshot), distinctUntilChanged())
-        .subscribe(snapshot => this.open(Number(snapshot.paramMap.get('u'))));
+      this.subscriptions.routing = merge(
+        this.route.queryParamMap.pipe(map(() => true)),
+        this.route.paramMap.pipe(map(() => false))
+      ).pipe(
+        map(queryReload => ({ snapshot: this.route.snapshot, queryReload })),
+        distinctUntilChanged((previous, current) => previous.snapshot === current.snapshot)
+      ).subscribe(({ snapshot, queryReload }) => this.open(Number(snapshot.paramMap.get('u')), queryReload));
       this.subscriptions.navigationDenial = this.tcs.navigationDenial$
         .subscribe(navigationDenial => this.handleNavigationDenial(navigationDenial));
       this.subscriptions.conditionsEvaluated = merge(
@@ -307,7 +312,7 @@ export class UnithostComponent implements OnInit, OnDestroy {
     reactions[runTimeErrorReactionMap[msg.code || 'runtime-error'] || 'raiseError'](msg.code || '', msg.message || '');
   }
 
-  private open(unitSequenceId: number): void {
+  private open(unitSequenceId: number, queryReload: boolean): void {
     if(this.destroyed||!this.mds.http.isCurrent)return;
     if(this.playerLease)this.apiService.channel.clear(this.playerLease);this.playerLease=undefined;
     while (this.iFrameHostElement.nativeElement.hasChildNodes()) {
@@ -317,7 +322,6 @@ export class UnithostComponent implements OnInit, OnDestroy {
     this.pageService.updateValidPages([]);
     const previous=this.tcs.currentUnit;
     this.changedUnit=!!previous&&previous.sequenceId!==unitSequenceId;
-    this.unitEntry+=1;
     // The first subscription can run after navigation has completed. Router
     // info is scoped to that navigation and never restored from history.
     const navigation=this.router.currentNavigation()??this.router.lastSuccessfulNavigation();
@@ -327,6 +331,17 @@ export class UnithostComponent implements OnInit, OnDestroy {
     const ownsGoto = isTarget ? entry.ownsGoto : undefined;
     this.ownsGoto = ownsGoto;
     this.refreshTimer = isTarget ? entry.refreshTimer : undefined;
+
+    // The legacy query reload can replay an outgoing participant Player before opening its destination.
+    const previousCanReplayLoading = this.tcs.currentUnitCanReplayLoading;
+    if (queryReload && previous && previousCanReplayLoading &&
+        (this.unitEntry === 0 || this.changedUnit) &&
+        ownsGoto?.() !== false && this.refreshTimer?.() !== false) {
+      this.reportPlayerLoading(previous);
+    }
+    // Reopening the same Unit on Resume keeps the previous entry's eligibility.
+    this.replayLoadingOnMount = !ownsGoto && (!previous || this.changedUnit || previousCanReplayLoading);
+    this.unitEntry+=1;
     this.tcs.currentUnitSequenceId = unitSequenceId;
 
     if (!this.tcs.currentUnit) {
@@ -372,18 +387,23 @@ export class UnithostComponent implements OnInit, OnDestroy {
   }
 
   private prepareUnit(): void {
-    if (!this.tcs.currentUnit) {
+    const unit = this.tcs.currentUnit;
+    if (!unit) {
       throw new Error('Unit not loaded');
     }
     // This unit's resources finished loading (see open()'s combineLatest above) - reveal it.
     this.tcs.unitContentReady$.next(true);
 
-    this.tcs.addToTestStateBuffer('CURRENT_UNIT_ID', this.tcs.currentUnit.alias);
+    this.reportPlayerLoading(unit);
+    void this.runUnit();
+  }
+
+  private reportPlayerLoading(unit: Unit): void {
+    this.tcs.addToTestStateBuffer('CURRENT_UNIT_ID', unit.alias);
     this.tcs.AddToUnitStateBuffer(
-      this.tcs.currentUnit.sequenceId,
+      unit.sequenceId,
       [{ key: 'PLAYER', timeStamp: Date.now(), content: 'LOADING' }]
     );
-    void this.runUnit();
   }
 
   private async runUnit(): Promise<void> {
@@ -425,6 +445,10 @@ export class UnithostComponent implements OnInit, OnDestroy {
     this.ownsGoto = undefined;
     this.refreshTimer = undefined;
     this.prepareIframe(playerHtml);
+    // A restored RUNNING state already represents this Player in the journal.
+    if (this.playerLease && this.replayLoadingOnMount && unit.state.PLAYER !== 'RUNNING') {
+      this.tcs.currentUnitCanReplayLoading = true;
+    }
     this.tcs.updateNavigationState();
   }
 

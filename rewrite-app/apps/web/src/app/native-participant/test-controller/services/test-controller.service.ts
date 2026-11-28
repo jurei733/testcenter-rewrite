@@ -127,6 +127,8 @@ export class TestControllerService {
   unitAliasMap: { [unitId: string] : number } = {};
 
   private _currentUnitSequenceId = -Infinity;
+  // Pause can replace the host before the next route can replay the mounted Player's LOADING.
+  currentUnitCanReplayLoading = false;
   private pausedResumeUnitSequenceId?: number;
   readonly currentUnitSequenceId$ = new BehaviorSubject<number>(-Infinity);
   configChanged$ = new Subject<void>(); // merely tracked that something changed, not interested in value
@@ -135,6 +137,7 @@ export class TestControllerService {
   }
 
   set currentUnitSequenceId(value: number) {
+    this.currentUnitCanReplayLoading = false;
     this._currentUnitSequenceId = value;
     this.currentUnitSequenceId$.next(value);
   }

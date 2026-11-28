@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
-import {BehaviorSubject,Subject,interval,timer,lastValueFrom,firstValueFrom,of,Observable,concat,defer,EMPTY,from} from 'rxjs';
+import {BehaviorSubject,ReplaySubject,Subject,interval,timer,lastValueFrom,firstValueFrom,of,Observable,concat,defer,EMPTY,from} from 'rxjs';
 import {map,takeUntil,concatMap,expand,filter,ignoreElements,take,tap,takeWhile,last} from 'rxjs/operators';
 import {TestScheduler} from 'rxjs/testing';
 
@@ -146,16 +146,16 @@ function extractNativeMethods(file, className, names) {
  const url = new URL('../apps/web/src/app/native-participant/test-controller/' + file, import.meta.url);
  const source = ts.createSourceFile(file, readFileSync(url, 'utf8'), ts.ScriptTarget.Latest, true);
  const definition = source.statements.find(node => ts.isClassDeclaration(node) && node.name?.text === className);
- const methods = definition.members.filter(member =>
-  names.includes(ts.isConstructorDeclaration(member) ? 'constructor' : member.name?.getText(source)));
- assert.equal(methods.length, names.length);
+ const memberName = member => ts.isConstructorDeclaration(member) ? 'constructor' : member.name?.getText(source);
+ const methods = definition.members.filter(member => names.includes(memberName(member)));
+ assert.deepEqual(new Set(methods.map(memberName)), new Set(names));
  return methods.map(member => member.getText(source)).join('\n');
 }
 
 const nativeTimerSource = `
 export const load = ({firstValueFrom, concat, defer, EMPTY, timer, createTicker, performance, AppError, sessionStorage,
   MaxTimerEvent, concatMap, expand, filter, ignoreElements, take, takeUntil, tap, UnitNavigationTarget, prepareNativePlayerHtml,
-  from, of, map, last, lastValueFrom, takeWhile, PRIMARY_OUTLET}) => {
+  from, of, map, last, lastValueFrom, takeWhile, PRIMARY_OUTLET, BehaviorSubject}) => {
  class TimerData {
   ${extractNativeMethods('classes/test-controller.classes.ts', 'TimerData', ['constructor', 'displayedSeconds'])}
  }
@@ -164,13 +164,15 @@ export const load = ({firstValueFrom, concat, defer, EMPTY, timer, createTicker,
     ['startTimer', 'consumePausedTimerDisplay', 'restoreResumedTimerDisplay', 'readPausedTimerDisplays', 'writePausedTimerDisplays', 'takePausedTimerDisplay',
       'confirmTimerExpiry', 'finishTimer', 'cancelTimer', 'interruptTimer', 'prepareTimedBlockExit', 'resume', 'pause', 'executeGotoCommand', 'setUnitNavigationRequest',
       'canDeactivateUnit', 'checkAndSolveCompleteness', 'checkAndSolveTimer', 'checkAndSolveLeaveLocks', 'resolveLeaveCheckResult',
-      'willAlsoEndTest', 'shouldShowConfirmationUI', 'terminateConfirmedLeave', 'terminateTest'])}
+      'willAlsoEndTest', 'shouldShowConfirmationUI', 'terminateConfirmedLeave', 'terminateTest',
+      '_currentUnitSequenceId', 'currentUnitSequenceId', 'currentUnitSequenceId$'])}
  }
  class NativeTimerBackend {
   ${extractNativeMethods('services/backend.service.ts', 'BackendService', ['timer'])}
  }
  class NativeUnitHost {
-  ${extractNativeMethods('components/unithost/unithost.component.ts', 'UnithostComponent', ['open', 'runUnit'])}
+  ${extractNativeMethods('components/unithost/unithost.component.ts', 'UnithostComponent',
+    ['open', 'runUnit', 'ngOnDestroy', 'prepareUnit', 'reportPlayerLoading'])}
  }
  return {NativeTestController, NativeTimerBackend, NativeUnitHost};
 };`;
@@ -197,7 +199,7 @@ async function nativeExpiryFixture(replies, {remainingMilliseconds=1000, savedDi
   createTicker: () => interval(100, scheduler), performance: {now: () => scheduler.now()}, AppError: Error,
   MaxTimerEvent: {STARTED: 'STARTED', STEP: 'STEP', ENDED: 'ENDED', INTERRUPTED: 'INTERRUPTED', CANCELLED: 'CANCELLED'},
   concatMap, expand, filter, ignoreElements, take, takeUntil, tap,
-  from, of, map, last, lastValueFrom, takeWhile, PRIMARY_OUTLET:'primary',
+  from, of, map, last, lastValueFrom, takeWhile, PRIMARY_OUTLET:'primary', BehaviorSubject,
   UnitNavigationTarget: {PAUSE:pauseTarget}, prepareNativePlayerHtml,
   sessionStorage: {getItem: key => savedTimers.get(key), setItem: (key, value) => savedTimers.set(key,value), removeItem: key => savedTimers.delete(key)},
  });
@@ -405,6 +407,171 @@ for (const pending of ['resources', 'resource error', 'timer reply', 'timer erro
  });
 }
 
+
+async function unitJournalFixture({waitForBTimer = false, restoreRunningPlayer = false, finishBOnCNavigation = false} = {}) {
+  const {controller, NativeUnitHost, clock} = await nativeExpiryFixture([]);
+  controller.interruptTimer();
+  const units = [null, ...['A', 'B', 'C'].map((alias, index) => ({
+   alias, sequenceId: index + 1, parent: {id: alias}, state: {}
+  }))];
+  const timerReply = new Subject();
+  const timerRequests = [];
+  if (waitForBTimer) units[2].parent.timerId = 'timed';
+  if (restoreRunningPlayer) units[3].state.PLAYER = 'RUNNING';
+  const gatedB = new ReplaySubject(1);
+  const gatedC = new ReplaySubject(1);
+  const resources = [null, of(100), gatedB, gatedC];
+  const finish = gate => {gate.next(100);gate.complete();};
+  const journal = [], mounted = [];
+  let host, navigation, query = {};
+  const router = {
+   url: '/native-test/1/u/1',
+   currentNavigation: () => navigation,
+   lastSuccessfulNavigation: () => undefined,
+   parseUrl: () => ({queryParams: query}),
+   async navigate([url], extras) {
+    navigation = {extras};
+    if (url.endsWith('/status')) {
+     host.ngOnDestroy();
+     host = undefined;
+     return true;
+    }
+    const id = Number(url.split('/').at(-1));
+    const nextQuery = extras.queryParams;
+    if (id === 3 && finishBOnCNavigation) finish(gatedB);
+    open(id, !host || query.reload !== nextQuery.reload);
+    query = nextQuery;
+    return true;
+   }
+  };
+  function open(id, queryReload) {
+   host ??= Object.assign(new NativeUnitHost(), {
+    tcs: controller, unitEntry: 0, subscriptions: {}, router,
+    pageService: {updateValidPages() {}},
+    mds: {http: {isCurrent: true}, appSubTitle$: new Subject()},
+    iFrameHostElement: {nativeElement: {hasChildNodes: () => false}},
+    apiService: {channel: {clear() {}}},
+    prepareIframe: () => {
+     mounted.push(controller.currentUnit.alias);
+     host.playerLease = {};
+    }
+   });
+   host.open(id, queryReload);
+  }
+  Object.assign(controller, {
+   router, units, testId: '1', booklet: {}, state$: new BehaviorSubject('RUNNING'),
+   testlets: {timed: {id: 'timed'}},
+   unitContentReady$: new Subject(), closeAllBuffers: async () => {},
+   clearCodeLock() {}, updateSingleLock() {}, restoreTime() {}, updateNavigationState() {},
+   unitBlockResourcesLoaded$: id => resources[id],
+   getPlayer: () => 'local synthetic player',
+   addToTestStateBuffer: (key, content) => journal.push([key, content]),
+   AddToUnitStateBuffer: (id, [row]) => journal.push([units[id].alias, row.key, row.content])
+  });
+  Object.defineProperty(controller, 'currentUnit', {get: () => units[controller.currentUnitSequenceId]});
+  controller.bs.timer = (_id, alias, action, {gotoCommandId} = {}) => {
+   timerRequests.push({alias, action, gotoCommandId});
+   return timerReply;
+  };
+  return {
+   controller, open, gatedB, gatedC, finish, journal, mounted, timerRequests,
+   releaseTimer: () => timerReply.next(clock),
+   reload: () => query.reload,
+   cleanup: () => {host?.ngOnDestroy(); controller.interruptTimer();}
+  };
+}
+
+for (const pause of [true, false]) {
+ test(`the Unit journal skips a discarded GOTO when the host is ${pause ? 'recreated after Pause' : 'reused after a reload'}`, async () => {
+  const {controller, open, finish, gatedB, gatedC, journal, mounted, reload, cleanup} =
+   await unitJournalFixture({finishBOnCNavigation: !pause});
+  try {
+   open(1, true);
+   await settle();
+   assert.deepEqual(mounted, ['A']);
+   journal.length = 0;
+   await controller.executeGotoCommand(['2'], '101');
+   if (pause) {
+    await controller.pause();
+    finish(gatedB);
+   } else {
+    await controller.executeGotoCommand(['2'], '102');
+    assert.ok(reload());
+   }
+   await controller.executeGotoCommand(['3'], '103');
+   assert.deepEqual(journal, []);
+   finish(gatedC);
+   await settle();
+   assert.deepEqual(journal, [['CURRENT_UNIT_ID', 'C'], ['C', 'PLAYER', 'LOADING']]);
+   assert.deepEqual(mounted, ['A', 'C']);
+  } finally {
+   cleanup();
+  }
+ });
+}
+
+test('Pause and GOTO retain only the first LOADING for a Unit still waiting on its timer reply', async () => {
+ const {controller, open, finish, gatedB, gatedC, journal, mounted, timerRequests, releaseTimer, cleanup} =
+  await unitJournalFixture({waitForBTimer: true});
+ try {
+  open(1, true);
+  await settle();
+  journal.length = 0;
+  await controller.executeGotoCommand(['2'], '101');
+  finish(gatedB);
+  assert.deepEqual(timerRequests, [{alias: 'B', action: 'enter', gotoCommandId: '101'}]);
+  assert.deepEqual(journal, [['CURRENT_UNIT_ID', 'B'], ['B', 'PLAYER', 'LOADING']]);
+  assert.deepEqual(mounted, ['A']);
+  await controller.pause();
+  releaseTimer();
+  await controller.executeGotoCommand(['3'], '103');
+  finish(gatedC);
+  await settle();
+  assert.deepEqual(journal.filter(row => row[1] === 'PLAYER'), [
+   ['B', 'PLAYER', 'LOADING'], ['C', 'PLAYER', 'LOADING']
+  ]);
+  assert.deepEqual(mounted, ['A', 'C']);
+ } finally {
+  cleanup();
+ }
+});
+
+for (const origin of ['Monitor GOTO', 'participant navigation', 'browser reload']) {
+ test(`the Unit journal handles Pause and Resume after ${origin}`, async () => {
+  const {controller, open, finish, gatedB, gatedC, journal, mounted, cleanup} =
+   await unitJournalFixture({restoreRunningPlayer: origin === 'browser reload'});
+  try {
+   finish(gatedC);
+   if (origin === 'browser reload') open(3, true);
+   else {
+    open(1, true);
+    await settle();
+    if (origin === 'Monitor GOTO') await controller.executeGotoCommand(['3'], '103');
+    else await controller.setUnitNavigationRequest('3');
+   }
+   await settle();
+   assert.equal(mounted.at(-1), 'C');
+   journal.length = 0;
+   await controller.pause();
+   await controller.resume();
+   await settle();
+   const loadingRows = () => journal.filter(row => row[1] === 'PLAYER');
+   const loadingC = ['C', 'PLAYER', 'LOADING'];
+   assert.deepEqual(loadingRows(), origin === 'participant navigation' ? [loadingC, loadingC] : [loadingC]);
+   assert.deepEqual(mounted.slice(-2), ['C', 'C']);
+
+   if (origin === 'participant navigation') {
+    journal.length = 0;
+    finish(gatedB);
+    await controller.setUnitNavigationRequest('2');
+    await settle();
+    assert.deepEqual(loadingRows(), [loadingC, ['B', 'PLAYER', 'LOADING']]);
+   }
+  } finally {
+   cleanup();
+  }
+ });
+}
 
 test('two same-Unit GO TO requests use distinct reloads and retire the first entry', async () => {
  const f = await nativeExpiryFixture([], {remainingMilliseconds:3000});
