@@ -62,6 +62,7 @@ import {
   prepareParticipantRunCommandApplication,
   matchesParticipantRunCommandScope,
   type ParticipantPresence,
+  prepareSourcePackageRetryMutation,
   type FirstSliceRepository,
   type ParticipantAccessCredential
 } from "@testcenter-rewrite-app/application";
@@ -554,6 +555,64 @@ export const createInMemoryFirstSliceRepository = (): FirstSliceRepository => {
     async saveSourcePackage(sourcePackage) {
       state.sourcePackages.set(sourcePackage.sourcePackageId, sourcePackage);
       refreshOriginalWorkspaceContentCollection(state,sourcePackage,projectOriginalWorkspaceFile);
+    },
+    async mutateSourcePackageRetry(mutation) {
+      const { source, job } = mutation.attempt;
+      const scoped = (value: { tenantId: string; workspaceId: string }) =>
+        value.tenantId === source.tenantId && value.workspaceId === source.workspaceId;
+      const current = state.sourcePackages.get(source.sourcePackageId) ?? null;
+      if (!current || !scoped(current) || !Array.from(state.workspacesByScope.values()).some(scoped)) {
+        return false;
+      }
+      const jobs = Array.from(state.importJobs.values()).filter(candidate =>
+        scoped(candidate) && candidate.sourcePackageId === source.sourcePackageId);
+      const events = Array.from(state.workspaceActivityEvents.values()).filter(scoped);
+      const retryEventIds = events.filter(event =>
+        event.eventType === "source_package_import_retried" && event.subjectId === source.sourcePackageId)
+        .map(event => event.activityEventId);
+      const expectedDependency = mutation.kind === "complete" ? mutation.reservedDependencySource : undefined;
+      const currentDependency = expectedDependency ? state.sourcePackages.get(expectedDependency.sourcePackageId) ?? null : null;
+      const prepared = prepareSourcePackageRetryMutation(mutation, current, jobs, retryEventIds, currentDependency);
+      if (!prepared) return false;
+
+      const occupiedJob = state.importJobs.get(job.importJobId);
+      if (occupiedJob && !jobs.includes(occupiedJob)) return false;
+      const removeReservations = () => {
+        for (const id of prepared.removeReservationIds) state.importJobs.delete(id);
+      };
+      if (mutation.kind === "cancel") {
+        removeReservations();
+        return true;
+      }
+      if (mutation.kind === "reserve") {
+        removeReservations();
+        state.importJobs.set(job.importJobId, job);
+        return true;
+      }
+
+      const { updatedSource, dependencySnapshot, expectedDependencyRevision, importJob, contentRelease, activityEvents } = mutation;
+      if (dependencySnapshot && !expectedDependency && (state.sourcePackages.get(dependencySnapshot.sourcePackageId) ||
+          createWorkspaceSourcePackageReferenceRevision({
+            sourcePackages: Array.from(state.sourcePackages.values()).filter(scoped), activityEvents: events
+          }) !== expectedDependencyRevision) ||
+          contentRelease && state.contentReleases.get(contentRelease.contentReleaseId) ||
+          activityEvents.some(event => state.workspaceActivityEvents.get(event.activityEventId))) {
+        return false;
+      }
+      removeReservations();
+      state.sourcePackages.set(source.sourcePackageId, updatedSource);
+      if (dependencySnapshot) {
+        state.sourcePackages.set(dependencySnapshot.sourcePackageId, dependencySnapshot);
+      }
+      state.importJobs.set(job.importJobId, importJob);
+      if (contentRelease) {
+        state.contentReleases.set(contentRelease.contentReleaseId, contentRelease);
+      }
+      for (const event of activityEvents) {
+        state.workspaceActivityEvents.set(event.activityEventId, event);
+      }
+      refreshOriginalWorkspaceContentCollection(state, updatedSource, projectOriginalWorkspaceFile);
+      return true;
     },
     reserveSourcePackageAssembly: input => reserveSourcePackageWithActivity(input, 'source_package_assembled'),
     async publishWorkspaceFiles(input) {

@@ -146,6 +146,10 @@ export {prepareOriginalOperationalLogins,projectOriginalOperationalModes} from '
 export type {OriginalOperationalLogin} from './original-operational-login.js';
 export type {OriginalAuthenticationPort, OriginalAuthenticationState} from './original-authentication.js';
 import type {WorkspaceFilePublicationInput} from "./workspace-file-publication.js";
+import {
+  sourcePackageRetryReservationCode, type SourcePackageRetryAttempt, type SourcePackageRetryMutation
+} from "./source-package-retry.js";
+export { prepareSourcePackageRetryMutation } from "./source-package-retry.js";
 export {createWorkspaceFilePublicationRevision,prepareWorkspaceFilePublication} from "./workspace-file-publication.js";
 export {createContentReleaseActivationRevision,prepareContentReleaseActivation} from "./content-release-activation.js";
 import type {ContentReleaseActivationCommit} from "./content-release-activation.js";
@@ -1675,6 +1679,7 @@ export type FirstSliceRepository = import('./original-system-check.js').Original
     workspaceId: string
   ): Promise<SourcePackage[]>;
   saveSourcePackage(sourcePackage: SourcePackage): Promise<void>;
+  mutateSourcePackageRetry(mutation: SourcePackageRetryMutation): Promise<boolean>;
   reserveSourcePackageAssembly(input: {
     assembledSourcePackage: SourcePackage;
     assemblyActivityEvent: WorkspaceActivityEvent;
@@ -26253,6 +26258,12 @@ export const createFirstSliceServices = (
     });
   };
 
+  const sourcePackageRetryConflict = () => new FirstSliceError(
+    409,
+    "source_package_retry_not_allowed",
+    "This source package changed or another import is in progress. Refresh the source package before retrying."
+  );
+
   const createImportJobWithRelease = async (input: {
     tenantKey: string;
     workspaceKey: string;
@@ -26262,7 +26273,17 @@ export const createFirstSliceServices = (
   }, options: {
     resolveWorkspaceDependencies?: boolean;
     currentWorkspaceFilesOnly?: boolean;
-  } = {}): Promise<CreateImportJobResult> => {
+    retry?: {
+      attempt: SourcePackageRetryAttempt;
+      correctedSource: SourcePackage;
+      reservation: { requested: boolean };
+      dependency?: {
+        source: SourcePackage;
+        event: WorkspaceActivityEvent;
+        expectedRevision: string;
+      };
+    };
+  } = {}): Promise<CreateImportJobResult & { retrySourcePackage?: SourcePackage }> => {
     if (
       input.dependencySourcePackageIds !== undefined &&
       (!Array.isArray(input.dependencySourcePackageIds) ||
@@ -26314,7 +26335,9 @@ export const createFirstSliceServices = (
       input.tenantKey,
       input.workspaceKey
     );
-    const sourcePackage = await requireSourcePackage(repository, input.sourcePackageId);
+    const { retry } = options;
+    const sourcePackage = retry?.dependency?.source ?? retry?.correctedSource ??
+      await requireSourcePackage(repository, input.sourcePackageId);
 
     if (
       sourcePackage.tenantId !== workspace.tenantId ||
@@ -26407,6 +26430,25 @@ export const createFirstSliceServices = (
             }))
           }
         };
+        if (retry) {
+          return createImportJobWithRelease(
+            { ...input, sourcePackageId: dependencySnapshot.sourcePackageId },
+            {
+              resolveWorkspaceDependencies: false,
+              retry: {
+                ...retry,
+                dependency: {
+                  source: dependencySnapshot,
+                  event: assemblyActivityEvent,
+                  expectedRevision: createWorkspaceSourcePackageReferenceRevision({
+                    sourcePackages: workspaceSourcePackages,
+                    activityEvents: workspaceActivityEvents
+                  })
+                }
+              }
+            }
+          );
+        }
         const reserved =
           await repository.reserveSourcePackageAssembly({
             assembledSourcePackage: dependencySnapshot,
@@ -26437,12 +26479,12 @@ export const createFirstSliceServices = (
 
     const timestamp = now();
     const importJob: ImportJob = {
-      importJobId: idGenerator(),
+      importJobId: retry?.attempt.job.importJobId ?? idGenerator(),
       tenantId: workspace.tenantId,
       workspaceId: workspace.workspaceId,
       sourcePackageId: sourcePackage.sourcePackageId,
       status: "completed",
-      createdAt: timestamp,
+      createdAt: retry?.attempt.job.createdAt ?? timestamp,
       finishedAt: null,
       diagnostics: []
     };
@@ -26457,9 +26499,63 @@ export const createFirstSliceServices = (
         }
       : standaloneImportResolution;
 
+    const persistImportOutcome = async (
+      job: ImportJob,
+      updatedSource: SourcePackage,
+      contentRelease: ContentRelease | null,
+      activity: Parameters<typeof buildWorkspaceActivity>[0]
+    ): Promise<SourcePackage | undefined> => {
+      if (!retry) {
+        await repository.saveImportJob(job);
+        if (contentRelease) await repository.saveContentRelease(contentRelease);
+        await repository.saveSourcePackage(updatedSource);
+        await recordWorkspaceActivity(activity);
+        return;
+      }
+
+      const root = retry.dependency
+        ? { ...retry.correctedSource, status: updatedSource.status }
+        : updatedSource;
+      const importActivity = buildWorkspaceActivity(activity);
+      const retryActivity = buildWorkspaceActivity({
+        tenantId: workspace.tenantId,
+        workspaceId: workspace.workspaceId,
+        eventType: "source_package_import_retried",
+        subjectType: "source_package",
+        subjectId: root.sourcePackageId,
+        summary: `Import retried for '${root.fileName}'.`,
+        details: {
+          importJobId: job.importJobId,
+          stagedContentReleaseId: contentRelease?.contentReleaseId ?? null
+        }
+      });
+      const committed = await repository.mutateSourcePackageRetry({
+        kind: "complete",
+        attempt: retry.attempt,
+        checkedAt: now(),
+        requiresReservation: retry.reservation.requested,
+        updatedSource: root,
+        ...(retry.dependency ? {
+          dependencySnapshot: updatedSource,
+          ...(retry.reservation.requested
+            ? { reservedDependencySource: retry.dependency.source }
+            : { expectedDependencyRevision: retry.dependency.expectedRevision })
+        } : {}),
+        importJob: job,
+        contentRelease,
+        activityEvents: [
+          ...(retry.dependency && !retry.reservation.requested ? [retry.dependency.event] : []),
+          importActivity,
+          retryActivity
+        ]
+      });
+      if (!committed) throw sourcePackageRetryConflict();
+      return root;
+    };
+
     const failImport = async (
       diagnostics: ImportJobDiagnostic[]
-    ): Promise<CreateImportJobResult> => {
+    ): Promise<CreateImportJobResult & { retrySourcePackage?: SourcePackage }> => {
       const failedImportJob: ImportJob = {
         ...importJob,
         status: "failed",
@@ -26467,12 +26563,10 @@ export const createFirstSliceServices = (
         diagnostics
       };
 
-      await repository.saveImportJob(failedImportJob);
-      await repository.saveSourcePackage({
+      const retrySourcePackage = await persistImportOutcome(failedImportJob, {
         ...sourcePackage,
         status: "rejected"
-      });
-      await recordWorkspaceActivity({
+      }, null, {
         tenantId: workspace.tenantId,
         workspaceId: workspace.workspaceId,
         eventType: "import_job_failed",
@@ -26487,7 +26581,8 @@ export const createFirstSliceServices = (
 
       return {
         importJob: failedImportJob,
-        stagedContentRelease: null
+        stagedContentRelease: null,
+        ...(retrySourcePackage ? { retrySourcePackage } : {})
       };
     };
 
@@ -26508,6 +26603,23 @@ export const createFirstSliceServices = (
       );
     let participantRosterImport: ParticipantRosterImportSummary | undefined;
     if (rosterDocuments.length > 0) {
+      if (retry) {
+        // Roster writes precede the import outcome. Elect a single writer
+        // before any of those writes, even when the source itself is unchanged.
+        retry.reservation.requested = true;
+        if (!await repository.mutateSourcePackageRetry({
+          kind: "reserve", attempt: retry.attempt, checkedAt: now()
+        })) {
+          throw sourcePackageRetryConflict();
+        }
+        if (retry.dependency && !await repository.reserveSourcePackageAssembly({
+          assembledSourcePackage: retry.dependency.source,
+          assemblyActivityEvent: retry.dependency.event,
+          expectedWorkspaceSourcePackageReferenceRevision: retry.dependency.expectedRevision
+        })) {
+          throw sourcePackageRetryConflict();
+        }
+      }
       try {
         const rosterImport =
           await importParticipantRosterDocumentsForWorkspace({
@@ -26548,8 +26660,7 @@ export const createFirstSliceServices = (
     if (importResolution.runtimeSnapshot.bookletEntries.length === 0) {
       const systemCheckCount =
         importResolution.runtimeSnapshot.systemCheckEntries?.length ?? 0;
-      await repository.saveImportJob(completedImportJob);
-      await repository.saveSourcePackage({
+      const retrySourcePackage = await persistImportOutcome(completedImportJob, {
         ...sourcePackage,
         contentStructure: {
           bookletEntries: [],
@@ -26562,8 +26673,7 @@ export const createFirstSliceServices = (
             importResolution.runtimeSnapshot.systemCheckEntries ?? []
         },
         status: "accepted"
-      });
-      await recordWorkspaceActivity({
+      }, null, {
         tenantId: workspace.tenantId,
         workspaceId: workspace.workspaceId,
         eventType: "import_job_completed",
@@ -26584,6 +26694,7 @@ export const createFirstSliceServices = (
       return {
         importJob: completedImportJob,
         stagedContentRelease: null,
+        ...(retrySourcePackage ? { retrySourcePackage } : {}),
         ...(participantRosterImport ? { participantRosterImport } : {})
       };
     }
@@ -26599,13 +26710,10 @@ export const createFirstSliceServices = (
       activatedAt: null
     };
 
-    await repository.saveImportJob(completedImportJob);
-    await repository.saveContentRelease(stagedContentRelease);
-    await repository.saveSourcePackage({
+    const retrySourcePackage = await persistImportOutcome(completedImportJob, {
       ...sourcePackage,
       status: "accepted"
-    });
-    await recordWorkspaceActivity({
+    }, stagedContentRelease, {
       tenantId: workspace.tenantId,
       workspaceId: workspace.workspaceId,
       eventType: "import_job_completed",
@@ -26625,6 +26733,7 @@ export const createFirstSliceServices = (
     return {
       importJob: completedImportJob,
       stagedContentRelease,
+      ...(retrySourcePackage ? { retrySourcePackage } : {}),
       ...(participantRosterImport ? { participantRosterImport } : {})
     };
   };
@@ -33073,6 +33182,11 @@ export const createFirstSliceServices = (
           input.tenantKey,
           input.workspaceKey
         );
+        // Read retry history before the source so an intervening correction
+        // cannot make an older source read look current, even if its bytes match.
+        const retryEvents = await repository.listWorkspaceActivityEventsByWorkspace(
+          workspace.tenantId, workspace.workspaceId, ["source_package_import_retried"]
+        );
         const sourcePackage = await requireSourcePackage(repository, input.sourcePackageId);
 
         if (
@@ -33127,35 +33241,49 @@ export const createFirstSliceServices = (
           sourcePackage: updatedSourcePackage,
           excludedSourcePackageIds: [sourcePackage.sourcePackageId]
         });
-        await repository.saveSourcePackage(updatedSourcePackage);
-        const result = await createImportJobWithRelease({
-          tenantKey: input.tenantKey,
-          workspaceKey: input.workspaceKey,
-          sourcePackageId: updatedSourcePackage.sourcePackageId
-        });
-        await recordWorkspaceActivity({
-          tenantId: workspace.tenantId,
-          workspaceId: workspace.workspaceId,
-          eventType: "source_package_import_retried",
-          subjectType: "source_package",
-          subjectId: updatedSourcePackage.sourcePackageId,
-          summary: `Import retried for '${updatedSourcePackage.fileName}'.`,
-          details: {
-            importJobId: result.importJob.importJobId,
-            stagedContentReleaseId: result.stagedContentRelease?.contentReleaseId ?? null
-          }
-        });
-
-        return {
-          sourcePackage:
-            (await repository.getSourcePackageById(updatedSourcePackage.sourcePackageId)) ??
-            updatedSourcePackage,
-          importJob: result.importJob,
-          stagedContentRelease: result.stagedContentRelease,
-          ...(result.participantRosterImport
-            ? { participantRosterImport: result.participantRosterImport }
-            : {})
+        const attempt: SourcePackageRetryAttempt = {
+          source: sourcePackage,
+          job: {
+            importJobId: idGenerator(),
+            tenantId: workspace.tenantId,
+            workspaceId: workspace.workspaceId,
+            sourcePackageId: sourcePackage.sourcePackageId,
+            status: "running",
+            createdAt: now(),
+            finishedAt: null,
+            diagnostics: [createImportDiagnostic(
+              sourcePackageRetryReservationCode, "Import retry in progress.", "warning"
+            )]
+          },
+          expectedRetryEventIds: retryEvents
+            .filter(event => event.subjectId === sourcePackage.sourcePackageId)
+            .map(event => event.activityEventId)
         };
+
+        const reservation = { requested: false };
+        try {
+          const result = await createImportJobWithRelease({
+            tenantKey: input.tenantKey,
+            workspaceKey: input.workspaceKey,
+            sourcePackageId: updatedSourcePackage.sourcePackageId
+          }, { retry: { attempt, correctedSource: updatedSourcePackage, reservation } });
+          if (!result.retrySourcePackage) {
+            throw new Error("Source package retry completed without its committed source.");
+          }
+          return {
+            sourcePackage: result.retrySourcePackage,
+            importJob: result.importJob,
+            stagedContentRelease: result.stagedContentRelease,
+            ...(result.participantRosterImport
+              ? { participantRosterImport: result.participantRosterImport }
+              : {})
+          };
+        } catch (error) {
+          if (reservation.requested) {
+            await repository.mutateSourcePackageRetry({ kind: "cancel", attempt });
+          }
+          throw error;
+        }
       },
       replaceSourcePackage: input => replaceSourcePackageInternal(input),
       uploadWorkspaceFile,

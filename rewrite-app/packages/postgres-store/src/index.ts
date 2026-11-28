@@ -66,6 +66,7 @@ import {
   acknowledgeParticipantRunCommand,
   prepareParticipantRunCommandApplication,
   type ParticipantPresence,
+  prepareSourcePackageRetryMutation,
   type FirstSliceRepository
 } from "@testcenter-rewrite-app/application";
 import type {
@@ -2005,7 +2006,8 @@ const createRepositoryFromPool = (pool: Pool): FirstSliceRepository => {
   const withWorkspaceMutationLock = async <Result>(
     tenantId: string,
     workspaceId: string,
-    mutation: (client: PoolClient) => Promise<Result>
+    mutation: (client: PoolClient) => Promise<Result>,
+    missing?: () => Result
   ): Promise<Result> => {
     const client = await pool.connect();
     try {
@@ -2020,6 +2022,10 @@ const createRepositoryFromPool = (pool: Pool): FirstSliceRepository => {
         [tenantId, workspaceId]
       );
       if (workspace.rowCount !== 1) {
+        if (missing) {
+          await client.query("ROLLBACK");
+          return missing();
+        }
         throw new Error(
           `Workspace '${workspaceId}' is unavailable for a source-package reference mutation.`
         );
@@ -2874,6 +2880,82 @@ const createRepositoryFromPool = (pool: Pool): FirstSliceRepository => {
           await refreshOriginalWorkspaceContentType(client, {source:mapSourcePackage,event:mapWorkspaceActivityEvent}, sourcePackage.tenantId, sourcePackage.workspaceId);
         }
       );
+    },
+    async mutateSourcePackageRetry(mutation) {
+      const { source, job } = mutation.attempt;
+      return withWorkspaceMutationLock(source.tenantId, source.workspaceId, async client => {
+        const sourceScope = [source.tenantId, source.workspaceId, source.sourcePackageId] as const;
+        const current = mapSourcePackage((await client.query(`SELECT * FROM source_packages WHERE tenant_id = $1 AND workspace_id = $2 AND source_package_id = $3 FOR UPDATE`, [...sourceScope])).rows[0]);
+        if (!current) return false;
+        const jobs = (await client.query(`SELECT * FROM import_jobs WHERE tenant_id = $1 AND workspace_id = $2 AND source_package_id = $3`, [...sourceScope])).rows
+          .map(row => mapImportJob(row)!);
+        const retryEventIds = (await client.query(`SELECT activity_event_id FROM workspace_activity_events
+           WHERE tenant_id = $1 AND workspace_id = $2 AND subject_id = $3 AND event_type = 'source_package_import_retried'`, [...sourceScope])).rows
+          .map(row => String(row.activity_event_id));
+        const expectedDependency = mutation.kind === "complete" ? mutation.reservedDependencySource : undefined;
+        const currentDependency = expectedDependency ? mapSourcePackage((await client.query(`SELECT * FROM source_packages
+            WHERE source_package_id = $1 FOR UPDATE`, [expectedDependency.sourcePackageId])).rows[0]) : null;
+        const prepared = prepareSourcePackageRetryMutation(mutation, current, jobs, retryEventIds, currentDependency);
+        if (!prepared) return false;
+
+        const removeReservations = async () => {
+          for (const id of prepared.removeReservationIds) {
+            await client.query(`DELETE FROM import_jobs WHERE import_job_id = $1`, [id]);
+          }
+        };
+        if (mutation.kind === "cancel") {
+          await removeReservations();
+          return true;
+        }
+
+        if (mutation.kind === "complete" && mutation.dependencySnapshot && !expectedDependency) {
+          const sourcePackages = (await client.query(`SELECT * FROM source_packages WHERE tenant_id = $1 AND workspace_id = $2`, [source.tenantId, source.workspaceId])).rows
+            .map(row => mapSourcePackage(row)!);
+          const activityEvents = (await client.query(`SELECT * FROM workspace_activity_events WHERE tenant_id = $1 AND workspace_id = $2`, [source.tenantId, source.workspaceId])).rows
+            .map(row => mapWorkspaceActivityEvent(row)!);
+          if (createWorkspaceSourcePackageReferenceRevision({ sourcePackages, activityEvents }) !==
+              mutation.expectedDependencyRevision) return false;
+          const snapshot = mutation.dependencySnapshot;
+          await client.query(`INSERT INTO source_packages (source_package_id, tenant_id, workspace_id, file_name, media_type, content_structure_json, source_document_text, status, uploaded_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`, [snapshot.sourcePackageId, snapshot.tenantId, snapshot.workspaceId, snapshot.fileName, snapshot.mediaType,
+            snapshot.contentStructure ? JSON.stringify(snapshot.contentStructure) : null,
+            snapshot.sourceDocument, snapshot.status, snapshot.uploadedAt]);
+        }
+
+        if (expectedDependency && mutation.kind === "complete" && mutation.dependencySnapshot) {
+          const snapshot = mutation.dependencySnapshot;
+          await client.query(`UPDATE source_packages SET content_structure_json = $1, status = $2
+            WHERE source_package_id = $3`, [snapshot.contentStructure ? JSON.stringify(snapshot.contentStructure) : null,
+            snapshot.status, snapshot.sourcePackageId]);
+        }
+        await removeReservations();
+        const importJob = mutation.kind === "reserve" ? job : mutation.importJob;
+        if (jobs.some(candidate => candidate.importJobId === job.importJobId)) {
+          await client.query(`UPDATE import_jobs SET source_package_id = $1, status = $2,
+            finished_at = $3, diagnostics_json = $4 WHERE import_job_id = $5`, [importJob.sourcePackageId, importJob.status, importJob.finishedAt,
+            JSON.stringify(importJob.diagnostics), importJob.importJobId]);
+        } else {
+          await client.query(`INSERT INTO import_jobs (import_job_id, tenant_id, workspace_id, source_package_id, status, created_at, finished_at, diagnostics_json) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, [importJob.importJobId, importJob.tenantId, importJob.workspaceId, importJob.sourcePackageId,
+          importJob.status, importJob.createdAt, importJob.finishedAt, JSON.stringify(importJob.diagnostics)]);
+        }
+        if (mutation.kind === "reserve") return true;
+
+        const updated = mutation.updatedSource;
+        await client.query(`UPDATE source_packages SET file_name = $1, media_type = $2, content_structure_json = $3,
+          source_document_text = $4, status = $5 WHERE source_package_id = $6`, [updated.fileName, updated.mediaType, updated.contentStructure ? JSON.stringify(updated.contentStructure) : null,
+          updated.sourceDocument, updated.status, updated.sourcePackageId]);
+        const release = mutation.contentRelease;
+        if (release) {
+          await client.query(`INSERT INTO content_releases (content_release_id, tenant_id, workspace_id, import_job_id, release_label, runtime_snapshot_json, status, created_at, activated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`, [release.contentReleaseId, release.tenantId, release.workspaceId, release.importJobId, release.releaseLabel,
+            JSON.stringify(release.runtimeSnapshot), release.status, release.createdAt, release.activatedAt]);
+        }
+        for (const event of mutation.activityEvents) {
+          await client.query(`INSERT INTO workspace_activity_events (activity_event_id, tenant_id, workspace_id, event_type, actor_id, subject_type, subject_id, occurred_at, summary, details_json) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`, [event.activityEventId, event.tenantId, event.workspaceId, event.eventType, event.actorId, event.subjectType,
+            event.subjectId, event.occurredAt, event.summary, JSON.stringify(event.details)]);
+        }
+        await refreshOriginalWorkspaceContentType(client,
+          { source: mapSourcePackage, event: mapWorkspaceActivityEvent }, source.tenantId, source.workspaceId);
+        return true;
+      }, () => false);
     },
     reserveSourcePackageAssembly: input => reserveSourcePackageWithActivity(input, 'source_package_assembled'),
     async publishWorkspaceFiles(input) {

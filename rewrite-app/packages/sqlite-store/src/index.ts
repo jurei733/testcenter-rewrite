@@ -70,6 +70,7 @@ import {
   acknowledgeParticipantRunCommand,
   prepareParticipantRunCommandApplication,
   type ParticipantPresence,
+  prepareSourcePackageRetryMutation,
   type FirstSliceRepository
 } from "@testcenter-rewrite-app/application";
 import type {
@@ -3022,6 +3023,89 @@ export const createSqliteFirstSliceStorage = (
         );
       refreshOriginalWorkspaceContentType(database, {source:mapSourcePackage,event:mapWorkspaceActivityEvent}, sourcePackage.tenantId, sourcePackage.workspaceId);
       database.exec("COMMIT");}catch(error){rollbackAfterFailure(database,error);}
+    },
+    async mutateSourcePackageRetry(mutation) {
+      const { source, job } = mutation.attempt;
+      database.exec("BEGIN IMMEDIATE");
+      try {
+        const applied = (() => {
+          const sourceScope = [source.tenantId, source.workspaceId, source.sourcePackageId] as const;
+          const current = mapSourcePackage(database.prepare(`SELECT * FROM source_packages WHERE tenant_id = ? AND workspace_id = ? AND source_package_id = ?`).get(...sourceScope) as Record<string, unknown> | undefined);
+          if (!current) return false;
+          const jobs = (database.prepare(`SELECT * FROM import_jobs WHERE tenant_id = ? AND workspace_id = ? AND source_package_id = ?`).all(...sourceScope) as Record<string, unknown>[])
+            .map(row => mapImportJob(row)!);
+          const retryEventIds = (database.prepare(`SELECT activity_event_id FROM workspace_activity_events
+             WHERE tenant_id = ? AND workspace_id = ? AND subject_id = ? AND event_type = 'source_package_import_retried'`).all(...sourceScope) as Record<string, unknown>[])
+            .map(row => String(row.activity_event_id));
+          const expectedDependency = mutation.kind === "complete" ? mutation.reservedDependencySource : undefined;
+          const currentDependency = expectedDependency ? mapSourcePackage(database.prepare(`SELECT * FROM source_packages WHERE source_package_id = ?`)
+              .get(expectedDependency.sourcePackageId) as Record<string, unknown> | undefined) : null;
+          const prepared = prepareSourcePackageRetryMutation(mutation, current, jobs, retryEventIds, currentDependency);
+          if (!prepared) return false;
+
+          const removeReservations = () => {
+            for (const id of prepared.removeReservationIds) {
+              database.prepare(`DELETE FROM import_jobs WHERE import_job_id = ?`).run(id);
+            }
+          };
+          if (mutation.kind === "cancel") {
+            removeReservations();
+            return true;
+          }
+
+          if (mutation.kind === "complete" && mutation.dependencySnapshot && !expectedDependency) {
+            const sourcePackages = (database.prepare(`SELECT * FROM source_packages WHERE tenant_id = ? AND workspace_id = ?`).all(source.tenantId, source.workspaceId) as Record<string, unknown>[])
+              .map(row => mapSourcePackage(row)!);
+            const activityEvents = (database.prepare(`SELECT * FROM workspace_activity_events WHERE tenant_id = ? AND workspace_id = ?`).all(source.tenantId, source.workspaceId) as Record<string, unknown>[])
+              .map(row => mapWorkspaceActivityEvent(row)!);
+            if (createWorkspaceSourcePackageReferenceRevision({ sourcePackages, activityEvents }) !==
+                mutation.expectedDependencyRevision) return false;
+            const snapshot = mutation.dependencySnapshot;
+            database.prepare(`INSERT INTO source_packages (source_package_id, tenant_id, workspace_id, file_name, media_type, content_structure_json, source_document_text, status, uploaded_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(snapshot.sourcePackageId, snapshot.tenantId, snapshot.workspaceId, snapshot.fileName, snapshot.mediaType,
+              snapshot.contentStructure ? JSON.stringify(snapshot.contentStructure) : null,
+              snapshot.sourceDocument, snapshot.status, snapshot.uploadedAt);
+          }
+
+          if (expectedDependency && mutation.kind === "complete" && mutation.dependencySnapshot) {
+            const snapshot = mutation.dependencySnapshot;
+            database.prepare(`UPDATE source_packages SET content_structure_json = ?, status = ?
+              WHERE source_package_id = ?`).run(snapshot.contentStructure ? JSON.stringify(snapshot.contentStructure) : null,
+              snapshot.status, snapshot.sourcePackageId);
+          }
+          removeReservations();
+          const importJob = mutation.kind === "reserve" ? job : mutation.importJob;
+          if (jobs.some(candidate => candidate.importJobId === job.importJobId)) {
+            database.prepare(`UPDATE import_jobs SET source_package_id = ?, status = ?,
+              finished_at = ?, diagnostics_json = ? WHERE import_job_id = ?`).run(importJob.sourcePackageId, importJob.status, importJob.finishedAt,
+              JSON.stringify(importJob.diagnostics), importJob.importJobId);
+          } else {
+            database.prepare(`INSERT INTO import_jobs (import_job_id, tenant_id, workspace_id, source_package_id, status, created_at, finished_at, diagnostics_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(importJob.importJobId, importJob.tenantId, importJob.workspaceId, importJob.sourcePackageId,
+            importJob.status, importJob.createdAt, importJob.finishedAt, JSON.stringify(importJob.diagnostics));
+          }
+          if (mutation.kind === "reserve") return true;
+
+          const updated = mutation.updatedSource;
+          database.prepare(`UPDATE source_packages SET file_name = ?, media_type = ?, content_structure_json = ?,
+            source_document_text = ?, status = ? WHERE source_package_id = ?`).run(updated.fileName, updated.mediaType, updated.contentStructure ? JSON.stringify(updated.contentStructure) : null,
+            updated.sourceDocument, updated.status, updated.sourcePackageId);
+          const release = mutation.contentRelease;
+          if (release) {
+            database.prepare(`INSERT INTO content_releases (content_release_id, tenant_id, workspace_id, import_job_id, release_label, runtime_snapshot_json, status, created_at, activated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(release.contentReleaseId, release.tenantId, release.workspaceId, release.importJobId, release.releaseLabel,
+              JSON.stringify(release.runtimeSnapshot), release.status, release.createdAt, release.activatedAt);
+          }
+          for (const event of mutation.activityEvents) {
+            database.prepare(`INSERT INTO workspace_activity_events (activity_event_id, tenant_id, workspace_id, event_type, actor_id, subject_type, subject_id, occurred_at, summary, details_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(event.activityEventId, event.tenantId, event.workspaceId, event.eventType, event.actorId, event.subjectType,
+              event.subjectId, event.occurredAt, event.summary, JSON.stringify(event.details));
+          }
+          refreshOriginalWorkspaceContentType(database,
+            { source: mapSourcePackage, event: mapWorkspaceActivityEvent }, source.tenantId, source.workspaceId);
+          return true;
+        })();
+        database.exec(applied ? "COMMIT" : "ROLLBACK");
+        return applied;
+      } catch (error) {
+        return rollbackAfterFailure(database, error);
+      }
     },
     reserveSourcePackageAssembly: input => reserveSourcePackageWithActivity(input, 'source_package_assembled'),
     async publishWorkspaceFiles(input) {

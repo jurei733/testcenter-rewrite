@@ -20,18 +20,23 @@ import {
   resolveRoutePath,
   type AdminSignInResponse,
   type BootstrapAdminUserResponse,
+  type CreateImportJobResponse,
   type CreateAdminUserResponse,
+  type CreateSourcePackageResponse,
   type GetApplicationSettingsResponse,
   type GetRuntimeConfigResponse,
   type GetSystemTimeResponse,
   type ListSourcePackagesResponse,
   type ListImportJobsResponse,
   type ListContentReleasesResponse,
+  type ListWorkspaceActivityEventsResponse,
   type ListParticipantSessionsResponse,
   type GetContentReleaseResponse,
+  type GetImportJobResponse,
   type GetSourcePackageResponse,
   type CreateProofOfWorkChallengeResponse,
   type ProofOfWorkSolution,
+  type RetrySourcePackageImportResponse,
   type ParticipantSignInResponse,
   type ParticipantRuntimeStateResponse
 } from "@testcenter-rewrite-app/contracts";
@@ -7296,6 +7301,26 @@ test("operator API enforces authenticated and scoped admin bearer roles", async 
     );
     assert.equal(readOnlySourcePackages.status, 200);
 
+    const sourcePath = "/api/v1/tenants/auth-required-tenant/workspaces/auth-required-workspace/source-packages";
+    const ownedDraft = await requestJsonAt<CreateSourcePackageResponse>(isolated.baseUrl, sourcePath, {
+      method: "POST",
+      headers: adminHeaders,
+      body: { fileName: "owned-f29.json", mediaType: "application/json", sourceDocument: '{"booklets":[]}' }
+    });
+    assert.equal(ownedDraft.status, 201);
+    const ownedDraftUrl = `${sourcePath}/${ownedDraft.body.sourcePackage.sourcePackageId}`;
+    const rejectedRetryByReadOnlyAdmin = await requestJsonAt<{ error: string }>(
+      isolated.baseUrl, `${ownedDraftUrl}/retry-import`, {
+        method: "POST", headers: readOnlyHeaders, body: { fileName: "rejected-change.json" }
+      });
+    assert.equal(rejectedRetryByReadOnlyAdmin.status, 403);
+    assert.equal(rejectedRetryByReadOnlyAdmin.body.error, "admin_write_role_required");
+    const unchangedDraft = await requestJsonAt<GetSourcePackageResponse>(isolated.baseUrl, ownedDraftUrl, {
+      headers: readOnlyHeaders
+    });
+    assert.equal(unchangedDraft.status, 200);
+    assert.deepEqual(unchangedDraft.body.sourcePackageDetail.sourcePackage, ownedDraft.body.sourcePackage);
+
     const rejectedWriteByReadOnlyAdmin = await requestJsonAt<{
       error: string;
       details: { requiredAccessMode: string; scope: string };
@@ -13478,6 +13503,232 @@ test("workspace files are classified by original Testcenter type", async () => {
     invalidSortDirection.body.error,
     "source_package_sort_direction_invalid"
   );
+});
+
+test("competing source-package corrections keep one consistent import history", async t => {
+  const tenantKey = "f29-corrections";
+  const workspacesUrl = `/api/v1/tenants/${tenantKey}/workspaces`;
+  const post = <T>(path: string, body: unknown) =>
+    requestJson<T>(path, { method: "POST", body });
+  assert.equal((await post("/api/v1/platform/tenants", { tenantKey, displayName: tenantKey })).status, 201);
+
+  const invalidDocument = '{"booklets":[]}';
+  const correction = (key: string) => ({
+    fileName: `${key}.json`,
+    mediaType: "application/json",
+    sourceDocument: {
+      booklets: [{
+        bookletKey: key,
+        title: `Booklet ${key}`,
+        units: [{ unitKey: `unit-${key}`, title: `Unit ${key}` }]
+      }]
+    }
+  });
+  const invalidCorrection = { ...correction("invalid"), sourceDocument: invalidDocument };
+
+  for (const scenario of ["valid-valid", "valid-invalid", "still-rejected"] as const) {
+    await t.test(scenario, async () => {
+      const workspaceUrl = `${workspacesUrl}/${scenario}`;
+      assert.equal((await post(workspacesUrl, { workspaceKey: scenario, displayName: scenario })).status, 201);
+      const upload = await post<CreateSourcePackageResponse>(`${workspaceUrl}/source-packages`,
+        { ...invalidCorrection, fileName: "original.json" });
+      assert.equal(upload.status, 201);
+      const sourceId = upload.body.sourcePackage.sourcePackageId;
+      const sourceUrl = `${workspaceUrl}/source-packages/${sourceId}`;
+      const importUrl = `${workspaceUrl}/import-jobs`;
+      const original = await post<CreateImportJobResponse>(importUrl, { sourcePackageId: sourceId });
+      assert.equal(original.status, 201);
+      assert.equal(original.body.importJob.status, "failed");
+      assert.equal(original.body.importJob.diagnostics[0]?.code, "source_document_runtime_structure_invalid");
+      const originalJobUrl = `${importUrl}/${original.body.importJob.importJobId}`;
+      const previous = (await requestJson<GetImportJobResponse>(originalJobUrl)).body.importJobDetail;
+      assert.equal(previous.sourcePackage?.status, "rejected");
+
+      const retry = (payload: unknown) =>
+        post<RetrySourcePackageImportResponse & { error?: string }>(`${sourceUrl}/retry-import`, payload);
+      const sameInvalidCorrection = { ...invalidCorrection, fileName: "original.json" };
+      const candidates = [correction("first"), scenario === "valid-valid" ? correction("second") : sameInvalidCorrection];
+      if (scenario === "valid-valid") {
+        const otherWorkspace = "other-owner";
+        assert.equal((await post(workspacesUrl, {
+          workspaceKey: otherWorkspace, displayName: otherWorkspace
+        })).status, 201);
+        const wrongWorkspace = await post<{ error: string }>(
+          `${workspacesUrl}/${otherWorkspace}/source-packages/${sourceId}/retry-import`, candidates[0]);
+        assert.equal(wrongWorkspace.status, 409);
+        assert.equal(wrongWorkspace.body.error, "source_package_workspace_mismatch");
+      }
+      const successfulRetries: RetrySourcePackageImportResponse[] = [];
+      let winner: RetrySourcePackageImportResponse;
+      let winnerPayload: (typeof candidates)[number];
+      if (scenario === "still-rejected") {
+        // Identical invalid input is still an independent sequential attempt.
+        for (let i = 0; i < 2; i++) {
+          const failed = await retry(sameInvalidCorrection);
+          assert.equal(failed.status, 200);
+          assert.deepEqual(failed.body.sourcePackage, previous.sourcePackage);
+          assert.equal(failed.body.importJob.status, "failed");
+          assert.deepEqual(failed.body.importJob.diagnostics, previous.importJob.diagnostics);
+          assert.equal(failed.body.stagedContentRelease, null);
+          successfulRetries.push(failed.body);
+        }
+        winnerPayload = candidates[0]!;
+        const result = await retry(winnerPayload);
+        assert.equal(result.status, 200);
+        winner = result.body;
+        successfulRetries.push(winner);
+      } else {
+        const pair = await Promise.all(candidates.map(retry));
+        assert.deepEqual(pair.map(result => result.status).sort(), [200, 409]);
+        assert.equal(pair.find(result => result.status === 409)?.body.error, "source_package_retry_not_allowed");
+        const committedIndex = pair.findIndex(result => result.status === 200);
+        const committed = pair[committedIndex]!.body;
+        successfulRetries.push(committed);
+        if (committed.importJob.status === "failed") {
+          assert.equal(scenario, "valid-invalid");
+          assert.equal(committedIndex, 1);
+          assert.equal(committed.sourcePackage.status, "rejected");
+          assert.equal(committed.stagedContentRelease, null);
+          const releases = await requestJson<ListContentReleasesResponse>(`${workspaceUrl}/content-releases`);
+          assert.deepEqual(releases.body.items, []);
+          // A new correction of the now-rejected version may proceed.
+          winnerPayload = candidates[0]!;
+          const result = await retry(winnerPayload);
+          assert.equal(result.status, 200);
+          winner = result.body;
+          successfulRetries.push(winner);
+        } else {
+          winner = committed;
+          winnerPayload = candidates[committedIndex]!;
+        }
+      }
+
+      assert.equal(winner.importJob.status, "completed");
+      assert.equal(winner.sourcePackage.status, "accepted");
+      assert.equal(winner.sourcePackage.sourcePackageId, sourceId);
+      assert.equal(winner.sourcePackage.fileName, winnerPayload.fileName);
+      assert.deepEqual(JSON.parse(winner.sourcePackage.sourceDocument!), winnerPayload.sourceDocument);
+      const release = winner.stagedContentRelease;
+      assert.ok(release);
+      assert.equal(release.status, "staged");
+      assert.equal(release.importJobId, winner.importJob.importJobId);
+      assert.deepEqual(release.runtimeSnapshot.bookletEntries.map(entry => entry.bookletKey),
+        [winnerPayload.fileName.replace(".json", "")]);
+
+      const [source, jobs, releases, earlier, releaseDetail, activity] = await Promise.all([
+        requestJson<GetSourcePackageResponse>(sourceUrl),
+        requestJson<ListImportJobsResponse>(importUrl),
+        requestJson<ListContentReleasesResponse>(`${workspaceUrl}/content-releases`),
+        requestJson<GetImportJobResponse>(originalJobUrl),
+        requestJson<GetContentReleaseResponse>(`${workspaceUrl}/content-releases/${release.contentReleaseId}`),
+        requestJson<ListWorkspaceActivityEventsResponse>(`${workspaceUrl}/activity-events`)
+      ]);
+      assert.deepEqual(source.body.sourcePackageDetail.sourcePackage, winner.sourcePackage);
+      assert.deepEqual(jobs.body.items.map(item => item.importJob.importJobId).sort(),
+        [previous.importJob, ...successfulRetries.map(result => result.importJob)]
+          .map(job => job.importJobId).sort());
+      assert.deepEqual(earlier.body.importJobDetail.importJob, previous.importJob);
+      assert.equal(earlier.body.importJobDetail.contentRelease, null);
+      assert.deepEqual(releases.body.items.map(item => item.contentRelease.contentReleaseId), [release.contentReleaseId]);
+      assert.deepEqual(releaseDetail.body.contentReleaseDetail.importJob, winner.importJob);
+      assert.equal(releaseDetail.body.contentReleaseDetail.sourcePackage?.sourcePackageId, sourceId);
+      assert.deepEqual(releaseDetail.body.contentReleaseDetail.contentRelease, release);
+
+      const events = activity.body.items.map(item => item.activityEvent);
+      const retryEvents = events.filter(event => event.eventType === "source_package_import_retried");
+      assert.equal(retryEvents.length, successfulRetries.length);
+      for (const result of successfulRetries) {
+        const event = retryEvents.find(event => event.details.importJobId === result.importJob.importJobId);
+        assert.equal(event?.subjectId, sourceId);
+        assert.equal(event.details.stagedContentReleaseId, result.stagedContentRelease?.contentReleaseId ?? null);
+        assert.equal(events.filter(event => event.subjectId === result.importJob.importJobId &&
+          event.eventType === (result.importJob.status === "completed" ? "import_job_completed" : "import_job_failed")).length, 1);
+      }
+    });
+  }
+});
+
+test("competing source-package corrections keep an immutable dependency and roster origin", async () => {
+  const tenantKey = "f29-roster";
+  const workspacesUrl = `/api/v1/tenants/${tenantKey}/workspaces`;
+  const workspaceUrl = `${workspacesUrl}/owned`;
+  const post = <T>(path: string, body: unknown) =>
+    requestJson<T>(path, { method: "POST", body });
+  assert.equal((await post("/api/v1/platform/tenants", { tenantKey, displayName: tenantKey })).status, 201);
+  assert.equal((await post(workspacesUrl, { workspaceKey: "owned", displayName: "Owned" })).status, 201);
+
+  const upload = async (fileName: string, sourceDocument: string, mediaType = "application/xml") => {
+    const response = await post<CreateSourcePackageResponse>(`${workspaceUrl}/source-packages`,
+      { fileName, mediaType, sourceDocument });
+    assert.equal(response.status, 201);
+    return response.body.sourcePackage.sourcePackageId;
+  };
+  const unitId = await upload("OwnedUnit.xml",
+    "<Unit><Metadata><Id>OWNED.UNIT</Id><Label>Owned unit</Label></Metadata>" +
+    "<Definition>Synthetic definition</Definition></Unit>");
+  const bookletId = await upload("OwnedBooklet.xml",
+    "<Booklet><Metadata><Id>OWNED.BOOKLET</Id><Label>Owned booklet</Label></Metadata>" +
+    '<Units><Unit id="OWNED.UNIT" label="Owned unit" /></Units></Booklet>');
+  const fileName = "Testtakers-f29.json";
+  const sourceId = await upload(fileName, '{"booklets":[]}', "application/json");
+  const jobListUrl = `${workspaceUrl}/import-jobs`;
+  const original = await post<CreateImportJobResponse>(jobListUrl, { sourcePackageId: sourceId });
+  assert.equal(original.status, 201);
+  assert.equal(original.body.importJob.status, "failed");
+
+  const candidate = (name: string) => ({
+    sourceDocument: {
+      metadata: { description: "Synthetic roster correction" },
+      groups: [{
+        id: "owned-group", label: "Owned group",
+        logins: [{ name, mode: "run-hot-return", booklets: [{ id: "OWNED.BOOKLET", codes: "owned-code" }] }]
+      }]
+    }
+  });
+  const candidates = [candidate("f29-first"), candidate("f29-second")];
+  const retryUrl = `${workspaceUrl}/source-packages/${sourceId}/retry-import`;
+  const results = await Promise.all(candidates.map(value => post<RetrySourcePackageImportResponse>(retryUrl, value)));
+  assert.deepEqual(results.map(result => result.status).sort(), [200, 409]);
+  const winnerIndex = results.findIndex(result => result.status === 200);
+  const winner = results[winnerIndex]!.body;
+  assert.equal(winner.importJob.status, "completed", JSON.stringify(winner.importJob.diagnostics));
+  assert.equal(winner.sourcePackage.status, "accepted");
+  assert.equal(winner.sourcePackage.sourcePackageId, sourceId);
+  assert.deepEqual(JSON.parse(winner.sourcePackage.sourceDocument!), candidates[winnerIndex]!.sourceDocument);
+  const snapshotId = winner.importJob.sourcePackageId;
+  assert.notEqual(snapshotId, sourceId);
+  assert.deepEqual(winner.participantRosterImport, {
+    sourceFileNames: [fileName], importedCount: 1, updatedCount: 0, operationalLoginCandidateCount: 0
+  });
+  assert.ok(winner.stagedContentRelease);
+  assert.equal(winner.stagedContentRelease.status, "staged");
+  assert.equal(winner.stagedContentRelease.importJobId, winner.importJob.importJobId);
+
+  const [snapshot, roster, jobs, releases, activity] = await Promise.all([
+    requestJson<GetSourcePackageResponse>(`${workspaceUrl}/source-packages/${snapshotId}`),
+    requestJson<{ items: Array<{ loginKey: string }> }>(`${workspaceUrl}/participant-roster`),
+    requestJson<ListImportJobsResponse>(jobListUrl),
+    requestJson<ListContentReleasesResponse>(`${workspaceUrl}/content-releases`),
+    requestJson<ListWorkspaceActivityEventsResponse>(`${workspaceUrl}/activity-events`)
+  ]);
+  assert.equal(snapshot.body.sourcePackageDetail.sourcePackage.fileName, "Testtakers-f29.workspace-dependencies.zip");
+  assert.deepEqual(roster.body.items.map(item => item.loginKey),
+    [candidates[winnerIndex]!.sourceDocument.groups[0]!.logins[0]!.name]);
+  assert.deepEqual(jobs.body.items.map(item => item.importJob.importJobId).sort(),
+    [original.body.importJob.importJobId, winner.importJob.importJobId].sort());
+  assert.equal(releases.body.items.length, 1);
+  assert.equal(releases.body.items[0]?.sourcePackage?.sourcePackageId, snapshotId);
+  const events = activity.body.items.map(item => item.activityEvent);
+  const assemblies = events.filter(event => event.eventType === "source_package_assembled");
+  assert.equal(assemblies.length, 1);
+  assert.equal(assemblies[0]?.details.rootSourcePackageId, sourceId);
+  assert.equal(assemblies[0]?.subjectId, snapshotId);
+  const members = assemblies[0]?.details.sourcePackages as Array<{ sourcePackageId: string }>;
+  assert.deepEqual(members.map(member => member.sourcePackageId).sort(), [sourceId, bookletId, unitId].sort());
+  const rosterEvents = events.filter(event => event.eventType === "participant_roster_imported");
+  assert.equal(rosterEvents.length, 1);
+  assert.equal(rosterEvents[0]?.details.importJobId, winner.importJob.importJobId);
+  assert.equal(rosterEvents[0]?.details.sourcePackageId, snapshotId);
 });
 
 test("failed import can be retried on the same source package", async () => {

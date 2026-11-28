@@ -78,6 +78,7 @@ import {
   prepareParticipantRunCommandApplication,
   matchesParticipantRunCommandScope,
   type ParticipantPresence,
+  prepareSourcePackageRetryMutation,
   type FirstSliceRepository,
   type ParticipantAccessCredential
 } from "@testcenter-rewrite-app/application";
@@ -1337,6 +1338,69 @@ const createFileRepository = (
         state.sourcePackages[sourcePackage.sourcePackageId] = sourcePackage;
         refreshOriginalWorkspaceContentCollection(state,sourcePackage,projectOriginalWorkspaceFile);
       });
+    },
+    async mutateSourcePackageRetry(mutation) {
+      return mutate(state => {
+        const { source, job } = mutation.attempt;
+        const scoped = (value: { tenantId: string; workspaceId: string }) =>
+          value.tenantId === source.tenantId && value.workspaceId === source.workspaceId;
+        const current = state.sourcePackages[source.sourcePackageId] ?? null;
+        if (!current || !scoped(current) || !Object.values(state.workspacesByScope).some(scoped)) {
+          return false;
+        }
+        const jobs = Object.values(state.importJobs).filter(candidate =>
+          scoped(candidate) && candidate.sourcePackageId === source.sourcePackageId);
+        const events = Object.values(state.workspaceActivityEvents).filter(scoped);
+        const retryEventIds = events.filter(event =>
+          event.eventType === "source_package_import_retried" && event.subjectId === source.sourcePackageId)
+          .map(event => event.activityEventId);
+        const expectedDependency = mutation.kind === "complete" ? mutation.reservedDependencySource : undefined;
+        const currentDependency = expectedDependency ? state.sourcePackages[expectedDependency.sourcePackageId] ?? null : null;
+        const prepared = prepareSourcePackageRetryMutation(mutation, current, jobs, retryEventIds, currentDependency);
+        if (!prepared) return false;
+
+        const occupiedJob = state.importJobs[job.importJobId];
+        if (occupiedJob && !jobs.includes(occupiedJob)) return false;
+        const removeReservations = () => {
+          for (const id of prepared.removeReservationIds) delete state.importJobs[id];
+        };
+        if (mutation.kind === "cancel") {
+          removeReservations();
+          return true;
+        }
+        if (mutation.kind === "reserve") {
+          removeReservations();
+          state.importJobs[job.importJobId] = job;
+          return true;
+        }
+
+        const { updatedSource, dependencySnapshot, expectedDependencyRevision, importJob, contentRelease, activityEvents } = mutation;
+        if (dependencySnapshot && !expectedDependency && (state.sourcePackages[dependencySnapshot.sourcePackageId] ||
+            createWorkspaceSourcePackageReferenceRevision({
+              sourcePackages: Object.values(state.sourcePackages).filter(scoped), activityEvents: events
+            }) !== expectedDependencyRevision) ||
+            contentRelease && state.contentReleases[contentRelease.contentReleaseId] ||
+            activityEvents.some(event => state.workspaceActivityEvents[event.activityEventId])) {
+          return false;
+        }
+        removeReservations();
+        dirtySourcePackageIds.add(source.sourcePackageId);
+        state.sourcePackages[source.sourcePackageId] = updatedSource;
+        if (dependencySnapshot) {
+          dirtySourcePackageIds.add(dependencySnapshot.sourcePackageId);
+          state.sourcePackages[dependencySnapshot.sourcePackageId] = dependencySnapshot;
+        }
+        state.importJobs[job.importJobId] = importJob;
+        if (contentRelease) {
+          dirtyContentReleaseIds.add(contentRelease.contentReleaseId);
+          state.contentReleases[contentRelease.contentReleaseId] = contentRelease;
+        }
+        for (const event of activityEvents) {
+          state.workspaceActivityEvents[event.activityEventId] = event;
+        }
+        refreshOriginalWorkspaceContentCollection(state, updatedSource, projectOriginalWorkspaceFile);
+        return true;
+      }, changed => changed);
     },
     reserveSourcePackageAssembly: input => reserveSourcePackageWithActivity(input, 'source_package_assembled'),
     async publishWorkspaceFiles(input) {
