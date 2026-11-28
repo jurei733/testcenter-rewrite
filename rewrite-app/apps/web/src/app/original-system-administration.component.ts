@@ -1,4 +1,4 @@
-import { ChangeDetectorRef, Component, EventEmitter, Input, Output, inject, type OnChanges, type OnDestroy } from "@angular/core";
+import { ChangeDetectorRef, Component, ElementRef, EventEmitter, Input, Output, ViewChild, inject, type OnChanges, type OnDestroy } from "@angular/core";
 import { RouterLink, RouterLinkActive } from "@angular/router";
 import { MatButton, MatFabButton, MatIconButton } from "@angular/material/button";
 import { MatCheckbox } from "@angular/material/checkbox";
@@ -62,6 +62,7 @@ export class OriginalSystemAdministrationComponent implements OnChanges, OnDestr
   private readonly confirmation = inject(ConfirmationDialogService);
   private readonly toasts = inject(OriginalToastService);
   private readonly snackBar = inject(MatSnackBar);
+  @ViewChild("directoryAdd", { read: ElementRef }) private directoryAdd?: ElementRef<HTMLButtonElement>;
   private lastNotice = "";
   private editor: MatDialogRef<OriginalAdministrationEditorComponent> | null = null;
   private logout: MatDialogRef<OriginalParticipantLogoutDialogComponent> | null = null;
@@ -111,7 +112,7 @@ export class OriginalSystemAdministrationComponent implements OnChanges, OnDestr
     if (notice==="Arbeitsbereich hinzugefügt" || notice==="Arbeitsbereich geändert" || notice==="Arbeitsbereich gelöscht" ||
       (notice==="Zugriffsrechte geändert" && this.section==="workspaces")) {
       this.snackBar.open(notice==="Arbeitsbereich gelöscht"?"Arbeitsbereich(e) gelöscht":notice,
-        notice==="Arbeitsbereich gelöscht"?"Fehler":"",{duration:1000});
+        "",{duration:notice==="Arbeitsbereich gelöscht"?3000:1000});
     } else if (notice!=="Administrator:in hinzugefügt") {
       this.toasts.show(notice==="Superadmin-Status geändert"?"Status geändert":notice);
     }
@@ -197,6 +198,7 @@ export class OriginalSystemAdministrationComponent implements OnChanges, OnDestr
 
   async confirmAction(kind:"delete-user"|"delete-workspace"|"superadmin"): Promise<void> {
     const user=this.directory.selectedAdmin,workspace=this.directory.selectedWorkspace,token=this.connectedToken;
+    const section=this.section;
     if(this.destroyed || this.directory.busy || this.confirmationId!==null || (kind==="delete-workspace"?!workspace:!user))return;
     const title=kind==="delete-workspace"?"Löschen von Arbeitsbereichen"
       :kind==="delete-user"?"Löschen von Administrator:innen":"Superadmin-Status ändern";
@@ -211,7 +213,18 @@ export class OriginalSystemAdministrationComponent implements OnChanges, OnDestr
         const result=kind==="delete-workspace"?await this.directory.deleteWorkspace(workspace!.id,password)
           :kind==="delete-user"?await this.directory.deleteUser(user!.id,password)
           :await this.directory.changeSuperadmin(user!.id,password);
-        if(result)return null;
+        if(result){
+          if(kind!=="superadmin"){
+            this.dialogs.getDialogById("globalConfirmationDialog")?.afterClosed().subscribe(()=>{
+              const button=this.directoryAdd?.nativeElement;
+              if(!this.destroyed&&this.connectedToken===token&&this.sessionToken.trim()===token&&this.section===section&&
+                button&&button.ownerDocument.activeElement===button.ownerDocument.body){
+                button.focus({preventScroll:true});
+              }
+            });
+          }
+          return null;
+        }
         const wrongPassword=this.directory.problemCode==="admin_password_confirmation_invalid";
         const problem=this.consumeDialogProblem();
         return wrongPassword?"Incorrect current administrator password. Please try again.":problem;

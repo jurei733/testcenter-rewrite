@@ -80,6 +80,73 @@ test('a committed creation with failed directory reload is acknowledged and neve
  let fail=false;const f=fixture(call=>{if(fail&&call.path==='/users'&&call.method==='GET')throw Error('read failed');});await f.connect();fail=true;
  assert.equal(await f.c.createUser('new user','pw'),true);assert.equal(f.c.problemCode,'original_directory_refresh_failed');assert.equal(f.calls.filter(c=>c.method==='PUT').length,1);
 });
+for(const section of ['users','workspaces']){
+ test(section+': delete acknowledges before refresh and keeps a new selection and draft',async()=>{
+  const acknowledgement=defer(),readback=defer();
+  const rows=section==='users'?users:workspaces;
+  const f=fixture(call=>{
+   if(call.method==='DELETE')return acknowledgement.promise;
+   if(call.method==='GET'&&call.path==='/'+section&&f.calls.some(request=>request.method==='DELETE'))return readback.promise;
+  });
+  await f.connect();
+  const select=id=>section==='users'?f.c.selectAdmin(id):f.c.selectWorkspace(id);
+  const remove=id=>section==='users'?f.c.deleteUser(id,'pw'):f.c.deleteWorkspace(id,'pw');
+  const current=()=>section==='users'?f.c.admins:f.c.workspaces;
+  const target=rows[1].id,neighbor=rows[2].id;
+  await select(target);
+  const pending=remove(target);
+  assert.equal(f.c.busy,true);
+  assert.ok(current().some(row=>row.id===target));
+  assert.equal(f.calls.filter(call=>call.path==='/'+section&&call.method==='GET').length,1);
+  acknowledgement.resolve({value:undefined});
+  assert.equal(await pending,true);
+  assert.equal(f.c.busy,false);
+  assert.ok(f.c.notice.endsWith('gelöscht'));
+  assert.ok(!current().some(row=>row.id===target));
+  assert.deepEqual(f.c.permissionRows(section),[]);
+  assert.equal(f.calls.filter(call=>call.path==='/'+section&&call.method==='GET').length,2);
+  await select(neighbor);
+  f.c.togglePermissionRow(f.c.permissionRows(section)[0],'RW');
+  readback.resolve({value:rows.filter(row=>row.id!==target)});
+  await new Promise(setImmediate);
+  assert.equal(section==='users'?f.c.selectedAdminId:f.c.selectedWorkspaceId,neighbor);
+  assert.equal(f.c.changes.size,1);
+  assert.ok(current().some(row=>row.id===neighbor));
+ });
+}
+test('an older delete refresh cannot restore a row removed by a newer delete',async()=>{
+ const late=defer();
+ let deletes=0;
+ const f=fixture(call=>{
+  if(call.method==='DELETE'){deletes++;return {value:undefined};}
+  if(call.method==='GET'&&call.path==='/users'){
+   if(deletes===1)return late.promise;
+   if(deletes===2)return {value:[users[0]]};
+  }
+ });
+ await f.connect();
+ assert.equal(await f.c.deleteUser(users[1].id,'pw'),true);
+ assert.equal(await f.c.deleteUser(users[2].id,'pw'),true);
+ late.resolve({value:[users[0],users[2]]});
+ await new Promise(setImmediate);
+ assert.deepEqual(f.c.admins,[users[0]]);
+});
+test('a failed delete refresh keeps the committed state and belongs to the current session',async()=>{
+ for(const retired of [false,true]){
+  const readback=defer();
+  const f=fixture(call=>{
+   if(call.method==='GET'&&call.path==='/users'&&call.token==='owned-token'&&f.calls.some(request=>request.method==='DELETE'))return readback.promise;
+  });
+  await f.connect();
+  assert.equal(await f.c.deleteUser(users[1].id,'pw'),true);
+  if(retired){f.session.token='replacement';await f.connect();}
+  readback.reject(Error('read failed'));
+  await new Promise(setImmediate);
+  assert.equal(f.c.problemCode,retired?'':'original_directory_refresh_failed');
+  assert.equal(f.c.admins.some(row=>row.id===users[1].id),retired);
+  assert.equal(f.calls.filter(call=>call.method==='DELETE').length,1);
+ }
+});
 test('self password rotation adopts only the still-current actor, retains native identity and uses the new token next',async()=>{
  const f=fixture(call=>call.path==='/user/1/password'?{value:undefined,authToken:'renewed'}:undefined);await f.connect();
  assert.equal(await f.c.resetPassword('1','new pw','old pw'),true);assert.equal(f.session.token,'renewed');assert.equal(f.c.selfId,'1');assert.equal(f.c.busy,false);

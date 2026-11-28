@@ -52,7 +52,7 @@
         <div class="directory-list">
           <div class="toolbar">
             @if (section === 'users') {
-              <button mat-fab data-cy="add-user" aria-label="Administrator:in hinzufügen" matTooltip="Administrator:in hinzufügen"
+              <button #directoryAdd mat-fab data-cy="add-user" aria-label="Administrator:in hinzufügen" matTooltip="Administrator:in hinzufügen"
                 [disabled]="directory.busy" (click)="addUser()"><mat-icon originalAdministrationIcon name="add" /></button>
               <button mat-fab data-cy="delete-user" aria-label="Markierte Administrator:in löschen" matTooltip="Markierte Administrator:in löschen"
                 [disabled]="directory.busy || !directory.selectedAdmin || directory.selectedAdminId === selfId"
@@ -64,7 +64,7 @@
                 [disabled]="directory.busy || !directory.selectedAdmin || directory.selectedAdminId === selfId"
                 (click)="confirmAction('superadmin')"><mat-icon originalAdministrationIcon name="supervisor_account" /></button>
             } @else {
-              <button mat-fab data-cy="add-workspace" aria-label="Arbeitsbereich hinzufügen" matTooltip="Arbeitsbereich hinzufügen"
+              <button #directoryAdd mat-fab data-cy="add-workspace" aria-label="Arbeitsbereich hinzufügen" matTooltip="Arbeitsbereich hinzufügen"
                 [disabled]="directory.busy" (click)="addWorkspace()"><mat-icon originalAdministrationIcon name="add" /></button>
               <button mat-fab data-cy="delete-workspace" aria-label="Markierten Arbeitsbereich löschen" matTooltip="Markierten Arbeitsbereich löschen"
                 matTooltipClass="original-application-logo-tooltip"
