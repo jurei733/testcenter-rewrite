@@ -1782,7 +1782,8 @@ export type FirstSliceRepository = import('./original-system-check.js').Original
     workspaceId: string,
     candidates: OriginalTestcenterOperationalLoginCandidate[],
     nativeLogins?: import('./original-operational-login.js').OriginalOperationalLogin[],
-    expectedPhysicalRosterRevision?: string
+    expectedPhysicalRosterRevision?: string,
+    preserveExistingNativeLogins?: boolean
   ): Promise<boolean>;
   /** Private native identities; never serialized as public migration candidates. */
   listOriginalOperationalLoginsByWorkspace(tenantId: string, workspaceId: string): Promise<import('./original-operational-login.js').OriginalOperationalLogin[]>;
@@ -26474,12 +26475,17 @@ export const createFirstSliceServices = (
       }
     }
 
+    // A direct participant-only import carries no native operational roster.
+    // Preserve the current credential projection without rebuilding it from XML.
+    const preserveExistingNativeLogins = input.sourcePackageId === undefined &&
+      nativeEntries.size === 0 && operationalLoginCandidates.length === 0;
     const registered = await repository.replaceOperationalLoginMigrationCandidatesByWorkspace(
       workspace.tenantId,
       workspace.workspaceId,
       operationalLoginCandidates,
       nativeOperationalLogins,
-      input.physicalRoster?.revision
+      input.physicalRoster?.revision,
+      preserveExistingNativeLogins
     );
     if (!registered) throw physicalRosterConflict();
 

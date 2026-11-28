@@ -3864,7 +3864,8 @@ export const createSqliteFirstSliceStorage = (
       workspaceId,
       candidates,
       nativeLogins = [],
-      expectedPhysicalRosterRevision
+      expectedPhysicalRosterRevision,
+      preserveExistingNativeLogins = false
     ) {
       const privateLogins = prepareOriginalOperationalLogins(candidates, nativeLogins);
       return withAssetWrite(()=>{
@@ -3873,16 +3874,18 @@ export const createSqliteFirstSliceStorage = (
             readPhysicalRosterRevision(database, {source:mapSourcePackage,event:mapWorkspaceActivityEvent}, tenantId, workspaceId) !== expectedPhysicalRosterRevision) return false;
         const assets=assetNames();
         for(const candidate of candidates)validateApplicationAssetReferences(candidate.assetAssignments,assets,candidate.originalAssetAssignmentLayers);
-      database
+      const result = database
         .prepare(
           `INSERT INTO operational_login_migration_candidates (
             tenant_id, workspace_id, candidates_json, updated_at, native_logins_json
           ) VALUES (?, ?, ?, ?, ?)
           ON CONFLICT(tenant_id, workspace_id) DO UPDATE SET
             candidates_json = excluded.candidates_json,
-            updated_at = excluded.updated_at, native_logins_json = excluded.native_logins_json`
+            updated_at = excluded.updated_at, native_logins_json = excluded.native_logins_json
+          WHERE NOT ? OR operational_login_migration_candidates.native_logins_json = '[]'`
         )
-        .run(tenantId, workspaceId, JSON.stringify(candidates), new Date().toISOString(), JSON.stringify(privateLogins));
+        .run(tenantId, workspaceId, JSON.stringify(candidates), new Date().toISOString(), JSON.stringify(privateLogins), Number(preserveExistingNativeLogins));
+      if (!result.changes) return true;
       for(const login of privateLogins){
         database.prepare('UPDATE participant_sessions SET execution_mode=NULL,original_operational_mode=? WHERE tenant_id=? AND workspace_id=? AND original_login_key=?').run(login.loginMode,tenantId,workspaceId,login.loginKey);
         database.prepare('UPDATE test_runs SET execution_mode=NULL WHERE participant_session_id IN (SELECT participant_session_id FROM participant_sessions WHERE tenant_id=? AND workspace_id=? AND original_login_key=?) AND execution_mode IS NOT NULL').run(tenantId,workspaceId,login.loginKey);

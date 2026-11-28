@@ -1907,7 +1907,8 @@ const createFileRepository = (
       workspaceId,
       candidates,
       nativeLogins = [],
-      expectedPhysicalRosterRevision
+      expectedPhysicalRosterRevision,
+      preserveExistingNativeLogins
     ) {
       const privateLogins = prepareOriginalOperationalLogins(candidates, nativeLogins);
       return mutate(state => {
@@ -1920,15 +1921,15 @@ const createFileRepository = (
           });
           if (revision !== expectedPhysicalRosterRevision) return false;
         }
+        const scopeKey = `${tenantId}::${workspaceId}`;
+        if (preserveExistingNativeLogins && state.originalOperationalLogins[scopeKey]?.length) return true;
         if(privateLogins.length && !Object.values(state.workspacesByScope).some(w=>w.tenantId===tenantId&&w.workspaceId===workspaceId))throw new Error('Native operational workspace no longer exists.');
         for(const candidate of candidates) validateApplicationAssetReferences(candidate.assetAssignments,Object.values(state.applicationAssets),candidate.originalAssetAssignmentLayers);
         const modes=projectOriginalOperationalModes({tenantId,workspaceId},privateLogins,Object.values(state.participantSessions),Object.values(state.testRuns));
         for(const person of modes.participantSessions)state.participantSessions[person.participantSessionId]=person;
         for(const run of modes.testRuns)state.testRuns[run.testRunId]=run;
-        state.originalOperationalLogins[`${tenantId}::${workspaceId}`] = privateLogins;
-        state.operationalLoginMigrationCandidates[
-          `${tenantId}::${workspaceId}`
-        ] = candidates;
+        state.originalOperationalLogins[scopeKey] = privateLogins;
+        state.operationalLoginMigrationCandidates[scopeKey] = candidates;
         return true;
       });
     },

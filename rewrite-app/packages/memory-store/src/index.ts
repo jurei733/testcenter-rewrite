@@ -1041,7 +1041,8 @@ export const createInMemoryFirstSliceRepository = (): FirstSliceRepository => {
       workspaceId,
       candidates,
       nativeLogins = [],
-      expectedPhysicalRosterRevision
+      expectedPhysicalRosterRevision,
+      preserveExistingNativeLogins
     ) {
       const privateLogins = prepareOriginalOperationalLogins(candidates, nativeLogins);
       if (expectedPhysicalRosterRevision !== undefined) {
@@ -1053,16 +1054,15 @@ export const createInMemoryFirstSliceRepository = (): FirstSliceRepository => {
         });
         if (revision !== expectedPhysicalRosterRevision) return false;
       }
+      const scopeKey = `${tenantId}::${workspaceId}`;
+      if (preserveExistingNativeLogins && state.originalOperationalLogins.get(scopeKey)?.length) return true;
       if(privateLogins.length && !Array.from(state.workspacesByScope.values()).some(w=>w.tenantId===tenantId&&w.workspaceId===workspaceId))throw new Error('Native operational workspace no longer exists.');
       for (const candidate of candidates) validateApplicationAssetReferences(candidate.assetAssignments,Array.from(state.applicationAssets.values()),candidate.originalAssetAssignmentLayers);
       const modes=projectOriginalOperationalModes({tenantId,workspaceId},privateLogins,Array.from(state.participantSessions.values()),Array.from(state.testRuns.values()));
-      state.operationalLoginMigrationCandidates.set(
-        `${tenantId}::${workspaceId}`,
-        candidates
-      );
+      state.operationalLoginMigrationCandidates.set(scopeKey, candidates);
       for(const person of modes.participantSessions)state.participantSessions.set(person.participantSessionId,person);
       for(const run of modes.testRuns)state.testRuns.set(run.testRunId,run);
-      state.originalOperationalLogins.set(`${tenantId}::${workspaceId}`, privateLogins);
+      state.originalOperationalLogins.set(scopeKey, privateLogins);
       return true;
     },
     async reserveOriginalCommandNumber(){const next=nextOriginalCommandNumber(state.originalNativeCommandCounter);state.originalNativeCommandCounter=next;return next;},

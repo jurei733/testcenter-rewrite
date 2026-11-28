@@ -167,7 +167,7 @@ for(const kind of kinds)test(`${kind}: Source65 native monitor is an uncoded per
    await repository.saveWorkspace({...scope,workspace});assert.equal((await read(last.token)).kind,'person');
    await repository.deleteWorkspaceAggregate({...scope,tenantId:ids[0],workspaceId:ids[1],auditEvent:{adminAuditEventId:randomUUID(),eventType:'workspace_deleted',actorAdminUserId:null,subjectAdminUserId:null,occurredAt:new Date(time).toISOString(),summary:'Owned deletion',details:{}}});await assert.rejects(read(last.token),e=>[401,410].includes(e.statusCode));
   });
-  await t.test('separate physical Testtakers files retain each other’s starters and monitor profiles through replacement', async () => {
+  await t.test('physical Testtakers retain their monitors across canonical participant import and physical replacement', async () => {
    const rosterWorkspace = await services.platform.createWorkspace({...scope, workspaceKey:'physical-rosters', displayName:'Physical rosters'});
    const fileScope = {...scope, workspaceKey:rosterWorkspace.workspaceKey};
    const uploadFile = (fileName, sourceDocument, mediaType = 'application/xml') =>
@@ -222,14 +222,33 @@ for(const kind of kinds)test(`${kind}: Source65 native monitor is an uncoded per
    assert.equal(await repository.replaceOperationalLoginMigrationCandidatesByWorkspace(
     ...rosterIds, [], [], staleRevision
    ),false);
+   const privateBefore = await repository.listOriginalOperationalLoginsByWorkspace(...rosterIds);
+   const candidatesBefore = await repository.listOperationalLoginMigrationCandidatesByWorkspace(...rosterIds);
+   const importCanonicalMember = () => services.workspaceAdminRead.importParticipantRoster({
+    ...fileScope, rosterText:[{loginKey:'canonical-alpha', groupKey:'ALPHA', bookletKey:'MULTI.BOOK', executionMode:'run-hot-return'}]
+   });
+   const imported = await importCanonicalMember();
+   assert.equal(imported.importedCount,1);
+   assert.deepEqual(imported.operationalLoginCandidates,[]);
+   assert.deepEqual(await repository.listOriginalOperationalLoginsByWorkspace(...rosterIds),privateBefore);
+   assert.deepEqual(await repository.listOperationalLoginMigrationCandidatesByWorkspace(...rosterIds),candidatesBefore);
+   const canonical = await services.participantRuntime.signIn({...fileScope, loginKey:'canonical-alpha'});
+   assert.equal(canonical.groupKey,'ALPHA');
+   assert.equal(canonical.originalLoginKey,undefined);
+   await services.participantRuntime.launch({participantSessionId:canonical.participantSessionId, bookletKey:'MULTI.BOOK'});
+   await assert.rejects(services.originalSession.login({name:'canonical-alpha',password:''}),error=>error.statusCode===401);
    await monitor('ALPHA','BETA',originalMonitor);
    const alpha = await monitor('ALPHA','BETA');
+   const sessions = JSON.parse(await services.originalMonitor.sessions({token:alpha.token,groupKey:'ALPHA'}));
+   assert.deepEqual(sessions.map(row=>row.personLabel),['participant-ALPHA']);
    const beta = await monitor('BETA','ALPHA');
    const betaStarter = await starter('BETA');
 
    await uploadRoster('alpha.xml','GAMMA');
    const candidates = await repository.listOperationalLoginMigrationCandidatesByWorkspace(...rosterIds);
    assert.deepEqual(candidates.map(row=>row.loginKey).sort(),['monitor-BETA','monitor-GAMMA']);
+   assert.equal((await importCanonicalMember()).updatedCount,1);
+   assert.deepEqual(await repository.listOperationalLoginMigrationCandidatesByWorkspace(...rosterIds),candidates);
    await assert.rejects(signIn('participant','ALPHA'),error=>error.statusCode===401);
    await assert.rejects(signIn('monitor','ALPHA'),error=>error.statusCode===401);
    for(const person of [originalStarter,alpha]){

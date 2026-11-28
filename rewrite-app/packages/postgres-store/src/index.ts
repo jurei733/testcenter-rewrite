@@ -3709,7 +3709,8 @@ const createRepositoryFromPool = (pool: Pool): FirstSliceRepository => {
       workspaceId,
       candidates,
       nativeLogins = [],
-      expectedPhysicalRosterRevision
+      expectedPhysicalRosterRevision,
+      preserveExistingNativeLogins = false
     ) {
       const privateLogins = prepareOriginalOperationalLogins(candidates, nativeLogins);
       return withAssetWrite(async client=>{
@@ -3724,15 +3725,17 @@ const createRepositoryFromPool = (pool: Pool): FirstSliceRepository => {
             await readPhysicalRosterRevision(client, {source:mapSourcePackage,event:mapWorkspaceActivityEvent}, tenantId, workspaceId) !== expectedPhysicalRosterRevision) return false;
         const assets=await assetNames(client);
         for(const candidate of candidates)validateApplicationAssetReferences(candidate.assetAssignments,assets,candidate.originalAssetAssignmentLayers);
-      await client.query(
+      const result = await client.query(
         `INSERT INTO operational_login_migration_candidates (
           tenant_id, workspace_id, candidates_json, updated_at, native_logins_json
         ) VALUES ($1, $2, $3::jsonb, $4, $5::jsonb)
         ON CONFLICT (tenant_id, workspace_id) DO UPDATE SET
           candidates_json = EXCLUDED.candidates_json,
-          updated_at = EXCLUDED.updated_at, native_logins_json = EXCLUDED.native_logins_json`,
-        [tenantId, workspaceId, JSON.stringify(candidates), new Date().toISOString(), JSON.stringify(privateLogins)]
+          updated_at = EXCLUDED.updated_at, native_logins_json = EXCLUDED.native_logins_json
+        WHERE NOT $6::boolean OR operational_login_migration_candidates.native_logins_json = '[]'::jsonb`,
+        [tenantId, workspaceId, JSON.stringify(candidates), new Date().toISOString(), JSON.stringify(privateLogins), preserveExistingNativeLogins]
       );
+      if (!result.rowCount) return true;
       for(const login of privateLogins){
         await client.query('UPDATE participant_sessions SET execution_mode=NULL,original_operational_mode=$1 WHERE tenant_id=$2 AND workspace_id=$3 AND original_login_key=$4',[login.loginMode,tenantId,workspaceId,login.loginKey]);
         await client.query('UPDATE test_runs SET execution_mode=NULL WHERE participant_session_id IN (SELECT participant_session_id FROM participant_sessions WHERE tenant_id=$1 AND workspace_id=$2 AND original_login_key=$3) AND execution_mode IS NOT NULL',[tenantId,workspaceId,login.loginKey]);
