@@ -28,6 +28,7 @@ const operators = group('OPERATORS', login('membership-monitor', 'monitor-study'
 const removed = group('REMOVED', member('membership-removed'));
 const previous = group('PREVIOUS', member('membership-moved'));
 const next = group('NEXT', member('membership-moved'));
+const stepTimeout = 25_000;
 const kinds = process.env.FIRST_SLICE_STORE === 'postgres' ? ['postgres'] : ['memory', 'file', 'sqlite'];
 
 test('physical membership parsing is reused only for the same stored file contents', () => {
@@ -51,20 +52,26 @@ test('physical membership parsing is reused only for the same stored file conten
   assert.deepEqual(groups(previous), ['PREVIOUS']);
 });
 
-for (const kind of kinds) test(`${kind}: study claims and session rows follow current Testtakers membership`, {timeout: 25000}, async t => {
-  const directory = await mkdtemp(join(tmpdir(), 'study-membership-'));
-  const schema = 'study_membership_' + randomUUID().replaceAll('-', '');
-  const postgresUrl = kind === 'postgres' ? new URL(process.env.FIRST_SLICE_POSTGRES_URL) : null;
-  postgresUrl?.searchParams.set('options', '-c search_path=' + schema);
-  const pool = postgresUrl ? new Pool({connectionString: process.env.FIRST_SLICE_POSTGRES_URL}) : null;
-  let store;
-  try {
-    if (pool) await pool.query(`CREATE SCHEMA "${schema}"`);
+for (const kind of kinds) {
+  test(`${kind}: study claims and session rows follow current Testtakers membership`, async t => {
+    // Cases build on preceding writes. Give each case and fixture hook its own deadline.
+    const runCase = async (name, run) => {
+      let completed = false;
+      await t.test(name, {timeout: stepTimeout}, async () => {
+        await run();
+        completed = true;
+      });
+      assert.ok(completed, `Cannot continue the shared membership fixture after: ${name}`);
+    };
+
+    const schema = 'study_membership_' + randomUUID().replaceAll('-', '');
+    const postgresUrl = kind === 'postgres' ? new URL(process.env.FIRST_SLICE_POSTGRES_URL) : null;
+    postgresUrl?.searchParams.set('options', '-c search_path=' + schema);
+    let directory, pool, schemaCreated, store;
     const open = () => kind === 'memory' ? {repository: createInMemoryFirstSliceRepository(), shutdown: async () => {}}
       : kind === 'file' ? createFileFirstSliceStorage(join(directory, 'state.json'))
       : kind === 'sqlite' ? createSqliteFirstSliceStorage(join(directory, 'state.sqlite'))
       : createPostgresFirstSliceStorage(postgresUrl.toString());
-    store = await open();
     let replacement, membershipRead, failRegistrationFor, registrationBoundary, lockBoundary;
     const connect = () => {
       const repository = store.repository;
@@ -119,26 +126,12 @@ for (const kind of kinds) test(`${kind}: study claims and session rows follow cu
         }
       }});
     };
-    let services = connect();
-    const tenant = await services.platform.createTenant({tenantKey: 'membership', displayName: 'Membership'});
-    const workspace = await services.platform.createWorkspace({tenantKey: tenant.tenantKey, workspaceKey: 'study', displayName: 'Study'});
-    const scope = {tenantKey: tenant.tenantKey, workspaceKey: workspace.workspaceKey};
+    let services, tenant, workspace, scope, token, workspaceNumber;
+    let deletedFile, originalRows, removedTest, movedTest, participant, before, csvBefore;
+    const overlayBook = 'MEMBERSHIP.OVERLAY';
     const upload = (fileName, sourceDocument, mediaType = 'application/xml') =>
       services.contentIntake.uploadWorkspaceFile({...scope, fileName, sourceDocument, mediaType});
     const remove = file => services.contentIntake.deleteSourcePackage({...scope, sourcePackageId: file.sourcePackage.sourcePackageId, confirmation: file.sourcePackage.fileName});
-    await upload('player.html', '<html><script type="application/ld+json">' + JSON.stringify({
-      $schema: 'https://raw.githubusercontent.com/verona-interfaces/metadata/master/verona-module-metadata.json',
-      id: 'membership-player', version: '1.2.3', specVersion: '6.0', metadataVersion: '2.0', type: 'player',
-      name: [{lang: 'en', value: 'Membership player'}]
-    }) + '</script><main>Membership</main></html>', 'text/html');
-    await upload('unit.xml', xml('Unit', 'unit-xml/17.6', `<Metadata><Id>${unit}</Id><Label>Unit</Label></Metadata><Definition player="membership-player@1.2.3">Definition</Definition>`));
-    await upload('book.xml', xml('Booklet', 'testcenter-booklet-xml/18.0', `<Metadata><Id>${book}</Id><Label>Book</Label></Metadata><Units><Unit id="${unit}" label="Unit"/></Units>`));
-    const overlayBook = 'MEMBERSHIP.OVERLAY';
-    await upload('overlay-book.xml', xml('Booklet', 'testcenter-booklet-xml/18.0', `<Metadata><Id>${overlayBook}</Id><Label>Overlay</Label></Metadata><Units><Unit id="${unit}" label="Unit"/></Units>`));
-    await upload('operators.xml', roster(operators));
-    await upload('members.xml', roster(previous, removed));
-    const deletedFile = await upload('delete.xml', roster(group('DELETED', member('membership-deleted'))));
-    let {token} = await services.originalSession.login({name: 'membership-monitor', password});
     const rows = async groupKey => JSON.parse(await services.originalMonitor.sessions({token, groupKey}));
     const read = () => services.originalSession.read({token});
     const changeLock = (groupKey, testId, locked) => services.originalMonitor.changeLocks({token, groupKey, locked, body: {testIds: [testId]}});
@@ -147,25 +140,68 @@ for (const kind of kinds) test(`${kind}: study claims and session rows follow cu
       assert.deepEqual(claims.map(({id}) => id).sort(), groups);
       assert.deepEqual((await rows()).map(({groupName}) => groupName).sort(), groups);
     }
-    await assertMembership(['DELETED', 'PREVIOUS', 'REMOVED']);
-    const originalRows = await rows();
-    const removedTest = String(originalRows.find(row => row.groupName === 'REMOVED').testId);
-    const movedTest = originalRows.find(row => row.groupName === 'PREVIOUS').testId;
-    const participant = await services.originalAuthentication.login({name: 'membership-removed', password});
-    await services.originalTest.read({token: participant.token, testNumber: removedTest});
-    await services.originalUnit.patchState({token: participant.token, testNumber: removedTest, unitName: unit,
-      body: {originalUnitId: unit, newState: [{key: 'PRESENTATION_PROGRESS', content: 'some', timeStamp: 1233}]}});
-    await services.originalUnit.putResponse({token: participant.token, testNumber: removedTest, unitName: unit,
-      body: {timeStamp: 1234, dataParts: {saved: 'membership-saved-response'}, responseType: 'synthetic'}});
-    const workspaceNumber = (await read()).claims.studyMonitor[0].id;
     const statistics = () => services.originalMonitor.studyResults({token, workspacePathSegment: workspaceNumber, groups: 'REMOVED'});
     const exportCsv = () => services.originalWorkspaceReport.read({...scope, type: 'response', dataIds: 'REMOVED',
       accept: 'text/csv', useNewVersion: false}).then(result => result.body);
-    const before = await statistics();
-    const csvBefore = await exportCsv();
-    assert.equal(before.length, 1);
-    assert.match(csvBefore, /membership-saved-response/);
-    await t.test('accepted replacement switches both views before registration resumes', async () => {
+
+    t.before(async () => {
+      directory = await mkdtemp(join(tmpdir(), 'study-membership-'));
+      if (postgresUrl) {
+        pool = new Pool({connectionString: process.env.FIRST_SLICE_POSTGRES_URL});
+        await pool.query(`CREATE SCHEMA "${schema}"`);
+        schemaCreated = true;
+      }
+      store = await open();
+      services = connect();
+      tenant = await services.platform.createTenant({tenantKey: 'membership', displayName: 'Membership'});
+      workspace = await services.platform.createWorkspace({tenantKey: tenant.tenantKey, workspaceKey: 'study', displayName: 'Study'});
+      scope = {tenantKey: tenant.tenantKey, workspaceKey: workspace.workspaceKey};
+      await upload('player.html', '<html><script type="application/ld+json">' + JSON.stringify({
+        $schema: 'https://raw.githubusercontent.com/verona-interfaces/metadata/master/verona-module-metadata.json',
+        id: 'membership-player', version: '1.2.3', specVersion: '6.0', metadataVersion: '2.0', type: 'player',
+        name: [{lang: 'en', value: 'Membership player'}]
+      }) + '</script><main>Membership</main></html>', 'text/html');
+      await upload('unit.xml', xml('Unit', 'unit-xml/17.6', `<Metadata><Id>${unit}</Id><Label>Unit</Label></Metadata><Definition player="membership-player@1.2.3">Definition</Definition>`));
+      await upload('book.xml', xml('Booklet', 'testcenter-booklet-xml/18.0', `<Metadata><Id>${book}</Id><Label>Book</Label></Metadata><Units><Unit id="${unit}" label="Unit"/></Units>`));
+      await upload('overlay-book.xml', xml('Booklet', 'testcenter-booklet-xml/18.0', `<Metadata><Id>${overlayBook}</Id><Label>Overlay</Label></Metadata><Units><Unit id="${unit}" label="Unit"/></Units>`));
+      await upload('operators.xml', roster(operators));
+      await upload('members.xml', roster(previous, removed));
+      deletedFile = await upload('delete.xml', roster(group('DELETED', member('membership-deleted'))));
+      ({token} = await services.originalSession.login({name: 'membership-monitor', password}));
+      await assertMembership(['DELETED', 'PREVIOUS', 'REMOVED']);
+      originalRows = await rows();
+      removedTest = String(originalRows.find(row => row.groupName === 'REMOVED').testId);
+      movedTest = originalRows.find(row => row.groupName === 'PREVIOUS').testId;
+      participant = await services.originalAuthentication.login({name: 'membership-removed', password});
+      await services.originalTest.read({token: participant.token, testNumber: removedTest});
+      await services.originalUnit.patchState({token: participant.token, testNumber: removedTest, unitName: unit,
+        body: {originalUnitId: unit, newState: [{key: 'PRESENTATION_PROGRESS', content: 'some', timeStamp: 1233}]}});
+      await services.originalUnit.putResponse({token: participant.token, testNumber: removedTest, unitName: unit,
+        body: {timeStamp: 1234, dataParts: {saved: 'membership-saved-response'}, responseType: 'synthetic'}});
+      workspaceNumber = (await read()).claims.studyMonitor[0].id;
+      before = await statistics();
+      csvBefore = await exportCsv();
+      assert.equal(before.length, 1);
+      assert.match(csvBefore, /membership-saved-response/);
+    }, {timeout: stepTimeout});
+
+    t.after(async () => {
+      try {
+        await store?.shutdown();
+      } finally {
+        try {
+          if (schemaCreated) await pool.query(`DROP SCHEMA "${schema}" CASCADE`);
+        } finally {
+          try {
+            await pool?.end();
+          } finally {
+            if (directory) await rm(directory, {recursive: true, force: true});
+          }
+        }
+      }
+    }, {timeout: stepTimeout});
+
+    await runCase('accepted replacement switches both views before registration resumes', async () => {
       const hold = {accepted: Promise.withResolvers(), resume: Promise.withResolvers()};
       replacement = hold;
       const pending = upload('members.xml', roster(next));
@@ -185,7 +221,7 @@ for (const kind of kinds) test(`${kind}: study claims and session rows follow cu
         assert.ok((await pending).replacedSourcePackageId);
       }
     });
-    await t.test('ordinary deletion removes a physical-only group and leaves historical results intact', async () => {
+    await runCase('ordinary deletion removes a physical-only group and leaves historical results intact', async () => {
       const deletedTest = originalRows.find(row => row.groupName === 'DELETED').testId;
       await remove(deletedFile);
       assert.deepEqual(await rows('DELETED'), []);
@@ -197,7 +233,7 @@ for (const kind of kinds) test(`${kind}: study claims and session rows follow cu
       const mapping = await store.repository.findOriginalTestNumber({...participant.participantSession, testNumber: removedTest});
       assert.ok(JSON.stringify(await store.repository.getOriginalUnit({...mapping, unitName: unit})).includes('membership-saved-response'));
     });
-    await t.test('explicit same-identity reimport survives physical re-add, removal and reopening the store', async () => {
+    await runCase('explicit same-identity reimport survives physical re-add, removal and reopening the store', async () => {
       const result = await services.workspaceAdminRead.importParticipantRoster({...scope, rosterText: roster(operators, removed)});
       assert.equal(result.updatedCount, 1);
       assert.equal(String((await rows('REMOVED'))[0]?.testId), removedTest);
@@ -220,7 +256,7 @@ for (const kind of kinds) test(`${kind}: study claims and session rows follow cu
       assert.equal((await rows('REMOVED'))[0].testState.status, 'locked');
       await changeLock('REMOVED', restored.testId, false);
     });
-    await t.test('an ambiguous historical row remains available after a matching file is deleted', async () => {
+    await runCase('an ambiguous historical row remains available after a matching file is deleted', async () => {
       const file = await upload('legacy.xml', roster(group('LEGACY', member('membership-legacy'))));
       const logged = await services.originalSession.login({name: 'membership-monitor', password});
       token = logged.token;
@@ -236,7 +272,7 @@ for (const kind of kinds) test(`${kind}: study claims and session rows follow cu
       await assertMembership(['LEGACY', 'NEXT', 'REMOVED']);
     });
     for (const [source, groupKey] of [['standalone', 'FIRST.STANDALONE'], ['legacy', 'FIRST.LEGACY']]) {
-      await t.test(`first materialization after a physical overlay uses the ${source} group and assigned test`, async () => {
+      await runCase(`first materialization after a physical overlay uses the ${source} group and assigned test`, async () => {
         const name = 'membership-first-' + source;
         const prior = group(groupKey, login(name, 'run-hot-return', `<Booklet codes="OriginalCode">${book}</Booklet>`))
           .replace('><Login', ' validFor="37"><Login');
@@ -275,7 +311,7 @@ for (const kind of kinds) test(`${kind}: study claims and session rows follow cu
         assert.equal((await rows(groupKey)).length, 1);
       });
     }
-    await t.test('an existing review test follows its current physical group for selected locks only', async () => {
+    await runCase('an existing review test follows its current physical group for selected locks only', async () => {
       const review = login('membership-moved', 'run-review', `<Booklet>${book}</Booklet>`);
       const importReview = key => upload('members.xml', roster(
         group('NEXT', member('review-anchor-next'), ...(key === 'NEXT' ? [review] : [])),
@@ -294,7 +330,7 @@ for (const kind of kinds) test(`${kind}: study claims and session rows follow cu
       }
       assert.equal((await rows('NEXT'))[0]?.testState.status, 'pending');
     });
-    await t.test('an already overlaid older snapshot retains group evidence across another write and reopen', async () => {
+    await runCase('an already overlaid older snapshot retains group evidence across another write and reopen', async () => {
       const known = 'membership-older-existing', pending = 'membership-older-pending';
       const makeGroup = (key, names, code, assigned, minutes) => group(key,
         ...names.map(name => login(name, 'run-hot-return', `<Booklet codes="${code}">${assigned}</Booklet>`)))
@@ -363,7 +399,7 @@ for (const kind of kinds) test(`${kind}: study claims and session rows follow cu
       assert.equal(created?.bookletName, book);
       assert.equal(afterReimport.length, 2);
     });
-    await t.test('foreign claims stay scoped and a current role change revokes the old study capability', async () => {
+    await runCase('foreign claims stay scoped and a current role change revokes the old study capability', async () => {
       const other = await services.platform.createTenant({tenantKey: 'foreign', displayName: 'Foreign'});
       const otherWorkspace = await services.platform.createWorkspace({tenantKey: other.tenantKey, workspaceKey: 'study', displayName: 'Foreign study'});
       const otherNumber = await store.repository.getOrCreateOriginalWorkspaceNumber({tenantId: other.tenantId, workspaceId: otherWorkspace.workspaceId});
@@ -382,8 +418,8 @@ for (const kind of kinds) test(`${kind}: study claims and session rows follow cu
         return null;
       });
       assert.equal(session?.claims.studyMonitor, undefined);
+      await upload('operators.xml', roster(operators));
     });
-    await upload('operators.xml', roster(operators));
     const signInStudy = (name = 'membership-monitor') => services.originalSession.login({name, password});
     const ids = {tenantId: tenant.tenantId, workspaceId: workspace.workspaceId};
     const people = () => store.repository.listParticipantSessionsByWorkspace(ids.tenantId, ids.workspaceId);
@@ -393,7 +429,7 @@ for (const kind of kinds) test(`${kind}: study claims and session rows follow cu
       upload(name + '.xml', roster(group(groupKey, login(name, mode))));
     const groupsOf = access => (access.claims.testGroupMonitor ?? []).map(claim => claim.id);
     for (const change of ['replace', 'delete']) {
-      await t.test(`a study actor ${change} after commit affects the next access check`, async () => {
+      await runCase(`a study actor ${change} after commit affects the next access check`, async () => {
         const name = 'dependent-' + change, groupKey = 'COMPLETED.' + change;
         const memberFile = await upload(name + '.xml', roster(group(groupKey, member(name))));
         const actorName = 'study-after-' + change;
@@ -435,7 +471,7 @@ for (const kind of kinds) test(`${kind}: study claims and session rows follow cu
       });
     }
     for (const change of ['replace', 'delete', 'move']) {
-      await t.test(`a study actor ${change} before the writer leaves no dependant writes`, async () => {
+      await runCase(`a study actor ${change} before the writer leaves no dependant writes`, async () => {
         const name = 'blocked-' + change;
         const memberFile = await upload(name + '.xml', roster(group('BLOCKED.' + change, member(name))));
         const actorName = 'study-before-' + change;
@@ -461,7 +497,7 @@ for (const kind of kinds) test(`${kind}: study claims and session rows follow cu
         }
       });
     }
-    await t.test('a Booklet replacement before the writer applies to the new Test only', async () => {
+    await runCase('a Booklet replacement before the writer applies to the new Test only', async () => {
       const name = 'new-booklet-revision';
       const file = await upload('booklet-race.xml', roster(group('CURRENT.BOOKLET', member(name))));
       const established = (await runs()).find(run => run.bookletKey === book);
@@ -481,7 +517,7 @@ for (const kind of kinds) test(`${kind}: study claims and session rows follow cu
       await remove(file);
       await replaceBooklet('Book');
     });
-    await t.test('public activity omits physical-deletion provenance and keeps the persisted marker', async () => {
+    await runCase('public activity omits physical-deletion provenance and keeps the persisted marker', async () => {
       const file = await upload('activity.xml', roster(group('ACTIVITY', member('activity-member'))));
       await remove(file);
       const subjectId = file.sourcePackage.sourcePackageId;
@@ -498,7 +534,7 @@ for (const kind of kinds) test(`${kind}: study claims and session rows follow cu
       const hash = await repo.getParticipantRosterPasswordHash(ids.tenantId, ids.workspaceId, name);
       await repo.saveParticipantRosterEntry({...entry, originalStudyMonitorMembership: marker}, hash);
     };
-    await t.test('a deleted member from a completed read creates no dependent objects', async () => {
+    await runCase('a deleted member from a completed read creates no dependent objects', async () => {
       const name = 'deleted-dependant', groupKey = 'STALE.READ';
       const file = await upload('stale-read.xml', roster(group(groupKey, member(name))));
       const hold = {read: Promise.withResolvers(), resume: Promise.withResolvers()};
@@ -521,7 +557,7 @@ for (const kind of kinds) test(`${kind}: study claims and session rows follow cu
       assert.ok(!(await bindings()).some(binding => binding.loginKey === name));
       assert.equal((await runs()).length, baseline);
     });
-    await t.test('a failed dependent write rolls back the other writes in that login', async () => {
+    await runCase('a failed dependent write rolls back the other writes in that login', async () => {
       const name = 'rolled-back-dependant', groupKey = 'WRITE.ROLLBACK';
       const file = await upload('rollback.xml', roster(group(groupKey,
         login(name, 'run-hot-return', `<Booklet>${book}</Booklet><Booklet>${overlayBook}</Booklet>`))));
@@ -539,7 +575,7 @@ for (const kind of kinds) test(`${kind}: study claims and session rows follow cu
       assert.deepEqual((await rows(groupKey)).map(row => row.bookletName).sort(), [book, overlayBook].sort());
       await remove(file);
     });
-    await t.test('a pre-column physical row supplies no new assignment after deletion', async () => {
+    await runCase('a pre-column physical row supplies no new assignment after deletion', async () => {
       const name = 'legacy-physical-no-person', groupKey = 'LEGACY.PHYSICAL';
       const file = await upload('legacy-physical.xml', roster(group(groupKey,
         login(name, 'run-hot-return', `<Booklet codes="OverlayCode">${overlayBook}</Booklet>`))));
@@ -552,7 +588,7 @@ for (const kind of kinds) test(`${kind}: study claims and session rows follow cu
       assert.ok(!(await bindings()).some(binding => binding.loginKey === name));
       assert.equal((await runs()).length, baseline);
     });
-    await t.test('first login after accepting an operator-to-participant replacement creates its claimed Test', async () => {
+    await runCase('first login after accepting an operator-to-participant replacement creates its claimed Test', async () => {
       const name = 'former-group-monitor', groupKey = 'NEW.PARTICIPANT', fileName = 'converted-operator.xml';
       await upload(fileName, roster(group('FORMER.OPERATOR', login(name, 'monitor-group'))));
       const previousActor = (await services.originalAuthentication.login({name, password})).participantSession;
@@ -582,7 +618,7 @@ for (const kind of kinds) test(`${kind}: study claims and session rows follow cu
       assert.deepEqual((await rows(groupKey)).map(row => row.testId), [firstTest]);
     });
     for (const [mode, physical] of [['run-review', false], ['run-demo', true], ['monitor-group', true]]) {
-      await t.test(`an existing ${mode} Test stays lockable outside the live list`, async () => {
+      await runCase(`an existing ${mode} Test stays lockable outside the live list`, async () => {
         const name = 'hidden-' + mode, anchor = 'active-' + mode, groupKey = 'ACTIVE.' + mode;
         const source = (mode, anchored) => group(groupKey, ...(anchored ? [member(anchor)] : []),
           login(name, mode, mode === 'monitor-group' ? '' : `<Booklet>${book}</Booklet>`));
@@ -615,12 +651,5 @@ for (const kind of kinds) test(`${kind}: study claims and session rows follow cu
         }
       });
     }
-  } finally {
-    await store?.shutdown();
-    if (pool) {
-      await pool.query(`DROP SCHEMA "${schema}" CASCADE`);
-      await pool.end();
-    }
-    await rm(directory, {recursive: true, force: true});
-  }
-});
+  });
+}
