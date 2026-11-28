@@ -322,6 +322,35 @@ test('a numeric export denied after revocation clears its overview and retires p
  f.controller.check('A',true);
  assert.equal(await (await f.controller.download(async()=>new Blob(['restored report']))).blob.text(),'restored report');
 });
+test('an earlier numeric overview cannot restore rows after a denied export',async()=>{
+ const denied=held(),overviewStarted=held(),pendingOverview=held();
+ let reads=0;
+ const f=fixture(call=>{
+  if(call.method==='DELETE')return {deleted:['A'],not_allowed:[]};
+  if(++reads===1)return [nativeRow('A'),nativeRow('B')];
+  if(reads===2){overviewStarted.resolve();return pendingOverview.promise;}
+  return [nativeRow('Restored')];
+ },{...scope(),workspaceNumber:'12'});
+ await f.controller.connect();
+ f.controller.check('A',true);
+ const exporting=f.controller.download(()=>denied.promise);
+ f.controller.check('B',true);
+ const confirmation=f.controller.captureDeletion();
+ const deleting=confirmation.confirm();
+ await overviewStarted.promise;
+
+ denied.reject({statusCode:404,message:'Workspace `12` not found.'});
+ assert.equal(await exporting,null);
+ assert.equal(confirmation.current(),false);
+ assert.equal(f.controller.busy,false);
+ assert.equal(f.controller.notice,'');
+ pendingOverview.resolve([nativeRow('B')]);
+ assert.equal(await deleting,false);
+ assert.deepEqual(f.controller.rows,[]);
+
+ await f.controller.refresh();
+ assert.deepEqual(f.controller.rows.map(row=>row.checkId),['Restored']);
+});
 test('a single numeric workspace overview owns its replacement rows and its failure',async()=>{
  const replacement=held(),failure={statusCode:403,message:'Anmeldung ungültig.'},shown=[];
  let calls=0;
