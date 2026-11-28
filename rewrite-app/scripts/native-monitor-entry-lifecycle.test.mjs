@@ -14,6 +14,8 @@ function load(relative,current=false){
 }
 const {NativeMonitorEntryComponent}=load('native-monitor-entry.component.ts');
 const {HeaderService}=load('shared/services/header.service.ts');
+const {CustomtextService}=load('shared/services/customtext/customtext.service.ts');
+const {CustomtextPipe}=load('shared/pipes/customtext/customtext.pipe.ts');
 const {NativePublicHeaderService}=load('../native-public-header.service.ts',true);
 const deferred=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b;});return {promise,resolve,reject};};
 const settle=()=>new Promise(done=>setImmediate(done));
@@ -32,6 +34,39 @@ function fixture(){
  const header=new HeaderService();bindings.set('HeaderService',header);
  const component=new NativeMonitorEntryComponent();component.name='owned';return {component,header,route,session,nav,events,closed,calls,replace,problem$,snapshotOutage$,presented,settings,loaded,viewQueries,get tabTitle(){return tabTitle;},get marks(){return marks;},get closes(){return closes;}};
 }
+test('native monitor labels inherit current global text and respect empty login text',()=>{
+ const f=fixture();
+ f.replace({...access('initial'),customTexts:{}});
+ const texts=new CustomtextService();
+ const pipe=new CustomtextPipe(texts);
+ const key='gm_selection_info';
+ const filterLabel='Owned profile filter';
+ const fallback='%s Tests';
+ const selection=()=>pipe.transform(fallback,key,2);
+ const filter=()=>pipe.transform(filterLabel,filterLabel);
+ assert.equal(selection(),'2 Tests');
+ assert.equal(filter(),filterLabel);
+
+ f.settings.update(settings=>({...settings,customTexts:{[key]:'Global: %s',[filterLabel]:'Global filter'}}));
+ assert.equal(selection(),'Global: 2');
+ assert.equal(filter(),'Global filter');
+
+ f.replace({...access('override'),customTexts:{[key]:'Login: %s',[filterLabel]:'Login filter'}});
+ assert.equal(selection(),'Login: 2');
+ assert.equal(filter(),'Login filter');
+ f.replace({...access('empty'),customTexts:{[key]:'',[filterLabel]:''}});
+ assert.equal(texts.getCustomText(key),'');
+ assert.equal(selection(),'2 Tests');
+ assert.equal(filter(),filterLabel);
+
+ f.replace({...access('inherited'),customTexts:{}});
+ assert.equal(selection(),'Global: 2');
+ f.settings.update(settings=>({...settings,customTexts:{...settings.customTexts,[key]:''}}));
+ assert.equal(texts.getCustomText(key),'');
+ assert.equal(selection(),'2 Tests');
+ assert.equal(texts.getCustomText('gm_headline'),'Gruppenüberwachung');
+ f.component.ngOnDestroy();
+});
 test('a constrained monitor logo can return to full size only when its intrinsic width fits beside the heading',()=>{
  const {component,viewQueries}=fixture();
  let viewport=1000;

@@ -1,10 +1,25 @@
-import {nativeMonitorDefaultTexts} from '../../../native-monitor-default-texts';
-import {Injectable,inject} from '@angular/core';
-import {BehaviorSubject} from 'rxjs';
-import {NativeMonitorSessionService} from '../../../native-session.service';
-@Injectable({providedIn:'root'})
+import { Injectable, inject } from '@angular/core';
+import { BehaviorSubject } from 'rxjs';
+import { ApplicationSettingsService } from '../../../../application-settings.service';
+import { nativeMonitorDefaultTexts } from '../../../native-monitor-default-texts';
+import { NativeMonitorSessionService } from '../../../native-session.service';
+
+@Injectable({ providedIn: 'root' })
 export class CustomtextService {
- private session=inject(NativeMonitorSessionService);
- getCustomText(key:string):string|null{return this.session.access()?.customTexts[key]??nativeMonitorDefaultTexts[key]??null;}
- getCustomText$(key:string){return new BehaviorSubject(this.getCustomText(key));}
+  private readonly session = inject(NativeMonitorSessionService);
+  private readonly settings = inject(ApplicationSettingsService);
+
+  getCustomText(key: string): string | null {
+    const loginTexts = this.session.access()?.customTexts;
+    if (loginTexts && Object.hasOwn(loginTexts, key)) return loginTexts[key];
+
+    const globalTexts = this.settings.settings().customTexts;
+    if (Object.hasOwn(globalTexts, key)) return globalTexts[key];
+
+    return Object.hasOwn(nativeMonitorDefaultTexts, key) ? nativeMonitorDefaultTexts[key] : null;
+  }
+
+  getCustomText$(key: string) {
+    return new BehaviorSubject(this.getCustomText(key));
+  }
 }
