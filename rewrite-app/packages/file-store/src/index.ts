@@ -1296,6 +1296,20 @@ const createFileRepository = (
           (eventTypes === undefined || eventTypes.includes(activityEvent.eventType))
       );
     },
+    async saveSystemCheckReportImport(activityEvent, findExisting) {
+      return mutate(state => {
+        const events = Object.values(state.workspaceActivityEvents).filter(event =>
+          event.tenantId === activityEvent.tenantId && event.workspaceId === activityEvent.workspaceId &&
+          event.eventType === "system_check_report_saved"
+        );
+        const existing = findExisting(events);
+        if (!existing) {
+          if (state.workspaceActivityEvents[activityEvent.activityEventId]) throw new Error("System-check report activity identity collision.");
+          state.workspaceActivityEvents[activityEvent.activityEventId] = activityEvent;
+        }
+        return existing;
+      }, existing => existing === undefined);
+    },
     async saveWorkspaceActivityEvent(activityEvent) {
       await mutate(state => {
         guardResultArtifactCollections(state, activityResultParent(activityEvent));

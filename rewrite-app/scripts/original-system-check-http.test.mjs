@@ -19,10 +19,17 @@ const solve=challenge=>{for(let number=0;number<=challenge.maxNumber;number++)if
 for(const kind of kinds)test(kind+': actual protected native Systemcheck HTTP, persistence and body-wait authorization',async t=>{
  const dir=await mkdtemp(join(tmpdir(),'owned-system-check-http-')),namespace='owned_syscheck_http_'+randomUUID().replaceAll('-',''),pg=kind==='postgres'?new URL(process.env.FIRST_SLICE_POSTGRES_URL):null;
  pg?.searchParams.set('options','-c search_path='+namespace);pg?.searchParams.set('application_name',namespace);
- let server,storage,pool,repository,services,base;
- const environment={FIRST_SLICE_STORE:kind,FIRST_SLICE_SQLITE_FILE:join(dir,'owned.sqlite'),FIRST_SLICE_BOOTSTRAP_DEMO:'false',FIRST_SLICE_OPERATOR_AUTH_REQUIRED:'true',FIRST_SLICE_XML_SCHEMA_PROFILE:'original-19',REQUIRE_LOGIN_PASSWORD:'false',
+ let server,storage,pool,repository,services,base,importReadBarrier;
+ const environment={FIRST_SLICE_STORE:kind,FIRST_SLICE_SQLITE_FILE:join(dir,'owned.sqlite'),FIRST_SLICE_BOOTSTRAP_DEMO:'false',FIRST_SLICE_OPERATOR_AUTH_REQUIRED:'true',FIRST_SLICE_XML_SCHEMA_PROFILE:'original-19',FIRST_SLICE_PARTICIPANT_TIME_ZONE:'Europe/Berlin',REQUIRE_LOGIN_PASSWORD:'false',
   FIRST_SLICE_PROOF_OF_WORK_SCOPES:'participant,second_code',FIRST_SLICE_PROOF_OF_WORK_SECRET:'owned-native-syscheck-http-proof-secret-2026-11-09',FIRST_SLICE_PROOF_OF_WORK_PREVIOUS_SECRET:'',FIRST_SLICE_PROOF_OF_WORK_MAX_NUMBER:'12',FIRST_SLICE_PROOF_OF_WORK_TTL_MS:'60000',...(pg?{FIRST_SLICE_POSTGRES_URL:pg.toString()}:{})};
- const start=async()=>{const previous=new Map(Object.keys(environment).map(key=>[key,process.env[key]]));try{Object.assign(process.env,environment);server=await createProductionApiServer();}finally{for(const[key,value]of previous)if(value===undefined)delete process.env[key];else process.env[key]=value;}
+ const start=async()=>{const previous=new Map(Object.keys(environment).map(key=>[key,process.env[key]]));try{Object.assign(process.env,environment);server=await createProductionApiServer({decorateRepository: repo => ({
+   ...repo,
+   async listWorkspaceActivityEventsByWorkspace(...args) {
+    const rows=await repo.listWorkspaceActivityEventsByWorkspace(...args);
+    if (args[2]?.includes('system_check_report_saved')) await importReadBarrier?.();
+    return rows;
+   }
+  })});}finally{for(const[key,value]of previous)if(value===undefined)delete process.env[key];else process.env[key]=value;}
   await new Promise(done=>server.listen(0,'127.0.0.1',done));base='http://127.0.0.1:'+server.address().port;};
  const close=async()=>{const current=server;server=undefined;if(current)await new Promise((done,reject)=>current.close(error=>error?reject(error):done()));};
  try{
@@ -31,9 +38,9 @@ for(const kind of kinds)test(kind+': actual protected native Systemcheck HTTP, p
   const setup=await setupNativeSystemCheck(services,repository),{scope,ids,workspaceNumber}=setup;
   const adminCredentials={username:'owned-http-syscheck-root',password:'Owned HTTP syscheck root password'};
   const records=async()=>(await repository.listWorkspaceActivityEventsByWorkspace(ids.tenantId,ids.workspaceId)).filter(event=>event.eventType==='system_check_report_saved');
-  const http=async(method,path,{token,body,status=200}={})=>{
-   const response=await fetch(base+path,{method,headers:{...(token!==undefined?{AuthToken:token}:{}),...(body!==undefined?{'content-type':'application/json'}:{})},...(body!==undefined?{body:JSON.stringify(body)}:{})});
-   const text=await response.text();let value;try{value=JSON.parse(text);}catch{value=text;}assert.equal(response.status,status,method+' '+path+': '+text);assert.equal(response.headers.get('cache-control'),'private, no-store');return{response,text,value};
+  const http=async(method,path,{token,bearer,body,status=200}={})=>{
+   const response=await fetch(base+path,{method,headers:{...(token!==undefined?{AuthToken:token}:{}),...(bearer?{Authorization:'Bearer '+bearer}:{}),...(body!==undefined?{'content-type':'application/json'}:{})},...(body!==undefined?{body:JSON.stringify(body)}:{})});
+   const text=await response.text();let value;try{value=JSON.parse(text);}catch{value=text;}assert.equal(response.status,status,method+' '+path+': '+text);if(!path.startsWith('/api/v1/'))assert.equal(response.headers.get('cache-control'),'private, no-store');return{response,text,value};
   };
   const login=async()=>{const challenge=(await http('POST','/session/challenge',{body:{loginType:'login',name:'r98-syscheck',password:'owned-r98-theme-password'}})).value;return(await http('PUT','/session',{body:solve(challenge)})).value;};
   const path='/workspace/'+workspaceNumber+'/sys-check/R99.UNITCHECK',body={keyPhrase:'owned-wrong-key',title:'Must not become actor title',environment:[],network:[],questionnaire:[],unit:[],responses:[]};
@@ -167,6 +174,157 @@ for(const kind of kinds)test(kind+': actual protected native Systemcheck HTTP, p
     assert.equal(response.status,200);
     return response.text();
    }
+  });
+  const workspacePath='/api/v1/tenants/'+scope.tenantKey+'/workspaces/'+scope.workspaceKey;
+  const importPath=workspacePath+'/system-check-reports/import';
+  const exportPath=workspacePath+'/exports/system-check-reports.json?checkId=R98.CHECK';
+  const historicalReport={checkId:'R98.CHECK',title:'Owned historical report',keyPhrase:'owned-old-save-key',
+   responses:{answer:'A',revision:1},envData:[{id:'browser',label:'Browser',value:'Legacy'}]};
+  const signIn=async (username,password)=>(await http('POST','/api/v1/admin/auth/sign-in',{body:{username,password}})).value.sessionToken;
+  const importReport=async (bearer,body,status)=>(await http('POST',importPath,{bearer,body,status})).value;
+  const postImport=async (bearer,body)=>{
+   const response=await fetch(base+importPath,{method:'POST',headers:{Authorization:'Bearer '+bearer,'content-type':'application/json'},
+    body:JSON.stringify(body),signal:AbortSignal.timeout(10000)});
+   return {status:response.status,body:await response.json()};
+  };
+
+  await t.test('F44: protected historical import is stable after the clock advances and preserves historical dates',async t=>{
+   const initialTime='2026-11-28T11:00:00.000Z';
+   const laterTime='2026-11-28T11:00:01.200Z';
+   t.mock.timers.enable({apis:['Date'],now:new Date(initialTime)});
+   const admin=await signIn(adminCredentials.username,adminCredentials.password);
+   const scopedOperator=async (username,accessMode)=>{
+    const password='Owned initial import password!9',replacement='Owned changed import password!9';
+    await http('POST','/api/v1/admin/users',{bearer:admin,body:{username,password,roleAssignments:[
+     {...scope,role:'workspace_admin',accessMode}
+    ]},status:201});
+    const initial=await signIn(username,password);
+    await http('POST','/api/v1/admin/auth/password',{bearer:initial,body:{password:replacement}});
+    return signIn(username,replacement);
+   };
+   const writer=await scopedOperator('owned-import-writer','read_write');
+   const reader=await scopedOperator('owned-import-reader','read_only');
+   const check=(await fetch(base+'/diagnostics/config',{headers:{Authorization:'Bearer '+admin}}));
+   assert.equal(check.status,200);
+   const {profile,validatedByXsd}=(await check.json()).runtimeConfig.xmlSchema;
+   assert.equal(profile,'original-19');
+   assert.equal(validatedByXsd,true);
+
+   const withoutDate={fileName:'f44-no-date.json',report:historicalReport};
+   const blankDate={fileName:'f44-blank-date.json',report:{...historicalReport,date:''}};
+   const withoutKey={...historicalReport};
+   delete withoutKey.keyPhrase;
+   for(const [credential,status,error] of [[undefined,401,'admin_session_missing'],[reader,403,'admin_write_role_required']]){
+    assert.equal((await importReport(credential,withoutDate,status)).error,error);
+   }
+   const legacyRows=await records();
+   assert.equal(legacyRows.some(event=>event.details.report.originalFileName===withoutDate.fileName),false);
+
+   const withFileDate={...blankDate,fileName:'f44-file-date.json',modifiedAt:'2024-02-03T10:00:00.000Z'};
+   const withReportDate={...withFileDate,fileName:'f44-report-date.json',report:{...historicalReport,date:'2024-02-01 12:00:00'}};
+   const inputs=[withoutDate,blankDate,withFileDate,withReportDate];
+   const first=[];
+   for(const input of inputs) first.push((await importReport(writer,input,201)).report);
+   const assertClockSecond=(report,time)=>{
+    assert.equal(Math.floor(Date.parse(report.createdAt)/1000),Math.floor(Date.parse(time)/1000));
+   };
+   for (const report of first.slice(0,2)){
+    assertClockSecond(report,initialTime);
+    assert.equal(report.createdAt,report.fileModifiedAt);
+   }
+   assert.deepEqual(first.slice(2).map(report=>report.createdAt),[withFileDate.modifiedAt,'2024-02-01T11:00:00.000Z']);
+   assert.deepEqual(first.map(report=>report.sourceDate),['2026-11-28 12:00:00','2026-11-28 12:00:00','2024-02-03 11:00:00',withReportDate.report.date]);
+
+   // The historical writer used the display date as the digest input. Keep
+   // fixtures for both generations of archived rows, with and without the wire document.
+   const archived=[];
+   for (const [index,fileName,keepWire] of [[0,'f44-archived-wire.json',true],[1,'f44-archived-pre-wire.json',false],[2,'f44-archived-file-date.json',true],[3,'f44-archived-report-date.json',false]]) {
+    const event=structuredClone((await records()).find(row=>row.subjectId===first[index].systemCheckReportId));
+    const stored=event.details.report;
+    event.activityEventId=randomUUID();
+    event.subjectId=stored.systemCheckReportId=randomUUID();
+    stored.originalFileName=fileName;
+    event.details={report:stored,importFormat:'original_testcenter_json',importedAt:event.details.importedAt,
+     ...(keepWire?{nativeImportDocument:event.details.nativeImportDocument}:{})};
+    const {sourceDate,checkId,checkLabel,title,responses,environment,network,questionnaire,unit}=first[index];
+    stored.sourceDigest=createHash('sha256').update(JSON.stringify({date:sourceDate,checkId,checkLabel,title,responses,environment,network,questionnaire,unit})).digest('hex');
+    await repository.saveWorkspaceActivityEvent(event);
+    archived.push({input:{...inputs[index],fileName},stored});
+   }
+
+   t.mock.timers.setTime(Date.parse(laterTime));
+   await close();
+   await start();
+   const beforeRetry=await records();
+   const replays=[];
+   for(const [index,input] of inputs.entries()){
+    replays.push(await postImport(writer,{...input,report:{...input.report,keyPhrase:'owned-rotated-save-key'},
+     ...(index===3?{modifiedAt:'2025-02-04T10:00:00.000Z'}:{})}));
+   }
+   t.diagnostic(JSON.stringify(inputs.map(({fileName},index)=>({fileName,status:replays[index].status,
+    sameId:replays[index].body.report?.systemCheckReportId===first[index].systemCheckReportId}))));
+   assert.deepEqual(replays.map(({status})=>status),[200,200,200,200]);
+   for (const [index,{body}] of replays.entries()){
+    assert.equal(body.disposition,'already_imported');
+    assert.deepEqual(body.report,first[index]);
+   }
+   assert.deepEqual((await importReport(writer,{...withFileDate,modifiedAt:'2024-02-03T11:00:00+01:00'},200)).report,first[2]);
+   const noKeyResult=await importReport(writer,{...withoutDate,report:withoutKey},200);
+   assert.deepEqual(noKeyResult.report,first[0]);
+   for (const {input,stored} of archived) assert.deepEqual((await importReport(writer,input,200)).report,stored);
+   assert.deepEqual(await records(),beforeRetry);
+
+   const revisions=[
+    {...withoutDate,report:{...historicalReport,responses:{answer:'B',revision:2}}},
+    {...withFileDate,modifiedAt:'2024-02-03T10:00:00.001Z'},
+    {...withReportDate,report:{...withReportDate.report,date:'2024-02-02 12:00:00'}}
+   ];
+   const newReports=[];
+   for (const [index,input] of revisions.entries()){
+    const result=await importReport(writer,input,201);
+    assert.equal(result.disposition,'imported');
+    assert.notEqual(result.report.systemCheckReportId,first[[0,2,3][index]].systemCheckReportId);
+    newReports.push(result.report);
+   }
+   const persisted=await records();
+   assert.equal(persisted.length,beforeRetry.length+3);
+   assert.doesNotMatch(JSON.stringify(persisted),/owned-(old|rotated)-save-key/);
+   const listed=(await http('GET',workspacePath+'/system-check-reports?checkId=R98.CHECK',{bearer:reader})).value.items;
+   assert.equal(listed[0].systemCheckReportId,newReports[0].systemCheckReportId);
+   assertClockSecond(listed[0],laterTime);
+   assert.ok(listed.every((report,index)=>index===0||listed[index-1].createdAt>=report.createdAt));
+   const exported=await http('GET',exportPath,{bearer:reader});
+   assert.doesNotMatch(exported.text,/owned-(old|rotated)-save-key/);
+   const initialRow=exported.value.find(row=>row.responses?.answer==='A'&&row.fileData.some(field=>field.id==='filename'&&field.value===withoutDate.fileName));
+   assert.equal(initialRow.date,'2026-11-28 12:00:00');
+   assert.equal(initialRow.fileData.find(field=>field.id==='datestr').value,'2026-11-28 12:00:00');
+  });
+
+  await t.test('F44: parallel identical HTTP imports append one event with and without a file timestamp',async t=>{
+   const writer=await signIn(adminCredentials.username,adminCredentials.password);
+   const observed=[];
+   for (const [fileName,modifiedAt] of [['f44-parallel-no-date.json',undefined],['f44-parallel-file-date.json','2024-02-03T10:00:00.000Z']]){
+    const request={fileName,modifiedAt,report:historicalReport};
+    const bothRead=Promise.withResolvers();
+    let readers=0;
+    importReadBarrier=()=>{
+     // Force a stale snapshot in both requests if lookup is moved back outside the write boundary.
+     if (++readers===2) bothRead.resolve();
+     return raceWithSmokeDeadline(bothRead.promise,5000,()=>{throw Error('Both import lookups did not reach the read barrier.');});
+    };
+    try{
+     const results=await Promise.all([postImport(writer,request),postImport(writer,request)]);
+     const ids=results.map(result=>result.body.report?.systemCheckReportId);
+     const saved=(await records()).filter(event=>event.details.report.originalFileName===fileName);
+     observed.push({fileName,statuses:results.map(result=>result.status).sort(),sameId:ids[0]===ids[1],saved:saved.length});
+     if (saved.length===1) assert.ok(ids.every(id=>id===saved[0].subjectId));
+    }finally{
+     importReadBarrier=undefined;
+    }
+   }
+   t.diagnostic(JSON.stringify(observed));
+   assert.deepEqual(observed.map(({statuses,sameId,saved})=>({statuses,sameId,saved})),
+    Array(2).fill({statuses:[200,201],sameId:true,saved:1}));
   });
   await t.test('server restart retains the native credential and report evidence',async()=>{
    const before=await records();await close();await start();assert.deepEqual((await http('GET','/session',{token:actor.token})).value.claims,actor.claims);assert.deepEqual(await records(),before);

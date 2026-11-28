@@ -519,6 +519,18 @@ export const createInMemoryFirstSliceRepository = (): FirstSliceRepository => {
           (eventTypes === undefined || eventTypes.includes(activityEvent.eventType))
       );
     },
+    async saveSystemCheckReportImport(activityEvent, findExisting) {
+      const events = Array.from(state.workspaceActivityEvents.values()).filter(event =>
+        event.tenantId === activityEvent.tenantId && event.workspaceId === activityEvent.workspaceId &&
+        event.eventType === "system_check_report_saved"
+      );
+      const existing = findExisting(events);
+      if (!existing) {
+        if (state.workspaceActivityEvents.has(activityEvent.activityEventId)) throw new Error("System-check report activity identity collision.");
+        state.workspaceActivityEvents.set(activityEvent.activityEventId, activityEvent);
+      }
+      return existing;
+    },
     async saveWorkspaceActivityEvent(activityEvent) {
       guardResultArtifactCollections(state, activityResultParent(activityEvent));
       state.workspaceActivityEvents.set(

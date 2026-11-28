@@ -2912,6 +2912,30 @@ export const createSqliteFirstSliceStorage = (
         .map(row => mapWorkspaceActivityEvent(row))
         .filter(Boolean) as WorkspaceActivityEvent[];
     },
+    async saveSystemCheckReportImport(activityEvent, findExisting) {
+      database.exec("BEGIN IMMEDIATE");
+      try {
+        const events = database.prepare(`
+          SELECT * FROM workspace_activity_events
+          WHERE tenant_id = ? AND workspace_id = ? AND event_type = 'system_check_report_saved'
+        `).all(activityEvent.tenantId, activityEvent.workspaceId)
+          .map(mapWorkspaceActivityEvent).filter((event): event is WorkspaceActivityEvent => event !== null);
+        const existing = findExisting(events);
+        if (!existing) {
+          database.prepare(`INSERT INTO workspace_activity_events (
+            activity_event_id, tenant_id, workspace_id, event_type, actor_id, subject_type, subject_id, occurred_at, summary, details_json
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+            activityEvent.activityEventId, activityEvent.tenantId, activityEvent.workspaceId,
+            activityEvent.eventType, activityEvent.actorId, activityEvent.subjectType,
+            activityEvent.subjectId, activityEvent.occurredAt, activityEvent.summary, JSON.stringify(activityEvent.details)
+          );
+        }
+        database.exec("COMMIT");
+        return existing;
+      } catch (error) {
+        return rollbackAfterFailure(database, error);
+      }
+    },
     async saveWorkspaceActivityEvent(activityEvent) {
       withResultArtifactParent(database, activityResultParent(activityEvent), () => {
         database

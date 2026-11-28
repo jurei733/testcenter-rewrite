@@ -2770,6 +2770,26 @@ const createRepositoryFromPool = (pool: Pool): FirstSliceRepository => {
         mapWorkspaceActivityEvent
       );
     },
+    async saveSystemCheckReportImport(activityEvent, findExisting) {
+      return withWorkspaceMutationLock(activityEvent.tenantId, activityEvent.workspaceId, async client => {
+        const {rows} = await client.query(`
+          SELECT * FROM workspace_activity_events
+          WHERE tenant_id = $1 AND workspace_id = $2 AND event_type = 'system_check_report_saved'
+        `, [activityEvent.tenantId, activityEvent.workspaceId]);
+        const existing = findExisting(rows.map(mapWorkspaceActivityEvent)
+          .filter((event): event is WorkspaceActivityEvent => event !== null));
+        if (!existing) {
+          await client.query(`INSERT INTO workspace_activity_events (
+            activity_event_id, tenant_id, workspace_id, event_type, actor_id, subject_type, subject_id, occurred_at, summary, details_json
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`, [
+            activityEvent.activityEventId, activityEvent.tenantId, activityEvent.workspaceId,
+            activityEvent.eventType, activityEvent.actorId, activityEvent.subjectType,
+            activityEvent.subjectId, activityEvent.occurredAt, activityEvent.summary, JSON.stringify(activityEvent.details)
+          ]);
+        }
+        return existing;
+      });
+    },
     async saveWorkspaceActivityEvent(activityEvent) {
       await withWorkspaceMutationLock(
         activityEvent.tenantId,

@@ -1669,6 +1669,11 @@ export type FirstSliceRepository = import('./original-system-check.js').Original
   saveWorkspaceActivityEvent(
     activityEvent: WorkspaceActivityEvent
   ): Promise<void>;
+  /** Compare with current reports and append an import in the same write boundary. */
+  saveSystemCheckReportImport(
+    activityEvent: WorkspaceActivityEvent,
+    findExisting: (events: WorkspaceActivityEvent[]) => SystemCheckReport | undefined
+  ): Promise<SystemCheckReport | undefined>;
   deleteWorkspaceActivityEventsByIds(activityEventIds: string[]): Promise<number>;
   deleteOriginalSystemCheckReportEvents(input: {
     authority: OriginalWorkspaceWriteAuthority;
@@ -27056,24 +27061,40 @@ export const createFirstSliceServices = (
     fileData: legacySystemCheckFileData(report)
   });
 
-  const systemCheckReportMigrationDigest = (
-    report: SystemCheckReport
-  ): string =>
-    createHash("sha256")
-      .update(
-        JSON.stringify({
-          date: report.sourceDate ?? formatLegacySystemCheckDate(report.createdAt),
-          checkId: report.checkId.toUpperCase(),
-          checkLabel: report.checkLabel,
-          title: report.title,
-          responses: report.responses,
-          environment: report.environment,
-          network: report.network,
-          questionnaire: report.questionnaire,
-          unit: report.unit
-        })
-      )
-      .digest("hex");
+  const systemCheckReportMigrationContent = (
+    report: SystemCheckReport,
+    date: string | null
+  ) => ({
+    date,
+    checkId: report.checkId.toUpperCase(),
+    checkLabel: report.checkLabel,
+    title: report.title,
+    responses: report.responses,
+    environment: report.environment,
+    network: report.network,
+    questionnaire: report.questionnaire,
+    unit: report.unit
+  });
+
+  const legacySystemCheckImportIdentityDate = (
+    report: SystemCheckReport,
+    document: OriginalSystemCheckImportDocument | undefined,
+    importedAt: unknown,
+    requestedSourceDate: string
+  ): string | null => {
+    const date = report.sourceDate ?? "";
+    const modifiedAt = report.fileModifiedAt ?? report.createdAt;
+    if (
+      document?.date?.trim() || report.createdAt !== modifiedAt ||
+      (requestedSourceDate !== "" && date === requestedSourceDate) ||
+      (!document && date !== formatLegacySystemCheckDate(modifiedAt))
+    ) {
+      return date;
+    }
+    // Older imports persisted the same instantaneous value in both fields
+    // when the request supplied neither a report date nor a file timestamp.
+    return modifiedAt === importedAt ? null : modifiedAt;
+  };
 
   const readSystemCheckReportRecords = async (input: {
     tenantKey: string;
@@ -32423,30 +32444,14 @@ export const createFirstSliceServices = (
           ),
           createdAt
         };
-        report.sourceDigest = systemCheckReportMigrationDigest(report);
+        // Keep the first import's display time without making the server clock
+        // part of the document's identity.
+        const importIdentityDate = sourceDate || (requestedModifiedAt ? fileModifiedAt : null);
+        const content = systemCheckReportMigrationContent(report, importIdentityDate);
+        report.sourceDigest = createHash("sha256").update(JSON.stringify(content)).digest("hex");
         const nativeImportDocument = captureOriginalSystemCheckImport(source);
-        const existingReport = (
-          await readSystemCheckReportRecords({
-            tenantKey: input.tenantKey,
-            workspaceKey: input.workspaceKey
-          })
-        )
-          .find(
-            ({report:candidate,nativeImportDocument:previousDocument}) =>
-              candidate.originalFileName?.toUpperCase() ===
-                originalFileName.toUpperCase() &&
-              (candidate.sourceDigest ??
-                systemCheckReportMigrationDigest(candidate)) ===
-                report.sourceDigest &&
-              (!previousDocument || isDeepStrictEqual(previousDocument,nativeImportDocument))
-          );
-        if (existingReport) {
-          return {
-            report: existingReport.report,
-            disposition: "already_imported"
-          };
-        }
-        await recordWorkspaceActivity({
+        const fileNameKey = originalFileName.toUpperCase();
+        const event = buildWorkspaceActivity({
           tenantId: workspace.tenantId,
           workspaceId: workspace.workspaceId,
           eventType: "system_check_report_saved",
@@ -32457,9 +32462,33 @@ export const createFirstSliceServices = (
             report,
             nativeImportDocument,
             importFormat: "original_testcenter_json",
+            importIdentityDate,
             importedAt
           }
         });
+        const existingReport = await repository.saveSystemCheckReportImport(event, events => {
+          let latest: SystemCheckReport | undefined;
+          for (const {details} of events) {
+            if (details.importFormat !== "original_testcenter_json" ||
+              !details.report || typeof details.report !== "object" || Array.isArray(details.report)) {
+              continue;
+            }
+            const candidate = normalizeStoredSystemCheckReport(details.report as SystemCheckReport);
+            if (candidate.originalFileName?.toUpperCase() !== fileNameKey) continue;
+            const previousDocument = details.nativeImportDocument as OriginalSystemCheckImportDocument | undefined;
+            const previousIdentityDate = details.importIdentityDate === null || typeof details.importIdentityDate === "string"
+              ? details.importIdentityDate
+              : legacySystemCheckImportIdentityDate(candidate, previousDocument, details.importedAt, sourceDate);
+            if (!isDeepStrictEqual(systemCheckReportMigrationContent(candidate, previousIdentityDate), content)) continue;
+            if (previousDocument && !isDeepStrictEqual(
+              {...previousDocument, keyPhrase: ""},
+              {...nativeImportDocument, keyPhrase: ""}
+            )) continue;
+            if (!latest || candidate.createdAt > latest.createdAt) latest = candidate;
+          }
+          return latest;
+        });
+        if (existingReport) return { report: existingReport, disposition: "already_imported" };
         return { report, disposition: "imported" };
       },
       async deleteGroupResults(input) {

@@ -571,6 +571,7 @@ export type DeleteSystemCheckReportsRequest = {
 
 export type ImportSystemCheckReportRequest = {
   fileName: string;
+  /** File timestamp used for import identity when the report date is absent or blank. */
   modifiedAt?: string;
   report: unknown;
 };
