@@ -1,7 +1,8 @@
 <mat-toolbar data-cy="header" [id]="headerId()">
   <div class="side">
     <button matIconButton class="account-button" aria-label="Nutzerinformationen"
-      data-cy="account-button" [matMenuTriggerFor]="accountMenu" #account="matMenuTrigger">
+      data-cy="account-button" [matMenuTriggerFor]="accountMenu" #account="matMenuTrigger"
+      (menuOpened)="updateAccountMenuTrigger()" (menuClosed)="updateAccountMenuTrigger()">
       <mat-icon originalWorkspaceFileIcon name="person" />
     </button>
     <mat-menu #accountMenu="matMenu" class="original-native-account-menu">

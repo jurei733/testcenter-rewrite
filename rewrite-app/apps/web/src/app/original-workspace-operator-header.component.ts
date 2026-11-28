@@ -1,4 +1,4 @@
-import { Component, Injectable, inject, input, signal, type OnDestroy } from "@angular/core";
+import { ChangeDetectorRef, Component, Injectable, inject, input, signal, type OnDestroy } from "@angular/core";
 import { MatButton, MatIconButton } from "@angular/material/button";
 import { MatDialog, MatDialogRef } from "@angular/material/dialog";
 import { MatDivider } from "@angular/material/divider";
@@ -33,8 +33,15 @@ export class OriginalWorkspaceOperatorHeaderComponent implements OnDestroy {
   readonly app = inject(AppShellFacade);
   readonly settings = inject(ApplicationSettingsService);
   private readonly state = inject(RewriteAppUiStateService);
+  private readonly changeDetector = inject(ChangeDetectorRef);
   private readonly dialogs = inject(MatDialog);
   private logout?: MatDialogRef<OriginalParticipantLogoutDialogComponent, boolean>;
+
+  updateAccountMenuTrigger(): void {
+    // Material attaches the panel before the scheduled render of the trigger.
+    // Apply its ARIA bindings in the same turn as the menu state change.
+    this.changeDetector.detectChanges();
+  }
 
   confirmLogout(trigger: MatMenuTrigger): void {
     if (this.logout) return;

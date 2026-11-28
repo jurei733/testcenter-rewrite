@@ -47,6 +47,37 @@ async function signIn(context,key,username='demo-admin',password='demo-admin-pas
  await page.locator('#workspaceKey').fill(key);await page.locator('#workspaceKey').dispatchEvent('change');
  await page.locator('[data-view-nav="content"]').click();if(waitFiles)await page.locator('#originalWorkspaceFiles[aria-busy="false"]').waitFor();return page;
 }
+async function checkStarterAccountMenu(page, trigger, menu) {
+  for (const key of ['Enter', 'Space']) {
+    const opening = await trigger.evaluateHandle(button => {
+      let firstVisible;
+      const observer = new MutationObserver(() => {
+        const panel = document.querySelector('[role="menu"].original-native-account-menu');
+        if (!firstVisible && panel?.getClientRects().length) {
+          firstVisible = {
+            expanded: button.getAttribute('aria-expanded'),
+            controlsMenu: button.getAttribute('aria-controls') === panel.id
+          };
+        }
+      });
+      observer.observe(document.body, {childList: true, subtree: true});
+      return {read: () => firstVisible, stop: () => observer.disconnect()};
+    });
+    try {
+      await trigger.press(key);
+      await menu.waitFor();
+      assert.deepEqual(await opening.evaluate(observed => observed.read()), {expanded: 'true', controlsMenu: true});
+      await page.keyboard.press('Escape');
+      await menu.waitFor({state: 'detached'});
+      assert.equal(await trigger.getAttribute('aria-expanded'), 'false');
+      assert.equal(await trigger.getAttribute('aria-controls'), null);
+      assert.ok(await trigger.evaluate(button => button === document.activeElement));
+    } finally {
+      await opening.evaluate(observed => observed.stop());
+      await opening.dispose();
+    }
+  }
+}
 async function upload(page,scope,files,status=201) {
  const responses=files.map(file=>page.waitForResponse(response=>response.url()===base+scope+'/files' &&
   response.request().method()==='POST' && response.request().postDataJSON()?.fileName===file.name));
@@ -207,6 +238,9 @@ try {
       const {originalWorkspaceChoices}=await starterSession.json();
       assert.deepEqual(originalWorkspaceChoices.map(({tenantKey,workspaceKey,label,mode})=>({tenantKey,workspaceKey,label,mode})),
         [{tenantKey:'demo-tenant',workspaceKey:key,label:'Eigener Arbeitsbereich '+width,mode:'RO'}]);
+      await readPage.setViewportSize({width:390,height:844});
+      await checkStarterAccountMenu(readPage,accountTrigger,account);
+      console.log('native_workspace_starter_keyboard_account_state=passed');
       // At short heights the Original scrolls the overview beneath its fixed header.
       await readPage.setViewportSize({width:390,height:320});
       const card=readPage.locator('[data-cy="workspace-card-Eigener Arbeitsbereich '+width+'"] button');
