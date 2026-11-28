@@ -190,6 +190,8 @@ try{
   assert.equal(await unsavedCreatedAccess.isChecked(),true,"Rejected status changes retain the selected user's draft.");
   await page.locator("#globalConfirmationPasswordInput").fill("demo-admin-password");
   await page.locator("#globalConfirmationConfirmButton").click();await page.locator("mat-dialog-container").waitFor({state:"detached"});
+  await page.locator('[data-cy="add-user"]:focus').waitFor();
+  console.log("original_administration=superadmin-focus-restored:passed");
   const promoted=(await api("/api/v1/admin/users")).items.find(item=>item.adminUser.adminUserId===created.adminUser.adminUserId);
   assert.ok(promoted.roleAssignments.some(role=>role.role==="platform_admin"));
   assert.equal(promoted.roleAssignments.some(role=>role.workspaceId===alpha.workspaceId),false);
