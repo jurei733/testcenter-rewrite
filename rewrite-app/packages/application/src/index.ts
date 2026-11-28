@@ -198,6 +198,7 @@ import { inflateRawSync } from "node:zlib";
 import iconv from "iconv-lite";
 import { decodeIso2022XmlBytes, getIso2022XmlEncoding, isValidIso2022XmlBytes } from "./xml-iso2022.js";
 import { decodeUtf7XmlBytes, isUtf7XmlEncoding } from "./xml-utf7.js";
+import { composeTcvnXmlText } from "./xml-tcvn.js";
 import type { ParticipantAssignmentRunInitializer } from "./participant-assignment-runs.js";
 export { selectParticipantAssignmentRun, prepareParticipantAssignmentRunCreation } from "./participant-assignment-runs.js";
 export type { ParticipantAssignmentRunInitializer, ParticipantAssignmentRunCreationEffect } from "./participant-assignment-runs.js";
@@ -3113,6 +3114,18 @@ const ICONV_XML_ENCODING_NAMES = new Map<string, string>([
   ["ibm737", "cp737"],
   ["ibm720", "cp720"],
   ["mac-cyrillic", "maccyrillic"],
+  ["viscii", "viscii"],
+  ["tcvn", "tcvn"],
+  ["tcvn-5712", "tcvn"],
+  ["tcvn5712-1", "tcvn"],
+  ["pt154", "pt154"],
+  ["rk1048", "rk1048"],
+  ["strk1048-2002", "rk1048"],
+  ["georgian-ps", "georgianps"],
+  ["hp-roman8", "hproman8"],
+  ["roman8", "hproman8"],
+  ["r8", "hproman8"],
+  ["cshproman8", "hproman8"],
   ["437", "cp437"],
   ["cp437", "cp437"],
   ["ibm437", "cp437"],
@@ -3269,6 +3282,8 @@ const decodeSourceTextBytesWithDeclaredEncoding = (
         return decoded.replace(/[\u0080\u0081\u0084\u0086\u008D-\u0090]/gu, "\uFFFD");
       case "maccyrillic":
         return decoded.replaceAll("¢", "Ґ").replaceAll("∂", "ґ");
+      case "tcvn":
+        return composeTcvnXmlText(decoded);
       default:
         return decoded;
     }

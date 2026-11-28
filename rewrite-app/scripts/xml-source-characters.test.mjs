@@ -195,7 +195,13 @@ for (const kind of kinds) test(`${kind}: XML distinguishes authored U+FFFD from 
         ["IBM1125", "93aae0a0f9ade1ecaaa020acaea2a020fafb", "Українська мова ÷±"],
         ["IBM737", "84a2a29ea4a0a1e3209ba6a1a0a3e3", "Ελληνική δοκιμή"],
         ["IBM720", "9fa6a2a09fa920e3a9a0ef", "اختبار عربي"],
-        ["mac-cyrillic", "8ff0eee2e5f0eae020a2b6ff", "Проверка Ґґ¤"]
+        ["mac-cyrillic", "8ff0eee2e5f0eae020a2b6ff", "Проверка Ґґ¤"],
+        ["VISCII", "5469aa6e67205669ae74", "Tiếng Việt"],
+        ["TCVN", "5469d56e67205669d674", "Tiếng Việt"],
+        ["PT154", "8de0e7e09d20f2b3ebb3", "Қазақ тілі"],
+        ["RK1048", "8de0e7e09d20f2b3ebb3", "Қазақ тілі"],
+        ["GEORGIAN-PS", "d8c0d2c8d6cbc9", "ქართული"],
+        ["HP-ROMAN8", "4772cfde6520617573204bce6c6e", "Grüße aus Köln"]
       ]) {
         const { scope, job, checks } = await importCheck(encoding, Buffer.from(hex, "hex"), {
           percentEncoded: encoding === "mac-cyrillic"
@@ -210,6 +216,20 @@ for (const kind of kinds) test(`${kind}: XML distinguishes authored U+FFFD from 
         const { job, checks } = await importCheck("IBM720", Buffer.from(byte, "hex"));
         assert.equal(job.status, "failed");
         assert.ok(job.diagnostics.some(diagnostic => diagnostic.code === "source_document_xml_encoding_invalid_bytes"), byte);
+        assert.deepEqual(checks, []);
+      }
+      await t.test("TCVN combines the same base letters and tones as Original Testcenter", async () => {
+        const label = Buffer.from("41b02041b32001b22095b220e3b220f3b22053b0", "hex");
+        const { scope, job, checks } = await importCheck("TCVN-5712", label, { mimeCharset: true });
+        assert.equal(job.status, "completed", JSON.stringify(job.diagnostics));
+        assert.equal(checks[0].displayLabel, "À Á Ṹ Ṍ ṍ ṹ S\u0300");
+        assert.equal(checks[0].questions[0].prompt, "À Á Ṹ Ṍ ṍ ṹ S\u0300");
+        retainedChecks.push({ scope, saved: checks });
+      });
+      for (const [encoding, undefinedByte] of [["STRK1048-2002", 0x98], ["csHPRoman8", 0xff]]) {
+        const { job, checks } = await importCheck(encoding, Buffer.from([undefinedByte]));
+        assert.equal(job.status, "failed");
+        assert.ok(job.diagnostics.some(diagnostic => diagnostic.code === "source_document_xml_encoding_invalid_bytes"), encoding);
         assert.deepEqual(checks, []);
       }
       await t.test("ISO-2022-KR and ISO-2022-JP-2 retain labels and prompts across designations", async () => {
