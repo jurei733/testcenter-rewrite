@@ -137,3 +137,7 @@ app-original-overlay-styles,app-original-workspace-file-surface-styles { display
 mat-tab-nav-panel { display:block; box-sizing:content-box; overflow-y:auto; padding:5px; }
 /* The native catalog can grow above the report while the operator is reading it. */
 mat-tab-nav-panel:has(.native-upload-report) { overflow-anchor:none; }
+
+@media (max-width: 600px) {
+  .native-upload-report .subheading-2 { overflow-wrap: anywhere; }
+}

@@ -235,7 +235,7 @@
           }
         </mat-card-content>
         <mat-card-actions>
-          @if (!controller.busy) {
+          @if (controller.canDismissUploadReport) {
             <button mat-raised-button data-cy="close-upload-report"
               (click)="controller.clearUploads()">Ok</button>
           }

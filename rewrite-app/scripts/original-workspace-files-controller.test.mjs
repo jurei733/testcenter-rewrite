@@ -77,6 +77,48 @@ test('native upload uses one authorized multipart request and projects sorted fi
  f.setScope({...native,nativeRole:'RO'});await f.controller.connect();await f.controller.uploadNative(selected);
  assert.equal(f.calls.filter(call=>call.method==='POST').length,1);
 });
+test('a completed native upload report can be closed while its catalog refresh is pending', async () => {
+  const transfer = pending(), catalog = pending(), refreshStarted = pending();
+  const native = {...scope(), nativeRole: 'RW', workspaceNumber: '17'};
+  let accepted = false;
+  const f = fixture(call => {
+    if (call.method === 'POST') return transfer.promise;
+    if (accepted && call.path.endsWith('/files')) {
+      refreshStarted.resolve();
+      return catalog.promise;
+    }
+    return normal(call);
+  }, native);
+  await f.controller.connect();
+
+  const selected = [new File(['owned'], 'a.txt')];
+  const upload = f.controller.uploadNative(selected);
+  try {
+    f.controller.check(f.controller.files[0], true);
+    f.controller.clearUploads();
+    assert.equal(f.controller.uploads.length, 1);
+
+    const changesDuringTransfer = f.changes.length;
+    accepted = true;
+    transfer.resolve({'a.txt': []});
+    await refreshStarted.promise;
+    assert.ok(f.changes.length > changesDuringTransfer, 'the completed report is published before the catalog arrives');
+    assert.equal(f.controller.uploads[0].status, 'completed');
+
+    f.controller.clearUploads();
+    assert.deepEqual(f.controller.uploads, []);
+    assert.equal(f.controller.busy, true);
+    assert.equal(f.controller.captureDeletion(), null);
+    await f.controller.uploadNative(selected);
+    assert.equal(f.calls.filter(call => call.method === 'POST').length, 1);
+  } finally {
+    catalog.resolve(normal({path: '/files'}, [file('NEW')]));
+    await upload;
+  }
+  assert.deepEqual(f.controller.files.map(row => row.sourcePackageId), ['NEW']);
+  assert.deepEqual(f.controller.uploads, []);
+  assert.equal(f.controller.busy, false);
+});
 test('native report for a retired numeric workspace cannot update the current view',async()=>{
  const held=pending();let refreshes=0;
  const native={...scope(),nativeRole:'RW',workspaceNumber:'17'};

@@ -80,6 +80,10 @@ export class OriginalWorkspaceFilesController {
   }
   get selected():OriginalWorkspaceFile[] { return this.files.filter(file=>file.isChecked); }
   get loadingFiles():boolean { return this.busy && this.nativeUploadProgress===null; }
+  get canDismissUploadReport(): boolean {
+    return this.uploads.length > 0 && (!this.busy ||
+      (this.uploadAbort !== null && this.nativeUploadProgress === null));
+  }
   get dependencyRowIds():string[] {
     if(!this.selectedRowId)return [];
     return this.files.filter(file=>file.dependencies.some(dep=>dep.sourcePackageId===this.selectedRowId)).map(file=>file.sourcePackageId);
@@ -217,6 +221,7 @@ export class OriginalWorkspaceFilesController {
           return {name,status:validationReport.error?.length?'error':'completed',message:'',validationReport};
         });
       this.nativeUploadProgress=null;
+      this.changed();
       await this.load(owner);
     } catch(error) {
       if(this.owns(owner)){
@@ -232,7 +237,11 @@ export class OriginalWorkspaceFilesController {
       row.status='error';row.message='Hochladen abgebrochen. Die Berechtigung hat sich geändert.';
     }
   }
-  clearUploads():void {if(!this.busy){this.uploads=[];this.changed();}}
+  clearUploads(): void {
+    if (!this.canDismissUploadReport) return;
+    this.uploads = [];
+    this.changed();
+  }
   captureDeletion():{confirm:(onConflict?:NativeDeletionConflict)=>Promise<boolean>;count:number}|null {
     const owner=this.owner,files=this.selected;
     const selected=files.map(file=>({sourcePackageId:file.sourcePackageId,confirmation:file.fileName}));
