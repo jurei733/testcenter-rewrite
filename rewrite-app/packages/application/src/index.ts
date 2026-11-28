@@ -197,6 +197,7 @@ import { inflateRawSync } from "node:zlib";
 
 import iconv from "iconv-lite";
 import { decodeIso2022XmlBytes, getIso2022XmlEncoding, isValidIso2022XmlBytes } from "./xml-iso2022.js";
+import { decodeIso6937XmlBytes, isIso6937XmlEncoding, isValidIso6937XmlBytes } from "./xml-iso6937.js";
 import { decodeUtf7XmlBytes, isUtf7XmlEncoding } from "./xml-utf7.js";
 import { composeTcvnXmlText } from "./xml-tcvn.js";
 import type { ParticipantAssignmentRunInitializer } from "./participant-assignment-runs.js";
@@ -3204,6 +3205,9 @@ const decodeSourceTextBytesWithDeclaredEncoding = (
   if (isUtf7XmlEncoding(normalizedEncoding)) {
     const decoded = decodeUtf7XmlBytes(bytes);
     return decoded === null ? null : stripTextByteOrderMark(decoded);
+  }
+  if (isIso6937XmlEncoding(declaredEncoding)) {
+    return decodeIso6937XmlBytes(bytes);
   }
   if (
     ["iso-8859-1", "iso8859-1", "latin1", "latin-1"].includes(
@@ -9270,6 +9274,9 @@ const hasValidXmlByteSequence = (
   }
   if (isUtf7XmlEncoding(effectiveEncoding)) {
     return decodeUtf7XmlBytes(encodedBytes) !== null;
+  }
+  if (!detectedEncoding && declaredEncoding && isIso6937XmlEncoding(declaredEncoding)) {
+    return isValidIso6937XmlBytes(encodedBytes);
   }
   const iso2022Encoding = getIso2022XmlEncoding(effectiveEncoding);
   if (iso2022Encoding) {

@@ -317,6 +317,77 @@ for (const kind of kinds) test(`${kind}: XML distinguishes authored U+FFFD from 
       for (const { source, saved } of retained) assert.deepEqual(await releases(source), saved);
       for (const { scope, saved } of retainedChecks) assert.deepEqual(await services().systemCheck.listSystemChecks(scope), saved);
     });
+    await t.test("ISO_6937 preserves the Original Booklet and rejects invalid sequences in both strict import paths", async () => {
+      const validate = await prepareOriginalXmlSchemaValidator(resolve(process.env.FIRST_SLICE_XML_SCHEMA_CACHE || ".data/original-xml-schemas"), false);
+      const strict = createFirstSliceServices({
+        repository: storage.repository, xmlSchemaProfile: "original-19", originalXmlSchemaValidator: validate
+      });
+      const xsd = version => 'xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://w3id.org/iqb/spec/' + version + '"';
+      const prefix = Buffer.from('<?xml version="1.0" encoding="ISO_6937"?><Booklet ' + xsd("testcenter-booklet-xml/18.0")
+        + '><Metadata><Id>OWNED.BOOKLET</Id><Label>');
+      const suffix = Buffer.from('</Label></Metadata><Units><Unit id="OWNED.UNIT" label="Owned unit"/></Units></Booklet>');
+      const labelBytes = Buffer.from("c2456cc165766520c161205061726973", "hex");
+      const booklet = Buffer.concat([prefix, labelBytes, suffix]);
+      const unit = '<Unit ' + xsd("unit-xml/17.6")
+        + '><Metadata><Id>OWNED.UNIT</Id><Label>Owned unit</Label></Metadata><Definition player="owned-player@1.0.0">Prompt</Definition></Unit>';
+      const player = '<html><script type="application/ld+json">' + JSON.stringify({
+        $schema: "https://raw.githubusercontent.com/verona-interfaces/metadata/master/verona-module-metadata.json",
+        id: "owned-player", version: "1.0.0", metadataVersion: "2.0", specVersion: "6.0",
+        type: "player", name: [{ lang: "en", value: "Owned player" }]
+      }) + '</script></html>';
+      const packageInput = (scope, fileName, bytes) => ({
+        ...scope, fileName, mediaType: "application/xml",
+        sourceDocument: "data:application/xml;base64," + Buffer.from(bytes).toString("base64")
+      });
+      const invalidBytes = "source_document_xml_encoding_invalid_bytes";
+      const malformedBooklets = [
+        Buffer.concat([booklet, Buffer.from([0xc2])]), // Incomplete accent at EOF.
+        Buffer.concat([prefix, Buffer.from([0xc3, 0xa9]), suffix]), // Valid UTF-8, unassigned accent trail.
+        Buffer.concat([prefix, Buffer.from([0xa4]), suffix]) // Undefined single byte.
+      ];
+      for (const mode of ["dependency", "native"]) {
+        const scope = { tenantKey: "owned", workspaceKey: "iso6937-" + mode };
+        const workspace = await strict.platform.createWorkspace({ ...scope, displayName: "ISO_6937" });
+        const playerInput = { ...scope, fileName: "player.html", mediaType: "text/html", sourceDocument: player };
+        const unitInput = packageInput(scope, "unit.xml", unit);
+        const bookletInput = packageInput(scope, "booklet.xml", booklet);
+        if (mode === "dependency") {
+          await strict.contentIntake.createSourcePackage(playerInput);
+          await strict.contentIntake.createSourcePackage(unitInput);
+          const source = await strict.contentIntake.createSourcePackage(bookletInput);
+          const job = await strict.contentIntake.createImportJob({ ...scope, sourcePackageId: source.sourcePackageId });
+          assert.equal(job.status, "completed", JSON.stringify(job.diagnostics));
+          assert.deepEqual(job.diagnostics, []);
+        } else {
+          await strict.contentIntake.uploadWorkspaceFile(playerInput);
+          await strict.contentIntake.uploadWorkspaceFile(unitInput);
+          const result = await strict.contentIntake.uploadWorkspaceFile(bookletInput);
+          assert.equal(result.importJob.status, "completed", JSON.stringify(result.importJob.diagnostics));
+          assert.equal(result.stagedContentRelease.runtimeSnapshot.bookletEntries[0].displayLabel, "Élève à Paris");
+        }
+        const storedReleases = () => storage.repository.listContentReleasesByWorkspace(workspace.tenantId, workspace.workspaceId);
+        const before = await storedReleases();
+        assert.ok(before.length > 0);
+        assert.ok(before.every(release => release.runtimeSnapshot.bookletEntries[0].displayLabel === "Élève à Paris"));
+        for (const [index, bytes] of malformedBooklets.entries()) {
+          const document = Buffer.from(bytes.toString("latin1").replace("OWNED.BOOKLET", "BAD.BOOKLET-" + index), "latin1");
+          const input = packageInput(scope, "bad-" + index + ".xml", document);
+          if (mode === "dependency") {
+            const source = await strict.contentIntake.createSourcePackage(input);
+            const job = await strict.contentIntake.createImportJob({ ...scope, sourcePackageId: source.sourcePackageId });
+            assert.equal(job.status, "failed");
+            assert.deepEqual(job.diagnostics.map(row => row.code), [invalidBytes]);
+          } else {
+            await assert.rejects(strict.contentIntake.uploadWorkspaceFile(input), error => {
+              assert.equal(error.errorCode, "workspace_file_validation_failed");
+              assert.ok(error.details.diagnostics.some(row => row.code === invalidBytes));
+              return true;
+            });
+          }
+        }
+        assert.deepEqual(await storedReleases(), before);
+      }
+    });
   } finally {
     await storage?.shutdown();
     if (schemaCreated) await root.query(`DROP SCHEMA "${schema}" CASCADE`);
