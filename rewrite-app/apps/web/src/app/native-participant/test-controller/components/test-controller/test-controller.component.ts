@@ -17,7 +17,7 @@ import {NativeTerminalCompletionService} from '../../../native-terminal-completi
 import {NativeHttpClient} from '../../../native-http-client';
 import { ActivatedRoute } from '@angular/router';
 import {
-  Component, HostListener, Inject, type OnDestroy, type OnInit, ViewChild
+  Component, HostListener, Inject, type OnDestroy, type OnInit, type TemplateRef, ViewChild
 , inject } from '@angular/core';
 import { combineLatest, Observable, Subscription } from 'rxjs';
 import {
@@ -56,6 +56,8 @@ export class TestControllerComponent implements OnInit, OnDestroy {
   private readonly ownedTestId=inject(NATIVE_RUN_TEST_ID);
   private initializationTimer:ReturnType<typeof setTimeout>|undefined;
   @ViewChild(ReviewPanelComponent) reviewComponent?: ReviewPanelComponent;
+  @ViewChild('fullscreenPrompt', { static: true }) private fullscreenPrompt!: TemplateRef<unknown>;
+  protected readonly fullscreenPromptText$ = this.cts.getCustomText$('booklet_requestFullscreen');
 
   private subscriptions: { [key: string]: Subscription | null } = {
     errorReporting: null,
@@ -469,7 +471,7 @@ export class TestControllerComponent implements OnInit, OnDestroy {
     let attempt: Promise<string | undefined> | undefined;
     this.messageService.showConfirmDialog({
       title: 'Vollbild',
-      content: this.cts.getCustomText('booklet_requestFullscreen'),
+      contentTemplate: this.fullscreenPrompt,
       confirmText: 'Ja',
       cancelText: 'Nein',
       onConfirm: () => {

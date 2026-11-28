@@ -1,5 +1,9 @@
 @let isLoading = isLoading$ | async;
 
+<ng-template #fullscreenPrompt>
+  <p>{{ fullscreenPromptText$ | async }}</p>
+</ng-template>
+
 <tc-debug-pane *ngIf="debugPane" />
 
 <div class="nav-header flex-row">
