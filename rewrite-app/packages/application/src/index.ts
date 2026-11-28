@@ -5875,7 +5875,7 @@ function nativeWarningExpiration(
       date = localDay[1]!.split("-").map(Number);
       // Echoing the native projection must keep the exact stored instant, including
       // sub-hour precision and the chosen instant in a repeated DST hour.
-      if (localDay[2] && previousParts?.[3] === wallHour &&
+      if (localDay[2] && hour !== "" && hour !== null && previousParts?.[3] === wallHour &&
           date.every((part, index) => part === previousParts[index])) return undefined;
     } else {
       // Angular's native datepicker serializes a Date as a UTC ISO timestamp.

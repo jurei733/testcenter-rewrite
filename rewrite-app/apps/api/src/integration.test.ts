@@ -1183,13 +1183,16 @@ test("native Root system config patches are scoped, authorized and atomic", asyn
     assert.equal((await settings()).globalWarningExpiresAt, "2050-06-20T22:00:00.000Z");
 
     // Berlin's repeated hour contains two instants with the same native projection.
+    const setPreciseWarningExpiry = async (expiration: string) => {
+      const update = await requestJsonAt(baseUrl, productionApiRoutes.admin.updateApplicationSettings, {
+        method: "PATCH",
+        headers: {authorization: `Bearer ${root.token}`},
+        body: {...await settings(), globalWarningExpiresAt: expiration}
+      });
+      assert.equal(update.status, 200);
+    };
     const exactExpiry = "2050-10-30T00:37:42.123Z";
-    const modernUpdate = await requestJsonAt(baseUrl, productionApiRoutes.admin.updateApplicationSettings, {
-      method: "PATCH",
-      headers: {authorization: `Bearer ${root.token}`},
-      body: {...await settings(), globalWarningExpiresAt: exactExpiry}
-    });
-    assert.equal(modernUpdate.status, 200);
+    await setPreciseWarningExpiry(exactExpiry);
     const {appConfig: echoedApp} = await nativeSettings();
     assert.equal(echoedApp.globalWarningExpiredDay, "2050-10-30T00:00:00");
     assert.equal(echoedApp.globalWarningExpiredHour, "02");
@@ -1200,6 +1203,19 @@ test("native Root system config patches are scoped, authorized and atomic", asyn
     await expectEmptySuccess(send(paths[0], "PATCH", root.token, {...echoedApp, globalWarningExpiredHour: "03"}));
     assert.equal((await settings()).globalWarningExpiresAt, "2050-10-30T02:00:00.000Z");
     assert.equal(await audit(), 11);
+
+    for (const clearedHour of ["", null]) {
+      await setPreciseWarningExpiry("2050-06-13T22:37:42.123Z");
+      const {appConfig: midnightApp} = await nativeSettings();
+      assert.equal(midnightApp.globalWarningExpiredDay, "2050-06-14T00:00:00");
+      assert.equal(midnightApp.globalWarningExpiredHour, "00");
+      await expectEmptySuccess(send(paths[0], "PATCH", root.token, {
+        ...midnightApp,
+        globalWarningExpiredHour: clearedHour
+      }));
+      assert.equal((await settings()).globalWarningExpiresAt, "2050-06-13T22:00:00.000Z");
+    }
+    assert.equal(await audit(), 15);
   } finally {
     await closeServer(isolated.server);
   }
