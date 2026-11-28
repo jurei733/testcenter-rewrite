@@ -210,9 +210,10 @@ export class GroupMonitorComponent implements OnInit, OnDestroy {
   }
 
   private onSessionsUpdate(stats: TestSessionSetStat): void {
-    this.displayOptions.highlightSpecies = (stats.differentBookletSpecies > 1);
+    const hasMultipleBookletSpecies = stats.differentBookletSpecies > 1;
+    this.displayOptions.highlightSpecies = hasMultipleBookletSpecies;
 
-    if (!this.tsm.checkingOptions.enableAutoCheckAll) {
+    if (hasMultipleBookletSpecies) {
       this.displayOptions.manualChecking = true;
     }
 

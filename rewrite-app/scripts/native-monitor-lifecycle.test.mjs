@@ -66,11 +66,11 @@ function managerFixture(controller=new AbortController()){
  const rows=(group,ids)=>streams.get(group).next(ids.map(testId=>({testId,groupName:group,personLabel:testId,bookletName:'BOOK',timestamp:Date.now()/1000,testState:{CONTROLLER:'RUNNING',CONNECTION:'POLLING'}})));
  return {backend,controller,manager,streams,writes,rows};
 }
-function componentFixture(){
+function componentFixture(enableAutoCheckAll=true){
  const params=new rx.Subject(),profiles=new Map(),connected=[],filtersAtConnect=[],navigated=[],confirmations=new rx.Subject(),gotoDialog=new rx.Subject(),gotos=[];let finishes=0,dialogRenders=0,gotoCloses=0,finishCloses=0;
  const controller=new AbortController();const backend={accessSignal:controller.signal,connectionStatus$:new rx.BehaviorSubject('initial'),getProfile(id){const stream=new rx.Subject();profiles.set(id,stream);return stream;}};
  const empty=()=>({allChecked:false,numberOfSessions:0,differentBooklets:0,differentBookletSpecies:0,pausedSessions:0,lockedSessions:0,bookletStateLabels:{}});
- const tsm={checked:[],getGotoReopenLimit:()=>10,testCommandGoto(selection,time,targets){gotos.push({selection,time,targets});return rx.of(true);},sessions$:new rx.BehaviorSubject([]),sessionsStats$:new rx.BehaviorSubject(empty()),checkedStats$:new rx.BehaviorSubject(empty()),commandResponses$:new rx.Subject(),checkingOptions:{enableAutoCheckAll:true},filterOptions:{},connect(group){connected.push(group);filtersAtConnect.push(Object.keys(this.filterOptions).filter(key=>this.filterOptions[key].selected));},disconnect(){},resetFilters(){this.filterOptions={quick:{selected:false,filter:{value:''}}};},refreshFilters(){},commandFinishEverything(){finishes++;return rx.of({commandType:'terminate',testIds:['1']});}};
+ const tsm={checked:[],getGotoReopenLimit:()=>10,testCommandGoto(selection,time,targets){gotos.push({selection,time,targets});return rx.of(true);},sessions$:new rx.BehaviorSubject([]),sessionsStats$:new rx.BehaviorSubject(empty()),checkedStats$:new rx.BehaviorSubject(empty()),commandResponses$:new rx.Subject(),checkingOptions:{enableAutoCheckAll},filterOptions:{},connect(group){connected.push(group);filtersAtConnect.push(Object.keys(this.filterOptions).filter(key=>this.filterOptions[key].selected));},disconnect(){},resetFilters(){this.filterOptions={quick:{selected:false,filter:{value:''}}};},refreshFilters(){},commandFinishEverything(){finishes++;return rx.of({commandType:'terminate',testIds:['1']});}};
  const filterDialog=new rx.Subject(),filterOpen=[];let filterCloses=0;const filterOverlay={open:(component,config)=>{filterOpen.push(config);return {afterClosed:()=>filterDialog,close:()=>{filterCloses++;}};}};
  const cts={getCustomText:()=>null};bindings.set(shared.CustomtextService,cts);
  bindings.set(token('MatDialog'),{open:()=>({afterClosed:()=>confirmations,close:()=>{finishCloses++;}})});const messages=new MessageService();
@@ -210,6 +210,42 @@ test('profiles cancel out-of-order work, replace filters and return to defaults 
 });
 test('a profile failure leaves the group disconnected and a later route can recover',()=>{
  const f=componentFixture();f.params.next({'group-name':'A','profile-id':'bad'});f.profiles.get('bad').error(Error('Owned failure'));assert.deepEqual(f.connected,[]);assert.equal(f.component.messages.at(-1).level,'error');f.params.next({'group-name':'B'});assert.deepEqual(f.connected,['B']);f.component.ngOnDestroy();
+});
+test('an empty statistics update while a profile loads leaves manual selection hidden',()=>{
+ const f=componentFixture(false);
+ try{
+  assert.equal(f.component.displayOptions.manualChecking,false);
+  f.params.next({'group-name':'A','profile-id':'delayed'});
+  const empty=f.tsm.sessionsStats$.value;
+  f.tsm.sessionsStats$.next(empty);
+  assert.equal(f.component.displayOptions.manualChecking,false);
+  assert.deepEqual(f.connected,[]);
+
+  f.profiles.get('delayed').next(profile());
+  assert.deepEqual(f.connected,['A']);
+  f.tsm.checkingOptions.enableAutoCheckAll=true;
+  f.tsm.sessionsStats$.next({...empty,numberOfSessions:1,differentBooklets:1,differentBookletSpecies:1});
+  assert.equal(f.component.displayOptions.manualChecking,false);
+ }finally{f.component.ngOnDestroy();}
+});
+test('multiple booklet species expose manual selection until the monitor is restarted',()=>{
+ const f=componentFixture();
+ try{
+  f.params.next({'group-name':'A'});
+  const empty=f.tsm.sessionsStats$.value;
+  f.tsm.checkingOptions.enableAutoCheckAll=false;
+  f.tsm.sessionsStats$.next({...empty,numberOfSessions:2,differentBooklets:2,differentBookletSpecies:2});
+  assert.equal(f.component.displayOptions.manualChecking,true);
+  assert.equal(f.component.displayOptions.highlightSpecies,true);
+
+  f.tsm.checkingOptions.enableAutoCheckAll=true;
+  f.tsm.sessionsStats$.next({...empty,numberOfSessions:1,differentBooklets:1,differentBookletSpecies:1});
+  assert.equal(f.component.displayOptions.manualChecking,true);
+  assert.equal(f.component.displayOptions.highlightSpecies,false);
+
+  f.params.next({'group-name':'A','profile-id':'next'});
+  assert.equal(f.component.displayOptions.manualChecking,false);
+ }finally{f.component.ngOnDestroy();}
 });
 test('an HTTP 200 profile requires a complete native payload before it can be applied',async()=>{
  const {backend,session}=transport();
