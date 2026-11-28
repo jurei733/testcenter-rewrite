@@ -1497,10 +1497,20 @@ test("Original 19 strict XSD intake validates imports and cannot be bypassed by 
       assert.ok(looseImport.body.importJob.diagnostics.some((item: { code: string }) => item.code === code),
         JSON.stringify(looseImport.body.importJob));
     }
-    const latin1Id = await uploadEncodedXml("latin1.xml", Buffer.from(
-      authoredXml("ASSEMBLED.LATIN1", "Grüße aus Köln"), "latin1"), ";charset=ISO-8859-1");
+    const cdataLabel = 'Grüße aus Köln <?xml version="1.0" encoding="ISO-8859-1"?>';
+    const cdata = "<![CDATA[" + cdataLabel + "]]>";
+    const latin1Xml = authoredXml("ASSEMBLED.LATIN1", cdata).replace(
+      "<Metadata>", "<!--" + "x".repeat(1100) + "--><Metadata>");
+    const latin1Id = await uploadEncodedXml("latin1.xml",
+      Buffer.from(latin1Xml, "latin1"), ";charset=ISO-8859-1");
+    const utf8Id = await uploadEncodedXml("utf8-content.xml",
+      Buffer.from(authoredXml("ASSEMBLED.UTF8", cdata)));
+    const longDeclaration = '<?xml version="1.0"' + " ".repeat(1100) + 'encoding="ISO-8859-1"?>';
+    const lateEncodingId = await uploadEncodedXml("late-declaration.xml",
+      Buffer.from(longDeclaration + authoredXml("ASSEMBLED.LATE", "Grüße aus Köln"), "latin1"));
     const assembled = await post(workspacePath + "/source-package-assemblies", {
-      fileName: "strict-encoding.zip", sourcePackageIds: [...malformedIds, latin1Id]
+      fileName: "strict-encoding.zip",
+      sourcePackageIds: [...malformedIds, latin1Id, utf8Id, lateEncodingId]
     });
     assert.equal(assembled.status, 201, JSON.stringify(assembled.body));
     assert.equal(assembled.body.importJob.status, "completed", JSON.stringify(assembled.body));
@@ -1510,13 +1520,22 @@ test("Original 19 strict XSD intake validates imports and cannot be bypassed by 
     }
     const assemblyChecks = await requestJsonAt<any>(isolated.baseUrl, workspacePath + "/system-checks");
     assert.equal(assemblyChecks.status, 200);
-    assert.equal(assemblyChecks.body.items.find((row: { checkId: string }) =>
-      row.checkId === "ASSEMBLED.LATIN1")?.displayLabel, "Grüße aus Köln");
+    for (const [id, label] of [
+      ["ASSEMBLED.LATIN1", cdataLabel],
+      ["ASSEMBLED.UTF8", cdataLabel],
+      ["ASSEMBLED.LATE", "Grüße aus Köln"]
+    ]) {
+      assert.equal(assemblyChecks.body.items.find((row: { checkId: string }) =>
+        row.checkId === id)?.displayLabel, label);
+    }
     assert.ok(!assemblyChecks.body.items.some((row: { checkId: string }) => row.checkId.startsWith("BROKEN.")));
 
-    const mimeConflictId = await uploadEncodedXml("mime-conflict.xml", Buffer.concat([
-      utf8Bom, Buffer.from(authoredXml("BROKEN.MIME", "Incompatible media type"))
-    ]), ";charset=ISO-8859-1");
+    const misleadingComment = "<!--" + "x".repeat(1100) +
+      ' <?xml version="1.0" encoding="UTF-8"?> -->';
+    const conflictingXml = authoredXml("BROKEN.MIME", "Incompatible media type")
+      .replace("<Metadata>", misleadingComment + "<Metadata>");
+    const mimeConflictId = await uploadEncodedXml("mime-conflict.xml",
+      Buffer.concat([utf8Bom, Buffer.from(conflictingXml)]), ";charset=ISO-8859-1");
     const directMimeConflict = await post(workspacePath + "/import-jobs", {
       sourcePackageId: mimeConflictId
     });

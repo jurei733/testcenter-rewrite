@@ -2971,22 +2971,14 @@ const detectSourceTextByteEncoding = (
   return null;
 };
 
-const xmlEncodingPattern = /<\?xml\b[^>]*\bencoding\s*=\s*["']\s*([^"'\s]+)\s*["']/i;
+const xmlEncodingPattern = /\bencoding\s*=\s*["']\s*([^"'\s]+)\s*["']/i;
 
 const normalizeSourceTextEncodingName = (value: string): string =>
   value.toLowerCase().replace(/_/g, "-");
 
-const readLeadingXmlEncoding = (sourceDocument: string): string | null =>
+const readDeclaredXmlEncoding = (sourceDocument: string): string | null =>
   sourceDocument.match(/^<\?xml[ \t\r\n][\t\r\n\x20-\x7e]*?\?>/)?.[0]
     ?.match(xmlEncodingPattern)?.[1] ?? null;
-
-const readDeclaredXmlEncoding = (sourceDocument: string): string | null => {
-  const encoding = sourceDocument.match(xmlEncodingPattern)?.[1];
-  if (!encoding) return null;
-  return getIso2022XmlEncoding(normalizeSourceTextEncodingName(encoding))
-    ? readLeadingXmlEncoding(sourceDocument)
-    : encoding;
-};
 
 const decodeUtf32Bytes = (
   bytes: Buffer,
@@ -3331,26 +3323,23 @@ const decodeSourceTextBytes = (bytes: Buffer, mediaType?: string): string => {
     }
   }
 
-  const declarationProbe = bytes.subarray(0, 1024).toString("latin1");
-  if (declarationProbe.startsWith("<?xml")) {
-    // These stateful encodings are enabled by an ASCII XML declaration only.
-    const declarationEnd = bytes.indexOf("?>", 5);
-    const leadingEncoding = declarationEnd !== -1
-      ? readLeadingXmlEncoding(bytes.toString("latin1", 0, declarationEnd + 2))
-      : null;
-    const iso2022Encoding = leadingEncoding && getIso2022XmlEncoding(
-      normalizeSourceTextEncodingName(leadingEncoding)
-    );
-    if (iso2022Encoding) {
-      return decodeIso2022XmlBytes(bytes, iso2022Encoding) ?? bytes.toString("utf8");
-    }
+  // Text in a comment or CDATA cannot declare the document's encoding.
+  const declarationEnd = bytes.toString("latin1", 0, 5) === "<?xml"
+    ? bytes.indexOf("?>", 5)
+    : -1;
+  const declaredXmlEncoding = declarationEnd === -1
+    ? null
+    : readDeclaredXmlEncoding(bytes.toString("latin1", 0, declarationEnd + 2));
+  const iso2022Encoding = declaredXmlEncoding && getIso2022XmlEncoding(
+    normalizeSourceTextEncodingName(declaredXmlEncoding)
+  );
+  if (iso2022Encoding) {
+    return decodeIso2022XmlBytes(bytes, iso2022Encoding) ?? bytes.toString("utf8");
   }
-  const declaredXmlEncoding = readDeclaredXmlEncoding(declarationProbe);
   const declaredEncoding = declaredXmlEncoding ??
     readSourceTextMimeCharset(mediaType);
   if (declaredEncoding &&
-      (!isUtf7XmlEncoding(normalizeSourceTextEncodingName(declaredEncoding)) ||
-       (declaredXmlEncoding && /^\s*<\?xml\b/i.test(declarationProbe)))) {
+      (declaredXmlEncoding || !isUtf7XmlEncoding(normalizeSourceTextEncodingName(declaredEncoding)))) {
     const decodedSourceDocument = decodeSourceTextBytesWithDeclaredEncoding(
       bytes,
       declaredEncoding
@@ -9294,8 +9283,9 @@ const validateXmlEncoding = (
   mediaType?: string
 ): ImportJobDiagnostic[] => {
   const detectedEncoding = detectSourceTextByteEncoding(bytes)?.encoding;
+  const declaredXmlEncoding = readDeclaredXmlEncoding(decodedSourceDocument);
   const declaredEncoding =
-    readDeclaredXmlEncoding(decodedSourceDocument) ??
+    declaredXmlEncoding ??
     readSourceTextMimeCharset(mediaType) ??
     null;
   if (!declaredEncoding) {
@@ -9311,11 +9301,8 @@ const validateXmlEncoding = (
 
   const normalizedEncoding = normalizeSourceTextEncodingName(declaredEncoding);
   if (!isSupportedSourceTextEncoding(declaredEncoding) ||
-      (getIso2022XmlEncoding(normalizedEncoding) &&
-       readLeadingXmlEncoding(decodedSourceDocument) !== declaredEncoding) ||
-      (isUtf7XmlEncoding(normalizedEncoding) &&
-       (!readDeclaredXmlEncoding(decodedSourceDocument) ||
-        !/^\s*<\?xml\b/i.test(decodedSourceDocument)))) {
+      (!declaredXmlEncoding &&
+       (getIso2022XmlEncoding(normalizedEncoding) || isUtf7XmlEncoding(normalizedEncoding)))) {
     return [
       createImportDiagnostic(
         "source_document_xml_encoding_unsupported",
