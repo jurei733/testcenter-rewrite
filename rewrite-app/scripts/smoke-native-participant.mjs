@@ -99,7 +99,7 @@ await upload('booklet.xml',xml('Booklet','<Metadata><Id>OWNED.BROWSER</Id><Label
 // The startup recovery probe must capture a staged write before closing its
 // only actor page. Give that fixture time to arm the worker gate between ticks.
 await upload('startup-booklet.xml',xml('Booklet','<Metadata><Id>OWNED.STARTUP.BOOK</Id><Label>Owned Native Startup Booklet</Label></Metadata><BookletConfig><Config key="test_state_buffer_time">30000</Config></BookletConfig><Units><Unit id="OWNED.UNIT" label="Owned Unit"/></Units>'));
-await upload('other-booklet.xml',xml('Booklet','<Metadata><Id>OWNED.OTHER</Id><Label>Owned Other Booklet</Label></Metadata><BookletConfig><Config key="toolbar_show_time_left">TRUE</Config><Config key="header_hidden">TRUE</Config></BookletConfig><Units><Testlet id="OWNED.FIRST" label="Owned First Block"><Restrictions><TimeMax minutes="10"/></Restrictions><Unit id="OWNED.UNIT" label="Owned Other Unit"/></Testlet><Testlet id="OWNED.LAST" label="Owned Last Block"><Restrictions><TimeMax minutes="10"/></Restrictions><Unit id="OWNED.UNIT" alias="OWNED.OTHER.SECOND" label="Owned Other Second Unit"/></Testlet></Units>'));
+await upload('other-booklet.xml',xml('Booklet','<Metadata><Id>OWNED.OTHER</Id><Label>Owned Other Booklet</Label></Metadata><BookletConfig><Config key="toolbar_show_time_left">TRUE</Config><Config key="toolbar_show_unit_list">TRUE</Config><Config key="header_hidden">TRUE</Config></BookletConfig><Units><Testlet id="OWNED.FIRST" label="Owned First Block"><Restrictions><TimeMax minutes="10"/></Restrictions><Unit id="OWNED.UNIT" label="Owned Other Unit"/></Testlet><Testlet id="OWNED.LAST" label="Owned Last Block"><Restrictions><TimeMax minutes="10"/></Restrictions><Unit id="OWNED.UNIT" alias="OWNED.OTHER.SECOND" label="Owned Other Second Unit"/></Testlet></Units>'));
 const scrollBooklets=Array.from({length:16},(_,i)=>'OWNED.SCROLL.'+String(i+1).padStart(2,'0'));
 for(const id of scrollBooklets)await upload(id+'.xml',xml('Booklet',`<Metadata><Id>${id}</Id><Label>Owned Scroll Booklet ${id}</Label></Metadata><Units><Unit id="OWNED.UNIT" label="Owned Scroll Unit"/></Units>`));
 const scrollProfiles=scrollBooklets.map((_,i)=>'scroll'+(i+1));
@@ -297,6 +297,22 @@ try{
  await page.waitForURL(/\/native-test\/9007199254740995\/u\/2(?:\?|$)/);await input.waitFor();await page.frameLocator('iframe').locator('body[data-started=true]').waitFor();assert.equal(await input.inputValue(),'');
  const timer=page.locator('[data-cy=time-value]');await timer.waitFor();assert.match(await timer.innerText(),/Verbleibende Zeit: (?:4|5):[0-5]\d/);
  mark('real-native-goto-ack-opens-the-closed-target-block-with-the-authored-five-minute-reset');
+ const desktopViewport = page.viewportSize();
+ await page.setViewportSize({ width: 390, height: 844 });
+ try {
+   await page.evaluate(() => document.fonts.ready);
+   const mobileToolbar = await page.locator('[data-cy=unit-screenheader]').evaluate(header => {
+     const timer = header.querySelector('[data-cy=time-value]').getBoundingClientRect();
+     const menu = header.querySelector('[data-cy=unit-menu]');
+     const {left, right, top, height} = menu.getBoundingClientRect();
+     const fullyVisible = timer.left >= 0 && timer.right <= innerWidth && left >= 0 && right <= innerWidth;
+     return fullyVisible && [left + 3, right - 3].every(x => menu.contains(document.elementFromPoint(x, top + height / 2)));
+   });
+   assert.equal(mobileToolbar, true, 'The timer and progress button fit the mobile toolbar and both edges accept a pointer.');
+ } finally {
+   await page.setViewportSize(desktopViewport);
+ }
+ mark('timed-native-progress-control-fits-and-is-hittable-on-mobile');
  const saveGoto=page.waitForResponse(r=>/\/test\/9007199254740995\/unit\/OWNED.OTHER.SECOND\/response$/.test(new URL(r.url()).pathname)&&r.request().method()==='PUT'&&r.status()===201);await input.fill('Owned timed goto answer Ω');await saveGoto;
  const firstAnswer=await (await nativeOther('GET','/test/9007199254740995/unit/OWNED.UNIT/alias/OWNED.UNIT')).json();assert.equal(firstAnswer.dataParts.owned,'Same actor other run Ω');
  await page.reload();await page.waitForURL(/\/native-test\/9007199254740995\/u\/2(?:\?|$)/);await input.waitFor();await page.frameLocator('iframe').locator('body[data-started=true]').waitFor();assert.equal(await input.inputValue(),'Owned timed goto answer Ω');await timer.waitFor();assert.match(await timer.innerText(),/Verbleibende Zeit: (?:4|5):[0-5]\d/);

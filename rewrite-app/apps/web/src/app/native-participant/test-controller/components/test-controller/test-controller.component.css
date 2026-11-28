@@ -50,6 +50,27 @@
   margin-right: 20px;
 }
 
+.toolbar-header:has(.toolbar-timer) .toolbar-right {
+  flex-wrap: wrap;
+}
+
+@media (max-width: 600px) {
+  .toolbar-header:has(.toolbar-timer) {
+    flex-wrap: wrap;
+    padding-block: 4px;
+  }
+
+  .toolbar-header:has(.toolbar-timer) .toolbar-right {
+    flex: 1 1 100%;
+    column-gap: 12px;
+  }
+
+  .toolbar-header .toolbar-right .toolbar-timer {
+    flex: 1 0 7rem;
+    margin-right: 0;
+  }
+}
+
 .mat-drawer-container {
   flex: 1;
 }
