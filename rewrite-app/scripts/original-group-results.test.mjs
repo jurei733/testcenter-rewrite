@@ -372,7 +372,7 @@ for (const kind of kinds) test(`${kind}: Original result groups use frozen label
       assert.deepEqual((await readOverview()).find(row => row.groupKey === survivor.groupKey), survivor);
     });
 
-    await t.test('workspace matrix projects a native Unit once even when a canonical answer also exists', async () => {
+    await t.test('workspace matrix and detailed responses map a native alias to the booklet Unit once', async () => {
       const workspaceRead = services.workspaceAdminRead;
       const matrixScope = {...scope, loginKey: 'canonical-extension', unitKey: 'A2'};
       const matrix = async answerState =>
@@ -382,7 +382,7 @@ for (const kind of kinds) test(`${kind}: Original result groups use frozen label
       const run = await repository.getTestRunById(missing.testRunId);
       const nativeUnit = {
         ...ids, contentReleaseId: release, testRunId: run.testRunId,
-        participantSessionId: run.participantSessionId, unitName: 'A2', originalUnitId: 'ORIGINAL.A2',
+        participantSessionId: run.participantSessionId, unitName: 'a2', originalUnitId: 'ORIGINAL.A2',
         stateInitialized: true, state: {}, stateClocks: {},
         parts: [
           {id: 'left', content: privateResponse, ts: Date.parse(stamp(16)), responseType: 'iqb@1.0'},
@@ -391,9 +391,15 @@ for (const kind of kinds) test(`${kind}: Original result groups use frozen label
       };
       const restoreNative = () => repository.mutateOriginalUnit(nativeUnit, () => ({unit: nativeUnit, logs: []}));
       await restoreNative();
-      const details = await workspaceRead.listDetailedResponses({...scope, testRunId: run.testRunId, unitKey: nativeUnit.unitName});
+      const details = await workspaceRead.listDetailedResponses({...scope, testRunId: run.testRunId, unitKey: missing.unitKey});
       assert.equal(details.length, 1);
       const [detail] = details;
+      assert.equal(detail.unitKey, 'A2');
+      const unfiltered = () => workspaceRead.listDetailedResponses({...scope, testRunId: run.testRunId});
+      const projectTarget = rows => rows.filter(row => row.unitKey.toUpperCase() === 'A2');
+      assert.deepEqual(projectTarget(await unfiltered()), details);
+      assert.deepEqual(await workspaceRead.listDetailedResponses({...scope, testRunId: run.testRunId, unitKey: 'a2'}),
+        [{...detail, unitKey: 'a2'}]);
       const answer = {...missing, answered: true, responseLength: detail.responseLength};
       assert.deepEqual(await matrix('answered'), [answer]);
       assert.deepEqual(await matrix('missing'), []);
@@ -403,6 +409,8 @@ for (const kind of kinds) test(`${kind}: Original result groups use frozen label
       assert.deepEqual(await matrix('answered'), [{...answer, responseLength: canonicalResponse.length}]);
       await restoreNative();
       assert.deepEqual(await matrix('answered'), [answer]);
+      const overlapped = projectTarget(await unfiltered());
+      assert.deepEqual(overlapped.map(({unitKey, response}) => ({unitKey, response})), [{unitKey: 'A2', response: detail.response}]);
       const csv = await workspaceRead.exportStudyMonitorParticipantMatrixCsv({...matrixScope, answerState: 'answered'});
       assert.equal(csv.trimEnd().split('\n').length, 2);
       assert.ok(csv.includes(`"true","${detail.responseLength}"`));

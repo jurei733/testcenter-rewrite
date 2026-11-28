@@ -7628,6 +7628,7 @@ const mergeNativeUnitResponses = async (
   repository: FirstSliceRepository,
   { tenantId, workspaceId }: Workspace,
   selectedRuns: ReadonlyMap<string, WorkspaceResponseRun>,
+  resolveBooklet: (run: TestRun) => ContentReleaseBookletEntry | undefined | Promise<ContentReleaseBookletEntry | undefined>,
   unitKeyFilter?: string
 ): Promise<void> => {
   if (!selectedRuns.size) {
@@ -7650,9 +7651,21 @@ const mergeNativeUnitResponses = async (
       continue;
     }
     const { responses } = entry;
-    const unitKey = responses.has(unit.unitName)
+    const storedResponseKey = responses.has(unit.unitName)
       ? unit.unitName
       : [...responses.keys()].find(key => sameOriginalTestName(key, unit.unitName)) ?? unit.unitName;
+    const booklet = await resolveBooklet(entry.run);
+    const matchingUnitKeys = booklet?.unitEntries
+      .map(entry => entry.unitKey)
+      .filter(key => sameOriginalTestName(key, unit.unitName)) ?? [];
+    const expectedUnitKey = matchingUnitKeys.includes(unit.unitName)
+      ? unit.unitName
+      : matchingUnitKeys.length === 1 ? matchingUnitKeys[0]! : storedResponseKey;
+    // Retain explicit reads by the old spelling unless it identifies a separate booklet Unit.
+    const legacyAlias = expectedUnitKey !== storedResponseKey && !matchingUnitKeys.includes(storedResponseKey)
+      ? storedResponseKey
+      : undefined;
+    const unitKey = unitKeyFilter && unitKeyFilter === legacyAlias ? legacyAlias : expectedUnitKey;
     if (unitKeyFilter && unitKey !== unitKeyFilter) {
       continue;
     }
@@ -7661,6 +7674,9 @@ const mergeNativeUnitResponses = async (
       throw new FirstSliceError(409, "original_unit_ambiguous", "The stored Unit identity is ambiguous.");
     }
     projectedNativeKeys.add(nativeKey);
+    if (legacyAlias && legacyAlias !== unitKey) {
+      responses.delete(legacyAlias);
+    }
     responses.set(unitKey, serializeVeronaUnitResponse({
       unitState: {
         dataParts: Object.fromEntries(unit.parts.map(part => [part.id, part.content])),
@@ -7673,7 +7689,8 @@ const mergeNativeUnitResponses = async (
 const listDetailedResponsesForWorkspace = async (
   repository: FirstSliceRepository,
   workspace: Workspace,
-  input: DetailedResponseFilters & { tenantKey: string; workspaceKey: string }
+  input: DetailedResponseFilters & { tenantKey: string; workspaceKey: string },
+  projectRelease: (release: ContentRelease) => Promise<ContentRelease>
 ): Promise<WorkspaceDetailedResponse[]> => {
   const { tenantId, workspaceId } = workspace;
   const { tenantKey, workspaceKey } = input;
@@ -7723,7 +7740,28 @@ const listDetailedResponsesForWorkspace = async (
       responses: new Map(Object.entries(run.unitResponses))
     }] as const];
   }));
-  await mergeNativeUnitResponses(repository, workspace, selectedRuns, filters.unitKey);
+  const releases = new Map<string, Promise<ContentRelease | null>>();
+  const resolveBooklet = async (run: TestRun) => {
+    let release = releases.get(run.contentReleaseId);
+    if (!release) {
+      release = repository.getContentReleaseById(run.contentReleaseId).then(async stored => {
+        if (!stored || stored.tenantId !== tenantId || stored.workspaceId !== workspaceId) {
+          return null;
+        }
+        try {
+          return await projectRelease(stored);
+        } catch (error) {
+          if (error instanceof FirstSliceError && error.errorCode === "workspace_file_runtime_unavailable") {
+            return stored;
+          }
+          throw error;
+        }
+      });
+      releases.set(run.contentReleaseId, release);
+    }
+    return (await release)?.runtimeSnapshot.bookletEntries.find(entry => entry.bookletKey === run.bookletKey);
+  };
+  await mergeNativeUnitResponses(repository, workspace, selectedRuns, resolveBooklet, filters.unitKey);
 
   const rows: WorkspaceDetailedResponse[] = [];
   for (const { run, loginKey, groupKey, rosterEntry, responses } of selectedRuns.values()) {
@@ -30492,7 +30530,12 @@ export const createFirstSliceServices = (
             });
           }
         }
-        await mergeNativeUnitResponses(repository, workspace, responseRuns);
+        const releasesById = new Map(contentReleases.map(release => [release.contentReleaseId, release]));
+        await mergeNativeUnitResponses(repository, workspace, responseRuns, run => {
+          const matchesBooklet = (booklet: ContentReleaseBookletEntry) => booklet.bookletKey === run.bookletKey;
+          return releasesById.get(run.contentReleaseId)?.runtimeSnapshot.bookletEntries.find(matchesBooklet) ??
+            contentReleases.flatMap(release => release.runtimeSnapshot.bookletEntries).find(matchesBooklet);
+        });
 
         const matrix = buildStudyMonitorParticipantMatrix({
           latestRunsBySessionId,
@@ -31835,7 +31878,7 @@ export const createFirstSliceServices = (
       },
       async listDetailedResponses(input) {
         const workspace = await requireWorkspace(repository, input.tenantKey, input.workspaceKey);
-        const rows = await listDetailedResponsesForWorkspace(repository, workspace, input);
+        const rows = await listDetailedResponsesForWorkspace(repository, workspace, input, workspaceFiles.projectRelease);
         await input.verifyCurrentAccess?.({ tenantId: workspace.tenantId, workspaceId: workspace.workspaceId });
         return rows;
       },
@@ -31880,7 +31923,7 @@ export const createFirstSliceServices = (
           ...input,
           limit: input.limit ?? 50_000,
           limitMaximum: 50_000
-        });
+        }, workspaceFiles.projectRelease);
         const csv = formatResponseCsv(rows);
         await input.verifyCurrentAccess?.({ tenantId: workspace.tenantId, workspaceId: workspace.workspaceId });
         return csv;
