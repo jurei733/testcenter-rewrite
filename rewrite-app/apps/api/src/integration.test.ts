@@ -979,7 +979,7 @@ test("native public system config projects bootstrap settings and safe notice HT
       appTitle: "Owned display", themeName: "Sekundar", privacyNotice: "<p>Privacy</p>",
       accessibilityNotice: "<p>Access</p>", legalNoticeHtml:
         '<p>Legal &amp; <strong>details</strong> <a href="mailto:privacy@example.test">contact</a> <a>bad link</a></p>',
-      globalWarningText: "Owned maintenance", globalWarningExpiredDay: "2050-06-12",
+      globalWarningText: "Owned maintenance", globalWarningExpiredDay: "2050-06-12T00:00:00",
       globalWarningExpiredHour: "19"
     });
     assert.doesNotMatch(JSON.stringify(current.body), /currentKeyId|proof-secret|updatedByAdminUserId|assetAssignments/);
@@ -1101,12 +1101,13 @@ test("native Root system config patches are scoped, authorized and atomic", asyn
       privacyNotice: "<p>Privacy</p>", accessibilityNotice: "<p>Access</p>", globalWarningText: "Notice",
       globalWarningExpiredDay: "2050-06-12", globalWarningExpiredHour: "19"
     };
+    const projectedApp = {...app, globalWarningExpiredDay: "2050-06-12T00:00:00"};
     const texts = {login_subtitle: "Owned text", gm_headline: "Owned monitor", owned_extra: "Novel key"};
 
     for (const [index, path] of paths.entries()) {
       for (const prefix of ["", "/api"]) {
         const route = prefix + path;
-        const body = index === 0 ? app : texts;
+        const body = index === 0 ? projectedApp : texts;
         for (const [token, expected] of [[undefined, 401], [nonRoot.token, 403], [previousLogin.token, 403]] as const) {
           const response = await send(route, "PATCH", token, body);
           assert.equal(response.status, expected);
@@ -1126,15 +1127,21 @@ test("native Root system config patches are scoped, authorized and atomic", asyn
 
     await expectEmptySuccess(send(paths[0], "PATCH", root.token, app));
     assert.equal(await audit(), 1);
-    assert.deepEqual(await nativeSettings(), {appConfig: app, customTexts: {}});
+    assert.equal((await settings()).globalWarningExpiresAt, "2050-06-12T17:00:00.000Z");
+    assert.deepEqual(await nativeSettings(), {appConfig: projectedApp, customTexts: {}});
     await expectEmptySuccess(send("/api" + paths[1], "PATCH", root.token, texts));
     assert.equal(await audit(), 2);
-    assert.deepEqual(await nativeSettings(), {appConfig: app, customTexts: texts});
+    assert.deepEqual(await nativeSettings(), {appConfig: projectedApp, customTexts: texts});
 
     for (const [path, payload] of [
       [paths[0], {appTitle: "Should not persist", themeName: "Unknown"}],
       [paths[0], {appTitle: "Should not persist", customTexts: {login_subtitle: "Wrong category"}}],
       [paths[0], {globalWarningText: "Should not persist", globalWarningExpiredDay: "2050-02-30"}],
+      [paths[0], {globalWarningText: "Should not persist", globalWarningExpiredDay: "2050-02-30T00:00:00"}],
+      [paths[0], {globalWarningText: "Should not persist", globalWarningExpiredDay: "2050-06-14T00:00:01"}],
+      [paths[0], {globalWarningText: "Should not persist", globalWarningExpiredDay: "2050-06-14T00:00:00.000"}],
+      [paths[0], {globalWarningText: "Should not persist", globalWarningExpiredDay: "2050-03-27T00:00:00", globalWarningExpiredHour: "02"}],
+      [paths[0], {globalWarningText: "Should not persist", globalWarningExpiredDay: "2050-06-14T00:00:00", globalWarningExpiredHour: "24"}],
       [paths[1], {login_subtitle: "Should not persist", gm_headline: null}]
     ] as const) {
       const previous = await settings();
@@ -1156,7 +1163,7 @@ test("native Root system config patches are scoped, authorized and atomic", asyn
     ]);
     assert.equal(await audit(), 6);
     assert.deepEqual(await nativeSettings(), {
-      appConfig: {...app, globalWarningExpiredDay: "2050-06-14", globalWarningExpiredHour: "21"},
+      appConfig: {...app, globalWarningExpiredDay: "2050-06-14T00:00:00", globalWarningExpiredHour: "21"},
       customTexts: {...texts, login_subtitle: "", gm_headline: "Concurrent text"}
     });
     const updated = await settings();
@@ -1171,6 +1178,28 @@ test("native Root system config patches are scoped, authorized and atomic", asyn
     assert.deepEqual((await nativeSettings()).appConfig, {
       ...app, globalWarningExpiredDay: "", globalWarningExpiredHour: ""
     });
+
+    await expectEmptySuccess(send(paths[0], "PATCH", root.token, {globalWarningExpiredDay: "2050-06-21T00:00:00"}));
+    assert.equal((await settings()).globalWarningExpiresAt, "2050-06-20T22:00:00.000Z");
+
+    // Berlin's repeated hour contains two instants with the same native projection.
+    const exactExpiry = "2050-10-30T00:37:42.123Z";
+    const modernUpdate = await requestJsonAt(baseUrl, productionApiRoutes.admin.updateApplicationSettings, {
+      method: "PATCH",
+      headers: {authorization: `Bearer ${root.token}`},
+      body: {...await settings(), globalWarningExpiresAt: exactExpiry}
+    });
+    assert.equal(modernUpdate.status, 200);
+    const {appConfig: echoedApp} = await nativeSettings();
+    assert.equal(echoedApp.globalWarningExpiredDay, "2050-10-30T00:00:00");
+    assert.equal(echoedApp.globalWarningExpiredHour, "02");
+    await expectEmptySuccess(send("/api" + paths[0], "PATCH", root.token, {...echoedApp, appTitle: "Native echo"}));
+    const echoedSettings = await settings();
+    assert.equal(echoedSettings.appTitle, "Native echo");
+    assert.equal(echoedSettings.globalWarningExpiresAt, exactExpiry);
+    await expectEmptySuccess(send(paths[0], "PATCH", root.token, {...echoedApp, globalWarningExpiredHour: "03"}));
+    assert.equal((await settings()).globalWarningExpiresAt, "2050-10-30T02:00:00.000Z");
+    assert.equal(await audit(), 11);
   } finally {
     await closeServer(isolated.server);
   }

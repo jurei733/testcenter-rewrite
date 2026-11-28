@@ -71,7 +71,11 @@ function warningExpiration(expiresAt: string | null, timeZone: string): {day: st
     timeZone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", hourCycle: "h23"
   }).formatToParts(expiry);
   const part = (type: Intl.DateTimeFormatPartTypes) => fields.find(field => field.type === type)!.value;
-  return { day: `${part("year")}-${part("month")}-${part("day")}`, hour: part("hour") };
+  const year = part("year").padStart(4, "0");
+  const day = `${year}-${part("month")}-${part("day")}`;
+  // Original parses a bare date as UTC and applies the warning hour in browser-local time.
+  // Its datepicker supports the zone-less ISO form for four-digit years.
+  return { day: year.length === 4 ? `${day}T00:00:00` : day, hour: part("hour") };
 }
 
 const nativeProtectionScope = {admin: "admin", participant: "login", second_code: "person"} as const;

@@ -1053,11 +1053,18 @@ one settings update and one audit event together.
 The app route accepts `appTitle`, `themeName`, `legalNoticeHtml`,
 `privacyNotice`, `accessibilityNotice`, `globalWarningText`,
 `globalWarningExpiredDay` and `globalWarningExpiredHour`. A warning day may
-be a calendar date (`YYYY-MM-DD`) or the UTC ISO timestamp sent by the Original
-datepicker. Rewrite interprets the latter in `FIRST_SLICE_PARTICIPANT_TIME_ZONE`.
-A day without a prior or supplied hour starts at local midnight. An empty or
-null day clears expiration; an hour by itself needs a stored day. The public
-config represents expiration as a local day and hour.
+be a calendar date (`YYYY-MM-DD`), a zone-less local midnight
+(`YYYY-MM-DDT00:00:00`), or the UTC ISO timestamp sent by the Original
+datepicker. Rewrite resolves dates and hours in
+`FIRST_SLICE_PARTICIPANT_TIME_ZONE`. A day without a prior or supplied hour
+starts at local midnight. An empty or null day clears expiration. An hour
+by itself needs a stored day.
+
+For four-digit years, the public config projects the configured calendar day
+as local midnight and provides the hour separately. Sending that pair back
+unchanged preserves the exact stored expiration. Original browsers apply the
+hour in their own local time zone, so they can display the same date and hour
+and expire the warning at different instants.
 
 The custom-text route merges string overrides and uses the existing key and
 size validation. Empty strings are stored as overrides. The Original database

@@ -5868,9 +5868,15 @@ function nativeWarningExpiration(
   if (day === "" || day === null) return null;
 
   let date = previousParts?.slice(0, 3);
+  const wallHour = hour === undefined ? previousParts?.[3] ?? 0 : Number(hour ?? "");
   if (typeof day === "string") {
-    if (/^\d{4}-\d{2}-\d{2}$/u.test(day)) {
-      date = day.split("-").map(Number);
+    const localDay = /^(\d{4}-\d{2}-\d{2})(T00:00:00)?$/u.exec(day);
+    if (localDay) {
+      date = localDay[1]!.split("-").map(Number);
+      // Echoing the native projection must keep the exact stored instant, including
+      // sub-hour precision and the chosen instant in a repeated DST hour.
+      if (localDay[2] && previousParts?.[3] === wallHour &&
+          date.every((part, index) => part === previousParts[index])) return undefined;
     } else {
       // Angular's native datepicker serializes a Date as a UTC ISO timestamp.
       const timestamp = new Date(day);
@@ -5884,7 +5890,6 @@ function nativeWarningExpiration(
     if (hour) throw invalid();
     return null;
   }
-  const wallHour = hour === undefined ? previousParts?.[3] ?? 0 : Number(hour ?? "");
   const expiration = localDateTimeToIso([date[0]!, date[1]!, date[2]!, wallHour, 0, 0], timeZone);
   if (!expiration) throw invalid();
   return expiration;
