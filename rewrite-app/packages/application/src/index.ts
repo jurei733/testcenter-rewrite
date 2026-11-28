@@ -23277,6 +23277,36 @@ const getLatestTestRunByParticipantSessionId = (
   return latestBySessionId;
 };
 
+const projectStudyMonitorResponseRuns = async (
+  repository: FirstSliceRepository,
+  workspace: Workspace,
+  sessions: ParticipantSession[],
+  testRuns: Iterable<TestRun>,
+  contentReleases: ContentRelease[]
+): Promise<Map<string, WorkspaceResponseRun>> => {
+  const sessionsById = new Map(sessions.map(person => [person.participantSessionId, person]));
+  const responseRuns = new Map<string, WorkspaceResponseRun>();
+  for (const run of testRuns) {
+    const person = sessionsById.get(run.participantSessionId);
+    if (person) {
+      responseRuns.set(run.testRunId, { run, person, responses: new Map(Object.entries(run.unitResponses)) });
+    }
+  }
+
+  const releasesById = new Map(contentReleases.map(release => [release.contentReleaseId, release]));
+  const bookletsByKey = new Map<string, ContentReleaseBookletEntry>();
+  for (const release of contentReleases) {
+    for (const booklet of release.runtimeSnapshot.bookletEntries) {
+      if (!bookletsByKey.has(booklet.bookletKey)) bookletsByKey.set(booklet.bookletKey, booklet);
+    }
+  }
+  await mergeNativeUnitResponses(repository, workspace, responseRuns, run =>
+    releasesById.get(run.contentReleaseId)?.runtimeSnapshot.bookletEntries.find(booklet =>
+      booklet.bookletKey === run.bookletKey) ?? bookletsByKey.get(run.bookletKey)
+  );
+  return responseRuns;
+};
+
 const scopeStudyMonitorDataToMonitorableModes = (input: {
   participantSessions: ParticipantSession[];
   participantRosterEntries: ParticipantRosterEntry[];
@@ -23938,7 +23968,7 @@ const buildStudyMonitorParticipantMatrix = (input: {
   latestRunsBySessionId: ReadonlyMap<string, TestRun>;
   contentReleases: ContentRelease[];
   reviews: WorkspaceReview[];
-  responseRuns?: ReadonlyMap<string, WorkspaceResponseRun>;
+  responseRuns: ReadonlyMap<string, WorkspaceResponseRun>;
 }): WorkspaceStudyMonitorParticipantMatrix => {
   const rosterEntriesByLoginKey = new Map(
     input.participantRosterEntries.map(rosterEntry => [
@@ -23993,7 +24023,7 @@ const buildStudyMonitorParticipantMatrix = (input: {
       ? resolveVisibleBookletUnits(inputRow.booklet ?? undefined, inputRow.testRun)
       : inputRow.booklet?.unitEntries ?? [];
     const responses = inputRow.testRun
-      ? input.responseRuns?.get(inputRow.testRun.testRunId)?.responses ??
+      ? input.responseRuns.get(inputRow.testRun.testRunId)?.responses ??
         new Map(Object.entries(inputRow.testRun.unitResponses))
       : undefined;
     const unitEntries =
@@ -24119,17 +24149,21 @@ const buildStudyMonitorParticipantMatrix = (input: {
   };
 };
 
-const buildStudyMonitorParticipantDetail = (input: {
-  tenantKey: string;
-  workspaceKey: string;
-  loginKey: string;
-  generatedAt: string;
-  participantSessions: ParticipantSession[];
-  participantRosterEntries: ParticipantRosterEntry[];
-  testRuns: TestRun[];
-  contentReleases: ContentRelease[];
-  reviews: WorkspaceReview[];
-}): WorkspaceStudyMonitorParticipantDetail => {
+const buildStudyMonitorParticipantDetail = async (
+  repository: FirstSliceRepository,
+  workspace: Workspace,
+  input: {
+    tenantKey: string;
+    workspaceKey: string;
+    loginKey: string;
+    generatedAt: string;
+    participantSessions: ParticipantSession[];
+    participantRosterEntries: ParticipantRosterEntry[];
+    testRuns: TestRun[];
+    contentReleases: ContentRelease[];
+    reviews: WorkspaceReview[];
+  }
+): Promise<WorkspaceStudyMonitorParticipantDetail> => {
   const loginKey = input.loginKey.trim();
   const rosterEntry =
     input.participantRosterEntries.find(entry => entry.loginKey === loginKey) ??
@@ -24160,6 +24194,15 @@ const buildStudyMonitorParticipantDetail = (input: {
       participantSession
     ])
   );
+  const responseRuns = await projectStudyMonitorResponseRuns(
+    repository, workspace, sessions, testRuns, input.contentReleases
+  );
+  const runDetails = testRuns.map(testRun => ({
+    testRun,
+    participantSession: sessionsById.get(testRun.participantSessionId) ?? null,
+    responseCount: responseRuns.get(testRun.testRunId)?.responses.size ?? Object.keys(testRun.unitResponses).length,
+    reviewCount: reviews.filter(review => review.testRunId === testRun.testRunId).length
+  }));
   const matrix = buildStudyMonitorParticipantMatrix({
     tenantKey: input.tenantKey,
     workspaceKey: input.workspaceKey,
@@ -24167,6 +24210,7 @@ const buildStudyMonitorParticipantDetail = (input: {
     participantSessions: sessions,
     participantRosterEntries: rosterEntry ? [rosterEntry] : [],
     latestRunsBySessionId: getLatestTestRunByParticipantSessionId(testRuns),
+    responseRuns,
     contentReleases: input.contentReleases,
     reviews
   });
@@ -24194,21 +24238,11 @@ const buildStudyMonitorParticipantDetail = (input: {
     rosterEntry,
     participantSessionCount: sessions.length,
     testRunCount: testRuns.length,
-    responseCount: testRuns.reduce(
-      (total, testRun) => total + Object.keys(testRun.unitResponses).length,
-      0
-    ),
+    responseCount: runDetails.reduce((total, run) => total + run.responseCount, 0),
     reviewCount: reviews.length,
     latestActivityAt,
     sessions,
-    testRuns: testRuns.map(testRun => ({
-      testRun,
-      participantSession:
-        sessionsById.get(testRun.participantSessionId) ?? null,
-      responseCount: Object.keys(testRun.unitResponses).length,
-      reviewCount: reviews.filter(review => review.testRunId === testRun.testRunId)
-        .length
-    })),
+    testRuns: runDetails,
     unitRows: matrix.rows
   };
 };
@@ -30519,23 +30553,9 @@ export const createFirstSliceServices = (
         });
 
         const latestRunsBySessionId = getLatestTestRunByParticipantSessionId(studyMonitorData.testRuns);
-        const responseRuns = new Map<string, WorkspaceResponseRun>();
-        for (const person of studyMonitorData.participantSessions) {
-          const run = latestRunsBySessionId.get(person.participantSessionId);
-          if (run) {
-            responseRuns.set(run.testRunId, {
-              run,
-              person,
-              responses: new Map(Object.entries(run.unitResponses))
-            });
-          }
-        }
-        const releasesById = new Map(contentReleases.map(release => [release.contentReleaseId, release]));
-        await mergeNativeUnitResponses(repository, workspace, responseRuns, run => {
-          const matchesBooklet = (booklet: ContentReleaseBookletEntry) => booklet.bookletKey === run.bookletKey;
-          return releasesById.get(run.contentReleaseId)?.runtimeSnapshot.bookletEntries.find(matchesBooklet) ??
-            contentReleases.flatMap(release => release.runtimeSnapshot.bookletEntries).find(matchesBooklet);
-        });
+        const responseRuns = await projectStudyMonitorResponseRuns(
+          repository, workspace, studyMonitorData.participantSessions, latestRunsBySessionId.values(), contentReleases
+        );
 
         const matrix = buildStudyMonitorParticipantMatrix({
           latestRunsBySessionId,
@@ -30598,7 +30618,7 @@ export const createFirstSliceServices = (
           testRuns,
           reviews
         });
-        const detail = buildStudyMonitorParticipantDetail({
+        const detail = await buildStudyMonitorParticipantDetail(repository, workspace, {
           tenantKey: input.tenantKey,
           workspaceKey: input.workspaceKey,
           loginKey,

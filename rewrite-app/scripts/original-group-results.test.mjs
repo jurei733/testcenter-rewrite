@@ -377,6 +377,10 @@ for (const kind of kinds) test(`${kind}: Original result groups use frozen label
       const matrixScope = {...scope, loginKey: 'canonical-extension', unitKey: 'A2'};
       const matrix = async answerState =>
         (await workspaceRead.getStudyMonitorParticipantMatrix({...matrixScope, answerState})).rows;
+      const participant = () => workspaceRead.getStudyMonitorParticipantDetail({
+        ...scope, loginKey: matrixScope.loginKey
+      });
+      const before = await participant();
       const [missing] = await matrix('missing');
       assert.ok(missing?.testRunId);
       const run = await repository.getTestRunById(missing.testRunId);
@@ -403,12 +407,19 @@ for (const kind of kinds) test(`${kind}: Original result groups use frozen label
       const answer = {...missing, answered: true, responseLength: detail.responseLength};
       assert.deepEqual(await matrix('answered'), [answer]);
       assert.deepEqual(await matrix('missing'), []);
+      const withNativeAnswer = await participant();
+      assert.deepEqual(withNativeAnswer.unitRows.filter(row => row.unitKey === 'A2'), [answer]);
+      assert.equal(withNativeAnswer.responseCount, before.responseCount + 1);
+      assert.equal(withNativeAnswer.testRuns.find(entry => entry.testRun.testRunId === run.testRunId).responseCount,
+        before.testRuns.find(entry => entry.testRun.testRunId === run.testRunId).responseCount + 1);
 
       const canonicalResponse = 'An older canonical answer for A2';
       await repository.saveTestRun({...run, unitResponses: {...run.unitResponses, A2: canonicalResponse}});
       assert.deepEqual(await matrix('answered'), [{...answer, responseLength: canonicalResponse.length}]);
       await restoreNative();
       assert.deepEqual(await matrix('answered'), [answer]);
+      assert.deepEqual((await participant()).unitRows.filter(row => row.unitKey === 'A2'), [answer]);
+      assert.equal((await participant()).responseCount, withNativeAnswer.responseCount);
       const overlapped = projectTarget(await unfiltered());
       assert.deepEqual(overlapped.map(({unitKey, response}) => ({unitKey, response})), [{unitKey: 'A2', response: detail.response}]);
       const csv = await workspaceRead.exportStudyMonitorParticipantMatrixCsv({...matrixScope, answerState: 'answered'});
