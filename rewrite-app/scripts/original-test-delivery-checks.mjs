@@ -18,7 +18,11 @@ export async function verifyOriginalTestDeliveries(input){
  const scope=await repository().findOriginalTestNumber({...owner.person.participantSession,testNumber});assert.ok(scope);
  const state=(content,clock=100)=>[{key:'CONTROLLER',content,timeStamp:clock},{key:'CURRENT_UNIT_ID',content:'2',timeStamp:clock}];
  const request=(extra={})=>({...target,deliveryId:randomUUID(),...extra});
- const logs=async()=> (await repository().listParticipantTestLogsByWorkspace(scope.tenantId,scope.workspaceId)).filter(row=>row.testRunId===scope.testRunId);
+ // The snapshots compare row identity and content. The repository does not
+ // order rows with identical client and server timestamps against each other.
+ const logs=async()=> (await repository().listParticipantTestLogsByWorkspace(scope.tenantId,scope.workspaceId))
+  .filter(row=>row.testRunId===scope.testRunId)
+  .sort((left,right)=>left.participantTestLogId.localeCompare(right.participantTestLogId));
  const snapshot=async()=>({run:await repository().getTestRunById(scope.testRunId),person:await repository().getParticipantSessionById(scope.participantSessionId),logs:await logs()});
  const receipt=async id=>{let value;await repository().mutateParticipantRun({...scope,deliveryId:id},context=>{value=context.progressDelivery;return null;});return value??null;};
  const conflict=e=>e.statusCode===409&&e.errorCode==='original_delivery_conflict';
