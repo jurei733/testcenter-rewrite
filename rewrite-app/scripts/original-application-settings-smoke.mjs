@@ -9,10 +9,11 @@ export async function runOriginalApplicationSettingsSmoke(page,api,{artifacts}){
  const before=(await api('/api/v1/system/application-settings')).applicationSettings;
  await page.locator('[data-cy="superadmin-tabs:settings"]').click();
  const root=page.locator('#originalApplicationSettings[aria-busy="false"]');await root.waitFor();
- const saveSettings=async button=>{
+ const saveSettings=async (button,key)=>{
   await page.bringToFront();await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
   const response=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/v1/admin/original-interface/application-settings'&&response.request().method()==='PATCH');
-  await button.click();assert.equal((await response).status(),200);await root.waitFor();
+  if(key)await button.press(key);else await button.click();
+  assert.equal((await response).status(),200);await root.waitFor();
  };
  const captures={};
  for(const theme of ['Primar','Sekundar','Erwachsene']){
@@ -51,7 +52,17 @@ export async function runOriginalApplicationSettingsSmoke(page,api,{artifacts}){
  await root.locator('[data-cy="admin-setting-set-date"]').fill('2099-07-12');await page.keyboard.press('Tab');
  await root.getByRole('combobox',{name:'Uhrzeit',exact:true}).click();await page.getByRole('option',{name:'13:00 Uhr',exact:true}).click();
  await root.locator('[data-cy="admin-setting-theme-Sekundar"] input').check();
- await saveSettings(save);await page.waitForFunction(()=>document.querySelector('#originalGeneralSettingsSave').disabled);
+ await page.setViewportSize({width:390,height:844});
+ await saveSettings(save,'Enter');await page.waitForFunction(()=>document.querySelector('#originalGeneralSettingsSave').disabled);
+ const toast=page.locator('[data-cy^="toast-item-"]').filter({hasText:'Konfigurationsdaten der Anwendung gespeichert'});
+ const close=toast.getByRole('button',{name:'Schließen',exact:true});
+ await close.waitFor();
+ await page.keyboard.press('Tab');
+ assert.equal(await close.evaluate(button=>document.activeElement===button && button.matches(':focus-visible')),true,
+  'The first Tab after the confirmed save must reach the visible close action.');
+ await page.keyboard.press('Enter');
+ await toast.waitFor({state:'detached'});
+ await page.setViewportSize({width:1280,height:844});
  let settings=(await api('/api/v1/system/application-settings')).applicationSettings;
  assert.equal(settings.appTitle,'Original Einstellungsprüfung');assert.equal(settings.themeName,'Sekundar');
  assert.equal(settings.privacyNotice,'<p>Eigener Datenschutz</p>');assert.equal(settings.accessibilityNotice,'<p>Eigene Barrierefreiheit</p>');assert.equal(settings.legalNoticeHtml,'<p>Eigenes Impressum</p>');

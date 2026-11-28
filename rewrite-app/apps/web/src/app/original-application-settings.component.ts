@@ -15,6 +15,7 @@ import { MatSelect, MatOption } from "@angular/material/select";
 import { MatTabGroup, MatTab, MatTabLabel } from "@angular/material/tabs";
 import { MatTooltip } from "@angular/material/tooltip";
 import { ApplicationSettingsService } from "./application-settings.service";
+import { OriginalToastService } from "./original-toast.service";
 import { RewriteAppShellRequestService } from "./rewrite-app-shell-request.service";
 import { RewriteAppUiStateService } from "./rewrite-app-ui-state.service";
 import { OriginalAdministrationIconComponent } from "./original-administration-icon.component";
@@ -38,6 +39,8 @@ export class OriginalApplicationSettingsComponent implements OnChanges,OnDestroy
   private readonly request=inject(RewriteAppShellRequestService);
   private readonly state=inject(RewriteAppUiStateService);
   private readonly changed=inject(ChangeDetectorRef);
+  private readonly toasts=inject(OriginalToastService);
+  private generalSaveToastId?: number;
   private connectedToken="";private destroyed=false;
   readonly controller=new OriginalApplicationSettingsController(
     (method,path,body,token)=>this.request.request("Einstellungen",method,path,body,{quiet:true,headers:{authorization:"Bearer "+token}}),
@@ -57,8 +60,22 @@ export class OriginalApplicationSettingsComponent implements OnChanges,OnDestroy
     {key:"starterCompanion",label:"Startmenü-Begleiter"},{key:"starterCardDone",label:"Startmenü-Karte-Fertig"},
     {key:"loadingProgress",label:"Ladeanimation"},{key:"confirmDialog",label:"Bestätigungsdialog"}] as const;
   ngOnChanges():void{if(this.connectedToken!==this.sessionToken.trim()){
+    this.dismissGeneralSaveToast();
     this.connectedToken=this.sessionToken.trim();void this.controller.connect(this.connectedToken);
   }}
+  async saveGeneral(tabs:MatTabGroup):Promise<void>{
+    this.dismissGeneralSaveToast();
+    const token=this.connectedToken;
+    if(!await this.controller.saveGeneral() || this.destroyed || token!==this.connectedToken ||
+      token!==this.state.ops.adminSessionToken.trim() || tabs.selectedIndex!==0)return;
+    // The administration toast follows the settings form in the tab order.
+    this.generalSaveToastId=this.toasts.show("Konfigurationsdaten der Anwendung gespeichert",()=>{
+      this.generalSaveToastId=undefined;
+    });
+  }
+  dismissGeneralSaveToast():void{
+    if(this.generalSaveToastId!==undefined)this.toasts.dismiss(this.generalSaveToastId);
+  }
   private calendarDay="";private calendarValue:Date|null=null;
   get warningDate():Date|null{
     const day=this.controller.general.warningDay;
@@ -89,5 +106,9 @@ export class OriginalApplicationSettingsComponent implements OnChanges,OnDestroy
       reader.readAsDataURL(file);
     }));
   }
-  ngOnDestroy():void{this.destroyed=true;this.controller.destroy();}
+  ngOnDestroy():void{
+    this.destroyed=true;
+    this.dismissGeneralSaveToast();
+    this.controller.destroy();
+  }
 }

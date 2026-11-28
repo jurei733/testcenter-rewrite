@@ -100,7 +100,7 @@ export class OriginalApplicationSettingsController {
       }
       await this.patch(owner,changes);
       this.resetGeneral();
-    },"Konfigurationsdaten der Anwendung gespeichert");
+    });
   }
   private resetCustomValues():void{
     this.customTextChanges.clear();this.customTextValues=Object.fromEntries(originalSettingsCustomTextCatalog.map(item=>[
