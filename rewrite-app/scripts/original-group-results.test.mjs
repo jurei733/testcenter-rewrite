@@ -371,6 +371,42 @@ for (const kind of kinds) test(`${kind}: Original result groups use frozen label
       assert.equal(await overview(), undefined);
       assert.deepEqual((await readOverview()).find(row => row.groupKey === survivor.groupKey), survivor);
     });
+
+    await t.test('workspace matrix projects a native Unit once even when a canonical answer also exists', async () => {
+      const workspaceRead = services.workspaceAdminRead;
+      const matrixScope = {...scope, loginKey: 'canonical-extension', unitKey: 'A2'};
+      const matrix = async answerState =>
+        (await workspaceRead.getStudyMonitorParticipantMatrix({...matrixScope, answerState})).rows;
+      const [missing] = await matrix('missing');
+      assert.ok(missing?.testRunId);
+      const run = await repository.getTestRunById(missing.testRunId);
+      const nativeUnit = {
+        ...ids, contentReleaseId: release, testRunId: run.testRunId,
+        participantSessionId: run.participantSessionId, unitName: 'A2', originalUnitId: 'ORIGINAL.A2',
+        stateInitialized: true, state: {}, stateClocks: {},
+        parts: [
+          {id: 'left', content: privateResponse, ts: Date.parse(stamp(16)), responseType: 'iqb@1.0'},
+          {id: 'right', content: null, ts: Date.parse(stamp(16)), responseType: 'iqb@1.0'}
+        ]
+      };
+      const restoreNative = () => repository.mutateOriginalUnit(nativeUnit, () => ({unit: nativeUnit, logs: []}));
+      await restoreNative();
+      const details = await workspaceRead.listDetailedResponses({...scope, testRunId: run.testRunId, unitKey: nativeUnit.unitName});
+      assert.equal(details.length, 1);
+      const [detail] = details;
+      const answer = {...missing, answered: true, responseLength: detail.responseLength};
+      assert.deepEqual(await matrix('answered'), [answer]);
+      assert.deepEqual(await matrix('missing'), []);
+
+      const canonicalResponse = 'An older canonical answer for A2';
+      await repository.saveTestRun({...run, unitResponses: {...run.unitResponses, A2: canonicalResponse}});
+      assert.deepEqual(await matrix('answered'), [{...answer, responseLength: canonicalResponse.length}]);
+      await restoreNative();
+      assert.deepEqual(await matrix('answered'), [answer]);
+      const csv = await workspaceRead.exportStudyMonitorParticipantMatrixCsv({...matrixScope, answerState: 'answered'});
+      assert.equal(csv.trimEnd().split('\n').length, 2);
+      assert.ok(csv.includes(`"true","${detail.responseLength}"`));
+    });
     await t.test('opened canonical Runs include review-only Units and use the Test clock', async () => {
       const participantSessionId = randomUUID();
       const groupKey = 'Canonical.Opened';

@@ -3185,10 +3185,11 @@ export class WorkspaceViewFacade {
 
     void this.router.navigateByUrl("/runtime");
     this.viewState.onActionAsync(async () => {
-      await this.runtimeService.loadParticipantSessionDetail();
-      await this.runtimeService.refreshRuntimeReads(true);
-      await this.runtimeService.loadDetailedResponses();
-      await this.runtimeService.loadReviews();
+      await Promise.all([
+        this.runtimeService.loadParticipantSessionDetail(),
+        this.runtimeService.loadDetailedResponses(),
+        this.runtimeService.loadReviews()
+      ]);
     });
   }
 

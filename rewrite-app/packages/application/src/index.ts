@@ -7618,6 +7618,58 @@ const filterOpenMonitorRuns = (
     : filteredItems.slice(0, resolveOperatorReadLimit(input.limit));
 };
 
+type WorkspaceResponseRun = {
+  run: TestRun;
+  person: ParticipantSession | undefined;
+  responses: Map<string, string>;
+};
+
+const mergeNativeUnitResponses = async (
+  repository: FirstSliceRepository,
+  { tenantId, workspaceId }: Workspace,
+  selectedRuns: ReadonlyMap<string, WorkspaceResponseRun>,
+  unitKeyFilter?: string
+): Promise<void> => {
+  if (!selectedRuns.size) {
+    return;
+  }
+
+  const nativeUnits = await repository.listOriginalUnitsByWorkspace(
+    tenantId, workspaceId, [...selectedRuns.keys()], { includeLegacyAttachmentParts: true }
+  );
+  const projectedNativeKeys = new Set<string>();
+  for (const unit of nativeUnits) {
+    const entry = selectedRuns.get(unit.testRunId);
+    if (!entry) {
+      throw resultParentUnavailable();
+    }
+    assertOriginalUnitRecord(unit);
+    assertOriginalUnitParent(unit, entry.run, entry.person);
+    // An unknown or state-only native Unit contributes no response, as in the group count.
+    if (unit.unknownHistory || !unit.parts.length) {
+      continue;
+    }
+    const { responses } = entry;
+    const unitKey = responses.has(unit.unitName)
+      ? unit.unitName
+      : [...responses.keys()].find(key => sameOriginalTestName(key, unit.unitName)) ?? unit.unitName;
+    if (unitKeyFilter && unitKey !== unitKeyFilter) {
+      continue;
+    }
+    const nativeKey = originalUnitRecordKey({ testRunId: unit.testRunId, unitName: unitKey });
+    if (projectedNativeKeys.has(nativeKey)) {
+      throw new FirstSliceError(409, "original_unit_ambiguous", "The stored Unit identity is ambiguous.");
+    }
+    projectedNativeKeys.add(nativeKey);
+    responses.set(unitKey, serializeVeronaUnitResponse({
+      unitState: {
+        dataParts: Object.fromEntries(unit.parts.map(part => [part.id, part.content])),
+        unitStateDataType: unit.parts.at(-1)?.responseType
+      }
+    }));
+  }
+};
+
 const listDetailedResponsesForWorkspace = async (
   repository: FirstSliceRepository,
   workspace: Workspace,
@@ -7671,44 +7723,7 @@ const listDetailedResponsesForWorkspace = async (
       responses: new Map(Object.entries(run.unitResponses))
     }] as const];
   }));
-  if (!selectedRuns.size) {
-    return [];
-  }
-
-  const nativeUnits = await repository.listOriginalUnitsByWorkspace(
-    tenantId, workspaceId, [...selectedRuns.keys()], { includeLegacyAttachmentParts: true }
-  );
-  const projectedNativeKeys = new Set<string>();
-  for (const unit of nativeUnits) {
-    const entry = selectedRuns.get(unit.testRunId);
-    if (!entry) {
-      throw resultParentUnavailable();
-    }
-    assertOriginalUnitRecord(unit);
-    assertOriginalUnitParent(unit, entry.run, entry.person);
-    // An unknown or state-only native Unit contributes no response, as in the group count.
-    if (unit.unknownHistory || !unit.parts.length) {
-      continue;
-    }
-    const { responses } = entry;
-    const unitKey = responses.has(unit.unitName)
-      ? unit.unitName
-      : [...responses.keys()].find(key => sameOriginalTestName(key, unit.unitName)) ?? unit.unitName;
-    if (filters.unitKey && unitKey !== filters.unitKey) {
-      continue;
-    }
-    const nativeKey = originalUnitRecordKey({ testRunId: unit.testRunId, unitName: unitKey });
-    if (projectedNativeKeys.has(nativeKey)) {
-      throw new FirstSliceError(409, "original_unit_ambiguous", "The stored Unit identity is ambiguous.");
-    }
-    projectedNativeKeys.add(nativeKey);
-    responses.set(unitKey, serializeVeronaUnitResponse({
-      unitState: {
-        dataParts: Object.fromEntries(unit.parts.map(part => [part.id, part.content])),
-        unitStateDataType: unit.parts.at(-1)?.responseType
-      }
-    }));
-  }
+  await mergeNativeUnitResponses(repository, workspace, selectedRuns, filters.unitKey);
 
   const rows: WorkspaceDetailedResponse[] = [];
   for (const { run, loginKey, groupKey, rosterEntry, responses } of selectedRuns.values()) {
@@ -23882,11 +23897,11 @@ const buildStudyMonitorParticipantMatrix = (input: {
   generatedAt: string;
   participantSessions: ParticipantSession[];
   participantRosterEntries: ParticipantRosterEntry[];
-  testRuns: TestRun[];
+  latestRunsBySessionId: ReadonlyMap<string, TestRun>;
   contentReleases: ContentRelease[];
   reviews: WorkspaceReview[];
+  responseRuns?: ReadonlyMap<string, WorkspaceResponseRun>;
 }): WorkspaceStudyMonitorParticipantMatrix => {
-  const latestRunsBySessionId = getLatestTestRunByParticipantSessionId(input.testRuns);
   const rosterEntriesByLoginKey = new Map(
     input.participantRosterEntries.map(rosterEntry => [
       rosterEntry.loginKey,
@@ -23939,11 +23954,14 @@ const buildStudyMonitorParticipantMatrix = (input: {
     const expectedUnits = inputRow.testRun
       ? resolveVisibleBookletUnits(inputRow.booklet ?? undefined, inputRow.testRun)
       : inputRow.booklet?.unitEntries ?? [];
-    const responseUnitKeys = Object.keys(inputRow.testRun?.unitResponses ?? {});
+    const responses = inputRow.testRun
+      ? input.responseRuns?.get(inputRow.testRun.testRunId)?.responses ??
+        new Map(Object.entries(inputRow.testRun.unitResponses))
+      : undefined;
     const unitEntries =
       expectedUnits.length > 0
         ? expectedUnits
-        : responseUnitKeys.map(unitKey => ({
+        : Array.from(responses?.keys() ?? [], unitKey => ({
             unitKey,
             displayLabel: unitKey
           }));
@@ -23959,8 +23977,7 @@ const buildStudyMonitorParticipantMatrix = (input: {
           ];
 
     return units.map(unit => {
-      const response =
-        inputRow.testRun?.unitResponses[unit.unitKey] ?? null;
+      const response = responses?.get(unit.unitKey) ?? null;
       const reviewCount = inputRow.testRun
         ? reviewsByRunAndUnit.get(`${inputRow.testRun.testRunId}\u0000${unit.unitKey}`) ??
           0
@@ -24000,7 +24017,7 @@ const buildStudyMonitorParticipantMatrix = (input: {
   const sessionRows = input.participantSessions.flatMap(participantSession => {
     const rosterEntry = rosterEntriesByLoginKey.get(participantSession.loginKey) ?? null;
     const latestRun =
-      latestRunsBySessionId.get(participantSession.participantSessionId) ?? null;
+      input.latestRunsBySessionId.get(participantSession.participantSessionId) ?? null;
     const contentRelease =
       (latestRun ? contentReleasesById.get(latestRun.contentReleaseId) : null) ??
       (participantSession.contentReleaseId === null ? undefined : contentReleasesById.get(participantSession.contentReleaseId)) ??
@@ -24111,7 +24128,7 @@ const buildStudyMonitorParticipantDetail = (input: {
     generatedAt: input.generatedAt,
     participantSessions: sessions,
     participantRosterEntries: rosterEntry ? [rosterEntry] : [],
-    testRuns,
+    latestRunsBySessionId: getLatestTestRunByParticipantSessionId(testRuns),
     contentReleases: input.contentReleases,
     reviews
   });
@@ -30463,7 +30480,23 @@ export const createFirstSliceServices = (
           reviews
         });
 
+        const latestRunsBySessionId = getLatestTestRunByParticipantSessionId(studyMonitorData.testRuns);
+        const responseRuns = new Map<string, WorkspaceResponseRun>();
+        for (const person of studyMonitorData.participantSessions) {
+          const run = latestRunsBySessionId.get(person.participantSessionId);
+          if (run) {
+            responseRuns.set(run.testRunId, {
+              run,
+              person,
+              responses: new Map(Object.entries(run.unitResponses))
+            });
+          }
+        }
+        await mergeNativeUnitResponses(repository, workspace, responseRuns);
+
         const matrix = buildStudyMonitorParticipantMatrix({
+          latestRunsBySessionId,
+          responseRuns,
           tenantKey: input.tenantKey,
           workspaceKey: input.workspaceKey,
           generatedAt: now(),
