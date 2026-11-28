@@ -45,6 +45,19 @@ export async function runNativeParticipantReviewSmoke({browser,base,password,out
    const first='Native '+mode+' comment Ω';await comment.fill(first);
    const save=page.waitForResponse(response=>new URL(response.url()).pathname===unit+'/review'&&response.request().method()==='PUT');void save.catch(()=>{});
    await panel.locator('[data-cy=comment-diag-submit]').click();const saved=await save;assert.equal(saved.status(),201);assert.equal(saved.request().postDataJSON().pagelabel,'Owned page Ω');await closed();
+   if(mode==='review'){
+    const notice=page.locator('.snackbar-comment-saved .mdc-snackbar__surface');
+    await notice.getByText('Kommentar gespeichert',{exact:true}).waitFor();
+    const appearance=await notice.evaluate(surface=>{
+     const label=surface.querySelector('.mdc-snackbar__label');
+     const {backgroundColor,borderRadius}=getComputedStyle(surface);
+     const {color,fontSize,lineHeight}=getComputedStyle(label);
+     return {backgroundColor,borderRadius,color,fontSize,lineHeight};
+    });
+    assert.deepEqual(appearance,{backgroundColor:'rgb(46, 49, 50)',borderRadius:'4px',
+     color:'rgb(239, 241, 242)',fontSize:'14px',lineHeight:'20px'});
+    mark(prefix+'-saved-comment-notice-uses-the-Original-overlay-theme');
+   }
    const raw=await listReply(unit+'/reviews',identity.token),id=/"id":([0-9]+)/.exec(raw)?.[1];assert.ok(id&&BigInt(id)>9007199254740991n);assert.equal(JSON.parse(raw)[0].pagelabel,'Owned page Ω');
    mark(prefix+'-task-comment-persists-on-the-exact-native-int64-review-id');
    await open();await showList();const item=panel.locator('[data-cy=comment-list-unit-comments]').filter({hasText:first});await item.waitFor();await page.evaluate(()=>document.fonts.ready);await page.screenshot({path:join(out,'review-'+mode+'-'+width+'-populated-list.png')});await item.click();await comment.waitFor();
