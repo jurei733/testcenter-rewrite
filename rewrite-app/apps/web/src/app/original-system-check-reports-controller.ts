@@ -4,7 +4,7 @@ import type {OriginalWorkspaceFileDeletionReport,SystemCheckReportStatistics,Wor
 import type {OriginalWorkspaceFilesScope,OriginalWorkspaceFilesTransport} from './original-workspace-files-controller';
 
 type Scope=Pick<OriginalWorkspaceFilesScope,'token'|'tenantKey'|'workspaceKey'|'nativeRole'|'workspaceNumber'>;
-type Owner=Omit<Scope,'nativeRole'>&{epoch:number};
+type Owner=Omit<Scope,'nativeRole'>&{epoch:number;downloadEpoch:number};
 type NativeReportOverview={id:string;label:string;count:number;details:{os:Record<string,number>;browser:Record<string,number>}};
 type NativeReportFailure=(error:unknown,path:string,current:()=>boolean)=>void;
 type ReportDeletionConfirmation={
@@ -84,7 +84,7 @@ export class OriginalSystemCheckReportsController {
  }
  async connect():Promise<void>{
   const {token,tenantKey,workspaceKey,workspaceNumber}=this.current();
-  const owner={epoch:++this.epoch,token,tenantKey,workspaceKey,workspaceNumber};
+  const owner={epoch:++this.epoch,downloadEpoch:0,token,tenantKey,workspaceKey,workspaceNumber};
   this.owner=owner;this.rows=[];this.selected=new Set();this.overview=null;this.problem='';this.notice='';
   this.busy=!!owner.token && !!owner.tenantKey && !!owner.workspaceKey;this.changed();if(!this.busy)return;
   try{await this.load(owner);}catch(error){if(this.owns(owner))this.problem=errorText(error);}
@@ -99,6 +99,8 @@ export class OriginalSystemCheckReportsController {
  async download(read:(path:string,token:string)=>Promise<Blob>,showFailure?:NativeReportFailure):Promise<{blob:Blob;current:()=>boolean}|null>{
   const owner=this.owner;if(!owner || !this.owns(owner) || this.busy || !this.selected.size)return null;
   const ids=this.rows.filter(row=>this.selected.has(row.checkId)).map(row=>row.checkId);if(!ids.length)return null;
+  const downloadEpoch=owner.downloadEpoch;
+  const current=()=>this.owns(owner) && owner.downloadEpoch===downloadEpoch;
   const native=this.nativePath(owner,'report/sys-check');
   const query=new URLSearchParams();
   if(native && !ids.some(id=>id.includes(','))){
@@ -113,11 +115,17 @@ export class OriginalSystemCheckReportsController {
   this.problem='';this.changed();
   try{
    const blob=await read(path,owner.token);
-   if(!this.owns(owner))return null;
+   if(!current())return null;
    if(!native)this.selected=new Set();
-   return {blob,current:()=>this.owns(owner)};
+   return {blob,current};
   }catch(error){
-   if(this.owns(owner)){
+   if(current()){
+    // The native export returns 404 when the workspace grant has disappeared.
+    // Retire cached report data and other downloads from that overview.
+    if(native && error && typeof error==='object' && 'statusCode' in error && error.statusCode===404){
+     owner.downloadEpoch++;
+     this.rows=[];this.selected=new Set();
+    }
     if(native && showFailure)showFailure(error,path,()=>this.owns(owner));
     else this.problem=errorText(error);
    }

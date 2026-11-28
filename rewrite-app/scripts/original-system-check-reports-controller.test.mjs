@@ -291,6 +291,37 @@ test('retired numeric download responses release neither a file nor an error',as
   assert.equal(f.controller.problem,'');
  }
 });
+test('a numeric export denied after revocation clears its overview and retires pending downloads',async()=>{
+ const f=fixture(()=>[nativeRow('A'),nativeRow('B')],{...scope(),workspaceNumber:'12'});
+ await f.controller.connect();
+ const denied=held(),pending=held(),failure={statusCode:404,message:'Workspace `12` not found.'};
+ let dialogs=0,recoveryIsCurrent;
+ f.controller.check('A',true);
+ const first=f.controller.download(()=>denied.promise,(error,path,current)=>{
+  assert.equal(error,failure);
+  assert.equal(path,'/workspace/12/report/sys-check?dataIds=A&useNewVersion=false');
+  assert.deepEqual(f.controller.rows,[]);
+  assert.equal(f.controller.selected.size,0);
+  recoveryIsCurrent=current;
+  dialogs++;
+ });
+ f.controller.check('B',true);
+ const second=f.controller.download(()=>pending.promise);
+ f.controller.check('A',true);
+ denied.reject(failure);
+ assert.equal(await first,null);
+ assert.equal(dialogs,1);
+ assert.equal(recoveryIsCurrent(),true);
+ assert.equal(f.controller.captureDeletion(),null);
+ assert.equal(await f.controller.download(()=>assert.fail('No export may use the discarded selection.')),null);
+ pending.resolve(new Blob(['late report']));
+ assert.equal(await second,null);
+ await f.controller.connect();
+ assert.equal(recoveryIsCurrent(),false);
+ assert.deepEqual(f.controller.rows.map(row=>row.checkId),['A','B']);
+ f.controller.check('A',true);
+ assert.equal(await (await f.controller.download(async()=>new Blob(['restored report']))).blob.text(),'restored report');
+});
 test('a single numeric workspace overview owns its replacement rows and its failure',async()=>{
  const replacement=held(),failure={statusCode:403,message:'Anmeldung ungültig.'},shown=[];
  let calls=0;

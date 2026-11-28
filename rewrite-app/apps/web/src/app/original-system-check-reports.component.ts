@@ -103,6 +103,7 @@ export class OriginalSystemCheckReportsComponent implements OnChanges,OnDestroy 
  private showReportError(error:unknown,path:string,current:()=>boolean,operation:'overview'|'download'|'deletion'):void {
   if(this.destroyed || this.reportError || !current())return;
   const apiError=this.api.isApiError(error)?error:null;
+  const workspaceUnavailable=operation==='download'&&apiError?.statusCode===404;
   const response=apiError?.response;
   const transportFailure=operation!=='deletion'&&error instanceof TypeError;
   const mapped=nativeRequestError(apiError||transportFailure?new HttpErrorResponse({
@@ -124,6 +125,7 @@ export class OriginalSystemCheckReportsComponent implements OnChanges,OnDestroy 
     ariaLabel:mapped.label,
     data:{
       error:mapped,url:redactBugReportText(window.location.href),timestamp:Date.now(),
+      ...(workspaceUnavailable?{message:'Laden Sie die Arbeitsbereichsauswahl neu, um Ihren aktuellen Zugriff zu prüfen.'}:{}),
       login:this.access.displayName,
       reload:()=>{
         if(this.destroyed || this.reportError!==dialog || !current())return;

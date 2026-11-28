@@ -15,6 +15,7 @@ export type NativeErrorDialogData = {
   timestamp: number;
   reload: () => void;
   login?: string;
+  message?: string;
 };
 
 // Pinned Original shared/error-dialog, outside an active Test.
@@ -23,7 +24,8 @@ export type NativeErrorDialogData = {
  template:`<app-original-overlay-styles /><h2 mat-dialog-title><mat-icon svgIcon="error" />{{data.error.label}}</h2>
  <mat-dialog-content>
   @if(data.error.errorId){<p><b>Error-Id:</b> {{data.error.errorId}} {{data.error.testMode ? '(test-mode: ' + data.error.testMode + ')' : ''}}</p>}
-  @switch(data.error.type){
+  @if(data.message){ <p>{{data.message}}</p> }
+  @else { @switch(data.error.type){
    @case('network'){Leider ist ein Verbindungsfehler aufgetreten.
     Prüfen Sie Ihre Internetverbindung, laden Sie die Seite neu und probieren es noch einmal.}
    @case('network_temporally'){Leider ist ein (vermutlich vorübergehender) Verbindungsfehler aufgetreten.
@@ -33,7 +35,7 @@ export type NativeErrorDialogData = {
    @default{Es ist ein Programmfehler aufgetreten.
     Laden Sie die Seite neu und probieren es noch einmal. Sollte das Problem weiterhin bestehen bleiben,
     melden Sie es dem zuständigen Systemadministrator.}
-  }
+  } }
   <mat-expansion-panel><mat-expansion-panel-header><mat-panel-title>Fehlerdetails</mat-panel-title></mat-expansion-panel-header>
    <h3>Fehlerbericht: {{data.error.label}}</h3><p [innerHTML]="data.error.description"></p>
    @if(data.error.errorId){<p><b>Error-Id:</b> {{data.error.errorId}}</p>}
