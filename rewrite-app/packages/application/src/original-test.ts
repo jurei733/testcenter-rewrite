@@ -60,6 +60,16 @@ const timerExitPhase = (timer:OriginalNativeTestletTimer):string => timer.exitPh
 /** Creation does not enter a controller, open a Test, save state or start timers. */
 export type OriginalTestCreationContext={repository:FirstSliceRepository;now:()=>string;id:()=>string;
   currentBooklet:(person:ParticipantSession,fileId:string)=>Promise<{contentReleaseId:string;booklet:ContentReleaseBookletEntry}>};
+export function prepareOriginalPersonTestCandidate(person: ParticipantSession, name: ReturnType<typeof parseOriginalTestName>,
+  current: {contentReleaseId: string; booklet: ContentReleaseBookletEntry}, timestamp: string, id: string): TestRun {
+  return {testRunId: id, participantSessionId: person.participantSessionId,
+      tenantId: person.tenantId, workspaceId: person.workspaceId, contentReleaseId: current.contentReleaseId,
+      bookletKey: current.booklet.bookletKey, bookletAssignmentKey: name.name, presetBookletStates: name.states,
+      executionMode: person.executionMode, status: 'created', locked: false, currentUnitKey: null, unitResponses: {}, originalTestState:{},
+      originalResultState: {bookletName: name.name, bookletLabel: current.booklet.originalBookletLabel ?? current.booklet.displayLabel,
+        lastOpenedAt: null, lastTestStateAt: null, lastTestModifiedAt: timestamp, hasTestState: false},
+      createdAt: timestamp, updatedAt: timestamp, completedAt: null};
+}
 /** Trusted native creation shared by participant PUT and monitor registration;
  * registration neither opens a Test nor rotates an existing person's bearer. */
 export async function createOriginalPersonTest(input:OriginalTestCreationContext,person:ParticipantSession,bookletName:string,monitor=false):Promise<string>{
@@ -89,13 +99,7 @@ export async function createOriginalPersonTest(input:OriginalTestCreationContext
     current??=await input.currentBooklet(person, name.fileId);
     select(name.name); // Fail closed for unknown legacy identity before reservation.
     const timestamp = input.now();
-    const candidate: TestRun = {testRunId: input.id(), participantSessionId: person.participantSessionId,
-      tenantId: person.tenantId, workspaceId: person.workspaceId, contentReleaseId: current.contentReleaseId,
-      bookletKey: current.booklet.bookletKey, bookletAssignmentKey: name.name, presetBookletStates: name.states,
-      executionMode: person.executionMode, status: 'created', locked: false, currentUnitKey: null, unitResponses: {}, originalTestState:{},
-      originalResultState: {bookletName: name.name, bookletLabel: current.booklet.originalBookletLabel ?? current.booklet.displayLabel,
-        lastOpenedAt: null, lastTestStateAt: null, lastTestModifiedAt: timestamp, hasTestState: false},
-      createdAt: timestamp, updatedAt: timestamp, completedAt: null};
+    const candidate = prepareOriginalPersonTestCandidate(person, name, current, timestamp, input.id());
     const reservation = monitor?await input.repository.getOrCreateOriginalPersonTest(candidate):await input.repository.getOrCreateTestRunForAssignment(candidate, undefined, true);
     if (!reservation.originalTestNumber) throw new Error('Native Test creation did not commit its numeric identity.');
     if (!monitor && reservation.testRun.locked) throw new FirstSliceError(423, 'original_test_locked', `Test #${reservation.originalTestNumber} \`${reservation.testRun.originalResultState!.bookletLabel}\` is locked.`);

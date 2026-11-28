@@ -1,19 +1,43 @@
 import type {Pool,PoolClient} from 'pg';
-import {readOriginalPhysicalTesttakers,deriveOriginalWorkspaceContentType,projectOriginalWorkspaceFile,type OriginalSystemCheckDirectorySnapshot} from '@testcenter-rewrite-app/application';
+import {originalPhysicalSourceIds,selectOriginalPhysicalWorkspaceFiles,readOriginalPhysicalTesttakers,deriveOriginalWorkspaceContentType,projectOriginalWorkspaceFile,type OriginalSystemCheckDirectorySnapshot} from '@testcenter-rewrite-app/application';
 import type {SourcePackage,WorkspaceActivityEvent} from '@testcenter-rewrite-app/domain';
 type Row=Record<string,unknown>;
 export type ContentMappers={source:(row:Row|undefined)=>SourcePackage|null;event:(row:Row|undefined)=>WorkspaceActivityEvent|null};
 const present=<Value>(value:Value|null):value is Value=>value!==null;
-const files=async(db:PoolClient,map:ContentMappers,tenantId:string,workspaceId:string)=>({
+export const readOriginalWorkspaceContentFiles=async (db:PoolClient,map:ContentMappers,tenantId:string,workspaceId:string)=>({
  sourcePackages:(await db.query('SELECT * FROM source_packages WHERE tenant_id=$1 AND workspace_id=$2',[tenantId,workspaceId])).rows.map(map.source).filter(present),
  activityEvents:(await db.query('SELECT * FROM workspace_activity_events WHERE tenant_id=$1 AND workspace_id=$2',[tenantId,workspaceId])).rows.map(map.event).filter(present)
 });
+
+export async function readOriginalStudyMonitorFiles(db: PoolClient, map: ContentMappers, tenantId: string, workspaceId: string, includeHistory = false) {
+ // Lineage needs all source IDs and statuses. Only current Testtakers need file bytes.
+ const catalog = {
+  sourcePackages: (await db.query(`SELECT source_package_id,tenant_id,workspace_id,file_name,media_type,
+   NULL AS content_structure_json,NULL AS source_document_text,status,uploaded_at FROM source_packages WHERE tenant_id=$1 AND workspace_id=$2`,[tenantId,workspaceId])).rows.map(map.source).filter(present),
+  activityEvents: (await db.query(`SELECT * FROM workspace_activity_events WHERE tenant_id=$1 AND workspace_id=$2
+   AND event_type IN ('source_package_created','source_package_replaced','source_package_assembled','source_package_deleted')`,[tenantId,workspaceId])).rows.map(map.event).filter(present)
+ };
+ const physical = originalPhysicalSourceIds(catalog.activityEvents);
+ const current = selectOriginalPhysicalWorkspaceFiles(catalog);
+ const sources = includeHistory ? [...current, ...catalog.sourcePackages.filter(source =>
+   physical.has(source.sourcePackageId) && source.status === 'accepted')] : current;
+ const ids = [...new Set(sources.filter(source => source.fileName.startsWith('Testtakers/')).map(source => source.sourcePackageId))];
+ if (ids.length === 0) return catalog;
+ const rows = (await db.query(`SELECT source_package_id,source_document_text FROM source_packages WHERE tenant_id=$1 AND workspace_id=$2
+   AND source_package_id=ANY($3::text[])`,[tenantId,workspaceId,ids])).rows;
+ const documents = new Map(rows.map(row => [String(row.source_package_id), row.source_document_text]));
+ for (const source of catalog.sourcePackages) {
+  const document = documents.get(source.sourcePackageId);
+  if (typeof document === 'string') source.sourceDocument = document;
+ }
+ return catalog;
+}
 export async function readPhysicalRosterRevision(db:PoolClient,map:ContentMappers,tenantId:string,workspaceId:string) {
- return readOriginalPhysicalTesttakers(await files(db,map,tenantId,workspaceId)).revision;
+ return readOriginalPhysicalTesttakers(await readOriginalWorkspaceContentFiles(db,map,tenantId,workspaceId)).revision;
 }
 /** Caller owns the workspace lock and the physical catalog transaction. */
 export async function refreshOriginalWorkspaceContentType(db:PoolClient,map:ContentMappers,tenantId:string,workspaceId:string):Promise<void>{
- const type=deriveOriginalWorkspaceContentType(await files(db,map,tenantId,workspaceId),projectOriginalWorkspaceFile);
+ const type=deriveOriginalWorkspaceContentType(await readOriginalWorkspaceContentFiles(db,map,tenantId,workspaceId),projectOriginalWorkspaceFile);
  await db.query('UPDATE workspaces SET original_content_type=$1 WHERE tenant_id=$2 AND workspace_id=$3',[type,tenantId,workspaceId]);
 }
 export async function readOriginalSystemCheckDirectory(pool:Pool,map:ContentMappers):Promise<OriginalSystemCheckDirectorySnapshot>{
@@ -22,7 +46,7 @@ export async function readOriginalSystemCheckDirectory(pool:Pool,map:ContentMapp
   await db.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
   const active=(await db.query("SELECT w.*,n.workspace_number FROM workspaces w JOIN tenants t ON t.tenant_id=w.tenant_id LEFT JOIN original_workspace_numbers n ON n.workspace_id=w.workspace_id AND n.tenant_id=w.tenant_id WHERE w.status='active' AND t.status='active'")).rows;
   const workspaces=[];
-  for(const row of active)if(row.workspace_number!=null)workspaces.push({workspaceNumber:String(row.workspace_number),...await files(db,map,String(row.tenant_id),String(row.workspace_id))});
+  for(const row of active)if(row.workspace_number!=null)workspaces.push({workspaceNumber:String(row.workspace_number),...await readOriginalWorkspaceContentFiles(db,map,String(row.tenant_id),String(row.workspace_id))});
   await db.query('COMMIT');return{mode:active.some(row=>row.original_content_type==='sysCheck'),workspaces};
  }catch(error){await db.query('ROLLBACK');throw error;}finally{db.release();}
 }

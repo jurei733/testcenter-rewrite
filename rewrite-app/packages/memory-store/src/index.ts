@@ -1,3 +1,5 @@
+import {commitOriginalStudyMonitorRegistration} from '@testcenter-rewrite-app/application';
+import {readOriginalStudyMonitorCollections,retainOriginalStudyMonitorMembership,originalStudyMonitorCollectionFiles,recordOriginalStudyMonitorLegacyDeletion} from '@testcenter-rewrite-app/application';
 import {readOriginalPhysicalTesttakers} from '@testcenter-rewrite-app/application';
 import {originalAttachmentHistoryProjector} from '@testcenter-rewrite-app/application';
 import {refreshOriginalWorkspaceContentCollection,readOriginalSystemCheckModeCollection,readOriginalSystemCheckDirectoryCollection,projectOriginalWorkspaceFile,type OriginalWorkspaceContentType} from '@testcenter-rewrite-app/application';
@@ -269,6 +271,68 @@ export const createInMemoryFirstSliceRepository = (): FirstSliceRepository => {
     refreshOriginalWorkspaceContentCollection(state,assembledSourcePackage,projectOriginalWorkspaceFile);
       return true;
   };
+
+  function getOrCreateOriginalSessionToken(state: ReturnType<typeof createInitialState>, input: Parameters<FirstSliceRepository['getOrCreateOriginalSessionToken']>[0]) {
+    const candidate = prepareOriginalSessionToken(input);
+    if (!Array.from(state.workspacesByScope.values()).some(workspace => workspace.tenantId === candidate.tenantId && workspace.workspaceId === candidate.workspaceId)) return null;
+    const subjects = candidate.kind === 'login' ? Array.from(state.originalLoginBindings.values()) : Array.from(state.originalParticipantGroups.values());
+    if (!subjects.some(subject => subject.tenantId === candidate.tenantId && subject.workspaceId === candidate.workspaceId &&
+      ('loginKey' in subject ? subject.loginKey : subject.groupKey) === candidate.subjectKey)) return null;
+    const selected = selectOriginalSessionToken(candidate, Array.from(state.originalSessionTokens.values()));
+    state.originalSessionTokens.set(originalSessionTokenKey(selected), selected);
+    return structuredClone(selected);
+  }
+
+  function getOrCreateOriginalParticipantGroup(state: ReturnType<typeof createInitialState>, input: Parameters<FirstSliceRepository['getOrCreateOriginalParticipantGroup']>[0]) {
+    const candidate = prepareOriginalParticipantGroup(input);
+    if (!Array.from(state.workspacesByScope.values()).some(workspace => workspace.tenantId === candidate.tenantId && workspace.workspaceId === candidate.workspaceId)) return null;
+    const existing = Array.from(state.originalParticipantGroups.values()).find(group => group.tenantId === candidate.tenantId && group.workspaceId === candidate.workspaceId && originalParticipantGroupKeysEqual(group.groupKey, candidate.groupKey));
+    if (existing) return structuredClone(existing);
+    state.originalParticipantGroups.set(JSON.stringify([candidate.tenantId, candidate.workspaceId, candidate.groupKey]), candidate);
+    return structuredClone(candidate);
+  }
+
+  function bindOriginalLoginGroup(state: ReturnType<typeof createInitialState>, input: Parameters<FirstSliceRepository['bindOriginalLoginGroup']>[0]) {
+    const validated = prepareOriginalLoginBinding(input);
+    if (!Array.from(state.workspacesByScope.values()).some(workspace => workspace.tenantId === input.tenantId && workspace.workspaceId === input.workspaceId) ||
+        !Array.from(state.originalParticipantGroups.values()).some(group => group.tenantId === input.tenantId && group.workspaceId === input.workspaceId && group.groupKey === input.groupSnapshotKey)) return null;
+    const previous = state.originalLoginBindings.get(JSON.stringify([input.tenantId, input.workspaceId, validated.loginKey]));
+    const binding = prepareOriginalLoginBinding(input, previous);
+    state.originalLoginBindings.set(JSON.stringify([binding.tenantId, binding.workspaceId, binding.loginKey]), binding);
+    for (const [id, session] of state.participantSessions) if (session.tenantId === binding.tenantId && session.workspaceId === binding.workspaceId && session.originalLoginKey === binding.loginKey) {
+      state.participantSessions.set(id, {...session, groupKey: binding.groupKey});
+    }
+    return structuredClone(binding);
+  }
+
+  function ensureOriginalPersonCredential(state: ReturnType<typeof createInitialState>, input: Parameters<FirstSliceRepository['ensureOriginalPersonCredential']>[0]) {
+    if(!originalPersonCredentialMatches(input,state.participantSessions.get(input.participantSessionId)))return false;
+    if(!state.participantAccessCredentials.get(input.participantSessionId)?.tokenHash)state.participantAccessCredentials.set(input.participantSessionId,{participantSessionId:input.participantSessionId,tokenHash:input.tokenHash,updatedAt:input.updatedAt});
+    return true;
+  }
+
+  function resolveOriginalParticipantSession(state: ReturnType<typeof createInitialState>, candidate: Parameters<FirstSliceRepository['resolveOriginalParticipantSession']>[0], validate?: Parameters<FirstSliceRepository['resolveOriginalParticipantSession']>[1]) {
+    if(!Array.from(state.workspacesByScope.values()).some(workspace=>workspace.tenantId===candidate.tenantId && workspace.workspaceId===candidate.workspaceId))return null;
+    const binding=Array.from(state.originalLoginBindings.values()).find(binding=>binding.tenantId===candidate.tenantId && binding.workspaceId===candidate.workspaceId && binding.loginKey===candidate.originalLoginKey);
+    const storedPeople=Array.from(state.participantSessions.values()),result=resolveOriginalPerson(candidate,binding,storedPeople,validate);
+    const people=projectOriginalPersonSessions(result.participantSession,storedPeople),runs=projectOriginalPersonRuns(result.participantSession,Array.from(state.testRuns.values()),people);
+    const numbered=result.created?prepareOriginalPersonNumber(result.participantSession,state.originalPersonNumberCounter):undefined;
+    if(numbered){state.originalPersonNumbers.set(result.participantSession.participantSessionId,numbered.record);state.originalPersonNumberCounter=numbered.counter;}
+    for(const person of people)state.participantSessions.set(person.participantSessionId,person);
+    for(const run of runs)state.testRuns.set(run.testRunId,run);
+    return structuredClone(result);
+  }
+
+  function getOrCreateOriginalPersonTest(state: ReturnType<typeof createInitialState>, candidate: Parameters<FirstSliceRepository['getOrCreateOriginalPersonTest']>[0], consumeExistingSequence?: Parameters<FirstSliceRepository['getOrCreateOriginalPersonTest']>[1]) {
+    consumeExistingSequence ??= true;
+    const parent=state.participantSessions.get(candidate.participantSessionId)??null;
+    const prepared=prepareOriginalPersonTestCreation(candidate,parent,Array.from(state.testRuns.values()).map(projectOriginalPersonTestIdentity),state.contentReleases.get(candidate.contentReleaseId));
+    const numbered=prepareOriginalTestNumber({...prepared.testRun,consumeSequence:prepared.created || consumeExistingSequence},prepared.testRun,prepared.participantSession??parent,state.originalTestNumbers.get(prepared.testRun.testRunId),state.originalTestNumberCounter);
+    if(prepared.fresh)state.testRuns.set(prepared.fresh.testRunId,prepared.fresh);
+    if(prepared.participantSession)state.participantSessions.set(prepared.participantSession.participantSessionId,prepared.participantSession);
+    if(numbered.changed){state.originalTestNumbers.set(prepared.testRun.testRunId,numbered.record);state.originalTestRunsByNumber.set(numbered.record.testNumber,prepared.testRun.testRunId);state.originalTestNumberCounter=numbered.counter;}
+    return{testRun:prepared.testRun,created:prepared.created,originalTestNumber:numbered.record.testNumber};
+  }
 
   return {
     async getApplicationSettings() {
@@ -779,7 +843,20 @@ export const createInMemoryFirstSliceRepository = (): FirstSliceRepository => {
         state.importJobs.delete(importJobId);
       }
       state.sourcePackages.delete(input.sourcePackageId);
-      const activity = input.deletionActivityEvent;
+      const activity = sourcePackage.fileName.startsWith('Testtakers/') ? (() => {
+        const scopedEntries = [...state.participantRosterEntries.values()].filter(entry =>
+          entry.tenantId === input.tenantId && entry.workspaceId === input.workspaceId);
+        const legacy = recordOriginalStudyMonitorLegacyDeletion(sourcePackage, originalStudyMonitorCollectionFiles(state, input),
+          input.deletionActivityEvent, scopedEntries);
+        const retained = new Map(legacy.retained.map(row => [row.loginKey, row.membership]));
+        for (const entry of scopedEntries) {
+          const membership = retained.get(entry.loginKey);
+          if (membership === undefined) continue;
+          const updated = {...entry, originalStudyMonitorMembership: membership};
+          state.participantRosterEntries.set(entry.participantRosterEntryId, updated);
+        }
+        return legacy.event;
+      })() : input.deletionActivityEvent;
       if (activity) state.workspaceActivityEvents.set(activity.activityEventId, activity);
       refreshOriginalWorkspaceContentCollection(state,input,projectOriginalWorkspaceFile);
       return true;
@@ -859,14 +936,7 @@ export const createInMemoryFirstSliceRepository = (): FirstSliceRepository => {
       );
     },
     async getOrCreateOriginalSessionToken(input) {
-      const candidate = prepareOriginalSessionToken(input);
-      if (!Array.from(state.workspacesByScope.values()).some(workspace => workspace.tenantId === candidate.tenantId && workspace.workspaceId === candidate.workspaceId)) return null;
-      const subjects = candidate.kind === 'login' ? Array.from(state.originalLoginBindings.values()) : Array.from(state.originalParticipantGroups.values());
-      if (!subjects.some(subject => subject.tenantId === candidate.tenantId && subject.workspaceId === candidate.workspaceId &&
-        ('loginKey' in subject ? subject.loginKey : subject.groupKey) === candidate.subjectKey)) return null;
-      const selected = selectOriginalSessionToken(candidate, Array.from(state.originalSessionTokens.values()));
-      state.originalSessionTokens.set(originalSessionTokenKey(selected), selected);
-      return structuredClone(selected);
+      return getOrCreateOriginalSessionToken(state, input);
     },
     async findOriginalSessionTokenByHash(tokenHash) {
       if (!/^[a-f0-9]{64}$/.test(tokenHash)) return null;
@@ -881,50 +951,60 @@ export const createInMemoryFirstSliceRepository = (): FirstSliceRepository => {
       return person ? structuredClone(person) : null;
     },
     async getOrCreateOriginalParticipantGroup(input) {
-      const candidate = prepareOriginalParticipantGroup(input);
-      if (!Array.from(state.workspacesByScope.values()).some(workspace => workspace.tenantId === candidate.tenantId && workspace.workspaceId === candidate.workspaceId)) return null;
-      const existing = Array.from(state.originalParticipantGroups.values()).find(group => group.tenantId === candidate.tenantId && group.workspaceId === candidate.workspaceId && originalParticipantGroupKeysEqual(group.groupKey, candidate.groupKey));
-      if (existing) return structuredClone(existing);
-      state.originalParticipantGroups.set(JSON.stringify([candidate.tenantId, candidate.workspaceId, candidate.groupKey]), candidate);
-      return structuredClone(candidate);
+      return getOrCreateOriginalParticipantGroup(state, input);
     },
     async listOriginalParticipantGroupsByWorkspace(tenantId, workspaceId) {
       return structuredClone(Array.from(state.originalParticipantGroups.values()).filter(group => group.tenantId === tenantId && group.workspaceId === workspaceId));
     },
     async bindOriginalLoginGroup(input) {
-      const validated = prepareOriginalLoginBinding(input);
-      if (!Array.from(state.workspacesByScope.values()).some(workspace => workspace.tenantId === input.tenantId && workspace.workspaceId === input.workspaceId) ||
-          !Array.from(state.originalParticipantGroups.values()).some(group => group.tenantId === input.tenantId && group.workspaceId === input.workspaceId && group.groupKey === input.groupSnapshotKey)) return null;
-      const previous = state.originalLoginBindings.get(JSON.stringify([input.tenantId, input.workspaceId, validated.loginKey]));
-      const binding = prepareOriginalLoginBinding(input, previous);
-      state.originalLoginBindings.set(JSON.stringify([binding.tenantId, binding.workspaceId, binding.loginKey]), binding);
-      for (const [id, session] of state.participantSessions) if (session.tenantId === binding.tenantId && session.workspaceId === binding.workspaceId && session.originalLoginKey === binding.loginKey) {
-        state.participantSessions.set(id, {...session, groupKey: binding.groupKey});
-      }
-      return structuredClone(binding);
+      return bindOriginalLoginGroup(state, input);
     },
     async listOriginalLoginBindingsByWorkspace(tenantId, workspaceId) {
       return structuredClone(Array.from(state.originalLoginBindings.values()).filter(binding => binding.tenantId === tenantId && binding.workspaceId === workspaceId));
     },
+    async materializeOriginalStudyMonitor(actor, registration) {
+      const scope = actor.tenantId + '::' + actor.workspaceId;
+      const files = originalStudyMonitorCollectionFiles(state, actor);
+      const context = {
+        files, members: readOriginalStudyMonitorCollections(state, actor, files),
+        logins: state.originalOperationalLogins.get(scope) ?? [],
+        candidates: state.operationalLoginMigrationCandidates.get(scope) ?? []
+      };
+      const next = {...state,
+        originalParticipantGroups: new Map(state.originalParticipantGroups),
+        originalLoginBindings: new Map(state.originalLoginBindings),
+        originalSessionTokens: new Map(state.originalSessionTokens),
+        participantSessions: new Map(state.participantSessions),
+        participantAccessCredentials: new Map(state.participantAccessCredentials),
+        testRuns: new Map(state.testRuns),
+        originalPersonNumbers: new Map(state.originalPersonNumbers),
+        originalTestNumbers: new Map(state.originalTestNumbers),
+        originalTestRunsByNumber: new Map(state.originalTestRunsByNumber)
+      };
+      const result = commitOriginalStudyMonitorRegistration(context, {
+        binding: loginKey => next.originalLoginBindings.get(JSON.stringify([actor.tenantId, actor.workspaceId, loginKey])) ?? null,
+        activeContentReleaseId: () => Array.from(next.contentReleases.values()).find(release =>
+          release.tenantId === actor.tenantId && release.workspaceId === actor.workspaceId && release.status === 'active')?.contentReleaseId,
+        getOrCreateOriginalSessionToken: input => getOrCreateOriginalSessionToken(next, input),
+        getOrCreateOriginalParticipantGroup: input => getOrCreateOriginalParticipantGroup(next, input),
+        bindOriginalLoginGroup: input => bindOriginalLoginGroup(next, input),
+        ensureOriginalPersonCredential: input => ensureOriginalPersonCredential(next, input),
+        resolveOriginalParticipantSession: (candidate, validate) => resolveOriginalParticipantSession(next, candidate, validate),
+        getOrCreateOriginalPersonTest: (candidate, consumeExistingSequence) => getOrCreateOriginalPersonTest(next, candidate, consumeExistingSequence)
+      }, registration);
+      if (result?.written) Object.assign(state, next);
+      return result?.access ?? null;
+    },
+    async readOriginalStudyMonitorMembers(actor) {return readOriginalStudyMonitorCollections(state, actor);},
     async readOriginalMonitorSessions(actor,groupKey){return readOriginalMonitorCollections(state,actor,groupKey);},
     async changeOriginalMonitorTestLock(actor,groupKey,testNumber,locked,timestamp){return changeOriginalMonitorLockCollection(state,actor,groupKey,testNumber,locked,timestamp);},
-    async ensureOriginalPersonCredential(input){
-      if(!originalPersonCredentialMatches(input,state.participantSessions.get(input.participantSessionId)))return false;
-      if(!state.participantAccessCredentials.get(input.participantSessionId)?.tokenHash)state.participantAccessCredentials.set(input.participantSessionId,{participantSessionId:input.participantSessionId,tokenHash:input.tokenHash,updatedAt:input.updatedAt});
-      return true;
+    async ensureOriginalPersonCredential(input) {
+      return ensureOriginalPersonCredential(state, input);
     },
     async listOriginalPersonTestIdentities(scope){return Array.from(state.testRuns.values()).filter(run=>run.participantSessionId===scope.participantSessionId&&run.tenantId===scope.tenantId&&run.workspaceId===scope.workspaceId).map(projectOriginalPersonTestIdentity);},
     async getOriginalPersonNumber(input){return selectOriginalPersonNumber(input,state.originalPersonNumbers.get(input.participantSessionId),state.participantSessions.get(input.participantSessionId));},
     async resolveOriginalParticipantSession(candidate,validate) {
-      if(!Array.from(state.workspacesByScope.values()).some(workspace=>workspace.tenantId===candidate.tenantId && workspace.workspaceId===candidate.workspaceId))return null;
-      const binding=Array.from(state.originalLoginBindings.values()).find(binding=>binding.tenantId===candidate.tenantId && binding.workspaceId===candidate.workspaceId && binding.loginKey===candidate.originalLoginKey);
-      const storedPeople=Array.from(state.participantSessions.values()),result=resolveOriginalPerson(candidate,binding,storedPeople,validate);
-      const people=projectOriginalPersonSessions(result.participantSession,storedPeople),runs=projectOriginalPersonRuns(result.participantSession,Array.from(state.testRuns.values()),people);
-      const numbered=result.created?prepareOriginalPersonNumber(result.participantSession,state.originalPersonNumberCounter):undefined;
-      if(numbered){state.originalPersonNumbers.set(result.participantSession.participantSessionId,numbered.record);state.originalPersonNumberCounter=numbered.counter;}
-      for(const person of people)state.participantSessions.set(person.participantSessionId,person);
-      for(const run of runs)state.testRuns.set(run.testRunId,run);
-      return structuredClone(result);
+      return resolveOriginalParticipantSession(state, candidate, validate);
     },
     async updateParticipantSessionValidity(input) {
       const person = state.participantSessions.get(input.participantSessionId);
@@ -1003,6 +1083,10 @@ export const createInMemoryFirstSliceRepository = (): FirstSliceRepository => {
     },
     async saveParticipantRosterEntry(participantRosterEntry, passwordHash) {
       validateApplicationAssetReferences(participantRosterEntry.assetAssignments,Array.from(state.applicationAssets.values()),participantRosterEntry.originalAssetAssignmentLayers);
+      const previous = state.participantRosterEntries.get(participantRosterEntry.participantRosterEntryId);
+      participantRosterEntry = retainOriginalStudyMonitorMembership(participantRosterEntry, previous,
+          participantRosterEntry.originalStudyMonitorMembership === 'physical' && previous?.originalLoginIdentity &&
+          previous.originalStudyMonitorMembership === undefined ? originalStudyMonitorCollectionFiles(state, previous) : undefined);
       const modes=projectOriginalLoginMode(participantRosterEntry,Array.from(state.participantSessions.values()),Array.from(state.testRuns.values()));
       for(const person of modes.participantSessions)state.participantSessions.set(person.participantSessionId,person);
       for(const run of modes.testRuns)state.testRuns.set(run.testRunId,run);
@@ -1148,14 +1232,8 @@ export const createInMemoryFirstSliceRepository = (): FirstSliceRepository => {
         testRun => testRun.tenantId === tenantId && testRun.workspaceId === workspaceId
       );
     },
-    async getOrCreateOriginalPersonTest(candidate){
-      const parent=state.participantSessions.get(candidate.participantSessionId)??null;
-      const prepared=prepareOriginalPersonTestCreation(candidate,parent,Array.from(state.testRuns.values()).map(projectOriginalPersonTestIdentity),state.contentReleases.get(candidate.contentReleaseId));
-      const numbered=prepareOriginalTestNumber({...prepared.testRun,consumeSequence:true},prepared.testRun,prepared.participantSession??parent,state.originalTestNumbers.get(prepared.testRun.testRunId),state.originalTestNumberCounter);
-      if(prepared.fresh)state.testRuns.set(prepared.fresh.testRunId,prepared.fresh);
-      if(prepared.participantSession)state.participantSessions.set(prepared.participantSession.participantSessionId,prepared.participantSession);
-      if(numbered.changed){state.originalTestNumbers.set(prepared.testRun.testRunId,numbered.record);state.originalTestRunsByNumber.set(numbered.record.testNumber,prepared.testRun.testRunId);state.originalTestNumberCounter=numbered.counter;}
-      return{testRun:prepared.testRun,created:prepared.created,originalTestNumber:numbered.record.testNumber};
+    async getOrCreateOriginalPersonTest(candidate,consumeExistingSequence) {
+      return getOrCreateOriginalPersonTest(state, candidate, consumeExistingSequence);
     },
     async getOrCreateTestRunForAssignment(candidate, initialize, allocateOriginalNumber) {
       if (allocateOriginalNumber) {assertOriginalTestCreationCandidate(candidate); if (initialize) throw new TypeError('Native creation cannot activate a controller.');}

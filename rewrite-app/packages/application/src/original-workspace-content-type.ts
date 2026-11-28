@@ -8,9 +8,11 @@ export type OriginalWorkspaceContentType='mixed'|'test'|'sysCheck';
 export type OriginalSystemCheckDirectorySnapshot={mode:boolean;workspaces:Array<{workspaceNumber:string;sourcePackages:SourcePackage[];activityEvents:WorkspaceActivityEvent[]}>};
 type Files={sourcePackages:SourcePackage[];activityEvents:WorkspaceActivityEvent[]};
 type Project=(source:SourcePackage)=>WorkspaceCatalogInput;
-export const selectOriginalPhysicalWorkspaceFiles=(files:Files)=>{
- const ids=new Set(files.activityEvents.flatMap(event=>event.eventType==='source_package_created'&&event.details.intakeMode==='workspace_file'?[event.subjectId]:
+export const originalPhysicalSourceIds=(activityEvents: WorkspaceActivityEvent[]) =>
+ new Set(activityEvents.flatMap(event=>event.eventType==='source_package_created'&&event.details.intakeMode==='workspace_file'?[event.subjectId]:
   event.eventType==='source_package_replaced'&&event.details.replacementMode==='workspace_file'&&typeof event.details.replacementSourcePackageId==='string'?[event.details.replacementSourcePackageId]:[]));
+export const selectOriginalPhysicalWorkspaceFiles=(files:Files)=>{
+ const ids=originalPhysicalSourceIds(files.activityEvents);
  return selectCurrentWorkspaceFiles(files.sourcePackages,files.activityEvents).filter(source=>ids.has(source.sourcePackageId)&&source.status!=='rejected');
 };
 export function readOriginalPhysicalTesttakers(files: Files): {sources: SourcePackage[]; revision: string} {

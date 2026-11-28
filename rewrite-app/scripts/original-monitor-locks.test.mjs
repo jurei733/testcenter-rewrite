@@ -72,6 +72,36 @@ for(const kind of process.env.FIRST_SLICE_STORE==='postgres'?['postgres']:['memo
    await change([Number(firstId)]);await change([Number(firstId)],false);const after=await run();assert.equal(after.originalResultState.lastOpenedAt,before.originalResultState.lastOpenedAt);assert.deepEqual(after.originalTestState,before.originalTestState);assert.deepEqual(after.unitResponses,before.unitResponses);assert.deepEqual(await repository.getOriginalUnit({...scopeMap,unitName:'ORACLE.POW.UNIT'}),unitBefore);assert.equal((await list()).find(row=>String(row.testId)===firstId).testState.status,'running');
    await importRoster(false,'run-review');assert.equal((await list()).some(row=>String(row.testId)===firstId),false);await change([Number(firstId)]);assert.equal((await run()).locked,true);await importRoster();
   });
+  await t.test('study monitor can lock and unlock an existing review test while its group remains live', async () => {
+   await importRoster(false, 'run-review');
+   try {
+    assert.deepEqual((await list(study.token, group)).map(row => row.testId), [Number(secondId)]);
+    const selected = [Number(firstId)];
+    const before = await run();
+    await assert.rejects(change(selected, true, study.token, otherGroup), denied(400));
+    await assert.rejects(change(selected, true, owner.token, group), denied(403));
+    assert.deepEqual(await run(), before);
+
+    const verifyLocks = async () => {
+     await change(selected, true, study.token, group);
+     assert.equal((await run()).locked, true);
+     await change(selected, false, study.token, group);
+     assert.equal((await run()).locked, false);
+     assert.deepEqual((await list(study.token, group)).map(row => row.testId), [Number(secondId)]);
+    };
+    await verifyLocks();
+
+    // This is the persisted shape of a standalone review import before it
+    // kept a group snapshot for selected operations.
+    const entries = await repository.listParticipantRosterEntriesByWorkspace(ids.tenantId, ids.workspaceId);
+    const review = entries.find(entry => entry.loginKey === one);
+    const passwordHash = await repository.getParticipantRosterPasswordHash(ids.tenantId, ids.workspaceId, one);
+    await repository.saveParticipantRosterEntry({...review, originalStudyMonitorMembership: null}, passwordHash);
+    await verifyLocks();
+   } finally {
+    await importRoster();
+   }
+  });
   await t.test('native monitor own Tests have real operational membership and cannot bypass workspace boundaries',async()=>{
    const ownId=await services.originalTest.create({token:monitor.token,bookletName:'ORACLE.POW.BOOK'});await change([Number(ownId)]);await change([Number(ownId)],false);
    const ownPerson=(await services.originalAuthentication.read({token:monitor.token})).participantSession,ownMap=await repository.findOriginalTestNumber({...ownPerson,testNumber:ownId});assert.equal((await repository.getTestRunById(ownMap.testRunId)).locked,false);
@@ -80,7 +110,7 @@ for(const kind of process.env.FIRST_SLICE_STORE==='postgres'?['postgres']:['memo
    for(const name of ['player.html','unit.xml','booklet.xml']){const file=sources.find(row=>row.fileName.endsWith(name));assert.ok(file);await services.contentIntake.uploadWorkspaceFile({...foreignScope,fileName:name,sourceDocument:file.sourceDocument,mediaType:file.mediaType});}
    const name='owned-lock-foreign-workspace',foreignGroup='ORACLE.LOCK.FOREIGN';await services.workspaceAdminRead.importParticipantRoster({...foreignScope,rosterText:xml('Testtakers','<Metadata/>'+`<Group id="${foreignGroup}" label="Owned foreign">`+loginXml(name,'run-hot-return')+'</Group>')});
    const person=await login(name),testNumber=await services.originalTest.create({token:person.token,bookletName:'ORACLE.POW.BOOK'}),mapping=await repository.findOriginalTestNumber({...person.participantSession,testNumber}),before=await repository.getTestRunById(mapping.testRunId);
-   await assert.rejects(change([Number(testNumber)],true,monitor.token,foreignGroup),denied(403));await assert.rejects(change([Number(testNumber)],true,study.token,foreignGroup),denied(404));await assert.rejects(repository.changeOriginalMonitorTestLock(actor,group,testNumber,true,new Date(time).toISOString()),denied(404));assert.deepEqual(await repository.getTestRunById(mapping.testRunId),before);
+   await assert.rejects(change([Number(testNumber)],true,monitor.token,foreignGroup),denied(403));await assert.rejects(change([Number(testNumber)],true,study.token,foreignGroup),denied(403));await assert.rejects(change([Number(testNumber)],true,study.token,group),denied(404));await assert.rejects(repository.changeOriginalMonitorTestLock(actor,group,testNumber,true,new Date(time).toISOString()),denied(404));assert.deepEqual(await repository.getTestRunById(mapping.testRunId),before);
   });
   await t.test('current membership is checked inside store writes rather than a stale person or prior session snapshot',async()=>{
    await importRoster(true);await assert.rejects(repository.changeOriginalMonitorTestLock(actor,group,firstId,false,new Date(time).toISOString()),denied(400));
@@ -186,10 +216,19 @@ for(const kind of process.env.FIRST_SLICE_STORE==='postgres'?['postgres']:['memo
    await request('POST',path,undefined,'{',401);await request('POST',path,owner.token,'{',403);await request('POST',path,monitor.token,'{',500);
    await request('POST','/monitor/group/%ZZ/tests/lock',undefined,'{',401);await request('POST','/monitor/group/%ZZ/tests/lock',owner.token,'{',403);await request('POST','/monitor/group/%ZZ/tests/lock',monitor.token,'{',400);
    await request('POST','/monitor/group/'+otherGroup+'/tests/lock',monitor.token,'{',403);
+   await request('POST','/monitor/group/INACTIVE/tests/lock',study.token,'{',403);
    const good=await request('POST',path,monitor.token,'{"testIds":['+firstId+']}');assert.equal(good.text,'');assert.equal(good.r.headers.get('content-type'),'text/html; charset=UTF-8');
    const bad=await request('POST',path,monitor.token,'{"testIds":['+firstId+'.0]}',500);assert.equal(bad.text,'Internal error.');assert.equal(bad.r.headers.get('test-mode'),'NO');assert.ok(bad.r.headers.get('error-id'));
    assert.equal((await request('POST',path,monitor.token,'')).text,'');assert.equal((await request('POST',path.replace(/lock$/,'unlock'),monitor.token,'{"testIds":['+firstId+']}')).text,'');
    const wrongMethod=await request('GET',path,monitor.token,undefined,405);assert.equal(wrongMethod.r.headers.get('allow'),'POST');
+
+   await importRoster(false,'run-review');
+   const selectedReview = JSON.stringify({testIds: [Number(firstId)]});
+   await request('POST','/monitor/group/'+otherGroup+'/tests/lock',study.token,selectedReview,400);
+   assert.equal((await request('POST',path,study.token,selectedReview)).text,'');
+   assert.equal((await run()).locked,true);
+   assert.equal((await request('POST',path.replace(/lock$/,'unlock'),study.token,selectedReview)).text,'');
+   assert.equal((await run()).locked,false);
    await new Promise((done,reject)=>server.close(error=>error?reject(error):done()));server=undefined;
   });
  }finally{if(server)await new Promise(done=>server.close(done));if(control){if(kind==='sqlite')control.close();else await control.end();}await storage?.shutdown();if(pool){await pool.query(`DROP SCHEMA "${schema}" CASCADE`);await pool.end();}await rm(directory,{recursive:true,force:true});}

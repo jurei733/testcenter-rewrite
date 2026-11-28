@@ -41,8 +41,12 @@ import {
   type CreateProofOfWorkChallengeResponse,
   type ProofOfWorkSolution,
   type RetrySourcePackageImportResponse,
+  type ListParticipantRosterResponse,
+  type GetStudyMonitorParticipantResponse,
+  type ParticipantLaunchResponse,
   type ParticipantSignInResponse,
   type ParticipantRuntimeStateResponse,
+  type ParticipantCurrentRunStateResponse,
   type SubmitBugReportRequest,
   type SubmitBugReportResponse
 } from "@testcenter-rewrite-app/contracts";
@@ -1561,7 +1565,21 @@ test("Original CustomTexts survive strict HTTP import, participant delivery and 
       assert.equal(imported.status, 201, `${item.name}: ${JSON.stringify(imported.body)}`);
       assert.deepEqual(imported.body.items.map((entry: { loginKey: string }) => entry.loginKey), ["p"]);
       assert.deepEqual(imported.body.operationalLoginCandidates.map((entry: { loginKey: string }) => entry.loginKey), ["m"]);
-      assert.deepEqual(imported.body.items[0].customTexts, item.expected);
+      const importedEntry = imported.body.items[0];
+      assert.equal(Object.hasOwn(importedEntry, "originalStudyMonitorMembership"), false);
+      assert.deepEqual(importedEntry.customTexts, item.expected);
+      assert.deepEqual(importedEntry.validationWarnings.map((warning: {code: string}) => warning.code),
+        ["active_content_release_missing"]);
+
+      const roster = await requestJsonAt<ListParticipantRosterResponse>(isolated.baseUrl, `${path}/participant-roster`);
+      assert.equal(roster.status, 200);
+      assert.deepEqual(roster.body.items, [importedEntry]);
+      const detail = await requestJsonAt<GetStudyMonitorParticipantResponse>(
+        isolated.baseUrl, `${path}/study-monitor/participants/p`
+      );
+      assert.equal(detail.status, 200);
+      const { validationWarnings: _warnings, ...expectedDetailEntry } = importedEntry;
+      assert.deepEqual(detail.body.studyMonitorParticipant.rosterEntry, expectedDetailEntry);
       assert.deepEqual(imported.body.operationalLoginCandidates[0].customTexts, item.expected);
       const source = JSON.parse(localDemoSourcePackage.sourceDocument!);
       source.bookletEntries = [{ ...source.bookletEntries[0], bookletKey: "B" }];
@@ -1572,18 +1590,39 @@ test("Original CustomTexts survive strict HTTP import, participant delivery and 
       assert.equal((await post(`${path}/content-releases/${staged.body.stagedContentRelease.contentReleaseId}/activate`, {})).status, 200);
       const identity = await post<ParticipantSignInResponse>("/api/v1/participant/auth/sign-in", { tenantKey, workspaceKey, loginKey: "p" });
       assert.equal(identity.status, 200);
+      assert.ok(identity.body.participantRosterEntry);
+      assert.equal(Object.hasOwn(identity.body.participantRosterEntry, "originalStudyMonitorMembership"), false);
       assert.deepEqual(identity.body.participantRosterEntry?.customTexts, item.expected);
       const resumed = await requestJsonAt<any>(isolated.baseUrl,
         `/api/v1/participant/sessions/${identity.body.participantSession.participantSessionId}/resume`, {
           method: "POST", headers: { authorization: `Bearer ${identity.body.sessionToken}` }, body: { bookletKey: "B" }
         });
       assert.equal(resumed.status, 200);
+      const launched = await requestJsonAt<ParticipantLaunchResponse>(
+        isolated.baseUrl, productionApiRoutes.participant.launch, {
+          method: "POST",
+          headers: { authorization: `Bearer ${identity.body.sessionToken}` },
+          body: { participantSessionId: identity.body.participantSession.participantSessionId, bookletKey: "B" }
+        }
+      );
+      assert.equal(launched.status, 200);
+      assert.deepEqual(launched.body.participantRosterEntry, identity.body.participantRosterEntry);
       const runtime = await requestJsonAt<ParticipantRuntimeStateResponse>(isolated.baseUrl,
         `/api/v1/participant/sessions/${identity.body.participantSession.participantSessionId}/runtime-state`, {
           headers: { authorization: `Bearer ${identity.body.sessionToken}` }
         });
       assert.equal(runtime.status, 200);
-      assert.deepEqual(runtime.body.runtimeState.participantRosterEntry?.customTexts, item.expected);
+      assert.deepEqual(runtime.body.runtimeState.participantRosterEntry, identity.body.participantRosterEntry);
+
+      const current = await requestJsonAt<ParticipantCurrentRunStateResponse>(
+        isolated.baseUrl,
+        resolveRoutePath(productionApiRoutes.participant.getCurrentRunState, {
+          participantSessionId: identity.body.participantSession.participantSessionId
+        }),
+        { headers: { authorization: `Bearer ${identity.body.sessionToken}` } }
+      );
+      assert.equal(current.status, 200);
+      assert.deepEqual(current.body.currentRunState.participantRosterEntry, identity.body.participantRosterEntry);
       stored.push({ path, expected: item.expected });
     }
     assert.equal(stored.length, reference.cases.filter(item => item.name !== "self-closing-section").length);
@@ -1593,6 +1632,7 @@ test("Original CustomTexts survive strict HTTP import, participant delivery and 
       for (const item of stored) {
         const roster = await requestJsonAt<any>(isolated.baseUrl, `${item.path}/participant-roster`);
         assert.equal(roster.status, 200);
+        assert.equal(Object.hasOwn(roster.body.items[0], "originalStudyMonitorMembership"), false);
         assert.deepEqual(roster.body.items[0].customTexts, item.expected);
       }
     }
@@ -14785,6 +14825,52 @@ test("source-package replacement preserves versions and deletion honors dependen
     deletionActivity.body.items[0]?.activityEvent.details.deletedContentReleaseCount,
     1
   );
+});
+
+test("workspace activity HTTP and CSV keep physical deletion provenance private", async () => {
+  const isolated = await createIsolatedServer({
+    FIRST_SLICE_STORE: "memory",
+    FIRST_SLICE_BOOTSTRAP_DEMO: "true",
+    FIRST_SLICE_OPERATOR_AUTH_REQUIRED: "true",
+    FIRST_SLICE_XML_SCHEMA_PROFILE: "original-19"
+  });
+  try {
+    const signedIn = await requestJsonAt<AdminSignInResponse>(isolated.baseUrl, "/api/v1/admin/auth/sign-in", {
+      method: "POST", body: { username: "demo-admin", password: "demo-admin-password" }
+    });
+    assert.equal(signedIn.status, 200);
+    const headers = { authorization: `Bearer ${signedIn.body.sessionToken}` };
+    const workspaces = "/api/v1/tenants/demo-tenant/workspaces";
+    assert.equal((await requestJsonAt(isolated.baseUrl, workspaces, {
+      method: "POST", headers, body: { workspaceKey: "activity-provenance", displayName: "Activity provenance" }
+    })).status, 201);
+    const workspace = `${workspaces}/activity-provenance`;
+    const uploaded = await requestJsonAt<UploadWorkspaceFileResponse>(isolated.baseUrl, `${workspace}/files`, {
+      method: "POST", headers, body: {
+        fileName: "provenance.xml", mediaType: "application/xml",
+        sourceDocument: '<Testtakers xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://w3id.org/iqb/spec/testcenter-testtaker-xml/18.0"><Metadata/><Group id="OPERATORS" label="Operators"><Login name="activity-provenance-monitor" pw="Synthetic-Activity-Password" mode="monitor-study"/></Group></Testtakers>'
+      }
+    });
+    assert.equal(uploaded.status, 201, JSON.stringify(uploaded.body));
+    assert.ok(uploaded.body.sourcePackage);
+    const {sourcePackageId, fileName} = uploaded.body.sourcePackage;
+    assert.equal((await requestJsonAt(isolated.baseUrl, `${workspace}/source-packages/${sourcePackageId}`, {
+      method: "DELETE", headers, body: { confirmation: fileName }
+    })).status, 200);
+    const activity = await requestJsonAt<ListWorkspaceActivityEventsResponse>(isolated.baseUrl,
+      `${workspace}/activity-events?eventType=source_package_deleted&subjectId=${sourcePackageId}`, {headers});
+    assert.equal(activity.status, 200);
+    assert.deepEqual(activity.body.items.map(({activityEvent}) => activityEvent.details), [{
+      fileName, mediaType: "application/xml", deletedImportJobCount: 0, deletedContentReleaseCount: 0
+    }]);
+    const csv = await fetch(`${isolated.baseUrl}${workspace}/exports/activity-events.csv`, {headers});
+    assert.equal(csv.status, 200);
+    const csvText = await csv.text();
+    assert.match(csvText, /source_package_deleted/);
+    assert.doesNotMatch(csvText, /studyMonitorLegacyMembershipRecorded/);
+  } finally {
+    await closeServer(isolated.server);
+  }
 });
 
 test("deleting a rejected replacement keeps its valid predecessor replaceable", async () => {

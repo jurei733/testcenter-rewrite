@@ -317,7 +317,13 @@ for(const kind of kinds)test(`${kind}: native Review is scoped, durable and atom
      await close();
      const control=new Pool({connectionString:url.toString()});
      try{
-      await control.query("ALTER TABLE original_native_units DROP COLUMN materialization_order; DELETE FROM schema_migrations WHERE name='original_native_unit_materialization_order'");
+      // The migrator advances from the maximum version. Recreate the full
+      // pre-79 schema so a later migration cannot hide this upgrade.
+      await control.query(`
+        ALTER TABLE original_native_units DROP COLUMN materialization_order;
+        ALTER TABLE participant_roster_entries DROP COLUMN IF EXISTS original_study_monitor_membership_json;
+        DELETE FROM schema_migrations WHERE version >= 79;
+      `);
      }finally{await control.end();}
      await open();
     }

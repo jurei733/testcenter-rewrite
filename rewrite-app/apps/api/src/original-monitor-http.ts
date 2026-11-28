@@ -33,7 +33,7 @@ export async function handleOriginalMonitorHttp(input: {request: IncomingMessage
     const booklet=bookletPath.exec(input.pathname),profile=profilePath.exec(input.pathname);
     if(booklet)await input.services.originalTest.requirePerson({token});else await input.services.originalMonitor.requireMonitor({token});
     if(mutation){let groupKey:string;try{groupKey=decodeURIComponent(mutation[1]!);}catch{throw new FirstSliceError(400,'original_monitor_path_invalid','Invalid path.');}
-      await input.services.originalMonitor.requireMonitor({token,groupKey});
+      await input.services.originalMonitor.requireLockGroup({token,groupKey});
       let body:unknown;try{body=await input.readBody(true,decodeOriginalTestLogJson);}catch(error){if(error instanceof SyntaxError)throw new FirstSliceError(500,'original_monitor_json_invalid','Internal error.');throw error;}
       await input.services.originalMonitor.changeLocks({token,groupKey,locked:mutation[2]==='lock',body});input.raw(200,'','text/html; charset=UTF-8');return true;}
     if(booklet||profile){let identifier:string;try{identifier=decodeURIComponent((booklet??profile)![1]!);}catch{throw new FirstSliceError(400,'original_monitor_path_invalid','Invalid path.');}

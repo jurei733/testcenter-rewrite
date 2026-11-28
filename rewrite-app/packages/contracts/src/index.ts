@@ -27,7 +27,7 @@ import type {
   ParticipantRuntimeBooklet,
   ParticipantTestLogEntryInput,
   ParticipantCurrentRunState,
-  ParticipantRosterEntry,
+  PublicParticipantRosterEntry,
   ParticipantSession,
   ParticipantSessionStatus,
   ParticipantRuntimeState,
@@ -1536,7 +1536,7 @@ export type ImportSystemCheckReportResponse = {
 export type ParticipantSignInResponse = {
   sessionToken: string;
   participantSession: ParticipantSession;
-  participantRosterEntry: ParticipantRosterEntry | null;
+  participantRosterEntry: PublicParticipantRosterEntry | null;
   booklets: ParticipantRuntimeBooklet[];
 };
 
@@ -1544,7 +1544,7 @@ export type ParticipantLaunchResponse = {
   /** Present when launching by verified login credentials rather than an existing session. */
   sessionToken?: string;
   participantSession: ParticipantSession;
-  participantRosterEntry: ParticipantRosterEntry | null;
+  participantRosterEntry: PublicParticipantRosterEntry | null;
   booklets: ParticipantRuntimeBooklet[];
   testRun: TestRun;
 };

@@ -50,8 +50,15 @@ export async function findOriginalOperationalDefinition(repository: import('./in
   scope: {tenantId:string;workspaceId:string}, loginKey: string,
   normalizeBoundary: (value:string|null|undefined)=>string|null): Promise<{definition:OriginalOperationalDefinition;passwordHash:string|null}|null> {
   const privateRows=await repository.listOriginalOperationalLoginsByWorkspace(scope.tenantId,scope.workspaceId);
+  const candidates=await repository.listOperationalLoginMigrationCandidatesByWorkspace(scope.tenantId,scope.workspaceId);
+  return selectOriginalOperationalDefinition(scope,loginKey,normalizeBoundary,privateRows,candidates);
+}
+
+export function selectOriginalOperationalDefinition(scope: {tenantId:string;workspaceId:string}, loginKey: string,
+  normalizeBoundary: (value:string|null|undefined)=>string|null, privateRows: readonly OriginalOperationalLogin[],
+  candidateRows: readonly OperationalLoginMigrationCandidate[]): {definition:OriginalOperationalDefinition;passwordHash:string|null}|null {
   const matches=privateRows.filter(row=>row.loginKey===loginKey);
-  const candidates=(await repository.listOperationalLoginMigrationCandidatesByWorkspace(scope.tenantId,scope.workspaceId)).filter(row=>row.loginKey===loginKey);
+  const candidates=candidateRows.filter(row=>row.loginKey===loginKey);
   if(!matches.length){
     // An operational import can retain an older participant row for historical
     // Tests. Losing private XML provenance must not reactivate that stale role.

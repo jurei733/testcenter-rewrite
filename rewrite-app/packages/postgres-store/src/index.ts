@@ -1,7 +1,8 @@
+import {commitOriginalStudyMonitorRegistrationAsync, recordOriginalStudyMonitorLegacyDeletion} from '@testcenter-rewrite-app/application';
 import type {OriginalNativeUnit} from '@testcenter-rewrite-app/domain';
 import {originalAttachmentHistoryProjector} from '@testcenter-rewrite-app/application';
 import {readOriginalAttachmentMetadata, readOriginalAttachmentTestNumbers} from './original-attachment-files.js';
-import {readPhysicalRosterRevision,refreshOriginalWorkspaceContentType,readOriginalSystemCheckDirectory} from './original-workspace-content-type.js';
+import {readOriginalWorkspaceContentFiles, readOriginalStudyMonitorFiles, readPhysicalRosterRevision,refreshOriginalWorkspaceContentType,readOriginalSystemCheckDirectory} from './original-workspace-content-type.js';
 import {guardOriginalWorkspaceWrite} from './original-workspace-write.js';
 import {originalWorkspaceFileMutationLifetimeMs} from '@testcenter-rewrite-app/application';
 import {transactOriginalSystemCheck} from './original-system-check.js';
@@ -15,7 +16,7 @@ import {readOriginalTestAdministrationInventory} from './original-test-administr
 import {listOriginalNativeReviews,mutateOriginalNativeReview,listOriginalNativeReviewsByPerson,synchronizeOriginalNativeReview} from './original-native-review.js';
 import {changeOriginalMonitorTestLock} from './original-monitor-lock.js';
 import {originalPersonCredentialMatches,projectOriginalPersonTestIdentity,prepareOriginalPersonTestCreation} from '@testcenter-rewrite-app/application';
-import {createOriginalMonitorRepository} from './original-monitor-session.js';
+import {createOriginalMonitorRepository, readStudyMembers, readOriginalMonitorActorData, readOriginalMonitorEntries} from './original-monitor-session.js';
 import {prepareOriginalPersonNumber,selectOriginalPersonNumber} from '@testcenter-rewrite-app/application';
 import {createOriginalCommandRepository} from './original-command-queue.js';
 import {prepareOriginalOperationalLogins} from '@testcenter-rewrite-app/application';
@@ -50,6 +51,7 @@ import {
   assertOriginalPersonUnique,
   projectOriginalPersonRuns,
   projectOriginalLoginMode,
+  retainOriginalStudyMonitorMembership,
   withOriginalTestRunMode,
   createContentReleaseActivationRevision,
   prepareContentReleaseActivation,
@@ -573,6 +575,9 @@ const mapParticipantRosterEntry = (
               : (String(row.execution_mode) as ParticipantRosterEntry["executionMode"]),
           groupKey: String(row.group_key),
           ...(row.original_login_identity ? {originalLoginIdentity:true as const} : {}),
+          ...(row.original_study_monitor_membership_json == null ? {} : {
+            originalStudyMonitorMembership: JSON.parse(String(row.original_study_monitor_membership_json))
+          }),
           ...(row.group_label === null || row.group_label === undefined
             ? {}
             : { groupLabel: String(row.group_label) }),
@@ -1794,6 +1799,8 @@ CREATE INDEX participant_access_credentials_token_hash ON participant_access_cre
 ,{version:79,name:'original_native_unit_materialization_order',sql:`
  ALTER TABLE original_native_units ADD COLUMN IF NOT EXISTS materialization_order BIGINT GENERATED ALWAYS AS IDENTITY;`}
 
+,{version:80,name:'original_study_monitor_membership',sql:`
+ ALTER TABLE participant_roster_entries ADD COLUMN original_study_monitor_membership_json TEXT;`}
 
 ];
 
@@ -2043,6 +2050,81 @@ const createRepositoryFromPool = (pool: Pool): FirstSliceRepository => {
     }
   };
 
+  async function getOrCreateOriginalSessionToken(client: PoolClient, candidate: Parameters<FirstSliceRepository['getOrCreateOriginalSessionToken']>[0]) {
+    const subject = candidate.kind === 'login' ? 'original_login_bindings' : 'original_participant_groups';
+    const column = candidate.kind === 'login' ? 'login_key' : 'group_key';
+    if (!(await client.query(`SELECT 1 FROM ${subject} WHERE tenant_id=$1 AND workspace_id=$2 AND ${column}=$3`,
+      [candidate.tenantId,candidate.workspaceId,candidate.subjectKey])).rowCount) return null;
+    const previous = (await client.query('SELECT * FROM original_session_tokens WHERE tenant_id=$1 AND workspace_id=$2 AND kind=$3 AND subject_key=$4',
+      [candidate.tenantId,candidate.workspaceId,candidate.kind,candidate.subjectKey])).rows[0];
+    if (previous) return mapOriginalSessionToken(previous);
+    const inserted = await client.query(`INSERT INTO original_session_tokens (tenant_id,workspace_id,kind,subject_key,login_key,group_key,token_value,token_hash,created_at)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (token_hash) DO NOTHING`,[candidate.tenantId,candidate.workspaceId,candidate.kind,candidate.subjectKey,
+        candidate.kind==='login'?candidate.subjectKey:null,candidate.kind==='group'?candidate.subjectKey:null,candidate.token,hashOriginalSessionToken(candidate.token),candidate.createdAt]);
+    if (!inserted.rowCount) throw new OriginalSessionTokenCollisionError('Original session token collision.');
+    return candidate;
+  }
+
+  async function getOrCreateOriginalParticipantGroup(client: PoolClient, candidate: ReturnType<typeof prepareOriginalParticipantGroup>) {
+    const groups = (await client.query("SELECT * FROM original_participant_groups WHERE tenant_id = $1 AND workspace_id = $2", [candidate.tenantId, candidate.workspaceId])).rows.map(mapOriginalParticipantGroup);
+    const existing = groups.find(group => originalParticipantGroupKeysEqual(group.groupKey, candidate.groupKey));
+    if (!existing) await client.query("INSERT INTO original_participant_groups (tenant_id, workspace_id, group_key, group_label, created_at, last_modified_at) VALUES ($1, $2, $3, $4, $5, $6)",
+      [candidate.tenantId, candidate.workspaceId, candidate.groupKey, candidate.groupLabel, candidate.createdAt, candidate.lastModifiedAt]);
+    return existing ?? candidate;
+  }
+
+  async function bindOriginalLoginGroup(client: PoolClient, input: Parameters<FirstSliceRepository['bindOriginalLoginGroup']>[0]) {
+    const validated = prepareOriginalLoginBinding(input);
+    const group = await client.query("SELECT group_key FROM original_participant_groups WHERE tenant_id=$1 AND workspace_id=$2 AND group_key=$3",[input.tenantId,input.workspaceId,input.groupSnapshotKey]);
+    if (!group.rowCount) return null;
+    const previous = (await client.query("SELECT * FROM original_login_bindings WHERE tenant_id=$1 AND workspace_id=$2 AND login_key=$3",[input.tenantId,input.workspaceId,validated.loginKey])).rows[0];
+    const binding = prepareOriginalLoginBinding(input,previous?mapOriginalLoginBinding(previous):undefined);
+    await client.query(`INSERT INTO original_login_bindings (tenant_id,workspace_id,login_key,group_key,group_snapshot_key,created_at,last_authenticated_at)
+      VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (tenant_id,workspace_id,login_key) DO UPDATE SET
+      group_key=EXCLUDED.group_key,group_snapshot_key=EXCLUDED.group_snapshot_key,last_authenticated_at=EXCLUDED.last_authenticated_at`,
+      [binding.tenantId,binding.workspaceId,binding.loginKey,binding.groupKey,binding.groupSnapshotKey,binding.createdAt,binding.lastAuthenticatedAt]);
+    await client.query("UPDATE participant_sessions SET group_key=$1 WHERE tenant_id=$2 AND workspace_id=$3 AND original_login_key=$4",[binding.groupKey,binding.tenantId,binding.workspaceId,binding.loginKey]);
+    return binding;
+  }
+
+  async function ensureOriginalPersonCredential(client: PoolClient, input: Parameters<FirstSliceRepository['ensureOriginalPersonCredential']>[0]) {
+    const person=mapParticipantSession((await client.query('SELECT * FROM participant_sessions WHERE participant_session_id=$1 FOR KEY SHARE',[input.participantSessionId])).rows[0]);
+    if(!originalPersonCredentialMatches(input,person))return false;
+    await client.query('INSERT INTO participant_access_credentials(participant_session_id,token_hash,updated_at) VALUES($1,$2,$3) ON CONFLICT(participant_session_id) DO UPDATE SET token_hash=excluded.token_hash,updated_at=excluded.updated_at WHERE participant_access_credentials.token_hash IS NULL',[input.participantSessionId,input.tokenHash,input.updatedAt]);
+    return true;
+  }
+
+  async function resolveOriginalParticipantSession(client: PoolClient, candidate: Parameters<FirstSliceRepository['resolveOriginalParticipantSession']>[0], validate?: Parameters<FirstSliceRepository['resolveOriginalParticipantSession']>[1]) {
+    const binding=(await client.query("SELECT * FROM original_login_bindings WHERE tenant_id=$1 AND workspace_id=$2 AND login_key=$3",[candidate.tenantId,candidate.workspaceId,candidate.originalLoginKey??null])).rows[0];
+    const people=(await client.query("SELECT * FROM participant_sessions WHERE tenant_id=$1 AND workspace_id=$2 AND original_login_key=$3 ORDER BY participant_session_id FOR UPDATE",[candidate.tenantId,candidate.workspaceId,candidate.originalLoginKey??null])).rows.map(mapParticipantSession).filter((person):person is ParticipantSession=>person!==null);
+    const result=resolveOriginalPerson(candidate,binding?mapOriginalLoginBinding(binding):null,people,validate),person=result.participantSession;
+    const runs=(await client.query("SELECT test_run_id,participant_session_id,tenant_id,workspace_id,execution_mode FROM test_runs WHERE participant_session_id IN (SELECT participant_session_id FROM participant_sessions WHERE tenant_id=$1 AND workspace_id=$2 AND original_login_key=$3) ORDER BY test_run_id FOR UPDATE",[person.tenantId,person.workspaceId,person.originalLoginKey])).rows.map(row=>({testRunId:String(row.test_run_id),participantSessionId:String(row.participant_session_id),tenantId:String(row.tenant_id),workspaceId:String(row.workspace_id),executionMode:row.execution_mode==null?undefined:row.execution_mode as TestRun['executionMode']}));
+    projectOriginalPersonRuns(person,runs,people);
+    if(result.created)await client.query("INSERT INTO participant_sessions (participant_session_id,tenant_id,workspace_id,content_release_id,login_key,group_key,participant_code,execution_mode,status,valid_until,created_at,original_login_key,original_name_suffix,original_operational_mode) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)",[person.participantSessionId,person.tenantId,person.workspaceId,person.contentReleaseId,person.loginKey,person.groupKey,person.participantCode??null,person.executionMode??null,person.status,person.validUntil??null,person.createdAt,person.originalLoginKey??null,person.originalNameSuffix??null,person.originalOperationalMode??null]);
+    if(result.created){
+      const counter=(await client.query('SELECT last_number FROM original_person_number_counter WHERE singleton=1 FOR UPDATE')).rows[0];
+      const numbered=prepareOriginalPersonNumber(person,String(counter?.last_number));
+      await client.query('UPDATE original_person_number_counter SET last_number=$1 WHERE singleton=1',[numbered.counter]);
+      await client.query('INSERT INTO original_person_numbers(person_number,participant_session_id,tenant_id,workspace_id,original_login_key,original_name_suffix) VALUES($1,$2,$3,$4,$5,$6)',[numbered.record.personNumber,person.participantSessionId,person.tenantId,person.workspaceId,person.originalLoginKey,person.originalNameSuffix]);
+    }
+    await client.query("UPDATE participant_sessions SET group_key=$1,execution_mode=$2,original_operational_mode=$6 WHERE tenant_id=$3 AND workspace_id=$4 AND original_login_key=$5 AND (group_key IS DISTINCT FROM $1 OR execution_mode IS DISTINCT FROM $2 OR original_operational_mode IS DISTINCT FROM $6)",[person.groupKey,person.executionMode??null,person.tenantId,person.workspaceId,person.originalLoginKey,person.originalOperationalMode??null]);
+    await client.query("UPDATE test_runs SET execution_mode=$1 WHERE participant_session_id IN (SELECT participant_session_id FROM participant_sessions WHERE tenant_id=$2 AND workspace_id=$3 AND original_login_key=$4) AND execution_mode IS DISTINCT FROM $1",[person.executionMode??null,person.tenantId,person.workspaceId,person.originalLoginKey]);
+    return result;
+  }
+
+  async function getOrCreateOriginalPersonTest(client: PoolClient, candidate: Parameters<FirstSliceRepository['getOrCreateOriginalPersonTest']>[0], consumeExistingSequence?: Parameters<FirstSliceRepository['getOrCreateOriginalPersonTest']>[1]) {
+    consumeExistingSequence ??= true;
+    const parent=mapParticipantSession((await client.query('SELECT * FROM participant_sessions WHERE participant_session_id=$1 FOR UPDATE',[candidate.participantSessionId])).rows[0]);
+    const identities=(await client.query("SELECT test_run_id,participant_session_id,tenant_id,workspace_id,content_release_id,booklet_key,booklet_assignment_key,locked,original_result_state_json->>'bookletName' AS booklet_name,original_result_state_json->>'bookletLabel' AS booklet_label FROM test_runs WHERE participant_session_id=$1 OR test_run_id=$2",[candidate.participantSessionId,candidate.testRunId])).rows.map(row=>projectOriginalPersonTestIdentity({testRunId:String(row.test_run_id),participantSessionId:String(row.participant_session_id),tenantId:String(row.tenant_id),workspaceId:String(row.workspace_id),contentReleaseId:String(row.content_release_id),bookletKey:String(row.booklet_key),bookletAssignmentKey:row.booklet_assignment_key==null?undefined:String(row.booklet_assignment_key),locked:row.locked===true,originalResultState:{bookletName:typeof row.booklet_name==='string'?row.booklet_name:undefined,bookletLabel:typeof row.booklet_label==='string'?row.booklet_label:undefined}}));
+    const row=parent?.contentReleaseId===null?(await client.query('SELECT content_release_id,tenant_id,workspace_id,status FROM content_releases WHERE content_release_id=$1 AND tenant_id=$2 AND workspace_id=$3 FOR SHARE',[candidate.contentReleaseId,parent.tenantId,parent.workspaceId])).rows[0]:undefined;
+    const release=row?{contentReleaseId:String(row.content_release_id),tenantId:String(row.tenant_id),workspaceId:String(row.workspace_id),status:row.status as ContentRelease['status']}:null;
+    const prepared=prepareOriginalPersonTestCreation(candidate,parent,identities,release);
+    if(prepared.fresh&&!await persistTestRun(client,prepared.fresh,false))throw new Error('Native Test reservation was not persisted.');
+    if(prepared.participantSession)await client.query('UPDATE participant_sessions SET content_release_id=$1 WHERE participant_session_id=$2',[prepared.participantSession.contentReleaseId,candidate.participantSessionId]);
+    const originalTestNumber=await allocateOriginalTestNumber(client,{...prepared.testRun,consumeSequence:prepared.created || consumeExistingSequence},prepared.testRun,prepared.participantSession??parent);
+    return{testRun:prepared.testRun,created:prepared.created,originalTestNumber};
+  }
+
   const withAssetWrite=async<Result>(mutation:(client:PoolClient)=>Promise<Result>):Promise<Result>=>{
     const client=await pool.connect();
     try{await client.query("BEGIN");
@@ -2197,8 +2279,63 @@ const createRepositoryFromPool = (pool: Pool): FirstSliceRepository => {
 
   return {
     ...createOriginalCommandRepository(pool),
-    ...createOriginalMonitorRepository(pool),
-    async changeOriginalMonitorTestLock(actor,groupKey,testNumber,locked,timestamp){return changeOriginalMonitorTestLock(pool,actor,groupKey,testNumber,locked,timestamp);},
+    ...createOriginalMonitorRepository(pool, {source: mapSourcePackage, event: mapWorkspaceActivityEvent}),
+    async materializeOriginalStudyMonitor(actor, registration) {
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        const scope = [actor.tenantId, actor.workspaceId];
+        await client.query('SELECT tenant_id FROM tenants WHERE tenant_id=$1 FOR SHARE', [actor.tenantId]);
+        await client.query('SELECT workspace_id FROM workspaces WHERE tenant_id=$1 AND workspace_id=$2 FOR NO KEY UPDATE', scope);
+        const mappers = {source: mapSourcePackage, event: mapWorkspaceActivityEvent};
+        const roles = (await client.query('SELECT candidates_json FROM operational_login_migration_candidates WHERE tenant_id=$1 AND workspace_id=$2 FOR SHARE', scope)).rows[0];
+        const data = await readOriginalMonitorActorData(client, actor);
+        const files = registration.workspaceFileRevision === undefined ? undefined :
+          await readOriginalWorkspaceContentFiles(client, mappers, actor.tenantId, actor.workspaceId);
+        const members = await readStudyMembers(client, mappers, actor, data, undefined, files);
+        const context = {members, files, logins: data.operationalLogins,
+          candidates: (roles?.candidates_json ?? []) as OperationalLoginMigrationCandidate[]};
+        const result = await commitOriginalStudyMonitorRegistrationAsync(context, {
+          getOrCreateOriginalSessionToken: input => getOrCreateOriginalSessionToken(client, prepareOriginalSessionToken(input)),
+          getOrCreateOriginalParticipantGroup: input => getOrCreateOriginalParticipantGroup(client, prepareOriginalParticipantGroup(input)),
+          bindOriginalLoginGroup: input => bindOriginalLoginGroup(client, input),
+          ensureOriginalPersonCredential: input => ensureOriginalPersonCredential(client, input),
+          resolveOriginalParticipantSession: (candidate, validate) => resolveOriginalParticipantSession(client, candidate, validate),
+          getOrCreateOriginalPersonTest: (candidate, consumeExistingSequence) => getOrCreateOriginalPersonTest(client, candidate, consumeExistingSequence),
+          binding: async loginKey => {
+            const row = (await client.query('SELECT * FROM original_login_bindings WHERE tenant_id=$1 AND workspace_id=$2 AND login_key=$3',
+              [...scope, loginKey])).rows[0];
+            return row ? mapOriginalLoginBinding(row) : null;
+          },
+          activeContentReleaseId: async () => {
+            const row = (await client.query("SELECT content_release_id FROM content_releases WHERE tenant_id=$1 AND workspace_id=$2 AND status='active'",
+              scope)).rows[0];
+            return row ? String(row.content_release_id) : undefined;
+          }
+        }, registration, async () => {
+          // Existing Test-number writers hold the person and Run before the
+          // global counter. Lock this batch's parents in the same order first.
+          const logins = members.map(member => member.loginKey);
+          await client.query(`SELECT participant_session_id FROM participant_sessions
+            WHERE tenant_id=$1 AND workspace_id=$2 AND original_login_key=ANY($3::text[])
+            ORDER BY participant_session_id FOR UPDATE`, [...scope, logins]);
+          await client.query(`SELECT r.test_run_id FROM test_runs r
+            JOIN participant_sessions p ON p.participant_session_id=r.participant_session_id
+            WHERE r.tenant_id=$1 AND r.workspace_id=$2 AND p.original_login_key=ANY($3::text[])
+            ORDER BY r.test_run_id FOR UPDATE OF r`, [...scope, logins]);
+          await client.query('SELECT last_number FROM original_person_number_counter WHERE singleton=1 FOR UPDATE');
+          await client.query('SELECT last_number FROM original_test_number_counter WHERE singleton=1 FOR UPDATE');
+        });
+        await client.query('COMMIT');
+        return result?.access ?? null;
+      } catch (error) {
+        await client.query('ROLLBACK');
+        throw error;
+      } finally { client.release(); }
+    },
+    async changeOriginalMonitorTestLock(actor,groupKey,testNumber,locked,timestamp){
+      return changeOriginalMonitorTestLock(pool,{source:mapSourcePackage,event:mapWorkspaceActivityEvent},actor,groupKey,testNumber,locked,timestamp);
+    },
     async getApplicationSettings() {
       return one(
         `SELECT app_title, main_logo, theme_name, intro_html,
@@ -3258,7 +3395,16 @@ const createRepositoryFromPool = (pool: Pool): FirstSliceRepository => {
            WHERE source_package_id = $1 AND tenant_id = $2 AND workspace_id = $3`,
           [input.sourcePackageId, input.tenantId, input.workspaceId]
         );
-        const activity = input.deletionActivityEvent;
+        const deletedSource = workspaceSourcePackages.find(source => source.sourcePackageId === input.sourcePackageId);
+        const legacy = recordOriginalStudyMonitorLegacyDeletion(deletedSource, {
+          sourcePackages: workspaceSourcePackages, activityEvents: workspaceActivityEvents
+        }, input.deletionActivityEvent, deletedSource?.fileName.startsWith('Testtakers/')
+          ? await readOriginalMonitorEntries(client, input) : []);
+        for (const {loginKey, membership} of legacy.retained) {
+          await client.query('UPDATE participant_roster_entries SET original_study_monitor_membership_json=$1 WHERE tenant_id=$2 AND workspace_id=$3 AND login_key=$4',
+            [JSON.stringify(membership), input.tenantId, input.workspaceId, loginKey]);
+        }
+        const activity = legacy.event;
         if (activity) {
           await client.query(`INSERT INTO workspace_activity_events (
             activity_event_id, tenant_id, workspace_id, event_type, actor_id,
@@ -3428,30 +3574,8 @@ const createRepositoryFromPool = (pool: Pool): FirstSliceRepository => {
       );
     },
     async getOrCreateOriginalSessionToken(input) {
-      const candidate = prepareOriginalSessionToken(input), client = await pool.connect();
-      try {
-        await client.query('BEGIN');
-        const workspace = await client.query('SELECT workspace_id FROM workspaces WHERE tenant_id=$1 AND workspace_id=$2 FOR NO KEY UPDATE',[candidate.tenantId,candidate.workspaceId]);
-        if (!workspace.rowCount) { await client.query('ROLLBACK'); return null; }
-        const subject = candidate.kind === 'login' ? 'original_login_bindings' : 'original_participant_groups';
-        const column = candidate.kind === 'login' ? 'login_key' : 'group_key';
-        if (!(await client.query(`SELECT 1 FROM ${subject} WHERE tenant_id=$1 AND workspace_id=$2 AND ${column}=$3`,
-          [candidate.tenantId,candidate.workspaceId,candidate.subjectKey])).rowCount) { await client.query('ROLLBACK'); return null; }
-        const previous = (await client.query('SELECT * FROM original_session_tokens WHERE tenant_id=$1 AND workspace_id=$2 AND kind=$3 AND subject_key=$4',
-          [candidate.tenantId,candidate.workspaceId,candidate.kind,candidate.subjectKey])).rows[0];
-        if (previous) { await client.query('COMMIT'); return mapOriginalSessionToken(previous); }
-        await client.query(`INSERT INTO original_session_tokens (tenant_id,workspace_id,kind,subject_key,login_key,group_key,token_value,token_hash,created_at)
-          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,[candidate.tenantId,candidate.workspaceId,candidate.kind,candidate.subjectKey,
-            candidate.kind==='login'?candidate.subjectKey:null,candidate.kind==='group'?candidate.subjectKey:null,candidate.token,hashOriginalSessionToken(candidate.token),candidate.createdAt]);
-        await client.query('COMMIT'); return candidate;
-      } catch (error) {
-        await client.query('ROLLBACK');
-        if (typeof error === 'object' && error !== null && 'code' in error && error.code === '23505' &&
-          'constraint' in error && error.constraint === 'original_session_tokens_token_hash_key') {
-          throw new OriginalSessionTokenCollisionError('Original session token collision.');
-        }
-        throw error;
-      } finally { client.release(); }
+      const candidate = prepareOriginalSessionToken(input);
+      return withWorkspaceMutationLock(candidate.tenantId, candidate.workspaceId, client => getOrCreateOriginalSessionToken(client, candidate), () => null);
     },
     async findOriginalSessionTokenByHash(tokenHash) {
       if (!/^[a-f0-9]{64}$/.test(tokenHash)) return null;
@@ -3466,51 +3590,29 @@ const createRepositoryFromPool = (pool: Pool): FirstSliceRepository => {
     },
     async getOrCreateOriginalParticipantGroup(input) {
       const candidate = prepareOriginalParticipantGroup(input);
-      const client = await pool.connect();
-      try {
-        await client.query("BEGIN");
-        // Serialize absent-row creation, including collator-equivalent spellings,
-        // with other workspace mutations and deletion.
-        const workspace = await client.query("SELECT workspace_id FROM workspaces WHERE tenant_id = $1 AND workspace_id = $2 FOR UPDATE", [candidate.tenantId, candidate.workspaceId]);
-        if (!workspace.rowCount) { await client.query("ROLLBACK"); return null; }
-        const groups = (await client.query("SELECT * FROM original_participant_groups WHERE tenant_id = $1 AND workspace_id = $2", [candidate.tenantId, candidate.workspaceId])).rows.map(mapOriginalParticipantGroup);
-        const existing = groups.find(group => originalParticipantGroupKeysEqual(group.groupKey, candidate.groupKey));
-        if (!existing) await client.query("INSERT INTO original_participant_groups (tenant_id, workspace_id, group_key, group_label, created_at, last_modified_at) VALUES ($1, $2, $3, $4, $5, $6)",
-          [candidate.tenantId, candidate.workspaceId, candidate.groupKey, candidate.groupLabel, candidate.createdAt, candidate.lastModifiedAt]);
-        await client.query("COMMIT");
-        return existing ?? candidate;
-      } catch (error) { await client.query("ROLLBACK"); throw error; }
-      finally { client.release(); }
+      return withWorkspaceMutationLock(candidate.tenantId, candidate.workspaceId, client => getOrCreateOriginalParticipantGroup(client, candidate), () => null);
     },
     async listOriginalParticipantGroupsByWorkspace(tenantId, workspaceId) {
       return (await pool.query("SELECT * FROM original_participant_groups WHERE tenant_id = $1 AND workspace_id = $2 ORDER BY group_key", [tenantId, workspaceId])).rows.map(mapOriginalParticipantGroup);
     },
     async bindOriginalLoginGroup(input) {
-      const validated = prepareOriginalLoginBinding(input), client = await pool.connect();
-      try {
-        await client.query("BEGIN");
-        const parent = await client.query("SELECT workspace_id FROM workspaces WHERE tenant_id=$1 AND workspace_id=$2 FOR NO KEY UPDATE",[input.tenantId,input.workspaceId]);
-        const group = await client.query("SELECT group_key FROM original_participant_groups WHERE tenant_id=$1 AND workspace_id=$2 AND group_key=$3",[input.tenantId,input.workspaceId,input.groupSnapshotKey]);
-        if (!parent.rowCount || !group.rowCount) { await client.query("ROLLBACK"); return null; }
-        const previous = (await client.query("SELECT * FROM original_login_bindings WHERE tenant_id=$1 AND workspace_id=$2 AND login_key=$3",[input.tenantId,input.workspaceId,validated.loginKey])).rows[0];
-        const binding = prepareOriginalLoginBinding(input,previous?mapOriginalLoginBinding(previous):undefined);
-        await client.query(`INSERT INTO original_login_bindings (tenant_id,workspace_id,login_key,group_key,group_snapshot_key,created_at,last_authenticated_at)
-          VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (tenant_id,workspace_id,login_key) DO UPDATE SET
-          group_key=EXCLUDED.group_key,group_snapshot_key=EXCLUDED.group_snapshot_key,last_authenticated_at=EXCLUDED.last_authenticated_at`,
-          [binding.tenantId,binding.workspaceId,binding.loginKey,binding.groupKey,binding.groupSnapshotKey,binding.createdAt,binding.lastAuthenticatedAt]);
-        await client.query("UPDATE participant_sessions SET group_key=$1 WHERE tenant_id=$2 AND workspace_id=$3 AND original_login_key=$4",[binding.groupKey,binding.tenantId,binding.workspaceId,binding.loginKey]);
-        await client.query("COMMIT"); return binding;
-      } catch (error) { await client.query("ROLLBACK"); throw error; } finally { client.release(); }
+      return withWorkspaceMutationLock(input.tenantId, input.workspaceId, client => bindOriginalLoginGroup(client, input), () => null);
     },
     async listOriginalLoginBindingsByWorkspace(tenantId,workspaceId) {
       return (await pool.query("SELECT * FROM original_login_bindings WHERE tenant_id=$1 AND workspace_id=$2 ORDER BY login_key",[tenantId,workspaceId])).rows.map(mapOriginalLoginBinding);
     },
-    async ensureOriginalPersonCredential(input){const client=await pool.connect();try{await client.query('BEGIN');
-      const person=mapParticipantSession((await client.query('SELECT * FROM participant_sessions WHERE participant_session_id=$1 FOR KEY SHARE',[input.participantSessionId])).rows[0]);
-      if(!originalPersonCredentialMatches(input,person)){await client.query('ROLLBACK');return false;}
-      await client.query('INSERT INTO participant_access_credentials(participant_session_id,token_hash,updated_at) VALUES($1,$2,$3) ON CONFLICT(participant_session_id) DO UPDATE SET token_hash=excluded.token_hash,updated_at=excluded.updated_at WHERE participant_access_credentials.token_hash IS NULL',[input.participantSessionId,input.tokenHash,input.updatedAt]);
-      await client.query('COMMIT');return true;
-    }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}},
+    async ensureOriginalPersonCredential(input) {
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        const result = await ensureOriginalPersonCredential(client, input);
+        await client.query('COMMIT');
+        return result;
+      } catch (error) {
+        await client.query('ROLLBACK');
+        throw error;
+      } finally { client.release(); }
+    },
     async listOriginalPersonTestIdentities(scope){return (await pool.query("SELECT test_run_id,participant_session_id,tenant_id,workspace_id,content_release_id,booklet_key,booklet_assignment_key,locked,original_result_state_json->>'bookletName' AS booklet_name,original_result_state_json->>'bookletLabel' AS booklet_label FROM test_runs WHERE participant_session_id=$1 AND tenant_id=$2 AND workspace_id=$3",[scope.participantSessionId,scope.tenantId,scope.workspaceId])).rows.map(row=>projectOriginalPersonTestIdentity({testRunId:String(row.test_run_id),participantSessionId:String(row.participant_session_id),tenantId:String(row.tenant_id),workspaceId:String(row.workspace_id),contentReleaseId:String(row.content_release_id),bookletKey:String(row.booklet_key),bookletAssignmentKey:row.booklet_assignment_key==null?undefined:String(row.booklet_assignment_key),locked:row.locked===true,originalResultState:{bookletName:typeof row.booklet_name==='string'?row.booklet_name:undefined,bookletLabel:typeof row.booklet_label==='string'?row.booklet_label:undefined}}));},
     async getOriginalPersonNumber(input){
       const row=(await pool.query('SELECT n.* FROM original_person_numbers n JOIN participant_sessions p ON p.participant_session_id=n.participant_session_id AND p.tenant_id=n.tenant_id AND p.workspace_id=n.workspace_id AND p.original_login_key=n.original_login_key AND p.original_name_suffix=n.original_name_suffix WHERE n.participant_session_id=$1 AND n.tenant_id=$2 AND n.workspace_id=$3 AND n.original_login_key=$4 AND n.original_name_suffix=$5',[input.participantSessionId,input.tenantId,input.workspaceId,input.originalLoginKey,input.originalNameSuffix])).rows[0];
@@ -3519,29 +3621,7 @@ const createRepositoryFromPool = (pool: Pool): FirstSliceRepository => {
       return selectOriginalPersonNumber(input,record,record);
     },
     async resolveOriginalParticipantSession(candidate,validate) {
-      const client=await pool.connect();
-      try {
-        await client.query("BEGIN");
-        // Fence deletion/other native writers, without blocking the KEY SHARE
-        // workspace reference held by an in-flight Run's activity insert.
-        const workspace=await client.query("SELECT workspace_id FROM workspaces WHERE tenant_id=$1 AND workspace_id=$2 FOR NO KEY UPDATE",[candidate.tenantId,candidate.workspaceId]);
-        if(!workspace.rowCount){await client.query("ROLLBACK");return null;}
-        const binding=(await client.query("SELECT * FROM original_login_bindings WHERE tenant_id=$1 AND workspace_id=$2 AND login_key=$3",[candidate.tenantId,candidate.workspaceId,candidate.originalLoginKey??null])).rows[0];
-        const people=(await client.query("SELECT * FROM participant_sessions WHERE tenant_id=$1 AND workspace_id=$2 AND original_login_key=$3 ORDER BY participant_session_id FOR UPDATE",[candidate.tenantId,candidate.workspaceId,candidate.originalLoginKey??null])).rows.map(mapParticipantSession).filter((person):person is ParticipantSession=>person!==null);
-        const result=resolveOriginalPerson(candidate,binding?mapOriginalLoginBinding(binding):null,people,validate),person=result.participantSession;
-        const runs=(await client.query("SELECT test_run_id,participant_session_id,tenant_id,workspace_id,execution_mode FROM test_runs WHERE participant_session_id IN (SELECT participant_session_id FROM participant_sessions WHERE tenant_id=$1 AND workspace_id=$2 AND original_login_key=$3) ORDER BY test_run_id FOR UPDATE",[person.tenantId,person.workspaceId,person.originalLoginKey])).rows.map(row=>({testRunId:String(row.test_run_id),participantSessionId:String(row.participant_session_id),tenantId:String(row.tenant_id),workspaceId:String(row.workspace_id),executionMode:row.execution_mode==null?undefined:row.execution_mode as TestRun['executionMode']}));
-        projectOriginalPersonRuns(person,runs,people);
-        if(result.created)await client.query("INSERT INTO participant_sessions (participant_session_id,tenant_id,workspace_id,content_release_id,login_key,group_key,participant_code,execution_mode,status,valid_until,created_at,original_login_key,original_name_suffix,original_operational_mode) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)",[person.participantSessionId,person.tenantId,person.workspaceId,person.contentReleaseId,person.loginKey,person.groupKey,person.participantCode??null,person.executionMode??null,person.status,person.validUntil??null,person.createdAt,person.originalLoginKey??null,person.originalNameSuffix??null,person.originalOperationalMode??null]);
-        if(result.created){
-          const counter=(await client.query('SELECT last_number FROM original_person_number_counter WHERE singleton=1 FOR UPDATE')).rows[0];
-          const numbered=prepareOriginalPersonNumber(person,String(counter?.last_number));
-          await client.query('UPDATE original_person_number_counter SET last_number=$1 WHERE singleton=1',[numbered.counter]);
-          await client.query('INSERT INTO original_person_numbers(person_number,participant_session_id,tenant_id,workspace_id,original_login_key,original_name_suffix) VALUES($1,$2,$3,$4,$5,$6)',[numbered.record.personNumber,person.participantSessionId,person.tenantId,person.workspaceId,person.originalLoginKey,person.originalNameSuffix]);
-        }
-        await client.query("UPDATE participant_sessions SET group_key=$1,execution_mode=$2,original_operational_mode=$6 WHERE tenant_id=$3 AND workspace_id=$4 AND original_login_key=$5 AND (group_key IS DISTINCT FROM $1 OR execution_mode IS DISTINCT FROM $2 OR original_operational_mode IS DISTINCT FROM $6)",[person.groupKey,person.executionMode??null,person.tenantId,person.workspaceId,person.originalLoginKey,person.originalOperationalMode??null]);
-        await client.query("UPDATE test_runs SET execution_mode=$1 WHERE participant_session_id IN (SELECT participant_session_id FROM participant_sessions WHERE tenant_id=$2 AND workspace_id=$3 AND original_login_key=$4) AND execution_mode IS DISTINCT FROM $1",[person.executionMode??null,person.tenantId,person.workspaceId,person.originalLoginKey]);
-        await client.query("COMMIT");return result;
-      }catch(error){await client.query("ROLLBACK");throw error;}finally{client.release();}
+      return withWorkspaceMutationLock(candidate.tenantId, candidate.workspaceId, client => resolveOriginalParticipantSession(client, candidate, validate), () => null);
     },
     async updateParticipantSessionValidity(input) {
       await pool.query('UPDATE participant_sessions SET valid_until=$1 WHERE participant_session_id=$2 AND tenant_id=$3 AND workspace_id=$4', [input.validUntil, input.participantSessionId, input.tenantId, input.workspaceId]);
@@ -3602,7 +3682,7 @@ const createRepositoryFromPool = (pool: Pool): FirstSliceRepository => {
     },
     async listParticipantRosterEntriesByWorkspace(tenantId, workspaceId) {
       return many(
-        `SELECT participant_roster_entry_id, tenant_id, workspace_id, login_key, execution_mode, group_key, group_label, booklet_key, booklet_keys_json, booklet_state_presets_json, booklet_assignments_json, display_name, password_hash, valid_from, valid_to, valid_for_minutes, custom_texts_json, view_settings_json, asset_assignments_json, original_asset_assignment_layers_json, imported_at, original_login_identity
+        `SELECT participant_roster_entry_id, tenant_id, workspace_id, login_key, execution_mode, group_key, group_label, booklet_key, booklet_keys_json, booklet_state_presets_json, booklet_assignments_json, display_name, password_hash, valid_from, valid_to, valid_for_minutes, custom_texts_json, view_settings_json, asset_assignments_json, original_asset_assignment_layers_json, imported_at, original_login_identity, original_study_monitor_membership_json
          FROM participant_roster_entries
          WHERE tenant_id = $1 AND workspace_id = $2`,
         [tenantId, workspaceId],
@@ -3676,14 +3756,21 @@ const createRepositoryFromPool = (pool: Pool): FirstSliceRepository => {
     async saveParticipantRosterEntry(participantRosterEntry, passwordHash) {
       return withAssetWrite(async client=>{
         validateApplicationAssetReferences(participantRosterEntry.assetAssignments,await assetNames(client),participantRosterEntry.originalAssetAssignmentLayers);
-        if(participantRosterEntry.originalLoginIdentity){
-          const workspace=await client.query('SELECT workspace_id FROM workspaces WHERE tenant_id=$1 AND workspace_id=$2 FOR NO KEY UPDATE',[participantRosterEntry.tenantId,participantRosterEntry.workspaceId]);
-          if(!workspace.rowCount)throw new Error('Native roster workspace no longer exists.');
+        const workspace = await client.query('SELECT workspace_id FROM workspaces WHERE tenant_id=$1 AND workspace_id=$2 FOR NO KEY UPDATE',
+          [participantRosterEntry.tenantId, participantRosterEntry.workspaceId]);
+        if (!workspace.rowCount) throw new Error('Roster workspace no longer exists.');
+        if (participantRosterEntry.originalStudyMonitorMembership === 'physical') {
+          const {tenantId, workspaceId, loginKey} = participantRosterEntry;
+          const previous = mapParticipantRosterEntry((await client.query('SELECT * FROM participant_roster_entries WHERE tenant_id=$1 AND workspace_id=$2 AND login_key=$3 FOR UPDATE',[tenantId, workspaceId, loginKey])).rows[0]);
+          const files = previous?.originalLoginIdentity && previous.originalStudyMonitorMembership === undefined
+            ? await readOriginalStudyMonitorFiles(client, {source: mapSourcePackage, event: mapWorkspaceActivityEvent}, tenantId, workspaceId, true)
+            : undefined;
+          participantRosterEntry = retainOriginalStudyMonitorMembership(participantRosterEntry, previous, files);
         }
       await client.query(
         `INSERT INTO participant_roster_entries (
-          participant_roster_entry_id, tenant_id, workspace_id, login_key, execution_mode, group_key, group_label, booklet_key, booklet_keys_json, booklet_state_presets_json, booklet_assignments_json, display_name, password_hash, valid_from, valid_to, valid_for_minutes, custom_texts_json, view_settings_json, asset_assignments_json, original_asset_assignment_layers_json, imported_at, original_login_identity
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)
+          participant_roster_entry_id, tenant_id, workspace_id, login_key, execution_mode, group_key, group_label, booklet_key, booklet_keys_json, booklet_state_presets_json, booklet_assignments_json, display_name, password_hash, valid_from, valid_to, valid_for_minutes, custom_texts_json, view_settings_json, asset_assignments_json, original_asset_assignment_layers_json, imported_at, original_login_identity, original_study_monitor_membership_json
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)
         ON CONFLICT (tenant_id, workspace_id, login_key) DO UPDATE SET
           participant_roster_entry_id = EXCLUDED.participant_roster_entry_id,
           execution_mode = EXCLUDED.execution_mode,
@@ -3703,7 +3790,8 @@ const createRepositoryFromPool = (pool: Pool): FirstSliceRepository => {
           asset_assignments_json = EXCLUDED.asset_assignments_json,
           original_asset_assignment_layers_json = EXCLUDED.original_asset_assignment_layers_json,
           imported_at = EXCLUDED.imported_at,
-          original_login_identity = EXCLUDED.original_login_identity`,
+          original_login_identity = EXCLUDED.original_login_identity,
+          original_study_monitor_membership_json = EXCLUDED.original_study_monitor_membership_json`,
         [
           participantRosterEntry.participantRosterEntryId,
           participantRosterEntry.tenantId,
@@ -3732,7 +3820,9 @@ const createRepositoryFromPool = (pool: Pool): FirstSliceRepository => {
           JSON.stringify(participantRosterEntry.assetAssignments ?? {}),
           participantRosterEntry.originalAssetAssignmentLayers?JSON.stringify(participantRosterEntry.originalAssetAssignmentLayers):null,
           participantRosterEntry.importedAt,
-          participantRosterEntry.originalLoginIdentity ?? null
+          participantRosterEntry.originalLoginIdentity ?? null,
+          participantRosterEntry.originalStudyMonitorMembership === undefined
+            ? null : JSON.stringify(participantRosterEntry.originalStudyMonitorMembership)
         ]
       );
       if(participantRosterEntry.originalLoginIdentity){
@@ -3895,18 +3985,9 @@ const createRepositoryFromPool = (pool: Pool): FirstSliceRepository => {
         mapTestRun
       );
     },
-    async getOrCreateOriginalPersonTest(candidate){const client=await pool.connect();try{await client.query('BEGIN');
-      await client.query('SELECT workspace_id FROM workspaces WHERE tenant_id=$1 AND workspace_id=$2 FOR NO KEY UPDATE',[candidate.tenantId,candidate.workspaceId]);
-      const parent=mapParticipantSession((await client.query('SELECT * FROM participant_sessions WHERE participant_session_id=$1 FOR UPDATE',[candidate.participantSessionId])).rows[0]);
-      const identities=(await client.query("SELECT test_run_id,participant_session_id,tenant_id,workspace_id,content_release_id,booklet_key,booklet_assignment_key,locked,original_result_state_json->>'bookletName' AS booklet_name,original_result_state_json->>'bookletLabel' AS booklet_label FROM test_runs WHERE participant_session_id=$1 OR test_run_id=$2",[candidate.participantSessionId,candidate.testRunId])).rows.map(row=>projectOriginalPersonTestIdentity({testRunId:String(row.test_run_id),participantSessionId:String(row.participant_session_id),tenantId:String(row.tenant_id),workspaceId:String(row.workspace_id),contentReleaseId:String(row.content_release_id),bookletKey:String(row.booklet_key),bookletAssignmentKey:row.booklet_assignment_key==null?undefined:String(row.booklet_assignment_key),locked:row.locked===true,originalResultState:{bookletName:typeof row.booklet_name==='string'?row.booklet_name:undefined,bookletLabel:typeof row.booklet_label==='string'?row.booklet_label:undefined}}));
-      const row=parent?.contentReleaseId===null?(await client.query('SELECT content_release_id,tenant_id,workspace_id,status FROM content_releases WHERE content_release_id=$1 AND tenant_id=$2 AND workspace_id=$3 FOR SHARE',[candidate.contentReleaseId,parent.tenantId,parent.workspaceId])).rows[0]:undefined;
-      const release=row?{contentReleaseId:String(row.content_release_id),tenantId:String(row.tenant_id),workspaceId:String(row.workspace_id),status:row.status as ContentRelease['status']}:null;
-      const prepared=prepareOriginalPersonTestCreation(candidate,parent,identities,release);
-      if(prepared.fresh&&!await persistTestRun(client,prepared.fresh,false))throw new Error('Native Test reservation was not persisted.');
-      if(prepared.participantSession)await client.query('UPDATE participant_sessions SET content_release_id=$1 WHERE participant_session_id=$2',[prepared.participantSession.contentReleaseId,candidate.participantSessionId]);
-      const originalTestNumber=await allocateOriginalTestNumber(client,{...prepared.testRun,consumeSequence:true},prepared.testRun,prepared.participantSession??parent);
-      await client.query('COMMIT');return{testRun:prepared.testRun,created:prepared.created,originalTestNumber};
-    }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}},
+    async getOrCreateOriginalPersonTest(candidate,consumeExistingSequence) {
+      return withWorkspaceMutationLock(candidate.tenantId, candidate.workspaceId, client => getOrCreateOriginalPersonTest(client, candidate, consumeExistingSequence));
+    },
     async getOrCreateTestRunForAssignment(candidate, initialize, allocateOriginalNumber) {
       if (allocateOriginalNumber) {assertOriginalTestCreationCandidate(candidate); if (initialize) throw new TypeError('Native creation cannot activate a controller.');}
       const client = await pool.connect();

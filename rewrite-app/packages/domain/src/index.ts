@@ -410,6 +410,14 @@ export type ParticipantViewSettings = {
 
 export type OriginalAssetAssignmentLayers = {group:Record<string,string>;user:Record<string,string>};
 
+export type OriginalStudyMonitorMembership = Pick<ParticipantRosterEntry,
+  'groupKey' | 'groupLabel' | 'executionMode' | 'validFrom' | 'validTo' | 'validForMinutes' |
+  'bookletKeys' | 'bookletStatePresets' | 'bookletAssignments'> & {
+  /** Optional for snapshots written before booklet assignments were retained. */
+  bookletKey?: ParticipantRosterEntry['bookletKey'];
+  provenance?: 'unknown';
+};
+
 export type ParticipantRosterEntry = {
   participantRosterEntryId: string;
   tenantId: string;
@@ -421,6 +429,10 @@ export type ParticipantRosterEntry = {
   groupLabel?: string | null;
   /** Server-recorded provenance; only validated Original Testtakers XML sets this. */
   originalLoginIdentity?: true;
+  /** For native rows, undefined predates provenance and null is the older
+   * non-monitorable import marker. An ambiguous historical definition can
+   * retain its group and window without carrying forward a booklet assignment. */
+  originalStudyMonitorMembership?: 'physical' | OriginalStudyMonitorMembership | null;
   bookletKey: string | null;
   bookletKeys?: string[];
   bookletStatePresets?: Record<string, Record<string, string>>;
@@ -471,7 +483,9 @@ export type ParticipantRosterValidationWarning = {
   message: string;
 };
 
-export type WorkspaceParticipantRosterItem = ParticipantRosterEntry & {
+export type PublicParticipantRosterEntry = Omit<ParticipantRosterEntry, "originalStudyMonitorMembership">;
+
+export type WorkspaceParticipantRosterItem = PublicParticipantRosterEntry & {
   validationWarnings: ParticipantRosterValidationWarning[];
 };
 
@@ -1484,7 +1498,7 @@ export type OpenMonitorRun = {
   loginKey: string;
   groupKey: string;
   executionMode: ParticipantExecutionMode;
-  participantRosterEntry: ParticipantRosterEntry | null;
+  participantRosterEntry: PublicParticipantRosterEntry | null;
   bookletKey: string;
   bookletLabel?: string;
   bookletSpecies: string | null;
@@ -1629,7 +1643,7 @@ export type ParticipantSessionScope = {
 
 export type ParticipantRuntimeState = {
   participantSession: ParticipantSession;
-  participantRosterEntry: ParticipantRosterEntry | null;
+  participantRosterEntry: PublicParticipantRosterEntry | null;
   scope: ParticipantSessionScope;
   executionMode: ParticipantExecutionModeDefinition;
   latestTestRun: TestRun | null;
@@ -1650,7 +1664,7 @@ export type ParticipantRuntimeBooklet = {
 
 export type ParticipantCurrentRunState = {
   participantSession: ParticipantSession;
-  participantRosterEntry: ParticipantRosterEntry | null;
+  participantRosterEntry: PublicParticipantRosterEntry | null;
   scope: ParticipantSessionScope;
   executionMode: ParticipantExecutionModeDefinition;
   testRun: TestRun;
@@ -1838,7 +1852,7 @@ export type WorkspaceStudyMonitorBookletProgress = {
 
 export type WorkspaceStudyMonitorGroupSession = {
   participantSession: ParticipantSession;
-  participantRosterEntry: ParticipantRosterEntry | null;
+  participantRosterEntry: PublicParticipantRosterEntry | null;
   latestTestRun: TestRun | null;
   testRunCount: number;
   responseCount: number;
@@ -1849,7 +1863,7 @@ export type WorkspaceStudyMonitorGroupSession = {
 export type WorkspaceStudyMonitorGroupRun = {
   testRun: TestRun;
   participantSession: ParticipantSession | null;
-  participantRosterEntry: ParticipantRosterEntry | null;
+  participantRosterEntry: PublicParticipantRosterEntry | null;
   responseCount: number;
   reviewCount: number;
 };
@@ -1857,7 +1871,7 @@ export type WorkspaceStudyMonitorGroupRun = {
 export type WorkspaceStudyMonitorUnitRun = {
   testRun: TestRun;
   participantSession: ParticipantSession | null;
-  participantRosterEntry: ParticipantRosterEntry | null;
+  participantRosterEntry: PublicParticipantRosterEntry | null;
   expected: boolean;
   answered: boolean;
   response: string | null;
@@ -1868,7 +1882,7 @@ export type WorkspaceStudyMonitorUnitRun = {
 export type WorkspaceStudyMonitorBookletRun = {
   testRun: TestRun;
   participantSession: ParticipantSession | null;
-  participantRosterEntry: ParticipantRosterEntry | null;
+  participantRosterEntry: PublicParticipantRosterEntry | null;
   responseCount: number;
   reviewCount: number;
 };
@@ -1890,7 +1904,7 @@ export type WorkspaceStudyMonitorRunDetail = {
   generatedAt: string;
   testRun: TestRun;
   participantSession: ParticipantSession | null;
-  participantRosterEntry: ParticipantRosterEntry | null;
+  participantRosterEntry: PublicParticipantRosterEntry | null;
   bookletKey: string;
   bookletLabel: string;
   adaptiveStates: ParticipantCurrentRunState["adaptiveStates"];
@@ -1950,7 +1964,7 @@ export type WorkspaceStudyMonitorParticipantDetail = {
   displayName: string | null;
   rosterBookletKey: string | null;
   generatedAt: string;
-  rosterEntry: ParticipantRosterEntry | null;
+  rosterEntry: PublicParticipantRosterEntry | null;
   participantSessionCount: number;
   testRunCount: number;
   responseCount: number;
@@ -1977,7 +1991,7 @@ export type WorkspaceStudyMonitorGroupDetail = {
   completedCount: number;
   responseCount: number;
   reviewCount: number;
-  rosterEntries: ParticipantRosterEntry[];
+  rosterEntries: PublicParticipantRosterEntry[];
   sessions: WorkspaceStudyMonitorGroupSession[];
   testRuns: WorkspaceStudyMonitorGroupRun[];
   unitProgress: WorkspaceStudyMonitorUnitProgress[];
@@ -1996,7 +2010,7 @@ export type WorkspaceStudyMonitorUnitDetail = {
   unexpectedResponseCount: number;
   completedRunCount: number;
   reviewCount: number;
-  rosterEntries: ParticipantRosterEntry[];
+  rosterEntries: PublicParticipantRosterEntry[];
   testRuns: WorkspaceStudyMonitorUnitRun[];
 };
 
@@ -2018,7 +2032,7 @@ export type WorkspaceStudyMonitorBookletDetail = {
   responseCount: number;
   reviewCount: number;
   unitCount: number;
-  rosterEntries: ParticipantRosterEntry[];
+  rosterEntries: PublicParticipantRosterEntry[];
   testRuns: WorkspaceStudyMonitorBookletRun[];
   unitProgress: WorkspaceStudyMonitorUnitProgress[];
 };
@@ -2183,7 +2197,7 @@ export type WorkspaceImportJobDetail = {
 
 export type WorkspaceParticipantSessionListItem = {
   participantSession: ParticipantSession;
-  participantRosterEntry: ParticipantRosterEntry | null;
+  participantRosterEntry: PublicParticipantRosterEntry | null;
   latestTestRun: TestRun | null;
   contentRelease: ContentReleaseSummary | null;
 };
@@ -2196,7 +2210,7 @@ export type WorkspaceParticipantSessionRunSummary = {
 
 export type WorkspaceParticipantSessionDetail = {
   participantSession: ParticipantSession;
-  participantRosterEntry: ParticipantRosterEntry | null;
+  participantRosterEntry: PublicParticipantRosterEntry | null;
   contentRelease: ContentRelease | null;
   testRuns: TestRun[];
   runSummaries: WorkspaceParticipantSessionRunSummary[];
@@ -2210,7 +2224,7 @@ export type WorkspaceDetailedResponse = {
   workspaceKey: string;
   loginKey: string;
   groupKey: string;
-  participantRosterEntry: ParticipantRosterEntry | null;
+  participantRosterEntry: PublicParticipantRosterEntry | null;
   participantSessionId: string;
   testRunId: string;
   bookletKey: string;
@@ -2287,7 +2301,7 @@ export type WorkspaceReview = {
 export type WorkspaceReviewListItem = {
   review: WorkspaceReview;
   participantSession: ParticipantSession | null;
-  participantRosterEntry: ParticipantRosterEntry | null;
+  participantRosterEntry: PublicParticipantRosterEntry | null;
   testRun: TestRun | null;
 };
 

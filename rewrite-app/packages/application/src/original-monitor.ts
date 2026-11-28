@@ -8,7 +8,7 @@ import {originalParticipantGroupKeysEqual} from './original-participant-group.js
 import {parseOriginalTestName} from './original-test.js';
 import {readOriginalPerson} from './original-test-access.js';
 import type {OriginalAuthenticationPort} from './original-authentication.js';
-import type {OriginalMonitorRepository} from './original-monitor-store.js';
+import {assertOriginalStudyMonitorGroup, type OriginalMonitorRepository} from './original-monitor-store.js';
 import type {FirstSliceRepository} from './index.js';
 import type {OriginalGroupResult} from '@testcenter-rewrite-app/contracts/original-group-results';
 import {projectOriginalGroupResults} from './original-group-results.js';
@@ -18,6 +18,7 @@ import {FirstSliceError} from './first-slice-error.js';
 
 export type OriginalMonitorPort = {
   requireMonitor(input: {token: string; groupKey?: string}): Promise<void>;
+  requireLockGroup(input: {token: string; groupKey: string}): Promise<void>;
   changeLocks(input: {token: string; groupKey: string; locked: boolean; body: unknown}): Promise<void>;
   profile(input: {token: string; profileId: string}): Promise<OriginalMonitorProfile>;
   booklet(input: {token: string; bookletName: string}): Promise<string>;
@@ -46,10 +47,19 @@ export function createOriginalMonitorPort(input: {auth: OriginalAuthenticationPo
     }
     return monitor;
   };
+  const lockActor = async (token: string, groupKey: string) => {
+    const monitor = await actor(token);
+    originalMonitorGroupSelection(monitor, groupKey);
+    if (monitor.mode === 'monitor-study') {
+      assertOriginalStudyMonitorGroup(await input.repository.readOriginalStudyMonitorMembers(monitor), groupKey);
+    }
+    return monitor;
+  };
   return {
     async requireMonitor({token,groupKey}) {const monitor=await actor(token);if(groupKey!==undefined)originalMonitorGroupSelection(monitor,groupKey);},
+    async requireLockGroup({token, groupKey}) {await lockActor(token, groupKey);},
     async changeLocks({token,groupKey,locked,body}) {
-      const monitor=await actor(token);originalMonitorGroupSelection(monitor,groupKey);
+      const monitor=await lockActor(token,groupKey);
       for(const value of originalMonitorLockSelection(body)) {
         const testNumber=originalMonitorLockTestNumber(value);
         const {scope,actorPersonNumber}=await input.repository.changeOriginalMonitorTestLock(monitor,groupKey,testNumber,locked,input.now());

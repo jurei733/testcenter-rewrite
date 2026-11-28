@@ -1,6 +1,7 @@
+import {readOriginalStudyMonitorFiles, type ContentMappers} from './original-workspace-content-type.js';
 import type {DatabaseSync} from 'node:sqlite';
 import {rollbackAfterFailure} from './transaction-rollback.js';
-import {assertOriginalMonitorActor,selectOriginalMonitorSessions,originalMonitorGroupSelection,originalMonitorable,originalParticipantGroupKeysEqual,type OriginalMonitorData,type OriginalMonitorActor,type OriginalMonitorRepository,type OriginalMonitorPacket} from '@testcenter-rewrite-app/application';
+import {assertOriginalMonitorActor,selectOriginalMonitorSessions,selectOriginalStudyMonitorMembers,originalMonitorGroupSelection,originalMonitorable,originalParticipantGroupKeysEqual,type OriginalMonitorData,type OriginalMonitorActor,type OriginalMonitorRepository,type OriginalMonitorPacket,type OriginalStudyMonitorFiles,type OriginalStudyMonitorLockGroup} from '@testcenter-rewrite-app/application';
 type Row=Record<string,unknown>;
 const decode=(value:unknown):any=>value==null?undefined:typeof value==='string'?JSON.parse(value):value;
 const text=(value:unknown):string|undefined=>value==null?undefined:String(value);
@@ -18,20 +19,51 @@ export function readOriginalMonitorActorData(db:DatabaseSync,actor:OriginalMonit
   bindings,operationalLogins:decode(privateRow?.native_logins_json)??[],entries:[],runs:[],units:[],personNumbers:[],testNumbers:[]};
  return data;
 }
-function readSnapshot(db:DatabaseSync,actor:OriginalMonitorActor,requested?:string):OriginalMonitorPacket[]{
+export function readOriginalMonitorEntries(db: DatabaseSync, actor: Pick<OriginalMonitorActor, 'tenantId' | 'workspaceId'>) {
+ const scope = [actor.tenantId, actor.workspaceId];
+ const sql = `SELECT tenant_id,workspace_id,login_key,group_key,group_label,execution_mode,
+  original_login_identity,valid_from,valid_to,valid_for_minutes,original_study_monitor_membership_json,
+  booklet_key,booklet_keys_json,booklet_state_presets_json,booklet_assignments_json
+  FROM participant_roster_entries WHERE tenant_id=? AND workspace_id=?`;
+ const rows: Row[] = db.prepare(sql).all(...scope);
+ return rows.map(row => ({
+  tenantId: String(row.tenant_id), workspaceId: String(row.workspace_id), loginKey: String(row.login_key),
+  groupKey: String(row.group_key), groupLabel: text(row.group_label),
+  executionMode: text(row.execution_mode) as OriginalMonitorData['entries'][number]['executionMode'],
+  validFrom: text(row.valid_from), validTo: text(row.valid_to),
+  validForMinutes: row.valid_for_minutes == null ? null : Number(row.valid_for_minutes),
+  bookletKey: text(row.booklet_key) ?? null,
+  bookletKeys: decode(row.booklet_keys_json),
+  bookletStatePresets: decode(row.booklet_state_presets_json),
+  bookletAssignments: decode(row.booklet_assignments_json),
+  originalStudyMonitorMembership: decode(row.original_study_monitor_membership_json),
+  originalLoginIdentity: row.original_login_identity === true || row.original_login_identity === 1 ? true as const : undefined
+ }));
+}
+export function readStudyMembers(db: DatabaseSync, map: ContentMappers, actor: OriginalMonitorActor, data: OriginalMonitorData, lockGroup?: OriginalStudyMonitorLockGroup, files?: OriginalStudyMonitorFiles) {
+ assertOriginalMonitorActor(data, actor);
+ data.entries = readOriginalMonitorEntries(db, actor);
+ const includeHistory = data.entries.some(entry => entry.originalLoginIdentity &&
+   (entry.originalStudyMonitorMembership === undefined || (entry.originalStudyMonitorMembership === null ? lockGroup !== undefined :
+     typeof entry.originalStudyMonitorMembership === 'object' && entry.originalStudyMonitorMembership.provenance === 'unknown' &&
+       entry.originalStudyMonitorMembership.bookletKey !== undefined)));
+ files ??= readOriginalStudyMonitorFiles(db, map, actor.tenantId, actor.workspaceId, includeHistory);
+ return selectOriginalStudyMonitorMembers(data, actor, files, lockGroup);
+}
+function readSnapshot(db:DatabaseSync,map: ContentMappers,actor:OriginalMonitorActor,requested?:string):OriginalMonitorPacket[]{
  const q=(sql:string,args:string[]=[]):Row[]=>db.prepare(sql).all(...args);
  const scope=[actor.tenantId,actor.workspaceId];
  const data=readOriginalMonitorActorData(db,actor);
  assertOriginalMonitorActor(data,actor);
  const selected=originalMonitorGroupSelection(actor,requested);if(selected===null)return[];
- data.entries=(q('SELECT tenant_id,workspace_id,login_key,group_key,group_label,execution_mode,original_login_identity FROM participant_roster_entries WHERE tenant_id=? AND workspace_id=?',scope)).map(row=>({tenantId:String(row.tenant_id),workspaceId:String(row.workspace_id),loginKey:String(row.login_key),groupKey:String(row.group_key),groupLabel:text(row.group_label),executionMode:text(row.execution_mode) as OriginalMonitorData['entries'][number]['executionMode'],originalLoginIdentity:row.original_login_identity===true||row.original_login_identity===1?true:undefined}));
- const groups=selected===undefined?[]:[...new Set(data.entries.filter(entry=>originalMonitorable(entry)&&originalParticipantGroupKeysEqual(entry.groupKey,selected)).map(entry=>entry.groupKey))];
- if(selected!==undefined&&!groups.length)return[];
- const groupFilter=selected===undefined?'':' AND e.group_key IN ('+groups.map(()=>'?').join(',')+')';
- const join=` JOIN participant_sessions p ON p.participant_session_id=r.participant_session_id AND p.tenant_id=r.tenant_id AND p.workspace_id=r.workspace_id
-  JOIN participant_roster_entries e ON e.tenant_id=p.tenant_id AND e.workspace_id=p.workspace_id AND e.login_key=p.original_login_key
-  WHERE r.tenant_id=? AND r.workspace_id=? AND e.original_login_identity=TRUE AND e.execution_mode IN ('run-hot-return','run-hot-restart','run-trial')`+groupFilter;
- const args=[...scope,...groups];
+ data.entries = actor.mode === 'monitor-study' ? readStudyMembers(db, map, actor, data) : readOriginalMonitorEntries(db, actor);
+ const members = data.entries.filter(entry => originalMonitorable(entry) &&
+   (selected === undefined || originalParticipantGroupKeysEqual(entry.groupKey, selected)));
+ if (!members.length) return [];
+ const logins = [...new Set(members.map(member => member.loginKey))];
+ const join = ` JOIN participant_sessions p ON p.participant_session_id=r.participant_session_id AND p.tenant_id=r.tenant_id AND p.workspace_id=r.workspace_id
+  WHERE r.tenant_id=? AND r.workspace_id=? AND p.original_login_key IN (SELECT value FROM json_each(?))`;
+ const args = [...scope, JSON.stringify(logins)];
  data.people=(q('SELECT '+personColumns+' FROM participant_sessions p WHERE p.tenant_id=? AND p.workspace_id=?',scope)).map(person);
  data.runs=(q('SELECT r.test_run_id,r.participant_session_id,r.tenant_id,r.workspace_id,r.content_release_id,r.locked,r.original_result_state_json,r.original_test_state_json FROM test_runs r'+join,args)).map(row=>({testRunId:String(row.test_run_id),participantSessionId:String(row.participant_session_id),tenantId:String(row.tenant_id),workspaceId:String(row.workspace_id),contentReleaseId:String(row.content_release_id),locked:row.locked===true||row.locked===1,originalResultState:decode(row.original_result_state_json),originalTestState:decode(row.original_test_state_json)}));
  // Extract state inside SQL. Full native unit_json includes private response
@@ -42,4 +74,22 @@ function readSnapshot(db:DatabaseSync,actor:OriginalMonitorActor,requested?:stri
  return selectOriginalMonitorSessions(data,actor,requested);
 }
 
-export function createOriginalMonitorRepository(db:DatabaseSync):Pick<OriginalMonitorRepository,'readOriginalMonitorSessions'>{return{async readOriginalMonitorSessions(actor,groupKey){db.exec('BEGIN');try{const packets=readSnapshot(db,actor,groupKey);db.exec('COMMIT');return packets;}catch(error){return rollbackAfterFailure(db,error);}}};}
+export function createOriginalMonitorRepository(db: DatabaseSync, map: ContentMappers):
+  Pick<OriginalMonitorRepository, 'readOriginalMonitorSessions' | 'readOriginalStudyMonitorMembers'> {
+ function snapshot<Result>(read: () => Result): Result {
+  db.exec('BEGIN');
+  try {
+   const result = read();
+   db.exec('COMMIT');
+   return result;
+  } catch (error) { return rollbackAfterFailure(db, error); }
+ }
+ return {
+  async readOriginalMonitorSessions(actor, groupKey) {
+   return snapshot(() => readSnapshot(db, map, actor, groupKey));
+  },
+  async readOriginalStudyMonitorMembers(actor) {
+   return snapshot(() => readStudyMembers(db, map, actor, readOriginalMonitorActorData(db, actor)));
+  }
+ };
+}

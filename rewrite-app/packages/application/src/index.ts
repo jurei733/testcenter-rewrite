@@ -3,6 +3,7 @@ export * from './original-workspace-content-type.js';
 import {decodeSourceBase64} from './source-base64.js';
 import {createOriginalAssetPort} from './original-asset.js';
 import {createOriginalSystemCheckPort} from './original-system-check.js';
+export {originalPhysicalSourceIds} from './original-workspace-content-type.js';
 export {readOriginalSystemCheckCollections,prepareOriginalSystemCheckEffect,transactOriginalSystemCheckCollections} from './original-system-check.js';
 export type {OriginalSystemCheckSelector,OriginalSystemCheckSnapshot,OriginalSystemCheckEffect,OriginalSystemCheckRepository} from './original-system-check.js';
 export type {OriginalAssetPort} from './original-asset.js';
@@ -37,8 +38,10 @@ import {compareOriginalParticipantGroupKeys} from './original-participant-group.
 import {originalMonitorable} from './original-monitor-session.js';
 import {createOriginalMonitorPort} from './original-monitor.js';
 export type {OriginalMonitorPort} from './original-monitor.js';
-export {assertOriginalMonitorActor,selectOriginalMonitorSessions,readOriginalMonitorCollections} from './original-monitor-store.js';
-export type {OriginalMonitorData,OriginalMonitorPerson,OriginalMonitorLogin,OriginalMonitorRepository} from './original-monitor-store.js';
+import {originalStudyMonitorDefinition,originalStudyMonitorLockable, type OriginalMonitorLogin} from './original-monitor-store.js';
+export {assertOriginalMonitorActor,selectOriginalMonitorSessions,readOriginalMonitorCollections,readOriginalStudyMonitorCollections,selectOriginalStudyMonitorMembers,retainOriginalStudyMonitorMembership,recordOriginalStudyMonitorLegacyDeletion,originalStudyMonitorCollectionFiles} from './original-monitor-store.js';
+export * from './original-study-monitor-registration.js';
+export type {OriginalMonitorData,OriginalMonitorPerson,OriginalMonitorLogin,OriginalMonitorRepository,OriginalStudyMonitorFiles,OriginalStudyMonitorLockGroup} from './original-monitor-store.js';
 export {originalMonitorable,originalMonitorGroupSelection,originalMonitorCurrentUnit,projectOriginalMonitorSession,formatOriginalMonitorSessionsJson} from './original-monitor-session.js';
 export type {OriginalMonitorActor,OriginalMonitorTest,OriginalMonitorUnit,OriginalMonitorPacket} from './original-monitor-session.js';
 import {readOriginalArchiveNativeUnits} from './original-archive-native-units.js';
@@ -115,7 +118,7 @@ export type {OriginalTestAdministrationInventory,OriginalTestAdministrationGroup
 export {projectOriginalSessionTest} from './original-session.js';
 export type {OriginalSessionTest} from './original-session.js';
 import {selectOriginalParticipantAssignments} from './original-participant-assignments.js';
-import {createOriginalSessionPort} from './original-session.js';
+import {createOriginalSessionPort, type CompleteOriginalStudyMonitorLogin} from './original-session.js';
 import {createOriginalAttachmentPort} from './original-attachment.js';
 import {createOriginalAdminDirectoryPort} from './original-admin-directory.js';
 import {createOriginalAdminPermissionsPort} from './original-admin-permissions.js';
@@ -141,7 +144,7 @@ export {prepareOriginalSessionToken, selectOriginalSessionToken, originalSession
   createOriginalSessionToken, OriginalSessionTokenCollisionError} from './original-session-token.js';
 export type {OriginalSessionToken, OriginalSessionTokenRepository} from './original-session-token.js';
 import {createOriginalAuthentication} from './original-authentication.js';
-import {findOriginalOperationalDefinition,isOriginalOperationalLogin} from './original-operational-login.js';
+import {findOriginalOperationalDefinition,isOriginalOperationalLogin,selectOriginalOperationalDefinition, type OriginalOperationalDefinition} from './original-operational-login.js';
 export {prepareOriginalOperationalLogins,projectOriginalOperationalModes} from './original-operational-login.js';
 export type {OriginalOperationalLogin} from './original-operational-login.js';
 export type {OriginalAuthenticationPort, OriginalAuthenticationState} from './original-authentication.js';
@@ -328,6 +331,7 @@ import type {
   ParticipantTestLogEntryInput,
   ParticipantRosterImportSummary,
   ParticipantRosterEntry,
+  PublicParticipantRosterEntry,
   ParticipantRuntimeBooklet,
   ParticipantSession,
   ParticipantSessionScope,
@@ -1845,7 +1849,7 @@ export type FirstSliceRepository = import('./original-system-check.js').Original
     transform: (context: ParticipantRunCommandApplicationContext) => ParticipantRunCommandEffect
   ): Promise<ParticipantRunCommandApplicationResult | null>;
   /** Reserve/reuse one exact assignment; initialize a fresh Run and all its artifacts in that same write. */
-  getOrCreateOriginalPersonTest(candidate:TestRun):Promise<import('./original-person-tests.js').OriginalPersonTestReservation>;
+  getOrCreateOriginalPersonTest(candidate:TestRun, consumeExistingSequence?:boolean):Promise<import('./original-person-tests.js').OriginalPersonTestReservation>;
   getOrCreateTestRunForAssignment(
     candidate: TestRun,
     initialize?: ParticipantAssignmentRunInitializer,
@@ -6244,8 +6248,9 @@ const findParticipantRosterEntryByLoginKey = async (
   return entries.find(entry => entry.loginKey === loginKey) ?? null;
 };
 
+type RosterBooklets = Partial<Pick<ParticipantRosterEntry, 'bookletKey' | 'bookletKeys' | 'bookletStatePresets' | 'bookletAssignments'>>;
 const getParticipantRosterBookletKeys = (
-  entry: ParticipantRosterEntry | null | undefined
+  entry: RosterBooklets | null | undefined
 ): string[] => [
   ...new Set(
     (entry?.bookletAssignments?.length
@@ -6262,7 +6267,7 @@ const getParticipantRosterBookletKeys = (
 ];
 
 const getParticipantRosterBookletAssignments = (
-  entry: ParticipantRosterEntry | null | undefined
+  entry: RosterBooklets | null | undefined
 ): NonNullable<ParticipantRosterEntry["bookletAssignments"]> => {
   const assignments: NonNullable<ParticipantRosterEntry["bookletAssignments"]> =
     entry?.bookletAssignments?.length
@@ -6323,7 +6328,7 @@ const getParticipantRosterBookletAssignments = (
 
 /** XMLFileTesttakers uppercases the authored reference before appending raw
  * Booklet-state presets. Keep this native spelling separate from canonical IDs. */
-const getOriginalParticipantBookletAssignments=(entry:ParticipantRosterEntry)=>getParticipantRosterBookletAssignments(entry).map(assignment=>{
+const getOriginalParticipantBookletAssignments=(entry:RosterBooklets)=>getParticipantRosterBookletAssignments(entry).map(assignment=>{
   const reference=assignment.bookletKey;
   if(!assignment.assignmentKey.startsWith(reference))throw new FirstSliceError(409,'original_assignment_history_unknown','The authored Original Test reference is unavailable.');
   const nativeReference=reference.replace(/[a-z]/g,letter=>letter.toUpperCase());
@@ -6360,10 +6365,18 @@ const getParticipantCodeBookletAssignments = (
   );
 };
 
+function toPublicParticipantRosterEntry(entry: ParticipantRosterEntry): PublicParticipantRosterEntry;
+function toPublicParticipantRosterEntry(entry: ParticipantRosterEntry | null | undefined): PublicParticipantRosterEntry | null;
+function toPublicParticipantRosterEntry(entry: ParticipantRosterEntry | null | undefined): PublicParticipantRosterEntry | null {
+  if (!entry) return null;
+  const { originalStudyMonitorMembership: _membership, ...publicEntry } = entry;
+  return publicEntry;
+}
+
 const sanitizeParticipantRosterEntryForSession = (
   entry: ParticipantRosterEntry | null,
   participantCode: string | null | undefined
-): ParticipantRosterEntry | null => {
+): PublicParticipantRosterEntry | null => {
   if (!entry) {
     return null;
   }
@@ -6375,7 +6388,7 @@ const sanitizeParticipantRosterEntryForSession = (
     ...new Set(bookletAssignments.map(assignment => assignment.bookletKey))
   ];
   return {
-    ...entry,
+    ...toPublicParticipantRosterEntry(entry),
     bookletKey: bookletKeys[0] ?? null,
     bookletKeys,
     bookletAssignments,
@@ -6509,7 +6522,7 @@ const buildParticipantRosterReadItems = (
       }
 
       return {
-        ...entry,
+        ...toPublicParticipantRosterEntry(entry),
         validationWarnings
       };
     })
@@ -6939,11 +6952,11 @@ const listOpenMonitorRunsForActiveRelease = async (input: {
         executionMode: normalizeParticipantExecutionMode(
           normalizedTestRun.executionMode
         ),
-        participantRosterEntry: participantSession
-          ? participantRosterEntries.find(
-              entry => entry.loginKey === participantSession.loginKey
-            ) ?? null
-          : null,
+        participantRosterEntry: toPublicParticipantRosterEntry(
+          participantSession ? participantRosterEntries.find(
+            entry => entry.loginKey === participantSession.loginKey
+          ) : null
+        ),
         bookletKey: testRun.bookletKey,
         bookletLabel: location.bookletLabel,
         bookletSpecies: location.bookletSpecies,
@@ -7786,7 +7799,7 @@ const listDetailedResponsesForWorkspace = async (
         workspaceKey,
         loginKey,
         groupKey,
-        participantRosterEntry: rosterEntry,
+        participantRosterEntry: toPublicParticipantRosterEntry(rosterEntry),
         participantSessionId: run.participantSessionId,
         testRunId: run.testRunId,
         bookletKey: run.bookletKey,
@@ -7961,6 +7974,14 @@ const formatResponseCsv = (rows: WorkspaceDetailedResponse[]): string => {
   ].join("\n") + "\n";
 };
 
+const projectPublicWorkspaceActivityEvent = (activityEvent: WorkspaceActivityEvent): WorkspaceActivityEvent => {
+  if (activityEvent.eventType !== 'source_package_deleted' ||
+      !Object.hasOwn(activityEvent.details, 'studyMonitorLegacyMembershipRecorded')) return activityEvent;
+  const details = {...activityEvent.details};
+  delete details.studyMonitorLegacyMembershipRecorded;
+  return {...activityEvent, details};
+};
+
 const formatWorkspaceActivityCsv = (input: {
   tenantKey: string;
   workspaceKey: string;
@@ -7997,7 +8018,7 @@ const formatWorkspaceActivityCsv = (input: {
         activityEvent.subjectId,
         activityEvent.occurredAt,
         activityEvent.summary,
-        JSON.stringify(activityEvent.details)
+        JSON.stringify(projectPublicWorkspaceActivityEvent(activityEvent).details)
       ]
         .map(escapeCsvCell)
         .join(",")
@@ -8908,10 +8929,9 @@ const buildWorkspaceReviewListItems = (input: {
       return {
         review,
         participantSession,
-        participantRosterEntry: participantSession
-          ? participantRosterEntriesByLoginKey.get(participantSession.loginKey) ??
-            null
-          : null,
+        participantRosterEntry: toPublicParticipantRosterEntry(
+          participantSession ? participantRosterEntriesByLoginKey.get(participantSession.loginKey) : null
+        ),
         testRun: testRunsById.get(review.testRunId) ?? null
       };
     })
@@ -24251,7 +24271,7 @@ const buildStudyMonitorParticipantDetail = async (
     displayName: rosterEntry?.displayName ?? null,
     rosterBookletKey: rosterEntry?.bookletKey ?? null,
     generatedAt: input.generatedAt,
-    rosterEntry,
+    rosterEntry: toPublicParticipantRosterEntry(rosterEntry),
     participantSessionCount: sessions.length,
     testRunCount: testRuns.length,
     responseCount: runDetails.reduce((total, run) => total + run.responseCount, 0),
@@ -24332,8 +24352,9 @@ const buildStudyMonitorGroupDetail = (input: {
 
     return {
       participantSession,
-      participantRosterEntry:
-        groupRosterEntriesByLoginKey.get(participantSession.loginKey) ?? null,
+      participantRosterEntry: toPublicParticipantRosterEntry(
+        groupRosterEntriesByLoginKey.get(participantSession.loginKey)
+      ),
       latestTestRun:
         latestRunsBySessionId.get(participantSession.participantSessionId) ??
         null,
@@ -24382,7 +24403,7 @@ const buildStudyMonitorGroupDetail = (input: {
     completedCount,
     responseCount: countResponses(groupTestRuns),
     reviewCount: groupReviews.length,
-    rosterEntries: groupRosterEntries,
+    rosterEntries: groupRosterEntries.map(entry => toPublicParticipantRosterEntry(entry)),
     sessions,
     testRuns: groupTestRuns.map(testRun => {
       const participantSession =
@@ -24391,9 +24412,9 @@ const buildStudyMonitorGroupDetail = (input: {
       return {
         testRun,
         participantSession,
-        participantRosterEntry: participantSession
-          ? groupRosterEntriesByLoginKey.get(participantSession.loginKey) ?? null
-          : null,
+        participantRosterEntry: toPublicParticipantRosterEntry(
+          participantSession ? groupRosterEntriesByLoginKey.get(participantSession.loginKey) : null
+        ),
         responseCount: Object.keys(testRun.unitResponses).length,
         reviewCount: groupReviews.filter(
           review => review.testRunId === testRun.testRunId
@@ -24513,7 +24534,7 @@ const buildStudyMonitorBookletDetail = (input: {
     ),
     reviewCount: bookletReviews.length,
     unitCount: booklet?.unitEntries.length ?? 0,
-    rosterEntries: bookletRosterEntries,
+    rosterEntries: bookletRosterEntries.map(entry => toPublicParticipantRosterEntry(entry)),
     testRuns: bookletTestRuns.map(testRun => {
       const participantSession =
         participantSessionsById.get(testRun.participantSessionId) ?? null;
@@ -24521,9 +24542,9 @@ const buildStudyMonitorBookletDetail = (input: {
       return {
         testRun,
         participantSession,
-        participantRosterEntry: participantSession
-          ? bookletRosterEntriesByLoginKey.get(participantSession.loginKey) ?? null
-          : null,
+        participantRosterEntry: toPublicParticipantRosterEntry(
+          participantSession ? bookletRosterEntriesByLoginKey.get(participantSession.loginKey) : null
+        ),
         responseCount: Object.keys(testRun.unitResponses).length,
         reviewCount: bookletReviews.filter(
           review => review.testRunId === testRun.testRunId
@@ -24617,9 +24638,9 @@ const buildStudyMonitorUnitDetail = (input: {
         {
           testRun,
           participantSession,
-          participantRosterEntry: participantSession
-            ? rosterEntriesByLoginKey.get(participantSession.loginKey) ?? null
-            : null,
+          participantRosterEntry: toPublicParticipantRosterEntry(
+            participantSession ? rosterEntriesByLoginKey.get(participantSession.loginKey) : null
+          ),
           expected,
           answered,
           response,
@@ -24687,7 +24708,7 @@ const buildStudyMonitorUnitDetail = (input: {
       item => item.testRun.status === "completed"
     ).length,
     reviewCount: testRuns.reduce((total, item) => total + item.reviewCount, 0),
-    rosterEntries,
+    rosterEntries: rosterEntries.map(entry => toPublicParticipantRosterEntry(entry)),
     testRuns
   };
 };
@@ -24789,7 +24810,7 @@ const buildStudyMonitorRunDetail = (input: {
     generatedAt: input.generatedAt,
     testRun,
     participantSession,
-    participantRosterEntry,
+    participantRosterEntry: toPublicParticipantRosterEntry(participantRosterEntry),
     bookletKey: testRun.bookletKey,
     bookletLabel: booklet?.displayLabel ?? testRun.bookletKey,
     adaptiveStates: resolveAdaptiveStates(booklet ?? undefined, testRun),
@@ -26148,7 +26169,10 @@ export const createFirstSliceServices = (
         tenantId: workspace.tenantId,
         workspaceId: workspace.workspaceId,
         loginKey: parsedEntry.loginKey,
-        ...(nativeEntries.has(parsedEntry) ? {originalLoginIdentity: true as const} : {}),
+        ...(nativeEntries.has(parsedEntry) ? {
+          originalLoginIdentity: true as const,
+          originalStudyMonitorMembership: input.physicalRoster ? 'physical' as const : null
+        } : {}),
         executionMode:
           parsedEntry.executionMode ??
           existingEntry?.executionMode ??
@@ -26181,6 +26205,10 @@ export const createFirstSliceServices = (
           : {}),
         importedAt: now()
       };
+
+      if (!input.physicalRoster && originalStudyMonitorLockable(participantRosterEntry)) {
+        participantRosterEntry.originalStudyMonitorMembership = originalStudyMonitorDefinition(participantRosterEntry);
+      }
 
       await repository.saveParticipantRosterEntry(
         participantRosterEntry,
@@ -28730,7 +28758,27 @@ export const createFirstSliceServices = (
     if(!booklet)throw new FirstSliceError(404,'original_booklet_unavailable','No Booklet with id `'+fileId+'` found on workspace `'+person.workspaceId+'`!');
     const release=await requireParticipantContentRelease(person);return{booklet,contentReleaseId:release.contentReleaseId};
   };
-  const materializeOriginalMonitor=async(actor:ParticipantSession)=>{
+  const originalMonitorGroupClaims = (entry: OriginalOperationalDefinition, members: readonly OriginalMonitorLogin[]) => {
+    if (entry.originalOperationalMode === 'sys-check-login') return [];
+    const groups = entry.originalOperationalMode === 'monitor-group' ?
+      [{groupKey: entry.groupKey, groupLabel: entry.groupLabel ?? entry.groupKey, validFrom: undefined, validTo: undefined}] :
+      members.map(member => ({groupKey: member.groupKey, groupLabel: member.groupLabel ?? '', validFrom: member.validFrom, validTo: member.validTo}))
+        .sort((a, b) => compareOriginalParticipantGroupKeys(a.groupLabel, b.groupLabel));
+    const current = new Map(groups.map(group => [group.groupKey, group]));
+    const toWholeSeconds = (timestamp: string) => Math.floor(Date.parse(timestamp) / 1000) * 1000;
+    const clock = toWholeSeconds(now());
+    const profiles = entry.originalMonitorProfiles?.map(profile => ({profileId: profile.id, label: profile.label})) ?? entry.monitorProfiles;
+    return [...current.values()].flatMap(group => {
+      const from = normalizeParticipantAccessBoundary(group.validFrom, participantAccessTimeZone);
+      const to = normalizeParticipantAccessBoundary(group.validTo, participantAccessTimeZone);
+      const flags: {expired?: number; scheduled?: number} = to && clock > toWholeSeconds(to) ? {expired: toWholeSeconds(to)} :
+        from && clock < toWholeSeconds(from) ? {scheduled: toWholeSeconds(from)} : {};
+      const base = {id: group.groupKey, type: 'testGroupMonitor' as const, label: group.groupLabel};
+      return profiles.length ? profiles.map(profile => ({...base, flags: {...flags, profile: profile.profileId, subLabel: profile.label}})) :
+        [{...base, flags: Object.keys(flags).length ? flags : [] as []}];
+    });
+  };
+  const materializeOriginalMonitor = async (actor: ParticipantSession, completeStudyLogin: CompleteOriginalStudyMonitorLogin) => {
     if(actor.originalOperationalMode!=='monitor-group'&&actor.originalOperationalMode!=='monitor-study')return;
     const current=await operationalDefinition(actor,actor.originalLoginKey!);
     const binding=(await repository.listOriginalLoginBindingsByWorkspace(actor.tenantId,actor.workspaceId)).find(row=>row.loginKey===actor.originalLoginKey);
@@ -28738,14 +28786,68 @@ export const createFirstSliceServices = (
       !sameOriginalTestName(current.definition.groupKey,actor.groupKey)||!sameOriginalTestName(binding.groupKey,actor.groupKey)){
       throw new FirstSliceError(409,'original_login_scope_changed','The Original monitor scope changed during authentication.');
     }
+    if (actor.originalOperationalMode === 'monitor-study') {
+      const monitor = {...actor, originalLoginKey: actor.originalLoginKey!, mode: 'monitor-study' as const};
+      for (let attempt = 0; attempt < 4; attempt++) {
+        const snapshot = await repository.readOriginalStudyMonitorMembers(monitor);
+        const eligible = snapshot.filter(member => member.bookletKey !== undefined && originalMonitorable(member) &&
+          !participantExecutionModeDefinitions[member.executionMode!].alwaysNewSession);
+        const assigned = eligible.map(member => ({
+          member, assignments: collectOriginalParticipantAssignments(getOriginalParticipantBookletAssignments(member))
+        }));
+        const files = assigned.length ? await workspaceFiles.read(actor) : undefined;
+        const booklets = files?.compilation?.runtimeSnapshot?.bookletEntries;
+        const committed = await repository.materializeOriginalStudyMonitor(monitor, {
+          snapshot, workspaceFileRevision: files?.revision, now, id: idGenerator,
+          prepareAccess(members, logins, candidates) {
+            const entry = selectOriginalOperationalDefinition({tenantId: actor.tenantId, workspaceId: actor.workspaceId}, monitor.originalLoginKey,
+              value => normalizeParticipantAccessBoundary(value, participantAccessTimeZone), logins, candidates)?.definition;
+            if (entry?.originalOperationalMode !== monitor.mode || !sameOriginalTestName(entry.groupKey, monitor.groupKey)) {
+              throw new FirstSliceError(409, 'original_login_scope_changed', 'The Original monitor scope changed during authentication.');
+            }
+            return completeStudyLogin(entry, originalMonitorGroupClaims(entry, members));
+          },
+          prepare: () => assigned.map(({member, assignments}) => ({
+            member,
+            people: [...assignments].map(([code, tests]) => {
+              const timestamp = now();
+              return {
+                candidate: {
+                  participantSessionId: idGenerator(), tenantId: actor.tenantId, workspaceId: actor.workspaceId,
+                  contentReleaseId: null, loginKey: member.loginKey, originalLoginKey: member.loginKey,
+                  originalNameSuffix: createOriginalPersonNameSuffix(code, false), participantCode: code,
+                  groupKey: member.groupKey, executionMode: member.executionMode, status: 'signed_in',
+                  createdAt: timestamp, validUntil: resolveParticipantSessionValidUntil({
+                    validTo: normalizeParticipantAccessBoundary(member.validTo, participantAccessTimeZone),
+                    validForMinutes: member.validForMinutes
+                  }, timestamp)
+                },
+                tests: tests.map(assignment => {
+                  const name = parseOriginalTestName(assignment.assignmentKey);
+                  const booklet = booklets?.find(entry => sameOriginalTestName(entry.bookletKey, name.fileId));
+                  if (!booklet) throw new FirstSliceError(404, 'original_booklet_unavailable',
+                    'No Booklet with id `'+name.fileId+'` found on workspace `'+actor.workspaceId+'`!');
+                  return {name, booklet};
+                })
+              };
+            })
+          }))
+        });
+        if (committed) return committed;
+      }
+      throw new FirstSliceError(409, 'original_login_scope_changed', 'The Original member scope changed during registration.');
+    }
     // A reimport can retain an older ordinary roster entry for a current
     // operational Login. Never materialize it as a dependent and demote its
     // authenticated monitor person (including a different study monitor).
     const operationalKeys=new Set((await repository.listOperationalLoginMigrationCandidatesByWorkspace(actor.tenantId,actor.workspaceId)).map(login=>login.loginKey));
-    const members=(await repository.listParticipantRosterEntriesByWorkspace(actor.tenantId,actor.workspaceId)).filter(member=>
-      !operationalKeys.has(member.loginKey)&&originalMonitorable(member)&&!participantExecutionModeDefinitions[member.executionMode!].alwaysNewSession&&
-      (actor.originalOperationalMode==='monitor-study'||sameOriginalTestName(member.groupKey,actor.groupKey)));
+    const members = (await repository.listParticipantRosterEntriesByWorkspace(actor.tenantId,actor.workspaceId))
+      .filter(member => sameOriginalTestName(member.groupKey,actor.groupKey));
     for(const member of members){
+      // Older membership snapshots can prove the group without proving its
+      // assignments. Do not create dependent identities or tests from them.
+      if (member.bookletKey === undefined || operationalKeys.has(member.loginKey) ||
+          !originalMonitorable(member) || participantExecutionModeDefinitions[member.executionMode!].alwaysNewSession) continue;
       let memberBinding=(await repository.listOriginalLoginBindingsByWorkspace(actor.tenantId,actor.workspaceId)).find(row=>row.loginKey===member.loginKey);
       if(!memberBinding){
         const group=await repository.getOrCreateOriginalParticipantGroup({tenantId:actor.tenantId,workspaceId:actor.workspaceId,groupKey:member.groupKey,groupLabel:member.groupLabel??'',createdAt:now()});
@@ -28763,7 +28865,9 @@ export const createFirstSliceServices = (
         const timestamp=now();
         const resolved=await repository.resolveOriginalParticipantSession({participantSessionId:idGenerator(),tenantId:actor.tenantId,workspaceId:actor.workspaceId,contentReleaseId:null,
           loginKey:member.loginKey,originalLoginKey:member.loginKey,originalNameSuffix:createOriginalPersonNameSuffix(code,false),participantCode:code,groupKey:memberBinding.groupKey,
-          executionMode:member.executionMode,status:'signed_in',createdAt:timestamp,validUntil:resolveParticipantSessionValidUntil(member,timestamp)});
+          executionMode:member.executionMode,status:'signed_in',createdAt:timestamp,validUntil:resolveParticipantSessionValidUntil({
+            validTo: normalizeParticipantAccessBoundary(member.validTo, participantAccessTimeZone), validForMinutes: member.validForMinutes
+          },timestamp)});
         if(!resolved||typeof resolved.participantSession.originalNameSuffix!=='string')throw new FirstSliceError(409,'original_person_history_unknown','The Original dependent person identity is unavailable.');
         const person=resolved.participantSession;
         // Source allowExpired=true, forceUpdateToken=false. This conditional
@@ -31099,7 +31203,7 @@ export const createFirstSliceServices = (
           )
           .sort((left, right) => right.occurredAt.localeCompare(left.occurredAt))
           .slice(0, limit)
-          .map(activityEvent => ({ activityEvent }));
+          .map(activityEvent => ({activityEvent: projectPublicWorkspaceActivityEvent(activityEvent)}));
       },
       async listParticipantTestLogs(input) {
         const workspace = await requireWorkspace(
@@ -31871,10 +31975,11 @@ export const createFirstSliceServices = (
 
             return {
               participantSession,
-              participantRosterEntry:
+              participantRosterEntry: toPublicParticipantRosterEntry(
                 participantRosterEntriesByLoginKey.get(
                   participantSession.loginKey
-                ) ?? null,
+                )
+              ),
               latestTestRun: sessionRuns[0] ?? null,
               contentRelease: participantSession.contentReleaseId === null ? null : contentReleaseSummariesById.get(
                 participantSession.contentReleaseId
@@ -32045,10 +32150,11 @@ export const createFirstSliceServices = (
 
         return {
           participantSession,
-          participantRosterEntry:
+          participantRosterEntry: toPublicParticipantRosterEntry(
             participantRosterEntries.find(
               entry => entry.loginKey === participantSession.loginKey
-            ) ?? null,
+            )
+          ),
           contentRelease: contentRelease ?? null,
           testRuns,
           runSummaries: testRuns.map(testRun => ({
@@ -32824,10 +32930,11 @@ export const createFirstSliceServices = (
         return {
           review,
           participantSession,
-          participantRosterEntry:
+          participantRosterEntry: toPublicParticipantRosterEntry(
             participantRosterEntries.find(
               entry => entry.loginKey === participantSession.loginKey
-            ) ?? null,
+            )
+          ),
           testRun: normalizeTestRun(testRun)
         };
       },
@@ -32963,11 +33070,11 @@ export const createFirstSliceServices = (
         return {
           review,
           participantSession,
-          participantRosterEntry: participantSession
-            ? participantRosterEntries.find(
-                entry => entry.loginKey === participantSession.loginKey
-              ) ?? null
-            : null,
+          participantRosterEntry: toPublicParticipantRosterEntry(
+            participantSession ? participantRosterEntries.find(
+              entry => entry.loginKey === participantSession.loginKey
+            ) : null
+          ),
           testRun: testRun ? normalizeTestRun(testRun) : null
         };
       },
@@ -33420,6 +33527,7 @@ export const createFirstSliceServices = (
             deletedContentReleaseCount: deletion.deletedContentReleaseCount
           }
         } satisfies Parameters<typeof buildWorkspaceActivity>[0];
+        const recordsDeletionAtomically = Boolean(input.authority) || sourcePackage.fileName.startsWith('Testtakers/');
         const deleted = await repository.deleteSourcePackageAggregate({
           tenantId: workspace.tenantId,
           workspaceId: workspace.workspaceId,
@@ -33435,8 +33543,8 @@ export const createFirstSliceServices = (
               sourcePackages,
               activityEvents
             }),
-          ...(input.authority ? {
-            authority: input.authority,
+          authority: input.authority,
+          ...(recordsDeletionAtomically ? {
             deletionActivityEvent: buildWorkspaceActivity(deletionActivity)
           } : {})
         });
@@ -33448,7 +33556,7 @@ export const createFirstSliceServices = (
           );
         }
 
-        if (!input.authority) await recordWorkspaceActivity(deletionActivity);
+        if (!recordsDeletionAtomically) await recordWorkspaceActivity(deletionActivity);
         if(sourcePackage.fileName.startsWith('Testtakers/')&&selectOriginalPhysicalWorkspaceFiles({sourcePackages,activityEvents}).some(row=>row.sourcePackageId===sourcePackage.sourcePackageId))await importRosterOnlyWorkspaceFile(sourcePackage,input);
         return deletion;
       },
@@ -33617,24 +33725,12 @@ export const createFirstSliceServices = (
         }
         return [...assignments.values()];
       },
-      async monitorGroups(entry){
-        if(entry.originalOperationalMode==='sys-check-login')return[];
-        const groups:Array<{groupKey:string;groupLabel:string;validFrom?:string|null;validTo?:string|null}>=entry.originalOperationalMode==='monitor-group'?
-          [{groupKey:entry.groupKey,groupLabel:entry.groupLabel??entry.groupKey}]:
-          (await repository.listParticipantRosterEntriesByWorkspace(entry.tenantId,entry.workspaceId)).filter(originalMonitorable)
-            .map(member=>({groupKey:member.groupKey,groupLabel:member.groupLabel??'',validFrom:member.validFrom,validTo:member.validTo}))
-            .sort((a,b)=>compareOriginalParticipantGroupKeys(a.groupLabel,b.groupLabel));
-        const current=new Map<string,typeof groups[number]>();for(const group of groups)current.set(group.groupKey,group);
-        const clock=Math.floor(Date.parse(now())/1000)*1000;
-        return [...current.values()].flatMap(group=>{
-          const from=normalizeParticipantAccessBoundary(group.validFrom,participantAccessTimeZone),to=normalizeParticipantAccessBoundary(group.validTo,participantAccessTimeZone);
-          const flags:{expired?:number;scheduled?:number}=to&&clock>Math.floor(Date.parse(to)/1000)*1000?{expired:Math.floor(Date.parse(to)/1000)*1000}:
-            from&&clock<Math.floor(Date.parse(from)/1000)*1000?{scheduled:Math.floor(Date.parse(from)/1000)*1000}:{};
-          const base={id:group.groupKey,type:'testGroupMonitor' as const,label:group.groupLabel};
-          const profiles=entry.originalMonitorProfiles?.map(profile=>({profileId:profile.id,label:profile.label}))??entry.monitorProfiles;
-          return profiles.length?profiles.map(profile=>({...base,flags:{...flags,profile:profile.profileId,subLabel:profile.label}})):
-            [{...base,flags:Object.keys(flags).length?flags:[] as []}];
-        });
+      async monitorGroups(entry, person) {
+        const members = entry.originalOperationalMode === 'monitor-study' ? await repository.readOriginalStudyMonitorMembers({
+          tenantId: entry.tenantId, workspaceId: entry.workspaceId, participantSessionId: person.participantSessionId,
+          originalLoginKey: entry.loginKey, groupKey: person.groupKey, mode: 'monitor-study'
+        }) : [];
+        return originalMonitorGroupClaims(entry, members);
       },
       async studyWorkspace(entry) {
         const workspace = await activeNativeWorkspace(entry);
@@ -36277,11 +36373,11 @@ export const createFirstSliceServices = (
               executionMode: normalizeParticipantExecutionMode(
                 testRun.executionMode
               ),
-              participantRosterEntry: participantSession
-                ? participantRosterEntries.find(
-                    entry => entry.loginKey === participantSession.loginKey
-                  ) ?? null
-                : null,
+              participantRosterEntry: toPublicParticipantRosterEntry(
+                participantSession ? participantRosterEntries.find(
+                  entry => entry.loginKey === participantSession.loginKey
+                ) : null
+              ),
               bookletKey: testRun.bookletKey,
               bookletLabel: location.bookletLabel,
               bookletSpecies: location.bookletSpecies,
