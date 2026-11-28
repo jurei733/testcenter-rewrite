@@ -1,5 +1,6 @@
 import {observeNativeRealtime} from '../../native-realtime';
 import {Injectable,inject} from '@angular/core';
+import {isOriginalMonitorProfile} from '@testcenter-rewrite-app/contracts';
 import {BehaviorSubject,defer,Observable,of,Subject} from 'rxjs';
 import {catchError,filter,map,tap,takeUntil} from 'rxjs/operators';
 import type {BookletError,CommandResponse,Profile,TestSessionData} from './group-monitor.interfaces';
@@ -86,5 +87,11 @@ export class BackendService {
  command(keyword:string,args:string[],testIds:string[]):Observable<CommandResponse>{return this.write('/monitor/command',testIds,{keyword,arguments:args,timestamp:Date.now()/1000},'PUT');}
  unlock(group:string,ids:string[]){return this.write('/monitor/group/'+encodeURIComponent(group)+'/tests/unlock',ids);}
  lock(group:string,ids:string[]){return this.write('/monitor/group/'+encodeURIComponent(group)+'/tests/lock',ids);}
- getProfile(id:string):Observable<Profile>{return this.request('GET','/monitor/profile/'+encodeURIComponent(id)).pipe(map(text=>JSON.parse(text) as Profile));}
+ getProfile(id:string):Observable<Profile>{
+  return this.request('GET','/monitor/profile/'+encodeURIComponent(id)).pipe(map(text=>{
+   const profile:unknown=JSON.parse(text);
+   if(!isOriginalMonitorProfile(profile))throw new TypeError('Ungültiges Monitorprofil.');
+   return profile as Profile;
+  }));
+ }
 }

@@ -16,6 +16,9 @@ const cache=new Map(),bindings=new Map(),tokens=new Map();
 const token=name=>{if(!tokens.has(name))tokens.set(name,class{});return tokens.get(name);};
 const stubs=new Proxy({}, {get:(_,name)=>token(name)});
 const shared={...stubs,CustomtextService:token('CustomtextService'),CustomtextPipe:class{transform(text){return text;}},BookletParserService:class{}};
+const profileContractSource=readFileSync(new URL('../packages/contracts/src/original-monitor.ts',import.meta.url),'utf8');
+const profileContractJs=ts.transpileModule(profileContractSource,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ES2022}}).outputText;
+const profileContract=await import('data:text/javascript;base64,'+Buffer.from(profileContractJs).toString('base64'));
 bindings.set(core.ViewContainerRef,{owned:'monitor view'});
 const angular={...core,Component:()=>value=>value,Injectable:()=>value=>value,ViewChild:()=>()=>{},inject:key=>{assert.ok(bindings.has(key),'Missing test dependency '+String(key));return bindings.get(key);}};
 function load(relative){
@@ -27,6 +30,7 @@ function load(relative){
   if(spec==='@angular/core')return angular;
   if(spec==='rxjs')return rx;
   if(spec==='rxjs/operators')return operators;
+  if(spec==='@testcenter-rewrite-app/contracts')return profileContract;
   if(spec.startsWith('@angular/'))return stubs;
   if(spec.endsWith('shared/shared.module'))return shared;
   if(spec.endsWith('header.service'))return stubs;
@@ -63,16 +67,16 @@ function managerFixture(controller=new AbortController()){
  return {backend,controller,manager,streams,writes,rows};
 }
 function componentFixture(){
- const params=new rx.Subject(),profiles=new Map(),connected=[],navigated=[],confirmations=new rx.Subject(),gotoDialog=new rx.Subject(),gotos=[];let finishes=0,dialogRenders=0,gotoCloses=0,finishCloses=0;
+ const params=new rx.Subject(),profiles=new Map(),connected=[],filtersAtConnect=[],navigated=[],confirmations=new rx.Subject(),gotoDialog=new rx.Subject(),gotos=[];let finishes=0,dialogRenders=0,gotoCloses=0,finishCloses=0;
  const controller=new AbortController();const backend={accessSignal:controller.signal,connectionStatus$:new rx.BehaviorSubject('initial'),getProfile(id){const stream=new rx.Subject();profiles.set(id,stream);return stream;}};
  const empty=()=>({allChecked:false,numberOfSessions:0,differentBooklets:0,differentBookletSpecies:0,pausedSessions:0,lockedSessions:0,bookletStateLabels:{}});
- const tsm={checked:[],getGotoReopenLimit:()=>10,testCommandGoto(selection,time,targets){gotos.push({selection,time,targets});return rx.of(true);},sessions$:new rx.BehaviorSubject([]),sessionsStats$:new rx.BehaviorSubject(empty()),checkedStats$:new rx.BehaviorSubject(empty()),commandResponses$:new rx.Subject(),checkingOptions:{enableAutoCheckAll:true},filterOptions:{},connect(group){connected.push(group);},disconnect(){},resetFilters(){this.filterOptions={quick:{selected:false,filter:{value:''}}};},refreshFilters(){},commandFinishEverything(){finishes++;return rx.of({commandType:'terminate',testIds:['1']});}};
+ const tsm={checked:[],getGotoReopenLimit:()=>10,testCommandGoto(selection,time,targets){gotos.push({selection,time,targets});return rx.of(true);},sessions$:new rx.BehaviorSubject([]),sessionsStats$:new rx.BehaviorSubject(empty()),checkedStats$:new rx.BehaviorSubject(empty()),commandResponses$:new rx.Subject(),checkingOptions:{enableAutoCheckAll:true},filterOptions:{},connect(group){connected.push(group);filtersAtConnect.push(Object.keys(this.filterOptions).filter(key=>this.filterOptions[key].selected));},disconnect(){},resetFilters(){this.filterOptions={quick:{selected:false,filter:{value:''}}};},refreshFilters(){},commandFinishEverything(){finishes++;return rx.of({commandType:'terminate',testIds:['1']});}};
  const filterDialog=new rx.Subject(),filterOpen=[];let filterCloses=0;const filterOverlay={open:(component,config)=>{filterOpen.push(config);return {afterClosed:()=>filterDialog,close:()=>{filterCloses++;}};}};
  const cts={getCustomText:()=>null};bindings.set(shared.CustomtextService,cts);
  bindings.set(token('MatDialog'),{open:()=>({afterClosed:()=>confirmations,close:()=>{finishCloses++;}})});const messages=new MessageService();
  const component=new GroupMonitorComponent({open:()=>({afterClosed:()=>gotoDialog,close:()=>{gotoCloses++;},componentRef:{changeDetectorRef:{detectChanges(){dialogRenders++;}}}})}, {params,snapshot:{}},backend,tsm,{navigateByUrl:path=>{navigated.push(path);return Promise.resolve(true);}},cts,{getAccessObject:(_,group)=>({label:group})},filterOverlay,{},{showGroup:()=>()=>{}},messages);
  component.ngOnInit();
- return {component,params,profiles,connected,navigated,confirmations,controller,tsm,gotoDialog,gotos,filterDialog,filterOpen,get dialogRenders(){return dialogRenders;},get filterCloses(){return filterCloses;},get finishes(){return finishes;},get gotoCloses(){return gotoCloses;},get finishCloses(){return finishCloses;}};
+ return {component,params,profiles,connected,filtersAtConnect,navigated,confirmations,controller,tsm,gotoDialog,gotos,filterDialog,filterOpen,get dialogRenders(){return dialogRenders;},get filterCloses(){return filterCloses;},get finishes(){return finishes;},get gotoCloses(){return gotoCloses;},get finishCloses(){return finishCloses;}};
 }
 const profile=(settings={},filters=[])=>({settings,filters,filtersEnabled:{}});
 
@@ -201,10 +205,40 @@ test('profiles cancel out-of-order work, replace filters and return to defaults 
  f.params.next({'group-name':'A','profile-id':'old'});const old=f.profiles.get('old');f.params.next({'group-name':'B','profile-id':'new'});assert.equal(old.observed,false);
  f.profiles.get('new').next(profile({view:'small',groupColumn:'show'},[filter]));old.next(profile({view:'full'}));assert.equal(f.component.displayOptions.view,'small');assert.deepEqual(f.connected,['B']);assert.equal(f.tsm.filterOptions['profile_filter:0'].selected,true);
  f.params.next({'group-name':'B'});assert.equal(f.component.displayOptions.view,'medium');assert.equal(f.component.displayOptions.groupColumn,'hide');assert.equal(f.tsm.filterOptions['profile_filter:0'],undefined);assert.deepEqual(f.connected,['B','B']);
+ assert.deepEqual(f.filtersAtConnect,[['profile_filter:0'],[]]);
  f.params.next({'group-name':'A','profile-id':'last'});const last=f.profiles.get('last');f.component.ngOnDestroy();assert.equal(last.observed,false);last.next(profile({view:'full'}));assert.equal(f.component.displayOptions.view,'medium');
 });
 test('a profile failure leaves the group disconnected and a later route can recover',()=>{
  const f=componentFixture();f.params.next({'group-name':'A','profile-id':'bad'});f.profiles.get('bad').error(Error('Owned failure'));assert.deepEqual(f.connected,[]);assert.equal(f.component.messages.at(-1).level,'error');f.params.next({'group-name':'B'});assert.deepEqual(f.connected,['B']);f.component.ngOnDestroy();
+});
+test('an HTTP 200 profile requires a complete native payload before it can be applied',async()=>{
+ const {backend,session}=transport();
+ const filter={target:'personLabel',value:'/B',subValue:'',label:'Hide code B',type:'substring',not:false};
+ const valid={id:'owned',label:'Owned',settings:{blockColumn:'',unitColumn:'',view:'full',groupColumn:'',bookletColumn:'',bookletStatesColumns:'',autoselectNextBlock:'yes'},
+  filters:[filter],filtersEnabled:{pending:'',locked:''}};
+ session.text=async()=>JSON.stringify(valid);
+ assert.deepEqual(await rx.firstValueFrom(backend.getProfile('owned')),valid);
+ for(const invalid of [null,{...valid,settings:null},{...valid,filters:undefined},{...valid,filtersEnabled:[]},{...valid,filters:[{...filter,not:'false'}]}]){
+  session.text=async()=>JSON.stringify(invalid);
+  await assert.rejects(rx.firstValueFrom(backend.getProfile('owned')),TypeError);
+ }
+});
+test('the first synchronous snapshot respects the group and code filters already selected by the profile',()=>{
+ const f=managerFixture(), group='A', testState={CONTROLLER:'RUNNING',CONNECTION:'POLLING'};
+ const rows=[['1','A','Test/A'],['2','A','Test/B'],['3','B','Peer/A']].map(([testId,groupName,personLabel])=>
+  ({testId,groupName,personLabel,bookletName:'BOOK',timestamp:Date.now()/1000,testState}));
+ f.backend.observeSessionsMonitor=()=>rx.of(rows);
+ const code={id:'code',target:'personLabel',value:'/B',type:'substring',not:false,label:'Hide code B'};
+ const peer={id:'peer',target:'groupName',value:'B',type:'equal',not:false,label:'Hide group B'};
+ f.manager.filterOptions.code={selected:true,filter:code,source:'profile'};
+ f.manager.filterOptions.peer={selected:true,filter:peer,source:'profile'};
+ const published=[];
+ const subscription=f.manager.sessions$.subscribe(sessions=>published.push(sessions.map(row=>row.data.testId)));
+ try{
+  f.manager.connect(group);
+  assert.deepEqual(published.filter(ids=>ids.length),[['1']]);
+  assert.deepEqual(f.manager.checked.map(row=>row.data.testId),['1']);
+ }finally{subscription.unsubscribe();f.manager.disconnect();}
 });
 test('finish returns to the actual native chooser after the existing delay',t=>{
  clock(t);const f=componentFixture();f.params.next({'group-name':'A'});f.component.finishEverythingCommand();f.confirmations.next(true);t.mock.timers.tick(1999);assert.deepEqual(f.navigated,[]);t.mock.timers.tick(1);assert.deepEqual(f.navigated,['/group-monitor']);assert.equal(f.component.isClosing,false);f.component.ngOnDestroy();

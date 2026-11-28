@@ -138,7 +138,7 @@ export class TestSessionManager {
     this.disconnect();
     this.groupName = groupName;
     this.sortBy$.next({ direction: 'asc', active: 'personLabel' });
-    this.filters$.next([]);
+    this.refreshFilters();
     this.checkingOptions = {
       enableAutoCheckAll: true,
       autoCheckAll: true

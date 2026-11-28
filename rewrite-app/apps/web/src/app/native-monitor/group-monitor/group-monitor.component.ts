@@ -152,8 +152,8 @@ export class GroupMonitorComponent implements OnInit, OnDestroy {
         const profile$: Observable<Profile | null> = profileId ? this.bs.getProfile(profileId) : of(null);
         return profile$.pipe(
           tap(profile => {
-            this.tsm.connect(params['group-name']);
             if (profile) this.applyProfile(profile);
+            this.tsm.connect(params['group-name']);
           }),
           catchError(() => {
             this.appendMessage({ level: 'error', customtext: '', text: 'Das Monitorprofil konnte nicht geladen werden.' });
@@ -506,20 +506,16 @@ export class GroupMonitorComponent implements OnInit, OnDestroy {
     if (isViewOption(p.settings.view)) this.displayOptions.view = p.settings.view;
     if (isYesNoOption(p.settings.autoselectNextBlock)) this.displayOptions.autoselectNextBlock = p.settings.autoselectNextBlock !== 'no';
 
-    (p.filters || [])
-      .forEach((filter: TestSessionFilter, index: number) => {
-        filter.id = `profile_filter:${index}`;
-        this.tsm.filterOptions[filter.id] = { selected: true, filter, source: 'profile' };
-      });
+    p.filters.forEach((filter, index) => {
+      const id = `profile_filter:${index}`;
+      this.tsm.filterOptions[id] = { selected: true, filter: { ...filter, id }, source: 'profile' };
+    });
 
     this.displayOptions.bookletStatesColumns = (p.settings.bookletStatesColumns || '').split(/[\W,]+/);
 
-    Object.entries(p.filtersEnabled || [])
-      .forEach(([f, onOff]) => {
-        if (this.tsm.filterOptions[f]) {
-          this.tsm.filterOptions[f].selected = ['1', 'true', 'on', 'yes'].includes(onOff);
-        }
-      });
-    this.tsm.refreshFilters();
+    for (const name of ['pending', 'locked']) {
+      const option = this.tsm.filterOptions[name];
+      if (option) option.selected = ['1', 'true', 'on', 'yes'].includes(p.filtersEnabled[name]);
+    }
   }
 }

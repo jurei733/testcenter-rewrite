@@ -1,5 +1,5 @@
 import type {Element} from '@xmldom/xmldom';
-import type {OriginalMonitorProfile} from '@testcenter-rewrite-app/contracts';
+import {isOriginalMonitorProfile, type OriginalMonitorProfile} from '@testcenter-rewrite-app/contracts';
 import {FirstSliceError} from './first-slice-error.js';
 const children = (node: Element, tag: string): Element[] => {
   const result: Element[] = [];
@@ -26,12 +26,7 @@ export function collectOriginalMonitorProfiles(root: Element, login: Element): O
   });
 }
 export function copyOriginalMonitorProfiles(profiles: OriginalMonitorProfile[]): OriginalMonitorProfile[] {
-  const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
-  const strings = (value: unknown, names: string[]) => object(value) && names.every(name => typeof value[name] === 'string');
-  if (!Array.isArray(profiles) || profiles.some(profile => !strings(profile, ['id','label']) ||
-    !strings(profile.settings, ['blockColumn','unitColumn','view','groupColumn','bookletColumn','bookletStatesColumns']) ||
-    !['yes','no'].includes(profile.settings.autoselectNextBlock) || !strings(profile.filtersEnabled, ['pending','locked']) ||
-    !Array.isArray(profile.filters) || profile.filters.some(filter => !strings(filter, ['target','value','subValue','label','type']) || typeof filter.not !== 'boolean'))) {
+  if (!Array.isArray(profiles) || !profiles.every(isOriginalMonitorProfile)) {
     throw new TypeError('Invalid private native monitor profiles.');
   }
   return profiles.map(profile => ({id: profile.id, label: profile.label, settings: {

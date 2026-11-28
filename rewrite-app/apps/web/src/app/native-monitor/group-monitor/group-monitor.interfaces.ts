@@ -117,7 +117,7 @@ export interface Profile {
   label: string;
   settings: { [key: string]: string };
   filtersEnabled: { [key: string]: string };
-  filters: TestSessionFilter[];
+  filters: Omit<TestSessionFilter, 'id'>[];
 }
 
 export const testSessionFilterListEntrySources = ['base', 'quick', 'profile', 'custom'] as const;

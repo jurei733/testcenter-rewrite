@@ -1802,6 +1802,6 @@ export const resolveRoutePath = (
   return path;
 };
 
-export type {OriginalMonitorProfile} from './original-monitor.js';
+export {isOriginalMonitorProfile, type OriginalMonitorProfile} from './original-monitor.js';
 
 export type {OriginalAdminTestSession} from './original-test-administration.js';
