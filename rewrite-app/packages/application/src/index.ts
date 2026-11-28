@@ -3106,6 +3106,11 @@ const ICONV_XML_ENCODING_NAMES = new Map<string, string>([
   ["iso-ir-226", "iso-8859-16"],
   ["latin10", "iso-8859-16"],
   ["l10", "iso-8859-16"],
+  ["koi8-t", "koi8-t"],
+  ["ibm1125", "cp1125"],
+  ["ibm737", "cp737"],
+  ["ibm720", "cp720"],
+  ["mac-cyrillic", "maccyrillic"],
   ["437", "cp437"],
   ["cp437", "cp437"],
   ["ibm437", "cp437"],
@@ -3251,9 +3256,20 @@ const decodeSourceTextBytesWithDeclaredEncoding = (
     );
   } catch {
     const iconvEncoding = ICONV_XML_ENCODING_NAMES.get(normalizedEncoding);
-    return iconvEncoding
-      ? stripTextByteOrderMark(iconv.decode(bytes, iconvEncoding))
-      : null;
+    if (!iconvEncoding) return null;
+    const decoded = stripTextByteOrderMark(iconv.decode(bytes, iconvEncoding));
+    // Match the Original's libxml tables where iconv-lite uses other glyphs
+    // or preserves undefined codes as C1 control characters.
+    switch (iconvEncoding) {
+      case "cp1125":
+        return decoded.replaceAll("·", "÷").replaceAll("√", "±");
+      case "cp720":
+        return decoded.replace(/[\u0080\u0081\u0084\u0086\u008D-\u0090]/gu, "\uFFFD");
+      case "maccyrillic":
+        return decoded.replaceAll("¢", "Ґ").replaceAll("∂", "ґ");
+      default:
+        return decoded;
+    }
   }
 };
 

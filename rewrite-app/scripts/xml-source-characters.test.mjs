@@ -166,6 +166,48 @@ for (const kind of kinds) test(`${kind}: XML distinguishes authored U+FFFD from 
       assert.equal(saved[0].questions[0].prompt, "Feedback �");
       retainedChecks.push({ scope, saved });
     });
+    await t.test("Original 19 preserves additional legacy code pages without accepting undefined bytes", async () => {
+      const validate = await prepareOriginalXmlSchemaValidator(resolve(process.env.FIRST_SLICE_XML_SCHEMA_CACHE || ".data/original-xml-schemas"), false);
+      const strict = createFirstSliceServices({
+        repository: storage.repository, xmlSchemaProfile: "original-19", originalXmlSchemaValidator: validate
+      });
+      const importCheck = async (encoding, hex, percentEncoded = false) => {
+        const scope = { tenantKey: "owned", workspaceKey: "legacy-check-" + (++sequence) };
+        await strict.platform.createWorkspace({ ...scope, displayName: "Legacy XML" });
+        const label = Buffer.from(hex, "hex");
+        const bytes = Buffer.concat([
+          Buffer.from(`<?xml version="1.0" encoding="${encoding}"?><SysCheck xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://w3id.org/iqb/spec/testcenter-syscheck-xml/18.0"><Metadata><Id>LEGACY.CHARACTER</Id><Label>`),
+          label, Buffer.from('</Label></Metadata><Config skipnetwork="true"><Q id="feedback" type="string" prompt="'),
+          label, Buffer.from('"/></Config></SysCheck>')
+        ]);
+        const sourceDocument = percentEncoded
+          ? "data:application/xml," + Array.from(bytes, byte => "%" + byte.toString(16).padStart(2, "0")).join("")
+          : "data:application/xml;base64," + bytes.toString("base64");
+        const source = await strict.contentIntake.createSourcePackage({ ...scope, fileName: "legacy.xml", mediaType: "application/xml", sourceDocument });
+        const job = await strict.contentIntake.createImportJob({ ...scope, sourcePackageId: source.sourcePackageId });
+        return { scope, job, checks: await strict.systemCheck.listSystemChecks(scope) };
+      };
+      for (const [encoding, hex, label] of [
+        ["KOI8-T", "f4cf8dc9cba5", "Тоҷикӣ"],
+        ["IBM1125", "93aae0a0f9ade1ecaaa020acaea2a020fafb", "Українська мова ÷±"],
+        ["IBM737", "84a2a29ea4a0a1e3209ba6a1a0a3e3", "Ελληνική δοκιμή"],
+        ["IBM720", "9fa6a2a09fa920e3a9a0ef", "اختبار عربي"],
+        ["mac-cyrillic", "8ff0eee2e5f0eae020a2b6ff", "Проверка Ґґ¤"]
+      ]) {
+        const { scope, job, checks } = await importCheck(encoding, hex, encoding === "mac-cyrillic");
+        assert.equal(job.status, "completed", encoding + ": " + JSON.stringify(job.diagnostics));
+        assert.equal(checks.length, 1);
+        assert.equal(checks[0].displayLabel, label);
+        assert.equal(checks[0].questions[0].prompt, label);
+        retainedChecks.push({ scope, saved: checks });
+      }
+      for (const byte of ["80", "81", "84", "86", "8d", "8e", "8f", "90"]) {
+        const { job, checks } = await importCheck("IBM720", byte);
+        assert.equal(job.status, "failed");
+        assert.ok(job.diagnostics.some(diagnostic => diagnostic.code === "source_document_xml_encoding_invalid_bytes"), byte);
+        assert.deepEqual(checks, []);
+      }
+    });
     await t.test("durable reopen retains exact authored characters and all release data", async () => {
       await storage.shutdown();
       await open();
