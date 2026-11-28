@@ -53,8 +53,14 @@ export class NativeRunRuntime {
   const thisRuntime=this,retire=()=>ctx.destroy();this.active.set(ctx);
   const report=(error:unknown)=>{
    if(!ctx.current)return;
-   const value=error instanceof AppError?error:new AppError({type:'script',label:`Programmfehler: ${error instanceof Error?error.name:'Error'}`,description:error instanceof Error?error.message:String(error)});
-   if(error instanceof Error&&value!==error)value.stack=error.stack;
+   const cause = error instanceof Error ? error : undefined;
+   const value = error instanceof AppError ? error : new AppError({
+    type: 'script',
+    label: `Programmfehler: ${cause?.name ?? 'Error'}`,
+    description: cause?.message ?? String(error),
+    details: cause?.stack
+   });
+   if (cause?.stack && value !== cause) value.stack = cause.stack;
    ctx.injector.get(MainDataService).appError=value;ctx.notify();
   };
   try{
