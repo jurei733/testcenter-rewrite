@@ -9,7 +9,7 @@ const hash=value=>createHash('sha256').update(value).digest('hex');
  * The coordinator only seeds retained local journals and reads server results;
  * it never writes a Unit response or sends a worker drain/seal message. */
 export async function runNativeStarsClosedRunsSmoke({browser,base,file,out,fixture,mark,configure,release,responseReceipts,testWriteReceipts,serverMessages}){
- const stem='native-stars-closure',runs=[],errors=[],workerRequests=[];let monitorContext,monitorPage;
+ const stem='native-stars-closure',runs=[],errors=[],workerRequests=[],monitorPause={};let monitorContext,monitorPage;
  const pauseText=JSON.parse(await readFile(new URL('../apps/web/src/app/native-participant/shared/objects/custom-texts.json',import.meta.url),'utf8')).booklet_pausedmessage.defaultvalue;
  const wait=async(predicate,label)=>{const end=Date.now()+20000;while(Date.now()<end){const value=await predicate();if(value)return value;await new Promise(done=>setTimeout(done,20));}throw Error('Native STARS closure deadline: '+label);};
  const readDb=operation=>{const db=new DatabaseSync(file,{readOnly:true});try{db.exec('PRAGMA busy_timeout=1000');return operation(db);}finally{db.close();}};
@@ -48,8 +48,35 @@ export async function runNativeStarsClosedRunsSmoke({browser,base,file,out,fixtu
   assert.equal(accepted().length,0);mark('native-Original-STARS-56-retained-real-payloads-enter-production-IndexedDB-before-closure');
   monitorContext=await browser.newContext({viewport:{width:1280,height:850}});monitorPage=await monitorContext.newPage();monitorPage.setDefaultTimeout(20000);monitorPage.on('pageerror',error=>errors.push(String(error)));
   await monitorPage.goto(base+'/app/group-monitor/group1?ui=original');await monitorPage.locator('input[name=name]').fill(fixture.observer.name);await monitorPage.locator('[data-cy=login-user]').click();await monitorPage.locator('input[name=password]').fill(fixture.observer.password);await monitorPage.locator('[data-cy=login-user]').click();await monitorPage.locator('[data-cy=gm-card-0]').getByRole('button',{name:'Gruppen-Monitor Starten',exact:true}).click();await monitorPage.waitForURL(/\/group-monitor\/group1\/full(?:\?|$)/);
-  for(const run of runs)await monitorPage.locator('tc-test-session[data-test-id="'+run.testId+'"]').getByRole('checkbox').check();
-  const pauseReply=monitorPage.waitForResponse(response=>new URL(response.url()).pathname==='/monitor/command'&&response.request().method()==='PUT');void pauseReply.catch(()=>{});await monitorPage.locator('[data-cy=GM_pause_button]').click();assert.equal((await pauseReply).status(),201);
+  const testIds=runs.map(run=>run.testId).sort();
+  const rows=testIds.map(id=>monitorPage.locator('tc-test-session[data-test-id="'+id+'"]'));
+  for(const row of rows)await row.waitFor();
+  const controlAll=monitorPage.locator('[data-cy=GM_control_all_tests]').getByRole('switch');
+  await controlAll.waitFor();
+  monitorPause.controlAllBefore=await controlAll.getAttribute('aria-checked');
+  if(monitorPause.controlAllBefore==='true')await controlAll.click();
+  // Wait for the manual controls to render before check() can inspect their state.
+  await monitorPage.waitForFunction(ids=>
+   document.querySelector('[data-cy=GM_control_all_tests] [role=switch]')?.getAttribute('aria-checked')==='false'&&
+   ids.every(id=>document.querySelector('tc-test-session[data-test-id="'+id+'"] input[type=checkbox]')?.checked===false),
+  testIds,{timeout:20000});
+  monitorPause.controlAllAfter=await controlAll.getAttribute('aria-checked');
+  for(const row of rows)await row.getByRole('checkbox').check();
+  monitorPause.selectedTestIds=await monitorPage.locator('tc-test-session input[type=checkbox]:checked')
+   .evaluateAll(inputs=>inputs.map(input=>input.closest('tc-test-session').getAttribute('data-test-id')).sort());
+  assert.deepEqual(monitorPause.selectedTestIds,testIds,'Only the two STARS rows may be selected');
+  const pauseReply=monitorPage.waitForResponse(response=>new URL(response.url()).pathname==='/monitor/command'&&response.request().method()==='PUT');
+  void pauseReply.catch(()=>{});
+  await monitorPage.locator('[data-cy=GM_pause_button]').click();
+  const reply=await pauseReply,request=reply.request();
+  monitorPause.request={method:request.method(),path:new URL(request.url()).pathname,body:request.postData(),status:reply.status()};
+  assert.equal(reply.status(),201);
+  // Keep literal JSON integer tokens for Test IDs above Number.MAX_SAFE_INTEGER.
+  const packet=JSON.parse(monitorPause.request.body,function(_key,value,context){
+   return Array.isArray(this)&&typeof value==='number'?BigInt(context.source):value;
+  });
+  assert.equal(packet.keyword,'pause');
+  assert.deepEqual(packet.testIds.toSorted(),testIds.map(id=>BigInt(id)),'The real pause must target exactly the two selected Test IDs');
   for(const run of runs){await run.page.getByText(pauseText,{exact:true}).waitFor();assert.equal(await run.page.locator('iframe').count(),0);await wait(()=>snapshot(run).controller==='PAUSED','acknowledged Source pause reaches persisted Test state');run.paused=snapshot(run);}
   await monitorContext.close();monitorContext=undefined;
   const foreign=()=>readDb(db=>db.prepare('SELECT test_run_id,unit_name,unit_json FROM original_native_units WHERE test_run_id NOT IN (?,?) ORDER BY test_run_id,unit_name').all(...runs.map(run=>run.paused.runId)).map(row=>[row.test_run_id,row.unit_name,hash(row.unit_json)]));const foreignBefore=foreign();
@@ -77,7 +104,7 @@ export async function runNativeStarsClosedRunsSmoke({browser,base,file,out,fixtu
    assert.equal(await run.page.locator('iframe').count(),0);assert.equal(await run.page.locator('app-error').count(),0);assert.deepEqual(snapshot(run),run.paused);
   }
   assert.equal(accepted().length,56);assert.deepEqual(foreign(),foreignBefore);assert.deepEqual(errors,[]);mark('native-Original-STARS-56-worker-receipts-reconcile-without-reopening-paused-Players-or-touching-foreign-answers');
-  await writeFile(join(out,'native-stars-closed-runs.json'),JSON.stringify({success:true,sourceCommit:fixture.source.sourceCommit,fixtureHashes:fixture.hashes,observerRosterSha256:fixture.observer.rosterSha256,officialParticipantRecordsUnchanged:true,participantContexts:2,separateMonitorContextClosed:true,zeroActorPagesBeforeGateRelease:true,manualWorkerWake:false,closedQueues,totalAccepted:56,runs:runs.map(run=>({testId:run.testId,actor:run.actor,current:run.current,retained:28,accepted:28,ids:run.ids,paused:run.paused,serverHashes:run.serverHashes})),workerRequests,errors},null,2));
- }catch(error){for(const run of runs)if(!run.page.isClosed())await run.page.screenshot({path:join(out,stem+'-'+run.index+'-failure.png')}).catch(()=>{});if(monitorPage&&!monitorPage.isClosed())await monitorPage.screenshot({path:join(out,stem+'-monitor-failure.png')}).catch(()=>{});await writeFile(join(out,'native-stars-closed-runs-failure.json'),JSON.stringify({error:String(error),runs:runs.map(run=>({testId:run.testId,current:run.current,ids:run.ids,paused:run.paused,pages:run.context.pages().length})),workerRequests,responseReceipts:responseReceipts.filter(row=>row.phase.startsWith(stem)),testWriteReceipts:testWriteReceipts.filter(row=>row.phase.startsWith(stem)),serverMessages:serverMessages.filter(row=>Object.values(row).some(value=>typeof value==='string'&&value.startsWith(stem))),errors},null,2));throw error;}
+  await writeFile(join(out,'native-stars-closed-runs.json'),JSON.stringify({success:true,sourceCommit:fixture.source.sourceCommit,fixtureHashes:fixture.hashes,observerRosterSha256:fixture.observer.rosterSha256,officialParticipantRecordsUnchanged:true,participantContexts:2,separateMonitorContextClosed:true,monitorPause,zeroActorPagesBeforeGateRelease:true,manualWorkerWake:false,closedQueues,totalAccepted:56,runs:runs.map(run=>({testId:run.testId,actor:run.actor,current:run.current,retained:28,accepted:28,ids:run.ids,paused:run.paused,serverHashes:run.serverHashes})),workerRequests,errors},null,2));
+ }catch(error){for(const run of runs)if(!run.page.isClosed())await run.page.screenshot({path:join(out,stem+'-'+run.index+'-failure.png')}).catch(()=>{});if(monitorPage&&!monitorPage.isClosed())await monitorPage.screenshot({path:join(out,stem+'-monitor-failure.png')}).catch(()=>{});await writeFile(join(out,'native-stars-closed-runs-failure.json'),JSON.stringify({error:String(error),monitorPause,runs:runs.map(run=>({testId:run.testId,current:run.current,ids:run.ids,paused:run.paused,pages:run.context.pages().length})),workerRequests,responseReceipts:responseReceipts.filter(row=>row.phase.startsWith(stem)),testWriteReceipts:testWriteReceipts.filter(row=>row.phase.startsWith(stem)),serverMessages:serverMessages.filter(row=>Object.values(row).some(value=>typeof value==='string'&&value.startsWith(stem))),errors},null,2));throw error;}
  finally{await monitorContext?.close();for(const run of runs)await run.context.close();}
 }
