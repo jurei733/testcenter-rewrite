@@ -8,11 +8,13 @@ form {
   flex-direction: column;
   height: 100%;
   padding: 20px;
+  padding-inline: clamp(16px, 5vw, 20px);
   box-sizing: border-box;
 }
 
 .username {
   width: 400px;
+  max-width: 100%;
 }
 
 mat-radio-group {
@@ -22,7 +24,8 @@ mat-radio-group {
 
 .prio-and-category-box {
   display: flex;
-  gap: 60px;
+  flex-wrap: wrap;
+  gap: 20px 60px;
 }
 
 .prio-and-category-box ul {
@@ -42,6 +45,6 @@ mat-radio-group {
 .action-buttons {
   margin-top: auto;
   display: flex;
-  flex-direction: row;
+  flex-wrap: wrap;
   gap: 20px;
 }

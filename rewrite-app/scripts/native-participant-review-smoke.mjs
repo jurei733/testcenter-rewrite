@@ -16,7 +16,14 @@ export async function runNativeParticipantReviewSmoke({browser,base,password,out
   const closed=async()=>{await page.waitForFunction(()=>!document.querySelector('mat-sidenav.mat-drawer-opened'));await settled();};
   const open=async()=>{await page.locator('[data-cy=send-comments]').click();await page.locator('mat-sidenav.mat-drawer-opened').waitFor();await panel.waitFor();await settled();};
   const shownList=()=>panel.getByRole('heading',{name:'Kommentarübersicht',exact:true}).waitFor();
-  const showList=async()=>{if(!await panel.getByRole('heading',{name:'Kommentarübersicht',exact:true}).isVisible())await panel.locator('[data-cy=comment-toolbar-show-list]').click();await shownList();};
+  const showList=async()=>{
+   if(!await panel.getByRole('heading',{name:'Kommentarübersicht',exact:true}).isVisible()){
+    await panel.locator('[data-cy=comment-toolbar-show-list]').click();
+    assert.equal(await panel.getByRole('button',{name:'Neuer Kommentar',exact:true})
+      .evaluate(button=>button===document.activeElement),true,'Switching the panel view keeps focus on an enabled action.');
+   }
+   await shownList();
+  };
   const listReply=async(path,token)=>{
    const response=await page.request.get(base+path,{headers:{AuthToken:token}});assert.equal(response.status(),200);return response.text();
   };
@@ -31,6 +38,18 @@ export async function runNativeParticipantReviewSmoke({browser,base,password,out
    await page.frameLocator('iframe').getByRole('textbox',{name:'Owned answer'}).waitFor();
    const test=/\/native-test\/([0-9]+)/.exec(new URL(page.url()).pathname)?.[1];assert.ok(test);const root='/test/'+test,unit=root+'/unit/OWNED.UNIT';
    await open();await page.evaluate(()=>document.fonts.ready);
+   if(width===390){
+    for(const label of ['Neuer Kommentar','Kommentarübersicht']){
+     const button=panel.getByRole('button',{name:label,exact:true});
+     const reachable=await button.evaluate(element=>{
+      const {left,right,top,bottom,width,height}=element.getBoundingClientRect();
+      return left>=0&&right<=innerWidth&&top>=0&&bottom<=innerHeight&&
+        element.contains(document.elementFromPoint(left+width/2,top+height/2));
+     });
+     assert.equal(reachable,true,label+' is immediately hittable after opening the mobile review panel.');
+    }
+    mark(prefix+'-mobile-comment-toolbar-actions-are-visible-without-scrolling');
+   }
    const controls=await panel.evaluate(node=>{const textarea=node.querySelector('textarea'),reviewer=node.querySelector('[data-cy=comment-diag-reviewer]');return {textareaHeight:textarea.getBoundingClientRect().height,reviewerHeight:reviewer.getBoundingClientRect().height,labelDisplay:getComputedStyle(node.querySelector('mat-radio-group > label')).display};});
    assert.equal(controls.reviewerHeight,24);assert.notEqual(controls.labelDisplay,'grid');
    // Source CDK caches a native row height, which differs between macOS and

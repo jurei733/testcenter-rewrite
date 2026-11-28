@@ -31,6 +31,11 @@
   @include theme.apply();
 }
 
+.cdk-overlay-pane:has(.native-review-toolbar-tooltip),
+.native-review-toolbar-tooltip {
+  pointer-events: none;
+}
+
 :root[data-interface-mode='original'] .original-native-account-menu {
   width: 330px;
   padding: 12px;
