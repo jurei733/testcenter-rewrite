@@ -13,15 +13,17 @@ await import(pathToFileURL(require.resolve('@angular/compiler')).href);
 const {signal}=await import(pathToFileURL(require.resolve('@angular/core')).href);
 const http=await import(pathToFileURL(require.resolve('@angular/common/http')).href);
 class MaterialDialog{}class MaterialSnack{}class OwnedEnvironment{}class OwnedDocument{}
-const bindings=new Map(),cache=new Map();class Session{}class Tcs{}class HttpError extends Error{constructor(status,body){super(body);this.status=status;this.body=body;}}
+const bindings=new Map(),cache=new Map();class Session{}class Settings{}class Tcs{}class HttpError extends Error{constructor(status,body){super(body);this.status=status;this.body=body;}}
 const navigationTypes={Router:class{},NavigationEnd:class{constructor(id){this.id=id;}},NavigationCancel:class{constructor(id){this.id=id;}},NavigationError:class{constructor(id){this.id=id;}}};
-const angular={signal,EnvironmentInjector:OwnedEnvironment,Injectable:()=>value=>value,InjectionToken:class{constructor(name){this.name=name;}},inject:key=>{assert.ok(bindings.has(key),'missing '+String(key?.name));return bindings.get(key);}};
+let publishSettings;
+const angular={signal,effect:callback=>{publishSettings=callback;},untracked:callback=>callback(),EnvironmentInjector:OwnedEnvironment,Injectable:()=>value=>value,InjectionToken:class{constructor(name){this.name=name;}},inject:key=>{assert.ok(bindings.has(key),'missing '+String(key?.name));return bindings.get(key);}};
 function load(file){
  file=resolve(root,file);if(file.endsWith('.js'))return require(file);if(cache.has(file))return cache.get(file);const exports={};cache.set(file,exports);
  const source=file.endsWith('/native-owned-router.ts')&&process.env.NATIVE_PARTICIPANT_ROUTER_SOURCE_FILE?readFileSync(process.env.NATIVE_PARTICIPANT_ROUTER_SOURCE_FILE,'utf8'):readFileSync(file,'utf8');
  const code=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,experimentalDecorators:true}}).outputText;
  new Function('exports','require',code)(exports,spec=>{
   if(spec==='@angular/core')return angular;if(spec==='@angular/common')return {DOCUMENT:OwnedDocument};if(spec==='@angular/material/dialog')return {MatDialog:MaterialDialog};if(spec==='@angular/material/snack-bar')return {MatSnackBar:MaterialSnack};if(spec==='@angular/common/http')return http;if(spec==='@angular/router')return navigationTypes;if(spec.startsWith('@angular/'))return new Proxy({}, {get:()=>class{}});if(spec==='rxjs')return rx;if(spec==='rxjs/operators')return ops;
+  if(spec.endsWith('application-settings.service'))return{ApplicationSettingsService:Settings};
   if(spec.endsWith('native-session.service'))return{NativeMonitorSessionService:Session,NativeMonitorHttpError:HttpError};
   if(spec.endsWith('test-controller.service'))return{TestControllerService:Tcs};
   if(spec.endsWith('code-input.component'))return{CodeInputComponent:class{}};
@@ -63,6 +65,36 @@ test('destroying the actual owned injector retires only its Router adapter and p
 bindings.set(tokens.NATIVE_RENDER_NOTIFY,()=>{});
 bindings.set(tokens.NATIVE_ERROR_RECEIVER,null);
 const {CustomtextService:NativeTexts}=load('shared/services/customtext/customtext.service.ts');
+const globalSettings=signal({customTexts:{}});
+bindings.set(Settings,{settings:globalSettings});
+test('native custom text follows global, login and active Booklet scopes on the same subscription',()=>{
+ session();
+ globalSettings.set({customTexts:{}});
+ const texts=new NativeTexts();
+ const key='login_testEndButtonLabel';
+ const defaultText=texts.getCustomText(key);
+ const observed=texts.getCustomText$(key);
+ assert.equal(observed.value,defaultText);
+ globalSettings.set({customTexts:{[key]:'Global'}});
+ publishSettings();
+ assert.equal(observed.value,'Global');
+ texts.addCustomTexts({[key]:'Login'});
+ texts.setBookletTexts({[key]:'Booklet'});
+ assert.equal(observed.value,'Booklet');
+ globalSettings.set({customTexts:{[key]:'New global'}});
+ publishSettings();
+ assert.equal(observed.value,'Booklet');
+ texts.setBookletTexts({[key]:''});
+ assert.equal(observed.value,'');
+ texts.restoreDefault(false);
+ assert.equal(observed.value,'Login');
+ texts.restoreDefault(true);
+ assert.equal(observed.value,'New global');
+ globalSettings.set({customTexts:{}});
+ publishSettings();
+ assert.equal(observed.value,defaultText);
+ texts.ngOnDestroy();
+});
 test('native custom text reset clears existing unknown-key subscribers and retirement clears retained subjects',()=>{
  session();const texts=new NativeTexts();texts.addCustomTexts({'owned-private-key':'Actor A private'});const retained=texts.getCustomText$('owned-private-key');assert.equal(retained.value,'Actor A private');
  texts.restoreDefault(true);assert.equal(retained.value,null);assert.equal(texts.getCustomText$('owned-private-key'),retained);texts.addCustomTexts({'owned-private-key':'Actor B private'});assert.equal(retained.value,'Actor B private');

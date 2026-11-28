@@ -420,7 +420,7 @@ export class TestLoaderService extends BookletParserService<Unit, Testlet, Bookl
     registerChildren(booklet.units);
     this.tcs.booklet = booklet;
     this.registerTrackedVariables();
-    this.cts.addCustomTexts(booklet.customTexts);
+    this.cts.setBookletTexts(booklet.customTexts);
   }
 
   registerTrackedVariables(): void {
