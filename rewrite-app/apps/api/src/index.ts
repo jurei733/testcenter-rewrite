@@ -10,7 +10,7 @@ import {NativeBroadcaster} from './native-broadcaster.js';
 import {handleOriginalMonitorHttp,originalMonitorRouteLabel} from './original-monitor-http.js';
 import {handleOriginalAttachmentHttp,originalAttachmentRouteLabel} from './original-attachment-http.js';
 import {handleOriginalTestHttp, originalTestCreationPath,originalTestRouteLabel,originalResourceLogPath} from './original-test-http.js';
-import type {OriginalGroupResult} from '@testcenter-rewrite-app/contracts/original-group-results';
+import {MAX_SELECTED_RESULT_GROUPS, type OriginalGroupResult} from '@testcenter-rewrite-app/contracts/original-group-results';
 import {OriginalSessionProof} from './original-session-proof.js';
 import {handleOriginalSessionHttp, originalSessionRoutes} from './original-session-http.js';
 import { participantCommandExecutionRoute, type ExecuteParticipantRunCommandRequest } from "@testcenter-rewrite-app/contracts/participant-run-command";
@@ -2485,6 +2485,15 @@ const participantTestLogListPattern = createRoutePattern(
 const reviewCsvExportPattern = createRoutePattern(
   productionApiRoutes.workspace.exportReviewCsv
 );
+const resultExportRoutes = [
+  ["responses.csv", responseCsvExportPattern, productionApiRoutes.workspace.exportResponseCsv],
+  ["logs.csv", logCsvExportPattern, productionApiRoutes.workspace.exportLogCsv],
+  ["reviews.csv", reviewCsvExportPattern, productionApiRoutes.workspace.exportReviewCsv],
+  ["original-results.zip", originalResultArchiveExportPattern, productionApiRoutes.workspace.exportOriginalResultArchive]
+] as const;
+const isSelectedResultExport = (method: string, pathname: string): boolean =>
+  method === "POST" && resultExportRoutes.some(([, pattern]) => pattern.test(pathname));
+
 const detailedResponsesPattern = createRoutePattern(
   productionApiRoutes.workspace.listDetailedResponses
 );
@@ -2736,12 +2745,11 @@ const workspaceScopedOperatorRouteChecks: Array<[string, RegExp]> = [
   ["PATCH", reviewDetailPattern],
   ["DELETE", reviewDetailPattern],
   ["DELETE", deleteGroupResultsPattern],
-  ["GET", responseCsvExportPattern],
-  ["GET", originalResultArchiveExportPattern],
-  ["GET", logCsvExportPattern],
+  ...resultExportRoutes.flatMap(([, pattern]): [string, RegExp][] => [
+    ["GET", pattern], ["POST", pattern]
+  ]),
   ["GET", activityCsvExportPattern],
   ["GET", participantTestLogListPattern],
-  ["GET", reviewCsvExportPattern],
   ["GET", contentReleaseListPattern],
   ["GET", contentReleaseDetailPattern],
   ["GET", contentReleaseActivationReadinessPattern],
@@ -3829,21 +3837,9 @@ const resolveMetricsRouteLabel = (method: string, pathname: string): string => {
       openRunsCsvExportPattern,
       productionApiRoutes.workspace.exportOpenRunsCsv
     ],
-    [
-      "GET",
-      responseCsvExportPattern,
-      productionApiRoutes.workspace.exportResponseCsv
-    ],
-    [
-      "GET",
-      originalResultArchiveExportPattern,
-      productionApiRoutes.workspace.exportOriginalResultArchive
-    ],
-    [
-      "GET",
-      logCsvExportPattern,
-      productionApiRoutes.workspace.exportLogCsv
-    ],
+    ...resultExportRoutes.flatMap(([, pattern, template]): [string, RegExp, string][] => [
+      ["GET", pattern, template], ["POST", pattern, template]
+    ]),
     [
       "GET",
       activityCsvExportPattern,
@@ -3853,11 +3849,6 @@ const resolveMetricsRouteLabel = (method: string, pathname: string): string => {
       "GET",
       participantTestLogListPattern,
       productionApiRoutes.workspace.listParticipantTestLogs
-    ],
-    [
-      "GET",
-      reviewCsvExportPattern,
-      productionApiRoutes.workspace.exportReviewCsv
     ],
     [
       "GET",
@@ -4038,6 +4029,20 @@ const parseGroupKeyQuery = (
   return groupKeys.length > 1
     ? { ok: true, groupKeys }
     : { ok: true, groupKey: groupKeys[0] };
+};
+
+const parseSelectedResultGroupKeys = (body: unknown): string[] => {
+  const keys = body && typeof body === "object" && "groupKeys" in body ? body.groupKeys : undefined;
+  if (
+    !Array.isArray(keys) || !keys.length || keys.length > MAX_SELECTED_RESULT_GROUPS ||
+    !keys.every(key => typeof key === "string" && key.length > 0 && key === key.trim())
+  ) {
+    throw new FirstSliceError(
+      400, "group_key_filter_invalid",
+      `Select between 1 and ${MAX_SELECTED_RESULT_GROUPS} exact, nonempty group keys.`
+    );
+  }
+  return [...new Set<string>(keys)];
 };
 
 const parseOperatorReadLimit = (
@@ -6006,7 +6011,7 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
               operatorAccessScope
             )
           : null;
-        const requiresWriteAccess = request.method !== "GET";
+        const requiresWriteAccess = request.method !== "GET" && !isSelectedResultExport(request.method, pathname);
         const monitorRouteScope = resolveMonitorRouteScope(
           request.method,
           pathname
@@ -7461,14 +7466,9 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
       const studyMonitorRunCsvExportMatch =
         studyMonitorRunCsvExportPattern.exec(pathname);
       const openRunsCsvExportMatch = openRunsCsvExportPattern.exec(pathname);
-      const responseCsvExportMatch = responseCsvExportPattern.exec(pathname);
-      const originalResultArchiveExportMatch =
-        originalResultArchiveExportPattern.exec(pathname);
-      const logCsvExportMatch = logCsvExportPattern.exec(pathname);
       const activityCsvExportMatch = activityCsvExportPattern.exec(pathname);
       const participantTestLogListMatch =
         participantTestLogListPattern.exec(pathname);
-      const reviewCsvExportMatch = reviewCsvExportPattern.exec(pathname);
       if (request.method === "GET" && importJobListMatch?.groups) {
         const tenantKey = decodeRouteGroup(importJobListMatch.groups.tenantKey);
         const workspaceKey = decodeRouteGroup(importJobListMatch.groups.workspaceKey);
@@ -8233,101 +8233,64 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
         return;
       }
 
-      if (request.method === "GET" && responseCsvExportMatch?.groups) {
-        const tenantKey = decodeRouteGroup(responseCsvExportMatch.groups.tenantKey);
-        const workspaceKey = decodeRouteGroup(
-          responseCsvExportMatch.groups.workspaceKey
-        );
-        if (!tenantKey || !workspaceKey) {
-          sendError(
-            response,
-            400,
-            "invalid_workspace_scope",
-            "tenantKey and workspaceKey are required."
-          );
-          return;
-        }
+      if (request.method === "GET" || request.method === "POST") {
+        const route = resultExportRoutes.find(([, pattern]) => pattern.test(pathname));
+        if (route) {
+          const [fileName, pattern] = route;
+          const match = pattern.exec(pathname);
+          const tenantKey = decodeRouteGroup(match?.groups?.tenantKey);
+          const workspaceKey = decodeRouteGroup(match?.groups?.workspaceKey);
+          if (!tenantKey || !workspaceKey) {
+            sendError(response, 400, "invalid_workspace_scope", "tenantKey and workspaceKey are required.");
+            return;
+          }
 
-        const query = parseDetailedResponseListQuery(url, response, 50_000);
-        if (!query) {
+          const verifyCurrentAccess = verifyCurrentWorkspaceReadAccess(runtime, request, tenantKey, workspaceKey);
+          let selection: { groupKeys: string[]; completeSelection: true; verifyCurrentAccess: typeof verifyCurrentAccess } | undefined;
+          if (request.method === "POST") {
+            if (url.search) {
+              sendError(response, 400, "group_key_filter_invalid", "Send selected group keys in the JSON body only.");
+              return;
+            }
+            selection = {
+              groupKeys: parseSelectedResultGroupKeys(await readRequestJsonBody<unknown>()),
+              completeSelection: true,
+              verifyCurrentAccess
+            };
+          }
+          const scope = { tenantKey, workspaceKey };
+          if (fileName === "original-results.zip") {
+            const groupFilter = selection ? null : parseGroupKeyQuery(url, response);
+            if (groupFilter && !groupFilter.ok) return;
+            const groupKeys = groupFilter?.groupKeys ?? (groupFilter?.groupKey ? [groupFilter.groupKey] : []);
+            const archive = await services.workspaceAdminRead.exportOriginalResultArchive({
+              ...scope,
+              groupKeys: url.searchParams.has("groupKey") ? groupKeys : undefined,
+              verifyCurrentAccess,
+              ...selection
+            });
+            sendAsset(response, 200, archive.mediaType, archive.body, {
+              "cache-control": "private, no-store",
+              "content-disposition": buildAttachmentContentDisposition(archive.fileName)
+            });
+          } else if (fileName === "responses.csv") {
+            const query = selection ?? parseDetailedResponseListQuery(url, response, 50_000);
+            if (!query) return;
+            const csv = await services.workspaceAdminRead.exportResponseCsv({ ...scope, ...query, verifyCurrentAccess });
+            sendCsv(response, 200, `${workspaceKey}-${fileName}`, csv);
+          } else if (fileName === "logs.csv") {
+            const query = selection ?? parseParticipantTestLogListQuery(url, response);
+            if (!query) return;
+            const csv = await services.workspaceAdminRead.exportLogCsv({ ...scope, ...query });
+            sendCsv(response, 200, `${workspaceKey}-${fileName}`, csv);
+          } else {
+            const query = selection ?? parseWorkspaceReviewListQuery(url, response, 50_000);
+            if (!query) return;
+            const csv = await services.workspaceReview.exportReviewCsv({ ...scope, ...query });
+            sendCsv(response, 200, `${workspaceKey}-${fileName}`, csv);
+          }
           return;
         }
-
-        const csv = await services.workspaceAdminRead.exportResponseCsv({
-          tenantKey,
-          workspaceKey,
-          ...query,
-          verifyCurrentAccess: verifyCurrentWorkspaceReadAccess(runtime, request, tenantKey, workspaceKey)
-        });
-        sendCsv(response, 200, `${workspaceKey}-responses.csv`, csv);
-        return;
-      }
-
-      if (
-        request.method === "GET" &&
-        originalResultArchiveExportMatch?.groups
-      ) {
-        const tenantKey = decodeRouteGroup(
-          originalResultArchiveExportMatch.groups.tenantKey
-        );
-        const workspaceKey = decodeRouteGroup(
-          originalResultArchiveExportMatch.groups.workspaceKey
-        );
-        if (!tenantKey || !workspaceKey) {
-          sendError(
-            response,
-            400,
-            "invalid_workspace_scope",
-            "tenantKey and workspaceKey are required."
-          );
-          return;
-        }
-        const groupFilter = parseGroupKeyQuery(url, response);
-        if (!groupFilter.ok) {
-          return;
-        }
-        const groupKeys =
-          groupFilter.groupKeys ?? (groupFilter.groupKey ? [groupFilter.groupKey] : []);
-        const archive =
-          await services.workspaceAdminRead.exportOriginalResultArchive({
-            tenantKey,
-            workspaceKey,
-            groupKeys: url.searchParams.has("groupKey") ? groupKeys : undefined,
-            verifyCurrentAccess: verifyCurrentWorkspaceReadAccess(runtime, request, tenantKey, workspaceKey)
-          });
-        sendAsset(response, 200, archive.mediaType, archive.body, {
-          "cache-control": "private, no-store",
-          "content-disposition": buildAttachmentContentDisposition(
-            archive.fileName
-          )
-        });
-        return;
-      }
-
-      if (request.method === "GET" && logCsvExportMatch?.groups) {
-        const tenantKey = decodeRouteGroup(logCsvExportMatch.groups.tenantKey);
-        const workspaceKey = decodeRouteGroup(logCsvExportMatch.groups.workspaceKey);
-        if (!tenantKey || !workspaceKey) {
-          sendError(
-            response,
-            400,
-            "invalid_workspace_scope",
-            "tenantKey and workspaceKey are required."
-          );
-          return;
-        }
-
-        const query = parseParticipantTestLogListQuery(url, response);
-        if (!query) {
-          return;
-        }
-        const csv = await services.workspaceAdminRead.exportLogCsv({
-          tenantKey,
-          workspaceKey,
-          ...query
-        });
-        sendCsv(response, 200, `${workspaceKey}-logs.csv`, csv);
-        return;
       }
 
       if (request.method === "GET" && activityCsvExportMatch?.groups) {
@@ -8349,35 +8312,6 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
           workspaceKey
         });
         sendCsv(response, 200, `${workspaceKey}-activity-events.csv`, csv);
-        return;
-      }
-
-      if (request.method === "GET" && reviewCsvExportMatch?.groups) {
-        const tenantKey = decodeRouteGroup(reviewCsvExportMatch.groups.tenantKey);
-        const workspaceKey = decodeRouteGroup(
-          reviewCsvExportMatch.groups.workspaceKey
-        );
-        if (!tenantKey || !workspaceKey) {
-          sendError(
-            response,
-            400,
-            "invalid_workspace_scope",
-            "tenantKey and workspaceKey are required."
-          );
-          return;
-        }
-
-        const query = parseWorkspaceReviewListQuery(url, response, 50_000);
-        if (!query) {
-          return;
-        }
-
-        const csv = await services.workspaceReview.exportReviewCsv({
-          tenantKey,
-          workspaceKey,
-          ...query
-        });
-        sendCsv(response, 200, `${workspaceKey}-reviews.csv`, csv);
         return;
       }
 

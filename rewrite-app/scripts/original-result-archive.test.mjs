@@ -208,11 +208,59 @@ for (const kind of kinds) test(`${kind}: Original archive distinguishes omitted 
       const empty = readArchive(await services().workspaceAdminRead.exportOriginalResultArchive({ ...scope, workspaceKey: emptyWorkspace.workspaceKey }));
       assert.deepEqual(empty.manifest.groupKeys, []); assert.deepEqual(empty.manifest.counts, { responses: 0, logs: 0, reviews: 0 });
     });
-    await t.test('all-groups default is not truncated to the explicit selection cap', async () => {
+    await t.test('all-groups default and selected archive snapshots use their respective group limits', async () => {
+      await repository.getOrCreateOriginalParticipantGroup({ ...workspace, groupKey: 'extra-0', groupLabel: 'Extra 0', createdAt: timestamp });
+      await repository.bindOriginalLoginGroup({ ...workspace, loginKey: 'extra-0', groupKey: 'extra-0',
+        groupSnapshotKey: 'extra-0', authenticatedAt: timestamp });
       for (let i = 0; i < 101; i++) await repository.saveParticipantSession({ ...workspace, participantSessionId: randomUUID(), loginKey: 'extra-' + i,
-        groupKey: 'extra-' + i, executionMode: 'run-hot-return', status: 'signed_in', createdAt: timestamp });
+        groupKey: 'extra-' + i, executionMode: 'run-hot-return', status: 'signed_in', createdAt: timestamp,
+        ...(i === 0 ? { originalLoginKey: 'extra-0', originalNameSuffix: '' } : {}) });
       const all = await report(); assert.equal(all.manifest.groupKeys.length, 103); assert.equal(all.rows.responses.length, 2);
       await assert.rejects(() => report(all.manifest.groupKeys), error => error.errorCode === 'result_archive_group_limit_exceeded');
+      const groupKeys = all.manifest.groupKeys.filter(key => key !== 'beta');
+      const servicesForSelection = services();
+      const selection = { ...scope, groupKeys, completeSelection: true };
+      const selected = readArchive(await servicesForSelection.workspaceAdminRead.exportOriginalResultArchive(selection));
+      assert.deepEqual(selected.manifest.groupKeys, groupKeys);
+      for (const name of reportNames) assert.deepEqual(selected.rows[name].map(row => row.groupname), ['alpha']);
+      const csv = await servicesForSelection.workspaceReview.exportReviewCsv(selection);
+      assert.match(csv, /Review alpha Ω/);
+      assert.doesNotMatch(csv, /Review beta Ω/);
+    });
+    if (kind === 'memory') await t.test('selected CSVs deliver 50,000 rows or fail as a whole', async () => {
+      const { participantSessionId } = (await repository.listParticipantSessionsByWorkspace(workspace.tenantId, workspace.workspaceId))
+        .find(person => person.groupKey === 'alpha');
+      const [run] = await repository.listTestRunsByParticipantSessionId(participantSessionId);
+      const [log] = (await repository.listParticipantTestLogsByWorkspace(workspace.tenantId, workspace.workspaceId))
+        .filter(item => item.participantSessionId === participantSessionId);
+      const [review] = (await repository.listWorkspaceReviewsByWorkspace(workspace.tenantId, workspace.workspaceId))
+        .filter(item => item.participantSessionId === participantSessionId);
+      let rowCount = 50_000;
+      const fixtures = {
+        listTestRunsByWorkspace: () => [{
+          ...run, unitResponses: Object.fromEntries(Array.from({length: rowCount}, (_, index) => ['unit-' + index, 'Answer']))
+        }],
+        listParticipantTestLogsByWorkspace: () =>
+          Array.from({length: rowCount}, (_, index) => ({ ...log, participantTestLogId: String(index) })),
+        listWorkspaceReviewsByWorkspace: () =>
+          Array.from({length: rowCount}, (_, index) => ({ ...review, reviewId: String(index) }))
+      };
+      const readRepository = { ...repository, ...fixtures };
+      const { workspaceAdminRead, workspaceReview } = createFirstSliceServices({ repository: readRepository });
+      const selection = { ...scope, groupKeys: ['alpha'], completeSelection: true };
+      const exports = [
+        () => workspaceAdminRead.exportResponseCsv(selection),
+        () => workspaceAdminRead.exportLogCsv(selection),
+        () => workspaceReview.exportReviewCsv(selection)
+      ];
+      for (const download of exports) {
+        const csv = await download();
+        assert.equal(csv.trimEnd().split(/\r?\n/).length, 50_001);
+      }
+      rowCount++;
+      for (const download of exports) {
+        await assert.rejects(download, error => error.statusCode === 413 && error.errorCode === 'result_export_too_large');
+      }
     });
     await t.test('legacy log chronology retains exact stored clocks that round to the same number', async () => {
       const people = await repository.listParticipantSessionsByWorkspace(workspace.tenantId, workspace.workspaceId);

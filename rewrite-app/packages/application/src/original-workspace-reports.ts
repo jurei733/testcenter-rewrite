@@ -1,5 +1,6 @@
 import type {AttachmentFile,OriginalLoginBinding,OriginalNativeUnit,ParticipantSession,ParticipantTestLog,TestRun} from '@testcenter-rewrite-app/domain';
 import {exactParticipantTestLogTimestamp,originalUnitLogIdPrefix,originalTestLogIdPrefix,originalTestStateLogIdPrefix} from '@testcenter-rewrite-app/domain';
+import {MAX_SELECTED_RESULT_GROUPS} from '@testcenter-rewrite-app/contracts/original-group-results';
 import type {FirstSliceRepository} from './index.js';
 import type {OriginalPersonNumberRecord} from './original-person-number.js';
 import type {OriginalTestNumberRecord} from './original-test-number.js';
@@ -49,7 +50,10 @@ const inScope=(a:Scope,b:Scope)=>a.tenantId===b.tenantId&&a.workspaceId===b.work
 /** Group selection precedes family validation. No answer, state or credential is read. */
 export function selectOriginalReportParents(metadata:OriginalReportMetadata,input:OriginalReportRequest):OriginalReportParent[]{
   const selectedGroups=input.groups===null?null:new Set(input.groups);
-  if(selectedGroups&&selectedGroups.size>100)throw new FirstSliceError(400,'result_archive_group_limit_exceeded','At most 100 result groups can be exported at once.');
+  const maximumGroups=input.archive?MAX_SELECTED_RESULT_GROUPS:100;
+  if(selectedGroups&&selectedGroups.size>maximumGroups){
+    throw new FirstSliceError(400,'result_archive_group_limit_exceeded',`At most ${maximumGroups} result groups can be exported at once.`);
+  }
   const people=new Map(metadata.people.filter(p=>inScope(p,input)&&typeof p.originalLoginKey==='string').map(p=>[p.participantSessionId,p]));
   const byLogin=new Map<string,Binding[]>();for(const binding of metadata.bindings.filter(b=>inScope(b,input))){const rows=byLogin.get(binding.loginKey)??[];rows.push(binding);byLogin.set(binding.loginKey,rows);}
   return metadata.runs.filter(r=>inScope(r,input)&&people.has(r.participantSessionId)).flatMap(run=>{

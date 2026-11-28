@@ -208,6 +208,11 @@ export async function handleOriginalWorkspaceHttp(input:{request:IncomingMessage
         input.raw(200,result.body,result.contentType);return true;
       }
       if(operation==='results'){
+        if(input.searchParams?.get('view')==='complete'){
+          const result=await input.services.workspaceAdminRead.listCompleteGroupResults(scope);
+          await confirmScope();
+          input.raw(200,JSON.stringify(result),'application/json');return true;
+        }
         const selection=originalReportQuery(input.searchParams??new URLSearchParams(),'groups');
         if(selection===null)throw new FirstSliceError(500,'original_result_query_invalid','Internal error.');
         const rows=await input.services.originalGroupResults.list({...scope,groups:selection===''?undefined:selection.split(',')});

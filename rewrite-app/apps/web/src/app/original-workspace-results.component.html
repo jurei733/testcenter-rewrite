@@ -4,7 +4,7 @@
 }
 @if (view === 'results') {
 <app-original-toast-container />
-<div class="results-view" [class.long-group-labels]="hasLongGroupLabel">
+<div class="results-view" [class.long-group-labels]="hasLongGroupLabel" [class.mixed-results]="controller.includesCanonical">
 <div id="originalWorkspaceResults" class="columnhost flex-column" [attr.aria-busy]="controller.busy">
   <div class="flex-row">
     <button
@@ -26,6 +26,7 @@
     >
       <mat-icon originalWorkspaceFileIcon name="download" />Logs
     </button>
+    @if (!controller.includesCanonical) {
     <button
       mat-raised-button
       (click)="downloadNewReviewsCSV()"
@@ -36,6 +37,7 @@
     >
       <mat-icon originalWorkspaceFileIcon name="download" />Kommentare (neues Format)
     </button>
+    }
     <button
       mat-raised-button
       (click)="downloadReviewsCSV()"
@@ -46,6 +48,13 @@
     >
       <mat-icon originalWorkspaceFileIcon name="download" />Kommentare
     </button>
+    @if (controller.includesCanonical) {
+    <button mat-raised-button (click)="downloadResultArchive()"
+      [disabled]="controller.busy || !controller.selectedCount"
+      data-cy="download-results-archive">
+      <mat-icon originalWorkspaceFileIcon name="download" />Ergebnisarchiv (ZIP)
+    </button>
+    } @else {
     <button
       mat-raised-button
       (click)="deleteData()"
@@ -56,6 +65,7 @@
     >
       <mat-icon originalWorkspaceFileIcon name="delete" />Löschen
     </button>
+    }
   </div>
 
   <mat-progress-bar mode="indeterminate" *ngIf="!resultDataSource"></mat-progress-bar>
@@ -82,7 +92,14 @@
     <ng-container matColumnDef="groupName">
       <mat-header-cell *matHeaderCellDef mat-sort-header class="table-header">Login-Gruppe</mat-header-cell>
       <mat-cell *matCellDef="let element" [attr.role]="'rowheader'">
+        @if (controller.includesCanonical) {
+        <button #groupDetailsTrigger type="button" class="result-group-details" [matTooltip]="element.groupName"
+          aria-haspopup="dialog"
+          [attr.aria-controls]="controller.details?.group === element ? 'workspace-result-details' : null"
+          (click)="openGroupDetails(element, groupDetailsTrigger)">{{element.groupLabel}}</button>
+        } @else {
         <span [matTooltip]="element.groupName">{{element.groupLabel}}</span>
+        }
       </mat-cell>
     </ng-container>
 
@@ -124,6 +141,39 @@
   </div>
 </div>
 
+<ng-template #resultDetails>
+  @if (controller.details; as details) {
+    <h2 mat-dialog-title id="workspace-result-details-title" tabindex="-1">Antworten für {{details.group.groupLabel}}</h2>
+    <mat-dialog-content>
+      @if (details.problem) {
+        <p role="alert">{{details.problem}}</p>
+      } @else if (details.items; as items) {
+        @if (items.length) {
+          <div class="result-details-scroll" role="region" aria-labelledby="workspace-result-details-title" tabindex="0">
+            <table>
+              <thead><tr><th scope="col">Login</th><th scope="col">Testheft</th><th scope="col">Aufgabe</th><th scope="col">Antwort</th></tr></thead>
+              <tbody>
+                @for (item of items; track $index) {
+                  <tr><td>{{item.loginKey}}</td><td>{{item.bookletKey}}</td><td>{{item.unitKey}}</td><td>{{item.response}}</td></tr>
+                }
+              </tbody>
+            </table>
+          </div>
+          @if (items.length === 500) {
+            <p>Die Ansicht zeigt bis zu 500 Antworten. Weitere Antworten sind im CSV-Download enthalten.</p>
+          }
+        } @else {
+          <p>Für diese Gruppe wurden keine Antworten gespeichert.</p>
+        }
+      } @else {
+        <p role="status">Antworten werden geladen…</p>
+      }
+    </mat-dialog-content>
+    <mat-dialog-actions align="end">
+      <button mat-button mat-dialog-close type="button">Zurück zur Gruppenliste</button>
+    </mat-dialog-actions>
+  }
+</ng-template>
 </div>
 } @else {
 <div class="tests-view">

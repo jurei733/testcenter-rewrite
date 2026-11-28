@@ -95,7 +95,8 @@ export {projectOriginalGroupResultInventory} from './original-group-results.js';
 export type {OriginalGroupResultInventory} from './original-group-results.js';
 export {projectOriginalResultTest} from './original-group-results.js';
 export type {OriginalResultNativeUnit, OriginalResultTest} from './original-group-results.js';
-import {createOriginalGroupResultsPort, projectOriginalStartedTests, type OriginalGroupResultInventory} from './original-group-results.js';
+import {createOriginalGroupResultsPort, projectOriginalGroupResults, projectOriginalStartedTests, type OriginalGroupResultInventory} from './original-group-results.js';
+import {MAX_SELECTED_RESULT_GROUPS, type WorkspaceResultGroupsView} from '@testcenter-rewrite-app/contracts/original-group-results';
 export {prepareOriginalTestSelection,prepareOriginalTestDeletionInput,selectOriginalTestDeletion,deleteOriginalSelectedTestsFromCollections} from './original-test-deletion.js';
 export type {OriginalTestSelection,OriginalTestDeletionInput,OriginalTestDeletionResult} from './original-test-deletion.js';
 import {compareOriginalResponseReportRows,createOriginalWorkspaceReportPort,isOriginalReportLog,prepareOriginalWorkspaceReviewRows,type PreparedOriginalWorkspaceReviews} from './original-workspace-reports.js';
@@ -541,6 +542,12 @@ export type UploadWorkspaceFileResult = SingleWorkspaceFileUploadResult | {
 
 export type ReplaceWorkspaceFileResult = Omit<Awaited<ReturnType<ContentIntakePort['replaceSourcePackage']>>, 'importJob'> & {importJob: ImportJob | null; workspaceAvailability?: WorkspaceFileAvailability};
 
+type ResultExportOptions = {
+  /** A bounded selection either fits the report row limit or fails as a whole. */
+  completeSelection?: boolean;
+  verifyCurrentAccess?: (target: Pick<Workspace, "tenantId" | "workspaceId">) => Promise<void>;
+};
+
 export type WorkspaceAdminReadPort = {
   getWorkspaceOverview(input: {
     tenantKey: string;
@@ -609,7 +616,7 @@ export type WorkspaceAdminReadPort = {
     unitKey?: string;
     logKey?: string;
     limit?: number;
-  }): Promise<string>;
+  } & ResultExportOptions): Promise<string>;
   exportActivityCsv(input: {
     tenantKey: string;
     workspaceKey: string;
@@ -755,6 +762,10 @@ export type WorkspaceAdminReadPort = {
     tenantKey: string;
     workspaceKey: string;
   }): Promise<WorkspaceGroupResultSummary[]>;
+  listCompleteGroupResults(input: {
+    tenantKey: string;
+    workspaceKey: string;
+  }): Promise<WorkspaceResultGroupsView>;
   exportResponseCsv(input: {
     tenantKey: string;
     workspaceKey: string;
@@ -767,15 +778,13 @@ export type WorkspaceAdminReadPort = {
     unitKey?: string;
     status?: TestRun["status"];
     limit?: number;
-    verifyCurrentAccess?: (target: Pick<Workspace, "tenantId" | "workspaceId">) => Promise<void>;
-  }): Promise<string>;
+  } & ResultExportOptions): Promise<string>;
   exportOriginalResultArchive(input: {
     tenantKey: string;
     workspaceKey: string;
     /** Omitted selects every workspace group; an explicit empty selection selects none. */
     groupKeys?: string[];
-    verifyCurrentAccess?: (target: Pick<Workspace, "tenantId" | "workspaceId">) => Promise<void>;
-  }): Promise<WorkspaceOriginalResultArchive>;
+  } & ResultExportOptions): Promise<WorkspaceOriginalResultArchive>;
   getContentReleaseActivationReadiness(input: {
     tenantKey: string;
     workspaceKey: string;
@@ -986,7 +995,7 @@ export type WorkspaceReviewPort = {
     reviewerId?: string;
     category?: string;
     limit?: number;
-  }): Promise<string>;
+  } & ResultExportOptions): Promise<string>;
 };
 
 export type ParticipantRuntimePort = {
@@ -7742,6 +7751,7 @@ const listDetailedResponsesForWorkspace = async (
     unitKey: normalizeExactFilter(input.unitKey),
     status: input.status
   };
+  const groupKeys = filters.groupKeys && new Set(filters.groupKeys);
 
   const selectedRuns = new Map(testRuns.flatMap(rawRun => {
     const run = normalizeTestRun(rawRun);
@@ -7752,7 +7762,7 @@ const listDetailedResponsesForWorkspace = async (
     if (
       (filters.loginKey && loginKey !== filters.loginKey) ||
       (filters.groupKey && groupKey !== filters.groupKey) ||
-      (filters.groupKeys?.length && !filters.groupKeys.includes(groupKey)) ||
+      (groupKeys?.size && !groupKeys.has(groupKey)) ||
       (filters.bookletKey && run.bookletKey !== filters.bookletKey && rosterEntry?.bookletKey !== filters.bookletKey) ||
       (filters.participantSessionId && run.participantSessionId !== filters.participantSessionId) ||
       (filters.testRunId && run.testRunId !== filters.testRunId) ||
@@ -7929,6 +7939,19 @@ const listGroupResultsForWorkspace = (input: {
     );
 };
 
+const readGroupResultsForWorkspace = async (
+  repository: FirstSliceRepository,
+  scope: {tenantKey: string; workspaceKey: string; tenantId: string; workspaceId: string},
+  knownInventory?: OriginalGroupResultInventory
+): Promise<WorkspaceGroupResultSummary[]> => {
+  const [inventory, participantRosterEntries, testLogs] = await Promise.all([
+    knownInventory ?? repository.getOriginalGroupResultInventory(scope.tenantId, scope.workspaceId),
+    repository.listParticipantRosterEntriesByWorkspace(scope.tenantId, scope.workspaceId),
+    repository.listParticipantTestLogsByWorkspace(scope.tenantId, scope.workspaceId)
+  ]);
+  return listGroupResultsForWorkspace({...scope, inventory, participantRosterEntries, testLogs});
+};
+
 const formatResponseCsv = (rows: WorkspaceDetailedResponse[]): string => {
   const header = [
     "tenantKey",
@@ -8026,6 +8049,19 @@ const formatWorkspaceActivityCsv = (input: {
   ].join("\n") + "\n";
 };
 
+const resultExportRowLimit = 50_000;
+const resultExportReadLimit = (completeSelection?: boolean): number =>
+  resultExportRowLimit + (completeSelection ? 1 : 0);
+
+const assertCompleteResultExport = (rowCount: number, completeSelection?: boolean): void => {
+  if (completeSelection && rowCount > resultExportRowLimit) {
+    throw new FirstSliceError(
+      413, "result_export_too_large",
+      "The selected result export exceeds the 50,000-row limit. Select fewer groups."
+    );
+  }
+};
+
 const listParticipantTestLogsForWorkspace = (input: {
   tenantKey: string;
   workspaceKey: string;
@@ -8045,6 +8081,7 @@ const listParticipantTestLogsForWorkspace = (input: {
     input.participantSessions.map(session => [session.participantSessionId, session])
   );
   const runsById = new Map(input.testRuns.map(testRun => [testRun.testRunId, testRun]));
+  const groupKeys = input.groupKeys && new Set(input.groupKeys);
   return input.testLogs
     .flatMap(testLog => {
       const participantSession = sessionsById.get(testLog.participantSessionId);
@@ -8065,7 +8102,7 @@ const listParticipantTestLogsForWorkspace = (input: {
     .filter(item =>
       (!input.loginKey || item.loginKey === input.loginKey) &&
       (!input.groupKey || item.groupKey === input.groupKey) &&
-      (!input.groupKeys?.length || input.groupKeys.includes(item.groupKey)) &&
+      (!groupKeys?.size || groupKeys.has(item.groupKey)) &&
       (!input.bookletKey || item.bookletKey === input.bookletKey) &&
       (!input.testRunId || item.testLog.testRunId === input.testRunId) &&
       (!input.unitKey || item.testLog.unitKey === input.unitKey) &&
@@ -8079,6 +8116,21 @@ const listParticipantTestLogsForWorkspace = (input: {
       )
     )
     .slice(0, input.limit);
+};
+
+const readWorkspaceTestLogs = async (
+  repository: FirstSliceRepository,
+  workspace: Workspace,
+  input: Parameters<WorkspaceAdminReadPort["listParticipantTestLogs"]>[0],
+  limit: number
+): Promise<WorkspaceParticipantTestLogListItem[]> => {
+  const { tenantId, workspaceId } = workspace;
+  const [testLogs, participantSessions, testRuns] = await Promise.all([
+    repository.listParticipantTestLogsByWorkspace(tenantId, workspaceId),
+    repository.listParticipantSessionsByWorkspace(tenantId, workspaceId),
+    repository.listTestRunsByWorkspace(tenantId, workspaceId)
+  ]);
+  return listParticipantTestLogsForWorkspace({ ...input, testLogs, participantSessions, testRuns, limit });
 };
 
 const formatParticipantTestLogCsv = (
@@ -8919,6 +8971,7 @@ const buildWorkspaceReviewListItems = (input: {
     reviewerId: normalizeExactFilter(input.reviewerId),
     category: normalizeExactFilter(input.category)
   };
+  const groupKeys = filters.groupKeys && new Set(filters.groupKeys);
 
   return [...input.reviews]
     .map(normalizeWorkspaceReview)
@@ -8941,9 +8994,8 @@ const buildWorkspaceReviewListItems = (input: {
           item.participantSession?.loginKey === filters.loginKey) &&
         (!filters.groupKey ||
           item.participantSession?.groupKey === filters.groupKey) &&
-        (!filters.groupKeys?.length ||
-          (item.participantSession !== null &&
-            filters.groupKeys.includes(item.participantSession.groupKey))) &&
+        (!groupKeys?.size ||
+          (item.participantSession !== null && groupKeys.has(item.participantSession.groupKey))) &&
         (!filters.bookletKey ||
           item.testRun?.bookletKey === filters.bookletKey ||
           item.participantRosterEntry?.bookletKey === filters.bookletKey) &&
@@ -8971,23 +9023,9 @@ const formatReviewCsv = (input: {
   participantSessions: ParticipantSession[];
   participantRosterEntries?: ParticipantRosterEntry[];
   testRuns: TestRun[];
-} & WorkspaceReviewFilters): string => {
-  const items = buildWorkspaceReviewListItems({
-    reviews: input.reviews,
-    participantSessions: input.participantSessions,
-    participantRosterEntries: input.participantRosterEntries,
-    testRuns: input.testRuns,
-    loginKey: input.loginKey,
-    groupKey: input.groupKey,
-    bookletKey: input.bookletKey,
-    participantSessionId: input.participantSessionId,
-    testRunId: input.testRunId,
-    unitKey: input.unitKey,
-    reviewerId: input.reviewerId,
-    category: input.category,
-    limit: input.limit,
-    limitMaximum: input.limitMaximum
-  });
+} & WorkspaceReviewFilters & Pick<ResultExportOptions, "completeSelection">): string => {
+  const items = buildWorkspaceReviewListItems(input);
+  assertCompleteResultExport(items.length, input.completeSelection);
   const header = [
     "tenantKey",
     "workspaceKey",
@@ -31211,48 +31249,19 @@ export const createFirstSliceServices = (
           .map(activityEvent => ({activityEvent: projectPublicWorkspaceActivityEvent(activityEvent)}));
       },
       async listParticipantTestLogs(input) {
-        const workspace = await requireWorkspace(
-          repository,
-          input.tenantKey,
-          input.workspaceKey
-        );
-        const [testLogs, participantSessions, testRuns] = await Promise.all([
-          repository.listParticipantTestLogsByWorkspace(
-            workspace.tenantId,
-            workspace.workspaceId
-          ),
-          repository.listParticipantSessionsByWorkspace(
-            workspace.tenantId,
-            workspace.workspaceId
-          ),
-          repository.listTestRunsByWorkspace(
-            workspace.tenantId,
-            workspace.workspaceId
-          )
-        ]);
-
-        return listParticipantTestLogsForWorkspace({
-          tenantKey: input.tenantKey,
-          workspaceKey: input.workspaceKey,
-          testLogs,
-          participantSessions,
-          testRuns,
-          loginKey: input.loginKey,
-          groupKey: input.groupKey,
-          groupKeys: input.groupKeys,
-          bookletKey: input.bookletKey,
-          testRunId: input.testRunId,
-          unitKey: input.unitKey,
-          logKey: input.logKey,
-          limit: Math.max(1, Math.min(input.limit ?? 100, 50_000))
-        });
+        const workspace = await requireWorkspace(repository, input.tenantKey, input.workspaceKey);
+        const limit = Math.max(1, Math.min(input.limit ?? 100, resultExportRowLimit));
+        return readWorkspaceTestLogs(repository, workspace, input, limit);
       },
       async exportLogCsv(input) {
-        const items = await this.listParticipantTestLogs({
-          ...input,
-          limit: input.limit ?? 50_000
-        });
-        return formatParticipantTestLogCsv(items);
+        const workspace = await requireWorkspace(repository, input.tenantKey, input.workspaceKey);
+        const maximum = resultExportReadLimit(input.completeSelection);
+        const limit = resolveOperatorReadLimit(input.completeSelection ? maximum : input.limit, maximum);
+        const items = await readWorkspaceTestLogs(repository, workspace, input, limit);
+        assertCompleteResultExport(items.length, input.completeSelection);
+        const csv = formatParticipantTestLogCsv(items);
+        await input.verifyCurrentAccess?.({ tenantId: workspace.tenantId, workspaceId: workspace.workspaceId });
+        return csv;
       },
       async exportActivityCsv(input) {
         const workspace = await requireWorkspace(
@@ -32189,42 +32198,48 @@ export const createFirstSliceServices = (
           input.tenantKey,
           input.workspaceKey
         );
-        const [
-          inventory,
-          participantRosterEntries,
-          testLogs
-        ] = await Promise.all([
-          repository.getOriginalGroupResultInventory(
-            workspace.tenantId,
-            workspace.workspaceId
-          ),
-          repository.listParticipantRosterEntriesByWorkspace(
-            workspace.tenantId,
-            workspace.workspaceId
-          ),
-          repository.listParticipantTestLogsByWorkspace(
-            workspace.tenantId,
-            workspace.workspaceId
-          )
-        ]);
-
-        return listGroupResultsForWorkspace({
-          tenantKey: input.tenantKey,
-          workspaceKey: input.workspaceKey,
-          tenantId: workspace.tenantId,
-          workspaceId: workspace.workspaceId,
-          inventory,
-          participantRosterEntries,
-          testLogs
-        });
+        const scope = {...input, tenantId: workspace.tenantId, workspaceId: workspace.workspaceId};
+        return readGroupResultsForWorkspace(repository, scope);
+      },
+      async listCompleteGroupResults(input) {
+        const {tenantId, workspaceId} = await requireWorkspace(repository, input.tenantKey, input.workspaceKey);
+        const scope = {...input, tenantId, workspaceId};
+        const inventory = await repository.getOriginalGroupResultInventory(tenantId, workspaceId);
+        const canonicalPeople = new Set(inventory.people.filter(person =>
+          person.tenantId === tenantId && person.workspaceId === workspaceId &&
+          person.originalLoginKey === undefined && !!person.groupKey
+        ).map(person => person.participantSessionId));
+        // Missing opening markers are included by the existing canonical
+        // summary for older data. A known unopened run adds no visible result.
+        const includesCanonical = inventory.runs.some(run =>
+          run.tenantId === tenantId && run.workspaceId === workspaceId &&
+          run.lastOpenedAt !== null && canonicalPeople.has(run.participantSessionId)
+        );
+        if (!includesCanonical) {
+          return {includesCanonical, items: projectOriginalGroupResults({...scope, ...inventory})};
+        }
+        const summaries = await readGroupResultsForWorkspace(repository, scope, inventory);
+        const items = summaries.map(summary => ({
+          groupName: summary.groupKey,
+          groupLabel: summary.groupLabel,
+          bookletsStarted: summary.bookletsStarted,
+          numUnitsMin: summary.numUnitsMin,
+          numUnitsMax: summary.numUnitsMax,
+          numUnitsTotal: summary.numUnitsTotal,
+          numUnitsAvg: summary.numUnitsAvg,
+          lastChange: summary.lastChangeAt ? Math.floor(Date.parse(summary.lastChangeAt) / 1000) : 0
+        })).sort((left, right) => left.groupName.localeCompare(right.groupName));
+        return {includesCanonical, items};
       },
       async exportResponseCsv(input) {
         const workspace = await requireWorkspace(repository, input.tenantKey, input.workspaceKey);
+        const maximum = resultExportReadLimit(input.completeSelection);
         const rows = await listDetailedResponsesForWorkspace(repository, workspace, {
           ...input,
-          limit: input.limit ?? 50_000,
-          limitMaximum: 50_000
+          limit: input.completeSelection ? maximum : input.limit ?? maximum,
+          limitMaximum: maximum
         }, workspaceFiles.projectRelease);
+        assertCompleteResultExport(rows.length, input.completeSelection);
         const csv = formatResponseCsv(rows);
         await input.verifyCurrentAccess?.({ tenantId: workspace.tenantId, workspaceId: workspace.workspaceId });
         return csv;
@@ -32238,11 +32253,12 @@ export const createFirstSliceServices = (
         const selectedGroupKeys = input.groupKeys === undefined ? undefined : Array.from(
           new Set(input.groupKeys.map(groupKey => groupKey.trim()).filter(Boolean))
         ).sort();
-        if (selectedGroupKeys && selectedGroupKeys.length > 100) {
+        const maximumGroups = input.completeSelection ? MAX_SELECTED_RESULT_GROUPS : 100;
+        if (selectedGroupKeys && selectedGroupKeys.length > maximumGroups) {
           throw new FirstSliceError(
             400,
             "result_archive_group_limit_exceeded",
-            "At most 100 result groups can be exported at once."
+            `At most ${maximumGroups} result groups can be exported at once.`
           );
         }
         const [
@@ -33157,25 +33173,18 @@ export const createFirstSliceServices = (
             )
           ]);
 
-        return formatReviewCsv({
-          tenantKey: input.tenantKey,
-          workspaceKey: input.workspaceKey,
+        const maximum = resultExportReadLimit(input.completeSelection);
+        const csv = formatReviewCsv({
+          ...input,
           reviews,
           participantSessions,
           participantRosterEntries,
           testRuns,
-          loginKey: input.loginKey,
-          groupKey: input.groupKey,
-          groupKeys: input.groupKeys,
-          bookletKey: input.bookletKey,
-          participantSessionId: input.participantSessionId,
-          testRunId: input.testRunId,
-          unitKey: input.unitKey,
-          reviewerId: input.reviewerId,
-          category: input.category,
-          limit: input.limit ?? 50_000,
-          limitMaximum: 50_000
+          limit: input.completeSelection ? maximum : input.limit ?? maximum,
+          limitMaximum: maximum
         });
+        await input.verifyCurrentAccess?.({ tenantId: workspace.tenantId, workspaceId: workspace.workspaceId });
+        return csv;
       }
     },
     contentIntake: {

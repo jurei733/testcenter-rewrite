@@ -238,6 +238,9 @@ for (const kind of kinds) test(`${kind}: Original result groups use frozen label
         const reader = tokens['owned-reader'];
         await nativeGet(undefined, '?groups=ORACLE.NEXT', 401);
         await nativeGet(tokens['foreign-reader'], '?groups=ORACLE.NEXT', 404);
+        await nativeGet(undefined, '?view=complete', 401);
+        await nativeGet(tokens['foreign-reader'], '?view=complete', 404);
+        await nativeGet(reader, '?view=complete', 200, {includesCanonical: false, items: rows});
         await nativeGet(reader, '?groups=%20ORACLE.NEXT', 200, []);
         await nativeGet(reader, '?groups=', 200, rows);
         await nativeGet(reader, '?groups=oracle.next,missing', 200, rows);
@@ -267,13 +270,30 @@ for (const kind of kinds) test(`${kind}: Original result groups use frozen label
     });
     await t.test('canonical extensions and foreign review evidence cannot manufacture native result history', async () => {
       const before = await read(), id = randomUUID();
-      await repository.saveParticipantSession({...ids, contentReleaseId: release, participantSessionId: id, loginKey: 'canonical-extension', groupKey: 'Canonical.Extension', status: 'launched', createdAt: stamp(90)});
+      const canonicalPerson = {...ids, contentReleaseId: release, participantSessionId: id,
+        loginKey: 'canonical-extension', groupKey: 'Canonical.Extension', status: 'launched', createdAt: stamp(90)};
+      await repository.saveParticipantSession(canonicalPerson);
       await repository.saveTestRun({...ids, contentReleaseId: release, participantSessionId: id, testRunId: id, bookletKey: 'ORACLE.BOOK.A',
         executionMode: 'run-hot-return', status: 'running', currentUnitKey: 'A1', unitResponses: {A1: privateResponse}, createdAt: stamp(90), updatedAt: stamp(99), completedAt: null});
       assert.deepEqual(await read(), before);
       const extension = (await readOverview()).find(row => row.groupKey === 'Canonical.Extension');
       assert.deepEqual(overviewMetrics(extension), [1,1,1,1,1]);
       assert.equal(extension.lastChangeAt, stamp(99));
+      // The canonical Run predates explicit opening markers. Move it into
+      // the same group as the native Runs and exercise the combined list.
+      await repository.saveParticipantSession({...canonicalPerson, groupKey: before[0].groupName});
+      try {
+        const combined = await services.workspaceAdminRead.listCompleteGroupResults(scope);
+        assert.equal(combined.includesCanonical, true);
+        assert.deepEqual(combined.items.map(row => row.groupName), [before[0].groupName]);
+        const canonical = (await readOverview())[0];
+        assert.deepEqual(overviewMetrics(combined.items[0]), overviewMetrics(canonical));
+        assert.equal(combined.items[0].bookletsStarted, before[0].bookletsStarted + 1);
+        assert.equal(combined.items[0].lastChange, seconds(99));
+        assert.deepEqual(await read(), before);
+      } finally {
+        await repository.saveParticipantSession(canonicalPerson);
+      }
       const guarded = new Proxy(repository, {get(target, key) {
         if (key === 'getOriginalGroupResultInventory') return async (...args) => {
           const inventory = await target[key](...args), alien = {...ids, workspaceId: 'foreign-owned-workspace'};

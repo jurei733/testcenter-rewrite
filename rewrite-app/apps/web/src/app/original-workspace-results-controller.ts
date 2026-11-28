@@ -1,6 +1,7 @@
-import type {OriginalGroupResult} from '@testcenter-rewrite-app/contracts/original-group-results';
+import {MAX_SELECTED_RESULT_GROUPS, type OriginalGroupResult} from '@testcenter-rewrite-app/contracts/original-group-results';
 import type {OriginalAdminTestSession} from '@testcenter-rewrite-app/contracts/original-test-administration';
-import type {OriginalWorkspaceResultsTransport} from './original-workspace-results-http';
+import type {WorkspaceDetailedResponse} from '@testcenter-rewrite-app/domain';
+import type {OriginalWorkspaceResultsMethod, OriginalWorkspaceResultsTransport} from './original-workspace-results-http';
 import {originalAdministrationId} from './original-administration-wire';
 import {readOriginalGroupResultRows} from './original-group-result-rows';
 
@@ -10,14 +11,24 @@ export type OriginalResultRow=OriginalGroupResult&{checked:boolean};
 export type OriginalTestRow=OriginalAdminTestSession&{checked:boolean};
 type Owner=OriginalResultsScope&{epoch:number;abort:AbortController};
 type DeletionOutcome='deleted'|'failed'|'stale';
+type ReportType='response'|'log'|'review'|'archive';
+type AnswerRow=Pick<WorkspaceDetailedResponse,'loginKey'|'bookletKey'|'unitKey'|'response'>;
+const csvNames={response:'responses',log:'logs',review:'reviews'};
 const object=(v:unknown):v is Record<string,unknown>=>v!==null&&typeof v==='object'&&!Array.isArray(v);
 const problem=(e:unknown)=>e instanceof Error?e.message:'Die Ergebnisverwaltung konnte nicht geladen werden.';
+const workspacePath=(scope:OriginalResultsScope)=>
+ '/api/v1/tenants/'+encodeURIComponent(scope.tenantKey)+'/workspaces/'+encodeURIComponent(scope.workspaceKey);
+// Canonical endpoints trim group keys. An empty or altered filter must never
+// turn a selection into a workspace-wide export or target a different group.
+const exactGroupKey=(key:string)=>key.length>0&&key===key.trim();
 
 /** One view owns its token, canonical scope, native identity and selection.
  * A retained dialog or reply cannot act after any of them changes. */
 export class OriginalWorkspaceResultsController {
  rows:OriginalResultRow[]=[];
  groups:Array<{name:string;rows:OriginalTestRow[]}>=[];
+ includesCanonical=false;
+ details:{group:OriginalResultRow;items:AnswerRow[]|null;problem:string}|null=null;
  busy=false;loaded=false;problem='';notice='';role:''|'RO'|'RW'='';
  private nativeId='';private epoch=0;private owner:Owner|null=null;private destroyed=false;private selection=0;
  private readonly groupSelection=new Set<OriginalResultRow>();
@@ -28,12 +39,15 @@ export class OriginalWorkspaceResultsController {
   const s=this.current();return !this.destroyed&&this.owner===o&&o.epoch===this.epoch&&!o.abort.signal.aborted&&!!o.token&&
    s.token===o.token&&s.tenantKey===o.tenantKey&&s.workspaceKey===o.workspaceKey&&s.view===o.view;
  }
- private async request(o:Owner,method:'GET'|'DELETE',path:string,body?:unknown,csv=false):Promise<unknown>{
+ private async request(o:Owner,method:OriginalWorkspaceResultsMethod,path:string,body?:unknown,binary=false):Promise<unknown>{
   if(!this.owns(o))throw Error('Die Anmeldung oder der Arbeitsbereich hat sich geändert.');
-  const value=await this.transport(method,path,body,o.token,o.abort.signal,csv);
+  const value=await this.transport(method,path,body,o.token,o.abort.signal,binary);
   if(!this.owns(o))throw Error('Die Anmeldung oder der Arbeitsbereich hat sich geändert.');return value;
  }
- private clear():void{this.groupSelection.clear();this.rows=[];this.groups=[];this.selection++;this.loaded=false;}
+ private clear():void{
+  this.groupSelection.clear();this.rows=[];this.groups=[];this.details=null;this.includesCanonical=false;
+  this.selection++;this.loaded=false;
+ }
  async connect():Promise<void>{
   this.owner?.abort.abort();const s=this.current();
   if(this.owner?.view!==s.view)this.testSort={active:'name',direction:'asc'};
@@ -41,16 +55,18 @@ export class OriginalWorkspaceResultsController {
   this.clear();this.nativeId='';this.role='';this.problem='';this.notice='';
   this.busy=!!s.token&&!!s.tenantKey&&!!s.workspaceKey;this.changed();if(!this.busy)return;
   try{
-   const context=await this.request(o,'GET','/api/v1/tenants/'+encodeURIComponent(o.tenantKey)+'/workspaces/'+encodeURIComponent(o.workspaceKey)+'/original-administration');
+   const context=await this.request(o,'GET',workspacePath(o)+'/original-administration');
    if(!object(context)||typeof context['workspaceId']!=='string'||context['role']!=='RO'&&context['role']!=='RW')throw Error('Ungültiger Arbeitsbereich.');
    this.nativeId=originalAdministrationId(context['workspaceId']);this.role=context['role'];await this.load(o);
   }catch(e){if(this.owns(o)){this.nativeId='';this.role='';this.problem=problem(e);}}
   finally{if(this.owns(o)){this.busy=false;this.changed();}}
  }
  private async load(o:Owner):Promise<void>{
-  const data=await this.request(o,'GET','/workspace/'+this.nativeId+(o.view==='results'?'/results':'/responses/detailed'));
+  const data=await this.request(o,'GET','/workspace/'+this.nativeId+(o.view==='results'?'/results?view=complete':'/responses/detailed'));
   if(o.view==='results'){
-   this.rows=readOriginalGroupResultRows(data).map(row=>({...row,checked:false}));
+   if(!object(data)||typeof data['includesCanonical']!=='boolean')throw Error('Ungültige Ergebnisgruppen.');
+   this.rows=readOriginalGroupResultRows(data['items']).map(row=>({...row,checked:false}));
+   this.includesCanonical=data['includesCanonical'];
   }else{
    // PHP emits [] for empty results and a JSON array for contiguous numeric
    // group keys. Entries also handle __proto__ without using object assignment.
@@ -102,23 +118,66 @@ export class OriginalWorkspaceResultsController {
  some(groupName?:string):boolean{
   const rows=groupName===undefined?this.rows:this.groups.find(g=>g.name===groupName)?.rows??[];return rows.some(row=>row.checked);
  }
- async download(type:'response'|'log'|'review',enhanced=false):Promise<{blob:Blob;current:()=>boolean}|null>{
+ closeDetails():void{
+  this.details=null;this.changed();
+ }
+ async openDetails(row:OriginalResultRow):Promise<void>{
+  const o=this.owner;
+  if(!o||!this.owns(o)||this.busy||!this.includesCanonical||!this.rows.includes(row))return;
+  const details:NonNullable<typeof this.details>={group:row,items:null,problem:''};
+  this.details=details;this.changed();
+  try{
+   if(!exactGroupKey(row.groupName))throw Error('Die Gruppen-ID kann nicht eindeutig gefiltert werden.');
+   const params=new URLSearchParams({groupKey:row.groupName});
+   const data=await this.request(o,'GET',workspacePath(o)+'/responses/detailed?'+params);
+   if(!object(data)||!Array.isArray(data['items']))throw Error('Ungültige Antwortdaten.');
+   details.items=data['items'].map(item=>{
+    if(!object(item)||item['groupKey']!==row.groupName||typeof item['loginKey']!=='string'||
+     typeof item['bookletKey']!=='string'||typeof item['unitKey']!=='string'||typeof item['response']!=='string'){
+     throw Error('Ungültige Antwortdaten.');
+    }
+    return {loginKey:item['loginKey'],bookletKey:item['bookletKey'],unitKey:item['unitKey'],response:item['response']};
+   });
+  }catch(error){details.problem=problem(error);}
+  finally{if(this.owns(o)&&this.details===details)this.changed();}
+ }
+ async download(type:ReportType,enhanced=false):Promise<{blob:Blob;filename:string;canonical:boolean;current:()=>boolean}|null>{
   const o=this.owner,groups=this.selectedGroups.map(row=>row.groupName);
   if(!o||!this.owns(o)||this.busy||o.view!=='results'||!groups.length)return null;
-  // Source clears the submitted group selection immediately. A later reply
-  // must not clear a new selection made while this CSV is downloading.
-  for(const row of this.groupSelection)this.setGroupChecked(row,false);
-  this.selection++;this.problem='';this.changed();
+  const canonical=this.includesCanonical;
+  if(canonical?enhanced:type==='archive')return null;
+  // Source clears the selection immediately. The combined reporting view
+  // keeps it so the same groups can be downloaded in multiple formats.
+  if(!canonical){
+   for(const row of this.groupSelection)this.setGroupChecked(row,false);
+   this.selection++;
+  }
+  this.problem='';this.changed();
   try{
-   const params=new URLSearchParams({dataIds:groups.join(','),useNewVersion:String(enhanced)});
-   const blob=await this.request(o,'GET','/workspace/'+this.nativeId+'/report/'+type+'?'+params,undefined,true);
+   let path:string,filename:string,body:{groupKeys:string[]}|undefined;
+   if(canonical){
+    if(!groups.every(exactGroupKey))throw Error('Die Gruppen-IDs können nicht eindeutig gefiltert werden.');
+    if(groups.length>MAX_SELECTED_RESULT_GROUPS){
+     throw Error(`Es können höchstens ${MAX_SELECTED_RESULT_GROUPS.toLocaleString('de-DE')} Gruppen pro Export ausgewählt werden.`);
+    }
+    body={groupKeys:groups};
+    const file=type==='archive'?'original-results.zip':csvNames[type]+'.csv';
+    path=workspacePath(o)+'/exports/'+file;
+    filename=o.workspaceKey+'-'+(type==='archive'?'':'selected-')+file;
+   }else{
+    if(type==='archive')return null;
+    const params=new URLSearchParams({dataIds:groups.join(','),useNewVersion:String(enhanced)});
+    path='/workspace/'+this.nativeId+'/report/'+type+'?'+params;
+    filename='iqb-testcenter-'+csvNames[type]+'.csv';
+   }
+   const blob=await this.request(o,canonical?'POST':'GET',path,body,true);
    if(!(blob instanceof Blob))throw Error('Ungültige Berichtsdatei.');
-   return {blob,current:()=>this.owns(o)};
+   return {blob,filename,canonical,current:()=>this.owns(o)};
   }catch(e){if(this.owns(o))this.problem=problem(e);return null;}
   finally{if(this.owns(o))this.changed();}
  }
  captureDeletion():{count:number;groups:string[];current:()=>boolean;confirm:()=>Promise<DeletionOutcome>}|null{
-  const o=this.owner;if(!o||!this.canWrite||this.busy||!this.selectedCount)return null;
+  const o=this.owner;if(!o||!this.canWrite||this.busy||!this.selectedCount||this.includesCanonical)return null;
   const revision=this.selection,groups=this.selectedGroups.map(row=>row.groupName),tests=this.selectedTests.map(row=>({
    loginName:row.loginName,code:row.code,nameSuffix:row.nameSuffix,bookletName:row.bookletName}));
   let consumed=false;const current=()=>this.owns(o)&&this.selection===revision&&!consumed;

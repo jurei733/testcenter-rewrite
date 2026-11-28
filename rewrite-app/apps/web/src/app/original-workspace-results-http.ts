@@ -1,19 +1,27 @@
-export type OriginalWorkspaceResultsTransport=(method:'GET'|'DELETE',path:string,body:unknown,token:string,signal:AbortSignal,csv?:boolean)=>Promise<unknown>;
+export type OriginalWorkspaceResultsMethod='GET'|'POST'|'DELETE';
+export type OriginalWorkspaceResultsTransport=(method:OriginalWorkspaceResultsMethod,path:string,body:unknown,token:string,signal:AbortSignal,binary?:boolean)=>Promise<unknown>;
 /** Bounded native requests keep expected authorization failures in this view.
  * CSV is never decoded or reserialized on its way to the browser download. */
 export function createOriginalWorkspaceResultsTransport(fetcher:typeof fetch=globalThis.fetch):OriginalWorkspaceResultsTransport {
- return async(method,path,body,token,owner,csv=false)=>{
+ return async(method,path,body,token,owner,binary=false)=>{
+  const canonicalDetails=method==='GET'&&/^\/api\/v1\/tenants\/[^/?]+\/workspaces\/[^/?]+\/responses\/detailed\?[^#]+$/.test(path);
+  const canonicalExport=method==='POST'&&binary&&body!==undefined&&
+   /^\/api\/v1\/tenants\/[^/?]+\/workspaces\/[^/?]+\/exports\/(?:responses\.csv|logs\.csv|reviews\.csv|original-results\.zip)$/.test(path);
+  const canonical=canonicalDetails||canonicalExport;
   const allowed=method==='GET'&&/^\/api\/v1\/tenants\/[^/?]+\/workspaces\/[^/?]+\/original-administration$/.test(path)||
-   method==='GET'&&/^\/workspace\/[1-9]\d*\/(?:results|responses\/detailed|report\/(?:response|log|review)\?[^#]*)$/.test(path)||
+   method==='GET'&&/^\/workspace\/[1-9]\d*\/(?:results(?:\?view=complete)?|responses\/detailed|report\/(?:response|log|review)\?[^#]*)$/.test(path)||
    method==='DELETE'&&/^\/workspace\/[1-9]\d*\/responses(?:\/detailed)?$/.test(path);
-  if(!token||!allowed)throw Error('Ungültige Anfrage der Ergebnisverwaltung.');
+  if(!token||!allowed&&!canonical)throw Error('Ungültige Anfrage der Ergebnisverwaltung.');
+  const accept=binary?(path.endsWith('/original-results.zip')?'application/zip':'text/csv'):'application/json';
   owner.throwIfAborted();const signal=AbortSignal.any([owner,AbortSignal.timeout(30000)]);
   const response=await fetcher(path,{method,signal,cache:'no-store',credentials:'omit',redirect:'error',
-   headers:{AuthToken:token,Accept:csv?'text/csv':'application/json',...body===undefined?{}:{'Content-Type':'application/json'}},
+   headers:{...(canonical?{Authorization:'Bearer '+token}:{AuthToken:token}),Accept:accept,...body===undefined?{}:{'Content-Type':'application/json'}},
    ...body===undefined?{}:{body:JSON.stringify(body)}});
-  if(!response.ok){await response.body?.cancel();throw Error(response.status===401||response.status===403?
+  if(!response.ok){await response.body?.cancel();
+   if(canonicalExport&&response.status===413)throw Error('Die Auswahl überschreitet die zulässige Exportgröße.');
+   throw Error(response.status===401||response.status===403?
    'Die Anmeldung oder die Berechtigung ist nicht mehr gültig.':`Die Ergebnisanfrage ist fehlgeschlagen (${response.status}).`);}
-  const value=csv?await response.blob():method==='DELETE'?undefined:await response.json();
+  const value=binary?await response.blob():method==='DELETE'?undefined:await response.json();
   signal.throwIfAborted();return value;
  };
 }

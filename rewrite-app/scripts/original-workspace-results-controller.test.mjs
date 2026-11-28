@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
+import {MAX_SELECTED_RESULT_GROUPS} from '@testcenter-rewrite-app/contracts/original-group-results';
 function load(name,bindings={}){
  const source=ts.createSourceFile(name,readFileSync(new URL('../apps/web/src/app/'+name,import.meta.url),'utf8'),ts.ScriptTarget.Latest,true);
  const text=source.statements.filter(s=>!ts.isImportDeclaration(s)).map(s=>s.getText(source)).join('\n'),exports={};
@@ -9,7 +10,7 @@ function load(name,bindings={}){
 }
 const {originalAdministrationId}=load('original-administration-wire.ts');
 const {readOriginalGroupResultRows}=load('original-group-result-rows.ts');
-const {OriginalWorkspaceResultsController:Controller}=load('original-workspace-results-controller.ts',{originalAdministrationId,readOriginalGroupResultRows});
+const {OriginalWorkspaceResultsController:Controller}=load('original-workspace-results-controller.ts',{originalAdministrationId,readOriginalGroupResultRows,MAX_SELECTED_RESULT_GROUPS});
 const {createOriginalWorkspaceResultsTransport}=load('original-workspace-results-http.ts');
 const source=JSON.parse(readFileSync(new URL('../test-fixtures/original-testcenter/source-workspace-results/native-test-administration-http/observations.json',import.meta.url)));
 const sessions=source.rows.find(row=>row.label==='exact-group-and-numeric-test-order').value;
@@ -19,18 +20,20 @@ test('group result snapshots reject an unrenderable date',()=>{
  assert.throws(()=>readOriginalGroupResultRows([{...valid,lastChange:1e20}]),/Ungültige Ergebnisgruppe/);
 });
 const held=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return {promise,resolve,reject};};
+const resultView=(items,includesCanonical=false)=>({items,includesCanonical});
 function fixture(handler,view='results',role='RW'){
  let scope={token:'owned-session',tenantKey:'tenant/a',workspaceKey:'same Ω',view};const calls=[];
  const c=new Controller(async(method,path,body,token,signal,csv)=>{
   const call={method,path,body,token,signal,csv};calls.push(call);
   if(path.endsWith('/original-administration'))return {workspaceId:'9007199254740993',role};
-  return handler?handler(call):view==='results'?[row(),row('B')]:sessions;
+  const result=handler?await handler(call):view==='results'?[row(),row('B')]:sessions;
+  return path.endsWith('/results?view=complete')&&Array.isArray(result)?resultView(result):result;
  },()=>scope,()=>{});
  return {c,calls,setScope:value=>scope={...scope,...value}};
 }
 test('canonical scope bridge preserves exact native int64 and never maps labels or UUIDs',async()=>{
  const f=fixture();await f.c.connect();assert.equal(f.calls[0].path,'/api/v1/tenants/tenant%2Fa/workspaces/same%20%CE%A9/original-administration');
- assert.equal(f.calls[1].path,'/workspace/9007199254740993/results');assert.equal(f.c.rows.length,2);assert.equal(f.c.selectedCount,0);
+ assert.equal(f.calls[1].path,'/workspace/9007199254740993/results?view=complete');assert.equal(f.c.rows.length,2);assert.equal(f.c.selectedCount,0);
  assert.equal(f.c.rows[0].lastChange,1793520000);assert.equal(f.c.canWrite,true);
 });
 test('actual Source116 grouped tests preserve all four deletion identity fields and order',async()=>{
@@ -171,8 +174,88 @@ test('native Results reports and deletion keep the order of group selection',asy
  assert.ok(f.c.rows.every(row=>!row.checked));
  assert.deepEqual(f.c.selectedGroups,[]);
 });
+test('combined Results keep one selection and export only exact selected group keys',async()=>{
+ const f=fixture(call=>call.csv?new Blob(['owned data']):resultView([row('A, Test'),row('B'),row('Control')],true));
+ await f.c.connect();
+ assert.equal(await f.c.download('archive'),null);
+ f.c.check(f.c.rows[0],true);f.c.check(f.c.rows[1],true);
+ assert.equal(f.c.captureDeletion(),null);
+ for(const [type,file] of [['response','responses.csv'],['log','logs.csv'],['review','reviews.csv'],['archive','original-results.zip']]){
+  const download=await f.c.download(type);
+  assert.equal(download.blob.size,10);
+  const url=new URL(f.calls.at(-1).path,'http://owned');
+  assert.equal(url.pathname,'/api/v1/tenants/tenant%2Fa/workspaces/same%20%CE%A9/exports/'+file);
+  assert.equal(f.calls.at(-1).method,'POST');
+  assert.equal(url.search,'');
+  assert.deepEqual(f.calls.at(-1).body,{groupKeys:['A, Test','B']});
+  assert.equal(f.c.selectedCount,2);
+ }
+ f.c.checkAll(false);
+ assert.equal(await f.c.download('response'),null);
+ assert.equal(f.calls.filter(call=>call.csv).length,4);
+});
+test('combined Results send the full selection beyond the old query limit and reject oversized selections',async()=>{
+ const f=fixture(call=>call.csv?new Blob(['owned data']):resultView(
+  Array.from({length:MAX_SELECTED_RESULT_GROUPS+1},(_,i)=>row('Gruppe'+i)),true));
+ await f.c.connect();
+ f.c.checkAll(true);
+ assert.equal(await f.c.download('response'),null);
+ assert.match(f.c.problem,/höchstens/);
+ assert.equal(f.calls.filter(call=>call.csv).length,0);
+ f.c.checkAll(false);
+ for(const item of f.c.rows.slice(0,101))f.c.check(item,true);
+ assert.ok(await f.c.download('response'));
+ assert.deepEqual(f.calls.at(-1).body,{groupKeys:f.c.rows.slice(0,101).map(item=>item.groupName)});
+});
+test('combined Results never send a selection that the server would trim to a different group',async()=>{
+ const f=fixture(()=>resultView([row(' A'),row('A')],true));
+ await f.c.connect();f.c.check(f.c.rows[0],true);
+ assert.equal(await f.c.download('response'),null);
+ await f.c.openDetails(f.c.rows[0]);
+ assert.match(f.c.details.problem,/nicht eindeutig/);
+ assert.equal(f.calls.length,2);
+});
+test('combined answer details use the inspected group and ignore a previously opened group',async()=>{
+ const pending=held();
+ const answer=(groupKey,response)=>({groupKey,loginKey:'participant',bookletKey:'B1',unitKey:'U1',response});
+ const f=fixture(call=>call.path.includes('/responses/detailed?')?
+  call.path.endsWith('groupKey=A')?pending.promise:{items:[answer('B','current')]}:resultView([row(),row('B')],true));
+ await f.c.connect();f.c.check(f.c.rows[0],true);
+ const first=f.c.openDetails(f.c.rows[0]);
+ await f.c.openDetails(f.c.rows[1]);
+ pending.resolve({items:[answer('A','old')]});await first;
+ assert.equal(f.c.details.group.groupName,'B');
+ assert.deepEqual(f.c.details.items,[{loginKey:'participant',bookletKey:'B1',unitKey:'U1',response:'current'}]);
+ assert.deepEqual(f.c.selectedGroups.map(row=>row.groupName),['A']);
+});
+test('closing details while answers are pending does not reopen them',async()=>{
+ const pending=held();
+ const f=fixture(call=>call.path.includes('/responses/detailed?')?pending.promise:resultView([row()],true));
+ await f.c.connect();
+ const opening=f.c.openDetails(f.c.rows[0]);
+ assert.equal(f.c.details.items,null);
+ f.c.closeDetails();
+ pending.resolve({items:[]});
+ await opening;
+ assert.equal(f.c.details,null);
+});
+test('combined download transport uses the scoped bearer and preserves archive bytes',async()=>{
+ let captured;
+ const bytes=Buffer.from([0x50,0x4b,0x03,0x04,0xff]);
+ const transport=createOriginalWorkspaceResultsTransport(async(path,init)=>{captured=init;return new Response(bytes);});
+ const path='/api/v1/tenants/owned/workspaces/results/exports/original-results.zip';
+ const selection={groupKeys:['A']};
+ const signal=new AbortController().signal;
+ const blob=await transport('POST',path,selection,'owned',signal,true);
+ assert.deepEqual(Buffer.from(await blob.arrayBuffer()),bytes);
+ assert.deepEqual(captured.headers,{Authorization:'Bearer owned',Accept:'application/zip','Content-Type':'application/json'});
+ assert.equal(captured.body,JSON.stringify(selection));
+ await assert.rejects(transport('POST',path+'?groupKey=A',selection,'owned',signal,true));
+ await assert.rejects(transport('POST',path,undefined,'owned',signal,true));
+ await assert.rejects(transport('DELETE',path,{},'owned',signal));
+});
 test('one Original Test sort applies to every group and survives deletion refresh and workspace changes',async()=>{
- const f=fixture(call=>call.path.endsWith('/results')?[row()]:sessions,'tests');await f.c.connect();
+ const f=fixture(call=>call.path.endsWith('/results?view=complete')?[row()]:sessions,'tests');await f.c.connect();
  const expected=Object.entries(sessions).map(([name,rows])=>({name,rows:[...rows].sort((a,b)=>b.loginName.localeCompare(a.loginName))}));
  f.c.setTestSort('login','desc');assert.deepEqual(f.c.groups.map(g=>({name:g.name,rows:g.rows.map(({checked,...r})=>r)})),expected);
  const group=f.c.groups[0];f.c.check(group.rows[0],true);const selected=group.rows[0];

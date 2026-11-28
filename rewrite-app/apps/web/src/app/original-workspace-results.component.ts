@@ -1,8 +1,8 @@
 import {CommonModule} from '@angular/common';
-import {ChangeDetectorRef,Component,EventEmitter,Input,Output,ViewChild,inject,type OnChanges,type OnDestroy} from '@angular/core';
+import {ChangeDetectorRef,Component,EventEmitter,Input,Output,TemplateRef,ViewChild,inject,type OnChanges,type OnDestroy} from '@angular/core';
 import {MatButton} from '@angular/material/button';
 import {MatCheckbox} from '@angular/material/checkbox';
-import {MatDialog,type MatDialogRef} from '@angular/material/dialog';
+import {MatDialog,MatDialogActions,MatDialogClose,MatDialogContent,MatDialogTitle,type MatDialogRef} from '@angular/material/dialog';
 import {MatExpansionModule} from '@angular/material/expansion';
 import {MatProgressBar} from '@angular/material/progress-bar';
 import {MatSnackBar} from '@angular/material/snack-bar';
@@ -17,12 +17,14 @@ import {OriginalToastService} from './original-toast.service';
 import {OriginalWorkspaceResultsController,type OriginalResultsView,type OriginalResultRow,type OriginalTestRow} from './original-workspace-results-controller';
 import {createOriginalWorkspaceResultsTransport} from './original-workspace-results-http';
 import {RewriteAppUiStateService} from './rewrite-app-ui-state.service';
+import {downloadBlobFile} from './download-text-file';
 
 const compactGroupLabelLength = 24;
 
 @Component({selector:'app-original-workspace-results',standalone:true,
  providers:[OriginalToastService],
- imports:[CommonModule,MatButton,MatCheckbox,MatExpansionModule,MatProgressBar,MatSort,MatSortHeader,MatTableModule,MatTooltip,
+ imports:[CommonModule,MatButton,MatCheckbox,MatDialogActions,MatDialogClose,MatDialogContent,MatDialogTitle,
+  MatExpansionModule,MatProgressBar,MatSort,MatSortHeader,MatTableModule,MatTooltip,
   OriginalWorkspaceFileIconComponent,OriginalWorkspaceFileNoticeComponent,OriginalToastContainerComponent],
  templateUrl:'./original-workspace-results.component.html',
  styleUrls:['./original-workspace-results.component.css','./original-workspace-tests.component.css']})
@@ -38,6 +40,8 @@ export class OriginalWorkspaceResultsComponent implements OnChanges,OnDestroy {
  private readonly snacks=inject(MatSnackBar);
  private readonly toasts=inject(OriginalToastService);
  private destroyed=false;
+ private detailsDialog:MatDialogRef<unknown>|null=null;
+ @ViewChild('resultDetails') private resultDetails?:TemplateRef<unknown>;
  private deletion:MatDialogRef<OriginalParticipantConfirmationDialogComponent>|null=null;
  hasLongGroupLabel=false;
  readonly resultDataSource=new MatTableDataSource<OriginalResultRow>([]);
@@ -57,8 +61,29 @@ export class OriginalWorkspaceResultsComponent implements OnChanges,OnDestroy {
  get groupNames():string[]{return this.controller.groups.map(group=>group.name);}
  rowsFor(name:string):OriginalTestRow[]{return this.controller.groups.find(group=>group.name===name)?.rows??[];}
  getDataSourceForGroup(name:string):MatTableDataSource<OriginalTestRow>{return this.groupDataSources.get(name)!;}
- ngOnChanges():void{this.deletion?.close(false);void this.controller.connect();}
- ngOnDestroy():void{this.destroyed=true;this.deletion?.close(false);this.controller.destroy();}
+ ngOnChanges():void{
+  this.detailsDialog?.close();this.deletion?.close(false);void this.controller.connect();
+ }
+ ngOnDestroy():void{
+  this.destroyed=true;this.detailsDialog?.close();this.deletion?.close(false);this.controller.destroy();
+ }
+ openGroupDetails(row:OriginalResultRow,trigger:HTMLButtonElement):void{
+  if(this.detailsDialog||!this.resultDetails)return;
+  void this.controller.openDetails(row);
+  const details=this.controller.details;
+  if(details?.group!==row)return;
+  const dialog=this.dialogs.open(this.resultDetails,{
+   id:'workspace-result-details',ariaLabelledBy:'workspace-result-details-title',ariaModal:true,
+   autoFocus:'first-heading',restoreFocus:false,width:'60rem',maxWidth:'calc(100vw - 32px)'
+  });
+  this.detailsDialog=dialog;
+  dialog.afterClosed().subscribe(()=>{
+   this.detailsDialog=null;
+   if(this.destroyed||this.controller.details!==details)return;
+   this.controller.closeDetails();
+   if(trigger.isConnected)trigger.focus();
+  });
+ }
  setTableSorting(sort:Sort):void{
   this.controller.setTestSort(sort.active,sort.direction);
  }
@@ -78,12 +103,14 @@ export class OriginalWorkspaceResultsComponent implements OnChanges,OnDestroy {
  downloadLogsCSV():void{void this.download('log');}
  downloadReviewsCSV():void{void this.download('review');}
  downloadNewReviewsCSV():void{void this.download('review',true);}
- private async download(type:'response'|'log'|'review',enhanced=false):Promise<void>{
+ downloadResultArchive():void{void this.download('archive');}
+ private async download(type:'response'|'log'|'review'|'archive',enhanced=false):Promise<void>{
   const result=await this.controller.download(type,enhanced);
   if(!result||!result.current()||this.destroyed)return;
   if(!result.blob.size){this.toasts.show('Keine Daten verfügbar.');return;}
+  if(result.canonical){downloadBlobFile(result);return;}
   const url=URL.createObjectURL(result.blob),link=document.createElement('a');link.href=url;
-  link.download='iqb-testcenter-'+({response:'responses',log:'logs',review:'reviews'}[type])+'.csv';
+  link.download=result.filename;
   document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
  }
  deleteData():void{this.deleteSelectedSessions();}
