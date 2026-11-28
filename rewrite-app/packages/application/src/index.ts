@@ -3287,6 +3287,9 @@ const isSupportedSourceTextEncoding = (declaredEncoding: string): boolean =>
   Boolean(getIso2022XmlEncoding(normalizeSourceTextEncodingName(declaredEncoding))) ||
   decodeSourceTextBytesWithDeclaredEncoding(Buffer.alloc(0), declaredEncoding) !== null;
 
+const readSourceTextMimeCharset = (mediaType?: string): string | undefined =>
+  mediaType?.match(/;\s*charset\s*=\s*["']?([^;"'\s]+)/i)?.[1];
+
 const decodeSourceTextBytes = (bytes: Buffer, mediaType?: string): string => {
   const detectedEncoding = detectSourceTextByteEncoding(bytes);
   if (detectedEncoding) {
@@ -3344,7 +3347,7 @@ const decodeSourceTextBytes = (bytes: Buffer, mediaType?: string): string => {
   }
   const declaredXmlEncoding = readDeclaredXmlEncoding(declarationProbe);
   const declaredEncoding = declaredXmlEncoding ??
-    mediaType?.match(/;\s*charset\s*=\s*["']?([^;"'\s]+)/i)?.[1];
+    readSourceTextMimeCharset(mediaType);
   if (declaredEncoding &&
       (!isUtf7XmlEncoding(normalizeSourceTextEncodingName(declaredEncoding)) ||
        (declaredXmlEncoding && /^\s*<\?xml\b/i.test(declarationProbe)))) {
@@ -9293,7 +9296,7 @@ const validateXmlEncoding = (
   const detectedEncoding = detectSourceTextByteEncoding(bytes)?.encoding;
   const declaredEncoding =
     readDeclaredXmlEncoding(decodedSourceDocument) ??
-    mediaType?.match(/;\s*charset\s*=\s*["']?([^;"'\s]+)/i)?.[1] ??
+    readSourceTextMimeCharset(mediaType) ??
     null;
   if (!declaredEncoding) {
     return hasValidXmlByteSequence(bytes, decodedSourceDocument)
@@ -17085,6 +17088,48 @@ const createAssemblyManifest = (
   ].join("\n");
 };
 
+const assembleSourcePackageMemberBytes = (
+  sourcePackage: SourcePackage,
+  decodedDocument: { bytes: Buffer; mediaType: string }
+): Buffer => {
+  const { bytes, mediaType } = decodedDocument;
+  const encodedXml = /\.xml$/i.test(sourcePackage.fileName) &&
+    /^data:/i.test(sourcePackage.sourceDocument ?? "");
+  if (!encodedXml) {
+    const sourceText = isTextualSourcePackageForAssembly(sourcePackage, mediaType)
+      ? readPersistedSourceText(sourcePackage, decodedDocument)
+      : null;
+    return sourceText === null ? bytes : encodeUnicodeSourceTextForAssembly(sourceText);
+  }
+
+  const charset = readSourceTextMimeCharset(mediaType);
+  if (!charset) {
+    return bytes;
+  }
+
+  const sourceText = decodeSourceTextBytes(bytes, mediaType);
+  if (readDeclaredXmlEncoding(sourceText)) {
+    return bytes;
+  }
+
+  const [encodingError] = validateXmlEncoding(bytes, sourceText, sourcePackage.fileName, mediaType);
+  if (encodingError) {
+    const archiveText = decodeSourceTextBytes(bytes);
+    if (validateXmlEncoding(bytes, archiveText, sourcePackage.fileName).length === 0) {
+      // ZIP members carry no MIME charset. Without this check the archive
+      // would accept a member the standalone XML importer rejects.
+      throw new FirstSliceError(409, encodingError.code, encodingError.message);
+    }
+    return bytes;
+  }
+
+  // Only a valid MIME-only encoding needs transcoding before ZIP validation.
+  return detectSourceTextByteEncoding(bytes) ||
+    isXmlEncodingCompatibleWithDetectedBytes(charset, "utf-8")
+    ? bytes
+    : Buffer.from(sourceText, "utf8");
+};
+
 const assembleSourcePackageArchive = (
   sourcePackages: SourcePackage[],
   originalFileIds = false
@@ -17098,16 +17143,7 @@ const assembleSourcePackageArchive = (
         `Source package '${sourcePackage.sourcePackageId}' has no readable source document.`
       );
     }
-    const sourceText = isTextualSourcePackageForAssembly(
-      sourcePackage,
-      decodedDocument.mediaType
-    )
-      ? readPersistedSourceText(sourcePackage, decodedDocument)
-      : null;
-    const bytes =
-      sourceText === null
-        ? decodedDocument.bytes
-        : encodeUnicodeSourceTextForAssembly(sourceText);
+    const bytes = assembleSourcePackageMemberBytes(sourcePackage, decodedDocument);
     if (bytes.length > MAX_EXTRACTED_RESOURCE_BYTES) {
       throw new FirstSliceError(
         413,

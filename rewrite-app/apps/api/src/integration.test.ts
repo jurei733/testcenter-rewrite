@@ -1456,6 +1456,79 @@ test("Original 19 strict XSD intake validates imports and cannot be bypassed by 
     assert.equal(mixed.body.importJob.status, "completed", JSON.stringify(mixed.body));
     assert.ok(mixed.body.importJob.diagnostics.some((item: { code: string; severity: string }) =>
       item.code === "testcenter_xml_xsd_invalid" && item.severity === "warning"));
+
+    const uploadEncodedXml = async (fileName: string, bytes: Buffer, charset = "") => {
+      const uploaded = await post(workspacePath + "/source-packages", {
+        fileName, mediaType: "application/xml",
+        sourceDocument: `data:application/xml${charset};base64,${bytes.toString("base64")}`
+      });
+      assert.equal(uploaded.status, 201);
+      return uploaded.body.sourcePackage.sourcePackageId as string;
+    };
+    const authoredXml = (id: string, label: string) =>
+      source.replace("STRICT.ROOT", id).replace("Strict XSD", label);
+    const utf8Bom = Buffer.from([0xef, 0xbb, 0xbf]);
+    const malformedMembers = [
+      {
+        fileName: "bad-byte.xml",
+        bytes: Buffer.from('<?xml version="1.0" encoding="ISO-2022-KR"?>' +
+          authoredXml("BROKEN.BYTE", "\x80"), "latin1"),
+        code: "source_document_xml_encoding_invalid_bytes"
+      },
+      {
+        fileName: "bad-bom.xml",
+        bytes: Buffer.concat([utf8Bom, Buffer.from(
+          '<?xml version="1.0" encoding="ISO-2022-KR"?>' + authoredXml("BROKEN.BOM", "Conflict"))]),
+        code: "source_document_xml_encoding_mismatch"
+      },
+      {
+        fileName: "bad-declaration.xml",
+        bytes: Buffer.from('<?xml version="1.0" encoding=" ISO-2022-KR "?>' +
+          authoredXml("BROKEN.DECLARATION", "Malformed declaration")),
+        code: "source_document_xml_malformed"
+      }
+    ];
+    const malformedIds = [];
+    for (const { fileName, bytes, code } of malformedMembers) {
+      const sourcePackageId = await uploadEncodedXml(fileName, bytes);
+      malformedIds.push(sourcePackageId);
+      const looseImport = await post(workspacePath + "/import-jobs", { sourcePackageId });
+      assert.equal(looseImport.body.importJob.status, "failed", fileName);
+      assert.ok(looseImport.body.importJob.diagnostics.some((item: { code: string }) => item.code === code),
+        JSON.stringify(looseImport.body.importJob));
+    }
+    const latin1Id = await uploadEncodedXml("latin1.xml", Buffer.from(
+      authoredXml("ASSEMBLED.LATIN1", "Grüße aus Köln"), "latin1"), ";charset=ISO-8859-1");
+    const assembled = await post(workspacePath + "/source-package-assemblies", {
+      fileName: "strict-encoding.zip", sourcePackageIds: [...malformedIds, latin1Id]
+    });
+    assert.equal(assembled.status, 201, JSON.stringify(assembled.body));
+    assert.equal(assembled.body.importJob.status, "completed", JSON.stringify(assembled.body));
+    for (const { code } of malformedMembers) {
+      assert.ok(assembled.body.importJob.diagnostics.some((item: { code: string; severity: string }) =>
+        item.code === code && item.severity === "warning"), JSON.stringify(assembled.body.importJob));
+    }
+    const assemblyChecks = await requestJsonAt<any>(isolated.baseUrl, workspacePath + "/system-checks");
+    assert.equal(assemblyChecks.status, 200);
+    assert.equal(assemblyChecks.body.items.find((row: { checkId: string }) =>
+      row.checkId === "ASSEMBLED.LATIN1")?.displayLabel, "Grüße aus Köln");
+    assert.ok(!assemblyChecks.body.items.some((row: { checkId: string }) => row.checkId.startsWith("BROKEN.")));
+
+    const mimeConflictId = await uploadEncodedXml("mime-conflict.xml", Buffer.concat([
+      utf8Bom, Buffer.from(authoredXml("BROKEN.MIME", "Incompatible media type"))
+    ]), ";charset=ISO-8859-1");
+    const directMimeConflict = await post(workspacePath + "/import-jobs", {
+      sourcePackageId: mimeConflictId
+    });
+    assert.equal(directMimeConflict.body.importJob.status, "failed");
+    assert.ok(directMimeConflict.body.importJob.diagnostics.some((item: { code: string }) =>
+      item.code === "source_document_xml_encoding_mismatch"));
+    const mimeConflict = await post(workspacePath + "/source-package-assemblies", {
+      fileName: "strict-mime-conflict.zip", sourcePackageIds: [mimeConflictId, latin1Id]
+    });
+    assert.equal(mimeConflict.status, 409);
+    assert.equal(mimeConflict.body.error, "source_document_xml_encoding_mismatch");
+
     const releases = await requestJsonAt<any>(isolated.baseUrl, `${workspacePath}/content-releases`);
     assert.equal(releases.body.items.length, 0, "Rejected XML/projection must not stage a playable release");
 
