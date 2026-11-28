@@ -65,12 +65,16 @@ try {
       await page.locator("#adminPassword").fill("demo-admin-password");
       await page.locator("#adminSignInButton").click();
       if (ui === "original") {
-        await page.locator('#originalSystemAdministration[aria-busy="false"]').waitFor();
-        await page.locator('#originalAdministrationHeader .logo a').click();
+        await page.waitForURL(url => url.pathname === "/app/operator-start");
+        const restoredSession = page.waitForResponse(response =>
+          new URL(response.url()).pathname === "/api/v1/admin/auth/current-session"
+        );
+        await page.goto(`${baseUrl}/app/workspace?ui=original`, { waitUntil: "domcontentloaded" });
+        assert.equal((await restoredSession).status(), 200);
       } else {
         await page.locator("#adminSignOutButton").waitFor();
+        await page.locator('[data-view-nav="workspace"]').click();
       }
-      await page.locator('[data-view-nav="workspace"]').click();
       await page.locator("#tenantKey").fill("demo-tenant"); await page.locator("#tenantKey").dispatchEvent("change");
       await page.locator("#workspaceKey").fill(workspaceKey); await page.locator("#workspaceKey").dispatchEvent("change");
       await page.locator('[data-view-nav="content"]').click();
