@@ -8,6 +8,7 @@ import {
 } from "@testcenter-rewrite-app/contracts";
 
 import { RewriteAppApiService } from "./rewrite-app-api.service";
+import { copyBugReportText, downloadBugReportText } from "./bug-report-file";
 
 type BugReportStatus =
   | { kind: "idle"; message: "" }
@@ -68,7 +69,7 @@ export class BugReportService {
 
   async copy(): Promise<void> {
     try {
-      await navigator.clipboard.writeText(this.reportText());
+      await copyBugReportText(this.reportText());
       this.status.set({ kind: "success", message: "Fehlerbericht kopiert." });
     } catch {
       this.status.set({
@@ -79,14 +80,7 @@ export class BugReportService {
   }
 
   download(): void {
-    const objectUrl = URL.createObjectURL(
-      new Blob([this.reportText()], { type: "text/plain;charset=utf-8" })
-    );
-    const link = document.createElement("a");
-    link.href = objectUrl;
-    link.download = "bug-report.txt";
-    link.click();
-    URL.revokeObjectURL(objectUrl);
+    downloadBugReportText(this.reportText());
     this.status.set({
       kind: "success",
       message: "Fehlerbericht heruntergeladen."

@@ -1,14 +1,21 @@
 import { ChangeDetectorRef,Component, inject, type OnInit } from '@angular/core';
-import { AppError } from '../../../app.interfaces';
+import type { AppError } from '../../../app.interfaces';
 import { TestControllerService } from '../../../test-controller';
 import { MainDataService } from '../../services/maindata/maindata.service';
 import { MAT_DIALOG_DATA, MatDialogActions, MatDialogContent, MatDialogTitle } from '@angular/material/dialog';
-import { Subscription } from 'rxjs';
+import { distinctUntilChanged, Subscription } from 'rxjs';
 import { MatExpansionPanel, MatExpansionPanelHeader, MatExpansionPanelTitle } from '@angular/material/expansion';
 import UAParser from 'ua-parser-js';
 import { MatButton } from '@angular/material/button';
 import {NativeMonitorIconComponent as MatIcon} from '../../../../native-monitor/native-monitor-icon.component';
 import {originalErrorTimestamp} from '../../../../original-error-timestamp';
+import {copyBugReportText, downloadBugReportText} from '../../../../bug-report-file';
+import {VeronaAPIService} from '../../../test-controller/services/verona-api.service';
+import {buildNativeRunBugReport, nativeRunReportUrl, redactRunDiagnostic} from '../../../native-run-bug-report';
+
+const previousErrorLimit = 5;
+type DialogError = Pick<AppError, 'type' | 'testMode' | 'label' | 'description' | 'errorId' | 'details' | 'stack'>;
+type PreviousError = Pick<DialogError, 'label' | 'description' | 'errorId' | 'details'>;
 
 @Component({
   selector: 'app-error',
@@ -78,7 +85,7 @@ import {originalErrorTimestamp} from '../../../../original-error-timestamp';
         @if (errorBuffer.length) {
           <p><b>Weitere Fehler:</b></p>
           <div>
-            @for (err of errorBuffer; track err.label) {
+            @for (err of errorBuffer; track $index) {
               <p><b>{{err.label}}: </b>{{err.description}}</p>
               @if (err.errorId) {
                 <p><b>Error-Id:</b> {{err.errorId}}</p>
@@ -88,6 +95,21 @@ import {originalErrorTimestamp} from '../../../../original-error-timestamp';
           </div>
         }
       </mat-expansion-panel>
+      @if (error) {
+        <button mat-button type="button" aria-controls="native-run-bug-report"
+          [attr.aria-expanded]="!!reportText" (click)="toggleReport()">
+          {{reportText ? 'Fehlerbericht ausblenden' : 'Fehlerbericht anzeigen'}}
+        </button>
+        <section id="native-run-bug-report" aria-labelledby="native-run-bug-report-title" [hidden]="!reportText">
+          @if (reportText) {
+            <h3 id="native-run-bug-report-title">Bereinigter Fehlerbericht</h3>
+            <pre tabindex="0" aria-labelledby="native-run-bug-report-title">{{reportText}}</pre>
+            <button mat-button type="button" (click)="copyReport()">Kopieren</button>
+            <button mat-button type="button" (click)="downloadReport()">Herunterladen</button>
+            <p role="status">{{reportStatus}}</p>
+          }
+        </section>
+      }
     </mat-dialog-content>
     <mat-dialog-actions>
       <button mat-raised-button (click)="onClose()" data-cy="close">
@@ -106,15 +128,26 @@ import {originalErrorTimestamp} from '../../../../original-error-timestamp';
     .mat-expansion-panel {
       margin-bottom: 10px;
     }
+    pre {
+      max-height: 14rem;
+      overflow: auto;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
   `
 })
 export class ErrorDialogComponent implements OnInit {
   private readonly detector=inject(ChangeDetectorRef);
+  private readonly lease = inject(VeronaAPIService).channel.ownedLease();
   errorMessage = inject<string>(MAT_DIALOG_DATA);
   private appErrorSubscription: Subscription | null = null;
+  private receivedAt = 0;
+  private reportId = '';
+  protected reportText = '';
+  protected reportStatus = '';
 
-  error: AppError | null = null;
-  errorBuffer: AppError[] = [];
+  error: DialogError | null = null;
+  errorBuffer: PreviousError[] = [];
   loginName: string = '??';
   timestamp = originalErrorTimestamp(-1);
   url: string = '';
@@ -128,19 +161,96 @@ export class ErrorDialogComponent implements OnInit {
   }
 
   ngOnInit(): void {
+    this.mainDataService.ownerScope.addEventListener('abort', this.clearReport, {once: true});
+    this.lease?.signal.addEventListener('abort', this.clearReport, {once: true});
     this.browser = new UAParser().getResult();
     this.appErrorSubscription = this.mainDataService.appError$
+      .pipe(distinctUntilChanged())
       .subscribe(err => {
-        if (this.error) {
-          this.errorBuffer.push(this.error);
+        if (!err || !this.reportIsOwned) {
+          this.clearReport();
+          this.detector.markForCheck();
+          return;
         }
-        this.error = err;
-
-        this.url = window.location.href;
-        this.timestamp = originalErrorTimestamp(Date.now());
+        if (this.error) {
+          this.errorBuffer.push({
+            label: this.error.label,
+            description: this.error.description.slice(0, 512),
+            errorId: this.error.errorId,
+            details: this.error.details?.slice(0, 1024)
+          });
+          if (this.errorBuffer.length > previousErrorLimit) this.errorBuffer.shift();
+        }
+        const errorId = redactRunDiagnostic(err.errorId, 128).replace(/\s+/g, ' ').trim();
+        const stack = redactRunDiagnostic(err.stack, 8192);
+        this.error = {
+          type: err.type,
+          testMode: err.testMode,
+          label: redactRunDiagnostic(err.label, 256).replace(/\s+/g, ' ').trim(),
+          description: redactRunDiagnostic(err.description, 4096),
+          errorId,
+          details: err.details === err.stack ? stack : redactRunDiagnostic(err.details, 4096),
+          stack
+        };
+        this.receivedAt = Date.now();
+        this.reportId = errorId || (globalThis.crypto?.randomUUID?.() ?? String(this.receivedAt));
+        this.url = nativeRunReportUrl();
+        this.timestamp = originalErrorTimestamp(this.receivedAt);
+        if (this.reportText) this.openReport();
         this.detector.markForCheck();
       });
   }
+
+  private get reportIsOwned(): boolean {
+    return this.mainDataService.http.isCurrent && !this.lease?.signal.aborted;
+  }
+
+  private openReport(): void {
+    if (!this.reportIsOwned || !this.error) return;
+    this.reportText = buildNativeRunBugReport(this.error, this.reportId, this.receivedAt, this.url,
+      this.errorBuffer.map(err => `${err.label}: ${err.description}`));
+    this.reportStatus = '';
+  }
+
+  protected toggleReport(): void {
+    if (this.reportText) {
+      this.reportText = '';
+      this.reportStatus = '';
+    } else {
+      this.openReport();
+    }
+  }
+
+  protected async copyReport(): Promise<void> {
+    const text = this.reportText;
+    if (!this.reportIsOwned || !text) return;
+    let status = 'Fehlerbericht kopiert.';
+    try {
+      await copyBugReportText(text);
+    } catch {
+      status = 'Der Fehlerbericht konnte nicht kopiert werden. Bitte herunterladen.';
+    }
+    if (this.reportIsOwned && this.reportText === text) {
+      this.reportStatus = status;
+      this.detector.markForCheck();
+    }
+  }
+
+  protected downloadReport(): void {
+    if (!this.reportIsOwned || !this.reportText) return;
+    downloadBugReportText(this.reportText);
+    this.reportStatus = 'Fehlerbericht heruntergeladen.';
+  }
+
+  private readonly clearReport = () => {
+    this.error = null;
+    this.errorBuffer = [];
+    this.reportText = '';
+    this.reportStatus = '';
+    this.reportId = '';
+    this.receivedAt = 0;
+    this.url = '';
+  };
 
   protected onClose() {
     const resetAuthData = this.error?.type === 'session';
@@ -148,7 +258,11 @@ export class ErrorDialogComponent implements OnInit {
   }
 
   ngOnDestroy(): void {
+    this.mainDataService.ownerScope.removeEventListener('abort', this.clearReport);
+    this.lease?.signal.removeEventListener('abort', this.clearReport);
     this.appErrorSubscription?.unsubscribe();
-    this.error=null;this.errorBuffer=[];this.loginName='';this.url='';this.browser=null;
+    this.clearReport();
+    this.loginName = '';
+    this.browser = null;
   }
 }
