@@ -31,6 +31,11 @@ mat-sidenav-content {
   background: white;
 }
 
+.mobile mat-sidenav-content > .corner-menu {
+  /* Keep the centered 48px touch target inside the viewport. */
+  padding-right: 4px;
+}
+
 h2 {
   font-size: 1.5em;
   margin: 0 0 .83em;

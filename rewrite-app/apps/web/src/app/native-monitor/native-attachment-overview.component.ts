@@ -22,6 +22,8 @@ import {NativeMonitorIconComponent} from './native-monitor-icon.component';
   styles: `
     :host { color: var(--mat-sys-on-surface-variant); }
     .corner-menu {position: absolute; right: 0; top: 0; z-index: 10000; border-bottom-left-radius: 10px; background: white; display: flex}
+    /* Keep the centered 48px touch target inside the viewport. */
+    .mobile .adminbackground > .corner-menu {padding-right: 4px}
     mat-sidenav {width: min(500px, 100%); margin-top: 15px; padding: 15px}
     mat-sidenav-container {position: initial; background: none}
     mat-sidenav-content {position: absolute; inset: 0; height: initial; overflow: initial}
