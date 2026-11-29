@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {readFileSync} from 'node:fs';
+import {parseTemplate} from '@angular/compiler';
 import {execFileSync} from 'node:child_process';
 import {resolve,dirname,relative as relativePath} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -27,6 +28,7 @@ function load(relative){
  const source=process.env.NATIVE_MONITOR_SOURCE_REV?execFileSync('git',['show',process.env.NATIVE_MONITOR_SOURCE_REV+':rewrite-app/apps/web/src/app/'+relativePath(dirname(root),file)],{encoding:'utf8'}):readFileSync(file,'utf8');
  const code=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,experimentalDecorators:true}}).outputText;
  new Function('exports','require',code)(exports,spec=>{
+  if(spec.endsWith('/application-settings.service'))return {ApplicationSettingsService:token('ApplicationSettingsService')};
   if(spec==='@angular/core')return angular;
   if(spec==='rxjs')return rx;
   if(spec==='rxjs/operators')return operators;
@@ -67,16 +69,16 @@ function managerFixture(controller=new AbortController()){
  return {backend,controller,manager,streams,writes,rows};
 }
 function componentFixture(enableAutoCheckAll=true){
- const params=new rx.Subject(),profiles=new Map(),connected=[],filtersAtConnect=[],navigated=[],confirmations=new rx.Subject(),gotoDialog=new rx.Subject(),gotos=[];let finishes=0,dialogRenders=0,gotoCloses=0,finishCloses=0;
+ const params=new rx.Subject(),profiles=new Map(),connected=[],filtersAtConnect=[],navigated=[],confirmations=new rx.Subject(),gotoDialog=new rx.Subject(),gotos=[];let finishes=0,dialogRenders=0,gotoCloses=0,finishCloses=0,gotoData;
  const controller=new AbortController();const backend={accessSignal:controller.signal,connectionStatus$:new rx.BehaviorSubject('initial'),getProfile(id){const stream=new rx.Subject();profiles.set(id,stream);return stream;}};
  const empty=()=>({allChecked:false,numberOfSessions:0,differentBooklets:0,differentBookletSpecies:0,pausedSessions:0,lockedSessions:0,bookletStateLabels:{}});
  const tsm={checked:[],getGotoReopenLimit:()=>10,testCommandGoto(selection,time,targets){gotos.push({selection,time,targets});return rx.of(true);},sessions$:new rx.BehaviorSubject([]),sessionsStats$:new rx.BehaviorSubject(empty()),checkedStats$:new rx.BehaviorSubject(empty()),commandResponses$:new rx.Subject(),checkingOptions:{enableAutoCheckAll},filterOptions:{},connect(group){connected.push(group);filtersAtConnect.push(Object.keys(this.filterOptions).filter(key=>this.filterOptions[key].selected));},disconnect(){},resetFilters(){this.filterOptions={quick:{selected:false,filter:{value:''}}};},refreshFilters(){},commandFinishEverything(){finishes++;return rx.of({commandType:'terminate',testIds:['1']});}};
  const filterDialog=new rx.Subject(),filterOpen=[];let filterCloses=0;const filterOverlay={open:(component,config)=>{filterOpen.push(config);return {afterClosed:()=>filterDialog,close:()=>{filterCloses++;}};}};
  const cts={getCustomText:()=>null};bindings.set(shared.CustomtextService,cts);
  bindings.set(token('MatDialog'),{open:()=>({afterClosed:()=>confirmations,close:()=>{finishCloses++;}})});const messages=new MessageService();
- const component=new GroupMonitorComponent({open:()=>({afterClosed:()=>gotoDialog,close:()=>{gotoCloses++;},componentRef:{changeDetectorRef:{detectChanges(){dialogRenders++;}}}})}, {params,snapshot:{}},backend,tsm,{navigateByUrl:path=>{navigated.push(path);return Promise.resolve(true);}},cts,{getAccessObject:(_,group)=>({label:group})},filterOverlay,{},{showGroup:()=>()=>{}},messages);
+ const component=new GroupMonitorComponent({open:(_component,config)=>{gotoData=config.data;return {afterClosed:()=>gotoDialog,close:()=>{gotoCloses++;},componentRef:{changeDetectorRef:{detectChanges(){dialogRenders++;}}}};}}, {params,snapshot:{}},backend,tsm,{navigateByUrl:path=>{navigated.push(path);return Promise.resolve(true);}},cts,{getAccessObject:(_,group)=>({label:group})},filterOverlay,{},{showGroup:()=>()=>{}},messages);
  component.ngOnInit();
- return {component,params,profiles,connected,filtersAtConnect,navigated,confirmations,controller,tsm,gotoDialog,gotos,filterDialog,filterOpen,get dialogRenders(){return dialogRenders;},get filterCloses(){return filterCloses;},get finishes(){return finishes;},get gotoCloses(){return gotoCloses;},get finishCloses(){return finishCloses;}};
+ return {component,params,profiles,connected,filtersAtConnect,navigated,confirmations,controller,tsm,cts,gotoDialog,gotos,filterDialog,filterOpen,get gotoData(){return gotoData;},get dialogRenders(){return dialogRenders;},get filterCloses(){return filterCloses;},get finishes(){return finishes;},get gotoCloses(){return gotoCloses;},get finishCloses(){return finishCloses;}};
 }
 const profile=(settings={},filters=[])=>({settings,filters,filtersEnabled:{}});
 
@@ -353,6 +355,74 @@ test('Goto retains the confirmed numeric identities and uses their latest adapti
  f.tsm.checked=[{...row,bookletStates:{bonus:'no'}}];f.gotoDialog.next(7);
  assert.equal(f.gotos.length,1);assert.equal(f.gotos[0].targets,f.tsm.checked);assert.equal(f.gotos[0].selection,selection);
  assert.equal(f.gotos[0].time,7);assert.equal(f.gotos[0].targets[0].data.testId,'9007199254740993');f.component.ngOnDestroy();
+});
+test('Goto inherited expiry compiles and follows the owned selection with German and English copy',()=>{
+ const template='../apps/web/src/app/native-monitor/group-monitor/time-restriction-dialog/time-restriction-dialog.component.html';
+ const parsed=parseTemplate(readFileSync(new URL(template,import.meta.url),'utf8'),template);
+ assert.equal(parsed.errors,null);
+ const f=componentFixture(),m=managerFixture().manager,values=[];
+ f.params.next({'group-name':'A'});
+ const key='gm_control_goto_inherited_timer_notice';
+ const defaultGerman='Für wieder geöffnete übergeordnete Zeitblöcke gilt die Dauer aus dem Testheft. Ihre Eingabe gilt nur für Zeitlimits direkt am Zielblock.';
+ const appEnglish='Reopened parent timers use the duration set in the test booklet. The minutes entered here apply only when the effective time limit is set directly on the destination block.';
+ const loginEnglish='A reopened parent timer uses the time limit from the booklet. Your input applies to effective time limits set directly on the destination.';
+ const {CustomtextService}=load('shared/services/customtext/customtext.service.ts');
+ let access={customTexts:{}},settings={customTexts:{}};
+ bindings.set(NativeMonitorSessionService,{access:()=>access});
+ bindings.set(token('ApplicationSettingsService'),{settings:()=>settings});
+ const localized=new CustomtextService();
+ f.cts.getCustomText=localized.getCustomText.bind(localized);
+ assert.equal(localized.getCustomText(key),defaultGerman);
+ settings={customTexts:{[key]:appEnglish}};
+ assert.equal(localized.getCustomText(key),appEnglish);
+ access={customTexts:{[key]:loginEnglish}};
+ assert.equal(localized.getCustomText(key),loginEnglish);
+ const direct={id:'DIRECT',blockId:'2',restrictions:{timeMax:{minutes:7}},children:[{id:'A',alias:'direct',label:'Direct'}]};
+ const inherited={id:'OUTER',blockId:'2',restrictions:{timeMax:{minutes:3},show:{if:'bonus',is:'yes'}},
+   children:[{id:'INNER',restrictions:{},children:[{id:'B',alias:'inherited',label:'Inherited'}]}]};
+ const overlapping={...inherited,children:[{...inherited.children[0],restrictions:{timeMax:{minutes:1}}}]};
+ const row=(testId,target,time,bonus='yes')=>({data:{testId,bookletName:'OWNED'},
+   booklet:{units:{children:[target]}},bookletStates:{bonus},timeLeft:{[target.id]:time}});
+ const directRow=row('1',direct,0), selection={element:direct};
+ f.component.currentlySelected=selection;
+ f.tsm.checked=[directRow,row('2',inherited,1)];
+ f.tsm.getGotoReopenLimit=m.getGotoReopenLimit.bind(m);
+ f.tsm.hasGotoInheritedReopens=m.hasGotoInheritedReopens.bind(m);
+ assert.equal(m.hasGotoInheritedReopens(selection,[row('2',inherited,0)]),true);
+ assert.equal(m.hasGotoInheritedReopens(selection,[row('2',inherited,0,'no')]),false);
+ const overlap=row('2',overlapping,0);
+ assert.equal(m.getGotoReopenLimit(selection,[overlap]),3);
+ assert.equal(m.hasGotoInheritedReopens(selection,[overlap]),true);
+ const directWithRoot={
+   ...row('2',direct,0),
+   booklet:{units:{id:'[0]',restrictions:{timeMax:{minutes:5}},children:[direct]}},
+   timeLeft:{DIRECT:0,'[0]':3}
+ };
+ assert.equal(m.hasGotoInheritedReopens(selection,[directWithRoot]),false);
+ directWithRoot.timeLeft['[0]']=0;
+ assert.equal(m.hasGotoInheritedReopens(selection,[directWithRoot]),true);
+ assert.equal(m.getGotoReopenLimit(selection,[directWithRoot]),7);
+ f.component.testCommandGoto();
+ const notice=f.gotoData.inheritedTimerNotice$.subscribe(value=>values.push(value));
+ assert.deepEqual(values,[null]);
+ assert.equal(f.gotoData.remainingTime,7);
+ f.tsm.checked=[directRow,row('2',inherited,0)];
+ f.tsm.sessions$.next(f.tsm.checked);
+ assert.deepEqual(values,[null,loginEnglish]);
+ f.tsm.sessions$.next(f.tsm.checked);
+ assert.deepEqual(values,[null,loginEnglish]);
+ settings={customTexts:{}};
+ access={customTexts:{}};
+ f.tsm.sessions$.next(f.tsm.checked);
+ assert.deepEqual(values,[null,loginEnglish,defaultGerman]);
+ f.tsm.checked=[directRow,row('2',inherited,0,'no')];
+ f.tsm.sessions$.next(f.tsm.checked);
+ assert.deepEqual(values,[null,loginEnglish,defaultGerman,null]);
+ f.tsm.checked=[directRow,row('3',inherited,0)];
+ f.tsm.sessions$.next(f.tsm.checked);
+ assert.deepEqual(values,[null,loginEnglish,defaultGerman,null]);
+ notice.unsubscribe();
+ f.component.ngOnDestroy();
 });
 test('Goto explains the current limit after confirmation and retains the generic message for a failed write', () => {
  const failures = [

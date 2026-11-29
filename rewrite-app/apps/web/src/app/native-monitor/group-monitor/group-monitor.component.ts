@@ -24,7 +24,7 @@ import {
 import { MatDialog, type MatDialogRef } from '@angular/material/dialog';
 import { MatSlideToggleChange } from '@angular/material/slide-toggle';
 import { MatCheckboxChange } from '@angular/material/checkbox';
-import { catchError, delay, filter, finalize, switchMap, take, takeUntil, tap } from 'rxjs/operators';
+import { catchError, delay, distinctUntilChanged, filter, finalize, map, switchMap, take, takeUntil, tap } from 'rxjs/operators';
 import type { KeyValue } from '@angular/common';
 import {
   CustomtextService, type ConnectionStatus,
@@ -353,7 +353,12 @@ export class GroupMonitorComponent implements OnInit, OnDestroy {
                 this.cts.getCustomText('gm_control_goto_unlock_blocks_confirm_text'),
             confirmbuttonlabel: 'OK',
             showcancel: true,
-            remainingTime: reopenLimit
+            remainingTime: reopenLimit,
+            inheritedTimerNotice$: this.tsm.sessions$.pipe(
+              map(() => current() && this.tsm.hasGotoInheritedReopens(selection, this.tsm.checked) ?
+                this.cts.getCustomText('gm_control_goto_inherited_timer_notice') : null),
+              distinctUntilChanged()
+            )
           }
         }
       )) :

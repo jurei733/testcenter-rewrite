@@ -3,16 +3,18 @@ import {
 } from '../group-monitor.interfaces';
 import type { UnitDef } from '../../shared/interfaces/booklet.interfaces';
 
+type BlockDestination = {unit: UnitDef; timer: Testlet | null; parent: Testlet};
+
 export class BookletUtil {
   private static getFirstUnit(
     testlet: Testlet,
     ignoreTestlet: (testlet: Testlet) => boolean,
     inheritedTimer: Testlet | null = null
-  ): {unit: UnitDef; timer: Testlet | null} | null {
+  ): BlockDestination | null {
     if (ignoreTestlet(testlet)) return null;
     const timer = inheritedTimer ?? (testlet.restrictions.timeMax?.minutes ? testlet : null);
     for (const child of testlet.children) {
-      if (isUnit(child)) return {unit: child, timer};
+      if (isUnit(child)) return {unit: child, timer, parent: testlet};
       const destination = this.getFirstUnit(child, ignoreTestlet, timer);
       if (destination) return destination;
     }
@@ -23,7 +25,7 @@ export class BookletUtil {
     blockId: string,
     booklet: Booklet,
     ignoreTestlet: (testlet: Testlet) => boolean = () => false
-  ): {unit: UnitDef; timer: Testlet | null} | null {
+  ): BlockDestination | null {
     for (let i = 0; i < booklet.units.children.length; i++) {
       const child = booklet.units.children[i];
       if (!isUnit(child) && (child.blockId === blockId)) {

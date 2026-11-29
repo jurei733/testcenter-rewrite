@@ -27,7 +27,7 @@ import { BookletUtil } from '../booklet/booklet.util';
 import { GROUP_MONITOR_CONFIG } from '../group-monitor.config';
 import type { TestSessionByDataTestId } from './test-session-manager.interfaces';
 
-type GotoDestination = {testId: string; alias: string; reopenLimit: number | null};
+type GotoDestination = {testId: string; alias: string; reopenLimit: number | null; restoresAuthoredTime: boolean};
 
 export class GotoTimeLimitChangedError extends Error {
   constructor(readonly maxMinutes: number) {
@@ -331,6 +331,11 @@ export class TestSessionManager {
     return TestSessionManager.reopenLimit(TestSessionManager.gotoDestinations(targets, selection));
   }
 
+  hasGotoInheritedReopens(selection: Selected, targets: TestSession[]): boolean {
+    return TestSessionManager.gotoDestinations(targets, selection)
+      .some(destination => destination.restoresAuthoredTime);
+  }
+
   testCommandGoto(selection: Selected, newTimeLeft: number | undefined, targets: TestSession[] = this.checked): Observable<true> {
     const destinations = TestSessionManager.gotoDestinations(targets, selection);
     const group = this.groupName;
@@ -581,7 +586,15 @@ export class TestSessionManager {
       const remaining = timer ? session.timeLeft?.[timer.id] : undefined;
       const reopenLimit = typeof remaining === 'number' && remaining <= 0 ?
         timer?.restrictions.timeMax?.minutes ?? null : null;
-      destinations.push({testId: session.data.testId, alias: destination.unit.alias, reopenLimit});
+      const root = session.booklet.units;
+      // The server's clock starts at the authored root. Keep the existing dialog limit for commands.
+      const effectiveTimer = root.restrictions?.timeMax?.minutes ? root : timer;
+      const effectiveRemaining = effectiveTimer ? session.timeLeft?.[effectiveTimer.id] : undefined;
+      const restoresAuthoredTime = effectiveTimer !== destination.parent &&
+        typeof effectiveRemaining === 'number' && effectiveRemaining <= 0;
+      destinations.push({
+        testId: session.data.testId, alias: destination.unit.alias, reopenLimit, restoresAuthoredTime
+      });
     }
     return destinations;
   }
