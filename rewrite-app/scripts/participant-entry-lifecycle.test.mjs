@@ -498,3 +498,135 @@ test('removing the starter cannot resurrect its scroll control through queued ca
   assert.equal(host.starterScrollObserver.targets.size,0);
   notify([{target:current,isIntersecting:false}]);assert.equal(host.showStarterScrollButton(),false);
 });
+
+function nativeStarterMethod(component, name) {
+  const relative = '../apps/web/src/app/native-participant/' + component + '.component.ts';
+  const source = readFileSync(new URL(relative, import.meta.url), 'utf8');
+  const ast = ts.createSourceFile(relative, source, ts.ScriptTarget.ES2022, true);
+  const type = ast.statements.find(ts.isClassDeclaration);
+  const method = type.members.find(node => ts.isMethodDeclaration(node) && node.name.getText(ast) === name);
+  assert.ok(method, 'Production ' + name + ' method must exist');
+  const {outputText} = ts.transpileModule(`class Host { ${method.getText(ast)} }; return Host.prototype.${name};`, {
+    compilerOptions: {target:ts.ScriptTarget.ES2022, module:ts.ModuleKind.None}
+  });
+  return new Function('document','afterNextRender','KeyboardEvent',outputText);
+}
+
+test('native run keyboard return passes focus only from the active participant navigation', () => {
+  class TestKeyboardEvent {
+    constructor(key, properties = {}) {
+      this.key = key;
+      Object.assign(this, properties);
+    }
+  }
+  const method = nativeStarterMethod('native-run-host','returnToStarterWithFocus')(undefined, undefined, TestKeyboardEvent);
+  const access = new AbortController();
+  const calls = [];
+  const host = {
+    view:new AbortController(), ownedContext:{current:true},
+    session:{access:()=>({claims:{test:[{}]}}),accessSignal:access.signal},
+    router:{navigate:(...args)=>calls.push(args)}
+  };
+  let prevented = 0;
+  const event = new TestKeyboardEvent('Enter',{preventDefault:()=>prevented++});
+  method.call(host,new TestKeyboardEvent('Enter',{metaKey:true,preventDefault:()=>prevented++}));
+  method.call(host,new TestKeyboardEvent('Tab',{preventDefault:()=>prevented++}));
+  assert.deepEqual(calls,[]);
+  method.call(host,event);
+  assert.deepEqual(calls,[[['/native-start'],{info:{starterHomeFocusOwner:access.signal}}]]);
+  assert.equal(prevented,1);
+  access.abort();
+  method.call(host,event);
+  assert.equal(calls.length,1);
+  assert.equal(prevented,1);
+});
+
+test('native Starter restores the home link only after an owned keyboard return without newer focus', () => {
+  const body = {};
+  const document = {body,activeElement:body,hasFocus:()=>true};
+  const pending = [];
+  const method = nativeStarterMethod('native-participant-entry','restoreStarterHomeFocus')(document, callback=>pending.push(callback));
+  const current = new AbortController(), retired = new AbortController(), view = new AbortController();
+  const calls = [];
+  const host = {
+    view, session:{access:()=>({claims:{test:[{}]}}),accessSignal:current.signal},
+    explicitLogin:false, showCode:false, missingRoute:null,
+    starterHome:()=>({nativeElement:{focus:options=>calls.push(options)}})
+  };
+  const request = {starterHomeFocusOwner:current.signal};
+  method.call(host,undefined);
+  method.call(host,current.signal);
+  assert.deepEqual(pending,[]);
+  method.call(host,request);
+  assert.deepEqual(calls,[]);
+  pending.shift()();
+  assert.deepEqual(calls,[{preventScroll:true}]);
+
+  const suppress = (info, beforeRender, afterRender) => {
+    method.call(host,info);
+    beforeRender();
+    pending.shift()();
+    assert.equal(calls.length,1);
+    afterRender?.();
+  };
+  suppress({starterHomeFocusOwner:retired.signal},()=>{});
+  suppress(request,()=>{document.activeElement={};},()=>{document.activeElement=body;});
+  suppress(request,()=>{host.session.access=()=>null;},()=>{host.session.access=()=>({claims:{test:[{}]}});});
+  suppress(request,()=>{host.explicitLogin=true;},()=>{host.explicitLogin=false;});
+  suppress(request,()=>{view.abort();});
+});
+
+test('native confirmed leave preserves keyboard intent through the replacement Starter navigation', async () => {
+  const relative = '../apps/web/src/app/native-participant/test-controller/services/test-controller.service.ts';
+  const source = readFileSync(new URL(relative, import.meta.url), 'utf8');
+  const ast = ts.createSourceFile(relative, source, ts.ScriptTarget.ES2022, true);
+  const type = ast.statements.find(node => ts.isClassDeclaration(node) && node.name?.text === 'TestControllerService');
+  const methods = ['terminateTest','terminateConfirmedLeave'].map(name=>{
+    const method = type.members.find(node=>ts.isMethodDeclaration(node)&&node.name.getText(ast)===name);
+    assert.ok(method);
+    return method.getText(ast);
+  });
+  const {outputText} = ts.transpileModule(`class Host { ${methods.join('\n')} }; return Host;`, {
+    compilerOptions: {target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.None}
+  });
+  const Host = new Function('lastValueFrom','UnitNavigationTarget',outputText)(async value=>value,{PAUSE:'PAUSE'});
+  const fixture = info => {
+    const host = new Host();
+    const navigations = [];
+    const firstDrain = Promise.withResolvers();
+    let state = 'RUNNING';
+    let drains = 0;
+    let currentInfo = info;
+    Object.assign(host,{
+      router:{
+        getCurrentNavigation:()=>({extras:{info:currentInfo}}),
+        navigate:(...args)=>{navigations.push(args);return Promise.resolve(true);}
+      },
+      state$:{getValue:()=>state,next:value=>{state=value;}},
+      canDeactivateUnit:()=>true,
+      closeAllBuffers:()=>drains++===0?firstDrain.promise:Promise.resolve(),
+      booklet:{config:{lock_test_on_termination:'OFF'}},
+      cts:{restoreDefault(){}}
+    });
+    return {host,navigations,replaceInfo:value=>{currentInfo=value;},release:firstDrain.resolve};
+  };
+  const info = {starterHomeFocusOwner:new AbortController().signal};
+  const keyboard = fixture(info);
+  const leaving = keyboard.host.terminateConfirmedLeave();
+  keyboard.replaceInfo(undefined);
+  keyboard.release();
+  await leaving;
+  assert.deepEqual(keyboard.navigations,[[['/r/starter'],{state:{force:true},info}]]);
+
+  const other = fixture({unrelated:'different navigation intent'});
+  const pointerLeave = other.host.terminateConfirmedLeave();
+  other.release();
+  await pointerLeave;
+  assert.deepEqual(other.navigations,[[['/r/starter'],{state:{force:true}}]]);
+
+  const remote = fixture(info);
+  const terminating = remote.host.terminateTest('remote',true);
+  remote.release();
+  await terminating;
+  assert.deepEqual(remote.navigations,[[['/r/starter'],{state:{force:true}}]]);
+});

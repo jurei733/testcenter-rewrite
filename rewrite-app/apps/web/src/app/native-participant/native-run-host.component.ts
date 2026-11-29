@@ -19,7 +19,7 @@ import {NativeBackgroundService} from './native-background.service';
  template:`<app-original-overlay-styles />
  @if(!header?.isHeaderHidden){<header><mat-toolbar data-cy="header"><div class="side"></div><div class="center">@if(header?.title){<h1>{{header?.title}}</h1>}</div><div class="side logo"><ng-container [ngTemplateOutlet]="logo" /></div></mat-toolbar></header>}
  @else{<div class="logo standalone-logo"><ng-container [ngTemplateOutlet]="logo" /></div>}
- <ng-template #logo><a [routerLink]="['/native-start']" aria-label="Gehe zur Startseite"><img [src]="settings.assetUrl('logo',settings.settings().mainLogo)" data-cy="logo" alt="Logo der Anwendung" matTooltip="Zur Startseite" /></a></ng-template>
+ <ng-template #logo><a [routerLink]="['/native-start']" (keydown.enter)="returnToStarterWithFocus($event)" aria-label="Gehe zur Startseite"><img [src]="settings.assetUrl('logo',settings.settings().mainLogo)" data-cy="logo" alt="Logo der Anwendung" matTooltip="Zur Startseite" /></a></ng-template>
  @if(problem()){<p role="alert">{{problem()}}</p>}
  @if(session.restoring()){<p role="status">Sitzung wird geprüft …</p>}
  @if(!session.restoring()&&!session.access()){<button matButton="filled" (click)="back()">Anmelden</button>}
@@ -44,5 +44,14 @@ export class NativeRunHostComponent implements AfterViewInit {
  get header(){const ctx=this.runtime.active();return ctx?.current?ctx.injector.get(HeaderService):null;}
  ngAfterViewInit(){this.ready.set(true);}
  ngOnDestroy(){this.view.abort();this.ownedContext?.destroy();}
+ returnToStarterWithFocus(event: Event): void {
+  if (!(event instanceof KeyboardEvent) || event.key !== 'Enter' || event.defaultPrevented ||
+      event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
+      !this.ownedContext?.current || this.view.signal.aborted || !this.session.access()) return;
+  const owner = this.session.accessSignal;
+  if (owner.aborted) return;
+  event.preventDefault();
+  void this.router.navigate(['/native-start'], {info:{starterHomeFocusOwner:owner}});
+ }
  back(){void this.router.navigate(['/native-start']);}
 }

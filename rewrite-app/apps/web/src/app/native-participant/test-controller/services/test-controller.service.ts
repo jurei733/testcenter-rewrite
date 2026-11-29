@@ -767,7 +767,9 @@ export class TestControllerService {
     };
   }
 
-  async terminateTest(logEntryKey: string, force: boolean, lockTest: boolean = false): Promise<boolean> {
+  async terminateTest(
+    logEntryKey: string, force: boolean, lockTest: boolean = false, starterFocusInfo?: unknown
+  ): Promise<boolean> {
     if (this.state$.getValue() === 'TERMINATED') return true; // sometimes terminateTest get called two times
 
     const navigationSuccessful = await lastValueFrom(this.canDeactivateUnit('/r/starter', force));
@@ -781,7 +783,10 @@ export class TestControllerService {
       await lastValueFrom(this.bs.lockTest(this.testId, Date.now(), logEntryKey));
     }
 
-    return this.router.navigate(['/r/starter'], { state: { force: force } });
+    return this.router.navigate(['/r/starter'], {
+      state: { force: force },
+      ...(starterFocusInfo === undefined ? {} : { info: starterFocusInfo })
+    });
   }
 
   async executeGotoCommand(params: string[], commandId?: string): Promise<boolean> {
@@ -1437,9 +1442,13 @@ export class TestControllerService {
 
   // Terminates the test as a consequence of the user confirming they want to leave/end it.
   private async terminateConfirmedLeave(): Promise<void> {
+    const leaveInfo = this.router.getCurrentNavigation()?.extras.info;
+    // Termination replaces the guard's pending navigation with its own Starter navigation.
+    const starterFocusInfo = leaveInfo && typeof leaveInfo === 'object' && 'starterHomeFocusOwner' in leaveInfo
+      ? leaveInfo : undefined;
     await this.closeAllBuffers(`setUnitNavigationRequest(${UnitNavigationTarget.PAUSE} NEXT`);
     await this.terminateTest(
-      'BOOKLETLOCKEDbyTESTEE', true, this.booklet?.config.lock_test_on_termination === 'ON'
+      'BOOKLETLOCKEDbyTESTEE', true, this.booklet?.config.lock_test_on_termination === 'ON', starterFocusInfo
     );
     this.cts.restoreDefault(false);
   }

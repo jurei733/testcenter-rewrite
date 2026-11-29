@@ -1,7 +1,7 @@
 import type {OriginalAccessSet} from '@testcenter-rewrite-app/contracts/original-session';
 import {NativeThemeContext} from '../native-theme-context.service';
 import {NativeAssetContext} from '../native-asset-context.service';
-import {Component,effect,inject,signal,untracked} from '@angular/core';
+import {afterNextRender,Component,effect,inject,signal,untracked,viewChild,type ElementRef} from '@angular/core';
 import {FormsModule} from '@angular/forms';
 import {ActivatedRoute,Router,RouterLink} from '@angular/router';
 import {MatToolbar} from '@angular/material/toolbar';
@@ -53,7 +53,7 @@ function isEmptyStarter(access:OriginalAccessSet|null):boolean {
     }
   }
  `,
- template:`<app-original-overlay-styles /><header><mat-toolbar data-cy="header"><div class="side">@if(!session.busy()&&!explicitLogin&&!showCode){@if(session.access();as access){<app-native-account-menu [access]="access" (logout)="logout()" />}}</div><div class="center">@if(publicHeader.title();as title){<h1>{{title}}</h1>}</div><div class="side logo"><a [routerLink]="logoDestination" aria-label="Gehe zur Startseite" (click)="logoClick()"><img [src]="settings.assetUrl('logo',settings.settings().mainLogo)" data-cy="logo" alt="Logo der Anwendung" matTooltip="Zur Startseite" matTooltipClass="original-application-logo-tooltip" /></a></div></mat-toolbar></header>
+ template:`<app-original-overlay-styles /><header><mat-toolbar data-cy="header"><div class="side">@if(!session.busy()&&!explicitLogin&&!showCode){@if(session.access();as access){<app-native-account-menu [access]="access" (logout)="logout()" />}}</div><div class="center">@if(publicHeader.title();as title){<h1>{{title}}</h1>}</div><div class="side logo"><a #starterHome [routerLink]="logoDestination" aria-label="Gehe zur Startseite" (click)="logoClick()"><img [src]="settings.assetUrl('logo',settings.settings().mainLogo)" data-cy="logo" alt="Logo der Anwendung" matTooltip="Zur Startseite" matTooltipClass="original-application-logo-tooltip" /></a></div></mat-toolbar></header>
  @if(problem()){<p class="native-error" role="alert">{{problem()}}</p>}
  @if(missingRoute!==null){
   <main class="missing-route">
@@ -82,7 +82,8 @@ export class NativeParticipantEntryComponent {
  private readonly cts=inject(CustomtextService);private readonly router=inject(Router);private readonly dialog=inject(MatDialog);
  private readonly activeRoute=inject(ActivatedRoute);
  private readonly route=this.activeRoute.snapshot;
- private readonly starterLoginScope=this.router.getCurrentNavigation()?.extras.info;
+ private readonly starterNavigationInfo=this.router.getCurrentNavigation()?.extras.info;
+ private readonly starterHome = viewChild<ElementRef<HTMLAnchorElement>>('starterHome');
  readonly directLoginName=this.route?.data.directLogin===true?this.route.queryParamMap.get('name'):null;
  readonly explicitLogin=this.route?.data.explicitLogin===true;
  readonly missingRoute=this.route?.data.notFound===true?this.route.queryParamMap.get('path')??'':null;
@@ -120,8 +121,20 @@ export class NativeParticipantEntryComponent {
     }
    });
   });
+  this.restoreStarterHomeFocus(this.starterNavigationInfo);
   if(this.directLoginName)void this.openDirectLogin(this.directLoginName);
   else if(this.missingRoute===null&&!this.explicitLogin&&this.session.access()&&!this.showCode)void this.refreshStarter();
+ }
+ private restoreStarterHomeFocus(info: unknown): void {
+  if (!info || typeof info !== 'object' || !('starterHomeFocusOwner' in info)) return;
+  const owner = info.starterHomeFocusOwner;
+  afterNextRender(() => {
+   const scope = this.session.accessSignal;
+   if (owner !== scope || scope.aborted || this.view.signal.aborted ||
+       !this.session.access()?.claims.test?.length || this.explicitLogin || this.showCode ||
+       this.missingRoute !== null || !document.hasFocus() || document.activeElement !== document.body) return;
+   this.starterHome()?.nativeElement.focus({preventScroll:true});
+  });
  }
  private updatePublicHeader(access:OriginalAccessSet|null){
   if(this.view.signal.aborted)return;
@@ -131,7 +144,7 @@ export class NativeParticipantEntryComponent {
   const loginTitle=!this.directLoginName&&(!access||(this.showCode&&this.publicHeader.title()==='Anmelden'));
   const emptyStarter=!this.directLoginName&&isEmptyStarter(access);
   const keepsLoginTitle=emptyStarter&&
-   (this.entryTabSubtitle?.value==='Anmelden'||this.starterLoginScope===this.session.accessSignal);
+   (this.entryTabSubtitle?.value==='Anmelden'||this.starterNavigationInfo===this.session.accessSignal);
   const subtitle=loginTitle||keepsLoginTitle?'Anmelden':emptyStarter?'':undefined;
   if(this.entryTabSubtitle?.value!==subtitle){
    this.entryTabSubtitle?.release();
