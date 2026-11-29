@@ -21,8 +21,17 @@ export class MainDataService implements OnDestroy {
  }
  readonly appConfig={fileServiceUri:'',veronaPlayerApiVersionMin:2,veronaPlayerApiVersionMax:6,iqbStandardResponseTypeMin:1,iqbStandardResponseTypeMax:5};
  // Switching focus to the Verona iframe can blur the window while the document remains focused.
- private readonly updateWindowFocus = () => this.appWindowHasFocus$.next(document.hasFocus());
- constructor(){window.addEventListener('focus',this.updateWindowFocus);window.addEventListener('blur',this.updateWindowFocus);if(this.ownerScope.aborted)this.retire();else this.ownerScope.addEventListener('abort',this.retire,{once:true});}
+ // A tab can also change visibility without notifying the parent window, for example while the Player owns focus.
+ private readonly updateFocus = (event: Event) => this.appWindowHasFocus$.next(
+  event.type === 'visibilitychange' ? !document.hidden : document.hasFocus()
+ );
+ constructor() {
+  window.addEventListener('focus', this.updateFocus);
+  window.addEventListener('blur', this.updateFocus);
+  document.addEventListener('visibilitychange', this.updateFocus);
+  if (this.ownerScope.aborted) this.retire();
+  else this.ownerScope.addEventListener('abort', this.retire, {once:true});
+ }
  getAuthData(){return this.http.isCurrent&&!this.ownerScope.aborted?this.session.access() as unknown as AuthData|null:null;}
  get isFullScreen(){
   const fullscreenDocument=document as Document & {webkitFullscreenElement?: Element | null};
@@ -33,6 +42,17 @@ export class MainDataService implements OnDestroy {
  reloadPage(_clearCache=true){if(this.http.isCurrent&&!this.ownerScope.aborted)window.location.reload();}
  clearErrorBuffer(){this.appError$.next(null);}
  private retired=false;
- private retire=()=>{if(this.retired)return;this.retired=true;window.removeEventListener('focus',this.updateWindowFocus);window.removeEventListener('blur',this.updateWindowFocus);this.appError$.next(null);this.appSubTitle$.next('');this.appError$.complete();this.appWindowHasFocus$.complete();this.appSubTitle$.complete();};
+ private retire = () => {
+  if (this.retired) return;
+  this.retired = true;
+  window.removeEventListener('focus', this.updateFocus);
+  window.removeEventListener('blur', this.updateFocus);
+  document.removeEventListener('visibilitychange', this.updateFocus);
+  this.appError$.next(null);
+  this.appSubTitle$.next('');
+  this.appError$.complete();
+  this.appWindowHasFocus$.complete();
+  this.appSubTitle$.complete();
+ };
  ngOnDestroy(){this.ownerScope.removeEventListener('abort',this.retire);this.retire();}
 }

@@ -102,7 +102,7 @@ test('native custom text reset clears existing unknown-key subscribers and retir
 });
 const settle=()=>new Promise(done=>setImmediate(done));globalThis.window={};globalThis.location={origin:'https://native.invalid'};
 function session(){let scope=new AbortController(),token='actor-A';const value={access:()=>token?{token}:null,get accessSignal(){return scope.signal;},clear(){scope.abort();scope=new AbortController();token=null;},replace(){scope.abort();scope=new AbortController();token='actor-B';}};bindings.set(Session,value);bindings.set(tokens.NATIVE_RUN_TEST_ID,'1');return value;}
-test('the actual native MainDataService preserves document focus when the Verona iframe blurs its parent window', t => {
+test('native MainDataService separates Verona iframe focus from document visibility and retires both listeners', t => {
  const window = new EventTarget();
  const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
  const previousDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
@@ -111,13 +111,19 @@ test('the actual native MainDataService preserves document focus when the Verona
  const owner = new AbortController();
  let documentFocused = true;
  let focusSamples = 0;
- Object.defineProperty(globalThis, 'window', {configurable:true, value:window});
- Object.defineProperty(globalThis, 'document', {configurable:true, value:{
-  hasFocus() {
-   focusSamples++;
-   return documentFocused;
-  }
+ let documentHidden = false;
+ let visibilitySamples = 0;
+ const document = new EventTarget();
+ document.hasFocus = () => {
+  focusSamples++;
+  return documentFocused;
+ };
+ Object.defineProperty(document, 'hidden', {get() {
+  visibilitySamples++;
+  return documentHidden;
  }});
+ Object.defineProperty(globalThis, 'window', {configurable:true, value:window});
+ Object.defineProperty(globalThis, 'document', {configurable:true, value:document});
  bindings.set(NativeHttpClient, {accessSignal:owner.signal});
  const {MainDataService} = load('shared/services/maindata/maindata.service.ts');
  const service = new MainDataService();
@@ -149,13 +155,25 @@ test('the actual native MainDataService preserves document focus when the Verona
  window.dispatchEvent(new Event('focus'));
  assert.deepEqual(values, [true, true, false, true]);
 
+ // With the iframe still active, the top-level browser emits only visibility changes.
+ documentFocused = false;
+ documentHidden = true;
+ document.dispatchEvent(new Event('visibilitychange'));
+ assert.deepEqual(values, [true, true, false, true, false]);
+
+ documentFocused = true;
+ documentHidden = false;
+ document.dispatchEvent(new Event('visibilitychange'));
+ assert.deepEqual(values, [true, true, false, true, false, true]);
+
  owner.abort();
  assert.equal(completed, true);
- const samplesAtRetirement = focusSamples;
+ const samplesAtRetirement = [focusSamples, visibilitySamples];
  window.dispatchEvent(new Event('blur'));
  window.dispatchEvent(new Event('focus'));
- assert.equal(focusSamples, samplesAtRetirement);
- assert.deepEqual(values, [true, true, false, true]);
+ document.dispatchEvent(new Event('visibilitychange'));
+ assert.deepEqual([focusSamples, visibilitySamples], samplesAtRetirement);
+ assert.deepEqual(values, [true, true, false, true, false, true]);
 });
 test('native HTTP sends only the captured AuthToken and rejects foreign, canonical and other-test paths',async()=>{
  const owner=session(),client=new NativeHttpClient(),requests=[];globalThis.fetch=async(url,options)=>{requests.push({url:String(url),options});return new Response('');};
