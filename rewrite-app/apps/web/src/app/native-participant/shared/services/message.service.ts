@@ -52,6 +52,7 @@ export class MessageService {
   showInfoDialog(dialogData: DialogData): Observable<boolean> {
     return this.dialog.open(InfoDialogComponent, {
       data: dialogData,
+      panelClass: 'original-participant-confirmation-dialog',
       autoFocus: 'dialog'
     }).afterClosed();
   }
