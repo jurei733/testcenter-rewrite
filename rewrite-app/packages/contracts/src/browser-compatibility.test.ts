@@ -23,22 +23,27 @@ const referenceSupportedBrowsers = [
 
 test("current Original Testcenter browser support list remains byte-pinned", () => {
   assert.deepEqual(originalTestcenterSupportedBrowsers, [
-    "chrome 151",
-    "chrome 150",
-    "edge 151",
-    "edge 150",
-    "firefox 154",
-    "firefox 153",
+    "chrome 154",
+    "chrome 153",
+    "edge 154",
+    "edge 153",
+    "firefox 157",
+    "firefox 156",
     "firefox 140",
+    "ios_saf 27.0",
     "ios_saf 26.6",
-    "ios_saf 26.5",
-    "safari 26.6",
-    "safari 26.5"
+    "safari 27",
+    "safari 26.6"
   ]);
 });
 
-test("current Original browser thresholds retain Firefox ESR and advance Safari", () => {
+test("current Original browser thresholds are inclusive and retain Firefox ESR", () => {
+  const chromium = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko)";
   const expectations = [
+    [`${chromium} Chrome/152.0.0.0 Safari/537.36`, false],
+    [`${chromium} Chrome/153.0.0.0 Safari/537.36`, true],
+    [`${chromium} Chrome/152.0.0.0 Safari/537.36 Edg/152.0.0.0`, false],
+    [`${chromium} Chrome/153.0.0.0 Safari/537.36 Edg/153.0.0.0`, true],
     [
       "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0",
       true
@@ -48,12 +53,20 @@ test("current Original browser thresholds retain Firefox ESR and advance Safari"
       false
     ],
     [
-      "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.5 Safari/605.1.15",
+      "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.6 Safari/605.1.15",
       true
     ],
     [
-      "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.4 Safari/605.1.15",
+      "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.5 Safari/605.1.15",
       false
+    ],
+    [
+      "Mozilla/5.0 (iPhone; CPU iPhone OS 26_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.5 Mobile/15E148 Safari/604.1",
+      false
+    ],
+    [
+      "Mozilla/5.0 (iPhone; CPU iPhone OS 26_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.6 Mobile/15E148 Safari/604.1",
+      true
     ]
   ] as const;
 
