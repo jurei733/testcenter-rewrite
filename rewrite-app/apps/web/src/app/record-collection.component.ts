@@ -52,6 +52,14 @@ export type RecordCollectionItem = {
   selector: "app-record-collection",
   standalone: true,
   imports: [CommonModule],
+  styles: [`
+    @media (max-width: 720px) {
+      :host(.participant-unit-matrix) .record-card-actions {
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+    }
+  `],
   template: `
     <article class="card">
       <h3>{{ title }}</h3>

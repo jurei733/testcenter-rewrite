@@ -41,7 +41,10 @@ import { RewriteAppRuntimeService } from "./rewrite-app-runtime.service";
 import { RewriteAppOperatorAccessService } from "./rewrite-app-operator-access.service";
 import { RewriteAppUiStateService } from "./rewrite-app-ui-state.service";
 import { RewriteAppViewStateService } from "./rewrite-app-view-state.service";
-import { RewriteAppWorkspaceService } from "./rewrite-app-workspace.service";
+import {
+  RewriteAppWorkspaceService,
+  normalizeStudyMonitorMatrixVisibleLimit
+} from "./rewrite-app-workspace.service";
 import { ConfirmationDialogService } from "./confirmation-dialog.service";
 import { RewriteAppShellRequestService } from "./rewrite-app-shell-request.service";
 import { InterfaceModeService } from "./interface-mode.service";
@@ -254,13 +257,9 @@ export class WorkspaceViewFacade {
       .toLowerCase();
     const statusFilter = this.workspace.studyMonitorMatrixStatusFilter.trim();
     const answerFilter = this.workspace.studyMonitorMatrixAnswerFilter.trim();
-    const limitValue = Number.parseInt(
-      this.workspace.studyMonitorMatrixLimit,
-      10
+    const visibleLimit = normalizeStudyMonitorMatrixVisibleLimit(
+      this.workspace.studyMonitorMatrixLimit
     );
-    const visibleLimit = Number.isFinite(limitValue)
-      ? Math.max(1, Math.min(limitValue, 200))
-      : 25;
     const filteredRows = matrix.rows.filter(row => {
       if (
         loginFilter &&

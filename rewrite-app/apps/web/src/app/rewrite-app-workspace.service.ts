@@ -39,6 +39,11 @@ import {
   createWorkspaceAction
 } from "./rewrite-app-shell.workspace-actions";
 
+export function normalizeStudyMonitorMatrixVisibleLimit(value: string): number {
+  const limit = Number.parseInt(value, 10);
+  return Number.isFinite(limit) ? Math.max(1, Math.min(limit, 200)) : 25;
+}
+
 @Injectable({ providedIn: "root" })
 export class RewriteAppWorkspaceService {
   private readonly api = inject(RewriteAppApiService);
@@ -560,7 +565,8 @@ export class RewriteAppWorkspaceService {
     const exportPath = this.getStudyMonitorParticipantMatrixPath(
       tenantKey,
       workspaceKey,
-      productionApiRoutes.workspace.exportStudyMonitorParticipantMatrixCsv
+      productionApiRoutes.workspace.exportStudyMonitorParticipantMatrixCsv,
+      normalizeStudyMonitorMatrixVisibleLimit(this.workspaceState.studyMonitorMatrixLimit)
     );
     const csv = await this.requestState.request<string>(
       "Study Monitor Participant Matrix CSV Export",
@@ -654,7 +660,8 @@ export class RewriteAppWorkspaceService {
   private getStudyMonitorParticipantMatrixPath(
     tenantKey: string,
     workspaceKey: string,
-    route: string = productionApiRoutes.workspace.getStudyMonitorParticipantMatrix
+    route: string = productionApiRoutes.workspace.getStudyMonitorParticipantMatrix,
+    limit = 200
   ): string {
     const path = resolveRoutePath(route, {
       tenantKey,
@@ -668,7 +675,7 @@ export class RewriteAppWorkspaceService {
       ["unitKey", this.workspaceState.studyMonitorMatrixUnitFilter],
       ["testRunStatus", this.workspaceState.studyMonitorMatrixStatusFilter],
       ["answerState", this.workspaceState.studyMonitorMatrixAnswerFilter],
-      ["limit", "200"]
+      ["limit", String(limit)]
     ];
     for (const [key, value] of matrixFilters) {
       const trimmedValue = value.trim();

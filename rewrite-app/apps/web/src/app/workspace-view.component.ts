@@ -280,6 +280,7 @@ import { WorkspaceViewFacade } from "./workspace-view.facade";
       </article>
 
       <app-record-collection
+        class="participant-unit-matrix"
         title="Participant Unit Matrix"
         subtitle="Participant-by-unit operator read model with session, run, answer, and review status."
         [items]="view.studyMonitorParticipantMatrixItems"
