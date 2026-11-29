@@ -59,6 +59,7 @@ import {createOriginalUnitPort} from './original-unit.js';
 import {assertOriginalUnitParent, assertOriginalUnitRecord, originalUnitRecordKey} from './original-unit-record.js';
 import {type AttachmentFileChange, type OriginalAttachmentMutation} from './original-attachment-response.js';
 import {attachmentStorageId} from './attachment-storage-id.js';
+import {attachmentGroupKeys} from './attachment-group-scope.js';
 export {formatOriginalUnitReadJson} from './original-unit.js';
 export type {OriginalUnitPort,OriginalUnitRead} from './original-unit.js';
 export {readOriginalUnitCollection,readOriginalUnitAttachmentCollection,mutateOriginalUnitCollection,mutateOriginalAttachmentCollection,invalidateOriginalUnitCollection} from './original-unit-collections.js';
@@ -25610,13 +25611,7 @@ export const createFirstSliceServices = (
       groupKeys:
         fullScopeAssignments.length > 0
           ? null
-          : [
-              ...new Set(
-                groupScopeAssignments.flatMap(roleAssignment =>
-                  roleAssignment.groupKey ? [roleAssignment.groupKey] : []
-                )
-              )
-            ].sort()
+          : attachmentGroupKeys(groupScopeAssignments, input.write)
     };
   };
 
