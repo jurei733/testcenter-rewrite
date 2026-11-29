@@ -21,8 +21,9 @@ export const resolveSystemCheckCustomText = (
   globalCustomTexts: Readonly<Record<string, string>> | null | undefined,
   checkCustomTexts: Readonly<Record<string, string>> | null | undefined,
   key: SystemCheckPresentationTextKey,
-  fallback: string
+  fallback: string,
+  sessionCustomTexts?: Readonly<Record<string, string>>
 ): string => (
-  checkCustomTexts?.[key] ?? globalCustomTexts?.[key] ??
+  checkCustomTexts?.[key] ?? sessionCustomTexts?.[key] ?? globalCustomTexts?.[key] ??
   (key === "login_pagesNaviPrompt" ? originalParticipantCustomTextDefaults[key] : originalSystemCheckCustomTextDefaults[key])
 ) || fallback;

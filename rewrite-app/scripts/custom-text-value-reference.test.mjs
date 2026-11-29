@@ -112,6 +112,56 @@ for (const key of [...Object.keys(systemDefaults), "login_pagesNaviPrompt"]) for
   assert.equal(view.customText(key, "Template fallback"), expected);
 });
 
+test("native Systemcheck gives current Testtakers texts priority over global and below check texts", async () => {
+  const key = "syscheck_questionsintro";
+  const texts = value => ({ [key]: value });
+  const global = texts("Global");
+  const binding = { authenticated: true, token: "current" };
+  for (const [roster, check] of [
+    [texts("Gruppe Ω"), {}],
+    [texts("Gruppe Ω"), texts("Systemcheck")],
+    [texts("Gruppe Ω"), texts("")],
+    [texts(""), {}]
+  ]) {
+    const service = new exports.ReferenceService();
+    new exports.ReferenceConfig(service).setCustomTexts(global);
+    service.addCustomTexts(roster);
+    service.addCustomTexts(check);
+    const view = Object.assign(new systemExports.ActualSystemCheck(), {
+      nativeBinding: binding,
+      native: { current: actor => actor === binding, session: { access: () => ({ token: binding.token, customTexts: roster }) } },
+      applicationSettings: { settings: () => ({ customTexts: global }) },
+      systemCheck: { customTexts: check }
+    });
+    const expected = await firstValueFrom(new exports.ReferencePipe(service).transform("Template fallback", key));
+    assert.equal(view.customText(key, "Template fallback"), expected);
+  }
+});
+
+test("native Systemcheck reads refreshed current texts and ignores other or retired sessions", () => {
+  const key = "syscheck_intro";
+  const binding = { authenticated: true, token: "current" };
+  let current = true;
+  let access = { token: binding.token, customTexts: { [key]: "Original actor" } };
+  const view = Object.assign(new systemExports.ActualSystemCheck(), {
+    nativeBinding: binding,
+    native: { current: () => current, session: { access: () => access } },
+    applicationSettings: { settings: () => ({ customTexts: { [key]: "Global" } }) },
+    systemCheck: { customTexts: {} }
+  });
+  assert.equal(view.customText(key, "Template fallback"), "Original actor");
+  access = { ...access, customTexts: { [key]: "Refreshed current actor" } };
+  assert.equal(view.customText(key, "Template fallback"), "Refreshed current actor");
+  current = false;
+  assert.equal(view.customText(key, "Template fallback"), "Global");
+  current = true;
+  access = { ...access, token: "replacement" };
+  assert.equal(view.customText(key, "Template fallback"), "Global");
+  access = { token: "", customTexts: { [key]: "Anonymous custom text" } };
+  view.nativeBinding = { ...binding, authenticated: false, token: "" };
+  assert.equal(view.customText(key, "Template fallback"), "Global");
+});
+
 const templateFallbacks = {};
 for (const file of reference.files.filter(file => file.path.endsWith(".html"))) {
   for (const [, expression, key] of file.source.matchAll(/((?:'(?:\\.|[^'\\])*'\s*(?:\+\s*)?)+)\|\s*customtext\s*:\s*'([^']+)'/g)) {

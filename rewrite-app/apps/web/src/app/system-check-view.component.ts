@@ -1406,11 +1406,17 @@ export class SystemCheckViewComponent implements OnInit, OnDestroy {
   }
 
   customText(key: SystemCheckPresentationTextKey, fallback: string): string {
+    const binding = this.nativeBinding;
+    const access = binding?.authenticated && this.native?.current(binding)
+      ? this.native.session.access()
+      : null;
+    const sessionCustomTexts = access && access.token === binding?.token ? access.customTexts : undefined;
     return resolveSystemCheckCustomText(
       this.applicationSettings.settings().customTexts,
       this.systemCheck?.customTexts,
       key,
-      fallback
+      fallback,
+      sessionCustomTexts
     );
   }
 
