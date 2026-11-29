@@ -1,6 +1,7 @@
 import {execFileSync} from 'node:child_process';
 import {crc32} from 'node:zlib';
-import {writeFile,readFile} from 'node:fs/promises';
+import {writeFile} from 'node:fs/promises';
+const outputPath=process.argv[2]??'zip-timestamps.json';
 const field=(id,body)=>{const b=Buffer.alloc(4);b.writeUInt16LE(id);b.writeUInt16LE(body.length,2);return Buffer.concat([b,body]);};
 const ut=Buffer.alloc(5);ut[0]=1;ut.writeUInt32LE(981179045,1);
 const ntfs=Buffer.alloc(32);ntfs.writeUInt16LE(1,4);ntfs.writeUInt16LE(24,6);for(const offset of [8,16,24])ntfs.writeBigUInt64LE((1015234567n+11644473600n)*10000000n,offset);
@@ -13,4 +14,4 @@ for(const [label,l,c,zero]of [['dos',empty,empty,false],['dos-zero',empty,empty,
  const bytes=make(l,c,zero),php='$p=tempnam(sys_get_temp_dir(),"r85");file_put_contents($p,base64_decode(stream_get_contents(STDIN)));$z=new ZipArchive;$r=$z->open($p);if($r!==true)throw new Exception("open:".$r);$s=$z->statIndex(0);echo json_encode(["mtime"=>$s["mtime"],"libzip"=>ZipArchive::LIBZIP_VERSION]);$z->close();unlink($p);';
  const result=JSON.parse(execFileSync('docker',['--context','colima-testcenter','exec','-i','source-native-zip-r85-backend-1','php','-r',php],{input:bytes.toString('base64'),encoding:'utf8'}));rows.push({label,zipBase64:bytes.toString('base64'),...result});
 }
-await writeFile('/Users/julian/Documents/Codex/2026-10-28/lies-users-julian-documents-codex-2026/work/round85-source-zip-timestamps.json',JSON.stringify({source:'Actual pinned Source PHP ZipArchive statIndex in the owned verified backend image',rows},null,2)+'\n');console.log(JSON.stringify(rows.map(({label,mtime,libzip})=>({label,mtime,libzip}))));
+await writeFile(outputPath,JSON.stringify({source:'Actual pinned Source PHP ZipArchive statIndex in the owned verified backend image',rows},null,2)+'\n');console.log(JSON.stringify(rows.map(({label,mtime,libzip})=>({label,mtime,libzip}))));
