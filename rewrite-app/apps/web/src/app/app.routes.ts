@@ -1,4 +1,5 @@
 import type { Routes } from "@angular/router";
+import type { NativeSystemCheckEntryComponent } from "./native-system-check/native-system-check-entry.component";
 import {Injector,inject} from '@angular/core';
 
 import {
@@ -145,7 +146,12 @@ const nativeInfoPage = () => import('./native-public-info-page.component').then(
 export const appRoutes: Routes = [
   ...['legal-notice','privacy','accessibility'].map(notice=>({path:'native-info/'+notice,loadComponent:nativeInfoPage,data:{notice}})),
   {path:'r/check-starter',pathMatch:'full',loadComponent:()=>import('./native-system-check/native-system-check-starter.component').then(module=>module.NativeSystemCheckStarterComponent)},
-  {path:'check/:workspaceId/:checkName/:step',loadComponent:()=>import('./native-system-check/native-system-check-entry.component').then(module=>module.NativeSystemCheckEntryComponent)},
+  {
+    path: 'check/:workspaceId/:checkName/:step',
+    loadComponent: () => import('./native-system-check/native-system-check-entry.component').then(module => module.NativeSystemCheckEntryComponent),
+    runGuardsAndResolvers: 'pathParamsChange',
+    canDeactivate: [(component: NativeSystemCheckEntryComponent, _route, _state, next) => component.context.canLeaveFor(next.url)]
+  },
   {path:'check/:workspaceId/:checkName',pathMatch:'full',redirectTo:'check/:workspaceId/:checkName/w'},
   {path:'native-start/direct',loadComponent:participantEntry,data:{directLogin:true}},
   {path:'native-start/login',loadComponent:participantEntry,data:{explicitLogin:true}},

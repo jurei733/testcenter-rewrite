@@ -1048,6 +1048,9 @@ metadata. Use a canonical hostname and unescaped mount path that the ingress
 serves. Runtime preflight and startup reject malformed hostnames, ambiguous
 mount paths, embedded credentials, queries and fragments.
 
+See [Systemcheck camera and microphone](docs/system-check-media.md) for the
+optional Verona mode on a dedicated HTTPS media site.
+
 A signed-in Root can use `PATCH /system/config/app` and
 `PATCH /system/config/custom-texts`, also under the `/api` prefix. Send the
 native `AuthToken` header and a JSON object. Success is HTTP 200 with an empty

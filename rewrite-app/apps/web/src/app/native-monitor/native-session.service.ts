@@ -6,6 +6,7 @@ export {NativeMonitorHttpError} from './native-http-error';
 const key='testcenter-native-monitor-session';
 const finishKey=key+'-unfinished-finish';
 const purposeKey=key+'-purpose';
+export const systemCheckDraftStorageKey='testcenter-native-system-check-document-draft';
 type NativeSessionPurpose='monitor'|'participant';
 type CredentialRequest={kind:'login';name:string;password?:string}|{kind:'person';code:string;token:string};
 const allows=(access:OriginalAccessSet,purpose:NativeSessionPurpose)=>!!access.token&&!!access.claims&&
@@ -59,6 +60,7 @@ export class NativeMonitorSessionService {
  }
  private async authenticate(request:CredentialRequest,purpose:NativeSessionPurpose,owner?:AbortSignal):Promise<OriginalAccessSet>{
   owner?.throwIfAborted();
+  try{sessionStorage.removeItem(systemCheckDraftStorageKey);}catch{}
   this.loginController?.abort();
   const attempt=new AbortController();this.loginController=attempt;
   this.renewAccessScope();const revision=++this.revision;this.restoring.set(false);this.busy.set(true);this.problem.set('');
@@ -133,7 +135,7 @@ export class NativeMonitorSessionService {
   if(!sameParticipant)this.renewAccessScope();this.purpose.set(purpose);this.access.set(access);try{if(purpose==='participant')localStorage.setItem(purposeKey,purpose);else localStorage.removeItem(purposeKey);localStorage.setItem(key,access.token);}catch{}
   for(const group of this.finishTargets.keys())if(!access.claims.testGroupMonitor?.some(claim=>claim.id===group))this.rememberFinishTargets(group,[]);
  }
- clear(){this.restoreRejection=undefined;this.finishTargets.clear();try{sessionStorage.removeItem(finishKey);}catch{}this.loginController?.abort();this.loginController=null;this.renewAccessScope();this.revision++;this.restoring.set(false);this.busy.set(false);this.access.set(null);this.purpose.set('monitor');try{localStorage.removeItem(key);localStorage.removeItem(purposeKey);}catch{}}
+ clear(){this.restoreRejection=undefined;this.finishTargets.clear();try{sessionStorage.removeItem(finishKey);sessionStorage.removeItem(systemCheckDraftStorageKey);}catch{}this.loginController?.abort();this.loginController=null;this.renewAccessScope();this.revision++;this.restoring.set(false);this.busy.set(false);this.access.set(null);this.purpose.set('monitor');try{localStorage.removeItem(key);localStorage.removeItem(purposeKey);}catch{}}
  async exportReviews(owner:AbortSignal):Promise<string>{
   owner.throwIfAborted();
   const access=this.access(),scope=this.accessSignal;

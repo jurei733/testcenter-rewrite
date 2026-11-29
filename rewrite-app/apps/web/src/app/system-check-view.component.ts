@@ -48,7 +48,7 @@ import { VeronaPlayerHostComponent } from "./verona-player-host.component";
 import { InterfaceModeService } from "./interface-mode.service";
 import { OriginalSystemCheckStarterComponent } from "./original-system-check-starter.component";
 import { OriginalSystemCheckContentComponent } from "./original-system-check-content.component";
-import { NativeSystemCheckContext, type NativeSystemCheckBinding } from "./native-system-check/native-system-check-context";
+import { isSystemCheckMediaSaveConflict, NativeSystemCheckContext, type NativeSystemCheck, type NativeSystemCheckBinding, type NativeSystemCheckDraft } from "./native-system-check/native-system-check-context";
 import { runNativeNetwork } from "./native-system-check/native-system-check-network";
 
 type SystemCheckStep =
@@ -57,6 +57,10 @@ type SystemCheckStep =
   | "unit"
   | "questionnaire"
   | "report";
+
+const nativeStepRoutes: Record<SystemCheckStep, string> = {
+  welcome: "w", network: "n", unit: "u", questionnaire: "q", report: "r"
+};
 
 type BrowserConnection = {
   downlink?: number;
@@ -127,6 +131,17 @@ const readSystemCheckUnitResponse = (
   ],
   template: `
     <div class="stack system-check-shell" [class.original-system-check-shell]="interfaceMode.mode() === 'original'">
+      @if (mediaResponseDiscarded) {
+        <section class="status-banner is-error" role="alert" id="systemCheckMediaChanged">
+          <span>Die Medienkonfiguration wurde geändert oder entfernt. Die bisherigen Messwerte wurden verworfen.</span>
+          @if (mediaReloadRequired) {
+            <button type="button" class="secondary" (click)="reloadNativeSystemCheck()">Systemcheck neu laden</button>
+          } @else if (systemCheck?.unit && step === "unit") {
+            <span>Bitte führen Sie die Prüfung erneut durch.</span>
+          }
+        </section>
+      }
+
       @if (native) {
         <app-original-system-check-content [view]="this" />
       }
@@ -503,8 +518,21 @@ export class SystemCheckViewComponent implements OnInit, OnDestroy {
   private readonly element = inject<ElementRef<HTMLElement>>(ElementRef);
   private environmentReady = false;
   private nativeQuestionnaireVisited = false;
+  private mediaResponseController?: AbortController;
+  private mediaResponseConfirmed = false;
+  mediaResponseDiscarded = false;
+  mediaReloadRequired = false;
+  mediaResponseError = "";
+  get mediaResponsePending(): boolean { return this.mediaResponseController !== undefined; }
+  private get requiresMediaResponse(): boolean {
+    return Boolean(this.native && this.systemCheck?.mediaPlayerUrl);
+  }
+
   private readonly retireNative = () => {
-    this.destroyed = true; this.cancelNetworkCheck(); this.reportSaveDialogOpen = false;
+    this.destroyed = true;
+    this.cancelNetworkCheck();
+    this.cancelMediaResponse();
+    this.reportSaveDialogOpen = false;
     this.systemCheck = null; this.answers = {}; this.environmentEntries = []; this.unitResponse = "";
     this.element.nativeElement.replaceChildren();
   };
@@ -519,7 +547,17 @@ export class SystemCheckViewComponent implements OnInit, OnDestroy {
     const steps: Record<string, SystemCheckStep> = {w: "welcome", n: "network", u: "unit", q: "questionnaire", r: "report"};
     const step = steps[routeStep];
     if (!step || !this.steps.includes(step)) { void this.native?.exit(); return; }
+    const needsMeasurement = (this.requiresMediaResponse && !this.mediaResponseConfirmed) ||
+      (this.mediaResponseDiscarded && !!this.systemCheck?.unit);
+    if (needsMeasurement && (step === "questionnaire" || step === "report")) {
+      this.cancelMediaResponse();
+      this.setStep("unit", true);
+      this.refreshView();
+      return;
+    }
     if (this.step === step) return;
+    if (this.step === "unit") this.cancelMediaResponse();
+    if (step === "welcome" || step === "network" || step === "unit") this.mediaResponseConfirmed = false;
     if (step !== "network") this.cancelNetworkCheck();
     this.step = step;
     if (step === "questionnaire") this.nativeQuestionnaireVisited = true;
@@ -541,8 +579,32 @@ export class SystemCheckViewComponent implements OnInit, OnDestroy {
       this.reportTitle = `${check.displayLabel} Report`;
       this.answers = Object.fromEntries(check.questions.filter(question => question.type !== "header").map(question => [question.id, ""]));
       this.step = "welcome";
+      binding.captureDraft = () => this.captureNativeDraft();
+      const draft = binding.draft;
+      binding.draft = undefined;
+      if (draft) {
+        this.networkEntries = draft.networkEntries;
+        this.networkRating = draft.networkRating;
+        this.networkStatusMessage = draft.networkStatusMessage;
+        this.networkDownloadBytesPerSecond = draft.networkDownloadBytesPerSecond;
+        this.networkUploadBytesPerSecond = draft.networkUploadBytesPerSecond;
+        this.networkDownloadPoints = draft.networkDownloadPoints;
+        this.networkUploadPoints = draft.networkUploadPoints;
+        const mediaIdentity = check.mediaIdentity ?? null;
+        const matchingMediaIdentity = draft.mediaIdentity === mediaIdentity;
+        this.unitResponse = matchingMediaIdentity ? draft.unitResponse : "";
+        this.mediaResponseConfirmed = matchingMediaIdentity && mediaIdentity !== null && draft.mediaResponseConfirmed === true;
+        this.mediaResponseDiscarded = draft.mediaResponseDiscarded === true ||
+          (!matchingMediaIdentity && Boolean(draft.mediaIdentity || draft.mediaResponseConfirmed || draft.unitResponse));
+        if (this.native!.requestedStep() !== "w") {
+          this.answers = draft.answers;
+          this.nativeQuestionnaireVisited = draft.questionnaireVisited;
+          this.environmentEntries = draft.environmentEntries;
+          this.environmentReady = draft.environmentReady === true;
+        }
+      }
       this.nativeLoaded.set(true);
-      await this.captureEnvironment();
+      if (!this.environmentReady) await this.captureEnvironment();
     });
   }
   private readonly route = inject(ActivatedRoute);
@@ -561,7 +623,7 @@ export class SystemCheckViewComponent implements OnInit, OnDestroy {
   systemChecks: WorkspaceSystemCheck[] = [];
   systemCheckChoices: SystemCheckChoice[] = [];
   systemCheckChoicesLoaded = false;
-  systemCheck: WorkspaceSystemCheck | null = null;
+  systemCheck: NativeSystemCheck | null = null;
   step: SystemCheckStep = "welcome";
   answers: Record<string, string | boolean> = {};
   environmentEntries: SystemCheckReportEntry[] = [];
@@ -615,6 +677,7 @@ export class SystemCheckViewComponent implements OnInit, OnDestroy {
   ngOnDestroy(): void {
     this.nativeBinding?.owner.signal.removeEventListener("abort", this.retireNative);
     this.destroyed = true;
+    this.cancelMediaResponse();
     this.cancelNetworkCheck();
   }
 
@@ -672,7 +735,7 @@ export class SystemCheckViewComponent implements OnInit, OnDestroy {
   }
 
   get nextButtonDisabled(): boolean {
-    if (this.busy || (this.native && !this.environmentReady)) return true;
+    if (this.busy || this.mediaResponsePending || (this.native && !this.environmentReady)) return true;
     if (this.stepIndex >= this.steps.length - 1) return true;
     return this.step === "network" &&
       (this.networkEntries.length === 0 || this.networkBusy);
@@ -738,7 +801,8 @@ export class SystemCheckViewComponent implements OnInit, OnDestroy {
   }
 
   get canSaveReport(): boolean {
-    return this.requiredQuestionsAnswered;
+    return !this.mediaReloadRequired && this.requiredQuestionsAnswered &&
+      (!this.requiresMediaResponse || this.mediaResponseConfirmed);
   }
 
   async signInSystemCheck(): Promise<void> {
@@ -911,14 +975,38 @@ export class SystemCheckViewComponent implements OnInit, OnDestroy {
     });
   }
 
-  setStep(step: SystemCheckStep): void {
+  setStep(step: SystemCheckStep, replace = false): void {
     if (!this.steps.includes(step)) return;
     if (this.native && this.nativeBinding) {
-      const routes: Record<SystemCheckStep, string> = {welcome: "w", network: "n", unit: "u", questionnaire: "q", report: "r"};
-      this.native.navigate(this.nativeBinding, routes[step]); return;
+      if (this.step === "unit" && (step === "welcome" || step === "network")) {
+        this.cancelMediaResponse();
+        this.mediaResponseConfirmed = false;
+      }
+      void this.native.navigate(this.nativeBinding, nativeStepRoutes[step], this.requiresMediaResponse, replace);
+      return;
     }
     if (step !== "network") this.cancelNetworkCheck();
     this.step = step;
+  }
+
+  private captureNativeDraft(): NativeSystemCheckDraft {
+    return {
+      answers: this.answers,
+      questionnaireVisited: this.nativeQuestionnaireVisited,
+      environmentEntries: this.environmentEntries,
+      environmentReady: this.environmentReady,
+      networkEntries: this.networkEntries,
+      networkRating: this.networkRating,
+      networkStatusMessage: this.networkStatusMessage,
+      networkDownloadBytesPerSecond: this.networkDownloadBytesPerSecond,
+      networkUploadBytesPerSecond: this.networkUploadBytesPerSecond,
+      networkDownloadPoints: this.networkDownloadPoints,
+      networkUploadPoints: this.networkUploadPoints,
+      unitResponse: this.unitResponse,
+      mediaResponseConfirmed: this.mediaResponseConfirmed,
+      mediaIdentity: this.systemCheck?.mediaIdentity ?? null,
+      mediaResponseDiscarded: this.mediaResponseDiscarded
+    };
   }
 
   previousStep(): void {
@@ -926,10 +1014,48 @@ export class SystemCheckViewComponent implements OnInit, OnDestroy {
     if (previous) this.setStep(previous);
   }
 
-  nextStep(): void {
+  nextStep(player?: VeronaPlayerHostComponent): void {
     if (!this.canContinue || (this.native && this.nextButtonDisabled)) return;
     const next = this.steps[this.stepIndex + 1];
-    if (next) this.setStep(next);
+    if (!next) return;
+    if (this.step === "unit" && this.requiresMediaResponse) {
+      void this.advanceAfterMediaResponse(next, player);
+      return;
+    }
+    if (this.step === "unit") this.mediaResponseDiscarded = false;
+    this.setStep(next);
+  }
+
+  private async advanceAfterMediaResponse(step: SystemCheckStep, player?: VeronaPlayerHostComponent): Promise<void> {
+    const native = this.native, binding = this.nativeBinding;
+    if (!native || !binding || !native.current(binding)) return;
+    const controller = new AbortController();
+    this.mediaResponseController = controller;
+    this.mediaResponseError = "";
+    try {
+      const response = await player?.captureSystemCheckState(controller.signal);
+      if (controller.signal.aborted || !native.current(binding)) return;
+      if (response) {
+        this.unitResponse = response;
+        this.mediaResponseConfirmed = true;
+        this.mediaResponseDiscarded = false;
+        if (await native.navigate(binding, nativeStepRoutes[step], true).catch(() => false)) return;
+        if (controller.signal.aborted || !native.current(binding)) return;
+      }
+      this.mediaResponseConfirmed = false;
+      this.mediaResponseError = "Der Player hat die Übergabe der Messwerte nicht bestätigt. Bitte wählen Sie erneut „Weiter“.";
+    } finally {
+      if (this.mediaResponseController === controller) {
+        this.mediaResponseController = undefined;
+        this.refreshView();
+      }
+    }
+  }
+
+  private cancelMediaResponse(): void {
+    this.mediaResponseController?.abort();
+    this.mediaResponseController = undefined;
+    this.mediaResponseError = "";
   }
 
   async captureEnvironment(): Promise<void> {
@@ -1290,6 +1416,8 @@ export class SystemCheckViewComponent implements OnInit, OnDestroy {
 
   onUnitResponse(response: string): void {
     if (this.destroyed || (this.nativeBinding && !this.native?.current(this.nativeBinding))) return;
+    // A queued Verona notification may still arrive while navigation removes the media frame.
+    if (this.requiresMediaResponse && this.mediaResponseConfirmed) return;
     this.unitResponse = response;
   }
 
@@ -1340,15 +1468,28 @@ export class SystemCheckViewComponent implements OnInit, OnDestroy {
     void this.saveReport();
   }
 
+  reloadNativeSystemCheck(): void {
+    window.location.reload();
+  }
+
   async saveReport(): Promise<void> {
     const check = this.systemCheck;
-    if (!check) return;
+    if (!check || this.mediaReloadRequired || (this.requiresMediaResponse && (!this.mediaResponseConfirmed || this.step !== "report"))) return;
     if (this.native && this.nativeBinding) {
       const binding = this.nativeBinding;
       await this.run(async () => {
         const payload = this.reportPayload(!this.native!.directReports);
         if (this.native!.directReports) delete payload.title;
-        await this.native!.save(binding, payload);
+        try {
+          await this.native!.save(binding, payload, check.mediaIdentity);
+        } catch (error) {
+          if (!check.mediaIdentity || !isSystemCheckMediaSaveConflict(error)) throw error;
+          if (!this.native!.current(binding)) return;
+          this.unitResponse = "";
+          this.mediaResponseConfirmed = false;
+          this.mediaResponseDiscarded = true;
+          this.mediaReloadRequired = true;
+        }
       });
       return;
     }

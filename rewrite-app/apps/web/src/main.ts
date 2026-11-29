@@ -1,6 +1,7 @@
 import { bootstrapApplication } from "@angular/platform-browser";
 
 import { appConfig } from "./app/app.config";
+import { appShellServiceWorkerScript } from "./app/app-shell-service-worker";
 import { BootstrapRootComponent } from "./app/bootstrap-root.component";
 import { originalMissingRouteBookmark, originalParticipantBookmark, prepareOriginalResultsEntry } from "./app/native-participant/original-participant-bookmark";
 
@@ -9,7 +10,7 @@ const registerAppShellServiceWorker = async (): Promise<void> => {
     return;
   }
 
-  const serviceWorkerUrl = new URL("service-worker.js", document.baseURI);
+  const serviceWorkerUrl = new URL(appShellServiceWorkerScript, document.baseURI);
   const serviceWorkerScope = new URL("./", document.baseURI).pathname;
 
   try {

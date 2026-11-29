@@ -9,6 +9,103 @@ let code=await compile('../apps/web/src/app/native-system-check/native-system-ch
 code=code.replaceAll("'@angular/core'",JSON.stringify(import.meta.resolve('@angular/core'))).replaceAll("'../native-monitor/native-http-error'",JSON.stringify(errorUrl));
 const {NativeSystemCheckInstallationService}=await import(url(code));
 const {parseNativeSystemCheckDirectory}=await import(url(await compile('../apps/web/src/app/native-system-check/native-system-check-directory.ts')));
+const historyCode = await compile('../apps/web/src/app/native-system-check/native-system-check-history.ts');
+const historyKey = 'testcenter-native-system-check-document-draft';
+const sessionStub = url('export const systemCheckDraftStorageKey = ' + JSON.stringify(historyKey));
+const {
+  claimSystemCheckHistoryEntry, createSystemCheckHandoff, discardSystemCheckHistory,
+  isSystemCheckHistoryEntry, readSystemCheckHistory, returnToSystemCheckMeasurement,
+  writeSystemCheckHistory
+} = await import(url(historyCode.replace("'../native-monitor/native-session.service'", JSON.stringify(sessionStub))));
+
+const unitPath = '/app/check/1/OWNED/u';
+const checkOrigin = 'https://testcenter.example.com';
+const checkDraft = () => ({ run: 'owned-check-attempt', checkPath: '/app/check/1/OWNED', token: 'synthetic-token',
+  draft: { answers: { first: 'owned answer' }, mediaResponseConfirmed: false } });
+
+function historyFixture(t, path = unitPath) {
+  const location = new URL(path, checkOrigin);
+  const storage = new Map();
+  const window = { location, history: {
+    state: { navigationId: 3 },
+    replaceState(state, _title, destination) {
+      this.state = state;
+      location.href = new URL(destination, location).href;
+    }
+  } };
+  const sessionStorage = {
+    setItem(key, value) { storage.set(key, value); },
+    getItem(key) { return storage.get(key) ?? null; },
+    removeItem(key) { storage.delete(key); }
+  };
+  const entries = { window, sessionStorage };
+  for (const [key, value] of Object.entries(entries)) {
+    const original = Object.getOwnPropertyDescriptor(globalThis, key);
+    Object.defineProperty(globalThis, key, { value, configurable: true, writable: true });
+    t.after(() => {
+      if (original) Object.defineProperty(globalThis, key, original);
+      else delete globalThis[key];
+    });
+  }
+  return window;
+}
+
+test('the Systemcheck handoff requires the matching owning navigation and exact Unit path', t => {
+  const window = historyFixture(t, '/app/check/1/OWNED/w');
+  window.navigation = { currentEntry: { key: 'owned-welcome-entry' }, activation: null };
+  const target = new URL(unitPath, checkOrigin);
+  const check = { ...checkDraft(), pending: createSystemCheckHandoff(target) };
+  writeSystemCheckHistory(check);
+  assert.deepEqual(check.pending, { pathname: unitPath, from: 'owned-welcome-entry' });
+  window.location.pathname = unitPath;
+  window.navigation.activation = { navigationType: 'reload', from: { key: 'owned-welcome-entry' } };
+  assert.equal(claimSystemCheckHistoryEntry(check), false);
+  window.navigation.activation = { navigationType: 'push', from: { key: 'other-entry' } };
+  assert.equal(claimSystemCheckHistoryEntry(check), false);
+  window.navigation.activation.from.key = 'owned-welcome-entry';
+  assert.equal(claimSystemCheckHistoryEntry(check), true);
+  assert.equal(window.history.state.navigationId, 3);
+  assert.equal(readSystemCheckHistory().pending, undefined);
+  assert.equal(isSystemCheckHistoryEntry(check.run), true);
+  window.location.pathname = '/app/check/2/OWNED/u';
+  assert.equal(claimSystemCheckHistoryEntry(check), false);
+  discardSystemCheckHistory('unrelated-attempt');
+  assert.equal(readSystemCheckHistory().run, check.run);
+  discardSystemCheckHistory(check.run);
+  assert.equal(readSystemCheckHistory(), undefined);
+});
+
+test('a Systemcheck document without NavigationActivation consumes the matching fallback once', t => {
+  const window = historyFixture(t);
+  const target = new URL(unitPath, checkOrigin);
+  const check = { ...checkDraft(), pending: createSystemCheckHandoff(target) };
+  assert.ok(check.pending.nonce);
+  writeSystemCheckHistory(check);
+  assert.equal(claimSystemCheckHistoryEntry(check), false);
+  window.location.hash = target.hash;
+  assert.equal(claimSystemCheckHistoryEntry(check), true);
+  assert.equal(window.location.hash, '');
+  const consumed = readSystemCheckHistory();
+  assert.equal(consumed.pending, undefined);
+  window.history.state = { navigationId: 4 };
+  window.location.hash = target.hash;
+  assert.equal(claimSystemCheckHistoryEntry(consumed), false);
+});
+
+test('return to the Systemcheck measurement traverses only the owned matching browser entry', async t => {
+  const window = historyFixture(t);
+  const traversals = [];
+  window.navigation = {
+    entries: () => [{ key: 'measurement', url: checkOrigin + unitPath },
+      { key: 'different-check', url: checkOrigin + '/app/check/2/OWNED/u' }],
+    traverseTo(key) { traversals.push(key); return { committed: Promise.resolve(), finished: Promise.resolve() }; }
+  };
+  assert.equal(await returnToSystemCheckMeasurement('missing', unitPath), false);
+  assert.equal(await returnToSystemCheckMeasurement('different-check', unitPath), false);
+  assert.equal(await returnToSystemCheckMeasurement('measurement', unitPath), true);
+  assert.deepEqual(traversals, ['measurement']);
+});
+
 const deferred=()=>{let resolve;const promise=new Promise(done=>{resolve=done;});return{promise,resolve};};
 const createInstallation=(ready=()=>Promise.resolve())=>new NativeSystemCheckInstallationService({ready});
 test('retiring one view cannot cancel the shared startup mode or another waiting view',async()=>{

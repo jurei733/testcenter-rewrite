@@ -48,8 +48,13 @@ export function formatOriginalSystemCheckConfig(check:OriginalSystemCheckDefinit
  const fields={name:check.name,label:check.label,canSave:check.saveKey.length>0,hasUnit:check.unitId.length>0,questions:check.questions,customTexts:check.customTexts,skipNetwork:check.skipNetwork};
  return '{'+Object.entries(fields).map(([key,value])=>encodeOriginalReportJson(key)+':'+encodeOriginalReportJson(value)).join(',')+',"downloadSpeed":'+speedJson(check.downloadSpeed)+',"uploadSpeed":'+speedJson(check.uploadSpeed)+',"workspaceId":'+workspaceNumber+'}';
 }
-export function readOriginalSystemCheckUnit(snapshot:OriginalSystemCheckFiles,check:OriginalSystemCheckDefinition,deps:OriginalSystemCheckFileDependencies):{player_id:string;def:string;player:string}{
- const result={player_id:'',def:'',player:''};if(!check.unitId)return result;
+export type OriginalSystemCheckUnitRelease = {
+ wire: {player_id:string;def:string;player:string};
+ sourcePackageIds: readonly [check: string, unit: string|null, definition: string|null, player: string|null];
+};
+export function readOriginalSystemCheckUnit(snapshot:OriginalSystemCheckFiles,check:OriginalSystemCheckDefinition,deps:OriginalSystemCheckFileDependencies):OriginalSystemCheckUnitRelease{
+ const result={player_id:'',def:'',player:''};
+ if(!check.unitId)return {wire:result,sourcePackageIds:[check.sourcePackageId,null,null,null]};
  const sources=physical(snapshot),catalog=buildWorkspaceFileCatalog(sources.map(deps.project),{requireDependencies:true});
  const matches=catalog.items.filter(file=>file.fileType==='Unit'&&originalParticipantGroupKeysEqual(file.metadata.identifier,check.unitId));
  if(matches.length!==1||matches[0]!.unresolvedReferences.length)throw new FirstSliceError(404,'original_system_check_unit_unavailable','The current physical Systemcheck Unit is unavailable.');
@@ -64,5 +69,5 @@ export function readOriginalSystemCheckUnit(snapshot:OriginalSystemCheckFiles,ch
   result.def=inline?.textContent??result.def;
  }
  const player=resource('usesPlayer');if(player){result.player=content(player);const row=sources.find(item=>item.sourcePackageId===player.sourcePackageId)!;result.player_id=workspaceFileReplacementIdentity(deps.project(row)).moduleId;}
- return result;
+ return {wire:result,sourcePackageIds:[check.sourcePackageId,unit.sourcePackageId,definition?.sourcePackageId??null,player?.sourcePackageId??null]};
 }

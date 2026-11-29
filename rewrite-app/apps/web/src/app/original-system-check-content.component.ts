@@ -1,4 +1,4 @@
-import { Component, Input } from "@angular/core";
+import { Component, Input, ViewChild } from "@angular/core";
 import { NgFor, NgIf } from "@angular/common";
 import { MatFabButton } from "@angular/material/button";
 import { MatCard, MatCardContent, MatCardHeader, MatCardTitle } from "@angular/material/card";
@@ -28,7 +28,7 @@ import { OriginalSystemCheckReportComponent } from "./original-system-check-repo
         </button>
         <button id="syscheck-next-step" matFab matTooltip="Weiter"
           matTooltipClass="original-system-check-navigation-tooltip" aria-label="Weiter"
-          [disabled]="!view.systemCheck || view.nextButtonDisabled || view.networkBusy" (click)="view.nextStep()">
+          [disabled]="!view.systemCheck || view.nextButtonDisabled || view.networkBusy" (click)="view.nextStep(unit?.player)">
           <mat-icon svgIcon="keyboard_arrow_right" />
         </button>
       </div>
@@ -96,6 +96,7 @@ import { OriginalSystemCheckReportComponent } from "./original-system-check-repo
 })
 export class OriginalSystemCheckContentComponent {
   @Input({ required: true }) view!: SystemCheckViewComponent;
+  @ViewChild(OriginalSystemCheckUnitComponent) unit?: OriginalSystemCheckUnitComponent;
   readonly labels = {
     welcome: "Ermitteln von Systemdaten (Betriebssystem, Browser)",
     network: "Schätzung der Qualität der Internetverbindung",

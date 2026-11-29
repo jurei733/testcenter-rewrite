@@ -1,5 +1,7 @@
 import {handleOriginalAssetHttp,originalAssetRouteLabel} from './original-asset-http.js';
 import {handleOriginalSystemCheckHttp,originalSystemCheckRouteLabel} from './original-system-check-http.js';
+import { parseSystemCheckMedia, systemCheckMediaPermissionsPolicy } from "./system-check-media.js";
+import { verifySystemCheckMediaIngress } from "./system-check-media-ingress.js";
 import { isOriginalSystemConfigPath, projectOriginalSystemConfig } from "./original-system-config.js";
 import { parsePublicNativeApiBaseUrl } from "./public-native-api-base-url.js";
 import {handleOriginalAdminHttp,originalAdminRouteLabel} from './original-admin-http.js';
@@ -682,6 +684,8 @@ const createApiRuntime = async (options: ProductionApiServerOptions = {}) => {
     false
   );
   const publicNativeApiBaseUrl = parsePublicNativeApiBaseUrl(process.env.FIRST_SLICE_PUBLIC_NATIVE_API_BASE_URL);
+  const systemCheckMedia = parseSystemCheckMedia(process.env.FIRST_SLICE_SYSTEM_CHECK_MEDIA);
+  if (systemCheckMedia) await verifySystemCheckMediaIngress(systemCheckMedia);
   const adminLoginMaxFailures = parsePositiveIntegerEnvironmentValue(
     "FIRST_SLICE_ADMIN_LOGIN_MAX_FAILURES",
     DEFAULT_ADMIN_LOGIN_MAX_FAILURES
@@ -934,6 +938,7 @@ const createApiRuntime = async (options: ProductionApiServerOptions = {}) => {
         hstsEnabled
       },
       publicNativeApiBaseUrl,
+      systemCheckMedia,
       operatorAuthRequired,
       bootstrapAdmin: {
         configured: Boolean(bootstrapAdmin)
@@ -1124,6 +1129,10 @@ const participantResourceSecurityHeaders = {
   "referrer-policy": "no-referrer",
   "permissions-policy": "camera=(self), geolocation=(), microphone=()"
 };
+
+// Capability resources can still render inside the opaque Verona player. Keep
+// that opacity even if a media iframe navigates directly to a Resource URL.
+const systemCheckMediaResourcePolicy = "sandbox allow-scripts allow-forms allow-modals allow-downloads allow-popups";
 
 const DIPF_RUNTIME_9_9_0_HOST_SHA256 =
   "80ab4da7e66af31bb51c8f59f32447cff6ce6a08218aa1f98266eddb0fb41f9d";
@@ -1482,12 +1491,19 @@ const endResponse = (response: ServerResponse, body?: string | Buffer): void => 
 const sendHtml = (
   response: ServerResponse,
   statusCode: number,
-  html: string
+  html: string,
+  permissionsPolicy?: string
 ): void => {
   response.writeHead(statusCode, {
     ...securityHeaders,
     ...htmlHeaders,
-    "cache-control": "no-cache"
+    "cache-control": "no-cache",
+    ...(permissionsPolicy ? {
+      "permissions-policy": permissionsPolicy,
+      "cache-control": "private, no-store",
+      // Cache.put also rejects Vary: *, including in an already installed shell worker.
+      vary: "*"
+    } : {})
   });
   endResponse(response, html);
 };
@@ -3243,7 +3259,8 @@ const resolveFrontendContentType = (pathname: string): string => {
 
 const serveFrontendRequest = async (
   response: ServerResponse,
-  pathname: string
+  pathname: string,
+  permissionsPolicy?: string
 ): Promise<boolean> => {
   if (!(pathname === "/" || pathname === "/app" || pathname.startsWith("/app/"))) {
     return false;
@@ -3274,7 +3291,10 @@ const serveFrontendRequest = async (
   const nativeWorkspaceRoute = /^admin\/[^/]+(?:\/[^/]+)*\/?$/.test(relativePath);
   if (relativePath === "" || nativeMonitorRoute || nativeSystemCheckRoute || nativeWorkspaceRoute || !relativePath.includes(".")) {
     const html = await readFile(frontendIndexPath, "utf8");
-    sendHtml(response, 200, html);
+    const document = permissionsPolicy
+      ? html.replace("</head>", '<meta name="testcenter-system-check-media"></head>')
+      : html;
+    sendHtml(response, 200, document, permissionsPolicy);
     return true;
   }
 
@@ -4830,6 +4850,21 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
 
     const url = new URL(request.url, "http://127.0.0.1");
     const pathname = url.pathname;
+    const systemCheckMedia = runtime.config.systemCheckMedia;
+    if (systemCheckMedia) {
+      response.setHeader("content-security-policy", "frame-ancestors 'none'");
+      if (request.headers.host === systemCheckMedia.mediaOrigin.host) {
+        sendError(response, 421, "misdirected_request", "The media host is served separately.");
+        return;
+      }
+      const destination = request.headers["sec-fetch-dest"];
+      if ((destination === "iframe" || destination === "frame") &&
+          !(effectiveMethod === "GET" && (participantResourcePattern.test(pathname) || originalResourceLogPath(pathname)))) {
+        response.setHeader("cache-control", "no-store");
+        sendError(response, 403, "framed_document_forbidden", "Open the application in a top-level window.");
+        return;
+      }
+    }
     const readRequestJsonBody = <T>(): Promise<T> =>
       readJsonBody<T>(request, runtime.config.maxJsonBodyBytes);
     const readSourcePackageRequestJsonBody = <T>(): Promise<T> =>
@@ -4861,7 +4896,8 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
       }
 
       if (request.method === "GET" && (pathname === "/" || pathname.startsWith("/app"))) {
-        await serveFrontendRequest(response, pathname);
+        await serveFrontendRequest(response, pathname,
+          systemCheckMediaPermissionsPolicy(runtime.config.systemCheckMedia, request.headers.host, pathname));
         return;
       }
 
@@ -5136,7 +5172,7 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
         readSettingsBody: () => readJsonBody<unknown>(request, MAX_APPLICATION_SETTINGS_JSON_BODY_BYTES, true),
         propagateError:error=>error instanceof ClientRequestAbortedError||error instanceof RequestBodyTooLargeError,
         header:(name,value)=>response.setHeader(name,value),raw:(status,text,contentType)=>{response.writeHead(status,{...securityHeaders,'content-type':contentType});endResponse(response,text);}}))return;
-      if(await handleOriginalSystemCheckHttp({request,pathname,services,readBody:()=>readJsonBody<unknown>(request,runtime.config.maxJsonBodyBytes,false),
+      if(await handleOriginalSystemCheckHttp({request,pathname,services,media:runtime.config.systemCheckMedia,readBody:()=>readJsonBody<unknown>(request,runtime.config.maxJsonBodyBytes,false),
         propagateError:error=>error instanceof ClientRequestAbortedError||error instanceof RequestBodyTooLargeError,
         reportError:receipt=>{if(receipt.errorCode==='internal_error')metrics.errorCounts.internal+=1;else metrics.errorCounts.firstSlice+=1;
           logStructured(receipt.statusCode>=500?'error':'info','native_system_check_error',{requestId,route:originalSystemCheckRouteLabel(request.method??'',pathname),...receipt});},
@@ -5191,7 +5227,14 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
         raw: (status, text, contentType) => {response.writeHead(status, {...securityHeaders, "content-type": contentType}); endResponse(response,text);},
         // Only successfully capability-authorized native Resource bytes reach this
         // callback. Opaque Verona players fetch and frame them without cookies.
-        binary:(bytes,contentType)=>{response.writeHead(200,{...participantResourceSecurityHeaders,"access-control-allow-origin":"*","content-type":contentType,"content-length":String(bytes.byteLength)});endResponse(response,Buffer.from(bytes));}
+        binary:(bytes,contentType)=>{
+          if (systemCheckMedia) {
+            response.setHeader("content-security-policy", systemCheckMediaResourcePolicy);
+            response.setHeader("cache-control", "private, no-store");
+          }
+          response.writeHead(200,{...participantResourceSecurityHeaders,"access-control-allow-origin":"*","content-type":contentType,"content-length":String(bytes.byteLength)});
+          endResponse(response,Buffer.from(bytes));
+        }
       })) return;
 
       if (await handleOriginalSessionHttp({request, pathname, services, proof: runtime.originalSessionProof,
@@ -9131,6 +9174,7 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
           participantSessionId,
           resourcePath
         });
+        if (systemCheckMedia) response.setHeader("content-security-policy", systemCheckMediaResourcePolicy);
         const resourceBody = applyParticipantResourceCompatibility(
           resource.mediaType,
           Buffer.from(resource.dataBase64, "base64")

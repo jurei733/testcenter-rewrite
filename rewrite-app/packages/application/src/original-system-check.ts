@@ -8,7 +8,7 @@ import type {OriginalAuthenticationPort} from './original-authentication.js';
 import {hashOriginalSessionToken} from './original-session-token.js';
 import {FirstSliceError} from './first-slice-error.js';
 import {encodeOriginalReportJson} from './original-workspace-report-wire.js';
-import {readOriginalSystemCheckDefinition,readOriginalSystemCheckUnit,formatOriginalSystemCheckConfig,originalSystemCheckUpper,type OriginalSystemCheckFileDependencies} from './original-system-check-file.js';
+import {readOriginalSystemCheckDefinition,readOriginalSystemCheckUnit,formatOriginalSystemCheckConfig,originalSystemCheckUpper,type OriginalSystemCheckFileDependencies,type OriginalSystemCheckUnitRelease} from './original-system-check-file.js';
 import {formatOriginalSystemCheckDirectory,type OriginalSystemCheckDirectorySnapshot} from './original-workspace-content-type.js';
 
 export type OriginalSystemCheckSelector={tenantId:string;workspaceId:string;workspaceNumber:string;actorId?:string;tokenHash?:string};
@@ -66,7 +66,12 @@ export function transactOriginalSystemCheckCollections<Value>(state:OriginalSyst
  return structuredClone(effect.value);
 }
 type Request={token?:string;workspaceNumber:string;checkName:string};
-export type OriginalSystemCheckPort={mode():Promise<boolean>;list():Promise<string|null>;authorize(input:Request&{write:boolean}):Promise<void>;config(input:Request):Promise<string>;unit(input:Request):Promise<{player_id:string;def:string;player:string}>;saveReport(input:Request&{body:unknown}):Promise<void>};
+export type OriginalSystemCheckPort={
+ mode():Promise<boolean>;list():Promise<string|null>;authorize(input:Request&{write:boolean}):Promise<void>;config(input:Request):Promise<string>;
+ unit(input:Request):Promise<OriginalSystemCheckUnitRelease['wire']>;
+ unitWithRelease(input:Request):Promise<OriginalSystemCheckUnitRelease>;
+ saveReport(input:Request&{body:unknown;mediaIdentityForUnit?:(unit:OriginalSystemCheckUnitRelease)=>string|undefined}):Promise<void>;
+};
 const invalid=()=>new FirstSliceError(403,'original_system_check_forbidden','A current Systemcheck person for this workspace is required.');
 function entries(section:string,value:unknown,wire:Array<Record<string,unknown>>):SystemCheckReportEntry[]{
  if(value==null)return[];
@@ -105,12 +110,21 @@ export function createOriginalSystemCheckPort(deps:{repository:OriginalSystemChe
   if(candidates.length!==1||native.length!==1||native[0]!.loginMode!=='sys-check-login'||candidates[0]!.loginMode!=='sys-check-login'||!s.binding||s.binding.loginKey!==person.originalLoginKey||s.binding.tenantId!==target.tenantId||s.binding.workspaceId!==target.workspaceId)throw invalid();
   prepareOriginalOperationalLogins(candidates,native);deps.accessWindow(candidates[0]!,person,deps.now());return person;
  };
+ const unitWithRelease=async(request:Request)=>{
+  const target=await selector(request);
+  return deps.repository.transactOriginalSystemCheck(target,s=>{
+   authorize(s,target);
+   const check=readOriginalSystemCheckDefinition(s,request.checkName,target.workspaceNumber,deps.files);
+   return{value:readOriginalSystemCheckUnit(s,check,deps.files)};
+  });
+ };
  return{
   mode:()=>deps.repository.readOriginalSystemCheckMode(),
   async list(){return formatOriginalSystemCheckDirectory(await deps.repository.readOriginalSystemCheckDirectory(),deps.files.project);},
   async authorize(request){const target=await selector(request);await deps.repository.transactOriginalSystemCheck(target,s=>{const person=authorize(s,target);if(request.write&&!person&&s.systemCheckLoginRequired)throw new FirstSliceError(401,'system_check_login_required','A dedicated system-check login is required while system-check login mode is active.');return{value:undefined};});},
   async config(request){const target=await selector(request);return deps.repository.transactOriginalSystemCheck(target,s=>{authorize(s,target);return{value:formatOriginalSystemCheckConfig(readOriginalSystemCheckDefinition(s,request.checkName,target.workspaceNumber,deps.files),target.workspaceNumber)};});},
-  async unit(request){const target=await selector(request);return deps.repository.transactOriginalSystemCheck(target,s=>{authorize(s,target);const check=readOriginalSystemCheckDefinition(s,request.checkName,target.workspaceNumber,deps.files);return{value:readOriginalSystemCheckUnit(s,check,deps.files)};});},
+  unitWithRelease,
+  async unit(request){return (await unitWithRelease(request)).wire;},
   async saveReport(request){const target=await selector(request);await deps.repository.transactOriginalSystemCheck(target,s=>{
    const person=authorize(s,target);
    if(!person&&s.systemCheckLoginRequired)throw new FirstSliceError(401,'system_check_login_required','A dedicated system-check login is required while system-check login mode is active.');
@@ -121,6 +135,16 @@ export function createOriginalSystemCheckPort(deps:{repository:OriginalSystemChe
    if(!person&&!key.length)throw new FirstSliceError(400,'system_check_save_key_missing','No key `'+key+'`');
    if(!person&&originalSystemCheckUpper(key)!==check.saveKey)throw new FirstSliceError(403,'system_check_save_key_invalid','Wrong key `'+key+'`');
    for(const name of ['title','date'] as const)if(body[name]!=null&&typeof body[name]!=='string')throw new FirstSliceError(400,'system_check_report_invalid','Invalid Systemcheck report '+name+'.');
+   // Resolve against the same locked inventory that supplies the persisted SysCheck source package.
+   let mediaIdentity: string|undefined;
+   if(request.mediaIdentityForUnit){
+    let unit: OriginalSystemCheckUnitRelease|undefined;
+    try {unit=readOriginalSystemCheckUnit(s,check,deps.files);}
+    catch(error){if(!(error instanceof FirstSliceError))throw error;}
+    if(unit)mediaIdentity=request.mediaIdentityForUnit(unit);
+   }
+   if(body.mediaIdentity!==mediaIdentity)throw new FirstSliceError(409,'original_system_check_media_changed',
+    'Die Medienkonfiguration hat sich geändert. Bitte laden Sie den Systemcheck neu.');
    const timestamp=deps.now(),id=deps.id(),responses=body.responses;
    const nativeSections={environment:[],network:[],questionnaire:[],unit:[]};
    const report:SystemCheckReport={systemCheckReportId:id,tenantId:target.tenantId,workspaceId:target.workspaceId,sourcePackageId:check.sourcePackageId,

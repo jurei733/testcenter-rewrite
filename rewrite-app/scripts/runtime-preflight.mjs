@@ -432,6 +432,8 @@ for (const filePath of requiredBuiltFiles) {
 
 const { parsePublicNativeApiBaseUrl } = await import("../apps/api/dist/apps/api/src/public-native-api-base-url.js");
 parsePublicNativeApiBaseUrl(process.env.FIRST_SLICE_PUBLIC_NATIVE_API_BASE_URL);
+const { parseSystemCheckMedia } = await import("../apps/api/dist/apps/api/src/system-check-media.js");
+parseSystemCheckMedia(process.env.FIRST_SLICE_SYSTEM_CHECK_MEDIA);
 
 if (xmlSchemaProfile === "original-19") {
   const { prepareOriginalXmlSchemaValidator } = await import(

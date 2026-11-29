@@ -272,6 +272,7 @@ test('Original result export iteration retains the complete archive suite in uni
   for(const gate of ['test:unit:built','test:original-results:built','test:participant-auth:built'])assert.ok(scripts[gate].split(/\s+/).includes(nativeSystemCheck));
   assert.ok(read('./run-postgres-integration.mjs').includes(JSON.stringify(nativeSystemCheck)));
  }
+ assert.ok(scripts['test:unit:built'].split(/\s+/).includes('scripts/system-check-media.test.mjs'));
  const attachmentResponse = 'scripts/original-attachment-response.test.mjs';
  assert.ok(scripts['test:unit:built'].split(/\s+/).includes(attachmentResponse));
  assert.ok(read('./run-postgres-integration.mjs').includes(JSON.stringify(attachmentResponse)));
