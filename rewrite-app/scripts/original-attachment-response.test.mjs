@@ -26,7 +26,7 @@ const image = fileName => ({fileName, mediaType:'image/png',
   dataBase64:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX1sAAAAASUVORK5CYII='});
 const rejected = (status, code) => error => error.statusCode === status && error.errorCode === code;
 
-test('a physical code shared by two eligible occurrences cannot choose an attachment', async () => {
+for (const monitorGroup of [group, 'ordinary-attachment']) test(`${monitorGroup}: a physical code shared by two eligible occurrences cannot choose an attachment`, async () => {
   const scope = {tenantId:'owned-tenant',workspaceId:'owned-workspace'};
   const workspace = {...scope,tenantKey:'owned',workspaceKey:'owned'};
   const participantSessionId = 'fixture-participant';
@@ -37,16 +37,16 @@ test('a physical code shared by two eligible occurrences cannot choose an attach
   const aliases = ['First.Page','Second.Page'];
   const attachments = aliases.map(unitKey=>({
     originalUnitId:unitId,
-    attachment:{...scope,unitKey,attachmentId:'stored-'+unitKey,participantSessionId,testRunId,groupKey:group,loginKey,
+    attachment:{...scope,unitKey,attachmentId:'stored-'+unitKey,participantSessionId,testRunId,groupKey:monitorGroup,loginKey,
       variableId:'page',attachmentType:'capture-image',attachmentFileIds:[],lastModified:null,dataType:'missing'}
   }));
   const port = createOriginalAttachmentPort({
     auth:{read:async()=>({kind:'person',participantSession:{...scope,originalOperationalMode:'monitor-group',
-      groupKey:group,participantSessionId:'fixture-monitor'}})},
+      groupKey:monitorGroup,participantSessionId:'fixture-monitor'}})},
     workspace:async()=>workspace,
     inventory:async()=>({
-      people:[{participantSessionId,contentReleaseId,originalLoginKey:loginKey,groupKey:group}],
-      bindings:[{loginKey,groupKey:group}],
+      people:[{participantSessionId,contentReleaseId,originalLoginKey:loginKey,groupKey:monitorGroup}],
+      bindings:[{loginKey,groupKey:monitorGroup}],
       runs:[{testRunId,participantSessionId,contentReleaseId,bookletName:'fixture-booklet'}],
       numbers:[{testRunId,participantSessionId,contentReleaseId,testNumber}]
     }),
@@ -58,15 +58,24 @@ test('a physical code shared by two eligible occurrences cannot choose an attach
   assert.deepEqual((await port.list('fixture-token')).map(row=>row.attachmentId),aliases.map(alias=>reference(alias).attachmentId));
   for (const alias of aliases) {
     const row = await port.get(reference(alias));
-    const printed = await port.page(reference(alias));
-    assert.equal(printed.attachmentId,reference(alias.toUpperCase()).attachmentId);
+    if (monitorGroup === group) {
+      const printed = await port.page(reference(alias));
+      assert.equal(printed.attachmentId,reference(alias.toUpperCase()).attachmentId);
+    } else {
+      await assert.rejects(port.page(reference(alias)),rejected(403,'original_attachment_forbidden'));
+    }
     assert.deepEqual(await port.get(reference(alias.toUpperCase())),row);
   }
   attachments.push(
     {originalUnitId:'OTHER.DEFINITION',attachment:{...attachments[0].attachment,unitKey:'Chapter.Page',attachmentId:'stored-chapter'}},
     {originalUnitId:'CHAPTER.PAGE',attachment:{...attachments[0].attachment,unitKey:'Separate.Page',attachmentId:'stored-separate'}}
   );
-  await assert.rejects(port.preflight(reference('chapter.page')),rejected(404,'original_attachment_not_found'));
+  if (monitorGroup === group) {
+    await assert.rejects(port.preflight(reference('chapter.page')),rejected(404,'original_attachment_not_found'));
+  } else {
+    await assert.rejects(port.preflight(reference(aliases[0])),rejected(403,'original_attachment_forbidden'));
+    await assert.rejects(port.pages('fixture-token'),rejected(403,'original_attachment_forbidden'));
+  }
 });
 
 function archiveText(buffer, fileName) {

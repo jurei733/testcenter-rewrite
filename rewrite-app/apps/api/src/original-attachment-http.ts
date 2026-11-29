@@ -38,10 +38,15 @@ export async function handleOriginalAttachmentHttp(input: {
   if (typeof token !== 'string' || !token) {
     throw new FirstSliceError(401, 'original_token_missing', 'Auth Header not sufficient: missing or empty');
   }
-  await port.authorize(token);
   const item = itemPath.exec(pathname);
   const operation = item?.[2];
   const fileId = item?.[3];
+  if (request.method === 'GET' &&
+      (pathname === '/attachments/list' || operation === 'data' || (operation === 'file' && fileId !== undefined))) {
+    await port.authorizeRead(token);
+  } else {
+    await port.authorize(token);
+  }
   const methods = operation === 'file' ? (fileId ? ['GET', 'DELETE'] : ['POST']) : ['GET'];
   if (!methods.includes(request.method ?? '')) {
     input.header('allow', methods.join(', '));
