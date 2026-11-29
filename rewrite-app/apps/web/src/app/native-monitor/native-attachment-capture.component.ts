@@ -1,5 +1,5 @@
 import { BreakpointObserver, Breakpoints } from "@angular/cdk/layout";
-import { Component, effect, inject, signal } from "@angular/core";
+import { afterNextRender, Component, effect, ElementRef, inject, Injector, signal, viewChild } from "@angular/core";
 import { toSignal } from "@angular/core/rxjs-interop";
 import { FormsModule } from "@angular/forms";
 import { MatButton, MatIconButton } from "@angular/material/button";
@@ -31,6 +31,9 @@ export class NativeAttachmentCaptureComponent extends AttachmentCaptureComponent
   readonly captureOptionsOpen = signal(false);
   protected override readonly cameraErrorFallback =
     "Aufnahme fehlgeschlagen. Starten Sie die Kamera erneut oder nutzen Sie die weiteren Aufnahmeoptionen.";
+  private readonly injector = inject(Injector);
+  private readonly qrImageInput = viewChild<ElementRef<HTMLInputElement>>("qrImageInput");
+  private readonly captureOptionsSummary = viewChild<ElementRef<HTMLElement>>("captureOptionsSummary");
   private resumeRequestedCamera = false;
 
   constructor() {
@@ -66,6 +69,22 @@ export class NativeAttachmentCaptureComponent extends AttachmentCaptureComponent
   openCaptureOptions(): void {
     this.sidebarOpen.set(true);
     this.captureOptionsOpen.set(true);
+  }
+
+  discardCapture(event: MouseEvent): void {
+    const trigger = event.currentTarget as HTMLButtonElement;
+    const document = trigger.ownerDocument;
+    const ownsFocus = document.activeElement === trigger;
+    this.resetTarget();
+    if (!ownsFocus) return;
+
+    afterNextRender(() => {
+      if (trigger.isConnected || document.activeElement !== document.body || !this.sidebarOpen()) return;
+      const input = this.qrImageInput()?.nativeElement;
+      const destination = this.captureOptionsOpen() && input && !input.disabled
+        ? input : this.captureOptionsSummary()?.nativeElement;
+      destination?.focus();
+    }, { injector: this.injector });
   }
 
   override resetTarget(): void {

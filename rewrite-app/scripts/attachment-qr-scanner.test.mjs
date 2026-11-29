@@ -439,13 +439,14 @@ test("hiding during pending video play cancels that start without a camera error
 // Execute the actual component methods with only Angular injection/metadata
 // and browser-resource boundaries supplied by this harness.
 const componentHost = dataModule(`
-  export const Component = () => target => target, ViewChild = () => () => {};
+  export const Component = () => target => target, ViewChild = () => () => {}, viewChild = () => () => undefined;
+  export const afterNextRender = callback => queueMicrotask(callback);
   export const inject = token => globalThis.__attachmentCaptureHost[token.name];
   export const effect = callback => callback(), toSignal = value => () => value;
   export const signal = initial => Object.assign(() => initial, { set: value => { initial = value; } });
   export const Breakpoints = {};
   export class BreakpointObserver {}
-  export class ChangeDetectorRef {} export class DestroyRef {} export class ElementRef {}
+  export class ChangeDetectorRef {} export class DestroyRef {} export class ElementRef {} export class Injector {}
   export class AttachmentManagerService {} export class RewriteAppUiStateService {} export class NativeAttachmentContext {}
   export class RewriteAppOperatorAccessService {} export class ActivatedRoute {}
   export class InterfaceModeService {} export class ApplicationSettingsService {}
@@ -497,6 +498,38 @@ const withCapture = async (action, Component = AttachmentCaptureComponent) => {
     else globalThis.__attachmentCaptureHost = previous;
   }
 };
+
+test("discarding a native capture focuses a visible QR control without taking focus from another control", async () => {
+  await withCapture(async ({ component }) => {
+    const body = {}, otherControl = {};
+    const document = { body, activeElement: body };
+    const trigger = { ownerDocument: document, isConnected: true };
+    const fileInput = { focus() { document.activeElement = fileInput; } };
+    const summary = { focus() { document.activeElement = summary; } };
+    component.qrImageInput = () => ({ nativeElement: fileInput });
+    component.captureOptionsSummary = () => ({ nativeElement: summary });
+    component.resetTarget = () => {
+      trigger.isConnected = false;
+      document.activeElement = body;
+    };
+
+    const discard = async (optionsOpen, nextFocus = body) => {
+      component.captureOptionsOpen.set(optionsOpen);
+      trigger.isConnected = true;
+      document.activeElement = trigger;
+      component.discardCapture({ currentTarget: trigger });
+      document.activeElement = nextFocus;
+      await Promise.resolve();
+    };
+
+    await discard(true);
+    assert.equal(document.activeElement, fileInput);
+    await discard(false);
+    assert.equal(document.activeElement, summary);
+    await discard(true, otherControl);
+    assert.equal(document.activeElement, otherControl);
+  }, NativeAttachmentCaptureComponent);
+});
 
 const withCameraMedia = async (action, Component = NativeAttachmentCaptureComponent) => {
   const requests = [];

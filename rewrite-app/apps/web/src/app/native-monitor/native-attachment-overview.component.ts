@@ -198,7 +198,7 @@ export class NativeAttachmentOverviewComponent {
   private readonly injector = inject(Injector);
   private readonly sidebar = viewChild('sidebar', {read: ElementRef<HTMLElement>});
   private readonly detailHeading = viewChild<ElementRef<HTMLHeadingElement>>('detailHeading');
-  private mobileReturnFocus?: {control: HTMLButtonElement; isCurrent: () => boolean};
+  private returnFocus?: {control: HTMLButtonElement; isCurrent: () => boolean; mobile: boolean};
   private imageRevision = 0;
   private destroyed = false;
 
@@ -212,7 +212,7 @@ export class NativeAttachmentOverviewComponent {
       const access = this.context.access();
       untracked(() => {
         this.imageRevision++;
-        this.mobileReturnFocus = undefined;
+        this.returnFocus = undefined;
         this.table.data = [];
         this.hasCapture.set(false);
         this.selected.set(null);
@@ -252,14 +252,15 @@ export class NativeAttachmentOverviewComponent {
   }
   openTools() {
     this.imageRevision++;
-    this.mobileReturnFocus = undefined;
+    this.returnFocus = undefined;
     this.selected.set(null);
     this.clearPreview();
     this.sidebarOpen.set(true);
   }
   select(item: OriginalAttachment, control?: HTMLButtonElement) {
-    this.mobileReturnFocus = !this.sidebarOpen() && this.mobile()?.matches && control && control.ownerDocument.activeElement === control
-      ? {control, isCurrent: this.context.captureRequestOwner()}
+    const mobile = this.mobile()?.matches === true;
+    this.returnFocus = control && control.ownerDocument.activeElement === control && (!mobile || !this.sidebarOpen())
+      ? {control, isCurrent: this.context.captureRequestOwner(), mobile}
       : undefined;
     this.sidebarOpen.set(true);
     this.selected.set(item);
@@ -270,9 +271,9 @@ export class NativeAttachmentOverviewComponent {
   onSidebarOpenedChange(opened: boolean) {
     this.sidebarOpen.set(opened);
     if (opened) return;
-    const target = this.mobileReturnFocus;
-    this.mobileReturnFocus = undefined;
-    if (!target?.control.isConnected || !target.isCurrent() || !this.mobile()?.matches) return;
+    const target = this.returnFocus;
+    this.returnFocus = undefined;
+    if (!target?.control.isConnected || !target.isCurrent() || target.mobile !== (this.mobile()?.matches === true)) return;
     const {activeElement, body} = target.control.ownerDocument;
     if (activeElement === body || this.sidebar()?.nativeElement.contains(activeElement)) {
       target.control.focus({preventScroll: true});

@@ -50,20 +50,20 @@
       @if (capturePreviewUrl || statusIsError) {
         <div class="toolbar-section">
           <button id="retakeAttachmentCaptureButton" mat-raised-button data-cy="new-capture" type="button"
-            [disabled]="busy" (click)="resetTarget()">Neue Aufnahme</button>
+            [disabled]="busy" (click)="discardCapture($event)">Neue Aufnahme</button>
         </div>
       }
 
       @if (!capturePreviewUrl) {
         <details #captureOptions class="toolbar-section camera-options" [open]="captureOptionsOpen()"
           (toggle)="captureOptionsOpen.set(captureOptions.open)">
-          <summary>Weitere Aufnahmeoptionen</summary>
+          <summary #captureOptionsSummary>Weitere Aufnahmeoptionen</summary>
           @if (cameraActive || cameraStarting) {
             <button id="stopAttachmentCameraButton" mat-button type="button" (click)="stopRequestedCamera()">Kamera stoppen</button>
           }
           <label>
             QR-Code aus einer Bilddatei lesen
-            <input id="attachmentQrImageInput" type="file" accept="image/png,image/jpeg,image/webp"
+            <input #qrImageInput id="attachmentQrImageInput" type="file" accept="image/png,image/jpeg,image/webp"
               [disabled]="busy" (change)="scanQrImage($event)" />
           </label>
           <form (ngSubmit)="resolveCode()">
