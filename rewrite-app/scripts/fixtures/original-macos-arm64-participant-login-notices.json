@@ -1,0 +1,239 @@
+{
+  "version": 1,
+  "platform": "darwin",
+  "architecture": "arm64",
+  "nodeMajor": 22,
+  "browserPackage": "1.59.1",
+  "browserMode": "headless",
+  "browserVersions": {
+    "lockfile": "147.0.7727.15",
+    "chrome": "158.0.8127.88"
+  },
+  "source": {
+    "repository": "iqb-berlin/testcenter",
+    "commit": "eedae41840cbe90e5547c0211da818bdf620f5aa",
+    "frontendLockSha256": "69322fcf80bc8f6431e4725225458c74b4a6e6e6215e2c6b5d64e55b1b43ca29"
+  },
+  "provenance": {
+    "sourceBuildManifestSha256": "75b7089966e34e40ee34b35385f8c480327063179287742521d7fe3cfdbb2765",
+    "capturedSourceSha256": {
+      "lockfile": "f7b42861fb264ac69facba4549dc5cf17136e38522f394bc553185900f2600b9",
+      "chrome": "f7b42861fb264ac69facba4549dc5cf17136e38522f394bc553185900f2600b9"
+    },
+    "themes": [
+      "Primar",
+      "Sekundar",
+      "Erwachsene"
+    ],
+    "viewports": [
+      1280,
+      390,
+      599,
+      600
+    ],
+    "capture": "Reference frontend on synthetic login replies. Participant Caps Lock and invalid-credential notices."
+  },
+  "visualOverrides": {
+    "measurements": {
+      "Primar-desktop": {
+        "capsLock": {
+          "host": {
+            "width": 728.09375
+          }
+        },
+        "invalidCredentials": {
+          "host": {
+            "width": 728.09375
+          }
+        }
+      },
+      "Primar-mobile": {
+        "capsLock": {
+          "host": {
+            "height": 46
+          },
+          "icon": {
+            "y": 10,
+            "width": 21.84375
+          }
+        },
+        "invalidCredentials": {
+          "host": {
+            "width": 190.203125,
+            "height": 68
+          },
+          "icon": {
+            "y": 21
+          }
+        }
+      },
+      "Primar-toolbar-small": {
+        "capsLock": {
+          "host": {
+            "width": 317.640625
+          }
+        },
+        "invalidCredentials": {
+          "host": {
+            "width": 317.640625,
+            "height": 46
+          },
+          "icon": {
+            "y": 10,
+            "width": 16.3125
+          }
+        }
+      },
+      "Primar-toolbar-large": {
+        "capsLock": {
+          "host": {
+            "width": 318.25
+          }
+        },
+        "invalidCredentials": {
+          "host": {
+            "width": 318.25,
+            "height": 46
+          },
+          "icon": {
+            "y": 10,
+            "width": 16.34375
+          }
+        }
+      },
+      "Sekundar-desktop": {
+        "capsLock": {
+          "host": {
+            "width": 728.09375
+          }
+        },
+        "invalidCredentials": {
+          "host": {
+            "width": 728.09375
+          }
+        }
+      },
+      "Sekundar-mobile": {
+        "capsLock": {
+          "host": {
+            "height": 46
+          },
+          "icon": {
+            "y": 10,
+            "width": 21.84375
+          }
+        },
+        "invalidCredentials": {
+          "host": {
+            "width": 190.203125,
+            "height": 68
+          },
+          "icon": {
+            "y": 21
+          }
+        }
+      },
+      "Sekundar-toolbar-small": {
+        "capsLock": {
+          "host": {
+            "width": 317.640625
+          }
+        },
+        "invalidCredentials": {
+          "host": {
+            "width": 317.640625,
+            "height": 46
+          },
+          "icon": {
+            "y": 10,
+            "width": 16.3125
+          }
+        }
+      },
+      "Sekundar-toolbar-large": {
+        "capsLock": {
+          "host": {
+            "width": 318.25
+          }
+        },
+        "invalidCredentials": {
+          "host": {
+            "width": 318.25,
+            "height": 46
+          },
+          "icon": {
+            "y": 10,
+            "width": 16.34375
+          }
+        }
+      },
+      "Erwachsene-desktop": {
+        "capsLock": {
+          "host": {
+            "width": 728.09375
+          }
+        },
+        "invalidCredentials": {
+          "host": {
+            "width": 728.09375
+          }
+        }
+      },
+      "Erwachsene-mobile": {
+        "capsLock": {
+          "host": {
+            "height": 46
+          },
+          "icon": {
+            "y": 10,
+            "width": 21.84375
+          }
+        },
+        "invalidCredentials": {
+          "host": {
+            "width": 190.203125,
+            "height": 68
+          },
+          "icon": {
+            "y": 21
+          }
+        }
+      },
+      "Erwachsene-toolbar-small": {
+        "capsLock": {
+          "host": {
+            "width": 317.640625
+          }
+        },
+        "invalidCredentials": {
+          "host": {
+            "width": 317.640625,
+            "height": 46
+          },
+          "icon": {
+            "y": 10,
+            "width": 16.3125
+          }
+        }
+      },
+      "Erwachsene-toolbar-large": {
+        "capsLock": {
+          "host": {
+            "width": 318.25
+          }
+        },
+        "invalidCredentials": {
+          "host": {
+            "width": 318.25,
+            "height": 46
+          },
+          "icon": {
+            "y": 10,
+            "width": 16.34375
+          }
+        }
+      }
+    }
+  },
+  "referenceMeasurementsSha256": "342c1d129442f1822a0635c6517074b0513b6fbb063b6303f820abac6ba37456"
+}

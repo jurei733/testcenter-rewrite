@@ -48,6 +48,27 @@ test("the verified Source capture qualifies the Linux renderer without relabelin
   assert.equal(profile.fixtures["original-login-notices"].measurements["Primar-desktop"].httpsParticipant.host.width, 719.078125);
   assert.equal(profile.fixtures["original-exit-completeness"].closeButtonPixelSha256["Primar-desktop-presentation"], "dd27c7238d2e37357752aab815449302d466e918fa6e798178ac7cad70cd44cf");
 });
+test("the macOS participant notice profiles use exact Source measurements for both captured browsers", async () => {
+  const mac = await read("original-macos-arm64-participant-login-notices");
+  const base = await read("original-login-notices");
+  assert.deepEqual(mac.source, source);
+  assert.deepEqual(mac.browserVersions, {lockfile: "147.0.7727.15", chrome: "158.0.8127.88"});
+  const captures = mac.provenance.capturedSourceSha256;
+  assert.match(captures.lockfile, /^[a-f0-9]{64}$/);
+  assert.equal(captures.lockfile, captures.chrome);
+  assert.match(mac.provenance.sourceBuildManifestSha256, /^[a-f0-9]{64}$/);
+  const { measurements } = overlayOriginalVisuals(base, mac.visualOverrides);
+  for (const [key, row] of Object.entries(mac.visualOverrides.measurements)) {
+    assert.deepEqual(Object.keys(row).sort(), ["capsLock", "invalidCredentials"]);
+    assert.equal(measurements[key].capsLock.text, base.measurements[key].capsLock.text);
+    assert.equal(measurements[key].invalidCredentials.text, base.measurements[key].invalidCredentials.text);
+    assert.deepEqual(measurements[key].httpsParticipant, base.measurements[key].httpsParticipant);
+    assert.deepEqual(measurements[key].httpsAdmin, base.measurements[key].httpsAdmin);
+  }
+  assert.equal(Object.keys(mac.visualOverrides.measurements).length, 12);
+  assert.equal(measurements["Primar-desktop"].capsLock.host.width, 728.09375);
+  assert.equal(createHash("sha256").update(JSON.stringify(measurements)).digest("hex"), mac.referenceMeasurementsSha256);
+});
 for (const field of ["repository", "commit", "frontendLockSha256"]) test(`a foreign Source ${field} cannot qualify coordinates`, () => {
   assert.throws(() => validateOriginalVisualProfile({ ...profile, source: { ...source, [field]: "foreign" } }, source, environment));
 });

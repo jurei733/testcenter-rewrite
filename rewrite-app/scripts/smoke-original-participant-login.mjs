@@ -10,7 +10,7 @@ import { chromium } from "playwright";
 
 // Own the API/database; never consume or reset the interactive port 4311.
 const frontendRoot = resolve(process.env.UI_SMOKE_FRONTEND_ROOT || ".");
-const noticeReference = await loadOriginalVisualReference("original-login-notices");
+const noticeReference = await loadOriginalVisualReference("original-login-notices", {macParticipantLogin: true});
 const readNotice = element => {
   const box = el => { const rect = el.getBoundingClientRect(), style = getComputedStyle(el);
     return { x: rect.x, y: rect.y, width: rect.width, height: rect.height, color: style.color,
