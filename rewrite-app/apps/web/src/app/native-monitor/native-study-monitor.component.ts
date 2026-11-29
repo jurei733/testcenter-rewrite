@@ -45,6 +45,7 @@ import {NativeMonitorHttpError, NativeMonitorSessionService} from './native-sess
     .study-retry { flex: 0 0 auto; margin-bottom: 12px; }
     @media (max-width: 720px) {
       .study-panel { margin: 8px; padding: 12px; }
+      .mat-column-groupName { padding-inline: 12px; }
     }
     .quantity { justify-content: center; }
   `,
