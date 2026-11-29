@@ -24,8 +24,11 @@ export function createOriginalAdministrationTransport(fetcher:typeof fetch=globa
     const text=await response.text();signal.throwIfAborted();
     if(!response.ok){
       const message=text.replaceAll(token,'[redacted]');
+      const renameConflict=method==='PATCH'&&/^\/workspace\/[1-9]\d*$/.test(path)&&response.status===409&&
+        text.startsWith('Workspace with name `')&&text.endsWith('` already exists!');
       const code=response.status===403&&/^Invalid (?:current )?password for user [1-9]\d*$/.test(text)?'admin_password_confirmation_invalid'
-        :(response.status===401||response.status===403&&text==='Invalid token.')?'original_admin_session_invalid':'original_administration_failed';
+        :(response.status===401||response.status===403&&text==='Invalid token.')?'original_admin_session_invalid'
+        :renameConflict?'original_workspace_name_conflict':'original_administration_failed';
       throw new OriginalAdministrationHttpError(response.status,code,message,{
         url:response.url,statusText:response.statusText,errorId:response.headers.get('Error-ID'),testMode:response.headers.get('Test-Mode')
       });

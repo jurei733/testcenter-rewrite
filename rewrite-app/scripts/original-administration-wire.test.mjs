@@ -36,6 +36,18 @@ for(const [status,text,code]of [[403,'Invalid password for user 1','admin_passwo
  const request=create(async()=>new Response(text,{status}));
  await assert.rejects(request('DELETE','/users',{u:['2'],p:'password'},'owned secret',new AbortController().signal),e=>e.error===code&&e.statusCode===status&&!e.message.includes('owned secret'));
 });
+test('only the rename response for an existing workspace name gets the rename conflict code',async()=>{
+ const duplicate='Workspace with name `Atlas` already exists!';
+ for(const [method,path,text,code] of [
+  ['PATCH','/workspace/1',duplicate,'original_workspace_name_conflict'],
+  ['PATCH','/workspace/1','Unrelated conflict','original_administration_failed'],
+  ['PUT','/workspace',duplicate,'original_administration_failed']
+ ]){
+  const request=create(async()=>new Response(text,{status:409}));
+  await assert.rejects(request(method,path,{name:'Atlas'},'owned',new AbortController().signal),
+   error=>error.statusCode===409&&error.error===code);
+ }
+});
 test('native transport sends captured headers/body, preserves huge creation IDs and only accepts password rotation headers',async()=>{
  let call;const request=create(async(path,init)=>{call={path,...init};return new Response('9007199254740993',{status:201});});
  assert.equal((await request('PUT','/workspace',{name:'raw name '},'owned',new AbortController().signal)).value,'9007199254740993');

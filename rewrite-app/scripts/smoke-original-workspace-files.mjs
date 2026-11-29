@@ -239,6 +239,16 @@ try {
       assert.deepEqual(originalWorkspaceChoices.map(({tenantKey,workspaceKey,label,mode})=>({tenantKey,workspaceKey,label,mode})),
         [{tenantKey:'demo-tenant',workspaceKey:key,label:'Eigener Arbeitsbereich '+width,mode:'RO'}]);
       await readPage.setViewportSize({width:390,height:844});
+      const starter=readPage.locator('app-original-operator-starter');
+      await starter.locator('tc-test-card mat-card-header').waitFor();
+      assert.deepEqual(await starter.evaluate(host=>{
+        const {left,right}=host.getBoundingClientRect();
+        return Array.from(host.querySelectorAll('.intro-text p, tc-test-card mat-card-header, tc-test-card button'))
+          .filter(element=>{
+            const box=element.getBoundingClientRect();
+            return box.left<left||box.right>right;
+          }).map(element=>element.textContent.trim());
+      }),[],'The narrow workspace overview must show the introduction, card title and action in full.');
       await checkStarterAccountMenu(readPage,accountTrigger,account);
       console.log('native_workspace_starter_keyboard_account_state=passed');
       // At short heights the Original scrolls the overview beneath its fixed header.

@@ -62,6 +62,7 @@ export class OriginalAdministrationController {
       if(this.owns(o)){
         this.problemCode=error&&typeof error==='object'&&'error' in error?String(error.error):'unexpected_error';
         this.problem=this.problemCode==='admin_password_confirmation_invalid'?'Falsches Kennwort.':
+          this.problemCode==='original_workspace_name_conflict'?'Dieser Name ist bereits vergeben. Geben Sie einen anderen Namen ein.':
           'Die Aktion konnte nicht abgeschlossen werden. Bitte prüfen Sie die Eingaben und versuchen Sie es erneut.';
       }return false;
     }finally{if(this.owns(o)){this.busy=false;this.changed();}}

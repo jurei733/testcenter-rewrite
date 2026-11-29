@@ -66,6 +66,19 @@ for(const retire of ['replace','destroy'])test('retired permission acknowledgeme
  const saved=f.c.savePermissions();if(retire==='replace'){f.session.token='next';await f.connect();}else f.c.destroy();d.resolve({value:undefined});
  assert.equal(await saved,false);assert.deepEqual(f.c.permissionRows('users'),[]);assert.equal(f.c.changes.size,0);assert.equal(f.c.busy,false);
 });
+test('workspace rename conflict explains how to correct the name and keeps the selection',async()=>{
+ const f=fixture(call=>{
+  if(call.method==='PATCH')throw {error:'original_workspace_name_conflict'};
+ });
+ await f.connect();
+ const id=workspaces[0].id;
+ await f.c.selectWorkspace(id);
+ assert.equal(await f.c.renameWorkspace(id,'same'),false);
+ assert.equal(f.c.selectedWorkspaceId,id);
+ assert.equal(f.c.problem,'Dieser Name ist bereits vergeben. Geben Sie einen anderen Namen ein.');
+ assert.equal(f.c.notice,'');
+ assert.deepEqual(f.calls.filter(call=>call.method==='PATCH').map(call=>call.body),[{name:'same'}]);
+});
 test('all native CRUD actions use exact IDs and complete Source payloads, reload only after acknowledgement',async()=>{
  const f=fixture();await f.connect();
  for(const action of [()=>f.c.createUser(' raw user ','pw'),()=>f.c.createWorkspace(' raw workspace '),()=>f.c.renameWorkspace(workspaces[0].id,'new name'),()=>f.c.resetPassword(users[1].id,'new pw'),()=>f.c.changeSuperadmin(users[1].id,'root pw'),()=>f.c.deleteUser('3','root pw'),()=>f.c.deleteWorkspace('2','root pw')])assert.equal(await action(),true);
