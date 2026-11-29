@@ -485,5 +485,37 @@ for(const kind of kinds)test(kind+': actual protected native Systemcheck HTTP, p
    assert.equal((await http('GET','/sys-check-mode')).value,true);
    await close();await start();assert.equal((await http('GET','/sys-check-mode')).value,true);
   });
+  await t.test('the native password policy exempts only the imported passwordless Systemcheck',async()=>{
+   const passwordlessCheck='r98-passwordless-check', passwordlessMonitor='r98-passwordless-monitor';
+   const protectedCheck='r98-password-policy-check', configuredPassword='owned-native-password';
+   const rosterText=systemCheckXml('Testtakers','<Metadata/><Group id="R98.POLICY" label="Owned password policy">'+
+    `<Login name="${passwordlessCheck}" mode="sys-check-login"/>`+
+    `<Login name="${passwordlessMonitor}" mode="monitor-group"/>`+
+    `<Login name="${protectedCheck}" mode="sys-check-login" pw="${configuredPassword}"/></Group>`);
+   await setup.upload('password-policy.xml',rosterText);
+   const prove=async(name,password,status)=>{
+    const challenge=(await http('POST','/session/challenge',{body:{loginType:'login',name,password}})).value;
+    return(await http('PUT','/session',{body:solve(challenge),status})).value;
+   };
+   assert.ok((await prove(passwordlessMonitor,'',200)).claims.testGroupMonitor);
+   assert.ok((await prove(passwordlessCheck,'',200)).claims.sysCheck);
+   await close();
+   environment.REQUIRE_LOGIN_PASSWORD='true';
+   await start();
+
+   const checked=await prove(passwordlessCheck,'',200);
+   const probe=(await http('PUT','/session/login',{body:{name:passwordlessCheck,password:''}})).value;
+   assert.deepEqual(probe.claims,checked.claims);
+   assert.deepEqual(Object.keys(checked.claims),['sysCheck']);
+   assert.deepEqual(checked.access.sysCheck.slice().sort(),['R98.CHECK','R99.UNITCHECK']);
+   assert.deepEqual((await http('GET','/session',{token:checked.token})).value.claims,checked.claims);
+   assert.deepEqual((await http('GET',path,{token:checked.token})).value,sourceReply('config-with-unit').value);
+
+   await prove(passwordlessCheck,'wrong-synthetic-password',400);
+   await prove(passwordlessMonitor,'',400);
+   await prove(protectedCheck,'',400);
+   await prove(protectedCheck,'wrong-synthetic-password',400);
+   assert.deepEqual((await prove(protectedCheck,configuredPassword,200)).access.sysCheck,checked.access.sysCheck);
+  });
  }finally{await close();await storage?.shutdown();if(pool){await pool.query('DROP SCHEMA "'+namespace+'" CASCADE');await pool.end();}await rm(dir,{recursive:true,force:true});}
 });

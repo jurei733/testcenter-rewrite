@@ -28597,7 +28597,10 @@ export const createFirstSliceServices = (
   };
 
   const authenticateParticipantCredentials = async (
-    workspace: Workspace, rosterEntry: Pick<ParticipantRosterEntry,'loginKey'|'groupKey'|'groupLabel'|'passwordRequired'|'validFrom'|'validTo'|'originalLoginIdentity'> | null, loginKey: string,
+    workspace: Workspace,
+    rosterEntry: (Pick<ParticipantRosterEntry, 'loginKey' | 'groupKey' | 'groupLabel' | 'passwordRequired' | 'validFrom' | 'validTo' | 'originalLoginIdentity'> &
+      Partial<Pick<OriginalOperationalDefinition, 'originalOperationalMode'>>) | null,
+    loginKey: string,
     input: {password?: string; groupKey?: string}, nativeFirstFactor = false, nativeCredential?: {passwordHash:string|null}
   ) => {
     const signInTimestamp = now();
@@ -28651,10 +28654,12 @@ export const createFirstSliceServices = (
         workspace.workspaceId,
         loginKey
       ) : nativeCredential.passwordHash;
+      // Original Mode::requiresPassword exempts only the imported Systemcheck role.
+      const passwordlessSystemcheck = nativeCredential?.passwordHash === null && rosterEntry?.originalOperationalMode === 'sys-check-login';
       if (
         typeof input.password !== "string" ||
         (passwordHash ? !verifyPassword(input.password, passwordHash) :
-          !(nativeFirstFactor && !requireLoginPassword && !rosterEntry?.passwordRequired && input.password === ""))
+          !(nativeFirstFactor && (!requireLoginPassword || passwordlessSystemcheck) && !rosterEntry?.passwordRequired && input.password === ""))
       ) {
         const failedAt = now();
         await repository.recordParticipantLoginFailure({
