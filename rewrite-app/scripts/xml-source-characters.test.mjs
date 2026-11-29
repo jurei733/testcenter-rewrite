@@ -232,6 +232,28 @@ for (const kind of kinds) test(`${kind}: XML distinguishes authored U+FFFD from 
         assert.ok(job.diagnostics.some(diagnostic => diagnostic.code === "source_document_xml_encoding_invalid_bytes"), encoding);
         assert.deepEqual(checks, []);
       }
+      await t.test("Original Windows CJK and Latin-9 XML aliases retain their byte mappings", async () => {
+        for (const [encoding, hex, label] of [
+          ["CP932", "93fa967b8cea20fbfcfab1", "日本語 髙﨑"],
+          ["CP936", "bcf2cce5d6d0cec420a140a8bcff", "简体中文 \uE4C6\uE7C7\uF8F5"],
+          ["CP950", "c163c5e9a4a4a4e520c77b", "繁體中文 ァ"],
+          ["LATIN9", "43bd7572206574203520a4", "Cœur et 5 €"]
+        ]) {
+          const { scope, job, checks } = await importCheck(encoding, Buffer.from(hex, "hex"));
+          assert.equal(job.status, "completed", encoding + ": " + JSON.stringify(job.diagnostics));
+          assert.deepEqual(job.diagnostics, []);
+          assert.equal(checks.length, 1);
+          assert.equal(checks[0].displayLabel, label);
+          assert.equal(checks[0].questions[0].prompt, label);
+          retainedChecks.push({ scope, saved: checks });
+        }
+        for (const [encoding, hex] of [["CP936", "8130"], ["CP950", "c879"]]) {
+          const { job, checks } = await importCheck(encoding, Buffer.from(hex, "hex"));
+          assert.equal(job.status, "failed", encoding);
+          assert.deepEqual(job.diagnostics.map(diagnostic => diagnostic.code), ["source_document_xml_encoding_invalid_bytes"]);
+          assert.deepEqual(checks, []);
+        }
+      });
       await t.test("ISO-2022-KR and ISO-2022-JP-2 retain labels and prompts across designations", async () => {
         const kr = "\x0eGQ1[\x0f \x0e=CGh\x0f";
         const jp2 = "\x1b$BF|K\\8l$N;n83\x1b(B";

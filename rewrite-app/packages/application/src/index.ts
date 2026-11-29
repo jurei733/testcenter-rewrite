@@ -199,6 +199,7 @@ import { inflateRawSync } from "node:zlib";
 
 import iconv from "iconv-lite";
 import { decodeIso2022XmlBytes, getIso2022XmlEncoding, isValidIso2022XmlBytes } from "./xml-iso2022.js";
+import { decodeLegacyXmlEncodingAlias, isLegacyXmlEncodingAlias } from "./xml-legacy-aliases.js";
 import { decodeIso6937XmlBytes, isIso6937XmlEncoding, isValidIso6937XmlBytes } from "./xml-iso6937.js";
 import { decodeUtf7XmlBytes, isUtf7XmlEncoding } from "./xml-utf7.js";
 import { composeTcvnXmlText } from "./xml-tcvn.js";
@@ -3215,6 +3216,9 @@ const decodeSourceTextBytesWithDeclaredEncoding = (
   declaredEncoding: string
 ): string | null => {
   const normalizedEncoding = normalizeSourceTextEncodingName(declaredEncoding);
+  if (isLegacyXmlEncodingAlias(normalizedEncoding)) {
+    return decodeLegacyXmlEncodingAlias(bytes, normalizedEncoding);
+  }
   if (isUtf7XmlEncoding(normalizedEncoding)) {
     const decoded = decodeUtf7XmlBytes(bytes);
     return decoded === null ? null : stripTextByteOrderMark(decoded);
@@ -9290,6 +9294,9 @@ const hasValidXmlByteSequence = (
   const iso2022Encoding = getIso2022XmlEncoding(effectiveEncoding);
   if (iso2022Encoding) {
     return isValidIso2022XmlBytes(encodedBytes, iso2022Encoding);
+  }
+  if (isLegacyXmlEncodingAlias(effectiveEncoding)) {
+    return decodeLegacyXmlEncodingAlias(encodedBytes, effectiveEncoding) !== null;
   }
   if (ICONV_XML_ENCODING_NAMES.has(effectiveEncoding)) {
     // These single-byte pages cannot encode an authored U+FFFD. Some have
