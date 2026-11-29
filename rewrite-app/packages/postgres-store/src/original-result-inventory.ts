@@ -1,7 +1,7 @@
 import {projectOriginalGroupResultInventory, projectOriginalResultTest, type OriginalGroupResultInventory, type OriginalResultNativeUnit} from '@testcenter-rewrite-app/application';
-import type {Pool} from 'pg';
+import type {Pool, PoolClient} from 'pg';
 
-export async function readOriginalGroupResultInventory(pool: Pool, tenantId: string, workspaceId: string): Promise<OriginalGroupResultInventory> {
+export async function readOriginalGroupResultInventory(pool: Pool | PoolClient, tenantId: string, workspaceId: string): Promise<OriginalGroupResultInventory> {
   // One SQL statement gives every subquery the same database snapshot.
   // Only Unit identities and result clocks cross the adapter boundary.
   const row = (await pool.query(`WITH scope(tenant_id,workspace_id) AS (VALUES ($1::text,$2::text))

@@ -23,15 +23,14 @@ import type {OriginalCommandDelivery} from '@testcenter-rewrite-app/application'
 import {prepareOriginalOperationalLogins,projectOriginalOperationalModes} from '@testcenter-rewrite-app/application';
 import {lockOriginalTestCollection,appendOriginalTestLogCollection} from '@testcenter-rewrite-app/application';
 import type {OriginalNativeUnit} from '@testcenter-rewrite-app/domain';
-import {originalUnitParentMatches,readOriginalUnitAttachmentCollection,mutateOriginalUnitCollection,mutateOriginalAttachmentCollection,invalidateOriginalUnitCollection} from '@testcenter-rewrite-app/application';
+import {readOriginalUnitAttachmentCollection,mutateOriginalUnitCollection,mutateOriginalAttachmentCollection,invalidateOriginalUnitCollection} from '@testcenter-rewrite-app/application';
 import {preserveOriginalTestState} from '@testcenter-rewrite-app/application';
 import {assertOriginalAdminNameAvailable,prepareOriginalAdminNumber,mutateOriginalAdminCollections,type OriginalAdminNumber} from '@testcenter-rewrite-app/application';
 import {prepareOriginalWorkspaceNumber,selectOwnedOriginalTestNumber,type OriginalWorkspaceNumberRecord} from '@testcenter-rewrite-app/application';
 import {prepareOriginalTestNumber, assertOriginalTestCreationCandidate, type OriginalTestNumberRecord} from '@testcenter-rewrite-app/application';
 import {guardResultArtifactCollections, activityResultParent, attachmentResultParent} from '@testcenter-rewrite-app/application';
 import {prepareOriginalGroupDeletionInput, deleteOriginalGroupsFromCollections} from '@testcenter-rewrite-app/application';
-import {projectOriginalGroupResultInventory} from '@testcenter-rewrite-app/application';
-import {projectOriginalResultTest} from '@testcenter-rewrite-app/application';
+import {deleteGroupResultsFromCollections, readOriginalGroupResultCollections} from '@testcenter-rewrite-app/application';
 import {projectOriginalSessionTest} from '@testcenter-rewrite-app/application';
 import { fileStoreTemporaryIdentity, hasFileStoreReaders, isDeadFileStoreTemporary, registerFileStoreAccess, withFileStoreAccess } from "./access.js";
 import { createHash, randomUUID } from "node:crypto";
@@ -2061,6 +2060,13 @@ const createFileRepository = (
         return deleteOriginalSelectedTestsFromCollections(state,input);
       });
     },
+    async deleteGroupResultsAggregate(input) {
+      return mutate(state => {
+        if (!Object.values(state.workspacesByScope).some(workspace => workspace.tenantId === input.tenantId &&
+          workspace.workspaceId === input.workspaceId)) return null;
+        return deleteGroupResultsFromCollections(state, input);
+      }, result => result !== null);
+    },
     async deleteOriginalGroupResults(raw) {
       const input = prepareOriginalGroupDeletionInput(raw);
       return mutate(state => {
@@ -2088,24 +2094,7 @@ const createFileRepository = (
     async listOriginalReviewsByPerson(scope){return readOriginalReviewPersonCollection(await getState(),scope);},
     async getOriginalTestAdministrationInventory(tenantId,workspaceId){const owned=await getState();return readOriginalTestAdministrationCollections(owned,{tenantId,workspaceId});},
     async getOriginalGroupResultInventory(tenantId, workspaceId) {
-      const state = await getState();
-      const scoped = (row: {tenantId:string;workspaceId:string}) => row.tenantId === tenantId && row.workspaceId === workspaceId;
-      const nativeByRun=new Map<string,OriginalNativeUnit[]>();
-      for(const unit of Object.values(state.originalNativeUnits))if(scoped(unit)){const rows=nativeByRun.get(unit.testRunId)??[];rows.push(unit);nativeByRun.set(unit.testRunId,rows);}
-      return projectOriginalGroupResultInventory({
-        people: Object.values(state.participantSessions).filter(scoped),
-        bindings: Object.values(state.originalLoginBindings).filter(scoped),
-        groups: Object.values(state.originalParticipantGroups).filter(scoped),
-        runs: Object.values(state.testRuns).filter(scoped).map(run => {
-          const units = (nativeByRun.get(run.testRunId) ?? []).filter(unit => originalUnitParentMatches(run, unit));
-          return projectOriginalResultTest(run, Object.keys(run.unitResponses), units.map(unit => ({
-            unitName: unit.unitName,
-            hasResponse: !unit.unknownHistory && Boolean(unit.parts?.length)
-          })));
-        }),
-        reviews: Object.values(state.workspaceReviews).filter(scoped),
-        events: Object.values(state.workspaceActivityEvents).filter(scoped)
-      });
+      return readOriginalGroupResultCollections(await getState(), {tenantId, workspaceId});
     },
     async listOriginalSessionTestFlags(participantSessionId) {
       const state = await getState();

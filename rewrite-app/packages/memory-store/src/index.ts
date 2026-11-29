@@ -23,15 +23,14 @@ import type {OriginalCommandDelivery} from '@testcenter-rewrite-app/application'
 import {prepareOriginalOperationalLogins,projectOriginalOperationalModes} from '@testcenter-rewrite-app/application';
 import {lockOriginalTestCollection,appendOriginalTestLogCollection} from '@testcenter-rewrite-app/application';
 import type {OriginalNativeUnit} from '@testcenter-rewrite-app/domain';
-import {originalUnitParentMatches,readOriginalUnitAttachmentCollection,mutateOriginalUnitCollection,mutateOriginalAttachmentCollection,invalidateOriginalUnitCollection} from '@testcenter-rewrite-app/application';
+import {readOriginalUnitAttachmentCollection,mutateOriginalUnitCollection,mutateOriginalAttachmentCollection,invalidateOriginalUnitCollection} from '@testcenter-rewrite-app/application';
 import {preserveOriginalTestState} from '@testcenter-rewrite-app/application';
 import {assertOriginalAdminNameAvailable,prepareOriginalAdminNumber,mutateOriginalAdminCollections,type OriginalAdminNumber} from '@testcenter-rewrite-app/application';
 import {prepareOriginalWorkspaceNumber,selectOwnedOriginalTestNumber,type OriginalWorkspaceNumberRecord} from '@testcenter-rewrite-app/application';
 import {prepareOriginalTestNumber, assertOriginalTestCreationCandidate, type OriginalTestNumberRecord} from '@testcenter-rewrite-app/application';
 import {guardResultArtifactCollections, activityResultParent, attachmentResultParent} from '@testcenter-rewrite-app/application';
 import {prepareOriginalGroupDeletionInput, deleteOriginalGroupsFromCollections} from '@testcenter-rewrite-app/application';
-import {projectOriginalGroupResultInventory} from '@testcenter-rewrite-app/application';
-import {projectOriginalResultTest} from '@testcenter-rewrite-app/application';
+import {deleteGroupResultsFromCollections, readOriginalGroupResultCollections} from '@testcenter-rewrite-app/application';
 import {projectOriginalSessionTest} from '@testcenter-rewrite-app/application';
 import {
   originalParticipantGroupKeysEqual,
@@ -1168,6 +1167,11 @@ export const createInMemoryFirstSliceRepository = (): FirstSliceRepository => {
       guardOriginalWorkspaceWriteCollections(state,state.adminSessionsByToken,input);
       return deleteOriginalSelectedTestsFromCollections(state,input);
     },
+    async deleteGroupResultsAggregate(input) {
+      if (![...state.workspacesByScope.values()].some(workspace => workspace.tenantId === input.tenantId &&
+        workspace.workspaceId === input.workspaceId)) return null;
+      return deleteGroupResultsFromCollections(state, input);
+    },
     async deleteOriginalGroupResults(raw) {
       const input = prepareOriginalGroupDeletionInput(raw);
       if (![...state.workspacesByScope.values()].some(row => row.tenantId === input.tenantId && row.workspaceId === input.workspaceId)) return null;
@@ -1192,23 +1196,7 @@ export const createInMemoryFirstSliceRepository = (): FirstSliceRepository => {
     async listOriginalReviewsByPerson(scope){return readOriginalReviewPersonCollection(state,scope);},
     async getOriginalTestAdministrationInventory(tenantId,workspaceId){return readOriginalTestAdministrationCollections(state,{tenantId,workspaceId});},
     async getOriginalGroupResultInventory(tenantId, workspaceId) {
-      const scoped = (row: {tenantId:string;workspaceId:string}) => row.tenantId === tenantId && row.workspaceId === workspaceId;
-      const nativeByRun=new Map<string,OriginalNativeUnit[]>();
-      for(const unit of Array.from(state.originalNativeUnits.values()))if(scoped(unit)){const rows=nativeByRun.get(unit.testRunId)??[];rows.push(unit);nativeByRun.set(unit.testRunId,rows);}
-      return projectOriginalGroupResultInventory({
-        people: Array.from(state.participantSessions.values()).filter(scoped),
-        bindings: Array.from(state.originalLoginBindings.values()).filter(scoped),
-        groups: Array.from(state.originalParticipantGroups.values()).filter(scoped),
-        runs: Array.from(state.testRuns.values()).filter(scoped).map(run => {
-          const units = (nativeByRun.get(run.testRunId) ?? []).filter(unit => originalUnitParentMatches(run, unit));
-          return projectOriginalResultTest(run, Object.keys(run.unitResponses), units.map(unit => ({
-            unitName: unit.unitName,
-            hasResponse: !unit.unknownHistory && Boolean(unit.parts?.length)
-          })));
-        }),
-        reviews: Array.from(state.workspaceReviews.values()).filter(scoped),
-        events: Array.from(state.workspaceActivityEvents.values()).filter(scoped)
-      });
+      return readOriginalGroupResultCollections(state, {tenantId, workspaceId});
     },
     async listOriginalSessionTestFlags(participantSessionId) {
       return Array.from(state.testRuns.values()).filter(run => run.participantSessionId === participantSessionId).map(projectOriginalSessionTest);

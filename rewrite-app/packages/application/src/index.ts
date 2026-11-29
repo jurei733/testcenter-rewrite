@@ -91,7 +91,9 @@ import {resultParentUnavailable} from './result-artifact-parent.js';
 export {assertResultArtifactParent, guardResultArtifactCollections, activityResultParent, attachmentResultParent, resultParentUnavailable, type ResultArtifactParent} from './result-artifact-parent.js';
 export {prepareOriginalGroupDeletionInput, selectOriginalGroupDeletionKeys, deleteOriginalGroupsFromCollections, attachmentTestRunId} from './original-group-deletion.js';
 export type {OriginalGroupDeletionInput, OriginalGroupDeletionResult} from './original-group-deletion.js';
-export {projectOriginalGroupResultInventory} from './original-group-results.js';
+export {projectOriginalGroupResultInventory, readOriginalGroupResultCollections} from './original-group-results.js';
+import {selectGroupResultsDeletion, type GroupResultsDeletionInput, type GroupResultsDeletion} from './group-results-deletion.js';
+export {deleteGroupResultsFromCollections, requireCurrentGroupResultsDeletion} from './group-results-deletion.js';
 export type {OriginalGroupResultInventory} from './original-group-results.js';
 export {projectOriginalResultTest} from './original-group-results.js';
 export type {OriginalResultNativeUnit, OriginalResultTest} from './original-group-results.js';
@@ -1828,6 +1830,8 @@ export type FirstSliceRepository = import('./original-system-check.js').Original
   getOriginalGroupResultInventory(tenantId: string, workspaceId: string): Promise<import('./original-group-results.js').OriginalGroupResultInventory>;
   getOriginalTestAdministrationInventory(tenantId:string,workspaceId:string):Promise<import('./original-test-administration.js').OriginalTestAdministrationInventory>;
   deleteOriginalSelectedTests(input:import('./original-test-deletion.js').OriginalTestDeletionInput):Promise<import('./original-test-deletion.js').OriginalTestDeletionResult|null>;
+  /** Commit canonical group Run results and their audit record together. */
+  deleteGroupResultsAggregate(input: GroupResultsDeletionInput): Promise<GroupResultsDeletion | null>;
   /** Atomically delete native group snapshots, current session descendants and capabilities. */
   deleteOriginalGroupResults(input: import('./original-group-deletion.js').OriginalGroupDeletionInput): Promise<import('./original-group-deletion.js').OriginalGroupDeletionResult | null>;
   listTestRunsByParticipantSessionId(
@@ -27655,101 +27659,47 @@ export const createFirstSliceServices = (
       );
     }
 
-    const groupKeySet = new Set(groupKeys);
-    const {people: participantSessions, runs: testRuns} = await repository.getOriginalGroupResultInventory(
-      workspace.tenantId,
-      workspace.workspaceId
-    );
-    const affectedParticipantSessionIds = participantSessions
-      .filter(participantSession => groupKeySet.has(participantSession.groupKey))
-      .map(participantSession => participantSession.participantSessionId)
-      .sort();
-    const affectedParticipantSessionIdSet = new Set(
-      affectedParticipantSessionIds
-    );
-    const deletedTestRuns = testRuns
-      .filter(testRun =>
-        affectedParticipantSessionIdSet.has(testRun.participantSessionId)
-      )
-      .sort((left, right) => (left.createdAt ?? "").localeCompare(right.createdAt ?? ""));
-    const deletedTestRunIds = deletedTestRuns.map(testRun => testRun.testRunId);
-    const deletedResponseCount = deletedTestRuns.reduce(
-      (total, testRun) => total + (testRun.responseCount ?? 0),
-      0
-    );
-    const deletedTestRunIdSet = new Set(deletedTestRunIds);
-    const deletedAttachmentIds = new Set(
-      (await buildWorkspaceAttachments(workspace))
-        .filter(attachment => deletedTestRunIdSet.has(attachment.testRunId))
-        .map(attachment => attachment.attachmentId)
-    );
-    const deletedAttachmentFiles = (
-      await repository.listAttachmentFilesByWorkspace(
-        workspace.tenantId,
-        workspace.workspaceId
-      )
-    ).filter(attachmentFile =>
-      deletedAttachmentIds.has(attachmentFile.attachmentId)
-    );
-    // Presence transitions atomically check (and in PostgreSQL lock) their
-    // parent Run. Remove that parent before child cleanup so an already queued
-    // lease sweep cannot create an orphan CONNECTION log after logs are deleted.
-    // Capture attachment references above while the selected Runs still exist.
-    const deletedTestRunCount = await repository.deleteTestRunsByIds(
-      deletedTestRunIds
-    );
-    for (const attachmentFile of deletedAttachmentFiles) {
-      await repository.deleteAttachmentFile(attachmentFile.attachmentFileId);
-    }
-    const deletedAttachmentFileCount = deletedAttachmentFiles.length;
-    const deletedReviewCount =
-      await repository.deleteWorkspaceReviewsByTestRunIds(deletedTestRunIds);
-    const deletedTestLogCount =
-      await repository.deleteParticipantTestLogsByTestRunIds(deletedTestRunIds);
+    const scope = {tenantId: workspace.tenantId, workspaceId: workspace.workspaceId, groupKeys};
+    const selected = selectGroupResultsDeletion(scope, await repository.getOriginalGroupResultInventory(
+      workspace.tenantId, workspace.workspaceId
+    ));
     const legacyGroupKey = groupKeys[0];
-
-    await recordWorkspaceActivity({
-      tenantId: workspace.tenantId,
-      workspaceId: workspace.workspaceId,
-      eventType: "group_results_deleted",
-      subjectType: "workspace",
-      subjectId: workspace.workspaceId,
-      summary: input.legacySingleGroupActivity
-        ? `Deleted ${deletedTestRunCount} test run(s) for group '${legacyGroupKey}'.`
-        : `Deleted ${deletedTestRunCount} test run(s) for ${groupKeys.length} selected group(s).`,
-      details: input.legacySingleGroupActivity
-        ? {
-            groupKey: legacyGroupKey,
-            deletedTestRunCount,
-            deletedResponseCount,
-            deletedReviewCount,
-            deletedTestLogCount,
-            deletedAttachmentFileCount,
-            affectedParticipantSessionIds,
-            deletedTestRunIds
-          }
-        : {
-            groupKeys,
-            deletedTestRunCount,
-            deletedResponseCount,
-            deletedReviewCount,
-            deletedTestLogCount,
-            deletedAttachmentFileCount,
-            affectedParticipantSessionIds,
-            deletedTestRunIds
-          }
+    const deletion = await repository.deleteGroupResultsAggregate({
+      ...scope, expected: selected,
+      buildActivity: result => buildWorkspaceActivity({
+        tenantId: workspace.tenantId,
+        workspaceId: workspace.workspaceId,
+        eventType: "group_results_deleted",
+        subjectType: "workspace",
+        subjectId: workspace.workspaceId,
+        summary: input.legacySingleGroupActivity
+          ? `Deleted ${result.deletedTestRunCount} test run(s) for group '${legacyGroupKey}'.`
+          : `Deleted ${result.deletedTestRunCount} test run(s) for ${groupKeys.length} selected group(s).`,
+        details: {
+          ...(input.legacySingleGroupActivity ? {groupKey: legacyGroupKey} : {groupKeys}),
+          deletedTestRunCount: result.deletedTestRunCount,
+          deletedResponseCount: result.deletedResponseCount,
+          deletedReviewCount: result.deletedReviewCount,
+          deletedTestLogCount: result.deletedTestLogCount,
+          deletedAttachmentFileCount: result.deletedAttachmentFileCount,
+          affectedParticipantSessionIds: result.affectedParticipantSessionIds,
+          deletedTestRunIds: result.deletedTestRunIds
+        }
+      })
     });
-
+    if (!deletion) {
+      throw new FirstSliceError(409, "group_result_delete_conflict", "The selected workspace is no longer available.");
+    }
     return {
       tenantKey: input.tenantKey,
       workspaceKey: input.workspaceKey,
       groupKeys,
-      deletedTestRunCount,
-      deletedResponseCount,
-      deletedReviewCount,
-      deletedTestLogCount,
-      affectedParticipantSessionIds,
-      deletedTestRunIds
+      deletedTestRunCount: deletion.deletedTestRunCount,
+      deletedResponseCount: deletion.deletedResponseCount,
+      deletedReviewCount: deletion.deletedReviewCount,
+      deletedTestLogCount: deletion.deletedTestLogCount,
+      affectedParticipantSessionIds: deletion.affectedParticipantSessionIds,
+      deletedTestRunIds: deletion.deletedTestRunIds
     };
   };
 

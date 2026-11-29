@@ -17,14 +17,13 @@ if (process.env.FIRST_SLICE_STORE === "postgres") {
 }
 const connectionId = "11111111-1111-4111-8111-111111111111";
 const boundaries = [
-  { method: "deleteTestRunsByIds", when: "before", expectedLogs: 2 },
-  { method: "deleteParticipantTestLogsByTestRunIds", when: "after", expectedLogs: 1 },
-  { method: "deleteTestRunsByIds", when: "after", expectedLogs: 1 }
+  { when: "before", expectedLogs: 2 },
+  { when: "after", expectedLogs: 1 }
 ];
 
 for (const kind of kinds) {
   for (const boundary of boundaries) {
-    test(`${kind}: group deletion fences presence ${boundary.when} ${boundary.method}`, async () => {
+    test(`${kind}: group deletion fences presence ${boundary.when} its atomic commit`, async () => {
       const directory = await mkdtemp(join(tmpdir(), "testcenter-group-delete-presence-"));
       let storage;
       const repository = kind === "memory" ? createInMemoryFirstSliceRepository()
@@ -92,14 +91,15 @@ for (const kind of kinds) {
           // Replay the previously captured work item, not only a fresh sweep.
           await repository.updateParticipantPresence({ ...pendingExpiry, action: "expire", timestamp });
         };
-        const original = repository[boundary.method].bind(repository);
-        restore = () => { repository[boundary.method] = original; };
-        repository[boundary.method] = async ids => {
-          assert.deepEqual([...ids].sort(), [selectedId, emptyId].sort(), "Only the chosen group's exact Runs may be deleted.");
+        const original = repository.deleteGroupResultsAggregate.bind(repository);
+        restore = () => { repository.deleteGroupResultsAggregate = original; };
+        repository.deleteGroupResultsAggregate = async input => {
+          assert.deepEqual([...input.expected.deletedTestRunIds].sort(), [selectedId, emptyId].sort(),
+            "Only the chosen group's exact Runs may be deleted.");
           if (boundary.when === "before") await expire();
-          const count = await original(ids);
+          const result = await original(input);
           if (boundary.when === "after") await expire();
-          return count;
+          return result;
         };
         const deletion = await services.workspaceResults.deleteGroupResultsBulk({ ...scope,
           groupKeys: ["selected"], confirmation: scope.workspaceKey });

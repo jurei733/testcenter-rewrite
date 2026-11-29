@@ -34,6 +34,7 @@ import {guardResultArtifactParent, guardResultArtifactBatch, withResultArtifactP
 import {assertResultArtifactParent, activityResultParent, attachmentResultParent} from '@testcenter-rewrite-app/application';
 import {deleteOriginalGroupResults} from './original-group-deletion.js';
 import {readOriginalGroupResultInventory} from './original-result-inventory.js';
+import {attachmentTestRunId, requireCurrentGroupResultsDeletion} from '@testcenter-rewrite-app/application';
 import {projectOriginalSessionTest} from '@testcenter-rewrite-app/application';
 import { Pool, type PoolClient, type QueryResultRow } from "pg";
 import { defaultParticipantExecutionMode } from "@testcenter-rewrite-app/domain";
@@ -2277,6 +2278,36 @@ const createRepositoryFromPool = (pool: Pool): FirstSliceRepository => {
     }
   };
 
+  const writeWorkspaceActivityEvent = async (client: PoolClient, activityEvent: WorkspaceActivityEvent): Promise<void> => {
+    await client.query(
+      `INSERT INTO workspace_activity_events (
+        activity_event_id, tenant_id, workspace_id, event_type, actor_id, subject_type, subject_id, occurred_at, summary, details_json
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+      ON CONFLICT(activity_event_id) DO UPDATE SET
+        tenant_id = EXCLUDED.tenant_id,
+        workspace_id = EXCLUDED.workspace_id,
+        event_type = EXCLUDED.event_type,
+        actor_id = EXCLUDED.actor_id,
+        subject_type = EXCLUDED.subject_type,
+        subject_id = EXCLUDED.subject_id,
+        occurred_at = EXCLUDED.occurred_at,
+        summary = EXCLUDED.summary,
+        details_json = EXCLUDED.details_json`,
+      [
+        activityEvent.activityEventId,
+        activityEvent.tenantId,
+        activityEvent.workspaceId,
+        activityEvent.eventType,
+        activityEvent.actorId,
+        activityEvent.subjectType,
+        activityEvent.subjectId,
+        activityEvent.occurredAt,
+        activityEvent.summary,
+        JSON.stringify(activityEvent.details)
+      ]
+    );
+  };
+
   return {
     ...createOriginalCommandRepository(pool),
     ...createOriginalMonitorRepository(pool, {source: mapSourcePackage, event: mapWorkspaceActivityEvent}),
@@ -2933,33 +2964,7 @@ const createRepositoryFromPool = (pool: Pool): FirstSliceRepository => {
         activityEvent.workspaceId,
         async client => {
           await guardResultArtifactParent(client, activityResultParent(activityEvent));
-          await client.query(
-            `INSERT INTO workspace_activity_events (
-              activity_event_id, tenant_id, workspace_id, event_type, actor_id, subject_type, subject_id, occurred_at, summary, details_json
-            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-            ON CONFLICT(activity_event_id) DO UPDATE SET
-              tenant_id = EXCLUDED.tenant_id,
-              workspace_id = EXCLUDED.workspace_id,
-              event_type = EXCLUDED.event_type,
-              actor_id = EXCLUDED.actor_id,
-              subject_type = EXCLUDED.subject_type,
-              subject_id = EXCLUDED.subject_id,
-              occurred_at = EXCLUDED.occurred_at,
-              summary = EXCLUDED.summary,
-              details_json = EXCLUDED.details_json`,
-            [
-              activityEvent.activityEventId,
-              activityEvent.tenantId,
-              activityEvent.workspaceId,
-              activityEvent.eventType,
-              activityEvent.actorId,
-              activityEvent.subjectType,
-              activityEvent.subjectId,
-              activityEvent.occurredAt,
-              activityEvent.summary,
-              JSON.stringify(activityEvent.details)
-            ]
-          );
+          await writeWorkspaceActivityEvent(client, activityEvent);
           if(['source_package_created','source_package_replaced'].includes(activityEvent.eventType))await refreshOriginalWorkspaceContentType(client,{source:mapSourcePackage,event:mapWorkspaceActivityEvent},activityEvent.tenantId,activityEvent.workspaceId);
         }
       );
@@ -3911,6 +3916,38 @@ const createRepositoryFromPool = (pool: Pool): FirstSliceRepository => {
       );
     },
     async deleteOriginalSelectedTests(input){return deleteOriginalSelectedTests(pool,input);},
+    async deleteGroupResultsAggregate(input) {
+      return withWorkspaceMutationLock(input.tenantId, input.workspaceId, async client => {
+        const scope = [input.tenantId, input.workspaceId];
+        const people = await client.query<{participant_session_id: string}>(
+          `SELECT participant_session_id FROM participant_sessions
+           WHERE tenant_id=$1 AND workspace_id=$2 AND group_key=ANY($3::text[])
+           ORDER BY participant_session_id FOR UPDATE`, [...scope, input.groupKeys]);
+        // Match the lock order of participant writes and native result deletion.
+        await client.query(
+          `SELECT test_run_id FROM test_runs
+           WHERE tenant_id=$1 AND workspace_id=$2 AND participant_session_id=ANY($3::text[])
+           ORDER BY test_run_id FOR UPDATE`,
+          [...scope, people.rows.map(row => row.participant_session_id)]);
+        const selection = requireCurrentGroupResultsDeletion(input,
+          await readOriginalGroupResultInventory(client, input.tenantId, input.workspaceId));
+        const runIds = new Set(selection.deletedTestRunIds);
+        const attachmentFileIds = (await readOriginalAttachmentMetadata(client, input, selection.deletedTestRunIds))
+          .filter(file => runIds.has(attachmentTestRunId(file.attachmentId) ?? ''))
+          .map(file => file.attachmentFileId);
+        const descendants = 'tenant_id=$1 AND workspace_id=$2 AND test_run_id=ANY($3::text[])';
+        const runScope = [...scope, selection.deletedTestRunIds];
+        const deletedTestRunCount = (await client.query('DELETE FROM test_runs WHERE ' + descendants, runScope)).rowCount ?? 0;
+        const deletedAttachmentFileCount = (await client.query(
+          'DELETE FROM attachment_files WHERE tenant_id=$1 AND workspace_id=$2 AND attachment_file_id=ANY($3::text[])',
+          [...scope, attachmentFileIds])).rowCount ?? 0;
+        const deletedReviewCount = (await client.query('DELETE FROM workspace_reviews WHERE ' + descendants, runScope)).rowCount ?? 0;
+        const deletedTestLogCount = (await client.query('DELETE FROM participant_test_logs WHERE ' + descendants, runScope)).rowCount ?? 0;
+        const result = {...selection, deletedTestRunCount, deletedReviewCount, deletedTestLogCount, deletedAttachmentFileCount};
+        await writeWorkspaceActivityEvent(client, input.buildActivity(result));
+        return result;
+      }, () => null);
+    },
     async deleteOriginalGroupResults(input) {return deleteOriginalGroupResults(pool, input);},
     async listOriginalUnitsByWorkspace(tenantId, workspaceId, testRunIds, options) {
       const read = async (client: Pick<Pool,'query'>):Promise<OriginalNativeUnit[]> => {

@@ -35,6 +35,7 @@ import {guardResultArtifactParent, withResultArtifactParent} from './result-arti
 import {activityResultParent, attachmentResultParent} from '@testcenter-rewrite-app/application';
 import {deleteOriginalGroupResults} from './original-group-deletion.js';
 import {readOriginalGroupResultInventory} from './original-result-inventory.js';
+import {attachmentTestRunId, requireCurrentGroupResultsDeletion} from '@testcenter-rewrite-app/application';
 import {projectOriginalSessionTest} from '@testcenter-rewrite-app/application';
 import {migrateNativePersonContentRelease} from './native-person-release-migration.js';
 import { mkdirSync, statSync } from "node:fs";
@@ -2351,6 +2352,37 @@ export const createSqliteFirstSliceStorage = (
       return{testRun:prepared.testRun,created:prepared.created,originalTestNumber};
   }
 
+  const writeWorkspaceActivityEvent = (activityEvent: WorkspaceActivityEvent): void => {
+    database
+      .prepare(
+        `INSERT INTO workspace_activity_events (
+        activity_event_id, tenant_id, workspace_id, event_type, actor_id, subject_type, subject_id, occurred_at, summary, details_json
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(activity_event_id) DO UPDATE SET
+        tenant_id = excluded.tenant_id,
+        workspace_id = excluded.workspace_id,
+        event_type = excluded.event_type,
+        actor_id = excluded.actor_id,
+        subject_type = excluded.subject_type,
+        subject_id = excluded.subject_id,
+        occurred_at = excluded.occurred_at,
+        summary = excluded.summary,
+        details_json = excluded.details_json`
+      )
+      .run(
+        activityEvent.activityEventId,
+        activityEvent.tenantId,
+        activityEvent.workspaceId,
+        activityEvent.eventType,
+        activityEvent.actorId,
+        activityEvent.subjectType,
+        activityEvent.subjectId,
+        activityEvent.occurredAt,
+        activityEvent.summary,
+        JSON.stringify(activityEvent.details)
+      );
+  };
+
   const repository: FirstSliceRepository = {
     ...createOriginalCommandRepository(database),
     ...createOriginalMonitorRepository(database, {source: mapSourcePackage, event: mapWorkspaceActivityEvent}),
@@ -3057,34 +3089,7 @@ export const createSqliteFirstSliceStorage = (
     },
     async saveWorkspaceActivityEvent(activityEvent) {
       withResultArtifactParent(database, activityResultParent(activityEvent), () => {
-        database
-          .prepare(
-            `INSERT INTO workspace_activity_events (
-            activity_event_id, tenant_id, workspace_id, event_type, actor_id, subject_type, subject_id, occurred_at, summary, details_json
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-          ON CONFLICT(activity_event_id) DO UPDATE SET
-            tenant_id = excluded.tenant_id,
-            workspace_id = excluded.workspace_id,
-            event_type = excluded.event_type,
-            actor_id = excluded.actor_id,
-            subject_type = excluded.subject_type,
-            subject_id = excluded.subject_id,
-            occurred_at = excluded.occurred_at,
-            summary = excluded.summary,
-            details_json = excluded.details_json`
-          )
-          .run(
-            activityEvent.activityEventId,
-            activityEvent.tenantId,
-            activityEvent.workspaceId,
-            activityEvent.eventType,
-            activityEvent.actorId,
-            activityEvent.subjectType,
-            activityEvent.subjectId,
-            activityEvent.occurredAt,
-            activityEvent.summary,
-            JSON.stringify(activityEvent.details)
-          );
+        writeWorkspaceActivityEvent(activityEvent);
         if(['source_package_created','source_package_replaced'].includes(activityEvent.eventType))refreshOriginalWorkspaceContentType(database,{source:mapSourcePackage,event:mapWorkspaceActivityEvent},activityEvent.tenantId,activityEvent.workspaceId);
       });
     },
@@ -4071,6 +4076,31 @@ export const createSqliteFirstSliceStorage = (
       return mapTestRun(row);
     },
     async deleteOriginalSelectedTests(input){return deleteOriginalSelectedTests(database,input);},
+    async deleteGroupResultsAggregate(input) {
+      return withResultArtifactParent(database, null, () => {
+        const scope = [input.tenantId, input.workspaceId];
+        if (!database.prepare('SELECT workspace_id FROM workspaces WHERE tenant_id=? AND workspace_id=?').get(...scope)) {
+          return null;
+        }
+        const selection = requireCurrentGroupResultsDeletion(input,
+          readOriginalGroupResultInventory(database, input.tenantId, input.workspaceId));
+        const runIds = new Set(selection.deletedTestRunIds);
+        const attachmentFileIds = readOriginalAttachmentMetadata(database, input, selection.deletedTestRunIds)
+          .filter(file => runIds.has(attachmentTestRunId(file.attachmentId) ?? ''))
+          .map(file => file.attachmentFileId);
+        const descendants = 'tenant_id=? AND workspace_id=? AND test_run_id IN (SELECT value FROM json_each(?))';
+        const runScope = [...scope, JSON.stringify(selection.deletedTestRunIds)];
+        const deletedTestRunCount = Number(database.prepare('DELETE FROM test_runs WHERE ' + descendants).run(...runScope).changes);
+        const deletedAttachmentFileCount = Number(database.prepare(
+          'DELETE FROM attachment_files WHERE tenant_id=? AND workspace_id=? AND attachment_file_id IN (SELECT value FROM json_each(?))'
+        ).run(...scope, JSON.stringify(attachmentFileIds)).changes);
+        const deletedReviewCount = Number(database.prepare('DELETE FROM workspace_reviews WHERE ' + descendants).run(...runScope).changes);
+        const deletedTestLogCount = Number(database.prepare('DELETE FROM participant_test_logs WHERE ' + descendants).run(...runScope).changes);
+        const result = {...selection, deletedTestRunCount, deletedReviewCount, deletedTestLogCount, deletedAttachmentFileCount};
+        writeWorkspaceActivityEvent(input.buildActivity(result));
+        return result;
+      });
+    },
     async deleteOriginalGroupResults(input) {return deleteOriginalGroupResults(database, input);},
     async listOriginalUnitsByWorkspace(tenantId, workspaceId, testRunIds, options) {
       const read = ():OriginalNativeUnit[] => {

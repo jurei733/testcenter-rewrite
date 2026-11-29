@@ -1,10 +1,11 @@
 import type {OriginalGroupResult} from '@testcenter-rewrite-app/contracts/original-group-results';
 import type {FirstSliceRepository} from './index.js';
-import type {OriginalLoginBinding, OriginalParticipantGroup, ParticipantSession, TestRun, WorkspaceActivityEvent, WorkspaceReview} from '@testcenter-rewrite-app/domain';
+import type {OriginalLoginBinding, OriginalNativeUnit, OriginalParticipantGroup, ParticipantSession, TestRun, WorkspaceActivityEvent, WorkspaceReview} from '@testcenter-rewrite-app/domain';
 import {FirstSliceError} from './first-slice-error.js';
 import {prepareOriginalGroupSelection} from './original-group-deletion.js';
 import {originalParticipantGroupKeysEqual} from './original-participant-group.js';
 import {originalReviewUnitEventTypes, selectOriginalSavedUnitKeys} from './original-saved-unit-projection.js';
+import {originalUnitParentMatches} from './original-unit-record.js';
 
 const unavailable = () => new FirstSliceError(409, 'original_result_history_unavailable', 'The Original result history is unavailable or ambiguous.');
 const serverTime = (value: unknown): number => {
@@ -61,6 +62,40 @@ export function projectOriginalGroupResultInventory(input: OriginalGroupResultIn
 }
 type Scope = {tenantId: string; workspaceId: string};
 const inScope = (row: Scope, scope: Scope): boolean => row.tenantId === scope.tenantId && row.workspaceId === scope.workspaceId;
+
+type Collection<Row> = ReadonlyMap<string, Row> | Readonly<Record<string, Row>>;
+const values = <Row>(collection: Collection<Row>): Row[] =>
+  collection instanceof Map ? [...collection.values()] : Object.values(collection);
+
+export function readOriginalGroupResultCollections(state: {
+  participantSessions: Collection<ParticipantSession>;
+  originalLoginBindings: Collection<OriginalLoginBinding>;
+  originalParticipantGroups: Collection<OriginalParticipantGroup>;
+  testRuns: Collection<TestRun>;
+  originalNativeUnits?: Collection<OriginalNativeUnit>;
+  workspaceReviews: Collection<WorkspaceReview>;
+  workspaceActivityEvents: Collection<WorkspaceActivityEvent>;
+}, scope: Scope): OriginalGroupResultInventory {
+  const scoped = (row: Scope) => inScope(row, scope);
+  const nativeByRun = new Map<string, OriginalNativeUnit[]>();
+  for (const unit of values(state.originalNativeUnits ?? {}).filter(scoped)) {
+    const units = nativeByRun.get(unit.testRunId);
+    if (units) units.push(unit);
+    else nativeByRun.set(unit.testRunId, [unit]);
+  }
+  return projectOriginalGroupResultInventory({
+    people: values(state.participantSessions).filter(scoped),
+    bindings: values(state.originalLoginBindings).filter(scoped),
+    groups: values(state.originalParticipantGroups).filter(scoped),
+    runs: values(state.testRuns).filter(scoped).map(run => projectOriginalResultTest(
+      run, Object.keys(run.unitResponses), (nativeByRun.get(run.testRunId) ?? [])
+        .filter(unit => originalUnitParentMatches(run, unit))
+        .map(unit => ({unitName: unit.unitName, hasResponse: !unit.unknownHistory && Boolean(unit.parts?.length)}))
+    )),
+    reviews: values(state.workspaceReviews).filter(scoped),
+    events: values(state.workspaceActivityEvents).filter(scoped)
+  });
+}
 
 /** Both summaries use the same opening, Unit and clock evidence for native Tests. */
 export function* projectOriginalStartedTests(input: Scope & OriginalGroupResultInventory & {selectedGroups?: string[]}) {
