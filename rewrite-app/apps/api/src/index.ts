@@ -5225,6 +5225,7 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
         header:(name,value)=>response.setHeader(name,value),
         raw:(status,text,contentType)=>{response.writeHead(status,{...securityHeaders,'content-type':contentType});endResponse(response,text);}}))return;
       if (await handleOriginalTestHttp({request, pathname, services,subscribe,
+        timeZone: runtime.config.participantAccessTimeZone,
         reason: text => {response.statusMessage=text;},
         readBody: (allowEmpty = false, decode, purpose) => readJsonBody<unknown>(request, purpose === 'unit-progress' ? runtime.config.maxParticipantProgressJsonBodyBytes : runtime.config.maxJsonBodyBytes, allowEmpty, decode), header: (name, value) => response.setHeader(name, value),
         send: (status, value) => sendJson(response, status, value),

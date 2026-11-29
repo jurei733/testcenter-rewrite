@@ -1,5 +1,6 @@
 import type {IncomingMessage} from 'node:http';
 import {randomUUID} from 'node:crypto';
+import {formatOriginalAccessWindowMessage} from './original-access-window-error.js';
 import {originalResourceDelivery} from './original-resource-delivery.js';
 import {FirstSliceError,formatOriginalTestReadJson,formatOriginalUnitReadJson,type FirstSliceServices} from '@testcenter-rewrite-app/application';
 import {encodeOriginalReportJson,decodeOriginalTestLogJson} from '@testcenter-rewrite-app/application';
@@ -30,7 +31,7 @@ export function originalTestRouteLabel(method:string,pathname:string):string|nul
  if(path==='/monitor/command')return method+' /monitor/command';if(/^\/test\/[^/]+\/commands$/.test(path))return method+' /test/:testId/commands';if(/^\/test\/[^/]+\/command\/[^/]+\/executed$/.test(path))return method+' /test/:testId/command/:commandId/executed';
  if(path==='/test')return method+' /test';if(/^\/test\/[^/]+$/.test(path))return method+' /test/:testId';if(/^\/test\/[^/]+\/state$/.test(path))return method+' /test/:testId/state';if(/^\/test\/[^/]+\/log$/.test(path))return method+' /test/:testId/log';if(/^\/test\/[^/]+\/lock$/.test(path))return method+' /test/:testId/lock';return null;
 }
-export async function handleOriginalTestHttp(input:{request:IncomingMessage;pathname:string;services:FirstSliceServices;readBody:(allowEmpty?:boolean,decode?:(payload:Uint8Array)=>unknown,purpose?:'unit-progress')=>Promise<unknown>;send:(status:number,value:unknown)=>void;raw:(status:number,text:string,contentType:string)=>void;binary:(bytes:Uint8Array,contentType:string)=>void;header:(name:string,value:string)=>void;reason:(text:string)=>void;subscribe?:(target:{channel:'commands';testNumber:string},credential:string)=>Promise<void>}):Promise<boolean>{
+export async function handleOriginalTestHttp(input:{request:IncomingMessage;pathname:string;services:FirstSliceServices;timeZone:string;readBody:(allowEmpty?:boolean,decode?:(payload:Uint8Array)=>unknown,purpose?:'unit-progress')=>Promise<unknown>;send:(status:number,value:unknown)=>void;raw:(status:number,text:string,contentType:string)=>void;binary:(bytes:Uint8Array,contentType:string)=>void;header:(name:string,value:string)=>void;reason:(text:string)=>void;subscribe?:(target:{channel:'commands';testNumber:string},credential:string)=>Promise<void>}):Promise<boolean>{
  let pathname:string;try{pathname=decodeURIComponent(input.pathname);}catch{if(!/^\/(?:test|file)(?:\/|$)/.test(input.pathname))return false;input.header('cache-control','private, no-store');input.send(400,'Invalid path.');return true;}
  const read=/^\/test\/([^/]+)$/.exec(pathname),state=/^\/test\/([^/]+)\/state$/.exec(pathname),log=/^\/test\/([^/]+)\/log$/.exec(pathname),lock=/^\/test\/([^/]+)\/lock$/.exec(pathname),file=/^\/file\/([^/]+)\/ws_([^/]+)\/(.*)$/.exec(pathname);
  const timer=/^\/test\/([^/]+)\/timer$/.exec(pathname);
@@ -87,7 +88,11 @@ export async function handleOriginalTestHttp(input:{request:IncomingMessage;path
   // Source RequireToken distinguishes a missing header (401) from a retired
   // or unknown supplied bearer (403). Keep the bearer redacted, as on Session.
   if(!(error instanceof FirstSliceError))throw error;
+  const expiredReadMessage = read && error.statusCode === 410 && error.errorCode === 'participant_access_expired'
+    ? formatOriginalAccessWindowMessage(error.errorCode, error.details, input.timeZone)
+    : undefined;
   if(error.errorCode==='original_session_invalid')sendNativeTestError(input,403,'Invalid token.');
+  else if(expiredReadMessage)sendNativeTestError(input,error.statusCode,expiredReadMessage);
   else if(nativeWriteErrors||error.errorCode==='original_test_locked')sendNativeTestError(input,error.statusCode,error.message);
   else input.raw(error.statusCode,encodeOriginalReportJson(error.message),'application/json');
  }

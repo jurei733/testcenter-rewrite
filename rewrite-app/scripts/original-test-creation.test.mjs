@@ -7,7 +7,7 @@ import {join, resolve} from 'node:path';
 import test from 'node:test';
 import {DatabaseSync} from 'node:sqlite';
 import {Pool} from 'pg';
-import {createFirstSliceServices, prepareOriginalTestLock, parseOriginalTestName, prepareOriginalTestNumber,prepareOriginalWorkspaceNumber,parseOriginalTestStatePatch,applyOriginalTestStatePatch,formatOriginalTestReadJson,formatOriginalUnitReadJson,formatOriginalTestLogEntry,decodeOriginalTestLogJson,parseOriginalTestLogEntries} from '@testcenter-rewrite-app/application';
+import {createFirstSliceServices, FirstSliceError, prepareOriginalTestLock, parseOriginalTestName, prepareOriginalTestNumber,prepareOriginalWorkspaceNumber,parseOriginalTestStatePatch,applyOriginalTestStatePatch,formatOriginalTestReadJson,formatOriginalUnitReadJson,formatOriginalTestLogEntry,decodeOriginalTestLogJson,parseOriginalTestLogEntries} from '@testcenter-rewrite-app/application';
 import {createInMemoryFirstSliceRepository} from '@testcenter-rewrite-app/memory-store';
 import {createFileFirstSliceStorage} from '@testcenter-rewrite-app/file-store';
 import {createSqliteFirstSliceStorage, SQLITE_FIRST_SLICE_SCHEMA_VERSION} from '@testcenter-rewrite-app/sqlite-store';
@@ -15,6 +15,7 @@ import {createPostgresFirstSliceStorage, POSTGRES_FIRST_SLICE_SCHEMA_VERSION} fr
 import {prepareOriginalXmlSchemaValidator} from '../packages/application/dist/packages/application/src/original-xml-schema.js';
 import {formatOriginalLogReport} from '../packages/application/dist/packages/application/src/original-workspace-report-wire.js';
 import {createProductionApiServer} from '../apps/api/dist/apps/api/src/index.js';
+import {handleOriginalTestHttp} from '../apps/api/dist/apps/api/src/original-test-http.js';
 import {verifyOriginalUnitDeliveries} from './original-unit-delivery-checks.mjs';
 import {verifyOriginalNativeLargeState} from './original-native-large-state-checks.mjs';
 import {verifyOriginalNativeUnitCapacity} from './original-native-unit-capacity-checks.mjs';
@@ -65,6 +66,38 @@ const schemas = {Unit:'unit-xml/17.6',Booklet:'testcenter-booklet-xml/18.0',Test
 const xml = (type, body) => `<${type} xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://w3id.org/iqb/spec/${schemas[type]}">${body}</${type}>`;
 const booklet = (id, label, timed = false) => xml('Booklet', `<Metadata><Id>${id}</Id><Label>${label}</Label></Metadata><Units>${timed?'<Testlet id="timed" label="Timed"><Restrictions><TimeMax minutes="1"/></Restrictions>':''}<Unit id="OWNED.NATIVE.UNIT" label="Owned Unit"/>${timed?'</Testlet>':''}</Units>`);
 const denied = (status, code) => error => {assert.equal(error.statusCode, status); if(code) assert.equal(error.errorCode, code); return true;};
+
+test('an expired native Test GET returns the local access-window message and source headers', async () => {
+  const token = 'owned-expired-person';
+  const headers = {};
+  let checkedToken;
+  let response;
+  const handled = await handleOriginalTestHttp({
+    request: {method: 'GET', headers: {authtoken: token}},
+    pathname: '/test/12',
+    timeZone: 'America/New_York',
+    services: {originalTest: {
+      requirePerson: async access => {
+        checkedToken = access.token;
+        throw new FirstSliceError(410, 'participant_access_expired', 'Internal UTC expiry description', {
+          validUntil: '2020-07-03T13:45:00.000Z'
+        });
+      },
+      read: () => assert.fail('Expired access must stop before reading the Test')
+    }},
+    header: (name, value) => { headers[name.toLowerCase()] = value; },
+    raw: (status, body, contentType) => { response = {status, body, contentType}; }
+  });
+  assert.equal(handled, true);
+  assert.equal(checkedToken, token);
+  assert.deepEqual(response, {
+    status: 410, body: 'Testing Period for this login is over since 03/07/2020 09:45',
+    contentType: 'text/html;charset=UTF-8'
+  });
+  assert.match(headers['error-id'], /^error-\S+$/u);
+  assert.equal(headers['test-mode'], 'NO');
+  assert.equal(headers['cache-control'], 'private, no-store');
+});
 
 test('unchanged production Source33 qualifies the native creation boundary and retains every prior control', async () => {
   assert.equal(manifest.sourceCommit, 'eedae41840cbe90e5547c0211da818bdf620f5aa');
