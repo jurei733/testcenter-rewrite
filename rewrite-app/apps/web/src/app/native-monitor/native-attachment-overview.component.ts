@@ -51,8 +51,8 @@ import {NativeMonitorIconComponent} from './native-monitor-icon.component';
   `,
   template: `
     <mat-sidenav-container [class.mobile]="mobile()?.matches">
-      <mat-sidenav [mode]="mobile()?.matches ? 'over' : 'side'" [opened]="sidebarOpen()"
-        (openedChange)="sidebarOpen.set($event)" fixedInViewport [fixedTopGap]="55">
+      <mat-sidenav #sidebar [mode]="mobile()?.matches ? 'over' : 'side'" [opened]="sidebarOpen()"
+        (openedChange)="onSidebarOpenedChange($event)" fixedInViewport [fixedTopGap]="55">
         <div class="corner-menu">
           @if (sidebarOpen()) {
             <button mat-icon-button [attr.aria-label]="text('am_sidebar_button')" (click)="sidebarOpen.set(false)">
@@ -149,7 +149,8 @@ import {NativeMonitorIconComponent} from './native-monitor-icon.component';
                 <td mat-cell *matCellDef="let item" (click)="select(item)">
                   @switch (column.key) {
                     @case ('personLabel') {
-                      <button type="button" class="attachment-person" (click)="$event.stopPropagation(); select(item)">{{ item.personLabel }}</button>
+                      <button #personControl type="button" class="attachment-person"
+                        (click)="$event.stopPropagation(); select(item, personControl)">{{ item.personLabel }}</button>
                     }
                     @case ('status') {
                       <div class="alert"><div class="alert-content">
@@ -193,7 +194,9 @@ export class NativeAttachmentOverviewComponent {
   private readonly context = inject(NativeAttachmentContext);
   readonly canManage = this.context.canManage;
   private readonly injector = inject(Injector);
+  private readonly sidebar = viewChild('sidebar', {read: ElementRef<HTMLElement>});
   private readonly detailHeading = viewChild<ElementRef<HTMLHeadingElement>>('detailHeading');
+  private mobileReturnFocus?: {control: HTMLButtonElement; isCurrent: () => boolean};
   private imageRevision = 0;
   private destroyed = false;
 
@@ -207,6 +210,7 @@ export class NativeAttachmentOverviewComponent {
       const access = this.context.access();
       untracked(() => {
         this.imageRevision++;
+        this.mobileReturnFocus = undefined;
         this.table.data = [];
         this.hasCapture.set(false);
         this.selected.set(null);
@@ -246,16 +250,31 @@ export class NativeAttachmentOverviewComponent {
   }
   openTools() {
     this.imageRevision++;
+    this.mobileReturnFocus = undefined;
     this.selected.set(null);
     this.clearPreview();
     this.sidebarOpen.set(true);
   }
-  select(item: OriginalAttachment) {
+  select(item: OriginalAttachment, control?: HTMLButtonElement) {
+    this.mobileReturnFocus = !this.sidebarOpen() && this.mobile()?.matches && control && control.ownerDocument.activeElement === control
+      ? {control, isCurrent: this.context.captureRequestOwner()}
+      : undefined;
     this.sidebarOpen.set(true);
     this.selected.set(item);
     this.fileIndex.set(0);
     void this.loadPreview(item);
     afterNextRender(() => this.detailHeading()?.nativeElement.focus(), {injector: this.injector});
+  }
+  onSidebarOpenedChange(opened: boolean) {
+    this.sidebarOpen.set(opened);
+    if (opened) return;
+    const target = this.mobileReturnFocus;
+    this.mobileReturnFocus = undefined;
+    if (!target?.control.isConnected || !target.isCurrent() || !this.mobile()?.matches) return;
+    const {activeElement, body} = target.control.ownerDocument;
+    if (activeElement === body || this.sidebar()?.nativeElement.contains(activeElement)) {
+      target.control.focus({preventScroll: true});
+    }
   }
   move(offset: number) {
     const item = this.selected();
