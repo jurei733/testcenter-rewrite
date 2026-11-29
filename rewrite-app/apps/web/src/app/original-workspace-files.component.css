@@ -137,5 +137,16 @@ app-original-overlay-styles,app-original-workspace-file-surface-styles { display
 mat-tab-nav-panel { display:block; box-sizing:content-box; overflow-y:auto; padding:5px; }
 
 @media (max-width: 600px) {
-  .native-upload-report .subheading-2 { overflow-wrap: anywhere; }
+  .sidebar {
+    box-sizing: border-box;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .sidebar .buttons {
+    max-width: 100%;
+    flex-wrap: wrap;
+  }
+
+  .sidebar mat-card-content { overflow-wrap: anywhere; }
 }
