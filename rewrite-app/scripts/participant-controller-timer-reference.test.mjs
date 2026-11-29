@@ -157,7 +157,7 @@ const nativeTimerSource = `
 export const load = ({firstValueFrom, concat, defer, EMPTY, timer, createTicker, performance, AppError, sessionStorage,
   MaxTimerEvent, concatMap, expand, filter, ignoreElements, take, takeUntil, tap, UnitNavigationTarget, prepareNativePlayerHtml,
   from, of, map, last, lastValueFrom, takeWhile, PRIMARY_OUTLET, BehaviorSubject,
-  parseVeronaIncomingNotification, resolveVeronaNavigationRequest}) => {
+  parseVeronaIncomingNotification, resolveVeronaNavigationRequest, TestletLockTypes, isTestlet}) => {
  class TimerData {
   ${extractNativeMethods('classes/test-controller.classes.ts', 'TimerData', ['constructor', 'displayedSeconds'])}
  }
@@ -167,9 +167,12 @@ export const load = ({firstValueFrom, concat, defer, EMPTY, timer, createTicker,
       'confirmTimerExpiry', 'finishTimer', 'cancelTimer', 'interruptTimer', 'prepareTimedBlockExit', 'resume', 'pause', 'executeGotoCommand', 'setUnitNavigationRequest',
       'canDeactivateUnit', 'checkAndSolveCompleteness', 'checkAndSolveTimer', 'checkAndSolveLeaveLocks', 'resolveLeaveCheckResult',
       'clearCodeLock', 'writeUnitLeaveLocks', 'writeTestletLeaveLocks',
-      'getNavigationState', 'unitIsInaccessible',
+      'getNavigationState', 'unitIsInaccessible', 'restoreTime', 'updateSingleLock', 'updateAllLocks',
       'willAlsoEndTest', 'shouldShowConfirmationUI', 'terminateConfirmedLeave', 'terminateTest',
       '_currentUnitSequenceId', 'currentUnitSequenceId', 'currentUnitSequenceId$'])}
+ }
+ class NativeTimerRoot {
+  ${extractNativeMethods('components/test-controller/test-controller.component.ts', 'TestControllerComponent', ['handleTimer'])}
  }
  class NativeTimerBackend {
   ${extractNativeMethods('services/backend.service.ts', 'BackendService', ['timer'])}
@@ -179,7 +182,7 @@ export const load = ({firstValueFrom, concat, defer, EMPTY, timer, createTicker,
     ['open', 'runUnit', 'ngOnDestroy', 'prepareUnit', 'reportPlayerLoading', 'handleUnitNavigationRequestedNotification'])}
  }
  const TestControllerService = NativeTestController;
- return {NativeTestController, NativeTimerBackend, NativeUnitHost};
+ return {NativeTestController, NativeTimerBackend, NativeUnitHost, NativeTimerRoot, TimerData};
 };`;
 const nativeTimerOutput = ts.transpileModule(nativeTimerSource, {
  compilerOptions: {target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext},
@@ -199,14 +202,15 @@ async function nativeExpiryFixture(replies, {remainingMilliseconds=1000, savedDi
  const resumedTimerKey = 'owned-resumed-timer';
  const savedTimers = new Map(savedDisplay ? [[pausedTimerKey, JSON.stringify(savedDisplay)]] : []);
  if(savedResumed)savedTimers.set(resumedTimerKey,JSON.stringify(savedResumed));
- const {NativeTestController, NativeTimerBackend, NativeUnitHost} = nativeTimerModule.load({
+ const {NativeTestController, NativeTimerBackend, NativeUnitHost, NativeTimerRoot, TimerData} = nativeTimerModule.load({
   firstValueFrom, concat, defer, EMPTY, timer: delay => timer(delay, scheduler),
   createTicker: () => interval(100, scheduler), performance: {now: () => scheduler.now()}, AppError: Error,
   MaxTimerEvent: {STARTED: 'STARTED', STEP: 'STEP', ENDED: 'ENDED', INTERRUPTED: 'INTERRUPTED', CANCELLED: 'CANCELLED'},
   concatMap, expand, filter, ignoreElements, take, takeUntil, tap,
   from, of, map, last, lastValueFrom, takeWhile, PRIMARY_OUTLET:'primary', BehaviorSubject,
   parseVeronaIncomingNotification, resolveVeronaNavigationRequest,
-  UnitNavigationTarget: {PAUSE:pauseTarget}, prepareNativePlayerHtml,
+  UnitNavigationTarget: {PAUSE:pauseTarget, NEXT:'next'}, prepareNativePlayerHtml,
+  TestletLockTypes: ['show', 'time', 'code', 'afterLeave'], isTestlet: value => 'children' in value,
   sessionStorage: {getItem: key => savedTimers.get(key), setItem: (key, value) => savedTimers.set(key,value), removeItem: key => savedTimers.delete(key)},
  });
  const controller = new NativeTestController();
@@ -232,7 +236,64 @@ async function nativeExpiryFixture(replies, {remainingMilliseconds=1000, savedDi
  });
  assert.equal(await controller.startTimer({id: 'timed'}, unit, false, () => true), true);
  const advance = frame => {scheduler.maxFrames = frame;scheduler.flush();};
- return {controller, NativeTimerBackend, NativeUnitHost, unit, clock, entries, expirations, events, advance, savedTimers, resumedTimerKey, pausedTimerKey};
+ return {controller, NativeTimerBackend, NativeUnitHost, NativeTimerRoot, TimerData, unit, clock, entries, expirations,
+  events, advance, savedTimers, resumedTimerKey, pausedTimerKey};
+}
+
+for (const type of ['CANCELLED','ENDED']) {
+ test(`native ${type} exhausts the timed Testlet and keeps its operator reentry scoped`, async () => {
+  const {controller, NativeTimerRoot, TimerData, unit} = await nativeExpiryFixture([]);
+  const testlet = (id, timerId, restrictions = {}) => ({
+   id, timerId, restrictions, children: [], locked: null,
+   locks: {show: false, time: false, code: false, afterLeave: false}
+  });
+  const rootTestlet = testlet('root', null);
+  const timed = testlet('timed', 'timed', {timeMax: {minutes: 3}});
+  const branch = testlet('branch', 'timed');
+  const nested = testlet('nested', 'timed');
+  const outside = testlet('outside', null);
+  const intro = {sequenceId: 1, parent: timed};
+  const nextUnit = {sequenceId: 3, parent: outside};
+  unit.parent = nested;
+  rootTestlet.children.push(timed, outside);
+  timed.children.push(intro, branch);
+  branch.children.push(nested);
+  nested.children.push(unit);
+  outside.children.push(nextUnit);
+  const writes = [];
+  const navigation = [];
+  Object.assign(controller, {
+   booklet: {units: rootTestlet, config: {silent_mode:'TRUE'}},
+   testlets: {root:rootTestlet, timed, branch, nested, outside},
+   timers: {timed: 0.5}, units: {1:intro, 2:unit, 3:nextUnit},
+   unitAliasMap: {[unit.alias]:unit.sequenceId},
+   state$: new BehaviorSubject('RUNNING'), updateNavigationState() {},
+   addToTestStateBuffer: (key, value) => writes.push([key, JSON.parse(value)]),
+   setUnitNavigationRequest: (...args) => {navigation.push(args); return Promise.resolve(true);}
+  });
+  const root = Object.assign(new NativeTimerRoot(), {tcs:controller});
+  try {
+   assert.equal(await root.handleTimer(new TimerData(0, 'timed', type)), true);
+   assert.deepEqual(writes, [['TESTLETS_TIMELEFT', {timed:0}]]);
+   assert.equal(timed.locks.time, true);
+   assert.equal(branch.locked.through, timed);
+   assert.equal(nested.locked.through, timed);
+   assert.equal(outside.locked, null);
+   assert.deepEqual(navigation, type === 'ENDED' ? [['next',true]] : []);
+
+   controller.finishTimer();
+   controller.currentUnit = nextUnit;
+   await controller.executeGotoCommand(['id', 'owned-unit', 'closed timeblock reopened - new remaining time 2'], '417');
+   assert.equal(controller.timers.timed, 2);
+   assert.equal(timed.locks.time, false);
+   assert.equal(nested.locked, null);
+   assert.equal(outside.locked, null);
+   assert.equal(navigation.at(-1)[2].commandId, '417');
+   assert.equal(navigation.at(-1)[2].canEnterGoto(unit), true);
+  } finally {
+   controller.finishTimer();
+  }
+ });
 }
 
 test('native Verona first selects the first accessible Unit independently of previous', async () => {

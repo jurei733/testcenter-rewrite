@@ -801,9 +801,13 @@ export class TestControllerService {
       const entryId = ++this.timerRefreshId;
       const targetUnit = this.units[parseInt(gotoTarget, 10)];
       if (!targetUnit) return this.setUnitNavigationRequest(gotoTarget, true);
-      if (targetUnit.parent.timerId !== this.currentUnit?.parent.timerId) {
+      const targetTimerId = targetUnit.parent.timerId;
+      if (targetTimerId !== this.currentUnit?.parent.timerId) {
         this.cancelTimer();
-        this.restoreTime(targetUnit.parent, parseInt(params[2]?.trim().split(' ').pop()??'', 10));
+        const timedTestlet = targetTimerId && this.testlets[targetTimerId];
+        if (timedTestlet) {
+          this.restoreTime(timedTestlet, parseInt(params[2]?.trim().split(' ').pop()??'', 10));
+        }
       }
 
       const ownsGoto = () => this.nativeCurrent && this.timerRefreshId === entryId && this.state$.getValue() === 'RUNNING';
