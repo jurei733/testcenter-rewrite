@@ -8,6 +8,7 @@ import {runInNewContext} from 'node:vm';
 import ts from 'typescript';
 import * as contracts from '@testcenter-rewrite-app/contracts';
 import * as capture from '@testcenter-rewrite-app/contracts/participant-response-capture';
+import {appShellServiceWorkerScript} from '../apps/web/src/app/app-shell-service-worker.ts';
 import {nativeFocusEvidence,writeNativeRouteFailure} from './participant-native-route-evidence.mjs';
 
 // Execute the production host methods. Stub only Angular's decorator/UI boundary;
@@ -22,6 +23,7 @@ function fixture(prepareNativePlayerHtml = async html => html){
  runInNewContext(code,{exports,require:name=>{
   if(name==='@angular/core')return core;
   if(name==='@angular/common')return {CommonModule:class{}};
+  if(name==='./app-shell-service-worker')return {appShellServiceWorkerScript};
   if(name==='@testcenter-rewrite-app/contracts')return contracts;
   if(name==='@testcenter-rewrite-app/contracts/participant-response-capture')return capture;
   if(name==='./native-participant/native-player-html')return {prepareNativePlayerHtml};
@@ -61,10 +63,15 @@ test('window recovery retains the debounce and duplicate suppression',t=>{
  f.host.onWindowFocus();t.mock.timers.tick(500);assert.deepEqual(f.entries.map(x=>x.content),['HAS']);
 });
 test('an older Player preparation cannot attach after the frame has been retired', async () => {
+ const preparationStarted = Promise.withResolvers();
  const prepared = Promise.withResolvers();
- const {host} = fixture(() => prepared.promise);
+ const {host} = fixture(() => {
+  preparationStarted.resolve();
+  return prepared.promise;
+ });
  Object.assign(host, {status:'loading', mountGeneration:0, playerHtml:'old frame'});
  const mounting = host.attachPlayerFrame();
+ await preparationStarted.promise;
  host.clearScheduledFrames();
  prepared.resolve('old frame');
  await mounting;

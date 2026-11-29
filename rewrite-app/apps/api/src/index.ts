@@ -21,6 +21,7 @@ import { participantDebugStateRoute, type ParticipantDebugStateRequest, type Par
 import { participantNativeCommandRoute, participantCommandCompletionRoute, type ParticipantCommandCompletionRequest, participantControllerContextRoute, type ParticipantControllerContext, type ParticipantNativeCommandRequest, type ParticipantNativeCommandResponse } from "@testcenter-rewrite-app/contracts/participant-native-command";
 import { participantControllerTimerInterruptionRoute, type ParticipantControllerTimerInterruptionRequest } from "@testcenter-rewrite-app/contracts/participant-native-command";
 import { participantStarterExitPreparationRoute, type PrepareParticipantStarterExitRequest, type PrepareParticipantStarterExitResponse } from "@testcenter-rewrite-app/contracts/participant-starter-exit";
+import { isUtf8 } from "node:buffer";
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
@@ -2219,8 +2220,10 @@ const readMultipartAttachmentUpload = async (
         );
       }
       const mediaType = /^content-type:\s*([^;\r\n]+)/im.exec(headers)?.[1];
+      // FormData sends UTF-8 filename bytes. Preserve legacy names with invalid UTF-8.
+      const fileNameBytes = Buffer.from(fileName, "latin1");
       upload = {
-        fileName,
+        fileName: isUtf8(fileNameBytes) ? fileNameBytes.toString("utf8") : fileName,
         mediaType: mediaType?.trim() ?? "application/octet-stream",
         dataBase64: body.subarray(dataStart, nextBoundary).toString("base64")
       };

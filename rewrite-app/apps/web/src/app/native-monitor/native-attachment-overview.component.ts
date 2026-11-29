@@ -212,6 +212,7 @@ export class NativeAttachmentOverviewComponent {
         this.selected.set(null);
         this.clearPreview();
         this.problem.set('');
+        this.busy.set(false);
         if (access) void this.refresh();
       });
     });
@@ -235,12 +236,13 @@ export class NativeAttachmentOverviewComponent {
     }
   }
   private async refresh() {
+    const isCurrent = this.context.captureRequestOwner();
     try {
       const rows = await this.context.list();
-      if (this.destroyed) return;
+      if (this.destroyed || !isCurrent()) return;
       this.table.data = rows;
       this.hasCapture.set(rows.some(row => row.attachmentType === 'capture-image'));
-    } catch (error) { this.fail(error); }
+    } catch (error) { if (isCurrent()) this.fail(error); }
   }
   openTools() {
     this.imageRevision++;
@@ -267,42 +269,45 @@ export class NativeAttachmentOverviewComponent {
     const revision = ++this.imageRevision;
     this.clearPreview();
     if (!fileId) return;
+    const isCurrent = this.context.captureRequestOwner();
     try {
       const file = await this.context.file(item.attachmentId, fileId);
-      if (!this.destroyed && revision === this.imageRevision) {
+      if (!this.destroyed && isCurrent() && revision === this.imageRevision) {
         this.selectedFile.set({url: URL.createObjectURL(file.blob), name: file.name});
       }
-    } catch (error) { if (revision === this.imageRevision) this.fail(error); }
+    } catch (error) { if (isCurrent() && revision === this.imageRevision) this.fail(error); }
   }
   async remove(item: OriginalAttachment) {
     const fileId = item.attachmentFileIds[this.fileIndex()];
     if (!fileId || this.busy()) return;
+    const isCurrent = this.context.captureRequestOwner();
     this.busy.set(true);
     try {
       await this.context.delete(item.attachmentId, fileId);
-      if (this.destroyed) return;
+      if (this.destroyed || !isCurrent()) return;
       if (this.selected()?.attachmentId === item.attachmentId) {
         this.imageRevision++;
         this.selected.set(null);
         this.clearPreview();
       }
       await this.refresh();
-      if (!this.destroyed) this.snackBar.open('Anhang gelöscht!', 'Ok.', {duration: 3000});
-    } catch (error) { this.fail(error); }
-    finally { this.busy.set(false); }
+      if (!this.destroyed && isCurrent()) this.snackBar.open('Anhang gelöscht!', 'Ok.', {duration: 3000});
+    } catch (error) { if (isCurrent()) this.fail(error); }
+    finally { if (isCurrent()) this.busy.set(false); }
   }
   async download(id?: string) {
+    const isCurrent = this.context.captureRequestOwner();
     try {
       const label = attachmentTextValue(this.settings.settings().customTexts, this.context.customTexts, 'am_page_template_label');
       const blob = await this.context.pages(id, label);
-      if (this.destroyed) return;
+      if (this.destroyed || !isCurrent()) return;
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
       link.download = 'Anhänge.pdf';
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 0);
-    } catch (error) { this.fail(error); }
+    } catch (error) { if (isCurrent()) this.fail(error); }
   }
   ngOnDestroy() { this.destroyed = true; this.clearPreview(); }
 }

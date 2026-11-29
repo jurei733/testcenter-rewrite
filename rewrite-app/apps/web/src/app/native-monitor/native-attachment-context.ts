@@ -19,6 +19,13 @@ export class NativeAttachmentContext {
   get token(): string { return this.access()?.token ?? ''; }
   get customTexts(): Record<string, string> { return this.session.access()?.customTexts ?? {}; }
 
+  /** The caller must still own the view when it applies an asynchronous result. */
+  captureRequestOwner(): () => boolean {
+    const actor = this.session.accessSignal;
+    const group = this.group();
+    return () => !actor.aborted && !this.view.signal.aborted && this.group() === group;
+  }
+
   private async request<T>(path: string, decode: (response: Response) => Promise<T>,
     {method = 'GET', body, manage = false}: {method?: string; body?: FormData; manage?: boolean} = {}) {
     const token = this.token;
@@ -26,14 +33,18 @@ export class NativeAttachmentContext {
     const group = this.group();
     if (!token || (manage && !this.canManage())) throw new Error('Diese Gruppe ist nicht freigegeben.');
     const scope = AbortSignal.any([actor, this.view.signal]);
+    const requireCurrent = () => {
+      scope.throwIfAborted();
+      if (this.group() !== group || this.token !== token) throw new DOMException('Attachment view retired.', 'AbortError');
+    };
     const response = await fetch(path, {method, body, cache: 'no-store', credentials: 'omit', redirect: 'error',
       headers: {AuthToken: token}, signal: AbortSignal.any([scope, AbortSignal.timeout(20_000)])});
-    if ([401, 410].includes(response.status) && token === this.token && !scope.aborted) this.session.clear();
+    requireCurrent();
+    if ([401, 410].includes(response.status)) this.session.clear();
     if (!response.ok) throw new Error(response.status === 404
       ? 'Der Anhang wurde nicht gefunden.' : 'Die Anhangsanfrage ist fehlgeschlagen.');
     const result = await decode(response);
-    scope.throwIfAborted();
-    if (this.group() !== group || this.token !== token) throw new DOMException('Attachment view retired.', 'AbortError');
+    requireCurrent();
     return result;
   }
 

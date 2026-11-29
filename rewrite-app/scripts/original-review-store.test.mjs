@@ -197,6 +197,15 @@ for(const kind of kinds)test(`${kind}: native Review is scoped, durable and atom
     await call('PUT',testPath+'/review',body,201);const after=JSON.parse((await call('GET',testPath+'/reviews',undefined,200)).text);assert.equal(after.length,before.length+1);
     const existing=new Set(before.map(row=>row.id)),testId=after.find(row=>!existing.has(row.id)).id;
     await call('PATCH',testPath+'/review/'+testId,{entry:'HTTP booklet edit',categories:'design'},200);await call('DELETE',testPath+'/review/'+testId,undefined,204);
+    const retired=await services.originalAuthentication.login({name:'owned-run-review',password:''});
+    const retiredTest=await services.originalTest.create({token:retired.token,bookletName:'OWNED.REVIEW'});
+    const retiredUnitPath='/test/'+retiredTest+'/unit/HTTP.RETIRED';
+    const logout=await fetch(base+'/session',{method:'DELETE',headers:{AuthToken:retired.token}});
+    assert.equal(logout.status,205);
+    const rejected=await call('PUT',retiredUnitPath+'/review',body,403,retired.token);
+    assert.ok(!rejected.text.includes(retired.token));
+    const restored=await services.originalAuthentication.login({name:'owned-run-review',password:''});
+    assert.equal((await call('GET',retiredUnitPath+'/reviews',undefined,200,restored.token)).text,'[]');
    }finally{if(server){server.closeAllConnections?.();await new Promise(done=>server.close(done));}}
   });
   await t.test('operator Original ZIP preserves raw native Review fields, edited clock and PHP category identities',async()=>{

@@ -6460,12 +6460,13 @@ test("attachment manager retains typed BaseVariable requests and enforces captur
     "invalid_multipart_attachment"
   );
 
+  const originalCaptureName = "Originalaufnahme; Prüfung 100%.png";
   const originalCaptureForm = new FormData();
   originalCaptureForm.set("type", "image");
   originalCaptureForm.set(
     "attachment",
     new Blob([Buffer.from(onePixelPng, "base64")], { type: "image/png" }),
-    "original capture.png"
+    originalCaptureName
   );
   const multipartUploadResponse = await fetch(
     `${baseUrl}${attachmentPath}/files?type=image`,
@@ -6484,6 +6485,19 @@ test("attachment manager retains typed BaseVariable requests and enforces captur
   const multipartAttachmentFileId =
     multipartUpload.attachment.attachmentFileIds[0];
   assert.ok(multipartAttachmentFileId);
+  const multipartDownload = await fetch(
+    `${baseUrl}${attachmentPath}/files/${encodeURIComponent(multipartAttachmentFileId)}`,
+    { headers: { authorization: groupAuthorization } }
+  );
+  assert.equal(multipartDownload.status, 200);
+  const downloadName = multipartDownload.headers
+    .get("content-disposition")?.split("filename*=UTF-8''")[1];
+  assert.ok(downloadName);
+  assert.equal(decodeURIComponent(downloadName), originalCaptureName);
+  assert.deepEqual(
+    Buffer.from(await multipartDownload.arrayBuffer()),
+    Buffer.from(onePixelPng, "base64")
+  );
   const multipartDeleted = await requestJson<{
     attachment: { dataType: string; attachmentFileIds: string[] };
   }>(
