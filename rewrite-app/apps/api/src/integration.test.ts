@@ -1369,6 +1369,178 @@ test("native public system config rejects invalid deployment URLs at startup", a
   }
 });
 
+test("Original 19 strict VariablesRef keeps adaptive Booklet and Testtakers usable", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "testcenter-strict-variables-ref-"));
+  const isolated = await createIsolatedServer({
+    FIRST_SLICE_STORE: "sqlite", FIRST_SLICE_SQLITE_FILE: join(directory, "store.sqlite"),
+    FIRST_SLICE_OPERATOR_AUTH_REQUIRED: "true", FIRST_SLICE_BOOTSTRAP_DEMO: "false",
+    FIRST_SLICE_XML_SCHEMA_PROFILE: "original-19", FIRST_SLICE_XML_SCHEMA_DOWNLOAD: "false",
+    FIRST_SLICE_PROOF_OF_WORK_SCOPES: "",
+    REQUIRE_LOGIN_PASSWORD: "false"
+  });
+  const nativePassword = "Owned-Strict-VariablesRef-Password";
+  const nativeUsername = "strict-variables-admin";
+  const tenantKey = "strict-variables";
+  const workspaces = `/api/v1/tenants/${tenantKey}/workspaces`;
+  const request = <T>(path: string, init?: Parameters<typeof requestJsonAt>[2]) =>
+    requestJsonAt<T>(isolated.baseUrl, path, init);
+  const xml = (root: string, schema: string, body: string) =>
+    `<${root} xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://w3id.org/iqb/spec/${schema}">${body}</${root}>`;
+  const playerName = "verona-player-simple-6.0";
+  const playerFileName = `${playerName}.html`;
+  const player = readFileSync(resolve(originalTestcenterCorpusRoot, "players", playerFileName));
+  const variables = '<BaseVariables><Variable id="score" type="number"/></BaseVariables>';
+  const buildPackage = (version: string, scope: string, mode: "external" | "inline" | "undefined") => {
+    const prefix = `STRICT.VARIABLES.${scope.toUpperCase()}.${version.replace(".", "")}.${mode.toUpperCase()}`;
+    const login = prefix.toLowerCase().replaceAll(".", "-");
+    const booklet = xml("Booklet", "testcenter-booklet-xml/18.0",
+      `<Metadata><Id>${prefix}.BOOK</Id><Label>Adaptive Booklet</Label></Metadata>` +
+      '<States><State id="level" label="Level"><Option id="advanced" label="Advanced">' +
+      `<If><Value of="${mode === "undefined" ? "missing" : "score"}" from="decision"/><Is greaterThan="4"/></If>` +
+      '</Option><Option id="beginner" label="Beginner"/></State></States>' +
+      `<Units><Unit id="${prefix}.UNIT" alias="decision" label="Decision"/><Testlet id="advanced-block">` +
+      '<Restrictions><Show if="level" is="advanced"/></Restrictions>' +
+      `<Unit id="${prefix}.UNIT" alias="advanced" label="Advanced"/></Testlet></Units>`);
+    const unit = xml("Unit", `unit-xml/${version}`,
+      `<Metadata><Id>${prefix}.UNIT</Id><Label>Adaptive Unit</Label></Metadata>` +
+      `<DefinitionRef player="${playerName}">definition.voud</DefinitionRef>` +
+      (mode === "external" ? "<VariablesRef>variables.xml</VariablesRef>" : variables));
+    const roster = xml("Testtakers", "testcenter-testtaker-xml/17.4",
+      `<Metadata/><Group id="${prefix}.GROUP" label="Group"><Login name="${login}" mode="run-hot-return">` +
+      `<Booklet>${prefix}.BOOK</Booklet></Login></Group>`);
+    const entries = [
+      { fileName: "Booklet.xml", content: booklet },
+      { fileName: "Unit.xml", content: unit },
+      { fileName: "Testtakers.xml", content: roster },
+      { fileName: "definition.voud", content: "<p>Owned unit</p>" },
+      { fileName: playerFileName, content: player }
+    ];
+    if (mode === "external") entries.push({ fileName: "variables.xml", content: `<Variables>${variables}</Variables>` });
+    return { prefix, login, booklet, entries };
+  };
+
+  try {
+    assert.equal((await request(productionApiRoutes.admin.bootstrap, {
+      method: "POST", body: { username: nativeUsername, password: nativePassword }
+    })).status, 201);
+    const nativeAdmin = await request<{ id: number; token: string }>("/session/admin", {
+      method: "PUT", body: { name: nativeUsername, password: nativePassword }
+    });
+    assert.equal(nativeAdmin.status, 200);
+    const native = { AuthToken: nativeAdmin.body.token };
+    const authorization = { Authorization: `Bearer ${nativeAdmin.body.token}` };
+    const post = <T>(path: string, body: unknown) => request<T>(path, {
+      method: "POST", body, headers: authorization
+    });
+    assert.equal((await post("/api/v1/platform/tenants", { tenantKey, displayName: tenantKey })).status, 201);
+
+    for (const version of ["17.4", "17.6"]) {
+      const file = buildPackage(version, "native", "external");
+      const workspace = await request<number>("/workspace", {
+        method: "PUT", body: { name: `Strict VariablesRef ${version}` }, headers: native
+      });
+      assert.equal(workspace.status, 201, JSON.stringify(workspace.body));
+      const path = `/workspace/${workspace.body}`;
+      const grant = await request(`${path}/users`, {
+        method: "PATCH", body: { u: [{id: nativeAdmin.body.id, role: "RW"}] }, headers: native
+      });
+      assert.equal(grant.status, 200);
+      const upload = async (entries: ZipFixtureEntry[]) => {
+        const form = new FormData();
+        form.append("fileforvo[]", new Blob([Buffer.from(createZipBase64(entries), "base64")], {
+          type: "application/zip"
+        }), "adaptive.zip");
+        const result = await fetch(isolated.baseUrl + path + "/file", { method: "POST", headers: native, body: form });
+        assert.equal(result.status, 207);
+        return await result.json() as Record<string, { error?: string[] }>;
+      };
+      if (version === "17.4") {
+        const missingDefinition = await upload(file.entries.filter(entry => entry.fileName !== "definition.voud"));
+        assert.ok(Object.entries(missingDefinition).find(([name, item]) =>
+          name.endsWith("/Unit.xml") && item.error?.some(error => /definition\.voud/i.test(error))));
+        const unavailableLogin = await fetch(isolated.baseUrl + "/session/login", {
+          method: "PUT", headers: {"content-type": "application/json"},
+          body: JSON.stringify({name: file.login, password: ""})
+        });
+        assert.equal(unavailableLogin.status, 400);
+        await unavailableLogin.text();
+      }
+      const result = await upload(file.entries);
+      assert.deepEqual(Object.values(result).flatMap(item => item.error ?? []), ["Invalid root-tag: `Variables`"]);
+      const login = await request<{ token: string }>("/session/login", {
+        method: "PUT", body: {name: file.login, password: ""}
+      });
+      assert.equal(login.status, 200, JSON.stringify(login.body));
+      const actor = { AuthToken: login.body.token };
+      const started = await request<number>("/test", {
+        method: "PUT", headers: actor, body: { bookletName: `${file.prefix}.BOOK` }
+      });
+      assert.equal(started.status, 201);
+      const test = await request<{ xml: string }>(`/test/${started.body}`, { headers: actor });
+      assert.equal(test.status, 200);
+      assert.equal(test.body.xml, file.booklet);
+      const unit = await request(`/test/${started.body}/unit/${file.prefix}.UNIT/alias/decision`, { headers: actor });
+      assert.equal(unit.status, 200);
+
+      for (const mode of version === "17.4" ? (["external", "inline", "undefined"] as const) : (["external", "inline"] as const)) {
+        const canonical = buildPackage(version, "canonical", mode);
+        const workspaceKey = `strict-${version.replace(".", "")}-${mode}`;
+        const target = `${workspaces}/${workspaceKey}`;
+        assert.equal((await post(workspaces, {workspaceKey, displayName: workspaceKey})).status, 201);
+        const staged = await post<CreateSourcePackageResponse>(target + "/source-packages", {
+          fileName: "adaptive.zip", mediaType: "application/zip",
+          sourceDocument: "data:application/zip;base64," + createZipBase64(canonical.entries)
+        });
+        assert.equal(staged.status, 201);
+        const imported = await post<CreateImportJobResponse>(target + "/import-jobs", {
+          sourcePackageId: staged.body.sourcePackage.sourcePackageId
+        });
+        assert.equal(imported.status, 201);
+        const diagnostics = imported.body.importJob.diagnostics.map(({code, severity}) => ({code, severity}));
+        if (mode === "undefined") {
+          assert.equal(imported.body.importJob.status, "failed");
+          assert.equal(imported.body.stagedContentRelease, null);
+          assert.deepEqual(diagnostics, [{code:"source_document_adaptive_variable_missing", severity:"error"}]);
+          continue;
+        }
+        assert.equal(imported.body.importJob.status, "completed", JSON.stringify(diagnostics));
+        assert.deepEqual(diagnostics, mode === "external" ? [{code:"testcenter_xml_root_invalid", severity:"warning"}] : []);
+        const release = imported.body.stagedContentRelease;
+        assert.ok(release);
+        assert.equal((await post(`${target}/content-releases/${release.contentReleaseId}/activate`, {})).status, 200);
+        const signedIn = await request<ParticipantSignInResponse>("/api/v1/participant/auth/sign-in", {
+          method: "POST", body: {tenantKey, workspaceKey, loginKey: canonical.login}
+        });
+        assert.equal(signedIn.status, 200);
+        const session = `/api/v1/participant/sessions/${signedIn.body.participantSession.participantSessionId}`;
+        const launched = await request<ParticipantLaunchResponse>(session + "/resume", {
+          method: "POST", body: {bookletKey: `${canonical.prefix}.BOOK`}
+        });
+        assert.equal(launched.status, 200);
+        assert.deepEqual(launched.body.testRun.bookletStates, {level:"beginner"});
+        const progressed = await request<{testRun: TestRun}>(
+          `/api/v1/participant/test-runs/${launched.body.testRun.testRunId}/save-progress`, {
+            method: "POST", body: {currentUnitKey: "decision", status: "running", unitResponse: JSON.stringify({
+              kind: "verona_unit_state", version: 1, unitState: {
+                unitStateDataType: "iqb-standard@1.0", presentationProgress: "complete", responseProgress: "complete",
+                dataParts: {responses: JSON.stringify([{id:"score", status:"VALUE_CHANGED", value:5}])}
+              }
+            })}
+          }
+        );
+        assert.equal(progressed.status, 200);
+        assert.deepEqual(progressed.body.testRun.bookletStates, {level:"advanced"});
+        const current = await request<ParticipantCurrentRunStateResponse>(session + "/current-state");
+        assert.equal(current.status, 200);
+        assert.deepEqual(current.body.currentRunState.bookletUnits.map(entry => entry.unitKey), ["decision", "advanced"]);
+      }
+    }
+  } finally {
+    await closeServer(isolated.server);
+    rmSync(directory, {recursive: true, force: true});
+  }
+});
+
 test("Original 19 strict XSD intake validates imports and cannot be bypassed by contentStructure", async () => {
   const directory = mkdtempSync(join(tmpdir(), "testcenter-strict-xsd-api-"));
   const isolated = await createIsolatedServer({

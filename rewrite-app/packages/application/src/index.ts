@@ -230,6 +230,7 @@ import {
   type OriginalSystemCheckSections
 } from "./original-system-check-report-wire.js";
 import { selectOriginalSavedUnitKeys, originalReviewUnitEventTypes } from "./original-saved-unit-projection.js";
+import { inspectOriginalXmlSchemaReference } from "./original-xml-schema.js";
 import type {
   OriginalXmlRoot, OriginalXmlSchemaValidator, XmlSchemaProfile
 } from "./original-xml-schema.js";
@@ -11383,6 +11384,16 @@ const getTestcenterXmlSchemaLocation = (root: XmlElement): string =>
     "noNamespaceSchemaLocation"
   ) || root.getAttribute("xsi:noNamespaceSchemaLocation") || "";
 
+// Original 19 accepts VariablesRef in its Unit XSD but does not resolve it
+// as a workspace file. Its booklet evaluates variables from Player responses.
+const usesOriginalTestcenterVariablesRef = (
+  root: XmlElement,
+  profile: XmlSchemaProfile
+): boolean =>
+  profile === "original-19" &&
+  Boolean(xmlElementText(xmlChildrenNamed(root, "VariablesRef")[0])) &&
+  "schema" in inspectOriginalXmlSchemaReference("Unit", getTestcenterXmlSchemaLocation(root));
+
 const declaresTestcenterXmlSchemaProfile = (root: XmlElement): boolean =>
   Boolean(getTestcenterXmlSchemaLocation(root)) ||
   Array.from(
@@ -17280,7 +17291,8 @@ const assembleSourcePackageArchive = (
 
 const collectLooseSourcePackageDependencyReferences = (
   sourcePackage: SourcePackage,
-  originalFileIds = false
+  originalFileIds = false,
+  xmlSchemaProfile: XmlSchemaProfile = "legacy-compatibility"
 ): string[] => {
   if (sourcePackage.fileName.toLowerCase().endsWith(".zip") || sourcePackage.mediaType.toLowerCase().includes("zip")) return [];
   const decodedDocument = decodePersistedSourceDocument(sourcePackage);
@@ -17352,7 +17364,9 @@ const collectLooseSourcePackageDependencyReferences = (
           .find(Boolean) ?? xmlElementText(definition)
       );
     }
-    addReference(xmlElementText(xmlChildrenNamed(root, "VariablesRef")[0]));
+    if (!usesOriginalTestcenterVariablesRef(root, xmlSchemaProfile)) {
+      addReference(xmlElementText(xmlChildrenNamed(root, "VariablesRef")[0]));
+    }
     const codingSchemeReference = xmlChildrenNamed(root, "CodingSchemeRef")[0];
     addReference(
       codingSchemeReference
@@ -17558,11 +17572,13 @@ const projectWorkspaceDependencyCandidate = (
 };
 type WorkspaceDependencyAnalysis = {
   candidate: typeof projectWorkspaceDependencyCandidate;
-  references: typeof collectLooseSourcePackageDependencyReferences;
+  references(source: SourcePackage, originalFileIds?: boolean): string[];
 };
 /** Reuse derived metadata only inside one synchronous workspace snapshot.
  * FileID modes stay separate; no decoded archive buffers are retained. */
-const createWorkspaceDependencyAnalysis = (): WorkspaceDependencyAnalysis => {
+const createWorkspaceDependencyAnalysis = (
+  xmlSchemaProfile: XmlSchemaProfile
+): WorkspaceDependencyAnalysis => {
   const candidates = new WeakMap<SourcePackage, Map<boolean, WorkspaceDependencyCandidate | null>>();
   const references = new WeakMap<SourcePackage, Map<boolean, string[]>>();
   return {
@@ -17575,7 +17591,9 @@ const createWorkspaceDependencyAnalysis = (): WorkspaceDependencyAnalysis => {
     references(source, originalFileIds = false) {
       let modes = references.get(source);
       if (!modes) {modes = new Map(); references.set(source, modes);}
-      if (!modes.has(originalFileIds)) modes.set(originalFileIds, collectLooseSourcePackageDependencyReferences(source, originalFileIds));
+      if (!modes.has(originalFileIds)) {
+        modes.set(originalFileIds, collectLooseSourcePackageDependencyReferences(source, originalFileIds, xmlSchemaProfile));
+      }
       return modes.get(originalFileIds)!;
     }
   };
@@ -17592,9 +17610,11 @@ const resolveWorkspaceDependencySourcePackages = (input: {
   dependencySourcePackageIds?: string[];
   dependencySelectionRevision?: string;
   originalFileIds?: boolean;
+  xmlSchemaProfile: XmlSchemaProfile;
   analysis?: WorkspaceDependencyAnalysis;
 }): WorkspaceDependencySourceResolution => {
-  const references = input.analysis?.references ?? collectLooseSourcePackageDependencyReferences;
+  const references = input.analysis?.references ?? ((source: SourcePackage, originalFileIds?: boolean) =>
+    collectLooseSourcePackageDependencyReferences(source, originalFileIds, input.xmlSchemaProfile));
   const rootReferences = references(
     input.rootSourcePackage,
     input.originalFileIds
@@ -17857,6 +17877,7 @@ const resolveWorkspaceDependencySourcePackages = (input: {
 const collectWorkspaceSourcePackageReferences = (input: {
   sourcePackages: SourcePackage[];
   activityEvents: WorkspaceActivityEvent[];
+  xmlSchemaProfile: XmlSchemaProfile;
 }): Array<{
   sourcePackageId: string;
   referencingSourcePackageId: string;
@@ -17930,7 +17951,7 @@ const collectWorkspaceSourcePackageReferences = (input: {
     });
   };
 
-  const analysis = createWorkspaceDependencyAnalysis();
+  const analysis = createWorkspaceDependencyAnalysis(input.xmlSchemaProfile);
   for (const rootSourcePackage of activeRootSourcePackages) {
     let resolution: WorkspaceDependencySourceResolution;
     try {
@@ -17943,6 +17964,7 @@ const collectWorkspaceSourcePackageReferences = (input: {
         rootSourcePackage,
         workspaceSourcePackages: activeRootSourcePackages,
         originalFileIds: originalFileIdSources.has(rootSourcePackage.sourcePackageId),
+        xmlSchemaProfile: input.xmlSchemaProfile,
         analysis
       });
     } catch {
@@ -20028,7 +20050,7 @@ const validateZipXmlEntries = (
   }
   const unitVariablesById = new Map<
     string,
-    { sourceFileName: string; variableIds: Set<string> }
+    { sourceFileName: string; variableIds: Set<string>; usesResponseVariables: boolean }
   >();
   const availableUnitReferenceKeys = new Set<string>();
   const adaptiveVariableReferences: TestcenterAdaptiveVariableReference[] = [];
@@ -20122,7 +20144,8 @@ const validateZipXmlEntries = (
     if (!unitVariablesById.has(unitId.toLowerCase())) {
       unitVariablesById.set(unitId.toLowerCase(), {
         sourceFileName: entry.fileName,
-        variableIds
+        variableIds,
+        usesResponseVariables: usesOriginalTestcenterVariablesRef(root, context.profile)
       });
     }
   }
@@ -20198,6 +20221,7 @@ const validateZipXmlEntries = (
     const unitVariables = unitVariablesById.get(reference.unitId.toLowerCase());
     if (
       unitVariables &&
+      !unitVariables.usesResponseVariables &&
       !unitVariables.variableIds.has(reference.variableId)
     ) {
       diagnostics.push(
@@ -26700,7 +26724,8 @@ export const createFirstSliceServices = (
             .filter(source => !options.currentWorkspaceFilesOnly || source.status !== 'rejected'),
           dependencySourcePackageIds,
           dependencySelectionRevision: input.dependencySelectionRevision,
-          originalFileIds: options.currentWorkspaceFilesOnly === true
+          originalFileIds: options.currentWorkspaceFilesOnly === true,
+          xmlSchemaProfile: xmlValidationContext.profile
         });
       if (workspaceDependencyResolution.status === "blocked") {
         workspaceDependencyDiagnostic = workspaceDependencyResolution.diagnostic;
@@ -31650,7 +31675,8 @@ export const createFirstSliceServices = (
           workspaceSourcePackageReferences:
             collectWorkspaceSourcePackageReferences({
               sourcePackages,
-              activityEvents
+              activityEvents,
+              xmlSchemaProfile: xmlValidationContext.profile
             })
         });
       },
@@ -31784,7 +31810,8 @@ export const createFirstSliceServices = (
         const workspaceSourcePackageReferences =
           collectWorkspaceSourcePackageReferences({
             sourcePackages,
-            activityEvents
+            activityEvents,
+            xmlSchemaProfile: xmlValidationContext.profile
           });
 
         const limit = Math.max(1, Math.min(input.limit ?? 100, 500));
@@ -33710,7 +33737,8 @@ export const createFirstSliceServices = (
           workspaceSourcePackageReferences:
             collectWorkspaceSourcePackageReferences({
               sourcePackages,
-              activityEvents
+              activityEvents,
+              xmlSchemaProfile: xmlValidationContext.profile
             })
         });
         if (!readiness.canDelete) {
