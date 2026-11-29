@@ -317,7 +317,6 @@ export class TestControllerComponent implements OnInit, OnDestroy {
   }
 
   private async handleTimer(timer: TimerData): Promise<boolean> {
-    const timedTestlet = this.tcs.testlets[timer.id];
     switch (timer.type) {
       case MaxTimerEvent.STARTED:
         if (this.tcs.shouldShowConfirmationUI()) {
@@ -342,6 +341,7 @@ export class TestControllerComponent implements OnInit, OnDestroy {
         this.tcs.addToTestStateBuffer('TESTLETS_TIMELEFT', JSON.stringify(this.tcs.timers));
         this.timerValue = null;
         if (this.tcs.testMode.forceTimeRestrictions) {
+          const timedTestlet = this.tcs.testlets[timer.id];
           if (timedTestlet) {
             this.tcs.updateSingleLock(timedTestlet, 'time', true);
           }
@@ -362,8 +362,11 @@ export class TestControllerComponent implements OnInit, OnDestroy {
         // attention: TODO store timer as well in localStorage to prevent F5-cheating
         this.tcs.addToTestStateBuffer('TESTLETS_TIMELEFT', JSON.stringify(this.tcs.timers));
         this.timerValue = null;
-        if (this.tcs.testMode.forceTimeRestrictions && timedTestlet) {
-          this.tcs.updateSingleLock(timedTestlet, 'time', true);
+        if (this.tcs.testMode.forceTimeRestrictions) {
+          const timedTestlet = this.tcs.testlets[timer.id];
+          if (timedTestlet) {
+            this.tcs.updateSingleLock(timedTestlet, 'time', true);
+          }
         }
         return true;
       case MaxTimerEvent.INTERRUPTED:
