@@ -102,6 +102,61 @@ test('native custom text reset clears existing unknown-key subscribers and retir
 });
 const settle=()=>new Promise(done=>setImmediate(done));globalThis.window={};globalThis.location={origin:'https://native.invalid'};
 function session(){let scope=new AbortController(),token='actor-A';const value={access:()=>token?{token}:null,get accessSignal(){return scope.signal;},clear(){scope.abort();scope=new AbortController();token=null;},replace(){scope.abort();scope=new AbortController();token='actor-B';}};bindings.set(Session,value);bindings.set(tokens.NATIVE_RUN_TEST_ID,'1');return value;}
+test('the actual native MainDataService preserves document focus when the Verona iframe blurs its parent window', t => {
+ const window = new EventTarget();
+ const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+ const previousDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
+ const previousHttp = bindings.get(NativeHttpClient);
+ const sessionOwner = session();
+ const owner = new AbortController();
+ let documentFocused = true;
+ let focusSamples = 0;
+ Object.defineProperty(globalThis, 'window', {configurable:true, value:window});
+ Object.defineProperty(globalThis, 'document', {configurable:true, value:{
+  hasFocus() {
+   focusSamples++;
+   return documentFocused;
+  }
+ }});
+ bindings.set(NativeHttpClient, {accessSignal:owner.signal});
+ const {MainDataService} = load('shared/services/maindata/maindata.service.ts');
+ const service = new MainDataService();
+ t.after(() => {
+  service.ngOnDestroy();
+  Object.defineProperty(globalThis, 'window', previousWindow);
+  if (previousDocument) Object.defineProperty(globalThis, 'document', previousDocument);
+  else delete globalThis.document;
+  if (previousHttp) bindings.set(NativeHttpClient, previousHttp);
+  else bindings.delete(NativeHttpClient);
+  sessionOwner.clear();
+ });
+ const values = [];
+ let completed = false;
+ service.appWindowHasFocus$.subscribe({
+  next: value => values.push(value),
+  complete: () => { completed = true; }
+ });
+
+ // Focus moved into the iframe, so the parent receives blur and still owns focus.
+ window.dispatchEvent(new Event('blur'));
+ assert.deepEqual(values, [true, true]);
+
+ documentFocused = false;
+ window.dispatchEvent(new Event('blur'));
+ assert.deepEqual(values, [true, true, false]);
+
+ documentFocused = true;
+ window.dispatchEvent(new Event('focus'));
+ assert.deepEqual(values, [true, true, false, true]);
+
+ owner.abort();
+ assert.equal(completed, true);
+ const samplesAtRetirement = focusSamples;
+ window.dispatchEvent(new Event('blur'));
+ window.dispatchEvent(new Event('focus'));
+ assert.equal(focusSamples, samplesAtRetirement);
+ assert.deepEqual(values, [true, true, false, true]);
+});
 test('native HTTP sends only the captured AuthToken and rejects foreign, canonical and other-test paths',async()=>{
  const owner=session(),client=new NativeHttpClient(),requests=[];globalThis.fetch=async(url,options)=>{requests.push({url:String(url),options});return new Response('');};
  assert.equal(await rx.firstValueFrom(client.patch('/test/1/command/9223372036854775807/executed',{})),null);

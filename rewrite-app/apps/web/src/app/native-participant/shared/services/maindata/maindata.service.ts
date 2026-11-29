@@ -20,8 +20,9 @@ export class MainDataService implements OnDestroy {
   catch(error){if(this.http.isCurrent&&!scope.aborted)this.appError=error instanceof AppError?error:new AppError({type:'backend',label:'Systemstatus nicht verfügbar',description:String(error)});}
  }
  readonly appConfig={fileServiceUri:'',veronaPlayerApiVersionMin:2,veronaPlayerApiVersionMax:6,iqbStandardResponseTypeMin:1,iqbStandardResponseTypeMax:5};
- private focus=()=>this.appWindowHasFocus$.next(true);private blur=()=>this.appWindowHasFocus$.next(false);
- constructor(){window.addEventListener('focus',this.focus);window.addEventListener('blur',this.blur);if(this.ownerScope.aborted)this.retire();else this.ownerScope.addEventListener('abort',this.retire,{once:true});}
+ // Switching focus to the Verona iframe can blur the window while the document remains focused.
+ private readonly updateWindowFocus = () => this.appWindowHasFocus$.next(document.hasFocus());
+ constructor(){window.addEventListener('focus',this.updateWindowFocus);window.addEventListener('blur',this.updateWindowFocus);if(this.ownerScope.aborted)this.retire();else this.ownerScope.addEventListener('abort',this.retire,{once:true});}
  getAuthData(){return this.http.isCurrent&&!this.ownerScope.aborted?this.session.access() as unknown as AuthData|null:null;}
  get isFullScreen(){
   const fullscreenDocument=document as Document & {webkitFullscreenElement?: Element | null};
@@ -32,6 +33,6 @@ export class MainDataService implements OnDestroy {
  reloadPage(_clearCache=true){if(this.http.isCurrent&&!this.ownerScope.aborted)window.location.reload();}
  clearErrorBuffer(){this.appError$.next(null);}
  private retired=false;
- private retire=()=>{if(this.retired)return;this.retired=true;window.removeEventListener('focus',this.focus);window.removeEventListener('blur',this.blur);this.appError$.next(null);this.appSubTitle$.next('');this.appError$.complete();this.appWindowHasFocus$.complete();this.appSubTitle$.complete();};
+ private retire=()=>{if(this.retired)return;this.retired=true;window.removeEventListener('focus',this.updateWindowFocus);window.removeEventListener('blur',this.updateWindowFocus);this.appError$.next(null);this.appSubTitle$.next('');this.appError$.complete();this.appWindowHasFocus$.complete();this.appSubTitle$.complete();};
  ngOnDestroy(){this.ownerScope.removeEventListener('abort',this.retire);this.retire();}
 }
