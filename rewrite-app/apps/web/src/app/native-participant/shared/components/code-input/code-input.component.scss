@@ -98,3 +98,13 @@
     }
   }
 }
+
+@media (max-width: 720px) and (max-height: 700px) {
+  :host(.unit-lock-code) .companion {
+    margin-top: 8px;
+
+    .companion-image {
+      display: none;
+    }
+  }
+}
