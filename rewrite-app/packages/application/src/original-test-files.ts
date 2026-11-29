@@ -68,7 +68,7 @@ export function createOriginalTestFiles(deps:{repository:FirstSliceRepository;pr
    const unitLabels=units?Object.fromEntries(Array.from(originalReviewUnitLabels(units),([key,label])=>[String(key),label])):{};
    return{bookletLabel,unitLabels};
   },
-  async unit(scope:Scope,fileId:string):Promise<{definition:string;definitionType:string}>{
+  async unit(scope:Scope,fileId:string,includeReferencedDefinition=true):Promise<{definition:string;definitionType:string}>{
    const{physical,catalog}=await current(scope),matches=catalog.items.filter(file=>file.fileType==='Unit'&&originalParticipantGroupKeysEqual(file.metadata.identifier,fileId));
    if(matches.length!==1)throw new FirstSliceError(matches.length?409:404,'original_unit_file_unavailable','The current physical Unit is unavailable.');
    const file=matches[0]!;if(file.unresolvedReferences.length)throw new FirstSliceError(404,'original_unit_file_unavailable','The current physical Unit is unavailable.');
@@ -85,7 +85,12 @@ export function createOriginalTestFiles(deps:{repository:FirstSliceRepository;pr
     const resourceSource=resource?physical.find(row=>row.sourcePackageId===resource.sourcePackageId):null;
     const decoded=resourceSource?deps.decode(resourceSource):null;
     if(!decoded)throw new FirstSliceError(404,'original_unit_file_unavailable','The current physical Unit definition is unavailable.');
-    try{definition=new TextDecoder('utf-8',{fatal:true}).decode(decoded.bytes);}
+    try{
+     const referencedDefinition=new TextDecoder('utf-8',{fatal:true}).decode(decoded.bytes);
+     // Original's Unit response has only the inline Definition. The loader
+     // fetches DefinitionRef through the separately authorized resource route.
+     if(includeReferencedDefinition)definition=referencedDefinition;
+    }
     catch{throw new FirstSliceError(409,'original_unit_definition_encoding','The Unit definition is not valid UTF-8.');}
    }
    const player=file.dependencies.find(row=>row.relationship==='usesPlayer'),target=player?catalog.items.find(row=>row.sourcePackageId===player.sourcePackageId):null;

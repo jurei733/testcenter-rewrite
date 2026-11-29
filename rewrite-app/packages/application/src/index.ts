@@ -33876,7 +33876,8 @@ export const createFirstSliceServices = (
       }}),
     originalAssets:createOriginalAssetPort({repository,settings:applicationSettings,upload:async request=>(await uploadApplicationAsset(request)).originalAsset,auth:originalAuthentication,now,id:idGenerator,
       admin:async(token,root)=>{const session=await requireActiveAdminSession(repository,token,now(),{enforceAccessWindow:true});if(root)requireAdminRole(session.roleAssignments,['platform_admin']);return session.adminUser;}}),
-    originalUnit:createOriginalUnitPort({auth:originalAuthentication,repository,now,id:idGenerator,file:(scope,name)=>originalTestFiles.unit(scope,name)}),
+    originalUnit:createOriginalUnitPort({auth:originalAuthentication,repository,now,id:idGenerator,
+      file:(scope,name,includeReferencedDefinition)=>originalTestFiles.unit(scope,name,includeReferencedDefinition)}),
     originalReview:createOriginalReviewPort({auth:originalAuthentication,repository,now,id:idGenerator,timeZone:participantAccessTimeZone,labels:(scope,name)=>originalTestFiles.reviewLabels(scope,parseOriginalTestName(name).fileId)}),
     originalCommand: createOriginalCommandPort({auth:originalAuthentication,repository,now,id:idGenerator,
       resolveTimerDestination:async(person,run,alias)=>{
