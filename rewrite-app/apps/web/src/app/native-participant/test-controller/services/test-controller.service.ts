@@ -1005,8 +1005,6 @@ export class TestControllerService {
       backward = 'markedNo';
     }
 
-    first = previous;
-
     return {
       directions: { forward, backward },
       targets: {

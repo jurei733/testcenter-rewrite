@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
+import {parseVeronaIncomingNotification,resolveVeronaNavigationRequest} from '@testcenter-rewrite-app/contracts';
 import {BehaviorSubject,ReplaySubject,Subject,interval,timer,lastValueFrom,firstValueFrom,of,Observable,concat,defer,EMPTY,from} from 'rxjs';
 import {map,takeUntil,concatMap,expand,filter,ignoreElements,take,tap,takeWhile,last} from 'rxjs/operators';
 import {TestScheduler} from 'rxjs/testing';
@@ -155,7 +156,8 @@ function extractNativeMethods(file, className, names) {
 const nativeTimerSource = `
 export const load = ({firstValueFrom, concat, defer, EMPTY, timer, createTicker, performance, AppError, sessionStorage,
   MaxTimerEvent, concatMap, expand, filter, ignoreElements, take, takeUntil, tap, UnitNavigationTarget, prepareNativePlayerHtml,
-  from, of, map, last, lastValueFrom, takeWhile, PRIMARY_OUTLET, BehaviorSubject}) => {
+  from, of, map, last, lastValueFrom, takeWhile, PRIMARY_OUTLET, BehaviorSubject,
+  parseVeronaIncomingNotification, resolveVeronaNavigationRequest}) => {
  class TimerData {
   ${extractNativeMethods('classes/test-controller.classes.ts', 'TimerData', ['constructor', 'displayedSeconds'])}
  }
@@ -165,6 +167,7 @@ export const load = ({firstValueFrom, concat, defer, EMPTY, timer, createTicker,
       'confirmTimerExpiry', 'finishTimer', 'cancelTimer', 'interruptTimer', 'prepareTimedBlockExit', 'resume', 'pause', 'executeGotoCommand', 'setUnitNavigationRequest',
       'canDeactivateUnit', 'checkAndSolveCompleteness', 'checkAndSolveTimer', 'checkAndSolveLeaveLocks', 'resolveLeaveCheckResult',
       'clearCodeLock', 'writeUnitLeaveLocks', 'writeTestletLeaveLocks',
+      'getNavigationState', 'unitIsInaccessible',
       'willAlsoEndTest', 'shouldShowConfirmationUI', 'terminateConfirmedLeave', 'terminateTest',
       '_currentUnitSequenceId', 'currentUnitSequenceId', 'currentUnitSequenceId$'])}
  }
@@ -173,8 +176,9 @@ export const load = ({firstValueFrom, concat, defer, EMPTY, timer, createTicker,
  }
  class NativeUnitHost {
   ${extractNativeMethods('components/unithost/unithost.component.ts', 'UnithostComponent',
-    ['open', 'runUnit', 'ngOnDestroy', 'prepareUnit', 'reportPlayerLoading'])}
+    ['open', 'runUnit', 'ngOnDestroy', 'prepareUnit', 'reportPlayerLoading', 'handleUnitNavigationRequestedNotification'])}
  }
+ const TestControllerService = NativeTestController;
  return {NativeTestController, NativeTimerBackend, NativeUnitHost};
 };`;
 const nativeTimerOutput = ts.transpileModule(nativeTimerSource, {
@@ -201,6 +205,7 @@ async function nativeExpiryFixture(replies, {remainingMilliseconds=1000, savedDi
   MaxTimerEvent: {STARTED: 'STARTED', STEP: 'STEP', ENDED: 'ENDED', INTERRUPTED: 'INTERRUPTED', CANCELLED: 'CANCELLED'},
   concatMap, expand, filter, ignoreElements, take, takeUntil, tap,
   from, of, map, last, lastValueFrom, takeWhile, PRIMARY_OUTLET:'primary', BehaviorSubject,
+  parseVeronaIncomingNotification, resolveVeronaNavigationRequest,
   UnitNavigationTarget: {PAUSE:pauseTarget}, prepareNativePlayerHtml,
   sessionStorage: {getItem: key => savedTimers.get(key), setItem: (key, value) => savedTimers.set(key,value), removeItem: key => savedTimers.delete(key)},
  });
@@ -229,6 +234,56 @@ async function nativeExpiryFixture(replies, {remainingMilliseconds=1000, savedDi
  const advance = frame => {scheduler.maxFrames = frame;scheduler.flush();};
  return {controller, NativeTimerBackend, NativeUnitHost, unit, clock, entries, expirations, events, advance, savedTimers, resumedTimerKey, pausedTimerKey};
 }
+
+test('native Verona first selects the first accessible Unit independently of previous', async () => {
+ const {controller} = await nativeExpiryFixture([]);
+ controller.interruptTimer();
+ const parent = {locked: null};
+ controller.units = Object.fromEntries([1, 2, 3, 4].map(sequenceId => [
+  sequenceId, {sequenceId, parent, lockedAfterLeaving: sequenceId === 1}
+ ]));
+ controller.currentUnit = controller.units[4];
+ controller.checkCompleteness = () => [];
+ const {first, previous, last} = controller.getNavigationState(4).targets;
+ assert.deepEqual({first, previous, last}, {first: 2, previous: 3, last: 4});
+});
+
+test('native Verona follows owned aliases and relative commands through ordinary navigation', async () => {
+ const {controller, NativeUnitHost} = await nativeExpiryFixture([]);
+ controller.interruptTimer();
+ const parent = {locked: null};
+ const units = {
+  1: {sequenceId: 1, id: 'shared', parent},
+  2: {sequenceId: 2, id: 'shared', parent, lockedAfterLeaving: true},
+  3: {sequenceId: 3, id: 'shared', parent}
+ };
+ const requested = [], denied = [];
+ Object.assign(controller, {
+  units,
+  unitAliasMap: {next: 1, 'middle-alias': 2, 'current-alias': 3},
+  currentUnitSequenceId: 3,
+  currentUnit: units[3],
+  checkCompleteness: () => [],
+  setUnitNavigationRequest: (...args) => { requested.push(args); return Promise.resolve(true); }
+ });
+ const host = Object.assign(new NativeUnitHost(), {
+  tcs: controller,
+  handleNavigationDenial: reason => denied.push(reason)
+ });
+ const send = target => host.handleUnitNavigationRequestedNotification({
+  type: 'vopUnitNavigationRequestedNotification', sessionId: 'current-alias', ...target
+ });
+ send({target: 'next'});
+ send({targetRelative: '#first'});
+ send({target: 'previous'});
+ assert.deepEqual(requested, [['1'], ['#first'], ['#previous']]);
+ send({target: 'middle-alias'});
+ send({target: 'unassigned-alias'});
+ send({targetRelative: 'end'});
+ send({targetRelative: 'last'});
+ assert.equal(requested.length, 3);
+ assert.deepEqual(denied, Array.from({length: 4}, () => ({sourceUnitSequenceId: 3, reason: []})));
+});
 
 test('native GOTO saves only changed CodeToEnter and leave-lock snapshots', async () => {
  const {controller} = await nativeExpiryFixture([]);

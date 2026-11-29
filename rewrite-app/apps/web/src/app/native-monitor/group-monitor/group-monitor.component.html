@@ -13,27 +13,35 @@
 <mat-menu #filters="matMenu">
   @for (fo of entries((tsm.filterOptions),(sortFilterMenuEntries)); track fo.key; let i = $index) {
     @if (fo.value.source !== 'quick') {
-      <button mat-menu-item (click)="tsm.switchFilter(fo.key)" [attr.data-cy]="'GM_filter_option_button-' + i">
-        @if (fo.value.selected) {
-          <mat-icon
-            svgIcon="check"
-            class="in-menu-icon"
-          ></mat-icon>
-        }
-        <div
-          class="menu-filter-label"
-          [style.padding-right.px]="27"
-          >
-          {{customtext((fo.value.filter.label),(fo.value.filter.label))}}
-        </div>
-        @if (fo.value.source != 'base') {
-          <mat-icon
-            svgIcon="edit"
-            class="in-menu-icon right"
+      @let name = customtext(fo.value.filter.label, fo.value.filter.label);
+      @let filterLabel = name.trim() ? name : 'Unbenannter Filter';
+      <div class="filter-menu-row" role="presentation">
+        <button
+          type="button"
+          mat-menu-item
+          role="menuitemcheckbox"
+          class="filter-menu-toggle"
+          [attr.aria-checked]="fo.value.selected"
+          (click)="tsm.switchFilter(fo.key)"
+          [attr.data-cy]="'GM_filter_option_button-' + i"
+        >
+          @if (fo.value.selected) {
+            <mat-icon svgIcon="check" class="in-menu-icon" aria-hidden="true"></mat-icon>
+          }
+          <span class="menu-filter-label">{{ filterLabel }}</span>
+        </button>
+        @if (fo.value.source !== 'base') {
+          <button
+            type="button"
+            mat-menu-item
+            class="filter-menu-edit"
             (click)="$event.stopPropagation(); editFilter(fo.key)"
-          ></mat-icon>
+          >
+            <mat-icon svgIcon="edit" class="filter-menu-edit-icon" aria-hidden="true"></mat-icon>
+            <span class="filter-menu-edit-label">Filter „{{ filterLabel }}“ bearbeiten</span>
+          </button>
         }
-      </button>
+      </div>
     }
   }
   <hr>

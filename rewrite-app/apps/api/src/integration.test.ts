@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { after, before, test } from "node:test";
@@ -8,6 +9,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { pathToFileURL } from "node:url";
 import { brotliDecompressSync, deflateRawSync } from "node:zlib";
 
 import iconv from "iconv-lite";
@@ -28,6 +30,7 @@ import {
   type CreateSourcePackageResponse,
   type GetApplicationSettingsResponse,
   type GetRuntimeConfigResponse,
+  type GetRuntimeDiagnosticsResponse,
   type GetSystemTimeResponse,
   type ListSourcePackagesResponse,
   type ListImportJobsResponse,
@@ -1529,6 +1532,44 @@ test("Original 19 strict XSD intake validates imports and cannot be bypassed by 
         row.checkId === id)?.displayLabel, label);
     }
     assert.ok(!assemblyChecks.body.items.some((row: { checkId: string }) => row.checkId.startsWith("BROKEN.")));
+
+    const aliasEncodings = ["CP819", "IBM819", "ISO88591", "ISO-IR-100", "L1", "csISOLatin1", "Windows-1252"];
+    const aliasProjections: Array<{ id: string; label: string }> = [];
+    const aliasArchiveEntries: ZipFixtureEntry[] = [];
+    for (const [index, encoding] of aliasEncodings.entries()) {
+      const bytes = (id: string) => Buffer.from(
+        '<?xml version="1.0" encoding="' + encoding + '"?>' + authoredXml(id, "Grüße [\x80]"), "latin1"
+      );
+      const label = encoding === "Windows-1252" ? "Grüße [€]" : "Grüße [\x80]";
+      const standaloneId = "ALIAS.LOOSE." + index;
+      const imported = await post(workspacePath + "/import-jobs", {
+        sourcePackageId: await uploadEncodedXml(standaloneId + ".xml", bytes(standaloneId))
+      });
+      assert.equal(imported.body.importJob.status, "completed", encoding);
+      assert.deepEqual(imported.body.importJob.diagnostics, [], encoding);
+      aliasProjections.push({ id: standaloneId, label });
+      for (const compressionMethod of [0, 8] as const) {
+        const id = ["ALIAS.ARCHIVE", index, compressionMethod].join(".");
+        aliasArchiveEntries.push({ fileName: id + ".xml", content: bytes(id), compressionMethod });
+        aliasProjections.push({ id, label });
+      }
+    }
+    const aliasArchive = await post(workspacePath + "/source-packages", {
+      fileName: "strict-latin-1-aliases.zip", mediaType: "application/zip",
+      sourceDocument: "data:application/zip;base64," + createZipBase64(aliasArchiveEntries)
+    });
+    assert.equal(aliasArchive.status, 201);
+    const importedAliasArchive = await post(workspacePath + "/import-jobs", {
+      sourcePackageId: aliasArchive.body.sourcePackage.sourcePackageId
+    });
+    assert.equal(importedAliasArchive.body.importJob.status, "completed");
+    assert.deepEqual(importedAliasArchive.body.importJob.diagnostics, []);
+    const aliasChecks = await requestJsonAt<any>(isolated.baseUrl, workspacePath + "/system-checks");
+    assert.equal(aliasChecks.status, 200);
+    for (const { id, label } of aliasProjections) {
+      assert.equal(aliasChecks.body.items.find((row: { checkId: string }) =>
+        row.checkId === id)?.displayLabel, label, id);
+    }
 
     const misleadingComment = "<!--" + "x".repeat(1100) +
       ' <?xml version="1.0" encoding="UTF-8"?> -->';
@@ -4930,29 +4971,119 @@ test("platform admin role changes require acting-password confirmation", async (
   }
 });
 
-test("admin sign-in uses the original persistent login sink", async () => {
-  const requestedStore = process.env.FIRST_SLICE_STORE;
-  const isolatedStore = requestedStore === "file" || requestedStore === "sqlite"
-    ? requestedStore
-    : "memory";
-  const isolatedEnvironment: Record<string, string> = {
-    FIRST_SLICE_STORE: isolatedStore,
-    FIRST_SLICE_ADMIN_LOGIN_MAX_FAILURES: "2",
-    FIRST_SLICE_ADMIN_LOGIN_FAILURE_WINDOW_MS: "500"
-  };
-  if (isolatedStore === "file") {
-    isolatedEnvironment.FIRST_SLICE_FILE = `${
-      process.env.FIRST_SLICE_FILE ?? ".data/first-slice.json"
-    }.${process.pid}.admin-login-sink`;
-  }
-  if (isolatedStore === "sqlite") {
-    isolatedEnvironment.FIRST_SLICE_SQLITE_FILE = `${
-      process.env.FIRST_SLICE_SQLITE_FILE ?? ".data/first-slice.sqlite"
-    }.${process.pid}.admin-login-sink.sqlite`;
-  }
-  const isolated = await createIsolatedServer(isolatedEnvironment);
+type LoginSinkTestApi = {
+  readonly baseUrl: string;
+  readonly failureWindowMs: number;
+  restart(): Promise<void>;
+};
 
-  try {
+const testLoginSink = (
+  title: string,
+  sink: "admin" | "participant",
+  environment: Record<string, string>,
+  exercise: (api: LoginSinkTestApi) => Promise<void>
+): void => {
+  test(title, async () => {
+    const requestedStore = process.env.FIRST_SLICE_STORE;
+    const store = requestedStore === "file" || requestedStore === "sqlite" ||
+      requestedStore === "postgres" ? requestedStore : "memory";
+    const failureWindowMs = store === "postgres" ? 10_000 : 500;
+    const scope = sink.toUpperCase();
+    const config = {
+      ...environment,
+      FIRST_SLICE_STORE: store,
+      [`FIRST_SLICE_${scope}_LOGIN_MAX_FAILURES`]: "2",
+      [`FIRST_SLICE_${scope}_LOGIN_FAILURE_WINDOW_MS`]: String(failureWindowMs),
+      ...(store === "file" ? {
+        FIRST_SLICE_FILE: `${process.env.FIRST_SLICE_FILE ?? ".data/first-slice.json"}.${process.pid}.${sink}-login-sink`
+      } : {}),
+      ...(store === "sqlite" ? {
+        FIRST_SLICE_SQLITE_FILE: `${process.env.FIRST_SLICE_SQLITE_FILE ?? ".data/first-slice.sqlite"}.${process.pid}.${sink}-login-sink.sqlite`
+      } : {})
+    };
+
+    if (store !== "postgres") {
+      const api = await createIsolatedServer(config);
+      try {
+        await exercise({ baseUrl: api.baseUrl, failureWindowMs, restart: async () => {} });
+      } finally {
+        await closeServer(api.server);
+      }
+      return;
+    }
+
+    const connection = process.env.FIRST_SLICE_POSTGRES_URL;
+    assert.ok(connection, "PostgreSQL login-sink tests require an owned test database.");
+    const script = (file: string) => pathToFileURL(resolve("scripts", file)).href;
+    const { withPostgresTestScope } = await import(script("postgres-test-scope.mjs"));
+    const { stopNativeSmokeServer } = await import(script("native-monitor-smoke-io.mjs"));
+    const { raceWithSmokeDeadline } = await import(script("smoke-deadline.mjs"));
+    const module = new URL("./index.js", import.meta.url).href;
+    const owner = script("native-monitor-smoke-io.mjs");
+
+    await withPostgresTestScope(connection, async (scopedUrl: string) => {
+      let child: ReturnType<typeof spawn> | undefined;
+      let baseUrl = "";
+      const stop = async () => {
+        if (!child) return;
+        const active = child;
+        child = undefined;
+        await stopNativeSmokeServer(active);
+        assert.equal(active.exitCode, 0, "Owned login-sink API did not shut down cleanly.");
+      };
+      const start = async () => {
+        const worker = spawn(process.execPath, ["--input-type=module", "-e", `
+          import { createProductionApiServer } from ${JSON.stringify(module)};
+          import { bindNativeSmokeServerOwner } from ${JSON.stringify(owner)};
+          const api = await createProductionApiServer();
+          bindNativeSmokeServerOwner(api);
+          api.listen(0, "127.0.0.1", () => process.send({ port: api.address().port }));
+        `], {
+          stdio: ["ignore", "ignore", "inherit", "ipc"],
+          env: {
+            ...process.env,
+            FIRST_SLICE_XML_SCHEMA_PROFILE: "legacy-compatibility",
+            ...config,
+            FIRST_SLICE_POSTGRES_URL: scopedUrl
+          }
+        });
+        child = worker;
+        const port: number = await raceWithSmokeDeadline(new Promise<number>((ready, reject) => {
+          worker.once("message", message => {
+            if (message && typeof message === "object" && "port" in message &&
+                typeof message.port === "number" && Number.isInteger(message.port) && message.port > 0) {
+              ready(message.port);
+            } else {
+              reject(new Error("Owned login-sink API reported an invalid port."));
+            }
+          });
+          worker.once("error", reject);
+          worker.once("exit", () => reject(new Error("Owned login-sink API exited before readiness.")));
+        }), 20_000, () => { throw new Error("Owned login-sink API timed out."); });
+        baseUrl = `http://127.0.0.1:${port}`;
+        const runtime = await requestJsonAt<GetRuntimeDiagnosticsResponse>(baseUrl, "/diagnostics/runtime");
+        assert.equal(runtime.status, 200);
+        assert.equal(runtime.body.storage.kind, "postgres");
+      };
+      try {
+        await start();
+        await exercise({
+          get baseUrl() { return baseUrl; },
+          failureWindowMs,
+          async restart() { await stop(); await start(); }
+        });
+      } finally {
+        await stop();
+      }
+    });
+  });
+};
+
+testLoginSink(
+  "admin sign-in uses the original persistent login sink",
+  "admin",
+  {},
+  async isolated => {
     const config = await requestJsonAt<{
       runtimeConfig: {
         adminLoginProtection: {
@@ -4967,7 +5098,7 @@ test("admin sign-in uses the original persistent login sink", async () => {
     }>(isolated.baseUrl, "/diagnostics/config");
     assert.deepEqual(config.body.runtimeConfig.adminLoginProtection, {
       maxFailures: 2,
-      failureWindowMs: 500
+      failureWindowMs: isolated.failureWindowMs
     });
     assert.equal(
       config.body.runtimeConfig.environment.firstSliceAdminLoginMaxFailuresPresent,
@@ -5008,6 +5139,8 @@ test("admin sign-in uses the original persistent login sink", async () => {
       assert.equal(rejected.body.error, "admin_credentials_invalid");
     }
 
+    await isolated.restart();
+
     const blockedCorrectLogin = await requestJsonAt<{
       error: string;
       details: { retryAfterSeconds: number; maxFailures: number };
@@ -5022,9 +5155,11 @@ test("admin sign-in uses the original persistent login sink", async () => {
     assert.equal(blockedCorrectLogin.body.error, "admin_login_rate_limited");
     assert.equal(blockedCorrectLogin.body.details.maxFailures, 2);
     assert.ok(blockedCorrectLogin.body.details.retryAfterSeconds >= 1);
-    assert.equal(blockedCorrectLogin.headers.get("retry-after"), "1");
+    const retryAfter = blockedCorrectLogin.body.details.retryAfterSeconds;
+    assert.equal(blockedCorrectLogin.headers.get("retry-after"), String(retryAfter));
+    if (isolated.failureWindowMs === 500) assert.equal(retryAfter, 1);
 
-    await new Promise(resolve => setTimeout(resolve, 600));
+    await delay(isolated.failureWindowMs === 500 ? 600 : retryAfter * 1_000 + 100);
 
     const recoveredLogin = await requestJsonAt<{
       sessionToken: string;
@@ -5053,10 +5188,8 @@ test("admin sign-in uses the original persistent login sink", async () => {
       ),
       true
     );
-  } finally {
-    await closeServer(isolated.server);
   }
-});
+);
 
 test("platform application settings are public, durable, validated, and audited", async () => {
   const defaultSettings = await requestJson<{
@@ -50442,31 +50575,11 @@ test("Original 19 login password policy rejects invalid configuration before dem
   }
 });
 
-test("password-protected participant logins use a shared persistent login sink", async () => {
-  const requestedStore = process.env.FIRST_SLICE_STORE;
-  const isolatedStore = requestedStore === "file" || requestedStore === "sqlite"
-    ? requestedStore
-    : "memory";
-  const isolatedEnvironment: Record<string, string> = {
-    FIRST_SLICE_STORE: isolatedStore,
-    FIRST_SLICE_BOOTSTRAP_DEMO: "true",
-    FIRST_SLICE_OPERATOR_AUTH_REQUIRED: "false",
-    FIRST_SLICE_PARTICIPANT_LOGIN_MAX_FAILURES: "2",
-    FIRST_SLICE_PARTICIPANT_LOGIN_FAILURE_WINDOW_MS: "500"
-  };
-  if (isolatedStore === "file") {
-    isolatedEnvironment.FIRST_SLICE_FILE = `${
-      process.env.FIRST_SLICE_FILE ?? ".data/first-slice.json"
-    }.${process.pid}.participant-login-sink`;
-  }
-  if (isolatedStore === "sqlite") {
-    isolatedEnvironment.FIRST_SLICE_SQLITE_FILE = `${
-      process.env.FIRST_SLICE_SQLITE_FILE ?? ".data/first-slice.sqlite"
-    }.${process.pid}.participant-login-sink.sqlite`;
-  }
-  const isolated = await createIsolatedServer(isolatedEnvironment);
-
-  try {
+testLoginSink(
+  "password-protected participant logins use a shared persistent login sink",
+  "participant",
+  { FIRST_SLICE_BOOTSTRAP_DEMO: "true", FIRST_SLICE_OPERATOR_AUTH_REQUIRED: "false" },
+  async isolated => {
     const config = await requestJsonAt<{
       runtimeConfig: {
         participantLoginProtection: {
@@ -50482,7 +50595,7 @@ test("password-protected participant logins use a shared persistent login sink",
     assert.deepEqual(config.body.runtimeConfig.participantLoginProtection, {
       requirePassword: false,
       maxFailures: 2,
-      failureWindowMs: 500
+      failureWindowMs: isolated.failureWindowMs
     });
     assert.equal(
       config.body.runtimeConfig.environment
@@ -50564,6 +50677,8 @@ test("password-protected participant logins use a shared persistent login sink",
       "participant_password_invalid"
     );
 
+    await isolated.restart();
+
     const blockedCorrectStarter = await requestJsonAt<{
       error: string;
       details: { retryAfterSeconds: number; maxFailures: number };
@@ -50583,7 +50698,9 @@ test("password-protected participant logins use a shared persistent login sink",
     );
     assert.equal(blockedCorrectStarter.body.details.maxFailures, 2);
     assert.ok(blockedCorrectStarter.body.details.retryAfterSeconds >= 1);
-    assert.equal(blockedCorrectStarter.headers.get("retry-after"), "1");
+    const retryAfter = blockedCorrectStarter.body.details.retryAfterSeconds;
+    assert.equal(blockedCorrectStarter.headers.get("retry-after"), String(retryAfter));
+    if (isolated.failureWindowMs === 500) assert.equal(retryAfter, 1);
 
     const unaffectedLogin = await requestJsonAt<{
       participantSession: { loginKey: string };
@@ -50599,7 +50716,7 @@ test("password-protected participant logins use a shared persistent login sink",
     assert.equal(unaffectedLogin.status, 200);
     assert.equal(unaffectedLogin.body.participantSession.loginKey, "sink-other");
 
-    await new Promise(resolve => setTimeout(resolve, 600));
+    await delay(isolated.failureWindowMs === 500 ? 600 : retryAfter * 1_000 + 100);
 
     const recoveredLogin = await requestJsonAt<{
       participantSession: { loginKey: string };
@@ -50614,10 +50731,8 @@ test("password-protected participant logins use a shared persistent login sink",
     });
     assert.equal(recoveredLogin.status, 200);
     assert.equal(recoveredLogin.body.participantSession.loginKey, "sink-protected");
-  } finally {
-    await closeServer(isolated.server);
   }
-});
+);
 
 test("Original 19 successful participant logins reset durable failure counters", async () => {
   const isolatedStore = process.env.FIRST_SLICE_STORE ?? "memory";

@@ -3198,6 +3198,13 @@ const isSupportedEbcdicEncodingName = (normalizedEncoding: string): boolean =>
     ...IBM1141_ENCODING_NAMES
   ].includes(normalizedEncoding);
 
+// Original libxml keeps ISO-8859-1's C1 code points. WHATWG TextDecoder
+// treats these aliases as Windows-1252 instead.
+const ISO_8859_1_ENCODING_NAMES = new Set([
+  "iso-8859-1", "iso8859-1", "latin1", "latin-1", "cp819", "ibm819",
+  "iso88591", "iso-ir-100", "l1", "csisolatin1"
+]);
+
 const decodeSourceTextBytesWithDeclaredEncoding = (
   bytes: Buffer,
   declaredEncoding: string
@@ -3210,11 +3217,7 @@ const decodeSourceTextBytesWithDeclaredEncoding = (
   if (isIso6937XmlEncoding(declaredEncoding)) {
     return decodeIso6937XmlBytes(bytes);
   }
-  if (
-    ["iso-8859-1", "iso8859-1", "latin1", "latin-1"].includes(
-      normalizedEncoding
-    )
-  ) {
+  if (ISO_8859_1_ENCODING_NAMES.has(normalizedEncoding)) {
     return bytes.toString("latin1");
   }
   if (
@@ -9251,7 +9254,7 @@ const hasValidXmlByteSequence = (
     normalizedDeclaredEncoding ??
     "utf-8";
 
-  if (effectiveEncoding === "ibm037") {
+  if (effectiveEncoding === "ibm037" || ISO_8859_1_ENCODING_NAMES.has(effectiveEncoding)) {
     return true;
   }
   if (

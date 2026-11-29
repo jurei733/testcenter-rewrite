@@ -1,4 +1,5 @@
 import type {NativePlayerLease} from '../../../native-player-channel';
+import {parseVeronaIncomingNotification, resolveVeronaNavigationRequest} from '@testcenter-rewrite-app/contracts';
 import { prepareNativePlayerHtml } from '../../../native-player-html';
 import {NATIVE_FILE_SERVER_URL} from '../../../native-tokens';
 import { merge, Subscription } from 'rxjs';
@@ -255,10 +256,27 @@ export class UnithostComponent implements OnInit, OnDestroy {
     }
   }
 
-  private handleUnitNavigationRequestedNotification(msgData: any): void {
-    // support Verona2 and Verona3 version
-    const target = msgData.target ? `#${msgData.target}` : msgData.targetRelative;
-    this.tcs.setUnitNavigationRequest(target);
+  private handleUnitNavigationRequestedNotification(msgData: unknown): void {
+    const notification = parseVeronaIncomingNotification(msgData);
+    if (notification?.type !== 'vopUnitNavigationRequestedNotification') return;
+
+    const aliases = this.tcs.unitAliasMap;
+    const request = resolveVeronaNavigationRequest(notification, Object.keys(aliases));
+    const current = this.tcs.currentUnitSequenceId;
+    if (request?.kind === 'relative') {
+      const target = this.tcs.getNavigationState(current).targets[request.target];
+      if (target && target !== current) {
+        void this.tcs.setUnitNavigationRequest(`#${request.target}`);
+        return;
+      }
+    } else if (request?.kind === 'absolute' && Object.hasOwn(aliases, request.unitKey)) {
+      const unit = this.tcs.units[aliases[request.unitKey]];
+      if (unit && unit.sequenceId !== current && !TestControllerService.unitIsInaccessible(unit)) {
+        void this.tcs.setUnitNavigationRequest(String(unit.sequenceId));
+        return;
+      }
+    }
+    this.handleNavigationDenial({sourceUnitSequenceId: current, reason: []});
   }
 
   private handleWindowFocusChangedNotification(msgData: any): void {
