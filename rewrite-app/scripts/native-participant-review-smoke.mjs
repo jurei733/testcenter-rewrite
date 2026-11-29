@@ -111,8 +111,9 @@ export async function runNativeParticipantReviewSmoke({browser,base,password,out
    const deleteRequests=[];
    const watchDelete=request=>{if(request.method()==='DELETE'&&new URL(request.url()).pathname===root+'/review/'+wholeId)deleteRequests.push(request);};
    page.on('request',watchDelete);
-   await deleteButton.focus();
-   await page.keyboard.press('Enter');
+   await panel.getByRole('heading',{name:'Kommentar bearbeiten',exact:true}).waitFor();
+   assert.equal(await comment.inputValue(),whole+' edited');
+   await deleteButton.press('Enter');
    await confirmation.waitFor();
    await confirmation.getByRole('button',{name:'Kommentar behalten',exact:true}).click();
    await confirmation.waitFor({state:'hidden'});
