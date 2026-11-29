@@ -55,6 +55,10 @@
 }
 
 @media (max-width: 600px) {
+  .nav-header {
+    flex-wrap: wrap;
+  }
+
   .toolbar-header:has(.toolbar-timer) {
     flex-wrap: wrap;
     padding-block: 4px;
