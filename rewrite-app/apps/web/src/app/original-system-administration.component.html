@@ -48,13 +48,14 @@
       @placeholder { <p>Einstellungen werden geladen.</p> }
       @error { <p role="alert">Die Einstellungen konnten nicht geladen werden. Bitte laden Sie die Seite erneut.</p> }
     } @else {
-      <div class="directory-columns">
+      <div class="directory-columns" [class.admin-directory]="section === 'users'">
         <div class="directory-list">
           <div class="toolbar">
             @if (section === 'users') {
               <button #directoryAdd mat-fab data-cy="add-user" aria-label="Administrator:in hinzufügen" matTooltip="Administrator:in hinzufügen"
                 [disabled]="directory.busy" (click)="addUser()"><mat-icon originalAdministrationIcon name="add" /></button>
               <button mat-fab data-cy="delete-user" aria-label="Markierte Administrator:in löschen" matTooltip="Markierte Administrator:in löschen"
+                matTooltipClass="original-admin-delete-tooltip"
                 [disabled]="directory.busy || !directory.selectedAdmin || directory.selectedAdminId === selfId"
                 (click)="confirmAction('delete-user')"><mat-icon originalAdministrationIcon name="delete" /></button>
               <button mat-fab data-cy="change-password" aria-label="Kennwort ändern" matTooltip="Kennwort ändern"
@@ -106,7 +107,14 @@
             </div>
           } @else {
             <div>{{ section === 'users' ? 'Zugriffsrechte für Arbeitsbereich(e):' : 'Zugriffsberechtigte für Arbeitsbereich:' }}</div>
-            <div>{{ section === 'users' ? 'Bitte links Administrator:in wählen' : 'Bitte links einen Arbeitsbereich wählen' }}</div>
+            <div>
+              @if (section === 'users') {
+                <span class="admin-selection-hint-wide">Bitte links Administrator:in wählen</span>
+                <span class="admin-selection-hint-narrow">Bitte Administrator:in wählen</span>
+              } @else {
+                Bitte links einen Arbeitsbereich wählen
+              }
+            </div>
           }
           <mat-table [dataSource]="permissionRows" [trackBy]="trackPermission" matSort (matSortChange)="sortPermissions($event)">
             <ng-container matColumnDef="selectCheckbox"><mat-header-cell *matHeaderCellDef mat-sort-header class="table-header">Read | Write</mat-header-cell>

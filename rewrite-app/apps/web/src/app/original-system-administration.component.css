@@ -76,3 +76,20 @@ button:hover { transform:none; }
 button.mat-mdc-button-base:disabled { opacity:1; }
 mat-checkbox { display:inline-block; }
 [role=alert] { color:var(--mat-sys-error); }
+.admin-selection-hint-narrow { display: none; }
+
+@media (max-width: 599px) {
+  .admin-directory {
+    flex-direction: column;
+    gap: 16px;
+  }
+  .admin-directory .directory-list,
+  .admin-directory .directory-permissions { width: 100%; }
+  .admin-directory .directory-list .toolbar { flex-wrap: wrap; }
+  .admin-directory .permission-heading > div,
+  .admin-directory .mat-column-label { overflow-wrap: anywhere; }
+  .admin-directory .permission-heading > button { flex-shrink: 0; }
+  .admin-directory .mat-column-selectCheckbox { flex: 0 0 120px; }
+  .admin-selection-hint-wide { display: none; }
+  .admin-selection-hint-narrow { display: inline; }
+}
