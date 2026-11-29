@@ -39,6 +39,12 @@
   gap: 24px;
 }
 
+:host(.participant-chooser) {
+  .intro, .cards {
+    max-width: calc(100% - 32px);
+  }
+}
+
 :host ::ng-deep .mat-expansion-panel-body {
   display: flex;
   flex-direction: column;

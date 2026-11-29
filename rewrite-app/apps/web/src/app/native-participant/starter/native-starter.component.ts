@@ -18,6 +18,7 @@ import {CustomtextPipe} from '../shared/pipes/customtext/customtext.pipe';
 import {NativeMonitorIconComponent as MatIcon} from '../../native-monitor/native-monitor-icon.component';
 import {AlertComponent} from '../shared/components/alert/alert.component';
 @Component({selector:'app-native-starter',standalone:true,
+ host:{'[class.participant-chooser]':'!!claims?.test?.length && !claims?.testGroupMonitor && !claims?.review'},
  imports:[MatButton,OriginalToastContainerComponent,TestCardComponent,AsyncPipe,NgTemplateOutlet,CustomtextPipe,MatAccordion,MatExpansionPanel,MatExpansionPanelHeader,MatExpansionPanelTitle,MatIcon,AlertComponent],
  providers:[NativeTestStarterService,AssetService,CustomtextService,OriginalToastService],styleUrls:['./starter.component.scss'],
  template:`<div class="intro"><img class="companion-image" [src]="assets.getAssetSrc('starterCompanion')" alt="companion-image"/><div class="flex-column"><p class="intro-heading">Schön, dass du da bist!</p><p>Komm, wir legen los. Wähle einen Teil aus.</p></div></div>

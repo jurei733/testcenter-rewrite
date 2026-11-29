@@ -322,6 +322,24 @@ try{
  const terminateProduced=monitor.waitForResponse(r=>new URL(r.url()).pathname==='/monitor/command'&&r.request().method()==='PUT'&&r.request().postDataJSON()?.keyword==='terminate');await monitor.locator('[data-cy=GM_end_button]').click();await monitor.locator('[data-cy=dialog-confirm]').click();assert.equal((await terminateProduced).status(),201);
  await page.waitForURL(/\/native-start(?:\?|$)/);await otherCard.waitFor();assert.equal(await page.locator('iframe').count(),0);assert.equal(await page.evaluate(()=>window.__remoteTerminatedFrame.isConnected),false);assert.equal(await otherCard.getByRole('button').isDisabled(),true);
  mark('actual-monitor-finish-locks-the-running-native-test-and-returns-to-Source-starter');
+ const starterViewport=page.viewportSize();
+ try {
+   await page.setViewportSize({width:390,height:844});
+   const fits=await page.locator('app-native-starter').evaluate(starter=>{
+     const width=document.documentElement.clientWidth;
+     const cards=[...starter.querySelectorAll('tc-test-card')];
+     return cards.length>=2 && cards.every(card=>
+       ['mat-card','mat-card-header p','.number','mat-card-actions button'].every(selector=>{
+         const bounds=card.querySelector(selector)?.getBoundingClientRect();
+         return bounds && bounds.width>0 && bounds.left>=0 && bounds.right<=width;
+       }));
+   });
+   assert.equal(fits,true,'Native booklet titles, numbers and buttons fit the narrow Starter.');
+   assert.equal(await otherCard.getByRole('button').isDisabled(),true);
+ } finally {
+   await page.setViewportSize(starterViewport);
+ }
+ mark('native-starter-cards-and-disabled-action-fit-at-390-pixels');
  const starterLogo=page.getByRole('link',{name:'Gehe zur Startseite',exact:true}).locator('[data-cy=logo]');
  const logoTooltip=page.locator('.mat-mdc-tooltip.original-application-logo-tooltip');
  await starterLogo.hover();
