@@ -1,4 +1,4 @@
-import {ChangeDetectorRef,Component,Input,ViewChild,inject,type AfterViewInit,type OnChanges,type OnDestroy} from '@angular/core';
+import {ChangeDetectorRef,Component,ElementRef,Injector,Input,ViewChild,afterNextRender,inject,type AfterViewInit,type OnChanges,type OnDestroy} from '@angular/core';
 import {HttpErrorResponse,HttpHeaders} from '@angular/common/http';
 import {MatButton} from '@angular/material/button';
 import {Router,RouterLink,RouterLinkActive,ActivatedRoute} from '@angular/router';
@@ -52,6 +52,7 @@ export class OriginalWorkspaceFilesComponent implements AfterViewInit,OnChanges,
  private readonly api=inject(RewriteAppApiService);
  private readonly access=inject(RewriteAppOperatorAccessService);
  private readonly changed=inject(ChangeDetectorRef);
+ private readonly injector=inject(Injector);
  private readonly header=inject(OriginalWorkspaceOperatorHeaderState);
  private readonly dialogs=inject(MatDialog);
  private readonly router=inject(Router);
@@ -67,6 +68,7 @@ export class OriginalWorkspaceFilesComponent implements AfterViewInit,OnChanges,
  // view still follows the normalized query parameter, including the default.
  readonly tabRouteMatch={paths:'exact',queryParams:'ignored',matrixParams:'ignored',fragment:'ignored'} as const;
  @ViewChild(MatTabNav) private tabNavigation!:MatTabNav;
+ @ViewChild('uploadButton',{read:ElementRef}) private uploadButton?:ElementRef<HTMLButtonElement>;
  private readonly resultsOpenedFromOperatorTab=takeOriginalResultsEntryFromOperatorTab();
  // Original uses Material's default spacing when Results is the document's first view.
  compactResultsToolbar=this.resultsOpenedFromOperatorTab ||
@@ -76,6 +78,7 @@ export class OriginalWorkspaceFilesComponent implements AfterViewInit,OnChanges,
  private readonly snacks=inject(MatSnackBar);
  private readonly systemCheckInstallation=inject(NativeSystemCheckInstallationService);
  private destroyed=false;
+ private activeFileUpload:Promise<void>|null=null;
  private deletion:MatDialogRef<OriginalParticipantConfirmationDialogComponent>|null=null;
  private deletionError:MatDialogRef<NativeLoginErrorDialogComponent>|null=null;
  readonly controller=new OriginalWorkspaceFilesController(<T>(method:string,path:string,body:unknown,token:string,
@@ -178,12 +181,30 @@ export class OriginalWorkspaceFilesComponent implements AfterViewInit,OnChanges,
  }
  async chooseFiles(event:Event):Promise<void> {
    const input=event.target as HTMLInputElement,files=Array.from(input.files??[]);input.value='';
-   if(this.workspaceNumber){await this.controller.uploadNative(files);return;}
-   await this.controller.upload(files.map(file=>({name:file.name,type:file.type,read:()=>new Promise<string>((done,reject)=>{
-     const reader=new FileReader();reader.onload=()=>typeof reader.result==='string'?done(reader.result):reject(Error('Datei konnte nicht gelesen werden.'));
-     reader.onerror=()=>reject(Error('Datei konnte nicht gelesen werden.'));reader.onabort=()=>reject(Error('Lesen abgebrochen.'));
-     reader.readAsDataURL(file);
-   })})));
+   if (!files.length || this.controller.busy) return;
+   const upload = this.workspaceNumber ? this.controller.uploadNative(files) :
+     this.controller.upload(files.map(file=>({name:file.name,type:file.type,read:()=>new Promise<string>((done,reject)=>{
+       const reader=new FileReader();reader.onload=()=>typeof reader.result==='string'?done(reader.result):reject(Error('Datei konnte nicht gelesen werden.'));
+       reader.onerror=()=>reject(Error('Datei konnte nicht gelesen werden.'));reader.onabort=()=>reject(Error('Lesen abgebrochen.'));
+       reader.readAsDataURL(file);
+     })})));
+   this.activeFileUpload = upload;
+   try { await upload; }
+   finally { if (this.activeFileUpload === upload) this.activeFileUpload = null; }
+ }
+ async dismissUploadReport():Promise<void> {
+   const uploadButton = this.uploadButton?.nativeElement;
+   const canRestoreFocus = this.controller.clearUploads();
+   if (!uploadButton || !canRestoreFocus) return;
+   // A completed report can be dismissed while the catalog still refreshes.
+   await this.activeFileUpload;
+   if (this.destroyed || !canRestoreFocus()) return;
+   afterNextRender(() => {
+     const document = uploadButton.ownerDocument;
+     if (this.destroyed || this.tab !== 'files' || !canRestoreFocus() ||
+       !uploadButton.isConnected || uploadButton.disabled || document.activeElement !== document.body) return;
+     uploadButton.focus();
+   }, {injector:this.injector});
  }
  async download(file:OriginalWorkspaceFile):Promise<void> {
    const captured=this.controller.captureDownload(file);if(!captured)return;

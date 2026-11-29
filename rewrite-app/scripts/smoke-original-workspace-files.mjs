@@ -164,7 +164,9 @@ try {
    const before=await api(scope+'/files');
    const failed=await upload(page,scope,[{name:'invalid.xml',type:'application/xml',bytes:Buffer.from('<SysCheck/>')}],400);
    assert.equal(failed[0].error,'workspace_file_validation_failed');assert.ok(await page.locator('[data-cy="upload-report"] .subheading-2.error').count());
-   await page.locator('[data-cy="close-upload-report"]').click();assert.deepEqual(await api(scope+'/files'),before);
+   await page.locator('[data-cy="close-upload-report"]').press('Enter');
+   await page.locator('[data-cy="upload-files"]:focus').waitFor();
+   assert.deepEqual(await api(scope+'/files'),before);
    const changed=Buffer.concat([Buffer.from([255,254]),Buffer.from('<?xml version="1.0" encoding="UTF-16"?>'+unitSource.replace('private-unit-bytes','new-private-unit-bytes'),'utf16le')]);
    const overwritten=await upload(page,scope,[{name:'shared.xml',type:'application/xml',bytes:changed}]);assert.equal(overwritten[0].replacedSourcePackageId,uploads[1].sourcePackage.sourcePackageId);
    const updated=(await api(currentPath,undefined,'GET',200,participantToken)).currentRunState;

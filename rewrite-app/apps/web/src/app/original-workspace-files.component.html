@@ -151,7 +151,7 @@
         @else { <mat-spinner [diameter]="15" /> }
         Löschen
       </button>
-      <button mat-raised-button data-cy="upload-files"
+      <button #uploadButton mat-raised-button data-cy="upload-files"
         matTooltip="Dateien hochladen/aktualisieren" matTooltipPosition="above"
         [disabled]="!controller.canWrite || controller.busy || !!controller.uploads.length"
         (click)="hiddenfileinput.click()">
@@ -237,7 +237,7 @@
         <mat-card-actions>
           @if (controller.canDismissUploadReport) {
             <button mat-raised-button data-cy="close-upload-report"
-              (click)="controller.clearUploads()">Ok</button>
+              (click)="dismissUploadReport()">Ok</button>
           }
         </mat-card-actions>
       </mat-card>

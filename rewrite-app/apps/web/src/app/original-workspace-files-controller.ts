@@ -237,10 +237,12 @@ export class OriginalWorkspaceFilesController {
       row.status='error';row.message='Hochladen abgebrochen. Die Berechtigung hat sich geändert.';
     }
   }
-  clearUploads(): void {
-    if (!this.canDismissUploadReport) return;
+  clearUploads(): (() => boolean) | null {
+    if (!this.canDismissUploadReport) return null;
+    const owner = this.owner;
     this.uploads = [];
     this.changed();
+    return owner ? () => this.owner === owner && this.canWrite : null;
   }
   captureDeletion():{confirm:(onConflict?:NativeDeletionConflict)=>Promise<boolean>;count:number}|null {
     const owner=this.owner,files=this.selected;
