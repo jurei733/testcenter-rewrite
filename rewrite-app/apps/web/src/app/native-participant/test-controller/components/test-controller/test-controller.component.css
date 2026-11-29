@@ -59,8 +59,21 @@
     flex-wrap: wrap;
   }
 
-  .toolbar-header:has(.toolbar-timer) {
+  .toolbar-header {
     flex-wrap: wrap;
+  }
+
+  .toolbar-header > p {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .toolbar-header .toolbar-right {
+    min-width: 0;
+    flex-wrap: wrap;
+  }
+
+  .toolbar-header:has(.toolbar-timer) {
     padding-block: 4px;
   }
 
