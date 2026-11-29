@@ -605,6 +605,28 @@ for (const stopDuring of ["pending", "active"]) {
   });
 }
 
+for (const name of ["NotAllowedError", "NotReadableError"]) {
+  test(`the rewrite capture reset cannot retry an initial ${name}`, async () => {
+    await withCameraMedia(async ({ component, video, allow, requests }) => {
+      const initial = component.startCamera();
+      requests[0].reject(new DOMException("Camera failed to open", name));
+      await initial;
+      assert.equal(component.statusIsError, true);
+      assert.equal(component.cameraMessage, "Camera failed to open");
+
+      component.resetTarget();
+      assert.equal(requests.length, 1);
+      assert.equal(video.srcObject, null);
+
+      const retry = component.startCamera();
+      assert.equal(requests.length, 2);
+      allow(1);
+      await retry;
+      assert.equal(component.cameraActive, true);
+    }, AttachmentCaptureComponent);
+  });
+}
+
 test("the rewrite capture reset cannot retry a rejected automatic camera resume", async () => {
   await withCameraMedia(async ({ component, allow, deny, returning, requests, flush }) => {
     const initial = component.startCamera();

@@ -309,9 +309,9 @@ export class AttachmentCaptureComponent
     this.destroyScanner();
     this.cameraRetryRequiresStart = false;
     this.statusIsError = false;
-    const startFailed = (error: unknown, resuming = false) => {
+    const startFailed = (error: unknown) => {
       if (this.destroyRef.destroyed || this.scanner !== scanner) return;
-      this.cameraRetryRequiresStart = resuming;
+      this.cameraRetryRequiresStart = true;
       this.destroyScanner();
       this.onCameraStartFailure(error);
       this.refreshView();
@@ -349,7 +349,7 @@ export class AttachmentCaptureComponent
         }
         this.refreshView();
       },
-      error => startFailed(error, true)
+      startFailed
     );
     const version = this.cameraSelectionVersion;
     try {
