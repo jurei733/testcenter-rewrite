@@ -164,6 +164,7 @@ export const load = ({firstValueFrom, concat, defer, EMPTY, timer, createTicker,
     ['startTimer', 'consumePausedTimerDisplay', 'restoreResumedTimerDisplay', 'readPausedTimerDisplays', 'writePausedTimerDisplays', 'takePausedTimerDisplay',
       'confirmTimerExpiry', 'finishTimer', 'cancelTimer', 'interruptTimer', 'prepareTimedBlockExit', 'resume', 'pause', 'executeGotoCommand', 'setUnitNavigationRequest',
       'canDeactivateUnit', 'checkAndSolveCompleteness', 'checkAndSolveTimer', 'checkAndSolveLeaveLocks', 'resolveLeaveCheckResult',
+      'clearCodeLock', 'writeUnitLeaveLocks', 'writeTestletLeaveLocks',
       'willAlsoEndTest', 'shouldShowConfirmationUI', 'terminateConfirmedLeave', 'terminateTest',
       '_currentUnitSequenceId', 'currentUnitSequenceId', 'currentUnitSequenceId$'])}
  }
@@ -204,7 +205,7 @@ async function nativeExpiryFixture(replies, {remainingMilliseconds=1000, savedDi
   sessionStorage: {getItem: key => savedTimers.get(key), setItem: (key, value) => savedTimers.set(key,value), removeItem: key => savedTimers.delete(key)},
  });
  const controller = new NativeTestController();
- const unit = {alias: 'owned-unit', sequenceId: 2, parent: {timerId: 'timed'}};
+ const unit = {alias: 'owned-unit', sequenceId: 2, parent: {timerId: 'timed', locks: {afterLeave: false}}};
  const events = [], expirations = [], entries = [];
  Object.assign(controller, {
   nativeCurrent: true, currentUnit: unit, testMode: {forceTimeRestrictions: true}, pausedTimerKey,resumedTimerKey,
@@ -228,6 +229,83 @@ async function nativeExpiryFixture(replies, {remainingMilliseconds=1000, savedDi
  const advance = frame => {scheduler.maxFrames = frame;scheduler.flush();};
  return {controller, NativeTimerBackend, NativeUnitHost, unit, clock, entries, expirations, events, advance, savedTimers, resumedTimerKey, pausedTimerKey};
 }
+
+test('native GOTO saves only changed CodeToEnter and leave-lock snapshots', async () => {
+ const {controller} = await nativeExpiryFixture([]);
+ controller.interruptTimer();
+ const testlet = (id, scope, code = false) => ({
+  id,
+  timerId: 'timed',
+  locks: {afterLeave: scope === 'testlet', code},
+  restrictions: {lockAfterLeaving: {scope}, ...(code ? {codeToEnter: {code: 'synthetic'}} : {})}
+ });
+ const unitScope = testlet('unit-scope', 'unit');
+ const blockScope = testlet('block-scope', 'testlet', true);
+ const siblingBlock = testlet('sibling-block', 'testlet');
+ const writes = [];
+ let navigation;
+ Object.assign(controller, {
+  state$: new BehaviorSubject('RUNNING'),
+  units: {
+   1: {sequenceId: 1, parent: unitScope, lockedAfterLeaving: true},
+   2: {sequenceId: 2, parent: unitScope, lockedAfterLeaving: true},
+   3: {sequenceId: 3, parent: blockScope, lockedAfterLeaving: false}
+  },
+  testlets: {[unitScope.id]: unitScope, [blockScope.id]: blockScope, [siblingBlock.id]: siblingBlock},
+  updateSingleLock: (target, key, value) => { target.locks[key] = value; },
+  addToTestStateBuffer: (key, value) => writes.push([key, JSON.parse(value)]),
+  setUnitNavigationRequest: async (_target, _force, entry) => { navigation = entry; return true; }
+ });
+ const visit = async id => {
+  const writesBefore = writes.length;
+  await controller.executeGotoCommand([String(id)]);
+  const unit = controller.units[id];
+  assert.equal(navigation.canEnterGoto(unit), true);
+  assert.equal(writes.length, writesBefore);
+  assert.equal(navigation.acceptGoto(controller.units[2]), false);
+  controller.currentUnit = unit;
+  assert.equal(navigation.acceptGoto(unit), true);
+ };
+ await visit(1);
+ await visit(1);
+ await visit(3);
+ await visit(3);
+ assert.deepEqual(writes, [
+  ['UNITS_LOCKED_AFTER_LEAVE', [2]],
+  ['TESTLETS_LOCKED_AFTER_LEAVE', ['sibling-block']],
+  ['TESTLETS_CLEARED_CODE', ['block-scope']]
+ ]);
+});
+
+test('native GOTO leaves locks intact when the routed Unit becomes inaccessible before it loads', async () => {
+ const {controller, unit} = await nativeExpiryFixture([]);
+ controller.interruptTimer();
+ Object.assign(unit.parent, {
+  id: 'timed', locks: {afterLeave: true, code: true}, locked: {by: 'code', through: unit.parent}
+ });
+ unit.lockedAfterLeaving = true;
+ let goto;
+ Object.assign(controller, {
+  units: {[unit.sequenceId]: unit},
+  state$: new BehaviorSubject('RUNNING'),
+  setUnitNavigationRequest: async (_target, _force, entry) => { goto = entry; return true; },
+  addToTestStateBuffer: () => assert.fail('a denied exact entry must not write test state')
+ });
+ await controller.executeGotoCommand([String(unit.sequenceId)]);
+ assert.equal(goto.canEnterGoto(unit), true);
+
+ for (const lock of ['show', 'time']) {
+  unit.parent.locks[lock] = true;
+  assert.equal(goto.canEnterGoto(unit), false);
+  assert.equal(goto.acceptGoto(unit), false);
+  unit.parent.locks[lock] = false;
+ }
+ unit.parent.locked = {by: 'code', through: {id: 'ancestor'}};
+ assert.equal(goto.canEnterGoto(unit), false);
+ assert.equal(goto.acceptGoto(unit), false);
+ assert.equal(unit.lockedAfterLeaving, true);
+ assert.deepEqual(unit.parent.locks, {afterLeave: true, code: true, show: false, time: false});
+});
 
 for(const [action,status,event] of [['cancel','cancelled','CANCELLED'],['interrupt','paused','INTERRUPTED']]){
  test(`native ${action} sends its observed phase and consumes a superseded exit once`, async () => {
@@ -411,8 +489,8 @@ for (const pending of ['resources', 'resource error', 'timer reply', 'timer erro
 async function unitJournalFixture({waitForBTimer = false, restoreRunningPlayer = false, finishBOnCNavigation = false} = {}) {
   const {controller, NativeUnitHost, clock} = await nativeExpiryFixture([]);
   controller.interruptTimer();
-  const units = [null, ...['A', 'B', 'C'].map((alias, index) => ({
-   alias, sequenceId: index + 1, parent: {id: alias}, state: {}
+ const units = [null, ...['A', 'B', 'C'].map((alias, index) => ({
+   alias, sequenceId: index + 1, parent: {id: alias, locks: {afterLeave: false}}, state: {}
   }))];
   const timerReply = new Subject();
   const timerRequests = [];
@@ -489,6 +567,9 @@ for (const pause of [true, false]) {
    open(1, true);
    await settle();
    assert.deepEqual(mounted, ['A']);
+   const discardedUnit = controller.units[2];
+   discardedUnit.parent.restrictions = {lockAfterLeaving: {scope: 'unit'}};
+   discardedUnit.lockedAfterLeaving = true;
    journal.length = 0;
    await controller.executeGotoCommand(['2'], '101');
    if (pause) {
@@ -503,6 +584,7 @@ for (const pause of [true, false]) {
    finish(gatedC);
    await settle();
    assert.deepEqual(journal, [['CURRENT_UNIT_ID', 'C'], ['C', 'PLAYER', 'LOADING']]);
+   assert.equal(discardedUnit.lockedAfterLeaving, true);
    assert.deepEqual(mounted, ['A', 'C']);
   } finally {
    cleanup();

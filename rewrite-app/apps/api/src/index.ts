@@ -3284,12 +3284,13 @@ const serveFrontendRequest = async (
       ? ""
       : pathname.replace(/^\/app\/?/, "");
 
-  // Native group/profile and Systemcheck IDs are path data and can contain dots.
+  // Native route IDs are path data and can contain dots.
   // Recognize the exact client routes before applying the asset extension rule.
   const nativeMonitorRoute = /^group-monitor(?:\/[^/]+){0,2}\/?$/.test(relativePath);
+  const nativeAttachmentRoute = /^attachment-manager\/[^/]+(?:\/(?:attachment-overview|capture-image))?\/?$/.test(relativePath);
   const nativeSystemCheckRoute = /^check\/[^/]+\/[^/]+(?:\/[wnuqr])?\/?$/.test(relativePath);
   const nativeWorkspaceRoute = /^admin\/[^/]+(?:\/[^/]+)*\/?$/.test(relativePath);
-  if (relativePath === "" || nativeMonitorRoute || nativeSystemCheckRoute || nativeWorkspaceRoute || !relativePath.includes(".")) {
+  if (relativePath === "" || nativeMonitorRoute || nativeAttachmentRoute || nativeSystemCheckRoute || nativeWorkspaceRoute || !relativePath.includes(".")) {
     const html = await readFile(frontendIndexPath, "utf8");
     const document = permissionsPolicy
       ? html.replace("</head>", '<meta name="testcenter-system-check-media"></head>')
@@ -5185,7 +5186,7 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
           'content-disposition':buildAttachmentContentDisposition(fileName,true),'cache-control':'private, no-store',
           'content-length':String(body.byteLength)
         })}))return;
-      if(await handleOriginalAttachmentHttp({request, pathname, searchParams: url.searchParams, services,
+      if(await handleOriginalAttachmentHttp({request, head: method === "HEAD", pathname, searchParams: url.searchParams, services,
         readUpload: () => {
           const contentType = request.headers['content-type'] ?? '';
           if (!/^multipart\/form-data(?:;|$)/i.test(contentType)) {

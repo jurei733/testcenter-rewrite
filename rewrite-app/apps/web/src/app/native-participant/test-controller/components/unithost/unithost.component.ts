@@ -341,14 +341,15 @@ export class UnithostComponent implements OnInit, OnDestroy {
     }
     // Reopening the same Unit on Resume keeps the previous entry's eligibility.
     this.replayLoadingOnMount = !ownsGoto && (!previous || this.changedUnit || previousCanReplayLoading);
-    this.unitEntry+=1;
+    const unitEntry = ++this.unitEntry;
     this.tcs.currentUnitSequenceId = unitSequenceId;
 
-    if (!this.tcs.currentUnit) {
+    const unit = this.tcs.currentUnit;
+    if (!unit) {
       throw new Error(`No such unit: ${unitSequenceId}`);
     }
 
-    this.mds.appSubTitle$.next(this.tcs.currentUnit.label);
+    this.mds.appSubTitle$.next(unit.label);
 
     if (this.subscriptions.loading) {
       this.subscriptions.loading.unsubscribe();
@@ -378,7 +379,10 @@ export class UnithostComponent implements OnInit, OnDestroy {
         },
         complete: () => {
           settledSynchronously = true;
-          if (ownsGoto?.() !== false) this.prepareUnit();
+          if (this.destroyed || this.unitEntry !== unitEntry || !this.mds.http.isCurrent ||
+              this.tcs.currentUnit !== unit || ownsGoto?.() === false) return;
+          if (isTarget && entry.acceptGoto?.(unit) === false) return;
+          this.prepareUnit();
         }
       });
     if (!settledSynchronously) {

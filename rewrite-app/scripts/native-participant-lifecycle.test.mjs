@@ -341,6 +341,34 @@ test('actual native unit guard preserves the complete signed-int64 test route',a
 test('actual native unit guard rejects a different run before reading its unit or booklet',async()=>{
  bindings.set(tokens.NATIVE_RUN_TEST_ID,'1');const guard=new UnitActivateGuard({booklet:{},getUnit(){throw Error('must not read another run');}},{parseUrl:path=>path},{});assert.equal(await guard.canActivate({parent:{params:{t:'2'}},params:{u:'1'}}),'/native-test');
 });
+test('actual native unit guard applies GOTO admission only to its exact, still owned target', async () => {
+ bindings.set(tokens.NATIVE_RUN_TEST_ID, '1');
+ Tcs.unitIsInaccessible = unit => unit.lockedAfterLeaving;
+ const locked = {sequenceId: 2, lockedAfterLeaving: true};
+ const next = {sequenceId: 3, lockedAfterLeaving: false};
+ let owned = true, canEnter = true, fallback = 3;
+ let checked = 0;
+ const info = {
+  unitSequenceId: 2,
+  ownsGoto: () => owned,
+  canEnterGoto(unit) { assert.equal(unit, locked); checked++; return canEnter; }
+ };
+ const guard = new UnitActivateGuard({
+  testId: '1', booklet: {},
+  getUnit: sequence => sequence === 2 ? locked : next,
+  getNavigationState: () => ({targets: {next: fallback}})
+ }, {currentNavigation: () => ({extras: {info}}), parseUrl: path => path}, {});
+ const navigate = u => guard.canActivate({parent: {params: {t: '1'}}, params: {u}});
+ assert.equal(await navigate('2'), true);
+ canEnter = false;
+ assert.equal(await navigate('2'), '/native-test/1/u/3');
+ assert.equal(await navigate('3'), true);
+ fallback = null;
+ assert.equal(await navigate('2'), false);
+ owned = false;
+ assert.equal(await navigate('2'), false);
+ assert.equal(checked, 3);
+});
 angular.signal=(await import(pathToFileURL(require.resolve('@angular/core')).href)).signal;
 const {HeaderService:NativeParticipantHeader}=load('shared/services/header.service.ts');
 test('native participant header physically clears its title at retirement and ignores late old-view writes',()=>{

@@ -28,8 +28,8 @@ type NativeAccess = {workspace: Workspace & {tenantKey: string}; actorAdminUserI
 
 export type OriginalAttachmentPort = {
   authorize(token: string): Promise<NativeAccess>;
-  authorizeRead(token: string): Promise<NativeAccess>;
-  list(token: string): Promise<OriginalAttachment[]>;
+  authorizeRead(token: string, group?: string): Promise<NativeAccess>;
+  list(token: string, group?: string): Promise<OriginalAttachment[]>;
   get(request: AttachmentRequest): Promise<OriginalAttachment>;
   preflight(request: AttachmentRequest): Promise<void>;
   pages(token: string): Promise<WorkspaceAttachment[]>;
@@ -82,7 +82,11 @@ export function createOriginalAttachmentPort(input: {
     return {workspace, actorAdminUserId: person.participantSessionId, groupKeys: [person.groupKey]};
   };
   const authorize = (token: string) => authorizeAccess(token, 'manage');
-  const authorizeRead = (token: string) => authorizeAccess(token, 'read');
+  const authorizeRead = async (token: string, group?: string) => {
+    const access = await authorizeAccess(token, 'read');
+    if (group !== undefined && group !== access.groupKeys[0]) throw missing();
+    return access;
+  };
   const operations = input.scopedOperations(authorize);
   const {getAttachmentFile} = input.scopedOperations(authorizeRead);
 
@@ -203,8 +207,8 @@ export function createOriginalAttachmentPort(input: {
   return {
     authorize,
     authorizeRead,
-    async list(token) {
-      const {workspace, targets} = await scopedTargets(token, authorizeRead);
+    async list(token, group) {
+      const {workspace, targets} = await scopedTargets(token, token => authorizeRead(token, group));
       const rows = [...targets.values()];
       await hydrateResponses(workspace, rows);
       return rows.map(row => row.source);

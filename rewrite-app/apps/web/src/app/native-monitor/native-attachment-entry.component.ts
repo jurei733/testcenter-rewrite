@@ -26,7 +26,7 @@ import {NativeAttachmentContext} from './native-attachment-context';
       <p class="group-label">{{ settings.settings().appTitle }} - {{ claim.label }}</p>
       <router-outlet />
     } @else {
-      <p role="alert">Diese Gruppe ist nicht für die Anhangsverwaltung freigegeben.</p>
+      <p role="alert">Diese Gruppe ist nicht für Aufgabenanhänge freigegeben.</p>
     }
   `
 })

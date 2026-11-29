@@ -484,10 +484,9 @@ export class TestControllerService {
   }
 
   clearCodeLock(testletId: string): void {
-    if (!this.testlets[testletId] || !this.testlets[testletId].restrictions.codeToEnter?.code) {
-      return;
-    }
-    this.updateSingleLock(this.testlets[testletId], 'code', false);
+    const testlet = this.testlets[testletId];
+    if (!testlet?.locks.code) return;
+    this.updateSingleLock(testlet, 'code', false);
     const unlockedTestlets = Object.values(this.testlets)
       .filter(t => t.restrictions.codeToEnter?.code && !t.locks.code)
       .map(t => t.id);
@@ -496,6 +495,10 @@ export class TestControllerService {
 
   activateTestletLeaveLock(testletId: string): void {
     this.updateSingleLock(this.testlets[testletId], 'afterLeave', true);
+    this.writeTestletLeaveLocks();
+  }
+
+  private writeTestletLeaveLocks(): void {
     const lockedTestlets = Object.values(this.testlets)
       .filter(t => (t.restrictions.lockAfterLeaving?.scope === 'testlet') && t.locks.afterLeave)
       .map(t => t.id);
@@ -504,6 +507,10 @@ export class TestControllerService {
 
   activateUnitLeaveLock(unitSequenceId: number): void {
     this.units[unitSequenceId].lockedAfterLeaving = true;
+    this.writeUnitLeaveLocks();
+  }
+
+  private writeUnitLeaveLocks(): void {
     const lockedUnits = Object.values(this.units)
       .filter(u => (u.parent.restrictions.lockAfterLeaving?.scope === 'unit') && u.lockedAfterLeaving)
       .map(u => u.sequenceId);
@@ -788,22 +795,39 @@ export class TestControllerService {
     if (gotoTarget && gotoTarget !== '0') {
       const entryId = ++this.timerRefreshId;
       const targetUnit = this.units[parseInt(gotoTarget, 10)];
-      if (targetUnit) {
-        if (targetUnit.parent.timerId !== this.currentUnit?.parent.timerId) {
-          this.cancelTimer();
-          this.restoreTime(targetUnit.parent, parseInt(params[2]?.trim().split(' ').pop()??'', 10));
-        }
-        this.updateSingleLock(targetUnit.parent, 'afterLeave', false);
-        targetUnit.lockedAfterLeaving = false;
-        this.clearCodeLock(targetUnit.parent.id);
+      if (!targetUnit) return this.setUnitNavigationRequest(gotoTarget, true);
+      if (targetUnit.parent.timerId !== this.currentUnit?.parent.timerId) {
+        this.cancelTimer();
+        this.restoreTime(targetUnit.parent, parseInt(params[2]?.trim().split(' ').pop()??'', 10));
       }
-      // The destination may still be loading while a later command takes control.
-      const gotoEntry: UnitEntryNavigation | undefined = targetUnit ? {
+
+      const ownsGoto = () => this.nativeCurrent && this.timerRefreshId === entryId && this.state$.getValue() === 'RUNNING';
+      const canEnterGoto = (unit: Unit) => {
+        if (unit !== targetUnit || !ownsGoto()) return false;
+        const block = unit.parent;
+        // Inherited locks have precedence. GOTO can lift only this Unit's
+        // leave lock and the code and leave locks of its immediate block.
+        return !block.locks.show && !block.locks.time && (!block.locked || block.locked.through === block);
+      };
+      return this.setUnitNavigationRequest(gotoTarget, true, {
         commandId,
         unitSequenceId: targetUnit.sequenceId,
-        ownsGoto: () => this.timerRefreshId === entryId && this.state$.getValue() === 'RUNNING'
-      } : undefined;
-      return this.setUnitNavigationRequest(gotoTarget, true, gotoEntry);
+        ownsGoto,
+        canEnterGoto,
+        acceptGoto: unit => {
+          if (!canEnterGoto(unit) || this.currentUnit !== unit) return false;
+          const block = unit.parent;
+          const unitWasLocked = unit.lockedAfterLeaving;
+          unit.lockedAfterLeaving = false;
+          if (block.locks.afterLeave) {
+            this.updateSingleLock(block, 'afterLeave', false);
+            this.writeTestletLeaveLocks();
+          }
+          if (unitWasLocked) this.writeUnitLeaveLocks();
+          this.clearCodeLock(block.id);
+          return true;
+        }
+      });
     }
     return Promise.reject();
   }

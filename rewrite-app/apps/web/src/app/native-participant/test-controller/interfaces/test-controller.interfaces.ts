@@ -292,6 +292,8 @@ export interface UnitEntryNavigation {
   unitSequenceId: number;
   commandId?: string;
   ownsGoto?: () => boolean;
+  canEnterGoto?: (unit: Unit) => boolean;
+  acceptGoto?: (unit: Unit) => boolean;
   refreshTimer?: () => boolean;
 }
 

@@ -1,6 +1,6 @@
 import {DatePipe, NgTemplateOutlet} from '@angular/common';
 import {BreakpointObserver, Breakpoints} from '@angular/cdk/layout';
-import {Component, effect, inject, signal, viewChild} from '@angular/core';
+import {afterNextRender, Component, effect, ElementRef, inject, Injector, signal, untracked, viewChild} from '@angular/core';
 import {toSignal} from '@angular/core/rxjs-interop';
 import {RouterLink} from '@angular/router';
 import {MatButton, MatFabButton, MatIconButton} from '@angular/material/button';
@@ -45,6 +45,8 @@ import {NativeMonitorIconComponent} from './native-monitor-icon.component';
     .attachment-table {border-collapse: collapse; display: table; width: 100%}
     .attachment-table td {margin-right: 1em; padding: .2em 2em .2em 16px; border-bottom: 1px solid silver}
     .attachment-table tr {cursor: pointer}
+    .attachment-person {font: inherit; color: inherit; text-align: start; padding: 0; background: transparent; border: 0; cursor: pointer}
+    .read-heading {padding-top: 1rem}
     .attachment-table tr[aria-selected="true"] td {background: rgba(0, 0, 0, .3)}
   `,
   template: `
@@ -58,12 +60,12 @@ import {NativeMonitorIconComponent} from './native-monitor-icon.component';
             </button>
           }
         </div>
-        <h2>Verwaltung der Aufgabenanhänge</h2>
+        @if (canManage()) {<h2>Verwaltung der Aufgabenanhänge</h2>}
         @if (selected(); as item) {
-          <h3>{{ title(item) }}</h3>
+          <h3 #detailHeading tabindex="-1">{{ title(item) }}</h3>
           @if (item.dataType === 'missing') {
             <div class="toolbar-section"><div class="alert"><div class="alert-content">
-              <mat-icon svgIcon="warning" class="warning" /><span>Dieser Anhang muss noch hinzugefügt werden.</span>
+              <mat-icon svgIcon="warning" class="warning" /><span>{{ canManage() ? 'Dieser Anhang muss noch hinzugefügt werden.' : 'Für diesen Anhang ist keine Datei vorhanden.' }}</span>
             </div></div></div>
           }
           <div class="toolbar-section">
@@ -85,21 +87,24 @@ import {NativeMonitorIconComponent} from './native-monitor-icon.component';
                 <mat-icon svgIcon="chevron_right" />
               </button>
             </div>
-            @if (item.dataType === 'image') {
+            @if (selectedFile(); as file) {
               <div class="toolbar-section">
-                @if (preview(); as url) {
-                  <img class="preview" [src]="url" alt="Vorschau des Aufgabenanhangs" />
-                } @else {<div class="preview"></div>}
+                <a mat-raised-button [href]="file.url" [download]="file.name">Datei herunterladen</a>
               </div>
+              @if (item.dataType === 'image') {
+                <div class="toolbar-section">
+                  <img class="preview" [src]="file.url" alt="Vorschau des Aufgabenanhangs" />
+                </div>
+              }
             }
           }
           <div class="toolbar-section">
-            @if (item.attachmentType === 'capture-image') {
+            @if (canManage() && item.attachmentType === 'capture-image') {
               <button mat-raised-button class="control" (click)="download(item.attachmentId)">
                 <mat-icon svgIcon="description" /> Seitenvorlage
               </button>
             }
-            @if (item.attachmentFileIds.length) {
+            @if (canManage() && item.attachmentFileIds.length) {
               <button mat-raised-button class="control" [disabled]="busy()" (click)="remove(item)">
                 <mat-icon svgIcon="delete" /> {{ text('am_button_delete_attachment') }}
               </button>
@@ -112,22 +117,25 @@ import {NativeMonitorIconComponent} from './native-monitor-icon.component';
           <ng-container *ngTemplateOutlet="commonControls" />
         }
         <ng-template #commonControls>
-          <div class="toolbar-section">
-            <h3>{{ text('am_add_headline') }}</h3>
-            <a mat-raised-button routerLink="../capture-image"><mat-icon svgIcon="photo_camera" /> {{ text('am_capture_image') }}</a>
-          </div>
-          @if (hasCapture()) {
+          @if (canManage()) {
             <div class="toolbar-section">
-              <h3>{{ text('am_tools_headline') }}</h3>
-              <button mat-raised-button (click)="download()"><mat-icon svgIcon="library_books" /> Alle Seitenvorlagen herunterladen</button>
+              <h3>{{ text('am_add_headline') }}</h3>
+              <a mat-raised-button routerLink="../capture-image"><mat-icon svgIcon="photo_camera" /> {{ text('am_capture_image') }}</a>
             </div>
+            @if (hasCapture()) {
+              <div class="toolbar-section">
+                <h3>{{ text('am_tools_headline') }}</h3>
+                <button mat-raised-button (click)="download()"><mat-icon svgIcon="library_books" /> Alle Seitenvorlagen herunterladen</button>
+              </div>
+            }
           }
         </ng-template>
       </mat-sidenav>
       <mat-sidenav-content>
         <div class="adminbackground">
+          @if (!canManage()) {<h2 class="read-heading">Aufgabenanhänge</h2>}
           <div class="corner-menu">
-            @if (!sidebarOpen()) {
+            @if (canManage() && !sidebarOpen()) {
               <button mat-icon-button [attr.aria-label]="text('am_add_button')" (click)="openTools()">
                 <mat-icon svgIcon="add_circle" />
               </button>
@@ -141,7 +149,7 @@ import {NativeMonitorIconComponent} from './native-monitor-icon.component';
                 <td mat-cell *matCellDef="let item" (click)="select(item)">
                   @switch (column.key) {
                     @case ('personLabel') {
-                      <span tabindex="0" (keydown.enter)="select(item)">{{ item.personLabel }}</span>
+                      <button type="button" class="attachment-person" (click)="$event.stopPropagation(); select(item)">{{ item.personLabel }}</button>
                     }
                     @case ('status') {
                       <div class="alert"><div class="alert-content">
@@ -173,7 +181,7 @@ export class NativeAttachmentOverviewComponent {
   readonly table = new MatTableDataSource<OriginalAttachment>();
   readonly selected = signal<OriginalAttachment | null>(null);
   readonly fileIndex = signal(0);
-  readonly preview = signal('');
+  readonly selectedFile = signal<{url: string; name: string} | null>(null);
   readonly problem = signal('');
   readonly busy = signal(false);
   readonly hasCapture = signal(false);
@@ -183,16 +191,30 @@ export class NativeAttachmentOverviewComponent {
   private readonly settings = inject(ApplicationSettingsService);
   private readonly snackBar = inject(MatSnackBar);
   private readonly context = inject(NativeAttachmentContext);
+  readonly canManage = this.context.canManage;
+  private readonly injector = inject(Injector);
+  private readonly detailHeading = viewChild<ElementRef<HTMLHeadingElement>>('detailHeading');
   private imageRevision = 0;
   private destroyed = false;
 
   constructor() {
     effect(() => { this.table.sort = this.sort() ?? null; });
-    effect(() => { this.sidebarOpen.set(!this.mobile()?.matches); });
+    effect(() => { this.sidebarOpen.set(this.canManage() && !this.mobile()?.matches); });
     this.table.sortingDataAccessor = (row, key) => key === 'status'
       ? row.attachmentFileIds.length
       : String(row[key as keyof OriginalAttachment] ?? '');
-    void this.refresh();
+    effect(() => {
+      const access = this.context.access();
+      untracked(() => {
+        this.imageRevision++;
+        this.table.data = [];
+        this.hasCapture.set(false);
+        this.selected.set(null);
+        this.clearPreview();
+        this.problem.set('');
+        if (access) void this.refresh();
+      });
+    });
   }
   text(key: AttachmentCustomTextKey) {
     return resolveAttachmentText(this.settings.settings().customTexts, this.context.customTexts, key);
@@ -203,9 +225,9 @@ export class NativeAttachmentOverviewComponent {
       .replace('%UNIT%', item.unitLabel).replace('%VAR%', item.variableId);
   }
   private clearPreview() {
-    const current = this.preview();
-    if (current) URL.revokeObjectURL(current);
-    this.preview.set('');
+    const file = this.selectedFile();
+    if (file) URL.revokeObjectURL(file.url);
+    this.selectedFile.set(null);
   }
   private fail(error: unknown) {
     if (!this.destroyed && !(error instanceof DOMException && error.name === 'AbortError')) {
@@ -231,6 +253,7 @@ export class NativeAttachmentOverviewComponent {
     this.selected.set(item);
     this.fileIndex.set(0);
     void this.loadPreview(item);
+    afterNextRender(() => this.detailHeading()?.nativeElement.focus(), {injector: this.injector});
   }
   move(offset: number) {
     const item = this.selected();
@@ -245,8 +268,10 @@ export class NativeAttachmentOverviewComponent {
     this.clearPreview();
     if (!fileId) return;
     try {
-      const image = await this.context.file(item.attachmentId, fileId);
-      if (!this.destroyed && revision === this.imageRevision) this.preview.set(URL.createObjectURL(image));
+      const file = await this.context.file(item.attachmentId, fileId);
+      if (!this.destroyed && revision === this.imageRevision) {
+        this.selectedFile.set({url: URL.createObjectURL(file.blob), name: file.name});
+      }
     } catch (error) { if (revision === this.imageRevision) this.fail(error); }
   }
   async remove(item: OriginalAttachment) {

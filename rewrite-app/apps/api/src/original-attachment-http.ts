@@ -21,6 +21,7 @@ const decodeIdentifier = (segment: string) => {
 
 export async function handleOriginalAttachmentHttp(input: {
   request: IncomingMessage;
+  head: boolean;
   pathname: string;
   searchParams: URLSearchParams;
   services: FirstSliceServices;
@@ -38,6 +39,12 @@ export async function handleOriginalAttachmentHttp(input: {
   if (typeof token !== 'string' || !token) {
     throw new FirstSliceError(401, 'original_token_missing', 'Auth Header not sufficient: missing or empty');
   }
+  const group = pathname === '/attachments/list' ? input.searchParams.get('group') : null;
+  if (input.head && group !== null) {
+    await port.authorizeRead(token, group);
+    input.json(204, '');
+    return true;
+  }
   const item = itemPath.exec(pathname);
   const operation = item?.[2];
   const fileId = item?.[3];
@@ -54,7 +61,7 @@ export async function handleOriginalAttachmentHttp(input: {
   }
   const reference = item ? {token, attachmentId: decodeIdentifier(item[1]!)} : null;
   if (pathname === '/attachments/list') {
-    const rows = await port.list(token);
+    const rows = await port.list(token, group ?? undefined);
     input.json(200, encodeOriginalReportJson(rows));
   } else if (pathname === '/attachments/pages' || operation === 'page') {
     const label = input.searchParams.get('labelTemplate');

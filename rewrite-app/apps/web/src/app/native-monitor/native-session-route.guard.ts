@@ -1,7 +1,8 @@
 import {inject} from '@angular/core';
 import {toObservable} from '@angular/core/rxjs-interop';
 import {Router,type CanActivateFn} from '@angular/router';
-import {filter,map,take,timeout,type Observable} from 'rxjs';
+import type {OriginalAccessSet} from '@testcenter-rewrite-app/contracts/original-session';
+import {filter,firstValueFrom,isObservable,map,take,timeout,type Observable} from 'rxjs';
 import {legacyBookmarkQueryKey} from '../native-participant/original-participant-bookmark';
 import {HeaderService} from './shared/services/header.service';
 import {NativeMonitorSessionService} from './native-session.service';
@@ -21,12 +22,40 @@ export const gateStudyMonitor:CanActivateFn=()=>{
  });
 };
 
-export const gateAttachmentManager:CanActivateFn=()=>{
- const session=inject(NativeMonitorSessionService),router=inject(Router);
- return afterNativeSessionRestore(session,()=>{
-  const access=session.access();
-  return access?.claims.attachmentManager?.length&&!access.flags.includes('codeRequired')
-   ?true:router.parseUrl('/native-start/dispatch');
+export function attachmentMonitorClaim(access: OriginalAccessSet | null, group: string) {
+ return access && !access.flags.includes('codeRequired')
+  ? access.claims.testGroupMonitor?.find(claim => claim.id === group)
+  : undefined;
+}
+
+export const gateAttachmentOverview: CanActivateFn = async route => {
+ const session = inject(NativeMonitorSessionService), router = inject(Router);
+ const group = route.parent?.paramMap.get('group') ?? '';
+ const restored = afterNativeSessionRestore(session, () => session.access());
+ const access = isObservable(restored) ? await firstValueFrom(restored) : restored;
+ const scope = session.accessSignal;
+ if (access && access === session.access() && attachmentMonitorClaim(access, group)) {
+  try {
+   // A Study Monitor can have monitor cards for this group as well. Check
+   // the native attachment scope before opening the view.
+   const response = await fetch('/attachments/list?' + new URLSearchParams({group}), {
+    method: 'HEAD', headers: {AuthToken: access.token}, cache: 'no-store', credentials: 'omit',
+    redirect: 'error', signal: AbortSignal.any([scope, AbortSignal.timeout(20_000)])
+   });
+   if (response.status === 204 && !scope.aborted) return true;
+  } catch { /* A retired or unavailable session returns to the Starter. */ }
+ }
+ return router.parseUrl('/native-start/dispatch');
+};
+
+export const gateAttachmentManager: CanActivateFn = route => {
+ const session = inject(NativeMonitorSessionService), router = inject(Router);
+ const group = route.parent?.paramMap.get('group');
+ return afterNativeSessionRestore(session, () => {
+  const access = session.access();
+  return access && !access.flags.includes('codeRequired') &&
+   access.claims.attachmentManager?.some(claim => claim.id === group)
+   ? true : router.parseUrl('/native-start/dispatch');
  });
 };
 
