@@ -235,5 +235,57 @@
       }
     }
   },
-  "referenceMeasurementsSha256": "342c1d129442f1822a0635c6517074b0513b6fbb063b6303f820abac6ba37456"
+  "referenceMeasurementsSha256": "342c1d129442f1822a0635c6517074b0513b6fbb063b6303f820abac6ba37456",
+  "chromeHttpsParticipant": {
+    "provenance": {
+      "sourceBuildManifestSha256": {
+        "pinned-reference": "9efce567d62aa8732458acc5cfd1a7a6a1ba73a51cb2f2622297042a7d7481ce",
+        "pinned-independent": "8aa20d37e55d1a0885f9965a3058ec2bfb520dc28a0858fc7aea57f97defafbe"
+      },
+      "captureArtifactSha256": "71c0ad45176e1e1bc3d2c045a8008d3cb3ec1ecc6c2ff7b9ce4a1e37105f800d",
+      "capturedSourceSha256": "2b9ee512bfc8c2b4e8b371e41dd0df361408c2b86af162978f19a1fed95ad23c",
+      "viewport": {
+        "width": 1280,
+        "height": 720
+      },
+      "capture": "Headless Google Chrome on two independently verified pinned Source frontends. Synthetic login replies, deliberately insecure HTTP, and the protected participant notice."
+    },
+    "visualOverrides": {
+      "measurements": {
+        "Primar-desktop": {
+          "httpsParticipant": {
+            "host": {
+              "width": 728.09375,
+              "height": 46
+            },
+            "icon": {
+              "y": 10
+            }
+          }
+        },
+        "Sekundar-desktop": {
+          "httpsParticipant": {
+            "host": {
+              "width": 728.09375,
+              "height": 46
+            },
+            "icon": {
+              "y": 10
+            }
+          }
+        },
+        "Erwachsene-desktop": {
+          "httpsParticipant": {
+            "host": {
+              "width": 728.09375,
+              "height": 46
+            },
+            "icon": {
+              "y": 10
+            }
+          }
+        }
+      }
+    }
+  }
 }

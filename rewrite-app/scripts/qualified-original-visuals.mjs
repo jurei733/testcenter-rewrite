@@ -67,7 +67,7 @@ export async function loadOriginalVisualReference(name, {macParticipantLogin = f
   } else {
     validateOriginalVisualProfile(profile, source, environment);
   }
-  const reference = overlayOriginalVisuals(base, macSystemCheck || macLoginNotices ? qualification.visualOverrides : profile.fixtures[name]);
+  let reference = overlayOriginalVisuals(base, macSystemCheck || macLoginNotices ? qualification.visualOverrides : profile.fixtures[name]);
   if (macReviewToasts) {
     // Independent captures of all 18 macOS states matched these shared values.
     const statesHash = createHash("sha256").update(JSON.stringify(reference.states)).digest("hex");
@@ -78,9 +78,18 @@ export async function loadOriginalVisualReference(name, {macParticipantLogin = f
     const measurementsHash = createHash("sha256").update(JSON.stringify(reference.measurements)).digest("hex");
     assert.equal(measurementsHash, qualification.referenceMeasurementsSha256);
   }
+  let provenance = qualification.provenance;
+  if (macLoginNotices && browserChannel === "chrome") {
+    const supplement = qualification.chromeHttpsParticipant;
+    reference = overlayOriginalVisuals(reference, supplement.visualOverrides);
+    const measured = Object.fromEntries(Object.keys(supplement.visualOverrides.measurements)
+      .map(key => [key, reference.measurements[key].httpsParticipant]));
+    assert.equal(createHash("sha256").update(JSON.stringify(measured)).digest("hex"), supplement.provenance.capturedSourceSha256);
+    provenance = { ...provenance, chromeHttpsParticipant: supplement.provenance };
+  }
   const browserVersion = macLoginNotices ? qualification.browserVersions[browserChannel || "lockfile"] : qualification.browserVersion;
   reference.visualProfile = { source: qualification.source, platform: qualification.platform, browserVersion,
-    browserMode: qualification.browserMode, provenance: qualification.provenance };
+    browserMode: qualification.browserMode, provenance };
   reference.unqualifiedVisualCases = profile.unqualifiedCases.filter(key => key.startsWith(`${name}/`)).map(key => key.slice(name.length + 1));
   console.log(`original_visual_reference=${name}/${qualification.platform}/${browserVersion}/${qualification.source.commit}`);
   return reference;

@@ -69,6 +69,33 @@ test("the macOS participant notice profiles use exact Source measurements for bo
   assert.equal(measurements["Primar-desktop"].capsLock.host.width, 728.09375);
   assert.equal(createHash("sha256").update(JSON.stringify(measurements)).digest("hex"), mac.referenceMeasurementsSha256);
 });
+test("the macOS Chrome HTTPS participant supplement qualifies only the measured desktop views", async () => {
+  const mac = await read("original-macos-arm64-participant-login-notices");
+  const base = await read("original-login-notices");
+  const shared = overlayOriginalVisuals(base, mac.visualOverrides);
+  const supplement = mac.chromeHttpsParticipant;
+  const desktop = ["Primar-desktop", "Sekundar-desktop", "Erwachsene-desktop"];
+  assert.deepEqual(Object.keys(supplement.visualOverrides), ["measurements"]);
+  assert.deepEqual(Object.keys(supplement.visualOverrides.measurements), desktop);
+  assert.deepEqual(supplement.provenance.viewport, { width: 1280, height: 720 });
+  const builds = supplement.provenance.sourceBuildManifestSha256;
+  assert.deepEqual(Object.keys(builds), ["pinned-reference", "pinned-independent"]);
+  for (const sha256 of Object.values(builds)) assert.match(sha256, /^[a-f0-9]{64}$/);
+  assert.notEqual(builds["pinned-reference"], builds["pinned-independent"]);
+  assert.match(supplement.provenance.captureArtifactSha256, /^[a-f0-9]{64}$/);
+  const { measurements } = overlayOriginalVisuals(shared, supplement.visualOverrides);
+  const measured = Object.fromEntries(desktop.map(key => [key, measurements[key].httpsParticipant]));
+  for (const [key, row] of Object.entries(measurements)) {
+    if (desktop.includes(key)) {
+      assert.deepEqual(Object.keys(supplement.visualOverrides.measurements[key]), ["httpsParticipant"]);
+      assert.deepEqual(row, { ...shared.measurements[key], httpsParticipant: measured[key] });
+      assert.equal(row.httpsParticipant.text, shared.measurements[key].httpsParticipant.text);
+    } else {
+      assert.deepEqual(row, shared.measurements[key]);
+    }
+  }
+  assert.equal(createHash("sha256").update(JSON.stringify(measured)).digest("hex"), supplement.provenance.capturedSourceSha256);
+});
 for (const field of ["repository", "commit", "frontendLockSha256"]) test(`a foreign Source ${field} cannot qualify coordinates`, () => {
   assert.throws(() => validateOriginalVisualProfile({ ...profile, source: { ...source, [field]: "foreign" } }, source, environment));
 });
