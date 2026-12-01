@@ -736,6 +736,8 @@ const nativeBrowserReplacements = new Map([
     ['node scripts/smoke-native-run-bug-report.mjs']],
   ['UI_SMOKE_STOP_AFTER_STEP=system-check-report FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-system-check.sqlite node ./scripts/smoke-ui.mjs',
     ['node scripts/smoke-native-system-check.mjs']],
+  ["UI_SMOKE_STOP_AFTER_STEP=workspace-rename UI_SMOKE_SKIP_OFFLINE_APP_SHELL=true FIRST_SLICE_OPERATOR_AUTH_REQUIRED=true FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-workspace-rename.sqlite node ./scripts/smoke-ui.mjs",
+    ["node ./scripts/smoke-native-workspace-rename.mjs"]],
   ["UI_SMOKE_STOP_AFTER_STEP=participant-entry-second-code FIRST_SLICE_PROOF_OF_WORK_SCOPES='admin,participant,second_code' FIRST_SLICE_PROOF_OF_WORK_SECRET='ui-smoke-proof-of-work-secret-1234567890' FIRST_SLICE_PROOF_OF_WORK_MAX_NUMBER=128 FIRST_SLICE_PROOF_OF_WORK_TTL_MS=120000 FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-proof-of-work.sqlite node ./scripts/smoke-ui.mjs",
     ['UI_SMOKE_ADMIN_PROOF_OF_WORK=true node scripts/smoke-original-admin-login.mjs', 'node ./scripts/smoke-original-session.mjs']]
 ]);

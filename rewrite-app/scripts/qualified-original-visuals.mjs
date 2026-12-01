@@ -47,10 +47,12 @@ export async function loadOriginalVisualReference(name, {macParticipantLogin = f
   const macPausedExit = macHeadless && name === "original-paused-exit";
   const macPlayerExit = macHeadless && name === "original-player-exit";
   const macExitCompleteness = macHeadless && name === "original-exit-completeness";
+  const macPlayerVersionError = macHeadless && name === "original-player-version-error";
   const macSystemCheck = macHeadless && name === "original-system-check-welcome";
   const macLoginNotices = macArmHeadless && macParticipantLogin && name === "original-login-notices" &&
     (!browserChannel || browserChannel === "chrome");
-  const macQualification = macReviewToasts || macPausedExit || macPlayerExit || macExitCompleteness || macSystemCheck || macLoginNotices;
+  const macQualification = macReviewToasts || macPausedExit || macPlayerExit || macExitCompleteness ||
+    macPlayerVersionError || macSystemCheck || macLoginNotices;
   if (process.platform !== "linux" && !macQualification) return base;
   const profile = await read("original-linux-chromium147");
   const source = await read("original-browser-source");
@@ -90,6 +92,12 @@ export async function loadOriginalVisualReference(name, {macParticipantLogin = f
     assert.equal(Object.keys(reference.information).length, qualification.referenceCaseCount);
     assert.equal(createHash("sha256").update(JSON.stringify(reference.information)).digest("hex"), qualification.referenceInformationSha256);
     assert.equal(createHash("sha256").update(JSON.stringify(reference.closeButtonPixelSha256)).digest("hex"), qualification.referenceCloseButtonPixelsSha256);
+  }
+  if (macPlayerVersionError) {
+    assert.equal(process.versions.node, qualification.nodeVersion, "Unqualified Original Node version");
+    reference = overlayOriginalVisuals(reference, qualification.visualOverrides);
+    assert.equal(Object.keys(reference.cases).length, qualification.referenceCaseCount);
+    assert.equal(createHash("sha256").update(JSON.stringify(reference.cases)).digest("hex"), qualification.referenceCasesSha256);
   }
   if (macReviewToasts) {
     // Independent captures of all 18 macOS states matched these shared values.
