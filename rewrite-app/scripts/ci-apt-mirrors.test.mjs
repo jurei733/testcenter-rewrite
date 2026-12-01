@@ -24,6 +24,26 @@ for (const [name, source] of [
   assert.throws(() => prefer(source), error => error.message === 'Unexpected runner APT mirror profile; no package source was changed.');
 });
 
+// Published Ubuntu x64 base output in actions/runner-images ubuntu24/20261122.23
+// when neither recognized cloud archive appears in the original sources.
+const base = 'https://archive.ubuntu.com/ubuntu/\tpriority:2\n' +
+  'https://security.ubuntu.com/ubuntu/\tpriority:3\n';
+test('APT preference keeps the published HTTPS-only Ubuntu base profile and does not inject a cloud fallback', () => {
+  assert.equal(prefer(base), base);
+  assert.equal(prefer('# Runner base profile\r\n' + base.replaceAll('\n', '\r\n')), base);
+});
+for (const [name, source] of [
+  ['different priorities', base.replace('priority:2', 'priority:1')],
+  ['reversed priority assignment', base.replace('priority:2', 'priority:3').replace(/priority:3\n$/, 'priority:2\n')],
+  ['a cleartext official mirror', base.replace('https://archive', 'http://archive')],
+  ['missing trailing slash', base.replace('/ubuntu/\t', '/ubuntu\t')],
+  ['a duplicate entry', base.replace('security.ubuntu', 'archive.ubuntu')],
+  ['an extra option', base.replace('priority:2', 'priority:2 weight:1')],
+  ['an unobserved cloud mirror', base + 'http://us-east-1.ec2.archive.ubuntu.com/ubuntu/\tpriority:1\n']
+]) test('APT preference rejects an altered HTTPS-only base profile with ' + name, () => {
+  assert.throws(() => prefer(source), /Unexpected runner APT mirror profile/);
+});
+
 // Actual image20261018.96.1, run41147780535/job124378804786, artifact13022148204.
 // ZIPsha9edb3e86000fe79cf9cd9857b5d714f745c69ab13ca596ab78a1c230fc3d4f47.
 const aws = await readFile(new URL('./fixtures/apt-mirrors-ubuntu24-20261018.txt', import.meta.url), 'utf8');

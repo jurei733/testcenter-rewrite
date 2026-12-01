@@ -5,7 +5,7 @@ import {constants} from 'node:fs';
 import {appendFile,chmod,copyFile,lstat,mkdir,mkdtemp,readFile,readdir,writeFile} from 'node:fs/promises';
 import {dirname,join,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {preferOfficialUbuntuArchive} from './ci-apt-mirrors.mjs';
+import {MAX_APT_MIRROR_PROFILE_BYTES,preferOfficialUbuntuArchive,publicRejectedMirrorProfile} from './ci-apt-mirrors.mjs';
 import {validateRuntimeMaterial} from './ci-browser-material-contract.mjs';
 import {runSupervisedSmoke} from './supervised-smoke.mjs';
 
@@ -189,8 +189,11 @@ export async function stageAptCache(verified,cache){
   }
 }
 
-async function configureApt(staging){
-  const mirrors=preferOfficialUbuntuArchive(await readFile('/etc/apt/apt-mirrors.txt','utf8'));
+async function configureApt(staging,report){
+  const source=(await regular('/etc/apt/apt-mirrors.txt',MAX_APT_MIRROR_PROFILE_BYTES)).toString('utf8');
+  let mirrors;
+  try{mirrors=preferOfficialUbuntuArchive(source);}
+  catch(error){report('apt_mirror_profile_rejected',publicRejectedMirrorProfile(source));throw error;}
   const mirrorsPath=join(staging,'mirrors.txt');await writeFile(mirrorsPath,mirrors);
   install(['install','-m','644',mirrorsPath,'/etc/apt/apt-mirrors.txt']);
   assert(await readFile('/etc/apt/apt-mirrors.txt','utf8')===mirrors,'APT archive preference is ineffective');
@@ -231,7 +234,7 @@ async function downloadAuthenticatedPackages(context,before,directory,report){
   await mkdir(directory);
   const staging=await mkdtemp(join(dirname(directory),'browser-system-apt-')),cache=join(staging,'archives');
   await chmod(staging,0o755); // Preserve APT's _apt download sandbox traversal.
-  await mkdir(cache,{mode:0o755});await configureApt(staging);
+  await mkdir(cache,{mode:0o755});await configureApt(staging,report);
   const options=authenticatedAptOptions;
   report('apt_update');install(['apt-get',...options,'update','--error-on=any']);
   const downloadStarted=Date.now();
