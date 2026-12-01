@@ -1,0 +1,158 @@
+{
+  "version": 1,
+  "source": {
+    "repository": "iqb-berlin/testcenter",
+    "commit": "eedae41840cbe90e5547c0211da818bdf620f5aa",
+    "frontendLockSha256": "69322fcf80bc8f6431e4725225458c74b4a6e6e6215e2c6b5d64e55b1b43ca29"
+  },
+  "platform": "darwin",
+  "architecture": "arm64",
+  "nodeVersion": "22.23.4",
+  "browserVersion": "147.0.7727.15",
+  "browserMode": "headless",
+  "nodeMajor": 22,
+  "browserPackage": "1.59.1",
+  "referenceCaseCount": 19,
+  "referenceInformationSha256": "9ef7c201040be949ae23d180d4cfac8e2a5ecd6f40dda686cacba15704202896",
+  "referenceCloseButtonPixelsSha256": "980d258bc75e053a2437ca41b75b3aa718056d0e63a1025c6e1c7ea840b3a51c",
+  "provenance": {
+    "method": "Pinned unmodified Original frontend on scoped mock API responses and a synthetic player",
+    "sourceBuildManifestSha256": "e7edf6a423bb8af337e30c8d3fd802685a3d643af804f144dddf66d2a543f1c3",
+    "capturedSourceSha256": {
+      "regular": "7a2046068477c9b09b52ba516b7dd9a4b183c45cc4e273240d56d798062305ff",
+      "legacy": "e3bef65001684e683942be6ae3c7e83aaf7604efc9efb68cace93255a0d32484"
+    }
+  },
+  "visualOverrides": {
+    "information": {
+      "Primar-mobile-presentation": {
+        "box": {
+          "y": 323,
+          "height": 198
+        },
+        "buttons": [
+          {
+            "box": {
+              "y": 349
+            }
+          }
+        ]
+      },
+      "Primar-mobile-response": {
+        "box": {
+          "y": 347,
+          "height": 150
+        },
+        "buttons": [
+          {
+            "box": {
+              "y": 373
+            }
+          }
+        ]
+      },
+      "Primar-mobile-both": {
+        "box": {
+          "y": 311,
+          "height": 222
+        },
+        "buttons": [
+          {
+            "box": {
+              "y": 337
+            }
+          }
+        ]
+      },
+      "Sekundar-mobile-presentation": {
+        "box": {
+          "y": 323,
+          "height": 198
+        },
+        "buttons": [
+          {
+            "box": {
+              "y": 349
+            }
+          }
+        ]
+      },
+      "Sekundar-mobile-response": {
+        "box": {
+          "y": 347,
+          "height": 150
+        },
+        "buttons": [
+          {
+            "box": {
+              "y": 373
+            }
+          }
+        ]
+      },
+      "Sekundar-mobile-both": {
+        "box": {
+          "y": 311,
+          "height": 222
+        },
+        "buttons": [
+          {
+            "box": {
+              "y": 337
+            }
+          }
+        ]
+      },
+      "Erwachsene-mobile-presentation": {
+        "box": {
+          "y": 323,
+          "height": 198
+        },
+        "buttons": [
+          {
+            "box": {
+              "y": 349
+            }
+          }
+        ]
+      },
+      "Erwachsene-mobile-response": {
+        "box": {
+          "y": 347,
+          "height": 150
+        },
+        "buttons": [
+          {
+            "box": {
+              "y": 373
+            }
+          }
+        ]
+      },
+      "Erwachsene-mobile-both": {
+        "box": {
+          "y": 311,
+          "height": 222
+        },
+        "buttons": [
+          {
+            "box": {
+              "y": 337
+            }
+          }
+        ]
+      }
+    },
+    "closeButtonPixelSha256": {
+      "Primar-mobile-presentation": "cbf126f593f040991035d37bcf18021b0fe11a281143ac2857742fe4112c7f17",
+      "Primar-mobile-response": "cbf126f593f040991035d37bcf18021b0fe11a281143ac2857742fe4112c7f17",
+      "Primar-mobile-both": "cbf126f593f040991035d37bcf18021b0fe11a281143ac2857742fe4112c7f17",
+      "Sekundar-mobile-presentation": "846dc99f885b2113c5817cacd050b5da4ccf541ded64f2c040969522d8e537d2",
+      "Sekundar-mobile-response": "846dc99f885b2113c5817cacd050b5da4ccf541ded64f2c040969522d8e537d2",
+      "Sekundar-mobile-both": "846dc99f885b2113c5817cacd050b5da4ccf541ded64f2c040969522d8e537d2",
+      "Erwachsene-mobile-presentation": "ab6e8e145792cf623e0fc0298b16213fc3aeeffc05e36cebf9058858c706b241",
+      "Erwachsene-mobile-response": "ab6e8e145792cf623e0fc0298b16213fc3aeeffc05e36cebf9058858c706b241",
+      "Erwachsene-mobile-both": "ab6e8e145792cf623e0fc0298b16213fc3aeeffc05e36cebf9058858c706b241"
+    }
+  }
+}

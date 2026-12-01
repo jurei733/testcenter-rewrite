@@ -52,6 +52,27 @@ test("the macOS Player exit profile binds all pinned Source visual measurements"
   assert.equal(Object.keys(measurements).length, mac.referenceMeasurementsCount);
   assert.equal(createHash("sha256").update(JSON.stringify(measurements)).digest("hex"), mac.referenceMeasurementsSha256);
 });
+test("the macOS exit-completeness profile preserves the measured Source dialog and close button", async () => {
+  const name = "original-exit-completeness";
+  const mac = await read("original-macos-arm64-exit-completeness");
+  assert.deepEqual(mac.source, source);
+  assert.deepEqual([mac.platform, mac.architecture, mac.nodeVersion, mac.browserVersion, mac.browserPackage, mac.browserMode],
+    ["darwin", "arm64", "22.23.4", "147.0.7727.15", "1.59.1", "headless"]);
+  for (const sha of [mac.provenance.sourceBuildManifestSha256, ...Object.values(mac.provenance.capturedSourceSha256)]) {
+    assert.match(sha, /^[a-f0-9]{64}$/);
+  }
+  const linux = overlayOriginalVisuals(await read(name), profile.fixtures[name]);
+  const { information, closeButtonPixelSha256 } = overlayOriginalVisuals(linux, mac.visualOverrides);
+  assert.equal(Object.keys(information).length, 19);
+  assert.equal(Object.keys(information).length, mac.referenceCaseCount);
+  const mobile = Object.keys(mac.visualOverrides.information);
+  assert.equal(mobile.length, 9);
+  assert.deepEqual(mobile.sort(), Object.keys(information).filter(key => key.includes("-mobile-")).sort());
+  for (const key of mobile) assert.ok(information[key].buttons[0].box.x >= 390);
+  assert.ok(Object.keys(mac.visualOverrides.closeButtonPixelSha256).every(key => mobile.includes(key)));
+  assert.equal(createHash("sha256").update(JSON.stringify(information)).digest("hex"), mac.referenceInformationSha256);
+  assert.equal(createHash("sha256").update(JSON.stringify(closeButtonPixelSha256)).digest("hex"), mac.referenceCloseButtonPixelsSha256);
+});
 test("the macOS headless Systemcheck capture qualifies only the small-toolbar logo", async () => {
   const base = await read("original-system-check-welcome");
   const mac = await read("original-macos-arm64-system-check-welcome");
