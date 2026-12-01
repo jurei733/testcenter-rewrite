@@ -9,10 +9,17 @@ import {join, resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {readNativeSmokeResponse, stopNativeSmokeServer} from './native-monitor-smoke-io.mjs';
 import {createServerRequestFailureGate} from './server-request-failure-gate.mjs';
+import {waitForFiniteDocumentAnimations} from './finite-animation-ready.mjs';
 
-const reportMode = process.argv[2] === '--workspace-reports';
-assert.deepEqual(process.argv.slice(2), reportMode ? ['--workspace-reports'] : []);
-const checkName = reportMode ? 'native-monitor-review-reports' : 'native-monitor-detail-review';
+const mode = process.argv[2] ?? '--monitor-detail';
+const checkName = new Map([
+  ['--monitor-detail', 'native-monitor-detail-review'],
+  ['--workspace-reports', 'native-monitor-review-reports'],
+  ['--unit-detail', 'native-unit-detail-review']
+]).get(mode);
+assert.ok(checkName && process.argv.length <= 3);
+const reportMode = mode === '--workspace-reports';
+const unitMode = mode === '--unit-detail';
 const runtime = resolve(process.env.UI_SMOKE_FRONTEND_ROOT || '.');
 await access(join(runtime, 'dist/apps/web/browser/index.html'));
 const require = createRequire(join(runtime, 'package.json'));
@@ -40,6 +47,12 @@ const otherBooklet = 'OWNED.OTHER';
 const unit = 'OWNED.UNIT';
 const alias = 'OWNED.SELECTED';
 const responseType = 'owned-monitor-review@1';
+const firstResponseType = 'owned-unit-detail-text@1';
+const pendingName = 'review-unit-pending';
+const formatSelector = unitMode
+  ? '<label>Antwortformat<select><option value="' + responseType + '">Standardformat</option>' +
+    '<option value="' + firstResponseType + '">Textformat</option></select></label>'
+  : '';
 const answer = 'Eigene Antwort Ω mit Leerraum  ';
 const originalRevision = 'eedae41840cbe90e5547c0211da818bdf620f5aa';
 const checks = [];
@@ -64,20 +77,23 @@ const playerMetadata = JSON.stringify({
 });
 const playerHtml = `<!doctype html><meta charset="utf-8">
 <script type="application/ld+json">${playerMetadata}</script>
-<label>Eigene Antwort<input disabled></label>
+<label>Eigene Antwort<input disabled></label>${formatSelector}
 <script>
   const input = document.querySelector('input');
+  const format = document.querySelector('select');
   let sessionId;
   addEventListener('message', event => {
     if (event.source !== parent || event.data?.type !== 'vopStartCommand') return;
     sessionId = event.data.sessionId;
     input.value = event.data.unitState?.dataParts?.answer || '';
+    window.ownedOpaqueLease = typeof sessionId === 'string' && sessionId.length > 10 &&
+      ![${JSON.stringify(unit)}, ${JSON.stringify(alias)}].includes(sessionId);
     input.disabled = false;
   });
   input.addEventListener('input', event => {
     window.ownedTrustedInput = event.isTrusted;
     parent.postMessage({type:'vopStateChangedNotification', sessionId, unitState:{
-      dataParts:{answer:input.value}, unitStateDataType:${JSON.stringify(responseType)},
+      dataParts:{answer:input.value}, unitStateDataType:format?.value ?? ${JSON.stringify(responseType)},
       presentationProgress:'complete', responseProgress:'complete'
     }}, '*');
   });
@@ -110,6 +126,7 @@ async function seed() {
         '" label="Ausgewählte Aufgabe"/></Units>'));
       await upload('other-booklet.xml', xml('Booklet', 'testcenter-booklet-xml/18.0', '<Metadata><Id>' + otherBooklet + '</Id>' +
         '<Label>Anderes Testheft</Label></Metadata><Units><Unit id="' + unit + '" label="Andere Aufgabe"/></Units>'));
+      if (unitMode && tenantKey === 'owned-review') roster.push([pendingName, 'run-trial']);
       const peerRoster = reportMode && tenantKey === 'owned-review'
         ? '<Group id="' + peerGroup + '" label="' + peerGroupLabel + '">' + loginXml('review-report-peer', 'run-trial') + '</Group>'
         : '';
@@ -190,10 +207,18 @@ async function nextTask(actor) {
   await actor.input.waitFor();
 }
 
+async function openComments(page) {
+  await page.locator('[data-cy=send-comments]').click();
+  const panel = page.locator('mat-sidenav.mat-drawer-opened tc-review-panel');
+  await panel.waitFor();
+  await page.waitForFunction(() => !document.querySelector('mat-sidenav.mat-drawer-animating'));
+  await waitForFiniteDocumentAnimations(page);
+  return panel;
+}
+
 async function leaveUnitComment(actor, path, message) {
   const {page} = actor;
-  await page.locator('[data-cy=send-comments]').click();
-  const panel = page.locator('tc-review-panel');
+  const panel = await openComments(page);
   await panel.locator('[data-cy=comment-diag-currentUnit] input').check();
   await panel.locator('[data-cy=comment-diag-comment]').fill(message);
   await panel.locator('[data-cy=comment-diag-priority1] input').check();
@@ -209,13 +234,17 @@ async function leaveUnitComment(actor, path, message) {
   const rows = JSON.parse(await nativeRequest('GET', path + '/reviews', 200, actor.token));
   assert.equal(rows.length, 1);
   assert.deepEqual([rows[0].entry, rows[0].categories, rows[0].originalUnitId], [message, 'content', unit]);
+  await panel.waitFor({state: 'detached'});
 }
 
-async function saveSelectedAnswer(actor, answer) {
-  await nextTask(actor);
-  const ownerTest = '/test/' + actor.id;
-  const firstPath = ownerTest + '/unit/' + unit;
-  const selectedPath = ownerTest + '/unit/' + alias;
+async function readUnitAnswer(actor, selectedUnit) {
+  const path = '/test/' + actor.id + '/unit/' + unit + '/alias/' + selectedUnit;
+  const {dataParts, unitResponseType} = JSON.parse(await nativeRequest('GET', path, 200, actor.token));
+  return {dataParts, unitResponseType};
+}
+
+async function saveUnitAnswer(actor, selectedUnit, answer, expectedType) {
+  const selectedPath = '/test/' + actor.id + '/unit/' + selectedUnit;
   const responseSaved = observed(actor.page, 'PUT', selectedPath + '/response');
   await actor.input.fill(answer);
   assert.equal(await actor.input.evaluate(() => window.ownedTrustedInput), true);
@@ -224,16 +253,19 @@ async function saveSelectedAnswer(actor, answer) {
   assert.equal(await saved.request().headerValue('authtoken'), actor.token);
   const answerBody = saved.request().postDataJSON();
   assert.ok(Number.isSafeInteger(answerBody.timeStamp));
-  assert.deepEqual(answerBody, {timeStamp: answerBody.timeStamp, dataParts: {answer}, originalUnitId: unit, responseType});
-  const readSelected = async () => {
-    const {dataParts, unitResponseType} = JSON.parse(await nativeRequest('GET', firstPath + '/alias/' + alias, 200, actor.token));
-    return {dataParts, unitResponseType};
-  };
-  const retained = await readSelected();
-  assert.deepEqual(retained.dataParts, {answer});
-  assert.equal(retained.unitResponseType, responseType);
+  assert.deepEqual(answerBody, {timeStamp: answerBody.timeStamp, dataParts: {answer}, originalUnitId: unit, responseType: expectedType});
+  const retained = await readUnitAnswer(actor, selectedUnit);
+  assert.deepEqual(retained, {dataParts: {answer}, unitResponseType: expectedType});
+  return {selectedPath, answerBody, retained};
+}
+
+async function saveSelectedAnswer(actor, answer) {
+  await nextTask(actor);
+  const ownerTest = '/test/' + actor.id;
+  const firstPath = ownerTest + '/unit/' + unit;
+  const saved = await saveUnitAnswer(actor, alias, answer, responseType);
   assert.equal(JSON.parse(await nativeRequest('GET', firstPath, 200, actor.token)).dataParts.answer, undefined);
-  return {ownerTest, firstPath, selectedPath, answerBody, readSelected, retained};
+  return {...saved, ownerTest, firstPath, readSelected: () => readUnitAnswer(actor, alias)};
 }
 
 async function exerciseDetail() {
@@ -495,6 +527,113 @@ async function exerciseWorkspaceReports() {
   mark('report-json-keeps-exact-typed-answer-review-and-group-identities-with-read-only-scope');
 }
 
+async function exerciseUnitDetail() {
+  const groupPath = '/monitor/group/' + encodeURIComponent(groupName) + '/test-sessions';
+  const monitor = await signIn('review-group');
+  const firstPacket = observed(monitor.page, 'GET', groupPath);
+  await monitor.page.getByRole('button', {name: 'Gruppen-Monitor Starten', exact: true}).click();
+  const start = await firstPacket;
+  assert.equal(start.status(), 200);
+  assert.equal(await start.request().headerValue('authtoken'), monitor.token);
+  const pendingRows = rows => rows.filter(row => row.personLabel === pendingName);
+  const pending = pendingRows(await start.json());
+  assert.deepEqual(pending.map(row => row.bookletName).sort(), [otherBooklet, booklet]);
+  for (const row of pending) {
+    assert.deepEqual(row.testState, {status: 'pending'});
+    assert.deepEqual(row.unitState, {});
+    assert.equal(row.unitName, undefined);
+    await monitor.page.locator('tc-test-session[data-test-id="' + row.testId + '"]').waitFor();
+  }
+  mark('owned-roster-peer-appears-as-two-unopened-booklets-without-a-unit');
+
+  const owner = await openTest(await signIn('review-owner'));
+  const page = currentPage = owner.page;
+  const assertPlayer = async (target, value) => {
+    const title = target === unit ? 'Erste Aufgabe' : 'Ausgewählte Aufgabe';
+    const activeInput = page.frameLocator('iframe[title="' + title + '"]').locator('input:enabled');
+    await activeInput.waitFor();
+    assert.equal(await activeInput.inputValue(), value);
+    assert.equal(await activeInput.evaluate(() => window.ownedOpaqueLease), true);
+  };
+  const firstAnswer = 'Erste Antwort Ä';
+  const firstComment = 'Erster Aufgabenkommentar Ä';
+  const selectedComment = 'Kommentar für den zweiten Alias Ω';
+  await assertPlayer(unit, '');
+  await page.frameLocator('iframe').getByLabel('Antwortformat').selectOption({value: firstResponseType});
+  const first = await saveUnitAnswer(owner, unit, firstAnswer, firstResponseType);
+  await leaveUnitComment(owner, first.selectedPath, firstComment);
+  await nextTask(owner);
+  await assertPlayer(alias, '');
+  const selected = await saveUnitAnswer(owner, alias, answer, responseType);
+  await leaveUnitComment(owner, selected.selectedPath, selectedComment);
+  assert.deepEqual(await readUnitAnswer(owner, unit), first.retained);
+  assert.deepEqual(await readUnitAnswer(owner, alias), selected.retained);
+  mark('one-original-unit-keeps-two-distinct-native-alias-answers-types-and-comments');
+
+  // Native Review reloads the list for the current Unit. Keep the two stored
+  // comments present while revisiting their aliases through the real Player.
+  const showOwnList = async (target, present, absent) => {
+    const reply = observed(page, 'GET', '/test/' + owner.id + '/unit/' + target + '/reviews');
+    const panel = await openComments(page);
+    const list = panel.getByRole('heading', {name: 'Kommentarübersicht', exact: true});
+    if (!await list.isVisible()) await panel.locator('[data-cy=comment-toolbar-show-list]').click();
+    await list.waitFor();
+    const response = await reply;
+    assert.equal(response.status(), 200);
+    assert.equal(await response.request().headerValue('authtoken'), owner.token);
+    assert.deepEqual((await response.json()).map(row => row.entry), [present]);
+    await panel.getByText(present, {exact: true}).waitFor();
+    assert.equal(await panel.getByText(absent, {exact: true}).count(), 0);
+  };
+  // A fresh controller can prefetch a preceding Unit during initialization.
+  // Observe both real reads across reload and navigation.
+  const unitReadPaths = [];
+  evidence.unitReadPaths = unitReadPaths;
+  page.on('request', request => {
+    const path = new URL(request.url()).pathname;
+    if (request.method() === 'GET' && path.startsWith('/test/' + owner.id + '/unit/') && path.includes('/alias/')) {
+      unitReadPaths.push(path);
+    }
+  });
+  const firstRead = observed(page, 'GET', '/test/' + owner.id + '/unit/' + unit + '/alias/' + unit);
+  const selectedRead = observed(page, 'GET', '/test/' + owner.id + '/unit/' + unit + '/alias/' + alias);
+  await page.reload({waitUntil: 'domcontentloaded'});
+  const selectedReply = await selectedRead;
+  assert.equal(selectedReply.status(), 200);
+  assert.equal(await selectedReply.request().headerValue('authtoken'), owner.token);
+  assert.equal((await selectedReply.json()).unitResponseType, responseType);
+  assert.ok(new URL(page.url()).pathname.endsWith('/native-test/' + owner.id + '/u/2'));
+  await assertPlayer(alias, answer);
+  await showOwnList(alias, selectedComment, firstComment);
+  await page.screenshot({path: join(output, 'selected-unit-review-after-reload.png')});
+
+  await page.locator('[data-cy=unit-navigation-backward]').click();
+  await page.waitForURL(url => url.pathname.endsWith('/native-test/' + owner.id + '/u/1'));
+  const firstReply = await firstRead;
+  assert.equal(firstReply.status(), 200);
+  assert.equal(await firstReply.request().headerValue('authtoken'), owner.token);
+  assert.equal((await firstReply.json()).unitResponseType, firstResponseType);
+  await page.locator('mat-sidenav.mat-drawer-opened').waitFor({state: 'detached'});
+  await assertPlayer(unit, firstAnswer);
+  await showOwnList(unit, firstComment, selectedComment);
+  await page.screenshot({path: join(output, 'first-unit-review-after-navigation.png')});
+  mark('reloading-and-switching-units-restores-only-the-selected-answer-and-review-list');
+
+  for (const path of [first.selectedPath, selected.selectedPath]) {
+    await nativeRequest('GET', path, 403, monitor.token);
+    await nativeRequest('GET', path + '/reviews', 403, monitor.token);
+  }
+  const after = JSON.parse(await nativeRequest('GET', groupPath, 200, monitor.token));
+  const owned = after.find(row => String(row.testId) === owner.id);
+  assert.ok(owned);
+  assert.doesNotMatch(JSON.stringify(owned), /Erste Antwort Ä|Eigene Antwort Ω|Aufgabenkommentar Ä/u);
+  const byId = rows => rows.sort((a, b) => String(a.testId).localeCompare(String(b.testId)));
+  assert.deepEqual(byId(pendingRows(after)), byId(pending));
+  evidence.unitSelection = {testNumber: owner.id, originalUnitId: unit, aliases: [unit, alias],
+    responseTypes: [firstResponseType, responseType], pendingTestNumbers: pending.map(row => String(row.testId))};
+  mark('monitor-status-does-not-expose-owner-unit-data-or-change-pending-peer-state');
+}
+
 try {
   await mkdir(output, {recursive: true});
   await seed();
@@ -525,6 +664,7 @@ try {
     headless: process.env.CI === 'true' && process.env.UI_SMOKE_HEADFUL !== 'true'});
 
   if (reportMode) await exerciseWorkspaceReports();
+  else if (unitMode) await exerciseUnitDetail();
   else await exerciseDetail();
   assert.deepEqual(errors, []);
   requestGate.assertHealthy();
