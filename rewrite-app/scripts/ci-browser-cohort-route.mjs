@@ -5,7 +5,7 @@ import {join,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {canonicalNativeInventory} from './ci-browser-inventory-preflight.mjs';
 import {expectedBrowserArtifact,parseInventory} from './ci-browser-system.mjs';
-import {chooseCohortCertificate,cohortDigest,loadCohortCertificates,readCohortBindings,
+import {chooseCohortCertificate,cohortDigest,findCohortCertificate,loadCohortCertificates,readCohortBindings,
   validateCohortCertificate,validateCohortRegistry,certifiedBrowserPolicy} from './ci-browser-cohort-certificates.mjs';
 
 const hash=value=>typeof value==='string'&&value.length===64&&/^[a-f0-9]{64}$/.test(value);
@@ -17,9 +17,8 @@ export function chooseBrowserInstallRoute({format='2',producerAttempt,producerIm
   if(cohortDigest(before)===producerBeforeSha256)return {route:'same-run',producerAttempt};
   assert.ok(format==='3'&&allowCertified===true,'Browser system initial dpkg inventory mismatch before dependency installation');
   validateCohortRegistry({version:1,records},bindings);
-  const producer=records.find(record=>record.id===producerImageVersion&&record.nativeOracle.runtimeMaterial.materialSha256===producerMaterialSha256);
-  assert.ok(producer,'Producer runtime has no independently qualified matching certificate');
-  assert.equal(cohortDigest(producer.nativeOracle.beforeInventory),producerBeforeSha256,'Producer initial inventory does not match its qualified native oracle');
+  const producer=findCohortCertificate(records,producerImageVersion,producerBeforeSha256);
+  assert.equal(producer.nativeOracle.runtimeMaterial.materialSha256,producerMaterialSha256,'Producer runtime does not match its qualified native oracle');
   validateCohortCertificate(producer,{bindings});
   const certificate=chooseCohortCertificate(records,consumerContext,before,bindings),policy=certifiedBrowserPolicy(certificate);
   return {route:'certified',producerAttempt:consumerContext.runAttempt,certificateId:certificate.id,certificateSha256:policy.certificateSha256};

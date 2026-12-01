@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import {fileURLToPath} from 'node:url';
 import test from 'node:test';
 import {chooseBrowserInstallRoute} from './ci-browser-cohort-route.mjs';
-import {cohortDigest,readCohortBindings,certifiedBrowserPolicy} from './ci-browser-cohort-certificates.mjs';
-import {qualifiedNativeCohortFixture} from './qualified-native-cohort-fixture.mjs';
+import {cohortDigest,readCohortBindings,certifiedBrowserPolicy,certifiedBrowserSelection} from './ci-browser-cohort-certificates.mjs';
+import {qualifiedNativeCohortFixture,syntheticSameImageCohortFixture} from './qualified-native-cohort-fixture.mjs';
 const {registry,bindings}=await qualifiedNativeCohortFixture(),records=registry.records;
 const currentBindings=await readCohortBindings(fileURLToPath(new URL('../',import.meta.url)),{nodeVersion:'v22.23.4'});
 const inputs=(consumer=0,producer=0)=>({format:'3',producerAttempt:'1',producerImageVersion:records[producer].id,
@@ -51,4 +51,24 @@ test('malformed metadata, injected payloads and impossible rerun attempts reject
   for(const changed of [{format:'3;echo owned'},{producerAttempt:'4'},{producerAttempt:'0'},
     {producerBeforeSha256:'$(echo owned)'},{producerBeforeSha256:'a'.repeat(64)+'\n'},
     {producerImageVersion:'x\n'},{producerMaterialSha256:undefined}])assert.throws(()=>chooseBrowserInstallRoute({...inputs(),...changed}));
+});
+
+
+test('same-image producer and consumer select their own exact inventory even when final material matches',async()=>{
+  const fixture=await syntheticSameImageCohortFixture(),records=fixture.registry.records;
+  for(const [consumer,producer]of [[0,1],[1,0]]){
+    const current=records[consumer],prior=records[producer],oracle=prior.nativeOracle;
+    const context={...current.nativeOracle.context,runAttempt:'3'};
+    const args={...inputs(),records,bindings:fixture.bindings,consumerContext:context,
+      before:current.nativeOracle.beforeInventory,producerImageVersion:oracle.context.imageVersion,
+      producerBeforeSha256:cohortDigest(oracle.beforeInventory),producerMaterialSha256:oracle.runtimeMaterial.materialSha256};
+    const expected=certifiedBrowserPolicy(current);
+    const selection=chooseBrowserInstallRoute(args);
+    assert.deepEqual(selection,{route:'certified',producerAttempt:'3',certificateId:current.id,certificateSha256:expected.certificateSha256});
+    assert.equal(certifiedBrowserSelection(current,context,selection).certificate,current);
+    assert.throws(()=>certifiedBrowserSelection(prior,context,selection),/selection changed/);
+    assert.throws(()=>chooseBrowserInstallRoute({...args,before:fixture.unknownInventory}),/No unique/);
+    assert.throws(()=>chooseBrowserInstallRoute({...args,producerBeforeSha256:cohortDigest(fixture.unknownInventory)}),/No unique/);
+    assert.throws(()=>chooseBrowserInstallRoute({...args,producerMaterialSha256:'c'.repeat(64)}),/Producer runtime/);
+  }
 });
