@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
-import {mkdtemp,mkdir,readFile,readdir} from 'node:fs/promises';
+import {mkdtemp,mkdir,readFile,readdir,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -9,22 +9,28 @@ import {raceWithSmokeDeadline} from './smoke-deadline.mjs';
 import {waitForMaterialDialog} from './material-dialog-ready.mjs';
 import {waitForFiniteDocumentAnimations} from './finite-animation-ready.mjs';
 import {captureStableViewport} from './stable-viewport-capture.mjs';
+import {stopNativeSmokeServer} from './native-monitor-smoke-io.mjs';
+import {createSmokeRouteFailureGate} from './smoke-route-failure-gate.mjs';
 
 const scratch=await mkdtemp(join(tmpdir(),'owned-native-reports-'));
-const artifacts=process.env.UI_SMOKE_ARTIFACT_DIR?resolve(process.env.UI_SMOKE_ARTIFACT_DIR,'original-system-check-reports'):scratch;
+const artifacts=process.env.UI_SMOKE_ARTIFACT_DIR?resolve(process.env.UI_SMOKE_ARTIFACT_DIR,'original-system-check-reports'):
+ await mkdtemp(join(tmpdir(),'original-system-check-reports-results-'));
 await mkdir(artifacts,{recursive:true});console.log('owned_artifacts='+artifacts);
 const frontendRoot=resolve(process.env.UI_SMOKE_FRONTEND_ROOT||'.');
 const module=pathToFileURL(resolve('apps/api/dist/apps/api/src/index.js')).href;
+const ownership=new URL('./native-monitor-smoke-io.mjs',import.meta.url).href;
 const server=spawn(process.execPath,['--input-type=module','-e',`
  import{createProductionApiServer}from ${JSON.stringify(module)};
- const server=await createProductionApiServer();server.listen(0,'127.0.0.1',()=>process.send({port:server.address().port}));
- process.once('SIGTERM',()=>server.close(()=>process.exit(0)));
+ import{bindNativeSmokeServerOwner}from ${JSON.stringify(ownership)};
+ const server=await createProductionApiServer();bindNativeSmokeServerOwner(server);
+ server.listen(0,'127.0.0.1',()=>process.send({port:server.address().port}));
 `],{cwd:frontendRoot,stdio:['ignore','ignore','inherit','ipc'],env:{...process.env,FIRST_SLICE_STORE:'sqlite',
  FIRST_SLICE_SQLITE_FILE:join(scratch,'owned.sqlite'),FIRST_SLICE_BOOTSTRAP_DEMO:'true',FIRST_SLICE_OPERATOR_AUTH_REQUIRED:'true',
  FIRST_SLICE_PROOF_OF_WORK_SCOPES:'',FIRST_SLICE_XML_SCHEMA_PROFILE:'original-19',FIRST_SLICE_XML_SCHEMA_DOWNLOAD:'false',
  FIRST_SLICE_XML_SCHEMA_CACHE:resolve(process.env.FIRST_SLICE_XML_SCHEMA_CACHE||'.data/original-xml-schemas')}});
-const closed=new Promise(done=>server.once('close',done));let browser,base,token,page;
+let browser,base,token,page;
 const key='owned-native-reports',scope='/api/v1/tenants/demo-tenant/workspaces/'+key;
+const label='Eigene Berichte Ω',emptyLabel='Leere Berichte';
 const api=async(path,body,method=body===undefined?'GET':'POST',status=200,credential=token)=>{
  const response=await fetch(base+path,{method,headers:{...(credential?{authorization:'Bearer '+credential}:{}),
   ...(body===undefined?{}:{'content-type':'application/json'})},...(body===undefined?{}:{body:JSON.stringify(body)}),signal:AbortSignal.timeout(15000)});
@@ -32,32 +38,81 @@ const api=async(path,body,method=body===undefined?'GET':'POST',status=200,creden
  assert.equal(response.status,status,method+' '+path+': '+(Buffer.isBuffer(value)?'binary':JSON.stringify(value)));return value;
 };
 const surface=page=>page.locator('#originalSystemCheckReports[aria-busy="false"]');
+const responseFor=(page,method,endpoint)=>{
+ const pending=page.waitForResponse(response=>response.request().method()===method && new URL(response.url()).pathname===endpoint);
+ void pending.catch(()=>{});
+ return pending;
+};
+const reportPaths=number=>({number,overview:'/workspace/'+number+'/sys-check/reports/overview',
+ download:'/workspace/'+number+'/report/sys-check',delete:'/workspace/'+number+'/sys-check/reports'});
+const selectedIds=['CHECK.A','CHECK.B'];
+const queryFor=ids=>new URLSearchParams({dataIds:ids.join(','),useNewVersion:'false'});
+async function nativeResponse(path,auth,{method='GET',accept='application/json',body}={}){
+ return fetch(base+path,{method,signal:AbortSignal.timeout(15000),headers:{AuthToken:auth,Accept:accept,
+  ...(body===undefined?{}:{'content-type':'application/json'})},...(body===undefined?{}:{body:JSON.stringify(body)})});
+}
+async function downloadSelected(page,paths,auth,ids,destination){
+ const requested=responseFor(page,'GET',paths.download),received=page.waitForEvent('download');
+ void received.catch(()=>{});
+ await page.locator('[data-cy="download-button"]').click();
+ const [reply,download]=await Promise.all([requested,received]);
+ assert.equal(reply.status(),200);
+ assert.equal(await reply.request().headerValue('AuthToken'),auth);
+ assert.equal(await reply.request().headerValue('Accept'),'text/csv');
+ assert.equal(await reply.headerValue('content-type'),'text/csv;charset=UTF-8');
+ const query=new URL(reply.url()).searchParams;
+ assert.deepEqual([...query.keys()],['dataIds','useNewVersion']);
+ assert.equal(query.get('useNewVersion'),'false');
+ assert.deepEqual(query.get('dataIds').split(',').sort(),ids.toSorted());
+ assert.equal(download.suggestedFilename(),'iqb-testcenter-syscheckreports.csv');
+ await download.saveAs(destination);
+ const bytes=await readFile(destination);
+ // Compare the delivered file with a second authorized native GET. The
+ // browser can discard the inspected response body after the Blob download.
+ const native=await nativeResponse(paths.download+'?'+queryFor(ids),auth,{accept:'text/csv'});
+ assert.equal(native.status,200);
+ assert.deepEqual(bytes,Buffer.from(await native.arrayBuffer()));
+ return bytes;
+}
 async function chooseTab(page,label){
  const direction=label==='Dateien'?'before':'after';
  const pagination=page.locator('.mat-mdc-tab-header-pagination-'+direction+':not(.mat-mdc-tab-header-pagination-disabled)');
  if(await pagination.isVisible())await pagination.click();
  await page.locator('[data-cy="'+label+'"]').click();
 }
-async function open(context,username='owned-reports-writer',workspace=key){
- const page=await context.newPage();await page.goto(base+'/app/ops?ui=original',{waitUntil:'domcontentloaded'});
- await page.locator('#adminUsername').fill(username);await page.locator('#adminPassword').fill('Changed-native-reports-9!');await page.locator('#adminSignInButton').click();
+async function open(context,username='owned-reports-writer'){
+ const page=await context.newPage();page.setDefaultTimeout(15000);
+ await page.goto(base+'/app/ops?ui=original',{waitUntil:'domcontentloaded'});
+ const auth=responseFor(page,'POST','/api/v1/admin/auth/sign-in');
+ await page.locator('#adminUsername').fill(username);await page.locator('#adminPassword').fill('Changed-native-reports-9!');
+ await page.locator('#adminSignInButton').click();
+ const signed=await auth;assert.equal(signed.status(),200);
  await page.waitForURL(url=>url.pathname==='/app/operator-start');
- return visitWorkspace(page,workspace);
+ return {page,auth:(await signed.json()).sessionToken};
 }
-async function visitWorkspace(page,workspace){
- await page.goto(base+'/app/workspace?ui=original',{waitUntil:'domcontentloaded'});
- await page.locator('#tenantKey').fill('demo-tenant');await page.locator('#tenantKey').dispatchEvent('change');
- await page.locator('#workspaceKey').fill(workspace);await page.locator('#workspaceKey').dispatchEvent('change');
- await page.locator('[data-view-nav="content"]').click();await page.locator('#originalWorkspaceFiles[aria-busy="false"]').waitFor();
- await chooseTab(page,'Systemcheck Berichte');await surface(page).waitFor();return page;
+async function visitWorkspace(page,workspaceLabel){
+ assert.equal(new URL(page.url()).pathname,'/app/operator-start');
+ await page.locator('[data-cy="workspace-card-'+workspaceLabel+'"] button').click();
+ await page.locator('#originalWorkspaceFiles[aria-busy="false"]').waitFor();
+ const route=/^\/app\/admin\/([1-9][0-9]*)\/files$/u.exec(new URL(page.url()).pathname);
+ assert.ok(route,'The Starter card must use the actual numeric native workspace.');
+ return reportPaths(route[1]);
+}
+async function openReports(page,paths,auth){
+ const response=responseFor(page,'GET',paths.overview);
+ await chooseTab(page,'Systemcheck Berichte');await surface(page).waitFor();
+ assert.equal(new URL(page.url()).pathname,'/app/admin/'+paths.number+'/syscheck');
+ const overview=await response;
+ assert.equal(overview.status(),200);assert.equal(await overview.request().headerValue('AuthToken'),auth);
+ return overview.json();
 }
 const select=async(page,label)=>page.locator('mat-row').filter({hasText:label}).locator('[data-cy="systemcheck-checkbox"] input').check();
 try{
  const port=await raceWithSmokeDeadline(new Promise((done,reject)=>{server.once('message',message=>done(message.port));server.once('error',reject);
   server.once('exit',()=>reject(Error('Owned native-reports API exited before readiness.')));}),20000,()=>{throw Error('Owned native-reports API did not start.');});
  base='http://127.0.0.1:'+port;token=(await api('/api/v1/admin/auth/sign-in',{username:'demo-admin',password:'demo-admin-password'})).sessionToken;
- await api('/api/v1/tenants/demo-tenant/workspaces',{workspaceKey:key,displayName:'Eigene Berichte Ω'},'POST',201);
- await api('/api/v1/tenants/demo-tenant/workspaces',{workspaceKey:key+'-empty',displayName:'Leere Berichte'},'POST',201);
+ await api('/api/v1/tenants/demo-tenant/workspaces',{workspaceKey:key,displayName:label},'POST',201);
+ await api('/api/v1/tenants/demo-tenant/workspaces',{workspaceKey:key+'-empty',displayName:emptyLabel},'POST',201);
  for(const [id,label]of [['CHECK.A','Alpha Ω'],['CHECK.B','Beta'],['CHECK.C','Gamma']]){
   const xml=`<SysCheck xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://w3id.org/iqb/spec/testcenter-syscheck-xml/18.0"><Metadata><Id>${id}</Id><Label>${label}</Label></Metadata><Config savekey="owned-native-reports-key" skipnetwork="true"/></SysCheck>`;
   const uploaded=await api(scope+'/files',{fileName:id+'.xml',mediaType:'application/xml',sourceDocument:xml},'POST',201);
@@ -78,15 +133,17 @@ try{
   const first=(await api('/api/v1/admin/auth/sign-in',{username,password:'Initial-native-reports-9!'})).sessionToken;
   await api('/api/v1/admin/auth/password',{password:'Changed-native-reports-9!'},'POST',200,first);
  }
- const expected=await api(scope+'/exports/system-check-reports.csv?checkId=CHECK.A&checkId=CHECK.B');
- assert.equal((expected.toString('utf8').match(/owned-title-/g)??[]).length,504);
+ let expected;
  browser=await chromium.launch({channel:process.env.UI_SMOKE_BROWSER_CHANNEL||undefined,headless:process.env.CI==='true' && process.env.UI_SMOKE_HEADFUL!=='true'});
  console.log('native_syscheck_reports_browser='+browser.version());
  for(const theme of ['Primar','Sekundar','Erwachsene'])for(const width of [1280,390]){
   await api('/api/v1/admin/original-interface/application-settings',{themeName:theme},'PATCH');
   const context=await browser.newContext({viewport:{width,height:844},locale:'de-DE',timezoneId:'Europe/Berlin'}),errors=[];
   try{
-   page=await open(context);page.on('pageerror',error=>errors.push(String(error)));
+   const signed=await open(context);page=signed.page;page.on('pageerror',error=>errors.push(String(error)));
+   const paths=await visitWorkspace(page,label);
+   const overview=await openReports(page,paths,signed.auth);
+   assert.deepEqual(overview.map(({id,count})=>[id,count]).sort(),[['CHECK.A',501],['CHECK.B',3],['CHECK.C',1]]);
    assert.equal(await page.locator('#originalWorkspaceFileHeader h1').textContent(),'Verwaltung "Eigene Berichte Ω" (RW)');
    assert.equal(await page.locator('#createSourcePackageButton,#originalWorkspaceFiles').count(),0);
    assert.equal(await surface(page).locator('mat-row').count(),3);
@@ -101,9 +158,20 @@ try{
    const measure=()=>page.evaluate(()=>({width:innerWidth,height:innerHeight,header:document.querySelector('#originalWorkspaceFileHeader').getBoundingClientRect().toJSON(),
     table:document.querySelector('#originalSystemCheckReports mat-table').getBoundingClientRect().toJSON(),scrollY}));
    await captureStableViewport(page,measure,join(artifacts,theme+'-'+width+'.png'));
-   const downloaded=page.waitForEvent('download');await page.locator('[data-cy="download-button"]').click();const download=await downloaded;
-   assert.equal(download.suggestedFilename(),'iqb-testcenter-syscheckreports.csv');const file=join(artifacts,theme+'-'+width+'.csv');
-   await download.saveAs(file);assert.deepEqual(await readFile(file),expected);
+   const bytes=await downloadSelected(page,paths,signed.auth,selectedIds,join(artifacts,theme+'-'+width+'.csv'));
+   if(!expected){
+    expected=bytes;
+    const csv=bytes.toString('utf8');
+    assert.ok(csv.startsWith('\uFEFF"Titel";"SysCheck-Id";"SysCheck";"Responses"'));
+    assert.deepEqual([...csv.matchAll(/"owned-title-(\d+)"/g)].map(([,id])=>Number(id)).sort((a,b)=>a-b),
+      Array.from({length:504},(_,index)=>index));
+    assert.match(csv,/Selected question/u);assert.match(csv,/exact selected answer/u);
+    assert.doesNotMatch(csv,/Private unselected column|CHECK\.C|owned-title-504/u);
+    const request=await nativeResponse(paths.download+'?'+queryFor(selectedIds),signed.auth);
+    assert.equal(request.status,200);
+    const reports=await request.json();assert.equal(reports.length,504);
+    assert.deepEqual(reports.find(report=>report.title==='owned-title-3').responses,{exact:'Ω\n";value'});
+   }else assert.deepEqual(bytes,expected);
    assert.equal(await page.locator('[data-cy="systemcheck-checkbox"] input:checked').count(),0);
    await select(page,'Beta');
    const deleteReports=page.locator('[data-cy="delete-systemcheck-reports"]');
@@ -118,49 +186,84 @@ try{
    assert.equal(await deleteReports.evaluate(button=>document.activeElement===button),true);
    assert.equal(await page.locator('[data-cy="systemcheck-checkbox"] input:checked').count(),1);
    await chooseTab(page,'Dateien');await page.locator('#originalWorkspaceFiles[aria-busy="false"]').waitFor();
-   await chooseTab(page,'Systemcheck Berichte');await surface(page).waitFor();
+   await openReports(page,paths,signed.auth);
    assert.equal(await page.locator('[data-cy="systemcheck-checkbox"] input:checked').count(),0,'Changing tabs destroys the old report selection.');
    await page.reload({waitUntil:'domcontentloaded'});await surface(page).waitFor();assert.equal(await page.locator('mat-row').count(),3);
    assert.deepEqual(errors,[]);console.log('native_syscheck_reports='+theme+'-'+width+':passed');
-  }catch(error){await page?.screenshot({path:join(artifacts,theme+'-'+width+'-failure.png'),fullPage:true});throw error;}
+  }catch(error){await page?.screenshot({path:join(artifacts,theme+'-'+width+'-failure.png'),fullPage:true}).catch(()=>{});throw error;}
   finally{await context.close();}
  }
- const readonly=await browser.newContext({viewport:{width:1280,height:844}});let release;
+ const readonly=await browser.newContext({viewport:{width:1280,height:844}}),routeFailures=createSmokeRouteFailureGate();
+ let release;
  try{
-  page=await open(readonly,'owned-reports-reader');await select(page,'Alpha Ω');await select(page,'Beta');
+  const signed=await open(readonly,'owned-reports-reader');page=signed.page;
+  const paths=await visitWorkspace(page,label);
+  await openReports(page,paths,signed.auth);await select(page,'Alpha Ω');await select(page,'Beta');
   assert.equal(await page.locator('[data-cy="delete-systemcheck-reports"]').isEnabled(),true);
   await page.screenshot({path:join(artifacts,'readonly-selected.png'),fullPage:true});
   const beforeReports=await api(scope+'/exports/system-check-reports.json'),beforeAudit=await api(scope+'/activity-events?limit=500');
-  const refused=page.waitForResponse(response=>response.url()===base+scope+'/system-check-reports' && response.request().method()==='DELETE');
+  const refused=responseFor(page,'DELETE',paths.delete);
   await page.locator('[data-cy="delete-systemcheck-reports"]').click();await waitForMaterialDialog(page);
   await page.locator('[data-cy="dialog-content"]').getByText('Es werden alle Berichte für diese 2 Systemchecks gelöscht. Fortsetzen?',{exact:true}).waitFor();
   await page.locator('[data-cy="dialog-confirm"]').click();const refusal=await refused;
-  assert.equal(refusal.status(),403);await surface(page).waitFor();await page.locator('#originalSystemCheckReports [role="alert"]').waitFor();
+  assert.equal(refusal.status(),403);assert.equal(await refusal.request().headerValue('AuthToken'),signed.auth);
+  assert.deepEqual(refusal.request().postDataJSON().checkIds.sort(),selectedIds);
+  assert.match(await refusal.text(),/Access Denied: Role `RW`.*Only `RO` provided\./u);
+  const sessionError=page.getByRole('dialog',{name:'Sitzung nicht mehr gültig.'});
+  await sessionError.waitFor();await surface(page).waitFor();
+  assert.equal(await page.locator('#originalSystemCheckReports [role="alert"]').count(),0);
   assert.equal(await page.locator('mat-row').count(),3);assert.equal(await page.locator('[data-cy="systemcheck-checkbox"] input:checked').count(),2);
   assert.deepEqual(await api(scope+'/exports/system-check-reports.json'),beforeReports);
   assert.deepEqual(await api(scope+'/activity-events?limit=500'),beforeAudit);
   await page.screenshot({path:join(artifacts,'readonly-refused.png'),fullPage:true});
-  const downloaded=page.waitForEvent('download');await page.locator('[data-cy="download-button"]').click();const download=await downloaded;
-  const file=join(artifacts,'readonly.csv');await download.saveAs(file);assert.deepEqual(await readFile(file),expected);
-  const ro=(await api('/api/v1/admin/auth/sign-in',{username:'owned-reports-reader',password:'Changed-native-reports-9!'})).sessionToken;
-  await api(scope+'/system-check-reports',{checkIds:['CHECK.A'],confirmation:key},'DELETE',403,ro);
-  await select(page,'Alpha Ω');let started;const seen=new Promise(done=>{started=done;}),wait=new Promise(done=>{release=done;});let downloads=0;
-  page.on('download',()=>downloads++);const route=base+scope+'/exports/system-check-reports.csv?checkId=CHECK.A';
-  await readonly.route(route,async request=>{started();await wait;await request.continue();});
-  await page.locator('[data-cy="download-button"]').click();await raceWithSmokeDeadline(seen,10000,()=>{throw Error('Held report download did not start.');});
+  await sessionError.locator('[data-cy="close"]').click();
+  await page.waitForURL(url=>url.pathname==='/app/native-start/login');
+  const renewed=await open(readonly,'owned-reports-reader');page=renewed.page;
+  const renewedPaths=await visitWorkspace(page,label);assert.deepEqual(renewedPaths,paths);
+  await openReports(page,paths,renewed.auth);
+  await select(page,'Alpha Ω');await select(page,'Beta');
+  assert.deepEqual(await downloadSelected(page,paths,renewed.auth,selectedIds,join(artifacts,'readonly.csv')),expected);
+  const alsoDenied=await nativeResponse(paths.delete,renewed.auth,{method:'DELETE',body:{checkIds:['CHECK.A']}});
+  assert.equal(alsoDenied.status,403);await alsoDenied.text();
+  await select(page,'Alpha Ω');
+  const started=Promise.withResolvers(),wait=Promise.withResolvers();release=wait.resolve;
+  let downloads=0;page.on('download',()=>downloads++);
+  await readonly.route(url=>url.pathname===paths.download,routeFailures.wrap('held native report export',async route=>{
+    assert.equal(await route.request().headerValue('AuthToken'),renewed.auth);
+    assert.deepEqual(new URL(route.request().url()).searchParams,queryFor(['CHECK.A']));
+    started.resolve();await wait.promise;await route.continue();
+  }));
+  await page.locator('[data-cy="download-button"]').click();
+  await raceWithSmokeDeadline(started.promise,10000,()=>{throw Error('Held report download did not start.');});
   await page.locator('[data-cy="account-button"]').click();await page.locator('#globalAdminSignOutButton').click();
   await page.locator('#originalParticipantLogoutConfirmButton').click();await page.locator('#originalSystemCheckReports').waitFor({state:'detached'});
-  const rejected=page.waitForResponse(response=>response.url()===route);release();assert.equal((await rejected).status(),401);
+  const rejected=responseFor(page,'GET',paths.download);release();const reply=await rejected;
+  assert.equal(reply.status(),403);assert.equal(await reply.text(),'Invalid admin token.');
   assert.equal(downloads,0);console.log('native_syscheck_reports_readonly_and_held_logout=passed');
- }finally{release?.();await readonly.close();}
+ }catch(error){throw routeFailures.failure(error);}
+ finally{
+  release?.();routeFailures.beginCleanup();
+  try {await routeFailures.settle();routeFailures.assertHealthy();}
+  finally {await readonly.close();}
+ }
  const writer=await browser.newContext({viewport:{width:1280,height:844}});
  try{
-  page=await open(writer);await select(page,'Beta');const result=page.waitForResponse(response=>response.url()===base+scope+'/system-check-reports' && response.request().method()==='DELETE');
+  const signed=await open(writer);page=signed.page;
+  const paths=await visitWorkspace(page,label);await openReports(page,paths,signed.auth);
+  await select(page,'Beta');const result=responseFor(page,'DELETE',paths.delete);
   await page.locator('[data-cy="delete-systemcheck-reports"]').click();await waitForMaterialDialog(page);await page.locator('[data-cy="dialog-confirm"]').click();
-  const response=await result;assert.equal(response.status(),200);assert.equal((await response.json()).deletion.deletedCount,3);
+  const response=await result;assert.equal(response.status(),207);
+  assert.equal(await response.request().headerValue('AuthToken'),signed.auth);
+  assert.deepEqual(response.request().postDataJSON(),{checkIds:['CHECK.B']});
+  const report=await response.json();assert.deepEqual(report.deleted,['CHECK.B','CHECK.B','CHECK.B']);
+  assert.deepEqual(report.not_allowed,[]);
   await surface(page).waitFor();assert.equal(await page.locator('mat-row').count(),2);
   const stats=await api(scope+'/system-check-reports/statistics');assert.deepEqual(stats.items.map(row=>[row.checkId,row.reportCount]),[['CHECK.A',501],['CHECK.C',1]]);
-  page=await visitWorkspace(page,key+'-empty');assert.equal(await page.locator('mat-row').count(),0);
+  await page.locator('#originalWorkspaceFileHeader a:has([data-cy="logo"])').click();
+  await page.waitForURL(url=>url.pathname==='/app/operator-start');
+  const emptyPaths=await visitWorkspace(page,emptyLabel);assert.notEqual(emptyPaths.number,paths.number);
+  assert.deepEqual(await openReports(page,emptyPaths,signed.auth),[]);
+  assert.equal(await page.locator('mat-row').count(),0);
   assert.equal(await page.locator('[data-cy="download-button"]').isDisabled(),true);assert.equal(await page.locator('[data-cy="delete-systemcheck-reports"]').isDisabled(),true);
   console.log('native_syscheck_reports_real_selected_delete_and_empty=passed');
  }finally{await writer.close();}
@@ -172,20 +275,33 @@ try{
  assert.equal(bundles.length,1,'Native reports must stay in a separately identifiable deferred feature bundle.');
  const missing=await browser.newContext({serviceWorkers:'block',viewport:{width:1280,height:844}});
  try{
-  const route=base+'/app/'+bundles[0];let blocked=0;await missing.route(route,request=>{blocked++;return request.abort('failed');});
-  // Use the real sign-in and workspace controls, then navigate directly to the
-  // selected report tab without preloading its feature code.
-  page=await missing.newPage();await page.goto(base+'/app/ops?ui=original',{waitUntil:'domcontentloaded'});
-  await page.locator('#adminUsername').fill('owned-reports-writer');await page.locator('#adminPassword').fill('Changed-native-reports-9!');await page.locator('#adminSignInButton').click();await page.waitForURL(url=>url.pathname==='/app/operator-start');
-  await page.goto(base+'/app/workspace?ui=original',{waitUntil:'domcontentloaded'});await page.locator('#workspaceKey').fill(key);await page.locator('#workspaceKey').dispatchEvent('change');
-  await page.locator('[data-view-nav="content"]').click();await page.locator('#originalWorkspaceFiles[aria-busy="false"]').waitFor();await page.locator('[data-cy="Systemcheck Berichte"]').click();
-  await page.getByText('Die Berichtsverwaltung konnte nicht geladen werden.',{exact:true}).waitFor();assert.ok(blocked);
+  const route=base+'/app/'+bundles[0];let blocked=0;
+  await missing.route(route,request=>{blocked++;return request.abort('failed');});
+  const signed=await open(missing);page=signed.page;
+  const paths=await visitWorkspace(page,label);
+  const requests=[];page.on('request',request=>{
+   const path=new URL(request.url()).pathname;
+   if([paths.overview,paths.download,paths.delete].includes(path))requests.push(path);
+  });
+  await chooseTab(page,'Systemcheck Berichte');
+  const lazyError=page.getByRole('alert').getByText('Die Berichtsverwaltung konnte nicht geladen werden.',{exact:true});
+  await lazyError.waitFor();assert.ok(blocked);
+  assert.equal(new URL(page.url()).pathname,'/app/admin/'+paths.number+'/syscheck');
   assert.equal(await page.locator('#originalSystemCheckReports,#createSourcePackageButton').count(),0);
-  await missing.unroute(route);await page.getByRole('button',{name:'Erneut laden',exact:true}).click();await surface(page).waitFor();assert.equal(await page.locator('mat-row').count(),2);
+  assert.equal(await page.getByRole('dialog').count(),0);assert.deepEqual(requests,[]);
+  await missing.unroute(route);
+  const recovered=responseFor(page,'GET',paths.overview);
+  await page.getByRole('button',{name:'Erneut laden',exact:true}).click();await surface(page).waitFor();
+  const overview=await recovered;assert.equal(overview.status(),200);
+  assert.equal(await overview.request().headerValue('AuthToken'),signed.auth);
+  assert.equal(await page.locator('mat-row').count(),2);
+  assert.deepEqual(requests,[paths.overview]);
   console.log('native_syscheck_reports_missing_bundle_recovery=passed');
  }finally{await missing.close();}
 }finally{
- await browser?.close();if(server.exitCode===null && server.signalCode===null)server.kill('SIGTERM');
- await raceWithSmokeDeadline(closed,10000,()=>{server.kill('SIGKILL');throw Error('Owned native-reports API shutdown timed out.');});
- console.log('owned_native_reports_api_stopped=true');
+ try {await browser?.close();}
+ finally {
+  try {await stopNativeSmokeServer(server);console.log('owned_native_reports_api_stopped=true');}
+  finally {await rm(scratch,{recursive:true,force:true});}
+ }
 }
