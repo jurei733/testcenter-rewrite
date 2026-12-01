@@ -223,12 +223,24 @@ async function openComments(page) {
   return panel;
 }
 
-async function showCommentList(page) {
+async function showCommentList({page, token}, path) {
   const panel = await openComments(page);
   const list = panel.getByRole('heading', {name: 'Kommentarübersicht', exact: true});
-  if (!await list.isVisible()) await panel.locator('[data-cy=comment-toolbar-show-list]').click();
+  if (await list.isVisible()) await panel.locator('[data-cy=comment-toolbar-back-to]').click();
+  // The form already fetches comments on open. Observe the new request
+  // initiated by the overview so its reload cannot cancel the observed body.
+  const requested = page.waitForRequest(request =>
+    request.method() === 'GET' && new URL(request.url()).pathname === path);
+  void requested.catch(() => {});
+  await panel.locator('[data-cy=comment-toolbar-show-list]').click();
+  const request = await requested;
+  const response = await request.response();
+  assert.ok(response);
+  assert.equal(response.status(), 200);
+  assert.equal(await request.headerValue('authtoken'), token);
+  const rows = await response.json();
   await list.waitFor();
-  return panel;
+  return {panel, rows};
 }
 
 async function saveComment(actor, path, message, {wholeBooklet = false, category = 'content', priority = 1, reviewer} = {}) {
@@ -600,12 +612,8 @@ async function exerciseUnitDetail() {
   // Native Review reloads the list for the current Unit. Keep the two stored
   // comments present while revisiting their aliases through the real Player.
   const showOwnList = async (target, present, absent) => {
-    const reply = observed(page, 'GET', '/test/' + owner.id + '/unit/' + target + '/reviews');
-    const panel = await showCommentList(page);
-    const response = await reply;
-    assert.equal(response.status(), 200);
-    assert.equal(await response.request().headerValue('authtoken'), owner.token);
-    assert.deepEqual((await response.json()).map(row => row.entry), [present]);
+    const {panel, rows} = await showCommentList(owner, '/test/' + owner.id + '/unit/' + target + '/reviews');
+    assert.deepEqual(rows.map(row => row.entry), [present]);
     await panel.getByText(present, {exact: true}).waitFor();
     assert.equal(await panel.getByText(absent, {exact: true}).count(), 0);
   };
@@ -694,12 +702,7 @@ async function exerciseRunDetail() {
     assert.equal(await actor.input.evaluate(() => window.ownedOpaqueLease), true);
   };
   const bookletList = async (actor, expected) => {
-    const requested = observed(page, 'GET', '/test/' + actor.id + '/reviews');
-    const panel = await showCommentList(page);
-    const response = await requested;
-    assert.equal(response.status(), 200);
-    assert.equal(await response.request().headerValue('authtoken'), owner.token);
-    const rows = await response.json();
+    const {panel, rows} = await showCommentList(actor, '/test/' + actor.id + '/reviews');
     assert.deepEqual(rows.map(row => row.entry), expected);
     assert.equal(await panel.locator('[data-cy=comment-list-unit-comments]').count(), 0);
     const entries = panel.locator('[data-cy=comment-list-booklet-comments]');
