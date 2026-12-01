@@ -706,6 +706,8 @@ function extendsExplicitTestFiles(previous, current) {
 const nativeBrowserReplacements = new Map([
   ["UI_SMOKE_STOP_AFTER_STEP=generate-entry-links FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-json-roster.sqlite node ./scripts/smoke-ui.mjs",
     ["node ./scripts/smoke-native-json-roster.mjs"]],
+  ["UI_SMOKE_STOP_AFTER_STEP=admin-workspace-access-matrix UI_SMOKE_SKIP_OFFLINE_APP_SHELL=true FIRST_SLICE_OPERATOR_AUTH_REQUIRED=true FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-admin-workspace-access.sqlite node ./scripts/smoke-ui.mjs",
+    ["node ./scripts/smoke-native-admin-workspace-access.mjs"]],
   ["UI_SMOKE_STOP_AFTER_STEP=open-blocking-run-in-runtime FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-activation-blocking-runtime.sqlite node ./scripts/smoke-ui.mjs",
     ["node ./scripts/smoke-native-activation-blocking-runtime.mjs"]],
   ["UI_SMOKE_STOP_AFTER_STEP=activation-roster-warning-cards FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-activation-roster-warnings.sqlite node ./scripts/smoke-ui.mjs",
