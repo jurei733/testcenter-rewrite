@@ -9,6 +9,7 @@ export const cohortDigest=value=>createHash('sha256').update(value).digest('hex'
 const hash=value=>typeof value==='string'&&value.length===64&&/^[a-f0-9]{64}$/.test(value);
 const commit=value=>typeof value==='string'&&value.length===40&&/^[a-f0-9]{40}$/.test(value);
 const positive=value=>Number.isSafeInteger(value)&&value>0;
+const nativeCohortKey=(imageVersion,beforeSha256)=>imageVersion+'@'+beforeSha256;
 const exactKeys=(value,keys,label)=>{
   assert.ok(value&&Object.getPrototypeOf(value)===Object.prototype,label+' must be a plain record');
   assert.deepEqual(Object.keys(value).sort(),[...keys].sort(),'Unexpected '+label+' fields');
@@ -42,16 +43,20 @@ export function validateCohortCertificate(record,{bindings,context,before,requir
   assert.equal(cohortDigest(JSON.stringify(oracle)+'\n'),p.nativeOracleManifestSha256,'Native oracle bytes do not match qualified provenance');
   assert.equal(oracle.context.commit,p.wrapperCommit,'Native oracle qualification commit mismatch');
   assert.equal(oracle.context.runId,String(p.runId),'Native oracle qualification run mismatch');
-  assert.equal(record.id,oracle.context.imageVersion,'Native oracle cohort label mismatch');
+  const imageVersion=oracle.context.imageVersion,beforeSha256=cohortDigest(oracle.beforeInventory);
+  assert.ok(typeof imageVersion==='string'&&/^[A-Za-z0-9._-]{1,80}$/.test(imageVersion),'Invalid native oracle runner image');
+  // Existing measured records keep their bare image ID. Additional inventories
+  // for that image get an ID bound to their complete native inventory bytes.
+  assert.ok(record.id===imageVersion||record.id===nativeCohortKey(imageVersion,beforeSha256),'Native oracle cohort label mismatch');
   for(const key of ['lockSha256','nativeDepsSha256','collectorSha256','nodeVersionFileSha256','nodeNormalizerSha256'])assert.ok(hash(b[key]),'Invalid cohort binding digest');
   assert.equal(b.originalFrontendCommit,materialProfileSource.commit,'Native oracle Source revision mismatch');
   assert.equal(b.lockSha256,oracle.context.lockSha256);assert.equal(b.nativeDepsSha256,oracle.context.nativeDepsSha256);
   const profile=oracle.runtimeMaterial;
   validateManifest(oracle,oracle.context,oracle.beforeInventory,{format:3,collectorSha256:b.collectorSha256,materialSha256:profile?.materialSha256});
   const proof=p.independentPNGVerification;
-  assert.equal(proof.commit,p.wrapperCommit);assert.equal(proof.runId,String(p.runId));assert.equal(proof.imageVersion,record.id);
+  assert.equal(proof.commit,p.wrapperCommit);assert.equal(proof.runId,String(p.runId));assert.equal(proof.imageVersion,imageVersion);
   assert.equal(proof.node,profile.material.nodeVersion);assert.equal(proof.materialSha256,profile.materialSha256);
-  assert.equal(proof.beforeInventorySha256,cohortDigest(oracle.beforeInventory));
+  assert.equal(proof.beforeInventorySha256,beforeSha256);
   assert.equal(proof.afterInventorySha256,cohortDigest(oracle.afterInventory));
   assert.equal(proof.packages,oracle.packages.length);assert.equal(proof.files,profile.material.files.length);
   assert.equal(proof.visiblePixelHashes,8);assert.equal(proof.actualWhiteFrames,24);
@@ -84,9 +89,12 @@ const requireIdenticalSourceInputs=records=>{
 export function validateCohortRegistry(value,bindings){
   exactKeys(value,['version','records'],'cohort registry');assert.equal(value.version,1);
   assert.ok(Array.isArray(value.records)&&value.records.length>0&&value.records.length<=16,'Invalid native cohort registry size');
-  const ids=new Set();
+  const ids=new Set(),cohorts=new Set();
   for(const record of value.records){
-    validateCohortCertificate(record,{bindings});assert.ok(!ids.has(record.id),'Duplicate native cohort certificate');ids.add(record.id);
+    validateCohortCertificate(record,{bindings});
+    const oracle=record.nativeOracle,key=nativeCohortKey(oracle.context.imageVersion,cohortDigest(oracle.beforeInventory));
+    assert.ok(!ids.has(record.id),'Duplicate native cohort certificate');ids.add(record.id);
+    assert.ok(!cohorts.has(key),'Duplicate native cohort image and initial inventory');cohorts.add(key);
   }
   requireIdenticalSourceInputs(value.records);
   return value.records;
@@ -128,10 +136,16 @@ export async function loadCohortCertificates(root){
   return freeze(records);
 }
 
+export function findCohortCertificate(records,imageVersion,beforeSha256){
+  const matches=records.filter(({nativeOracle})=>nativeOracle.context.imageVersion===imageVersion&&
+    cohortDigest(nativeOracle.beforeInventory)===beforeSha256);
+  assert.equal(matches.length,1,'No unique independently qualified native cohort for runner image and initial inventory');
+  return matches[0];
+}
+
 export function chooseCohortCertificate(records,context,before,bindings,{requireRuntimeGraph=false}={}){
-  const matches=records.filter(record=>record.id===context.imageVersion);
-  assert.equal(matches.length,1,'No unique independently qualified native cohort');
-  return validateCohortCertificate(matches[0],{bindings,context,before,requireRuntimeGraph});
+  const certificate=findCohortCertificate(records,context.imageVersion,cohortDigest(before));
+  return validateCohortCertificate(certificate,{bindings,context,before,requireRuntimeGraph});
 }
 
 export function certifiedBrowserPolicy(certificate){

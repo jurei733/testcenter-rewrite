@@ -5,7 +5,7 @@ import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import test from 'node:test';
 import {canonicalMaterial} from './ci-browser-material-contract.mjs';
-import {qualifiedNativeCohortFixture,qualifiedLockCohortFixture,qualifiedNovemberCohortFixture} from './qualified-native-cohort-fixture.mjs';
+import {qualifiedNativeCohortFixture,qualifiedLockCohortFixture,qualifiedNovemberCohortFixture,syntheticSameImageCohortFixture} from './qualified-native-cohort-fixture.mjs';
 import {chooseCohortCertificate,cohortDigest,loadCohortCertificates,readCohortBindings,
   validateCohortCertificate,validateCohortFamily,validateCohortRegistry} from './ci-browser-cohort-certificates.mjs';
 
@@ -89,7 +89,7 @@ test('the November native cohort selects only its independently measured image a
  const context=record.nativeOracle.context,before=record.nativeOracle.beforeInventory;
  assert.equal(chooseCohortCertificate(records,context,before,novemberBindings,{requireRuntimeGraph:true}),record);
  assert.throws(()=>chooseCohortCertificate(records,{...context,imageVersion:'20261101.unmeasured'},before,novemberBindings),/No unique/);
- assert.throws(()=>chooseCohortCertificate(records,context,before+'\n',novemberBindings),/initial inventory differs/);
+ assert.throws(()=>chooseCohortCertificate(records,context,before+'\n',novemberBindings),/No unique/);
 });
 test('the separately measured November 114 variant retains exact native provenance and cannot retarget any prior certificate',()=>{
  const records=validateCohortFamily(registry,novemberRegistry,novemberBindings),record=records.find(r=>r.id==='20261101.114.1');assert.ok(record);
@@ -103,7 +103,7 @@ test('the separately measured November 114 variant retains exact native provenan
  assert.equal(cohortDigest(before),'d35c06b98bb4d11730bd2f1ad1f2a512952d45e364d971c443afc23afa95d66d');
  assert.equal(chooseCohortCertificate(records,context,before,novemberBindings,{requireRuntimeGraph:true}),record);
  assert.throws(()=>chooseCohortCertificate(records,{...context,imageVersion:'20261101.114.unmeasured'},before,novemberBindings),/No unique/);
- assert.throws(()=>chooseCohortCertificate(records,context,before+'\n',novemberBindings),/initial inventory differs/);
+ assert.throws(()=>chooseCohortCertificate(records,context,before+'\n',novemberBindings),/No unique/);
 });
 test('registry ambiguity, unexpected fields and malformed binding hashes reject',()=>{
   for(const change of [d=>d.records.push(structuredClone(d.records[0])),d=>d.version=2,d=>d.extra=true,
@@ -201,3 +201,31 @@ test('the actual current graph requires its own exact certificate and fails clos
   assert.deepEqual(loaded,validateCohortFamily(registry,current,actual));
   assert.ok(loaded.length>0&&loaded.every(record=>record.bindings.lockSha256===actual.lockSha256));
  });
+
+
+test('same image and final material can select two independent complete initial inventories',async()=>{
+  const fixture=await syntheticSameImageCohortFixture();
+  const records=validateCohortFamily(registry,fixture.registry,fixture.bindings),[legacy,variant]=records;
+  const context=legacy.nativeOracle.context;
+  assert.equal(legacy.id,context.imageVersion);
+  assert.equal(variant.provenance.independentPNGVerification.imageVersion,context.imageVersion);
+  assert.equal(legacy.nativeOracle.runtimeMaterial.materialSha256,variant.nativeOracle.runtimeMaterial.materialSha256);
+  for(const record of records){
+    const before=record.nativeOracle.beforeInventory;
+    assert.equal(chooseCohortCertificate(records,context,before,fixture.bindings,{requireRuntimeGraph:true}),record);
+  }
+  assert.throws(()=>chooseCohortCertificate(records,context,fixture.unknownInventory,fixture.bindings),/No unique/);
+});
+
+test('the same exact image and inventory cannot be certified under two IDs',async()=>{
+  const {registry,bindings}=await syntheticSameImageCohortFixture(),[legacy,variant]=registry.records;
+  const alias=structuredClone(legacy),context=legacy.nativeOracle.context,before=legacy.nativeOracle.beforeInventory;
+  alias.id=context.imageVersion+'@'+cohortDigest(before);
+  validateCohortCertificate(alias,{bindings});
+  assert.throws(()=>validateCohortRegistry({version:1,records:[legacy,alias]},bindings),/Duplicate native cohort image and initial inventory/);
+  assert.throws(()=>chooseCohortCertificate([legacy,alias],context,before,bindings),/No unique/);
+  assert.throws(()=>validateCohortCertificate({...variant,id:alias.id},{bindings}),/cohort label mismatch/);
+  const mismatchedProof=structuredClone(variant);
+  mismatchedProof.provenance.independentPNGVerification.imageVersion=variant.id;
+  assert.throws(()=>validateCohortCertificate(mismatchedProof,{bindings}));
+});

@@ -39,3 +39,22 @@ export async function qualifiedNovemberCohortFixture(){
  assert.equal(bindings.lockSha256,lock);
  return {registry,bindings};
 }
+
+/** Synthetic selector test only: two initial inventories converge to the same measured final state. */
+export async function syntheticSameImageCohortFixture(){
+ const {registry,bindings}=await qualifiedNativeCohortFixture();
+ const legacy=registry.records[0],variant=structuredClone(legacy),oracle=variant.nativeOracle;
+ const {name,version,arch}=oracle.packages[0];
+ const before=oracle.beforeInventory.split('\n').filter(row=>{
+  const [packageName,,architecture]=row.split('\t');
+  return row&&!(packageName===name&&architecture===arch);
+ });
+ before.push([name,version+'~synthetic',arch,'ii '].join('\t'));
+ oracle.beforeInventory=before.sort().join('\n')+'\n';
+ const beforeSha256=cohortDigest(oracle.beforeInventory);
+ variant.id=oracle.context.imageVersion+'@'+beforeSha256;
+ variant.provenance.independentPNGVerification.beforeInventorySha256=beforeSha256;
+ variant.provenance.nativeOracleManifestSha256=cohortDigest(JSON.stringify(oracle)+'\n');
+ assert.notEqual(oracle.beforeInventory,legacy.nativeOracle.beforeInventory);
+ return {registry:{version:1,records:[legacy,variant]},bindings,unknownInventory:registry.records[1].nativeOracle.beforeInventory};
+}
