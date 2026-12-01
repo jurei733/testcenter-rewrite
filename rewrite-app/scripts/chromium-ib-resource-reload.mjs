@@ -9,10 +9,11 @@ export async function reloadChromiumIbResources(session, runtime, reload, timeou
   const documentUrl = new URL(runtime.url);
   assert.ok(documentUrl.pathname.endsWith("/IB_SAMPLE_2025/runtimes/ib-runtime.9.9.0.html"),
     "The exact pinned runtime document is required.");
+  const nativeResource = documentUrl.pathname.startsWith("/file/");
   const specs = new Map([
-    [documentUrl.href, { key: "document", type: "Document", contentType: "text/html; charset=utf-8" }],
+    [documentUrl.href, { key: "document", type: "Document", contentType: nativeResource ? "text/html;charset=UTF-8" : "text/html; charset=utf-8" }],
     [new URL("9.9.0/main.220e1b93.js", documentUrl).href,
-      { key: "script", type: "Script", contentType: "text/javascript; charset=utf-8" }]
+      { key: "script", type: "Script", contentType: nativeResource ? "text/javascript" : "text/javascript; charset=utf-8" }]
   ]);
   const deadline = Date.now() + timeoutMs;
   const requests = new Map(), complete = new Map();
