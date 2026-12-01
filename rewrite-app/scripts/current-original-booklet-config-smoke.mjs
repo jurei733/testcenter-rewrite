@@ -10,13 +10,21 @@ import { captureSmokeCaseFailure } from "./smoke-case-failure.mjs";
 import { runBoundedSmokeCases } from "./bounded-smoke-cases.mjs";
 
 const fixtureRoot = new URL("../test-fixtures/original-testcenter/", import.meta.url);
-const loadFixture = async item => {
+export const loadCurrentOriginalBookletConfigFixture = async item => {
   let bytes = await readFile(new URL(item.fixture, fixtureRoot));
   if (item.encoding?.includes("base64")) bytes = Buffer.from(bytes.toString("utf8").trim(), "base64");
   if (item.encoding === "brotli-base64") bytes = brotliDecompressSync(bytes);
   assert.equal(createHash("sha256").update(bytes).digest("hex"), item.sha256, item.fixture);
   return bytes;
 };
+
+export const currentSourceBookletLabelCases = [
+  { number: 52, header: "booklet", toolbar: "short", nav: "index", shorts: ["A1", "A2"] },
+  { number: 53, header: "booklet", toolbar: "short", nav: "index", shorts: [undefined, "A2"] },
+  { number: 54, header: "booklet", toolbar: "full", nav: "short", shorts: ["A1", "A2"] },
+  { number: 55, header: "short", toolbar: "full", nav: "index", shorts: ["A1", "A2"] },
+  { number: 56, header: "short", toolbar: "full", nav: "index", shorts: [undefined, "A2"] }
+];
 
 // Execute the exact current Original graph, keeping its defaults, repeated Unit
 // alias, real password roster and Player bytes. Synthetic label combinations
@@ -31,13 +39,13 @@ export async function runCurrentOriginalBookletConfigSmoke({ browser, baseUrl,
     ...source.currentBookletOverrides].map(item => [item.bookletKey, item]));
   const entries = [];
   for (const [index, key] of source.bookletKeys.entries()) {
-    entries.push({ fileName: `booklets/CY_Bklt_BkltConfig_${index + 1}.xml`, content: await loadFixture(byKey.get(key)) });
+    entries.push({ fileName: `booklets/CY_Bklt_BkltConfig_${index + 1}.xml`, content: await loadCurrentOriginalBookletConfigFixture(byKey.get(key)) });
   }
   for (const [index, [fixture, , sha256]] of source.units.entries()) {
-    entries.push({ fileName: `units/CY_Unit${index + 100}.xml`, content: await loadFixture({ fixture, sha256, encoding: "base64" }) });
+    entries.push({ fileName: `units/CY_Unit${index + 100}.xml`, content: await loadCurrentOriginalBookletConfigFixture({ fixture, sha256, encoding: "base64" }) });
   }
-  entries.push({ fileName: "players/verona-player-simple-6.0.html", content: await loadFixture(source.player) });
-  const roster = await loadFixture(source.roster);
+  entries.push({ fileName: "players/verona-player-simple-6.0.html", content: await loadCurrentOriginalBookletConfigFixture(source.player) });
+  const roster = await loadCurrentOriginalBookletConfigFixture(source.roster);
   await sendJson(`${baseUrl}/api/v1/platform/tenants`, { body: { tenantKey, displayName: "Owned current Original Booklet Config" } });
   await sendJson(`${baseUrl}/api/v1/tenants/${tenantKey}/workspaces`, { body: { workspaceKey, displayName: "Owned current Original Booklet Config" } });
   const workspaceUrl = `${baseUrl}/api/v1/tenants/${tenantKey}/workspaces/${workspaceKey}`;
@@ -57,17 +65,11 @@ export async function runCurrentOriginalBookletConfigSmoke({ browser, baseUrl,
   assert.equal(rosterResult.items.length, 56);
   assert.deepEqual(rosterResult.operationalLoginCandidates, []);
 
-  const cases = [
-    { number: 52, header: "booklet", toolbar: "short", nav: "index", shorts: ["A1", "A2"] },
-    { number: 53, header: "booklet", toolbar: "short", nav: "index", shorts: [undefined, "A2"] },
-    { number: 54, header: "booklet", toolbar: "full", nav: "short", shorts: ["A1", "A2"] },
-    { number: 55, header: "short", toolbar: "full", nav: "index", shorts: ["A1", "A2"] },
-    { number: 56, header: "short", toolbar: "full", nav: "index", shorts: [undefined, "A2"] }
-  ];
+
   let passed = 0;
   // UI/width groups reuse the exact Source roster, so groups remain serial.
   // Within a group each case uses a different real participant account.
-  for (const ui of ["rewrite", "original"]) for (const width of [1280, 390]) await runBoundedSmokeCases(cases,caseConcurrency,async item=>{
+  for (const ui of ["rewrite", "original"]) for (const width of [1280, 390]) await runBoundedSmokeCases(currentSourceBookletLabelCases,caseConcurrency,async item=>{
     const context = await browser.newContext({ viewport: { width, height: 900 } });
     let page;
     try {
