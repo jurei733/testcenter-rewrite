@@ -3,13 +3,10 @@ import {randomBytes} from 'node:crypto';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {access, mkdir, mkdtemp, rm} from 'node:fs/promises';
+import {createRequire} from 'node:module';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {chromium} from 'playwright';
-import {createFirstSliceServices} from '@testcenter-rewrite-app/application';
-import {createSqliteFirstSliceStorage} from '@testcenter-rewrite-app/sqlite-store';
-import {prepareOriginalXmlSchemaValidator} from '../packages/application/dist/packages/application/src/original-xml-schema.js';
 import {readNativeSmokeResponse, stopNativeSmokeServer} from './native-monitor-smoke-io.mjs';
 import {createServerRequestFailureGate} from './server-request-failure-gate.mjs';
 
@@ -51,6 +48,12 @@ export async function launchOwnedNativeParticipant(page, base, user, password, b
 export async function withOwnedNativeParticipantBrowser({scenario, seed, run}) {
   const app = resolve(process.env.UI_SMOKE_FRONTEND_ROOT || '.');
   await access(join(app, 'dist/apps/web/browser/index.html'));
+  const require = createRequire(join(app, 'package.json'));
+  const {chromium} = require('playwright');
+  const {createFirstSliceServices, prepareOriginalXmlSchemaValidator} =
+    await import(pathToFileURL(require.resolve('@testcenter-rewrite-app/application')).href);
+  const {createSqliteFirstSliceStorage} =
+    await import(pathToFileURL(require.resolve('@testcenter-rewrite-app/sqlite-store')).href);
   const scratch = await mkdtemp(join(tmpdir(), 'owned-' + scenario + '-'));
   const output = process.env.UI_SMOKE_ARTIFACT_DIR ? resolve(process.env.UI_SMOKE_ARTIFACT_DIR, scenario)
     : await mkdtemp(join(tmpdir(), scenario + '-evidence-'));
@@ -68,7 +71,7 @@ export async function withOwnedNativeParticipantBrowser({scenario, seed, run}) {
         originalXmlSchemaValidator: validator, xmlSchemaProfile: 'original-19'});
       await seed({services, password});
     } finally {await storage.shutdown();}
-    const api = pathToFileURL(resolve('apps/api/dist/apps/api/src/index.js')).href;
+    const api = pathToFileURL(join(app, 'apps/api/dist/apps/api/src/index.js')).href;
     server = spawn(process.execPath, ['--input-type=module', '-e', `
       import {createProductionApiServer} from ${JSON.stringify(api)};
       import {bindNativeSmokeServerOwner} from ${JSON.stringify(new URL('./native-monitor-smoke-io.mjs', import.meta.url).href)};
