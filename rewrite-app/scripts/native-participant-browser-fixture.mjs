@@ -6,7 +6,7 @@ import {access, mkdir, mkdtemp, rm} from 'node:fs/promises';
 import {createRequire} from 'node:module';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
-import {pathToFileURL} from 'node:url';
+import {fileURLToPath, pathToFileURL} from 'node:url';
 import {readNativeSmokeResponse, stopNativeSmokeServer} from './native-monitor-smoke-io.mjs';
 import {createServerRequestFailureGate} from './server-request-failure-gate.mjs';
 
@@ -45,7 +45,7 @@ export async function launchOwnedNativeParticipant(page, base, user, password, b
   return {id, token: identity.token};
 }
 
-export async function withOwnedNativeParticipantBrowser({scenario, seed, run}) {
+export async function withOwnedNativeParticipantBrowser({scenario, seed, run, nativeWebSocket = false}) {
   const app = resolve(process.env.UI_SMOKE_FRONTEND_ROOT || '.');
   await access(join(app, 'dist/apps/web/browser/index.html'));
   const require = createRequire(join(app, 'package.json'));
@@ -72,23 +72,26 @@ export async function withOwnedNativeParticipantBrowser({scenario, seed, run}) {
       await seed({services, password});
     } finally {await storage.shutdown();}
     const api = pathToFileURL(join(app, 'apps/api/dist/apps/api/src/index.js')).href;
-    server = spawn(process.execPath, ['--input-type=module', '-e', `
+    const argumentsForServer = nativeWebSocket
+      ? [fileURLToPath(new URL('./native-websocket-server.mjs', import.meta.url))]
+      : ['--input-type=module', '-e', `
       import {createProductionApiServer} from ${JSON.stringify(api)};
       import {bindNativeSmokeServerOwner} from ${JSON.stringify(new URL('./native-monitor-smoke-io.mjs', import.meta.url).href)};
       const server = await createProductionApiServer();
       bindNativeSmokeServerOwner(server);
       server.listen(0, '127.0.0.1', () => process.send(server.address().port));
-    `], {cwd: app, env: {...process.env, FIRST_SLICE_STORE: 'sqlite', FIRST_SLICE_SQLITE_FILE: sqliteFile,
+    `];
+    server = spawn(process.execPath, argumentsForServer, {cwd: app, env: {...process.env, FIRST_SLICE_STORE: 'sqlite', FIRST_SLICE_SQLITE_FILE: sqliteFile,
       FIRST_SLICE_BOOTSTRAP_DEMO: 'false', FIRST_SLICE_OPERATOR_AUTH_REQUIRED: 'true', REQUIRE_LOGIN_PASSWORD: 'false',
       FIRST_SLICE_XML_SCHEMA_PROFILE: 'original-19', FIRST_SLICE_XML_SCHEMA_CACHE: schemaCache, FIRST_SLICE_XML_SCHEMA_DOWNLOAD: 'false',
       FIRST_SLICE_PROOF_OF_WORK_SCOPES: 'participant', FIRST_SLICE_PROOF_OF_WORK_SECRET: randomBytes(32).toString('hex'),
       FIRST_SLICE_PROOF_OF_WORK_PREVIOUS_SECRET: '', FIRST_SLICE_PROOF_OF_WORK_MAX_NUMBER: '12',
-      FIRST_SLICE_PROOF_OF_WORK_TTL_MS: '60000', FIRST_SLICE_NATIVE_WEBSOCKET_ENABLED: 'false'},
+      FIRST_SLICE_PROOF_OF_WORK_TTL_MS: '60000', FIRST_SLICE_NATIVE_WEBSOCKET_ENABLED: String(nativeWebSocket)},
     stdio: ['ignore', 'pipe', 'pipe', 'ipc']});
     gate.observeStream(server.stdout);
     gate.observeStream(server.stderr);
     const startup = new AbortController();
-    const port = await Promise.race([once(server, 'message', {signal: startup.signal}).then(([value]) => value),
+    const port = await Promise.race([once(server, 'message', {signal: startup.signal}).then(([value]) => nativeWebSocket ? value.port : value),
       once(server, 'exit', {signal: startup.signal}).then(([code]) => {throw Error('Owned API startup exited ' + code);}),
       once(AbortSignal.timeout(20_000), 'abort', {signal: startup.signal}).then(() => {throw Error('Owned API startup timed out');})])
       .finally(() => startup.abort());
@@ -100,7 +103,7 @@ export async function withOwnedNativeParticipantBrowser({scenario, seed, run}) {
     };
     browser = await chromium.launch({channel: process.env.UI_SMOKE_BROWSER_CHANNEL?.trim() || undefined,
       headless: process.env.CI === 'true' && process.env.UI_SMOKE_HEADFUL !== 'true'});
-    await run({browser, base, password, output, read, sqliteFile});
+    await run({browser, base, password, output, read, sqliteFile, ...(nativeWebSocket ? {server} : {})});
     gate.assertHealthy();
   } finally {
     try {
