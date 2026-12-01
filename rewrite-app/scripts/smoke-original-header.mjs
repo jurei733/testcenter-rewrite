@@ -229,7 +229,10 @@ try {
     releaseNotice.resolve();
     await coded.waitForURL(baseUrl + "/app/native-info/privacy", { timeout: 5000 });
     await coded.getByRole("heading", { name: "Datenschutz", exact: true }).waitFor();
-    await native("GET", "/session", partial.token, undefined, 401);
+    const remaining = await native("GET", "/session", partial.token);
+    assert.equal(remaining.loginName, partial.loginName);
+    assert.ok(remaining.flags.includes("codeRequired"));
+    assert.equal(remaining.claims.test, undefined);
     console.log("original_header_partial_code=reset-owned-session-and-retain-newer-footer-navigation:passed");
   } finally {
     releaseLogout.resolve();
