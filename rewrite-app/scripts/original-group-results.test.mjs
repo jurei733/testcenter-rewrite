@@ -13,7 +13,7 @@ import {createInMemoryFirstSliceRepository} from '@testcenter-rewrite-app/memory
 import {createFileFirstSliceStorage} from '@testcenter-rewrite-app/file-store';
 import {createSqliteFirstSliceStorage} from '@testcenter-rewrite-app/sqlite-store';
 import {createPostgresFirstSliceStorage} from '@testcenter-rewrite-app/postgres-store';
-import {createOriginalGroupResultsPort, projectOriginalGroupResults} from '../packages/application/dist/packages/application/src/original-group-results.js';
+import {createOriginalGroupResultsPort, projectOriginalGroupResults, projectOriginalResultTest} from '../packages/application/dist/packages/application/src/original-group-results.js';
 import {prepareOriginalXmlSchemaValidator} from '../packages/application/dist/packages/application/src/original-xml-schema.js';
 import {createProductionApiServer} from '../apps/api/dist/apps/api/src/index.js';
 
@@ -39,6 +39,18 @@ const privateResponse = 'OWNED_PRIVATE_RESULT_PAYLOAD_Ω';
 const kinds = ['memory', 'file', 'sqlite'];
 if (process.env.FIRST_SLICE_STORE === 'postgres') {assert.ok(process.env.FIRST_SLICE_POSTGRES_URL); kinds.push('postgres');}
 const historyError = error => error.errorCode === 'original_result_history_unavailable' && error.statusCode === 409;
+
+test('response counts merge native and legacy aliases without counting state-only Units', () => {
+  const run = {testRunId: 'run', participantSessionId: 'person', tenantId: 'tenant', workspaceId: 'workspace',
+    contentReleaseId: 'release', updatedAt: stamp(1), unitResponses: {'Alias.Ä': 'legacy'}};
+  const result = projectOriginalResultTest(run, undefined, [
+    {unitName: 'alias.ä', hasResponse: true},
+    {unitName: 'alias.a', hasResponse: true},
+    {unitName: 'STATE.ONLY', hasResponse: false}
+  ]);
+  assert.equal(result.responseCount, 2);
+  assert.deepEqual(result.savedUnitKeys, ['Alias.Ä', 'alias.a', 'STATE.ONLY']);
+});
 
 test('a large native group uses indexed Login lookups and bounded aggregate arguments', {timeout: 30_000}, () => {
   const count = 140_001, scope = {tenantId: 'owned-large-tenant', workspaceId: 'owned-large-workspace'}, contentReleaseId = 'owned-large-release';
@@ -80,6 +92,8 @@ for (const kind of kinds) test(`${kind}: Original result groups use frozen label
     const upload = (group, label) => services.workspaceAdminRead.importParticipantRoster({...scope, rosterText: roster(group, label)});
     const login = () => services.originalAuthentication.login({name: 'owned-results-person', password: 'Owned-results-secret'});
     const read = groups => services.originalGroupResults.list({...scope, ...(groups === undefined ? {} : {groups})});
+    const readOverview = () => services.workspaceAdminRead.listGroupResults(scope);
+    const overviewMetrics = row => [row.bookletsStarted, row.numUnitsMin, row.numUnitsMax, row.numUnitsTotal, row.numUnitsAvg];
     await upload(); clock = 1;
     const credential = await login();
     await t.test('credential-only and person-only groups have no started result row', async () => {
@@ -95,6 +109,9 @@ for (const kind of kinds) test(`${kind}: Original result groups use frozen label
       await repository.saveTestRun(second);
       const [row] = await read(); assert.equal(row.bookletsStarted, 1); assert.equal(row.numUnitsTotal, 0); assert.equal(row.lastChange, seconds(3));
       assert.deepEqual(Object.keys(row).sort(), Object.keys(nativeCase.result).sort());
+      const [overview] = await readOverview();
+      assert.deepEqual(overviewMetrics(overview), [1, 0, 0, 0, 0]);
+      assert.equal(Date.parse(overview.lastChangeAt), seconds(3) * 1000);
     });
     await t.test('saved state/review Units count without answers, including a deleted review, and Unit writes do not advance Test time', async () => {
       clock = 4; await services.participantRuntime.saveProgress({testRunId: first.testRunId, status: 'running', responseOnly: true, responseUnitKey: 'A1', unitResponse: privateResponse});
@@ -109,10 +126,16 @@ for (const kind of kinds) test(`${kind}: Original result groups use frozen label
       await repository.saveParticipantTestLogs([{...ids, participantSessionId: person.participantSessionId, testRunId: first.testRunId, participantTestLogId: randomUUID(),
         unitKey: 'uninitialized-arbitrary-log', originalUnitId: null, logKey: 'OWNED', logContent: 'does not create a Unit', timestamp: Date.parse(stamp(99)), recordedAt: stamp(99)}]);
       assert.deepEqual(await read(), [row]);
+      const [overview] = await readOverview();
+      assert.deepEqual(overviewMetrics(overview), overviewMetrics(row));
+      assert.equal(Date.parse(overview.lastChangeAt), seconds(5) * 1000);
+      assert.equal(overview.responseCount, 2);
+      assert.ok(overview.testLogCount > 0);
     });
     await t.test('current raw group spelling uses the binding while first label and the Test-only clock remain frozen', async () => {
       clock = 10; await upload(frozen.groupName, frozen.reimportedLabel); await login();
       assert.equal((await read())[0].groupLabel, frozen.groupLabel); assert.equal((await read())[0].lastChange, seconds(5));
+      assert.equal((await readOverview())[0].groupLabel, frozen.groupLabel);
       clock = 11; const lower = frozen.groupName.toLowerCase(); await upload(lower, frozen.reimportedLabel); await login();
       const [row] = await read(); assert.equal(row.groupName, lower); assert.equal(row.groupLabel, frozen.groupLabel);
       assert.deepEqual(await read([]), [row]); assert.deepEqual(await read([frozen.groupName]), [row]); assert.deepEqual(await read([' ' + lower]), []); assert.deepEqual(await read(['missing']), []);
@@ -168,6 +191,7 @@ for (const kind of kinds) test(`${kind}: Original result groups use frozen label
       const administration = createFirstSliceServices({repository}), password = 'Owned-native-results-admin-2026!';
       const initial = await administration.adminAuth.bootstrapAdminUser({username: 'owned-results-admin', password});
       const foreign = await services.platform.createWorkspace({tenantKey: scope.tenantKey, workspaceKey: 'foreign', displayName: 'Owned foreign workspace'});
+      const workspaceNumber = await repository.getOrCreateOriginalWorkspaceNumber(ids);
       const tokens = {};
       for (const [name, workspaceId] of [['owned-reader', ids.workspaceId], ['foreign-reader', foreign.workspaceId]]) {
         const adminUserId = randomUUID();
@@ -201,6 +225,28 @@ for (const kind of kinds) test(`${kind}: Original result groups use frozen label
         assert.deepEqual(await get(tokens['owned-reader'], '?groups=%20ORACLE.NEXT'), []);
         assert.deepEqual(await get(tokens['owned-reader'], '?groups=missing'), []);
         assert.equal(JSON.stringify(rows).includes(privateResponse), false);
+
+        const nativePath = '/workspace/' + workspaceNumber + '/results';
+        const nativeGet = async (token, query, status, expected) => {
+          const response = await fetch(base + nativePath + query, {
+            headers: token ? {AuthToken: token} : {}, signal: AbortSignal.timeout(15_000)
+          });
+          assert.equal(response.status, status, query);
+          assert.equal(response.headers.get('cache-control'), 'private, no-store');
+          if (status === 200) assert.deepEqual(await response.json(), expected, query);
+        };
+        const reader = tokens['owned-reader'];
+        await nativeGet(undefined, '?groups=ORACLE.NEXT', 401);
+        await nativeGet(tokens['foreign-reader'], '?groups=ORACLE.NEXT', 404);
+        await nativeGet(undefined, '?view=complete', 401);
+        await nativeGet(tokens['foreign-reader'], '?view=complete', 404);
+        await nativeGet(reader, '?view=complete', 200, {includesCanonical: false, items: rows});
+        await nativeGet(reader, '?groups=%20ORACLE.NEXT', 200, []);
+        await nativeGet(reader, '?groups=', 200, rows);
+        await nativeGet(reader, '?groups=oracle.next,missing', 200, rows);
+        await nativeGet(reader, '?groups=ORACLE.NEXT&groups=missing', 200, []);
+        await nativeGet(reader, '?groups=ORACLE.NEXT&groups[]=missing', 500);
+        await nativeGet(reader, '?groups[]=missing&groups=oracle.next', 200, rows);
       } finally {
         if (server) await new Promise((done, reject) => server.close(error => error && error.code !== 'ERR_SERVER_NOT_RUNNING' ? reject(error) : done()));
       }
@@ -224,11 +270,30 @@ for (const kind of kinds) test(`${kind}: Original result groups use frozen label
     });
     await t.test('canonical extensions and foreign review evidence cannot manufacture native result history', async () => {
       const before = await read(), id = randomUUID();
-      await repository.saveParticipantSession({...ids, contentReleaseId: release, participantSessionId: id, loginKey: 'canonical-extension', groupKey: 'Canonical.Extension', status: 'launched', createdAt: stamp(90)});
+      const canonicalPerson = {...ids, contentReleaseId: release, participantSessionId: id,
+        loginKey: 'canonical-extension', groupKey: 'Canonical.Extension', status: 'launched', createdAt: stamp(90)};
+      await repository.saveParticipantSession(canonicalPerson);
       await repository.saveTestRun({...ids, contentReleaseId: release, participantSessionId: id, testRunId: id, bookletKey: 'ORACLE.BOOK.A',
         executionMode: 'run-hot-return', status: 'running', currentUnitKey: 'A1', unitResponses: {A1: privateResponse}, createdAt: stamp(90), updatedAt: stamp(99), completedAt: null});
       assert.deepEqual(await read(), before);
-      assert.ok((await services.workspaceAdminRead.listGroupResults(scope)).some(row => row.groupKey === 'Canonical.Extension'));
+      const extension = (await readOverview()).find(row => row.groupKey === 'Canonical.Extension');
+      assert.deepEqual(overviewMetrics(extension), [1,1,1,1,1]);
+      assert.equal(extension.lastChangeAt, stamp(99));
+      // The canonical Run predates explicit opening markers. Move it into
+      // the same group as the native Runs and exercise the combined list.
+      await repository.saveParticipantSession({...canonicalPerson, groupKey: before[0].groupName});
+      try {
+        const combined = await services.workspaceAdminRead.listCompleteGroupResults(scope);
+        assert.equal(combined.includesCanonical, true);
+        assert.deepEqual(combined.items.map(row => row.groupName), [before[0].groupName]);
+        const canonical = (await readOverview())[0];
+        assert.deepEqual(overviewMetrics(combined.items[0]), overviewMetrics(canonical));
+        assert.equal(combined.items[0].bookletsStarted, before[0].bookletsStarted + 1);
+        assert.equal(combined.items[0].lastChange, seconds(99));
+        assert.deepEqual(await read(), before);
+      } finally {
+        await repository.saveParticipantSession(canonicalPerson);
+      }
       const guarded = new Proxy(repository, {get(target, key) {
         if (key === 'getOriginalGroupResultInventory') return async (...args) => {
           const inventory = await target[key](...args), alien = {...ids, workspaceId: 'foreign-owned-workspace'};
@@ -241,6 +306,178 @@ for (const kind of kinds) test(`${kind}: Original result groups use frozen label
         const value = Reflect.get(target, key); return typeof value === 'function' ? value.bind(target) : value;
       }});
       assert.deepEqual(await createFirstSliceServices({repository: guarded}).originalGroupResults.list(scope), before);
+    });
+    await t.test('native response parts affect the group and deletion count once per Unit across reopen', async () => {
+      const groupKey = 'ORACLE.ATOMIC';
+      const overview = async () => (await readOverview()).find(row => row.groupKey === groupKey);
+      const survivor = (await readOverview()).find(row => row.groupKey === 'Canonical.Extension');
+      const before = await overview();
+      const unit = {...ids, participantSessionId: first.participantSessionId, testRunId: first.testRunId,
+        contentReleaseId: release, unitName: 'NATIVE.ONLY'};
+      const responseFilter = {...scope, groupKeys: [groupKey], testRunId: first.testRunId};
+      const getDetails = unitKey => services.workspaceAdminRead.listDetailedResponses({...responseFilter, unitKey});
+      const putParts = (parts, unknownHistory) => repository.mutateOriginalUnit(unit, () => ({
+        unit: {...unit, originalUnitId: 'ORIGINAL.A1', stateInitialized: true,
+          state: {}, stateClocks: {}, parts, ...(unknownHistory ? {unknownHistory} : {})},
+        logs: []
+      }));
+      await putParts([]);
+      const stateOnly = await overview();
+      assert.equal(stateOnly.numUnitsTotal, before.numUnitsTotal + 1);
+      assert.equal(stateOnly.responseCount, before.responseCount);
+      assert.deepEqual(await getDetails(unit.unitName), []);
+      const parts = [
+        {id: 'left', content: privateResponse, ts: Date.parse(stamp(16)), responseType: 'iqb@1.0'},
+        {id: 'right', content: null, ts: Date.parse(stamp(16)), responseType: 'iqb@1.0'},
+        {id: 'empty', content: '', ts: Date.parse(stamp(16)), responseType: 'iqb@1.0'}
+      ];
+      await putParts(parts, true);
+      assert.equal((await overview()).responseCount, before.responseCount);
+      assert.deepEqual(await getDetails(unit.unitName), []);
+      await putParts(parts);
+      await close();
+      await open();
+      const answered = await overview();
+      assert.equal(answered.responseCount, before.responseCount + 1);
+      assert.equal(answered.numUnitsTotal, stateOnly.numUnitsTotal);
+      assert.equal(answered.lastChangeAt, before.lastChangeAt);
+      const projection = await repository.getOriginalGroupResultInventory(...Object.values(ids));
+      assert.equal(JSON.stringify(projection).includes(privateResponse), false);
+
+      const details = await getDetails(unit.unitName);
+      assert.equal(details.length, 1);
+      const [detail] = details;
+      assert.equal(detail.unitKey, unit.unitName);
+      assert.equal(detail.participantSessionId, first.participantSessionId);
+      assert.equal(detail.groupKey, groupKey);
+      assert.equal(detail.responseLength, detail.response.length);
+      const response = JSON.parse(detail.response);
+      assert.equal(response.kind, 'verona_unit_state');
+      assert.deepEqual(response.unitState, {
+        dataParts: {left: privateResponse, right: 'null', empty: ''},
+        unitStateDataType: 'iqb@1.0'
+      });
+      assert.deepEqual(response.dataPartValueTypes, {left: 'string', right: 'json', empty: 'string'});
+      const csv = await services.workspaceAdminRead.exportResponseCsv({...responseFilter, unitKey: unit.unitName});
+      assert.equal(csv.trimEnd().split('\n').length, 2);
+      assert.ok(csv.includes('"' + detail.response.replaceAll('"', '""') + '"'));
+      const legacy = await services.workspaceAdminRead.listDetailedResponses({...scope, groupKey: survivor.groupKey});
+      assert.equal(legacy.length, 1);
+      assert.equal(legacy[0].response, privateResponse);
+
+      const persistedRun = (await repository.listTestRunsByWorkspace(ids.tenantId, ids.workspaceId))
+        .find(run => run.testRunId === first.testRunId);
+      const existingKey = 'native.only';
+      await repository.saveTestRun({...persistedRun, unitResponses: {...persistedRun.unitResponses,
+        [existingKey]: 'Old canonical answer for the same Unit'}});
+      const [updated] = await getDetails(existingKey);
+      assert.equal(updated.response, 'Old canonical answer for the same Unit');
+      assert.deepEqual(await getDetails(unit.unitName), []);
+
+      await putParts(parts);
+      const [aliased] = await getDetails(existingKey);
+      assert.equal(aliased.unitKey, existingKey);
+      assert.equal(aliased.response, detail.response);
+      assert.deepEqual(await getDetails(unit.unitName), []);
+      assert.equal((await overview()).responseCount, answered.responseCount);
+
+      const deletion = await services.workspaceResults.deleteGroupResultsBulk({
+        ...scope, groupKeys: [groupKey], confirmation: scope.workspaceKey
+      });
+      assert.equal(deletion.deletedTestRunCount, before.bookletsStarted);
+      assert.equal(deletion.deletedResponseCount, answered.responseCount);
+      await close();
+      await open();
+      assert.equal(await overview(), undefined);
+      assert.deepEqual((await readOverview()).find(row => row.groupKey === survivor.groupKey), survivor);
+    });
+
+    await t.test('workspace matrix and detailed responses map a native alias to the booklet Unit once', async () => {
+      const workspaceRead = services.workspaceAdminRead;
+      const matrixScope = {...scope, loginKey: 'canonical-extension', unitKey: 'A2'};
+      const matrix = async answerState =>
+        (await workspaceRead.getStudyMonitorParticipantMatrix({...matrixScope, answerState})).rows;
+      const participant = () => workspaceRead.getStudyMonitorParticipantDetail({
+        ...scope, loginKey: matrixScope.loginKey
+      });
+      const before = await participant();
+      const [missing] = await matrix('missing');
+      assert.ok(missing?.testRunId);
+      const run = await repository.getTestRunById(missing.testRunId);
+      const nativeUnit = {
+        ...ids, contentReleaseId: release, testRunId: run.testRunId,
+        participantSessionId: run.participantSessionId, unitName: 'a2', originalUnitId: 'ORIGINAL.A2',
+        stateInitialized: true, state: {}, stateClocks: {},
+        parts: [
+          {id: 'left', content: privateResponse, ts: Date.parse(stamp(16)), responseType: 'iqb@1.0'},
+          {id: 'right', content: null, ts: Date.parse(stamp(16)), responseType: 'iqb@1.0'}
+        ]
+      };
+      const restoreNative = () => repository.mutateOriginalUnit(nativeUnit, () => ({unit: nativeUnit, logs: []}));
+      await restoreNative();
+      const details = await workspaceRead.listDetailedResponses({...scope, testRunId: run.testRunId, unitKey: missing.unitKey});
+      assert.equal(details.length, 1);
+      const [detail] = details;
+      assert.equal(detail.unitKey, 'A2');
+      const unfiltered = () => workspaceRead.listDetailedResponses({...scope, testRunId: run.testRunId});
+      const projectTarget = rows => rows.filter(row => row.unitKey.toUpperCase() === 'A2');
+      assert.deepEqual(projectTarget(await unfiltered()), details);
+      assert.deepEqual(await workspaceRead.listDetailedResponses({...scope, testRunId: run.testRunId, unitKey: 'a2'}),
+        [{...detail, unitKey: 'a2'}]);
+      const answer = {...missing, answered: true, responseLength: detail.responseLength};
+      assert.deepEqual(await matrix('answered'), [answer]);
+      assert.deepEqual(await matrix('missing'), []);
+      const withNativeAnswer = await participant();
+      assert.deepEqual(withNativeAnswer.unitRows.filter(row => row.unitKey === 'A2'), [answer]);
+      assert.equal(withNativeAnswer.responseCount, before.responseCount + 1);
+      assert.equal(withNativeAnswer.testRuns.find(entry => entry.testRun.testRunId === run.testRunId).responseCount,
+        before.testRuns.find(entry => entry.testRun.testRunId === run.testRunId).responseCount + 1);
+
+      const canonicalResponse = 'An older canonical answer for A2';
+      await repository.saveTestRun({...run, unitResponses: {...run.unitResponses, A2: canonicalResponse}});
+      assert.deepEqual(await matrix('answered'), [{...answer, responseLength: canonicalResponse.length}]);
+      await restoreNative();
+      assert.deepEqual(await matrix('answered'), [answer]);
+      assert.deepEqual((await participant()).unitRows.filter(row => row.unitKey === 'A2'), [answer]);
+      assert.equal((await participant()).responseCount, withNativeAnswer.responseCount);
+      const overlapped = projectTarget(await unfiltered());
+      assert.deepEqual(overlapped.map(({unitKey, response}) => ({unitKey, response})), [{unitKey: 'A2', response: detail.response}]);
+      const csv = await workspaceRead.exportStudyMonitorParticipantMatrixCsv({...matrixScope, answerState: 'answered'});
+      assert.equal(csv.trimEnd().split('\n').length, 2);
+      assert.ok(csv.includes(`"true","${detail.responseLength}"`));
+    });
+    await t.test('opened canonical Runs include review-only Units and use the Test clock', async () => {
+      const participantSessionId = randomUUID();
+      const groupKey = 'Canonical.Opened';
+      await repository.saveParticipantSession({...ids, contentReleaseId: release, participantSessionId,
+        loginKey: 'owned-opened-canonical', groupKey, status: 'launched', createdAt: stamp(20)});
+      const run = {...ids, contentReleaseId: release, participantSessionId, testRunId: randomUUID(),
+        bookletKey: 'ORACLE.BOOK.A', executionMode: 'run-hot-return', status: 'created',
+        currentUnitKey: 'A1', unitResponses: {}, createdAt: stamp(20), updatedAt: stamp(20), completedAt: null,
+        originalResultState: {bookletName: 'ORACLE.BOOK.A', bookletLabel: 'Booklet A',
+          lastOpenedAt: null, lastTestStateAt: null, hasTestState: false, lastTestModifiedAt: stamp(20)}};
+      const overview = async () => (await readOverview()).find(row => row.groupKey === groupKey);
+      await repository.saveTestRun(run);
+      assert.equal(await overview(), undefined);
+
+      const started = {...run, status: 'running', updatedAt: stamp(21),
+        originalResultState: {...run.originalResultState, lastOpenedAt: stamp(21), lastTestModifiedAt: stamp(21)}};
+      await repository.saveTestRun(started);
+      assert.deepEqual(overviewMetrics(await overview()), [1, 0, 0, 0, 0]);
+      clock = 22;
+      const {review} = await services.workspaceReview.createReview({...scope, participantSessionId,
+        testRunId: run.testRunId, unitKey: 'A2', reviewerId: 'owned', category: 'quality', comment: 'Owned canonical review'});
+      assert.deepEqual(overviewMetrics(await overview()), [1, 1, 1, 1, 1]);
+      assert.equal((await overview()).responseCount, 0);
+      await repository.saveTestRun({...started, updatedAt: stamp(23), unitResponses: {A1: privateResponse}});
+      await services.workspaceReview.deleteReview({...scope, reviewId: review.reviewId});
+      await close();
+      await open();
+      const answered = await overview();
+      assert.deepEqual(overviewMetrics(answered), [1, 2, 2, 2, 2]);
+      assert.equal(answered.responseCount, 1);
+      assert.equal(answered.reviewCount, 0);
+      assert.equal(answered.lastChangeAt, stamp(21));
     });
   } finally {
     await close();

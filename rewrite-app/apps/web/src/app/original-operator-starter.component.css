@@ -1,0 +1,89 @@
+:host {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow: auto;
+  color-scheme: light;
+  color: var(--mat-sys-on-surface);
+  font-family: "Nunito Sans";
+}
+
+app-original-overlay-styles { display: none; }
+
+.starter-layout {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: center;
+  min-width: 0;
+}
+
+.intro,
+.cards {
+  width: min(684px, calc(100% - 32px));
+}
+
+.intro {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  margin: 48px 0;
+}
+
+.companion-image {
+  width: 94px;
+  height: 94px;
+  flex-shrink: 0;
+  object-fit: contain;
+}
+
+.intro-text {
+  display: flex;
+  flex-direction: column;
+}
+
+.intro-heading { font-weight: 700; }
+
+.cards {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  overflow-wrap: anywhere;
+}
+
+.sentinel {
+  width: 100%;
+  height: 1px;
+}
+
+.scroll-button {
+  all: revert;
+  position: sticky;
+  bottom: 24px;
+  right: 24px;
+  align-self: end;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.scroll-button:hover { transform: none; }
+.scroll-button:focus-visible { outline: revert; outline-offset: revert; }
+
+.button-box {
+  align-self: end;
+  display: flex;
+  gap: 9px;
+  margin-top: auto;
+  padding: 20px;
+}
+
+.button-box button {
+  border: 1px solid var(--mat-sys-outline-variant);
+}
+
+:host ::ng-deep button.mat-mdc-button-base:hover {
+  transform: none;
+}

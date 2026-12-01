@@ -1,5 +1,6 @@
 import { mergeCapturedVeronaUnitResponse } from "@testcenter-rewrite-app/contracts/participant-response-capture";
 import { CommonModule } from "@angular/common";
+import { appShellServiceWorkerScript } from "./app-shell-service-worker";
 import {
   ChangeDetectorRef,
   Component,
@@ -42,6 +43,7 @@ import {
   type VeronaStartCommand
 } from "@testcenter-rewrite-app/contracts";
 import type { ParticipantResponseFieldTimestamps, ParticipantTestLogEntryInput, TestRun } from "@testcenter-rewrite-app/domain";
+import { prepareNativePlayerHtml } from "./native-participant/native-player-html";
 import { OriginalPlayerNavigationComponent } from "./original-player-navigation.component";
 
 const controllerRecoveryStorageKey =
@@ -148,7 +150,6 @@ type RetiredVeronaFrame = {
           [attr.inert]="status === 'running' || status === 'ready' ? null : ''"></div>
         <ng-content select="[original-player-sidebar]" />
       </div>
-      <ng-content select="[original-system-check-page-controls]" />
       <nav
         *ngIf="!originalUi && !originalSystemCheckUi && (showGlobalBackwardButton || showPageNavigation || showGlobalForwardButton)"
         class="verona-player-page-navigation"
@@ -283,6 +284,8 @@ export class VeronaPlayerHostComponent
   @Input() unitCount = 1;
   @Input() originalUi = false;
   @Input() originalSystemCheckUi = false;
+  @Input() systemCheckMediaPlayerUrl = "";
+  @Input() systemCheckResponseSnapshot = false;
   @Input() unitNavigationLabelMode: "hidden" | "index" | "label" | "label_short" = "index";
   @Input() unitNavigationLabel = "";
   @Input() unitNavigationControls: "both" | "forward_only" | "hidden" = "both";
@@ -348,6 +351,7 @@ export class VeronaPlayerHostComponent
   currentPageIndex = -1;
 
   private frame: HTMLIFrameElement | null = null;
+  private mountGeneration = 0;
   private readyTimeout: ReturnType<typeof setTimeout> | null = null;
   private mountFrameRequest: number | null = null;
   private startPlayerRequest: number | null = null;
@@ -361,15 +365,17 @@ export class VeronaPlayerHostComponent
   private frameTestRunId = "";
   private frameUnitKey = "";
   private frameSessionId = "";
+  private frameMessageOrigin: string | null = null;
+  private systemCheckStateRequest?: {
+    id: string;
+    finish: (response: string | null) => void;
+  };
+  private validateMediaState: typeof import("./system-check-media-notification").isSystemCheckMediaStateNotification | null = null;
   private readonly retiredFrames = new Map<MessageEventSource, RetiredVeronaFrame>();
   private apiVersion: string | null = null;
   private viewReady = false;
 
   constructor(private readonly changeDetector: ChangeDetectorRef) {}
-
-  private get sessionId(): string {
-    return this.unitKey;
-  }
 
   get saveStatusLabel(): string {
     switch (this.saveStatus) {
@@ -483,6 +489,7 @@ export class VeronaPlayerHostComponent
     }
     if (
       changes["playerHtml"] ||
+      changes["systemCheckMediaPlayerUrl"] ||
       changes["playerKey"] ||
       changes["commandReloadSequence"] ||
       changes["unitViewPending"] ||
@@ -512,6 +519,7 @@ export class VeronaPlayerHostComponent
   }
 
   ngOnDestroy(): void {
+    this.systemCheckStateRequest?.finish(null);
     this.clearReadyTimeout();
     this.clearScheduledFrames();
     this.clearFocusLogTimeout();
@@ -524,6 +532,37 @@ export class VeronaPlayerHostComponent
     this.mountPlayer();
   }
 
+  captureSystemCheckState(signal: AbortSignal): Promise<string | null> {
+    const target = this.frame?.contentWindow;
+    const origin = this.frameMessageOrigin;
+    if (!this.systemCheckResponseSnapshot || !target || !origin ||
+        this.status !== "running" || this.systemCheckStateRequest || signal.aborted) {
+      return Promise.resolve(null);
+    }
+    return new Promise(resolve => {
+      const id = window.crypto.randomUUID();
+      const abort = () => finish(null);
+      const timer = setTimeout(abort, 4_000);
+      const finish = (response: string | null) => {
+        clearTimeout(timer);
+        signal.removeEventListener("abort", abort);
+        this.systemCheckStateRequest = undefined;
+        resolve(response);
+      };
+      this.systemCheckStateRequest = { id, finish };
+      signal.addEventListener("abort", abort, { once: true });
+      target.postMessage({ type: "tcSystemCheckGetState", sessionId: this.frameSessionId, requestId: id }, origin);
+    });
+  }
+
+  @HostListener("window:resize")
+  onWindowResize(): void {
+    if (this.originalSystemCheckUi && this.status === "running" && this.frame) {
+      // The Original sets the Systemcheck frame five pixels shorter on resize.
+      this.frame.style.height = "calc(100% - 5px)";
+    }
+  }
+
   @HostListener("window:message", ["$event"])
   onWindowMessage(event: MessageEvent): void {
     const activeFrame = this.frame?.contentWindow;
@@ -531,6 +570,12 @@ export class VeronaPlayerHostComponent
       ? this.retiredFrames.get(event.source)
       : undefined;
     if ((!activeFrame || event.source !== activeFrame) && !retiredFrame) {
+      return;
+    }
+    const messageOrigin = retiredFrame ? null : this.frameMessageOrigin;
+    if (messageOrigin && event.origin !== messageOrigin) return;
+    if (event.data?.type === "tcSystemCheckState") {
+      if (!retiredFrame && messageOrigin) this.acceptSystemCheckState(event.data);
       return;
     }
     const notification = parseVeronaIncomingNotification(event.data);
@@ -549,7 +594,13 @@ export class VeronaPlayerHostComponent
     }
     const notificationSessionId =
       "sessionId" in notification ? notification.sessionId : undefined;
-    if (notificationSessionId && notificationSessionId !== this.frameSessionId) {
+    if (messageOrigin) {
+      if (notification.type === "vopStateChangedNotification" &&
+        (this.status !== "running" || !this.apiVersion ||
+          !this.validateMediaState?.(notification, this.frameSessionId, this.apiVersion))
+      ) return;
+      if (notificationSessionId !== undefined && notificationSessionId !== this.frameSessionId) return;
+    } else if (notificationSessionId && notificationSessionId !== this.frameSessionId) {
       this.fail(
         `Player sent a message for unexpected session '${notificationSessionId}'.`
       );
@@ -578,12 +629,20 @@ export class VeronaPlayerHostComponent
             entries: logEntries
           });
         }
-        this.latestResponse = mergeCapturedVeronaUnitResponse(this.latestResponse, {
-          unitState: notification.unitState,
-          playerState: notification.playerState,
-          captureTimestamp: Date.now(),
-          storedFieldTimestamps: this.frameResponseTimestamps
-        });
+        if (this.systemCheckResponseSnapshot) {
+          const dataParts = notification.unitState?.dataParts;
+          if (dataParts && typeof dataParts === "object" && !Array.isArray(dataParts)) {
+            // The native Systemcheck replaces its report parts on each snapshot, including an empty one.
+            this.latestResponse = serializeVeronaUnitResponse({ unitState: notification.unitState });
+          }
+        } else {
+          this.latestResponse = mergeCapturedVeronaUnitResponse(this.latestResponse, {
+            unitState: notification.unitState,
+            playerState: notification.playerState,
+            captureTimestamp: Date.now(),
+            storedFieldTimestamps: this.frameResponseTimestamps
+          });
+        }
         this.responseChange.emit(this.latestResponse);
         this.responseUpdate.emit({
           testRunId: this.frameTestRunId,
@@ -613,6 +672,21 @@ export class VeronaPlayerHostComponent
     }
   }
 
+  private acceptSystemCheckState(message: {
+    sessionId?: unknown;
+    requestId?: unknown;
+    dataParts?: unknown;
+    unitStateDataType?: unknown;
+  }): void {
+    const request = this.systemCheckStateRequest;
+    if (!request || message.requestId !== request.id || message.sessionId !== this.frameSessionId) return;
+    const { dataParts, unitStateDataType } = message;
+    if (!dataParts || typeof dataParts !== "object" || Object.getPrototypeOf(dataParts) !== Object.prototype ||
+        typeof unitStateDataType !== "string" ||
+        Object.values(dataParts).some(content => typeof content !== "string")) return;
+    request.finish(serializeVeronaUnitResponse({ unitState: { dataParts, unitStateDataType } }));
+  }
+
   @HostListener("window:focus")
   onWindowFocus(): void {
     this.scheduleFocusLog(document.hasFocus());
@@ -629,13 +703,14 @@ export class VeronaPlayerHostComponent
   }
 
   private mountPlayer(): void {
+    this.systemCheckStateRequest?.finish(null);
     this.clearReadyTimeout();
     this.clearScheduledFrames();
     this.clearFocusLogTimeout();
     this.retireCurrentFrame();
     this.frameTestRunId = this.testRunId;
     this.frameUnitKey = this.unitKey;
-    this.frameSessionId = this.sessionId;
+    this.frameSessionId = this.unitKey;
     this.frameResponseTimestamps = this.readScopedResponseTimestamps();
     this.status = "loading";
     this.loadingPhase = "pending";
@@ -677,25 +752,43 @@ export class VeronaPlayerHostComponent
     this.changeDetector.detectChanges();
     this.mountFrameRequest = globalThis.window?.requestAnimationFrame(() => {
       this.mountFrameRequest = null;
-      this.attachPlayerFrame();
+      void this.attachPlayerFrame();
     }) ?? null;
   }
 
-  private attachPlayerFrame(): void {
+  private async attachPlayerFrame(): Promise<void> {
     if (this.status !== "loading") {
+      return;
+    }
+    const generation = this.mountGeneration;
+    const mediaUrl = await this.getSystemCheckMediaUrl();
+    let validateMediaState: typeof this.validateMediaState = null;
+    if (mediaUrl) {
+      try {
+        validateMediaState = (await import("./system-check-media-notification")).isSystemCheckMediaStateNotification;
+      } catch {
+        if (generation === this.mountGeneration) this.fail("The Systemcheck media player could not be initialized.");
+        return;
+      }
+    }
+    const playerHtml = mediaUrl ? "" : await prepareNativePlayerHtml(this.playerHtml);
+    if (generation !== this.mountGeneration || this.status !== "loading") {
       return;
     }
     const frame = document.createElement("iframe");
     frame.className = "verona-player-frame";
     frame.id = "participantVeronaPlayerFrame";
     frame.title = this.unitTitle || this.unitKey || "Verona unit player";
-    frame.setAttribute(
-      "sandbox",
-      "allow-scripts allow-forms allow-modals allow-downloads allow-popups"
-    );
-    frame.setAttribute("allow", "clipboard-read; clipboard-write");
     frame.setAttribute("referrerpolicy", "no-referrer");
-    frame.setAttribute("srcdoc", this.playerHtml);
+    if (mediaUrl) {
+      frame.setAttribute("sandbox", "allow-scripts allow-same-origin");
+      frame.setAttribute("allow", `camera ${mediaUrl.origin}; microphone ${mediaUrl.origin}`);
+      frame.src = mediaUrl.href;
+    } else {
+      frame.setAttribute("sandbox", "allow-scripts allow-forms allow-modals allow-downloads allow-popups");
+      frame.setAttribute("allow", "clipboard-read; clipboard-write");
+      frame.setAttribute("srcdoc", playerHtml);
+    }
     frame.addEventListener(
       "load",
       () => {
@@ -707,11 +800,41 @@ export class VeronaPlayerHostComponent
     );
     this.frameHost.nativeElement.replaceChildren(frame);
     this.frame = frame;
+    this.frameMessageOrigin = mediaUrl?.origin ?? null;
+    this.validateMediaState = validateMediaState;
+    if (mediaUrl) this.frameSessionId = crypto.randomUUID();
     this.readyTimeout = setTimeout(() => {
       if (this.status === "loading") {
         this.fail("The player did not send vopReadyNotification within 8 seconds.");
       }
     }, 8_000);
+  }
+
+  private async getSystemCheckMediaUrl(): Promise<URL | null> {
+    if (
+      !this.originalSystemCheckUi || !this.systemCheckMediaPlayerUrl ||
+      !window.isSecureContext || window.top !== window || window.location.protocol !== "https:"
+    ) return null;
+    let url: URL;
+    try {
+      url = new URL(this.systemCheckMediaPlayerUrl);
+    } catch {
+      return null;
+    }
+    if (
+      url.protocol !== "https:" || url.hostname === window.location.hostname ||
+      url.href !== url.origin + url.pathname || !/^\/[0-9a-f]{64}\.html$/u.test(url.pathname)
+    ) return null;
+    try {
+      const registration = await navigator.serviceWorker?.getRegistration();
+      const workerUrl = new URL(appShellServiceWorkerScript, document.baseURI).href;
+      // An older shell worker may return a cached App document for an iframe navigation.
+      if (registration?.active && registration.active.scriptURL !== workerUrl) return null;
+      if (navigator.serviceWorker?.controller && navigator.serviceWorker.controller.scriptURL !== workerUrl) return null;
+      return url;
+    } catch {
+      return null;
+    }
   }
 
   private handleReady(notification: unknown): void {
@@ -765,7 +888,7 @@ export class VeronaPlayerHostComponent
     const persistedResponse = parseVeronaUnitResponse(this.savedResponse);
     const command: VeronaStartCommand = {
       type: "vopStartCommand",
-      sessionId: this.sessionId,
+      sessionId: this.frameSessionId,
       unitDefinition: this.unitDefinition,
       ...(this.unitDefinitionType
         ? { unitDefinitionType: this.unitDefinitionType }
@@ -778,9 +901,9 @@ export class VeronaPlayerHostComponent
       ...(this.restoreCurrentPageOnReturn && persistedResponse?.playerState
         ? { playerState: persistedResponse.playerState }
         : {}),
-      playerConfig: this.createPlayerConfig()
+      playerConfig: this.originalSystemCheckUi ? { logPolicy: "disabled" } : this.createPlayerConfig()
     };
-    this.frame?.contentWindow?.postMessage(command, "*");
+    this.frame.contentWindow.postMessage(command, this.frameMessageOrigin ?? "*");
     this.status = "running";
     this.persistHostLog({
       key: "PLAYER",
@@ -896,15 +1019,15 @@ export class VeronaPlayerHostComponent
   }
 
   private updatePlayerConfig(): void {
-    if (this.status !== "running" || !this.frame?.contentWindow) {
+    if (this.originalSystemCheckUi || this.status !== "running" || !this.frame?.contentWindow) {
       return;
     }
     const notification: VeronaPlayerConfigChangedNotification = {
       type: "vopPlayerConfigChangedNotification",
-      sessionId: this.sessionId,
+      sessionId: this.frameSessionId,
       playerConfig: this.createPlayerConfig()
     };
-    this.frame.contentWindow.postMessage(notification, "*");
+    this.frame.contentWindow.postMessage(notification, this.frameMessageOrigin ?? "*");
   }
 
   goToRelativePage(offset: -1 | 1): void {
@@ -916,13 +1039,16 @@ export class VeronaPlayerHostComponent
     if (!targetPage || !this.frame?.contentWindow || this.status !== "running") {
       return;
     }
-    this.currentPageIndex = targetIndex;
+    // Systemcheck uses the page acknowledged by the Player for its controls.
+    if (!this.originalSystemCheckUi) {
+      this.currentPageIndex = targetIndex;
+    }
     const command: VeronaPageNavigationCommand = {
       type: "vopPageNavigationCommand",
-      sessionId: this.sessionId,
+      sessionId: this.frameSessionId,
       target: targetPage.id
     };
-    this.frame.contentWindow.postMessage(command, "*");
+    this.frame.contentWindow.postMessage(command, this.frameMessageOrigin ?? "*");
   }
 
   private updatePageNavigation(
@@ -948,10 +1074,10 @@ export class VeronaPlayerHostComponent
     }
     const notification: VeronaNavigationDeniedNotification = {
       type: "vopNavigationDeniedNotification",
-      sessionId: this.sessionId,
+      sessionId: this.frameSessionId,
       reason
     };
-    this.frame.contentWindow.postMessage(notification, "*");
+    this.frame.contentWindow.postMessage(notification, this.frameMessageOrigin ?? "*");
   }
 
   private handleRuntimeError(codeValue: unknown, messageValue: unknown): void {
@@ -989,7 +1115,7 @@ export class VeronaPlayerHostComponent
   private retireCurrentFrame(): void {
     const frame = this.frame;
     const source = frame?.contentWindow;
-    if (frame && source && this.frameSessionId) {
+    if (frame && source && this.frameSessionId && !this.frameMessageOrigin) {
       this.retiredFrames.set(source, {
         sessionId: this.frameSessionId,
         testRunId: this.frameTestRunId,
@@ -1140,6 +1266,7 @@ export class VeronaPlayerHostComponent
   }
 
   private fail(message: string, description = message, title?: string): void {
+    this.systemCheckStateRequest?.finish(null);
     this.clearReadyTimeout();
     this.clearScheduledFrames();
     this.status = "error";
@@ -1202,6 +1329,7 @@ export class VeronaPlayerHostComponent
   }
 
   private clearScheduledFrames(): void {
+    this.mountGeneration += 1;
     if (this.mountFrameRequest != null) {
       globalThis.window?.cancelAnimationFrame(this.mountFrameRequest);
       this.mountFrameRequest = null;

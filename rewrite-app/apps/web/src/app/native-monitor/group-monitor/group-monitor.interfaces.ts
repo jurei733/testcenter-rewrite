@@ -117,7 +117,7 @@ export interface Profile {
   label: string;
   settings: { [key: string]: string };
   filtersEnabled: { [key: string]: string };
-  filters: TestSessionFilter[];
+  filters: Omit<TestSessionFilter, 'id'>[];
 }
 
 export const testSessionFilterListEntrySources = ['base', 'quick', 'profile', 'custom'] as const;
@@ -175,15 +175,6 @@ export interface UIMessage {
 export interface CommandResponse {
   commandType: string;
   testIds: string[];
-}
-
-export interface GotoCommandData {
-  [firstUnitId: string]: CommandParameter;
-}
-
-interface CommandParameter {
-  ids: string[];
-  isClosed?: boolean;
 }
 
 export type Unit = UnitDef;

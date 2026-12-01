@@ -15,6 +15,7 @@ import QrScanner from "qr-scanner";
 import type { WorkspaceAttachment } from "@testcenter-rewrite-app/domain";
 
 import { AttachmentManagerService } from "./attachment-manager.service";
+import { NativeAttachmentContext } from "./native-monitor/native-attachment-context";
 import { AttachmentCameraScanner } from "./attachment-camera-scanner";
 import { AttachmentQrDecoder } from "./attachment-qr-decoder";
 import { attachmentCameraMirrored, attachmentPageGeometry } from "./attachment-page-geometry";
@@ -76,7 +77,7 @@ type AttachmentScope = {
       <p class="capture-intro">
         {{ customText('am_capture_image_instructions', 'Align the printed page with the camera preview and its QR code with the highlighted box. Check the image, participant, booklet, unit and variable before uploading.') }}
       </p>
-      <p class="scope-line">
+      <p class="scope-line" *ngIf="!nativeAttachment">
         <span><strong>Tenant:</strong> {{ tenantKey || 'not selected' }}</span>
         <span><strong>Workspace:</strong> {{ workspaceKey || 'not selected' }}</span>
       </p>
@@ -106,13 +107,14 @@ type AttachmentScope = {
             <img id="attachmentCapturePreview" class="capture-preview" *ngIf="capturePreviewUrl" [src]="capturePreviewUrl" alt="Captured attachment page ready to review" />
             <canvas #captureCanvas hidden></canvas>
             <div class="actions" *ngIf="!capturePreviewUrl">
-              <button id="startAttachmentCameraButton" class="primary" type="button" [disabled]="busy || cameraActive || cameraStarting" (click)="startCamera()">Start camera</button>
-              <button id="stopAttachmentCameraButton" class="ghost" type="button" [disabled]="!cameraActive" (click)="stopCamera()">Stop camera</button>
-              <button id="toggleAttachmentFlashButton" class="ghost" type="button" [disabled]="!cameraActive || !hasFlash" [attr.aria-pressed]="flashOn" (click)="toggleFlash()">{{ customText('gm_flash_checkbox', flashOn ? 'Turn flash off' : 'Turn flash on') }}</button>
+              <button id="startAttachmentCameraButton" class="primary" type="button" [disabled]="busy || cameraActive || cameraStarting || cameraSwitching" (click)="startCamera()">Start camera</button>
+              <button id="stopAttachmentCameraButton" class="ghost" type="button" [disabled]="!cameraActive && !cameraStarting" (click)="stopCamera()">Stop camera</button>
+              <button id="toggleAttachmentFlashButton" class="ghost" type="button" [disabled]="!cameraActive || !hasFlash || flashChanging" [attr.aria-pressed]="flashOn" (click)="toggleFlash()">{{ customText('gm_flash_checkbox', flashOn ? 'Turn flash off' : 'Turn flash on') }}</button>
             </div>
             <label *ngIf="!capturePreviewUrl && cameras.length > 1">
               {{ customText('am_available_cameras', 'Camera') }}
-              <select id="attachmentCameraSelect" [(ngModel)]="selectedCameraId" (change)="selectCamera()">
+              <select id="attachmentCameraSelect" [(ngModel)]="selectedCameraId"
+                [disabled]="busy || cameraStarting || cameraSwitching" (change)="selectCamera()">
                 <option *ngIf="!selectedCameraIsListed" [value]="selectedCameraId">{{ selectedCameraId ? 'Selected camera' : 'Default camera (rear preferred)' }}</option>
                 <option *ngFor="let camera of cameras" [value]="camera.id">{{ camera.label || camera.id }}</option>
               </select>
@@ -139,7 +141,7 @@ type AttachmentScope = {
             <div id="attachmentCaptureTarget" class="capture-panel" *ngIf="attachment as target">
               <h3>Page belongs to</h3>
               <p><strong>{{ target.personLabel }}</strong></p>
-              <p>{{ target.groupKey }} / {{ target.loginKey }}</p>
+              <p *ngIf="target.groupKey || target.loginKey">{{ target.groupKey }} / {{ target.loginKey }}</p>
               <p>{{ target.testLabel }}</p>
               <p>{{ target.unitLabel }} · {{ target.variableId }}</p>
               <p class="capture-code">{{ target.attachmentId }}</p>
@@ -172,7 +174,7 @@ type AttachmentScope = {
         <p id="attachmentCaptureStatus" class="capture-status" [class.is-error]="statusIsError" role="status" aria-live="polite">{{ status }}</p>
         <div class="actions">
           <button id="resetAttachmentCaptureButton" class="ghost" type="button" *ngIf="!capturePreviewUrl || !attachment || !canCaptureTarget" [disabled]="busy" (click)="resetTarget()">Scan another page</button>
-          <a id="backToAttachmentManager" class="button-link secondary" routerLink="/runtime">{{ customText('am_goto_attachment_overview', 'Back to Attachment Manager') }}</a>
+          <a id="backToAttachmentManager" class="button-link secondary" [routerLink]="nativeAttachment ? '../attachment-overview' : '/runtime'">{{ customText('am_goto_attachment_overview', 'Back to Attachment Manager') }}</a>
         </div>
       </ng-container>
     </article>
@@ -188,6 +190,7 @@ export class AttachmentCaptureComponent
   private readonly captureCanvas!: ElementRef<HTMLCanvasElement>;
 
   private readonly manager = inject(AttachmentManagerService);
+  readonly nativeAttachment = inject(NativeAttachmentContext, {optional: true});
   private readonly interfaceMode = inject(InterfaceModeService);
   private readonly applicationSettings = inject(ApplicationSettingsService);
   private readonly uiState = inject(RewriteAppUiStateService);
@@ -200,6 +203,8 @@ export class AttachmentCaptureComponent
   private scanInProgress = false;
   private cameraSelectionVersion = 0;
   private cameraDetailsVersion = 0;
+  private cameraRetryRequiresStart = false;
+  private flashOperation: object | null = null;
   // Native encoding, QR decoding and HTTP can finish after a reset or switch.
   // Each result belongs to the scope, target and photo that started it.
   private captureVersion = 0;
@@ -209,11 +214,13 @@ export class AttachmentCaptureComponent
 
   customText(key: AttachmentCustomTextKey, rewriteFallback: string): string {
     return resolveAttachmentText(this.applicationSettings.settings().customTexts,
-      this.operatorAccess.customTexts, key, this.interfaceMode.mode() === "original" ? undefined : rewriteFallback);
+      this.nativeAttachment?.customTexts ?? this.operatorAccess.customTexts,
+      key, this.interfaceMode.mode() === "original" ? undefined : rewriteFallback);
   }
 
   attachmentCode = "";
-  attachment: WorkspaceAttachment | null = null;
+  attachment: (Pick<WorkspaceAttachment, 'attachmentId' | 'attachmentType' | 'dataType' | 'personLabel' | 'testLabel' | 'unitLabel' | 'variableId'> &
+    Partial<Pick<WorkspaceAttachment, 'groupKey' | 'loginKey'>>) | null = null;
   captureBlob: Blob | null = null;
   captureFileName = "";
   capturePreviewUrl: string | null = null;
@@ -221,13 +228,17 @@ export class AttachmentCaptureComponent
   selectedCameraId = "";
   cameraActive = false;
   cameraStarting = false;
+  cameraSwitching = false;
   cameraMessage = "";
+  protected readonly cameraErrorFallback: string = "Camera or QR scan failed.";
   hasFlash = false;
   flashOn = false;
   busy = false;
   status = "Scan a QR code or enter an attachment code to begin.";
   statusIsError = false;
   uploadNotice: string | null = null;
+
+  get flashChanging(): boolean { return this.flashOperation !== null; }
 
   get cameraGeometry(): ReturnType<typeof attachmentPageGeometry> {
     const video = this.cameraVideo?.nativeElement;
@@ -256,6 +267,7 @@ export class AttachmentCaptureComponent
   }
 
   get hasSessionScope(): boolean {
+    if (this.nativeAttachment) return !!this.nativeAttachment.token;
     return Boolean(
       this.uiState.ops.adminSessionToken.trim() &&
       this.tenantKey &&
@@ -264,6 +276,7 @@ export class AttachmentCaptureComponent
   }
 
   get canWrite(): boolean {
+    if (this.nativeAttachment) return !!this.nativeAttachment.token;
     return (
       this.hasSessionScope &&
       !this.operatorAccess.isReadOnlyAdmin &&
@@ -292,60 +305,73 @@ export class AttachmentCaptureComponent
   }
 
   async startCamera(): Promise<void> {
-    if (this.busy || this.cameraActive || this.cameraStarting || !this.hasSessionScope) return;
-    this.cameraStarting = true;
-    this.cameraMessage = "Requesting camera access…";
+    if (this.busy || this.cameraActive || this.cameraStarting || this.cameraSwitching || !this.hasSessionScope) return;
+    this.destroyScanner();
+    this.cameraRetryRequiresStart = false;
     this.statusIsError = false;
-    try {
+    const startFailed = (error: unknown) => {
+      if (this.destroyRef.destroyed || this.scanner !== scanner) return;
+      this.cameraRetryRequiresStart = true;
       this.destroyScanner();
-      const scanner = this.scanner = new AttachmentCameraScanner(
-        this.cameraVideo.nativeElement,
-        result => this.handleScannedCode(result.data),
-        error => {
-          if (this.destroyRef.destroyed || this.scanner !== scanner) return;
-          this.cameraActive = false;
-          this.hasFlash = false;
-          this.flashOn = false;
-          this.status = this.describeCameraError(error);
-          this.statusIsError = true;
-          this.refreshView();
-        },
-        this.selectedCameraId || "environment",
-        undefined,
-        active => {
-          if (this.destroyRef.destroyed || this.scanner !== scanner) return;
-          this.cameraActive = active;
-          this.hasFlash = false;
-          this.flashOn = false;
-          if (active) {
-            this.cameraMessage = "";
-            this.status = "Camera active. Align the printed QR code inside the frame.";
-            this.statusIsError = false;
-            void this.updateCameraDetails(scanner);
-          } else if (document.hidden) {
-            this.status = "Camera paused while this tab is hidden.";
-          }
-          this.refreshView();
-        }
-      );
-      await scanner.start();
-      if (this.destroyRef.destroyed || this.scanner !== scanner) { scanner.destroy(); return; }
-      this.cameraActive = scanner.isActive();
-      if (!this.cameraActive) this.status = "Camera paused while this tab is hidden.";
-    } catch (error) {
-      this.destroyScanner();
-      this.cameraMessage = this.describeCameraError(error);
-      this.status = "Camera unavailable. Use a saved QR image or the manual code fallback.";
-      this.statusIsError = true;
-    } finally {
-      this.cameraStarting = false;
+      this.onCameraStartFailure(error);
       this.refreshView();
+    };
+    const scanner = this.scanner = new AttachmentCameraScanner(
+      this.cameraVideo.nativeElement,
+      result => this.handleScannedCode(result.data),
+      error => {
+        if (this.destroyRef.destroyed || this.scanner !== scanner) return;
+        this.status = this.describeCameraError(error);
+        this.statusIsError = true;
+        this.refreshView();
+      },
+      this.selectedCameraId || "environment",
+      undefined,
+      (active, starting) => {
+        if (this.destroyRef.destroyed || this.scanner !== scanner) return;
+        this.cameraActive = active;
+        this.cameraStarting = starting;
+        if (!starting) this.cameraSwitching = false;
+        this.flashOperation = null;
+        this.hasFlash = false;
+        this.flashOn = false;
+        if (active) {
+          this.cameraMessage = "";
+          this.status = "Camera active. Align the printed QR code inside the frame.";
+          this.statusIsError = false;
+          void this.updateCameraDetails(scanner);
+        } else if (starting) {
+          this.cameraMessage = document.hidden ? "Camera paused while this tab is hidden." : "Requesting camera access…";
+          this.status = this.cameraMessage;
+          this.statusIsError = false;
+        } else {
+          this.cameraMessage = "";
+        }
+        this.refreshView();
+      },
+      startFailed
+    );
+    const version = this.cameraSelectionVersion;
+    try {
+      await scanner.start();
+    } catch (error) {
+      if (version === this.cameraSelectionVersion) startFailed(error);
     }
+  }
+
+  protected onCameraStartFailure(error: unknown): void {
+    this.cameraMessage = this.describeCameraError(error);
+    this.status = "Camera unavailable. Use a saved QR image or the manual code fallback.";
+    this.statusIsError = true;
   }
 
   stopCamera(): void {
     this.cameraSelectionVersion++;
     this.scanner?.stop();
+    this.cameraStarting = false;
+    this.cameraSwitching = false;
+    this.cameraMessage = "";
+    this.flashOperation = null;
     this.cameraActive = false;
     this.flashOn = false;
     this.hasFlash = false;
@@ -355,8 +381,9 @@ export class AttachmentCaptureComponent
 
   async selectCamera(): Promise<void> {
     // Choosing a device while stopped only sets the preference for Start.
-    if (!this.scanner || !this.selectedCameraId || !this.cameraActive) return;
+    if (!this.scanner || !this.selectedCameraId || !this.cameraActive || this.cameraStarting || this.cameraSwitching) return;
     const scanner = this.scanner;
+    this.cameraSwitching = true;
     const version = ++this.cameraSelectionVersion;
     const current = () => !this.destroyRef.destroyed && this.scanner === scanner &&
       version === this.cameraSelectionVersion;
@@ -368,26 +395,40 @@ export class AttachmentCaptureComponent
       this.flashOn = scanner.isFlashOn();
     } catch (error) {
       if (!current()) return;
+      this.cameraRetryRequiresStart = true;
       this.cameraActive = false;
       this.hasFlash = false;
       this.flashOn = false;
       this.status = this.describeCameraError(error);
       this.statusIsError = true;
     } finally {
-      if (current()) this.refreshView();
+      if (current()) {
+        this.cameraSwitching = false;
+        this.refreshView();
+      }
     }
   }
 
   async toggleFlash(): Promise<void> {
-    if (!this.scanner || !this.hasFlash) return;
+    const scanner = this.scanner;
+    if (!scanner || !this.cameraActive || !this.hasFlash || this.flashChanging) return;
+    const stream = this.cameraVideo?.nativeElement.srcObject;
+    const operation = this.flashOperation = {};
+    const current = () => this.flashOperation === operation && !this.destroyRef.destroyed &&
+      this.scanner === scanner && this.cameraActive && this.cameraVideo?.nativeElement.srcObject === stream;
     try {
-      await this.scanner.toggleFlash();
-      this.flashOn = this.scanner.isFlashOn();
+      await scanner.toggleFlash();
+      if (current()) this.flashOn = scanner.isFlashOn();
     } catch (error) {
-      this.status = this.describeCameraError(error);
-      this.statusIsError = true;
+      if (current()) {
+        this.status = this.describeCameraError(error);
+        this.statusIsError = true;
+      }
     } finally {
-      this.refreshView();
+      if (this.flashOperation === operation) {
+        this.flashOperation = null;
+        this.refreshView();
+      }
     }
   }
 
@@ -537,18 +578,13 @@ export class AttachmentCaptureComponent
     try {
       const dataBase64 = this.arrayBufferToBase64(await captureBlob.arrayBuffer());
       if (!current() || !this.canWrite) return;
-      const updated = await this.manager.upload(
-        scope,
-        attachment.attachmentId,
-        {
-          fileName,
-          mediaType: captureBlob.type,
-          dataBase64
-        }
-      );
+      const file = {fileName, mediaType: captureBlob.type, dataBase64};
+      let personLabel = attachment.personLabel;
+      if (this.nativeAttachment) await this.nativeAttachment.upload(attachment.attachmentId, file);
+      else personLabel = (await this.manager.upload(scope, attachment.attachmentId, file)).personLabel;
       if (!current()) return;
       this.resetTarget();
-      this.showUploadNotice(`Attachment uploaded for ${updated.personLabel}. Ready for the next page.`);
+      this.showUploadNotice(`Attachment uploaded for ${personLabel}. Ready for the next page.`);
     } catch (error) {
       if (!current()) return;
       this.status = this.manager.describeError(error);
@@ -579,7 +615,7 @@ export class AttachmentCaptureComponent
     }, 3_000);
   }
 
-  resetTarget(): void {
+  resetTarget(resumeCamera = true): void {
     this.targetVersion++;
     this.operationVersion++;
     this.busy = false;
@@ -588,7 +624,7 @@ export class AttachmentCaptureComponent
     this.clearCapture();
     this.status = "Scan a QR code or enter an attachment code to begin.";
     this.statusIsError = false;
-    if (!this.cameraActive) void this.startCamera();
+    if (resumeCamera && !this.cameraActive && !this.cameraRetryRequiresStart) void this.startCamera();
   }
 
   private async handleScannedCode(code: string): Promise<void> {
@@ -621,7 +657,8 @@ export class AttachmentCaptureComponent
     const version = ++this.cameraDetailsVersion;
     const selectionVersion = this.cameraSelectionVersion;
     const cameraId = scanner.getActiveCameraId();
-    const cameras = await QrScanner.listCameras(true).catch(() => []);
+    // Requesting missing labels can open a separate media stream.
+    const cameras = await QrScanner.listCameras(false).catch(() => []);
     const hasFlash = await scanner.hasFlash().catch(() => false);
     if (this.destroyRef.destroyed || this.scanner !== scanner || !scanner.isActive() ||
         version !== this.cameraDetailsVersion || selectionVersion !== this.cameraSelectionVersion ||
@@ -650,7 +687,7 @@ export class AttachmentCaptureComponent
     // Manual/image lookups cannot reassign the previous target's photograph.
     if (!preserveCapture) this.clearCapture();
     try {
-      const attachment = await this.manager.get(scope, attachmentId);
+      const attachment = await (this.nativeAttachment ? this.nativeAttachment.get(attachmentId) : this.manager.get(scope, attachmentId));
       if (!current()) return;
       this.attachment = attachment;
       this.attachmentCode = this.attachment.attachmentId;
@@ -678,6 +715,7 @@ export class AttachmentCaptureComponent
   }
 
   private scope(): AttachmentScope {
+    if (this.nativeAttachment) return {sessionToken: this.nativeAttachment.token, tenantKey: '', workspaceKey: this.nativeAttachment.group()};
     return {
       sessionToken: this.uiState.ops.adminSessionToken.trim(),
       tenantKey: this.tenantKey,
@@ -695,14 +733,17 @@ export class AttachmentCaptureComponent
     this.cameraSelectionVersion++;
     this.scanner?.destroy();
     this.scanner = null;
+    this.cameraStarting = false;
+    this.cameraSwitching = false;
+    this.flashOperation = null;
     this.cameraActive = false;
     this.hasFlash = false;
     this.flashOn = false;
   }
 
   private describeCameraError(error: unknown): string {
-    if (error instanceof Error) return error.message;
-    return typeof error === "string" ? error : "Camera or QR scan failed.";
+    const message = error instanceof Error ? error.message : typeof error === "string" ? error : "";
+    return message.trim() || this.cameraErrorFallback;
   }
 
   private arrayBufferToBase64(buffer: ArrayBuffer): string {

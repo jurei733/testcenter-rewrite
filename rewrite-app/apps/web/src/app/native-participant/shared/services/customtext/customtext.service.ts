@@ -1,73 +1,82 @@
-import {NativeMonitorSessionService} from '../../../../native-monitor/native-session.service';
-import { Injectable,inject } from '@angular/core';
+import { Injectable, effect, inject, untracked } from '@angular/core';
 import { BehaviorSubject } from 'rxjs';
-import { type CustomTextDefs } from '../../interfaces/customtext.interfaces';
+import { ApplicationSettingsService } from '../../../../application-settings.service';
+import { NativeMonitorSessionService } from '../../../../native-monitor/native-session.service';
 import { customTextDefaults } from '../../objects/customTextDefaults';
 
-@Injectable({
-  providedIn: 'root'
-})
+type Texts = Readonly<Record<string, string>>;
+
+@Injectable({ providedIn: 'root' })
 export class CustomtextService {
-  private customTexts: { [key: string]: BehaviorSubject<string | null> } = {};
+  private readonly settings = inject(ApplicationSettingsService);
+  private readonly subjects = new Map<string, BehaviorSubject<string | null>>();
+  private loginTexts: Texts = { ...inject(NativeMonitorSessionService).access()?.customTexts };
+  private bookletTexts: Texts = {};
 
-  constructor(){this.addCustomTextsFromDefs(customTextDefaults);this.addCustomTexts(inject(NativeMonitorSessionService).access()?.customTexts??{});}
-
-  addCustomTexts(newTexts: { [key: string]: string }): void {
-    Object.keys(newTexts).forEach(key => {
-      this.addCustomText(key, newTexts[key]);
+  constructor() {
+    effect(() => {
+      const globalTexts = this.settings.settings().customTexts;
+      untracked(() => this.publish(globalTexts));
     });
   }
 
-  addCustomTextsFromDefs(newTexts: CustomTextDefs): void {
-    Object.keys(newTexts).forEach(key => {
-      this.addCustomText(key, newTexts[key].defaultvalue);
-    });
+  addCustomTexts(texts: Texts): void {
+    this.loginTexts = { ...this.loginTexts, ...texts };
+    this.publish(this.settings.settings().customTexts);
   }
 
-  private addCustomText(key: string, value: string): void {
-    if (typeof this.customTexts[key] === 'undefined') {
-      this.customTexts[key] = new BehaviorSubject<string | null>(null);
-    }
-    this.customTexts[key].next(value);
-  }
-
-  getCustomText$(key: string): BehaviorSubject<string | null> {
-    if (typeof this.customTexts[key] === 'undefined') {
-      this.customTexts[key] = new BehaviorSubject<string | null>(null);
-    }
-    return this.customTexts[key];
+  setBookletTexts(texts: Texts): void {
+    this.bookletTexts = { ...texts };
+    this.publish(this.settings.settings().customTexts);
   }
 
   restoreDefault(all: boolean): void {
-    if (typeof this.customTexts === 'undefined') {
-      return;
-    }
+    this.bookletTexts = {};
+    if (all) this.loginTexts = {};
+    this.publish(this.settings.settings().customTexts);
+  }
 
-    Object.keys(this.customTexts).forEach(k => {
-      if (this.customTexts[k] && customTextDefaults[k]) {
-        this.customTexts[k].next(customTextDefaults[k].defaultvalue);
-      }
-      if (all) {
-        if (!(k in customTextDefaults) && this.customTexts[k]) {
-          this.customTexts[k].next(null);
-        }
-      }
-    });
+  getCustomText$(key: string): BehaviorSubject<string | null> {
+    const existing = this.subjects.get(key);
+    if (existing) return existing;
+    const subject = new BehaviorSubject(this.resolve(key, this.settings.settings().customTexts));
+    this.subjects.set(key, subject);
+    return subject;
   }
 
   getCustomText(key: string): string {
-    if (typeof this.customTexts[key] === 'undefined') {
-      return '';
-    }
-    return this.customTexts[key].getValue() ?? '';
+    return this.resolve(key, this.settings.settings().customTexts) ?? '';
   }
 
-  getCustomTextKeys(): Array<string> {
-    return Object.keys(this.customTexts);
+  getCustomTextKeys(): string[] {
+    return [...new Set([
+      ...Object.keys(customTextDefaults),
+      ...Object.keys(this.settings.settings().customTexts),
+      ...Object.keys(this.loginTexts),
+      ...Object.keys(this.bookletTexts),
+      ...this.subjects.keys()
+    ])];
+  }
+
+  private resolve(key: string, globalTexts: Texts): string | null {
+    if (Object.hasOwn(this.bookletTexts, key)) return this.bookletTexts[key];
+    if (Object.hasOwn(this.loginTexts, key)) return this.loginTexts[key];
+    if (Object.hasOwn(globalTexts, key)) return globalTexts[key];
+    return Object.hasOwn(customTextDefaults, key) ? customTextDefaults[key].defaultvalue : null;
+  }
+
+  private publish(globalTexts: Texts): void {
+    for (const [key, subject] of this.subjects) {
+      const next = this.resolve(key, globalTexts);
+      if (next !== subject.value) subject.next(next);
+    }
   }
 
   ngOnDestroy(): void {
-    Object.values(this.customTexts).forEach(text => { text.next(null); text.complete(); });
-    this.customTexts = {};
+    for (const subject of this.subjects.values()) {
+      subject.next(null);
+      subject.complete();
+    }
+    this.subjects.clear();
   }
 }

@@ -1,5 +1,179 @@
 # Testcenter Rewrite App
 
+Native application images are managed through `/assets` and
+`/asset-assignments`; writes require a Root administrator. Assignment responses
+use `private, no-store`. Generated public image URLs support HEAD, ETag and HTTP
+date validators, and single/multipart byte ranges. Their immutable one-year
+cache policy follows the Original file server. Replacing an image produces a
+new URL and retires the previous URL; the numeric asset ID remains stable.
+The existing response security headers also apply to these public images.
+`npm run test:application-assets` replays pinned actual Source HTTP captures
+against the stores. Two rejected-MIME error strings still have status/write
+effect coverage only; the public-image replay does not prove full UI parity.
+
+Native participant and monitor views apply validated per-login `ViewSettings.theme`
+over the global audience theme. Reload restores the verified actor's theme;
+credential retirement restores the global fallback immediately. Native code
+entry uses the Original form/illustration layout, theme-specific built-in
+illustrations, actor-bound image assignments and the logo action to leave code
+entry. Logout dialogs use the matching Original overlay theme and button order;
+monitor confirmations retain the Original adult behavior.
+`npm run smoke:ui:native-assets:built` includes the global/login theme matrix
+at 390/1280px with reload, real code login and logout. The pinned Source
+reference also records `sys-check-login`. Its native session and backend wire
+endpoints are implemented. Native Starter choices and the actor-owned
+`/app/check/:workspaceId/:checkName/:step` flow are wired for welcome, network,
+opaque Verona Player, questionnaire and report steps.
+Screenshots and functional theme checks alone do not establish
+full visual parity. Use `UI_SMOKE_BROWSER_CHANNEL=chrome` or `chromium`
+explicitly for complete local native qualification, and verify the reported
+browser version in every suite.
+
+Validated Original-19 `sys-check-login` XML creates a fresh native person with
+workspace-scoped `sysCheck` claims. Native `GET`/`HEAD`
+`/workspace/:workspaceId/sys-check/:checkName` and `/unit-and-player` read current
+physical XML/resources. Configuration retains the Original text, lexical boolean,
+packet-size and exact PHP integer behavior. `PUT` on `/report` returns an empty
+201 response and stores report evidence in the workspace activity inventory.
+The native person receives no administrator or participant-Test authority.
+
+Report saves recheck current credentials, private XML provenance, role, active
+parents, access windows and the physical report configuration inside the store's
+writer. Logout, role/config replacement or expiry during upload cannot retain an
+earlier permission. Anonymous saves require the exact case-insensitive key and
+remain disabled while dedicated system-check account mode is active. The existing
+`canSave` and workspace fences also apply to native people; the pinned Source
+monitor/no-save-key write weaknesses are retained as counter-evidence. These
+controls are included in `npm run test:participant-auth` and the mandatory
+PostgreSQL runner. Native UI checks run with
+`npm run smoke:ui:native-system-check:built`, also required by the existing native
+browser cohort. They exercise real protected login, multiple-check selection,
+single-check login/restore shortcuts, native time and speed requests, the opaque
+Player response, all questionnaire control types, report persistence, delayed
+configuration cancellation, logout and actual person expiry. Native requests and
+dialogs remain owned by their route and person scope; no canonical administrator
+credential is used. `/system/time` and the Source download `&uid=` cache-buster
+are accepted without widening the existing packet limits.
+
+The native network controller replays seven actual Source frontend cases with
+real report persistence and TCP connection faults: absent packet definitions,
+scalar-zero definitions, invalid/small downloads, broken download/upload
+connections and zero-byte uploads. Empty-sequence averages retain Source's
+`0/s` reports and ratings. Failed sequences retain measured/default durations
+and all report fields. Scalar-zero definitions retain the Source program-error
+boundary in an owned reload dialog. Source chart packet labels use raw strings;
+empty plots and native grid colors follow that same reference. The existing
+64MiB allocation bound,15-round budget,45s/10s request timeouts, no-cookie and
+no-redirect transport, and cancellation scope are retained.
+
+Native `GET`/`HEAD` `/sys-check-mode` and `/sys-checks` now expose the persisted
+installation mode and public physical-check directory. Empty directories return
+204. SQLite migration83 and PostgreSQL migration77 backfill the mode from current
+physical Testtakers files; Memory/File retain the corresponding workspace state.
+A valid roster containing `sys-check-login` selects `sysCheck`, other valid
+rosters select `test`, and no valid roster selects `mixed`. Imported Login rows
+alone do not set the global mode. Upload/replacement/deletion update the physical
+catalog and mode in the same storage mutation; SQL fault controls verify rollback.
+The captured Original reference includes61 actual HTTP requests and13 lifecycle
+states. Valid roster-only files no longer fail a synthetic Test runtime import;
+their operational Logins remain usable, and deleted physical Logins cannot
+resurrect through retained ordinary roster rows. Uploading a separate physical
+Testtakers file adds its Logins and monitor profiles to those of the other
+current files in the workspace. Uploading a replacement under the same filename
+replaces only that file's contributions. Operational credential registration
+is checked against the current revision of the physical Testtakers files.
+
+Native anonymous selection at `/app/r/check-starter` now preserves the Source
+empty/one/many states, including an explicit click when only one check exists.
+Report UI uses the public installation mode cached at application startup,
+independently from actor authentication. An external roster upload does not
+change that same-document cache; a reload picks up the new mode. Public mode
+uses the Source key/title dialog, retaining raw form values such as `  A`;
+authenticated reports still receive the server-enforced Login title. Private
+mode omits key/title, including for anonymous requests, whose real missing-key
+error is shown without saving a report. Wrong keys retain the Source error
+dialog. The existing dedicated-account save gate remains separate.
+
+The same application also refreshes that shared mode after each settled upload
+HTTP result, including rejection and a response arriving after its old file view
+retires. Failed local file reads and the separate deletion POST do not trigger
+this upload boundary. Late older reads cannot overwrite a newer result or open
+an obsolete failure. Failed refreshes retain the last validated flag and expose
+the Source error dialog; browser-history navigation dismisses that dialog, as
+the actual Source reference does. A reload fetches a fresh mode.
+
+The native browser suite includes80 cases per browser, including9 anonymous
+selection/mode/error cases,11 actual administrative-upload/isolation/error cases
+and24 public-header lifecycle cases plus18 cold-offline/error/recovery cases,
+with10 real persisted reports. The additional cases establish administrator
+credentials through the real UI, retain them through same-document navigation,
+and prove that native reads/saves omit that bearer and inherit no operator
+permission. Real mode-endpoint TCP failures match the Source dialog's collapsed
+visible text and exercise reload recovery. Fresh1280x850 selection
+views in the captured Primar theme are exact full-frame matches for all three
+directory states in Chrome156 and Chromium147, with independent PNG decoding,
+self comparisons and actual white repaint controls. This proves that specific
+desktop cohort; it does not complete a broad visual acceptance row.
+
+The public wizard now loads independently while the initial mode request is
+pending or failed, matching an actual Source capture with no successful mode
+response. An unknown flag keeps the private report default: an anonymous save
+omits key/title and receives the real missing-key400 without persisting a report.
+Browser-history navigation also retires a pending lazy error presentation before
+its actual module arrives; a genuinely new failure after navigation still opens
+its error dialog. Both prior mismatches have preserved failing reproductions.
+Public selection now retains the document's last public title: blank on a fresh
+entry, `Anmelden` after login, and `Systemcheck` after the wizard. Full reload
+resets it. The public Starter's retirement clears only its own title revision;
+private group/workspace/Booklet titles retain their existing access owners.
+The pinned Source login corpus also distinguishes the first code-entry header
+(`Anmelden`) from its blank full-reload restoration. The native participant gate
+now checks that pair through real login, reload and subsequent code entry.
+
+The new Source capture contains36 selection scenes over all three themes,
+1280x850 and390x850, with explicit Chrome156/Chromium147, self comparisons and
+108 actual white frames. The integrated header cohort exercises fresh/login/
+wizard/reload transitions with one configured check. Independent full-frame
+pixel comparisons qualify that cohort separately from functional CI checks.
+Routed native entries and the canonical shell make their error presenter available
+before displaying the UI. A document-wide code reference lets public mode errors
+use that loaded presenter without a new script request after connectivity is lost;
+it stores no actor data or view-owned callback. Earlier fallback imports retain
+the history/revision guard. Error presentation runs outside reactive dependency
+tracking, so dialog internals cannot trigger another presentation of the same
+failure. Original mode also retains the Source layout without an extra offline
+banner. Anonymous details use the Source default `Nur Ansicht (Demo)` and its
+existing exact timestamp formatter; closing and reloading enters a fresh native
+login document, matching Source's root-page action.
+
+The pinned cold Source reference contains24 collapsed/expanded scenes over both
+browsers, all themes and both widths, with real offline transitions,72 white
+frames, and successful root-login recovery. Source itself opens three program
+error dialogs after its uncached icon/font resources fail. These captures retain
+that counter-evidence; full cold-dialog pixel parity remains unproven. The native
+gate requires a usable error without further JavaScript, anonymous metadata,
+Escape retention, zero reports and a real new login document. Environment-specific
+metadata is compared only with a matching Source browser/platform.
+
+Generic-info/private/admin header and account-panel navigation, remaining expanded
+error details, cold failure before any routed shell arrives and late report/dialog/actor
+retirement boundaries remain open.
+Historical schema-valid
+but rejected roster-only file recovery, directory lexical/large-ID boundaries,
+additional network timeout/maximum-packet boundaries, empty/many selection in
+other theme/viewport combinations and the remaining welcome/network/Unit/
+questionnaire/report/dialog theme/mobile layouts also need qualification. Initial exploratory Source dialog
+captures contain opening animations and are not visual references. The complete
+49-functional/8-visual Original-parity goal remains open.
+
+The native background-browser gate includes14 actual IndexedDB controls. Its
+GeoGebra check compares the current unsealed local draft with the exact current
+IndexedDB bytes: another Player notification may coalesce a staged delivery ID
+before sealing. Actor, Test, Unit, original queue time and final construction
+must still match, and capture/page closure must finish within five seconds.
+After closure, delivery must match the immutable sealed bytes with no open actor
+pages or manual worker wake. Observing the draft never seals or sends it.
+
 The Original workspace now exposes the implemented **Dateien** and
 **Systemcheck Berichte** tabs. Reports show complete counts and OS/browser
 versions, select multiple Checks, download their complete CSV, and confirm
@@ -8,9 +182,9 @@ confirmation; the protected API rejects deletion with 403 and preserves the
 report table/selection for export. Requests,
 confirmations and downloads belong to the exact signed-in workspace; changing
 tabs drops report selection. `?tab=syscheck` restores the report tab on reload.
-The two other Original tabs, results/answers and individual test deletion, are
-still missing. The current two-tab surface is not complete four-tab or visual
-parity. Run `npm run smoke:ui:original-system-check-reports` for the real protected
+The **Ergebnisse/Antworten** and **Tests löschen** tabs provide result downloads
+and protected group or individual test deletion. All four tabs are implemented;
+full functional and visual Original parity remains open. Run `npm run smoke:ui:original-system-check-reports` for the real protected
 SQLite/browser journey, or `npm run test:system-check-reports` for fresh-core
 all-store export/statistics tests. See `docs/ORIGINAL-UI-PARITY.md` for scope.
 
@@ -511,9 +685,11 @@ the source password. The
 migration preview includes original view, column, auto-next, and filter settings
 and flags missing profile definitions. Mixed rosters import their participant
 rows and show the candidates in a dedicated Runtime card. Operational-only
-rosters are accepted as an explicit account-migration input: they make zero
-participant changes, retain only password-redacted candidates, and record the
-classification in workspace activity. The candidates persist as a workspace
+rosters make zero participant-row changes and record their classification in
+workspace activity. Validated Original-19 XML also retains private salted native
+credentials; JSON migration candidates cannot establish those native identities
+or reactivate an older participant role. Public candidate responses remain
+password-redacted. The candidates persist as a workspace
 read model in memory, file, SQLite, and PostgreSQL stores; Angular reloads them
 with the saved roster during runtime refresh, including in a different browser
 or device. A later roster import replaces that handoff, while raw roster drafts
@@ -861,6 +1037,50 @@ owned by this deployment or its trusted ingress:
 ```bash
 npm run start:compose:postgres:production
 ```
+
+Set `FIRST_SLICE_PUBLIC_NATIVE_API_BASE_URL` when the public API address differs
+from the address seen by the API process. Include the externally routed path,
+for example `https://test.example.org/lab/api`. Both legacy `system/config`
+routes advertise this address as `baseUrl` without a trailing slash. Configure
+the corresponding route in the ingress. If the setting is empty, each route
+derives its address from the direct request. Forwarded headers do not set this
+metadata. Use a canonical hostname and unescaped mount path that the ingress
+serves. Runtime preflight and startup reject malformed hostnames, ambiguous
+mount paths, embedded credentials, queries and fragments.
+
+See [Systemcheck camera and microphone](docs/system-check-media.md) for the
+optional Verona mode on a dedicated HTTPS media site.
+
+A signed-in Root can use `PATCH /system/config/app` and
+`PATCH /system/config/custom-texts`, also under the `/api` prefix. Send the
+native `AuthToken` header and a JSON object. Success is HTTP 200 with an empty
+body. Omitted fields keep their current values. A nonempty valid patch writes
+one settings update and one audit event together.
+
+The app route accepts `appTitle`, `themeName`, `legalNoticeHtml`,
+`privacyNotice`, `accessibilityNotice`, `globalWarningText`,
+`globalWarningExpiredDay` and `globalWarningExpiredHour`. A warning day may
+be a calendar date (`YYYY-MM-DD`), a zone-less local midnight
+(`YYYY-MM-DDT00:00:00`), or the UTC ISO timestamp sent by the Original
+datepicker. Rewrite resolves dates and hours in
+`FIRST_SLICE_PARTICIPANT_TIME_ZONE`. A day without a prior or supplied hour
+starts at local midnight. An empty or null day clears expiration. An hour
+by itself needs a stored day.
+
+For four-digit years, the public config projects the configured calendar day
+as local midnight and provides the hour separately. Sending that pair back
+unchanged preserves the exact stored expiration. Original browsers apply the
+hour in their own local time zone, so they can display the same date and hour
+and expire the warning at different instants.
+
+The custom-text route merges string overrides and uses the existing key and
+size validation. Empty strings are stored as overrides. The Original database
+also accepts arbitrary app keys, JSON-stringifies structured values, stores
+null text values, and stores the warning day and hour independently. Rewrite
+rejects unsupported app keys and non-string text values atomically, validates
+themes and representable expiration times, and applies the existing public
+notice HTML sanitizer and custom-text key filtering. Native settings writes
+share the same request size limit as Rewrite settings writes.
 
 For the first clean deployment, inject the initial platform-administrator
 password from a secret-manager-owned file rather than an environment value,
@@ -1241,7 +1461,7 @@ all selected records. Lists remain paged. `npm run test:system-check-reports`
 builds the core and runs the focused store/HTTP regression suite.
 
 - destructive Angular actions no longer depend on browser-native `confirm` or `prompt` UI. Workspace/content/result/system-check exact-value gates and ordinary monitor/admin confirmations share a labelled in-app alert dialog with safe initial focus, focus trapping/restoration, Escape cancellation, preserved multiline/custom monitor copy, and a disabled destructive action until the exact workspace/group/file value is entered. Participant review deletion reuses the Player confirmation surface. Production SQLite/Chromium gates prove wrong-text rejection, cancellation without a request, focus restoration, exact acceptance, and the representative content, monitor, system-check, review, and admin paths
-- every Angular feature route (Start, Workspace, Content, Runtime, Participant, System Check, and Ops) is emitted as an independent production chunk. The root shell now hydrates only shared browser/session state; feature refresh, monitor streaming, and Workspace/Content/Runtime/Ops services are resolved on demand instead of forming one shared eager feature chunk. Global error capture and confirmation state remain immediately available, while their standalone dialog surfaces load only on first use. The current production initial bundle is 448.35 kB raw and 114.33 kB estimated transfer, down from the 563.85-kB eager-feature baseline, with tightened 450-kB warning and 470-kB error budgets guarding regressions. Direct links and guarded navigation still load each complete flow. Browser smoke executes the booklet-requested fullscreen enter/exit path, verifies the configured header, and crosses the lazy start, workspace, content, runtime, participant, system-check, and admin surfaces
+- every Angular feature route (Start, Workspace, Content, Runtime, Participant, System Check, and Ops) is emitted as an independent production chunk. The root shell now hydrates only shared browser/session state; feature refresh, monitor streaming, and Workspace/Content/Runtime/Ops services are resolved on demand instead of forming one shared eager feature chunk. Global error capture and confirmation state remain immediately available, while their standalone dialog surfaces load only on first use. The current production initial bundle is 437.47 kB raw and 120.34 kB estimated transfer, down from the 563.85-kB eager-feature baseline, with tightened 450-kB warning and 470-kB error budgets guarding regressions. Direct links and guarded navigation still load each complete flow. Browser smoke executes the booklet-requested fullscreen enter/exit path, verifies the configured header, and crosses the lazy start, workspace, content, runtime, participant, system-check, and admin surfaces
 - the production Angular shell now ships an installable same-origin web manifest and a scope-limited Service Worker. After one successful online visit, `/app/participant` can be opened or reloaded with the network disabled from versioned cached HTML, hashed bundles, lazy Participant chunks, styles, manifest, and icon; an accessible banner makes clear that sign-in and content loading still require connectivity. API routes, Participant current-state, Player definitions, and resources are never cached. Pending Player responses are instead copied into a bounded IndexedDB queue only after a failed save or when the Participant view closes; the Service Worker delivers them through the normal idempotent API immediately or with Background Sync, then the next Participant load reconciles and clears the local draft. Authored response-buffer timings therefore remain intact while closing the app no longer strands the newest response in page-only storage. The server keeps HTML and the Service Worker revalidating while serving content-hashed JavaScript/CSS as immutable, and dedicated Chromium smoke coverage proves both an offline navigation response and closed-view response delivery
 - the pinned current Original Testcenter 18.0 supported-browser policy at upstream commit `90ec5884` now parses the current user agent, accepts explicitly supported and newer versions, and warns for outdated or unknown browser families in a dismissible, accessible global banner. Its exact generated Chrome 150/151, Edge 150/151, Firefox 140/152/153, iOS Safari 26.3/26.4, and Safari 26.3/26.4 list is contract-gated. The warning uses the original `%s` browser/version placeholders and switches to imported per-login custom text after participant sign-in; unit tests and an outdated-Chrome browser smoke gate the policy, dismissal, reload, and custom copy
 - byte-preserving XML intake recognizes UTF-8, UTF-16, UTF-32, ISO-8859, Windows, CJK, and other legacy declarations across direct uploads, Data URLs, loose dependency assembly, and ZIP entries. XML-standard `ISO-10646-UCS-2` and `ISO-10646-UCS-4` aliases map onto the signature-aware UTF-16/32 decoders instead of being rejected as unknown; generic aliases accept either byte order only when the BOM or leading XML signature agrees. A production `iconv-lite` fallback extends Node's narrower WHATWG decoder set with allowlisted `ISO-8859-16`/Latin-10 and DOS `CP437`/`CP775`/`CP850`/`CP852`/`CP858` IANA aliases without admitting transport codecs such as base64, hex, or UTF-7 as XML encodings. Supported multibyte encodings are decoded strictly: incomplete UTF-8, UTF-16, UTF-32, Shift_JIS, and other WHATWG sequences fail with `source_document_xml_encoding_invalid_bytes` instead of entering normalization as replacement characters. Data-URL charset metadata remains authoritative when an XML declaration is absent. Original-corpus API gates preserve representative Romanian, German, Baltic, Czech, Cyrillic, Japanese, simplified/traditional Chinese, Korean, and Euro labels through the complete release projection across memory, file, and SQLite alongside a big-endian UCS-2 Booklet, a little-endian UCS-4 Booklet, a UCS-4 IMS manifest inside ZIP, and malformed multibyte rejection

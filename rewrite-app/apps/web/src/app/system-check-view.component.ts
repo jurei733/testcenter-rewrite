@@ -1,6 +1,6 @@
 import { resolveSystemCheckCustomText, type SystemCheckPresentationTextKey } from "@testcenter-rewrite-app/contracts/system-check-custom-texts";
 import { CommonModule } from "@angular/common";
-import { ChangeDetectorRef, Component, inject } from "@angular/core";
+import { ChangeDetectorRef, Component, ElementRef, effect, inject, signal, untracked } from "@angular/core";
 import type { OnDestroy, OnInit } from "@angular/core";
 import { FormsModule } from "@angular/forms";
 import { ActivatedRoute, Router } from "@angular/router";
@@ -47,6 +47,9 @@ import {
 import { VeronaPlayerHostComponent } from "./verona-player-host.component";
 import { InterfaceModeService } from "./interface-mode.service";
 import { OriginalSystemCheckStarterComponent } from "./original-system-check-starter.component";
+import { OriginalSystemCheckContentComponent } from "./original-system-check-content.component";
+import { isSystemCheckMediaSaveConflict, NativeSystemCheckContext, type NativeSystemCheck, type NativeSystemCheckBinding, type NativeSystemCheckDraft } from "./native-system-check/native-system-check-context";
+import { runNativeNetwork } from "./native-system-check/native-system-check-network";
 
 type SystemCheckStep =
   | "welcome"
@@ -54,6 +57,10 @@ type SystemCheckStep =
   | "unit"
   | "questionnaire"
   | "report";
+
+const nativeStepRoutes: Record<SystemCheckStep, string> = {
+  welcome: "w", network: "n", unit: "u", questionnaire: "q", report: "r"
+};
 
 type BrowserConnection = {
   downlink?: number;
@@ -119,12 +126,27 @@ const readSystemCheckUnitResponse = (
     FormsModule,
     SystemCheckSaveReportDialogComponent,
     VeronaPlayerHostComponent,
-    OriginalSystemCheckStarterComponent
+    OriginalSystemCheckStarterComponent,
+    OriginalSystemCheckContentComponent
   ],
   template: `
     <div class="stack system-check-shell" [class.original-system-check-shell]="interfaceMode.mode() === 'original'">
-      @defer (when interfaceMode.mode() === 'original' && canUseSystemChecks) {
-        @if (interfaceMode.mode() === 'original' && canUseSystemChecks) {
+      @if (mediaResponseDiscarded) {
+        <section class="status-banner is-error" role="alert" id="systemCheckMediaChanged">
+          <span>Die Medienkonfiguration wurde geändert oder entfernt. Die bisherigen Messwerte wurden verworfen.</span>
+          @if (mediaReloadRequired) {
+            <button type="button" class="secondary" (click)="reloadNativeSystemCheck()">Systemcheck neu laden</button>
+          } @else if (systemCheck?.unit && step === "unit") {
+            <span>Bitte führen Sie die Prüfung erneut durch.</span>
+          }
+        </section>
+      }
+
+      @if (native) {
+        <app-original-system-check-content [view]="this" />
+      }
+      @defer (when !native && interfaceMode.mode() === 'original' && canUseSystemChecks) {
+        @if (!native && interfaceMode.mode() === 'original' && canUseSystemChecks) {
           <app-original-system-check-starter [view]="this" [choices]="systemCheckChoices"
             [loading]="busy || !systemCheckChoicesLoaded" [error]="errorMessage"
             (select)="selectOriginalSystemCheck($event)" (retry)="loadSystemCheckChoices()" />
@@ -139,7 +161,7 @@ const readSystemCheckUnitResponse = (
         <strong id="systemCheckStepStatus">{{ stepNumber }} / {{ steps.length }} · {{ stepLabel }}</strong>
       </article>
 
-      <article class="card system-check-login" *ngIf="interfaceMode.mode() !== 'original' || isSystemCheckSession || systemCheckLoginRequired">
+      <article class="card system-check-login" *ngIf="!native && (interfaceMode.mode() !== 'original' || isSystemCheckSession || systemCheckLoginRequired)">
         <ng-container *ngIf="isSystemCheckSession; else systemCheckSignIn">
           <span class="eyebrow">Protected system check</span>
           <h2 id="systemCheckSignedInUser">Signed in as {{ signedInUsername }}</h2>
@@ -443,7 +465,7 @@ const readSystemCheckUnitResponse = (
         (save)="submitAnonymousReport($event)"
       ></app-system-check-save-report-dialog>
 
-      <section class="status-banner is-error" *ngIf="errorMessage && (interfaceMode.mode() !== 'original' || systemCheck || !canUseSystemChecks)" role="alert">
+      <section class="status-banner is-error" *ngIf="errorMessage && (native || interfaceMode.mode() !== 'original' || systemCheck || !canUseSystemChecks)" role="alert">
         <strong>System Check</strong><span>{{ errorMessage }}</span>
       </section>
     </div>
@@ -490,6 +512,101 @@ const readSystemCheckUnitResponse = (
 })
 export class SystemCheckViewComponent implements OnInit, OnDestroy {
   readonly interfaceMode = inject(InterfaceModeService);
+  readonly native = inject(NativeSystemCheckContext, {optional: true});
+  private readonly nativeBinding = this.native?.bindings()[0];
+  private readonly nativeLoaded = signal(false);
+  private readonly element = inject<ElementRef<HTMLElement>>(ElementRef);
+  private environmentReady = false;
+  private nativeQuestionnaireVisited = false;
+  private mediaResponseController?: AbortController;
+  private mediaResponseConfirmed = false;
+  mediaResponseDiscarded = false;
+  mediaReloadRequired = false;
+  mediaResponseError = "";
+  get mediaResponsePending(): boolean { return this.mediaResponseController !== undefined; }
+  private get requiresMediaResponse(): boolean {
+    return Boolean(this.native && this.systemCheck?.mediaPlayerUrl);
+  }
+
+  private readonly retireNative = () => {
+    this.destroyed = true;
+    this.cancelNetworkCheck();
+    this.cancelMediaResponse();
+    this.reportSaveDialogOpen = false;
+    this.systemCheck = null; this.answers = {}; this.environmentEntries = []; this.unitResponse = "";
+    this.element.nativeElement.replaceChildren();
+  };
+  get nativeOwner(): AbortSignal | undefined { return this.nativeBinding?.owner.signal; }
+  constructor() {
+    effect(() => {
+      const routeStep = this.native?.requestedStep(), loaded = this.nativeLoaded();
+      if (this.native && loaded && routeStep) untracked(() => this.applyNativeStep(routeStep));
+    });
+  }
+  private applyNativeStep(routeStep: string): void {
+    const steps: Record<string, SystemCheckStep> = {w: "welcome", n: "network", u: "unit", q: "questionnaire", r: "report"};
+    const step = steps[routeStep];
+    if (!step || !this.steps.includes(step)) { void this.native?.exit(); return; }
+    const needsMeasurement = (this.requiresMediaResponse && !this.mediaResponseConfirmed) ||
+      (this.mediaResponseDiscarded && !!this.systemCheck?.unit);
+    if (needsMeasurement && (step === "questionnaire" || step === "report")) {
+      this.cancelMediaResponse();
+      this.setStep("unit", true);
+      this.refreshView();
+      return;
+    }
+    if (this.step === step) return;
+    if (this.step === "unit") this.cancelMediaResponse();
+    if (step === "welcome" || step === "network" || step === "unit") this.mediaResponseConfirmed = false;
+    if (step !== "network") this.cancelNetworkCheck();
+    this.step = step;
+    if (step === "questionnaire") this.nativeQuestionnaireVisited = true;
+    if (step === "welcome") {
+      // The Original starts a fresh questionnaire on re-entering Welcome.
+      this.answers = {};
+      this.nativeQuestionnaireVisited = false;
+      void this.captureEnvironment();
+    }
+    this.refreshView();
+  }
+  private async loadNativeSystemCheck(binding: NativeSystemCheckBinding): Promise<void> {
+    binding.owner.signal.addEventListener("abort", this.retireNative, {once: true});
+    if (binding.owner.signal.aborted) { this.retireNative(); return; }
+    await this.run(async () => {
+      const check = await this.native!.load(binding);
+      if (!this.native!.current(binding)) return;
+      this.systemCheck = check;
+      this.reportTitle = `${check.displayLabel} Report`;
+      this.answers = Object.fromEntries(check.questions.filter(question => question.type !== "header").map(question => [question.id, ""]));
+      this.step = "welcome";
+      binding.captureDraft = () => this.captureNativeDraft();
+      const draft = binding.draft;
+      binding.draft = undefined;
+      if (draft) {
+        this.networkEntries = draft.networkEntries;
+        this.networkRating = draft.networkRating;
+        this.networkStatusMessage = draft.networkStatusMessage;
+        this.networkDownloadBytesPerSecond = draft.networkDownloadBytesPerSecond;
+        this.networkUploadBytesPerSecond = draft.networkUploadBytesPerSecond;
+        this.networkDownloadPoints = draft.networkDownloadPoints;
+        this.networkUploadPoints = draft.networkUploadPoints;
+        const mediaIdentity = check.mediaIdentity ?? null;
+        const matchingMediaIdentity = draft.mediaIdentity === mediaIdentity;
+        this.unitResponse = matchingMediaIdentity ? draft.unitResponse : "";
+        this.mediaResponseConfirmed = matchingMediaIdentity && mediaIdentity !== null && draft.mediaResponseConfirmed === true;
+        this.mediaResponseDiscarded = draft.mediaResponseDiscarded === true ||
+          (!matchingMediaIdentity && Boolean(draft.mediaIdentity || draft.mediaResponseConfirmed || draft.unitResponse));
+        if (this.native!.requestedStep() !== "w") {
+          this.answers = draft.answers;
+          this.nativeQuestionnaireVisited = draft.questionnaireVisited;
+          this.environmentEntries = draft.environmentEntries;
+          this.environmentReady = draft.environmentReady === true;
+        }
+      }
+      this.nativeLoaded.set(true);
+      if (!this.environmentReady) await this.captureEnvironment();
+    });
+  }
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
   private readonly changeDetectorRef = inject(ChangeDetectorRef);
@@ -506,7 +623,7 @@ export class SystemCheckViewComponent implements OnInit, OnDestroy {
   systemChecks: WorkspaceSystemCheck[] = [];
   systemCheckChoices: SystemCheckChoice[] = [];
   systemCheckChoicesLoaded = false;
-  systemCheck: WorkspaceSystemCheck | null = null;
+  systemCheck: NativeSystemCheck | null = null;
   step: SystemCheckStep = "welcome";
   answers: Record<string, string | boolean> = {};
   environmentEntries: SystemCheckReportEntry[] = [];
@@ -540,6 +657,7 @@ export class SystemCheckViewComponent implements OnInit, OnDestroy {
   errorMessage = "";
 
   async ngOnInit(): Promise<void> {
+    if (this.native && this.nativeBinding) { await this.loadNativeSystemCheck(this.nativeBinding); return; }
     this.viewState.setActiveView("system-check");
     this.tenantKey =
       this.route.snapshot.queryParamMap.get("tenantKey")?.trim() || this.tenantKey;
@@ -557,7 +675,9 @@ export class SystemCheckViewComponent implements OnInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
+    this.nativeBinding?.owner.signal.removeEventListener("abort", this.retireNative);
     this.destroyed = true;
+    this.cancelMediaResponse();
     this.cancelNetworkCheck();
   }
 
@@ -574,7 +694,7 @@ export class SystemCheckViewComponent implements OnInit, OnDestroy {
   }
 
   get canUseSystemChecks(): boolean {
-    return !this.systemCheckLoginRequired || this.isSystemCheckSession;
+    return this.native ? !!this.nativeBinding && this.native.current(this.nativeBinding) : !this.systemCheckLoginRequired || this.isSystemCheckSession;
   }
 
   get steps(): SystemCheckStep[] {
@@ -615,7 +735,7 @@ export class SystemCheckViewComponent implements OnInit, OnDestroy {
   }
 
   get nextButtonDisabled(): boolean {
-    if (this.busy) return true;
+    if (this.busy || this.mediaResponsePending || (this.native && !this.environmentReady)) return true;
     if (this.stepIndex >= this.steps.length - 1) return true;
     return this.step === "network" &&
       (this.networkEntries.length === 0 || this.networkBusy);
@@ -626,6 +746,7 @@ export class SystemCheckViewComponent implements OnInit, OnDestroy {
   }
 
   get unansweredRequiredQuestions() {
+    if (this.native && !this.nativeQuestionnaireVisited) return [];
     return (this.systemCheck?.questions ?? []).filter(question => {
       if (!question.required || question.type === "header") return false;
       const value = this.answers[question.id];
@@ -642,6 +763,7 @@ export class SystemCheckViewComponent implements OnInit, OnDestroy {
   }
 
   get questionnaireEntries(): SystemCheckReportEntry[] {
+    if (this.native && !this.nativeQuestionnaireVisited) return [];
     return (this.systemCheck?.questions ?? []).flatMap(question => {
       if (question.type === "header") {
         return [];
@@ -661,15 +783,15 @@ export class SystemCheckViewComponent implements OnInit, OnDestroy {
   }
 
   get hasAdminSession(): boolean {
-    return Boolean(this.uiState.ops.adminSessionToken.trim());
+    return !this.native && Boolean(this.uiState.ops.adminSessionToken.trim());
   }
 
   get isSystemCheckSession(): boolean {
-    return this.operatorAccess.isSystemCheckOnly;
+    return this.native ? this.native.directReports : this.operatorAccess.isSystemCheckOnly;
   }
 
   get signedInUsername(): string {
-    return this.uiState.ops.adminUsername.trim();
+    return this.native ? this.native.session.access()?.loginName ?? "" : this.uiState.ops.adminUsername.trim();
   }
 
   get canSignInSystemCheck(): boolean {
@@ -679,7 +801,8 @@ export class SystemCheckViewComponent implements OnInit, OnDestroy {
   }
 
   get canSaveReport(): boolean {
-    return this.requiredQuestionsAnswered;
+    return !this.mediaReloadRequired && this.requiredQuestionsAnswered &&
+      (!this.requiresMediaResponse || this.mediaResponseConfirmed);
   }
 
   async signInSystemCheck(): Promise<void> {
@@ -842,6 +965,7 @@ export class SystemCheckViewComponent implements OnInit, OnDestroy {
   }
 
   chooseAnother(): void {
+    if (this.native) { void this.native.exit(); return; }
     this.cancelNetworkCheck();
     this.systemCheck = null;
     this.step = "welcome";
@@ -851,10 +975,38 @@ export class SystemCheckViewComponent implements OnInit, OnDestroy {
     });
   }
 
-  setStep(step: SystemCheckStep): void {
+  setStep(step: SystemCheckStep, replace = false): void {
     if (!this.steps.includes(step)) return;
+    if (this.native && this.nativeBinding) {
+      if (this.step === "unit" && (step === "welcome" || step === "network")) {
+        this.cancelMediaResponse();
+        this.mediaResponseConfirmed = false;
+      }
+      void this.native.navigate(this.nativeBinding, nativeStepRoutes[step], this.requiresMediaResponse, replace);
+      return;
+    }
     if (step !== "network") this.cancelNetworkCheck();
     this.step = step;
+  }
+
+  private captureNativeDraft(): NativeSystemCheckDraft {
+    return {
+      answers: this.answers,
+      questionnaireVisited: this.nativeQuestionnaireVisited,
+      environmentEntries: this.environmentEntries,
+      environmentReady: this.environmentReady,
+      networkEntries: this.networkEntries,
+      networkRating: this.networkRating,
+      networkStatusMessage: this.networkStatusMessage,
+      networkDownloadBytesPerSecond: this.networkDownloadBytesPerSecond,
+      networkUploadBytesPerSecond: this.networkUploadBytesPerSecond,
+      networkDownloadPoints: this.networkDownloadPoints,
+      networkUploadPoints: this.networkUploadPoints,
+      unitResponse: this.unitResponse,
+      mediaResponseConfirmed: this.mediaResponseConfirmed,
+      mediaIdentity: this.systemCheck?.mediaIdentity ?? null,
+      mediaResponseDiscarded: this.mediaResponseDiscarded
+    };
   }
 
   previousStep(): void {
@@ -862,15 +1014,54 @@ export class SystemCheckViewComponent implements OnInit, OnDestroy {
     if (previous) this.setStep(previous);
   }
 
-  nextStep(): void {
-    if (!this.canContinue) return;
+  nextStep(player?: VeronaPlayerHostComponent): void {
+    if (!this.canContinue || (this.native && this.nextButtonDisabled)) return;
     const next = this.steps[this.stepIndex + 1];
-    if (next) this.setStep(next);
+    if (!next) return;
+    if (this.step === "unit" && this.requiresMediaResponse) {
+      void this.advanceAfterMediaResponse(next, player);
+      return;
+    }
+    if (this.step === "unit") this.mediaResponseDiscarded = false;
+    this.setStep(next);
+  }
+
+  private async advanceAfterMediaResponse(step: SystemCheckStep, player?: VeronaPlayerHostComponent): Promise<void> {
+    const native = this.native, binding = this.nativeBinding;
+    if (!native || !binding || !native.current(binding)) return;
+    const controller = new AbortController();
+    this.mediaResponseController = controller;
+    this.mediaResponseError = "";
+    try {
+      const response = await player?.captureSystemCheckState(controller.signal);
+      if (controller.signal.aborted || !native.current(binding)) return;
+      if (response) {
+        this.unitResponse = response;
+        this.mediaResponseConfirmed = true;
+        this.mediaResponseDiscarded = false;
+        if (await native.navigate(binding, nativeStepRoutes[step], true).catch(() => false)) return;
+        if (controller.signal.aborted || !native.current(binding)) return;
+      }
+      this.mediaResponseConfirmed = false;
+      this.mediaResponseError = "Der Player hat die Übergabe der Messwerte nicht bestätigt. Bitte wählen Sie erneut „Weiter“.";
+    } finally {
+      if (this.mediaResponseController === controller) {
+        this.mediaResponseController = undefined;
+        this.refreshView();
+      }
+    }
+  }
+
+  private cancelMediaResponse(): void {
+    this.mediaResponseController?.abort();
+    this.mediaResponseController = undefined;
+    this.mediaResponseError = "";
   }
 
   async captureEnvironment(): Promise<void> {
     const check = this.systemCheck;
     const generation = ++this.environmentCaptureGeneration;
+    this.environmentReady = false;
     const userAgent = navigator.userAgent;
     const { default: UAParser } = await import("ua-parser-js");
     if (this.destroyed || this.systemCheck !== check || this.environmentCaptureGeneration !== generation) return;
@@ -974,10 +1165,10 @@ export class SystemCheckViewComponent implements OnInit, OnDestroy {
       );
     }
     try {
-      const { payload } = await this.api.send<GetSystemTimeResponse>(
-        "GET",
-        productionApiRoutes.system.getTime
-      );
+      const payload = this.native && this.nativeBinding
+        ? await this.native.serverTime(this.nativeBinding)
+        : (await this.api.send<GetSystemTimeResponse>("GET", productionApiRoutes.system.getTime)).payload;
+      this.environmentReady = true;
       const timeDifferenceSeconds = Math.round(
         (clientTime - payload.timestamp) / 1000
       );
@@ -1022,12 +1213,61 @@ export class SystemCheckViewComponent implements OnInit, OnDestroy {
     this.refreshView();
   }
 
+  networkSizes(direction: "download" | "upload"): readonly (number | string)[] {
+    if (this.native && this.nativeBinding && this.native.current(this.nativeBinding)) {
+      const config = this.native.network(this.nativeBinding);
+      const sizes = direction === "download" ? config.downloadSpeed.sequenceSizes : config.uploadSpeed.sequenceSizes;
+      return Array.isArray(sizes) ? sizes : [];
+    }
+    return (direction === "download" ? this.systemCheck?.downloadSpeed : this.systemCheck?.uploadSpeed)?.sequenceSizes ?? [];
+  }
+
+  private async runNativeNetworkCheck(): Promise<void> {
+    const check = this.systemCheck, binding = this.nativeBinding;
+    if (!check || !binding || !this.native || check.skipNetwork || this.networkBusy || this.destroyed) return;
+    const controller = new AbortController(); this.networkController = controller;
+    const signal = AbortSignal.any([controller.signal, binding.owner.signal]);
+    const current = () => !signal.aborted && this.networkController === controller && this.systemCheck === check && !this.destroyed;
+    this.resetNetworkMeasurements(); this.networkEntries = []; this.networkBusy = true;
+    this.networkRating = "not measured"; this.networkStatusMessage = "Netzwerk-Analyse wird gestartet"; this.errorMessage = "";
+    let configurationFailed = false;
+    this.refreshView();
+    try {
+      const navigatorWithConnection = navigator as Navigator & {connection?: BrowserConnection; mozConnection?: BrowserConnection; webkitConnection?: BrowserConnection};
+      const connection = navigatorWithConnection.connection || navigatorWithConnection.mozConnection || navigatorWithConnection.webkitConnection;
+      const result = await runNativeNetwork(this.native.network(binding), signal, progress => {
+        if (!current()) return;
+        if (progress.message) this.networkStatusMessage = progress.message;
+        if (progress.direction === "download") {
+          this.networkDownloadBytesPerSecond = progress.average!;
+          this.networkDownloadPoints = [...this.networkDownloadPoints, progress.points!];
+        } else if (progress.direction === "upload") {
+          this.networkUploadBytesPerSecond = progress.average!;
+          this.networkUploadPoints = [...this.networkUploadPoints, progress.points!];
+        }
+        this.refreshView();
+      }, connection);
+      if (!current()) return;
+      this.networkEntries = result.entries; this.networkRating = result.rating;
+      this.networkStatusMessage = "Die folgenden Netzwerkeigenschaften wurden festgestellt:";
+    } catch (error) {
+      if (!current()) return;
+      configurationFailed = true;
+      await this.native.networkError(binding, error instanceof Error ? error : new Error(String(error)));
+    } finally {
+      if (current() && !configurationFailed) {this.networkController = null; this.networkBusy = false;}
+      this.refreshView();
+    }
+  }
+
   async runNetworkCheck(): Promise<void> {
+    if (this.native) {await this.runNativeNetworkCheck(); return;}
     const check = this.systemCheck;
     if (!check || check.skipNetwork || this.networkBusy || this.destroyed) return;
     const controller = new AbortController();
     this.networkController = controller;
-    const signal = controller.signal;
+    const signal = this.nativeBinding
+      ? AbortSignal.any([controller.signal, this.nativeBinding.owner.signal]) : controller.signal;
     this.resetNetworkMeasurements();
     this.networkEntries = [];
     this.networkRating = "not measured";
@@ -1038,7 +1278,7 @@ export class SystemCheckViewComponent implements OnInit, OnDestroy {
     this.refreshView();
     try {
       const measurements: number[] = [];
-      for (let index = 0; index < 3; index += 1) {
+      for (let index = 0; index < (this.native ? 0 : 3); index += 1) {
         const startedAt = performance.now();
         const timeout = window.setTimeout(() => controller.abort(), 10_000);
         try {
@@ -1053,7 +1293,7 @@ export class SystemCheckViewComponent implements OnInit, OnDestroy {
         }
       }
       const average = measurements.reduce((sum, value) => sum + value, 0) /
-        measurements.length;
+        (measurements.length || 1);
       const download = await this.measureThroughput("download", check.downloadSpeed, signal);
       const upload = await this.measureThroughput("upload", check.uploadSpeed, signal);
       signal.throwIfAborted();
@@ -1143,7 +1383,7 @@ export class SystemCheckViewComponent implements OnInit, OnDestroy {
           )
         );
       }
-      this.networkEntries = networkEntries;
+      this.networkEntries = this.native ? networkEntries.filter(entry => entry.id !== "latency") : networkEntries;
       this.networkStatusMessage = this.interfaceMode.mode() === "original"
         ? "Die folgenden Netzwerkeigenschaften wurden festgestellt:"
         : `Measurement complete after ${download.repetitions} download and ${upload.repetitions} upload sequence(s).`;
@@ -1166,15 +1406,24 @@ export class SystemCheckViewComponent implements OnInit, OnDestroy {
   }
 
   customText(key: SystemCheckPresentationTextKey, fallback: string): string {
+    const binding = this.nativeBinding;
+    const access = binding?.authenticated && this.native?.current(binding)
+      ? this.native.session.access()
+      : null;
+    const sessionCustomTexts = access && access.token === binding?.token ? access.customTexts : undefined;
     return resolveSystemCheckCustomText(
       this.applicationSettings.settings().customTexts,
       this.systemCheck?.customTexts,
       key,
-      fallback
+      fallback,
+      sessionCustomTexts
     );
   }
 
   onUnitResponse(response: string): void {
+    if (this.destroyed || (this.nativeBinding && !this.native?.current(this.nativeBinding))) return;
+    // A queued Verona notification may still arrive while navigation removes the media frame.
+    if (this.requiresMediaResponse && this.mediaResponseConfirmed) return;
     this.unitResponse = response;
   }
 
@@ -1205,7 +1454,8 @@ export class SystemCheckViewComponent implements OnInit, OnDestroy {
       return;
     }
     this.reportSaveDialogOpen = false;
-    await this.router.navigate(["/home"]);
+    if (this.native) await this.native.exit();
+    else await this.router.navigate(["/home"]);
   }
 
   closeReportSaveDialog(): void {
@@ -1224,9 +1474,31 @@ export class SystemCheckViewComponent implements OnInit, OnDestroy {
     void this.saveReport();
   }
 
+  reloadNativeSystemCheck(): void {
+    window.location.reload();
+  }
+
   async saveReport(): Promise<void> {
     const check = this.systemCheck;
-    if (!check) return;
+    if (!check || this.mediaReloadRequired || (this.requiresMediaResponse && (!this.mediaResponseConfirmed || this.step !== "report"))) return;
+    if (this.native && this.nativeBinding) {
+      const binding = this.nativeBinding;
+      await this.run(async () => {
+        const payload = this.reportPayload(!this.native!.directReports);
+        if (this.native!.directReports) delete payload.title;
+        try {
+          await this.native!.save(binding, payload, check.mediaIdentity);
+        } catch (error) {
+          if (!check.mediaIdentity || !isSystemCheckMediaSaveConflict(error)) throw error;
+          if (!this.native!.current(binding)) return;
+          this.unitResponse = "";
+          this.mediaResponseConfirmed = false;
+          this.mediaResponseDiscarded = true;
+          this.mediaReloadRequired = true;
+        }
+      });
+      return;
+    }
     await this.run(async () => {
       await this.api.send<SaveSystemCheckReportResponse>(
         "POST",
@@ -1421,7 +1693,7 @@ export class SystemCheckViewComponent implements OnInit, OnDestroy {
 
     const maxRepetitions = Math.max(
       1,
-      Math.min(parameters.maxSequenceRepetitions || 1, 15)
+      Math.min(this.native ? parameters.maxSequenceRepetitions + 1 : parameters.maxSequenceRepetitions || 1, 15)
     );
     const sequenceAverages: number[] = [];
     let unstable = false;
@@ -1510,8 +1782,8 @@ export class SystemCheckViewComponent implements OnInit, OnDestroy {
           { size: String(size) }
         );
         const response = await fetch(
-          `${path}?round=${repetition}&uid=${Date.now()}`,
-          { cache: "no-store", signal: controller.signal }
+          this.native ? `${path}&uid=${Date.now()}` : `${path}?round=${repetition}&uid=${Date.now()}`,
+          { cache: "no-store", credentials: "omit", redirect: "error", signal: controller.signal }
         );
         if (!response.ok) {
           throw new Error(`Download speed test returned HTTP ${response.status}.`);
@@ -1527,6 +1799,7 @@ export class SystemCheckViewComponent implements OnInit, OnDestroy {
             method: "POST",
             headers: { "content-type": "text/plain" },
             body: "a".repeat(size),
+            credentials: "omit", redirect: "error",
             cache: "no-store",
             signal: controller.signal
           }
@@ -1676,6 +1949,7 @@ export class SystemCheckViewComponent implements OnInit, OnDestroy {
     try {
       await action();
     } catch (error) {
+      if (this.destroyed || (this.nativeBinding && !this.native?.current(this.nativeBinding))) return;
       this.errorMessage = this.api.isApiError(error)
         ? error.message
         : error instanceof Error

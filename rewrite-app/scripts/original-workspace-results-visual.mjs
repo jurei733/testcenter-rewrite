@@ -22,7 +22,9 @@ export async function createOriginalResultsVisualReference({browser,root,sourceR
  await new Promise(done=>server.listen(0,'127.0.0.1',done));const base='http://127.0.0.1:'+server.address().port,results=[];
  async function capture(page,path){
   await page.bringToFront();await page.evaluate(()=>document.fonts.ready);
-  await page.locator('[data-cy="header"] h1').click();await page.mouse.move(0,0);await waitForFiniteDocumentAnimations(page);
+  const toolbar=await page.locator('[data-cy="header"]').boundingBox();assert.ok(toolbar);
+  await page.mouse.click(toolbar.x+toolbar.width/2,toolbar.y+toolbar.height/2);
+  await page.mouse.move(0,0);await waitForFiniteDocumentAnimations(page);
   const measure=()=>page.evaluate(()=>{
    const box=node=>{const r=node.getBoundingClientRect(),s=getComputedStyle(node);return {x:r.x,y:r.y,width:r.width,height:r.height,font:s.font,padding:s.padding,opacity:s.opacity,color:s.color,background:s.backgroundColor,text:node.textContent.trim()};};
    return {viewport:{width:innerWidth,height:innerHeight,dpr:devicePixelRatio},scroll:[scrollX,scrollY],
@@ -90,7 +92,7 @@ export async function createOriginalResultsVisualReference({browser,root,sourceR
     if(kind==='source')first=result;
     else{
      const self=await compareScreenshots(original,first.bytes,result.bytes),comparison=await compareScreenshots(original,first.bytes,candidate.bytes);
-     const receipt={key,candidate:manifest.appCommit,sourceCommit:manifest.source.commit,inputSequence:'Fresh document in authenticated context; fonts ready; focus Files; focus target tab; Enter; select row when requested; blur via heading',sourceSelfControl:self,comparison,sourceGeometry:first.geometry,rewriteGeometry:candidate.geometry};results.push(receipt);
+     const receipt={key,candidate:manifest.appCommit,sourceCommit:manifest.source.commit,inputSequence:'Fresh document in authenticated context; fonts ready; focus Files; focus target tab; Enter; select row when requested; blur via toolbar center',sourceSelfControl:self,comparison,sourceGeometry:first.geometry,rewriteGeometry:candidate.geometry};results.push(receipt);
      await writeFile(join(artifacts,key+'.json'),JSON.stringify(receipt,null,2));
      assert.equal(self.differingPixels,0,'Original self-control: '+key);assert.equal(comparison.differingPixels,0,'Actual Original-to-Rewrite whole viewport: '+key);
     }

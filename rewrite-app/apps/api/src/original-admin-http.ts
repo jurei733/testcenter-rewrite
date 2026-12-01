@@ -8,9 +8,17 @@ const userWorkspacesRoute=/^\/user\/([^/]+)\/workspaces$/;
 const superAdminRoute=/^\/user\/([^/]+)\/super-admin\/([^/]+)$/;
 const workspaceRoute=/^\/workspace\/([^/]+)$/;
 const methods=new Map<string,string[]>([['/users',['GET','DELETE']],['/workspaces',['GET','DELETE']],['/user',['PUT']],['/workspace',['PUT']]]);
+const settingsRoutes = new Map<string, "app" | "custom-texts">([
+  ["/system/config/app", "app"],
+  ["/api/system/config/app", "app"],
+  ["/system/config/custom-texts", "custom-texts"],
+  ["/api/system/config/custom-texts", "custom-texts"]
+]);
 const object=(value:unknown):value is Record<string,unknown>=>Boolean(value&&typeof value==='object'&&!Array.isArray(value));
 const escape=(value:string)=>value.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[c]!));
 export function originalAdminRouteLabel(method:string,pathname:string):string|null {
+  const settings = settingsRoutes.get(pathname);
+  if (settings) return `${method} /system/config/${settings}`;
   if(workspaceUsersRoute.test(pathname))return method+' /workspace/:workspaceId/users';
   if(userWorkspacesRoute.test(pathname))return method+' /user/:userId/workspaces';
   if(superAdminRoute.test(pathname))return method+' /user/:userId/super-admin/:status';
@@ -18,6 +26,7 @@ export function originalAdminRouteLabel(method:string,pathname:string):string|nu
   return passwordRoute.test(pathname)?method+' /user/:userId/password':methods.has(pathname)?method+' '+pathname:null;
 }
 export async function handleOriginalAdminHttp(input:{request:IncomingMessage;pathname:string;services:FirstSliceServices;
+  readSettingsBody: () => Promise<unknown>;
   readBody:(decode?:(payload:Uint8Array)=>unknown)=>Promise<unknown>;header:(name:string,value:string)=>void;raw:(status:number,value:string,contentType:string)=>void;
   propagateError:(error:unknown)=>boolean;reportError:(receipt:{errorId:string;statusCode:number;errorCode:string})=>void;clean?:()=>void}):Promise<boolean> {
   const workspaceUsers=workspaceUsersRoute.exec(input.pathname),userWorkspaces=userWorkspacesRoute.exec(input.pathname);
@@ -27,13 +36,29 @@ export async function handleOriginalAdminHttp(input:{request:IncomingMessage;pat
   // explicit membership gate is different from Root's rename capability.
   if(workspace&&input.request.method==='GET')return false;
   const superAdmin=superAdminRoute.exec(input.pathname);
-  const password=passwordRoute.exec(input.pathname),allowed=permission?['GET','PATCH']:workspace?['GET','PATCH']:superAdmin||password?['PATCH']:methods.get(input.pathname);
+  const settings = settingsRoutes.get(input.pathname);
+  const password=passwordRoute.exec(input.pathname),allowed=permission?['GET','PATCH']:workspace?['GET','PATCH']:superAdmin||password||settings?['PATCH']:methods.get(input.pathname);
   if(!allowed)return false;
   input.header('cache-control','private, no-store');
   try {
     if(!allowed.includes(input.request.method??'')){input.header('allow',allowed.join(', '));throw new FirstSliceError(405,'original_method_not_allowed','Method not allowed. Must be one of: '+allowed.join(', '));}
     const token=input.request.headers.authtoken;
     if(typeof token!=='string'||!token)throw new FirstSliceError(401,'original_token_missing','Auth Header not sufficient: '+(token===''?'empty':'missing'));
+    if (settings) {
+      await input.services.originalAdminSession.authorize({token, superAdmin: true});
+      let body: unknown;
+      try {
+        body = await input.readSettingsBody();
+      } catch (error) {
+        if (error instanceof SyntaxError) throw new FirstSliceError(500, 'original_json_invalid', 'Internal error.');
+        throw error;
+      }
+      if (object(body) && Object.keys(body).length > 0) {
+        await input.services.applicationSettings.patchNativeSystemConfig({token, category: settings, body});
+      }
+      input.raw(200, '', 'text/html; charset=UTF-8');
+      return true;
+    }
     if(permission){
       let reference:string;try{reference=decodeURIComponent(permission[1]!);}catch{throw new FirstSliceError(400,'original_request_invalid','Invalid permission reference.');}
       if(input.request.method==='GET'){

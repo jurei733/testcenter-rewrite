@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {join} from 'node:path';
 import {writeFile} from 'node:fs/promises';
+import {waitForFiniteDocumentAnimations} from './finite-animation-ready.mjs';
 
 /** Actual native Trial/Review entry, original components and production API.
  * No intercepted responses, component state assignment or forced clicks. */
@@ -11,10 +12,18 @@ export async function runNativeParticipantReviewSmoke({browser,base,password,out
   page.setDefaultTimeout(20000);page.on('pageerror',error=>errors.push(String(error)));
   const prefix='native-review-'+mode+'-'+width;
   const panel=page.locator('tc-review-panel'),comment=panel.locator('[data-cy=comment-diag-comment]');
-  const closed=()=>page.waitForFunction(()=>!document.querySelector('mat-sidenav.mat-drawer-opened'));
-  const open=async()=>{await page.locator('[data-cy=send-comments]').click();await page.locator('mat-sidenav.mat-drawer-opened').waitFor();await panel.waitFor();};
+  const settled=async()=>{await page.waitForFunction(()=>!document.querySelector('mat-sidenav.mat-drawer-animating'));await waitForFiniteDocumentAnimations(page);};
+  const closed=async()=>{await page.waitForFunction(()=>!document.querySelector('mat-sidenav.mat-drawer-opened'));await settled();};
+  const open=async()=>{await page.locator('[data-cy=send-comments]').click();await page.locator('mat-sidenav.mat-drawer-opened').waitFor();await panel.waitFor();await settled();};
   const shownList=()=>panel.getByRole('heading',{name:'Kommentarübersicht',exact:true}).waitFor();
-  const showList=async()=>{if(!await panel.getByRole('heading',{name:'Kommentarübersicht',exact:true}).isVisible())await panel.locator('[data-cy=comment-toolbar-show-list]').click();await shownList();};
+  const showList=async()=>{
+   if(!await panel.getByRole('heading',{name:'Kommentarübersicht',exact:true}).isVisible()){
+    await panel.locator('[data-cy=comment-toolbar-show-list]').click();
+    assert.equal(await panel.getByRole('button',{name:'Neuer Kommentar',exact:true})
+      .evaluate(button=>button===document.activeElement),true,'Switching the panel view keeps focus on an enabled action.');
+   }
+   await shownList();
+  };
   const listReply=async(path,token)=>{
    const response=await page.request.get(base+path,{headers:{AuthToken:token}});assert.equal(response.status(),200);return response.text();
   };
@@ -29,6 +38,18 @@ export async function runNativeParticipantReviewSmoke({browser,base,password,out
    await page.frameLocator('iframe').getByRole('textbox',{name:'Owned answer'}).waitFor();
    const test=/\/native-test\/([0-9]+)/.exec(new URL(page.url()).pathname)?.[1];assert.ok(test);const root='/test/'+test,unit=root+'/unit/OWNED.UNIT';
    await open();await page.evaluate(()=>document.fonts.ready);
+   if(width===390){
+    for(const label of ['Neuer Kommentar','Kommentarübersicht']){
+     const button=panel.getByRole('button',{name:label,exact:true});
+     const reachable=await button.evaluate(element=>{
+      const {left,right,top,bottom,width,height}=element.getBoundingClientRect();
+      return left>=0&&right<=innerWidth&&top>=0&&bottom<=innerHeight&&
+        element.contains(document.elementFromPoint(left+width/2,top+height/2));
+     });
+     assert.equal(reachable,true,label+' is immediately hittable after opening the mobile review panel.');
+    }
+    mark(prefix+'-mobile-comment-toolbar-actions-are-visible-without-scrolling');
+   }
    const controls=await panel.evaluate(node=>{const textarea=node.querySelector('textarea'),reviewer=node.querySelector('[data-cy=comment-diag-reviewer]');return {textareaHeight:textarea.getBoundingClientRect().height,reviewerHeight:reviewer.getBoundingClientRect().height,labelDisplay:getComputedStyle(node.querySelector('mat-radio-group > label')).display};});
    assert.equal(controls.reviewerHeight,24);assert.notEqual(controls.labelDisplay,'grid');
    // Source CDK caches a native row height, which differs between macOS and
@@ -43,6 +64,19 @@ export async function runNativeParticipantReviewSmoke({browser,base,password,out
    const first='Native '+mode+' comment Ω';await comment.fill(first);
    const save=page.waitForResponse(response=>new URL(response.url()).pathname===unit+'/review'&&response.request().method()==='PUT');void save.catch(()=>{});
    await panel.locator('[data-cy=comment-diag-submit]').click();const saved=await save;assert.equal(saved.status(),201);assert.equal(saved.request().postDataJSON().pagelabel,'Owned page Ω');await closed();
+   if(mode==='review'){
+    const notice=page.locator('.snackbar-comment-saved .mdc-snackbar__surface');
+    await notice.getByText('Kommentar gespeichert',{exact:true}).waitFor();
+    const appearance=await notice.evaluate(surface=>{
+     const label=surface.querySelector('.mdc-snackbar__label');
+     const {backgroundColor,borderRadius}=getComputedStyle(surface);
+     const {color,fontSize,lineHeight}=getComputedStyle(label);
+     return {backgroundColor,borderRadius,color,fontSize,lineHeight};
+    });
+    assert.deepEqual(appearance,{backgroundColor:'rgb(46, 49, 50)',borderRadius:'4px',
+     color:'rgb(239, 241, 242)',fontSize:'14px',lineHeight:'20px'});
+    mark(prefix+'-saved-comment-notice-uses-the-Original-overlay-theme');
+   }
    const raw=await listReply(unit+'/reviews',identity.token),id=/"id":([0-9]+)/.exec(raw)?.[1];assert.ok(id&&BigInt(id)>9007199254740991n);assert.equal(JSON.parse(raw)[0].pagelabel,'Owned page Ω');
    mark(prefix+'-task-comment-persists-on-the-exact-native-int64-review-id');
    await open();await showList();const item=panel.locator('[data-cy=comment-list-unit-comments]').filter({hasText:first});await item.waitFor();await page.evaluate(()=>document.fonts.ready);await page.screenshot({path:join(out,'review-'+mode+'-'+width+'-populated-list.png')});await item.click();await comment.waitFor();
@@ -72,19 +106,49 @@ export async function runNativeParticipantReviewSmoke({browser,base,password,out
    await open();await showList();await panel.locator('[data-cy=comment-list-booklet-comments]').filter({hasText:whole}).click();await comment.waitFor();await comment.fill(whole+' edited');
    const wholePatch=page.waitForResponse(response=>new URL(response.url()).pathname===root+'/review/'+wholeId&&response.request().method()==='PATCH');void wholePatch.catch(()=>{});await panel.locator('[data-cy=comment-diag-submit]').click();assert.equal((await wholePatch).status(),200);await closed();
    await open();await showList();await panel.locator('[data-cy=comment-list-booklet-comments]').filter({hasText:whole+' edited'}).click();
-   const wholeDelete=page.waitForResponse(response=>new URL(response.url()).pathname===root+'/review/'+wholeId&&response.request().method()==='DELETE');void wholeDelete.catch(()=>{});await panel.locator('[data-cy=comment-diag-delete]').click();assert.equal((await wholeDelete).status(),204);
+   const deleteButton=panel.locator('[data-cy=comment-diag-delete]');
+   const confirmation=page.getByRole('dialog',{name:'Kommentar löschen?'});
+   const deleteRequests=[];
+   const watchDelete=request=>{if(request.method()==='DELETE'&&new URL(request.url()).pathname===root+'/review/'+wholeId)deleteRequests.push(request);};
+   page.on('request',watchDelete);
+   await panel.getByRole('heading',{name:'Kommentar bearbeiten',exact:true}).waitFor();
+   assert.equal(await comment.inputValue(),whole+' edited');
+   await deleteButton.press('Enter');
+   await confirmation.waitFor();
+   await confirmation.getByRole('button',{name:'Kommentar behalten',exact:true}).click();
+   await confirmation.waitFor({state:'hidden'});
+   await page.waitForFunction(()=>document.activeElement?.getAttribute('data-cy')==='comment-diag-delete');
+   assert.equal(await comment.inputValue(),whole+' edited');
+   assert.deepEqual(deleteRequests,[]);
+   page.off('request',watchDelete);
+   const wholeDelete=page.waitForResponse(response=>new URL(response.url()).pathname===root+'/review/'+wholeId&&response.request().method()==='DELETE');
+   void wholeDelete.catch(()=>{});
+   await deleteButton.click();
+   await confirmation.getByRole('button',{name:'Kommentar löschen',exact:true}).click();
+   assert.equal((await wholeDelete).status(),204);
    await shownList();await page.waitForFunction(()=>document.querySelectorAll('tc-review-panel [data-cy=comment-list-booklet-comments]').length===0);assert.equal(await panel.locator('[data-cy=comment-list-booklet-comments]').count(),0);
    mark(prefix+'-booklet-create-edit-delete-and-protected-json-csv-export-complete');
    await panel.getByRole('button',{name:'Schließen',exact:true}).click();await closed();await page.locator('[data-cy=unit-navigation-backward]').click();await page.waitForURL(/\/u\/1(?:\?|$)/);
    await open();await showList();await panel.locator('[data-cy=comment-list-unit-comments]').filter({hasText:edited}).click();
-   const deleted=page.waitForResponse(response=>new URL(response.url()).pathname===unit+'/review/'+id&&response.request().method()==='DELETE');void deleted.catch(()=>{});await panel.locator('[data-cy=comment-diag-delete]').click();assert.equal((await deleted).status(),204);
+   const deleted=page.waitForResponse(response=>new URL(response.url()).pathname===unit+'/review/'+id&&response.request().method()==='DELETE');
+   void deleted.catch(()=>{});
+   await deleteButton.click();
+   await confirmation.getByRole('button',{name:'Kommentar löschen',exact:true}).click();
+   assert.equal((await deleted).status(),204);
    await shownList();await page.waitForFunction(()=>document.querySelectorAll('tc-review-panel [data-cy=comment-list-unit-comments]').length===0);assert.equal(await panel.locator('[data-cy=comment-list-unit-comments]').count(),0);assert.equal(await listReply(unit+'/reviews',identity.token),'[]');
    await page.screenshot({path:join(out,'review-'+mode+'-'+width+'.png')});
    mark(prefix+'-delete-removes-only-the-owned-native-unit-comment');
    if(mode==='review'){
     await page.goto(base+'/app/native-start?ui=original');let downloads=0;const onDownload=()=>downloads++;page.on('download',onDownload);
+    const downloadButton=page.locator('[data-cy=review-download]');
+    await downloadButton.hover();
+    const downloadStyle=await downloadButton.evaluate(button=>{
+     const style=getComputedStyle(button);
+     return {borderWidth:style.borderTopWidth,borderStyle:style.borderTopStyle,transform:style.transform};
+    });
+    assert.deepEqual(downloadStyle,{borderWidth:'1px',borderStyle:'solid',transform:'none'});
     const empty=page.waitForResponse(response=>new URL(response.url()).pathname==='/reviews/export'&&response.request().method()==='GET');void empty.catch(()=>{});
-    await page.locator('[data-cy=review-download]').click();assert.equal((await empty).status(),204);await page.getByText('Keine Kommentare verfügbar.',{exact:true}).waitFor();assert.equal(downloads,0);page.off('download',onDownload);
+    await downloadButton.click();assert.equal((await empty).status(),204);await page.getByText('Keine Kommentare verfügbar.',{exact:true}).waitFor();assert.equal(downloads,0);page.off('download',onDownload);
     mark(prefix+'-empty-Source-Starter-export-shows-feedback-without-a-download');
    }
    evidence.push({mode,width,realTrustedUi:true,unitReviewId:id,bookletReviewId:wholeId,unsafeIdsPreserved:true,actualProtectedJsonAndCsv:true});

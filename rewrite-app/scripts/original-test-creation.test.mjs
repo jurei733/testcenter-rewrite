@@ -1,3 +1,4 @@
+import {workspaceFileMutationRollbackSql} from './original-workspace-migration-fixture.mjs';
 import assert from 'node:assert/strict';
 import {createHash, randomUUID} from 'node:crypto';
 import {mkdtemp, readFile, rm, rename, mkdir, writeFile} from 'node:fs/promises';
@@ -6,7 +7,7 @@ import {join, resolve} from 'node:path';
 import test from 'node:test';
 import {DatabaseSync} from 'node:sqlite';
 import {Pool} from 'pg';
-import {createFirstSliceServices, prepareOriginalTestLock, parseOriginalTestName, prepareOriginalTestNumber,prepareOriginalWorkspaceNumber,parseOriginalTestStatePatch,applyOriginalTestStatePatch,formatOriginalTestReadJson,formatOriginalUnitReadJson,formatOriginalTestLogEntry,decodeOriginalTestLogJson,parseOriginalTestLogEntries} from '@testcenter-rewrite-app/application';
+import {createFirstSliceServices, FirstSliceError, prepareOriginalTestLock, parseOriginalTestName, prepareOriginalTestNumber,prepareOriginalWorkspaceNumber,parseOriginalTestStatePatch,applyOriginalTestStatePatch,formatOriginalTestReadJson,formatOriginalUnitReadJson,formatOriginalTestLogEntry,decodeOriginalTestLogJson,parseOriginalTestLogEntries} from '@testcenter-rewrite-app/application';
 import {createInMemoryFirstSliceRepository} from '@testcenter-rewrite-app/memory-store';
 import {createFileFirstSliceStorage} from '@testcenter-rewrite-app/file-store';
 import {createSqliteFirstSliceStorage, SQLITE_FIRST_SLICE_SCHEMA_VERSION} from '@testcenter-rewrite-app/sqlite-store';
@@ -14,6 +15,13 @@ import {createPostgresFirstSliceStorage, POSTGRES_FIRST_SLICE_SCHEMA_VERSION} fr
 import {prepareOriginalXmlSchemaValidator} from '../packages/application/dist/packages/application/src/original-xml-schema.js';
 import {formatOriginalLogReport} from '../packages/application/dist/packages/application/src/original-workspace-report-wire.js';
 import {createProductionApiServer} from '../apps/api/dist/apps/api/src/index.js';
+import {handleOriginalTestHttp} from '../apps/api/dist/apps/api/src/original-test-http.js';
+import {verifyOriginalUnitDeliveries} from './original-unit-delivery-checks.mjs';
+import {verifyOriginalNativeLargeState} from './original-native-large-state-checks.mjs';
+import {verifyOriginalNativeUnitCapacity} from './original-native-unit-capacity-checks.mjs';
+import {verifyOriginalTestDeliveries} from './original-test-delivery-checks.mjs';
+import {verifyOriginalTestCausalState} from './original-test-causal-state-checks.mjs';
+import {verifyOriginalUnitStateSource} from './original-unit-state-source-checks.mjs';
 
 const evidence = new URL('../test-fixtures/original-testcenter/source-workspace-results/native-test-creation/', import.meta.url);
 const manifest = JSON.parse(await readFile(new URL('manifest.json', evidence), 'utf8'));
@@ -58,6 +66,38 @@ const schemas = {Unit:'unit-xml/17.6',Booklet:'testcenter-booklet-xml/18.0',Test
 const xml = (type, body) => `<${type} xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://w3id.org/iqb/spec/${schemas[type]}">${body}</${type}>`;
 const booklet = (id, label, timed = false) => xml('Booklet', `<Metadata><Id>${id}</Id><Label>${label}</Label></Metadata><Units>${timed?'<Testlet id="timed" label="Timed"><Restrictions><TimeMax minutes="1"/></Restrictions>':''}<Unit id="OWNED.NATIVE.UNIT" label="Owned Unit"/>${timed?'</Testlet>':''}</Units>`);
 const denied = (status, code) => error => {assert.equal(error.statusCode, status); if(code) assert.equal(error.errorCode, code); return true;};
+
+test('an expired native Test GET returns the local access-window message and source headers', async () => {
+  const token = 'owned-expired-person';
+  const headers = {};
+  let checkedToken;
+  let response;
+  const handled = await handleOriginalTestHttp({
+    request: {method: 'GET', headers: {authtoken: token}},
+    pathname: '/test/12',
+    timeZone: 'America/New_York',
+    services: {originalTest: {
+      requirePerson: async access => {
+        checkedToken = access.token;
+        throw new FirstSliceError(410, 'participant_access_expired', 'Internal UTC expiry description', {
+          validUntil: '2020-07-03T13:45:00.000Z'
+        });
+      },
+      read: () => assert.fail('Expired access must stop before reading the Test')
+    }},
+    header: (name, value) => { headers[name.toLowerCase()] = value; },
+    raw: (status, body, contentType) => { response = {status, body, contentType}; }
+  });
+  assert.equal(handled, true);
+  assert.equal(checkedToken, token);
+  assert.deepEqual(response, {
+    status: 410, body: 'Testing Period for this login is over since 03/07/2020 09:45',
+    contentType: 'text/html;charset=UTF-8'
+  });
+  assert.match(headers['error-id'], /^error-\S+$/u);
+  assert.equal(headers['test-mode'], 'NO');
+  assert.equal(headers['cache-control'], 'private, no-store');
+});
 
 test('unchanged production Source33 qualifies the native creation boundary and retains every prior control', async () => {
   assert.equal(manifest.sourceCommit, 'eedae41840cbe90e5547c0211da818bdf620f5aa');
@@ -217,10 +257,10 @@ for(const kind of kinds)test(`${kind}: real native Test creation is durable, sco
     const workspace=await services.platform.createWorkspace({tenantKey:tenant.tenantKey,workspaceKey:'owned',displayName:'Owned native create'});
     const scope={tenantKey:tenant.tenantKey,workspaceKey:workspace.workspaceKey},ids={tenantId:tenant.tenantId,workspaceId:workspace.workspaceId};
     const upload=(fileName,sourceDocument,mediaType='application/xml')=>services.contentIntake.uploadWorkspaceFile({...scope,fileName,sourceDocument,mediaType});
-    await upload('player.html','<html><script type="application/ld+json">'+JSON.stringify({id:'owned-native-player',version:'1.2.3',specVersion:'6.0',metadataVersion:'2.0',type:'player',name:[{lang:'en',value:'Owned Player'}]})+'</script><main>Owned</main></html>','text/html');
+    await upload('player.html','<html><script type="application/ld+json">'+JSON.stringify({$schema:'https://raw.githubusercontent.com/verona-interfaces/metadata/master/verona-module-metadata.json',id:'owned-native-player',version:'1.2.3',specVersion:'6.0',metadataVersion:'2.0',type:'player',name:[{lang:'en',value:'Owned Player'}]})+'</script><main>Owned</main></html>','text/html');
     await upload('unit.xml',xml('Unit','<Metadata><Id>OWNED.NATIVE.UNIT</Id><Label>Owned Unit</Label></Metadata><Definition player="owned-native-player@1.2.3">Owned definition</Definition>'));
     await upload('assigned.xml',booklet('OWNED.ASSIGNED','Assigned',true));await upload('unassigned.xml',booklet(native.bookletName,labels.firstLabel));
-    const namesOwned=['owned-create','owned-other','owned-entry','owned-atomic','owned-review','owned-after-delete','owned-legacy','owned-cross-writer','owned-unit-native','owned-unit-peer'];
+    const namesOwned=['owned-create','owned-other','owned-entry','owned-timer','owned-timer-http','owned-atomic','owned-review','owned-after-delete','owned-legacy','owned-cross-writer','owned-unit-native','owned-unit-peer','owned-unit-delivery','owned-test-delivery','owned-large-state'];
     await services.workspaceAdminRead.importParticipantRoster({...scope,rosterText:xml('Testtakers','<Metadata/><Group id="Owned.Create" label="Owned create">'+namesOwned.map(name=>`<Login name="${name}" pw="${password}" mode="${name==='owned-review'?'run-review':'run-hot-return'}"><Booklet codes="Owned">OWNED.ASSIGNED</Booklet></Login>`).join('')+'</Group>')});
     const auth=async name=>{const login=await services.originalAuthentication.login({name,password});return{login,person:await services.originalAuthentication.person({loginToken:login.token,code:'Owned'})};};
     const main=await auth('owned-create'),other=await auth('owned-other');let number,run,nativeWorkspaceNumber;
@@ -238,7 +278,7 @@ for(const kind of kinds)test(`${kind}: real native Test creation is durable, sco
       const connection=kind==='sqlite'?new DatabaseSync(file):new Pool({connectionString:url.toString()});
       const exec=sql=>kind==='sqlite'?connection.exec(sql):connection.query(sql),rows=async sql=>kind==='sqlite'?connection.prepare(sql).all():(await connection.query(sql)).rows;
       try{
-        await exec(`DROP TABLE IF EXISTS original_admin_numbers; DROP TABLE IF EXISTS original_admin_number_counter; DROP TABLE IF EXISTS original_native_reviews; DROP TABLE IF EXISTS original_native_review_counters; DROP TABLE IF EXISTS original_person_numbers; DROP TABLE IF EXISTS original_person_number_counter; DROP INDEX IF EXISTS original_person_number_parent_scope; DROP TABLE IF EXISTS original_native_commands; DROP TABLE IF EXISTS original_native_command_counter; ALTER TABLE participant_sessions DROP COLUMN original_operational_mode; ALTER TABLE operational_login_migration_candidates DROP COLUMN native_logins_json; DROP TABLE IF EXISTS original_native_units; DROP TABLE original_workspace_numbers; DROP TABLE original_workspace_number_counter; ALTER TABLE test_runs DROP COLUMN original_test_state_json; DROP TABLE original_test_numbers; DROP TABLE original_test_number_counter; DELETE FROM schema_migrations WHERE version>=${version}`);
+        await exec(workspaceFileMutationRollbackSql + `DROP INDEX IF EXISTS original_workspace_content_type; ALTER TABLE workspaces DROP COLUMN original_content_type; DROP TABLE IF EXISTS original_application_assets; DROP TABLE IF EXISTS original_application_asset_counter; ALTER TABLE participant_roster_entries DROP COLUMN original_asset_assignment_layers_json; DROP TABLE IF EXISTS original_admin_numbers; DROP TABLE IF EXISTS original_admin_number_counter; DROP TABLE IF EXISTS original_native_reviews; DROP TABLE IF EXISTS original_native_review_counters; DROP TABLE IF EXISTS original_person_numbers; DROP TABLE IF EXISTS original_person_number_counter; DROP INDEX IF EXISTS original_person_number_parent_scope; DROP TABLE IF EXISTS original_native_commands; DROP TABLE IF EXISTS original_native_command_counter; ALTER TABLE participant_sessions DROP COLUMN original_operational_mode; ALTER TABLE operational_login_migration_candidates DROP COLUMN native_logins_json; DROP TABLE IF EXISTS original_native_units; DROP TABLE original_workspace_numbers; DROP TABLE original_workspace_number_counter; ALTER TABLE test_runs DROP COLUMN original_test_state_json; DROP TABLE original_test_numbers; DROP TABLE original_test_number_counter; DELETE FROM schema_migrations WHERE version>=${version}`);
         await exec(kind==='sqlite'?`CREATE TRIGGER owned_number_migration_failure BEFORE INSERT ON schema_migrations WHEN NEW.version=${version} BEGIN SELECT RAISE(ABORT,'owned number migration failure'); END`:
           `CREATE FUNCTION owned_number_migration_failure() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'owned number migration failure'; END $$; CREATE TRIGGER owned_number_migration_failure BEFORE INSERT ON schema_migrations FOR EACH ROW WHEN (NEW.version=${version}) EXECUTE FUNCTION owned_number_migration_failure()`);
         try{
@@ -258,7 +298,7 @@ for(const kind of kinds)test(`${kind}: real native Test creation is durable, sco
       const connection=kind==='sqlite'?new DatabaseSync(file):new Pool({connectionString:url.toString()});
       const exec=sql=>kind==='sqlite'?connection.exec(sql):connection.query(sql),rows=async sql=>kind==='sqlite'?connection.prepare(sql).all():(await connection.query(sql)).rows;
       try{
-        await exec(`DROP TABLE IF EXISTS original_admin_numbers; DROP TABLE IF EXISTS original_admin_number_counter; DROP TABLE IF EXISTS original_native_reviews; DROP TABLE IF EXISTS original_native_review_counters; DROP TABLE IF EXISTS original_person_numbers; DROP TABLE IF EXISTS original_person_number_counter; DROP INDEX IF EXISTS original_person_number_parent_scope; DROP TABLE IF EXISTS original_native_commands; DROP TABLE IF EXISTS original_native_command_counter; ALTER TABLE participant_sessions DROP COLUMN original_operational_mode; ALTER TABLE operational_login_migration_candidates DROP COLUMN native_logins_json; DROP TABLE IF EXISTS original_native_units; DROP TABLE original_workspace_numbers; DROP TABLE original_workspace_number_counter; ALTER TABLE test_runs DROP COLUMN original_test_state_json; DELETE FROM schema_migrations WHERE version>=${version}`);
+        await exec(workspaceFileMutationRollbackSql + `DROP INDEX IF EXISTS original_workspace_content_type; ALTER TABLE workspaces DROP COLUMN original_content_type; DROP TABLE IF EXISTS original_application_assets; DROP TABLE IF EXISTS original_application_asset_counter; ALTER TABLE participant_roster_entries DROP COLUMN original_asset_assignment_layers_json; DROP TABLE IF EXISTS original_admin_numbers; DROP TABLE IF EXISTS original_admin_number_counter; DROP TABLE IF EXISTS original_native_reviews; DROP TABLE IF EXISTS original_native_review_counters; DROP TABLE IF EXISTS original_person_numbers; DROP TABLE IF EXISTS original_person_number_counter; DROP INDEX IF EXISTS original_person_number_parent_scope; DROP TABLE IF EXISTS original_native_commands; DROP TABLE IF EXISTS original_native_command_counter; ALTER TABLE participant_sessions DROP COLUMN original_operational_mode; ALTER TABLE operational_login_migration_candidates DROP COLUMN native_logins_json; DROP TABLE IF EXISTS original_native_units; DROP TABLE original_workspace_numbers; DROP TABLE original_workspace_number_counter; ALTER TABLE test_runs DROP COLUMN original_test_state_json; DELETE FROM schema_migrations WHERE version>=${version}`);
         await exec(kind==='sqlite'?`CREATE TRIGGER owned_read_migration_failure BEFORE INSERT ON schema_migrations WHEN NEW.version=${version} BEGIN SELECT RAISE(ABORT,'owned read migration failure'); END`:
           `CREATE FUNCTION owned_read_migration_failure() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'owned read migration failure'; END $$; CREATE TRIGGER owned_read_migration_failure BEFORE INSERT ON schema_migrations FOR EACH ROW WHEN (NEW.version=${version}) EXECUTE FUNCTION owned_read_migration_failure()`);
         try{
@@ -278,7 +318,7 @@ for(const kind of kinds)test(`${kind}: real native Test creation is durable, sco
       const version=kind==='sqlite'?75:69,before=await repository.getParticipantSessionById(main.person.participantSession.participantSessionId);await close();
       const connection=kind==='sqlite'?new DatabaseSync(file):new Pool({connectionString:url.toString()}),exec=sql=>kind==='sqlite'?connection.exec(sql):connection.query(sql),rows=async sql=>kind==='sqlite'?connection.prepare(sql).all():(await connection.query(sql)).rows;
       try{
-        await exec(`DROP TABLE IF EXISTS original_admin_numbers; DROP TABLE IF EXISTS original_admin_number_counter; DROP TABLE IF EXISTS original_native_reviews; DROP TABLE IF EXISTS original_native_review_counters; DROP TABLE IF EXISTS original_person_numbers; DROP TABLE IF EXISTS original_person_number_counter; DROP INDEX IF EXISTS original_person_number_parent_scope; DROP TABLE IF EXISTS original_native_commands; DROP TABLE IF EXISTS original_native_command_counter; ALTER TABLE participant_sessions DROP COLUMN original_operational_mode; ALTER TABLE operational_login_migration_candidates DROP COLUMN native_logins_json; DROP TABLE original_native_units; DELETE FROM schema_migrations WHERE version>=${version}`);
+        await exec(workspaceFileMutationRollbackSql + `DROP INDEX IF EXISTS original_workspace_content_type; ALTER TABLE workspaces DROP COLUMN original_content_type; DROP TABLE IF EXISTS original_application_assets; DROP TABLE IF EXISTS original_application_asset_counter; ALTER TABLE participant_roster_entries DROP COLUMN original_asset_assignment_layers_json; DROP TABLE IF EXISTS original_admin_numbers; DROP TABLE IF EXISTS original_admin_number_counter; DROP TABLE IF EXISTS original_native_reviews; DROP TABLE IF EXISTS original_native_review_counters; DROP TABLE IF EXISTS original_person_numbers; DROP TABLE IF EXISTS original_person_number_counter; DROP INDEX IF EXISTS original_person_number_parent_scope; DROP TABLE IF EXISTS original_native_commands; DROP TABLE IF EXISTS original_native_command_counter; ALTER TABLE participant_sessions DROP COLUMN original_operational_mode; ALTER TABLE operational_login_migration_candidates DROP COLUMN native_logins_json; DROP TABLE original_native_units; DELETE FROM schema_migrations WHERE version>=${version}`);
         await exec(kind==='sqlite'?`CREATE TRIGGER owned_unit_migration_failure BEFORE INSERT ON schema_migrations WHEN NEW.version=${version} BEGIN SELECT RAISE(ABORT,'owned native Unit migration failure'); END`:
           `CREATE FUNCTION owned_unit_migration_failure() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'owned native Unit migration failure'; END $$; CREATE TRIGGER owned_unit_migration_failure BEFORE INSERT ON schema_migrations FOR EACH ROW WHEN (NEW.version=${version}) EXECUTE FUNCTION owned_unit_migration_failure()`);
         try{
@@ -378,9 +418,18 @@ for(const kind of kinds)test(`${kind}: real native Test creation is durable, sco
       assert.deepEqual((await repository.getTestRunById(testRun.testRunId)).originalResultState.lastTestStateAt,opened.originalResultState.lastTestStateAt);
       const zero=JSON.parse(formatOriginalUnitReadJson(await services.originalUnit.read({...base,unitName:'OWNED.NATIVE.UNIT',alias:'0'})));assert.deepEqual(zero.state,{});assert.deepEqual(zero.dataParts,{});
       const count=(await services.originalGroupResults.list(scope))[0].numUnitsTotal;
-      await services.originalUnit.putLog({...base,unitName:'OWNED.LOG.ONLY',body:{logEntries:[{key:'raw',content:{b:'Ω/x',a:1},timeStamp:0}]}});
+      const rawLog={logEntries:[{key:'raw',content:{b:'Ω/x',a:1},timeStamp:0}]};
+      const missing={...base,unitName:'OWNED.LOG.ONLY',deliveryId:randomUUID()};
+      const beforeMissingLog=await repository.listParticipantTestLogsByWorkspace(ids.tenantId,ids.workspaceId);
+      await services.originalUnit.putLog({...base,unitName:missing.unitName,body:[]});
+      await assert.rejects(services.originalUnit.putLog({...missing,body:rawLog}),denied(500,'original_unit_log_target_missing'));
       assert.equal(await repository.getOriginalUnit({...testRun,unitName:'OWNED.LOG.ONLY'}),null);assert.equal((await services.originalGroupResults.list(scope))[0].numUnitsTotal,count);
+      assert.deepEqual(await repository.listParticipantTestLogsByWorkspace(ids.tenantId,ids.workspaceId),beforeMissingLog);
+      await services.originalUnit.patchState({...base,unitName:missing.unitName,body:{originalUnitId:'OWNED.LATE',newState:[]}});
+      await services.originalUnit.putLog({...missing,body:rawLog});
+      await services.originalUnit.putLog({...missing,body:rawLog});
       const logs=await repository.listParticipantTestLogsByWorkspace(ids.tenantId,ids.workspaceId),ownLogs=logs.filter(row=>row.testRunId===testRun.testRunId);assert.equal(ownLogs.filter(row=>row.logKey==='choice').length,5);assert.ok(ownLogs.some(row=>row.logKey==='choice'&&row.logContent==='stale across packets'));assert.ok(ownLogs.some(row=>row.logKey==='raw'&&row.logContent==='{"b":"\\u03a9\\/x","a":1}'));
+      assert.equal(ownLogs.filter(row=>row.logKey==='raw').length,1);
     });
     await t.test('late native Unit state failure rolls back the row and logs, including durable reopening',async()=>{
       const session=await auth('owned-unit-peer'),id=await request(session,native.bookletName),[testRun]=await owned(session.person),unitName='OWNED.ATOMIC.ALIAS',target={token:session.person.token,testNumber:id,unitName};
@@ -548,7 +597,7 @@ for(const kind of kinds)test(`${kind}: real native Test creation is durable, sco
       await services.originalUnit.putResponse({token:review.person.token,testNumber:id,unitName,body:{timeStamp:1,dataParts:{answer:'retained in native review mode'},responseType:'review/type'}});
       const result=await services.originalUnit.read({token:review.person.token,testNumber:id,unitName:'OWNED.NATIVE.UNIT',alias:unitName});assert.equal(result.state.review,'native write is allowed');assert.equal(result.dataParts[0][1],'retained in native review mode');assert.deepEqual(await repository.getTestRunById(saved.testRunId),beforeUnits);
     });
-    await t.test('a created native Test remains available and starts its real controller and timer only on canonical entry',async()=>{
+    await t.test('canonical entry activates an unopened native Test and starts its authored timer',async()=>{
       const entry=await auth('owned-entry');const id=await request(entry,'owned.assigned');const [before]=await owned(entry.person);
       assert.equal((await services.participantRuntime.getRuntimeState({participantSessionId:before.participantSessionId})).booklets[0].status,'available');
       assert.equal((await services.originalSession.read({token:entry.person.token})).claims.test[0].flags.running,false);
@@ -561,6 +610,72 @@ for(const kind of kinds)test(`${kind}: real native Test creation is durable, sco
       for(const type of ['testlet_timer_started','participant_session_resumed'])assert.equal(events.filter(row=>row.eventType===type).length,1);
       assert.equal(opened.testletTimers.timed.status,'running');assert.ok(opened.originalResultState.lastOpenedAt);assert.equal(opened.originalResultState.bookletName,'owned.assigned');
       assert.equal((await services.originalSession.read({token:entry.person.token})).claims.test[0].flags.running,true);assert.equal(await request(entry,'OWNED.ASSIGNED'),id);
+    });
+    await t.test('native timer entry preserves one server deadline across retries and store reopening',async()=>{
+      const entry=await auth('owned-timer'),id=await request(entry,'OWNED.ASSIGNED');
+      const input={token:entry.person.token,testNumber:id,body:{unitAlias:'OWNED.NATIVE.UNIT'}};
+      let clock=Date.now();
+      const clockService=()=>createFirstSliceServices({repository,now:()=>new Date(clock).toISOString(),
+        originalXmlSchemaValidator:validator,xmlSchemaProfile:'original-19'}).originalTest;
+      let timer=clockService();
+      await assert.rejects(timer.enterTimer(input),denied(409));
+      const read={token:input.token,testNumber:id,nativeStateProtocol:'1'};
+      const opened=await timer.read(read);
+      await assert.rejects(timer.enterTimer({...input,token:other.person.token}),denied(403));
+      await assert.rejects(timer.enterTimer({...input,body:{...input.body,remainingMilliseconds:60001}}),denied(400));
+      await assert.rejects(timer.enterTimer({...input,body:{unitAlias:'NOT.IN.BOOKLET'}}),denied(409));
+      const starts=await Promise.all(Array.from({length:5},()=>timer.enterTimer(input)));
+      assert.equal(new Set(starts.map(value=>value.expiresAt)).size,1);
+      const first=starts[0];
+      assert.equal(first.testletKey,'timed');
+      assert.equal(first.status,'running');
+      assert.equal(Date.parse(first.expiresAt)-Date.parse(first.startedAt),60000);
+      const reopenedController=await timer.read(read);
+      assert.deepEqual(reopenedController.laststate,opened.laststate);
+      assert.deepEqual(reopenedController.nativeStateBase,opened.nativeStateBase);
+
+      await reopen();timer=clockService();clock=Date.parse(first.startedAt)+3000;
+      await timer.patchState({token:input.token,testNumber:id,patch:[
+        {key:'TESTLETS_TIMELEFT',content:'{"timed":1000}',timeStamp:clock}
+      ]});
+      const continued=await timer.enterTimer(input);
+      assert.equal(continued.expiresAt,first.expiresAt);
+      assert.ok(continued.remainingMilliseconds<=57000&&continued.remainingMilliseconds>=56990);
+
+      clock=Date.parse(first.expiresAt)+1000;
+      const expired=await timer.enterTimer(input);
+      assert.equal(expired.status,'expired');
+      assert.equal(expired.remainingMilliseconds,0);
+      assert.equal(expired.expiresAt,first.expiresAt);
+      await reopen();
+      assert.deepEqual(await clockService().enterTimer(input),expired);
+      assert.equal((await clockService().read(read)).laststate.TESTLETS_TIMELEFT,'{"timed":1000}');
+      await assert.rejects(clockService().enterTimer({...input,body:{...input.body,action:'reenter',previousStartedAt:expired.startedAt}}),denied(409));
+    });
+    await t.test('an advisory Unit re-entry can renew an expired occurrence just once',async()=>{
+      const {person}=await auth('owned-review');
+      const testNumber=await services.originalTest.create({token:person.token,bookletName:'OWNED.ASSIGNED#advisory:timer'});
+      let clock=Date.now();
+      const timed=createFirstSliceServices({repository,now:()=>new Date(clock).toISOString(),
+        originalXmlSchemaValidator:validator,xmlSchemaProfile:'original-19'}).originalTest;
+      const read={token:person.token,testNumber};
+      const unitAlias='OWNED.NATIVE.UNIT';
+      const observe=()=>timed.enterTimer({...read,body:{unitAlias}});
+      await timed.read(read);
+      const first=await observe();
+      clock=Date.parse(first.expiresAt)+1;
+      const expired=await observe();
+      assert.equal(expired.status,'expired');
+      assert.deepEqual(await observe(),expired);
+      const reenter=()=>timed.enterTimer({...read,body:{unitAlias,action:'reenter',previousStartedAt:expired.startedAt}});
+      const next=await reenter();
+      assert.equal(next.status,'running');
+      assert.equal(next.remainingMilliseconds,60000);
+      assert.notEqual(next.startedAt,expired.startedAt);
+      assert.equal((await reenter()).expiresAt,next.expiresAt);
+      clock=Date.parse(next.expiresAt)+1;
+      const nextExpired=await observe();
+      assert.deepEqual(await reenter(),nextExpired);
     });
     await t.test('concurrent same-name requests reserve one Test and one stable number',async()=>{
       const simultaneous=await auth('owned-atomic');const values=await Promise.all(Array.from({length:12},(_,index)=>request(simultaneous,index%2?native.bookletName:native.bookletName.toLowerCase())));
@@ -661,7 +776,7 @@ for(const kind of kinds)test(`${kind}: real native Test creation is durable, sco
       const wireWorkspace=await services.platform.createWorkspace({tenantKey:tenant.tenantKey,workspaceKey:'native-log-wire',displayName:'Owned native Testlog'});
       const wireScope={tenantKey:tenant.tenantKey,workspaceKey:wireWorkspace.workspaceKey};
       const uploadWire=(fileName,sourceDocument,mediaType='application/xml')=>services.contentIntake.uploadWorkspaceFile({...wireScope,fileName,sourceDocument,mediaType});
-      const metadata={id:'owned-pow-player',version:'6.0.4',specVersion:'6.0',metadataVersion:'2.0',type:'player',name:[{lang:'de',value:'Owned proof player'}]};
+      const metadata={$schema:'https://raw.githubusercontent.com/verona-interfaces/metadata/master/verona-module-metadata.json',id:'owned-pow-player',version:'6.0.4',specVersion:'6.0',metadataVersion:'2.0',type:'player',name:[{lang:'de',value:'Owned proof player'}]};
       await uploadWire('player.html','<!doctype html><html><script type="application/ld+json">'+JSON.stringify(metadata)+'</script><main>Owned fixture</main></html>','text/html');
       await uploadWire('unit.xml',xml('Unit','<Metadata><Id>ORACLE.POW.UNIT</Id><Label>Owned unit</Label></Metadata><Definition player="owned-pow-player@6.0.4">Owned definition</Definition>'));
       await uploadWire('booklet.xml',xml('Booklet','<Metadata><Id>ORACLE.POW.BOOK</Id><Label>Owned proof booklet</Label></Metadata><Units><Unit id="ORACLE.POW.UNIT" label="Owned unit"/></Units>'));
@@ -924,6 +1039,24 @@ for(const kind of kinds)test(`${kind}: real native Test creation is durable, sco
           const response=await fetch(base+path,{method,headers:{...(token?{AuthToken:token}:{}),...(body===undefined?{}:{'content-type':'application/json'})},...(body===undefined?{}:{body:JSON.stringify(body)}),signal:AbortSignal.timeout(15000)});
           const bytes=Buffer.from(await response.arrayBuffer());assert.equal(response.status,status,method+' native endpoint status');return{bytes,text:bytes.toString('utf8'),headers:response.headers};
         };
+        const timerPerson=await auth('owned-timer-http'),timedTest=await request(timerPerson,'OWNED.ASSIGNED');
+        const timerPath='/test/'+timedTest+'/timer',timerBody={unitAlias:'OWNED.NATIVE.UNIT'};
+        await nativeRequest('PATCH',timerPath,undefined,timerBody,401);
+        await nativeRequest('PATCH',timerPath,other.person.token,timerBody,403);
+        await nativeRequest('GET',timerPath,timerPerson.person.token,undefined,405);
+        await nativeRequest('PATCH',timerPath,timerPerson.person.token,timerBody,409);
+        await nativeRequest('GET','/test/'+timedTest,timerPerson.person.token);
+        const timerStart=await nativeRequest('PATCH',timerPath,timerPerson.person.token,timerBody);
+        const firstTimer=JSON.parse(timerStart.text);
+        assert.equal(timerStart.headers.get('cache-control'),'private, no-store');
+        assert.deepEqual(Object.keys(firstTimer).sort(),['exitPhase','expiresAt','remainingMilliseconds','startedAt','status','testletKey']);
+        assert.equal(typeof firstTimer.exitPhase,'string');
+        assert.ok(firstTimer.exitPhase.length>0);
+        assert.equal(firstTimer.remainingMilliseconds,60000);
+        const continuedTimer=JSON.parse((await nativeRequest('PATCH',timerPath,timerPerson.person.token,timerBody)).text);
+        assert.equal(continuedTimer.exitPhase,firstTimer.exitPhase);
+        assert.equal(continuedTimer.expiresAt,firstTimer.expiresAt);
+        assert.ok(continuedTimer.remainingMilliseconds<=firstTimer.remainingMilliseconds);
         await nativeRequest('GET','/test/'+expected,httpPerson.login.token,undefined,403);await nativeRequest('GET','/test/'+expected,other.person.token,undefined,403);
         const opened=await nativeRequest('GET','/test/'+expected,httpPerson.person.token),nativeValue=JSON.parse(opened.text);
         assert.equal(opened.headers.get('content-type'),'application/json');assert.equal(opened.headers.get('cache-control'),'private, no-store');assert.equal(nativeValue.firstStart,true);assert.deepEqual(nativeValue.laststate,[]);assert.equal(nativeValue.resources['OWNED.NATIVE.UNIT'].usesPlayer[0],'Resource/player.html');
@@ -1046,7 +1179,19 @@ for(const kind of kinds)test(`${kind}: real native Test creation is durable, sco
             if(scenario.locked)assert.deepEqual(after,{...before,locked:true,updatedAt:after.updatedAt,originalResultState:{...before.originalResultState,lastTestModifiedAt:after.updatedAt}});else assert.deepEqual(after,before);
             const actual=(await repository.listParticipantTestLogsByWorkspace(ids.tenantId,ids.workspaceId)).filter(x=>x.testRunId===value.scope.testRunId);assert.equal(actual.length,scenario.appendCount);assert.deepEqual(actual.map(formatOriginalTestLogEntry),scenario.entries.map(x=>x.logentry));
             if(scenario.label==='int64-max')assert.equal(actual[0].originalClientTimestamp,'9223372036854775807');if(scenario.label==='int64-min')assert.equal(actual[0].originalClientTimestamp,'-9223372036854775808');
-            await nativeRequest('PUT','/test',httpPerson.person.token,{bookletName:value.bookletName},scenario.locked?423:201);
+            const launch=await nativeRequest('PUT','/test',httpPerson.person.token,{bookletName:value.bookletName},scenario.locked?423:201);
+            if(scenario.locked){
+              const reentry=await nativeRequest('GET','/test/'+value.testNumber,httpPerson.person.token,undefined,423);
+              assert.equal(reentry.text,launch.text);
+              assert.match(reentry.text,new RegExp('^Test #'+value.testNumber+' `.+` is locked\\.$'));
+              for(const {headers} of [launch,reentry]){
+                assert.equal(headers.get('content-type'),'text/html;charset=UTF-8');
+                assert.equal(headers.get('test-mode'),'NO');
+                assert.match(headers.get('error-id'),/^error-/);
+                assert.equal(headers.get('cache-control'),'private, no-store');
+              }
+              assert.deepEqual(await repository.getTestRunById(value.scope.testRunId),after);
+            }
           }
           const padded=await createHttpLock('padded'),ok=await rawLog('/test/000'+padded.testNumber+'/lock',httpPerson.person.token,'{"timeStamp":0}',200,'PATCH');assert.equal(ok.bytes.length,0);
           const wrong=await rawLog(padded.path,httpPerson.person.token,undefined,405,'PUT');assert.equal(wrong.headers.get('allow'),'PATCH');assert.equal(wrong.text,'Method not allowed. Must be one of: PATCH');
@@ -1075,6 +1220,14 @@ for(const kind of kinds)test(`${kind}: real native Test creation is durable, sco
       finally{await exec(kind==='sqlite'?'DROP TRIGGER owned_number_failure':'DROP TRIGGER owned_number_failure ON original_test_numbers; DROP FUNCTION owned_number_failure()');}
       assert.match(await request(session,native.bookletName),/^[1-9][0-9]*$/);
     });
+    await verifyOriginalUnitDeliveries({t,kind,file,url,auth,bookletName:native.bookletName,reopen,
+      repository:()=>repository,services:()=>services,createServices:repo=>createFirstSliceServices({repository:repo,originalXmlSchemaValidator:validator,xmlSchemaProfile:'original-19'})});
+    await verifyOriginalTestDeliveries({t,kind,file,url,auth,bookletName:native.bookletName,reopen,
+      repository:()=>repository,services:()=>services,createServices:repo=>createFirstSliceServices({repository:repo,originalXmlSchemaValidator:validator,xmlSchemaProfile:'original-19'})});
+    await verifyOriginalTestCausalState({t,kind,file,url,auth,bookletName:native.bookletName,reopen,repository:()=>repository,services:()=>services});
+    await verifyOriginalUnitStateSource({t,auth,bookletName:native.bookletName,reopen,repository:()=>repository,services:()=>services});
+    await verifyOriginalNativeLargeState({t,kind,file,url,auth,bookletName:native.bookletName,reopen,services:()=>services});
+    await verifyOriginalNativeUnitCapacity({t,kind,file,url,auth,bookletName:native.bookletName,reopen,services:()=>services});
     await t.test('native group deletion retires number mappings while keeping the global number monotonic',async()=>{
       const before=await repository.getParticipantSessionById(run.participantSessionId),saved=await repository.getTestRunById(run.testRunId);
       await repository.deleteOriginalGroupResults({...ids,groups:['Owned.Create']});

@@ -1,5 +1,9 @@
 @let isLoading = isLoading$ | async;
 
+<ng-template #fullscreenPrompt>
+  <p>{{ fullscreenPromptText$ | async }}</p>
+</ng-template>
+
 <tc-debug-pane *ngIf="debugPane" />
 
 <div class="nav-header flex-row">
@@ -45,7 +49,7 @@
 
     <div class="toolbar-right" data-cy="toolbar-right">
       @if ((tcs.testMode.showTimeLeft || tcs.booklet?.config?.toolbar_show_time_left === 'TRUE') && timerValue) {
-        <p data-cy="time-value">Verbleibende Zeit: {{timerValue.timeLeftString}}</p>
+        <p class="toolbar-timer" data-cy="time-value">Verbleibende Zeit: {{timerValue.timeLeftString}}</p>
       }
 
       @if (tcs.testMode.canReview) {
@@ -107,3 +111,5 @@
   </mat-sidenav-content>
 
 </mat-sidenav-container>
+
+<tc-toast-container />

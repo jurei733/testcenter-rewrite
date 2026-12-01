@@ -384,6 +384,15 @@ export const createAdaptiveConditionEvaluator = (variablesByUnitKey: Map<string,
   return conditionSatisfied;
 };
 
+// Original enumerates Option IDs as object keys. Array indices come before
+// all other keys, which retain their XML order.
+const originalOptionRank = (key: string): number => {
+  const index = Number(key);
+  const nonIndex = 0xffffffff;
+  return Number.isInteger(index) && index >= 0 && index < nonIndex &&
+    String(index) === key ? index : nonIndex;
+};
+
 export const evaluateAdaptiveStates = (
   booklet: ContentReleaseBookletEntry | undefined,
   testRun: TestRun
@@ -395,7 +404,10 @@ export const evaluateAdaptiveStates = (
   const conditionSatisfied = createAdaptiveConditionEvaluator(variablesByUnitKey);
 
   return booklet.stateEntries.map(state => {
-    const selected = state.options.find(option =>
+    const optionsInOriginalOrder = state.options.slice().sort(
+      (left, right) => originalOptionRank(left.optionKey) - originalOptionRank(right.optionKey)
+    );
+    const selected = optionsInOriginalOrder.find(option =>
       option.conditions.every(conditionSatisfied)
     ) ?? state.options.at(-1)!;
     const presetOptionKey = testRun.presetBookletStates?.[state.stateKey];

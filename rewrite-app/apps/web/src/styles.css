@@ -12,6 +12,15 @@
   font-display: swap;
   src: url('./assets/fonts/nunitosans/nunito-sans-v19-latin-700.woff2') format('woff2');
 }
+/* The offline dialog warms its own face. Keep the regular UI on the
+   bundled URL so the early dialog request cannot change tab measurements. */
+@font-face {
+  font-family: 'Nunito Sans Diagnostics';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url('/app/assets/fonts/nunitosans/nunito-sans-v19-latin-700.woff2') format('woff2');
+}
 @font-face {
   font-family: 'Nunito Sans';
   font-style: italic;
@@ -133,9 +142,23 @@ app-root {
   display: none;
 }
 
+:root[data-interface-mode="original"] .original-starter-rejection-backdrop.cdk-overlay-backdrop-showing {
+  /* Match the dimming from the Original's two overlapping session errors. */
+  background-color: rgb(0 0 0 / 54%);
+}
+
+/* Match Material's small-dialog breakpoint when painting the decorative
+   error surface under the second backdrop. */
+@media (max-width: 599px) {
+  :root[data-interface-mode='original'] .original-participant-error-backing .mat-mdc-dialog-surface {
+    will-change: opacity;
+  }
+}
+
 /* Source html/body defaults must stay below CDK global-scrollblock specificity.
    Native modal scrollbars retain their actual layout and width. */
 :where(:root:has(app-native-monitor-entry), body:has(app-native-monitor-entry),
+       :root:has(app-native-study-monitor), body:has(app-native-study-monitor),
        :root:has(app-native-participant-entry .login-page), body:has(app-native-participant-entry .login-page)) {
   height: 100%;
   overflow: hidden;

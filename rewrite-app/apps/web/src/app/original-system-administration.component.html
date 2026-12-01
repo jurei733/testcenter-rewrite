@@ -6,15 +6,18 @@
       aria-label="Nutzerinformationen" [matMenuTriggerFor]="accountMenu" #account="matMenuTrigger" data-cy="account-button">
       <mat-icon originalAdministrationIcon name="person" />
     </button>
-    <mat-menu #accountMenu="matMenu" class="original-administration-account-menu">
+    <mat-menu #accountMenu="matMenu" class="original-native-account-menu">
       <div class="heading"><div>Nutzerinformationen</div>
         <button matIconButton aria-label="Nutzerinformationen schließen" (click)="account.closeMenu()"><mat-icon originalAdministrationIcon name="close" /></button>
       </div>
       <dl>
         <dt>Anmeldename:</dt><dd>{{ app.operatorAccountUsername }}</dd>
         <dt>Gruppe:</dt><dd></dd>
-        <dt>Berechtigung:</dt><dd>Verwaltung von Nutzerrechten und von grundsätzlichen Systemeinstellungen</dd>
-        <dt>Version:</dt><dd>{{ version }}</dd>
+        <dt>Berechtigung:</dt>
+        @for (right of app.originalOperatorRights; track right) {
+          <dd>{{ right }}</dd>
+        }
+        <dt>Version:</dt><dd>{{ app.originalOperatorVersion }}</dd>
       </dl>
       <mat-divider />
       <button matButton="tonal" id="globalAdminSignOutButton" class="logout-button" data-cy="logout-button"
@@ -22,7 +25,7 @@
     </mat-menu>
   </div>
   <div class="center"><h1>Systemverwaltung</h1></div>
-  <div class="side logo"><a routerLink="/workspace" aria-label="Gehe zur Startseite">
+  <div class="side logo"><a routerLink="/operator-start" [queryParams]="{ui:'original'}" aria-label="Gehe zur Startseite">
     <img id="applicationLogo" data-cy="logo" [src]="settings.assetUrl('logo', settings.settings().mainLogo)"
       alt="Logo der Anwendung" matTooltip="Zur Startseite" />
   </a></div>
@@ -34,7 +37,7 @@
       <a #link="routerLinkActive" mat-tab-link routerLinkActive
         [routerLink]="['/ops']" [queryParams]="{ui:'original',adminSection:tab.id}"
         [routerLinkActiveOptions]="{paths:'exact',queryParams:'ignored',matrixParams:'ignored',fragment:'ignored'}"
-        [active]="link.isActive && section === tab.id" [disabled]="directory.busy" [attr.data-cy]="'superadmin-tabs:' + tab.id"
+        [active]="link.isActive && highlightSection && section === tab.id" [disabled]="directory.busy" [attr.data-cy]="'superadmin-tabs:' + tab.id"
         (click)="choose(tab.id)"><h2>{{ tab.label }}</h2></a>
     }
   </nav>
@@ -45,13 +48,14 @@
       @placeholder { <p>Einstellungen werden geladen.</p> }
       @error { <p role="alert">Die Einstellungen konnten nicht geladen werden. Bitte laden Sie die Seite erneut.</p> }
     } @else {
-      <div class="directory-columns">
+      <div class="directory-columns" [class.admin-directory]="section === 'users'">
         <div class="directory-list">
           <div class="toolbar">
             @if (section === 'users') {
-              <button mat-fab data-cy="add-user" aria-label="Administrator:in hinzufügen" matTooltip="Administrator:in hinzufügen"
+              <button #directoryAdd mat-fab data-cy="add-user" aria-label="Administrator:in hinzufügen" matTooltip="Administrator:in hinzufügen"
                 [disabled]="directory.busy" (click)="addUser()"><mat-icon originalAdministrationIcon name="add" /></button>
               <button mat-fab data-cy="delete-user" aria-label="Markierte Administrator:in löschen" matTooltip="Markierte Administrator:in löschen"
+                matTooltipClass="original-admin-delete-tooltip"
                 [disabled]="directory.busy || !directory.selectedAdmin || directory.selectedAdminId === selfId"
                 (click)="confirmAction('delete-user')"><mat-icon originalAdministrationIcon name="delete" /></button>
               <button mat-fab data-cy="change-password" aria-label="Kennwort ändern" matTooltip="Kennwort ändern"
@@ -61,9 +65,10 @@
                 [disabled]="directory.busy || !directory.selectedAdmin || directory.selectedAdminId === selfId"
                 (click)="confirmAction('superadmin')"><mat-icon originalAdministrationIcon name="supervisor_account" /></button>
             } @else {
-              <button mat-fab data-cy="add-workspace" aria-label="Arbeitsbereich hinzufügen" matTooltip="Arbeitsbereich hinzufügen"
+              <button #directoryAdd mat-fab data-cy="add-workspace" aria-label="Arbeitsbereich hinzufügen" matTooltip="Arbeitsbereich hinzufügen"
                 [disabled]="directory.busy" (click)="addWorkspace()"><mat-icon originalAdministrationIcon name="add" /></button>
               <button mat-fab data-cy="delete-workspace" aria-label="Markierten Arbeitsbereich löschen" matTooltip="Markierten Arbeitsbereich löschen"
+                matTooltipClass="original-application-logo-tooltip"
                 [disabled]="directory.busy || !directory.selectedWorkspace" (click)="confirmAction('delete-workspace')"><mat-icon originalAdministrationIcon name="delete" /></button>
               <button mat-fab data-cy="rename-workspace" aria-label="Arbeitsbereich umbenennen" matTooltip="Arbeitsbereich umbenennen"
                 [disabled]="directory.busy || !directory.selectedWorkspace" (click)="renameWorkspace()"><mat-icon originalAdministrationIcon name="edit" /></button>
@@ -102,7 +107,14 @@
             </div>
           } @else {
             <div>{{ section === 'users' ? 'Zugriffsrechte für Arbeitsbereich(e):' : 'Zugriffsberechtigte für Arbeitsbereich:' }}</div>
-            <div>{{ section === 'users' ? 'Bitte links Administrator:in wählen' : 'Bitte links einen Arbeitsbereich wählen' }}</div>
+            <div>
+              @if (section === 'users') {
+                <span class="admin-selection-hint-wide">Bitte links Administrator:in wählen</span>
+                <span class="admin-selection-hint-narrow">Bitte Administrator:in wählen</span>
+              } @else {
+                Bitte links einen Arbeitsbereich wählen
+              }
+            </div>
           }
           <mat-table [dataSource]="permissionRows" [trackBy]="trackPermission" matSort (matSortChange)="sortPermissions($event)">
             <ng-container matColumnDef="selectCheckbox"><mat-header-cell *matHeaderCellDef mat-sort-header class="table-header">Read | Write</mat-header-cell>

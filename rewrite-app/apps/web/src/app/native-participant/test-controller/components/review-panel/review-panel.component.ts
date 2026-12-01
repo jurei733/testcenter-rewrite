@@ -1,5 +1,5 @@
 import {
-  Component, EventEmitter, type OnDestroy, type OnInit, Output, ViewChild
+  Component, ElementRef, EventEmitter, type OnDestroy, type OnInit, Output, ViewChild
 } from '@angular/core';
 import { skip, Subscription } from 'rxjs';
 import { distinctUntilChanged } from 'rxjs/operators';
@@ -25,20 +25,23 @@ import { type Review } from '../../interfaces/test-controller.interfaces';
   template: `
     <mat-toolbar>
       <h2 data-cy="comment-diag-title">{{ heading }}</h2>
-      <span class="example-spacer"></span>
-      <span class="spacer"></span>
-      @if (activeView !== 'form') {
-        <button data-cy="comment-toolbar-back-to" matIconButton [matTooltip]="'Zurück zum Kommentar'" (click)="onBack()">
-          <mat-icon svgIcon="edit"></mat-icon>
+      <div class="toolbar-actions">
+        @if (activeView !== 'form') {
+          <button data-cy="comment-toolbar-back-to" matIconButton aria-label="Zurück zum Kommentar"
+                  matTooltip="Zurück zum Kommentar" matTooltipClass="native-review-toolbar-tooltip" (click)="onBack()">
+            <mat-icon svgIcon="edit"></mat-icon>
+          </button>
+        }
+        <button #newCommentButton data-cy="comment-toolbar-new-comment" matIconButton aria-label="Neuer Kommentar"
+                matTooltip="Neuer Kommentar" matTooltipClass="native-review-toolbar-tooltip" (click)="onNew()">
+          <mat-icon svgIcon="add_circle"></mat-icon>
         </button>
-      }
-      <button data-cy="comment-toolbar-new-comment" matIconButton [matTooltip]="'Neuer Kommentar'" (click)="onNew()">
-        <mat-icon svgIcon="add_circle"></mat-icon>
-      </button>
-      <button data-cy="comment-toolbar-show-list" matIconButton [matTooltip]="'Kommentarübersicht'" [disabled]="activeView === 'list'"
-              (click)="onShowList()">
-        <mat-icon svgIcon="list_alt"></mat-icon>
-      </button>
+        <button data-cy="comment-toolbar-show-list" matIconButton aria-label="Kommentarübersicht"
+                matTooltip="Kommentarübersicht" matTooltipClass="native-review-toolbar-tooltip"
+                [disabled]="activeView === 'list'" (click)="onShowList()">
+          <mat-icon svgIcon="list_alt"></mat-icon>
+        </button>
+      </div>
     </mat-toolbar>
 
     <tc-review-form [hidden]="activeView !== 'form'"
@@ -54,13 +57,28 @@ import { type Review } from '../../interfaces/test-controller.interfaces';
       display: flex;
       flex-direction: column;
       height: 100%;
-      min-width: 700px;
+      width: 700px;
+      max-width: 100%;
     }
     .mat-toolbar {
       flex-shrink: 0;
+      flex-wrap: wrap;
+      height: auto;
+      min-height: var(--mat-toolbar-standard-height, 64px);
     }
-    .spacer {
-      flex: 1 1 auto;
+    .mat-toolbar h2 {
+      min-width: 0;
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+    .toolbar-actions {
+      display: flex;
+      margin-inline-start: auto;
+    }
+    @media (max-width: 599px) {
+      .mat-toolbar {
+        min-height: var(--mat-toolbar-mobile-height, 56px);
+      }
     }
   `
 })
@@ -68,6 +86,7 @@ export class ReviewPanelComponent implements OnInit, OnDestroy {
   @Output() close = new EventEmitter<void>();
   @ViewChild(ReviewFormComponent) formComponent!: ReviewFormComponent;
   @ViewChild(ReviewListComponent) listComponent!: ReviewListComponent;
+  @ViewChild('newCommentButton', { read: ElementRef }) private newCommentButton!: ElementRef<HTMLButtonElement>;
 
   activeView: 'list' | 'form' = 'form';
   heading: string = `Kommentar verfassen`;
@@ -101,15 +120,18 @@ export class ReviewPanelComponent implements OnInit, OnDestroy {
   }
 
   protected onShowList() {
+    this.focusNewCommentButton();
     this.listComponent.loadReviews();
     this.updateHeading('list');
   }
 
   protected onBack() {
+    this.focusNewCommentButton();
     this.updateHeading('form');
   }
 
   protected onNew() {
+    this.focusNewCommentButton();
     this.formComponent.newReview();
     this.updateHeading('form');
   }
@@ -119,8 +141,13 @@ export class ReviewPanelComponent implements OnInit, OnDestroy {
   }
 
   protected onEditReview(review: Review) {
+    this.focusNewCommentButton();
     this.formComponent.editReview(review);
     this.updateHeading('form');
+  }
+
+  private focusNewCommentButton(): void {
+    this.newCommentButton.nativeElement.focus({ preventScroll: true });
   }
 
   private updateHeading(newView?: 'form' | 'list'): void {

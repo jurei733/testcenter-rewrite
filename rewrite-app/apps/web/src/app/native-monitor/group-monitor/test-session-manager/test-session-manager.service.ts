@@ -1,6 +1,6 @@
 import { inject, Injectable } from '@angular/core';
 import {
-  BehaviorSubject, combineLatest, defer, EMPTY, fromEvent, interval, Observable, of, Subject, Subscription, zip
+  BehaviorSubject, combineLatest, defer, EMPTY, fromEvent, interval, Observable, of, Subject, Subscription, throwError, zip
 } from 'rxjs';
 import type { Sort } from '@angular/material/sort';
 import {
@@ -12,7 +12,6 @@ import { TestSessionUtil } from '../test-session/test-session.util';
 import {
   type CheckingOptions,
   type CommandResponse,
-  type GotoCommandData,
   type GroupMonitorConfig,
   isBooklet,
   type Selected,
@@ -20,12 +19,21 @@ import {
   type TestSession,
   type TestSessionFilter,
   type TestSessionFilterList,
+  type TestSessionFilterListEntry,
   type TestSessionSetStat,
   TestSessionsSuperStates
 } from '../group-monitor.interfaces';
 import { BookletUtil } from '../booklet/booklet.util';
 import { GROUP_MONITOR_CONFIG } from '../group-monitor.config';
 import type { TestSessionByDataTestId } from './test-session-manager.interfaces';
+
+type GotoDestination = {testId: string; alias: string; reopenLimit: number | null; restoresAuthoredTime: boolean};
+
+export class GotoTimeLimitChangedError extends Error {
+  constructor(readonly maxMinutes: number) {
+    super('Die verfügbare Zeit des Zielblocks hat sich geändert.');
+  }
+}
 
 @Injectable()
 export class TestSessionManager {
@@ -73,7 +81,7 @@ export class TestSessionManager {
   };
 
   sortBy$: Subject<Sort>;
-  filters$: Subject<TestSessionFilter[]>;
+  filters$: Subject<TestSessionFilterListEntry[]>;
   filterOptions: TestSessionFilterList = {};
   checkingOptions: CheckingOptions = {
     enableAutoCheckAll: false,
@@ -99,7 +107,7 @@ export class TestSessionManager {
     this._checkedStats$ = new BehaviorSubject<TestSessionSetStat>(TestSessionManager.getEmptyStats());
     this._sessionsStats$ = new BehaviorSubject<TestSessionSetStat>(TestSessionManager.getEmptyStats());
     this.sortBy$ = new BehaviorSubject<Sort>({ direction: 'asc', active: 'personLabel' });
-    this.filters$ = new BehaviorSubject<TestSessionFilter[]>([]);
+    this.filters$ = new BehaviorSubject<TestSessionFilterListEntry[]>([]);
     this._clock$ = this.groupMonitorConfig.checkForIdleInterval ?
       interval(this.groupMonitorConfig.checkForIdleInterval).pipe(startWith(0)) :
       of(0);
@@ -137,7 +145,7 @@ export class TestSessionManager {
     this.disconnect();
     this.groupName = groupName;
     this.sortBy$.next({ direction: 'asc', active: 'personLabel' });
-    this.filters$.next([]);
+    this.refreshFilters();
     this.checkingOptions = {
       enableAutoCheckAll: true,
       autoCheckAll: true
@@ -193,7 +201,6 @@ export class TestSessionManager {
   refreshFilters(): void {
     this.filters$.next(Object.values(this.filterOptions)
       .filter(filterOption => filterOption.selected)
-      .map(filterOption => filterOption.filter)
     );
   }
 
@@ -209,13 +216,13 @@ export class TestSessionManager {
       });
   }
 
-  private static filterSessions(sessions: TestSession[], filters: TestSessionFilter[]): TestSession[] {
+  private static filterSessions(sessions: TestSession[], filters: TestSessionFilterListEntry[]): TestSession[] {
     return sessions
       .filter(session => session.data.testId && BigInt(session.data.testId) > -1n) // testsession without testId is deprecated
       .filter(session => !TestSessionManager.applyFilters(session, filters));
   }
 
-  private static applyFilters(session: TestSession, filters: TestSessionFilter[]): boolean {
+  private static applyFilters(session: TestSession, filters: TestSessionFilterListEntry[]): boolean {
     const regexTest = (regex: string, value: string): boolean => {
       try {
         return new RegExp(regex).test(value);
@@ -224,13 +231,15 @@ export class TestSessionManager {
       }
     };
     // eslint-disable-next-line @typescript-eslint/no-shadow
-    const apply = (subject: string, filter: TestSessionFilter, inverted: boolean = false): boolean => {
-      if (filter.not && !inverted) return !apply(subject, filter, true);
+    const apply = (subject: string, filter: TestSessionFilter, ignoreCase = false, inverted = false): boolean => {
+      if (filter.not && !inverted) return !apply(subject, filter, ignoreCase, true);
       if (Array.isArray(filter.value)) return filter.value.includes(subject);
       const object = filter.subValue ? filter.subValue : filter.value;
       switch (filter.type) {
         case 'substring':
-          return subject.includes(object);
+          return ignoreCase ?
+            subject.toLocaleLowerCase().includes(object.toLocaleLowerCase()) :
+            subject.includes(object);
         case 'equal':
           return subject === object;
         case 'regex':
@@ -239,11 +248,12 @@ export class TestSessionManager {
           return false;
       }
     };
-    const filterOut: TestSessionFilter | undefined = filters
-      .find((nextFilter: TestSessionFilter): boolean => {
+    const filterOut = filters
+      .find(({ filter: nextFilter, source }): boolean => {
         switch (nextFilter.target) {
-          case 'groupName':
           case 'personLabel':
+            return apply(session.data.personLabel || '', nextFilter, source === 'quick');
+          case 'groupName':
           case 'mode':
             return apply(session.data[nextFilter.target] || '', nextFilter);
           case 'bookletId':
@@ -317,24 +327,54 @@ export class TestSessionManager {
     this.send(this.bs.command('resume', [], testIds));
   }
 
-  testCommandGoto(selection: Selected, newTimeLeft: number, targets: TestSession[] = this.checked): Observable<true> {
-    const gfg = TestSessionManager.groupForGoto(targets, selection);
-    const allTestIds = targets.map(s => s.data.testId);
+  getGotoReopenLimit(selection: Selected, targets: TestSession[]): number | null {
+    return TestSessionManager.reopenLimit(TestSessionManager.gotoDestinations(targets, selection));
+  }
+
+  hasGotoInheritedReopens(selection: Selected, targets: TestSession[]): boolean {
+    return TestSessionManager.gotoDestinations(targets, selection)
+      .some(destination => destination.restoresAuthoredTime);
+  }
+
+  testCommandGoto(selection: Selected, newTimeLeft: number | undefined, targets: TestSession[] = this.checked): Observable<true> {
+    const destinations = TestSessionManager.gotoDestinations(targets, selection);
     const group = this.groupName;
     const revision = this.connectionRevision;
     const scope = this.bs.accessSignal;
-    return defer(() => group && group === this.groupName && revision === this.connectionRevision &&
-      scope === this.bs.accessSignal && !scope.aborted ? zip(
-        Object.keys(gfg).map(unitAlias => this.bs.command(
-          'goto',
-          ['id', unitAlias, gfg[unitAlias].isClosed ? `| closed timeblock reopened - new remaining time ${newTimeLeft}` : ''],
-          gfg[unitAlias].ids))
-      ).pipe(
+    return defer(() => {
+      if (!group || group !== this.groupName || revision !== this.connectionRevision ||
+        scope !== this.bs.accessSignal || scope.aborted) return EMPTY;
+      if (!destinations.length) {
+        this._commandResponses$.next({commandType: 'goto', testIds: []});
+        return EMPTY;
+      }
+      const reopenLimit = TestSessionManager.reopenLimit(destinations);
+      if (reopenLimit !== null && (newTimeLeft === undefined || !Number.isFinite(newTimeLeft) ||
+        newTimeLeft <= 0 || newTimeLeft > reopenLimit)) {
+        return throwError(() => new GotoTimeLimitChangedError(reopenLimit));
+      }
+      const batches = new Map<string, {alias: string; description: string; ids: string[]}>();
+      for (const destination of destinations) {
+        const description = destination.reopenLimit === null ? '' :
+          `| closed timeblock reopened - new remaining time ${newTimeLeft}`;
+        const key = JSON.stringify([destination.alias, description]);
+        const batch = batches.get(key);
+        if (batch) batch.ids.push(destination.testId);
+        else batches.set(key, {alias: destination.alias, description, ids: [destination.testId]});
+      }
+      return zip([...batches.values()].map(destination => this.bs.command(
+        'goto',
+        ['id', destination.alias, destination.description],
+        destination.ids
+      ))).pipe(
         takeUntil(this.disconnected$),
         takeUntil(fromEvent(scope, 'abort')),
-        tap(() => { this._commandResponses$.next({ commandType: 'goto', testIds: allTestIds }); }),
+        tap(responses => {
+          this._commandResponses$.next({commandType: 'goto', testIds: responses.flatMap(response => response.testIds)});
+        }),
         map(() => true as const)
-      ) : EMPTY);
+      );
+    });
   }
 
   testCommandUnlock(): void {
@@ -365,13 +405,13 @@ export class TestSessionManager {
       take(1),
       switchMap(rows => {
         if (!current()) return EMPTY;
-        const unlocked = rows.filter(row => BigInt(row.testId) > 0n &&
-          !TestSessionUtil.hasState(row.testState, 'status', 'locked'));
-        const lockIds = unlocked.map(row => row.testId);
+        // A reserved Test remains pending until the participant opens it.
+        const started = rows.filter(row => BigInt(row.testId) > 0n &&
+          !TestSessionUtil.hasState(row.testState, 'status', 'pending'));
+        const lockIds = started.filter(row => !TestSessionUtil.hasState(row.testState, 'status', 'locked'))
+          .map(row => row.testId);
         const pending = new Set(this.bs.pendingFinishTargets(group));
-        const eligible = rows.filter(row => BigInt(row.testId) > 0n &&
-          !TestSessionUtil.hasState(row.testState, 'status', 'pending') &&
-          !TestSessionUtil.hasState(row.testState, 'CONTROLLER', 'TERMINATED'));
+        const eligible = started.filter(row => !TestSessionUtil.hasState(row.testState, 'CONTROLLER', 'TERMINATED'));
         const remaining = new Set(eligible.map(row => row.testId));
         for (const id of pending) if (!remaining.has(id)) pending.delete(id);
         const terminateIds = eligible.filter(row => pending.has(row.testId) ||
@@ -520,53 +560,43 @@ export class TestSessionManager {
     this.replaceCheckedSessions([]);
   }
 
-  getMaxTimeAcrossAllSessions(selected: Selected): number {
-    const sessions = this.sessions;
-    let lowestTime: number = 0;
-    sessions.forEach(session => {
-      let maxTime;
-      if ('units' in session.booklet) {
-        const blocks = session.booklet.units.children.filter(testletOrUnit => testletOrUnit.id === selected.element?.id
-        );
-        if (blocks.length > 0 && 'restrictions' in blocks[0]) {
-          maxTime = blocks[0].restrictions.timeMax?.minutes;
-        }
+  private static reopenLimit(destinations: GotoDestination[]): number | null {
+    let limit: number | null = null;
+    for (const destination of destinations) {
+      if (destination.reopenLimit !== null) {
+        limit = limit === null ? destination.reopenLimit : Math.min(limit, destination.reopenLimit);
       }
-      if (maxTime && lowestTime === 0) {
-        lowestTime = maxTime;
-      }
-      if (maxTime && maxTime < lowestTime) {
-        lowestTime = maxTime;
-      }
-    });
-
-    return lowestTime;
+    }
+    return limit;
   }
 
-  private static groupForGoto(sessionsSet: TestSession[], selection: Selected): GotoCommandData {
-    const groupedByTargetUnitAlias: GotoCommandData = {};
-    sessionsSet.forEach(session => {
-      if (!session.data.bookletName || !isBooklet(session.booklet)) return;
+  private static gotoDestinations(sessions: TestSession[], selection: Selected): GotoDestination[] {
+    const blockId = selection.element?.blockId;
+    if (!blockId) return [];
+    const destinations: GotoDestination[] = [];
+    for (const session of sessions) {
+      if (!session.data.bookletName || !isBooklet(session.booklet)) continue;
 
       const ignoreTestlet = (testlet: Testlet) => !!testlet.restrictions.show &&
         !!session.bookletStates &&
         (session.bookletStates[testlet.restrictions.show.if] !== testlet.restrictions.show.is);
-      const firstUnit = selection.element?.blockId ?
-        BookletUtil.getFirstUnitOfBlock(selection.element.blockId, session.booklet, ignoreTestlet) :
-        null;
-      if (!firstUnit) return;
-
-      if (!Object.keys(groupedByTargetUnitAlias).includes(firstUnit.alias)) {
-        groupedByTargetUnitAlias[firstUnit.alias] = { ids: [session.data.testId], isClosed: undefined };
-      } else {
-        groupedByTargetUnitAlias[firstUnit.alias].ids.push(session.data.testId);
-      }
-
-      if (session.timeLeft && selection.element && Object.keys(session.timeLeft).includes(selection.element.id)) {
-        groupedByTargetUnitAlias[firstUnit.alias].isClosed = true;
-      }
-    });
-    return groupedByTargetUnitAlias;
+      const destination = BookletUtil.getFirstUnitOfBlock(blockId, session.booklet, ignoreTestlet);
+      if (!destination) continue;
+      const timer = destination.timer;
+      const remaining = timer ? session.timeLeft?.[timer.id] : undefined;
+      const reopenLimit = typeof remaining === 'number' && remaining <= 0 ?
+        timer?.restrictions.timeMax?.minutes ?? null : null;
+      const root = session.booklet.units;
+      // The server's clock starts at the authored root. Keep the existing dialog limit for commands.
+      const effectiveTimer = root.restrictions?.timeMax?.minutes ? root : timer;
+      const effectiveRemaining = effectiveTimer ? session.timeLeft?.[effectiveTimer.id] : undefined;
+      const restoresAuthoredTime = effectiveTimer !== destination.parent &&
+        typeof effectiveRemaining === 'number' && effectiveRemaining <= 0;
+      destinations.push({
+        testId: session.data.testId, alias: destination.unit.alias, reopenLimit, restoresAuthoredTime
+      });
+    }
+    return destinations;
   }
 
   private static getEmptyStats(): TestSessionSetStat {

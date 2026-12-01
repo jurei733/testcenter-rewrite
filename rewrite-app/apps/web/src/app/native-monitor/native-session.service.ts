@@ -1,11 +1,14 @@
 import {Injectable,signal} from '@angular/core';
 import type {OriginalAccessSet,OriginalWorkChallenge} from '@testcenter-rewrite-app/contracts/original-session';
-export class NativeMonitorHttpError extends Error {constructor(readonly status:number,message:string,readonly response?:{url:string;statusText:string;errorId?:string|null;testMode?:string|null}){super(message);}}
+import {OriginalStarterSessionRejection,rememberOriginalStarterRole} from '../native-participant/original-participant-bookmark';
+import {NativeMonitorHttpError} from './native-http-error';
+export {NativeMonitorHttpError} from './native-http-error';
 const key='testcenter-native-monitor-session';
 const finishKey=key+'-unfinished-finish';
 const purposeKey=key+'-purpose';
+export const systemCheckDraftStorageKey='testcenter-native-system-check-document-draft';
 type NativeSessionPurpose='monitor'|'participant';
-type CredentialRequest={kind:'login';name:string;password:string}|{kind:'person';code:string;token:string};
+type CredentialRequest={kind:'login';name:string;password?:string}|{kind:'person';code:string;token:string};
 const allows=(access:OriginalAccessSet,purpose:NativeSessionPurpose)=>!!access.token&&!!access.claims&&
  (purpose==='monitor'?!!access.claims.testGroupMonitor?.length:Array.isArray(access.flags));
 // Opening a Test updates running flags. That is not an actor or grant change.
@@ -18,6 +21,7 @@ export class NativeMonitorSessionService {
  readonly busy=signal(false);
  readonly restoring=signal(false);
  private revision=0;
+ private restoreRejection?:OriginalStarterSessionRejection;
  private readonly finishTargets=new Map<string,string[]>();
  private loginController:AbortController|null=null;
  private accessController=new AbortController();
@@ -28,13 +32,24 @@ export class NativeMonitorSessionService {
  private async restore(token:string,purpose:NativeSessionPurpose){
   const revision=this.revision;this.restoring.set(true);
   try{const access=await this.json<OriginalAccessSet>('GET','/session',undefined,token);if(revision===this.revision)this.set(access,purpose);}
-  catch{if(revision===this.revision)this.clear();}
+  catch(error){
+   if(revision!==this.revision)return;
+   this.clear();
+   if(error instanceof NativeMonitorHttpError&&(error.status===401||error.status===403)){
+    this.restoreRejection=new OriginalStarterSessionRejection(error.response?.errorId??null);
+   }
+  }
   finally{if(revision===this.revision)this.restoring.set(false);}
+ }
+ takeRestoreRejection():OriginalStarterSessionRejection|undefined{
+  const rejection=this.restoreRejection;
+  this.restoreRejection=undefined;
+  return rejection;
  }
  async login(name:string,password:string,owner?:AbortSignal):Promise<OriginalAccessSet>{
   return this.authenticate({kind:'login',name,password},'monitor',owner);
  }
- async loginParticipant(name:string,password:string,owner?:AbortSignal):Promise<OriginalAccessSet>{
+ async loginParticipant(name:string,password?:string,owner?:AbortSignal):Promise<OriginalAccessSet>{
   return this.authenticate({kind:'login',name,password},'participant',owner);
  }
  async person(code:string,owner?:AbortSignal):Promise<OriginalAccessSet>{
@@ -45,6 +60,7 @@ export class NativeMonitorSessionService {
  }
  private async authenticate(request:CredentialRequest,purpose:NativeSessionPurpose,owner?:AbortSignal):Promise<OriginalAccessSet>{
   owner?.throwIfAborted();
+  try{sessionStorage.removeItem(systemCheckDraftStorageKey);}catch{}
   this.loginController?.abort();
   const attempt=new AbortController();this.loginController=attempt;
   this.renewAccessScope();const revision=++this.revision;this.restoring.set(false);this.busy.set(true);this.problem.set('');
@@ -62,7 +78,7 @@ export class NativeMonitorSessionService {
    catch(error){
     current();
     if(!(error instanceof NativeMonitorHttpError)||error.status!==400||!error.message.includes('Brute Force protection active'))throw error;
-    const challenge=await credentialJson<OriginalWorkChallenge&{maxnumber?:number}>('POST',request.kind==='login'?'/session/challenge':'/session/person/challenge',request.kind==='login'?{loginType:'login',name:request.name,password:request.password}:{code:request.code});
+    const challenge=await credentialJson<OriginalWorkChallenge&{maxnumber?:number}>('POST',request.kind==='login'?'/session/challenge':'/session/person/challenge',request.kind==='login'?{loginType:'login',name:request.name,password:request.password??''}:{code:request.code});
     current();const {solveChallengeWorkers}=await import('altcha-lib');current();
     const workers:Worker[]=[];let abortWork:()=>void=()=>{},failWork:(error:Error)=>void=()=>{},workTimer:ReturnType<typeof setTimeout>|undefined;
     const workerFailed=(event:Event)=>{event.preventDefault();failWork(new Error('Die Sicherheitsprüfung konnte nicht geladen werden. Bitte erneut versuchen.'));};
@@ -80,7 +96,7 @@ export class NativeMonitorSessionService {
    // Read their result and revoke only an orphan, never a replacement access.
    if(attempt.signal.aborted||revision!==this.revision){if(access.token&&access.token!==this.access()?.token)await this.text('DELETE','/session',undefined,access.token);current();}
    if(!allows(access,purpose)){if(access.token)await this.text('DELETE','/session',undefined,access.token);throw new Error('Dieser Zugang hat keine Berechtigung für den Gruppenmonitor.');}
-   current();this.set(access,purpose);return access;
+   current();this.set(access,purpose);rememberOriginalStarterRole('native');return access;
   }catch(error){if(attempt.signal.aborted||revision!==this.revision)throw new DOMException('Die Anmeldung wurde abgebrochen.','AbortError');if(request.kind==='person'&&error instanceof NativeMonitorHttpError&&[401,403].includes(error.status))this.clear();this.problem.set(error instanceof Error?error.message:'Problem bei der Anmeldung.');throw error;}
   finally{owner?.removeEventListener('abort',cancel);if(this.loginController===attempt)this.loginController=null;if(revision===this.revision)this.busy.set(false);}
  }
@@ -113,12 +129,13 @@ export class NativeMonitorSessionService {
  }
  private set(access:OriginalAccessSet,purpose:NativeSessionPurpose,refresh=false){
   if(!allows(access,purpose)){this.clear();throw new Error('Dieser Zugang hat keine Berechtigung für den Gruppenmonitor.');}
+  this.restoreRejection=undefined;
   const previous=this.access(),sameParticipant=refresh&&purpose==='participant'&&this.purpose()===purpose&&previous&&participantBinding(previous)===participantBinding(access);
   if(this.access()?.token!==access.token)this.restoreFinishTargets(access.token);
   if(!sameParticipant)this.renewAccessScope();this.purpose.set(purpose);this.access.set(access);try{if(purpose==='participant')localStorage.setItem(purposeKey,purpose);else localStorage.removeItem(purposeKey);localStorage.setItem(key,access.token);}catch{}
   for(const group of this.finishTargets.keys())if(!access.claims.testGroupMonitor?.some(claim=>claim.id===group))this.rememberFinishTargets(group,[]);
  }
- clear(){this.finishTargets.clear();try{sessionStorage.removeItem(finishKey);}catch{}this.loginController?.abort();this.loginController=null;this.renewAccessScope();this.revision++;this.restoring.set(false);this.busy.set(false);this.access.set(null);this.purpose.set('monitor');try{localStorage.removeItem(key);localStorage.removeItem(purposeKey);}catch{}}
+ clear(){this.restoreRejection=undefined;this.finishTargets.clear();try{sessionStorage.removeItem(finishKey);sessionStorage.removeItem(systemCheckDraftStorageKey);}catch{}this.loginController?.abort();this.loginController=null;this.renewAccessScope();this.revision++;this.restoring.set(false);this.busy.set(false);this.access.set(null);this.purpose.set('monitor');try{localStorage.removeItem(key);localStorage.removeItem(purposeKey);}catch{}}
  async exportReviews(owner:AbortSignal):Promise<string>{
   owner.throwIfAborted();
   const access=this.access(),scope=this.accessSignal;
@@ -126,13 +143,30 @@ export class NativeMonitorSessionService {
   const text=await this.readText('GET','/reviews/export',undefined,access.token,false,owner,scope,true,undefined,'text/csv',true);
   owner.throwIfAborted();scope.throwIfAborted();return text;
  }
- async text(method:string,path:string,body?:unknown,token=this.access()?.token??'',rawBody=false,signal?:AbortSignal,subscribeToken?:(value:string|null)=>void):Promise<string>{
+ async text(method:string,path:string,body?:unknown,token=this.access()?.token??'',rawBody=false,signal?:AbortSignal,subscribeToken?:(value:string|null)=>void,deliveryId?:string):Promise<string>{
+  if(deliveryId!==undefined&&(method!=='PUT'||!/^\/test\/[1-9]\d*\/log$/.test(path)||!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(deliveryId)))throw new Error('Invalid native Test log delivery.');
   const scope=token&&token===this.access()?.token?this.accessSignal:undefined;
-  return this.readText(method,path,body,token,rawBody,signal,scope,true,subscribeToken);
+  return this.readText(method,path,body,token,rawBody,signal,scope,true,subscribeToken,'application/json',false,deliveryId);
  }
- private async readText(method:string,path:string,body:unknown,token:string,rawBody:boolean,signal?:AbortSignal,scope?:AbortSignal,invalidate=true,subscribeToken?:(value:string|null)=>void,accept='application/json',preserveBom=false):Promise<string>{
+ monitorSnapshot(path:string,signal:AbortSignal,subscribeToken?:(value:string|null)=>void,rejected:(status:401|403,owner:AbortSignal)=>void=()=>{}):Promise<string>{
+  return this.readText('GET',path,undefined,this.access()?.token??'',false,signal,this.accessSignal,true,subscribeToken,
+   'application/json',false,undefined,rejected);
+ }
+ private async readText(method:string,path:string,body:unknown,token:string,rawBody:boolean,signal?:AbortSignal,scope?:AbortSignal,invalidate=true,subscribeToken?:(value:string|null)=>void,accept='application/json',preserveBom=false,deliveryId?:string,snapshotRejected?:(status:401|403,owner:AbortSignal)=>void):Promise<string>{
   const signals=[AbortSignal.timeout(20000),...(signal?[signal]:[]),...(scope?[scope]:[])];
-  const response=await fetch(path,{method,headers:{Accept:accept,...(token?{AuthToken:token}:{}),...(body===undefined?{}:{'Content-Type':'application/json'})},...(body===undefined?{}:{body:rawBody?String(body):JSON.stringify(body)}),signal:AbortSignal.any(signals),cache:'no-store',credentials:'omit',redirect:'error'});
+  const response=await fetch(path,{method,headers:{Accept:accept,...(token?{AuthToken:token}:{}),...(body===undefined?{}:{'Content-Type':'application/json'}),...(deliveryId?{'X-Native-Delivery-Id':deliveryId}:{})},...(body===undefined?{}:{body:rawBody?String(body):JSON.stringify(body)}),signal:AbortSignal.any(signals),cache:'no-store',credentials:'omit',redirect:'error'});
+  const status=response.status;
+  if(snapshotRejected&&(status===401||status===403)){
+   void response.body?.cancel().catch(()=>{});
+   signal?.throwIfAborted();
+   scope?.throwIfAborted();
+   if(token&&token===this.access()?.token){
+    // The anonymous view receives only the status, after retiring the old access.
+    this.clear();
+    snapshotRejected(status,this.accessSignal);
+   }
+   throw new NativeMonitorHttpError(status,'');
+  }
   // Response.text() removes the Source CSV's UTF-8 BOM. Preserve it when
   // recreating that file; ordinary JSON/error text keeps its existing decoder.
   const text=preserveBom?new TextDecoder('utf-8',{ignoreBOM:true}).decode(await response.arrayBuffer()):await response.text();scope?.throwIfAborted();if(!response.ok){

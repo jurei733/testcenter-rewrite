@@ -24,7 +24,7 @@ import {
 import { MatDialog, type MatDialogRef } from '@angular/material/dialog';
 import { MatSlideToggleChange } from '@angular/material/slide-toggle';
 import { MatCheckboxChange } from '@angular/material/checkbox';
-import { catchError, delay, filter, finalize, switchMap, take, takeUntil, tap } from 'rxjs/operators';
+import { catchError, delay, distinctUntilChanged, filter, finalize, map, switchMap, take, takeUntil, tap } from 'rxjs/operators';
 import type { KeyValue } from '@angular/common';
 import {
   CustomtextService, type ConnectionStatus,
@@ -44,7 +44,7 @@ import {
   type TestSessionFilterListEntry,
   testSessionFilterListEntrySources, type Profile, isColumnOption, isViewOption, isYesNoOption
 } from './group-monitor.interfaces';
-import { TestSessionManager } from './test-session-manager/test-session-manager.service';
+import { GotoTimeLimitChangedError, TestSessionManager } from './test-session-manager/test-session-manager.service';
 import { BookletUtil } from './booklet/booklet.util';
 import { AddFilterDialogComponent } from './components/add-filter-dialog/add-filter-dialog.component';
 import {
@@ -111,6 +111,7 @@ export class GroupMonitorComponent implements OnInit, OnDestroy {
   bookletStates: { [p: string]: string } = {};
 
   private subscriptions: Subscription[] = [];
+  private releaseHeader: (() => void) | undefined;
   private readonly routeChanged$ = new Subject<void>();
 
   @ViewChild('adminbackground') mainElem!: ElementRef;
@@ -146,13 +147,13 @@ export class GroupMonitorComponent implements OnInit, OnDestroy {
         this.messageState.set([]);
         this.bookletStates = {};
         this.groupLabel = this.mds.getAccessObject('testGroupMonitor', params['group-name']).label;
-        this.headerService.title = `${this.mds.appTitle$.value} ${this.cts.getCustomText('gm_headline') ?? ''} - ${this.groupLabel}`;
+        this.releaseHeader = this.headerService.showGroup(this.route.snapshot, this.groupLabel);
         const profileId = params['profile-id'];
         const profile$: Observable<Profile | null> = profileId ? this.bs.getProfile(profileId) : of(null);
         return profile$.pipe(
           tap(profile => {
-            this.tsm.connect(params['group-name']);
             if (profile) this.applyProfile(profile);
+            this.tsm.connect(params['group-name']);
           }),
           catchError(() => {
             this.appendMessage({ level: 'error', customtext: '', text: 'Das Monitorprofil konnte nicht geladen werden.' });
@@ -175,9 +176,6 @@ export class GroupMonitorComponent implements OnInit, OnDestroy {
         .pipe(switchMap(() => interval(7000)))
         .subscribe(() => { this.messageState.update(messages => messages.slice(1)); })
     ];
-
-    this.mds.appSubTitle$.next(this.cts.getCustomText('gm_headline') ?? '');
-    this.headerService.title = `${this.mds.appTitle$.value} ${this.mds.appSubTitle$.value} - ${this.groupLabel}`;
   }
 
   private commandResponseToMessage(commandResponse: CommandResponse): UIMessage {
@@ -200,6 +198,7 @@ export class GroupMonitorComponent implements OnInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
+    this.releaseHeader?.();
     this.routeChanged$.next();
     this.routeChanged$.complete();
     this.tsm.disconnect();
@@ -211,9 +210,10 @@ export class GroupMonitorComponent implements OnInit, OnDestroy {
   }
 
   private onSessionsUpdate(stats: TestSessionSetStat): void {
-    this.displayOptions.highlightSpecies = (stats.differentBookletSpecies > 1);
+    const hasMultipleBookletSpecies = stats.differentBookletSpecies > 1;
+    this.displayOptions.highlightSpecies = hasMultipleBookletSpecies;
 
-    if (!this.tsm.checkingOptions.enableAutoCheckAll) {
+    if (hasMultipleBookletSpecies) {
       this.displayOptions.manualChecking = true;
     }
 
@@ -340,12 +340,8 @@ export class GroupMonitorComponent implements OnInit, OnDestroy {
     if (scope.aborted) return;
     const current = () => this.currentlySelected === selection && scope === this.bs.accessSignal && !scope.aborted &&
       JSON.stringify(this.tsm.checked.map(session => session.data.testId)) === JSON.stringify(ids);
-    this.subscriptions.push((targets
-      .some(testSession => isBooklet(testSession.booklet) &&
-          selection.element &&
-          testSession.timeLeft &&
-          (testSession.timeLeft[selection.element.id] <= 0)
-      ) ?
+    const reopenLimit = this.tsm.getGotoReopenLimit(selection, targets);
+    this.subscriptions.push((reopenLimit !== null ?
       this.observeDialog(this.dialog.open(
         TimeRestrictionDialogComponent, {
           width: 'auto',
@@ -357,20 +353,38 @@ export class GroupMonitorComponent implements OnInit, OnDestroy {
                 this.cts.getCustomText('gm_control_goto_unlock_blocks_confirm_text'),
             confirmbuttonlabel: 'OK',
             showcancel: true,
-            remainingTime: this.tsm.getMaxTimeAcrossAllSessions(selection)
+            remainingTime: reopenLimit,
+            inheritedTimerNotice$: this.tsm.sessions$.pipe(
+              map(() => current() && this.tsm.hasGotoInheritedReopens(selection, this.tsm.checked) ?
+                this.cts.getCustomText('gm_control_goto_inherited_timer_notice') : null),
+              distinctUntilChanged()
+            )
           }
         }
       )) :
-      of(1) // 1 as in 'true'
+      of(true)
     ).pipe(
       take(1),
       filter((confirmed?: number | boolean) => !!confirmed && current()),
-      switchMap(confirmed => this.tsm.testCommandGoto(selection, Number(confirmed), targets)),
+      switchMap(confirmed => this.tsm.testCommandGoto(
+        selection, typeof confirmed === 'number' ? confirmed : undefined, this.tsm.checked
+      )),
       takeUntil(this.routeChanged$),
       takeUntil(fromEvent(scope, 'abort'))
     ).subscribe({
       next: () => { if (current()) this.selectNextBlock(); },
-      error: () => { this.appendMessage({ level: 'error', customtext: '', text: 'Der Sprung konnte nicht ausgeführt werden.' }); }
+      error: (error: unknown) => {
+        if (error instanceof GotoTimeLimitChangedError) {
+          const unit = error.maxMinutes === 1 ? 'Minute' : 'Minuten';
+          this.appendMessage({
+            level: 'warning',
+            customtext: '',
+            text: `Jetzt gilt eine Grenze von ${error.maxMinutes} ${unit}. Öffnen Sie den Zeitdialog erneut.`
+          });
+          return;
+        }
+        this.appendMessage({ level: 'error', customtext: '', text: 'Der Sprung konnte nicht ausgeführt werden.' });
+      }
     }));
   }
 
@@ -509,20 +523,16 @@ export class GroupMonitorComponent implements OnInit, OnDestroy {
     if (isViewOption(p.settings.view)) this.displayOptions.view = p.settings.view;
     if (isYesNoOption(p.settings.autoselectNextBlock)) this.displayOptions.autoselectNextBlock = p.settings.autoselectNextBlock !== 'no';
 
-    (p.filters || [])
-      .forEach((filter: TestSessionFilter, index: number) => {
-        filter.id = `profile_filter:${index}`;
-        this.tsm.filterOptions[filter.id] = { selected: true, filter, source: 'profile' };
-      });
+    p.filters.forEach((filter, index) => {
+      const id = `profile_filter:${index}`;
+      this.tsm.filterOptions[id] = { selected: true, filter: { ...filter, id }, source: 'profile' };
+    });
 
     this.displayOptions.bookletStatesColumns = (p.settings.bookletStatesColumns || '').split(/[\W,]+/);
 
-    Object.entries(p.filtersEnabled || [])
-      .forEach(([f, onOff]) => {
-        if (this.tsm.filterOptions[f]) {
-          this.tsm.filterOptions[f].selected = ['1', 'true', 'on', 'yes'].includes(onOff);
-        }
-      });
-    this.tsm.refreshFilters();
+    for (const name of ['pending', 'locked']) {
+      const option = this.tsm.filterOptions[name];
+      if (option) option.selected = ['1', 'true', 'on', 'yes'].includes(p.filtersEnabled[name]);
+    }
   }
 }

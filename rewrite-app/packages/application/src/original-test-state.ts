@@ -15,7 +15,8 @@ function json(value:unknown,depth=0):void{
 }
 export function assertOriginalTestState(value:unknown):asserts value is OriginalTestState{
   if(!value||typeof value!=='object'||Array.isArray(value))throw invalid();json(value);
-  if(Object.keys(value).length>10000||Buffer.byteLength(encodeOriginalReportJson(value),'utf8')>5*1024*1024)throw invalid();
+  // A saved map accumulates independently bounded requests over time.
+  if(Object.keys(value).length>10000)throw invalid();
 }
 export function parseOriginalTestStatePatch(input:unknown):OriginalTestStateEntry[]{
   if(!Array.isArray(input))throw new FirstSliceError(400,'original_test_state_invalid','body has to be an array');
@@ -42,9 +43,9 @@ export function originalPhpMap(entries:Array<[string,unknown]>):string{
 export function preserveOriginalTestState(next:TestRun,previous:Pick<TestRun,'testRunId'|'participantSessionId'|'tenantId'|'workspaceId'|'contentReleaseId'|'originalTestState'|'originalResultState'|'stateRevision'>|null):TestRun{
  if(!previous)return next;
  const result={...next};delete result.originalTestState;
- if(previous.originalTestState!==undefined){
+ if(previous.originalTestState!==undefined||previous.originalResultState?.nativeWriteGuard){
   if((['testRunId','participantSessionId','tenantId','workspaceId','contentReleaseId'] as const).some(key=>previous[key]!==next[key]))throw new FirstSliceError(409,'original_test_scope_changed','The native Test scope changed.');
-  result.originalTestState=structuredClone(previous.originalTestState);
+  if(previous.originalTestState!==undefined)result.originalTestState=structuredClone(previous.originalTestState);
   if(previous.originalResultState!==undefined)result.originalResultState=structuredClone(previous.originalResultState);
   if(previous.stateRevision!==undefined)result.stateRevision=previous.stateRevision;
  }

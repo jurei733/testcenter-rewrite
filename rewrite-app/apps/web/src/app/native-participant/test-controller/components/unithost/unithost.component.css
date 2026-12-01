@@ -31,13 +31,37 @@
   background-color: var(--mat-sys-secondary);
 }
 
+.lock-overlay mat-card {
+  --mat-card-elevated-container-color: var(--mat-sys-surface);
+}
+
 .lock-overlay tc-code-input {
   flex: 1;
   max-height: 100%;
 }
 
+@media (max-width: 720px) {
+  .lock-overlay:has(> tc-code-input.unit-lock-code) {
+    box-sizing: border-box;
+    max-width: 100%;
+    overflow: auto;
+    padding: 12px 16px;
+  }
+
+  .lock-overlay tc-code-input.unit-lock-code {
+    flex: 0 0 auto;
+    max-height: none;
+  }
+}
+
 :host ::ng-deep .lock-overlay tc-code-input tc-code-text-field-form {
   margin: 0 auto;
+}
+
+@media (max-width: 720px) and (max-height: 700px) {
+  :host ::ng-deep .lock-overlay tc-code-input.unit-lock-code tc-code-text-field-form form {
+    gap: 8px;
+  }
 }
 
 /*The following rules are to try and fit everything vertically on the screen (assuming 744px).*/

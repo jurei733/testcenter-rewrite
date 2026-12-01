@@ -15,12 +15,158 @@ const overview=(key='a')=>({workspaceOverview:{tenant:{tenantId:'tenant-'+key,te
 const role=(key='a',accessMode='read_write')=>({role:'workspace_admin',tenantId:'tenant-'+key,workspaceId:'workspace-'+key,accessMode});
 const scope=(key='a',token='owned-token',roles=[role(key)])=>({tenantKey:key,workspaceKey:key,token,roles});
 const emptyReport=()=>({requestedCount:0,deleted:[],didNotExist:[],notAllowed:[],wasUsed:[],errors:[]});
-const fixture=(handler,initial=scope())=>{
+const fixture=(handler,initial=scope(),uploadSettled=()=>{})=>{
  let current=initial;const calls=[],changes=[];
- const controller=new Controller(async(method,path,body,token)=>{const call={method,path,body,token};calls.push(call);return handler(call);},()=>current,()=>changes.push(true));
+ const controller=new Controller(async(method,path,body,token,upload)=>{
+  const call={method,path,body,token,...upload?{upload}:{}};
+  calls.push(call);return handler(call);
+ },()=>current,()=>changes.push(true),uploadSettled);
  return {controller,calls,changes,setScope:value=>{current=value;}};
 };
 const normal=(call,rows=[file()])=>call.path.endsWith('/files')?{items:rows,totalCount:rows.length,dependencySizesCalculated:true}:overview();
+test('an inactive numeric Files tab retires pending data and can reload only when it becomes active',async()=>{
+ const response=pending();
+ const f=fixture(call=>call.path.endsWith('/files')&&f.calls.length<=2?response.promise:normal(call),
+   {...scope(),workspaceNumber:'17',nativeRole:'RW'});
+ const previous=f.controller.connect();
+ await f.controller.connect(false);await f.controller.refresh();
+ assert.equal(f.calls.length,2);
+ response.resolve(normal({path:'/files'},[file('old')]));
+ await previous;
+ assert.deepEqual(f.controller.files,[]);
+ assert.equal(f.controller.overview,null);
+ assert.equal(f.controller.canWrite,false);
+ await f.controller.connect();
+ assert.equal(f.calls.length,4);
+ assert.deepEqual(f.controller.files.map(item=>item.sourcePackageId),['UNIT']);
+ assert.equal(f.controller.canWrite,true);
+});
+test('application mode refresh follows actual upload responses, including errors, but not failed local file reads',async()=>{
+ let refreshes=0,posted=0;
+ const f=fixture(call=>{if(call.method==='POST'){if(++posted===1)throw Error('Owned rejected XML');return{sourcePackage:file()};}return normal(call);},scope(),()=>refreshes++);
+ await f.controller.connect();await f.controller.upload([
+  {name:'unreadable.xml',type:'application/xml',read:async()=>{throw Error('Owned reader failure');}},
+  {name:'invalid.xml',type:'application/xml',read:async()=>'<SysCheck/>'},
+  {name:'accepted.xml',type:'application/xml',read:async()=>'<Owned/>'}
+ ]);
+ assert.equal(posted,2);assert.equal(refreshes,2);assert.deepEqual(f.controller.uploads.map(row=>row.status),['error','error','completed']);
+ await f.controller.refresh();assert.equal(refreshes,2);
+});
+test('a completed old upload still refreshes public application mode after its private view is destroyed',async()=>{
+ const held=pending(),entered=pending();let refreshes=0;
+ const f=fixture(call=>{if(call.method==='POST'){entered.resolve();return held.promise;}return normal(call);},scope(),()=>refreshes++);
+ await f.controller.connect();const uploading=f.controller.upload([{name:'owned.xml',type:'application/xml',read:async()=>'<Owned/>'}]);await entered.promise;
+ f.controller.destroy();held.resolve({sourcePackage:file()});await uploading;
+ assert.equal(refreshes,1);assert.deepEqual(f.controller.files,[]);assert.deepEqual(f.controller.uploads,[]);assert.equal(f.controller.busy,false);
+});
+test('native upload uses one authorized multipart request and projects sorted file reports',async()=>{
+ let refreshes=0;
+ const native={...scope(),nativeRole:'RW',workspaceNumber:'17'};
+ const f=fixture(call=>call.method==='POST'?{'b.xml':{error:['Rejected']},'a.bin':[]}:normal(call),native,()=>refreshes++);
+ await f.controller.connect();
+ const selected=[new File(['bad'],'b.xml'),new File([new Uint8Array([0,255])],'a.bin')];
+ await f.controller.uploadNative(selected);
+ const [post]=f.calls.filter(call=>call.method==='POST');
+ assert.equal(post.path,'/workspace/17/file');assert.equal(post.token,native.token);
+ assert.deepEqual(post.body.getAll('fileforvo[]').map(file=>file.name),['b.xml','a.bin']);
+ assert.deepEqual(new Uint8Array(await post.body.getAll('fileforvo[]')[1].arrayBuffer()),new Uint8Array([0,255]));
+ assert.deepEqual(f.controller.uploads.map(({name,status,validationReport})=>({name,status,validationReport})),[
+  {name:'a.bin',status:'completed',validationReport:{}},{name:'b.xml',status:'error',validationReport:{error:['Rejected']}}
+ ]);
+ assert.equal(refreshes,1);
+ f.setScope({...native,nativeRole:'RO'});await f.controller.connect();await f.controller.uploadNative(selected);
+ assert.equal(f.calls.filter(call=>call.method==='POST').length,1);
+});
+test('a completed native upload report can be closed while its catalog refresh is pending', async () => {
+  const transfer = pending(), catalog = pending(), refreshStarted = pending();
+  const native = {...scope(), nativeRole: 'RW', workspaceNumber: '17'};
+  let accepted = false;
+  const f = fixture(call => {
+    if (call.method === 'POST') return transfer.promise;
+    if (accepted && call.path.endsWith('/files')) {
+      refreshStarted.resolve();
+      return catalog.promise;
+    }
+    return normal(call);
+  }, native);
+  await f.controller.connect();
+
+  const selected = [new File(['owned'], 'a.txt')];
+  const upload = f.controller.uploadNative(selected);
+  let canRestoreFocus;
+  try {
+    f.controller.check(f.controller.files[0], true);
+    assert.equal(f.controller.clearUploads(), null);
+    assert.equal(f.controller.uploads.length, 1);
+
+    const changesDuringTransfer = f.changes.length;
+    accepted = true;
+    transfer.resolve({'a.txt': []});
+    await refreshStarted.promise;
+    assert.ok(f.changes.length > changesDuringTransfer, 'the completed report is published before the catalog arrives');
+    assert.equal(f.controller.uploads[0].status, 'completed');
+
+    canRestoreFocus = f.controller.clearUploads();
+    assert.equal(typeof canRestoreFocus, 'function');
+    assert.deepEqual(f.controller.uploads, []);
+    assert.equal(f.controller.busy, true);
+    assert.equal(f.controller.captureDeletion(), null);
+    await f.controller.uploadNative(selected);
+    assert.equal(f.calls.filter(call => call.method === 'POST').length, 1);
+  } finally {
+    transfer.resolve({'a.txt': []});
+    catalog.resolve(normal({path: '/files'}, [file('NEW')]));
+    await upload;
+  }
+  assert.deepEqual(f.controller.files.map(row => row.sourcePackageId), ['NEW']);
+  assert.deepEqual(f.controller.uploads, []);
+  assert.equal(f.controller.busy, false);
+  assert.equal(canRestoreFocus(), true);
+  f.setScope({...native, workspaceNumber:'18'});
+  assert.equal(canRestoreFocus(), false, 'A report from the previous workspace cannot restore focus');
+});
+test('native report for a retired numeric workspace cannot update the current view',async()=>{
+ const held=pending();let refreshes=0;
+ const native={...scope(),nativeRole:'RW',workspaceNumber:'17'};
+ const f=fixture(call=>call.method==='POST'?held.promise:normal(call),native,()=>refreshes++);
+ await f.controller.connect();
+ const uploading=f.controller.uploadNative([new File(['owned'],'old.txt')]);
+ const post=f.calls.find(call=>call.method==='POST');
+ assert.equal(f.controller.nativeUploadProgress,0);
+ assert.equal(f.controller.loadingFiles,false);
+ post.upload.onProgress(39.7);post.upload.onProgress(24);post.upload.onProgress(NaN);
+ assert.equal(f.controller.nativeUploadProgress,39);
+ f.controller.check(f.controller.files[0],true);
+ assert.equal(f.controller.selected.length,1);assert.equal(f.controller.captureDeletion(),null);
+ post.upload.onProgress(102);assert.equal(f.controller.nativeUploadProgress,100);
+ f.setScope({...native,workspaceNumber:'18'});await f.controller.connect();
+ assert.equal(post.upload.signal.aborted,true);
+ post.upload.onProgress(76);
+ assert.equal(f.controller.nativeUploadProgress,null);
+ held.resolve({'old.txt':[]});await uploading;
+ assert.equal(refreshes,1);assert.equal(f.controller.busy,false);assert.deepEqual(f.controller.uploads,[]);
+});
+test('the separate deletion POST does not replace the Source upload-only mode refresh boundary',async()=>{
+ let refreshes=0;const f=fixture(call=>call.method==='POST'?{report:emptyReport()}:normal(call),scope(),()=>refreshes++);
+ await f.controller.connect();f.controller.checkAll('Unit',true);assert.equal(await f.controller.captureDeletion().confirm(),true);assert.equal(refreshes,0);
+});
+test('dependency phase is owned by the current catalog and resets on logout/destruction',async()=>{
+ let calculated=true;
+ const f=fixture(call=>call.path.endsWith('/files')?{items:[file()],totalCount:1,dependencySizesCalculated:calculated}:overview());
+ await f.controller.connect();assert.equal(f.controller.dependencySizesCalculated,true);
+ calculated=false;await f.controller.refresh();assert.equal(f.controller.dependencySizesCalculated,false);
+ calculated=true;await f.controller.refresh();assert.equal(f.controller.dependencySizesCalculated,true);
+ f.setScope(scope('a',''));await f.controller.connect();assert.equal(f.controller.dependencySizesCalculated,false);
+ f.setScope(scope());await f.controller.connect();assert.equal(f.controller.dependencySizesCalculated,true);
+ f.controller.destroy();assert.equal(f.controller.dependencySizesCalculated,false);
+});
+test('a stale dependency response cannot replace the new workspace phase',async()=>{
+ const held=pending();let count=0;
+ const f=fixture(call=>++count<=2?held.promise:call.path.endsWith('/files')?{items:[file('NEW')],dependencySizesCalculated:false}:overview('b'));
+ const old=f.controller.connect();f.setScope(scope('b'));await f.controller.connect();
+ held.resolve({items:[file('OLD')],dependencySizesCalculated:true,...overview()});await old;
+ assert.equal(f.controller.dependencySizesCalculated,false);assert.deepEqual(f.controller.files.map(file=>file.sourcePackageId),['NEW']);
+});
 test('resolved workspace UUIDs determine write access; readonly, foreign grants and monitors cannot upload or delete',async()=>{
  for(const roles of [[role('a','read_only')],[role('b')],[{role:'study_monitor'}],[]]){
   const f=fixture(call=>normal(call),scope('a','owned-token',roles));await f.controller.connect();
@@ -32,6 +178,16 @@ test('resolved workspace UUIDs determine write access; readonly, foreign grants 
 });
 for(const roles of [[role()],[{role:'tenant_admin',tenantId:'tenant-a'}],[{role:'platform_admin'}]])test('verified role permits file writes: '+roles[0].role,async()=>{
  const f=fixture(call=>normal(call),scope('a','owned-token',roles));await f.controller.connect();assert.equal(f.controller.canWrite,true);
+});
+test('a numeric workspace link keeps explicit read-only access alongside a platform role',async()=>{
+ const roles=[{role:'platform_admin'},role('a','read_only')];
+ const f=fixture(call=>normal(call),{...scope('a','owned-token',roles),nativeRole:'RO'});
+ await f.controller.connect();
+ assert.equal(f.controller.canWrite,false);
+ f.controller.checkAll('Unit',true);
+ assert.equal(f.controller.captureDeletion(),null);
+ await f.controller.upload([{name:'owned.xml',type:'application/xml',read:()=>{throw Error('Read-only must not read local bytes.');}}]);
+ assert.equal(f.calls.some(call=>call.method==='POST'),false);
 });
 test('late catalog/overview responses cannot populate another workspace or another login',async()=>{
  for(const replacement of [scope('b'),scope('a','replacement-token')]){
@@ -107,8 +263,86 @@ test('confirmation captures exact original IDs/filenames, retains partial outcom
  f.controller.checkAll('Unit',false);f.controller.checkAll('Resource',true);
  assert.equal(await captured.confirm(),true);assert.deepEqual(posted,{items:[{sourcePackageId:'UNIT',confirmation:'Unit/owned.xml'}]});
  assert.equal(await captured.confirm(),false);assert.equal(f.calls.filter(call=>call.method==='POST').length,1);
- assert.deepEqual(f.controller.deletionReport,report);assert.match(f.controller.notice,/werden von anderen verwendet/);
+ assert.deepEqual(f.controller.deletionReport,report);
+ assert.deepEqual(f.controller.notice,{message:'1 Dateien werden von anderen verwendet und wurden nicht gelöscht.',action:''});
 });
+test('native deletion uses the same numeric workspace and mutation protection as the upload',async()=>{
+ const reports={deleted:['Unit/owned.xml'],did_not_exist:[],not_allowed:[],was_used:[],incorrect_path:[],error:[]};
+ const native={...scope(),nativeRole:'RW',workspaceNumber:'17'};
+ const f=fixture(call=>call.method==='DELETE'?reports:normal(call,[file('UNIT','owned.xml')]),native);
+ await f.controller.connect();
+ f.controller.checkAll('Unit',true);
+ assert.equal(await f.controller.captureDeletion().confirm(),true);
+ const writes=f.calls.filter(call=>call.method==='DELETE'||call.method==='POST');
+ assert.deepEqual(writes,[{method:'DELETE',path:'/workspace/17/files',body:{f:['Unit/owned.xml']},token:native.token}]);
+ assert.deepEqual(f.controller.deletionReport,reports);
+ assert.equal(f.controller.notice.message,'1 Dateien erfolgreich gelöscht.');
+});
+test('native deletion conflict reports server diagnostics only while the captured workspace owns the request',async()=>{
+ const native={...scope(),nativeRole:'RW',workspaceNumber:'17'};
+ const conflict={error:'unexpected_error',message:'Workspace blocked by another upload or deletion action.',statusCode:409,
+  response:{errorId:'owned-error',testMode:'NO',statusText:'Conflict'}};
+ const held=pending();
+ let calls=0;
+ const f=fixture(call=>{
+  if(call.method==='DELETE'){if(++calls===1)throw conflict;return held.promise;}
+  return normal(call);
+ },native);
+ await f.controller.connect();
+ f.controller.checkAll('Unit',true);
+ let current;
+ const result=await f.controller.captureDeletion().confirm((failure,path,isCurrent)=>{
+  assert.deepEqual(failure,conflict);assert.equal(path,'/workspace/17/files');current=isCurrent;
+ });
+ assert.equal(result,false);assert.equal(current(),true);
+ assert.equal(f.controller.problem,'');assert.equal(f.controller.selected.length,1);
+ const stale=f.controller.captureDeletion().confirm(()=>assert.fail('Retired workspace cannot show a dialog.'));
+ f.setScope({...native,workspaceNumber:'18'});await f.controller.connect();
+ held.reject(conflict);
+ assert.equal(await stale,false);assert.equal(current(),false);assert.equal(f.controller.problem,'');
+});
+test('numeric Files resolves current physical bytes by native type and escaped name',async()=>{
+ const name='Überblick #1?.xml';
+ const unit=file('historical-id','Unit/'+name);
+ const pkg=file('package-id','package.zip','Package');
+ const native={...scope('a','read-token',[role('a','read_only')]),nativeRole:'RO',workspaceNumber:'17'};
+ const f=fixture(call=>normal(call,[unit,pkg]),native);
+ await f.controller.connect();
+ const [download,packageDownload]=[unit,pkg].map(item=>f.controller.captureDownload(
+   f.controller.files.find(row=>row.sourcePackageId===item.sourcePackageId)));
+ assert.equal(download.path,'/workspace/17/file/Unit/%C3%9Cberblick%20%231%3F.xml');
+ assert.deepEqual(download.headers,{AuthToken:'read-token'});
+ assert.equal(download.name,name);
+ assert.equal(packageDownload.path,'/api/v1/tenants/a/workspaces/a/files/package-id/download');
+ assert.deepEqual(packageDownload.headers,{authorization:'Bearer read-token'});
+ f.setScope({...native,token:'new-token'});
+ assert.equal(download.current(),false);
+ assert.equal(packageDownload.current(),false);
+});
+
+test('numeric Files preserves distinct historical IDs for ambiguous filenames within a type', async () => {
+ const files = [
+  file('archive-left', 'images/asset.png', 'Resource'),
+  file('archive-right', 'alternate/asset.png', 'Resource'),
+  file('booklet', 'Booklet/shared.xml', 'Booklet'),
+  file('unit', 'Unit/shared.xml', 'Unit')
+ ];
+ const native = {...scope('a', 'read-token', [role('a', 'read_only')]), nativeRole: 'RO', workspaceNumber: '17'};
+ const f = fixture(call => normal(call, files), native);
+ await f.controller.connect();
+ const downloads = Object.fromEntries(f.controller.files.map(row => [
+  row.sourcePackageId, f.controller.captureDownload(row)
+ ]));
+ assert.deepEqual(downloads['archive-left'].headers, {authorization: 'Bearer read-token'});
+ assert.deepEqual(downloads['archive-right'].headers, {authorization: 'Bearer read-token'});
+ assert.equal(downloads['archive-left'].path, '/api/v1/tenants/a/workspaces/a/files/archive-left/download');
+ assert.equal(downloads['archive-right'].path, '/api/v1/tenants/a/workspaces/a/files/archive-right/download');
+ assert.equal(downloads.booklet.path, '/workspace/17/file/Booklet/shared.xml');
+ assert.equal(downloads.unit.path, '/workspace/17/file/Unit/shared.xml');
+ f.setScope({...native, workspaceNumber: '18'});
+ assert.ok(Object.values(downloads).every(download => !download.current()));
+});
+
 test('old confirmation and download ownership are invalid after workspace change, logout or destruction',async()=>{
  for(const transition of ['scope','logout','destroy']){
   const f=fixture(call=>normal(call));await f.controller.connect();f.controller.checkAll('Unit',true);
@@ -125,4 +359,18 @@ test('actual structured API diagnostics reach the upload report as text',async()
   return normal(call);});
  await f.controller.connect();await f.controller.upload([{name:'bad.xml',type:'application/xml',read:async()=>'<SysCheck/>'}]);
  assert.equal(f.controller.uploads[0].status,'error');assert.equal(f.controller.uploads[0].message,'Original Testcenter SysCheck requires an XSD reference.');
+});
+
+for(const availability of ['available','failed','conflict'])test('root ZIP report preserves member results and truthful publication status: '+availability,async()=>{
+ const entries=[{entryName:'nested/good.txt',fileName:'good.txt',status:'imported',sourcePackageId:'good',message:'Datei hochgeladen.'},
+   {entryName:'bad.xml',fileName:'bad.xml',status:'rejected',sourcePackageId:null,message:'Owned rejection',errorCode:'invalid'}];
+ const report={fileName:'root.zip',sha256:'owned',importedCount:1,replacedCount:0,rejectedCount:1,entries};
+ const f=fixture(call=>call.method==='POST'?{sourcePackage:null,archiveReport:report,workspaceAvailability:{status:availability}}:normal(call));
+ await f.controller.connect();await f.controller.upload([{name:'root.zip',type:'application/zip',read:async()=>'data:application/zip;base64,owned'}]);
+ assert.equal(f.controller.uploads[0].status,'error');assert.deepEqual(f.controller.uploads[0].archiveEntries,[entries[1],entries[0]]);
+ assert.deepEqual(entries.map(row=>row.entryName),['nested/good.txt','bad.xml'],'Server report order remains untouched');
+ assert.match(f.controller.uploads[0].message,/1 Datei importiert, 1 abgewiesen/);
+ if(availability!=='available'){assert.match(f.controller.uploads[0].message,/Bereitstellung/);assert.match(f.controller.uploads[0].publicationProblem,/Bereitstellung/);}
+ else assert.equal(f.controller.uploads[0].publicationProblem,undefined);
+ assert.equal(f.controller.files.length,1);assert.equal(f.controller.problem,'');
 });

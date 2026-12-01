@@ -1,3 +1,5 @@
+import {NativeThemeContext} from '../native-theme-context.service';
+import {NativeAssetContext} from '../native-asset-context.service';
 import {NgTemplateOutlet} from '@angular/common';
 import {MatTooltip} from '@angular/material/tooltip';
 import {type AfterViewInit,Component,ViewChild,ViewContainerRef,inject,signal,effect,untracked} from '@angular/core';
@@ -12,11 +14,12 @@ import {OriginalOverlayStylesComponent} from '../original-overlay-styles.compone
 import {NativeRunRuntime} from './native-run-runtime.service';
 import type {NativeRunContext} from './native-run-context';
 import {HeaderService} from './shared/services/header.service';
+import {NativeBackgroundService} from './native-background.service';
 @Component({selector:'app-native-run-host',standalone:true,imports:[NgTemplateOutlet,RouterLink,MatTooltip,MatToolbar,MatButton,OriginalOverlayStylesComponent],
  template:`<app-original-overlay-styles />
  @if(!header?.isHeaderHidden){<header><mat-toolbar data-cy="header"><div class="side"></div><div class="center">@if(header?.title){<h1>{{header?.title}}</h1>}</div><div class="side logo"><ng-container [ngTemplateOutlet]="logo" /></div></mat-toolbar></header>}
  @else{<div class="logo standalone-logo"><ng-container [ngTemplateOutlet]="logo" /></div>}
- <ng-template #logo><a [routerLink]="['/native-start']" aria-label="Gehe zur Startseite"><img [src]="settings.assetUrl('logo',settings.settings().mainLogo)" data-cy="logo" alt="Logo der Anwendung" matTooltip="Zur Startseite" /></a></ng-template>
+ <ng-template #logo><a [routerLink]="['/native-start']" (keydown.enter)="returnToStarterWithFocus($event)" aria-label="Gehe zur Startseite"><img [src]="settings.assetUrl('logo',settings.settings().mainLogo)" data-cy="logo" alt="Logo der Anwendung" matTooltip="Zur Startseite" /></a></ng-template>
  @if(problem()){<p role="alert">{{problem()}}</p>}
  @if(session.restoring()){<p role="status">Sitzung wird geprüft …</p>}
  @if(!session.restoring()&&!session.access()){<button matButton="filled" (click)="back()">Anmelden</button>}
@@ -25,12 +28,14 @@ import {HeaderService} from './shared/services/header.service';
 export class NativeRunHostComponent implements AfterViewInit {
  @ViewChild('controller',{read:ViewContainerRef,static:true}) private slot!:ViewContainerRef;
  readonly runtime=inject(NativeRunRuntime);readonly session=inject(NativeMonitorSessionService);readonly settings=inject(ApplicationSettingsService);
+ readonly assets=inject(NativeAssetContext);private readonly view=new AbortController();
  readonly problem=signal('');private readonly ready=signal(false);private readonly testId=signal('');
  ownedContext:NativeRunContext|undefined;
  private readonly route=inject(ActivatedRoute);private readonly children=inject(ChildrenOutletContexts);private readonly router=inject(Router);
  constructor(){
+  this.assets.activate(this.view.signal);inject(NativeThemeContext).activate(this.view.signal);inject(NativeBackgroundService);
   inject(InterfaceModeService).select('original');this.route.paramMap.pipe(takeUntilDestroyed()).subscribe(p=>this.testId.set(p.get('t')??''));
-  effect(()=>{if(!this.ready()||this.session.restoring()||this.session.busy())return;const access=this.session.access(),id=this.testId();untracked(()=>{
+  effect(()=>{if(!this.ready()||!this.assets.ready()||this.session.restoring()||this.session.busy())return;const access=this.session.access(),id=this.testId();untracked(()=>{
    if(!access){this.ownedContext?.destroy();return;}
    const ctx=this.ownedContext;if(ctx?.current&&ctx.testId===id)return;
    this.problem.set('');try{this.ownedContext=this.runtime.mount(id,this.slot,this.route,this.children);}catch(error){this.problem.set(error instanceof Error?error.message:'Der Test konnte nicht geöffnet werden.');}
@@ -38,6 +43,15 @@ export class NativeRunHostComponent implements AfterViewInit {
  }
  get header(){const ctx=this.runtime.active();return ctx?.current?ctx.injector.get(HeaderService):null;}
  ngAfterViewInit(){this.ready.set(true);}
- ngOnDestroy(){this.ownedContext?.destroy();}
+ ngOnDestroy(){this.view.abort();this.ownedContext?.destroy();}
+ returnToStarterWithFocus(event: Event): void {
+  if (!(event instanceof KeyboardEvent) || event.key !== 'Enter' || event.defaultPrevented ||
+      event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
+      !this.ownedContext?.current || this.view.signal.aborted || !this.session.access()) return;
+  const owner = this.session.accessSignal;
+  if (owner.aborted) return;
+  event.preventDefault();
+  void this.router.navigate(['/native-start'], {info:{starterHomeFocusOwner:owner}});
+ }
  back(){void this.router.navigate(['/native-start']);}
 }

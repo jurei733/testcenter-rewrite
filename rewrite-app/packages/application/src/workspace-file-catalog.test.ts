@@ -16,7 +16,12 @@ const fixture = () => [
   file('booklet2', 'Booklet', 2048, xml('Booklet', 'B2', '<Units><Unit id="U"/></Units>')),
   file('check', 'SysCheck', 384, xml('SysCheck', 'CHECK', '<Config unit="U"/>')),
   file('unit', 'Unit', 1536, xml('Unit', 'U', '<Definition player="owned-player@1.2.9"><![CDATA[private-unit-definition]]></Definition>')),
-  file('player', 'Resource', 4096, '<html><script>private-player-body</script></html>', { resourceIdentifier: 'owned-player-1.2' })
+  // The pinned Source uses the filename when metadata is absent. Supply real
+  // current metadata here so this size-graph fixture actually defines its ID.
+  file('player', 'Resource', 4096, '<html><script type="application/ld+json">'+JSON.stringify({
+    $schema:'https://raw.githubusercontent.com/verona-interfaces/metadata/master/verona-module-metadata.json',
+    id:'owned-player',version:'1.2.9',specVersion:'6.0',type:'player'
+  })+'</script><script>private-player-body</script></html>', { resourceIdentifier: 'owned-player-1.2' })
 ];
 const byId = (catalog: ReturnType<typeof buildWorkspaceFileCatalog>, id: string) => catalog.items.find(item => item.sourcePackageId === id)!;
 
@@ -118,7 +123,7 @@ test('rejected, malformed and entity-declaring documents remain listable and can
 
 test('Player metadata prefers German, then English, then authored first entry and ignores commented scripts', () => {
   const metadata = {$schema: 'https://raw.githubusercontent.com/verona-interfaces/metadata/master/verona-module-metadata.json',
-    id: 'owned-player', version: '1.2.9', specVersion: '6.0',
+    id: 'owned-player', version: '1.2.9', specVersion: '6.0', type:'player',
     name: [{lang: 'fr', value: 'français'}, {lang: 'en', value: 'English'}, {lang: 'de', value: 'Deutsch'}],
     description: [{lang: 'fr', value: 'Premier'}]};
   const html = '<!-- <script type="application/ld+json">{"name":"private-imposter"}</script> -->' +
@@ -144,4 +149,15 @@ test('current-file selection retains immutable originals until a present non-rej
   const events = [event('old', 'new'), event('failed-old', 'failed'), event('absent-old', 'absent'), event('assembly', '', 'source_package_assembled')];
   assert.deepEqual(selectCurrentWorkspaceFiles(sources, events).map(item => item.sourcePackageId), ['new', 'failed-old', 'failed', 'absent-old']);
   assert.equal(sources.length, 6); assert.equal(events.length, 4);
+});
+
+test('a deleted physical replacement cannot resurrect its predecessor before a deletion event is recorded', () => {
+  const old = {sourcePackageId: 'old', status: 'accepted' as const};
+  const unrelated = {sourcePackageId: 'unrelated', status: 'accepted' as const};
+  const event = {eventType: 'source_package_replaced' as const, subjectId: 'old',
+    details: {replacementSourcePackageId: 'deleted-current', replacementMode: 'workspace_file'}};
+  assert.deepEqual(selectCurrentWorkspaceFiles([old, unrelated], [event]), [unrelated]);
+  // Rejected generic imports have not published a new physical file.
+  assert.deepEqual(selectCurrentWorkspaceFiles([old, unrelated], [{...event,
+    details: {replacementSourcePackageId: 'never-published'}}]), [old, unrelated]);
 });

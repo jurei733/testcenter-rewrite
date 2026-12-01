@@ -13,12 +13,14 @@ import {Pool,Client} from 'pg';
 import {DatabaseSync} from 'node:sqlite';
 import {setTimeout as delay} from 'node:timers/promises';
 import {createFirstSliceServices,projectOriginalTestAdministration,formatOriginalTestAdministrationJson,prepareOriginalTestSelection,selectOriginalTestDeletion,parseOriginalWorkspaceNumber,originalExplicitWorkspaceAccess,prepareOriginalNativeTestSelection,readOriginalWorkspaceAdministrationCollection,decodeOriginalTestLogJson} from '@testcenter-rewrite-app/application';
+import {FirstSliceError} from '@testcenter-rewrite-app/application';
 import {createInMemoryFirstSliceRepository} from '@testcenter-rewrite-app/memory-store';
 import {createFileFirstSliceStorage} from '@testcenter-rewrite-app/file-store';
 import {createSqliteFirstSliceStorage} from '@testcenter-rewrite-app/sqlite-store';
 import {createPostgresFirstSliceStorage} from '@testcenter-rewrite-app/postgres-store';
 import {prepareOriginalXmlSchemaValidator} from '../packages/application/dist/packages/application/src/original-xml-schema.js';
 import {createProductionApiServer} from '../apps/api/dist/apps/api/src/index.js';
+import {handleOriginalWorkspaceHttp} from '../apps/api/dist/apps/api/src/original-workspace-http.js';
 const evidence=JSON.parse(await readFile(new URL('../test-fixtures/original-testcenter/source-workspace-results/native-test-administration-http/observations.json',import.meta.url),'utf8'));
 const sourceRow=label=>evidence.rows.find(r=>r.label===label),flatten=value=>Object.values(value).flat();
 function storedZipEntry(body,name){
@@ -38,6 +40,94 @@ function inventory(){
   }
  }return input;
 }
+test('native workspace lists confirm the current read scope before publishing the rows', async t => {
+ const scope={tenantId:'tenant-id',workspaceId:'workspace-id',tenantKey:'tenant',workspaceKey:'workspace'};
+ const access={token:'synthetic-admin',workspacePathSegment:'7',write:false};
+ for (const [path,service,readScope] of [
+  ['results','originalGroupResults',{...scope,groups:['group-a','group-b']}],
+  ['responses/detailed','originalTestAdministration',scope],
+ ]) await t.test(path,async () => {
+  const events=[];
+  const headers=new Map();
+  const handled=await handleOriginalWorkspaceHttp({
+   request:{method:'GET',headers:{authtoken:access.token}},
+   pathname:'/workspace/7/'+path,
+   searchParams:new URLSearchParams({groups:'group-a,group-b'}),
+   services:{
+    originalWorkspaceAdministration:{
+     async resolve(input){
+      assert.deepEqual(input,access);
+      await Promise.resolve();
+      events.push('resolved');
+      return {...scope};
+     },
+    },
+    [service]:{
+     async list(input){
+      assert.deepEqual(input,readScope);
+      events.push('listed');
+      return [];
+     },
+    },
+   },
+   propagateError:()=>false,
+   header:(name,value)=>headers.set(name,value),
+   raw:(...reply)=>events.push(reply),
+  });
+  assert.equal(handled,true);
+  assert.equal(headers.get('cache-control'),'private, no-store');
+  assert.deepEqual(events,['resolved','listed','resolved',[200,'[]','application/json']]);
+ });
+});
+test('native workspace lists omit selected rows when the final read scope is denied', async t => {
+ const scope={tenantId:'tenant-id',workspaceId:'workspace-id',tenantKey:'tenant',workspaceKey:'workspace'};
+ const access={token:'synthetic-admin',workspacePathSegment:'7',write:false};
+ const groupName='synthetic-group';
+ const results=[{groupName,groupLabel:'Synthetic results',bookletsStarted:1,
+  numUnitsMin:1,numUnitsMax:1,numUnitsTotal:1,numUnitsAvg:1,lastChange:1}];
+ const tests=[{name:groupName,sessions:[{loginName:'synthetic-test',groupName,
+  groupLabel:'Synthetic tests',code:'',nameSuffix:'',bookletName:'synthetic-booklet',bookletLabel:'Synthetic booklet'}]}];
+ const lostRoleMessage='Workspace `7` not found.';
+ const deniedScopes=[
+  ['lost role',()=>{
+   throw new FirstSliceError(404,'original_workspace_not_found',lostRoleMessage);
+  },lostRoleMessage],
+  ['different workspace',()=>({...scope,workspaceId:'other-workspace'}),'Workspace not found.'],
+ ];
+ for (const [path,service,rows] of [
+  ['results','originalGroupResults',results],
+  ['responses/detailed','originalTestAdministration',tests],
+ ]) {
+  for (const [condition,resolveAgain,message] of deniedScopes) await t.test(path+' · '+condition,async () => {
+   const events=[];
+   const headers=new Map();
+   let resolutionCount=0;
+   const handled=await handleOriginalWorkspaceHttp({
+    request:{method:'GET',headers:{authtoken:access.token}},
+    pathname:'/workspace/7/'+path,
+    services:{
+     originalWorkspaceAdministration:{
+      async resolve(input){
+       assert.deepEqual(input,access);
+       events.push('resolved');
+       resolutionCount+=1;
+       return resolutionCount===1 ? scope : resolveAgain();
+      },
+     },
+     [service]:{async list(){events.push('listed');return rows;}},
+    },
+    propagateError:()=>false,
+    header:(name,value)=>headers.set(name,value),
+    raw:(...reply)=>events.push(reply),
+   });
+   assert.equal(handled,true);
+   assert.deepEqual(events,['resolved','listed','resolved',[404,message,'text/html;charset=UTF-8']]);
+   assert.equal(headers.get('cache-control'),'private, no-store');
+   assert.equal(headers.get('Test-Mode'),'NO');
+   assert.match(headers.get('Error-ID'),/^error-[0-9a-f-]{36}$/);
+  });
+ }
+});
 test('native administration projection reproduces the actual grouped Source116 JSON bytes',()=>{
  const input=inventory();input.runs.reverse();input.numbers.reverse();
  assert.equal(formatOriginalTestAdministrationJson(projectOriginalTestAdministration(input)),sourceRow('exact-group-and-numeric-test-order').rawText);
@@ -118,7 +208,7 @@ for(const kind of kinds)test(kind+': native Test read has a durable private cons
   await open();const tenant=await services.platform.createTenant({tenantKey:'owned-'+randomUUID(),displayName:'Owned Test administration'}),workspace=await services.platform.createWorkspace({tenantKey:tenant.tenantKey,workspaceKey:'owned',displayName:'Owned Test administration'});
   scope={tenantKey:tenant.tenantKey,workspaceKey:workspace.workspaceKey};ids={tenantId:tenant.tenantId,workspaceId:workspace.workspaceId};
   const upload=(fileName,sourceDocument,mediaType='application/xml')=>services.contentIntake.uploadWorkspaceFile({...scope,fileName,sourceDocument,mediaType});
-  await upload('player.html','<html><script type="application/ld+json">'+JSON.stringify({id:'owned-admin-player',version:'1.0.0',specVersion:'6.0',metadataVersion:'2.0',type:'player',name:[{lang:'de',value:'Owned Player'}]})+'</script></html>','text/html');
+  await upload('player.html','<html><script type="application/ld+json">'+JSON.stringify({$schema:'https://raw.githubusercontent.com/verona-interfaces/metadata/master/verona-module-metadata.json',id:'owned-admin-player',version:'1.0.0',specVersion:'6.0',metadataVersion:'2.0',type:'player',name:[{lang:'de',value:'Owned Player'}]})+'</script></html>','text/html');
   await upload('unit.xml',xml('Unit','<Metadata><Id>OWNED.ADM.UNIT</Id><Label>Owned administration Unit</Label></Metadata><Definition player="owned-admin-player@1.0.0">Owned definition</Definition>'));
   await upload('a.xml',booklet('OWNED.ADM.A','First captured Booklet A Ω'));await upload('b.xml',booklet('OWNED.ADM.B','Retained Booklet B Ä'));
   const loginXml=(name,mode='run-hot-return',coded=false)=>'<Login name="'+name+'" mode="'+mode+'"><Booklet'+(coded?' codes="AbC"':'')+'>OWNED.ADM.A</Booklet><Booklet'+(coded?' codes="AbC"':'')+'>OWNED.ADM.B</Booklet></Login>';
@@ -378,7 +468,19 @@ for(const kind of kinds)test(kind+': native Test read has a durable private cons
    try{await entry;await services.workspaceAdminRead.importParticipantRoster({...scope,rosterText:roster('OWNED.ADM.MOVED')});await services.originalAuthentication.login({name:'owned-adm-r53-code',password:''});}finally{release();}
    assert.equal(formatOriginalTestAdministrationJson(await pending),before);const current=JSON.parse(await read());assert.ok(current['OWNED.ADM.MOVED']);assert.equal(current['OWNED.ADM.MOVED'].length,2);
   });
-  await verifyNativeWorkspaceWrite(t,{repository,services,scope,ids,auth,loginName:peers.at(-1),role:nativeRoles.writer,workspaceNumber:nativeWorkspaceNumber,connectionString:url?.toString()});
+  const openConcurrentStorage=url?()=>createPostgresFirstSliceStorage(url.toString()):kind==='sqlite'?()=>createSqliteFirstSliceStorage(file):undefined;
+  await verifyNativeWorkspaceWrite(t,{repository,services,scope,ids,auth,loginName:peers.at(-1),role:nativeRoles.writer,
+   workspaceNumber:nativeWorkspaceNumber,connectionString:url?.toString(),openConcurrentStorage});
+  if(kind==='file')await t.test('native workspace mutation ownership survives a file writer reopen',async()=>{
+   const token=(await services.adminAuth.signIn({username:'writer',password:'Owned-test-admin-reader-secret'})).adminSession.token;
+   const request=await services.originalWorkspaceAdministration.authorizeWrite({token,workspacePathSegment:nativeWorkspaceNumber});
+   const {id}=await services.originalWorkspaceAdministration.acquireFileMutation({...request,token});
+   await close();await open();
+   await assert.rejects(services.originalWorkspaceAdministration.acquireFileMutation({...request,token}),error=>error.statusCode===409);
+   await repository.releaseOriginalWorkspaceFileMutation({...ids,id});
+   const acquired=await services.originalWorkspaceAdministration.acquireFileMutation({...request,token});
+   await acquired.release();
+  });
  }finally{await close();if(created){assert.equal(Number((await admin.query('SELECT count(*) AS count FROM pg_stat_activity WHERE application_name=$1',[schema])).rows[0].count),0);await admin.query('DROP SCHEMA "'+schema+'" CASCADE');}await admin?.end();await rm(directory,{recursive:true,force:true});}
 });
 

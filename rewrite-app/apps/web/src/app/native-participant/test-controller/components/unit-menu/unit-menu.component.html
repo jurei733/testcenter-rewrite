@@ -7,7 +7,8 @@
       <div class="testlet">
         <ng-container *ngFor="let testletOrUnit of testlet.children" let i = index>
           <div *ngIf="!isTestlet(testletOrUnit); else: subTestlet" class="child">
-            <a
+            <button
+              type="button"
               mat-raised-button
               (click)="goto(testletOrUnit.sequenceId.toString())"
               [class.current]="tcs.currentUnitSequenceId === testletOrUnit.sequenceId"
@@ -15,7 +16,7 @@
               [matTooltip]="testletOrUnit.label"
               [attr.data-cy]="'unit-menu-unitbutton-' + testletOrUnit.label"
             >{{testletOrUnit.label || "&nbsp;"}}
-            </a>
+            </button>
           </div>
 
           <ng-template #subTestlet>
@@ -62,9 +63,9 @@
   </ng-container>
 
 
-  <a mat-raised-button data-cy="endTest" (click)="terminateTest()">
+  <button type="button" mat-raised-button data-cy="endTest" (click)="terminateTest()">
     {{ 'Test beenden'  | customtext:'login_testEndButtonLabel' | async}}
-  </a>
+  </button>
 </div>
 
 

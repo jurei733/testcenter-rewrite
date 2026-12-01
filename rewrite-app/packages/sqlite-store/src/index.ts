@@ -1,3 +1,14 @@
+import {commitOriginalStudyMonitorRegistration, recordOriginalStudyMonitorLegacyDeletion} from '@testcenter-rewrite-app/application';
+import type {OriginalNativeUnit} from '@testcenter-rewrite-app/domain';
+import {originalAttachmentHistoryProjector} from '@testcenter-rewrite-app/application';
+import {readOriginalAttachmentMetadata, readOriginalAttachmentTestNumbers} from './original-attachment-files.js';
+import {readOriginalWorkspaceContentFiles, readOriginalStudyMonitorFiles, readPhysicalRosterRevision,refreshOriginalWorkspaceContentType,readOriginalSystemCheckDirectory} from './original-workspace-content-type.js';
+import {guardOriginalWorkspaceWrite} from './original-workspace-write.js';
+import {originalWorkspaceFileMutationLifetimeMs} from '@testcenter-rewrite-app/application';
+import {transactOriginalSystemCheck} from './original-system-check.js';
+import {originalApplicationAssetScope} from '@testcenter-rewrite-app/application';
+import {readOriginalAssetAssignmentLayers} from '@testcenter-rewrite-app/application';
+import {originalApplicationAssets} from './original-application-asset.js';
 import {deleteWorkspaceAggregateRows} from './workspace-aggregate-deletion.js';
 import {readOriginalWorkspaceReportSnapshot} from './original-workspace-reports.js';
 import {deleteOriginalSelectedTests} from './original-test-deletion.js';
@@ -5,14 +16,14 @@ import {readOriginalTestAdministrationInventory} from './original-test-administr
 import {listOriginalNativeReviews,mutateOriginalNativeReview,listOriginalNativeReviewsByPerson,synchronizeOriginalNativeReview} from './original-native-review.js';
 import {changeOriginalMonitorTestLock} from './original-monitor-lock.js';
 import {originalPersonCredentialMatches,projectOriginalPersonTestIdentity,prepareOriginalPersonTestCreation} from '@testcenter-rewrite-app/application';
-import {createOriginalMonitorRepository} from './original-monitor-session.js';
+import {createOriginalMonitorRepository, readStudyMembers, readOriginalMonitorActorData, readOriginalMonitorEntries} from './original-monitor-session.js';
 import {prepareOriginalPersonNumber,selectOriginalPersonNumber} from '@testcenter-rewrite-app/application';
 import {createOriginalCommandRepository} from './original-command-queue.js';
 import {prepareOriginalOperationalLogins} from '@testcenter-rewrite-app/application';
 import {lockOriginalTest} from './original-test-lock.js';
 import {readParticipantTestLogTimestamp,exactParticipantTestLogTimestamp} from '@testcenter-rewrite-app/domain';
 import {appendOriginalTestLogs} from './original-test-log.js';
-import {readOriginalNativeUnit,mutateOriginalNativeUnit,invalidateOriginalNativeUnits} from './original-native-unit.js';
+import {writeAttachmentFile,readOriginalNativeUnit,mutateOriginalNativeUnit,invalidateOriginalNativeUnits} from './original-native-unit.js';
 import {preserveOriginalTestState} from '@testcenter-rewrite-app/application';
 import {assertOriginalAdminNameAvailable,prepareOriginalAdminNumber} from '@testcenter-rewrite-app/application';
 import {mutateOriginalAdminSession} from './original-admin-session.js';
@@ -24,6 +35,7 @@ import {guardResultArtifactParent, withResultArtifactParent} from './result-arti
 import {activityResultParent, attachmentResultParent} from '@testcenter-rewrite-app/application';
 import {deleteOriginalGroupResults} from './original-group-deletion.js';
 import {readOriginalGroupResultInventory} from './original-result-inventory.js';
+import {attachmentTestRunId, requireCurrentGroupResultsDeletion} from '@testcenter-rewrite-app/application';
 import {projectOriginalSessionTest} from '@testcenter-rewrite-app/application';
 import {migrateNativePersonContentRelease} from './native-person-release-migration.js';
 import { mkdirSync, statSync } from "node:fs";
@@ -44,6 +56,7 @@ import {
   assertOriginalPersonUnique,
   projectOriginalPersonRuns,
   projectOriginalLoginMode,
+  retainOriginalStudyMonitorMembership,
   withOriginalTestRunMode,
   createContentReleaseActivationRevision,
   prepareContentReleaseActivation,
@@ -60,6 +73,9 @@ import {
   acknowledgeParticipantRunCommand,
   prepareParticipantRunCommandApplication,
   type ParticipantPresence,
+  prepareSourcePackageImportMutation,
+  sourcePackageImportActivityIds,
+  sourcePackageImportActivityTypes,
   type FirstSliceRepository
 } from "@testcenter-rewrite-app/application";
 import type {
@@ -574,6 +590,9 @@ const mapParticipantRosterEntry = (
               : (String(row.execution_mode) as ParticipantRosterEntry["executionMode"]),
           groupKey: String(row.group_key),
           ...(row.original_login_identity ? {originalLoginIdentity:true as const} : {}),
+          ...(row.original_study_monitor_membership_json == null ? {} : {
+            originalStudyMonitorMembership: JSON.parse(String(row.original_study_monitor_membership_json))
+          }),
           ...(row.group_label === null || row.group_label === undefined
             ? {}
             : { groupLabel: String(row.group_label) }),
@@ -611,6 +630,7 @@ const mapParticipantRosterEntry = (
           ...(Object.keys(assetAssignments).length > 0
             ? { assetAssignments }
             : {}),
+          ...(row.original_asset_assignment_layers_json?{originalAssetAssignmentLayers:readOriginalAssetAssignmentLayers(JSON.parse(String(row.original_asset_assignment_layers_json)))}:{}),
           importedAt: String(row.imported_at)
         };
       })()
@@ -1835,6 +1855,20 @@ CREATE INDEX participant_access_credentials_token_hash ON participant_access_cre
 ,{version:81,name:'original_native_admin_numbers',sql:`CREATE TABLE original_admin_number_counter(singleton INTEGER PRIMARY KEY CHECK(singleton=1),last_number TEXT NOT NULL);
  INSERT INTO original_admin_number_counter(singleton,last_number) VALUES(1,'0');
  CREATE TABLE original_admin_numbers(admin_number TEXT PRIMARY KEY,admin_user_id TEXT NOT NULL UNIQUE REFERENCES admin_users(admin_user_id) ON DELETE CASCADE);`}
+,{version:82,name:'original_application_asset_identities',sql:`
+ ALTER TABLE participant_roster_entries ADD COLUMN original_asset_assignment_layers_json TEXT;
+ CREATE TABLE original_application_asset_counter(singleton INTEGER PRIMARY KEY CHECK(singleton=1),last_number INTEGER NOT NULL CHECK(last_number BETWEEN 0 AND 2147483647));
+ INSERT INTO original_application_asset_counter(singleton,last_number) VALUES(1,0);
+ CREATE TABLE original_application_assets(application_asset_id TEXT PRIMARY KEY REFERENCES application_assets(application_asset_id) ON DELETE CASCADE,
+ asset_number INTEGER NOT NULL UNIQUE CHECK(asset_number BETWEEN 1 AND 2147483647),stored_name TEXT NOT NULL UNIQUE);`}
+,{version:83,name:'original_workspace_content_type',sql:`ALTER TABLE workspaces ADD COLUMN original_content_type TEXT NOT NULL DEFAULT 'mixed' CHECK(original_content_type IN ('mixed','test','sysCheck')); CREATE INDEX original_workspace_content_type ON workspaces(original_content_type,status);`}
+,{version:84,name:'original_workspace_file_mutation',sql:`
+ ALTER TABLE workspaces ADD COLUMN original_file_mutation_id TEXT;
+ ALTER TABLE workspaces ADD COLUMN original_file_mutation_expires_at INTEGER;`}
+
+,{version:85,name:'original_study_monitor_membership',sql:`
+ ALTER TABLE participant_roster_entries ADD COLUMN original_study_monitor_membership_json TEXT;`}
+
 ];
 
 export const SQLITE_FIRST_SLICE_SCHEMA_VERSION =
@@ -1877,6 +1911,10 @@ const applyMigrations = (database: DatabaseSync): void => {
       database.exec(migration.rebuildNativePerson ? 'BEGIN IMMEDIATE' : 'BEGIN');
       try {
         if (typeof migration.sql === 'string') database.exec(migration.sql); else migration.sql(database);
+        if(migration.version===83){
+          const rows=database.prepare("SELECT tenant_id,workspace_id FROM workspaces").all();
+          for(const row of rows)refreshOriginalWorkspaceContentType(database,{source:mapSourcePackage,event:mapWorkspaceActivityEvent},String(row.tenant_id),String(row.workspace_id));
+        }
         if (migration.rebuildNativePerson && database.prepare('PRAGMA foreign_key_check').all().length) {
           throw new Error('Native person migration violates a foreign-key relationship.');
         }
@@ -2127,10 +2165,12 @@ export const createSqliteFirstSliceStorage = (
   };
 
   const reserveSourcePackageWithActivity = async (input: Parameters<FirstSliceRepository['reserveSourcePackageAssembly']>[0],
-    requiredEventType: 'source_package_assembled' | 'source_package_created'): Promise<boolean> => {
+    requiredEventType: 'source_package_assembled' | 'source_package_created',
+    authority?: Parameters<FirstSliceRepository['reserveWorkspaceFileUpload']>[0]['authority']): Promise<boolean> => {
     const { assembledSourcePackage, assemblyActivityEvent } = input;
     database.exec("BEGIN IMMEDIATE");
     try {
+      guardOriginalWorkspaceWrite(database, {...assembledSourcePackage, authority});
       const sourcePackages = (
         database
           .prepare(
@@ -2212,7 +2252,8 @@ export const createSqliteFirstSliceStorage = (
           assemblyActivityEvent.summary,
           JSON.stringify(assemblyActivityEvent.details)
         );
-      database.exec("COMMIT");
+      refreshOriginalWorkspaceContentType(database, {source:mapSourcePackage,event:mapWorkspaceActivityEvent}, assembledSourcePackage.tenantId, assembledSourcePackage.workspaceId);
+        database.exec("COMMIT");
       return true;
     } catch (error) {
       rollbackAfterFailure(database, error);
@@ -2228,10 +2269,153 @@ export const createSqliteFirstSliceStorage = (
     };
   };
 
+  function getOrCreateOriginalSessionToken(candidate: Parameters<FirstSliceRepository['getOrCreateOriginalSessionToken']>[0]) {
+    if (!database.prepare('SELECT 1 FROM workspaces WHERE tenant_id=? AND workspace_id=?').get(candidate.tenantId, candidate.workspaceId)) return null;
+    const subject = candidate.kind === 'login' ? 'original_login_bindings' : 'original_participant_groups';
+    const column = candidate.kind === 'login' ? 'login_key' : 'group_key';
+    if (!database.prepare(`SELECT 1 FROM ${subject} WHERE tenant_id=? AND workspace_id=? AND ${column}=?`)
+      .get(candidate.tenantId, candidate.workspaceId, candidate.subjectKey)) return null;
+    const previous = database.prepare('SELECT * FROM original_session_tokens WHERE tenant_id=? AND workspace_id=? AND kind=? AND subject_key=?')
+      .get(candidate.tenantId, candidate.workspaceId, candidate.kind, candidate.subjectKey);
+    if (previous) return mapOriginalSessionToken(previous);
+    const hash = hashOriginalSessionToken(candidate.token);
+    if (database.prepare('SELECT 1 FROM original_session_tokens WHERE token_hash=?').get(hash)) throw new OriginalSessionTokenCollisionError('Original session token collision.');
+    database.prepare(`INSERT INTO original_session_tokens (tenant_id,workspace_id,kind,subject_key,login_key,group_key,token_value,token_hash,created_at)
+      VALUES (?,?,?,?,?,?,?,?,?)`).run(candidate.tenantId,candidate.workspaceId,candidate.kind,candidate.subjectKey,
+        candidate.kind==='login'?candidate.subjectKey:null,candidate.kind==='group'?candidate.subjectKey:null,candidate.token,hash,candidate.createdAt);
+    return candidate;
+  }
+
+  function getOrCreateOriginalParticipantGroup(candidate: ReturnType<typeof prepareOriginalParticipantGroup>) {
+    const workspace = database.prepare("SELECT workspace_id FROM workspaces WHERE tenant_id = ? AND workspace_id = ?").get(candidate.tenantId, candidate.workspaceId);
+    if (!workspace) return null;
+    const groups = database.prepare("SELECT * FROM original_participant_groups WHERE tenant_id = ? AND workspace_id = ?").all(candidate.tenantId, candidate.workspaceId).map(mapOriginalParticipantGroup);
+    const existing = groups.find(group => originalParticipantGroupKeysEqual(group.groupKey, candidate.groupKey));
+    if (!existing) database.prepare("INSERT INTO original_participant_groups (tenant_id, workspace_id, group_key, group_label, created_at, last_modified_at) VALUES (?, ?, ?, ?, ?, ?)")
+      .run(candidate.tenantId, candidate.workspaceId, candidate.groupKey, candidate.groupLabel, candidate.createdAt, candidate.lastModifiedAt);
+            return existing ?? candidate;
+  }
+
+  function bindOriginalLoginGroup(input: Parameters<FirstSliceRepository['bindOriginalLoginGroup']>[0]) {
+    const validated = prepareOriginalLoginBinding(input);
+    const parent=database.prepare("SELECT workspace_id FROM workspaces WHERE tenant_id=? AND workspace_id=?").get(input.tenantId,input.workspaceId);
+    const group=database.prepare("SELECT group_key FROM original_participant_groups WHERE tenant_id=? AND workspace_id=? AND group_key=?").get(input.tenantId,input.workspaceId,input.groupSnapshotKey);
+    if (!parent || !group) return null;
+    const previous=database.prepare("SELECT * FROM original_login_bindings WHERE tenant_id=? AND workspace_id=? AND login_key=?").get(input.tenantId,input.workspaceId,validated.loginKey);
+    const binding=prepareOriginalLoginBinding(input,previous?mapOriginalLoginBinding(previous):undefined);
+    database.prepare(`INSERT INTO original_login_bindings (tenant_id,workspace_id,login_key,group_key,group_snapshot_key,created_at,last_authenticated_at)
+      VALUES (?,?,?,?,?,?,?) ON CONFLICT (tenant_id,workspace_id,login_key) DO UPDATE SET
+      group_key=excluded.group_key,group_snapshot_key=excluded.group_snapshot_key,last_authenticated_at=excluded.last_authenticated_at`)
+      .run(binding.tenantId,binding.workspaceId,binding.loginKey,binding.groupKey,binding.groupSnapshotKey,binding.createdAt,binding.lastAuthenticatedAt);
+    database.prepare("UPDATE participant_sessions SET group_key=? WHERE tenant_id=? AND workspace_id=? AND original_login_key=?")
+      .run(binding.groupKey,binding.tenantId,binding.workspaceId,binding.loginKey);
+    return binding;
+  }
+
+  function ensureOriginalPersonCredential(input: Parameters<FirstSliceRepository['ensureOriginalPersonCredential']>[0]) {
+      const person=mapParticipantSession(database.prepare('SELECT * FROM participant_sessions WHERE participant_session_id=?').get(input.participantSessionId));
+      if(!originalPersonCredentialMatches(input,person))return false;
+      database.prepare('INSERT INTO participant_access_credentials(participant_session_id,token_hash,updated_at) VALUES(?,?,?) ON CONFLICT(participant_session_id) DO UPDATE SET token_hash=excluded.token_hash,updated_at=excluded.updated_at WHERE participant_access_credentials.token_hash IS NULL').run(input.participantSessionId,input.tokenHash,input.updatedAt);
+      return true;
+  }
+
+  function resolveOriginalParticipantSession(candidate: Parameters<FirstSliceRepository['resolveOriginalParticipantSession']>[0], validate?: Parameters<FirstSliceRepository['resolveOriginalParticipantSession']>[1]) {
+    const workspace=database.prepare("SELECT workspace_id FROM workspaces WHERE tenant_id=? AND workspace_id=?").get(candidate.tenantId,candidate.workspaceId);
+    if(!workspace)return null;
+    const binding=database.prepare("SELECT * FROM original_login_bindings WHERE tenant_id=? AND workspace_id=? AND login_key=?").get(candidate.tenantId,candidate.workspaceId,candidate.originalLoginKey??null);
+    const people=database.prepare("SELECT * FROM participant_sessions WHERE tenant_id=? AND workspace_id=? AND original_login_key=?").all(candidate.tenantId,candidate.workspaceId,candidate.originalLoginKey??null).map(mapParticipantSession).filter((person):person is ParticipantSession=>person!==null);
+    const result=resolveOriginalPerson(candidate,binding?mapOriginalLoginBinding(binding):null,people,validate),person=result.participantSession;
+    const runs=database.prepare("SELECT test_run_id,participant_session_id,tenant_id,workspace_id,execution_mode FROM test_runs WHERE participant_session_id IN (SELECT participant_session_id FROM participant_sessions WHERE tenant_id=? AND workspace_id=? AND original_login_key=?)").all(person.tenantId,person.workspaceId,person.originalLoginKey!).map(row=>({testRunId:String(row.test_run_id),participantSessionId:String(row.participant_session_id),tenantId:String(row.tenant_id),workspaceId:String(row.workspace_id),executionMode:row.execution_mode==null?undefined:row.execution_mode as TestRun['executionMode']}));
+    projectOriginalPersonRuns(person,runs,people);
+    if(result.created)database.prepare("INSERT INTO participant_sessions (participant_session_id,tenant_id,workspace_id,content_release_id,login_key,group_key,participant_code,execution_mode,status,valid_until,created_at,original_login_key,original_name_suffix,original_operational_mode) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)").run(...[person.participantSessionId,person.tenantId,person.workspaceId,person.contentReleaseId,person.loginKey,person.groupKey,person.participantCode??null,person.executionMode??null,person.status,person.validUntil??null,person.createdAt,person.originalLoginKey??null,person.originalNameSuffix??null,person.originalOperationalMode??null]);
+    if(result.created){
+      const counter=database.prepare('SELECT last_number FROM original_person_number_counter WHERE singleton=1').get();
+      const numbered=prepareOriginalPersonNumber(person,String(counter?.last_number));
+      database.prepare('UPDATE original_person_number_counter SET last_number=? WHERE singleton=1').run(numbered.counter);
+      database.prepare('INSERT INTO original_person_numbers(person_number,participant_session_id,tenant_id,workspace_id,original_login_key,original_name_suffix) VALUES(?,?,?,?,?,?)').run(numbered.record.personNumber,person.participantSessionId,person.tenantId,person.workspaceId,person.originalLoginKey!,person.originalNameSuffix!);
+    }
+    database.prepare("UPDATE participant_sessions SET group_key=?,execution_mode=?,original_operational_mode=? WHERE tenant_id=? AND workspace_id=? AND original_login_key=? AND (group_key IS NOT ? OR execution_mode IS NOT ? OR original_operational_mode IS NOT ?)").run(person.groupKey,person.executionMode??null,person.originalOperationalMode??null,person.tenantId,person.workspaceId,person.originalLoginKey!,person.groupKey,person.executionMode??null,person.originalOperationalMode??null);
+    database.prepare("UPDATE test_runs SET execution_mode=? WHERE participant_session_id IN (SELECT participant_session_id FROM participant_sessions WHERE tenant_id=? AND workspace_id=? AND original_login_key=?) AND execution_mode IS NOT ?").run(person.executionMode??null,person.tenantId,person.workspaceId,person.originalLoginKey!,person.executionMode??null);
+    return result;
+  }
+
+  function getOrCreateOriginalPersonTest(candidate: Parameters<FirstSliceRepository['getOrCreateOriginalPersonTest']>[0], consumeExistingSequence?: Parameters<FirstSliceRepository['getOrCreateOriginalPersonTest']>[1]) {
+    consumeExistingSequence ??= true;
+      const parent=mapParticipantSession(database.prepare('SELECT * FROM participant_sessions WHERE participant_session_id=?').get(candidate.participantSessionId));
+      const identities=database.prepare("SELECT test_run_id,participant_session_id,tenant_id,workspace_id,content_release_id,booklet_key,booklet_assignment_key,locked,json_extract(original_result_state_json,'$.bookletName') AS booklet_name,json_extract(original_result_state_json,'$.bookletLabel') AS booklet_label FROM test_runs WHERE participant_session_id=? OR test_run_id=?").all(candidate.participantSessionId,candidate.testRunId).map(row=>projectOriginalPersonTestIdentity({testRunId:String(row.test_run_id),participantSessionId:String(row.participant_session_id),tenantId:String(row.tenant_id),workspaceId:String(row.workspace_id),contentReleaseId:String(row.content_release_id),bookletKey:String(row.booklet_key),bookletAssignmentKey:row.booklet_assignment_key==null?undefined:String(row.booklet_assignment_key),locked:row.locked===1,originalResultState:{bookletName:typeof row.booklet_name==='string'?row.booklet_name:undefined,bookletLabel:typeof row.booklet_label==='string'?row.booklet_label:undefined}}));
+      const row=parent?.contentReleaseId===null?database.prepare('SELECT content_release_id,tenant_id,workspace_id,status FROM content_releases WHERE content_release_id=? AND tenant_id=? AND workspace_id=?').get(candidate.contentReleaseId,parent.tenantId,parent.workspaceId):undefined;
+      const release=row?{contentReleaseId:String(row.content_release_id),tenantId:String(row.tenant_id),workspaceId:String(row.workspace_id),status:row.status as ContentRelease['status']}:null;
+      const prepared=prepareOriginalPersonTestCreation(candidate,parent,identities,release);
+      if(prepared.fresh&&!persistTestRun(database,prepared.fresh,false))throw new Error('Native Test reservation was not persisted.');
+      if(prepared.participantSession)database.prepare('UPDATE participant_sessions SET content_release_id=? WHERE participant_session_id=?').run(prepared.participantSession.contentReleaseId,candidate.participantSessionId);
+      const originalTestNumber=allocateOriginalTestNumber(database,{...prepared.testRun,consumeSequence:prepared.created || consumeExistingSequence},prepared.testRun,prepared.participantSession??parent);
+      return{testRun:prepared.testRun,created:prepared.created,originalTestNumber};
+  }
+
+  const writeWorkspaceActivityEvent = (activityEvent: WorkspaceActivityEvent): void => {
+    database
+      .prepare(
+        `INSERT INTO workspace_activity_events (
+        activity_event_id, tenant_id, workspace_id, event_type, actor_id, subject_type, subject_id, occurred_at, summary, details_json
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(activity_event_id) DO UPDATE SET
+        tenant_id = excluded.tenant_id,
+        workspace_id = excluded.workspace_id,
+        event_type = excluded.event_type,
+        actor_id = excluded.actor_id,
+        subject_type = excluded.subject_type,
+        subject_id = excluded.subject_id,
+        occurred_at = excluded.occurred_at,
+        summary = excluded.summary,
+        details_json = excluded.details_json`
+      )
+      .run(
+        activityEvent.activityEventId,
+        activityEvent.tenantId,
+        activityEvent.workspaceId,
+        activityEvent.eventType,
+        activityEvent.actorId,
+        activityEvent.subjectType,
+        activityEvent.subjectId,
+        activityEvent.occurredAt,
+        activityEvent.summary,
+        JSON.stringify(activityEvent.details)
+      );
+  };
+
   const repository: FirstSliceRepository = {
     ...createOriginalCommandRepository(database),
-    ...createOriginalMonitorRepository(database),
-    async changeOriginalMonitorTestLock(actor,groupKey,testNumber,locked,timestamp){return changeOriginalMonitorTestLock(database,actor,groupKey,testNumber,locked,timestamp);},
+    ...createOriginalMonitorRepository(database, {source: mapSourcePackage, event: mapWorkspaceActivityEvent}),
+    async materializeOriginalStudyMonitor(actor, registration) {
+      return withAssetWrite(() => {
+        const mappers = {source: mapSourcePackage, event: mapWorkspaceActivityEvent};
+        const roles = database.prepare('SELECT candidates_json FROM operational_login_migration_candidates WHERE tenant_id=? AND workspace_id=?')
+          .get(actor.tenantId, actor.workspaceId);
+        const data = readOriginalMonitorActorData(database, actor);
+        const files = registration.workspaceFileRevision === undefined ? undefined :
+          readOriginalWorkspaceContentFiles(database, mappers, actor.tenantId, actor.workspaceId);
+        const members = readStudyMembers(database, mappers, actor, data, undefined, files);
+        const context = {members, files, logins: data.operationalLogins,
+          candidates: roles ? JSON.parse(String(roles.candidates_json)) as OperationalLoginMigrationCandidate[] : []};
+        return commitOriginalStudyMonitorRegistration(context, {
+          getOrCreateOriginalSessionToken: input => getOrCreateOriginalSessionToken(prepareOriginalSessionToken(input)), getOrCreateOriginalParticipantGroup: input => getOrCreateOriginalParticipantGroup(prepareOriginalParticipantGroup(input)), bindOriginalLoginGroup,
+          ensureOriginalPersonCredential, resolveOriginalParticipantSession, getOrCreateOriginalPersonTest,
+          binding: loginKey => {
+            const row = database.prepare('SELECT * FROM original_login_bindings WHERE tenant_id=? AND workspace_id=? AND login_key=?')
+              .get(actor.tenantId, actor.workspaceId, loginKey);
+            return row ? mapOriginalLoginBinding(row) : null;
+          },
+          activeContentReleaseId: () => {
+            const row = database.prepare("SELECT content_release_id FROM content_releases WHERE tenant_id=? AND workspace_id=? AND status='active'")
+              .get(actor.tenantId, actor.workspaceId);
+            return row ? String(row.content_release_id) : undefined;
+          }
+        }, registration)?.access ?? null;
+      });
+    },
+    async changeOriginalMonitorTestLock(actor,groupKey,testNumber,locked,timestamp){
+      return changeOriginalMonitorTestLock(database,{source:mapSourcePackage,event:mapWorkspaceActivityEvent},actor,groupKey,testNumber,locked,timestamp);
+    },
     async getApplicationSettings() {
       const row = database
         .prepare(
@@ -2246,13 +2430,16 @@ export const createSqliteFirstSliceStorage = (
         .get() as Record<string, unknown> | undefined;
       return mapApplicationSettings(row);
     },
+    async readOriginalSystemCheckMode(){return Boolean(database.prepare("SELECT 1 FROM workspaces w JOIN tenants t ON t.tenant_id=w.tenant_id WHERE w.status='active' AND t.status='active' AND w.original_content_type='sysCheck' LIMIT 1").get());},
+    async readOriginalSystemCheckDirectory(){return readOriginalSystemCheckDirectory(database, {source:mapSourcePackage,event:mapWorkspaceActivityEvent});},
+    async transactOriginalSystemCheck(selector,transform){return transactOriginalSystemCheck(database,{person:mapParticipantSession,binding:mapOriginalLoginBinding,source:mapSourcePackage,event:mapWorkspaceActivityEvent},selector,transform);},
     async saveApplicationSettings(settings) {
       return withAssetWrite(()=>{validateApplicationAssetReferences(settings.assetAssignments,assetNames());writeSettings(settings);});
     },
-    async mutateApplicationSettings(transform) {
+    async mutateApplicationSettings(transform, originalAssets) {
       return withAssetWrite(()=>{
         const previous=mapApplicationSettings(database.prepare("SELECT * FROM application_settings WHERE settings_key='global'").get() as Record<string,unknown>|undefined);
-        const effect=transform(structuredClone(previous));
+        const effect=transform(structuredClone(previous),originalAssets?originalApplicationAssets(database):undefined);
         validateApplicationAssetReferences(effect.settings.assetAssignments,assetNames());
         writeSettings(effect.settings);
         const audit=effect.auditEvent;
@@ -2297,6 +2484,15 @@ export const createSqliteFirstSliceStorage = (
           .get(originalName) as Record<string, unknown> | undefined
       );
     },
+    async getOriginalApplicationAssets(context){return withAssetWrite(()=>{
+      const participant=context?.kind==='participant'?mapParticipantRosterEntry(database.prepare('SELECT * FROM participant_roster_entries WHERE tenant_id=? AND workspace_id=? AND login_key=?').get(context.tenantId,context.workspaceId,context.loginKey) as Record<string,unknown>|undefined):null;
+      const operational=context?.kind==='operational'?database.prepare('SELECT candidates_json,native_logins_json FROM operational_login_migration_candidates WHERE tenant_id=? AND workspace_id=?').get(context.tenantId,context.workspaceId):undefined;
+      return {assets:originalApplicationAssets(database),settings:mapApplicationSettings(database.prepare("SELECT * FROM application_settings WHERE settings_key='global'").get() as Record<string,unknown>|undefined),
+        scopedAssignments:originalApplicationAssetScope(context,participant,JSON.parse(String(operational?.candidates_json??'[]')),JSON.parse(String(operational?.native_logins_json??'[]')))};
+    });},
+    async getOriginalApplicationAssetByStoredName(storedName){
+      return mapApplicationAsset(database.prepare('SELECT a.* FROM application_assets a JOIN original_application_assets n ON n.application_asset_id=a.application_asset_id WHERE n.stored_name=?').get(storedName) as Record<string,unknown>|undefined);
+    },
     async saveApplicationAsset(applicationAsset, replaceByOriginalName=false) {
       return withAssetWrite(()=>{
         const existing=replaceByOriginalName?mapApplicationAsset(database.prepare("SELECT * FROM application_assets WHERE original_name=?").get(applicationAsset.originalName) as Record<string,unknown>|undefined):null;
@@ -2324,7 +2520,8 @@ export const createSqliteFirstSliceStorage = (
           applicationAsset.createdAt,
           applicationAsset.updatedAt
         );
-        return { applicationAsset, replaced: Boolean(existing) };
+        const original=originalApplicationAssets(database,applicationAsset.applicationAssetId);
+        return { applicationAsset, replaced: Boolean(existing), originalAsset: original.find(row=>row.applicationAssetId===applicationAsset.applicationAssetId)! };
       });
     },
     async mutateApplicationAssetDeletion(input) {
@@ -2336,7 +2533,7 @@ export const createSqliteFirstSliceStorage = (
         const scopes=(database.prepare("SELECT w.tenant_id,w.workspace_id,w.workspace_key,t.tenant_key FROM workspaces w JOIN tenants t ON t.tenant_id=w.tenant_id").all() as Array<{tenant_id:string;workspace_id:string;workspace_key:string;tenant_key:string}>).map(row=>({tenantId:row.tenant_id,workspaceId:row.workspace_id,workspaceKey:row.workspace_key,tenantKey:row.tenant_key}));
         const effect=prepareApplicationAssetDeletion(input,{asset,settings,roster,operational,scopes});if(!effect)return null;
         if(effect.settings)database.prepare("UPDATE application_settings SET asset_assignments_json=?,updated_at=?,updated_by_admin_user_id=? WHERE settings_key='global'").run(JSON.stringify(effect.settings.assetAssignments),effect.settings.updatedAt,effect.settings.updatedByAdminUserId);
-        for(const row of effect.roster)database.prepare("UPDATE participant_roster_entries SET asset_assignments_json=? WHERE participant_roster_entry_id=?").run(JSON.stringify(row.assetAssignments),row.participantRosterEntryId);
+        for(const row of effect.roster)database.prepare("UPDATE participant_roster_entries SET asset_assignments_json=?,original_asset_assignment_layers_json=? WHERE participant_roster_entry_id=?").run(JSON.stringify(row.assetAssignments),row.originalAssetAssignmentLayers?JSON.stringify(row.originalAssetAssignmentLayers):null,row.participantRosterEntryId);
         for(const group of effect.operational)database.prepare("UPDATE operational_login_migration_candidates SET candidates_json=? WHERE tenant_id=? AND workspace_id=?").run(JSON.stringify(group.candidates),group.tenantId,group.workspaceId);
         database.prepare("DELETE FROM application_assets WHERE application_asset_id=?").run(effect.asset.applicationAssetId);
         const audit=effect.auditEvent;
@@ -2382,33 +2579,8 @@ export const createSqliteFirstSliceStorage = (
       return mapAttachmentFile(row);
     },
     async saveAttachmentFile(attachmentFile) {
-      withResultArtifactParent(database, attachmentResultParent(attachmentFile), () => {
-        database
-          .prepare(
-            `INSERT INTO attachment_files (
-            attachment_file_id, attachment_id, tenant_id, workspace_id,
-            file_name, media_type, data_base64, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-          ON CONFLICT(attachment_file_id) DO UPDATE SET
-            attachment_id = excluded.attachment_id,
-            tenant_id = excluded.tenant_id,
-            workspace_id = excluded.workspace_id,
-            file_name = excluded.file_name,
-            media_type = excluded.media_type,
-            data_base64 = excluded.data_base64,
-            created_at = excluded.created_at`
-          )
-          .run(
-            attachmentFile.attachmentFileId,
-            attachmentFile.attachmentId,
-            attachmentFile.tenantId,
-            attachmentFile.workspaceId,
-            attachmentFile.fileName,
-            attachmentFile.mediaType,
-            attachmentFile.dataBase64,
-            attachmentFile.createdAt
-          );
-      });
+      withResultArtifactParent(database, attachmentResultParent(attachmentFile), () =>
+        writeAttachmentFile(database, attachmentFile, true));
     },
     async deleteAttachmentFile(attachmentFileId) {
       return (
@@ -2891,37 +3063,51 @@ export const createSqliteFirstSliceStorage = (
         .map(row => mapWorkspaceActivityEvent(row))
         .filter(Boolean) as WorkspaceActivityEvent[];
     },
+    async saveSystemCheckReportImport(activityEvent, findExisting) {
+      database.exec("BEGIN IMMEDIATE");
+      try {
+        const events = database.prepare(`
+          SELECT * FROM workspace_activity_events
+          WHERE tenant_id = ? AND workspace_id = ? AND event_type = 'system_check_report_saved'
+        `).all(activityEvent.tenantId, activityEvent.workspaceId)
+          .map(mapWorkspaceActivityEvent).filter((event): event is WorkspaceActivityEvent => event !== null);
+        const existing = findExisting(events);
+        if (!existing) {
+          database.prepare(`INSERT INTO workspace_activity_events (
+            activity_event_id, tenant_id, workspace_id, event_type, actor_id, subject_type, subject_id, occurred_at, summary, details_json
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+            activityEvent.activityEventId, activityEvent.tenantId, activityEvent.workspaceId,
+            activityEvent.eventType, activityEvent.actorId, activityEvent.subjectType,
+            activityEvent.subjectId, activityEvent.occurredAt, activityEvent.summary, JSON.stringify(activityEvent.details)
+          );
+        }
+        database.exec("COMMIT");
+        return existing;
+      } catch (error) {
+        return rollbackAfterFailure(database, error);
+      }
+    },
     async saveWorkspaceActivityEvent(activityEvent) {
       withResultArtifactParent(database, activityResultParent(activityEvent), () => {
-        database
-          .prepare(
-            `INSERT INTO workspace_activity_events (
-            activity_event_id, tenant_id, workspace_id, event_type, actor_id, subject_type, subject_id, occurred_at, summary, details_json
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-          ON CONFLICT(activity_event_id) DO UPDATE SET
-            tenant_id = excluded.tenant_id,
-            workspace_id = excluded.workspace_id,
-            event_type = excluded.event_type,
-            actor_id = excluded.actor_id,
-            subject_type = excluded.subject_type,
-            subject_id = excluded.subject_id,
-            occurred_at = excluded.occurred_at,
-            summary = excluded.summary,
-            details_json = excluded.details_json`
-          )
-          .run(
-            activityEvent.activityEventId,
-            activityEvent.tenantId,
-            activityEvent.workspaceId,
-            activityEvent.eventType,
-            activityEvent.actorId,
-            activityEvent.subjectType,
-            activityEvent.subjectId,
-            activityEvent.occurredAt,
-            activityEvent.summary,
-            JSON.stringify(activityEvent.details)
-          );
+        writeWorkspaceActivityEvent(activityEvent);
+        if(['source_package_created','source_package_replaced'].includes(activityEvent.eventType))refreshOriginalWorkspaceContentType(database,{source:mapSourcePackage,event:mapWorkspaceActivityEvent},activityEvent.tenantId,activityEvent.workspaceId);
       });
+    },
+    async deleteOriginalSystemCheckReportEvents({authority,activityEventIds}) {
+      database.exec("BEGIN IMMEDIATE");
+      try {
+        guardOriginalWorkspaceWrite(database,{...authority,authority});
+        const rows = database.prepare(`
+          DELETE FROM workspace_activity_events
+          WHERE tenant_id = ? AND workspace_id = ? AND event_type = 'system_check_report_saved'
+            AND activity_event_id IN (SELECT value FROM json_each(?))
+          RETURNING activity_event_id
+        `).all(authority.tenantId,authority.workspaceId,JSON.stringify(activityEventIds));
+        database.exec("COMMIT");
+        return rows.map(row => String(row.activity_event_id));
+      } catch (error) {
+        return rollbackAfterFailure(database,error);
+      }
     },
     async deleteWorkspaceActivityEventsByIds(activityEventIds) {
       if (activityEventIds.length === 0) {
@@ -2956,6 +3142,7 @@ export const createSqliteFirstSliceStorage = (
       return rows.map(row => mapSourcePackage(row)).filter(Boolean) as SourcePackage[];
     },
     async saveSourcePackage(sourcePackage) {
+      database.exec("BEGIN IMMEDIATE");try{
       database
         .prepare(
           `INSERT INTO source_packages (
@@ -2984,6 +3171,94 @@ export const createSqliteFirstSliceStorage = (
           sourcePackage.status,
           sourcePackage.uploadedAt
         );
+      refreshOriginalWorkspaceContentType(database, {source:mapSourcePackage,event:mapWorkspaceActivityEvent}, sourcePackage.tenantId, sourcePackage.workspaceId);
+      database.exec("COMMIT");}catch(error){rollbackAfterFailure(database,error);}
+    },
+    async mutateSourcePackageImport(mutation) {
+      const { source, job } = mutation.attempt;
+      database.exec("BEGIN IMMEDIATE");
+      try {
+        const applied = (() => {
+          const sourceScope = [source.tenantId, source.workspaceId, source.sourcePackageId] as const;
+          const current = mapSourcePackage(database.prepare(`SELECT * FROM source_packages WHERE tenant_id = ? AND workspace_id = ? AND source_package_id = ?`).get(...sourceScope) as Record<string, unknown> | undefined);
+          if (!current) return false;
+          const jobs = (database.prepare(`SELECT * FROM import_jobs WHERE tenant_id = ? AND workspace_id = ? AND source_package_id = ?`).all(...sourceScope) as Record<string, unknown>[])
+            .map(row => mapImportJob(row)!);
+          const eventTypes = sourcePackageImportActivityTypes.map(() => "?").join(", ");
+          const importActivity = (database.prepare(`SELECT * FROM workspace_activity_events
+             WHERE tenant_id = ? AND workspace_id = ? AND event_type IN (${eventTypes})`)
+            .all(source.tenantId, source.workspaceId, ...sourcePackageImportActivityTypes) as Record<string, unknown>[])
+            .map(row => mapWorkspaceActivityEvent(row)!);
+          const importActivityIds = sourcePackageImportActivityIds(source.sourcePackageId, importActivity);
+          const expectedDependency = mutation.kind === "complete" ? mutation.reservedDependencySource : undefined;
+          const currentDependency = expectedDependency ? mapSourcePackage(database.prepare(`SELECT * FROM source_packages WHERE source_package_id = ?`)
+              .get(expectedDependency.sourcePackageId) as Record<string, unknown> | undefined) : null;
+          const prepared = prepareSourcePackageImportMutation(mutation, current, jobs, importActivityIds, currentDependency);
+          if (!prepared) return false;
+
+          const removeReservations = () => {
+            for (const id of prepared.removeReservationIds) {
+              database.prepare(`DELETE FROM import_jobs WHERE import_job_id = ?`).run(id);
+            }
+          };
+          if (mutation.kind === "cancel") {
+            removeReservations();
+            return true;
+          }
+
+          if (mutation.kind === "complete" && mutation.dependencySnapshot && !expectedDependency) {
+            const sourcePackages = (database.prepare(`SELECT * FROM source_packages WHERE tenant_id = ? AND workspace_id = ?`).all(source.tenantId, source.workspaceId) as Record<string, unknown>[])
+              .map(row => mapSourcePackage(row)!);
+            const activityEvents = (database.prepare(`SELECT * FROM workspace_activity_events WHERE tenant_id = ? AND workspace_id = ?`).all(source.tenantId, source.workspaceId) as Record<string, unknown>[])
+              .map(row => mapWorkspaceActivityEvent(row)!);
+            if (createWorkspaceSourcePackageReferenceRevision({ sourcePackages, activityEvents }) !==
+                mutation.expectedDependencyRevision) return false;
+            const snapshot = mutation.dependencySnapshot;
+            database.prepare(`INSERT INTO source_packages (source_package_id, tenant_id, workspace_id, file_name, media_type, content_structure_json, source_document_text, status, uploaded_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(snapshot.sourcePackageId, snapshot.tenantId, snapshot.workspaceId, snapshot.fileName, snapshot.mediaType,
+              snapshot.contentStructure ? JSON.stringify(snapshot.contentStructure) : null,
+              snapshot.sourceDocument, snapshot.status, snapshot.uploadedAt);
+          }
+
+          if (expectedDependency && mutation.kind === "complete" && mutation.dependencySnapshot) {
+            const snapshot = mutation.dependencySnapshot;
+            database.prepare(`UPDATE source_packages SET content_structure_json = ?, status = ?
+              WHERE source_package_id = ?`).run(snapshot.contentStructure ? JSON.stringify(snapshot.contentStructure) : null,
+              snapshot.status, snapshot.sourcePackageId);
+          }
+          removeReservations();
+          const importJob = mutation.kind === "reserve" ? job : mutation.importJob;
+          if (jobs.some(candidate => candidate.importJobId === job.importJobId)) {
+            database.prepare(`UPDATE import_jobs SET source_package_id = ?, status = ?,
+              finished_at = ?, diagnostics_json = ? WHERE import_job_id = ?`).run(importJob.sourcePackageId, importJob.status, importJob.finishedAt,
+              JSON.stringify(importJob.diagnostics), importJob.importJobId);
+          } else {
+            database.prepare(`INSERT INTO import_jobs (import_job_id, tenant_id, workspace_id, source_package_id, status, created_at, finished_at, diagnostics_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(importJob.importJobId, importJob.tenantId, importJob.workspaceId, importJob.sourcePackageId,
+            importJob.status, importJob.createdAt, importJob.finishedAt, JSON.stringify(importJob.diagnostics));
+          }
+          if (mutation.kind === "reserve") return true;
+
+          const updated = mutation.updatedSource;
+          database.prepare(`UPDATE source_packages SET file_name = ?, media_type = ?, content_structure_json = ?,
+            source_document_text = ?, status = ? WHERE source_package_id = ?`).run(updated.fileName, updated.mediaType, updated.contentStructure ? JSON.stringify(updated.contentStructure) : null,
+            updated.sourceDocument, updated.status, updated.sourcePackageId);
+          const release = mutation.contentRelease;
+          if (release) {
+            database.prepare(`INSERT INTO content_releases (content_release_id, tenant_id, workspace_id, import_job_id, release_label, runtime_snapshot_json, status, created_at, activated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(release.contentReleaseId, release.tenantId, release.workspaceId, release.importJobId, release.releaseLabel,
+              JSON.stringify(release.runtimeSnapshot), release.status, release.createdAt, release.activatedAt);
+          }
+          for (const event of mutation.activityEvents) {
+            database.prepare(`INSERT INTO workspace_activity_events (activity_event_id, tenant_id, workspace_id, event_type, actor_id, subject_type, subject_id, occurred_at, summary, details_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(event.activityEventId, event.tenantId, event.workspaceId, event.eventType, event.actorId, event.subjectType,
+              event.subjectId, event.occurredAt, event.summary, JSON.stringify(event.details));
+          }
+          refreshOriginalWorkspaceContentType(database,
+            { source: mapSourcePackage, event: mapWorkspaceActivityEvent }, source.tenantId, source.workspaceId);
+          return true;
+        })();
+        database.exec(applied ? "COMMIT" : "ROLLBACK");
+        return applied;
+      } catch (error) {
+        return rollbackAfterFailure(database, error);
+      }
     },
     reserveSourcePackageAssembly: input => reserveSourcePackageWithActivity(input, 'source_package_assembled'),
     async publishWorkspaceFiles(input) {
@@ -3014,13 +3289,30 @@ export const createSqliteFirstSliceStorage = (
         return true;
       }catch(error){database.exec("ROLLBACK");throw error;}
     },
+    async acquireOriginalWorkspaceFileMutation({authority,id}) {
+      database.exec('BEGIN IMMEDIATE');
+      try{
+        guardOriginalWorkspaceWrite(database,{...authority,authority});
+        const at=Date.parse(authority.now());
+        const result=database.prepare(`UPDATE workspaces SET original_file_mutation_id=?, original_file_mutation_expires_at=?
+          WHERE tenant_id=? AND workspace_id=? AND (original_file_mutation_id IS NULL OR original_file_mutation_expires_at<=?)`)
+          .run(id,at+originalWorkspaceFileMutationLifetimeMs,authority.tenantId,authority.workspaceId,at);
+        database.exec('COMMIT');
+        return Number(result.changes)===1;
+      }catch(error){rollbackAfterFailure(database,error);}
+    },
+    async releaseOriginalWorkspaceFileMutation({tenantId,workspaceId,id}) {
+      database.prepare(`UPDATE workspaces SET original_file_mutation_id=NULL, original_file_mutation_expires_at=NULL
+        WHERE tenant_id=? AND workspace_id=? AND original_file_mutation_id=?`).run(tenantId,workspaceId,id);
+    },
     reserveWorkspaceFileUpload: input => reserveSourcePackageWithActivity({assembledSourcePackage:input.sourcePackage,
       assemblyActivityEvent:input.createdActivityEvent,
-      expectedWorkspaceSourcePackageReferenceRevision:input.expectedWorkspaceSourcePackageReferenceRevision}, 'source_package_created'),
+      expectedWorkspaceSourcePackageReferenceRevision:input.expectedWorkspaceSourcePackageReferenceRevision}, 'source_package_created', input.authority),
     async reserveSourcePackageReplacement(input) {
       const { replacementSourcePackage, replacementActivityEvent } = input;
       database.exec("BEGIN IMMEDIATE");
       try {
+        guardOriginalWorkspaceWrite(database, {...replacementSourcePackage, authority: input.authority});
         const replacedSourcePackage = database
           .prepare(
             `SELECT source_package_id
@@ -3116,6 +3408,7 @@ export const createSqliteFirstSliceStorage = (
             replacementActivityEvent.summary,
             JSON.stringify(replacementActivityEvent.details)
           );
+        refreshOriginalWorkspaceContentType(database, {source:mapSourcePackage,event:mapWorkspaceActivityEvent}, replacementSourcePackage.tenantId, replacementSourcePackage.workspaceId);
         database.exec("COMMIT");
         return true;
       } catch (error) {
@@ -3125,6 +3418,7 @@ export const createSqliteFirstSliceStorage = (
     async deleteSourcePackageAggregate(input) {
       database.exec("BEGIN IMMEDIATE");
       try {
+        guardOriginalWorkspaceWrite(database, input);
         const sourcePackage = database
           .prepare(
             `SELECT source_package_id
@@ -3252,6 +3546,26 @@ export const createSqliteFirstSliceStorage = (
              WHERE source_package_id = ? AND tenant_id = ? AND workspace_id = ?`
           )
           .run(input.sourcePackageId, input.tenantId, input.workspaceId);
+        const deletedSource = workspaceSourcePackages.find(source => source.sourcePackageId === input.sourcePackageId);
+        const legacy = recordOriginalStudyMonitorLegacyDeletion(deletedSource, {
+          sourcePackages: workspaceSourcePackages, activityEvents: workspaceActivityEvents
+        }, input.deletionActivityEvent, deletedSource?.fileName.startsWith('Testtakers/')
+          ? readOriginalMonitorEntries(database, input) : []);
+        for (const {loginKey, membership} of legacy.retained) {
+          database.prepare('UPDATE participant_roster_entries SET original_study_monitor_membership_json=? WHERE tenant_id=? AND workspace_id=? AND login_key=?')
+            .run(JSON.stringify(membership), input.tenantId, input.workspaceId, loginKey);
+        }
+        const activity = legacy.event;
+        if (activity) {
+          database.prepare(`INSERT INTO workspace_activity_events (
+            activity_event_id, tenant_id, workspace_id, event_type, actor_id,
+            subject_type, subject_id, occurred_at, summary, details_json
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+            .run(activity.activityEventId, activity.tenantId, activity.workspaceId, activity.eventType,
+              activity.actorId, activity.subjectType, activity.subjectId, activity.occurredAt,
+              activity.summary, JSON.stringify(activity.details));
+        }
+        refreshOriginalWorkspaceContentType(database, {source:mapSourcePackage,event:mapWorkspaceActivityEvent}, input.tenantId, input.workspaceId);
         database.exec("COMMIT");
         return Number(deletion.changes) === 1;
       } catch (error) {
@@ -3418,22 +3732,7 @@ export const createSqliteFirstSliceStorage = (
     },
     async getOrCreateOriginalSessionToken(input) {
       const candidate = prepareOriginalSessionToken(input);
-      return withAssetWrite(() => {
-        if (!database.prepare('SELECT 1 FROM workspaces WHERE tenant_id=? AND workspace_id=?').get(candidate.tenantId, candidate.workspaceId)) return null;
-        const subject = candidate.kind === 'login' ? 'original_login_bindings' : 'original_participant_groups';
-        const column = candidate.kind === 'login' ? 'login_key' : 'group_key';
-        if (!database.prepare(`SELECT 1 FROM ${subject} WHERE tenant_id=? AND workspace_id=? AND ${column}=?`)
-          .get(candidate.tenantId, candidate.workspaceId, candidate.subjectKey)) return null;
-        const previous = database.prepare('SELECT * FROM original_session_tokens WHERE tenant_id=? AND workspace_id=? AND kind=? AND subject_key=?')
-          .get(candidate.tenantId, candidate.workspaceId, candidate.kind, candidate.subjectKey);
-        if (previous) return mapOriginalSessionToken(previous);
-        const hash = hashOriginalSessionToken(candidate.token);
-        if (database.prepare('SELECT 1 FROM original_session_tokens WHERE token_hash=?').get(hash)) throw new OriginalSessionTokenCollisionError('Original session token collision.');
-        database.prepare(`INSERT INTO original_session_tokens (tenant_id,workspace_id,kind,subject_key,login_key,group_key,token_value,token_hash,created_at)
-          VALUES (?,?,?,?,?,?,?,?,?)`).run(candidate.tenantId,candidate.workspaceId,candidate.kind,candidate.subjectKey,
-            candidate.kind==='login'?candidate.subjectKey:null,candidate.kind==='group'?candidate.subjectKey:null,candidate.token,hash,candidate.createdAt);
-        return candidate;
-      });
+      return withAssetWrite(() => getOrCreateOriginalSessionToken(candidate));
     },
     async findOriginalSessionTokenByHash(tokenHash) {
       if (!/^[a-f0-9]{64}$/.test(tokenHash)) return null;
@@ -3448,47 +3747,20 @@ export const createSqliteFirstSliceStorage = (
     },
     async getOrCreateOriginalParticipantGroup(input) {
       const candidate = prepareOriginalParticipantGroup(input);
-      database.exec("BEGIN IMMEDIATE");
-      try {
-        const workspace = database.prepare("SELECT workspace_id FROM workspaces WHERE tenant_id = ? AND workspace_id = ?").get(candidate.tenantId, candidate.workspaceId);
-        if (!workspace) { database.exec("ROLLBACK"); return null; }
-        const groups = database.prepare("SELECT * FROM original_participant_groups WHERE tenant_id = ? AND workspace_id = ?").all(candidate.tenantId, candidate.workspaceId).map(mapOriginalParticipantGroup);
-        const existing = groups.find(group => originalParticipantGroupKeysEqual(group.groupKey, candidate.groupKey));
-        if (!existing) database.prepare("INSERT INTO original_participant_groups (tenant_id, workspace_id, group_key, group_label, created_at, last_modified_at) VALUES (?, ?, ?, ?, ?, ?)")
-          .run(candidate.tenantId, candidate.workspaceId, candidate.groupKey, candidate.groupLabel, candidate.createdAt, candidate.lastModifiedAt);
-        database.exec("COMMIT");
-        return existing ?? candidate;
-      } catch (error) { return rollbackAfterFailure(database, error); }
+      return withAssetWrite(() => getOrCreateOriginalParticipantGroup(candidate));
     },
     async listOriginalParticipantGroupsByWorkspace(tenantId, workspaceId) {
       return database.prepare("SELECT * FROM original_participant_groups WHERE tenant_id = ? AND workspace_id = ? ORDER BY group_key").all(tenantId, workspaceId).map(mapOriginalParticipantGroup);
     },
     async bindOriginalLoginGroup(input) {
-      const validated=prepareOriginalLoginBinding(input); database.exec("BEGIN IMMEDIATE");
-      try {
-        const parent=database.prepare("SELECT workspace_id FROM workspaces WHERE tenant_id=? AND workspace_id=?").get(input.tenantId,input.workspaceId);
-        const group=database.prepare("SELECT group_key FROM original_participant_groups WHERE tenant_id=? AND workspace_id=? AND group_key=?").get(input.tenantId,input.workspaceId,input.groupSnapshotKey);
-        if (!parent || !group) { database.exec("ROLLBACK"); return null; }
-        const previous=database.prepare("SELECT * FROM original_login_bindings WHERE tenant_id=? AND workspace_id=? AND login_key=?").get(input.tenantId,input.workspaceId,validated.loginKey);
-        const binding=prepareOriginalLoginBinding(input,previous?mapOriginalLoginBinding(previous):undefined);
-        database.prepare(`INSERT INTO original_login_bindings (tenant_id,workspace_id,login_key,group_key,group_snapshot_key,created_at,last_authenticated_at)
-          VALUES (?,?,?,?,?,?,?) ON CONFLICT (tenant_id,workspace_id,login_key) DO UPDATE SET
-          group_key=excluded.group_key,group_snapshot_key=excluded.group_snapshot_key,last_authenticated_at=excluded.last_authenticated_at`)
-          .run(binding.tenantId,binding.workspaceId,binding.loginKey,binding.groupKey,binding.groupSnapshotKey,binding.createdAt,binding.lastAuthenticatedAt);
-        database.prepare("UPDATE participant_sessions SET group_key=? WHERE tenant_id=? AND workspace_id=? AND original_login_key=?")
-          .run(binding.groupKey,binding.tenantId,binding.workspaceId,binding.loginKey);
-        database.exec("COMMIT"); return binding;
-      } catch (error) { return rollbackAfterFailure(database,error); }
+      return withAssetWrite(() => bindOriginalLoginGroup(input));
     },
     async listOriginalLoginBindingsByWorkspace(tenantId,workspaceId) {
       return database.prepare("SELECT * FROM original_login_bindings WHERE tenant_id=? AND workspace_id=? ORDER BY login_key").all(tenantId,workspaceId).map(mapOriginalLoginBinding);
     },
-    async ensureOriginalPersonCredential(input){database.exec('BEGIN IMMEDIATE');try{
-      const person=mapParticipantSession(database.prepare('SELECT * FROM participant_sessions WHERE participant_session_id=?').get(input.participantSessionId));
-      if(!originalPersonCredentialMatches(input,person)){database.exec('ROLLBACK');return false;}
-      database.prepare('INSERT INTO participant_access_credentials(participant_session_id,token_hash,updated_at) VALUES(?,?,?) ON CONFLICT(participant_session_id) DO UPDATE SET token_hash=excluded.token_hash,updated_at=excluded.updated_at WHERE participant_access_credentials.token_hash IS NULL').run(input.participantSessionId,input.tokenHash,input.updatedAt);
-      database.exec('COMMIT');return true;
-    }catch(error){return rollbackAfterFailure(database,error);}},
+    async ensureOriginalPersonCredential(input) {
+      return withAssetWrite(() => ensureOriginalPersonCredential(input));
+    },
     async listOriginalPersonTestIdentities(scope){return database.prepare("SELECT test_run_id,participant_session_id,tenant_id,workspace_id,content_release_id,booklet_key,booklet_assignment_key,locked,json_extract(original_result_state_json,'$.bookletName') AS booklet_name,json_extract(original_result_state_json,'$.bookletLabel') AS booklet_label FROM test_runs WHERE participant_session_id=? AND tenant_id=? AND workspace_id=?").all(scope.participantSessionId,scope.tenantId,scope.workspaceId).map(row=>projectOriginalPersonTestIdentity({testRunId:String(row.test_run_id),participantSessionId:String(row.participant_session_id),tenantId:String(row.tenant_id),workspaceId:String(row.workspace_id),contentReleaseId:String(row.content_release_id),bookletKey:String(row.booklet_key),bookletAssignmentKey:row.booklet_assignment_key==null?undefined:String(row.booklet_assignment_key),locked:row.locked===1,originalResultState:{bookletName:typeof row.booklet_name==='string'?row.booklet_name:undefined,bookletLabel:typeof row.booklet_label==='string'?row.booklet_label:undefined}}));},
     async getOriginalPersonNumber(input){
       const row=database.prepare('SELECT n.* FROM original_person_numbers n JOIN participant_sessions p ON p.participant_session_id=n.participant_session_id AND p.tenant_id=n.tenant_id AND p.workspace_id=n.workspace_id AND p.original_login_key=n.original_login_key AND p.original_name_suffix=n.original_name_suffix WHERE n.participant_session_id=? AND n.tenant_id=? AND n.workspace_id=? AND n.original_login_key=? AND n.original_name_suffix=?').get(input.participantSessionId,input.tenantId,input.workspaceId,input.originalLoginKey,input.originalNameSuffix);
@@ -3497,26 +3769,7 @@ export const createSqliteFirstSliceStorage = (
       return selectOriginalPersonNumber(input,record,record);
     },
     async resolveOriginalParticipantSession(candidate,validate) {
-      database.exec("BEGIN IMMEDIATE");
-      try {
-        const workspace=database.prepare("SELECT workspace_id FROM workspaces WHERE tenant_id=? AND workspace_id=?").get(candidate.tenantId,candidate.workspaceId);
-        if(!workspace){database.exec("ROLLBACK");return null;}
-        const binding=database.prepare("SELECT * FROM original_login_bindings WHERE tenant_id=? AND workspace_id=? AND login_key=?").get(candidate.tenantId,candidate.workspaceId,candidate.originalLoginKey??null);
-        const people=database.prepare("SELECT * FROM participant_sessions WHERE tenant_id=? AND workspace_id=? AND original_login_key=?").all(candidate.tenantId,candidate.workspaceId,candidate.originalLoginKey??null).map(mapParticipantSession).filter((person):person is ParticipantSession=>person!==null);
-        const result=resolveOriginalPerson(candidate,binding?mapOriginalLoginBinding(binding):null,people,validate),person=result.participantSession;
-        const runs=database.prepare("SELECT test_run_id,participant_session_id,tenant_id,workspace_id,execution_mode FROM test_runs WHERE participant_session_id IN (SELECT participant_session_id FROM participant_sessions WHERE tenant_id=? AND workspace_id=? AND original_login_key=?)").all(person.tenantId,person.workspaceId,person.originalLoginKey!).map(row=>({testRunId:String(row.test_run_id),participantSessionId:String(row.participant_session_id),tenantId:String(row.tenant_id),workspaceId:String(row.workspace_id),executionMode:row.execution_mode==null?undefined:row.execution_mode as TestRun['executionMode']}));
-        projectOriginalPersonRuns(person,runs,people);
-        if(result.created)database.prepare("INSERT INTO participant_sessions (participant_session_id,tenant_id,workspace_id,content_release_id,login_key,group_key,participant_code,execution_mode,status,valid_until,created_at,original_login_key,original_name_suffix,original_operational_mode) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)").run(...[person.participantSessionId,person.tenantId,person.workspaceId,person.contentReleaseId,person.loginKey,person.groupKey,person.participantCode??null,person.executionMode??null,person.status,person.validUntil??null,person.createdAt,person.originalLoginKey??null,person.originalNameSuffix??null,person.originalOperationalMode??null]);
-        if(result.created){
-          const counter=database.prepare('SELECT last_number FROM original_person_number_counter WHERE singleton=1').get();
-          const numbered=prepareOriginalPersonNumber(person,String(counter?.last_number));
-          database.prepare('UPDATE original_person_number_counter SET last_number=? WHERE singleton=1').run(numbered.counter);
-          database.prepare('INSERT INTO original_person_numbers(person_number,participant_session_id,tenant_id,workspace_id,original_login_key,original_name_suffix) VALUES(?,?,?,?,?,?)').run(numbered.record.personNumber,person.participantSessionId,person.tenantId,person.workspaceId,person.originalLoginKey!,person.originalNameSuffix!);
-        }
-        database.prepare("UPDATE participant_sessions SET group_key=?,execution_mode=?,original_operational_mode=? WHERE tenant_id=? AND workspace_id=? AND original_login_key=? AND (group_key IS NOT ? OR execution_mode IS NOT ? OR original_operational_mode IS NOT ?)").run(person.groupKey,person.executionMode??null,person.originalOperationalMode??null,person.tenantId,person.workspaceId,person.originalLoginKey!,person.groupKey,person.executionMode??null,person.originalOperationalMode??null);
-        database.prepare("UPDATE test_runs SET execution_mode=? WHERE participant_session_id IN (SELECT participant_session_id FROM participant_sessions WHERE tenant_id=? AND workspace_id=? AND original_login_key=?) AND execution_mode IS NOT ?").run(person.executionMode??null,person.tenantId,person.workspaceId,person.originalLoginKey!,person.executionMode??null);
-        database.exec("COMMIT");return result;
-      }catch(error){return rollbackAfterFailure(database,error);}
+      return withAssetWrite(() => resolveOriginalParticipantSession(candidate, validate));
     },
     async updateParticipantSessionValidity(input) {
       database.prepare('UPDATE participant_sessions SET valid_until=? WHERE participant_session_id=? AND tenant_id=? AND workspace_id=?').run(input.validUntil, input.participantSessionId, input.tenantId, input.workspaceId);
@@ -3577,7 +3830,7 @@ export const createSqliteFirstSliceStorage = (
     async listParticipantRosterEntriesByWorkspace(tenantId, workspaceId) {
       const rows = database
         .prepare(
-          `SELECT participant_roster_entry_id, tenant_id, workspace_id, login_key, execution_mode, group_key, group_label, booklet_key, booklet_keys_json, booklet_state_presets_json, booklet_assignments_json, display_name, password_hash, valid_from, valid_to, valid_for_minutes, custom_texts_json, view_settings_json, asset_assignments_json, imported_at, original_login_identity
+          `SELECT participant_roster_entry_id, tenant_id, workspace_id, login_key, execution_mode, group_key, group_label, booklet_key, booklet_keys_json, booklet_state_presets_json, booklet_assignments_json, display_name, password_hash, valid_from, valid_to, valid_for_minutes, custom_texts_json, view_settings_json, asset_assignments_json, original_asset_assignment_layers_json, imported_at, original_login_identity, original_study_monitor_membership_json
            FROM participant_roster_entries
            WHERE tenant_id = ? AND workspace_id = ?`
         )
@@ -3615,27 +3868,34 @@ export const createSqliteFirstSliceStorage = (
       tenantId,
       workspaceId,
       candidates,
-      nativeLogins = []
+      nativeLogins = [],
+      expectedPhysicalRosterRevision,
+      preserveExistingNativeLogins = false
     ) {
       const privateLogins = prepareOriginalOperationalLogins(candidates, nativeLogins);
       return withAssetWrite(()=>{
         if(privateLogins.length && !database.prepare('SELECT workspace_id FROM workspaces WHERE tenant_id=? AND workspace_id=?').get(tenantId,workspaceId))throw new Error('Native operational workspace no longer exists.');
+        if (expectedPhysicalRosterRevision !== undefined &&
+            readPhysicalRosterRevision(database, {source:mapSourcePackage,event:mapWorkspaceActivityEvent}, tenantId, workspaceId) !== expectedPhysicalRosterRevision) return false;
         const assets=assetNames();
-        for(const candidate of candidates)validateApplicationAssetReferences(candidate.assetAssignments,assets);
-      database
+        for(const candidate of candidates)validateApplicationAssetReferences(candidate.assetAssignments,assets,candidate.originalAssetAssignmentLayers);
+      const result = database
         .prepare(
           `INSERT INTO operational_login_migration_candidates (
             tenant_id, workspace_id, candidates_json, updated_at, native_logins_json
           ) VALUES (?, ?, ?, ?, ?)
           ON CONFLICT(tenant_id, workspace_id) DO UPDATE SET
             candidates_json = excluded.candidates_json,
-            updated_at = excluded.updated_at, native_logins_json = excluded.native_logins_json`
+            updated_at = excluded.updated_at, native_logins_json = excluded.native_logins_json
+          WHERE NOT ? OR operational_login_migration_candidates.native_logins_json = '[]'`
         )
-        .run(tenantId, workspaceId, JSON.stringify(candidates), new Date().toISOString(), JSON.stringify(privateLogins));
+        .run(tenantId, workspaceId, JSON.stringify(candidates), new Date().toISOString(), JSON.stringify(privateLogins), Number(preserveExistingNativeLogins));
+      if (!result.changes) return true;
       for(const login of privateLogins){
         database.prepare('UPDATE participant_sessions SET execution_mode=NULL,original_operational_mode=? WHERE tenant_id=? AND workspace_id=? AND original_login_key=?').run(login.loginMode,tenantId,workspaceId,login.loginKey);
         database.prepare('UPDATE test_runs SET execution_mode=NULL WHERE participant_session_id IN (SELECT participant_session_id FROM participant_sessions WHERE tenant_id=? AND workspace_id=? AND original_login_key=?) AND execution_mode IS NOT NULL').run(tenantId,workspaceId,login.loginKey);
       }
+        return true;
       });
     },
     async listOriginalOperationalLoginsByWorkspace(tenantId, workspaceId) {
@@ -3658,13 +3918,21 @@ export const createSqliteFirstSliceStorage = (
     },
     async saveParticipantRosterEntry(participantRosterEntry, passwordHash) {
       return withAssetWrite(()=>{
-        validateApplicationAssetReferences(participantRosterEntry.assetAssignments,assetNames());
+        validateApplicationAssetReferences(participantRosterEntry.assetAssignments,assetNames(),participantRosterEntry.originalAssetAssignmentLayers);
         if(participantRosterEntry.originalLoginIdentity&&!database.prepare('SELECT workspace_id FROM workspaces WHERE tenant_id=? AND workspace_id=?').get(participantRosterEntry.tenantId,participantRosterEntry.workspaceId))throw new Error('Native roster workspace no longer exists.');
+        if (participantRosterEntry.originalStudyMonitorMembership === 'physical') {
+          const {tenantId, workspaceId, loginKey} = participantRosterEntry;
+          const previous = mapParticipantRosterEntry(database.prepare('SELECT * FROM participant_roster_entries WHERE tenant_id=? AND workspace_id=? AND login_key=?').get(tenantId, workspaceId, loginKey));
+          const files = previous?.originalLoginIdentity && previous.originalStudyMonitorMembership === undefined
+            ? readOriginalStudyMonitorFiles(database, {source: mapSourcePackage, event: mapWorkspaceActivityEvent}, tenantId, workspaceId, true)
+            : undefined;
+          participantRosterEntry = retainOriginalStudyMonitorMembership(participantRosterEntry, previous, files);
+        }
       database
         .prepare(
           `INSERT INTO participant_roster_entries (
-            participant_roster_entry_id, tenant_id, workspace_id, login_key, execution_mode, group_key, group_label, booklet_key, booklet_keys_json, booklet_state_presets_json, booklet_assignments_json, display_name, password_hash, valid_from, valid_to, valid_for_minutes, custom_texts_json, view_settings_json, asset_assignments_json, imported_at, original_login_identity
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            participant_roster_entry_id, tenant_id, workspace_id, login_key, execution_mode, group_key, group_label, booklet_key, booklet_keys_json, booklet_state_presets_json, booklet_assignments_json, display_name, password_hash, valid_from, valid_to, valid_for_minutes, custom_texts_json, view_settings_json, asset_assignments_json, original_asset_assignment_layers_json, imported_at, original_login_identity, original_study_monitor_membership_json
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(tenant_id, workspace_id, login_key) DO UPDATE SET
             participant_roster_entry_id = excluded.participant_roster_entry_id,
             execution_mode = excluded.execution_mode,
@@ -3682,8 +3950,10 @@ export const createSqliteFirstSliceStorage = (
             custom_texts_json = excluded.custom_texts_json,
             view_settings_json = excluded.view_settings_json,
             asset_assignments_json = excluded.asset_assignments_json,
+            original_asset_assignment_layers_json = excluded.original_asset_assignment_layers_json,
             imported_at = excluded.imported_at,
-            original_login_identity = excluded.original_login_identity`
+            original_login_identity = excluded.original_login_identity,
+            original_study_monitor_membership_json = excluded.original_study_monitor_membership_json`
         )
         .run(
           participantRosterEntry.participantRosterEntryId,
@@ -3711,8 +3981,11 @@ export const createSqliteFirstSliceStorage = (
           JSON.stringify(participantRosterEntry.customTexts ?? {}),
           JSON.stringify(participantRosterEntry.viewSettings ?? {}),
           JSON.stringify(participantRosterEntry.assetAssignments ?? {}),
+          participantRosterEntry.originalAssetAssignmentLayers?JSON.stringify(participantRosterEntry.originalAssetAssignmentLayers):null,
           participantRosterEntry.importedAt,
-          participantRosterEntry.originalLoginIdentity ? 1 : null
+          participantRosterEntry.originalLoginIdentity ? 1 : null,
+          participantRosterEntry.originalStudyMonitorMembership === undefined
+            ? null : JSON.stringify(participantRosterEntry.originalStudyMonitorMembership)
         );
       if(participantRosterEntry.originalLoginIdentity){
         const entry=participantRosterEntry;
@@ -3803,10 +4076,59 @@ export const createSqliteFirstSliceStorage = (
       return mapTestRun(row);
     },
     async deleteOriginalSelectedTests(input){return deleteOriginalSelectedTests(database,input);},
+    async deleteGroupResultsAggregate(input) {
+      return withResultArtifactParent(database, null, () => {
+        const scope = [input.tenantId, input.workspaceId];
+        if (!database.prepare('SELECT workspace_id FROM workspaces WHERE tenant_id=? AND workspace_id=?').get(...scope)) {
+          return null;
+        }
+        const selection = requireCurrentGroupResultsDeletion(input,
+          readOriginalGroupResultInventory(database, input.tenantId, input.workspaceId));
+        const runIds = new Set(selection.deletedTestRunIds);
+        const attachmentFileIds = readOriginalAttachmentMetadata(database, input, selection.deletedTestRunIds)
+          .filter(file => runIds.has(attachmentTestRunId(file.attachmentId) ?? ''))
+          .map(file => file.attachmentFileId);
+        const descendants = 'tenant_id=? AND workspace_id=? AND test_run_id IN (SELECT value FROM json_each(?))';
+        const runScope = [...scope, JSON.stringify(selection.deletedTestRunIds)];
+        const deletedTestRunCount = Number(database.prepare('DELETE FROM test_runs WHERE ' + descendants).run(...runScope).changes);
+        const deletedAttachmentFileCount = Number(database.prepare(
+          'DELETE FROM attachment_files WHERE tenant_id=? AND workspace_id=? AND attachment_file_id IN (SELECT value FROM json_each(?))'
+        ).run(...scope, JSON.stringify(attachmentFileIds)).changes);
+        const deletedReviewCount = Number(database.prepare('DELETE FROM workspace_reviews WHERE ' + descendants).run(...runScope).changes);
+        const deletedTestLogCount = Number(database.prepare('DELETE FROM participant_test_logs WHERE ' + descendants).run(...runScope).changes);
+        const result = {...selection, deletedTestRunCount, deletedReviewCount, deletedTestLogCount, deletedAttachmentFileCount};
+        writeWorkspaceActivityEvent(input.buildActivity(result));
+        return result;
+      });
+    },
     async deleteOriginalGroupResults(input) {return deleteOriginalGroupResults(database, input);},
-    async listOriginalUnitsByWorkspace(tenantId,workspaceId){return database.prepare('SELECT unit_json FROM original_native_units WHERE tenant_id=? AND workspace_id=?').all(tenantId,workspaceId).map(row=>JSON.parse(String(row.unit_json)));},
-    async getOriginalUnit(input){return readOriginalNativeUnit(database,input);},
+    async listOriginalUnitsByWorkspace(tenantId, workspaceId, testRunIds, options) {
+      const read = ():OriginalNativeUnit[] => {
+        const sql = 'SELECT unit_json FROM original_native_units WHERE tenant_id=? AND workspace_id=?';
+        const records = testRunIds
+          ? database.prepare(sql + ' AND test_run_id IN (SELECT value FROM json_each(?))').all(tenantId, workspaceId, JSON.stringify(testRunIds))
+          : database.prepare(sql).all(tenantId, workspaceId);
+        return records.map(row => JSON.parse(String(row.unit_json)));
+      };
+      if (!options?.includeLegacyAttachmentParts) return read();
+      database.exec('BEGIN');
+      try {
+        const units = read();
+        const scope = {tenantId, workspaceId};
+        const runIds = [...new Set(units.map(unit => unit.testRunId))];
+        const files = readOriginalAttachmentMetadata(database, scope, runIds);
+        const project = originalAttachmentHistoryProjector(scope, files,
+          files.length ? readOriginalAttachmentTestNumbers(database, scope, runIds) : []);
+        const projected = units.map(project);
+        database.exec('COMMIT');
+        return projected;
+      } catch (error) {
+        return rollbackAfterFailure(database,error);
+      }
+    },
+    async getOriginalUnit(input, testNumber){return readOriginalNativeUnit(database,input,testNumber);},
     async mutateOriginalUnit(input,transform){return mutateOriginalNativeUnit(database,input,transform);},
+    async mutateOriginalAttachment(input){await mutateOriginalNativeUnit(database,input,input);},
     async listOriginalReviews(scope){return listOriginalNativeReviews(database,scope);},
     async mutateOriginalReview(scope,operation){return mutateOriginalNativeReview(database,scope,operation);},
     async listOriginalReviewsByPerson(scope){return listOriginalNativeReviewsByPerson(database,scope);},
@@ -3855,17 +4177,9 @@ export const createSqliteFirstSliceStorage = (
         .all(tenantId, workspaceId) as Record<string, unknown>[];
       return rows.map(row => mapTestRun(row)).filter(Boolean) as TestRun[];
     },
-    async getOrCreateOriginalPersonTest(candidate){database.exec('BEGIN IMMEDIATE');try{
-      const parent=mapParticipantSession(database.prepare('SELECT * FROM participant_sessions WHERE participant_session_id=?').get(candidate.participantSessionId));
-      const identities=database.prepare("SELECT test_run_id,participant_session_id,tenant_id,workspace_id,content_release_id,booklet_key,booklet_assignment_key,locked,json_extract(original_result_state_json,'$.bookletName') AS booklet_name,json_extract(original_result_state_json,'$.bookletLabel') AS booklet_label FROM test_runs WHERE participant_session_id=? OR test_run_id=?").all(candidate.participantSessionId,candidate.testRunId).map(row=>projectOriginalPersonTestIdentity({testRunId:String(row.test_run_id),participantSessionId:String(row.participant_session_id),tenantId:String(row.tenant_id),workspaceId:String(row.workspace_id),contentReleaseId:String(row.content_release_id),bookletKey:String(row.booklet_key),bookletAssignmentKey:row.booklet_assignment_key==null?undefined:String(row.booklet_assignment_key),locked:row.locked===1,originalResultState:{bookletName:typeof row.booklet_name==='string'?row.booklet_name:undefined,bookletLabel:typeof row.booklet_label==='string'?row.booklet_label:undefined}}));
-      const row=parent?.contentReleaseId===null?database.prepare('SELECT content_release_id,tenant_id,workspace_id,status FROM content_releases WHERE content_release_id=? AND tenant_id=? AND workspace_id=?').get(candidate.contentReleaseId,parent.tenantId,parent.workspaceId):undefined;
-      const release=row?{contentReleaseId:String(row.content_release_id),tenantId:String(row.tenant_id),workspaceId:String(row.workspace_id),status:row.status as ContentRelease['status']}:null;
-      const prepared=prepareOriginalPersonTestCreation(candidate,parent,identities,release);
-      if(prepared.fresh&&!persistTestRun(database,prepared.fresh,false))throw new Error('Native Test reservation was not persisted.');
-      if(prepared.participantSession)database.prepare('UPDATE participant_sessions SET content_release_id=? WHERE participant_session_id=?').run(prepared.participantSession.contentReleaseId,candidate.participantSessionId);
-      const originalTestNumber=allocateOriginalTestNumber(database,{...prepared.testRun,consumeSequence:true},prepared.testRun,prepared.participantSession??parent);
-      database.exec('COMMIT');return{testRun:prepared.testRun,created:prepared.created,originalTestNumber};
-    }catch(error){return rollbackAfterFailure(database,error);}},
+    async getOrCreateOriginalPersonTest(candidate,consumeExistingSequence) {
+      return withAssetWrite(() => getOrCreateOriginalPersonTest(candidate, consumeExistingSequence));
+    },
     async getOrCreateTestRunForAssignment(candidate, initialize, allocateOriginalNumber) {
       if (allocateOriginalNumber) {assertOriginalTestCreationCandidate(candidate); if (initialize) throw new TypeError('Native creation cannot activate a controller.');}
       database.exec("BEGIN IMMEDIATE");
@@ -3994,8 +4308,11 @@ export const createSqliteFirstSliceStorage = (
         const deliveryRow = input.deliveryId ? database.prepare("SELECT delivery_json FROM participant_progress_deliveries WHERE test_run_id = ? AND delivery_id = ?")
           .get(input.testRunId, input.deliveryId) : undefined;
         const progressDelivery = deliveryRow ? JSON.parse(String(deliveryRow.delivery_json)) as ParticipantProgressDelivery : null;
+        const precedingDeliveryRow = input.precedingDeliveryId ? database.prepare("SELECT delivery_json FROM participant_progress_deliveries WHERE test_run_id = ? AND delivery_id = ?")
+          .get(input.testRunId, input.precedingDeliveryId) : undefined;
+        const precedingProgressDelivery = precedingDeliveryRow ? JSON.parse(String(precedingDeliveryRow.delivery_json)) as ParticipantProgressDelivery : null;
         const prepared = prepareParticipantRunMutation(input,
-          testRun && participantSession ? { testRun, participantSession, testRuns, progressDelivery } : null, transform);
+          testRun && participantSession ? { testRun, participantSession, testRuns, progressDelivery, precedingProgressDelivery } : null, transform);
         if (prepared?.effect) {
           const effect = prepared.effect;
           if (effect.progressDelivery) {

@@ -31,6 +31,8 @@ export class MessageService {
     return this.toastService.showSnackbar(text, actionText, duration);
   }
 
+  openSnackbar(text:ToastContent,actionText:string,duration:number){return this.toastService.openSnackbar(text,actionText,duration);}
+
   showConfirmDialog(dialogData: ConfirmDialogData): Observable<boolean> {
     // Any kind of admin or group-monitor is assumed to be adult and gets
     // the unsafe mode, regardless of the theme.
@@ -42,6 +44,7 @@ export class MessageService {
     const safeMode: boolean = !isAdmin && this.themeService.activeTheme.targetAudience === 'children';
     return this.dialog.open(ConfirmDialogComponent, {
       data: { ...dialogData, safeMode },
+      panelClass: 'original-participant-confirmation-dialog',
       autoFocus: 'dialog'
     }).afterClosed();
   }
@@ -49,13 +52,17 @@ export class MessageService {
   showInfoDialog(dialogData: DialogData): Observable<boolean> {
     return this.dialog.open(InfoDialogComponent, {
       data: dialogData,
+      panelClass: 'original-participant-confirmation-dialog',
       autoFocus: 'dialog'
     }).afterClosed();
   }
 
   showErrorDialog(errorMessage?: string): void {
+    const panelClass = ['original-participant-error-dialog'];
+    if (this.mds.appError?.stackedBackdrop) panelClass.push('original-participant-stacked-error-dialog');
     this.dialog.open(ErrorDialogComponent, {
       data: errorMessage,
+      panelClass,
       disableClose: true,
       autoFocus: 'dialog'
     });
@@ -75,4 +82,5 @@ export type ConfirmDialogData = DialogData & {
   confirmText? : string;
   cancelText? : string;
   safeMode?: boolean;
+  onConfirm?: () => void;
 };

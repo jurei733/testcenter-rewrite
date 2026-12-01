@@ -16,8 +16,10 @@
     "@testcenter-rewrite-app/memory-store": "0.0.0",
     "@testcenter-rewrite-app/postgres-store": "0.0.0",
     "@testcenter-rewrite-app/sqlite-store": "0.0.0",
+    "parse5": "8.0.1",
     "pdf-lib": "^1.17.1",
     "qrcode": "^1.5.4",
+    "tldts": "7.6.3",
     "ws": "8.22.0"
   }
 }

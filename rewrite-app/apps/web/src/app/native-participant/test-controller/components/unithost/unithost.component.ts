@@ -1,4 +1,6 @@
 import type {NativePlayerLease} from '../../../native-player-channel';
+import {parseVeronaIncomingNotification, resolveVeronaNavigationRequest} from '@testcenter-rewrite-app/contracts';
+import { prepareNativePlayerHtml } from '../../../native-player-html';
 import {NATIVE_FILE_SERVER_URL} from '../../../native-tokens';
 import { merge, Subscription } from 'rxjs';
 import {
@@ -7,7 +9,7 @@ import {
 import { AsyncPipe, NgIf } from '@angular/common';
 import {MatCard,MatCardHeader,MatCardTitle,MatCardSubtitle} from '@angular/material/card';
 import { FormsModule } from '@angular/forms';
-import { ActivatedRoute, type Params } from '@angular/router';
+import { ActivatedRoute, Router } from '@angular/router';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { distinctUntilChanged, map, withLatestFrom } from 'rxjs/operators';
 import { CustomtextPipe, MainDataService } from '../../../shared/shared.module';
@@ -16,7 +18,7 @@ import { ThemeService } from '../../../shared/services/theme.service';
 import { CodeInputComponent } from '../../../shared/components/code-input/code-input.component';
 import { TestControllerService } from '../../services/test-controller.service';
 import { BackendService } from '../../services/backend.service';
-import { type NavigationState, isEqualNavigation } from '../../interfaces/test-controller.interfaces';
+import { type NavigationState, type Unit, type UnitEntryNavigation, isEqualNavigation } from '../../interfaces/test-controller.interfaces';
 import {
   isVeronaNavigationTarget, type SharedParameter,
   type VeronaNavigationDeniedReason,
@@ -49,6 +51,12 @@ export class UnithostComponent implements OnInit, OnDestroy {
   private iFrameItemplayer: HTMLIFrameElement | null = null;
   private subscriptions: { [tag: string ]: Subscription } = {};
   private destroyed=false;
+  private unitEntry=0;
+  private gotoCommandId:string|undefined;
+  private changedUnit=false;
+  private replayLoadingOnMount = false;
+  private ownsGoto?: () => boolean;
+  private refreshTimer?: () => boolean;
   private playerLease:NativePlayerLease|undefined;
   private initialization:ReturnType<typeof setTimeout>|undefined;
   clearCode: string = '';
@@ -58,6 +66,7 @@ export class UnithostComponent implements OnInit, OnDestroy {
   codeInputErrorText: string = '';
 
   private readonly fileServerUrl=inject(NATIVE_FILE_SERVER_URL);
+  private readonly router=inject(Router);
   constructor(public tcs: TestControllerService, private mds: MainDataService, private pageService: PageService,
               private apiService: VeronaAPIService,
 
@@ -71,8 +80,13 @@ export class UnithostComponent implements OnInit, OnDestroy {
       if(this.destroyed||!this.mds.http.isCurrent)return;
       this.subscriptions.postMessage = this.mds.postMessage$
         .subscribe(messageEvent => {void this.handleIncomingMessage(messageEvent);});
-      this.subscriptions.routing = merge(this.route.queryParamMap, this.route.params)
-        .subscribe((params: Params) => (params.u ? this.open(Number(<Params>params.u)) : this.reload()));
+      this.subscriptions.routing = merge(
+        this.route.queryParamMap.pipe(map(() => true)),
+        this.route.paramMap.pipe(map(() => false))
+      ).pipe(
+        map(queryReload => ({ snapshot: this.route.snapshot, queryReload })),
+        distinctUntilChanged((previous, current) => previous.snapshot === current.snapshot)
+      ).subscribe(({ snapshot, queryReload }) => this.open(Number(snapshot.paramMap.get('u')), queryReload));
       this.subscriptions.navigationDenial = this.tcs.navigationDenial$
         .subscribe(navigationDenial => this.handleNavigationDenial(navigationDenial));
       this.subscriptions.conditionsEvaluated = merge(
@@ -242,10 +256,27 @@ export class UnithostComponent implements OnInit, OnDestroy {
     }
   }
 
-  private handleUnitNavigationRequestedNotification(msgData: any): void {
-    // support Verona2 and Verona3 version
-    const target = msgData.target ? `#${msgData.target}` : msgData.targetRelative;
-    this.tcs.setUnitNavigationRequest(target);
+  private handleUnitNavigationRequestedNotification(msgData: unknown): void {
+    const notification = parseVeronaIncomingNotification(msgData);
+    if (notification?.type !== 'vopUnitNavigationRequestedNotification') return;
+
+    const aliases = this.tcs.unitAliasMap;
+    const request = resolveVeronaNavigationRequest(notification, Object.keys(aliases));
+    const current = this.tcs.currentUnitSequenceId;
+    if (request?.kind === 'relative') {
+      const target = this.tcs.getNavigationState(current).targets[request.target];
+      if (target && target !== current) {
+        void this.tcs.setUnitNavigationRequest(`#${request.target}`);
+        return;
+      }
+    } else if (request?.kind === 'absolute' && Object.hasOwn(aliases, request.unitKey)) {
+      const unit = this.tcs.units[aliases[request.unitKey]];
+      if (unit && unit.sequenceId !== current && !TestControllerService.unitIsInaccessible(unit)) {
+        void this.tcs.setUnitNavigationRequest(String(unit.sequenceId));
+        return;
+      }
+    }
+    this.handleNavigationDenial({sourceUnitSequenceId: current, reason: []});
   }
 
   private handleWindowFocusChangedNotification(msgData: any): void {
@@ -299,7 +330,7 @@ export class UnithostComponent implements OnInit, OnDestroy {
     reactions[runTimeErrorReactionMap[msg.code || 'runtime-error'] || 'raiseError'](msg.code || '', msg.message || '');
   }
 
-  private open(unitSequenceId: number): void {
+  private open(unitSequenceId: number, queryReload: boolean): void {
     if(this.destroyed||!this.mds.http.isCurrent)return;
     if(this.playerLease)this.apiService.channel.clear(this.playerLease);this.playerLease=undefined;
     while (this.iFrameHostElement.nativeElement.hasChildNodes()) {
@@ -307,13 +338,36 @@ export class UnithostComponent implements OnInit, OnDestroy {
     }
 
     this.pageService.updateValidPages([]);
+    const previous=this.tcs.currentUnit;
+    this.changedUnit=!!previous&&previous.sequenceId!==unitSequenceId;
+    // The first subscription can run after navigation has completed. Router
+    // info is scoped to that navigation and never restored from history.
+    const navigation=this.router.currentNavigation()??this.router.lastSuccessfulNavigation();
+    const entry = navigation?.extras.info as UnitEntryNavigation | undefined;
+    const isTarget = entry?.unitSequenceId === unitSequenceId;
+    this.gotoCommandId = isTarget ? entry.commandId : undefined;
+    const ownsGoto = isTarget ? entry.ownsGoto : undefined;
+    this.ownsGoto = ownsGoto;
+    this.refreshTimer = isTarget ? entry.refreshTimer : undefined;
+
+    // The legacy query reload can replay an outgoing participant Player before opening its destination.
+    const previousCanReplayLoading = this.tcs.currentUnitCanReplayLoading;
+    if (queryReload && previous && previousCanReplayLoading &&
+        (this.unitEntry === 0 || this.changedUnit) &&
+        ownsGoto?.() !== false && this.refreshTimer?.() !== false) {
+      this.reportPlayerLoading(previous);
+    }
+    // Reopening the same Unit on Resume keeps the previous entry's eligibility.
+    this.replayLoadingOnMount = !ownsGoto && (!previous || this.changedUnit || previousCanReplayLoading);
+    const unitEntry = ++this.unitEntry;
     this.tcs.currentUnitSequenceId = unitSequenceId;
 
-    if (!this.tcs.currentUnit) {
+    const unit = this.tcs.currentUnit;
+    if (!unit) {
       throw new Error(`No such unit: ${unitSequenceId}`);
     }
 
-    this.mds.appSubTitle$.next(this.tcs.currentUnit.label);
+    this.mds.appSubTitle$.next(unit.label);
 
     if (this.subscriptions.loading) {
       this.subscriptions.loading.unsubscribe();
@@ -333,14 +387,19 @@ export class UnithostComponent implements OnInit, OnDestroy {
       .subscribe({
         error: err => {
           settledSynchronously = true;
+          if (ownsGoto?.() === false) return;
           this.mds.appError = new AppError({
             label: `Unit konnte nicht geladen werden. ${err.info}`,
             description: (err.info) ? err.info : err,
-            type: 'network'
+            type: 'network',
+            stackedBackdrop: err instanceof AppError && err.stackedBackdrop
           });
         },
         complete: () => {
           settledSynchronously = true;
+          if (this.destroyed || this.unitEntry !== unitEntry || !this.mds.http.isCurrent ||
+              this.tcs.currentUnit !== unit || ownsGoto?.() === false) return;
+          if (isTarget && entry.acceptGoto?.(unit) === false) return;
           this.prepareUnit();
         }
       });
@@ -350,27 +409,40 @@ export class UnithostComponent implements OnInit, OnDestroy {
   }
 
   private prepareUnit(): void {
-    if (!this.tcs.currentUnit) {
+    const unit = this.tcs.currentUnit;
+    if (!unit) {
       throw new Error('Unit not loaded');
     }
     // This unit's resources finished loading (see open()'s combineLatest above) - reveal it.
     this.tcs.unitContentReady$.next(true);
 
-    this.tcs.addToTestStateBuffer('CURRENT_UNIT_ID', this.tcs.currentUnit.alias);
-    this.tcs.AddToUnitStateBuffer(
-      this.tcs.currentUnit.sequenceId,
-      [{ key: 'PLAYER', timeStamp: Date.now(), content: 'LOADING' }]
-    );
-    this.runUnit();
+    this.reportPlayerLoading(unit);
+    void this.runUnit();
   }
 
-  private runUnit(): void {
-    if (this.tcs.currentUnit && this.tcs.currentUnit.parent.locked) {
+  private reportPlayerLoading(unit: Unit): void {
+    this.tcs.addToTestStateBuffer('CURRENT_UNIT_ID', unit.alias);
+    this.tcs.AddToUnitStateBuffer(
+      unit.sequenceId,
+      [{ key: 'PLAYER', timeStamp: Date.now(), content: 'LOADING' }]
+    );
+  }
+
+  private async runUnit(): Promise<void> {
+    const unit = this.tcs.currentUnit;
+    const entry = this.unitEntry;
+    const ownsGoto = this.ownsGoto;
+    const refreshTimer = this.refreshTimer;
+    const ownsEntry = () => !this.destroyed && this.unitEntry === entry && this.mds.http.isCurrent &&
+      this.tcs.currentUnit === unit && ownsGoto?.() !== false && refreshTimer?.() !== false;
+    if (!unit || !ownsEntry()) return;
+
+    if (unit.parent.locked) {
       if (this.tcs.testMode.showCode) {
         this.messageService.showSnackbar(
           [
             'Das Freigabewort lautet ',
-            { emphasized: this.tcs.currentUnit.parent.locked?.through.restrictions.codeToEnter?.code ?? '' }
+            { emphasized: unit.parent.locked.through.restrictions.codeToEnter?.code ?? '' }
           ],
           'Schließen',
           0
@@ -379,24 +451,30 @@ export class UnithostComponent implements OnInit, OnDestroy {
       return;
     }
 
-    this.startTimerIfNecessary();
-    this.prepareIframe();
+    const timerId = unit.parent.timerId;
+    try{
+      if(timerId&&(timerId!==this.tcs.currentTimerId||refreshTimer)&&
+        !await this.tcs.startTimer(this.tcs.testlets[timerId],unit,this.changedUnit,ownsEntry,this.gotoCommandId))return;
+    }catch(error){
+      if(ownsEntry()){
+        this.mds.appError=new AppError({label:'Die Testzeit konnte nicht geladen werden.',description:String(error),type:'network'});
+      }
+      return;
+    }
+    if(!ownsEntry())return;
+    const playerHtml = await prepareNativePlayerHtml(this.tcs.getPlayer(unit.playerFileName));
+    if(!ownsEntry())return;
+    this.ownsGoto = undefined;
+    this.refreshTimer = undefined;
+    this.prepareIframe(playerHtml);
+    // A restored RUNNING state already represents this Player in the journal.
+    if (this.playerLease && this.replayLoadingOnMount && unit.state.PLAYER !== 'RUNNING') {
+      this.tcs.currentUnitCanReplayLoading = true;
+    }
     this.tcs.updateNavigationState();
   }
 
-  private startTimerIfNecessary(): void {
-    if (!this.tcs.currentUnit?.parent.timerId) {
-      return;
-    }
-    if (this.tcs.currentTimerId &&
-      (this.tcs.currentUnit.parent.timerId === this.tcs.currentTimerId)
-    ) {
-      return;
-    }
-    this.tcs.startTimer(this.tcs.testlets[this.tcs.currentUnit.parent.timerId]);
-  }
-
-  private prepareIframe(): void {
+  private prepareIframe(playerHtml: string): void {
     if (!this.tcs.currentUnit) {
       return;
     }
@@ -416,14 +494,7 @@ export class UnithostComponent implements OnInit, OnDestroy {
     this.iFrameHostElement.nativeElement.appendChild(this.iFrameItemplayer);
     const unit=this.tcs.currentUnit;
     this.playerLease=this.apiService.channel.bind(this.iFrameItemplayer,unit.alias,()=>!this.destroyed&&this.tcs.currentUnit===unit);
-    this.iFrameItemplayer.setAttribute('srcdoc', this.tcs.getPlayer(this.tcs.currentUnit.playerFileName));
-  }
-
-  private reload(): void {
-    if (!this.tcs.currentUnitSequenceId || !this.tcs.currentUnit) {
-      return;
-    }
-    this.open(this.tcs.currentUnitSequenceId);
+    this.iFrameItemplayer.setAttribute('srcdoc', playerHtml);
   }
 
   private getPlayerConfig(navigationState: NavigationState): VeronaPlayerConfig {
@@ -442,7 +513,10 @@ export class UnithostComponent implements OnInit, OnDestroy {
       unitTitle: this.tcs.currentUnit.label,
       unitId: this.tcs.currentUnit.alias,
       stateReportPolicy: 'eager', // for pre-verona-4-players which does not report by default
-      directDownloadUrl: `${resourceUri}file/${groupToken}/ws_${this.tcs.workspaceId}/Resource`,
+      directDownloadUrl: new URL(
+        `${resourceUri}file/${groupToken}/ws_${this.tcs.workspaceId}/Resource`,
+        window.location.origin
+      ).href,
       sharedParameters: this.tcs.sharedParameters
     };
     if (
@@ -482,7 +556,7 @@ export class UnithostComponent implements OnInit, OnDestroy {
     }
     if (this.isValidCode(code)) {
       this.tcs.clearCodeLock(this.tcs.currentUnit.parent.locked.through.id);
-      this.runUnit();
+      void this.runUnit();
     } else {
       this.codeInputErrorText =
         `Freigabewort '${code}' für '${this.tcs.currentUnit?.parent.locked?.through.label}' stimmt nicht.`;

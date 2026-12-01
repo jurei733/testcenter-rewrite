@@ -1,0 +1,135 @@
+<fieldset>
+  <legend>V06 Medienprobe</legend>
+  <button id="v06-video" type="button">Testvideo abspielen</button>
+  <video id="v06-output" width="96" height="72" playsinline muted></video>
+  <button id="v06-camera" type="button">Testkamera prüfen</button>
+  <button id="v06-microphone" type="button">Testmikrofon prüfen</button>
+  <output id="v06-results" aria-live="polite"></output>
+  <script>
+    (() => {
+      const byId = id => document.getElementById('v06-' + id);
+      const results = {};
+      Unit.dataPartsCollectors.v06Media = () => results;
+      document.addEventListener('vopStartCommand', ({detail}) => {
+        const saved = detail.unitState?.dataParts?.v06Media;
+        if (saved) Object.assign(results, JSON.parse(saved));
+        if (Object.keys(results).length) byId('results').textContent = JSON.stringify(results);
+      }, {once: true});
+      window.addEventListener('message', event => {
+        const request = event.data;
+        if (event.source !== window.parent || !event.origin.startsWith('https://') ||
+            request?.type !== 'tcSystemCheckGetState' || request.sessionId !== sessionId ||
+            typeof request.requestId !== 'string') return;
+        event.source.postMessage({
+          type: 'tcSystemCheckState', sessionId, requestId: request.requestId,
+          dataParts: Unit.getData(), unitStateDataType
+        }, event.origin);
+      });
+      const policyAllows = kind => (document.permissionsPolicy ?? document.featurePolicy)?.allowsFeature(kind) ?? null;
+      const milliseconds = ms => new Promise(resolve => setTimeout(resolve, ms));
+      const frames = async (video, count) => {
+        const canvas = document.createElement('canvas');
+        canvas.width = 96;
+        canvas.height = 72;
+        const ctx = canvas.getContext('2d', {willReadFrequently: true});
+        const sampled = [];
+        for (let index = 0; index < count; index++) {
+          await new Promise((resolve, reject) => {
+            const timeout = setTimeout(() => reject(new DOMException('Video frame did not arrive', 'TimeoutError')), 2300);
+            video.requestVideoFrameCallback(() => { clearTimeout(timeout); resolve(); });
+          });
+          ctx.drawImage(video, 0, 0, 96, 72);
+          const pixels = ctx.getImageData(0, 0, 96, 72).data;
+          let checksum = 2166136261;
+          for (let i = 0; i < pixels.length; i += 8) checksum = Math.imul(checksum ^ pixels[i], 16777619);
+          sampled.push(checksum >>> 0);
+        }
+        return {width: video.videoWidth, height: video.videoHeight, frames: count, distinctFrames: new Set(sampled).size};
+      };
+      const tests = {
+        async video() {
+          const canvas = document.createElement('canvas');
+          canvas.width = 96;
+          canvas.height = 72;
+          const ctx = canvas.getContext('2d');
+          const draw = (i) => { ctx.fillStyle = i % 2 ? '#16c5e8' : '#c12741'; ctx.fillRect(0, 0, 96, 72); };
+          draw(0);
+          const source = canvas.captureStream(20);
+          const recording = new MediaRecorder(source, {mimeType: 'video/webm;codecs=vp8'});
+          let i = 0;
+          const timer = setInterval(() => draw(++i), 50);
+          const payload = new Promise(resolve => recording.addEventListener('dataavailable', e => resolve(e.data), {once: true}));
+          recording.start();
+          await milliseconds(900);
+          recording.stop();
+          clearInterval(timer);
+          source.getTracks().forEach(track => track.stop());
+          const clip = await payload;
+          const video = byId('output');
+          const url = URL.createObjectURL(clip);
+          try {
+            video.src = url;
+            const finished = new Promise(resolve => video.addEventListener('ended', () => resolve(true), {once: true}));
+            await video.play();
+            const seen = await frames(video, 5);
+            return {...seen, bytes: clip.size, mimeType: clip.type, ended: await Promise.race([finished, milliseconds(2000).then(() => false)])};
+          } finally {
+            URL.revokeObjectURL(url);
+          }
+        },
+        async camera(stream) {
+          const video = document.createElement('video');
+          video.muted = true;
+          video.playsInline = true;
+          video.srcObject = stream;
+          await video.play();
+          try { return await frames(video, 5); }
+          finally { video.pause(); video.srcObject = null; }
+        },
+        async microphone(stream) {
+          const context = new AudioContext();
+          try {
+            await context.resume();
+            const analyser = context.createAnalyser();
+            analyser.fftSize = 2048;
+            context.createMediaStreamSource(stream).connect(analyser);
+            const buffer = new Float32Array(analyser.fftSize);
+            let peak = 0;
+            for (let i = 0; i < 15; i++) {
+              await milliseconds(50);
+              analyser.getFloatTimeDomainData(buffer);
+              for (const sample of buffer) peak = Math.max(peak, Math.abs(sample));
+            }
+            return {samplesPerWindow: buffer.length, windows: 15, peak: Number(peak.toFixed(5)), sampleRate: context.sampleRate};
+          } finally { await context.close(); }
+        }
+      };
+      for (const test of Object.keys(tests)) {
+        const button = byId(test);
+        button.addEventListener('click', async () => {
+          button.disabled = true;
+          let stream;
+          const capture = test !== 'video';
+          const base = capture ? {
+            apiAvailable: Boolean(navigator.mediaDevices?.getUserMedia),
+            policyAllows: policyAllows(test)
+          } : {};
+          try {
+            if (capture) {
+              stream = await navigator.mediaDevices.getUserMedia({video: test === 'camera', audio: test === 'microphone'});
+            }
+            const metrics = await tests[test](stream);
+            results[test] = {status: 'sampled', ...base, ...metrics};
+          } catch (error) {
+            results[test] = {status: 'error', ...base, name: error.name, message: error.message};
+          } finally {
+            stream?.getTracks().forEach(track => track.stop());
+            byId('results').textContent = JSON.stringify(results);
+            Message.send.vopStateChangedNotification();
+            button.disabled = false;
+          }
+        });
+      }
+    })();
+  </script>
+</fieldset>

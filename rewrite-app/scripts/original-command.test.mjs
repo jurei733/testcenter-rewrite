@@ -1,3 +1,4 @@
+import {workspaceFileMutationRollbackSql} from './original-workspace-migration-fixture.mjs';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {request as nodeRequest} from 'node:http';
@@ -29,10 +30,10 @@ for(const kind of kinds)test(`${kind}: real native command producer, queue and A
   if(url){pool=new Pool({connectionString:process.env.FIRST_SLICE_POSTGRES_URL});await pool.query(`CREATE SCHEMA "${schema}"`);created=true;}
   await open();const tenant=await services.platform.createTenant({tenantKey:'owned-'+randomUUID(),displayName:'Owned commands'}),workspace=await services.platform.createWorkspace({tenantKey:tenant.tenantKey,workspaceKey:'owned',displayName:'Owned commands'}),scope={tenantKey:tenant.tenantKey,workspaceKey:workspace.workspaceKey},ids={tenantId:tenant.tenantId,workspaceId:workspace.workspaceId};
   const upload=(fileName,sourceDocument,mediaType='application/xml')=>services.contentIntake.uploadWorkspaceFile({...scope,fileName,sourceDocument,mediaType});
-  await upload('player.html','<html><script type="application/ld+json">'+JSON.stringify({id:'owned-command-player',version:'1.2.3',specVersion:'6.0',metadataVersion:'2.0',type:'player',name:[{lang:'en',value:'Owned Player'}]})+'</script><main>Owned</main></html>','text/html');
+  await upload('player.html','<html><script type="application/ld+json">'+JSON.stringify({$schema:'https://raw.githubusercontent.com/verona-interfaces/metadata/master/verona-module-metadata.json',id:'owned-command-player',version:'1.2.3',specVersion:'6.0',metadataVersion:'2.0',type:'player',name:[{lang:'en',value:'Owned Player'}]})+'</script><main>Owned</main></html>','text/html');
   await upload('unit.xml',xml('Unit','<Metadata><Id>ORACLE.POW.UNIT</Id><Label>Owned Unit</Label></Metadata><Definition player="owned-command-player@1.2.3">Owned definition</Definition>'));
   await upload('booklet.xml',xml('Booklet','<Metadata><Id>ORACLE.POW.BOOK</Id><Label>  Current Booklet Ω\n  </Label></Metadata><Units><Unit id="ORACLE.POW.UNIT" label="Owned Unit"/></Units>'));
-  await services.workspaceAdminRead.importParticipantRoster({...scope,rosterText:xml('Testtakers','<Metadata/><Group id="ORACLE.COMMAND" label="Owned native commands">'+[one,two,'owned-command-canonical'].map(name=>`<Login name="${name}" pw="${password}" mode="${name==='owned-command-canonical'?'run-hot-return':'run-review'}"><Booklet codes="Shared">ORACLE.POW.BOOK</Booklet></Login>`).join('')+`<Login name="${monitorName}" pw="${password}" mode="monitor-group"/></Group><Group id="OTHER.COMMAND" label="Other group"><Login name="owned-other-command" pw="${password}" mode="run-review"><Booklet codes="Shared">ORACLE.POW.BOOK</Booklet></Login></Group>`)});
+  await services.workspaceAdminRead.importParticipantRoster({...scope,rosterText:xml('Testtakers','<Metadata/><Group id="ORACLE.COMMAND" label="Owned native commands">'+[[one,'run-review'],[two,'run-review'],['owned-command-canonical','run-hot-return'],['owned-command-trial','run-trial']].map(([name,mode])=>`<Login name="${name}" pw="${password}" mode="${mode}"><Booklet codes="Shared">ORACLE.POW.BOOK</Booklet></Login>`).join('')+`<Login name="${monitorName}" pw="${password}" mode="monitor-group"/></Group><Group id="OTHER.COMMAND" label="Other group"><Login name="owned-other-command" pw="${password}" mode="run-review"><Booklet codes="Shared">ORACLE.POW.BOOK</Booklet></Login></Group>`)});
   const authenticate=async name=>{const login=await services.originalAuthentication.login({name,password});return login.kind==='login'?{login,person:await services.originalAuthentication.person({loginToken:login.token,code:'Shared'})}:{person:login};};
   const owner=await authenticate(one),peer=await authenticate(two),foreign=await authenticate('owned-other-command'),monitor=await authenticate(monitorName);
   const create=(suffix,person=owner.person)=>services.originalTest.create({token:person.token,bookletName:'ORACLE.POW.BOOK#'+suffix});
@@ -45,7 +46,7 @@ for(const kind of kinds)test(`${kind}: real native command producer, queue and A
   if(kind==='sqlite'||kind==='postgres')await t.test('upgrade from actual previous schema is atomic and never backfills canonical commands into a native queue',async()=>{
    const before=await run();await close();const control=kind==='sqlite'?new DatabaseSync(file):new Pool({connectionString:url.toString()}),exec=async sql=>kind==='sqlite'?control.exec(sql):control.query(sql),version=kind==='sqlite'?78:72;
    const exists=async()=>kind==='sqlite'?Boolean(control.prepare("SELECT 1 FROM sqlite_master WHERE name='original_native_commands'").get()):Boolean((await control.query("SELECT 1 FROM information_schema.tables WHERE table_schema=current_schema() AND table_name='original_native_commands'")).rowCount);
-   try{await exec(`DROP TABLE IF EXISTS original_admin_numbers; DROP TABLE IF EXISTS original_admin_number_counter; DROP TABLE IF EXISTS original_native_reviews; DROP TABLE IF EXISTS original_native_review_counters; DROP TABLE IF EXISTS original_person_numbers; DROP TABLE IF EXISTS original_person_number_counter; DROP INDEX IF EXISTS original_person_number_parent_scope; DROP TABLE original_native_commands; DROP TABLE IF EXISTS original_native_command_counter; DELETE FROM schema_migrations WHERE version>=${version}`);
+   try{await exec(workspaceFileMutationRollbackSql + `DROP INDEX IF EXISTS original_workspace_content_type; ALTER TABLE workspaces DROP COLUMN original_content_type; DROP TABLE IF EXISTS original_application_assets; DROP TABLE IF EXISTS original_application_asset_counter; ALTER TABLE participant_roster_entries DROP COLUMN original_asset_assignment_layers_json; DROP TABLE IF EXISTS original_admin_numbers; DROP TABLE IF EXISTS original_admin_number_counter; DROP TABLE IF EXISTS original_native_reviews; DROP TABLE IF EXISTS original_native_review_counters; DROP TABLE IF EXISTS original_person_numbers; DROP TABLE IF EXISTS original_person_number_counter; DROP INDEX IF EXISTS original_person_number_parent_scope; DROP TABLE original_native_commands; DROP TABLE IF EXISTS original_native_command_counter; DELETE FROM schema_migrations WHERE version>=${version}`);
     await exec(kind==='sqlite'?`CREATE TRIGGER owned_native_queue_failure BEFORE INSERT ON schema_migrations WHEN NEW.version=${version} BEGIN SELECT RAISE(ABORT,'owned native queue failure'); END`:`CREATE FUNCTION owned_native_queue_failure() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'owned native queue failure'; END $$; CREATE TRIGGER owned_native_queue_failure BEFORE INSERT ON schema_migrations FOR EACH ROW WHEN (NEW.version=${version}) EXECUTE FUNCTION owned_native_queue_failure()`);
     await assert.rejects(open(),/owned native queue failure/);assert.equal(await exists(),false);
     await exec(kind==='sqlite'?'DROP TRIGGER owned_native_queue_failure':'DROP TRIGGER owned_native_queue_failure ON schema_migrations; DROP FUNCTION owned_native_queue_failure()');
@@ -181,6 +182,464 @@ for(const kind of kinds)test(`${kind}: real native command producer, queue and A
    const wire=await poll(target);assert.match(wire,/"id":9007199254740992,/);assert.match(wire,/"id":9007199254740993,/);assert.equal(wire.includes('"9007199254740993"'),false);
    const after=await poll(target,'{"lastCommandId":9007199254740992}');assert.match(after,/^\[\{"id":9007199254740993,/);assert.equal(await ack('9007199254740993',target),'OK');assert.equal(await ack('9007199254740993',target),'OK, was already marked as executed');
    await close();await open();assert.equal(await poll(target,'{"lastCommandId":9007199254740992}'),'[]');
+  });
+  await t.test('only scoped monitor acknowledgements can pause and reopen a server deadline',async()=>{
+   await upload('timed.xml',xml('Booklet','<Metadata><Id>ORACLE.POW.TIMED</Id><Label>Timed</Label></Metadata><Units><Testlet id="timed" label="Timed block"><Restrictions><TimeMax minutes="1" leave="forbidden"/></Restrictions><Unit id="ORACLE.POW.UNIT" label="Owned Unit"/></Testlet><Unit id="ORACLE.POW.UNIT" alias="OUTSIDE" label="Outside the timed block"/></Units>'));
+   const {person}=await authenticate('owned-command-canonical');
+   const testNumber=await services.originalTest.create({token:person.token,bookletName:'ORACLE.POW.TIMED'});
+   const scope=await current(testNumber,person);
+   let now=Date.now();
+   const clockService=()=>createFirstSliceServices({repository,now:()=>new Date(now).toISOString(),originalXmlSchemaValidator:validator,xmlSchemaProfile:'original-19'});
+   let timed=clockService();
+   const read={token:person.token,testNumber,nativeStateProtocol:'1'},unitAlias='ORACLE.POW.UNIT';
+   const enter=(action='enter')=>timed.originalTest.enterTimer({...read,body:{unitAlias,action}});
+   const writeController=async content=>{
+    const {nativeStateBase}=await timed.originalTest.read(read);
+    await timed.originalTest.patchState({token:person.token,testNumber,deliveryId:randomUUID(),
+     stateBase:nativeStateBase,patch:[{key:'CONTROLLER',content,timeStamp:now}]});
+   };
+   const control=async(keyword,args=[])=>{
+    await send({keyword,arguments:args,timestamp:Math.floor(now/1000),testIds:[Number(testNumber)]});
+    const [pending]=await repository.listOriginalCommands(scope,null);
+    assert.equal(pending.keyword,keyword);
+    const acknowledged=await timed.originalCommand.acknowledge({...read,commandNumber:pending.id});
+    assert.equal(acknowledged.reason,'OK');
+    return pending.id;
+   };
+   await timed.originalTest.read(read);
+   const initial=await enter();
+   assert.equal(initial.remainingMilliseconds,60000);
+   for(const action of ['interrupt','cancel']){
+    await assert.rejects(enter(action),error=>error.errorCode==='native_timer_exit_forbidden');
+    await assert.rejects(timed.originalTest.enterTimer({...read,body:{unitAlias,action,expectedExitPhase:initial.exitPhase}}),
+     error=>error.errorCode==='native_timer_exit_forbidden');
+   }
+
+   now=Date.parse(initial.startedAt)+5000;
+   const pauseId=await control('pause');
+   const paused=await enter();
+   assert.equal(paused.status,'paused');
+   const pauseTimestamp=(await run(testNumber,person)).originalResultState.nativeTestletTimers.timed.updatedAt;
+   assert.equal(paused.remainingMilliseconds,Date.parse(initial.expiresAt)-Date.parse(pauseTimestamp));
+   assert.ok(paused.remainingMilliseconds>=54990&&paused.remainingMilliseconds<=55000);
+   now+=30000;
+   await close();await open();timed=clockService();
+   assert.deepEqual(await enter(),paused);
+   await writeController('PAUSED');
+   assert.equal((await timed.originalTest.read(read)).nativeResumePending,undefined);
+   const resumeId=await control('resume');
+   await close();await open();timed=clockService();
+   const recovery=await timed.originalTest.read(read);
+   assert.equal(recovery.laststate.CONTROLLER,'PAUSED');
+   assert.equal(recovery.nativeResumePending,true);
+   assert.equal((await timed.originalTest.read({token:person.token,testNumber})).nativeResumePending,undefined);
+   await writeController('PAUSED');
+   assert.equal((await timed.originalTest.read(read)).nativeResumePending,undefined,
+    'A controller snapshot accepted after Resume takes precedence');
+   assert.equal((await timed.originalCommand.acknowledge({...read,commandNumber:resumeId})).reason,
+    'OK, was already marked as executed');
+   assert.equal((await timed.originalTest.read(read)).nativeResumePending,undefined);
+   await control('resume');
+   assert.equal((await timed.originalTest.read(read)).nativeResumePending,true);
+   const resumed=await enter();
+   await writeController('RUNNING');
+   assert.equal((await timed.originalTest.read(read)).nativeResumePending,undefined);
+   assert.equal(resumed.status,'running');
+   assert.equal(resumed.remainingMilliseconds,paused.remainingMilliseconds);
+   const repeated=await timed.originalCommand.acknowledge({...read,commandNumber:pauseId});
+   assert.equal(repeated.reason,'OK, was already marked as executed');
+   assert.equal((await enter()).expiresAt,resumed.expiresAt);
+
+   now=Date.parse(resumed.expiresAt)+1;
+   assert.equal((await enter('expire')).status,'expired');
+   await control('goto',['id',unitAlias,'| closed timeblock reopened - new remaining time 7']);
+   const reopened=await enter();
+   assert.equal(reopened.remainingMilliseconds,60000,'A monitor grant is capped at the authored minute');
+   now+=500;
+   assert.equal((await enter()).expiresAt,reopened.expiresAt);
+   assert.ok((await enter()).remainingMilliseconds<reopened.remainingMilliseconds);
+   await control('goto',['id','OUTSIDE','']);
+   const cancelled=await enter();
+   assert.equal(cancelled.status,'cancelled');
+   assert.equal(cancelled.remainingMilliseconds,0);
+  });
+  for(const [action,login,leave] of [['cancel','owned-command-canonical','allowed'],['interrupt','owned-command-trial','forbidden']]){
+   await t.test(`a delayed ${action} leaves the reopened timer phase unchanged`,async()=>{
+    const bookletName='ORACLE.POW.PHASE.'+action.toUpperCase(),unitAlias='TIMED';
+    await upload('phase-'+action+'.xml',xml('Booklet',`<Metadata><Id>${bookletName}</Id><Label>Timer phase</Label></Metadata><Units><Testlet id="phase" label="Timed block"><Restrictions><TimeMax minutes="1" leave="${leave}"/></Restrictions><Unit id="ORACLE.POW.UNIT" alias="${unitAlias}" label="Timed Unit"/></Testlet></Units>`));
+    const {person}=await authenticate(login);
+    const testNumber=await services.originalTest.create({token:person.token,bookletName});
+    const read={token:person.token,testNumber,nativeStateProtocol:'1'};
+    const scope=await current(testNumber,person);
+    let now=Date.now(),sampled=0;
+    const clockService=()=>createFirstSliceServices({repository,now:()=>new Date(sampled=Math.max(now,sampled+1)).toISOString(),originalXmlSchemaValidator:validator,xmlSchemaProfile:'original-19'});
+    let timed=clockService();
+    const timer=(body={action:'enter'},token=person.token)=>timed.originalTest.enterTimer({token,testNumber,body:{unitAlias,...body}});
+    const leaveRequest=clock=>({action,...(clock.exitPhase===undefined?{}:{expectedExitPhase:clock.exitPhase})});
+    const control=async(keyword,args=[])=>{
+     await send({keyword,arguments:args,timestamp:Math.floor(now/1000),testIds:[Number(testNumber)]});
+     const [pending]=await repository.listOriginalCommands(scope,null);
+     assert.equal((await timed.originalCommand.acknowledge({...read,commandNumber:pending.id})).reason,'OK');
+    };
+    const goto=()=>control('goto',['id',unitAlias,'| closed timeblock reopened - new remaining time 1']);
+    const snapshot=()=>run(testNumber,person);
+    const assertUnchanged=async(request)=>{
+     const before=await snapshot();
+     const persisted=before.originalResultState.nativeTestletTimers.phase;
+     const result=await timer(request);
+     const after=await snapshot();
+     assert.deepEqual(after.originalResultState.nativeTestletTimers,before.originalResultState.nativeTestletTimers,
+      new Date(now).toISOString()+' must preserve the complete timer inventory');
+     assert.deepEqual(after,before);
+     assert.equal(result.status,'running');
+     assert.equal(result.startedAt,persisted.startedAt);
+     assert.equal(result.expiresAt,persisted.expiresAt);
+     assert.equal(result.remainingMilliseconds,Date.parse(persisted.expiresAt)-sampled);
+     assert.equal(result.exitSuperseded,true);
+     t.diagnostic(JSON.stringify({action,unchanged:true,startedAt:persisted.startedAt,expiresAt:persisted.expiresAt,
+      storedRemainingSeconds:persisted.remainingSeconds,remainingMilliseconds:result.remainingMilliseconds}));
+    };
+    await timed.originalTest.read(read);
+    const initial=await timer();
+    const delayed=leaveRequest(initial);
+    now=Date.parse(initial.expiresAt)+1;
+    assert.equal((await timer({action:'expire'})).status,'expired');
+    await goto();
+    const reopened=await timer();
+    assert.equal(reopened.expiresAt,new Date(Date.parse(reopened.startedAt)+60000).toISOString());
+    now=Date.parse(reopened.startedAt)+750;
+    await close();await open();timed=clockService();
+    await assertUnchanged(delayed);
+    assert.notEqual(reopened.exitPhase,initial.exitPhase);
+
+    const fresh=leaveRequest(reopened);
+    await assert.rejects(timer(fresh,peer.person.token),error=>error.statusCode===403);
+    const exited=await timer(fresh);
+    const stopped=(await snapshot()).originalResultState.nativeTestletTimers.phase;
+    assert.equal(exited.status,action==='cancel'?'cancelled':'paused');
+    assert.equal(stopped.status,exited.status);
+    assert.equal(exited.expiresAt,null);
+    assert.equal(stopped.expiresAt,null);
+    assert.equal(exited.remainingMilliseconds,action==='cancel'?0:Date.parse(reopened.expiresAt)-Date.parse(stopped.updatedAt));
+    assert.equal(stopped.remainingSeconds,exited.remainingMilliseconds/1000);
+    assert.equal(stopped.pausedFromExpiresAt,action==='cancel'?undefined:reopened.expiresAt);
+    t.diagnostic(JSON.stringify({action,applied:true,status:stopped.status,expiresAt:stopped.expiresAt,remainingSeconds:stopped.remainingSeconds}));
+
+    await (action==='cancel'?goto():control('resume'));
+    const restored=await timer();
+    if(action==='interrupt')assert.equal(restored.startedAt,reopened.startedAt);
+    assert.notEqual(restored.exitPhase,reopened.exitPhase);
+    await assertUnchanged(fresh);
+    if(action==='cancel'){
+     const saved=await snapshot();
+     const {exitPhase:_,...legacyTimer}=saved.originalResultState.nativeTestletTimers.phase;
+     await repository.mutateParticipantRun(saved,({testRun})=>({
+      testRun,originalNativeTestletTimers:{phase:legacyTimer},testLogs:[],activityEvents:[]
+     }));
+     const legacyRun=await snapshot(),legacyClock=await timer();
+     assert.match(legacyClock.exitPhase,/^[a-f0-9]{64}$/);
+     assert.equal((await timer()).exitPhase,legacyClock.exitPhase);
+     assert.deepEqual(await snapshot(),legacyRun);
+     assert.equal((await timer(leaveRequest(legacyClock))).status,exited.status);
+    }else{
+     assert.equal((await timer({action})).status,exited.status,'Older clients can still perform an authorized exit');
+    }
+   });
+  }
+  await t.test('an accepted native Resume can finish after reopening an untimed Test',async()=>{
+   const {person}=await authenticate('owned-command-canonical');
+   const testNumber=await create('untimed:resume-recovery',person);
+   const read={token:person.token,testNumber,nativeStateProtocol:'1'};
+   const scope=()=>current(testNumber,person);
+   const project=async(content)=>{
+    const {nativeStateBase}=await services.originalTest.read(read);
+    await services.originalTest.patchState({...read,stateBase:nativeStateBase,deliveryId:randomUUID(),
+     patch:[{key:'CONTROLLER',content,timeStamp:Date.now()}]});
+   };
+   const sendControl=keyword=>send({keyword,arguments:[],timestamp:clock+949,testIds:[Number(testNumber)]});
+   const acknowledge=command=>services.originalCommand.acknowledge({...read,commandNumber:command.id});
+   await project('PAUSED');
+   await sendControl('resume');
+   await sendControl('pause');
+   const [earlierResume,laterPause]=await repository.listOriginalCommands(await scope(),null);
+   assert.equal(earlierResume.keyword,'resume');
+   assert.equal(laterPause.keyword,'pause');
+   assert.equal((await acknowledge(laterPause)).reason,'OK');
+   assert.equal((await acknowledge(earlierResume)).reason,'OK');
+   assert.equal((await services.originalTest.read(read)).nativeResumePending,undefined);
+   assert.equal((await run(testNumber,person)).originalResultState.nativeTestletTimers,undefined);
+
+   await sendControl('resume');
+   const [resume]=await repository.listOriginalCommands(await scope(),null);
+   assert.equal((await acknowledge(resume)).reason,'OK');
+   await close();await open();
+   const recovered=await services.originalTest.read(read);
+   assert.equal(recovered.laststate.CONTROLLER,'PAUSED');
+   assert.equal(recovered.nativeResumePending,true);
+   assert.equal((await services.originalTest.read({token:person.token,testNumber})).nativeResumePending,undefined);
+   assert.equal(await services.originalCommand.pending({token:person.token,testNumber}),'[]');
+   await project('RUNNING');
+   assert.equal((await services.originalTest.read(read)).nativeResumePending,undefined);
+   await project('PAUSED');
+   assert.equal((await acknowledge(resume)).reason,'OK, was already marked as executed');
+   assert.equal((await services.originalTest.read(read)).nativeResumePending,undefined);
+  });
+  await t.test('an accepted native jump can finish after reopening an untimed Test',async()=>{
+   await upload('jump-recovery.xml',xml('Booklet','<Metadata><Id>ORACLE.POW.GOTO</Id><Label>Jump recovery</Label></Metadata><Units>'+
+    '<Unit id="ORACLE.POW.UNIT" alias="START" label="Start"/><Unit id="ORACLE.POW.UNIT" alias="NEXT" label="Next"/></Units>'));
+   const {person}=await authenticate('owned-command-canonical');
+   const testNumber=await services.originalTest.create({token:person.token,bookletName:'ORACLE.POW.GOTO'});
+   const read={token:person.token,testNumber,nativeStateProtocol:'1'};
+   const project=async(state)=>{
+    const {nativeStateBase}=await services.originalTest.read(read);
+    await services.originalTest.patchState({...read,stateBase:nativeStateBase,deliveryId:randomUUID(),
+     patch:Object.entries(state).map(([key,content])=>({key,content,timeStamp:Date.now()}))});
+   };
+   const command=async(keyword,args=[])=>{
+    await send({keyword,arguments:args,timestamp:clock+950,testIds:[Number(testNumber)]});
+    const [pending]=await repository.listOriginalCommands(await current(testNumber,person),null);
+    const acknowledgement=await services.originalCommand.acknowledge({...read,commandNumber:pending.id});
+    assert.equal(acknowledgement.reason,'OK');
+    return pending.id;
+   };
+   await project({CONTROLLER:'PAUSED',CURRENT_UNIT_ID:'START'});
+   const jump=await command('goto',['id','next','']);
+   await close();await open();
+   const recovered=await services.originalTest.read(read);
+   assert.deepEqual(recovered.nativeGotoPending,{unitAlias:'NEXT'});
+   assert.equal(recovered.laststate.CURRENT_UNIT_ID,'START');
+   assert.equal(recovered.laststate.CONTROLLER,'PAUSED');
+   assert.equal((await services.originalTest.read({token:person.token,testNumber})).nativeGotoPending,undefined);
+   assert.equal(await services.originalCommand.pending({token:person.token,testNumber}),'[]');
+   await project({CONTROLLER:'RUNNING'});
+   assert.deepEqual((await services.originalTest.read(read)).nativeGotoPending,{unitAlias:'NEXT'});
+   await project({CURRENT_UNIT_ID:'NEXT'});
+   assert.equal((await services.originalTest.read(read)).nativeGotoPending,undefined);
+   assert.equal((await services.originalCommand.acknowledge({...read,commandNumber:jump})).reason,'OK, was already marked as executed');
+   assert.equal((await services.originalTest.read(read)).nativeGotoPending,undefined);
+   await command('goto',['id','START','']);
+   assert.deepEqual((await services.originalTest.read(read)).nativeGotoPending,{unitAlias:'START'});
+   await command('pause');
+   assert.equal((await services.originalTest.read(read)).nativeGotoPending,undefined);
+   await command('goto',['id','REMOVED','']);
+   assert.equal((await services.originalTest.read(read)).nativeGotoPending,undefined);
+  });
+  await t.test('a jump from Pause parks the old balance until the monitor jumps back to it',async()=>{
+   const block=(id,minutes)=>`<Testlet id="${id}" label="${id}"><Restrictions><TimeMax minutes="${minutes}" leave="forbidden"/></Restrictions><Unit id="ORACLE.POW.UNIT" alias="${id}" label="Owned Unit"/></Testlet>`;
+   await upload('parked-timers.xml',xml('Booklet','<Metadata><Id>ORACLE.POW.PARKED</Id><Label>Parked timers</Label></Metadata><Units>'+block('ALPHA',2)+block('BRAVO',1.5)+'</Units>'));
+   const {person}=await authenticate('owned-command-canonical');
+   const testNumber=await services.originalTest.create({token:person.token,bookletName:'ORACLE.POW.PARKED'});
+   const read={token:person.token,testNumber,nativeStateProtocol:'1'};
+   let now=Date.now();
+   const clockService=()=>createFirstSliceServices({repository,now:()=>new Date(now).toISOString(),originalXmlSchemaValidator:validator,xmlSchemaProfile:'original-19'});
+   let timed=clockService();
+   const enter=(unitAlias,gotoCommandId,pausedDisplay)=>timed.originalTest.enterTimer({...read,body:{unitAlias,action:'enter',gotoCommandId,pausedDisplay}});
+   const control=async(keyword,args=[])=>{
+    await send({keyword,arguments:args,timestamp:Math.floor(now/1000),testIds:[Number(testNumber)]});
+    const [pending]=await repository.listOriginalCommands(await current(testNumber,person),null);
+    assert.equal((await timed.originalCommand.acknowledge({...read,commandNumber:pending.id})).reason,'OK');
+    return pending.id;
+   };
+   const goto=(alias,description='')=>control('goto',['id',alias,description]);
+   const clocks=async()=>(await run(testNumber,person)).originalResultState.nativeTestletTimers;
+   await timed.originalTest.read(read);
+   const alpha=await enter('ALPHA');
+   now+=10000;
+   await control('pause');
+   const alphaPaused=await enter('ALPHA');
+   assert.equal(alphaPaused.status,'paused');
+   await goto('BRAVO');
+   assert.equal((await clocks()).ALPHA.parkedByGoto,true);
+   assert.deepEqual(await enter('ALPHA'),alphaPaused);
+   const bravo=await enter('BRAVO');
+   assert.equal(bravo.remainingMilliseconds,90000);
+   now+=12000;
+   await control('pause');
+   const bravoPaused=await enter('BRAVO');
+   const jumpBack=await goto('ALPHA','| closed timeblock reopened - new remaining time 1');
+   await close();await open();timed=clockService();
+   const alphaResumed=await enter('ALPHA',jumpBack,{startedAt:alpha.startedAt,expiresAt:bravo.expiresAt,displayedSeconds:1});
+   assert.equal(alphaResumed.status,'running');
+   assert.equal(alphaResumed.startedAt,alpha.startedAt);
+   assert.equal(alphaResumed.remainingMilliseconds,alphaPaused.remainingMilliseconds);
+   assert.equal(alphaResumed.displayCeilingSeconds,undefined);
+   assert.equal((await clocks()).ALPHA.parkedByGoto,undefined);
+   assert.equal((await clocks()).BRAVO.parkedByGoto,true);
+   assert.deepEqual(await enter('BRAVO'),bravoPaused);
+   assert.equal((await timed.originalCommand.acknowledge({...read,commandNumber:jumpBack})).reason,'OK, was already marked as executed');
+   assert.equal((await enter('ALPHA')).expiresAt,alphaResumed.expiresAt);
+   await goto('BRAVO');
+   assert.equal((await enter('BRAVO')).remainingMilliseconds,bravoPaused.remainingMilliseconds);
+   assert.equal((await clocks()).ALPHA.status,'cancelled');
+   await control('terminate');
+   assert.equal((await clocks()).BRAVO.status,'cancelled');
+
+   // Reopen Alpha, park it, then accept both jumps before executing the earlier one.
+   await goto('ALPHA','| closed timeblock reopened - new remaining time 1');
+   const reopened=await enter('ALPHA');
+   now+=1000;
+   await control('pause');
+   const parked=await enter('ALPHA');
+   await goto('BRAVO','| closed timeblock reopened - new remaining time 1');
+   await enter('BRAVO');
+   const earlier=await goto('ALPHA');
+   const newer=await goto('BRAVO','| closed timeblock reopened - new remaining time 1');
+   assert.ok(BigInt(earlier)<BigInt(newer));
+   await close();await open();timed=clockService();
+   assert.equal((await enter('BRAVO',newer)).status,'running');
+   assert.equal((await enter('ALPHA',jumpBack)).status,'paused','Previously executed entry grants cannot be replayed');
+   assert.equal((await enter('ALPHA',newer)).status,'paused','A different destination has no grant');
+   const resumedDisplay={startedAt:reopened.startedAt,expiresAt:reopened.expiresAt,displayedSeconds:Math.ceil(parked.remainingMilliseconds/1000)-1};
+   const late=await enter('ALPHA',earlier,resumedDisplay);
+   assert.equal(late.startedAt,reopened.startedAt);
+   assert.equal(late.remainingMilliseconds,parked.remainingMilliseconds);
+   assert.equal(late.status,'running');
+   assert.equal(late.displayCeilingSeconds,resumedDisplay.displayedSeconds);
+   const clocksAfterLate=await clocks();
+   assert.equal(Date.parse(late.expiresAt),Date.parse(clocksAfterLate.ALPHA.updatedAt)+parked.remainingMilliseconds);
+   assert.equal(clocksAfterLate.BRAVO.status,'cancelled');
+   assert.equal((await run(testNumber,person)).originalResultState.nativeTimerControl.commandId,newer);
+   assert.equal((await timed.originalCommand.acknowledge({...read,commandNumber:earlier})).reason,'OK, was already marked as executed');
+   await close();await open();timed=clockService();
+   for(const clock of [await enter('ALPHA'),await enter('ALPHA',earlier,{...resumedDisplay,displayedSeconds:0})]){
+    assert.equal(clock.status,'running');
+    assert.equal(clock.startedAt,late.startedAt);
+    assert.equal(clock.expiresAt,late.expiresAt);
+    assert.equal(clock.displayCeilingSeconds,late.displayCeilingSeconds);
+   }
+   await control('pause');
+   assert.equal((await clocks()).ALPHA.displayCeilingSeconds,undefined);
+   await goto('BRAVO','| closed timeblock reopened - new remaining time 1');
+   await enter('BRAVO');
+   assert.equal((await enter('ALPHA',earlier)).status,'paused');
+   const withheld=await goto('ALPHA');
+   await goto('BRAVO','| closed timeblock reopened - new remaining time 1');
+   await enter('BRAVO');
+   await control('pause');
+   assert.equal((await enter('ALPHA',withheld)).status,'paused');
+   assert.equal((await clocks()).ALPHA.pendingGotoEntries,undefined);
+   await control('resume');
+   assert.equal((await enter('ALPHA',withheld)).status,'paused');
+   const beforeTerminate=await goto('ALPHA');
+   await goto('BRAVO');
+   await control('terminate');
+   assert.equal((await enter('ALPHA',beforeTerminate,resumedDisplay)).status,'cancelled');
+  });
+  await t.test('server expiry restores only the first accessible parked successor and survives a restart',async()=>{
+   const unit=alias=>`<Unit id="ORACLE.POW.UNIT" alias="${alias}" label="${alias}"/>`;
+   const block=id=>`<Testlet id="${id}" label="${id}"><Restrictions><TimeMax minutes="2" leave="forbidden"/></Restrictions>${unit(id)}</Testlet>`;
+   await upload('parked-successor.xml',xml('Booklet','<Metadata><Id>ORACLE.POW.SUCCESSOR</Id><Label>Parked successors</Label></Metadata><Units>'+block('ALPHA')+unit('GAP')+block('BRAVO')+block('CHARLIE')+'</Units>'));
+   const {person}=await authenticate('owned-command-canonical');
+   for(const invalidated of [false,true]){
+    const testNumber=await services.originalTest.create({token:person.token,bookletName:'ORACLE.POW.SUCCESSOR#scenario:'+String(invalidated)});
+    const read={token:person.token,testNumber,nativeStateProtocol:'1'};
+    let now=Date.now();
+    const clockService=()=>createFirstSliceServices({repository,now:()=>new Date(now).toISOString(),originalXmlSchemaValidator:validator,xmlSchemaProfile:'original-19'});
+    let timed=clockService();
+    const timer=(unitAlias,action='enter')=>timed.originalTest.enterTimer({...read,body:{unitAlias,action}});
+    const control=async(keyword,args=[])=>{
+     await send({keyword,arguments:args,timestamp:Math.floor(now/1000),testIds:[Number(testNumber)]});
+     const [pending]=await repository.listOriginalCommands(await current(testNumber,person),null);
+     assert.equal((await timed.originalCommand.acknowledge({...read,commandNumber:pending.id})).reason,'OK');
+     return pending.id;
+    };
+    const clocks=async()=>(await run(testNumber,person)).originalResultState.nativeTestletTimers;
+    const project=async(state)=>{
+     const {nativeStateBase}=await timed.originalTest.read(read);
+     await timed.originalTest.patchState({...read,deliveryId:randomUUID(),stateBase:nativeStateBase,
+      patch:Object.entries(state).map(([key,content])=>({key,content,timeStamp:now}))});
+    };
+    await timed.originalTest.read(read);
+    await timer('ALPHA');
+    for(const alias of ['CHARLIE','BRAVO','ALPHA']){
+     now+=5000;
+     await control('pause');
+     await control('goto',['id',alias,'']);
+     await timer(alias);
+    }
+    await project({CONTROLLER:'RUNNING',CURRENT_UNIT_ID:'ALPHA',UNITS_LOCKED_AFTER_LEAVING:'[2]'});
+    const bravoPaused=await timer('BRAVO');
+    assert.equal(bravoPaused.status,'paused');
+    const active=await timer('ALPHA','expire');
+    assert.equal(active.status,'running');
+    assert.equal((await clocks()).ALPHA.expirySuccessor,undefined);
+    now=Date.parse(active.expiresAt)+1;
+    assert.equal((await timer('ALPHA','expire')).status,'expired');
+    assert.equal((await clocks()).ALPHA.expirySuccessor.unitAlias,'BRAVO','The saved locked position is skipped');
+    assert.equal((await timer('CHARLIE')).status,'paused');
+    if(invalidated){
+     await control('pause');
+     await control('resume');
+     assert.deepEqual(await timer('BRAVO'),bravoPaused,'New Monitor commands invalidate the previous transition');
+    }else{
+     await close();await open();timed=clockService();
+     await project({CURRENT_UNIT_ID:'BRAVO',UNITS_LOCKED_AFTER_LEAVING:'[2,3]'});
+     assert.deepEqual(await timer('BRAVO'),bravoPaused,'The destination must still be accessible');
+     await project({UNITS_LOCKED_AFTER_LEAVING:'[2]'});
+     const resumed=await timer('BRAVO');
+     assert.equal(resumed.status,'running');
+     assert.equal(resumed.remainingMilliseconds,bravoPaused.remainingMilliseconds);
+     assert.equal(resumed.startedAt,bravoPaused.startedAt);
+     assert.equal((await clocks()).ALPHA.expirySuccessor,undefined);
+     assert.equal((await timer('BRAVO')).expiresAt,resumed.expiresAt);
+     assert.equal((await timer('CHARLIE')).status,'paused');
+    }
+   }
+  });
+  await t.test('a monitor can reopen an inherited deadline only at the commanded destination',async()=>{
+   const unit=alias=>`<Unit id="ORACLE.POW.UNIT" alias="${alias}" label="${alias}"/>`;
+   await upload('nested-timer.xml',xml('Booklet',
+    '<Metadata><Id>ORACLE.POW.NESTED</Id><Label>Nested timing</Label></Metadata><Units>'+
+    '<Testlet id="outer" label="Outer"><Restrictions><TimeMax minutes="2" leave="forbidden"/></Restrictions>'+
+    '<Testlet id="inner-a" label="A"><Restrictions><TimeMax minutes="0.5"/></Restrictions>'+unit('A')+'</Testlet>'+
+    '<Testlet id="inner-b" label="B">'+unit('B')+'</Testlet></Testlet>'+unit('OUTSIDE')+'</Units>'));
+   const {person}=await authenticate('owned-command-canonical');
+   const testNumber=await services.originalTest.create({token:person.token,bookletName:'ORACLE.POW.NESTED'});
+   const read={token:person.token,testNumber,nativeStateProtocol:'1'},scope=await current(testNumber,person);
+   let now=Date.now();
+   const clockService=()=>createFirstSliceServices({
+    repository,now:()=>new Date(now).toISOString(),originalXmlSchemaValidator:validator,xmlSchemaProfile:'original-19'
+   });
+   let timed=clockService();
+   const enter=(unitAlias,action='enter')=>timed.originalTest.enterTimer({...read,body:{unitAlias,action}});
+   const goto=async(alias,description)=>{
+    await send({keyword:'goto',arguments:['id',alias,description],timestamp:Math.floor(now/1000),testIds:[Number(testNumber)]});
+    const [pending]=await repository.listOriginalCommands(scope,null);
+    assert.equal(pending.keyword,'goto');
+    const result=await timed.originalCommand.acknowledge({...read,commandNumber:pending.id});
+    assert.equal(result.reason,'OK');
+    return pending.id;
+   };
+   await timed.originalTest.read(read);
+   const first=await enter('A');
+   assert.equal(first.testletKey,'outer');
+   assert.equal(first.remainingMilliseconds,120000);
+   now=Date.parse(first.startedAt)+5000;
+   await goto('B','| closed timeblock reopened - new remaining time 1');
+   assert.equal((await enter('B')).expiresAt,first.expiresAt,'A running inherited clock keeps its deadline');
+   now=Date.parse(first.expiresAt)+1;
+   assert.equal((await enter('B')).status,'expired','A jump issued while the clock was running cannot reopen it later');
+
+   const reopenId=await goto('B','');
+   assert.equal((await enter('A')).status,'expired','Only the selected alias can consume the monitor command');
+   await close();await open();timed=clockService();
+   const reopened=await enter('B');
+   assert.equal(reopened.remainingMilliseconds,120000);
+   assert.notEqual(reopened.startedAt,first.startedAt);
+   assert.equal((await enter('A')).expiresAt,reopened.expiresAt);
+   now=Date.parse(reopened.expiresAt)+1;
+   assert.equal((await enter('B','expire')).status,'expired');
+   const duplicate=await timed.originalCommand.acknowledge({...read,commandNumber:reopenId});
+   assert.equal(duplicate.reason,'OK, was already marked as executed');
+   assert.equal((await enter('B')).status,'expired','A consumed monitor command cannot start another clock');
+   const secondId=await goto('A','| closed timeblock reopened - new remaining time 1.5');
+   assert.notEqual(secondId,reopenId);
+   const restarted=await enter('A');
+   assert.equal(restarted.testletKey,'outer');
+   assert.equal(restarted.remainingMilliseconds,120000);
+   now+=5000;
+   await goto('OUTSIDE','');
+   assert.equal((await enter('B')).status,'cancelled');
   });
   await t.test('deleting only the commander retains recipient commands and clears its private creator reference',async()=>{
    const group='ORACLE.RETIRED.COMMANDER',now=new Date().toISOString();await repository.getOrCreateOriginalParticipantGroup({...ids,groupKey:group,groupLabel:'Retired commander',createdAt:now});

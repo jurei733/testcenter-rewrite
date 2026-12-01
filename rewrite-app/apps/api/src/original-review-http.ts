@@ -53,7 +53,11 @@ export async function handleOriginalReviewHttp(input:{request:IncomingMessage;pa
     input.raw(method==='PUT'?201:200,'','text/html; charset=UTF-8');
   }catch(caught){
     if(input.propagateError?.(caught))throw caught;
-    if(caught instanceof FirstSliceError)error(caught.statusCode,caught.message,caught.errorCode);
+    if(caught instanceof FirstSliceError){
+      // Original RequireToken reports 403 for a supplied invalid or retired token.
+      const status=caught.errorCode==='original_session_invalid'?403:caught.statusCode;
+      error(status,caught.message,caught.errorCode);
+    }
     else error(500,'Internal error.','internal_error');
   }
   return true;

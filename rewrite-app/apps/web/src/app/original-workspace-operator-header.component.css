@@ -1,0 +1,49 @@
+:host { display: contents; }
+
+mat-toolbar.mat-toolbar-single-row {
+  --workspace-toolbar-height: var(--mat-toolbar-standard-height, 64px);
+  display: grid;
+  grid-template-columns: minmax(max-content, 1fr) minmax(0, max-content) minmax(max-content, 1fr);
+  column-gap: 8px;
+  align-items: center;
+  flex: 0 0 auto;
+  height: auto;
+  min-height: var(--workspace-toolbar-height);
+  padding: 8px 24px;
+  background: var(--secondary);
+  color: white;
+}
+
+@media (max-width: 599px) {
+  mat-toolbar.mat-toolbar-single-row {
+    --workspace-toolbar-height: var(--mat-toolbar-mobile-height, 56px);
+  }
+
+  #originalWorkspaceFileHeader .center h1 {
+    font-size: 18px;
+    line-height: 24px;
+  }
+}
+
+.side { display: flex; align-items: center; }
+.center h1 {
+  margin: 0;
+  font: 400 22px/28px 'Nunito Sans';
+  letter-spacing: normal;
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.logo { justify-content: flex-end; }
+.logo a { height: calc(var(--workspace-toolbar-height) - 16px); }
+.logo img {
+  display: block;
+  width: auto;
+  height: 100%;
+  max-width: 25vw;
+  object-fit: contain;
+  object-position: right center;
+}
+
+.account-button { background:white; color:var(--secondary); border-radius:12px; font-family:revert; font-weight:revert; }

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
-import {randomUUID} from 'node:crypto';
+import {randomUUID,createHash} from 'node:crypto';
+import {readFileSync} from 'node:fs';
 import {mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
@@ -8,6 +9,7 @@ import {pathToFileURL} from 'node:url';
 import {Pool} from 'pg';
 import test from 'node:test';
 import {raceWithSmokeDeadline} from './smoke-deadline.mjs';
+import {workspaceZip} from './workspace-zip-fixture.mjs';
 import {createFirstSliceServices} from '@testcenter-rewrite-app/application';
 import {createInMemoryFirstSliceRepository} from '@testcenter-rewrite-app/memory-store';
 
@@ -69,7 +71,7 @@ test('a first-upload reservation rejects a changed workspace without orphan file
 });
 
 const kinds=['memory','file','sqlite',...(process.env.FIRST_SLICE_STORE==='postgres'?['postgres']:[])];
-for(const kind of kinds)test(kind+': complete protected file catalog preserves bytes, metadata, read-only scope and immutable history',async()=>{
+for(const kind of kinds)test(kind+': complete protected file catalog preserves bytes, metadata, read-only scope and immutable history',async t=>{
   const folder=await mkdtemp(join(tmpdir(),'owned-file-catalog-'));
   const schema='owned_catalog_'+randomUUID().replaceAll('-','');
   let pool,server;
@@ -140,9 +142,9 @@ for(const kind of kinds)test(kind+': complete protected file catalog preserves b
     const download=await fetch(base+scope+'/source-packages/'+created[2].sourcePackageId+'/download',{
       headers:{authorization:'Bearer '+token}});
     assert.equal(download.status,200);assert.deepEqual(Buffer.from(await download.arrayBuffer()),unit);
-    const user=async(name,role,accessMode)=>{
+    const user=async(name,role,accessMode,workspaceKey='owned-files')=>{
       await api('/api/v1/admin/users',{username:name,password:'Owned-file-password-9!',roleAssignments:[{
-        role,tenantKey:'demo-tenant',workspaceKey:'owned-files',...(accessMode?{accessMode}:{})
+        role,tenantKey:'demo-tenant',workspaceKey,...(accessMode?{accessMode}:{})
       }]},'POST',201);
       let session=(await api('/api/v1/admin/auth/sign-in',{username:name,password:'Owned-file-password-9!'})).sessionToken;
       await api('/api/v1/admin/auth/password',{password:'Changed-file-password-9!'},'POST',200,session);
@@ -153,6 +155,302 @@ for(const kind of kinds)test(kind+': complete protected file catalog preserves b
     await api('/api/v1/tenants/demo-tenant/workspaces/demo-workspace/files',undefined,'GET',403,readOnly);
     const monitor=await user('owned-catalog-monitor','study_monitor');
     await api(scope+'/files',undefined,'GET',403,monitor);
+    await t.test('native numeric files, dependency requests and downloads stay inside the workspace grant',async()=>{
+      const requestOriginal=async(path,status,{method='GET',actor=readOnly,body,header='AuthToken'}={})=>{
+        const response=await fetch(base+path,{method,headers:{
+          ...(actor?{[header]:header==='Authorization'?'Bearer '+actor:actor}:{}),
+          ...(body===undefined?{}:{'Content-Type':'application/json'})
+        },...(body===undefined?{}:{body:JSON.stringify(body)})});
+        if(response.status!==status)assert.equal(response.status,status,method+' '+path+' '+await response.text());
+        assert.equal(response.headers.get('cache-control'),'private, no-store');
+        return response;
+      };
+      const original=async(path,status,options)=>{
+        const response=await requestOriginal(path,status,options);
+        return status===200 ? response.json() : response.text();
+      };
+      const {workspaceId} = await original(scope+'/original-administration',200);
+      const workspace='/workspace/'+workspaceId;
+      const files=await original(workspace+'/files',200);
+      assert.deepEqual(Object.values(files).flat().map(row=>row.name).sort(),fixtures.map(([name])=>name).sort());
+      assert.ok(Object.values(files).flat().every(row=>row.dependencies.length===0));
+      assert.equal(files.Testtakers[0].info.testtakers,1);
+      assert.equal(files.Unit[0].size,unit.length);
+      assert.equal(files.Unit[0].id,'UNIT');
+      assert.equal(files.Unit[0].info.label,'  Aufgabe Ω  ');
+      assert.equal(files.Unit[0].modificationTime,Math.floor(Date.parse(find('unit.xml').uploadedAt)/1000));
+      assert.ok(files.Resource.some(row=>row.info.veronaVersion==='6.0'&&row.info.veronaModuleType==='player'));
+      const graph=await original(workspace+'/files-dependencies',200,{
+        method:'POST',body:{body:['booklet.xml',null,'booklet.xml','unknown.xml']}
+      });
+      assert.deepEqual(Object.keys(graph),['Booklet']);
+      assert.deepEqual(graph.Booklet[0].dependencies,[
+        {object_name:'unit.xml',relationship_type:'containsUnit'},
+        {object_name:'custom-player.html',relationship_type:'usesPlayer'}
+      ]);
+      for(const payload of [JSON.stringify(files),JSON.stringify(graph)]){
+        for(const secret of ['private-user','private-password','private-state','private-unit-body','private-player-body','sourcePackageId','sourceDocument']){
+          assert.ok(!payload.includes(secret),secret);
+        }
+      }
+      await original(workspace+'/files',401,{actor:null});
+      await original(workspace+'/files',401,{header:'Authorization'});
+      await original(workspace+'/files',403,{actor:'invalid-owned-admin-token'});
+      await original(workspace+'/files',404,{actor:monitor});
+      await original(workspace+'/files',403,{method:'DELETE',body:{f:['Unit/unit.xml']}});
+      await original(workspace+'/files',405,{method:'PUT'});
+      await original(workspace+'/files-dependencies',400,{method:'POST',body:{}});
+      await original(workspace+'/files-dependencies',400,{method:'POST',body:{body:'booklet.xml'}});
+      await api('/api/v1/tenants/demo-tenant/workspaces',{workspaceKey:'owned-empty-files',displayName:'Empty fixture'},'POST',201);
+      const second=await user('owned-empty-reader','workspace_admin','read_only','owned-empty-files');
+      const locator=await original('/api/v1/tenants/demo-tenant/workspaces/owned-empty-files/original-administration',200,{actor:second});
+      const empty='/workspace/'+locator.workspaceId;
+      assert.deepEqual(await original(empty+'/files',200,{actor:second}),[]);
+      assert.deepEqual(await original(empty+'/files-dependencies',200,{method:'POST',actor:second,body:{body:[null]}}),[]);
+      await original(empty+'/files',404);
+      await original(workspace+'/files-dependencies',404,{method:'POST',actor:second,body:{body:['booklet.xml']}});
+      const unitPath=workspace+'/file/Unit/unit.xml';
+      const unitDownload=await requestOriginal(unitPath,200);
+      assert.equal(unitDownload.headers.get('content-type'),'text/xml');
+      assert.equal(unitDownload.headers.get('content-length'),String(unit.length));
+      assert.match(unitDownload.headers.get('content-disposition'),/^attachment;.*filename="unit\.xml"/);
+      assert.deepEqual(Buffer.from(await unitDownload.arrayBuffer()),unit);
+      const binaryDownload=await requestOriginal(workspace+'/file/Resource/image.bin',200);
+      assert.equal(binaryDownload.headers.get('content-type'),'application/octet-stream');
+      assert.deepEqual(Buffer.from(await binaryDownload.arrayBuffer()),Buffer.from([0,255,254,0]));
+      await original(unitPath,401,{actor:null});
+      await original(unitPath,404,{actor:second});
+      await original(unitPath,405,{method:'DELETE'});
+      await original(workspace+'/file/Booklet/unit.xml',404);
+      await original(workspace+'/file/Unit/%2Funit.xml',404);
+      await original(workspace+'/file/Unit/%5Cunit.xml',404);
+      await original(workspace+'/file/Unit/unit.xml%00',404);
+      assert.deepEqual(await api(scope+'/source-packages?limit=500'),before);
+      assert.deepEqual(await api(scope+'/activity-events?limit=500'),activity);
+    });
+    await t.test('native mixed deletion preserves dependencies and reports Original paths',async()=>{
+      const workspaceKey='owned-file-deletion';
+      await api('/api/v1/tenants/demo-tenant/workspaces',{workspaceKey,displayName:'Owned deletion'},'POST',201);
+      const scoped='/api/v1/tenants/demo-tenant/workspaces/'+workspaceKey;
+      const writer=await user('owned-file-writer','workspace_admin','read_write',workspaceKey);
+      const sources=[];
+      for(const [fileName,mediaType,sourceDocument] of [
+        ['writer-player.html','text/html',player],
+        ['writer-unit.xml','application/xml',xml('Unit','WRITER-UNIT','<Definition player="catalog-player@1.2.9">owned</Definition>')],
+        ['writer-booklet.xml','application/xml',xml('Booklet','WRITER-BOOKLET','<Units><Unit id="WRITER-UNIT"/></Units>')],
+        ['writer-binary.bin','application/octet-stream','data:application/octet-stream;base64,AP/+AA==']
+      ]){
+        sources.push((await api(scoped+'/source-packages',{fileName,mediaType,sourceDocument},'POST',201)).sourcePackage);
+      }
+      const context=await fetch(base+scoped+'/original-administration',{headers:{AuthToken:writer}});
+      assert.equal(context.status,200);
+      const workspace='/workspace/'+(await context.json()).workspaceId;
+      const remove=async(body,status=207,actor=writer,header='AuthToken')=>{
+        const response=await fetch(base+workspace+'/files',{method:'DELETE',headers:{
+          'Content-Type':'application/json',
+          ...(actor?{[header]:header==='Authorization'?'Bearer '+actor:actor}:{})
+        },body:JSON.stringify(body)});
+        if(response.status!==status)assert.equal(response.status,status,await response.text());
+        assert.equal(response.headers.get('cache-control'),'private, no-store');
+        return status===207?response.json():response.text();
+      };
+      const selected=['Unit/writer-unit.xml','Resource/writer-binary.bin','not-a-path','Resource/../writer-player.html','Resource/absent'];
+      await remove({f:selected},401,null);
+      await remove({f:selected},401,writer,'Authorization');
+      await remove({f:selected},404,readOnly);
+      await remove({f:selected},404,token);
+      await remove({},400);
+      await remove({f:['Resource/writer-binary.bin',null]},400);
+      assert.equal((await api(scoped+'/files')).totalCount,4);
+      assert.deepEqual(await remove({f:selected}),{
+        deleted:['Resource/writer-binary.bin'],did_not_exist:['Resource/absent'],not_allowed:['Resource/../writer-player.html'],
+        was_used:['Unit/writer-unit.xml'],incorrect_path:['not-a-path'],error:[]
+      });
+      const chain=['Resource/writer-player.html','Unit/writer-unit.xml','Booklet/writer-booklet.xml'];
+      assert.deepEqual(await remove({f:chain}),{
+        deleted:chain,did_not_exist:[],not_allowed:[],was_used:[],incorrect_path:[],error:[]
+      });
+      assert.equal((await api(scoped+'/files')).totalCount,0);
+      assert.deepEqual((await remove({f:chain})).did_not_exist,chain);
+      const removed=await api(scoped+'/activity-events?limit=500&eventType=source_package_deleted');
+      const deletedRows=removed.items.map(item=>item.activityEvent);
+      assert.ok(deletedRows.every(row=>row.eventType==='source_package_deleted'));
+      assert.deepEqual(deletedRows.map(row=>row.subjectId).sort(),sources.map(row=>row.sourcePackageId).sort());
+      assert.equal((await api(scope+'/files')).totalCount,6);
+    });
+    await t.test('native multipart uploads validate in dependency order and keep exact bytes',async t=>{
+      const workspaceKey='owned-native-upload';
+      await api('/api/v1/tenants/demo-tenant/workspaces',{workspaceKey,displayName:'Owned native upload'},'POST',201);
+      const scoped='/api/v1/tenants/demo-tenant/workspaces/'+workspaceKey;
+      const writer=await user('owned-upload-writer','workspace_admin','read_write',workspaceKey);
+      const reader=await user('owned-upload-reader','workspace_admin','read_only',workspaceKey);
+      const context=await fetch(base+scoped+'/original-administration',{headers:{AuthToken:writer}});
+      assert.equal(context.status,200);
+      const workspace='/workspace/'+(await context.json()).workspaceId;
+      const send=async(rows,status,actor=writer,header='AuthToken')=>{
+        const form=new FormData();
+        for(const [fileName,bytes,alias='fileforvo[]'] of rows){
+          form.append(alias,new Blob([bytes],{type:'application/octet-stream'}),fileName);
+        }
+        form.append('ws','workspace');
+        const response=await fetch(base+workspace+'/file',{method:'POST',headers:{
+          ...(actor?{[header]:header==='Authorization'?'Bearer '+actor:actor}:{})
+        },body:form});
+        if(response.status!==status)assert.equal(response.status,status,await response.text());
+        assert.equal(response.headers.get('cache-control'),'private, no-store');
+        return status===201||status===207?response.json():response.text();
+      };
+      const raw=Buffer.from([0,255,254,0,13,10,0]);
+      const good=[['raw.bin',raw]];
+      await send(good,401,null);
+      await send(good,401,writer,'Authorization');
+      await send(good,403,reader);
+      await send(good,404,readOnly);
+      await send(good,404,token);
+      await send([],403,reader);
+      const empty=await fetch(base+workspace+'/file',{method:'POST',headers:{AuthToken:writer}});
+      assert.equal(empty.status,400);
+      assert.equal(await empty.text(),'No Upload File.');
+      assert.equal(await send([],413),'Request size exceeds the maximum for post data!');
+      assert.equal(await send([['bad.bin',raw,'other']],400),'No Upload File in fileforvo');
+      await send([['not-a-zip.zip',raw],...good],400);
+      assert.equal((await api(scoped+'/files')).totalCount,0);
+      const beforeMalformed=await api(scoped+'/files');
+      const malformedWithInvalidByte=Buffer.concat([
+        Buffer.from('<Unit><Metadata><Id>BROKEN'),Buffer.from([0xff]),Buffer.from('</Id></Unit>')
+      ]);
+      const malformed=await send([
+        ['malformed.xml','<Unit><Metadata><Id>BROKEN</Id></Unit>'],
+        ['recoverable.xml','<Unit><Metadata><Id>BROKEN</Id></Metadata><Definition type=legacy/><BaseVariables><Variable type="attachment"/></BaseVariables></Unit>'],
+        ['invalid-bytes.xml',malformedWithInvalidByte]
+      ],207);
+      assert.deepEqual(Object.keys(malformed),['malformed.xml','recoverable.xml','invalid-bytes.xml']);
+      for(const [name,reason] of [['malformed.xml',/Opening and ending tag mismatch: "Metadata" != "Unit"/],
+        ['recoverable.xml',/attribute "legacy" missed quot/]]){
+        assert.deepEqual(Object.keys(malformed[name]),['error']);
+        assert.equal(malformed[name].error.length,1);
+        assert.match(malformed[name].error[0],reason);
+      }
+      assert.deepEqual(Object.keys(malformed['invalid-bytes.xml']),['error']);
+      const encodingAndSyntax=malformed['invalid-bytes.xml'].error;
+      assert.equal(encodingAndSyntax.length,2);
+      assert.match(encodingAndSyntax[0],/invalid byte sequence for XML encoding 'UTF-8'/);
+      assert.match(encodingAndSyntax[1],/Opening and ending tag mismatch: "Metadata" != "Unit"/);
+      assert.deepEqual(await api(scoped+'/files'),beforeMalformed);
+      const mixed=await send([
+        ['booklet.xml',fixtures[1][1]],['unit.xml',unit],['custom-player.html',player],...good,
+        ['invalid.xml','<unknown/>'],['../outside.bin',raw]
+      ],207);
+      assert.deepEqual(Object.keys(mixed),['custom-player.html','raw.bin','../outside.bin','unit.xml','booklet.xml','invalid.xml']);
+      assert.ok(mixed['invalid.xml'].error.length);
+      assert.ok(mixed['../outside.bin'].error.length);
+      for(const name of ['custom-player.html','raw.bin','unit.xml','booklet.xml'])assert.ok(!mixed[name].error,name);
+      assert.equal((await api(scoped+'/files')).totalCount,4);
+      const download=async(type,name,actor=writer)=>{
+        const response=await fetch(base+workspace+'/file/'+type+'/'+name,{headers:{AuthToken:actor}});
+        assert.equal(response.status,200);return Buffer.from(await response.arrayBuffer());
+      };
+      assert.deepEqual(await download('Resource','raw.bin'),raw);
+      assert.deepEqual(await download('Unit','unit.xml'),unit);
+      const releases=await api(scoped+'/content-releases?limit=500');
+      assert.ok(releases.items.length>0,'The accepted Booklet produces a runtime from the earlier batch members.');
+      const paths=await api(scoped+'/files');
+      const old=paths.items.find(row=>row.fileName==='Resource/raw.bin').sourcePackageId;
+      assert.ok((await send([['raw.bin','earlier'],['raw.bin','later']],201))['raw.bin'].warning.some(x=>x.includes('overwritten')));
+      assert.equal((await download('Resource','raw.bin')).toString(),'later');
+      const historical=await fetch(base+scoped+'/source-packages/'+old+'/download',{headers:{Authorization:'Bearer '+token}});
+      assert.equal(historical.status,200);assert.deepEqual(Buffer.from(await historical.arrayBuffer()),raw);
+      assert.deepEqual(await send([['single.bin',raw,'fileforvo']],201),{'single.bin':{warning:['Resource is never used']}});
+      const sourceFixture=resolve('test-fixtures/original-testcenter/source-workspace-results/native-resource-catalog-http');
+      const archiveInput=JSON.parse(readFileSync(join(sourceFixture,'inputs.json'))).find(row=>row.label==='current-translation');
+      const archive=Buffer.from(readFileSync(join(sourceFixture,archiveInput.label+'.zip.base64'),'utf8').trim(),'base64');
+      assert.equal(createHash('sha256').update(archive).digest('hex'),archiveInput.archiveSha256);
+      const original=JSON.parse(readFileSync(join(sourceFixture,'observations.json'))).rows.find(row=>row.label===archiveInput.label);
+      assert.deepEqual(await send([[archiveInput.name,archive]],201),original.value);
+
+      await t.test('same-basename ZIP Units keep one overwrite warning on the current catalog revision',async()=>{
+        const fileName='bestand.xml';
+        const unitId='ZIP.UNIT';
+        const unitRevision=(label,id=unitId)=>Buffer.from(xml('Unit',id,
+          '<Definition player="catalog-player@1.2.9">owned</Definition>',`<Label>${label}</Label>`));
+        const catalogUnits=async()=>{
+          const response=await fetch(base+workspace+'/files',{headers:{AuthToken:reader}});
+          assert.equal(response.status,200);
+          assert.equal(response.headers.get('cache-control'),'private, no-store');
+          return (await response.json()).Unit.filter(row=>row.name===fileName);
+        };
+        const hoverWarnings=async()=>{
+          const catalog=await api(scoped+'/files',undefined,'GET',200,reader);
+          const unit=catalog.items.find(row=>row.fileName==='Unit/'+fileName);
+          return unit?.validationDiagnostics?.filter(row=>row.severity==='warning').map(row=>row.message)??[];
+        };
+        const first=['z-alpha/'+fileName,unitRevision('Alpha')];
+        const second=['a-beta/'+fileName,unitRevision('Beta')];
+        const seed=unitRevision('Initial');
+        assert.deepEqual(await send([[fileName,seed]],201),{[fileName]:{warning:['Unit is never used']}});
+        assert.deepEqual((await catalogUnits()).map(row=>row.report.warning),[[]]);
+        assert.deepEqual(await hoverWarnings(),[]);
+        assert.deepEqual(await download('Unit',fileName,reader),seed);
+
+        const actualReports=[],expectedReports=[];
+        const overwritten='File of name `'+fileName+'` did already exist and was overwritten.';
+        for(const [zipName,members,activeLabel] of [['first.zip',[first,second],'Beta'],['reverse.zip',[second,first],'Alpha']]){
+          const upload=[[zipName,workspaceZip(members,{deflate:true})]];
+          await send(upload,403,reader);
+          actualReports.push(await send(upload,201));
+          expectedReports.push(Object.fromEntries(members.map(([path],index)=>[
+            zipName+'_Extract/'+path,{warning:index===0?[overwritten]:['Unit is never used',overwritten]}
+          ])));
+
+          const events=await api(scoped+'/activity-events?limit=500&eventType=source_package_replaced');
+          const replacements=events.items.map(row=>row.activityEvent.details).filter(row=>row.archiveFileName===zipName);
+          assert.deepEqual(replacements.map(row=>row.archiveEntryName).sort(),members.map(([path])=>path).sort());
+          for(const [path,bytes] of members){
+            const id=replacements.find(row=>row.archiveEntryName===path).replacementSourcePackageId;
+            const saved=await fetch(base+scoped+'/source-packages/'+id+'/download',{headers:{Authorization:'Bearer '+token}});
+            assert.equal(saved.status,200);
+            assert.deepEqual(Buffer.from(await saved.arrayBuffer()),bytes);
+          }
+          assert.deepEqual(await download('Unit',fileName),members[1][1]);
+          assert.deepEqual(await download('Unit',fileName,reader),members[1][1]);
+
+          const current=await catalogUnits();
+          assert.deepEqual(current.map(row=>[row.id,row.info.label,row.report.warning]),[[unitId,activeLabel,[overwritten]]]);
+          assert.deepEqual(await hoverWarnings(),[overwritten]);
+          if(zipName==='first.zip'){
+            assert.deepEqual(await send(upload,201),actualReports.at(-1));
+            assert.deepEqual(await catalogUnits(),current);
+            assert.deepEqual(await hoverWarnings(),[overwritten]);
+            assert.deepEqual(await download('Unit',fileName,reader),members[1][1]);
+          }
+        }
+        assert.deepEqual(actualReports,expectedReports);
+
+        const otherId='ZIP.OTHER';
+        const otherBytes=unitRevision('Other',otherId);
+        const otherPath='new/'+fileName;
+        const otherUpload=[['other.zip',workspaceZip([[otherPath,otherBytes]],{deflate:true})]];
+        const current=await catalogUnits();
+        const otherReportPath='other.zip_Extract/'+otherPath;
+        const rejected=(await send(otherUpload,207))[otherReportPath];
+        assert.match(rejected.error[0],/new file's ID .* differs from old one/);
+        assert.deepEqual(rejected.warning,['Unit is never used']);
+        assert.deepEqual(await catalogUnits(),current);
+        assert.deepEqual(await hoverWarnings(),[overwritten]);
+        assert.deepEqual(await download('Unit',fileName,reader),first[1]);
+
+        const path='Unit/'+fileName;
+        const deleted=await fetch(base+workspace+'/files',{method:'DELETE',
+          headers:{AuthToken:writer,'Content-Type':'application/json'},body:JSON.stringify({f:[path]})});
+        assert.equal(deleted.status,207);
+        assert.deepEqual((await deleted.json()).deleted,[path]);
+        assert.deepEqual(await catalogUnits(),[]);
+        assert.deepEqual(await send(otherUpload,201),{[otherReportPath]:{warning:['Unit is never used']}});
+        assert.deepEqual((await catalogUnits()).map(row=>[row.id,row.info.label,row.report.warning]),[[otherId,'Other',[]]]);
+        assert.deepEqual(await hoverWarnings(),[]);
+        assert.deepEqual(await download('Unit',fileName,reader),otherBytes);
+      });
+    });
     const replacement=await api(scope+'/source-packages/'+created[1].sourcePackageId+'/replacements',{
       fileName:'booklet.xml',mediaType:'application/xml',
       sourceDocument:xml('Booklet','BOOKLET','<Units><Unit id="UNIT"/></Units>','<Label>Geändert Ω</Label>')
@@ -427,6 +725,69 @@ for(const kind of kinds)test(kind+': complete protected file catalog preserves b
     assert.deepEqual(await api(reportScope+'/activity-events?limit=500'),reportEvents);
     assert.equal((await api(reportScope+'/import-jobs?limit=500')).items.length,0);
     assert.equal((await api(reportScope+'/content-releases?limit=500')).items.length,0);
+
+    for(const fixture of ['native-resource-catalog-http','native-resource-encoding-http','native-resource-translation-http','native-resource-version-fallback-http']){
+      const fixtureRoot=resolve('test-fixtures/original-testcenter/source-workspace-results',fixture);
+      const load=name=>readFileSync(join(fixtureRoot,name));
+      const manifest=JSON.parse(load('manifest.json'));
+      assert.equal(manifest.sourceCommit,'eedae41840cbe90e5547c0211da818bdf620f5aa');
+      assert.equal(manifest.sourceRuntimeFilesVerifiedBeforeAndAfter,137);
+      assert.equal(manifest.composerPackages,19);
+      assert.equal(manifest.xmlSchemaValidation,true);assert.equal(manifest.allowTestMode,false);
+      for(const [name,sha]of Object.entries(manifest.files))assert.equal(createHash('sha256').update(load(name)).digest('hex'),sha,name);
+      const inputs=JSON.parse(load('inputs.json')),observations=JSON.parse(load('observations.json'));
+      for(const input of inputs)await t.test(fixture+': '+input.label,async()=>{
+        const key='metadata-'+input.label;
+        await api('/api/v1/tenants/demo-tenant/workspaces',{workspaceKey:key,displayName:key},'POST',201);
+        const caseScope='/api/v1/tenants/demo-tenant/workspaces/'+key;
+        const observed=observations.rows.find(row=>row.label===input.label);
+        const expectedFiles=observations.rows.find(row=>row.label===input.label+'-files').value;
+        const archive=Buffer.from(load(input.label+'.zip.base64').toString().trim(),'base64');
+        assert.equal(archive.length,input.archiveBytes);
+        assert.equal(createHash('sha256').update(archive).digest('hex'),input.archiveSha256);
+        if(observed.status===500){
+          // Source crashes on a numeric typed module field, without installing
+          // a file. Reject the same bytes explicitly before reserving state.
+          assert.deepEqual(expectedFiles,[]);
+          const entry=input.entries[0];
+          const routes=['source-packages','activity-events','import-jobs','content-releases'];
+          const before=await Promise.all(routes.map(route=>api(caseScope+'/'+route+'?limit=500')));
+          const rejected=await api(caseScope+'/files',{fileName:entry.name,mediaType:'text/html',
+            sourceDocument:'data:text/html;base64,'+entry.base64},'POST',400);
+          assert.equal(rejected.error,'workspace_file_validation_failed');
+          assert.equal((await api(caseScope+'/files')).totalCount,0);
+          assert.deepEqual(await Promise.all(routes.map(route=>api(caseScope+'/'+route+'?limit=500'))),before,
+            'Rejected metadata must not create sources, activity events, jobs or releases.');
+          return;
+        }
+        assert.equal(observed.status,201);
+        const uploaded=await api(caseScope+'/files',{fileName:input.name,mediaType:'application/zip',
+          sourceDocument:'data:application/zip;base64,'+archive.toString('base64')},'POST',201);
+        assert.equal(uploaded.sourcePackage,null);
+        assert.equal(uploaded.archiveReport.importedCount,1);assert.equal(uploaded.archiveReport.rejectedCount,0);
+        const originalReport=Object.values(observed.value)[0];
+        assert.deepEqual(uploaded.archiveReport.entries[0].validationReport,originalReport);
+        const catalog=await api(caseScope+'/files');assert.equal(catalog.totalCount,1);
+        const file=catalog.items[0],expected=expectedFiles.Resource[0];
+        assert.deepEqual(file.metadata,{identifier:expected.id,label:expected.info.label,description:expected.info.description,
+          participantCount:null,veronaVersion:expected.info.veronaVersion??null,moduleVersion:expected.info.version??null});
+        for(const level of ['info','warning']){
+          const notices=file.validationDiagnostics?.filter(row=>row.severity===level).map(row=>row.message)??[];
+          const originalNotices=expected.report[level]??[];
+          // Public metadata never echoes an arbitrary unsupported schema.
+          const safeNotices=originalNotices.map(message=>message.startsWith('Wrong metadata-schema: ')?'Die Metadaten verwenden kein unterstütztes Schema.':message);
+          assert.deepEqual(notices,safeNotices,level);
+        }
+        const raw=JSON.stringify(catalog);
+        for(const privateField of ['sourceBytes','sourceText','sourceDocument','base64','owned-schema-marker','owned-schema-object-marker'])
+          assert.ok(!raw.includes(privateField),privateField);
+        const downloaded=await fetch(base+caseScope+'/source-packages/'+file.sourcePackageId+'/download',{headers:{authorization:'Bearer '+token}});
+        assert.equal(downloaded.status,200);
+        assert.deepEqual(Buffer.from(await downloaded.arrayBuffer()),Buffer.from(input.entries[0].base64,'base64'));
+        await api(caseScope+'/files',undefined,'GET',401,null);
+        await api(caseScope+'/files',undefined,'GET',403,readOnly);
+      });
+    }
 
     if(kind==='memory'){
       for(let i=0;i<1001;i++)await api(scope+'/source-packages',{

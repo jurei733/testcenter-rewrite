@@ -9,3 +9,11 @@ export type OriginalGroupResult = {
   numUnitsAvg: number;
   lastChange: number;
 };
+
+export type WorkspaceResultGroupsView = {
+  includesCanonical: boolean;
+  items: OriginalGroupResult[];
+};
+
+/** The JSON selection limit complements the server's request body size limit. */
+export const MAX_SELECTED_RESULT_GROUPS = 5_000;

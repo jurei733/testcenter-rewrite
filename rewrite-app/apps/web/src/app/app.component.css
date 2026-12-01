@@ -292,3 +292,21 @@
     flex-direction: column;
   }
 }
+
+.page.original-operator-starter-page {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  max-width: none;
+  height: 100dvh;
+  padding: 0;
+  overflow: hidden;
+  background: var(--mat-sys-surface);
+}
+
+.original-operator-starter-page > .home-stage {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}

@@ -40,19 +40,37 @@ async function open(context,username='owned-results-writer',view='results'){
  page.on('request',r=>{const path=new URL(r.url()).pathname;if(/^\/workspace\//.test(path))wire.push({path,method:r.method(),native:!!r.headers().authtoken,canonical:!!r.headers().authorization});});
  await page.goto(base+'/app/ops?ui=original',{waitUntil:'domcontentloaded'});
  await page.locator('#adminUsername').fill(username);await page.locator('#adminPassword').fill(password);await page.locator('#adminSignInButton').click();
- await page.locator('#adminSignOutButton').waitFor();
+ await page.waitForURL(url=>url.pathname==='/app/operator-start');
  await page.goto(base+'/app/workspace?ui=original',{waitUntil:'domcontentloaded'});
  await page.locator('#tenantKey').fill(scope.tenantKey);await page.locator('#tenantKey').dispatchEvent('change');
  await page.locator('#workspaceKey').fill(scope.workspaceKey);await page.locator('#workspaceKey').dispatchEvent('change');
  await page.locator('[data-view-nav="content"]').click();await page.locator('#originalWorkspaceFiles[aria-busy="false"]').waitFor();
  await tab(view==='tests'?'Tests löschen':'Ergebnisse/Antworten');return page;
 }
+async function cancelDeletion(trigger,confirmLabel,message){
+ await trigger.and(page.locator(':enabled')).press('Enter');
+ await waitForMaterialDialog(page);
+ const dialog=page.getByRole('dialog');
+ await page.waitForFunction(()=>document.activeElement===document.querySelector('mat-dialog-container'));
+ assert.deepEqual(await dialog.locator('mat-dialog-actions button').allTextContents(),[confirmLabel,'Abbrechen']);
+ assert.ok(await dialog.locator('mat-dialog-actions button').evaluateAll(buttons=>buttons.every(button=>button.classList.contains('mat-mdc-outlined-button'))));
+ await dialog.getByText(message,{exact:true}).waitFor();
+ await page.keyboard.press('Escape');
+ await dialog.waitFor({state:'detached'});
+ assert.ok(await trigger.evaluate(button=>button===document.activeElement));
+}
 const selectGroup=async(label)=>{await page.locator('#originalWorkspaceResults mat-row').filter({hasText:label}).locator('input[type=checkbox]').check();await page.locator('[data-cy="download-responses"]:enabled').waitFor();};
+async function assertResultsIconSpacing(target,expectedMargin){
+ const icons=target.locator('#originalWorkspaceResults button[data-cy] mat-icon');
+ await icons.first().waitFor();
+ const margins=await icons.evaluateAll(elements=>elements.map(icon=>getComputedStyle(icon).marginRight));
+ assert.deepEqual(margins,Array(5).fill(expectedMargin));
+}
 try{
  await services.platform.createTenant({tenantKey:scope.tenantKey,displayName:'Owned results'});
  const workspace=await services.platform.createWorkspace({...scope,displayName:'Eigene Ergebnisse Ω'});
  const upload=(fileName,sourceDocument,mediaType='application/xml')=>services.contentIntake.uploadWorkspaceFile({...scope,fileName,sourceDocument,mediaType});
- await upload('player.html','<html><script type="application/ld+json">'+JSON.stringify({id:'owned-results-player',version:'1.0.0',specVersion:'6.0',metadataVersion:'2.0',type:'player',name:[{lang:'de',value:'Owned Player'}]})+'</script></html>','text/html');
+ await upload('player.html','<html><script type="application/ld+json">'+JSON.stringify({$schema:'https://raw.githubusercontent.com/verona-interfaces/metadata/master/verona-module-metadata.json',id:'owned-results-player',version:'1.0.0',specVersion:'6.0',metadataVersion:'2.0',type:'player',name:[{lang:'de',value:'Owned Player'}]})+'</script></html>','text/html');
  await upload('unit.xml',xml('Unit','<Metadata><Id>OWNED.RESULT.UNIT</Id><Label>Owned result Unit</Label></Metadata><Definition player="owned-results-player@1.0.0">Owned</Definition>'));
  for(const id of ['A','B','C'])await upload(id+'.xml',xml('Booklet','<Metadata><Id>OWNED.RESULT.'+id+'</Id><Label>Testheft '+id+' Ω</Label></Metadata><Units><Unit id="OWNED.RESULT.UNIT" label="Owned result Unit"/></Units>'));
  await services.workspaceAdminRead.importParticipantRoster({...scope,rosterText:xml('Testtakers','<Metadata/>'+['A','B'].map(id=>`<Group id="OWNED.RESULT.${id}" label="Ergebnisgruppe ${id}"><Login name="owned-result-${id.toLowerCase()}" mode="run-trial"><Booklet>OWNED.RESULT.A</Booklet><Booklet>OWNED.RESULT.B</Booklet><Booklet>OWNED.RESULT.C</Booklet></Login></Group>`).join(''))});
@@ -102,6 +120,21 @@ try{
   const context=await browser.newContext({viewport:{width,height:844},locale:'de-DE',timezoneId:'Europe/Berlin'});
   try{
    await open(context,role==='RW'?'owned-results-writer':'owned-results-reader');const visualInput={page,theme,width,role,workspaceId,groups:JSON.parse((await native('/workspace/'+workspaceId+'/results')).bytes),tests:JSON.parse((await native('/workspace/'+workspaceId+'/responses/detailed')).bytes)};
+   await assertResultsIconSpacing(page,'5px');
+   if(theme==='Primar'&&width===1280&&role==='RW'){
+    const reopened=await context.newPage();
+    try{
+     await reopened.goto(page.url(),{waitUntil:'domcontentloaded'});
+     await assertResultsIconSpacing(reopened,'8px');
+     const files=reopened.locator('[data-cy="Dateien"]');
+     await files.focus();await files.press('Enter');
+     await reopened.locator('#originalWorkspaceFiles[aria-busy="false"]').waitFor();
+     const results=reopened.locator('[data-cy="Ergebnisse/Antworten"]');
+     await results.focus();await results.press('Enter');
+     await assertResultsIconSpacing(reopened,'5px');
+    }finally{await reopened.close();await page.bringToFront();}
+    mark('results-toolbar-navigation-and-direct-entry-spacing');
+   }
    if(visual)await visual.compare({...visualInput,view:'results',selected:false});
    assert.equal(await page.locator('#originalWorkspaceResults mat-row').count(),2);
    await page.locator('#originalWorkspaceFileHeader h1').getByText('Verwaltung "Eigene Ergebnisse Ω" ('+role+')',{exact:true}).waitFor();
@@ -113,19 +146,20 @@ try{
     assert.equal(await page.locator('#originalWorkspaceResults mat-row input:checked').count(),0);
    }
    await selectGroup('Ergebnisgruppe A');await page.waitForFunction(()=>document.querySelector('#originalWorkspaceResults mat-header-cell input')?.indeterminate===true);
-   if(role==='RW'){await page.locator('[data-cy="delete-files"]').click();await waitForMaterialDialog(page);await page.locator('[data-cy="dialog-cancel"]').click();}
-   else assert.equal(await page.locator('[data-cy="delete-files"]').isDisabled(),true);
+   const deleteGroups=page.locator('[data-cy="delete-files"]');
+   if(role==='RW')await cancelDeletion(deleteGroups,'Gruppendaten löschen',
+    'Es werden alle Antwort- und Logdaten in der Datenbank für diese Gruppe "OWNED.RESULT.A" gelöscht. Fortsetzen?');
+   else assert.equal(await deleteGroups.isDisabled(),true);
    assert.equal(await page.locator('#originalWorkspaceResults mat-row input:checked').count(),1);
    if(visual)await visual.compare({...visualInput,view:'results',selected:true});
    await waitForFiniteDocumentAnimations(page);await page.screenshot({path:join(artifacts,theme+'-'+width+'-'+role+'-results-selected.png'),fullPage:true});
    await tab('Tests löschen');assert.equal(await page.locator('#originalWorkspaceTests mat-row').count(),3);
    if(visual)await visual.compare({...visualInput,view:'tests',selected:false});
    await page.locator('#originalWorkspaceTests mat-row input').first().check();await page.getByText('1 Test-Session(s) zum Löschen ausgewählt',{exact:true}).waitFor();
-   if(role==='RW'){
-    await page.locator('#originalWorkspaceTests .sidebar button').click();await waitForMaterialDialog(page);
-    await page.locator('[data-cy="dialog-content"]').getByText('Sie haben eine Test-Session ausgewählt. Soll diese gelöscht werden?',{exact:true}).waitFor();
-    await page.locator('[data-cy="dialog-cancel"]').click();await page.locator('mat-dialog-container').waitFor({state:'detached'});
-   }else assert.equal(await page.locator('#originalWorkspaceTests .sidebar button').isDisabled(),true);
+   const deleteTests=page.locator('#originalWorkspaceTests .sidebar button');
+   if(role==='RW')await cancelDeletion(deleteTests,'Löschen','Sie haben eine Test-Session ausgewählt. Soll diese gelöscht werden?');
+   else assert.equal(await deleteTests.isDisabled(),true);
+   assert.equal(await page.locator('#originalWorkspaceTests mat-row input:checked').count(),1);
    if(visual)await visual.compare({...visualInput,view:'tests',selected:true});
    await page.screenshot({path:join(artifacts,theme+'-'+width+'-'+role+'-tests-selected.png'),fullPage:true});
    await page.reload({waitUntil:'domcontentloaded'});await page.locator('#originalWorkspaceTests[aria-busy="false"]').waitFor();
@@ -143,8 +177,33 @@ try{
  // the native A,B creation order and proving post-delete sort reapplication.
  const extra=await native('/test',ownedPersonToken,'PUT',{bookletName:'OWNED.RESULT.C'});assert.equal(extra.status,201);
  const extraId=extra.bytes.toString();assert.match(extraId,/^[1-9][0-9]*$/);
+ const readGroupSummaries=async()=>{
+  const response=await fetch(base+`/api/v1/tenants/${scope.tenantKey}/workspaces/${scope.workspaceKey}/results/groups`,{
+   headers:{Authorization:'Bearer '+readerToken},signal:AbortSignal.timeout(15000)
+  });
+  assert.equal(response.status,200);
+  return (await response.json()).items;
+ };
+ const compareGroupA=async expected=>{
+  const response=await native('/workspace/'+workspaceId+'/results',readerToken);
+  assert.equal(response.status,200);
+  const original=JSON.parse(response.bytes).find(row=>row.groupName==='OWNED.RESULT.A');
+  assert.equal(original.bookletsStarted,expected);
+  const summary=(await readGroupSummaries()).find(row=>row.groupKey===original.groupName);
+  for(const field of ['bookletsStarted','numUnitsMin','numUnitsMax','numUnitsTotal','numUnitsAvg']){
+   assert.equal(summary[field],original[field],field+' must follow Original Test and Unit history');
+  }
+  assert.equal(Date.parse(summary.lastChangeAt),original.lastChange*1000);
+ };
+ await compareGroupA(2);
  assert.equal((await native('/test/'+extraId,ownedPersonToken)).status,200);
  assert.equal((await native('/test/'+extraId+'/state',ownedPersonToken,'PATCH',[{key:'CONTROLLER',content:'RUNNING',timeStamp:++clock}])).status,200);
+ const extraUnit=await native('/test/'+extraId+'/unit/OWNED.RESULT.UNIT/state',ownedPersonToken,'PATCH',{
+  newState:[{key:'PRESENTATION_PROGRESS',content:'some',timeStamp:++clock}]
+ });
+ assert.equal(extraUnit.status,200);
+ await compareGroupA(3);
+ mark('workspace-group-summary-uses-started-tests-and-saved-units');
  const write=await browser.newContext({viewport:{width:1280,height:844}});
  try{
   await open(write,'owned-results-writer','tests');const before=JSON.parse((await native('/workspace/'+workspaceId+'/responses/detailed')).bytes);

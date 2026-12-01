@@ -1,10 +1,11 @@
 import type {OriginalGroupResult} from '@testcenter-rewrite-app/contracts/original-group-results';
 import type {FirstSliceRepository} from './index.js';
-import type {OriginalLoginBinding, OriginalParticipantGroup, ParticipantSession, TestRun, WorkspaceActivityEvent, WorkspaceReview} from '@testcenter-rewrite-app/domain';
+import type {OriginalLoginBinding, OriginalNativeUnit, OriginalParticipantGroup, ParticipantSession, TestRun, WorkspaceActivityEvent, WorkspaceReview} from '@testcenter-rewrite-app/domain';
 import {FirstSliceError} from './first-slice-error.js';
 import {prepareOriginalGroupSelection} from './original-group-deletion.js';
 import {originalParticipantGroupKeysEqual} from './original-participant-group.js';
 import {originalReviewUnitEventTypes, selectOriginalSavedUnitKeys} from './original-saved-unit-projection.js';
+import {originalUnitParentMatches} from './original-unit-record.js';
 
 const unavailable = () => new FirstSliceError(409, 'original_result_history_unavailable', 'The Original result history is unavailable or ambiguous.');
 const serverTime = (value: unknown): number => {
@@ -13,14 +14,26 @@ const serverTime = (value: unknown): number => {
 };
 export type OriginalResultTest = Pick<TestRun, 'testRunId' | 'participantSessionId' | 'tenantId' | 'workspaceId' | 'contentReleaseId'> & {
   savedUnitKeys: string[]; bookletName?: string; lastOpenedAt?: string | null; lastTestModifiedAt?: string | null;
+  createdAt?: string; responseCount?: number; updatedAt?: string;
 };
-export function projectOriginalResultTest(run: Pick<TestRun, 'testRunId' | 'participantSessionId' | 'tenantId' | 'workspaceId' | 'contentReleaseId' | 'originalResultState'> & {unitResponses?: TestRun['unitResponses']},
-  savedUnitKeys: readonly string[] = Object.keys(run.unitResponses ?? {}),nativeUnitKeys:readonly string[]=[]): OriginalResultTest {
+export type OriginalResultNativeUnit = { unitName: string; hasResponse: boolean };
+export function projectOriginalResultTest(run: Pick<TestRun, 'testRunId' | 'participantSessionId' | 'tenantId' | 'workspaceId' | 'contentReleaseId' | 'originalResultState'> & Partial<Pick<TestRun,'unitResponses' | 'createdAt' | 'updatedAt'>>,
+  savedUnitKeys: readonly string[] = Object.keys(run.unitResponses ?? {}),
+  nativeUnits: readonly OriginalResultNativeUnit[] = []): OriginalResultTest {
   if (!Array.isArray(savedUnitKeys) || savedUnitKeys.some(key => typeof key !== 'string')) throw unavailable();
-  const state = run.originalResultState,units=[...savedUnitKeys];
-  for(const key of nativeUnitKeys)if(!units.some(existing=>originalParticipantGroupKeysEqual(existing,key)))units.push(key);
+  const state = run.originalResultState;
+  const units = [...savedUnitKeys];
+  const responseUnitKeys = [...savedUnitKeys];
+  for (const {unitName, hasResponse} of nativeUnits) {
+    if (!units.some(key => originalParticipantGroupKeysEqual(key, unitName))) units.push(unitName);
+    if (hasResponse && !responseUnitKeys.some(key => originalParticipantGroupKeysEqual(key, unitName))) {
+      responseUnitKeys.push(unitName);
+    }
+  }
   return {testRunId: run.testRunId, participantSessionId: run.participantSessionId, tenantId: run.tenantId, workspaceId: run.workspaceId,
     contentReleaseId: run.contentReleaseId, savedUnitKeys: units,
+    ...(run.createdAt === undefined ? {} : {createdAt: run.createdAt}),
+    ...(run.updatedAt === undefined ? {} : {updatedAt: run.updatedAt, responseCount: responseUnitKeys.length}),
     ...(state?.bookletName === undefined ? {} : {bookletName: state.bookletName}),
     ...(state?.lastOpenedAt === undefined ? {} : {lastOpenedAt: state.lastOpenedAt}),
     ...(state?.lastTestModifiedAt === undefined ? {} : {lastTestModifiedAt: state.lastTestModifiedAt})};
@@ -50,10 +63,42 @@ export function projectOriginalGroupResultInventory(input: OriginalGroupResultIn
 type Scope = {tenantId: string; workspaceId: string};
 const inScope = (row: Scope, scope: Scope): boolean => row.tenantId === scope.tenantId && row.workspaceId === scope.workspaceId;
 
-/** Reproduce Source grouping from credential-stage snapshots, mutable Login
- * bindings, actual opening history and distinct persisted Units. Current roster
- * labels, Run.updatedAt and arbitrary Unit logs do not establish that history. */
-export function projectOriginalGroupResults(input: Scope & OriginalGroupResultInventory & {selectedGroups?: string[]}): OriginalGroupResult[] {
+type Collection<Row> = ReadonlyMap<string, Row> | Readonly<Record<string, Row>>;
+const values = <Row>(collection: Collection<Row>): Row[] =>
+  collection instanceof Map ? [...collection.values()] : Object.values(collection);
+
+export function readOriginalGroupResultCollections(state: {
+  participantSessions: Collection<ParticipantSession>;
+  originalLoginBindings: Collection<OriginalLoginBinding>;
+  originalParticipantGroups: Collection<OriginalParticipantGroup>;
+  testRuns: Collection<TestRun>;
+  originalNativeUnits?: Collection<OriginalNativeUnit>;
+  workspaceReviews: Collection<WorkspaceReview>;
+  workspaceActivityEvents: Collection<WorkspaceActivityEvent>;
+}, scope: Scope): OriginalGroupResultInventory {
+  const scoped = (row: Scope) => inScope(row, scope);
+  const nativeByRun = new Map<string, OriginalNativeUnit[]>();
+  for (const unit of values(state.originalNativeUnits ?? {}).filter(scoped)) {
+    const units = nativeByRun.get(unit.testRunId);
+    if (units) units.push(unit);
+    else nativeByRun.set(unit.testRunId, [unit]);
+  }
+  return projectOriginalGroupResultInventory({
+    people: values(state.participantSessions).filter(scoped),
+    bindings: values(state.originalLoginBindings).filter(scoped),
+    groups: values(state.originalParticipantGroups).filter(scoped),
+    runs: values(state.testRuns).filter(scoped).map(run => projectOriginalResultTest(
+      run, Object.keys(run.unitResponses), (nativeByRun.get(run.testRunId) ?? [])
+        .filter(unit => originalUnitParentMatches(run, unit))
+        .map(unit => ({unitName: unit.unitName, hasResponse: !unit.unknownHistory && Boolean(unit.parts?.length)}))
+    )),
+    reviews: values(state.workspaceReviews).filter(scoped),
+    events: values(state.workspaceActivityEvents).filter(scoped)
+  });
+}
+
+/** Both summaries use the same opening, Unit and clock evidence for native Tests. */
+export function* projectOriginalStartedTests(input: Scope & OriginalGroupResultInventory & {selectedGroups?: string[]}) {
   const people = new Map(input.people.filter(person => inScope(person, input) && typeof person.originalLoginKey === 'string')
     .map(person => [person.participantSessionId, person]));
   const bindingsByLogin = new Map<string, OriginalGroupResultInventory['bindings']>();
@@ -68,7 +113,6 @@ export function projectOriginalGroupResults(input: Scope & OriginalGroupResultIn
   }
   const runs = input.runs.filter(run => inScope(run, input) && people.has(run.participantSessionId));
   const savedUnits = selectOriginalSavedUnitKeys({testRuns: runs, persistedUnitKeys: new Map(runs.map(run => [run.testRunId, run.savedUnitKeys])), reviews: input.reviews, activityEvents: input.events});
-  const rows = new Map<string, {group: OriginalGroupResultInventory['groups'][number]; name: string; started: number; minimum: number; maximum: number; total: number; modified: number}>();
   const identities = new Set<string>();
   for (const run of runs) {
     if (run.lastOpenedAt === null) continue;
@@ -87,16 +131,24 @@ export function projectOriginalGroupResults(input: Scope & OriginalGroupResultIn
     const identity = JSON.stringify([person.participantSessionId, run.bookletName]);
     if (identities.has(identity)) throw unavailable();
     identities.add(identity);
-    const modified = Math.max(serverTime(group.lastModifiedAt), serverTime(run.lastTestModifiedAt));
-    const count = savedUnits.get(run.testRunId)?.size ?? 0;
-    const row = rows.get(group.groupKey) ?? {group, name: binding.groupKey, started: 0, minimum: count, maximum: count, total: 0, modified};
+    yield {run, group, name: binding.groupKey, unitCount: savedUnits.get(run.testRunId)?.size ?? 0,
+      lastChange: Math.floor(Math.max(serverTime(group.lastModifiedAt), serverTime(run.lastTestModifiedAt)) / 1000)};
+  }
+}
+
+/** Reproduce Source grouping from credential-stage snapshots, mutable Login
+ * bindings, actual opening history and distinct persisted Units. */
+export function projectOriginalGroupResults(input: Scope & OriginalGroupResultInventory & {selectedGroups?: string[]}): OriginalGroupResult[] {
+  const rows = new Map<string, {group: OriginalGroupResultInventory['groups'][number]; name: string; started: number; minimum: number; maximum: number; total: number; modified: number}>();
+  for (const {group, name, unitCount: count, lastChange: modified} of projectOriginalStartedTests(input)) {
+    const row = rows.get(group.groupKey) ?? {group, name, started: 0, minimum: count, maximum: count, total: 0, modified};
     row.started++; row.total += count; row.minimum = Math.min(row.minimum, count); row.maximum = Math.max(row.maximum, count);
     row.modified = Math.max(row.modified, modified);
     rows.set(group.groupKey, row);
   }
   return [...rows.values()].map(row => ({groupName: row.name, groupLabel: row.group.groupLabel, bookletsStarted: row.started,
     numUnitsMin: row.minimum, numUnitsMax: row.maximum, numUnitsTotal: row.total,
-    numUnitsAvg: row.total / row.started, lastChange: Math.floor(row.modified / 1000)}))
+    numUnitsAvg: row.total / row.started, lastChange: row.modified}))
     .sort((left, right) => left.groupName.localeCompare(right.groupName));
 }
 

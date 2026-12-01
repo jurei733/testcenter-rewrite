@@ -8,18 +8,24 @@ import {originalParticipantGroupKeysEqual} from './original-participant-group.js
 import {parseOriginalTestName} from './original-test.js';
 import {readOriginalPerson} from './original-test-access.js';
 import type {OriginalAuthenticationPort} from './original-authentication.js';
-import type {OriginalMonitorRepository} from './original-monitor-store.js';
+import {assertOriginalStudyMonitorGroup, type OriginalMonitorRepository} from './original-monitor-store.js';
+import type {FirstSliceRepository} from './index.js';
+import type {OriginalGroupResult} from '@testcenter-rewrite-app/contracts/original-group-results';
+import {projectOriginalGroupResults} from './original-group-results.js';
+import {parseOriginalWorkspaceNumber} from './original-workspace-administration.js';
 import {formatOriginalMonitorSessionsJson, type OriginalMonitorActor} from './original-monitor-session.js';
 import {FirstSliceError} from './first-slice-error.js';
 
 export type OriginalMonitorPort = {
   requireMonitor(input: {token: string; groupKey?: string}): Promise<void>;
+  requireLockGroup(input: {token: string; groupKey: string}): Promise<void>;
   changeLocks(input: {token: string; groupKey: string; locked: boolean; body: unknown}): Promise<void>;
   profile(input: {token: string; profileId: string}): Promise<OriginalMonitorProfile>;
   booklet(input: {token: string; bookletName: string}): Promise<string>;
   sessions(input: {token: string; groupKey?: string}): Promise<string>;
+  studyResults(input: {token: string; workspacePathSegment: string; groups: string}): Promise<OriginalGroupResult[]>;
 };
-export function createOriginalMonitorPort(input: {auth: OriginalAuthenticationPort; repository: OriginalMonitorRepository & Pick<import('./index.js').FirstSliceRepository,'appendOriginalTestLogs'>; now:()=>string; id:()=>string;
+export function createOriginalMonitorPort(input: {auth: OriginalAuthenticationPort; repository: OriginalMonitorRepository & Pick<FirstSliceRepository,'appendOriginalTestLogs'|'findOriginalWorkspaceAdministrationScope'|'getOriginalGroupResultInventory'>; now:()=>string; id:()=>string;
   profiles: (actor: OriginalMonitorActor) => Promise<OriginalMonitorProfile[] | undefined>;
   assignedBooklets: (person: ParticipantSession) => Promise<string[]>;
   readBooklet: (scope: {tenantId: string; workspaceId: string}, name: string) => Promise<{xml: string}>;
@@ -34,10 +40,26 @@ export function createOriginalMonitorPort(input: {auth: OriginalAuthenticationPo
     return {participantSessionId: person.participantSessionId, tenantId: person.tenantId, workspaceId: person.workspaceId,
       originalLoginKey: person.originalLoginKey!, groupKey: person.groupKey, mode: person.originalOperationalMode as OriginalMonitorActor['mode']};
   };
+  const studyMonitor = async (token: string): Promise<OriginalMonitorActor> => {
+    const monitor = await actor(token);
+    if (monitor.mode !== 'monitor-study') {
+      throw new FirstSliceError(403, 'original_study_monitor_forbidden', 'A current study monitor is required.');
+    }
+    return monitor;
+  };
+  const lockActor = async (token: string, groupKey: string) => {
+    const monitor = await actor(token);
+    originalMonitorGroupSelection(monitor, groupKey);
+    if (monitor.mode === 'monitor-study') {
+      assertOriginalStudyMonitorGroup(await input.repository.readOriginalStudyMonitorMembers(monitor), groupKey);
+    }
+    return monitor;
+  };
   return {
     async requireMonitor({token,groupKey}) {const monitor=await actor(token);if(groupKey!==undefined)originalMonitorGroupSelection(monitor,groupKey);},
+    async requireLockGroup({token, groupKey}) {await lockActor(token, groupKey);},
     async changeLocks({token,groupKey,locked,body}) {
-      const monitor=await actor(token);originalMonitorGroupSelection(monitor,groupKey);
+      const monitor=await lockActor(token,groupKey);
       for(const value of originalMonitorLockSelection(body)) {
         const testNumber=originalMonitorLockTestNumber(value);
         const {scope,actorPersonNumber}=await input.repository.changeOriginalMonitorTestLock(monitor,groupKey,testNumber,locked,input.now());
@@ -61,6 +83,30 @@ export function createOriginalMonitorPort(input: {auth: OriginalAuthenticationPo
       }
       return (await input.readBooklet(person, bookletName)).xml;
     },
-    async sessions({token, groupKey}) {return formatOriginalMonitorSessionsJson(await input.repository.readOriginalMonitorSessions(await actor(token), groupKey));}
+    async sessions({token, groupKey}) {return formatOriginalMonitorSessionsJson(await input.repository.readOriginalMonitorSessions(await actor(token), groupKey));},
+    async studyResults({token, workspacePathSegment, groups}) {
+      const monitor = await studyMonitor(token);
+      let reference: string;
+      try { reference = decodeURIComponent(workspacePathSegment); }
+      catch { throw new FirstSliceError(400, 'original_study_workspace_invalid', 'Invalid workspace path.'); }
+      const missing = () => new FirstSliceError(404, 'original_study_workspace_not_found', 'Workspace not found.');
+      const number = parseOriginalWorkspaceNumber(reference);
+      if (!number) throw missing();
+      const scope = await input.repository.findOriginalWorkspaceAdministrationScope(number);
+      if (scope?.tenantId !== monitor.tenantId || scope.workspaceId !== monitor.workspaceId) throw missing();
+      const inventory = await input.repository.getOriginalGroupResultInventory(scope.tenantId, scope.workspaceId);
+      // Do not publish an inventory read under a permission that ended while it was pending.
+      const currentScope = await input.repository.findOriginalWorkspaceAdministrationScope(number);
+      const currentMonitor = await studyMonitor(token);
+      if (currentScope?.tenantId !== scope.tenantId || currentScope.workspaceId !== scope.workspaceId ||
+          currentMonitor.tenantId !== scope.tenantId || currentMonitor.workspaceId !== scope.workspaceId) {
+        throw missing();
+      }
+      if (currentMonitor.participantSessionId !== monitor.participantSessionId) {
+        throw new FirstSliceError(403, 'original_study_monitor_forbidden', 'A current study monitor is required.');
+      }
+      return projectOriginalGroupResults({...inventory, tenantId: scope.tenantId, workspaceId: scope.workspaceId,
+        selectedGroups: groups ? groups.split(',') : undefined});
+    }
   };
 }

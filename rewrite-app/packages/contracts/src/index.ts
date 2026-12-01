@@ -1,7 +1,7 @@
 export type {OriginalGroupResult} from './original-group-results.js';
 export {originalSessionPaths} from './original-session.js';
 export type {OriginalAccessSet, OriginalTestAccess, OriginalWorkChallenge, OriginalWorkSolution} from './original-session.js';
-import type {WorkspaceFileAvailability} from "@testcenter-rewrite-app/domain";
+import type {WorkspaceFileAvailability,WorkspaceArchiveUploadReport} from "@testcenter-rewrite-app/domain";
 import type {
   WorkspaceFileCatalog,
   AdminAuditEvent,
@@ -27,7 +27,7 @@ import type {
   ParticipantRuntimeBooklet,
   ParticipantTestLogEntryInput,
   ParticipantCurrentRunState,
-  ParticipantRosterEntry,
+  PublicParticipantRosterEntry,
   ParticipantSession,
   ParticipantSessionStatus,
   ParticipantRuntimeState,
@@ -449,7 +449,8 @@ export type ReplaceSourcePackageRequest = CreateSourcePackageRequest;
 export type UploadWorkspaceFileRequest = {fileName: string; mediaType: string; sourceDocument: string};
 export type UploadWorkspaceFileResponse = {
   workspaceAvailability?: WorkspaceFileAvailability;
-  sourcePackage: SourcePackage; replacedSourcePackageId: string | null;
+  sourcePackage: SourcePackage|null; replacedSourcePackageId: string | null;
+  archiveReport?:WorkspaceArchiveUploadReport;
   importJob: ImportJob | null; stagedContentRelease: ContentRelease | null;
   participantRosterImport?: ReplaceSourcePackageResponse['participantRosterImport'];
 };
@@ -570,6 +571,7 @@ export type DeleteSystemCheckReportsRequest = {
 
 export type ImportSystemCheckReportRequest = {
   fileName: string;
+  /** File timestamp used for import identity when the report date is absent or blank. */
   modifiedAt?: string;
   report: unknown;
 };
@@ -1127,10 +1129,20 @@ export type AdminSignInResponse = {
   sessionToken: string;
 };
 
+export type OriginalOperatorWorkspaceChoice = {
+  workspaceId: string;
+  workspaceNumber: string;
+  tenantKey: string;
+  workspaceKey: string;
+  label: string;
+  mode: string;
+};
+
 export type GetAdminCurrentSessionResponse = {
   adminUser: PublicAdminUser;
   adminSession: PublicAdminSession;
   roleAssignments: PublicAdminRoleAssignment[];
+  originalWorkspaceChoices?: OriginalOperatorWorkspaceChoice[];
 };
 
 export type AdminSignOutResponse = {
@@ -1225,6 +1237,18 @@ export type DeleteApplicationAssetResponse = UploadApplicationAssetResponse;
 
 export type ListAttachmentsResponse = {
   items: WorkspaceAttachment[];
+};
+
+export type OriginalAttachment = {
+  attachmentId: string;
+  attachmentType: string;
+  dataType: 'image' | 'missing';
+  attachmentFileIds: string[];
+  lastModified: number | null;
+  testLabel: string;
+  unitLabel: string;
+  personLabel: string;
+  variableId: string;
 };
 
 export type GetAttachmentResponse = {
@@ -1512,7 +1536,7 @@ export type ImportSystemCheckReportResponse = {
 export type ParticipantSignInResponse = {
   sessionToken: string;
   participantSession: ParticipantSession;
-  participantRosterEntry: ParticipantRosterEntry | null;
+  participantRosterEntry: PublicParticipantRosterEntry | null;
   booklets: ParticipantRuntimeBooklet[];
 };
 
@@ -1520,7 +1544,7 @@ export type ParticipantLaunchResponse = {
   /** Present when launching by verified login credentials rather than an existing session. */
   sessionToken?: string;
   participantSession: ParticipantSession;
-  participantRosterEntry: ParticipantRosterEntry | null;
+  participantRosterEntry: PublicParticipantRosterEntry | null;
   booklets: ParticipantRuntimeBooklet[];
   testRun: TestRun;
 };
@@ -1779,6 +1803,6 @@ export const resolveRoutePath = (
   return path;
 };
 
-export type {OriginalMonitorProfile} from './original-monitor.js';
+export {isOriginalMonitorProfile, type OriginalMonitorProfile} from './original-monitor.js';
 
 export type {OriginalAdminTestSession} from './original-test-administration.js';

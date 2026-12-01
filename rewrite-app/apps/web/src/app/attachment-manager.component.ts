@@ -115,6 +115,7 @@ type AttachmentManagerScope = {
               <span class="attachment-code">{{ fileId }}</span>
               <div class="attachment-file-actions">
                 <button class="secondary" type="button" [disabled]="busy" (click)="preview(selected, fileId)">Preview</button>
+                <button class="secondary" type="button" [disabled]="busy" (click)="downloadFile(selected, fileId)">{{ originalInterface ? 'Anhang herunterladen' : 'Download' }}</button>
                 <button class="danger" type="button" [disabled]="busy || readOnly" (click)="deleteFile(selected, fileId)">{{ customText('am_button_delete_attachment', 'Delete') }}</button>
               </div>
             </div>
@@ -136,6 +137,7 @@ export class AttachmentManagerComponent implements OnChanges, OnDestroy {
   private readonly operatorAccess = inject(RewriteAppOperatorAccessService);
   private readonly changeDetectorRef = inject(ChangeDetectorRef);
   private requestVersion = 0;
+  private selectionVersion = 0;
   private destroyed = false;
 
   @Input({ required: true }) sessionToken = "";
@@ -232,6 +234,7 @@ export class AttachmentManagerComponent implements OnChanges, OnDestroy {
 
   select(attachment: WorkspaceAttachment): void {
     if (attachment.attachmentId !== this.selectedAttachmentId) {
+      this.selectionVersion += 1;
       this.clearPreview();
     }
     this.selectedAttachmentId = attachment.attachmentId;
@@ -337,6 +340,27 @@ export class AttachmentManagerComponent implements OnChanges, OnDestroy {
     });
   }
 
+  async downloadFile(
+    attachment: WorkspaceAttachment,
+    attachmentFileId: string
+  ): Promise<void> {
+    const selection = this.selectionVersion;
+    const isSelected = () => selection === this.selectionVersion &&
+      this.selectedAttachmentId === attachment.attachmentId;
+    if (!isSelected()) return;
+    await this.run(async (scope, isCurrent) => {
+      const download = await this.manager.download(
+        scope,
+        attachment.attachmentId,
+        attachmentFileId
+      );
+      if (!isCurrent()) return;
+      const filename = download.filename || attachmentFileId;
+      downloadBlobFile({ filename, blob: download.blob });
+      this.status = `Downloaded ${filename}.`;
+    }, isSelected);
+  }
+
   async deleteFile(
     attachment: WorkspaceAttachment,
     attachmentFileId: string
@@ -388,12 +412,15 @@ export class AttachmentManagerComponent implements OnChanges, OnDestroy {
       scope.tenantKey === current.tenantKey && scope.workspaceKey === current.workspaceKey;
   }
 
-  private async run(action: (scope: AttachmentManagerScope, isCurrent: () => boolean) => Promise<void>): Promise<void> {
+  private async run(
+    action: (scope: AttachmentManagerScope, isCurrent: () => boolean) => Promise<void>,
+    isSelectionCurrent = () => true
+  ): Promise<void> {
     if (this.destroyed || this.busy || !this.hasScope) return;
     const version = ++this.requestVersion;
     const scope = this.scope();
     const ownsOperation = (): boolean => !this.destroyed && version === this.requestVersion;
-    const isCurrent = (): boolean => ownsOperation() && this.isCurrentScope(scope);
+    const isCurrent = (): boolean => ownsOperation() && this.isCurrentScope(scope) && isSelectionCurrent();
     this.busy = true;
     try {
       await action(scope, isCurrent);

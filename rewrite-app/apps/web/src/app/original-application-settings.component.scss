@@ -123,3 +123,33 @@ button:hover { transform:none; }
 .form-grid { column-gap:normal; box-sizing:content-box; }
 h4 { box-sizing:content-box; }
 mat-form-field { box-sizing:content-box; }
+
+@media (max-width: 720px) {
+  .form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .form-grid > h4 {
+    margin: 0;
+  }
+
+  .actions {
+    grid-column: 1;
+    flex-wrap: wrap;
+  }
+
+  .asset-slot-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr);
+    gap: 12px;
+  }
+
+  .asset-slot-row > p {
+    width: auto;
+    overflow-wrap: anywhere;
+  }
+
+  .asset-slot-row mat-form-field {
+    min-width: 0;
+  }
+}

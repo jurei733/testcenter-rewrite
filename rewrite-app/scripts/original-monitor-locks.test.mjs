@@ -40,7 +40,7 @@ for(const kind of process.env.FIRST_SLICE_STORE==='postgres'?['postgres']:['memo
   if(url){pool=new Pool({connectionString:process.env.FIRST_SLICE_POSTGRES_URL});await pool.query(`CREATE SCHEMA "${schema}"`);}await open();
   const tenant=await services.platform.createTenant({tenantKey:'owned-'+randomUUID(),displayName:'Owned locks'}),workspace=await services.platform.createWorkspace({tenantKey:tenant.tenantKey,workspaceKey:'owned',displayName:'Owned locks'});ids={tenantId:tenant.tenantId,workspaceId:workspace.workspaceId};scope={tenantKey:tenant.tenantKey,workspaceKey:workspace.workspaceKey};
   const upload=(fileName,sourceDocument,mediaType='application/xml')=>services.contentIntake.uploadWorkspaceFile({...scope,fileName,sourceDocument,mediaType});
-  await upload('player.html','<html><script type="application/ld+json">'+JSON.stringify({id:'owned-lock-player',version:'1.2.3',specVersion:'6.0',metadataVersion:'2.0',type:'player',name:[{lang:'de',value:'Owned Player'}]})+'</script><main>Owned</main></html>','text/html');
+  await upload('player.html','<html><script type="application/ld+json">'+JSON.stringify({$schema:'https://raw.githubusercontent.com/verona-interfaces/metadata/master/verona-module-metadata.json',id:'owned-lock-player',version:'1.2.3',specVersion:'6.0',metadataVersion:'2.0',type:'player',name:[{lang:'de',value:'Owned Player'}]})+'</script><main>Owned</main></html>','text/html');
   await upload('unit.xml',xml('Unit','<Metadata><Id>ORACLE.POW.UNIT</Id><Label>Owned Unit</Label></Metadata><Definition player="owned-lock-player@1.2.3">Owned</Definition>'));
   await upload('booklet.xml',xml('Booklet','<Metadata><Id>ORACLE.POW.BOOK</Id><Label>Owned Booklet</Label></Metadata><Units><Unit id="ORACLE.POW.UNIT" label="Owned Unit"/></Units>'));
   const importRoster=(moved,mode)=>services.workspaceAdminRead.importParticipantRoster({...scope,rosterText:roster(moved,mode)});await importRoster();
@@ -72,6 +72,36 @@ for(const kind of process.env.FIRST_SLICE_STORE==='postgres'?['postgres']:['memo
    await change([Number(firstId)]);await change([Number(firstId)],false);const after=await run();assert.equal(after.originalResultState.lastOpenedAt,before.originalResultState.lastOpenedAt);assert.deepEqual(after.originalTestState,before.originalTestState);assert.deepEqual(after.unitResponses,before.unitResponses);assert.deepEqual(await repository.getOriginalUnit({...scopeMap,unitName:'ORACLE.POW.UNIT'}),unitBefore);assert.equal((await list()).find(row=>String(row.testId)===firstId).testState.status,'running');
    await importRoster(false,'run-review');assert.equal((await list()).some(row=>String(row.testId)===firstId),false);await change([Number(firstId)]);assert.equal((await run()).locked,true);await importRoster();
   });
+  await t.test('study monitor can lock and unlock an existing review test while its group remains live', async () => {
+   await importRoster(false, 'run-review');
+   try {
+    assert.deepEqual((await list(study.token, group)).map(row => row.testId), [Number(secondId)]);
+    const selected = [Number(firstId)];
+    const before = await run();
+    await assert.rejects(change(selected, true, study.token, otherGroup), denied(400));
+    await assert.rejects(change(selected, true, owner.token, group), denied(403));
+    assert.deepEqual(await run(), before);
+
+    const verifyLocks = async () => {
+     await change(selected, true, study.token, group);
+     assert.equal((await run()).locked, true);
+     await change(selected, false, study.token, group);
+     assert.equal((await run()).locked, false);
+     assert.deepEqual((await list(study.token, group)).map(row => row.testId), [Number(secondId)]);
+    };
+    await verifyLocks();
+
+    // This is the persisted shape of a standalone review import before it
+    // kept a group snapshot for selected operations.
+    const entries = await repository.listParticipantRosterEntriesByWorkspace(ids.tenantId, ids.workspaceId);
+    const review = entries.find(entry => entry.loginKey === one);
+    const passwordHash = await repository.getParticipantRosterPasswordHash(ids.tenantId, ids.workspaceId, one);
+    await repository.saveParticipantRosterEntry({...review, originalStudyMonitorMembership: null}, passwordHash);
+    await verifyLocks();
+   } finally {
+    await importRoster();
+   }
+  });
   await t.test('native monitor own Tests have real operational membership and cannot bypass workspace boundaries',async()=>{
    const ownId=await services.originalTest.create({token:monitor.token,bookletName:'ORACLE.POW.BOOK'});await change([Number(ownId)]);await change([Number(ownId)],false);
    const ownPerson=(await services.originalAuthentication.read({token:monitor.token})).participantSession,ownMap=await repository.findOriginalTestNumber({...ownPerson,testNumber:ownId});assert.equal((await repository.getTestRunById(ownMap.testRunId)).locked,false);
@@ -80,7 +110,7 @@ for(const kind of process.env.FIRST_SLICE_STORE==='postgres'?['postgres']:['memo
    for(const name of ['player.html','unit.xml','booklet.xml']){const file=sources.find(row=>row.fileName.endsWith(name));assert.ok(file);await services.contentIntake.uploadWorkspaceFile({...foreignScope,fileName:name,sourceDocument:file.sourceDocument,mediaType:file.mediaType});}
    const name='owned-lock-foreign-workspace',foreignGroup='ORACLE.LOCK.FOREIGN';await services.workspaceAdminRead.importParticipantRoster({...foreignScope,rosterText:xml('Testtakers','<Metadata/>'+`<Group id="${foreignGroup}" label="Owned foreign">`+loginXml(name,'run-hot-return')+'</Group>')});
    const person=await login(name),testNumber=await services.originalTest.create({token:person.token,bookletName:'ORACLE.POW.BOOK'}),mapping=await repository.findOriginalTestNumber({...person.participantSession,testNumber}),before=await repository.getTestRunById(mapping.testRunId);
-   await assert.rejects(change([Number(testNumber)],true,monitor.token,foreignGroup),denied(403));await assert.rejects(change([Number(testNumber)],true,study.token,foreignGroup),denied(404));await assert.rejects(repository.changeOriginalMonitorTestLock(actor,group,testNumber,true,new Date(time).toISOString()),denied(404));assert.deepEqual(await repository.getTestRunById(mapping.testRunId),before);
+   await assert.rejects(change([Number(testNumber)],true,monitor.token,foreignGroup),denied(403));await assert.rejects(change([Number(testNumber)],true,study.token,foreignGroup),denied(403));await assert.rejects(change([Number(testNumber)],true,study.token,group),denied(404));await assert.rejects(repository.changeOriginalMonitorTestLock(actor,group,testNumber,true,new Date(time).toISOString()),denied(404));assert.deepEqual(await repository.getTestRunById(mapping.testRunId),before);
   });
   await t.test('current membership is checked inside store writes rather than a stale person or prior session snapshot',async()=>{
    await importRoster(true);await assert.rejects(repository.changeOriginalMonitorTestLock(actor,group,firstId,false,new Date(time).toISOString()),denied(400));
@@ -109,6 +139,75 @@ for(const kind of process.env.FIRST_SLICE_STORE==='postgres'?['postgres']:['memo
   await t.test('store restart retains locks, raw logs, native identities and current monitor bearer',async()=>{
    await change([Number(firstId)]);const before=await run(),beforeLogs=await logs();if(kind!=='memory'){await storage.shutdown();await open();}assert.deepEqual(await run(),before);assert.deepEqual(await logs(),beforeLogs);await change([Number(firstId)],false);
   });
+  await t.test('selected native monitor lock unlock and same-value ABA invalidate a captured control base without losing independent parameters',async()=>{
+   const target={token:owner.token,testNumber:firstId},base=(await services.originalTest.read({...target,nativeStateProtocol:'1'})).nativeStateBase;
+   await change([Number(firstId)]);await change([Number(firstId)]);await change([Number(firstId)],false);
+   const afterLocks=await run();assert.equal(afterLocks.locked,false);assert.equal(afterLocks.originalResultState.nativeWriteGuard.controlEpoch,base.controlEpoch+3);
+   const result=await services.originalTest.patchState({...target,stateBase:base,deliveryId:randomUUID(),patch:[{key:'CURRENT_UNIT_ID',content:'stale',timeStamp:1},{key:'SHARED_PARAMETERS',content:'independent',timeStamp:1}]});
+   assert.deepEqual(result.supersededKeys,['CURRENT_UNIT_ID']);assert.equal((await run()).originalTestState.CURRENT_UNIT_ID,afterLocks.originalTestState.CURRENT_UNIT_ID);assert.equal((await run()).originalTestState.SHARED_PARAMETERS,'independent');
+   await services.originalCommand.send({token:monitor.token,body:{keyword:'terminate',arguments:['lock'],timestamp:1,testIds:[Number(firstId)]}});
+   const command=(await repository.listOriginalCommands(scopeMap,null)).at(-1),guard=(await run()).originalResultState.nativeWriteGuard;
+   const ack=await services.originalCommand.acknowledge({...target,commandNumber:command.id,nativeStateProtocol:'1'});
+   assert.deepEqual(ack,{reason:'OK',nativeStateBase:{version:1,revision:guard.revision,controlEpoch:guard.controlEpoch}});
+   assert.equal((await services.originalCommand.acknowledge({...target,commandNumber:command.id,nativeStateProtocol:'1'})).reason,'OK, was already marked as executed');
+  });
+  await t.test('mixed navigation, Unit, lock and buffered logs share exact workspace and ZIP exports after reopen', async () => {
+   const first = {token: owner.token, testNumber: firstId};
+   const next = {token: second.token, testNumber: secondId};
+   const unitName = 'ORACLE.POW.UNIT';
+   await services.originalUnit.patchState({...next, unitName, body: {originalUnitId: 'FIRST.NATIVE', newState: [
+    {key: 'PRESENTATION_PROGRESS', content: 'some', timeStamp: 800}
+   ]}});
+   await services.originalTest.patchState({...first, patch: [{key: 'CURRENT_UNIT_ID', content: unitName, timeStamp: 700}]});
+   await change([Number(secondId)]);
+   await services.originalUnit.putLog({...first, unitName, body: [{key: 'EXPORT_UNIT_FIRST', content: 'Ω', timeStamp: 900}]});
+   await services.originalTest.putLog({...next, body: decodeOriginalTestLogJson(
+    '[{"key":"EXPORT_BUFFER","content":"first Ω","timeStamp":9007199254740993},{"key":"EXPORT_BUFFER","content":"second β","timeStamp":9007199254740992}]'
+   )});
+   await services.originalUnit.putLog({...next, unitName, body: [{key: 'EXPORT_UNIT_SECOND', content: 'β', timeStamp: 600}]});
+   await change([Number(secondId)], false);
+   await repository.saveParticipantTestLogs([{
+    ...scopeMap, participantTestLogId: 'original-unit-log:' + randomUUID(), unitKey: 'OWNED.ORPHAN',
+    originalUnitId: '', logKey: 'OLD_ORPHAN', logContent: '', timestamp: 11, recordedAt: new Date(time).toISOString()
+   }]);
+   if (kind !== 'memory') { await storage.shutdown(); await open(); }
+   const archive = async () => {
+    const {body: zip} = await services.workspaceAdminRead.exportOriginalResultArchive({...scope, groupKeys: [group]});
+    const files = new Map();
+    for (let offset = 0; zip.readUInt32LE(offset) === 0x04034b50;) {
+     const length = zip.readUInt32LE(offset + 18), nameLength = zip.readUInt16LE(offset + 26);
+     const start = offset + 30 + nameLength + zip.readUInt16LE(offset + 28);
+     files.set(zip.toString('utf8', offset + 30, offset + 30 + nameLength), zip.toString('utf8', start, start + length));
+     offset = start + length;
+    }
+    return files;
+   };
+   const files = await archive();
+   const report = (accept) => services.originalWorkspaceReport.read({...scope, type: 'log', dataIds: group, accept, useNewVersion: false});
+   const json = (await report('application/json')).body;
+   assert.match(json, /"timestamp":9007199254740993/);
+   assert.match(json, /"timestamp":9007199254740992/);
+   const rows = JSON.parse(json);
+   assert.ok(!rows.some(row => row.unitname === 'OWNED.ORPHAN'));
+   assert.ok(rows.some(row => row.logentry.startsWith('locked by monitor : ') && row.timestamp === 0));
+   assert.ok(rows.some(row => row.logentry.startsWith('CURRENT_UNIT_ID : ')));
+   const markerEntries = text => JSON.parse(text).filter(row => row.logentry.startsWith('EXPORT_')).map(row => row.logentry);
+   assert.deepEqual(markerEntries(files.get('logs.json')), markerEntries(json));
+   assert.equal(files.get('logs.json'), json);
+   const csv = (await report('text/csv')).body;
+   assert.equal(files.get('logs.csv'), csv);
+   await repository.saveParticipantTestLogs([{
+    ...scopeMap, participantTestLogId: randomUUID(), unitKey: null, originalUnitId: null,
+    logKey: 'LEGACY_EXPORT', logContent: '', timestamp: 17, recordedAt: new Date(time).toISOString()
+   }]);
+   await assert.rejects(report('application/json'), error => error.errorCode === 'original_report_history_unknown');
+   const mixed = await archive();
+   assert.ok(mixed.get('logs.json').startsWith(json.slice(0, -1) + ','));
+   assert.equal(JSON.parse(mixed.get('logs.json')).length, rows.length + 1);
+   assert.equal(JSON.parse(mixed.get('logs.json')).at(-1).timestamp, '17');
+   assert.ok(mixed.get('logs.csv').startsWith(csv + '\n'));
+   assert.ok(mixed.get('logs.csv').endsWith(';"17";"LEGACY_EXPORT"'));
+  });
   if(kind==='sqlite'||kind==='postgres')await t.test('real protected HTTP uses literal empty success, strict raw types and authorization before path/body decoding',async()=>{
    const env={FIRST_SLICE_STORE:kind,FIRST_SLICE_SQLITE_FILE:file,FIRST_SLICE_BOOTSTRAP_DEMO:'false',FIRST_SLICE_OPERATOR_AUTH_REQUIRED:'true',FIRST_SLICE_XML_SCHEMA_PROFILE:'original-19',REQUIRE_LOGIN_PASSWORD:'false',FIRST_SLICE_PROOF_OF_WORK_SCOPES:'participant,second_code',FIRST_SLICE_PROOF_OF_WORK_SECRET:'owned-lock-http-challenge-secret-not-production',FIRST_SLICE_PROOF_OF_WORK_PREVIOUS_SECRET:'',FIRST_SLICE_PROOF_OF_WORK_MAX_NUMBER:'12',...(url?{FIRST_SLICE_POSTGRES_URL:url.toString()}:{})};const previous=new Map(Object.keys(env).map(key=>[key,process.env[key]]));try{Object.assign(process.env,env);server=await createProductionApiServer();}finally{for(const[key,value]of previous)if(value===undefined)delete process.env[key];else process.env[key]=value;}
    await new Promise(done=>server.listen(0,'127.0.0.1',done));const base='http://127.0.0.1:'+server.address().port,path='/monitor/group/'+group+'/tests/lock';
@@ -117,10 +216,19 @@ for(const kind of process.env.FIRST_SLICE_STORE==='postgres'?['postgres']:['memo
    await request('POST',path,undefined,'{',401);await request('POST',path,owner.token,'{',403);await request('POST',path,monitor.token,'{',500);
    await request('POST','/monitor/group/%ZZ/tests/lock',undefined,'{',401);await request('POST','/monitor/group/%ZZ/tests/lock',owner.token,'{',403);await request('POST','/monitor/group/%ZZ/tests/lock',monitor.token,'{',400);
    await request('POST','/monitor/group/'+otherGroup+'/tests/lock',monitor.token,'{',403);
+   await request('POST','/monitor/group/INACTIVE/tests/lock',study.token,'{',403);
    const good=await request('POST',path,monitor.token,'{"testIds":['+firstId+']}');assert.equal(good.text,'');assert.equal(good.r.headers.get('content-type'),'text/html; charset=UTF-8');
    const bad=await request('POST',path,monitor.token,'{"testIds":['+firstId+'.0]}',500);assert.equal(bad.text,'Internal error.');assert.equal(bad.r.headers.get('test-mode'),'NO');assert.ok(bad.r.headers.get('error-id'));
    assert.equal((await request('POST',path,monitor.token,'')).text,'');assert.equal((await request('POST',path.replace(/lock$/,'unlock'),monitor.token,'{"testIds":['+firstId+']}')).text,'');
    const wrongMethod=await request('GET',path,monitor.token,undefined,405);assert.equal(wrongMethod.r.headers.get('allow'),'POST');
+
+   await importRoster(false,'run-review');
+   const selectedReview = JSON.stringify({testIds: [Number(firstId)]});
+   await request('POST','/monitor/group/'+otherGroup+'/tests/lock',study.token,selectedReview,400);
+   assert.equal((await request('POST',path,study.token,selectedReview)).text,'');
+   assert.equal((await run()).locked,true);
+   assert.equal((await request('POST',path.replace(/lock$/,'unlock'),study.token,selectedReview)).text,'');
+   assert.equal((await run()).locked,false);
    await new Promise((done,reject)=>server.close(error=>error?reject(error):done()));server=undefined;
   });
  }finally{if(server)await new Promise(done=>server.close(done));if(control){if(kind==='sqlite')control.close();else await control.end();}await storage?.shutdown();if(pool){await pool.query(`DROP SCHEMA "${schema}" CASCADE`);await pool.end();}await rm(directory,{recursive:true,force:true});}

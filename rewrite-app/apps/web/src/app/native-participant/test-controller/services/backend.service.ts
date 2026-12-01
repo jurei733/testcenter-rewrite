@@ -1,6 +1,6 @@
 import {NATIVE_BACKEND_URL,NATIVE_FILE_SERVER_URL} from '../../native-tokens';
 import { Inject, Injectable , inject } from '@angular/core';
-import { type HttpEvent, HttpEventType } from '@angular/common/http';
+import { type HttpEvent, HttpEventType, type HttpResponse } from '@angular/common/http';
 import {NativeHttpClient as HttpClient} from '../../native-http-client';
 import { Observable, Subscription } from 'rxjs';
 import { filter, map } from 'rxjs/operators';
@@ -9,6 +9,17 @@ import {
   type KeyValuePairString, type UnitStateUpdate, type TestStateUpdate, type Review, type UnitReview, type BookletReview
 } from '../interfaces/test-controller.interfaces';
 import { MainDataService } from '../../shared/services/maindata/maindata.service';
+
+export interface NativeTimerClock {
+  testletKey: string;
+  status: 'running'|'paused'|'expired'|'cancelled';
+  remainingMilliseconds: number;
+  startedAt: string;
+  expiresAt: string | null;
+  displayCeilingSeconds?: number;
+  exitPhase?: string;
+  exitSuperseded?: true;
+}
 
 @Injectable({
   providedIn: 'root'
@@ -64,24 +75,51 @@ export class BackendService {
   }
 
   getTestData(testId: string): Observable<TestData> {
-    return this.http.get<TestData>(`${this.backendUrl}test/${testId}`);
+    return this.http.get<TestData>(`${this.backendUrl}test/${testId}`,{nativeStateProtocol:true,observe:'response'}).pipe(
+      map(({body,headers}:HttpResponse<TestData>) => {
+        const data=body && headers.get('X-Native-Resume-Pending')==='1' ? {...body,resumePending:true} : body!;
+        const pending=headers.get('X-Native-Goto-Pending');
+        if (!body || !pending) return data;
+        try {
+          const gotoPending=JSON.parse(decodeURIComponent(pending)) as TestData['gotoPending'];
+          if (gotoPending && typeof gotoPending.unitAlias==='string' && gotoPending.unitAlias &&
+            (gotoPending.minutes===undefined || Number.isSafeInteger(gotoPending.minutes) && gotoPending.minutes>0)) {
+            return {...data,gotoPending};
+          }
+        } catch { /* The saved Test state is usable without a recovery hint. */ }
+        return data;
+      })
+    );
   }
 
+  timer(testId: string, unitAlias: string, action: 'enter'|'cancel'|'interrupt'|'expire'|'reenter',
+    options?: {
+      previousStartedAt?: string;
+      gotoCommandId?: string;
+      pausedDisplay?: {startedAt:string;expiresAt:string;displayedSeconds:number};
+      expectedExitPhase?: string;
+    }): Observable<NativeTimerClock> {
+    return this.http.patch<NativeTimerClock>(`${this.backendUrl}test/${testId}/timer`, {unitAlias, action, ...options});
+  }
+
+  prepareUnitJournal(saving:boolean):Promise<void>{return this.http.prepareUnitJournal(saving);}
+  prepareJournals(saving:boolean):Promise<boolean>{return this.http.prepareJournals(saving);}
+
   getUnitData(testId: string, unitid: string, unitalias: string): Observable<UnitData> {
-    return this.http.get<UnitData>(`${this.backendUrl}test/${testId}/unit/${unitid}/alias/${unitalias}`);
+    return this.http.get<UnitData>(`${this.backendUrl}test/${testId}/unit/${unitid}/alias/${unitalias}`,{nativeUnitRead:{alias:unitalias,originalUnitId:unitid}});
   }
 
   patchTestState(patch: TestStateUpdate): Observable<string> {
-    return this.http.patch<string>(`${this.backendUrl}test/${patch.testId}/state`, patch.state);
+    return this.http.testWrite<string>('state',patch.testId,patch.state);
   }
 
   addTestLog(testId: string, logEntries: StateReportEntry<string>[]): Subscription {
-    return this.http.put(`${this.backendUrl}test/${testId}/log`, logEntries).subscribe();
+    return this.http.testWrite('log',testId,logEntries).subscribe();
   }
 
   patchUnitState(stateUpdate: UnitStateUpdate, originalUnitId: string): Observable<void> {
-    return this.http.patch<void>(
-      `${this.backendUrl}test/${stateUpdate.testId}/unit/${stateUpdate.unitAlias}/state`,
+    return this.http.unitWrite<void>(
+      'state',stateUpdate.testId,stateUpdate.unitAlias,
       { newState: stateUpdate.state, originalUnitId }
     );
   }
@@ -92,7 +130,7 @@ export class BackendService {
     originalUnitId: string,
     logEntries: StateReportEntry<string>[]
   ): Subscription {
-    return this.http.put<void>(`${this.backendUrl}test/${testId}/unit/${unitName}/log`, {
+    return this.http.unitWrite<void>('log',testId,unitName, {
       logEntries,
       originalUnitId
     }).subscribe();
@@ -117,7 +155,7 @@ export class BackendService {
     responseType: string
   ): Observable<void> {
     const timeStamp = Date.now();
-    return this.http.put<void>(`${this.backendUrl}test/${testId}/unit/${unitAlias}/response`, {
+    return this.http.unitWrite<void>('response',testId,unitAlias, {
       timeStamp, dataParts, originalUnitId, responseType
     });
   }

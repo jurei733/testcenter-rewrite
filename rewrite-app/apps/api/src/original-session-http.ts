@@ -4,6 +4,7 @@ import {randomBytes, randomInt} from 'node:crypto';
 import {setTimeout} from 'node:timers/promises';
 import {formatOriginalAdminAccessSet} from '@testcenter-rewrite-app/application';
 import {FirstSliceError, type FirstSliceServices} from '@testcenter-rewrite-app/application';
+import {formatOriginalAccessWindowMessage} from './original-access-window-error.js';
 import {OriginalSessionProof} from './original-session-proof.js';
 
 export const originalSessionRoutes = new Map<string, string[]>([
@@ -26,13 +27,6 @@ const fields = (value: unknown, required: string[], optional: string[] = []) => 
 };
 const escapeHtml = (value: string): string => value.replace(/[&<>"']/g, character =>
   ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;'}[character]!));
-const sourceDate = (value: unknown, timeZone: string): string | null => {
-  if (typeof value !== 'string' || !Number.isFinite(Date.parse(value))) return null;
-  const parts = new Intl.DateTimeFormat('en-GB', {timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', minute: '2-digit', hourCycle: 'h23'}).formatToParts(new Date(value));
-  const part = (type: string) => parts.find(item => item.type === type)!.value;
-  return `${part('day')}/${part('month')}/${part('year')} ${part('hour')}:${part('minute')}`;
-};
 const createErrorId = (): string => `error-${randomBytes(7).toString('hex')}.${String(randomInt(100_000_000)).padStart(8, '0')}`;
 export type OriginalSessionErrorReceipt = {errorId: string; errorCode: string; statusCode: number};
 
@@ -143,10 +137,8 @@ export async function handleOriginalSessionHttp(input: {
       // Source echoes the supplied bearer. Keep the existing credential
       // redaction boundary while retaining its native forbidden status.
       message = 'Invalid token.';
-    } else if (known && object(error.details)) {
-      const end = sourceDate(error.details.validUntil, input.timeZone), start = sourceDate(error.details.validFrom, input.timeZone);
-      if (errorCode === 'participant_access_expired' && end) message = `Testing Period for this login is over since ${end}`;
-      if (errorCode === 'participant_access_not_started' && start) message = `Testing Period for this login has not yet started and will begin at ${start}`;
+    } else if (known) {
+      message = formatOriginalAccessWindowMessage(errorCode, error.details, input.timeZone) ?? message;
     }
     const errorId = (input.createErrorId ?? createErrorId)();
     input.header('Error-ID', errorId); input.header('Test-Mode', 'NO');

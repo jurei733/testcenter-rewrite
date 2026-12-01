@@ -1,11 +1,15 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
+import { once } from "node:events";
 import { after, before, test } from "node:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { pathToFileURL } from "node:url";
 import { brotliDecompressSync, deflateRawSync } from "node:zlib";
 
 import iconv from "iconv-lite";
@@ -18,21 +22,36 @@ import {
   adminPasswordPolicy,
   productionApiRoutes,
   resolveRoutePath,
+  type ApiErrorResponse,
   type AdminSignInResponse,
   type BootstrapAdminUserResponse,
+  type CreateImportJobResponse,
   type CreateAdminUserResponse,
+  type CreateSourcePackageResponse,
+  type GetApplicationSettingsResponse,
   type GetRuntimeConfigResponse,
+  type GetRuntimeDiagnosticsResponse,
   type GetSystemTimeResponse,
   type ListSourcePackagesResponse,
   type ListImportJobsResponse,
   type ListContentReleasesResponse,
+  type ListWorkspaceActivityEventsResponse,
   type ListParticipantSessionsResponse,
   type GetContentReleaseResponse,
+  type GetImportJobResponse,
   type GetSourcePackageResponse,
+  type UploadWorkspaceFileResponse,
   type CreateProofOfWorkChallengeResponse,
   type ProofOfWorkSolution,
+  type RetrySourcePackageImportResponse,
+  type ListParticipantRosterResponse,
+  type GetStudyMonitorParticipantResponse,
+  type ParticipantLaunchResponse,
   type ParticipantSignInResponse,
-  type ParticipantRuntimeStateResponse
+  type ParticipantRuntimeStateResponse,
+  type ParticipantCurrentRunStateResponse,
+  type SubmitBugReportRequest,
+  type SubmitBugReportResponse
 } from "@testcenter-rewrite-app/contracts";
 import { participantCommandExecutionRoute } from "@testcenter-rewrite-app/contracts/participant-run-command";
 import { createInMemoryFirstSliceRepository } from "@testcenter-rewrite-app/memory-store";
@@ -43,6 +62,11 @@ import { createFirstSliceServices, type FirstSliceRepository } from "@testcenter
 import type { MonitorRunCommandResult, ParticipantSession, TestRun } from "@testcenter-rewrite-app/domain";
 
 import { createProductionApiServer } from "./index.js";
+
+const applicationAssetPngBytes = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX1sAAAAASUVORK5CYII=', 'base64');
+const applicationAssetWebpBytes = Buffer.from(
+  'UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA', 'base64');
 import { ProofOfWorkManager } from "./proof-of-work.js";
 import { localDemoSourcePackage } from "./local-demo-bootstrap.js";
 
@@ -765,7 +789,8 @@ const closeServer = async (
 };
 
 const createIsolatedServer = async (
-  environment: Record<string, string>
+  environment: Record<string, string>,
+  options?: Parameters<typeof createProductionApiServer>[0]
 ): Promise<{
   server: Awaited<ReturnType<typeof createProductionApiServer>>;
   baseUrl: string;
@@ -785,7 +810,7 @@ const createIsolatedServer = async (
     for (const [key, value] of Object.entries(environment)) {
       process.env[key] = value;
     }
-    const isolatedServer = await createProductionApiServer();
+    const isolatedServer = await createProductionApiServer(options);
     await new Promise<void>(resolve => {
       isolatedServer.listen(0, "127.0.0.1", () => resolve());
     });
@@ -866,6 +891,654 @@ test("protected compatibility intake rejects malformed SysCheck end tags without
       assert.equal(stored.body.sourcePackageDetail.sourcePackage.status, malformed ? "rejected" : "accepted");
     }
   } finally { await closeServer(isolated.server); }
+});
+
+test("historical Unit variable IDs use XML Schema whitespace in direct and ZIP intake", async t => {
+  const isolated = await createIsolatedServer({
+    FIRST_SLICE_STORE: "memory",
+    FIRST_SLICE_OPERATOR_AUTH_REQUIRED: "true",
+    FIRST_SLICE_BOOTSTRAP_DEMO: "true"
+  });
+  try {
+    const signedIn = await requestJsonAt<AdminSignInResponse>(isolated.baseUrl, "/api/v1/admin/auth/sign-in", {
+      method: "POST", body: { username: "demo-admin", password: "demo-admin-password" }
+    });
+    assert.equal(signedIn.status, 200);
+    const headers = { authorization: `Bearer ${signedIn.body.sessionToken}` };
+    const post = <T>(path: string, body: unknown) =>
+      requestJsonAt<T>(isolated.baseUrl, path, { method: "POST", headers, body });
+    const workspaces = "/api/v1/tenants/demo-tenant/workspaces";
+    const xml = (root: string, version: string, body: string) =>
+      `<${root} xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/iqb-berlin/testcenter/${version}/definitions/vo_${root}.xsd">${body}</${root}>`;
+    const booklet = xml("Booklet", "14.3.0",
+      '<Metadata><Id>UNIT-ID.BOOKLET</Id><Label>Booklet</Label></Metadata><Units><Unit id="UNIT-ID.UNIT" label="Unit"/></Units>');
+    const player = `<!doctype html><script type="application/ld+json">${createVeronaPlayerMetadataV2()}</script>`;
+    const playerFile = "verona-player-simple-6.0.4.html";
+    const variableId = "abcdefghijklmnopqrst";
+    const padded = `&#x9; ${variableId} &#xA;`;
+    const derived = `<DerivedVariables><Variable id="${variableId}" type="string"/></DerivedVariables>`;
+
+    for (const [name, version, id, extraVariables, errorCode] of [
+      ["collapsed-length-20", "14.3.0", padded, "", null],
+      ["collapsed-length-21", "14.3.0", ` ${variableId}u `, "", "testcenter_xml_variable_id_invalid"],
+      ["non-xml-whitespace", "14.3.0", `&#160;${variableId}`, "", "testcenter_xml_variable_id_invalid"],
+      ["collapsed-duplicate", "14.3.0", padded, derived, "testcenter_xml_variable_id_duplicate"],
+      ["distinct-string-keys", "14.10.0", padded, derived, null]
+    ] as const) {
+      await t.test(name, async () => {
+        const workspaceKey = `unit-id-${name}`;
+        const scope = `${workspaces}/${workspaceKey}`;
+        assert.equal((await post(workspaces, { workspaceKey, displayName: name })).status, 201);
+        assert.equal((await post(`${scope}/files`, {
+          fileName: playerFile, mediaType: "text/html", sourceDocument: player
+        })).status, 201);
+        const unit = xml("Unit", version,
+          '<Metadata><Id>UNIT-ID.UNIT</Id><Label>Unit</Label></Metadata>' +
+          '<Definition player="verona-player-simple@6.0.4">Definition</Definition>' +
+          `<BaseVariables><Variable id="${id}" type="string"/></BaseVariables>${extraVariables}`);
+        const direct = await post<UploadWorkspaceFileResponse | {
+          error: string; details: { diagnostics: Array<{ code: string; severity: string }> };
+        }>(`${scope}/files`, { fileName: "unit.xml", mediaType: "application/xml", sourceDocument: unit });
+        assert.equal(direct.status, errorCode ? 400 : 201, JSON.stringify(direct.body));
+        if ("error" in direct.body) {
+          assert.equal(direct.body.error, "workspace_file_validation_failed");
+          assert.deepEqual(direct.body.details.diagnostics.map(({ code, severity }) => [code, severity]),
+            [[errorCode, "error"]]);
+        } else {
+          assert.equal(direct.body.sourcePackage?.status, "accepted");
+        }
+
+        const archive = createZipBase64([
+          { fileName: "booklet.xml", content: booklet },
+          { fileName: "items/unit.xml", content: unit },
+          { fileName: playerFile, content: player }
+        ]);
+        const upload = await post<CreateSourcePackageResponse>(`${scope}/source-packages`, {
+          fileName: "unit-package.zip", mediaType: "application/zip",
+          sourceDocument: `data:application/zip;base64,${archive}`
+        });
+        assert.equal(upload.status, 201);
+        const imported = await post<CreateImportJobResponse>(`${scope}/import-jobs`, {
+          sourcePackageId: upload.body.sourcePackage.sourcePackageId
+        });
+        assert.equal(imported.status, 201);
+        assert.equal(imported.body.importJob.status, "completed");
+        assert.deepEqual(imported.body.importJob.diagnostics.map(({ code, severity }) => [code, severity]),
+          errorCode ? [[errorCode, "warning"], ["source_document_booklet_unit_missing", "warning"]] : []);
+        if (errorCode) {
+          assert.equal(imported.body.stagedContentRelease, null);
+        } else {
+          assert.equal(imported.body.stagedContentRelease?.runtimeSnapshot.bookletEntries[0]?.unitEntries[0]?.unitKey,
+            "UNIT-ID.UNIT");
+        }
+      });
+    }
+  } finally {
+    await closeServer(isolated.server);
+  }
+});
+
+test("native public system config projects bootstrap settings and safe notice HTML", async () => {
+  const isolated = await createIsolatedServer({
+    FIRST_SLICE_STORE: "memory",
+    FIRST_SLICE_OPERATOR_AUTH_REQUIRED: "true",
+    FIRST_SLICE_BOOTSTRAP_DEMO: "false",
+    FIRST_SLICE_BOOTSTRAP_ADMIN_USERNAME: "",
+    FIRST_SLICE_BOOTSTRAP_ADMIN_DISPLAY_NAME: "",
+    FIRST_SLICE_BOOTSTRAP_ADMIN_PASSWORD_FILE: "",
+    FIRST_SLICE_PUBLIC_NATIVE_API_BASE_URL: "",
+    FIRST_SLICE_ADMIN_PASSWORD_MIN_LENGTH: "10",
+    FIRST_SLICE_ADMIN_PASSWORD_PATTERN: ".*[0-9].*",
+    FIRST_SLICE_PARTICIPANT_TIME_ZONE: "Europe/Berlin",
+    FIRST_SLICE_PROOF_OF_WORK_SCOPES: "participant,second_code",
+    FIRST_SLICE_PROOF_OF_WORK_SECRET: "owned-bootstrap-config-proof-secret-1234567890",
+    FIRST_SLICE_PROOF_OF_WORK_PREVIOUS_SECRET: "",
+    APP_BUILD_SHA: "123456789abc123456789abc123456789abc1234"
+  });
+  const get = (pathname: string, headers: Record<string, string> = {}) =>
+    requestJsonAt<Record<string, unknown>>(isolated.baseUrl, pathname, { headers });
+  try {
+    const initial = await get("/system/config");
+    assert.equal(initial.status, 200);
+    assert.match(initial.headers.get("content-type") ?? "", /^application\/json/);
+    assert.equal(initial.headers.get("cache-control"), "no-store");
+    assert.deepEqual(Object.keys(initial.body).sort(), [
+      "appConfig", "baseUrl", "broadcastingServiceUri", "bruteForceProtection", "customTexts",
+      "fileServiceUri", "iqbStandardResponseTypeMax", "iqbStandardResponseTypeMin",
+      "passwordMinLength", "passwordPattern", "supportedBrowsers", "veronaPlayerApiVersionMax",
+      "veronaPlayerApiVersionMin", "version", "xmlSchemaVersions"
+    ]);
+    assert.equal(initial.body.baseUrl, isolated.baseUrl);
+    assert.equal(initial.body.version, "Rewrite 123456789abc");
+    assert.equal(initial.body.veronaPlayerApiVersionMin, 2);
+    assert.equal(initial.body.veronaPlayerApiVersionMax, 6);
+    assert.equal(initial.body.iqbStandardResponseTypeMin, 1);
+    assert.equal(initial.body.iqbStandardResponseTypeMax, 1);
+    assert.deepEqual(initial.body.bruteForceProtection, ["login", "person"]);
+    assert.deepEqual(initial.body.customTexts, {});
+    assert.equal(initial.body.passwordMinLength, 10);
+    assert.equal(initial.body.passwordPattern, ".*[0-9].*");
+    assert.equal(initial.body.broadcastingServiceUri, "");
+    assert.equal(initial.body.fileServiceUri, "");
+    assert.deepEqual(initial.body.xmlSchemaVersions, {
+      Booklet: { repo: "testcenter-booklet-xml", min: 18, max: 18 },
+      Unit: { repo: "unit-xml", min: 17, max: 17 },
+      Testtakers: { repo: "testcenter-testtaker-xml", min: 17, max: 18 },
+      SysCheck: { repo: "testcenter-syscheck-xml", min: 18, max: 18 }
+    });
+    assert.ok(Array.isArray(initial.body.supportedBrowsers) && initial.body.supportedBrowsers.length > 0);
+    const aliased = await get("/api/system/config", {
+      AuthToken: "irrelevant-to-public-config",
+      "x-forwarded-host": "untrusted.example",
+      "x-forwarded-proto": "https",
+      "x-forwarded-prefix": "/untrusted"
+    });
+    assert.deepEqual(aliased.body, { ...initial.body, baseUrl: isolated.baseUrl + "/api" });
+    const head = await fetch(isolated.baseUrl + "/system/config", { method: "HEAD" });
+    assert.equal(head.status, 200);
+    assert.equal(head.headers.get("cache-control"), "no-store");
+    assert.equal(await head.text(), "");
+    const options = await fetch(isolated.baseUrl + "/system/config", { method: "OPTIONS" });
+    assert.equal(options.status, 200);
+    assert.equal(options.headers.get("allow"), "GET, HEAD, OPTIONS");
+    assert.equal(await options.text(), "");
+    const post = await fetch(isolated.baseUrl + "/system/config", { method: "POST" });
+    assert.equal(post.status, 405);
+
+    const credential = { username: "owned.config-admin", password: "OwnedConfig123!" };
+    const bootstrap = await requestJsonAt(isolated.baseUrl, productionApiRoutes.admin.bootstrap, {
+      method: "POST", body: credential
+    });
+    assert.equal(bootstrap.status, 201);
+    const signIn = await requestJsonAt<AdminSignInResponse>(
+      isolated.baseUrl, productionApiRoutes.admin.signIn, { method: "POST", body: credential }
+    );
+    assert.equal(signIn.status, 200);
+    const unsafeNotice = '<p onclick="run()">Legal &amp; <strong>details</strong> ' +
+      '<a href="mailto:privacy@example.test">contact</a> ' +
+      '<a href="jav&#x61;script:run()">bad link</a><script>hidden script</script>' +
+      '<svg onload="run()"><text>foreign</text></svg></p>';
+    const update = await requestJsonAt<GetApplicationSettingsResponse>(
+      isolated.baseUrl, productionApiRoutes.admin.patchOriginalApplicationSettings, {
+        method: "PATCH",
+        headers: { authorization: `Bearer ${signIn.body.sessionToken}` },
+        body: {
+          appTitle: "Owned display", themeName: "Sekundar", legalNoticeHtml: unsafeNotice,
+          privacyNotice: "<p>Privacy</p>", accessibilityNotice: "<p>Access</p>",
+          customTexts: {
+            login_subtitle: "Owned public text", constructor: "Owned compatibility control",
+            toString: "Owned inherited name"
+          },
+          globalWarningText: "Owned maintenance", globalWarningExpiresAt: "2050-06-12T17:00:00Z"
+        }
+      }
+    );
+    assert.equal(update.status, 200);
+    assert.equal(update.body.applicationSettings.legalNoticeHtml, unsafeNotice);
+    assert.equal(Object.getOwnPropertyDescriptor(update.body.applicationSettings.customTexts, "constructor")?.value,
+      "Owned compatibility control");
+    const current = await get("/system/config");
+    assert.deepEqual(current.body.customTexts, { login_subtitle: "Owned public text" });
+    assert.deepEqual(current.body.appConfig, {
+      appTitle: "Owned display", themeName: "Sekundar", privacyNotice: "<p>Privacy</p>",
+      accessibilityNotice: "<p>Access</p>", legalNoticeHtml:
+        '<p>Legal &amp; <strong>details</strong> <a href="mailto:privacy@example.test">contact</a> <a>bad link</a></p>',
+      globalWarningText: "Owned maintenance", globalWarningExpiredDay: "2050-06-12T00:00:00",
+      globalWarningExpiredHour: "19"
+    });
+    assert.doesNotMatch(JSON.stringify(current.body), /currentKeyId|proof-secret|updatedByAdminUserId|assetAssignments/);
+  } finally {
+    await closeServer(isolated.server);
+  }
+});
+
+test("native Root system config patches are scoped, authorized and atomic", async t => {
+  let postgresUrl: URL | undefined;
+  if (process.env.FIRST_SLICE_STORE === "postgres") {
+    const connectionString = process.env.FIRST_SLICE_POSTGRES_URL!;
+    const pool = new Pool({ connectionString });
+    const schema = "owned_root_settings_" + randomUUID().replaceAll("-", "");
+    t.after(async () => {
+      try {
+        await pool.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
+      } finally {
+        await pool.end();
+      }
+    });
+    await pool.query(`CREATE SCHEMA "${schema}"`);
+    postgresUrl = new URL(connectionString);
+    postgresUrl.searchParams.set("options", "-c search_path=" + schema);
+  }
+  const isolated = await createIsolatedServer({
+    FIRST_SLICE_OPERATOR_AUTH_REQUIRED: "true",
+    FIRST_SLICE_BOOTSTRAP_DEMO: "false",
+    FIRST_SLICE_BOOTSTRAP_ADMIN_USERNAME: "",
+    FIRST_SLICE_BOOTSTRAP_ADMIN_DISPLAY_NAME: "",
+    FIRST_SLICE_BOOTSTRAP_ADMIN_PASSWORD_FILE: "",
+    FIRST_SLICE_PROOF_OF_WORK_SCOPES: "",
+    FIRST_SLICE_PARTICIPANT_TIME_ZONE: "Europe/Berlin",
+    ...(process.env.FIRST_SLICE_STORE === "sqlite" ? { FIRST_SLICE_SQLITE_FILE: ":memory:" } : {}),
+    ...(postgresUrl ? { FIRST_SLICE_POSTGRES_URL: postgresUrl.toString() } : {})
+  });
+  const { baseUrl } = isolated;
+  const paths = ["/system/config/app", "/system/config/custom-texts"] as const;
+  const send = (path: string, method: string, token?: string, body?: unknown) =>
+    fetch(baseUrl + path, {
+      method, headers: {
+        ...(token ? {AuthToken: token} : {}),
+        ...(body === undefined ? {} : {"content-type": "application/json"})
+      },
+      body: body === undefined ? undefined : JSON.stringify(body)
+    });
+  const nativeLogin = async (name: string, password: string) => {
+    const response = await send("/session/admin", "PUT", undefined, { name, password });
+    assert.equal(response.status, 200);
+    const session = await response.json() as { token: string; access: Record<string, string[]> };
+    assert.ok(session.token);
+    return session;
+  };
+  const settings = async () => {
+    const result = await requestJsonAt<GetApplicationSettingsResponse>(
+      baseUrl, productionApiRoutes.system.getApplicationSettings
+    );
+    assert.equal(result.status, 200);
+    return result.body.applicationSettings;
+  };
+  const nativeSettings = async () => {
+    const result = await requestJsonAt<{appConfig: Record<string, string>; customTexts: Record<string, string>}>(
+      baseUrl, "/api/system/config"
+    );
+    assert.equal(result.status, 200);
+    const { appConfig, customTexts } = result.body;
+    return { appConfig, customTexts };
+  };
+  const expectEmptySuccess = async (pending: Promise<Response>) => {
+    const response = await pending;
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("content-type"), "text/html; charset=UTF-8");
+    assert.equal(response.headers.get("cache-control"), "private, no-store");
+    assert.equal(await response.text(), "");
+  };
+
+  try {
+    const name = "owned-native-settings-root";
+    const password = "OwnedNativeSettings123!";
+    const bootstrap = await requestJsonAt<{adminUser: {adminUserId: string}}>(baseUrl, productionApiRoutes.admin.bootstrap, {
+      method: "POST", body: { username: name, password }
+    });
+    assert.equal(bootstrap.status, 201);
+    const previousLogin = await nativeLogin(name, password);
+    const root = await nativeLogin(name, password);
+    assert.ok(Object.hasOwn(root.access, "superAdmin"));
+
+    const workspace = await send("/workspace", "PUT", root.token, {name: "Owned settings workspace"});
+    assert.equal(workspace.status, 201);
+    const workspaceId = Number(await workspace.text());
+    const other = { name: "owned-native-settings-admin", password: "OwnedWorkspace123!" };
+    const user = await send("/user", "PUT", root.token, {n: other.name, p: other.password});
+    assert.equal(user.status, 201);
+    const userId = await user.text();
+    const assignment = await send(`/user/${userId}/workspaces`, "PATCH", root.token, {
+      ws: [{id: workspaceId, role: "RW"}]
+    });
+    assert.equal(assignment.status, 200);
+    await assignment.text();
+    const nonRoot = await nativeLogin(other.name, other.password);
+    assert.deepEqual(nonRoot.access.workspaceAdmin, [String(workspaceId)]);
+    assert.ok(!Object.hasOwn(nonRoot.access, "superAdmin"));
+
+    const audit = async () => {
+      const result = await requestJsonAt<{items: Array<{actorAdminUserId: string; eventType: string}>}>(
+        baseUrl, productionApiRoutes.admin.listAuditEvents + "?eventType=application_settings_updated",
+        {headers: {authorization: `Bearer ${root.token}`}}
+      );
+      assert.equal(result.status, 200);
+      assert.ok(result.body.items.every(event => event.eventType === "application_settings_updated" &&
+        event.actorAdminUserId === bootstrap.body.adminUser.adminUserId));
+      return result.body.items.length;
+    };
+
+    const baseline = await settings();
+    assert.equal(await audit(), 0);
+    const app = {
+      appTitle: "Owned native title", themeName: "Sekundar", legalNoticeHtml: "<p>Legal</p>",
+      privacyNotice: "<p>Privacy</p>", accessibilityNotice: "<p>Access</p>", globalWarningText: "Notice",
+      globalWarningExpiredDay: "2050-06-12", globalWarningExpiredHour: "19"
+    };
+    const projectedApp = {...app, globalWarningExpiredDay: "2050-06-12T00:00:00"};
+    const texts = {login_subtitle: "Owned text", gm_headline: "Owned monitor", owned_extra: "Novel key"};
+
+    for (const [index, path] of paths.entries()) {
+      for (const prefix of ["", "/api"]) {
+        const route = prefix + path;
+        const body = index === 0 ? projectedApp : texts;
+        for (const [token, expected] of [[undefined, 401], [nonRoot.token, 403], [previousLogin.token, 403]] as const) {
+          const response = await send(route, "PATCH", token, body);
+          assert.equal(response.status, expected);
+          await response.text();
+        }
+        const wrongMethod = await send(route, "GET", root.token);
+        assert.equal(wrongMethod.status, 405);
+        assert.equal(wrongMethod.headers.get("allow"), "PATCH");
+        await wrongMethod.text();
+        for (const noOp of [undefined, {}, ["ignored"], null]) {
+          await expectEmptySuccess(send(route, "PATCH", root.token, noOp));
+        }
+      }
+    }
+    assert.deepEqual(await settings(), baseline);
+    assert.equal(await audit(), 0);
+
+    await expectEmptySuccess(send(paths[0], "PATCH", root.token, app));
+    assert.equal(await audit(), 1);
+    assert.equal((await settings()).globalWarningExpiresAt, "2050-06-12T17:00:00.000Z");
+    assert.deepEqual(await nativeSettings(), {appConfig: projectedApp, customTexts: {}});
+    await expectEmptySuccess(send("/api" + paths[1], "PATCH", root.token, texts));
+    assert.equal(await audit(), 2);
+    assert.deepEqual(await nativeSettings(), {appConfig: projectedApp, customTexts: texts});
+
+    for (const [path, payload] of [
+      [paths[0], {appTitle: "Should not persist", themeName: "Unknown"}],
+      [paths[0], {appTitle: "Should not persist", customTexts: {login_subtitle: "Wrong category"}}],
+      [paths[0], {globalWarningText: "Should not persist", globalWarningExpiredDay: "2050-02-30"}],
+      [paths[0], {globalWarningText: "Should not persist", globalWarningExpiredDay: "2050-02-30T00:00:00"}],
+      [paths[0], {globalWarningText: "Should not persist", globalWarningExpiredDay: "2050-06-14T00:00:01"}],
+      [paths[0], {globalWarningText: "Should not persist", globalWarningExpiredDay: "2050-06-14T00:00:00.000"}],
+      [paths[0], {globalWarningText: "Should not persist", globalWarningExpiredDay: "2050-03-27T00:00:00", globalWarningExpiredHour: "02"}],
+      [paths[0], {globalWarningText: "Should not persist", globalWarningExpiredDay: "2050-06-14T00:00:00", globalWarningExpiredHour: "24"}],
+      [paths[1], {login_subtitle: "Should not persist", gm_headline: null}]
+    ] as const) {
+      const previous = await settings();
+      const response = await send(path, "PATCH", root.token, payload);
+      assert.equal(response.status, 400);
+      await response.text();
+      assert.deepEqual(await settings(), previous);
+      assert.equal(await audit(), 2);
+    }
+
+    // Both partial expiration patches use the latest stored pair under the settings write.
+    await Promise.all([
+      expectEmptySuccess(send("/api" + paths[0], "PATCH", root.token, {
+        globalWarningExpiredDay: "2050-06-13T22:00:00.000Z"
+      })),
+      expectEmptySuccess(send(paths[0], "PATCH", root.token, {globalWarningExpiredHour: "21"})),
+      expectEmptySuccess(send(paths[1], "PATCH", root.token, {login_subtitle: ""})),
+      expectEmptySuccess(send("/api" + paths[1], "PATCH", root.token, {gm_headline: "Concurrent text"}))
+    ]);
+    assert.equal(await audit(), 6);
+    assert.deepEqual(await nativeSettings(), {
+      appConfig: {...app, globalWarningExpiredDay: "2050-06-14T00:00:00", globalWarningExpiredHour: "21"},
+      customTexts: {...texts, login_subtitle: "", gm_headline: "Concurrent text"}
+    });
+    const updated = await settings();
+    assert.equal(updated.globalWarningExpiresAt, "2050-06-14T19:00:00.000Z");
+    assert.equal(updated.mainLogo, baseline.mainLogo);
+    assert.equal(updated.introHtml, baseline.introHtml);
+    assert.deepEqual(updated.assetAssignments, baseline.assetAssignments);
+
+    await expectEmptySuccess(send(paths[0], "PATCH", root.token, {globalWarningExpiredDay: null}));
+    assert.equal(await audit(), 7);
+    assert.equal((await settings()).globalWarningExpiresAt, null);
+    assert.deepEqual((await nativeSettings()).appConfig, {
+      ...app, globalWarningExpiredDay: "", globalWarningExpiredHour: ""
+    });
+
+    await expectEmptySuccess(send(paths[0], "PATCH", root.token, {globalWarningExpiredDay: "2050-06-21T00:00:00"}));
+    assert.equal((await settings()).globalWarningExpiresAt, "2050-06-20T22:00:00.000Z");
+
+    // Berlin's repeated hour contains two instants with the same native projection.
+    const setPreciseWarningExpiry = async (expiration: string) => {
+      const update = await requestJsonAt(baseUrl, productionApiRoutes.admin.updateApplicationSettings, {
+        method: "PATCH",
+        headers: {authorization: `Bearer ${root.token}`},
+        body: {...await settings(), globalWarningExpiresAt: expiration}
+      });
+      assert.equal(update.status, 200);
+    };
+    const exactExpiry = "2050-10-30T00:37:42.123Z";
+    await setPreciseWarningExpiry(exactExpiry);
+    const {appConfig: echoedApp} = await nativeSettings();
+    assert.equal(echoedApp.globalWarningExpiredDay, "2050-10-30T00:00:00");
+    assert.equal(echoedApp.globalWarningExpiredHour, "02");
+    await expectEmptySuccess(send("/api" + paths[0], "PATCH", root.token, {...echoedApp, appTitle: "Native echo"}));
+    const echoedSettings = await settings();
+    assert.equal(echoedSettings.appTitle, "Native echo");
+    assert.equal(echoedSettings.globalWarningExpiresAt, exactExpiry);
+    await expectEmptySuccess(send(paths[0], "PATCH", root.token, {...echoedApp, globalWarningExpiredHour: "03"}));
+    assert.equal((await settings()).globalWarningExpiresAt, "2050-10-30T02:00:00.000Z");
+    assert.equal(await audit(), 11);
+
+    for (const clearedHour of ["", null]) {
+      await setPreciseWarningExpiry("2050-06-13T22:37:42.123Z");
+      const {appConfig: midnightApp} = await nativeSettings();
+      assert.equal(midnightApp.globalWarningExpiredDay, "2050-06-14T00:00:00");
+      assert.equal(midnightApp.globalWarningExpiredHour, "00");
+      await expectEmptySuccess(send(paths[0], "PATCH", root.token, {
+        ...midnightApp,
+        globalWarningExpiredHour: clearedHour
+      }));
+      assert.equal((await settings()).globalWarningExpiresAt, "2050-06-13T22:00:00.000Z");
+    }
+    assert.equal(await audit(), 15);
+  } finally {
+    await closeServer(isolated.server);
+  }
+});
+
+test("native public system config advertises the configured HTTPS mount through both aliases", async () => {
+  const advertisedUrl = "https://testcenter.example.test/lab/api";
+  const isolated = await createIsolatedServer({
+    FIRST_SLICE_STORE: "memory",
+    FIRST_SLICE_BOOTSTRAP_DEMO: "false",
+    FIRST_SLICE_PUBLIC_NATIVE_API_BASE_URL: advertisedUrl + "/"
+  });
+  try {
+    for (const pathname of ["/system/config", "/api/system/config"]) {
+      const response = await requestJsonAt<{ baseUrl: string }>(isolated.baseUrl, pathname, {
+        headers: {
+          "forwarded": "host=another.example.test;proto=http",
+          "x-forwarded-host": "another.example.test",
+          "x-forwarded-proto": "http",
+          "x-forwarded-prefix": "/another"
+        }
+      });
+      assert.equal(response.status, 200);
+      assert.equal(response.body.baseUrl, advertisedUrl);
+    }
+  } finally {
+    await closeServer(isolated.server);
+  }
+});
+
+test("native public system config rejects invalid deployment URLs at startup", async () => {
+  for (const value of [
+    "/lab/api", "ftp://testcenter.example.test/lab",
+    "https://user:password@testcenter.example.test", "https://testcenter.example.test/api?mode=test",
+    "https://testcenter.example.test/api#anchor", "https://@testcenter.example.test/api",
+    "https:///testcenter.example.test/api", "https://127.1/lab/api",
+    "http://192.000.002.010:4310/lab/api", "https://testcenter%2eexample.test/lab/api",
+    "https://testcenter.example.test:/lab/api", " \t\n", " https://testcenter.example.test/lab/api\n",
+    "https://testcenter.example.test/lab/%2e%2e/api",
+    "https://testcenter.example.test/lab//api", "https://testcenter.example.test/lab%2fapi",
+    "https://testcenter.example.test/lab/%61pi", "https://testcenter..example.test/lab/api"
+  ]) {
+    await assert.rejects(
+      createIsolatedServer({ FIRST_SLICE_STORE: "memory", FIRST_SLICE_PUBLIC_NATIVE_API_BASE_URL: value }),
+      /FIRST_SLICE_PUBLIC_NATIVE_API_BASE_URL must be an absolute HTTP\(S\) URL/u
+    );
+  }
+});
+
+test("Original 19 strict VariablesRef keeps adaptive Booklet and Testtakers usable", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "testcenter-strict-variables-ref-"));
+  const isolated = await createIsolatedServer({
+    FIRST_SLICE_STORE: "sqlite", FIRST_SLICE_SQLITE_FILE: join(directory, "store.sqlite"),
+    FIRST_SLICE_OPERATOR_AUTH_REQUIRED: "true", FIRST_SLICE_BOOTSTRAP_DEMO: "false",
+    FIRST_SLICE_XML_SCHEMA_PROFILE: "original-19", FIRST_SLICE_XML_SCHEMA_DOWNLOAD: "false",
+    FIRST_SLICE_PROOF_OF_WORK_SCOPES: "",
+    REQUIRE_LOGIN_PASSWORD: "false"
+  });
+  const nativePassword = "Owned-Strict-VariablesRef-Password";
+  const nativeUsername = "strict-variables-admin";
+  const tenantKey = "strict-variables";
+  const workspaces = `/api/v1/tenants/${tenantKey}/workspaces`;
+  const request = <T>(path: string, init?: Parameters<typeof requestJsonAt>[2]) =>
+    requestJsonAt<T>(isolated.baseUrl, path, init);
+  const xml = (root: string, schema: string, body: string) =>
+    `<${root} xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://w3id.org/iqb/spec/${schema}">${body}</${root}>`;
+  const playerName = "verona-player-simple-6.0";
+  const playerFileName = `${playerName}.html`;
+  const player = readFileSync(resolve(originalTestcenterCorpusRoot, "players", playerFileName));
+  const variables = '<BaseVariables><Variable id="score" type="number"/></BaseVariables>';
+  const buildPackage = (version: string, scope: string, mode: "external" | "inline" | "undefined") => {
+    const prefix = `STRICT.VARIABLES.${scope.toUpperCase()}.${version.replace(".", "")}.${mode.toUpperCase()}`;
+    const login = prefix.toLowerCase().replaceAll(".", "-");
+    const booklet = xml("Booklet", "testcenter-booklet-xml/18.0",
+      `<Metadata><Id>${prefix}.BOOK</Id><Label>Adaptive Booklet</Label></Metadata>` +
+      '<States><State id="level" label="Level"><Option id="advanced" label="Advanced">' +
+      `<If><Value of="${mode === "undefined" ? "missing" : "score"}" from="decision"/><Is greaterThan="4"/></If>` +
+      '</Option><Option id="beginner" label="Beginner"/></State></States>' +
+      `<Units><Unit id="${prefix}.UNIT" alias="decision" label="Decision"/><Testlet id="advanced-block">` +
+      '<Restrictions><Show if="level" is="advanced"/></Restrictions>' +
+      `<Unit id="${prefix}.UNIT" alias="advanced" label="Advanced"/></Testlet></Units>`);
+    const unit = xml("Unit", `unit-xml/${version}`,
+      `<Metadata><Id>${prefix}.UNIT</Id><Label>Adaptive Unit</Label></Metadata>` +
+      `<DefinitionRef player="${playerName}">definition.voud</DefinitionRef>` +
+      (mode === "external" ? "<VariablesRef>variables.xml</VariablesRef>" : variables));
+    const roster = xml("Testtakers", "testcenter-testtaker-xml/17.4",
+      `<Metadata/><Group id="${prefix}.GROUP" label="Group"><Login name="${login}" mode="run-hot-return">` +
+      `<Booklet>${prefix}.BOOK</Booklet></Login></Group>`);
+    const entries = [
+      { fileName: "Booklet.xml", content: booklet },
+      { fileName: "Unit.xml", content: unit },
+      { fileName: "Testtakers.xml", content: roster },
+      { fileName: "definition.voud", content: "<p>Owned unit</p>" },
+      { fileName: playerFileName, content: player }
+    ];
+    if (mode === "external") entries.push({ fileName: "variables.xml", content: `<Variables>${variables}</Variables>` });
+    return { prefix, login, booklet, entries };
+  };
+
+  try {
+    assert.equal((await request(productionApiRoutes.admin.bootstrap, {
+      method: "POST", body: { username: nativeUsername, password: nativePassword }
+    })).status, 201);
+    const nativeAdmin = await request<{ id: number; token: string }>("/session/admin", {
+      method: "PUT", body: { name: nativeUsername, password: nativePassword }
+    });
+    assert.equal(nativeAdmin.status, 200);
+    const native = { AuthToken: nativeAdmin.body.token };
+    const authorization = { Authorization: `Bearer ${nativeAdmin.body.token}` };
+    const post = <T>(path: string, body: unknown) => request<T>(path, {
+      method: "POST", body, headers: authorization
+    });
+    assert.equal((await post("/api/v1/platform/tenants", { tenantKey, displayName: tenantKey })).status, 201);
+
+    for (const version of ["17.4", "17.6"]) {
+      const file = buildPackage(version, "native", "external");
+      const workspace = await request<number>("/workspace", {
+        method: "PUT", body: { name: `Strict VariablesRef ${version}` }, headers: native
+      });
+      assert.equal(workspace.status, 201, JSON.stringify(workspace.body));
+      const path = `/workspace/${workspace.body}`;
+      const grant = await request(`${path}/users`, {
+        method: "PATCH", body: { u: [{id: nativeAdmin.body.id, role: "RW"}] }, headers: native
+      });
+      assert.equal(grant.status, 200);
+      const upload = async (entries: ZipFixtureEntry[]) => {
+        const form = new FormData();
+        form.append("fileforvo[]", new Blob([Buffer.from(createZipBase64(entries), "base64")], {
+          type: "application/zip"
+        }), "adaptive.zip");
+        const result = await fetch(isolated.baseUrl + path + "/file", { method: "POST", headers: native, body: form });
+        assert.equal(result.status, 207);
+        return await result.json() as Record<string, { error?: string[] }>;
+      };
+      if (version === "17.4") {
+        const missingDefinition = await upload(file.entries.filter(entry => entry.fileName !== "definition.voud"));
+        assert.ok(Object.entries(missingDefinition).find(([name, item]) =>
+          name.endsWith("/Unit.xml") && item.error?.some(error => /definition\.voud/i.test(error))));
+        const unavailableLogin = await fetch(isolated.baseUrl + "/session/login", {
+          method: "PUT", headers: {"content-type": "application/json"},
+          body: JSON.stringify({name: file.login, password: ""})
+        });
+        assert.equal(unavailableLogin.status, 400);
+        await unavailableLogin.text();
+      }
+      const result = await upload(file.entries);
+      assert.deepEqual(Object.values(result).flatMap(item => item.error ?? []), ["Invalid root-tag: `Variables`"]);
+      const login = await request<{ token: string }>("/session/login", {
+        method: "PUT", body: {name: file.login, password: ""}
+      });
+      assert.equal(login.status, 200, JSON.stringify(login.body));
+      const actor = { AuthToken: login.body.token };
+      const started = await request<number>("/test", {
+        method: "PUT", headers: actor, body: { bookletName: `${file.prefix}.BOOK` }
+      });
+      assert.equal(started.status, 201);
+      const test = await request<{ xml: string }>(`/test/${started.body}`, { headers: actor });
+      assert.equal(test.status, 200);
+      assert.equal(test.body.xml, file.booklet);
+      const unit = await request(`/test/${started.body}/unit/${file.prefix}.UNIT/alias/decision`, { headers: actor });
+      assert.equal(unit.status, 200);
+
+      for (const mode of version === "17.4" ? (["external", "inline", "undefined"] as const) : (["external", "inline"] as const)) {
+        const canonical = buildPackage(version, "canonical", mode);
+        const workspaceKey = `strict-${version.replace(".", "")}-${mode}`;
+        const target = `${workspaces}/${workspaceKey}`;
+        assert.equal((await post(workspaces, {workspaceKey, displayName: workspaceKey})).status, 201);
+        const staged = await post<CreateSourcePackageResponse>(target + "/source-packages", {
+          fileName: "adaptive.zip", mediaType: "application/zip",
+          sourceDocument: "data:application/zip;base64," + createZipBase64(canonical.entries)
+        });
+        assert.equal(staged.status, 201);
+        const imported = await post<CreateImportJobResponse>(target + "/import-jobs", {
+          sourcePackageId: staged.body.sourcePackage.sourcePackageId
+        });
+        assert.equal(imported.status, 201);
+        const diagnostics = imported.body.importJob.diagnostics.map(({code, severity}) => ({code, severity}));
+        if (mode === "undefined") {
+          assert.equal(imported.body.importJob.status, "failed");
+          assert.equal(imported.body.stagedContentRelease, null);
+          assert.deepEqual(diagnostics, [{code:"source_document_adaptive_variable_missing", severity:"error"}]);
+          continue;
+        }
+        assert.equal(imported.body.importJob.status, "completed", JSON.stringify(diagnostics));
+        assert.deepEqual(diagnostics, mode === "external" ? [{code:"testcenter_xml_root_invalid", severity:"warning"}] : []);
+        const release = imported.body.stagedContentRelease;
+        assert.ok(release);
+        assert.equal((await post(`${target}/content-releases/${release.contentReleaseId}/activate`, {})).status, 200);
+        const signedIn = await request<ParticipantSignInResponse>("/api/v1/participant/auth/sign-in", {
+          method: "POST", body: {tenantKey, workspaceKey, loginKey: canonical.login}
+        });
+        assert.equal(signedIn.status, 200);
+        const session = `/api/v1/participant/sessions/${signedIn.body.participantSession.participantSessionId}`;
+        const launched = await request<ParticipantLaunchResponse>(session + "/resume", {
+          method: "POST", body: {bookletKey: `${canonical.prefix}.BOOK`}
+        });
+        assert.equal(launched.status, 200);
+        assert.deepEqual(launched.body.testRun.bookletStates, {level:"beginner"});
+        const progressed = await request<{testRun: TestRun}>(
+          `/api/v1/participant/test-runs/${launched.body.testRun.testRunId}/save-progress`, {
+            method: "POST", body: {currentUnitKey: "decision", status: "running", unitResponse: JSON.stringify({
+              kind: "verona_unit_state", version: 1, unitState: {
+                unitStateDataType: "iqb-standard@1.0", presentationProgress: "complete", responseProgress: "complete",
+                dataParts: {responses: JSON.stringify([{id:"score", status:"VALUE_CHANGED", value:5}])}
+              }
+            })}
+          }
+        );
+        assert.equal(progressed.status, 200);
+        assert.deepEqual(progressed.body.testRun.bookletStates, {level:"advanced"});
+        const current = await request<ParticipantCurrentRunStateResponse>(session + "/current-state");
+        assert.equal(current.status, 200);
+        assert.deepEqual(current.body.currentRunState.bookletUnits.map(entry => entry.unitKey), ["decision", "advanced"]);
+      }
+    }
+  } finally {
+    await closeServer(isolated.server);
+    rmSync(directory, {recursive: true, force: true});
+  }
 });
 
 test("Original 19 strict XSD intake validates imports and cannot be bypassed by contentStructure", async () => {
@@ -958,12 +1631,147 @@ test("Original 19 strict XSD intake validates imports and cannot be bypassed by 
     assert.equal(mixed.body.importJob.status, "completed", JSON.stringify(mixed.body));
     assert.ok(mixed.body.importJob.diagnostics.some((item: { code: string; severity: string }) =>
       item.code === "testcenter_xml_xsd_invalid" && item.severity === "warning"));
+
+    const uploadEncodedXml = async (fileName: string, bytes: Buffer, charset = "") => {
+      const uploaded = await post(workspacePath + "/source-packages", {
+        fileName, mediaType: "application/xml",
+        sourceDocument: `data:application/xml${charset};base64,${bytes.toString("base64")}`
+      });
+      assert.equal(uploaded.status, 201);
+      return uploaded.body.sourcePackage.sourcePackageId as string;
+    };
+    const authoredXml = (id: string, label: string) =>
+      source.replace("STRICT.ROOT", id).replace("Strict XSD", label);
+    const utf8Bom = Buffer.from([0xef, 0xbb, 0xbf]);
+    const malformedMembers = [
+      {
+        fileName: "bad-byte.xml",
+        bytes: Buffer.from('<?xml version="1.0" encoding="ISO-2022-KR"?>' +
+          authoredXml("BROKEN.BYTE", "\x80"), "latin1"),
+        code: "source_document_xml_encoding_invalid_bytes"
+      },
+      {
+        fileName: "bad-bom.xml",
+        bytes: Buffer.concat([utf8Bom, Buffer.from(
+          '<?xml version="1.0" encoding="ISO-2022-KR"?>' + authoredXml("BROKEN.BOM", "Conflict"))]),
+        code: "source_document_xml_encoding_mismatch"
+      },
+      {
+        fileName: "bad-declaration.xml",
+        bytes: Buffer.from('<?xml version="1.0" encoding=" ISO-2022-KR "?>' +
+          authoredXml("BROKEN.DECLARATION", "Malformed declaration")),
+        code: "source_document_xml_malformed"
+      }
+    ];
+    const malformedIds = [];
+    for (const { fileName, bytes, code } of malformedMembers) {
+      const sourcePackageId = await uploadEncodedXml(fileName, bytes);
+      malformedIds.push(sourcePackageId);
+      const looseImport = await post(workspacePath + "/import-jobs", { sourcePackageId });
+      assert.equal(looseImport.body.importJob.status, "failed", fileName);
+      assert.ok(looseImport.body.importJob.diagnostics.some((item: { code: string }) => item.code === code),
+        JSON.stringify(looseImport.body.importJob));
+    }
+    const cdataLabel = 'Grüße aus Köln <?xml version="1.0" encoding="ISO-8859-1"?>';
+    const cdata = "<![CDATA[" + cdataLabel + "]]>";
+    const latin1Xml = authoredXml("ASSEMBLED.LATIN1", cdata).replace(
+      "<Metadata>", "<!--" + "x".repeat(1100) + "--><Metadata>");
+    const latin1Id = await uploadEncodedXml("latin1.xml",
+      Buffer.from(latin1Xml, "latin1"), ";charset=ISO-8859-1");
+    const utf8Id = await uploadEncodedXml("utf8-content.xml",
+      Buffer.from(authoredXml("ASSEMBLED.UTF8", cdata)));
+    const longDeclaration = '<?xml version="1.0"' + " ".repeat(1100) + 'encoding="ISO-8859-1"?>';
+    const lateEncodingId = await uploadEncodedXml("late-declaration.xml",
+      Buffer.from(longDeclaration + authoredXml("ASSEMBLED.LATE", "Grüße aus Köln"), "latin1"));
+    const assembled = await post(workspacePath + "/source-package-assemblies", {
+      fileName: "strict-encoding.zip",
+      sourcePackageIds: [...malformedIds, latin1Id, utf8Id, lateEncodingId]
+    });
+    assert.equal(assembled.status, 201, JSON.stringify(assembled.body));
+    assert.equal(assembled.body.importJob.status, "completed", JSON.stringify(assembled.body));
+    for (const { code } of malformedMembers) {
+      assert.ok(assembled.body.importJob.diagnostics.some((item: { code: string; severity: string }) =>
+        item.code === code && item.severity === "warning"), JSON.stringify(assembled.body.importJob));
+    }
+    const assemblyChecks = await requestJsonAt<any>(isolated.baseUrl, workspacePath + "/system-checks");
+    assert.equal(assemblyChecks.status, 200);
+    for (const [id, label] of [
+      ["ASSEMBLED.LATIN1", cdataLabel],
+      ["ASSEMBLED.UTF8", cdataLabel],
+      ["ASSEMBLED.LATE", "Grüße aus Köln"]
+    ]) {
+      assert.equal(assemblyChecks.body.items.find((row: { checkId: string }) =>
+        row.checkId === id)?.displayLabel, label);
+    }
+    assert.ok(!assemblyChecks.body.items.some((row: { checkId: string }) => row.checkId.startsWith("BROKEN.")));
+
+    const aliasEncodings = ["CP819", "IBM819", "ISO88591", "ISO-IR-100", "L1", "csISOLatin1", "Windows-1252"];
+    const aliasProjections: Array<{ id: string; label: string }> = [];
+    const aliasArchiveEntries: ZipFixtureEntry[] = [];
+    for (const [index, encoding] of aliasEncodings.entries()) {
+      const bytes = (id: string) => Buffer.from(
+        '<?xml version="1.0" encoding="' + encoding + '"?>' + authoredXml(id, "Grüße [\x80]"), "latin1"
+      );
+      const label = encoding === "Windows-1252" ? "Grüße [€]" : "Grüße [\x80]";
+      const standaloneId = "ALIAS.LOOSE." + index;
+      const imported = await post(workspacePath + "/import-jobs", {
+        sourcePackageId: await uploadEncodedXml(standaloneId + ".xml", bytes(standaloneId))
+      });
+      assert.equal(imported.body.importJob.status, "completed", encoding);
+      assert.deepEqual(imported.body.importJob.diagnostics, [], encoding);
+      aliasProjections.push({ id: standaloneId, label });
+      for (const compressionMethod of [0, 8] as const) {
+        const id = ["ALIAS.ARCHIVE", index, compressionMethod].join(".");
+        aliasArchiveEntries.push({ fileName: id + ".xml", content: bytes(id), compressionMethod });
+        aliasProjections.push({ id, label });
+      }
+    }
+    const aliasArchive = await post(workspacePath + "/source-packages", {
+      fileName: "strict-latin-1-aliases.zip", mediaType: "application/zip",
+      sourceDocument: "data:application/zip;base64," + createZipBase64(aliasArchiveEntries)
+    });
+    assert.equal(aliasArchive.status, 201);
+    const importedAliasArchive = await post(workspacePath + "/import-jobs", {
+      sourcePackageId: aliasArchive.body.sourcePackage.sourcePackageId
+    });
+    assert.equal(importedAliasArchive.body.importJob.status, "completed");
+    assert.deepEqual(importedAliasArchive.body.importJob.diagnostics, []);
+    const aliasChecks = await requestJsonAt<any>(isolated.baseUrl, workspacePath + "/system-checks");
+    assert.equal(aliasChecks.status, 200);
+    for (const { id, label } of aliasProjections) {
+      assert.equal(aliasChecks.body.items.find((row: { checkId: string }) =>
+        row.checkId === id)?.displayLabel, label, id);
+    }
+
+    const misleadingComment = "<!--" + "x".repeat(1100) +
+      ' <?xml version="1.0" encoding="UTF-8"?> -->';
+    const conflictingXml = authoredXml("BROKEN.MIME", "Incompatible media type")
+      .replace("<Metadata>", misleadingComment + "<Metadata>");
+    const mimeConflictId = await uploadEncodedXml("mime-conflict.xml",
+      Buffer.concat([utf8Bom, Buffer.from(conflictingXml)]), ";charset=ISO-8859-1");
+    const directMimeConflict = await post(workspacePath + "/import-jobs", {
+      sourcePackageId: mimeConflictId
+    });
+    assert.equal(directMimeConflict.body.importJob.status, "failed");
+    assert.ok(directMimeConflict.body.importJob.diagnostics.some((item: { code: string }) =>
+      item.code === "source_document_xml_encoding_mismatch"));
+    const mimeConflict = await post(workspacePath + "/source-package-assemblies", {
+      fileName: "strict-mime-conflict.zip", sourcePackageIds: [mimeConflictId, latin1Id]
+    });
+    assert.equal(mimeConflict.status, 409);
+    assert.equal(mimeConflict.body.error, "source_document_xml_encoding_mismatch");
+
     const releases = await requestJsonAt<any>(isolated.baseUrl, `${workspacePath}/content-releases`);
     assert.equal(releases.body.items.length, 0, "Rejected XML/projection must not stage a playable release");
 
+    const literalBookletTitle =
+      'Grüße aus Köln <?xml version="1.0" encoding="X-BOGUS"?> 2 < 5 <Title>text</Title> </Label> </Booklet>' +
+      ' <BookletKey>FAKE.BOOK</BookletKey> <Unit id="FAKE.UNIT"/> &lt;literal&gt; &#65; &#x03A9;';
     const playable = createZipBase64([
       { fileName: "STRICT.PLAY.xml", content: xml("Booklet", "testcenter-booklet-xml", "18.0",
-        '<Metadata><Id>STRICT.PLAY</Id><Label>Strict playable</Label></Metadata><Units><Unit id="STRICT.UNIT" label="Unit"/></Units>') },
+        '<Metadata><Id>STRICT.PLAY</Id><Label>Book<!--metadata-->let &#65; &#x03A9; &#x1F642; &amp;#65; &#x26;lt; ' +
+        'Prefix &amp; <!-- > <Title>ignored</Title> --><?test > ignored?><![CDATA[' + literalBookletTitle +
+        ']]><![CDATA[ &amp;]]> &lt;outside&gt; &amp;lt;</Label></Metadata><Units><Unit id="STRICT.UNIT" label="Unit"/></Units>') },
       { fileName: "STRICT.UNIT.xml", content: xml("Unit", "unit-xml", "17.6",
         '<Metadata><Id>STRICT.UNIT</Id><Label>Strict Unit</Label></Metadata><Definition player="verona-player-simple@6.0.4">Strict fixture</Definition>') },
       { fileName: "verona-player-simple-6.0.4.html",
@@ -976,8 +1784,11 @@ test("Original 19 strict XSD intake validates imports and cannot be bypassed by 
     });
     const playableImport = await post(`${workspacePath}/import-jobs`, { sourcePackageId: playableUpload.body.sourcePackage.sourcePackageId });
     assert.equal(playableImport.body.importJob.status, "completed", JSON.stringify(playableImport.body));
-    assert.equal(playableImport.body.stagedContentRelease.runtimeSnapshot.bookletEntries[0].bookletKey, "STRICT.PLAY");
-    assert.equal(playableImport.body.stagedContentRelease.runtimeSnapshot.bookletEntries[0].unitEntries[0].unitKey, "STRICT.UNIT");
+    assert.ok(playableImport.body.stagedContentRelease, JSON.stringify(playableImport.body));
+    const [playableBooklet] = playableImport.body.stagedContentRelease.runtimeSnapshot.bookletEntries;
+    assert.equal(playableBooklet.bookletKey, "STRICT.PLAY");
+    assert.equal(playableBooklet.displayLabel, "Booklet A Ω 🙂 &#65; &lt; Prefix & " + literalBookletTitle + " &amp; <outside> &lt;");
+    assert.deepEqual(playableBooklet.unitEntries.map((entry: { unitKey: string }) => entry.unitKey), ["STRICT.UNIT"]);
     assert.equal(playableImport.body.participantRosterImport.importedCount, 1);
 
     const looseSources = [
@@ -1067,7 +1878,21 @@ test("Original CustomTexts survive strict HTTP import, participant delivery and 
       assert.equal(imported.status, 201, `${item.name}: ${JSON.stringify(imported.body)}`);
       assert.deepEqual(imported.body.items.map((entry: { loginKey: string }) => entry.loginKey), ["p"]);
       assert.deepEqual(imported.body.operationalLoginCandidates.map((entry: { loginKey: string }) => entry.loginKey), ["m"]);
-      assert.deepEqual(imported.body.items[0].customTexts, item.expected);
+      const importedEntry = imported.body.items[0];
+      assert.equal(Object.hasOwn(importedEntry, "originalStudyMonitorMembership"), false);
+      assert.deepEqual(importedEntry.customTexts, item.expected);
+      assert.deepEqual(importedEntry.validationWarnings.map((warning: {code: string}) => warning.code),
+        ["active_content_release_missing"]);
+
+      const roster = await requestJsonAt<ListParticipantRosterResponse>(isolated.baseUrl, `${path}/participant-roster`);
+      assert.equal(roster.status, 200);
+      assert.deepEqual(roster.body.items, [importedEntry]);
+      const detail = await requestJsonAt<GetStudyMonitorParticipantResponse>(
+        isolated.baseUrl, `${path}/study-monitor/participants/p`
+      );
+      assert.equal(detail.status, 200);
+      const { validationWarnings: _warnings, ...expectedDetailEntry } = importedEntry;
+      assert.deepEqual(detail.body.studyMonitorParticipant.rosterEntry, expectedDetailEntry);
       assert.deepEqual(imported.body.operationalLoginCandidates[0].customTexts, item.expected);
       const source = JSON.parse(localDemoSourcePackage.sourceDocument!);
       source.bookletEntries = [{ ...source.bookletEntries[0], bookletKey: "B" }];
@@ -1078,18 +1903,39 @@ test("Original CustomTexts survive strict HTTP import, participant delivery and 
       assert.equal((await post(`${path}/content-releases/${staged.body.stagedContentRelease.contentReleaseId}/activate`, {})).status, 200);
       const identity = await post<ParticipantSignInResponse>("/api/v1/participant/auth/sign-in", { tenantKey, workspaceKey, loginKey: "p" });
       assert.equal(identity.status, 200);
+      assert.ok(identity.body.participantRosterEntry);
+      assert.equal(Object.hasOwn(identity.body.participantRosterEntry, "originalStudyMonitorMembership"), false);
       assert.deepEqual(identity.body.participantRosterEntry?.customTexts, item.expected);
       const resumed = await requestJsonAt<any>(isolated.baseUrl,
         `/api/v1/participant/sessions/${identity.body.participantSession.participantSessionId}/resume`, {
           method: "POST", headers: { authorization: `Bearer ${identity.body.sessionToken}` }, body: { bookletKey: "B" }
         });
       assert.equal(resumed.status, 200);
+      const launched = await requestJsonAt<ParticipantLaunchResponse>(
+        isolated.baseUrl, productionApiRoutes.participant.launch, {
+          method: "POST",
+          headers: { authorization: `Bearer ${identity.body.sessionToken}` },
+          body: { participantSessionId: identity.body.participantSession.participantSessionId, bookletKey: "B" }
+        }
+      );
+      assert.equal(launched.status, 200);
+      assert.deepEqual(launched.body.participantRosterEntry, identity.body.participantRosterEntry);
       const runtime = await requestJsonAt<ParticipantRuntimeStateResponse>(isolated.baseUrl,
         `/api/v1/participant/sessions/${identity.body.participantSession.participantSessionId}/runtime-state`, {
           headers: { authorization: `Bearer ${identity.body.sessionToken}` }
         });
       assert.equal(runtime.status, 200);
-      assert.deepEqual(runtime.body.runtimeState.participantRosterEntry?.customTexts, item.expected);
+      assert.deepEqual(runtime.body.runtimeState.participantRosterEntry, identity.body.participantRosterEntry);
+
+      const current = await requestJsonAt<ParticipantCurrentRunStateResponse>(
+        isolated.baseUrl,
+        resolveRoutePath(productionApiRoutes.participant.getCurrentRunState, {
+          participantSessionId: identity.body.participantSession.participantSessionId
+        }),
+        { headers: { authorization: `Bearer ${identity.body.sessionToken}` } }
+      );
+      assert.equal(current.status, 200);
+      assert.deepEqual(current.body.currentRunState.participantRosterEntry, identity.body.participantRosterEntry);
       stored.push({ path, expected: item.expected });
     }
     assert.equal(stored.length, reference.cases.filter(item => item.name !== "self-closing-section").length);
@@ -1099,6 +1945,7 @@ test("Original CustomTexts survive strict HTTP import, participant delivery and 
       for (const item of stored) {
         const roster = await requestJsonAt<any>(isolated.baseUrl, `${item.path}/participant-roster`);
         assert.equal(roster.status, 200);
+        assert.equal(Object.hasOwn(roster.body.items[0], "originalStudyMonitorMembership"), false);
         assert.deepEqual(roster.body.items[0].customTexts, item.expected);
       }
     }
@@ -1843,6 +2690,180 @@ test("bug-report configuration exposes the target but keeps its token server-onl
   } finally {
     await closeServer(isolated.server);
   }
+});
+
+test("bug-report provider transport through the public HTTP API", async t => {
+  const repository = "synthetic-owner/synthetic-f11";
+  const token = "synthetic-f11-provider-token";
+  const issuePath = `/repos/${repository}/issues`;
+  const issueUrl = `https://github.com/${repository}/issues/123`;
+  const routes = productionApiRoutes.system;
+  const report = { title: "Player failed", tag: "Runtime Error", report: "Synthetic diagnostic" };
+  const providerRequests: Array<{
+    path: string | undefined;
+    method: string | undefined;
+    authorization: string | undefined;
+    contentType: string | undefined;
+    body: string;
+  }> = [];
+  const replyJson = (response: ServerResponse, status: number, body: string): void => {
+    response.writeHead(status, { "content-type": "application/json" }).end(body);
+  };
+  const replyCreated = (response: ServerResponse): void => {
+    replyJson(response, 201, JSON.stringify({ html_url: issueUrl }));
+  };
+  let reply = replyCreated;
+  const provider = createServer((request, response) => {
+    let body = "";
+    request.setEncoding("utf8");
+    request.on("data", chunk => { body += chunk; });
+    request.on("end", () => {
+      providerRequests.push({
+        path: request.url,
+        method: request.method,
+        authorization: request.headers.authorization,
+        contentType: request.headers["content-type"],
+        body
+      });
+      reply(response);
+    });
+  });
+  provider.listen(0, "127.0.0.1");
+  await once(provider, "listening");
+  t.after(async () => {
+    const closed = once(provider, "close");
+    provider.close();
+    provider.closeAllConnections();
+    await closed;
+  });
+  const providerUrl = `http://127.0.0.1:${(provider.address() as AddressInfo).port}${issuePath}`;
+  let isolated: Awaited<ReturnType<typeof createIsolatedServer>>;
+  t.beforeEach(async () => {
+    providerRequests.length = 0;
+    reply = replyCreated;
+    isolated = await createIsolatedServer({
+      FIRST_SLICE_STORE: "memory",
+      BUG_REPORT_GITHUB_REPOSITORY: repository,
+      BUG_REPORT_GITHUB_TOKEN: token
+    });
+  });
+  t.afterEach(async () => {
+    provider.closeAllConnections();
+    await closeServer(isolated.server);
+  });
+
+  const loopbackFetch = globalThis.fetch;
+  t.mock.method(globalThis, "fetch", async (input: string, init?: RequestInit) => {
+    if (input === `https://api.github.com${issuePath}` && init?.method === "POST") {
+      return loopbackFetch(providerUrl, { ...init, redirect: "error" });
+    }
+    if ((input === isolated.baseUrl + routes.getBugReportConfig && init?.method === "GET") ||
+        (input === isolated.baseUrl + routes.submitBugReport && init?.method === "POST")) {
+      return loopbackFetch(input, { ...init, redirect: "error", signal: AbortSignal.timeout(15_000) });
+    }
+    throw new Error("Outbound fetch refused by the bug-report fixture.");
+  });
+  const submit = <T>(body: SubmitBugReportRequest = report) =>
+    requestJsonAt<T>(isolated.baseUrl, routes.submitBugReport, { method: "POST", body });
+  const assertDeliveryFailure = (response: JsonResponse<ApiErrorResponse>): void => {
+    assert.equal(response.status, 502);
+    assert.deepEqual(response.body, {
+      error: "bug_report_delivery_failed",
+      message: "The bug report could not be delivered. Download it and contact support."
+    });
+    assert.equal(providerRequests.length, 1);
+  };
+
+  await t.test("returns 201 and delivers only redacted report fields to the provider", async () => {
+    const config = await requestJsonAt(isolated.baseUrl, routes.getBugReportConfig);
+    assert.equal(config.status, 200);
+    assert.deepEqual(config.body, { enabled: true, target: repository });
+    const result = await submit<SubmitBugReportResponse>({
+      title: "Player failed token=synthetic-title-marker",
+      tag: "Bearer synthetic-tag-marker",
+      report: [
+        report.report,
+        "https://synthetic-user:synthetic-pass@example.test/unit?token=synthetic-query#synthetic-fragment",
+        "Authorization: Bearer synthetic-header-marker",
+        "cookie: session=synthetic-cookie-marker; second=synthetic-cookie-extra",
+        "password=synthetic-password-marker",
+        '"apiKey": "synthetic-key-marker"',
+        "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJzeW50aGV0aWMifQ.synthetic-signature"
+      ].join("\n")
+    });
+    assert.equal(result.status, 201);
+    assert.deepEqual(result.body, { success: true, message: "Bericht gesendet, vielen Dank!", issueUrl });
+    assert.equal(providerRequests.length, 1);
+    const [received] = providerRequests;
+    assert.equal(received.path, issuePath);
+    assert.equal(received.method, "POST");
+    assert.equal(received.authorization, `Bearer ${token}`);
+    assert.equal(received.contentType, "application/json");
+    assert.deepEqual(JSON.parse(received.body), {
+      title: "Player failed token=[REDACTED]",
+      labels: ["Testcenter", "Bearer [REDACTED]"],
+      body: [
+        report.report,
+        "https://example.test/unit",
+        "Authorization: [REDACTED]",
+        "cookie: [REDACTED]",
+        "password=[REDACTED]",
+        '"apiKey": [REDACTED]',
+        "[REDACTED]"
+      ].join("\n")
+    });
+  });
+
+  await t.test("aborts a stalled provider response body around ten seconds", { timeout: 17_000 }, async t => {
+    const providerConnectionClosed = new Promise<void>(resolve => {
+      reply = response => {
+        response.once("close", resolve);
+        response.writeHead(201, { "content-type": "application/json" }).write("{");
+      };
+    });
+    const startedAt = performance.now();
+    assertDeliveryFailure(await submit<ApiErrorResponse>());
+    const elapsed = Math.round(performance.now() - startedAt);
+    assert.ok(elapsed >= 9_500 && elapsed < 14_000, `Provider deadline elapsed after ${elapsed} ms`);
+    await Promise.race([
+      providerConnectionClosed,
+      delay(1_000, undefined, { ref: false }).then(() => assert.fail("Provider connection stayed open."))
+    ]);
+    t.diagnostic(`HTTP 502 after ${elapsed} ms, provider connection closed`);
+  });
+
+  for (const [name, status, payload] of [
+    ["provider HTTP 503", 503, JSON.stringify({ html_url: issueUrl, message: "synthetic provider failure" })],
+    ["invalid provider JSON", 201, "{bad JSON"],
+    ["missing provider issue URL", 201, "{}"],
+    ["invalid provider issue URL", 201, JSON.stringify({ html_url: "not-an-issue-url" })]
+  ] as const) {
+    await t.test(`returns a generic 502 for ${name}`, async () => {
+      reply = response => replyJson(response, status, payload);
+      assertDeliveryFailure(await submit<ApiErrorResponse>());
+    });
+  }
+
+  await t.test("refuses all external fetches and provider redirects in the fixture", async () => {
+    const externalUrl = "https://f11-egress.invalid/";
+    await assert.rejects(fetch(externalUrl), /Outbound fetch refused/);
+    reply = response => { response.writeHead(307, { location: externalUrl }).end(); };
+    assertDeliveryFailure(await submit<ApiErrorResponse>());
+  });
+
+  await t.test("rate-limits the fourth submission before contacting the provider", async t => {
+    for (let index = 0; index < 3; index += 1) {
+      assert.equal((await submit<SubmitBugReportResponse>()).status, 201);
+    }
+    const response = await submit<ApiErrorResponse>();
+    assert.equal(response.status, 429);
+    assert.equal(response.body.error, "bug_report_rate_limited");
+    assert.equal(providerRequests.length, 3);
+    const retryAfter = Number(response.headers.get("retry-after"));
+    assert.ok(Number.isInteger(retryAfter) && retryAfter > 0 && retryAfter <= 600);
+    assert.deepEqual(response.body.details, { retryAfterSeconds: retryAfter });
+    t.diagnostic(`HTTP 429 with Retry-After ${retryAfter}, ${providerRequests.length} provider POSTs`);
+  });
 });
 
 test("system-check speed-test endpoints transfer exact package sizes", async () => {
@@ -4122,29 +5143,119 @@ test("platform admin role changes require acting-password confirmation", async (
   }
 });
 
-test("admin sign-in uses the original persistent login sink", async () => {
-  const requestedStore = process.env.FIRST_SLICE_STORE;
-  const isolatedStore = requestedStore === "file" || requestedStore === "sqlite"
-    ? requestedStore
-    : "memory";
-  const isolatedEnvironment: Record<string, string> = {
-    FIRST_SLICE_STORE: isolatedStore,
-    FIRST_SLICE_ADMIN_LOGIN_MAX_FAILURES: "2",
-    FIRST_SLICE_ADMIN_LOGIN_FAILURE_WINDOW_MS: "500"
-  };
-  if (isolatedStore === "file") {
-    isolatedEnvironment.FIRST_SLICE_FILE = `${
-      process.env.FIRST_SLICE_FILE ?? ".data/first-slice.json"
-    }.${process.pid}.admin-login-sink`;
-  }
-  if (isolatedStore === "sqlite") {
-    isolatedEnvironment.FIRST_SLICE_SQLITE_FILE = `${
-      process.env.FIRST_SLICE_SQLITE_FILE ?? ".data/first-slice.sqlite"
-    }.${process.pid}.admin-login-sink.sqlite`;
-  }
-  const isolated = await createIsolatedServer(isolatedEnvironment);
+type LoginSinkTestApi = {
+  readonly baseUrl: string;
+  readonly failureWindowMs: number;
+  restart(): Promise<void>;
+};
 
-  try {
+const testLoginSink = (
+  title: string,
+  sink: "admin" | "participant",
+  environment: Record<string, string>,
+  exercise: (api: LoginSinkTestApi) => Promise<void>
+): void => {
+  test(title, async () => {
+    const requestedStore = process.env.FIRST_SLICE_STORE;
+    const store = requestedStore === "file" || requestedStore === "sqlite" ||
+      requestedStore === "postgres" ? requestedStore : "memory";
+    const failureWindowMs = store === "postgres" ? 10_000 : 500;
+    const scope = sink.toUpperCase();
+    const config = {
+      ...environment,
+      FIRST_SLICE_STORE: store,
+      [`FIRST_SLICE_${scope}_LOGIN_MAX_FAILURES`]: "2",
+      [`FIRST_SLICE_${scope}_LOGIN_FAILURE_WINDOW_MS`]: String(failureWindowMs),
+      ...(store === "file" ? {
+        FIRST_SLICE_FILE: `${process.env.FIRST_SLICE_FILE ?? ".data/first-slice.json"}.${process.pid}.${sink}-login-sink`
+      } : {}),
+      ...(store === "sqlite" ? {
+        FIRST_SLICE_SQLITE_FILE: `${process.env.FIRST_SLICE_SQLITE_FILE ?? ".data/first-slice.sqlite"}.${process.pid}.${sink}-login-sink.sqlite`
+      } : {})
+    };
+
+    if (store !== "postgres") {
+      const api = await createIsolatedServer(config);
+      try {
+        await exercise({ baseUrl: api.baseUrl, failureWindowMs, restart: async () => {} });
+      } finally {
+        await closeServer(api.server);
+      }
+      return;
+    }
+
+    const connection = process.env.FIRST_SLICE_POSTGRES_URL;
+    assert.ok(connection, "PostgreSQL login-sink tests require an owned test database.");
+    const script = (file: string) => pathToFileURL(resolve("scripts", file)).href;
+    const { withPostgresTestScope } = await import(script("postgres-test-scope.mjs"));
+    const { stopNativeSmokeServer } = await import(script("native-monitor-smoke-io.mjs"));
+    const { raceWithSmokeDeadline } = await import(script("smoke-deadline.mjs"));
+    const module = new URL("./index.js", import.meta.url).href;
+    const owner = script("native-monitor-smoke-io.mjs");
+
+    await withPostgresTestScope(connection, async (scopedUrl: string) => {
+      let child: ReturnType<typeof spawn> | undefined;
+      let baseUrl = "";
+      const stop = async () => {
+        if (!child) return;
+        const active = child;
+        child = undefined;
+        await stopNativeSmokeServer(active);
+        assert.equal(active.exitCode, 0, "Owned login-sink API did not shut down cleanly.");
+      };
+      const start = async () => {
+        const worker = spawn(process.execPath, ["--input-type=module", "-e", `
+          import { createProductionApiServer } from ${JSON.stringify(module)};
+          import { bindNativeSmokeServerOwner } from ${JSON.stringify(owner)};
+          const api = await createProductionApiServer();
+          bindNativeSmokeServerOwner(api);
+          api.listen(0, "127.0.0.1", () => process.send({ port: api.address().port }));
+        `], {
+          stdio: ["ignore", "ignore", "inherit", "ipc"],
+          env: {
+            ...process.env,
+            FIRST_SLICE_XML_SCHEMA_PROFILE: "legacy-compatibility",
+            ...config,
+            FIRST_SLICE_POSTGRES_URL: scopedUrl
+          }
+        });
+        child = worker;
+        const port: number = await raceWithSmokeDeadline(new Promise<number>((ready, reject) => {
+          worker.once("message", message => {
+            if (message && typeof message === "object" && "port" in message &&
+                typeof message.port === "number" && Number.isInteger(message.port) && message.port > 0) {
+              ready(message.port);
+            } else {
+              reject(new Error("Owned login-sink API reported an invalid port."));
+            }
+          });
+          worker.once("error", reject);
+          worker.once("exit", () => reject(new Error("Owned login-sink API exited before readiness.")));
+        }), 20_000, () => { throw new Error("Owned login-sink API timed out."); });
+        baseUrl = `http://127.0.0.1:${port}`;
+        const runtime = await requestJsonAt<GetRuntimeDiagnosticsResponse>(baseUrl, "/diagnostics/runtime");
+        assert.equal(runtime.status, 200);
+        assert.equal(runtime.body.storage.kind, "postgres");
+      };
+      try {
+        await start();
+        await exercise({
+          get baseUrl() { return baseUrl; },
+          failureWindowMs,
+          async restart() { await stop(); await start(); }
+        });
+      } finally {
+        await stop();
+      }
+    });
+  });
+};
+
+testLoginSink(
+  "admin sign-in uses the original persistent login sink",
+  "admin",
+  {},
+  async isolated => {
     const config = await requestJsonAt<{
       runtimeConfig: {
         adminLoginProtection: {
@@ -4159,7 +5270,7 @@ test("admin sign-in uses the original persistent login sink", async () => {
     }>(isolated.baseUrl, "/diagnostics/config");
     assert.deepEqual(config.body.runtimeConfig.adminLoginProtection, {
       maxFailures: 2,
-      failureWindowMs: 500
+      failureWindowMs: isolated.failureWindowMs
     });
     assert.equal(
       config.body.runtimeConfig.environment.firstSliceAdminLoginMaxFailuresPresent,
@@ -4200,6 +5311,8 @@ test("admin sign-in uses the original persistent login sink", async () => {
       assert.equal(rejected.body.error, "admin_credentials_invalid");
     }
 
+    await isolated.restart();
+
     const blockedCorrectLogin = await requestJsonAt<{
       error: string;
       details: { retryAfterSeconds: number; maxFailures: number };
@@ -4214,9 +5327,11 @@ test("admin sign-in uses the original persistent login sink", async () => {
     assert.equal(blockedCorrectLogin.body.error, "admin_login_rate_limited");
     assert.equal(blockedCorrectLogin.body.details.maxFailures, 2);
     assert.ok(blockedCorrectLogin.body.details.retryAfterSeconds >= 1);
-    assert.equal(blockedCorrectLogin.headers.get("retry-after"), "1");
+    const retryAfter = blockedCorrectLogin.body.details.retryAfterSeconds;
+    assert.equal(blockedCorrectLogin.headers.get("retry-after"), String(retryAfter));
+    if (isolated.failureWindowMs === 500) assert.equal(retryAfter, 1);
 
-    await new Promise(resolve => setTimeout(resolve, 600));
+    await delay(isolated.failureWindowMs === 500 ? 600 : retryAfter * 1_000 + 100);
 
     const recoveredLogin = await requestJsonAt<{
       sessionToken: string;
@@ -4245,10 +5360,8 @@ test("admin sign-in uses the original persistent login sink", async () => {
       ),
       true
     );
-  } finally {
-    await closeServer(isolated.server);
   }
-});
+);
 
 test("platform application settings are public, durable, validated, and audited", async () => {
   const defaultSettings = await requestJson<{
@@ -4543,9 +5656,7 @@ test("platform application settings are public, durable, validated, and audited"
     body: {
       originalName: "global-login.png",
       mediaType: "image/png",
-      dataBase64: Buffer.from([
-        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a
-      ]).toString("base64")
+      dataBase64: applicationAssetPngBytes.toString("base64")
     }
   });
   assert.equal(globalAssetUpload.status, 201);
@@ -4777,7 +5888,7 @@ test("platform application settings are public, durable, validated, and audited"
   // Uploaded names are valid Unicode. HTTP headers require an ASCII fallback
   // and RFC 5987 encoding; raw non-Latin-1 names previously produced HTTP 500.
   for (const originalName of ["Bild Ω 中文 🙂.png", "Bild ä.png", "Bild \"(')*.png"]) {
-    const bytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const bytes = applicationAssetPngBytes;
     const uploaded = await requestJson<{applicationAsset: {applicationAssetId: string}}>(
       "/api/v1/admin/application-assets", {method: "POST", headers: {authorization},
         body: {originalName, mediaType: "image/png", dataBase64: bytes.toString("base64")}});
@@ -5654,12 +6765,13 @@ test("attachment manager retains typed BaseVariable requests and enforces captur
     "invalid_multipart_attachment"
   );
 
+  const originalCaptureName = "Originalaufnahme; Prüfung 100%.png";
   const originalCaptureForm = new FormData();
   originalCaptureForm.set("type", "image");
   originalCaptureForm.set(
     "attachment",
     new Blob([Buffer.from(onePixelPng, "base64")], { type: "image/png" }),
-    "original capture.png"
+    originalCaptureName
   );
   const multipartUploadResponse = await fetch(
     `${baseUrl}${attachmentPath}/files?type=image`,
@@ -5678,6 +6790,19 @@ test("attachment manager retains typed BaseVariable requests and enforces captur
   const multipartAttachmentFileId =
     multipartUpload.attachment.attachmentFileIds[0];
   assert.ok(multipartAttachmentFileId);
+  const multipartDownload = await fetch(
+    `${baseUrl}${attachmentPath}/files/${encodeURIComponent(multipartAttachmentFileId)}`,
+    { headers: { authorization: groupAuthorization } }
+  );
+  assert.equal(multipartDownload.status, 200);
+  const downloadName = multipartDownload.headers
+    .get("content-disposition")?.split("filename*=UTF-8''")[1];
+  assert.ok(downloadName);
+  assert.equal(decodeURIComponent(downloadName), originalCaptureName);
+  assert.deepEqual(
+    Buffer.from(await multipartDownload.arrayBuffer()),
+    Buffer.from(onePixelPng, "base64")
+  );
   const multipartDeleted = await requestJson<{
     attachment: { dataType: string; attachmentFileIds: string[] };
   }>(
@@ -6900,6 +8025,26 @@ test("operator API enforces authenticated and scoped admin bearer roles", async 
       { headers: readOnlyHeaders }
     );
     assert.equal(readOnlySourcePackages.status, 200);
+
+    const sourcePath = "/api/v1/tenants/auth-required-tenant/workspaces/auth-required-workspace/source-packages";
+    const ownedDraft = await requestJsonAt<CreateSourcePackageResponse>(isolated.baseUrl, sourcePath, {
+      method: "POST",
+      headers: adminHeaders,
+      body: { fileName: "owned-f29.json", mediaType: "application/json", sourceDocument: '{"booklets":[]}' }
+    });
+    assert.equal(ownedDraft.status, 201);
+    const ownedDraftUrl = `${sourcePath}/${ownedDraft.body.sourcePackage.sourcePackageId}`;
+    const rejectedRetryByReadOnlyAdmin = await requestJsonAt<{ error: string }>(
+      isolated.baseUrl, `${ownedDraftUrl}/retry-import`, {
+        method: "POST", headers: readOnlyHeaders, body: { fileName: "rejected-change.json" }
+      });
+    assert.equal(rejectedRetryByReadOnlyAdmin.status, 403);
+    assert.equal(rejectedRetryByReadOnlyAdmin.body.error, "admin_write_role_required");
+    const unchangedDraft = await requestJsonAt<GetSourcePackageResponse>(isolated.baseUrl, ownedDraftUrl, {
+      headers: readOnlyHeaders
+    });
+    assert.equal(unchangedDraft.status, 200);
+    assert.deepEqual(unchangedDraft.body.sourcePackageDetail.sourcePackage, ownedDraft.body.sourcePackage);
 
     const rejectedWriteByReadOnlyAdmin = await requestJsonAt<{
       error: string;
@@ -13085,6 +14230,442 @@ test("workspace files are classified by original Testcenter type", async () => {
   );
 });
 
+test("competing source-package corrections keep one consistent import history", async t => {
+  const tenantKey = "f29-corrections";
+  const workspacesUrl = `/api/v1/tenants/${tenantKey}/workspaces`;
+  const post = <T>(path: string, body: unknown) =>
+    requestJson<T>(path, { method: "POST", body });
+  assert.equal((await post("/api/v1/platform/tenants", { tenantKey, displayName: tenantKey })).status, 201);
+
+  const invalidDocument = '{"booklets":[]}';
+  const correction = (key: string) => ({
+    fileName: `${key}.json`,
+    mediaType: "application/json",
+    sourceDocument: {
+      booklets: [{
+        bookletKey: key,
+        title: `Booklet ${key}`,
+        units: [{ unitKey: `unit-${key}`, title: `Unit ${key}` }]
+      }]
+    }
+  });
+  const invalidCorrection = { ...correction("invalid"), sourceDocument: invalidDocument };
+
+  for (const scenario of ["valid-valid", "valid-invalid", "still-rejected"] as const) {
+    await t.test(scenario, async () => {
+      const workspaceUrl = `${workspacesUrl}/${scenario}`;
+      assert.equal((await post(workspacesUrl, { workspaceKey: scenario, displayName: scenario })).status, 201);
+      const upload = await post<CreateSourcePackageResponse>(`${workspaceUrl}/source-packages`,
+        { ...invalidCorrection, fileName: "original.json" });
+      assert.equal(upload.status, 201);
+      const sourceId = upload.body.sourcePackage.sourcePackageId;
+      const sourceUrl = `${workspaceUrl}/source-packages/${sourceId}`;
+      const importUrl = `${workspaceUrl}/import-jobs`;
+      const original = await post<CreateImportJobResponse>(importUrl, { sourcePackageId: sourceId });
+      assert.equal(original.status, 201);
+      assert.equal(original.body.importJob.status, "failed");
+      assert.equal(original.body.importJob.diagnostics[0]?.code, "source_document_runtime_structure_invalid");
+      const originalJobUrl = `${importUrl}/${original.body.importJob.importJobId}`;
+      const previous = (await requestJson<GetImportJobResponse>(originalJobUrl)).body.importJobDetail;
+      assert.equal(previous.sourcePackage?.status, "rejected");
+
+      const retry = (payload: unknown) =>
+        post<RetrySourcePackageImportResponse & { error?: string }>(`${sourceUrl}/retry-import`, payload);
+      const sameInvalidCorrection = { ...invalidCorrection, fileName: "original.json" };
+      const candidates = [correction("first"), scenario === "valid-valid" ? correction("second") : sameInvalidCorrection];
+      if (scenario === "valid-valid") {
+        const otherWorkspace = "other-owner";
+        assert.equal((await post(workspacesUrl, {
+          workspaceKey: otherWorkspace, displayName: otherWorkspace
+        })).status, 201);
+        const wrongWorkspace = await post<{ error: string }>(
+          `${workspacesUrl}/${otherWorkspace}/source-packages/${sourceId}/retry-import`, candidates[0]);
+        assert.equal(wrongWorkspace.status, 409);
+        assert.equal(wrongWorkspace.body.error, "source_package_workspace_mismatch");
+      }
+      const successfulRetries: RetrySourcePackageImportResponse[] = [];
+      let winner: RetrySourcePackageImportResponse;
+      let winnerPayload: (typeof candidates)[number];
+      if (scenario === "still-rejected") {
+        // Identical invalid input is still an independent sequential attempt.
+        for (let i = 0; i < 2; i++) {
+          const failed = await retry(sameInvalidCorrection);
+          assert.equal(failed.status, 200);
+          assert.deepEqual(failed.body.sourcePackage, previous.sourcePackage);
+          assert.equal(failed.body.importJob.status, "failed");
+          assert.deepEqual(failed.body.importJob.diagnostics, previous.importJob.diagnostics);
+          assert.equal(failed.body.stagedContentRelease, null);
+          successfulRetries.push(failed.body);
+        }
+        winnerPayload = candidates[0]!;
+        const result = await retry(winnerPayload);
+        assert.equal(result.status, 200);
+        winner = result.body;
+        successfulRetries.push(winner);
+      } else {
+        const pair = await Promise.all(candidates.map(retry));
+        assert.deepEqual(pair.map(result => result.status).sort(), [200, 409]);
+        assert.equal(pair.find(result => result.status === 409)?.body.error, "source_package_retry_not_allowed");
+        const committedIndex = pair.findIndex(result => result.status === 200);
+        const committed = pair[committedIndex]!.body;
+        successfulRetries.push(committed);
+        if (committed.importJob.status === "failed") {
+          assert.equal(scenario, "valid-invalid");
+          assert.equal(committedIndex, 1);
+          assert.equal(committed.sourcePackage.status, "rejected");
+          assert.equal(committed.stagedContentRelease, null);
+          const releases = await requestJson<ListContentReleasesResponse>(`${workspaceUrl}/content-releases`);
+          assert.deepEqual(releases.body.items, []);
+          // A new correction of the now-rejected version may proceed.
+          winnerPayload = candidates[0]!;
+          const result = await retry(winnerPayload);
+          assert.equal(result.status, 200);
+          winner = result.body;
+          successfulRetries.push(winner);
+        } else {
+          winner = committed;
+          winnerPayload = candidates[committedIndex]!;
+        }
+      }
+
+      assert.equal(winner.importJob.status, "completed");
+      assert.equal(winner.sourcePackage.status, "accepted");
+      assert.equal(winner.sourcePackage.sourcePackageId, sourceId);
+      assert.equal(winner.sourcePackage.fileName, winnerPayload.fileName);
+      assert.deepEqual(JSON.parse(winner.sourcePackage.sourceDocument!), winnerPayload.sourceDocument);
+      const release = winner.stagedContentRelease;
+      assert.ok(release);
+      assert.equal(release.status, "staged");
+      assert.equal(release.importJobId, winner.importJob.importJobId);
+      assert.deepEqual(release.runtimeSnapshot.bookletEntries.map(entry => entry.bookletKey),
+        [winnerPayload.fileName.replace(".json", "")]);
+
+      const [source, jobs, releases, earlier, releaseDetail, activity] = await Promise.all([
+        requestJson<GetSourcePackageResponse>(sourceUrl),
+        requestJson<ListImportJobsResponse>(importUrl),
+        requestJson<ListContentReleasesResponse>(`${workspaceUrl}/content-releases`),
+        requestJson<GetImportJobResponse>(originalJobUrl),
+        requestJson<GetContentReleaseResponse>(`${workspaceUrl}/content-releases/${release.contentReleaseId}`),
+        requestJson<ListWorkspaceActivityEventsResponse>(`${workspaceUrl}/activity-events`)
+      ]);
+      assert.deepEqual(source.body.sourcePackageDetail.sourcePackage, winner.sourcePackage);
+      assert.deepEqual(jobs.body.items.map(item => item.importJob.importJobId).sort(),
+        [previous.importJob, ...successfulRetries.map(result => result.importJob)]
+          .map(job => job.importJobId).sort());
+      assert.deepEqual(earlier.body.importJobDetail.importJob, previous.importJob);
+      assert.equal(earlier.body.importJobDetail.contentRelease, null);
+      assert.deepEqual(releases.body.items.map(item => item.contentRelease.contentReleaseId), [release.contentReleaseId]);
+      assert.deepEqual(releaseDetail.body.contentReleaseDetail.importJob, winner.importJob);
+      assert.equal(releaseDetail.body.contentReleaseDetail.sourcePackage?.sourcePackageId, sourceId);
+      assert.deepEqual(releaseDetail.body.contentReleaseDetail.contentRelease, release);
+
+      const events = activity.body.items.map(item => item.activityEvent);
+      const retryEvents = events.filter(event => event.eventType === "source_package_import_retried");
+      assert.equal(retryEvents.length, successfulRetries.length);
+      for (const result of successfulRetries) {
+        const event = retryEvents.find(event => event.details.importJobId === result.importJob.importJobId);
+        assert.equal(event?.subjectId, sourceId);
+        assert.equal(event.details.stagedContentReleaseId, result.stagedContentRelease?.contentReleaseId ?? null);
+        assert.equal(events.filter(event => event.subjectId === result.importJob.importJobId &&
+          event.eventType === (result.importJob.status === "completed" ? "import_job_completed" : "import_job_failed")).length, 1);
+      }
+    });
+  }
+});
+
+test("ordinary imports and source-package corrections commit against the same draft", { timeout: 20_000 }, async t => {
+  let pauseSourceRead: ((id: string) => Promise<void>) | undefined;
+  const { server, baseUrl } = await createIsolatedServer({}, {
+    decorateRepository: repository => ({
+      ...repository,
+      async getSourcePackageById(id) {
+        const source = await repository.getSourcePackageById(id);
+        await pauseSourceRead?.(id);
+        return source;
+      }
+    })
+  });
+  t.after(() => closeServer(server));
+  const post = <T>(url: string, body: unknown) => requestJsonAt<T>(baseUrl, url, { method: "POST", body });
+  const get = async <T>(url: string) => {
+    const response = await requestJsonAt<T>(baseUrl, url);
+    assert.equal(response.status, 200);
+    return response.body;
+  };
+  const tenantKey = "f29-mixed-imports";
+  const workspacesUrl = `/api/v1/tenants/${tenantKey}/workspaces`;
+  assert.equal((await post("/api/v1/platform/tenants", { tenantKey, displayName: tenantKey })).status, 201);
+  const invalidDocument = '{"booklets":[]}';
+  const correctedDocument = { booklets: [{
+    bookletKey: "fixed-booklet", title: "Corrected booklet",
+    units: [{ unitKey: "fixed-unit", title: "Corrected unit" }]
+  }] };
+  const signal = () => {
+    let resolve!: () => void;
+    const promise = new Promise<void>(done => { resolve = done; });
+    return { promise, resolve };
+  };
+  const race = async <A, B>(sourcePackageId: string, first: () => Promise<A>, second: () => Promise<B>) => {
+    const gate = () => ({ read: signal(), resume: signal() });
+    const firstRead = gate();
+    const secondRead = gate();
+    const reads = [firstRead, secondRead];
+    pauseSourceRead = async id => {
+      const current = id === sourcePackageId ? reads.shift() : undefined;
+      if (current) {
+        current.read.resolve();
+        await current.resume.promise;
+      }
+    };
+    const firstRequest = first();
+    let secondRequest: Promise<B> | undefined;
+    try {
+      assert.equal(await Promise.race([firstRead.read.promise, firstRequest]), undefined);
+      secondRequest = second();
+      assert.equal(await Promise.race([secondRead.read.promise, secondRequest]), undefined);
+      firstRead.resume.resolve();
+      const winner = await firstRequest;
+      secondRead.resume.resolve();
+      return [winner, await secondRequest] as const;
+    } finally {
+      pauseSourceRead = undefined;
+      firstRead.resume.resolve();
+      secondRead.resume.resolve();
+      await Promise.allSettled([firstRequest, secondRequest]);
+    }
+  };
+
+  for (const first of ["correction", "ordinary"] as const) {
+    await t.test(`${first} writes first`, async () => {
+      const workspaceUrl = `${workspacesUrl}/${first}`;
+      assert.equal((await post(workspacesUrl, { workspaceKey: first, displayName: first })).status, 201);
+      const importUrl = `${workspaceUrl}/import-jobs`;
+      const releasesUrl = `${workspaceUrl}/content-releases`;
+      const upload = await post<CreateSourcePackageResponse>(`${workspaceUrl}/source-packages`, {
+        fileName: "original.json", mediaType: "application/json", sourceDocument: invalidDocument
+      });
+      assert.equal(upload.status, 201);
+      const sourcePackageId = upload.body.sourcePackage.sourcePackageId;
+      const sourceUrl = `${workspaceUrl}/source-packages/${sourcePackageId}`;
+      const ordinary = () => post<CreateImportJobResponse & { error?: string }>(importUrl, { sourcePackageId });
+      const correction = () => post<RetrySourcePackageImportResponse & { error?: string }>(`${sourceUrl}/retry-import`, {
+        fileName: "corrected.json", sourceDocument: correctedDocument
+      });
+      const original = await ordinary();
+      assert.equal(original.status, 201);
+      assert.equal(original.body.importJob.status, "failed");
+      assert.equal(original.body.importJob.diagnostics[0]?.code, "source_document_runtime_structure_invalid");
+      const originalJobUrl = `${importUrl}/${original.body.importJob.importJobId}`;
+
+      let corrected: RetrySourcePackageImportResponse;
+      const failedJobs = [original.body.importJob];
+      if (first === "correction") {
+        const [winner, stale] = await race(sourcePackageId, correction, ordinary);
+        assert.equal(stale.status, 409);
+        assert.equal(stale.body.error, "source_package_import_conflict");
+        assert.equal(winner.status, 200);
+        corrected = winner.body;
+      } else {
+        const [winner, stale] = await race(sourcePackageId, ordinary, correction);
+        assert.equal(stale.status, 409);
+        assert.equal(stale.body.error, "source_package_retry_not_allowed");
+        assert.equal(winner.status, 201);
+        assert.equal(winner.body.importJob.status, "failed");
+        assert.deepEqual(winner.body.importJob.diagnostics, original.body.importJob.diagnostics);
+        assert.equal(winner.body.stagedContentRelease, null);
+        failedJobs.push(winner.body.importJob);
+        assert.deepEqual((await get<ListContentReleasesResponse>(releasesUrl)).items, []);
+        const fresh = await correction();
+        assert.equal(fresh.status, 200);
+        corrected = fresh.body;
+      }
+
+      assert.equal(corrected.importJob.status, "completed");
+      const release = corrected.stagedContentRelease;
+      assert.ok(release);
+      assert.equal(release.status, "staged");
+      assert.equal(release.activatedAt, null);
+      const [source, jobs, releases, earlier, detail, activity] = await Promise.all([
+        get<GetSourcePackageResponse>(sourceUrl), get<ListImportJobsResponse>(importUrl),
+        get<ListContentReleasesResponse>(releasesUrl), get<GetImportJobResponse>(originalJobUrl),
+        get<GetContentReleaseResponse>(`${releasesUrl}/${release.contentReleaseId}`),
+        get<ListWorkspaceActivityEventsResponse>(`${workspaceUrl}/activity-events`)
+      ]);
+      const storedSource = source.sourcePackageDetail.sourcePackage;
+      assert.deepEqual(storedSource, corrected.sourcePackage);
+      assert.equal(storedSource.status, "accepted");
+      assert.equal(storedSource.fileName, "corrected.json");
+      assert.deepEqual(JSON.parse(storedSource.sourceDocument!), correctedDocument);
+      assert.deepEqual(jobs.items.map(item => item.importJob.importJobId).sort(),
+        [...failedJobs, corrected.importJob].map(job => job.importJobId).sort());
+      assert.deepEqual(earlier.importJobDetail.importJob, original.body.importJob);
+      assert.equal(earlier.importJobDetail.contentRelease, null);
+      assert.deepEqual(releases.items.map(item => item.contentRelease.contentReleaseId), [release.contentReleaseId]);
+      assert.deepEqual(detail.contentReleaseDetail.importJob, corrected.importJob);
+      assert.deepEqual(detail.contentReleaseDetail.sourcePackage, storedSource);
+      assert.deepEqual(detail.contentReleaseDetail.contentRelease, release);
+      const booklet = detail.contentReleaseDetail.contentRelease.runtimeSnapshot.bookletEntries[0];
+      assert.equal(booklet?.bookletKey, "fixed-booklet");
+      assert.equal(booklet?.displayLabel, "Corrected booklet");
+      assert.deepEqual(booklet?.unitEntries.map(unit => unit.unitKey), ["fixed-unit"]);
+      const events = activity.items.map(item => item.activityEvent);
+      assert.equal(events.filter(event => event.eventType === "source_package_import_retried").length, 1);
+      assert.equal(events.filter(event => event.eventType === "import_job_failed").length, failedJobs.length);
+      assert.equal(events.filter(event => event.eventType === "import_job_completed").length, 1);
+
+      const reimport = await ordinary();
+      assert.equal(reimport.status, 201);
+      assert.equal(reimport.body.importJob.status, "completed");
+      assert.notEqual(reimport.body.stagedContentRelease?.contentReleaseId, release.contentReleaseId);
+      assert.deepEqual(reimport.body.stagedContentRelease?.runtimeSnapshot, release.runtimeSnapshot);
+      assert.equal((await correction()).status, 409);
+    });
+  }
+
+  await t.test("ordinary dependency and roster import writes first", async () => {
+    const workspaceKey = "dependencies";
+    const workspaceUrl = `${workspacesUrl}/${workspaceKey}`;
+    assert.equal((await post(workspacesUrl, { workspaceKey, displayName: workspaceKey })).status, 201);
+    const upload = async (fileName: string, mediaType: string, sourceDocument: unknown) => {
+      const result = await post<CreateSourcePackageResponse>(`${workspaceUrl}/source-packages`, {
+        fileName, mediaType, sourceDocument
+      });
+      assert.equal(result.status, 201);
+      return result.body.sourcePackage;
+    };
+    const unit = await upload("MixedUnit.xml", "application/xml",
+      "<Unit><Metadata><Id>MIXED.UNIT</Id><Label>Mixed unit</Label></Metadata>" +
+      "<Definition>Synthetic definition</Definition></Unit>");
+    const booklet = await upload("MixedBooklet.xml", "application/xml",
+      "<Booklet><Metadata><Id>MIXED.BOOKLET</Id><Label>Mixed booklet</Label></Metadata>" +
+      '<Units><Unit id="MIXED.UNIT" label="Mixed unit" /></Units></Booklet>');
+    const roster = (name: string) => ({
+      metadata: { description: "Mixed import roster" },
+      groups: [{
+        id: "mixed-group", label: "Mixed group",
+        logins: [{ name, mode: "run-hot-return", booklets: [{ id: "MIXED.BOOKLET", codes: "mixed-code" }] }]
+      }]
+    });
+    const root = await upload("Testtakers-mixed.json", "application/json", roster("ordinary-login"));
+    const sourceUrl = `${workspaceUrl}/source-packages/${root.sourcePackageId}`;
+    const importUrl = `${workspaceUrl}/import-jobs`;
+    const [ordinary, staleCorrection] = await race(root.sourcePackageId,
+      () => post<CreateImportJobResponse>(importUrl, { sourcePackageId: root.sourcePackageId }),
+      () => post<{ error: string }>(`${sourceUrl}/retry-import`, { sourceDocument: roster("correction-login") }));
+    assert.equal(ordinary.status, 201);
+    assert.equal(ordinary.body.importJob.status, "completed", JSON.stringify(ordinary.body.importJob.diagnostics));
+    assert.equal(staleCorrection.status, 409);
+    assert.equal(staleCorrection.body.error, "source_package_retry_not_allowed");
+    assert.equal(ordinary.body.participantRosterImport?.importedCount, 1);
+    const snapshotId = ordinary.body.importJob.sourcePackageId;
+    assert.notEqual(snapshotId, root.sourcePackageId);
+    const [storedRoot, jobs, releases, entries, activity] = await Promise.all([
+      get<GetSourcePackageResponse>(sourceUrl), get<ListImportJobsResponse>(importUrl),
+      get<ListContentReleasesResponse>(`${workspaceUrl}/content-releases`),
+      get<{ items: Array<{ loginKey: string }> }>(`${workspaceUrl}/participant-roster`),
+      get<ListWorkspaceActivityEventsResponse>(`${workspaceUrl}/activity-events`)
+    ]);
+    assert.deepEqual(storedRoot.sourcePackageDetail.sourcePackage, root);
+    assert.deepEqual(entries.items.map(entry => entry.loginKey), ["ordinary-login"]);
+    assert.deepEqual(jobs.items.map(item => item.importJob), [ordinary.body.importJob]);
+    assert.deepEqual(releases.items.map(item => [item.contentRelease.status, item.sourcePackage?.sourcePackageId]),
+      [["staged", snapshotId]]);
+    assert.deepEqual(ordinary.body.stagedContentRelease?.runtimeSnapshot.bookletEntries.map(entry => entry.bookletKey),
+      ["MIXED.BOOKLET"]);
+    const events = activity.items.map(item => item.activityEvent);
+    const assemblies = events.filter(event => event.eventType === "source_package_assembled");
+    assert.deepEqual(assemblies.map(event => event.subjectId), [snapshotId]);
+    const members = assemblies[0]?.details.sourcePackages as Array<{ sourcePackageId: string }>;
+    assert.deepEqual(members.map(member => member.sourcePackageId).sort(),
+      [root.sourcePackageId, booklet.sourcePackageId, unit.sourcePackageId].sort());
+    const rosterEvents = events.filter(event => event.eventType === "participant_roster_imported");
+    assert.deepEqual(rosterEvents.map(event => event.details.importJobId), [ordinary.body.importJob.importJobId]);
+  });
+});
+
+test("competing source-package corrections keep an immutable dependency and roster origin", async () => {
+  const tenantKey = "f29-roster";
+  const workspacesUrl = `/api/v1/tenants/${tenantKey}/workspaces`;
+  const workspaceUrl = `${workspacesUrl}/owned`;
+  const post = <T>(path: string, body: unknown) =>
+    requestJson<T>(path, { method: "POST", body });
+  assert.equal((await post("/api/v1/platform/tenants", { tenantKey, displayName: tenantKey })).status, 201);
+  assert.equal((await post(workspacesUrl, { workspaceKey: "owned", displayName: "Owned" })).status, 201);
+
+  const upload = async (fileName: string, sourceDocument: string, mediaType = "application/xml") => {
+    const response = await post<CreateSourcePackageResponse>(`${workspaceUrl}/source-packages`,
+      { fileName, mediaType, sourceDocument });
+    assert.equal(response.status, 201);
+    return response.body.sourcePackage.sourcePackageId;
+  };
+  const unitId = await upload("OwnedUnit.xml",
+    "<Unit><Metadata><Id>OWNED.UNIT</Id><Label>Owned unit</Label></Metadata>" +
+    "<Definition>Synthetic definition</Definition></Unit>");
+  const bookletId = await upload("OwnedBooklet.xml",
+    "<Booklet><Metadata><Id>OWNED.BOOKLET</Id><Label>Owned booklet</Label></Metadata>" +
+    '<Units><Unit id="OWNED.UNIT" label="Owned unit" /></Units></Booklet>');
+  const fileName = "Testtakers-f29.json";
+  const sourceId = await upload(fileName, '{"booklets":[]}', "application/json");
+  const jobListUrl = `${workspaceUrl}/import-jobs`;
+  const original = await post<CreateImportJobResponse>(jobListUrl, { sourcePackageId: sourceId });
+  assert.equal(original.status, 201);
+  assert.equal(original.body.importJob.status, "failed");
+
+  const candidate = (name: string) => ({
+    sourceDocument: {
+      metadata: { description: "Synthetic roster correction" },
+      groups: [{
+        id: "owned-group", label: "Owned group",
+        logins: [{ name, mode: "run-hot-return", booklets: [{ id: "OWNED.BOOKLET", codes: "owned-code" }] }]
+      }]
+    }
+  });
+  const candidates = [candidate("f29-first"), candidate("f29-second")];
+  const retryUrl = `${workspaceUrl}/source-packages/${sourceId}/retry-import`;
+  const results = await Promise.all(candidates.map(value => post<RetrySourcePackageImportResponse>(retryUrl, value)));
+  assert.deepEqual(results.map(result => result.status).sort(), [200, 409]);
+  const winnerIndex = results.findIndex(result => result.status === 200);
+  const winner = results[winnerIndex]!.body;
+  assert.equal(winner.importJob.status, "completed", JSON.stringify(winner.importJob.diagnostics));
+  assert.equal(winner.sourcePackage.status, "accepted");
+  assert.equal(winner.sourcePackage.sourcePackageId, sourceId);
+  assert.deepEqual(JSON.parse(winner.sourcePackage.sourceDocument!), candidates[winnerIndex]!.sourceDocument);
+  const snapshotId = winner.importJob.sourcePackageId;
+  assert.notEqual(snapshotId, sourceId);
+  assert.deepEqual(winner.participantRosterImport, {
+    sourceFileNames: [fileName], importedCount: 1, updatedCount: 0, operationalLoginCandidateCount: 0
+  });
+  assert.ok(winner.stagedContentRelease);
+  assert.equal(winner.stagedContentRelease.status, "staged");
+  assert.equal(winner.stagedContentRelease.importJobId, winner.importJob.importJobId);
+
+  const [snapshot, roster, jobs, releases, activity] = await Promise.all([
+    requestJson<GetSourcePackageResponse>(`${workspaceUrl}/source-packages/${snapshotId}`),
+    requestJson<{ items: Array<{ loginKey: string }> }>(`${workspaceUrl}/participant-roster`),
+    requestJson<ListImportJobsResponse>(jobListUrl),
+    requestJson<ListContentReleasesResponse>(`${workspaceUrl}/content-releases`),
+    requestJson<ListWorkspaceActivityEventsResponse>(`${workspaceUrl}/activity-events`)
+  ]);
+  assert.equal(snapshot.body.sourcePackageDetail.sourcePackage.fileName, "Testtakers-f29.workspace-dependencies.zip");
+  assert.deepEqual(roster.body.items.map(item => item.loginKey),
+    [candidates[winnerIndex]!.sourceDocument.groups[0]!.logins[0]!.name]);
+  assert.deepEqual(jobs.body.items.map(item => item.importJob.importJobId).sort(),
+    [original.body.importJob.importJobId, winner.importJob.importJobId].sort());
+  assert.equal(releases.body.items.length, 1);
+  assert.equal(releases.body.items[0]?.sourcePackage?.sourcePackageId, snapshotId);
+  const events = activity.body.items.map(item => item.activityEvent);
+  const assemblies = events.filter(event => event.eventType === "source_package_assembled");
+  assert.equal(assemblies.length, 1);
+  assert.equal(assemblies[0]?.details.rootSourcePackageId, sourceId);
+  assert.equal(assemblies[0]?.subjectId, snapshotId);
+  const members = assemblies[0]?.details.sourcePackages as Array<{ sourcePackageId: string }>;
+  assert.deepEqual(members.map(member => member.sourcePackageId).sort(), [sourceId, bookletId, unitId].sort());
+  const rosterEvents = events.filter(event => event.eventType === "participant_roster_imported");
+  assert.equal(rosterEvents.length, 1);
+  assert.equal(rosterEvents[0]?.details.importJobId, winner.importJob.importJobId);
+  assert.equal(rosterEvents[0]?.details.sourcePackageId, snapshotId);
+});
+
 test("failed import can be retried on the same source package", async () => {
   const tenantKey = "integration-tenant-retry";
   const workspaceKey = "integration-workspace-retry";
@@ -13663,6 +15244,52 @@ test("source-package replacement preserves versions and deletion honors dependen
     deletionActivity.body.items[0]?.activityEvent.details.deletedContentReleaseCount,
     1
   );
+});
+
+test("workspace activity HTTP and CSV keep physical deletion provenance private", async () => {
+  const isolated = await createIsolatedServer({
+    FIRST_SLICE_STORE: "memory",
+    FIRST_SLICE_BOOTSTRAP_DEMO: "true",
+    FIRST_SLICE_OPERATOR_AUTH_REQUIRED: "true",
+    FIRST_SLICE_XML_SCHEMA_PROFILE: "original-19"
+  });
+  try {
+    const signedIn = await requestJsonAt<AdminSignInResponse>(isolated.baseUrl, "/api/v1/admin/auth/sign-in", {
+      method: "POST", body: { username: "demo-admin", password: "demo-admin-password" }
+    });
+    assert.equal(signedIn.status, 200);
+    const headers = { authorization: `Bearer ${signedIn.body.sessionToken}` };
+    const workspaces = "/api/v1/tenants/demo-tenant/workspaces";
+    assert.equal((await requestJsonAt(isolated.baseUrl, workspaces, {
+      method: "POST", headers, body: { workspaceKey: "activity-provenance", displayName: "Activity provenance" }
+    })).status, 201);
+    const workspace = `${workspaces}/activity-provenance`;
+    const uploaded = await requestJsonAt<UploadWorkspaceFileResponse>(isolated.baseUrl, `${workspace}/files`, {
+      method: "POST", headers, body: {
+        fileName: "provenance.xml", mediaType: "application/xml",
+        sourceDocument: '<Testtakers xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://w3id.org/iqb/spec/testcenter-testtaker-xml/18.0"><Metadata/><Group id="OPERATORS" label="Operators"><Login name="activity-provenance-monitor" pw="Synthetic-Activity-Password" mode="monitor-study"/></Group></Testtakers>'
+      }
+    });
+    assert.equal(uploaded.status, 201, JSON.stringify(uploaded.body));
+    assert.ok(uploaded.body.sourcePackage);
+    const {sourcePackageId, fileName} = uploaded.body.sourcePackage;
+    assert.equal((await requestJsonAt(isolated.baseUrl, `${workspace}/source-packages/${sourcePackageId}`, {
+      method: "DELETE", headers, body: { confirmation: fileName }
+    })).status, 200);
+    const activity = await requestJsonAt<ListWorkspaceActivityEventsResponse>(isolated.baseUrl,
+      `${workspace}/activity-events?eventType=source_package_deleted&subjectId=${sourcePackageId}`, {headers});
+    assert.equal(activity.status, 200);
+    assert.deepEqual(activity.body.items.map(({activityEvent}) => activityEvent.details), [{
+      fileName, mediaType: "application/xml", deletedImportJobCount: 0, deletedContentReleaseCount: 0
+    }]);
+    const csv = await fetch(`${isolated.baseUrl}${workspace}/exports/activity-events.csv`, {headers});
+    assert.equal(csv.status, 200);
+    const csvText = await csv.text();
+    assert.match(csvText, /source_package_deleted/);
+    assert.doesNotMatch(csvText, /studyMonitorLegacyMembershipRecorded/);
+  } finally {
+    await closeServer(isolated.server);
+  }
 });
 
 test("deleting a rejected replacement keeps its valid predecessor replaceable", async () => {
@@ -16654,8 +18281,10 @@ test("original Testcenter compatibility corpus imports representative booklets",
       }
     }
   );
-  assert.equal(operationalLogin.status, 401);
-  assert.equal(operationalLogin.body.error, "participant_login_invalid");
+  // An imported operational identity is explicitly forbidden from canonical
+  // participant access; it is not an unknown participant credential.
+  assert.equal(operationalLogin.status, 403);
+  assert.equal(operationalLogin.body.error, "participant_operational_identity_forbidden");
 
   const participantLogin = await requestJson<{
     participantSession: {
@@ -20359,14 +21988,12 @@ test("original Testcenter compatibility corpus imports representative booklets",
     {
       originalName: "school.png",
       mediaType: "image/png",
-      dataBase64: Buffer.from([
-        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a
-      ]).toString("base64")
+      dataBase64: applicationAssetPngBytes.toString("base64")
     },
     {
       originalName: "start.webp",
       mediaType: "image/webp",
-      dataBase64: Buffer.from("RIFF0000WEBP", "ascii").toString("base64")
+      dataBase64: applicationAssetWebpBytes.toString("base64")
     }
   ]) {
     const upload = await requestJson<{
@@ -20405,7 +22032,7 @@ test("original Testcenter compatibility corpus imports representative booklets",
   assert.equal(schoolAssetDownload.headers.get("cache-control"), "public, max-age=300");
   assert.deepEqual(
     Buffer.from(await schoolAssetDownload.arrayBuffer()),
-    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+    applicationAssetPngBytes
   );
   const assetAssignmentsRoster = await requestJson(
     `/api/v1/tenants/${tenantKey}/workspaces/${workspaceKey}/participant-roster`,
@@ -30743,7 +32370,8 @@ test("source document import accepts testcenter-style XML aliases", async () => 
       sourceDocument: `
         <assessment xmlns:tc="https://example.testcenter.local/schema">
           <tc:test tc:identifier="test:wrapper">
-            <tc:testlet tc:key="booklet:alias" tc:title="Alias Booklet">
+            <tc:testlet tc:key="booklet:alias">
+              <tc:title>Alias<em marker=">">Booklet</em><![CDATA[<literal>]]>&amp; &quot;title&quot; &apos;name&apos; &#65; &#x03A9; Book<!--metadata-->let</tc:title>
               <tc:unitRef tc:ref="unit-alpha" tc:label="Alpha Unit" />
               <unitDefinition alias="unit-beta" displayName="Beta Unit" />
               <tc:item code="unit-beta" label="Duplicate Beta Unit" />
@@ -30801,7 +32429,7 @@ test("source document import accepts testcenter-style XML aliases", async () => 
       bookletEntries: [
         {
           bookletKey: "booklet:alias",
-          displayLabel: "Alias Booklet",
+          displayLabel: "Alias Booklet <literal>& \"title\" 'name' &#65; &#x03A9; Book let",
           unitEntries: [
             { unitKey: "unit-alpha", displayLabel: "Alpha Unit" },
             { unitKey: "unit-beta", displayLabel: "Beta Unit" },
@@ -49119,31 +50747,11 @@ test("Original 19 login password policy rejects invalid configuration before dem
   }
 });
 
-test("password-protected participant logins use a shared persistent login sink", async () => {
-  const requestedStore = process.env.FIRST_SLICE_STORE;
-  const isolatedStore = requestedStore === "file" || requestedStore === "sqlite"
-    ? requestedStore
-    : "memory";
-  const isolatedEnvironment: Record<string, string> = {
-    FIRST_SLICE_STORE: isolatedStore,
-    FIRST_SLICE_BOOTSTRAP_DEMO: "true",
-    FIRST_SLICE_OPERATOR_AUTH_REQUIRED: "false",
-    FIRST_SLICE_PARTICIPANT_LOGIN_MAX_FAILURES: "2",
-    FIRST_SLICE_PARTICIPANT_LOGIN_FAILURE_WINDOW_MS: "500"
-  };
-  if (isolatedStore === "file") {
-    isolatedEnvironment.FIRST_SLICE_FILE = `${
-      process.env.FIRST_SLICE_FILE ?? ".data/first-slice.json"
-    }.${process.pid}.participant-login-sink`;
-  }
-  if (isolatedStore === "sqlite") {
-    isolatedEnvironment.FIRST_SLICE_SQLITE_FILE = `${
-      process.env.FIRST_SLICE_SQLITE_FILE ?? ".data/first-slice.sqlite"
-    }.${process.pid}.participant-login-sink.sqlite`;
-  }
-  const isolated = await createIsolatedServer(isolatedEnvironment);
-
-  try {
+testLoginSink(
+  "password-protected participant logins use a shared persistent login sink",
+  "participant",
+  { FIRST_SLICE_BOOTSTRAP_DEMO: "true", FIRST_SLICE_OPERATOR_AUTH_REQUIRED: "false" },
+  async isolated => {
     const config = await requestJsonAt<{
       runtimeConfig: {
         participantLoginProtection: {
@@ -49159,7 +50767,7 @@ test("password-protected participant logins use a shared persistent login sink",
     assert.deepEqual(config.body.runtimeConfig.participantLoginProtection, {
       requirePassword: false,
       maxFailures: 2,
-      failureWindowMs: 500
+      failureWindowMs: isolated.failureWindowMs
     });
     assert.equal(
       config.body.runtimeConfig.environment
@@ -49241,6 +50849,8 @@ test("password-protected participant logins use a shared persistent login sink",
       "participant_password_invalid"
     );
 
+    await isolated.restart();
+
     const blockedCorrectStarter = await requestJsonAt<{
       error: string;
       details: { retryAfterSeconds: number; maxFailures: number };
@@ -49260,7 +50870,9 @@ test("password-protected participant logins use a shared persistent login sink",
     );
     assert.equal(blockedCorrectStarter.body.details.maxFailures, 2);
     assert.ok(blockedCorrectStarter.body.details.retryAfterSeconds >= 1);
-    assert.equal(blockedCorrectStarter.headers.get("retry-after"), "1");
+    const retryAfter = blockedCorrectStarter.body.details.retryAfterSeconds;
+    assert.equal(blockedCorrectStarter.headers.get("retry-after"), String(retryAfter));
+    if (isolated.failureWindowMs === 500) assert.equal(retryAfter, 1);
 
     const unaffectedLogin = await requestJsonAt<{
       participantSession: { loginKey: string };
@@ -49276,7 +50888,7 @@ test("password-protected participant logins use a shared persistent login sink",
     assert.equal(unaffectedLogin.status, 200);
     assert.equal(unaffectedLogin.body.participantSession.loginKey, "sink-other");
 
-    await new Promise(resolve => setTimeout(resolve, 600));
+    await delay(isolated.failureWindowMs === 500 ? 600 : retryAfter * 1_000 + 100);
 
     const recoveredLogin = await requestJsonAt<{
       participantSession: { loginKey: string };
@@ -49291,10 +50903,8 @@ test("password-protected participant logins use a shared persistent login sink",
     });
     assert.equal(recoveredLogin.status, 200);
     assert.equal(recoveredLogin.body.participantSession.loginKey, "sink-protected");
-  } finally {
-    await closeServer(isolated.server);
   }
-});
+);
 
 test("Original 19 successful participant logins reset durable failure counters", async () => {
   const isolatedStore = process.env.FIRST_SLICE_STORE ?? "memory";

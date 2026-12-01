@@ -1,5 +1,5 @@
-import { ChangeDetectorRef, Component, EventEmitter, Input, Output, inject, type OnChanges, type OnDestroy } from "@angular/core";
-import { Router, RouterLink, RouterLinkActive } from "@angular/router";
+import { ChangeDetectorRef, Component, ElementRef, EventEmitter, Input, Output, ViewChild, inject, type OnChanges, type OnDestroy } from "@angular/core";
+import { RouterLink, RouterLinkActive } from "@angular/router";
 import { MatButton, MatFabButton, MatIconButton } from "@angular/material/button";
 import { MatCheckbox } from "@angular/material/checkbox";
 import { MatDialog, type MatDialogRef } from "@angular/material/dialog";
@@ -34,7 +34,6 @@ import { OriginalAdministrationEditorComponent, type OriginalAdministrationEdito
 import { OriginalParticipantLogoutDialogComponent } from "./original-participant-logout-dialog.component";
 import { OriginalToastService } from "./original-toast.service";
 import { OriginalToastContainerComponent } from "./original-toast-container.component";
-import { parseJsonDocument, readStringValue } from "./rewrite-app-shell.readers";
 
 // IQB Testcenter 19 Superadmin tables and header (MIT), using the Rewrite's
 // native authorization, directories, complete matrices and aggregate APIs.
@@ -50,6 +49,7 @@ import { parseJsonDocument, readStringValue } from "./rewrite-app-shell.readers"
 export class OriginalSystemAdministrationComponent implements OnChanges, OnDestroy {
   @Input({required:true}) sessionToken = "";
   @Input() section: AdministrationSection = "users";
+  @Input() highlightSection = true;
   @Output() sectionSelected = new EventEmitter<AdministrationSection>();
   readonly app = inject(AppShellFacade);
   readonly settings = inject(ApplicationSettingsService);
@@ -60,9 +60,9 @@ export class OriginalSystemAdministrationComponent implements OnChanges, OnDestr
   private readonly changed = inject(ChangeDetectorRef);
   private readonly dialogs = inject(MatDialog);
   private readonly confirmation = inject(ConfirmationDialogService);
-  private readonly router = inject(Router);
   private readonly toasts = inject(OriginalToastService);
   private readonly snackBar = inject(MatSnackBar);
+  @ViewChild("directoryAdd", { read: ElementRef }) private directoryAdd?: ElementRef<HTMLButtonElement>;
   private lastNotice = "";
   private editor: MatDialogRef<OriginalAdministrationEditorComponent> | null = null;
   private logout: MatDialogRef<OriginalParticipantLogoutDialogComponent> | null = null;
@@ -112,7 +112,7 @@ export class OriginalSystemAdministrationComponent implements OnChanges, OnDestr
     if (notice==="Arbeitsbereich hinzugefügt" || notice==="Arbeitsbereich geändert" || notice==="Arbeitsbereich gelöscht" ||
       (notice==="Zugriffsrechte geändert" && this.section==="workspaces")) {
       this.snackBar.open(notice==="Arbeitsbereich gelöscht"?"Arbeitsbereich(e) gelöscht":notice,
-        notice==="Arbeitsbereich gelöscht"?"Fehler":"",{duration:1000});
+        "",{duration:notice==="Arbeitsbereich gelöscht"?3000:1000});
     } else if (notice!=="Administrator:in hinzugefügt") {
       this.toasts.show(notice==="Superadmin-Status geändert"?"Status geändert":notice);
     }
@@ -134,10 +134,6 @@ export class OriginalSystemAdministrationComponent implements OnChanges, OnDestr
       const payload=await this.request.requestJson("Aktuelle Anmeldung",productionApiRoutes.admin.currentSession,true,{authorization:`Bearer ${token}`});
       if(!this.destroyed&&this.state.ops.adminSessionToken.trim()===token){this.state.ops.adminSessionView=JSON.stringify(payload,null,2);try{this.persistence.persistShellState();}catch{}this.changed.markForCheck();}
     }catch{/* The request service retires an actually invalid current canonical session. */}
-  }
-  get version(): string {
-    const commit=readStringValue(parseJsonDocument(this.app.ops.runtimeHealthView),["manifest","build","commitSha"]);
-    return commit?`Rewrite (${commit.slice(0,12)})`:"Rewrite";
   }
   get showDirectoryProblem(): boolean { return !!this.directory.problem && !this.editor && this.confirmationId===null; }
   private consumeDialogProblem(): string {
@@ -178,22 +174,38 @@ export class OriginalSystemAdministrationComponent implements OnChanges, OnDestr
     if(this.directory.busy)return;
     this.directory.clearSelection(false);this.section=section;this.sectionSelected.emit(section);
   }
+  private ownsDirectoryDialog(token:string,section:AdministrationSection):boolean {
+    return !this.destroyed&&this.connectedToken===token&&this.sessionToken.trim()===token&&
+      this.state.ops.adminSessionToken.trim()===token&&this.section===section;
+  }
+  private restoreDirectoryFocus(token:string,section:AdministrationSection):void {
+    const button=this.directoryAdd?.nativeElement;
+    if(!this.ownsDirectoryDialog(token,section)||!button||button.disabled)return;
+    const {activeElement,body}=button.ownerDocument;
+    if(activeElement===body||activeElement?.matches(':disabled'))button.focus({preventScroll:true});
+  }
   private openEditor(kind: OriginalAdministrationEditorData["kind"], name = ""): void {
     if(this.destroyed || this.directory.busy || this.editor)return;
     const userId=this.directory.selectedAdminId,workspaceId=this.directory.selectedWorkspaceId;
-    const token=this.connectedToken;
+    const token=this.connectedToken,section=this.section;
     this.editor=this.dialogs.open(OriginalAdministrationEditorComponent,{
       width:"600px",panelClass:"original-administration-editor-dialog",
       data:{kind,name,isSelfService:kind==="reset-password"&&userId===this.directory.selfId,submit:async value=>{
-        if(this.destroyed || this.connectedToken!==token || this.sessionToken.trim()!==token)return "Die Anmeldung hat sich geändert. Bitte schließen Sie den Dialog.";
+        if(!this.ownsDirectoryDialog(token,section))return "Die Anmeldung hat sich geändert. Bitte schließen Sie den Dialog.";
         const result=kind==="create-user"?await this.directory.createUser(value.name,value.password)
           :kind==="create-workspace"?await this.directory.createWorkspace(value.name)
           :kind==="rename-workspace"?await this.directory.renameWorkspace(workspaceId,value.name)
           :await this.directory.resetPassword(userId,value.password,userId===this.directory.selfId?value.oldPassword:undefined);
-        return result?null:this.consumeDialogProblem();
+        if(result)return null;
+        return this.ownsDirectoryDialog(token,section)?this.consumeDialogProblem():"Die Anmeldung hat sich geändert. Bitte schließen Sie den Dialog.";
       }} satisfies OriginalAdministrationEditorData
     });
-    this.editor.afterClosed().subscribe(()=>{this.editor=null;});
+    this.editor.afterClosed().subscribe(accepted=>{
+      this.editor=null;
+      if(this.destroyed)return;
+      if(accepted&&kind!=="reset-password")this.restoreDirectoryFocus(token,section);
+      this.changed.markForCheck();
+    });
   }
   addUser(): void { this.openEditor("create-user"); }
   addWorkspace(): void { this.openEditor("create-workspace"); }
@@ -202,6 +214,7 @@ export class OriginalSystemAdministrationComponent implements OnChanges, OnDestr
 
   async confirmAction(kind:"delete-user"|"delete-workspace"|"superadmin"): Promise<void> {
     const user=this.directory.selectedAdmin,workspace=this.directory.selectedWorkspace,token=this.connectedToken;
+    const section=this.section;
     if(this.destroyed || this.directory.busy || this.confirmationId!==null || (kind==="delete-workspace"?!workspace:!user))return;
     const title=kind==="delete-workspace"?"Löschen von Arbeitsbereichen"
       :kind==="delete-user"?"Löschen von Administrator:innen":"Superadmin-Status ändern";
@@ -216,7 +229,10 @@ export class OriginalSystemAdministrationComponent implements OnChanges, OnDestr
         const result=kind==="delete-workspace"?await this.directory.deleteWorkspace(workspace!.id,password)
           :kind==="delete-user"?await this.directory.deleteUser(user!.id,password)
           :await this.directory.changeSuperadmin(user!.id,password);
-        if(result)return null;
+        if(result){
+          this.dialogs.getDialogById("globalConfirmationDialog")?.afterClosed().subscribe(()=>this.restoreDirectoryFocus(token,section));
+          return null;
+        }
         const wrongPassword=this.directory.problemCode==="admin_password_confirmation_invalid";
         const problem=this.consumeDialogProblem();
         return wrongPassword?"Incorrect current administrator password. Please try again.":problem;
@@ -232,13 +248,13 @@ export class OriginalSystemAdministrationComponent implements OnChanges, OnDestr
     if(this.destroyed || this.directory.busy || this.logout)return;
     const token=this.connectedToken;trigger.closeMenu();
     this.logout=this.dialogs.open(OriginalParticipantLogoutDialogComponent,{
-      panelClass:"original-participant-logout-dialog",data:{safeMode:this.settings.settings().themeName==="Primar"},
+      panelClass:"original-participant-logout-dialog",data:{safeMode:false},
       autoFocus:"dialog",restoreFocus:true,ariaLabelledBy:"originalParticipantLogoutTitle",ariaDescribedBy:"originalParticipantLogoutMessage"
     });
     this.logout.afterClosed().subscribe(accepted=>{
       this.logout=null;
       if(accepted && !this.destroyed && this.connectedToken===token && this.sessionToken.trim()===token) {
-        void this.app.signOutAdmin().finally(()=>this.router.navigateByUrl("/ops"));
+        void this.app.signOutOriginalOperator();
       }
     });
   }

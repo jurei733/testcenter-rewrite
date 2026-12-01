@@ -157,3 +157,125 @@ test("invalid background bearer metadata cannot discard an otherwise valid answe
     assert.deepEqual(JSON.parse(sent[0].init.body).unitResponse, item.entry.response);
   }
 });
+
+const shellScope = "https://testcenter.example/app/";
+
+const shellWorker = fetch => {
+  const listeners = new Map();
+  const content = new Map();
+  const cacheKey = input => typeof input === "string" ? input : input.url;
+  const cache = {
+    match: async input => content.get(cacheKey(input))?.clone(),
+    put: async (input, value) => { content.set(cacheKey(input), value.clone()); }
+  };
+  runInNewContext(source, {
+    URL, Response, fetch,
+    caches: { open: async () => cache, match: cache.match },
+    self: {
+      location: { origin: new URL(shellScope).origin },
+      registration: { scope: shellScope },
+      addEventListener: (type, handle) => { listeners.set(type, handle); },
+      skipWaiting() {}
+    }
+  });
+  const dispatch = (type, request) => {
+    let response;
+    const work = [];
+    listeners.get(type)({
+      request,
+      respondWith(value) { response = value; },
+      waitUntil(value) { work.push(value); }
+    });
+    return { response, finished: Promise.all(work) };
+  };
+  return {
+    install: () => dispatch("install").finished,
+    request: (path, mode = "navigate", destination = "document") =>
+      dispatch("fetch", { url: new URL(path, shellScope).href, method: "GET", mode, destination }),
+    cached: path => cache.match(new URL(path, shellScope).href)
+  };
+};
+
+const shellHtml = release =>
+  `<!doctype html><link href="styles-${release}.css"><script src="main-${release}.js"></script>`;
+const shellResponse = (release, headers = {}) => new Response(shellHtml(release), {
+  headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-cache", ...headers }
+});
+
+test("an unchanged worker refreshes the canonical offline shell and its assets after navigation", { timeout: 5_000 }, async () => {
+  const requests = [];
+  const assetStarted = Promise.withResolvers();
+  const assetPermission = Promise.withResolvers();
+  let release = 1;
+  let offline = false;
+  let failOnAsset = false;
+  const worker = shellWorker(async input => {
+    const pathname = new URL(input.url ?? input).pathname;
+    requests.push(pathname);
+    if (offline) throw new Error("offline");
+    if (pathname === "/app/main-2.js") {
+      assetStarted.resolve();
+      await assetPermission.promise;
+    }
+    if (failOnAsset && pathname === "/app/main-3.js") return new Response("", { status: 503 });
+    if (/\.(css|js)$/.test(pathname)) return new Response(pathname);
+    return shellResponse(release);
+  });
+
+  await worker.install();
+  const unchanged = worker.request("native-start");
+  assert.equal(await (await unchanged.response).text(), shellHtml(1));
+  await unchanged.finished;
+  assert.deepEqual(requests, ["/app/", "/app/styles-1.css", "/app/main-1.js", "/app/native-start"]);
+
+  release = 2;
+  const firstNavigation = worker.request("native-start");
+  // The browser gets the new online response while the new cached assets are still held.
+  assert.equal(await (await firstNavigation.response).text(), shellHtml(2));
+  await assetStarted.promise;
+  assert.equal(await (await worker.cached("./")).text(), shellHtml(1));
+  const secondNavigation = worker.request("operator-start");
+  assert.equal(await (await secondNavigation.response).text(), shellHtml(2));
+  assetPermission.resolve();
+  await Promise.all([firstNavigation.finished, secondNavigation.finished]);
+  assert.equal(requests.filter(path => path === "/app/").length, 2);
+  assert.equal(await (await worker.cached("./")).text(), shellHtml(2));
+
+  // A partial release must leave a complete offline fallback in place.
+  release = 3;
+  failOnAsset = true;
+  const partialRelease = worker.request("native-start");
+  assert.equal(await (await partialRelease.response).text(), shellHtml(3));
+  await partialRelease.finished;
+  assert.equal(await (await worker.cached("./")).text(), shellHtml(2));
+
+  offline = true;
+  const fallback = worker.request("operator-start");
+  assert.equal(await (await fallback.response).text(), shellHtml(2));
+  await fallback.finished;
+  for (const [path, destination] of [["main-2.js", "script"], ["styles-2.css", "style"]]) {
+    assert.equal(await (await worker.request(path, "same-origin", destination).response).text(), "/app/" + path);
+  }
+});
+
+test("protected responses and embedded navigations cannot refresh or receive the shared shell", async () => {
+  const requests = [];
+  const worker = shellWorker(async input => {
+    const pathname = new URL(input.url ?? input).pathname;
+    requests.push(pathname);
+    if (/\.(css|js)$/.test(pathname)) return new Response(pathname);
+    if (pathname.endsWith("/private")) return shellResponse(2, { "cache-control": "private, no-store" });
+    if (pathname.endsWith("/vary")) return shellResponse(2, { vary: "*" });
+    return shellResponse(1);
+  });
+  await worker.install();
+  for (const path of ["private", "vary"]) {
+    const navigation = worker.request(path);
+    assert.equal(await (await navigation.response).text(), shellHtml(2));
+    await navigation.finished;
+  }
+  assert.equal(worker.request("check/1/MEDIA.CHECK/u").response, undefined);
+  assert.equal(worker.request("native-start", "navigate", "iframe").response, undefined);
+  assert.deepEqual(requests, ["/app/", "/app/styles-1.css", "/app/main-1.js", "/app/private", "/app/vary"]);
+  assert.equal(await (await worker.cached("./")).text(), shellHtml(1));
+});

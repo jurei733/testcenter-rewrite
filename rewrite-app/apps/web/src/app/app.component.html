@@ -2,6 +2,7 @@
   class="page"
   [class.is-busy]="app.activeRequestLabel() !== null"
   [class.is-native-monitor-page]="isNativeMonitorView"
+  [class.original-operator-starter-page]="isOriginalOperatorStarter"
   [class.is-participant-page]="isParticipantView || isOriginalAdminLogin"
 >
   <span hidden>{{ app.renderVersion() }}</span>
@@ -33,7 +34,20 @@
       <span>The application shell is available, but signing in, loading test content, and saving require a connection.</span>
     </section>
   }
-  @if (app.requiresAdminPasswordChange || ownAdminPasswordDialogOpen) {
+  @if (requiresOriginalWorkspacePasswordFlow && isOriginalOperatorStarter) {
+    @defer (when true) {
+      @for (owner of [adminSessionOwnerGeneration()]; track owner) {
+        <app-original-required-password-flow />
+      }
+    } @error {
+      <section class="required-password-backdrop" role="alertdialog" aria-modal="true" aria-label="Kennwortformular nicht verfügbar">
+        <article class="required-password-card">
+          <p>Das Kennwortformular konnte nicht geladen werden.</p>
+          <button type="button" (click)="signOutRequiredAdmin()">Abmelden</button>
+        </article>
+      </section>
+    }
+  } @else if (!requiresOriginalWorkspacePasswordFlow && (app.requiresAdminPasswordChange || ownAdminPasswordDialogOpen)) {
     @defer (when true) {
       <app-admin-password-dialogs [host]="this" />
     } @placeholder {
@@ -277,6 +291,10 @@
             {{ view.label }}
           </a>
         }
+        @if (interfaceMode.mode() === 'original' && app.hasAdminSession) {
+          <a class="nav-link" routerLink="/operator-start" [queryParams]="{ui:'original'}"
+             data-cy="goto-original-operator-start">Arbeitsbereiche auswählen</a>
+        }
         @if (app.hasAdminSession) {
           <details
             id="operatorAccountMenu"
@@ -312,6 +330,13 @@
     }
     @if (isFocusedEntryView || isOriginalNativeOperator) {
       <main class="home-stage" [class.participant-stage]="isOriginalAdminLogin">
+        @defer (when isOriginalOperatorStarter || isOriginalWorkspaceFiles) {
+          @if (isOriginalOperatorStarter || isOriginalWorkspaceFiles) {
+            <app-original-workspace-operator-header
+              [headerId]="isOriginalOperatorStarter ? 'originalOperatorStarterHeader' : 'originalWorkspaceFileHeader'"
+              [title]="isOriginalOperatorStarter ? 'Übersicht' : originalWorkspaceHeader.title()" />
+          }
+        }
         <router-outlet></router-outlet>
       </main>
     } @else {
@@ -347,7 +372,7 @@
 
   @if (interfaceMode.mode() === 'original' && (isParticipantView || isOriginalAdminLogin || isOriginalNativeOperator)) {
     @if (isOriginalAdminLogin || (activeRouteView === 'participant' && !app.runtime.participantSessionId)) {
-      @defer (when true) { <app-original-footer /> }
+      @defer (when true) { <app-original-footer [noticePrefix]="isOriginalAdminLogin ? '/native-info' : ''" /> }
     }
   } @else {
     <footer class="application-footer">

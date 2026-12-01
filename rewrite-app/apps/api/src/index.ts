@@ -1,11 +1,18 @@
+import {handleOriginalAssetHttp,originalAssetRouteLabel} from './original-asset-http.js';
+import {handleOriginalSystemCheckHttp,originalSystemCheckRouteLabel} from './original-system-check-http.js';
+import { parseSystemCheckMedia, systemCheckMediaPermissionsPolicy } from "./system-check-media.js";
+import { verifySystemCheckMediaIngress } from "./system-check-media-ingress.js";
+import { isOriginalSystemConfigPath, projectOriginalSystemConfig } from "./original-system-config.js";
+import { parsePublicNativeApiBaseUrl } from "./public-native-api-base-url.js";
 import {handleOriginalAdminHttp,originalAdminRouteLabel} from './original-admin-http.js';
 import {handleOriginalWorkspaceHttp,originalWorkspaceRouteLabel} from './original-workspace-http.js';
 import {formatOriginalTestAdministrationJson} from '@testcenter-rewrite-app/application';
 import {handleOriginalReviewHttp,originalReviewRouteLabel} from './original-review-http.js';
 import {NativeBroadcaster} from './native-broadcaster.js';
 import {handleOriginalMonitorHttp,originalMonitorRouteLabel} from './original-monitor-http.js';
+import {handleOriginalAttachmentHttp,originalAttachmentRouteLabel} from './original-attachment-http.js';
 import {handleOriginalTestHttp, originalTestCreationPath,originalTestRouteLabel,originalResourceLogPath} from './original-test-http.js';
-import type {OriginalGroupResult} from '@testcenter-rewrite-app/contracts/original-group-results';
+import {MAX_SELECTED_RESULT_GROUPS, type OriginalGroupResult} from '@testcenter-rewrite-app/contracts/original-group-results';
 import {OriginalSessionProof} from './original-session-proof.js';
 import {handleOriginalSessionHttp, originalSessionRoutes} from './original-session-http.js';
 import { participantCommandExecutionRoute, type ExecuteParticipantRunCommandRequest } from "@testcenter-rewrite-app/contracts/participant-run-command";
@@ -14,6 +21,7 @@ import { participantDebugStateRoute, type ParticipantDebugStateRequest, type Par
 import { participantNativeCommandRoute, participantCommandCompletionRoute, type ParticipantCommandCompletionRequest, participantControllerContextRoute, type ParticipantControllerContext, type ParticipantNativeCommandRequest, type ParticipantNativeCommandResponse } from "@testcenter-rewrite-app/contracts/participant-native-command";
 import { participantControllerTimerInterruptionRoute, type ParticipantControllerTimerInterruptionRequest } from "@testcenter-rewrite-app/contracts/participant-native-command";
 import { participantStarterExitPreparationRoute, type PrepareParticipantStarterExitRequest, type PrepareParticipantStarterExitResponse } from "@testcenter-rewrite-app/contracts/participant-starter-exit";
+import { isUtf8 } from "node:buffer";
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
@@ -28,11 +36,11 @@ import { createRequestLifecycle } from "./request-lifecycle.js";
 
 import {
   createFirstSliceServices,
+  FirstSliceError,
   prepareOriginalXmlSchemaValidator,
   originalXmlSchemaPolicy,
   originalXmlSchemaVersions,
   type XmlSchemaProfile,
-  type FirstSliceError,
   type FirstSliceRepository,
   type FirstSliceServices,
   firstSliceUseCases,
@@ -564,7 +572,9 @@ const bootstrapLocalDemoState = async (input: {
   }
 };
 
-const createRepositoryFromEnvironment = async () => {
+const createRepositoryFromEnvironment = async (
+  operationalEvents: { recentOperationalEvents: RuntimeOperationalEvent[] }
+) => {
   const store = resolveStoreKind();
 
   if (store === "file") {
@@ -606,7 +616,13 @@ const createRepositoryFromEnvironment = async () => {
         "FIRST_SLICE_POSTGRES_URL is required when FIRST_SLICE_STORE=postgres."
       );
     }
-    const storage = await createPostgresFirstSliceStorage(connectionString);
+    const storage = await createPostgresFirstSliceStorage(connectionString, (error, clientState) => {
+      recordRuntimeOperationalEvent(operationalEvents, "error", "postgres_pool_connection_error", {
+        storageKind: "postgres",
+        clientState,
+        code: runtimeErrorDetails(error, true).code ?? null
+      });
+    });
     return {
       kind: "postgres" as const,
       repository: storage.repository,
@@ -627,7 +643,7 @@ const createRepositoryFromEnvironment = async () => {
   };
 };
 
-const createApiRuntime = async () => {
+const createApiRuntime = async (options: ProductionApiServerOptions = {}) => {
   const requestLifecycle = createRequestLifecycle();
   const store = resolveStoreKind();
   const configuredPort = parsePortEnvironmentValue("PORT", 4310);
@@ -668,6 +684,9 @@ const createApiRuntime = async () => {
     "FIRST_SLICE_HSTS_ENABLED",
     false
   );
+  const publicNativeApiBaseUrl = parsePublicNativeApiBaseUrl(process.env.FIRST_SLICE_PUBLIC_NATIVE_API_BASE_URL);
+  const systemCheckMedia = parseSystemCheckMedia(process.env.FIRST_SLICE_SYSTEM_CHECK_MEDIA);
+  if (systemCheckMedia) await verifySystemCheckMediaIngress(systemCheckMedia);
   const adminLoginMaxFailures = parsePositiveIntegerEnvironmentValue(
     "FIRST_SLICE_ADMIN_LOGIN_MAX_FAILURES",
     DEFAULT_ADMIN_LOGIN_MAX_FAILURES
@@ -817,8 +836,9 @@ const createApiRuntime = async () => {
         parseBooleanEnvironmentFlag("FIRST_SLICE_XML_SCHEMA_DOWNLOAD", true)
       )
     : undefined;
-  const repositoryConfig = await createRepositoryFromEnvironment();
-  const repository = repositoryConfig.repository;
+  const recentOperationalEvents: RuntimeOperationalEvent[] = [];
+  const repositoryConfig = await createRepositoryFromEnvironment({ recentOperationalEvents });
+  const repository = options.decorateRepository?.(repositoryConfig.repository) ?? repositoryConfig.repository;
   const proofOfWork = new ProofOfWorkManager(repository, {
     enabledScopes: proofOfWorkEnabledScopes,
     maxNumber: proofOfWorkMaxNumber,
@@ -877,7 +897,20 @@ const createApiRuntime = async () => {
     }
 
   } catch (error) {
-    await repositoryConfig.shutdown();
+    try {
+      await repositoryConfig.shutdown();
+    } catch (cleanupError) {
+      if (repositoryConfig.kind !== "postgres") throw cleanupError;
+      recordRuntimeOperationalEvent({ recentOperationalEvents }, "error", "storage_startup_cleanup_failed", {
+        storageKind: repositoryConfig.kind,
+        error: runtimeErrorDetails(cleanupError, true)
+      });
+      throw new AggregateError(
+        [error, cleanupError],
+        "API bootstrap and PostgreSQL cleanup failed.",
+        { cause: error }
+      );
+    }
     throw error;
   }
 
@@ -905,6 +938,8 @@ const createApiRuntime = async () => {
       transportSecurity: {
         hstsEnabled
       },
+      publicNativeApiBaseUrl,
+      systemCheckMedia,
       operatorAuthRequired,
       bootstrapAdmin: {
         configured: Boolean(bootstrapAdmin)
@@ -1010,7 +1045,7 @@ const createApiRuntime = async () => {
     originalSessionProof,
     services,
     metrics: createRuntimeMetrics(),
-    recentOperationalEvents: [] as RuntimeOperationalEvent[],
+    recentOperationalEvents,
     lifecycle: {
       phase: "running" as "running" | "draining",
       shutdownRequestedAt: null as string | null
@@ -1095,6 +1130,10 @@ const participantResourceSecurityHeaders = {
   "referrer-policy": "no-referrer",
   "permissions-policy": "camera=(self), geolocation=(), microphone=()"
 };
+
+// Capability resources can still render inside the opaque Verona player. Keep
+// that opacity even if a media iframe navigates directly to a Resource URL.
+const systemCheckMediaResourcePolicy = "sandbox allow-scripts allow-forms allow-modals allow-downloads allow-popups";
 
 const DIPF_RUNTIME_9_9_0_HOST_SHA256 =
   "80ab4da7e66af31bb51c8f59f32447cff6ce6a08218aa1f98266eddb0fb41f9d";
@@ -1325,7 +1364,7 @@ const logStructured = (
 };
 
 const recordRuntimeOperationalEvent = (
-  runtime: Awaited<ReturnType<typeof createApiRuntime>>,
+  runtime: { recentOperationalEvents: RuntimeOperationalEvent[] },
   level: "info" | "error",
   event: string,
   details: Record<string, unknown>
@@ -1453,12 +1492,19 @@ const endResponse = (response: ServerResponse, body?: string | Buffer): void => 
 const sendHtml = (
   response: ServerResponse,
   statusCode: number,
-  html: string
+  html: string,
+  permissionsPolicy?: string
 ): void => {
   response.writeHead(statusCode, {
     ...securityHeaders,
     ...htmlHeaders,
-    "cache-control": "no-cache"
+    "cache-control": "no-cache",
+    ...(permissionsPolicy ? {
+      "permissions-policy": permissionsPolicy,
+      "cache-control": "private, no-store",
+      // Cache.put also rejects Vary: *, including in an already installed shell worker.
+      vary: "*"
+    } : {})
   });
   endResponse(response, html);
 };
@@ -2174,8 +2220,10 @@ const readMultipartAttachmentUpload = async (
         );
       }
       const mediaType = /^content-type:\s*([^;\r\n]+)/im.exec(headers)?.[1];
+      // FormData sends UTF-8 filename bytes. Preserve legacy names with invalid UTF-8.
+      const fileNameBytes = Buffer.from(fileName, "latin1");
       upload = {
-        fileName,
+        fileName: isUtf8(fileNameBytes) ? fileNameBytes.toString("utf8") : fileName,
         mediaType: mediaType?.trim() ?? "application/octet-stream",
         dataBase64: body.subarray(dataStart, nextBoundary).toString("base64")
       };
@@ -2478,6 +2526,15 @@ const participantTestLogListPattern = createRoutePattern(
 const reviewCsvExportPattern = createRoutePattern(
   productionApiRoutes.workspace.exportReviewCsv
 );
+const resultExportRoutes = [
+  ["responses.csv", responseCsvExportPattern, productionApiRoutes.workspace.exportResponseCsv],
+  ["logs.csv", logCsvExportPattern, productionApiRoutes.workspace.exportLogCsv],
+  ["reviews.csv", reviewCsvExportPattern, productionApiRoutes.workspace.exportReviewCsv],
+  ["original-results.zip", originalResultArchiveExportPattern, productionApiRoutes.workspace.exportOriginalResultArchive]
+] as const;
+const isSelectedResultExport = (method: string, pathname: string): boolean =>
+  method === "POST" && resultExportRoutes.some(([, pattern]) => pattern.test(pathname));
+
 const detailedResponsesPattern = createRoutePattern(
   productionApiRoutes.workspace.listDetailedResponses
 );
@@ -2729,12 +2786,11 @@ const workspaceScopedOperatorRouteChecks: Array<[string, RegExp]> = [
   ["PATCH", reviewDetailPattern],
   ["DELETE", reviewDetailPattern],
   ["DELETE", deleteGroupResultsPattern],
-  ["GET", responseCsvExportPattern],
-  ["GET", originalResultArchiveExportPattern],
-  ["GET", logCsvExportPattern],
+  ...resultExportRoutes.flatMap(([, pattern]): [string, RegExp][] => [
+    ["GET", pattern], ["POST", pattern]
+  ]),
   ["GET", activityCsvExportPattern],
   ["GET", participantTestLogListPattern],
-  ["GET", reviewCsvExportPattern],
   ["GET", contentReleaseListPattern],
   ["GET", contentReleaseDetailPattern],
   ["GET", contentReleaseActivationReadinessPattern],
@@ -2813,7 +2869,8 @@ const resolveOperatorAccessScope = (
 const resolveOperatorAdminAccess = async (
   repository: FirstSliceRepository,
   roleAssignments: AdminRoleAssignment[],
-  scope: OperatorAccessScope
+  scope: OperatorAccessScope,
+  resolvedWorkspace?: { tenantId: string; workspaceId: string }
 ): Promise<AdminRoleAssignment["accessMode"] | null> => {
   if (roleAssignments.some(roleAssignment => roleAssignment.role === "platform_admin")) {
     return "read_write";
@@ -2823,7 +2880,8 @@ const resolveOperatorAdminAccess = async (
     return null;
   }
 
-  const tenant = await repository.getTenantByKey(scope.tenantKey);
+  const tenant =
+    resolvedWorkspace ?? await repository.getTenantByKey(scope.tenantKey);
   if (!tenant) {
     return null;
   }
@@ -2842,10 +2900,9 @@ const resolveOperatorAdminAccess = async (
     return null;
   }
 
-  const workspace = await repository.getWorkspaceByScope(
-    scope.tenantKey,
-    scope.workspaceKey
-  );
+  const workspace =
+    resolvedWorkspace ??
+    await repository.getWorkspaceByScope(scope.tenantKey, scope.workspaceKey);
   if (!workspace) {
     return null;
   }
@@ -2863,6 +2920,41 @@ const resolveOperatorAdminAccess = async (
     return "read_write";
   }
   return workspaceAdminAssignments.length > 0 ? "read_only" : null;
+};
+
+const verifyCurrentWorkspaceReadAccess = (
+  runtime: Awaited<ReturnType<typeof createApiRuntime>>,
+  request: IncomingMessage,
+  tenantKey: string,
+  workspaceKey: string
+) => {
+  if (!runtime.config.operatorAuthRequired) return undefined;
+
+  return async (target: { tenantId: string; workspaceId: string }): Promise<void> => {
+    const sessionToken = readBearerToken(request);
+    if (!sessionToken) {
+      throw new FirstSliceError(
+        401, "admin_session_missing", "Admin bearer session is required."
+      );
+    }
+
+    const workspace = await runtime.repository.getWorkspaceByScope(tenantKey, workspaceKey);
+    const { roleAssignments } = await runtime.services.adminAuth.getCurrentSession({ sessionToken });
+    const scope = { kind: "workspace", tenantKey, workspaceKey } as const;
+    if (
+      !workspace ||
+      workspace.tenantId !== target.tenantId ||
+      workspace.workspaceId !== target.workspaceId ||
+      !await resolveOperatorAdminAccess(runtime.repository, roleAssignments, scope, workspace)
+    ) {
+      throw new FirstSliceError(
+        403, "admin_role_required", "The admin session does not have the required role.", {
+          requiredRoles: ["platform_admin", "tenant_admin", "workspace_admin"],
+          scope: describeOperatorAccessScope(scope)
+        }
+      );
+    }
+  };
 };
 
 const hasSystemCheckAccess = async (input: {
@@ -3170,7 +3262,8 @@ const resolveFrontendContentType = (pathname: string): string => {
 
 const serveFrontendRequest = async (
   response: ServerResponse,
-  pathname: string
+  pathname: string,
+  permissionsPolicy?: string
 ): Promise<boolean> => {
   if (!(pathname === "/" || pathname === "/app" || pathname.startsWith("/app/"))) {
     return false;
@@ -3194,12 +3287,18 @@ const serveFrontendRequest = async (
       ? ""
       : pathname.replace(/^\/app\/?/, "");
 
-  // Native group/profile IDs are path data and can contain dots. Recognize
-  // exactly this client route before applying the static-asset extension rule.
+  // Native route IDs are path data and can contain dots.
+  // Recognize the exact client routes before applying the asset extension rule.
   const nativeMonitorRoute = /^group-monitor(?:\/[^/]+){0,2}\/?$/.test(relativePath);
-  if (relativePath === "" || nativeMonitorRoute || !relativePath.includes(".")) {
+  const nativeAttachmentRoute = /^attachment-manager\/[^/]+(?:\/(?:attachment-overview|capture-image))?\/?$/.test(relativePath);
+  const nativeSystemCheckRoute = /^check\/[^/]+\/[^/]+(?:\/[wnuqr])?\/?$/.test(relativePath);
+  const nativeWorkspaceRoute = /^admin\/[^/]+(?:\/[^/]+)*\/?$/.test(relativePath);
+  if (relativePath === "" || nativeMonitorRoute || nativeAttachmentRoute || nativeSystemCheckRoute || nativeWorkspaceRoute || !relativePath.includes(".")) {
     const html = await readFile(frontendIndexPath, "utf8");
-    sendHtml(response, 200, html);
+    const document = permissionsPolicy
+      ? html.replace("</head>", '<meta name="testcenter-system-check-media"></head>')
+      : html;
+    sendHtml(response, 200, document, permissionsPolicy);
     return true;
   }
 
@@ -3298,30 +3397,45 @@ const publishBugReport = async (input: {
   token: string;
   request: SubmitBugReportRequest;
 }): Promise<string> => {
-  const githubResponse = await fetch(
-    `https://api.github.com/repos/${input.repository}/issues`,
-    {
-      method: "POST",
-      headers: {
-        Accept: "application/vnd.github+json",
-        Authorization: `Bearer ${input.token}`,
-        "Content-Type": "application/json",
-        "User-Agent": "testcenter-rewrite",
-        "X-GitHub-Api-Version": "2022-11-28"
-      },
-      body: JSON.stringify({
-        title: input.request.title,
-        body: redactBugReportText(input.request.report),
-        labels: ["Testcenter", input.request.tag]
-      }),
-      signal: AbortSignal.timeout(BUG_REPORT_GITHUB_TIMEOUT_MS)
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), BUG_REPORT_GITHUB_TIMEOUT_MS);
+  try {
+    const githubResponse = await fetch(
+      `https://api.github.com/repos/${input.repository}/issues`,
+      {
+        method: "POST",
+        headers: {
+          Accept: "application/vnd.github+json",
+          Authorization: `Bearer ${input.token}`,
+          "Content-Type": "application/json",
+          "User-Agent": "testcenter-rewrite",
+          "X-GitHub-Api-Version": "2022-11-28"
+        },
+        body: JSON.stringify({
+          title: redactBugReportText(input.request.title),
+          body: redactBugReportText(input.request.report),
+          labels: ["Testcenter", redactBugReportText(input.request.tag)]
+        }),
+        signal: controller.signal
+      }
+    );
+    // Cancel a stalled body even after fetch has resolved with the headers.
+    const responseBody = githubResponse.body?.pipeThrough(new TransformStream(), {
+      signal: controller.signal
+    });
+    const payload = await new Response(responseBody).json() as { html_url?: unknown } | null;
+    const issueUrl = payload?.html_url;
+    if (
+      !githubResponse.ok ||
+      typeof issueUrl !== "string" ||
+      !/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/issues\/[1-9]\d*$/.test(issueUrl)
+    ) {
+      throw new Error(`GitHub issue creation failed with HTTP ${githubResponse.status}.`);
     }
-  );
-  const payload = await githubResponse.json() as { html_url?: unknown };
-  if (!githubResponse.ok || typeof payload.html_url !== "string") {
-    throw new Error(`GitHub issue creation failed with HTTP ${githubResponse.status}.`);
+    return issueUrl;
+  } finally {
+    clearTimeout(timeout);
   }
-  return payload.html_url;
 };
 
 const resolveMetricsRouteLabel = (method: string, pathname: string): string => {
@@ -3341,6 +3455,9 @@ const resolveMetricsRouteLabel = (method: string, pathname: string): string => {
     return "GET /system-check";
   }
 
+  const assetLabel=originalAssetRouteLabel(method,pathname);if(assetLabel)return assetLabel;
+  const systemCheckLabel=originalSystemCheckRouteLabel(method,pathname);if(systemCheckLabel)return systemCheckLabel;
+  const attachmentLabel=originalAttachmentRouteLabel(method,pathname);if(attachmentLabel)return attachmentLabel;
   const adminLabel=originalAdminRouteLabel(method,pathname);if(adminLabel)return adminLabel;
   const workspaceLabel=originalWorkspaceRouteLabel(method,pathname);if(workspaceLabel)return workspaceLabel;
   const monitorLabel=originalMonitorRouteLabel(method,pathname);if(monitorLabel)return monitorLabel;
@@ -3379,8 +3496,12 @@ const resolveMetricsRouteLabel = (method: string, pathname: string): string => {
     return `POST ${productionApiRoutes.system.createProofOfWorkChallenge}`;
   }
 
-  if (method === "GET" && pathname === productionApiRoutes.system.getTime) {
+  if ((method === "GET" || method === "HEAD") && (pathname === productionApiRoutes.system.getTime || pathname === "/system/time")) {
     return `GET ${productionApiRoutes.system.getTime}`;
+  }
+
+  if (isOriginalSystemConfigPath(pathname)) {
+    return `${method} /system/config`;
   }
 
   if (
@@ -3419,7 +3540,7 @@ const resolveMetricsRouteLabel = (method: string, pathname: string): string => {
     return `GET ${pathname}`;
   }
 
-  if (method === "GET" && systemCheckSpeedTestDownloadPattern.test(pathname)) {
+  if ((method === "GET" || method === "HEAD") && systemCheckSpeedTestDownloadPattern.test(pathname)) {
     return `GET ${productionApiRoutes.system.downloadSpeedTestPackage}`;
   }
 
@@ -3762,21 +3883,9 @@ const resolveMetricsRouteLabel = (method: string, pathname: string): string => {
       openRunsCsvExportPattern,
       productionApiRoutes.workspace.exportOpenRunsCsv
     ],
-    [
-      "GET",
-      responseCsvExportPattern,
-      productionApiRoutes.workspace.exportResponseCsv
-    ],
-    [
-      "GET",
-      originalResultArchiveExportPattern,
-      productionApiRoutes.workspace.exportOriginalResultArchive
-    ],
-    [
-      "GET",
-      logCsvExportPattern,
-      productionApiRoutes.workspace.exportLogCsv
-    ],
+    ...resultExportRoutes.flatMap(([, pattern, template]): [string, RegExp, string][] => [
+      ["GET", pattern, template], ["POST", pattern, template]
+    ]),
     [
       "GET",
       activityCsvExportPattern,
@@ -3786,11 +3895,6 @@ const resolveMetricsRouteLabel = (method: string, pathname: string): string => {
       "GET",
       participantTestLogListPattern,
       productionApiRoutes.workspace.listParticipantTestLogs
-    ],
-    [
-      "GET",
-      reviewCsvExportPattern,
-      productionApiRoutes.workspace.exportReviewCsv
     ],
     [
       "GET",
@@ -3971,6 +4075,20 @@ const parseGroupKeyQuery = (
   return groupKeys.length > 1
     ? { ok: true, groupKeys }
     : { ok: true, groupKey: groupKeys[0] };
+};
+
+const parseSelectedResultGroupKeys = (body: unknown): string[] => {
+  const keys = body && typeof body === "object" && "groupKeys" in body ? body.groupKeys : undefined;
+  if (
+    !Array.isArray(keys) || !keys.length || keys.length > MAX_SELECTED_RESULT_GROUPS ||
+    !keys.every(key => typeof key === "string" && key.length > 0 && key === key.trim())
+  ) {
+    throw new FirstSliceError(
+      400, "group_key_filter_invalid",
+      `Select between 1 and ${MAX_SELECTED_RESULT_GROUPS} exact, nonempty group keys.`
+    );
+  }
+  return [...new Set<string>(keys)];
 };
 
 const parseOperatorReadLimit = (
@@ -4657,7 +4775,10 @@ const streamMonitorEvents = async (input: {
   pollHandle.unref();
 };
 
-type ProductionApiServerOptions = {originalSessionErrorId?: () => string};
+type ProductionApiServerOptions = {
+  originalSessionErrorId?: () => string;
+  decorateRepository?: (repository: FirstSliceRepository) => FirstSliceRepository;
+};
 
 const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntime>>, broadcaster?:NativeBroadcaster, options: ProductionApiServerOptions = {}) =>
   runtime.requestLifecycle.wrap(async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
@@ -4733,6 +4854,21 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
 
     const url = new URL(request.url, "http://127.0.0.1");
     const pathname = url.pathname;
+    const systemCheckMedia = runtime.config.systemCheckMedia;
+    if (systemCheckMedia) {
+      response.setHeader("content-security-policy", "frame-ancestors 'none'");
+      if (request.headers.host === systemCheckMedia.mediaOrigin.host) {
+        sendError(response, 421, "misdirected_request", "The media host is served separately.");
+        return;
+      }
+      const destination = request.headers["sec-fetch-dest"];
+      if ((destination === "iframe" || destination === "frame") &&
+          !(effectiveMethod === "GET" && (participantResourcePattern.test(pathname) || originalResourceLogPath(pathname)))) {
+        response.setHeader("cache-control", "no-store");
+        sendError(response, 403, "framed_document_forbidden", "Open the application in a top-level window.");
+        return;
+      }
+    }
     const readRequestJsonBody = <T>(): Promise<T> =>
       readJsonBody<T>(request, runtime.config.maxJsonBodyBytes);
     const readSourcePackageRequestJsonBody = <T>(): Promise<T> =>
@@ -4764,7 +4900,8 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
       }
 
       if (request.method === "GET" && (pathname === "/" || pathname.startsWith("/app"))) {
-        await serveFrontendRequest(response, pathname);
+        await serveFrontendRequest(response, pathname,
+          systemCheckMediaPermissionsPolicy(runtime.config.systemCheckMedia, request.headers.host, pathname));
         return;
       }
 
@@ -4776,9 +4913,32 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
         return;
       }
 
+      if (isOriginalSystemConfigPath(pathname)) {
+        response.setHeader("cache-control", "no-store");
+        if (method === "OPTIONS") {
+          response.writeHead(200, { ...securityHeaders, allow: "GET, HEAD, OPTIONS" });
+          endResponse(response);
+          return;
+        }
+        if (request.method !== "GET") {
+          response.setHeader("allow", "GET, HEAD, OPTIONS");
+          sendError(response, 405, "original_method_not_allowed", "Method not allowed. Must be one of: GET");
+          return;
+        }
+        const settings = await services.applicationSettings.getApplicationSettings();
+        sendJson(response, 200, projectOriginalSystemConfig({
+          request, pathname, settings, commitSha: runtime.build.commitSha,
+          publicNativeApiBaseUrl: runtime.config.publicNativeApiBaseUrl,
+          challengeScopes: runtime.config.proofOfWork.enabledScopes,
+          passwordPolicy: runtime.config.adminPasswordPolicy,
+          timeZone: runtime.config.participantAccessTimeZone
+        }));
+        return;
+      }
+
       if (
-        request.method === "GET" &&
-        pathname === productionApiRoutes.system.getTime
+        (request.method === "GET" || request.method === "HEAD") &&
+        (pathname === productionApiRoutes.system.getTime || pathname === "/system/time")
       ) {
         response.setHeader("cache-control", "no-store");
         sendJson<GetSystemTimeResponse>(response, 200, {
@@ -4791,14 +4951,15 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
       const systemCheckSpeedTestDownloadMatch =
         systemCheckSpeedTestDownloadPattern.exec(pathname);
       if (
-        request.method === "GET" &&
+        (request.method === "GET" || request.method === "HEAD") &&
         systemCheckSpeedTestDownloadMatch?.groups
       ) {
         const sizeValue = decodeRouteGroup(
           systemCheckSpeedTestDownloadMatch.groups.size
         ) ?? "";
-        const size = /^\d+$/.test(sizeValue)
-          ? Number.parseInt(sizeValue, 10)
+        const packageSize = sizeValue.replace(/&uid=\d+$/, "");
+        const size = /^\d+$/.test(packageSize)
+          ? Number.parseInt(packageSize, 10)
           : Number.NaN;
         if (
           !Number.isSafeInteger(size) ||
@@ -4873,14 +5034,15 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
           });
         } catch (error) {
           metrics.errorCounts.storageNotReady += 1;
+          const errorDetails = runtimeErrorDetails(error, runtime.repositoryConfig.kind === "postgres");
           recordRuntimeOperationalEvent(runtime, "error", "storage_readiness_failed", {
             requestId,
             method,
             route: routeLabel,
             path: request.url ?? null,
             storageKind: runtime.repositoryConfig.kind,
-            cause: error instanceof Error ? error.message : String(error),
-            error: runtimeErrorDetails(error)
+            cause: errorDetails.message,
+            error: errorDetails
           });
           sendError(
             response,
@@ -4889,7 +5051,7 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
             "Storage readiness check failed.",
             {
               storageKind: runtime.repositoryConfig.kind,
-              cause: error instanceof Error ? error.message : String(error)
+              cause: errorDetails.message
             }
           );
         }
@@ -4999,17 +5161,59 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
         return;
       }
 
+      if(await handleOriginalAssetHttp({request,pathname,services,
+        readBody:()=>readJsonBody<unknown>(request,runtime.config.maxJsonBodyBytes,true),readBuffer:limit=>readRequestBuffer(request,limit),
+        propagateError:error=>error instanceof ClientRequestAbortedError||error instanceof RequestBodyTooLargeError,
+        reportError:receipt=>{if(receipt.errorCode==='internal_error')metrics.errorCounts.internal+=1;else metrics.errorCounts.firstSlice+=1;
+          logStructured(receipt.statusCode>=500?'error':'info','native_asset_error',{requestId,route:originalAssetRouteLabel(request.method??'',pathname),...receipt});},
+        header:(name,value)=>response.setHeader(name,value),
+        raw:(status,text,contentType)=>{response.writeHead(status,{...securityHeaders,'content-type':contentType});endResponse(response,text);},
+        binary:(status,bytes,headers)=>{response.writeHead(status,{...securityHeaders,...headers});endResponse(response,bytes);}}))return;
       if(await handleOriginalAdminHttp({request,pathname,services,clean:()=>broadcaster?.clean(),reportError:receipt=>{
         if(receipt.errorCode==='internal_error')metrics.errorCounts.internal+=1;else metrics.errorCounts.firstSlice+=1;
         logStructured(receipt.statusCode>=500?'error':'info','native_administration_error',{requestId,route:originalAdminRouteLabel(request.method??'',pathname),...receipt});
       },readBody:decode=>readJsonBody<unknown>(request,runtime.config.maxJsonBodyBytes,true,decode),
+        readSettingsBody: () => readJsonBody<unknown>(request, MAX_APPLICATION_SETTINGS_JSON_BODY_BYTES, true),
         propagateError:error=>error instanceof ClientRequestAbortedError||error instanceof RequestBodyTooLargeError,
+        header:(name,value)=>response.setHeader(name,value),raw:(status,text,contentType)=>{response.writeHead(status,{...securityHeaders,'content-type':contentType});endResponse(response,text);}}))return;
+      if(await handleOriginalSystemCheckHttp({request,pathname,services,media:runtime.config.systemCheckMedia,readBody:()=>readJsonBody<unknown>(request,runtime.config.maxJsonBodyBytes,false),
+        propagateError:error=>error instanceof ClientRequestAbortedError||error instanceof RequestBodyTooLargeError,
+        reportError:receipt=>{if(receipt.errorCode==='internal_error')metrics.errorCounts.internal+=1;else metrics.errorCounts.firstSlice+=1;
+          logStructured(receipt.statusCode>=500?'error':'info','native_system_check_error',{requestId,route:originalSystemCheckRouteLabel(request.method??'',pathname),...receipt});},
         header:(name,value)=>response.setHeader(name,value),raw:(status,text,contentType)=>{response.writeHead(status,{...securityHeaders,'content-type':contentType});endResponse(response,text);}}))return;
       if(await handleOriginalWorkspaceHttp({request,pathname,searchParams:url.searchParams,services,readBody:decode=>readJsonBody<unknown>(request,runtime.config.maxJsonBodyBytes,false,decode),
+        readUpload:()=>readRequestBuffer(request,runtime.config.maxSourcePackageJsonBodyBytes),
         propagateError:error=>error instanceof ClientRequestAbortedError||error instanceof RequestBodyTooLargeError,
-        header:(name,value)=>response.setHeader(name,value),raw:(status,text,contentType)=>{response.writeHead(status,{...securityHeaders,'content-type':contentType});endResponse(response,text);}}))return;
+        header:(name,value)=>response.setHeader(name,value),raw:(status,text,contentType)=>{response.writeHead(status,{...securityHeaders,'content-type':contentType});endResponse(response,text);},
+        download:(body,fileName,mediaType)=>sendAsset(response,200,mediaType,body,{
+          'content-disposition':buildAttachmentContentDisposition(fileName,true),'cache-control':'private, no-store',
+          'content-length':String(body.byteLength)
+        })}))return;
+      if(await handleOriginalAttachmentHttp({request, head: method === "HEAD", pathname, searchParams: url.searchParams, services,
+        readUpload: () => {
+          const contentType = request.headers['content-type'] ?? '';
+          if (!/^multipart\/form-data(?:;|$)/i.test(contentType)) {
+            throw new InvalidMultipartBodyError('An attachment upload requires multipart form data.');
+          }
+          return readMultipartAttachmentUpload(request, contentType, runtime.config.maxSourcePackageJsonBodyBytes);
+        },
+        pdf: async (attachments, labelTemplate, fileName) => {
+          const body = await createAttachmentPagesPdf({attachments, labelTemplate, layout: 'original'});
+          sendAsset(response, 200, 'application/pdf', body, {
+            'content-disposition': `attachment; filename=${fileName}`,
+            'cache-control': 'private, no-store',
+            'content-length': String(body.byteLength)
+          });
+        },
+        header: (name, value) => response.setHeader(name, value),
+        json: (status, text) => {response.writeHead(status, {...securityHeaders, 'content-type': 'application/json'}); endResponse(response, text);},
+        binary: (mediaType, body, inline, fileName) => sendAsset(response, 200, mediaType, body, {
+          'content-disposition': buildAttachmentContentDisposition(fileName).replace(/^attachment;/, inline ? 'inline;' : 'attachment;'),
+          'cache-control': 'private, no-store'
+        })
+      }))return;
       const subscribe=broadcaster?async(target:Parameters<NativeBroadcaster['issue']>[0],credential:string)=>{const ticket=await broadcaster.issue(target,credential);if(ticket&&!response.destroyed&&!response.headersSent)response.setHeader('SubscribeToken',ticket);}:undefined;
-      if (await handleOriginalMonitorHttp({request,pathname,services,subscribe,readBody:(allowEmpty=false,decode)=>readJsonBody<unknown>(request,runtime.config.maxJsonBodyBytes,allowEmpty,decode),header:(name,value)=>response.setHeader(name,value),
+      if (await handleOriginalMonitorHttp({request,pathname,searchParams:url.searchParams,services,subscribe,readBody:(allowEmpty=false,decode)=>readJsonBody<unknown>(request,runtime.config.maxJsonBodyBytes,allowEmpty,decode),header:(name,value)=>response.setHeader(name,value),
         raw:(status,text,contentType)=>{response.writeHead(status,{'content-type':contentType});response.end(text);}})) return;
       if(await handleOriginalReviewHttp({request,pathname,services,
         propagateError:error=>error instanceof ClientRequestAbortedError||error instanceof RequestBodyTooLargeError,
@@ -5021,13 +5225,21 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
         header:(name,value)=>response.setHeader(name,value),
         raw:(status,text,contentType)=>{response.writeHead(status,{...securityHeaders,'content-type':contentType});endResponse(response,text);}}))return;
       if (await handleOriginalTestHttp({request, pathname, services,subscribe,
+        timeZone: runtime.config.participantAccessTimeZone,
         reason: text => {response.statusMessage=text;},
-        readBody: (allowEmpty = false, decode) => readJsonBody<unknown>(request, runtime.config.maxJsonBodyBytes, allowEmpty, decode), header: (name, value) => response.setHeader(name, value),
+        readBody: (allowEmpty = false, decode, purpose) => readJsonBody<unknown>(request, purpose === 'unit-progress' ? runtime.config.maxParticipantProgressJsonBodyBytes : runtime.config.maxJsonBodyBytes, allowEmpty, decode), header: (name, value) => response.setHeader(name, value),
         send: (status, value) => sendJson(response, status, value),
         raw: (status, text, contentType) => {response.writeHead(status, {...securityHeaders, "content-type": contentType}); endResponse(response,text);},
         // Only successfully capability-authorized native Resource bytes reach this
         // callback. Opaque Verona players fetch and frame them without cookies.
-        binary:(bytes,contentType)=>{response.writeHead(200,{...participantResourceSecurityHeaders,"access-control-allow-origin":"*","content-type":contentType,"content-length":String(bytes.byteLength)});endResponse(response,Buffer.from(bytes));}
+        binary:(bytes,contentType)=>{
+          if (systemCheckMedia) {
+            response.setHeader("content-security-policy", systemCheckMediaResourcePolicy);
+            response.setHeader("cache-control", "private, no-store");
+          }
+          response.writeHead(200,{...participantResourceSecurityHeaders,"access-control-allow-origin":"*","content-type":contentType,"content-length":String(bytes.byteLength)});
+          endResponse(response,Buffer.from(bytes));
+        }
       })) return;
 
       if (await handleOriginalSessionHttp({request, pathname, services, proof: runtime.originalSessionProof,
@@ -5156,7 +5368,7 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
         const applicationAssetId = url.searchParams
           .get("applicationAssetId")
           ?.trim();
-        const originalName = url.searchParams.get("originalName")?.trim();
+        const originalName = url.searchParams.get("originalName") ?? undefined;
         if (!applicationAssetId && !originalName) {
           sendError(
             response,
@@ -5380,10 +5592,14 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
 
         const { adminUser, adminSession, roleAssignments } =
           await services.adminAuth.getCurrentSession({ sessionToken });
+        const originalWorkspaceChoices = url.searchParams.get("view") === "original-workspace-starter"
+          ? await services.originalAdminSession.workspaceChoices({token:sessionToken})
+          : undefined;
         sendJson<GetAdminCurrentSessionResponse>(response, 200, {
           adminUser: toPublicAdminUser(adminUser),
           adminSession: toPublicAdminSession(adminSession),
-          roleAssignments
+          roleAssignments,
+          ...(originalWorkspaceChoices === undefined ? {} : {originalWorkspaceChoices})
         });
         return;
       }
@@ -5866,7 +6082,7 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
               operatorAccessScope
             )
           : null;
-        const requiresWriteAccess = request.method !== "GET";
+        const requiresWriteAccess = request.method !== "GET" && !isSelectedResultExport(request.method, pathname);
         const monitorRouteScope = resolveMonitorRouteScope(
           request.method,
           pathname
@@ -6767,7 +6983,7 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
         }
         const result=await services.contentIntake.uploadWorkspaceFile({tenantKey,workspaceKey,
           fileName:body.fileName,mediaType:body.mediaType,sourceDocument:body.sourceDocument});
-        sendJson<UploadWorkspaceFileResponse>(response,201,result); return;
+        sendJson<UploadWorkspaceFileResponse>(response,result.archiveReport?.rejectedCount?207:201,result); return;
       }
       const workspaceFileReplacementMatch = workspaceFileReplacementPattern.exec(pathname);
       if (request.method === 'POST' && workspaceFileReplacementMatch?.groups) {
@@ -7321,14 +7537,9 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
       const studyMonitorRunCsvExportMatch =
         studyMonitorRunCsvExportPattern.exec(pathname);
       const openRunsCsvExportMatch = openRunsCsvExportPattern.exec(pathname);
-      const responseCsvExportMatch = responseCsvExportPattern.exec(pathname);
-      const originalResultArchiveExportMatch =
-        originalResultArchiveExportPattern.exec(pathname);
-      const logCsvExportMatch = logCsvExportPattern.exec(pathname);
       const activityCsvExportMatch = activityCsvExportPattern.exec(pathname);
       const participantTestLogListMatch =
         participantTestLogListPattern.exec(pathname);
-      const reviewCsvExportMatch = reviewCsvExportPattern.exec(pathname);
       if (request.method === "GET" && importJobListMatch?.groups) {
         const tenantKey = decodeRouteGroup(importJobListMatch.groups.tenantKey);
         const workspaceKey = decodeRouteGroup(importJobListMatch.groups.workspaceKey);
@@ -7659,8 +7870,10 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
         const items = await services.workspaceAdminRead.listDetailedResponses({
           tenantKey,
           workspaceKey,
-          ...query
+          ...query,
+          verifyCurrentAccess: verifyCurrentWorkspaceReadAccess(runtime, request, tenantKey, workspaceKey)
         });
+        response.setHeader("cache-control", "private, no-store");
         sendJson<ListDetailedResponsesResponse>(response, 200, { items });
         return;
       }
@@ -8091,99 +8304,64 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
         return;
       }
 
-      if (request.method === "GET" && responseCsvExportMatch?.groups) {
-        const tenantKey = decodeRouteGroup(responseCsvExportMatch.groups.tenantKey);
-        const workspaceKey = decodeRouteGroup(
-          responseCsvExportMatch.groups.workspaceKey
-        );
-        if (!tenantKey || !workspaceKey) {
-          sendError(
-            response,
-            400,
-            "invalid_workspace_scope",
-            "tenantKey and workspaceKey are required."
-          );
-          return;
-        }
+      if (request.method === "GET" || request.method === "POST") {
+        const route = resultExportRoutes.find(([, pattern]) => pattern.test(pathname));
+        if (route) {
+          const [fileName, pattern] = route;
+          const match = pattern.exec(pathname);
+          const tenantKey = decodeRouteGroup(match?.groups?.tenantKey);
+          const workspaceKey = decodeRouteGroup(match?.groups?.workspaceKey);
+          if (!tenantKey || !workspaceKey) {
+            sendError(response, 400, "invalid_workspace_scope", "tenantKey and workspaceKey are required.");
+            return;
+          }
 
-        const query = parseDetailedResponseListQuery(url, response, 50_000);
-        if (!query) {
+          const verifyCurrentAccess = verifyCurrentWorkspaceReadAccess(runtime, request, tenantKey, workspaceKey);
+          let selection: { groupKeys: string[]; completeSelection: true; verifyCurrentAccess: typeof verifyCurrentAccess } | undefined;
+          if (request.method === "POST") {
+            if (url.search) {
+              sendError(response, 400, "group_key_filter_invalid", "Send selected group keys in the JSON body only.");
+              return;
+            }
+            selection = {
+              groupKeys: parseSelectedResultGroupKeys(await readRequestJsonBody<unknown>()),
+              completeSelection: true,
+              verifyCurrentAccess
+            };
+          }
+          const scope = { tenantKey, workspaceKey };
+          if (fileName === "original-results.zip") {
+            const groupFilter = selection ? null : parseGroupKeyQuery(url, response);
+            if (groupFilter && !groupFilter.ok) return;
+            const groupKeys = groupFilter?.groupKeys ?? (groupFilter?.groupKey ? [groupFilter.groupKey] : []);
+            const archive = await services.workspaceAdminRead.exportOriginalResultArchive({
+              ...scope,
+              groupKeys: url.searchParams.has("groupKey") ? groupKeys : undefined,
+              verifyCurrentAccess,
+              ...selection
+            });
+            sendAsset(response, 200, archive.mediaType, archive.body, {
+              "cache-control": "private, no-store",
+              "content-disposition": buildAttachmentContentDisposition(archive.fileName)
+            });
+          } else if (fileName === "responses.csv") {
+            const query = selection ?? parseDetailedResponseListQuery(url, response, 50_000);
+            if (!query) return;
+            const csv = await services.workspaceAdminRead.exportResponseCsv({ ...scope, ...query, verifyCurrentAccess });
+            sendCsv(response, 200, `${workspaceKey}-${fileName}`, csv);
+          } else if (fileName === "logs.csv") {
+            const query = selection ?? parseParticipantTestLogListQuery(url, response);
+            if (!query) return;
+            const csv = await services.workspaceAdminRead.exportLogCsv({ ...scope, ...query });
+            sendCsv(response, 200, `${workspaceKey}-${fileName}`, csv);
+          } else {
+            const query = selection ?? parseWorkspaceReviewListQuery(url, response, 50_000);
+            if (!query) return;
+            const csv = await services.workspaceReview.exportReviewCsv({ ...scope, ...query });
+            sendCsv(response, 200, `${workspaceKey}-${fileName}`, csv);
+          }
           return;
         }
-
-        const csv = await services.workspaceAdminRead.exportResponseCsv({
-          tenantKey,
-          workspaceKey,
-          ...query
-        });
-        sendCsv(response, 200, `${workspaceKey}-responses.csv`, csv);
-        return;
-      }
-
-      if (
-        request.method === "GET" &&
-        originalResultArchiveExportMatch?.groups
-      ) {
-        const tenantKey = decodeRouteGroup(
-          originalResultArchiveExportMatch.groups.tenantKey
-        );
-        const workspaceKey = decodeRouteGroup(
-          originalResultArchiveExportMatch.groups.workspaceKey
-        );
-        if (!tenantKey || !workspaceKey) {
-          sendError(
-            response,
-            400,
-            "invalid_workspace_scope",
-            "tenantKey and workspaceKey are required."
-          );
-          return;
-        }
-        const groupFilter = parseGroupKeyQuery(url, response);
-        if (!groupFilter.ok) {
-          return;
-        }
-        const archive =
-          await services.workspaceAdminRead.exportOriginalResultArchive({
-            tenantKey,
-            workspaceKey,
-            groupKeys:
-              groupFilter.groupKeys ??
-              (groupFilter.groupKey ? [groupFilter.groupKey] : undefined)
-          });
-        sendAsset(response, 200, archive.mediaType, archive.body, {
-          "cache-control": "private, no-store",
-          "content-disposition": buildAttachmentContentDisposition(
-            archive.fileName
-          )
-        });
-        return;
-      }
-
-      if (request.method === "GET" && logCsvExportMatch?.groups) {
-        const tenantKey = decodeRouteGroup(logCsvExportMatch.groups.tenantKey);
-        const workspaceKey = decodeRouteGroup(logCsvExportMatch.groups.workspaceKey);
-        if (!tenantKey || !workspaceKey) {
-          sendError(
-            response,
-            400,
-            "invalid_workspace_scope",
-            "tenantKey and workspaceKey are required."
-          );
-          return;
-        }
-
-        const query = parseParticipantTestLogListQuery(url, response);
-        if (!query) {
-          return;
-        }
-        const csv = await services.workspaceAdminRead.exportLogCsv({
-          tenantKey,
-          workspaceKey,
-          ...query
-        });
-        sendCsv(response, 200, `${workspaceKey}-logs.csv`, csv);
-        return;
       }
 
       if (request.method === "GET" && activityCsvExportMatch?.groups) {
@@ -8205,35 +8383,6 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
           workspaceKey
         });
         sendCsv(response, 200, `${workspaceKey}-activity-events.csv`, csv);
-        return;
-      }
-
-      if (request.method === "GET" && reviewCsvExportMatch?.groups) {
-        const tenantKey = decodeRouteGroup(reviewCsvExportMatch.groups.tenantKey);
-        const workspaceKey = decodeRouteGroup(
-          reviewCsvExportMatch.groups.workspaceKey
-        );
-        if (!tenantKey || !workspaceKey) {
-          sendError(
-            response,
-            400,
-            "invalid_workspace_scope",
-            "tenantKey and workspaceKey are required."
-          );
-          return;
-        }
-
-        const query = parseWorkspaceReviewListQuery(url, response, 50_000);
-        if (!query) {
-          return;
-        }
-
-        const csv = await services.workspaceReview.exportReviewCsv({
-          tenantKey,
-          workspaceKey,
-          ...query
-        });
-        sendCsv(response, 200, `${workspaceKey}-reviews.csv`, csv);
         return;
       }
 
@@ -9030,6 +9179,7 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
           participantSessionId,
           resourcePath
         });
+        if (systemCheckMedia) response.setHeader("content-security-policy", systemCheckMediaResourcePolicy);
         const resourceBody = applyParticipantResourceCompatibility(
           resource.mediaType,
           Buffer.from(resource.dataBase64, "base64")
@@ -9938,7 +10088,7 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
         route: routeLabel,
         path: request.url ?? null,
         storageKind: runtime.repositoryConfig.kind,
-        error: runtimeErrorDetails(error)
+        error: runtimeErrorDetails(error, runtime.repositoryConfig.kind === "postgres")
       });
       sendError(
         response,
@@ -9949,6 +10099,16 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
       );
     }
   });
+
+const recordStorageShutdownFailure = (
+  runtime: Awaited<ReturnType<typeof createApiRuntime>>,
+  error: unknown
+): void => {
+  recordRuntimeOperationalEvent(runtime, "error", "storage_shutdown_failed", {
+    storageKind: runtime.repositoryConfig.kind,
+    error: runtimeErrorDetails(error, runtime.repositoryConfig.kind === "postgres")
+  });
+};
 
 const applyHttpServerTimeouts = (
   server: ReturnType<typeof createServer>,
@@ -9964,19 +10124,14 @@ const createNativeBroadcaster=(runtime:Awaited<ReturnType<typeof createApiRuntim
 
 export const createProductionApiServer = async (options: ProductionApiServerOptions = {}) =>
   {
-    const runtime = await createApiRuntime();
+    const runtime = await createApiRuntime(options);
     const broadcaster=createNativeBroadcaster(runtime);
     const server = createServer(createRequestHandler(runtime,broadcaster,options));broadcaster?.attach(server);
     applyHttpServerTimeouts(server, runtime);
     let shutdownPromise: Promise<void> | undefined;
     const shutdownRuntime = () => shutdownPromise ??= runtime.shutdown();
     server.once("close", () => {
-      void shutdownRuntime().catch(error => {
-        recordRuntimeOperationalEvent(runtime, "error", "storage_shutdown_failed", {
-          storageKind: runtime.repositoryConfig.kind,
-          error: runtimeErrorDetails(error)
-        });
-      });
+      void shutdownRuntime().catch(error => recordStorageShutdownFailure(runtime, error));
     });
     const close = server.close.bind(server);
     server.close = callback => {broadcaster?.close();return close(error => {
@@ -9989,7 +10144,12 @@ export const createProductionApiServer = async (options: ProductionApiServerOpti
   };
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const runtime = await createApiRuntime();
+  const runtime = await createApiRuntime().catch(error => {
+    if (process.env.FIRST_SLICE_STORE !== "postgres") throw error;
+    // Node reports top-level startup failures to stderr.
+    throw new Error("PostgreSQL API startup failed.", { cause: runtimeErrorDetails(error, true) });
+  });
+  const redactPostgres = runtime.repositoryConfig.kind === "postgres";
   const port = runtime.config.port;
   const shutdownDrainDelayMs = runtime.config.shutdownDrainDelayMs;
   const broadcaster=createNativeBroadcaster(runtime);
@@ -10005,18 +10165,31 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     }, 1_000);
     forceCloseHandle.unref();
 
-    server.close(async error => {
+    server.close(async closeError => {
       clearTimeout(forceCloseHandle);
+      let failed = Boolean(closeError);
+      if (closeError) {
+        if (redactPostgres) {
+          recordRuntimeOperationalEvent(runtime, "error", "http_server_close_failed", {
+            storageKind: runtime.repositoryConfig.kind,
+            error: runtimeErrorDetails(closeError, true)
+          });
+        } else {
+          process.stderr.write(`${String(closeError)}\n`);
+        }
+      }
       try {
         await runtime.shutdown();
-      } finally {
-        if (error) {
-          process.stderr.write(`${String(error)}\n`);
-          process.exit(1);
-          return;
-        }
+      } catch (error) {
+        failed = true;
+        recordStorageShutdownFailure(runtime, error);
+      }
+      if (!failed) {
         process.exit(0);
       }
+      process.exitCode = 1;
+      // Wait for the diagnostic writes before forcing exit.
+      process.stderr.write("", () => process.exit(1));
     });
   };
 
@@ -10038,7 +10211,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     setTimeout(() => {
       process.stderr.write("shutdown_timeout_exceeded\n");
       process.exit(1);
-    }, shutdownDrainDelayMs + 5_000).unref();
+    }, shutdownDrainDelayMs + 5_000);
   };
 
   process.on("SIGINT", () => shutdown("SIGINT"));
@@ -10046,7 +10219,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   process.on("uncaughtException", error => {
     recordRuntimeOperationalEvent(runtime, "error", "process_uncaught_exception", {
       storageKind: runtime.repositoryConfig.kind,
-      error: {
+      error: redactPostgres ? runtimeErrorDetails(error, true) : {
         name: error.name,
         message: error.message
       }
@@ -10057,7 +10230,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     recordRuntimeOperationalEvent(runtime, "error", "process_unhandled_rejection", {
       storageKind: runtime.repositoryConfig.kind,
       reason:
-        reason instanceof Error
+        redactPostgres ? runtimeErrorDetails(reason, true) : reason instanceof Error
           ? {
               name: reason.name,
               message: reason.message

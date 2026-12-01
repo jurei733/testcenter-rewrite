@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {readFileSync} from 'node:fs';
+import {parseTemplate} from '@angular/compiler';
 import {execFileSync} from 'node:child_process';
 import {resolve,dirname,relative as relativePath} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -16,19 +17,25 @@ const cache=new Map(),bindings=new Map(),tokens=new Map();
 const token=name=>{if(!tokens.has(name))tokens.set(name,class{});return tokens.get(name);};
 const stubs=new Proxy({}, {get:(_,name)=>token(name)});
 const shared={...stubs,CustomtextService:token('CustomtextService'),CustomtextPipe:class{transform(text){return text;}},BookletParserService:class{}};
+const profileContractSource=readFileSync(new URL('../packages/contracts/src/original-monitor.ts',import.meta.url),'utf8');
+const profileContractJs=ts.transpileModule(profileContractSource,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ES2022}}).outputText;
+const profileContract=await import('data:text/javascript;base64,'+Buffer.from(profileContractJs).toString('base64'));
 bindings.set(core.ViewContainerRef,{owned:'monitor view'});
 const angular={...core,Component:()=>value=>value,Injectable:()=>value=>value,ViewChild:()=>()=>{},inject:key=>{assert.ok(bindings.has(key),'Missing test dependency '+String(key));return bindings.get(key);}};
 function load(relative){
  const file=resolve(root,relative);if(cache.has(file))return cache.get(file);
  const exports={};cache.set(file,exports);
- const source=process.env.NATIVE_MONITOR_SOURCE_REV?execFileSync('git',['show',process.env.NATIVE_MONITOR_SOURCE_REV+':rewrite-app/apps/web/src/app/native-monitor/'+relativePath(root,file)],{encoding:'utf8'}):readFileSync(file,'utf8');
+ const source=process.env.NATIVE_MONITOR_SOURCE_REV?execFileSync('git',['show',process.env.NATIVE_MONITOR_SOURCE_REV+':rewrite-app/apps/web/src/app/'+relativePath(dirname(root),file)],{encoding:'utf8'}):readFileSync(file,'utf8');
  const code=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,experimentalDecorators:true}}).outputText;
  new Function('exports','require',code)(exports,spec=>{
+  if(spec.endsWith('/application-settings.service'))return {ApplicationSettingsService:token('ApplicationSettingsService')};
   if(spec==='@angular/core')return angular;
   if(spec==='rxjs')return rx;
   if(spec==='rxjs/operators')return operators;
+  if(spec==='@testcenter-rewrite-app/contracts')return profileContract;
   if(spec.startsWith('@angular/'))return stubs;
   if(spec.endsWith('shared/shared.module'))return shared;
+  if(spec.endsWith('header.service'))return stubs;
   if(spec.endsWith('booklet-parser.service'))return {BookletParserService:class{}};
   if(spec.endsWith('.component')&&!spec.endsWith('/group-monitor.component'))return stubs;
   if(spec.startsWith('.'))return load(resolve(dirname(file),spec+'.ts'));
@@ -36,9 +43,9 @@ function load(relative){
  });return exports;
 }
 const {BackendService}=load('group-monitor/backend.service.ts');
-const {NativeMonitorSessionService}=load('native-session.service.ts');
+const {NativeMonitorHttpError,NativeMonitorSessionService}=load('native-session.service.ts');
 const {BookletService}=load('group-monitor/booklet/booklet.service.ts');
-const {TestSessionManager}=load('group-monitor/test-session-manager/test-session-manager.service.ts');
+const {GotoTimeLimitChangedError,TestSessionManager}=load('group-monitor/test-session-manager/test-session-manager.service.ts');
 const {GROUP_MONITOR_CONFIG}=load('group-monitor/group-monitor.config.ts');
 const {GroupMonitorComponent}=load('group-monitor/group-monitor.component.ts');
 const {MessageService}=load('shared/services/message.service.ts');
@@ -47,7 +54,9 @@ const deferred=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve
 const clock=t=>t.mock.timers.enable({apis:['setTimeout','setInterval','Date']});
 function transport(){
  const controller=new AbortController(),access={token:'owned'};
- const session={access:()=>access,accessSignal:controller.signal,text:async()=>''};bindings.set(NativeMonitorSessionService,session);
+ const session={access:()=>access,accessSignal:controller.signal,text:async()=>''};
+ session.monitorSnapshot=(path,signal,subscribeToken)=>session.text('GET',path,undefined,undefined,false,signal,subscribeToken);
+ bindings.set(NativeMonitorSessionService,session);
  return {backend:new BackendService(),session,controller};
 }
 const finishPlans=new WeakMap();
@@ -59,34 +68,111 @@ function managerFixture(controller=new AbortController()){
  const rows=(group,ids)=>streams.get(group).next(ids.map(testId=>({testId,groupName:group,personLabel:testId,bookletName:'BOOK',timestamp:Date.now()/1000,testState:{CONTROLLER:'RUNNING',CONNECTION:'POLLING'}})));
  return {backend,controller,manager,streams,writes,rows};
 }
-function componentFixture(){
- const params=new rx.Subject(),profiles=new Map(),connected=[],navigated=[],confirmations=new rx.Subject(),gotoDialog=new rx.Subject(),gotos=[];let finishes=0,dialogRenders=0,gotoCloses=0,finishCloses=0;
+function componentFixture(enableAutoCheckAll=true){
+ const params=new rx.Subject(),profiles=new Map(),connected=[],filtersAtConnect=[],navigated=[],confirmations=new rx.Subject(),gotoDialog=new rx.Subject(),gotos=[];let finishes=0,dialogRenders=0,gotoCloses=0,finishCloses=0,gotoData;
  const controller=new AbortController();const backend={accessSignal:controller.signal,connectionStatus$:new rx.BehaviorSubject('initial'),getProfile(id){const stream=new rx.Subject();profiles.set(id,stream);return stream;}};
  const empty=()=>({allChecked:false,numberOfSessions:0,differentBooklets:0,differentBookletSpecies:0,pausedSessions:0,lockedSessions:0,bookletStateLabels:{}});
- const tsm={checked:[],getMaxTimeAcrossAllSessions:()=>10,testCommandGoto(selection,time,targets){gotos.push({selection,time,targets});return rx.of(true);},sessions$:new rx.BehaviorSubject([]),sessionsStats$:new rx.BehaviorSubject(empty()),checkedStats$:new rx.BehaviorSubject(empty()),commandResponses$:new rx.Subject(),checkingOptions:{enableAutoCheckAll:true},filterOptions:{},connect(group){connected.push(group);},disconnect(){},resetFilters(){this.filterOptions={quick:{selected:false,filter:{value:''}}};},refreshFilters(){},commandFinishEverything(){finishes++;return rx.of({commandType:'terminate',testIds:['1']});}};
+ const tsm={checked:[],getGotoReopenLimit:()=>10,testCommandGoto(selection,time,targets){gotos.push({selection,time,targets});return rx.of(true);},sessions$:new rx.BehaviorSubject([]),sessionsStats$:new rx.BehaviorSubject(empty()),checkedStats$:new rx.BehaviorSubject(empty()),commandResponses$:new rx.Subject(),checkingOptions:{enableAutoCheckAll},filterOptions:{},connect(group){connected.push(group);filtersAtConnect.push(Object.keys(this.filterOptions).filter(key=>this.filterOptions[key].selected));},disconnect(){},resetFilters(){this.filterOptions={quick:{selected:false,filter:{value:''}}};},refreshFilters(){},commandFinishEverything(){finishes++;return rx.of({commandType:'terminate',testIds:['1']});}};
  const filterDialog=new rx.Subject(),filterOpen=[];let filterCloses=0;const filterOverlay={open:(component,config)=>{filterOpen.push(config);return {afterClosed:()=>filterDialog,close:()=>{filterCloses++;}};}};
  const cts={getCustomText:()=>null};bindings.set(shared.CustomtextService,cts);
  bindings.set(token('MatDialog'),{open:()=>({afterClosed:()=>confirmations,close:()=>{finishCloses++;}})});const messages=new MessageService();
- const component=new GroupMonitorComponent({open:()=>({afterClosed:()=>gotoDialog,close:()=>{gotoCloses++;},componentRef:{changeDetectorRef:{detectChanges(){dialogRenders++;}}}})}, {params},backend,tsm,{navigateByUrl:path=>{navigated.push(path);return Promise.resolve(true);}},cts,{getAccessObject:(_,group)=>({label:group}),appTitle$:new rx.BehaviorSubject('Owned'),appSubTitle$:new rx.BehaviorSubject('')},filterOverlay,{},{},messages);
+ const component=new GroupMonitorComponent({open:(_component,config)=>{gotoData=config.data;return {afterClosed:()=>gotoDialog,close:()=>{gotoCloses++;},componentRef:{changeDetectorRef:{detectChanges(){dialogRenders++;}}}};}}, {params,snapshot:{}},backend,tsm,{navigateByUrl:path=>{navigated.push(path);return Promise.resolve(true);}},cts,{getAccessObject:(_,group)=>({label:group})},filterOverlay,{},{showGroup:()=>()=>{}},messages);
  component.ngOnInit();
- return {component,params,profiles,connected,navigated,confirmations,controller,tsm,gotoDialog,gotos,filterDialog,filterOpen,get dialogRenders(){return dialogRenders;},get filterCloses(){return filterCloses;},get finishes(){return finishes;},get gotoCloses(){return gotoCloses;},get finishCloses(){return finishCloses;}};
+ return {component,params,profiles,connected,filtersAtConnect,navigated,confirmations,controller,tsm,cts,gotoDialog,gotos,filterDialog,filterOpen,get gotoData(){return gotoData;},get dialogRenders(){return dialogRenders;},get filterCloses(){return filterCloses;},get finishes(){return finishes;},get gotoCloses(){return gotoCloses;},get finishCloses(){return finishCloses;}};
 }
 const profile=(settings={},filters=[])=>({settings,filters,filtersEnabled:{}});
 
-test('a six-second snapshot survives a five-second tick; unsubscribe still aborts its replacement',async t=>{
+test('a six-second snapshot settles before the next five-second interval and unsubscribe aborts its replacement',async t=>{
  clock(t);const {backend,session}=transport(),requests=[],rows=[];
  session.text=(...args)=>{const wait=deferred();requests.push({signal:args[5],wait});return wait.promise;};
  const subscription=backend.observeSessionsMonitor('owned').subscribe(value=>rows.push(value));
  t.mock.timers.tick(0);assert.equal(requests.length,1);t.mock.timers.tick(6000);
  assert.equal(requests[0].signal.aborted,false);assert.equal(requests.length,1);
  requests[0].wait.resolve('[]');await settle();assert.deepEqual(rows,[[]]);assert.equal(backend.connectionStatus$.value,'polling-sleep');
- t.mock.timers.tick(4000);assert.equal(requests.length,2);subscription.unsubscribe();assert.equal(requests[1].signal.aborted,true);
+ t.mock.timers.tick(4999);assert.equal(requests.length,1);
+ t.mock.timers.tick(1);assert.equal(requests.length,2);subscription.unsubscribe();assert.equal(requests[1].signal.aborted,true);
 });
 test('snapshot failure is not a successful empty snapshot and a later tick can recover',async t=>{
  clock(t);const {backend,session}=transport(),rows=[];let count=0;
  session.text=async()=>{if(!count++)throw Error('Owned timeout');return '[]';};const sub=backend.observeSessionsMonitor('owned').subscribe(value=>rows.push(value));
  t.mock.timers.tick(0);await settle();assert.deepEqual(rows,[]);assert.equal(backend.connectionStatus$.value,'error');assert.equal(backend.problem$.value,'Owned timeout');
  t.mock.timers.tick(5000);await settle();assert.deepEqual(rows,[[]]);assert.equal(backend.problem$.value,'');sub.unsubscribe();
+});
+const validMonitorSnapshot='[{"testId":9007199254740993,"personId":7,"groupName":"Owned","personLabel":"One","timestamp":1793210400,"testState":{},"unitState":{}}]';
+test('a malformed JSON snapshot keeps the last signed-int64 rows and waits for explicit reload',async t=>{
+ clock(t);const {backend,session}=transport(),rows=[],outages=[];let reads=0;
+ session.text=async()=>++reads===1?validMonitorSnapshot:'{"rawOwnedPayload":';
+ backend.snapshotOutage$.subscribe(value=>outages.push(value));
+ const sub=backend.observeSessionsMonitor('owned').subscribe(value=>rows.push(value));
+ await settle();t.mock.timers.tick(5000);await settle();
+ assert.deepEqual(rows.map(snapshot=>snapshot.map(row=>row.testId)),[['9007199254740993']]);
+ assert.equal(backend.connectionStatus$.value,'polling-fetch');
+ assert.equal(outages.length,1);
+ const error=outages[0].error;
+ assert.equal(error.label,'Unbekanntes Verbindungsproblem');assert.equal(error.type,'network');
+ assert.ok(!Object.values(error).some(value=>String(value).includes('rawOwnedPayload')));
+ t.mock.timers.tick(15000);await settle();assert.equal(reads,2);sub.unsubscribe();
+});
+test('a wrong-shaped snapshot stops row updates while the transport continues until reopening',async t=>{
+ clock(t);const {backend,session}=transport(),rows=[],outages=[],bodies=[validMonitorSnapshot,'[{"personId":7}]','[]'];
+ session.text=async()=>bodies.shift();
+ backend.snapshotOutage$.subscribe(value=>outages.push(value));
+ const sub=backend.observeSessionsMonitor('owned').subscribe(value=>rows.push(value));
+ await settle();t.mock.timers.tick(5000);await settle();
+ assert.equal(rows.length,1);assert.equal(backend.connectionStatus$.value,'polling-sleep');
+ assert.equal(outages.length,1);assert.equal(outages[0].error.label,'Programmfehler: TypeError');
+ t.mock.timers.tick(5000);await settle();
+ assert.equal(bodies.length,0);
+ assert.deepEqual(rows.map(snapshot=>snapshot.map(row=>row.testId)),[['9007199254740993']]);
+ sub.unsubscribe();
+ bodies.push('[]');
+ const reopened=backend.observeSessionsMonitor('owned').subscribe(value=>rows.push(value));
+ await settle();assert.deepEqual(rows.at(-1),[]);reopened.unsubscribe();
+});
+test('a contentless snapshot leaves valid rows in place without a further poll or a fabricated empty list',async t=>{
+ clock(t);const {backend,session}=transport(),rows=[],outages=[];let reads=0;
+ session.text=async()=>++reads===1?validMonitorSnapshot:'null';
+ backend.snapshotOutage$.subscribe(value=>outages.push(value));
+ const sub=backend.observeSessionsMonitor('owned').subscribe(value=>rows.push(value));
+ await settle();t.mock.timers.tick(5000);await settle();
+ assert.equal(rows.length,1);assert.equal(backend.connectionStatus$.value,'polling-fetch');
+ t.mock.timers.tick(15000);await settle();
+ assert.equal(reads,2);assert.deepEqual(outages,[]);sub.unsubscribe();
+});
+for(const status of [404,410,500,503,504])test('HTTP '+status+' retains the previous monitor snapshot and awaits an owned reload',async t=>{
+ clock(t);const {backend,session}=transport(),rows=[],outages=[];let reads=0;
+ const error=new NativeMonitorHttpError(status,'Owned snapshot failure');
+ session.text=async()=>{if(++reads===2)throw error;return '[]';};
+ backend.snapshotOutage$.subscribe(value=>outages.push(value));
+ const sub=backend.observeSessionsMonitor('owned').subscribe(value=>rows.push(value));
+ await settle();t.mock.timers.tick(5000);await settle();
+ assert.deepEqual(rows,[[]]);
+ assert.equal(backend.connectionStatus$.value,'polling-fetch');
+ assert.equal(backend.problem$.value,'');
+ assert.equal(outages.length,1);assert.equal(outages[0].error,error);
+ assert.equal(outages[0].owner.aborted,false);
+ t.mock.timers.tick(15000);await settle();assert.equal(reads,2);
+ backend.cutConnection();assert.equal(outages[0].owner.aborted,true);assert.equal(sub.closed,true);
+});
+test('a rejected monitor grant retires before its HTTP error can display stale private context',async t=>{
+ clock(t);const {backend,session,controller}=transport(),outages=[];let reads=0;
+ session.text=async()=>{reads++;controller.abort();throw new NativeMonitorHttpError(403,'Owned revoked grant');};
+ backend.snapshotOutage$.subscribe(value=>outages.push(value));
+ const sub=backend.observeSessionsMonitor('owned').subscribe();
+ await settle();t.mock.timers.tick(15000);await settle();
+ assert.equal(sub.closed,true);assert.equal(reads,1);assert.deepEqual(outages,[]);assert.equal(backend.problem$.value,'');
+});
+test('a browser network rejection is presented as a scoped status-zero snapshot failure',async t=>{
+ clock(t);const {backend,session}=transport(),outages=[];let reads=0;
+ session.text=async()=>{reads++;throw new TypeError('Failed to fetch');};
+ backend.snapshotOutage$.subscribe(value=>outages.push(value));
+ const sub=backend.observeSessionsMonitor('owned group').subscribe();
+ await settle();t.mock.timers.tick(15000);await settle();
+ assert.equal(reads,1);assert.equal(outages.length,1);
+ const {error,owner}=outages[0];
+ assert.equal(error.status,0);assert.equal(error.message,'error');
+ assert.deepEqual(error.response,{url:'/monitor/group/owned%20group/test-sessions',statusText:'Unknown Error'});
+ assert.equal(owner.aborted,false);sub.unsubscribe();assert.equal(owner.aborted,true);
 });
 test('Booklet errors retry while successful results remain shared and scoped',async()=>{
  let count=0;const backend={cacheIdentity:{owned:1},accessSignal:new AbortController().signal,connectionClosed$:new rx.Subject(),getBooklet:()=>rx.defer(()=>{count++;return rx.of(count===1?{error:'general',species:null}:'owned XML');})};
@@ -121,10 +207,121 @@ test('profiles cancel out-of-order work, replace filters and return to defaults 
  f.params.next({'group-name':'A','profile-id':'old'});const old=f.profiles.get('old');f.params.next({'group-name':'B','profile-id':'new'});assert.equal(old.observed,false);
  f.profiles.get('new').next(profile({view:'small',groupColumn:'show'},[filter]));old.next(profile({view:'full'}));assert.equal(f.component.displayOptions.view,'small');assert.deepEqual(f.connected,['B']);assert.equal(f.tsm.filterOptions['profile_filter:0'].selected,true);
  f.params.next({'group-name':'B'});assert.equal(f.component.displayOptions.view,'medium');assert.equal(f.component.displayOptions.groupColumn,'hide');assert.equal(f.tsm.filterOptions['profile_filter:0'],undefined);assert.deepEqual(f.connected,['B','B']);
+ assert.deepEqual(f.filtersAtConnect,[['profile_filter:0'],[]]);
  f.params.next({'group-name':'A','profile-id':'last'});const last=f.profiles.get('last');f.component.ngOnDestroy();assert.equal(last.observed,false);last.next(profile({view:'full'}));assert.equal(f.component.displayOptions.view,'medium');
 });
 test('a profile failure leaves the group disconnected and a later route can recover',()=>{
  const f=componentFixture();f.params.next({'group-name':'A','profile-id':'bad'});f.profiles.get('bad').error(Error('Owned failure'));assert.deepEqual(f.connected,[]);assert.equal(f.component.messages.at(-1).level,'error');f.params.next({'group-name':'B'});assert.deepEqual(f.connected,['B']);f.component.ngOnDestroy();
+});
+test('an empty statistics update while a profile loads leaves manual selection hidden',()=>{
+ const f=componentFixture(false);
+ try{
+  assert.equal(f.component.displayOptions.manualChecking,false);
+  f.params.next({'group-name':'A','profile-id':'delayed'});
+  const empty=f.tsm.sessionsStats$.value;
+  f.tsm.sessionsStats$.next(empty);
+  assert.equal(f.component.displayOptions.manualChecking,false);
+  assert.deepEqual(f.connected,[]);
+
+  f.profiles.get('delayed').next(profile());
+  assert.deepEqual(f.connected,['A']);
+  f.tsm.checkingOptions.enableAutoCheckAll=true;
+  f.tsm.sessionsStats$.next({...empty,numberOfSessions:1,differentBooklets:1,differentBookletSpecies:1});
+  assert.equal(f.component.displayOptions.manualChecking,false);
+ }finally{f.component.ngOnDestroy();}
+});
+test('multiple booklet species expose manual selection until the monitor is restarted',()=>{
+ const f=componentFixture();
+ try{
+  f.params.next({'group-name':'A'});
+  const empty=f.tsm.sessionsStats$.value;
+  f.tsm.checkingOptions.enableAutoCheckAll=false;
+  f.tsm.sessionsStats$.next({...empty,numberOfSessions:2,differentBooklets:2,differentBookletSpecies:2});
+  assert.equal(f.component.displayOptions.manualChecking,true);
+  assert.equal(f.component.displayOptions.highlightSpecies,true);
+
+  f.tsm.checkingOptions.enableAutoCheckAll=true;
+  f.tsm.sessionsStats$.next({...empty,numberOfSessions:1,differentBooklets:1,differentBookletSpecies:1});
+  assert.equal(f.component.displayOptions.manualChecking,true);
+  assert.equal(f.component.displayOptions.highlightSpecies,false);
+
+  f.params.next({'group-name':'A','profile-id':'next'});
+  assert.equal(f.component.displayOptions.manualChecking,false);
+ }finally{f.component.ngOnDestroy();}
+});
+test('an HTTP 200 profile requires a complete native payload before it can be applied',async()=>{
+ const {backend,session}=transport();
+ const filter={target:'personLabel',value:'/B',subValue:'',label:'Hide code B',type:'substring',not:false};
+ const valid={id:'owned',label:'Owned',settings:{blockColumn:'',unitColumn:'',view:'full',groupColumn:'',bookletColumn:'',bookletStatesColumns:'',autoselectNextBlock:'yes'},
+  filters:[filter],filtersEnabled:{pending:'',locked:''}};
+ session.text=async()=>JSON.stringify(valid);
+ assert.deepEqual(await rx.firstValueFrom(backend.getProfile('owned')),valid);
+ for(const invalid of [null,{...valid,settings:null},{...valid,filters:undefined},{...valid,filtersEnabled:[]},{...valid,filters:[{...filter,not:'false'}]}]){
+  session.text=async()=>JSON.stringify(invalid);
+  await assert.rejects(rx.firstValueFrom(backend.getProfile('owned')),TypeError);
+ }
+});
+test('the first synchronous snapshot respects the group and code filters already selected by the profile',()=>{
+ const f=managerFixture(), group='A', testState={CONTROLLER:'RUNNING',CONNECTION:'POLLING'};
+ const rows=[['1','A','Test/A'],['2','A','Test/B'],['3','B','Peer/A']].map(([testId,groupName,personLabel])=>
+  ({testId,groupName,personLabel,bookletName:'BOOK',timestamp:Date.now()/1000,testState}));
+ f.backend.observeSessionsMonitor=()=>rx.of(rows);
+ const code={id:'code',target:'personLabel',value:'/B',type:'substring',not:false,label:'Hide code B'};
+ const peer={id:'peer',target:'groupName',value:'B',type:'equal',not:false,label:'Hide group B'};
+ f.manager.filterOptions.code={selected:true,filter:code,source:'profile'};
+ f.manager.filterOptions.peer={selected:true,filter:peer,source:'profile'};
+ const published=[];
+ const subscription=f.manager.sessions$.subscribe(sessions=>published.push(sessions.map(row=>row.data.testId)));
+ try{
+  f.manager.connect(group);
+  assert.deepEqual(published.filter(ids=>ids.length),[['1']]);
+  assert.deepEqual(f.manager.checked.map(row=>row.data.testId),['1']);
+ }finally{subscription.unsubscribe();f.manager.disconnect();}
+});
+test('native quick search ignores case while profile and custom substrings keep their case', () => {
+ const {backend, manager} = managerFixture();
+ const rows = [
+  ['3', 'f36-clara/C'], ['2', 'f36-ben/B'], ['1', 'f36-anna/A'],
+  ['4', 'f36-CLARA/D'], ['5', 'f36-clara/c']
+ ].map(([testId, personLabel]) => ({
+  testId, personLabel, groupName: 'A', bookletName: 'BOOK', timestamp: 0,
+  testState: {CONTROLLER: 'RUNNING', CONNECTION: 'POLLING'}
+ }));
+ backend.observeSessionsMonitor = () => rx.of(rows);
+ manager.filterOptions.profileClara = {
+  selected: true, source: 'profile',
+  filter: {id: 'profileClara', label: 'Hide uppercase CLARA', target: 'personLabel', value: 'CLARA', type: 'substring', not: false}
+ };
+ manager.filterOptions.customCode = {
+  selected: true, source: 'custom',
+  filter: {id: 'customCode', label: 'Hide lowercase code c', target: 'personLabel', value: '/c', type: 'substring', not: false}
+ };
+ const visible = () => manager.sessions.map(session => session.data.personLabel);
+ const checked = () => manager.checked.map(session => session.data.personLabel);
+ const search = quickFilter =>
+  GroupMonitorComponent.prototype.quickFilterOnUpdateModel.call({tsm: manager, quickFilter});
+ try {
+  manager.connect('A');
+  assert.deepEqual(visible(), ['f36-anna/A', 'f36-ben/B', 'f36-clara/C']);
+  manager.checkingOptions.autoCheckAll = false;
+  manager.checkAll();
+  search('clara');
+  assert.deepEqual(visible(), ['f36-clara/C'], 'lowercase query');
+  assert.deepEqual(checked(), ['f36-clara/C']);
+  search('CLARA');
+  assert.deepEqual(visible(), ['f36-clara/C'], 'uppercase query');
+  assert.deepEqual(checked(), ['f36-clara/C']);
+  search('ClArA/c');
+  assert.deepEqual(visible(), ['f36-clara/C'], 'mixed case including the code');
+  search('no such participant');
+  assert.deepEqual(visible(), []);
+  assert.deepEqual(checked(), []);
+  search('');
+  assert.deepEqual(visible(), ['f36-anna/A', 'f36-ben/B', 'f36-clara/C']);
+  assert.deepEqual(checked(), []);
+ } finally {
+  manager.disconnect();
+ }
 });
 test('finish returns to the actual native chooser after the existing delay',t=>{
  clock(t);const f=componentFixture();f.params.next({'group-name':'A'});f.component.finishEverythingCommand();f.confirmations.next(true);t.mock.timers.tick(1999);assert.deepEqual(f.navigated,[]);t.mock.timers.tick(1);assert.deepEqual(f.navigated,['/group-monitor']);assert.equal(f.component.isClosing,false);f.component.ngOnDestroy();
@@ -153,9 +350,95 @@ for(const transition of ['route','access','destroy','selection','targets'])test(
  else f.tsm.checked=[{...f.tsm.checked[0],data:{testId:'9007199254740994'}}];
  f.gotoDialog.next(7);assert.deepEqual(f.gotos,[]);if(transition!=='destroy')f.component.ngOnDestroy();
 });
-test('Goto sends only the originally confirmed rows and retains their exact numeric identities',()=>{
- const f=componentFixture();f.params.next({'group-name':'A'});const {row,selection}=selectGoto(f);const targets=f.tsm.checked;f.component.testCommandGoto();
- f.tsm.checked=[{...row}];f.gotoDialog.next(7);assert.equal(f.gotos.length,1);assert.equal(f.gotos[0].targets,targets);assert.equal(f.gotos[0].selection,selection);assert.equal(f.gotos[0].time,7);assert.equal(f.gotos[0].targets[0].data.testId,'9007199254740993');f.component.ngOnDestroy();
+test('Goto retains the confirmed numeric identities and uses their latest adaptive snapshot',()=>{
+ const f=componentFixture();f.params.next({'group-name':'A'});const {row,selection}=selectGoto(f);f.component.testCommandGoto();
+ f.tsm.checked=[{...row,bookletStates:{bonus:'no'}}];f.gotoDialog.next(7);
+ assert.equal(f.gotos.length,1);assert.equal(f.gotos[0].targets,f.tsm.checked);assert.equal(f.gotos[0].selection,selection);
+ assert.equal(f.gotos[0].time,7);assert.equal(f.gotos[0].targets[0].data.testId,'9007199254740993');f.component.ngOnDestroy();
+});
+test('Goto inherited expiry compiles and follows the owned selection with German and English copy',()=>{
+ const template='../apps/web/src/app/native-monitor/group-monitor/time-restriction-dialog/time-restriction-dialog.component.html';
+ const parsed=parseTemplate(readFileSync(new URL(template,import.meta.url),'utf8'),template);
+ assert.equal(parsed.errors,null);
+ const f=componentFixture(),m=managerFixture().manager,values=[];
+ f.params.next({'group-name':'A'});
+ const key='gm_control_goto_inherited_timer_notice';
+ const defaultGerman='Für wieder geöffnete übergeordnete Zeitblöcke gilt die Dauer aus dem Testheft. Ihre Eingabe gilt nur für Zeitlimits direkt am Zielblock.';
+ const appEnglish='Reopened parent timers use the duration set in the test booklet. The minutes entered here apply only when the effective time limit is set directly on the destination block.';
+ const loginEnglish='A reopened parent timer uses the time limit from the booklet. Your input applies to effective time limits set directly on the destination.';
+ const {CustomtextService}=load('shared/services/customtext/customtext.service.ts');
+ let access={customTexts:{}},settings={customTexts:{}};
+ bindings.set(NativeMonitorSessionService,{access:()=>access});
+ bindings.set(token('ApplicationSettingsService'),{settings:()=>settings});
+ const localized=new CustomtextService();
+ f.cts.getCustomText=localized.getCustomText.bind(localized);
+ assert.equal(localized.getCustomText(key),defaultGerman);
+ settings={customTexts:{[key]:appEnglish}};
+ assert.equal(localized.getCustomText(key),appEnglish);
+ access={customTexts:{[key]:loginEnglish}};
+ assert.equal(localized.getCustomText(key),loginEnglish);
+ const direct={id:'DIRECT',blockId:'2',restrictions:{timeMax:{minutes:7}},children:[{id:'A',alias:'direct',label:'Direct'}]};
+ const inherited={id:'OUTER',blockId:'2',restrictions:{timeMax:{minutes:3},show:{if:'bonus',is:'yes'}},
+   children:[{id:'INNER',restrictions:{},children:[{id:'B',alias:'inherited',label:'Inherited'}]}]};
+ const overlapping={...inherited,children:[{...inherited.children[0],restrictions:{timeMax:{minutes:1}}}]};
+ const row=(testId,target,time,bonus='yes')=>({data:{testId,bookletName:'OWNED'},
+   booklet:{units:{children:[target]}},bookletStates:{bonus},timeLeft:{[target.id]:time}});
+ const directRow=row('1',direct,0), selection={element:direct};
+ f.component.currentlySelected=selection;
+ f.tsm.checked=[directRow,row('2',inherited,1)];
+ f.tsm.getGotoReopenLimit=m.getGotoReopenLimit.bind(m);
+ f.tsm.hasGotoInheritedReopens=m.hasGotoInheritedReopens.bind(m);
+ assert.equal(m.hasGotoInheritedReopens(selection,[row('2',inherited,0)]),true);
+ assert.equal(m.hasGotoInheritedReopens(selection,[row('2',inherited,0,'no')]),false);
+ const overlap=row('2',overlapping,0);
+ assert.equal(m.getGotoReopenLimit(selection,[overlap]),3);
+ assert.equal(m.hasGotoInheritedReopens(selection,[overlap]),true);
+ const directWithRoot={
+   ...row('2',direct,0),
+   booklet:{units:{id:'[0]',restrictions:{timeMax:{minutes:5}},children:[direct]}},
+   timeLeft:{DIRECT:0,'[0]':3}
+ };
+ assert.equal(m.hasGotoInheritedReopens(selection,[directWithRoot]),false);
+ directWithRoot.timeLeft['[0]']=0;
+ assert.equal(m.hasGotoInheritedReopens(selection,[directWithRoot]),true);
+ assert.equal(m.getGotoReopenLimit(selection,[directWithRoot]),7);
+ f.component.testCommandGoto();
+ const notice=f.gotoData.inheritedTimerNotice$.subscribe(value=>values.push(value));
+ assert.deepEqual(values,[null]);
+ assert.equal(f.gotoData.remainingTime,7);
+ f.tsm.checked=[directRow,row('2',inherited,0)];
+ f.tsm.sessions$.next(f.tsm.checked);
+ assert.deepEqual(values,[null,loginEnglish]);
+ f.tsm.sessions$.next(f.tsm.checked);
+ assert.deepEqual(values,[null,loginEnglish]);
+ settings={customTexts:{}};
+ access={customTexts:{}};
+ f.tsm.sessions$.next(f.tsm.checked);
+ assert.deepEqual(values,[null,loginEnglish,defaultGerman]);
+ f.tsm.checked=[directRow,row('2',inherited,0,'no')];
+ f.tsm.sessions$.next(f.tsm.checked);
+ assert.deepEqual(values,[null,loginEnglish,defaultGerman,null]);
+ f.tsm.checked=[directRow,row('3',inherited,0)];
+ f.tsm.sessions$.next(f.tsm.checked);
+ assert.deepEqual(values,[null,loginEnglish,defaultGerman,null]);
+ notice.unsubscribe();
+ f.component.ngOnDestroy();
+});
+test('Goto explains the current limit after confirmation and retains the generic message for a failed write', () => {
+ const failures = [
+  [new GotoTimeLimitChangedError(3), 'warning', 'Jetzt gilt eine Grenze von 3 Minuten. Öffnen Sie den Zeitdialog erneut.'],
+  [Error('Owned command failure'), 'error', 'Der Sprung konnte nicht ausgeführt werden.']
+ ];
+ for (const [failure, level, text] of failures) {
+  const f = componentFixture();
+  f.params.next({'group-name':'A'});
+  selectGoto(f);
+  f.tsm.testCommandGoto = () => rx.throwError(() => failure);
+  f.component.testCommandGoto();
+  f.gotoDialog.next(5);
+  assert.deepEqual(f.component.messages, [{level, customtext:'', text}]);
+  f.component.ngOnDestroy();
+ }
 });
 test('a Booklet read survives repeated snapshots, but an unfinished replacement aborts and retries after disconnect',async t=>{
  clock(t);const {backend,session}=transport(),requests=[],snapshots=new rx.Subject();
@@ -185,22 +468,65 @@ test('mixed, missing and obsolete Booklet-state values sort without killing the 
  f.streams.get('mixed').next([packet('1','A',{route:'b'}),packet('2','B',{})]);assert.equal(manager.sessions.length,2);
  f.streams.get('mixed').next([packet('1','A',{route:'obsolete'}),packet('2','B',{}),packet('3','A',{})]);assert.equal(manager.sessions.length,3);assert.equal(manager.sessions[0].data.testId,'3');manager.disconnect();
 });
-test('finish locks materialized pending tests but never sends terminate to pending or nonpositive IDs',t=>{
+test('finish locks started offline tests and leaves allocated pending tests untouched',t=>{
  clock(t);const f=managerFixture();f.manager.connect('A');
  f.streams.get('A').next([
   {testId:'9007199254740993',personLabel:'Running',bookletName:'BOOK',testState:{status:'running',CONNECTION:'POLLING'},timestamp:1},
   {testId:'9007199254740994',personLabel:'Pending',bookletName:'BOOK',testState:{status:'pending'},timestamp:1},
+  {testId:'9007199254740995',personLabel:'Offline',bookletName:'BOOK',testState:{status:'running',CONNECTION:'LOST'},timestamp:1},
   {testId:'0',personLabel:'Ghost',bookletName:'BOOK',testState:{status:'pending'},timestamp:1}
  ]);
- f.manager.commandFinishEverything().subscribe();assert.deepEqual(f.writes[0].ids,['9007199254740994','9007199254740993']);t.mock.timers.tick(1500);assert.deepEqual(f.writes[1].ids,['9007199254740993']);f.manager.disconnect();
+ f.manager.commandFinishEverything().subscribe();
+ assert.deepEqual(f.writes[0].ids.slice().sort(),['9007199254740993','9007199254740995']);
+ t.mock.timers.tick(1500);
+ assert.deepEqual(f.writes[1].ids,['9007199254740993']);
+ f.manager.disconnect();
 });
 test('the actual Goto producer uses captured targets and cannot start after its group was retired',()=>{
  const f=managerFixture();f.manager.connect('A');
- const block={id:'B1',blockId:'B1',restrictions:{},children:[{id:'UNIT',alias:'owned-target',label:'Owned'}]};
+ const block={id:'B1',blockId:'B1',restrictions:{timeMax:{minutes:8}},children:[{id:'UNIT',alias:'owned-target',label:'Owned'}]};
  const row=id=>({data:{testId:id,bookletName:'BOOK'},booklet:{species:'owned',states:{},units:{children:[block]}},timeLeft:{B1:0}});
  const a=row('9007199254740993'),b=row('9007199254740994'),selection={element:block};
  f.manager._checked={other:b};f.manager.testCommandGoto(selection,7,[a]).subscribe();assert.deepEqual(f.writes[0],{type:'goto',args:['id','owned-target','| closed timeblock reopened - new remaining time 7'],ids:['9007199254740993']});
  f.writes.length=0;const pending=f.manager.testCommandGoto(selection,7,[a]);f.manager.connect('B');pending.subscribe();assert.deepEqual(f.writes,[]);f.manager.disconnect();
+});
+test('Goto reports the actual destinations and does not dispatch a hidden adaptive block',()=>{
+ const f=managerFixture(),responses=[];f.manager.connect('A');f.manager.commandResponses$.subscribe(value=>responses.push(value));
+ const block={id:'B1',blockId:'B1',restrictions:{show:{if:'bonus',is:'yes'}},children:[{id:'UNIT',alias:'owned-target',label:'Owned'}]};
+ const row=(id,bonus)=>({data:{testId:id,bookletName:'BOOK'},booklet:{species:'owned',states:{},units:{children:[block]}},bookletStates:{bonus}});
+ const visible=row('9007199254740993','yes'),hidden=row('9007199254740994','no');
+ const selection={element:block};
+ f.manager.testCommandGoto(selection,7,[visible,hidden]).subscribe();
+ assert.deepEqual(f.writes,[{type:'goto',args:['id','owned-target',''],ids:['9007199254740993']}]);
+ assert.deepEqual(responses,[{commandType:'goto',testIds:['9007199254740993']}]);
+ f.manager.testCommandGoto(selection,7,[hidden]).subscribe({next:()=>assert.fail('No destination was sent')});
+ assert.equal(f.writes.length,1);assert.deepEqual(responses[1],{commandType:'goto',testIds:[]});f.manager.disconnect();
+});
+test('Goto reopens only expired destination timers, including a differently authored nested block',async()=>{
+ const f=managerFixture();f.manager.connect('A');
+ const unit=alias=>({id:'UNIT',alias,label:alias});
+ const timed=(id,minutes,alias)=>({id,blockId:'2',restrictions:{timeMax:{minutes}},children:[unit(alias)]});
+ const alpha=timed('alpha-clock',7,'shared'),beta=timed('beta-clock',4,'shared');
+ const delta={id:'delta',blockId:'2',restrictions:{},children:[timed('nested-clock',3,'alternate')]};
+ const row=(testId,block,timeLeft)=>({data:{testId,bookletName:'BOOK'},booklet:{species:'owned',states:{},units:{children:[block]}},timeLeft});
+ const targets=[row('1',alpha,null),row('2',beta,{'beta-clock':0}),row('3',alpha,{'alpha-clock':2.5}),row('4',delta,{'nested-clock':0})];
+ const selection={element:alpha};
+ assert.equal(f.manager.getGotoReopenLimit(selection,targets),3);
+ for(const time of [undefined,4]){
+  await assert.rejects(rx.firstValueFrom(f.manager.testCommandGoto(selection,time,targets)), error => {
+   assert.ok(error instanceof GotoTimeLimitChangedError);
+   assert.equal(error.maxMinutes, 3);
+   return true;
+  });
+ }
+ assert.deepEqual(f.writes,[]);
+ await rx.firstValueFrom(f.manager.testCommandGoto(selection,2,targets));
+ assert.deepEqual(f.writes,[
+  {type:'goto',args:['id','shared',''],ids:['1','3']},
+  {type:'goto',args:['id','shared','| closed timeblock reopened - new remaining time 2'],ids:['2']},
+  {type:'goto',args:['id','alternate','| closed timeblock reopened - new remaining time 2'],ids:['4']}
+ ]);
+ f.manager.disconnect();
 });
 for(const action of ['Pause','Resume','Unlock'])for(const transition of ['group','access'])test(action+' cannot outlive its '+transition+' context',()=>{
  const f=managerFixture(),pending=new rx.Subject();f.backend.command=()=>pending;f.backend.unlock=()=>pending;f.manager.connect('A');
@@ -247,7 +573,7 @@ test('finish before first render waits for a fresh complete snapshot and uses it
  clock(t);const f=managerFixture(),fresh=new rx.Subject();f.manager.connect('A');let reads=0;f.backend.getSessionsMonitor=group=>{assert.equal(group,'A');reads++;return fresh;};
  f.manager.commandFinishEverything().subscribe();assert.equal(reads,1);assert.deepEqual(f.writes,[]);
  fresh.next([finishPacket('9007199254740993'),finishPacket('9007199254740994',{status:'pending'}),finishPacket('0',{status:'pending'})]);
- assert.deepEqual(f.writes,[{type:'lock',group:'A',ids:['9007199254740993','9007199254740994']}]);
+ assert.deepEqual(f.writes,[{type:'lock',group:'A',ids:['9007199254740993']}]);
  t.mock.timers.tick(1500);assert.deepEqual(f.writes[1],{type:'terminate',args:['lock'],ids:['9007199254740993']});f.manager.disconnect();
 });
 test('finish gets current native targets independently of stale rendered material',t=>{

@@ -41,7 +41,7 @@ async function chooseTab(page,label){
 async function open(context,username='owned-reports-writer',workspace=key){
  const page=await context.newPage();await page.goto(base+'/app/ops?ui=original',{waitUntil:'domcontentloaded'});
  await page.locator('#adminUsername').fill(username);await page.locator('#adminPassword').fill('Changed-native-reports-9!');await page.locator('#adminSignInButton').click();
- await page.locator('#adminSignOutButton').waitFor();
+ await page.waitForURL(url=>url.pathname==='/app/operator-start');
  return visitWorkspace(page,workspace);
 }
 async function visitWorkspace(page,workspace){
@@ -80,7 +80,8 @@ try{
  }
  const expected=await api(scope+'/exports/system-check-reports.csv?checkId=CHECK.A&checkId=CHECK.B');
  assert.equal((expected.toString('utf8').match(/owned-title-/g)??[]).length,504);
- browser=await chromium.launch({headless:process.env.CI==='true' && process.env.UI_SMOKE_HEADFUL!=='true'});
+ browser=await chromium.launch({channel:process.env.UI_SMOKE_BROWSER_CHANNEL||undefined,headless:process.env.CI==='true' && process.env.UI_SMOKE_HEADFUL!=='true'});
+ console.log('native_syscheck_reports_browser='+browser.version());
  for(const theme of ['Primar','Sekundar','Erwachsene'])for(const width of [1280,390]){
   await api('/api/v1/admin/original-interface/application-settings',{themeName:theme},'PATCH');
   const context=await browser.newContext({viewport:{width,height:844},locale:'de-DE',timezoneId:'Europe/Berlin'}),errors=[];
@@ -104,9 +105,17 @@ try{
    assert.equal(download.suggestedFilename(),'iqb-testcenter-syscheckreports.csv');const file=join(artifacts,theme+'-'+width+'.csv');
    await download.saveAs(file);assert.deepEqual(await readFile(file),expected);
    assert.equal(await page.locator('[data-cy="systemcheck-checkbox"] input:checked').count(),0);
-   await select(page,'Beta');await page.locator('[data-cy="delete-systemcheck-reports"]').click();await waitForMaterialDialog(page);
+   await select(page,'Beta');
+   const deleteReports=page.locator('[data-cy="delete-systemcheck-reports"]');
+   await deleteReports.and(page.locator(':enabled')).press('Enter');
+   await waitForMaterialDialog(page);
+   await page.waitForFunction(()=>document.activeElement===document.querySelector('mat-dialog-container'));
+   assert.deepEqual(await page.locator('mat-dialog-actions button').allTextContents(),['Berichtsdaten löschen','Abbrechen']);
+   assert.equal(await page.locator('[data-cy="dialog-cancel"]').evaluate(button=>button.classList.contains('mat-mdc-outlined-button')),true);
    await page.locator('[data-cy="dialog-content"]').getByText('Es werden alle Berichte für diesen Systemcheck "CHECK.B" gelöscht. Fortsetzen?',{exact:true}).waitFor();
-   await page.locator('[data-cy="dialog-cancel"]').click();await page.locator('mat-dialog-container').waitFor({state:'detached'});
+   await page.keyboard.press('Escape');
+   await page.locator('mat-dialog-container').waitFor({state:'detached'});
+   assert.equal(await deleteReports.evaluate(button=>document.activeElement===button),true);
    assert.equal(await page.locator('[data-cy="systemcheck-checkbox"] input:checked').count(),1);
    await chooseTab(page,'Dateien');await page.locator('#originalWorkspaceFiles[aria-busy="false"]').waitFor();
    await chooseTab(page,'Systemcheck Berichte');await surface(page).waitFor();
@@ -167,7 +176,7 @@ try{
   // Use the real sign-in and workspace controls, then navigate directly to the
   // selected report tab without preloading its feature code.
   page=await missing.newPage();await page.goto(base+'/app/ops?ui=original',{waitUntil:'domcontentloaded'});
-  await page.locator('#adminUsername').fill('owned-reports-writer');await page.locator('#adminPassword').fill('Changed-native-reports-9!');await page.locator('#adminSignInButton').click();await page.locator('#adminSignOutButton').waitFor();
+  await page.locator('#adminUsername').fill('owned-reports-writer');await page.locator('#adminPassword').fill('Changed-native-reports-9!');await page.locator('#adminSignInButton').click();await page.waitForURL(url=>url.pathname==='/app/operator-start');
   await page.goto(base+'/app/workspace?ui=original',{waitUntil:'domcontentloaded'});await page.locator('#workspaceKey').fill(key);await page.locator('#workspaceKey').dispatchEvent('change');
   await page.locator('[data-view-nav="content"]').click();await page.locator('#originalWorkspaceFiles[aria-busy="false"]').waitFor();await page.locator('[data-cy="Systemcheck Berichte"]').click();
   await page.getByText('Die Berichtsverwaltung konnte nicht geladen werden.',{exact:true}).waitFor();assert.ok(blocked);

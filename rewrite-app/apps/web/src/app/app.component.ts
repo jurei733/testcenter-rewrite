@@ -18,6 +18,7 @@ import {
 import { OperatorAccountPanelComponent } from "./operator-account-panel.component";
 import { ActivityFeedComponent } from "./activity-feed.component";
 import { AdminPasswordDialogsComponent } from "./admin-password-dialogs.component";
+import { OriginalRequiredPasswordFlowComponent } from "./original-required-password-flow.component";
 import { ApplicationSettingsService } from "./application-settings.service";
 import { AppShellFacade } from "./app-shell.facade";
 import { BugReportDialogComponent } from "./bug-report-dialog.component";
@@ -28,10 +29,15 @@ import { LiveContextComponent } from "./live-context.component";
 import { InterfaceModeService } from "./interface-mode.service";
 import { OriginalFooterComponent } from "./original-footer.component";
 import { OriginalParticipantAccountComponent } from "./original-participant-account.component";
+import { OriginalWorkspaceOperatorHeaderComponent, OriginalWorkspaceOperatorHeaderState } from "./original-workspace-operator-header.component";
 import { OriginalApplicationLogoComponent } from "./original-application-logo.component";
 import { ParticipantShellStateService } from "./participant-shell-state.service";
 import type { AppView } from "./rewrite-app-shell.types";
+import { RewriteAppUiStateService } from "./rewrite-app-ui-state.service";
 import { SummaryCardsComponent } from "./summary-cards.component";
+import { NativeErrorPresenterService } from "./native-error-presenter.service";
+import { openNativeSystemCheckInstallationError } from "./native-system-check/native-system-check-installation-error";
+import { isExplicitOriginalAdminLogin, originalResultsHashDestination, rememberOriginalOperatorTab } from "./native-participant/original-participant-bookmark";
 
 const routeViews: AppView[] = [
   "home",
@@ -50,6 +56,7 @@ const routeViews: AppView[] = [
     NgTemplateOutlet,
     OperatorAccountPanelComponent,
     AdminPasswordDialogsComponent,
+    OriginalRequiredPasswordFlowComponent,
     RouterOutlet,
     RouterLink,
     RouterLinkActive,
@@ -60,14 +67,19 @@ const routeViews: AppView[] = [
     LiveContextComponent,
     OriginalFooterComponent,
     OriginalParticipantAccountComponent,
-    OriginalApplicationLogoComponent
+    OriginalApplicationLogoComponent,
+    OriginalWorkspaceOperatorHeaderComponent
   ],
+  providers: [OriginalWorkspaceOperatorHeaderState],
   templateUrl: "./app.component.html",
   styleUrl: "./app.component.css"
 })
 export class AppComponent implements OnInit, OnDestroy {
+  constructor() { inject(NativeErrorPresenterService).register(openNativeSystemCheckInstallationError); }
   readonly interfaceMode = inject(InterfaceModeService);
   readonly app = inject(AppShellFacade);
+  readonly adminSessionOwnerGeneration = inject(RewriteAppUiStateService).adminSessionOwnerGeneration;
+  readonly originalWorkspaceHeader = inject(OriginalWorkspaceOperatorHeaderState);
   readonly applicationSettings = inject(ApplicationSettingsService);
   readonly bugReports = inject(BugReportService);
   readonly confirmation = inject(ConfirmationDialogService);
@@ -84,15 +96,62 @@ export class AppComponent implements OnInit, OnDestroy {
   private readonly changeDetector = inject(ChangeDetectorRef);
   private readonly router = inject(Router);
   private readonly routeVersion = signal(0);
+  private readonly originalPasswordRedirectInfo = {};
+  private originalPasswordRedirectSource: { owner: number; url: string } | null = null;
   private readonly routerEventsSubscription = this.router.events.subscribe(
     event => {
       if (event instanceof NavigationEnd) {
+        const original = this.interfaceMode.mode() === "original";
+        const fragment = this.router.parseUrl(event.urlAfterRedirects).fragment;
+        const resultsDestination = original && fragment ? originalResultsHashDestination("#" + fragment) : null;
+        if (resultsDestination) {
+          void this.router.navigateByUrl(resultsDestination, { replaceUrl: true });
+          return;
+        }
+        const path = event.urlAfterRedirects.split(/[?#]/, 1)[0] ?? "";
+        rememberOriginalOperatorTab(window, original &&
+          this.app.ops.adminSessionToken.trim() !== "" && /^\/(?:operator-start|ops|admin(?:\/.*)?|superadmin(?:\/.*)?)$/.test(path));
         queueMicrotask(() =>
           this.routeVersion.update(version => version + 1)
         );
       }
     }
   );
+  private readonly enforceOriginalWorkspacePasswordFlow = effect(onCleanup => {
+    this.app.renderVersion();
+    const owner = this.adminSessionOwnerGeneration();
+    const url = this.router.url;
+    const navigation = this.router.currentNavigation();
+    if (this.isOriginalOperatorStarter ||
+        !this.requiresOriginalWorkspacePasswordFlow ||
+        isExplicitOriginalAdminLogin(url)) {
+      this.originalPasswordRedirectSource = null;
+      return;
+    }
+    if (navigation) {
+      if (navigation.extras.info !== this.originalPasswordRedirectInfo) {
+        this.originalPasswordRedirectSource = null;
+      }
+      return;
+    }
+    const previous = this.originalPasswordRedirectSource;
+    if (previous?.owner === owner && previous.url === url) return;
+
+    let current = true;
+    onCleanup(() => { current = false; });
+    queueMicrotask(() => {
+      if (!current || this.router.currentNavigation() || this.router.url !== url ||
+          this.adminSessionOwnerGeneration() !== owner || !this.requiresOriginalWorkspacePasswordFlow) return;
+
+      // Avoid retrying a failed starter load until the actor or navigation changes.
+      this.originalPasswordRedirectSource = { owner, url };
+      void this.router.navigate(["/operator-start"], {
+        queryParams: { ui: "original" },
+        replaceUrl: true,
+        info: this.originalPasswordRedirectInfo
+      }).catch(() => undefined);
+    });
+  });
   private readonly operatorHero = signal(this.resolveOperatorHero());
   private readonly synchronizeOperatorHero = effect(() => {
     const next = this.resolveOperatorHero();
@@ -134,21 +193,38 @@ export class AppComponent implements OnInit, OnDestroy {
     return this.activeRouteView === "ops" && !this.app.hasAdminSession;
   }
 
+  get requiresOriginalWorkspacePasswordFlow(): boolean {
+    return this.interfaceMode.mode() === "original" && this.app.requiresWorkspacePasswordChange;
+  }
+
   get isOriginalAdminLogin(): boolean {
-    return this.interfaceMode.mode() === "original" && this.isSignedOutOpsView;
+    return this.interfaceMode.mode() === "original" &&
+      (this.isSignedOutOpsView || isExplicitOriginalAdminLogin(this.router.url));
   }
 
   get isOriginalAdministration(): boolean {
-    return this.interfaceMode.mode() === "original" && this.activeRouteView === "ops" && this.app.isPlatformAdmin;
+    return this.interfaceMode.mode() === "original" && this.activeRouteView === "ops" &&
+      this.app.isPlatformAdmin && !isExplicitOriginalAdminLogin(this.router.url);
   }
 
   get isOriginalWorkspaceFiles(): boolean {
-    return this.interfaceMode.mode()==='original' && this.activeRouteView==='content' && this.app.hasAdminSession;
+    this.routeVersion();
+    const nativePath = this.router.url.split("?", 1)[0].startsWith("/admin/");
+    return this.app.hasAdminSession &&
+      (nativePath || (this.interfaceMode.mode() === "original" && this.activeRouteView === "content"));
   }
 
   get isNativeMonitorView(): boolean { return ['/group-monitor','/native-test','/native-start'].some(path=>this.router.url.split('?',1)[0].startsWith(path)); }
 
-  get isOriginalNativeOperator(): boolean { return this.isOriginalAdministration || this.isOriginalWorkspaceFiles || this.isNativeMonitorView; }
+  get isOriginalOperatorStarter(): boolean {
+    this.routeVersion();
+    return this.router.url.split("?", 1)[0] === "/operator-start";
+  }
+
+  get isOriginalNativeOperator(): boolean {
+    return this.isOriginalAdministration || this.isOriginalWorkspaceFiles ||
+      this.isOriginalOperatorStarter || this.isNativeMonitorView;
+  }
 
   get activeRouteView(): AppView {
     this.routeVersion();

@@ -34,19 +34,26 @@ export class TimerData {
   id: string;
   type: MaxTimerEvent;
 
+  get displayedSeconds(): number {
+    // The Original counts its first ticker update as the end of the first
+    // displayed second. Keep that display convention separate from the clock.
+    const elapsedDisplayTick = this.type === MaxTimerEvent.STEP ? 1 : 0;
+    return Math.max(0, (this.displayBalanceSeconds ?? Math.round(this.timeLeftSeconds)) - elapsedDisplayTick);
+  }
+
   get timeLeftString(): string {
-    const afterDecimal = Math.round(this.timeLeftSeconds % 60);
-    const a = (Math.round(this.timeLeftSeconds - afterDecimal) / 60).toString();
-    const b = afterDecimal < 10 ? '0' : '';
-    const c = afterDecimal.toString();
-    return `${a}:${b}${c}`;
+    const displaySeconds = this.displayedSeconds;
+    const minutes = Math.floor(displaySeconds / 60);
+    const seconds = String(displaySeconds % 60).padStart(2, '0');
+    return `${minutes}:${seconds}`;
   }
 
   get timeLeftMinString(): string {
     return `${Math.round(this.timeLeftSeconds / 60).toString()} min`;
   }
 
-  constructor(timeMinutes: number, timerId: string, type: MaxTimerEvent) {
+  constructor(timeMinutes: number, timerId: string, type: MaxTimerEvent,
+              private readonly displayBalanceSeconds?: number) {
     this.timeLeftSeconds = timeMinutes * 60;
     this.id = timerId;
     this.type = type;

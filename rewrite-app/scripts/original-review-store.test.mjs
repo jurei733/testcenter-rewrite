@@ -1,3 +1,4 @@
+import {workspaceFileMutationRollbackSql} from './original-workspace-migration-fixture.mjs';
 import {assertNativeResultReportWitness,verifyNativeResultReportWitness} from './original-native-result-report-witness.mjs';
 import {createProductionApiServer} from '../apps/api/dist/apps/api/src/index.js';
 import assert from 'node:assert/strict';
@@ -43,10 +44,11 @@ for(const kind of kinds)test(`${kind}: native Review is scoped, durable and atom
   await open();const tenant=await services.platform.createTenant({tenantKey:'owned-'+randomUUID(),displayName:'Owned native Review'}),workspace=await services.platform.createWorkspace({tenantKey:tenant.tenantKey,workspaceKey:'owned',displayName:'Owned native Review'});
   const scope={tenantKey:tenant.tenantKey,workspaceKey:workspace.workspaceKey};
   const upload=(fileName,sourceDocument,mediaType='application/xml')=>services.contentIntake.uploadWorkspaceFile({...scope,fileName,sourceDocument,mediaType});
-  await upload('player.html','<html><script type="application/ld+json">'+JSON.stringify({id:'owned-review-player',version:'1.2.3',specVersion:'6.0',metadataVersion:'2.0',type:'player',name:[{lang:'en',value:'Owned Player'}]})+'</script><main>Owned</main></html>','text/html');
+  await upload('player.html','<html><script type="application/ld+json">'+JSON.stringify({$schema:'https://raw.githubusercontent.com/verona-interfaces/metadata/master/verona-module-metadata.json',id:'owned-review-player',version:'1.2.3',specVersion:'6.0',metadataVersion:'2.0',type:'player',name:[{lang:'en',value:'Owned Player'}]})+'</script><main>Owned</main></html>','text/html');
   await upload('unit.xml',xml('Unit','<Metadata><Id>OWNED.UNIT</Id><Label>Owned Unit</Label></Metadata><Definition player="owned-review-player@1.2.3">Owned definition</Definition>'));
   await upload('booklet.xml',xml('Booklet','<Metadata><Id>OWNED.REVIEW</Id><Label>  Booklet Ω  </Label></Metadata><Units><Unit id="OWNED.UNIT" label="  Unit β  "/></Units>'));
-  await services.workspaceAdminRead.importParticipantRoster({...scope,rosterText:xml('Testtakers','<Metadata/><Group id="OWNED.GROUP" label="Owned group">'+modes.map(mode=>`<Login name="owned-${mode}" mode="${mode}"><Booklet>OWNED.REVIEW</Booklet></Login>`).join('')+'<Login name="owned-peer" mode="run-trial"><Booklet>OWNED.REVIEW</Booklet></Login></Group>')});
+  await services.workspaceAdminRead.importParticipantRoster({...scope,rosterText:xml('Testtakers','<Metadata/><Group id="OWNED.GROUP" label="Owned group">'+modes.map(mode=>`<Login name="owned-${mode}" mode="${mode}"><Booklet>OWNED.REVIEW</Booklet></Login>`).join('')+'<Login name="owned-peer" mode="run-trial"><Booklet>OWNED.REVIEW</Booklet></Login></Group>'+
+   ['Z','Ö','A'].map((key,index)=>`<Group id="OWNED.${key}" label="Group ${key}"><Login name="ordered-${index}" mode="run-trial"><Booklet>OWNED.REVIEW</Booklet></Login></Group>`).join(''))});
   const owner=await services.originalAuthentication.login({name:'owned-run-trial',password:''}),peer=await services.originalAuthentication.login({name:'owned-peer',password:''});
   assert.equal(owner.kind,'person');assert.equal(peer.kind,'person');
   const testNumber=await services.originalTest.create({token:owner.token,bookletName:'OWNED.REVIEW'}),peerNumber=await services.originalTest.create({token:peer.token,bookletName:'OWNED.REVIEW'});
@@ -59,7 +61,7 @@ for(const kind of kinds)test(`${kind}: native Review is scoped, durable and atom
    const rows=sql=>kind==='sqlite'?Promise.resolve(control.prepare(sql).all()):control.query(sql).then(r=>r.rows);
    const version=Number((await rows("SELECT version FROM schema_migrations WHERE name='original_native_reviews'"))[0].version);
    try{
-    await exec('DROP TABLE IF EXISTS original_admin_numbers; DROP TABLE IF EXISTS original_admin_number_counter; DROP TABLE original_native_reviews; DROP TABLE original_native_review_counters; DELETE FROM schema_migrations WHERE version>='+version);
+    await exec(workspaceFileMutationRollbackSql + 'DROP INDEX IF EXISTS original_workspace_content_type; ALTER TABLE workspaces DROP COLUMN original_content_type; DROP TABLE IF EXISTS original_application_assets; DROP TABLE IF EXISTS original_application_asset_counter; ALTER TABLE participant_roster_entries DROP COLUMN original_asset_assignment_layers_json; DROP TABLE IF EXISTS original_admin_numbers; DROP TABLE IF EXISTS original_admin_number_counter; DROP TABLE original_native_reviews; DROP TABLE original_native_review_counters; DELETE FROM schema_migrations WHERE version>='+version);
     await exec(kind==='sqlite'?`CREATE TRIGGER owned_review_migration_failure BEFORE INSERT ON schema_migrations WHEN NEW.version=${version} BEGIN SELECT RAISE(ABORT,'owned Review migration failure'); END`:
      `CREATE FUNCTION owned_review_migration_failure() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'owned Review migration failure'; END $$; CREATE TRIGGER owned_review_migration_failure BEFORE INSERT ON schema_migrations FOR EACH ROW WHEN (NEW.version=${version}) EXECUTE FUNCTION owned_review_migration_failure()`);
     await assert.rejects(()=>open(),/owned Review migration failure/);
@@ -195,6 +197,15 @@ for(const kind of kinds)test(`${kind}: native Review is scoped, durable and atom
     await call('PUT',testPath+'/review',body,201);const after=JSON.parse((await call('GET',testPath+'/reviews',undefined,200)).text);assert.equal(after.length,before.length+1);
     const existing=new Set(before.map(row=>row.id)),testId=after.find(row=>!existing.has(row.id)).id;
     await call('PATCH',testPath+'/review/'+testId,{entry:'HTTP booklet edit',categories:'design'},200);await call('DELETE',testPath+'/review/'+testId,undefined,204);
+    const retired=await services.originalAuthentication.login({name:'owned-run-review',password:''});
+    const retiredTest=await services.originalTest.create({token:retired.token,bookletName:'OWNED.REVIEW'});
+    const retiredUnitPath='/test/'+retiredTest+'/unit/HTTP.RETIRED';
+    const logout=await fetch(base+'/session',{method:'DELETE',headers:{AuthToken:retired.token}});
+    assert.equal(logout.status,205);
+    const rejected=await call('PUT',retiredUnitPath+'/review',body,403,retired.token);
+    assert.ok(!rejected.text.includes(retired.token));
+    const restored=await services.originalAuthentication.login({name:'owned-run-review',password:''});
+    assert.equal((await call('GET',retiredUnitPath+'/reviews',undefined,200,restored.token)).text,'[]');
    }finally{if(server){server.closeAllConnections?.();await new Promise(done=>server.close(done));}}
   });
   await t.test('operator Original ZIP preserves raw native Review fields, edited clock and PHP category identities',async()=>{
@@ -221,10 +232,188 @@ for(const kind of kinds)test(`${kind}: native Review is scoped, durable and atom
    const known=(await repository.listWorkspaceReviewsByWorkspace(storeScope.tenantId,storeScope.workspaceId)).find(row=>row.participantSessionId===peer.participantSession.participantSessionId);assert.ok(known);
    const legacy={...known,reviewId:randomUUID(),comment:'Owned legacy canonical Review'};await repository.saveWorkspaceReview(legacy);
    assert.equal((await repository.getWorkspaceReviewById(legacy.reviewId)).comment,legacy.comment);
-   await assert.rejects(()=>services.workspaceAdminRead.exportOriginalResultArchive({...scope,groupKeys:['OWNED.GROUP']}),error=>error.statusCode===409);
+   await assert.rejects(()=>services.workspaceAdminRead.exportOriginalResultArchive({...scope,groupKeys:['OWNED.GROUP']}),error=>error.statusCode===409&&error.errorCode==='original_review_history_unknown');
    assert.ok((await services.workspaceAdminRead.exportOriginalResultArchive({...scope,groupKeys:[]})).body.length>0);
    assert.ok((await services.workspaceAdminRead.exportOriginalResultArchive({...scope,groupKeys:['OWNED.UNKNOWN']})).body.length>0);
    await repository.deleteWorkspaceReview(legacy.reviewId);
+  });
+  const readArchive = async groupKeys => {
+    const {body: zip} = await services.workspaceAdminRead.exportOriginalResultArchive({...scope, groupKeys});
+    const files = new Map();
+    for (let offset = 0; zip.readUInt32LE(offset) === 0x04034b50;) {
+     const length = zip.readUInt32LE(offset + 18), nameLength = zip.readUInt16LE(offset + 26);
+     const start = offset + 30 + nameLength + zip.readUInt16LE(offset + 28);
+     files.set(zip.toString('utf8', offset + 30, offset + 30 + nameLength), zip.toString('utf8', start, start + length));
+     offset = start + length;
+    }
+    return files;
+  };
+  await t.test('operator ZIP shares workspace-wide native review order and current labels across interleaved people', async () => {
+   const peerUnit = {token: peer.token, testNumber: peerNumber, unitName: 'OWNED.UNIT'};
+   for (const [target, entry, categories] of [
+    [peerUnit, 'Interleaved peer first', '001 tech'],
+    [request, 'Interleaved owner', '01 tech'],
+    [peerUnit, 'Interleaved peer second', '1 tech'],
+    [{...peerUnit, unitName: null}, 'Interleaved peer booklet', 'booklet']
+   ]) await services.originalReview.create({...target, body: {...body, entry, categories}});
+   await upload('booklet.xml', xml('Booklet', '<Metadata><Id>OWNED.REVIEW</Id><Label>Current booklet Ω</Label></Metadata><Units><Unit id="OWNED.UNIT" label="Current unit β"/></Units>'));
+   await reopen();
+   const files = await readArchive(['OWNED.GROUP']);
+   for (const [format, accept] of [['json', 'application/json'], ['csv', 'text/csv']]) {
+    const report = await services.originalWorkspaceReport.read({...scope, type: 'review', dataIds: 'OWNED.GROUP', accept, useNewVersion: true});
+    if (format === 'json') {
+     const rows = JSON.parse(report.body);
+     assert.equal(rows.filter(row => row.entry.startsWith('Interleaved')).length, 4);
+     assert.ok(rows.every(row => row.bookletlabel === 'Current booklet Ω'));
+     assert.ok(rows.every(row => row.unitlabel === (row.unitname ? 'Current unit β' : '')));
+    }
+    assert.equal(files.get('reviews.' + format), report.body, 'ZIP must preserve the workspace report bytes for ' + format);
+   }
+   const {tenantId, workspaceId, contentReleaseId} = storeScope;
+   for (const groupKey of ['OWNED.GROUP', 'owned.group']) {
+    const participantSessionId = randomUUID(), testRunId = randomUUID();
+    await repository.saveParticipantSession({tenantId, workspaceId, contentReleaseId, participantSessionId,
+     loginKey: 'legacy-' + groupKey, groupKey, executionMode: 'run-trial', status: 'launched', createdAt: at});
+    await repository.saveTestRun({tenantId, workspaceId, contentReleaseId, participantSessionId, testRunId,
+     bookletKey: 'OWNED.REVIEW', executionMode: 'run-trial', status: 'running', currentUnitKey: null,
+     unitResponses: {}, createdAt: at, updatedAt: at, completedAt: null});
+    await services.workspaceReview.createReview({...scope, participantSessionId, testRunId,
+     category: 'legacy', reviewerId: 'owned', comment: 'Legacy ' + groupKey});
+   }
+   await reopen();
+   const before = JSON.parse(files.get('reviews.json'));
+   const mixed = JSON.parse((await readArchive(['OWNED.GROUP'])).get('reviews.json'));
+   assert.deepEqual(mixed.map(row => row.entry), [...before.map(row => row.entry), 'Legacy OWNED.GROUP']);
+   assert.ok(mixed.slice(0, -1).every(row => row.category_legacy === false));
+   assert.equal(mixed.at(-1).category_legacy, true);
+   assert.equal(typeof mixed.at(-1).priority, 'string');
+   const lowerCase = JSON.parse((await readArchive(['owned.group'])).get('reviews.json'));
+   assert.deepEqual(lowerCase.map(row => row.entry), ['Legacy owned.group']);
+  });
+  await t.test('each workspace review branch follows Original group collation after reopening the store',async()=>{
+   for(let index=0;index<3;index++){
+    const person=await services.originalAuthentication.login({name:'ordered-'+index,password:''});
+    const testNumber=await services.originalTest.create({token:person.token,bookletName:'OWNED.REVIEW'});
+    await services.originalReview.create({token:person.token,testNumber,unitName:null,body:{...body,entry:'Booklet '+index}});
+    await services.originalReview.create({token:person.token,testNumber,unitName:'OWNED.UNIT',body:{...body,entry:'Unit '+index}});
+   }
+   await reopen();
+   for(const dataIds of ['OWNED.Z,OWNED.Ö,OWNED.A','owned.a,OWNED.Z,OWNED.Ö']){
+    for(const useNewVersion of [false,true]){
+     const review=await services.originalWorkspaceReport.read({...scope,type:'review',dataIds,accept:'application/json',useNewVersion});
+     const rows=JSON.parse(review.body);
+     assert.deepEqual(rows.map(row=>row.groupname),['OWNED.A','OWNED.Ö','OWNED.Z','OWNED.A','OWNED.Ö','OWNED.Z']);
+     assert.deepEqual(rows.map(row=>row.entry),['Unit 2','Unit 1','Unit 0','Booklet 2','Booklet 1','Booklet 0']);
+    }
+   }
+   const groupKeys=['OWNED.Z','OWNED.Ö','OWNED.A'];
+   const archive=await readArchive(groupKeys);
+   for(const [extension,accept] of [['json','application/json'],['csv','text/csv']]){
+    const review=await services.originalWorkspaceReport.read({...scope,type:'review',dataIds:groupKeys.join(','),accept,useNewVersion:true});
+    assert.equal(archive.get('reviews.'+extension),review.body);
+   }
+  });
+  await t.test('workspace reviews follow first Unit materialization and indexed review times',async()=>{
+   const previous=at;
+   try{
+    const person=await services.originalAuthentication.login({name:'ordered-2',password:''});
+    const test={token:person.token,testNumber:await services.originalTest.create({token:person.token,bookletName:'OWNED.REVIEW'}),unitName:null};
+    const first={...test,unitName:'A2'},second={...test,unitName:'A1'};
+    const saveState=(target,timeStamp)=>services.originalUnit.patchState({...target,body:{originalUnitId:'OWNED.UNIT',newState:[{key:'PAGE',content:String(timeStamp),timeStamp}]}});
+    await saveState(first,1);
+    await saveState(second,2);
+    if(kind==='postgres'){
+     await close();
+     const control=new Pool({connectionString:url.toString()});
+     try{
+      // The migrator advances from the maximum version. Recreate the full
+      // pre-79 schema so a later migration cannot hide this upgrade.
+      await control.query(`
+        ALTER TABLE original_native_units DROP COLUMN materialization_order;
+        ALTER TABLE participant_roster_entries DROP COLUMN IF EXISTS original_study_monitor_membership_json;
+        DELETE FROM schema_migrations WHERE version >= 79;
+      `);
+     }finally{await control.end();}
+     await open();
+    }
+    const create=(target,entry)=>services.originalReview.create({...target,body:{...body,entry}});
+    const update=(target,reviewNumber,entry)=>services.originalReview.update({...target,reviewNumber,body:{...body,entry}});
+    const findNumber=async(target,entry)=>{
+     const authorized=await services.originalReview.authorize({...target,write:false});
+     return (await repository.listOriginalReviews(authorized)).find(row=>row.entry===entry).reviewNumber;
+    };
+    const later={...test,unitName:'A3'};
+    await create(later,'Order A3 created by review');
+    await create(second,'Order A1');
+    at='2026-10-31T18:53:30.900Z';
+    await create(first,'Order A2 edited');
+    await create(test,'Order test edited');
+    const firstEdit=await findNumber(first,'Order A2 edited'),testEdit=await findNumber(test,'Order test edited');
+    at='2026-10-31T18:53:31.800Z';
+    await create(first,'Order A2 peer one');
+    await create(test,'Order test peer one');
+    at='2026-10-31T18:53:31.900Z';
+    await create(first,'Order A2 peer two');
+    await create(test,'Order test peer two');
+    at='2026-10-31T18:53:31.950999Z';
+    await update(first,firstEdit,'Order A2 edited');
+    await update(test,testEdit,'Order test edited');
+    await saveState(first,3);
+    await reopen();
+    const groupKey='OWNED.A';
+    const archive=await readArchive([groupKey]);
+    for(const useNewVersion of [false,true]){
+     const report=await services.originalWorkspaceReport.read({...scope,type:'review',dataIds:groupKey,accept:'application/json',useNewVersion});
+     const rows=JSON.parse(report.body).filter(row=>row.entry.startsWith('Order '));
+     assert.deepEqual(rows.map(row=>row.entry),[
+      'Order A2 peer one','Order A2 peer two','Order A2 edited','Order A1','Order A3 created by review',
+      'Order test peer one','Order test peer two','Order test edited'
+     ]);
+     if(useNewVersion)assert.equal(archive.get('reviews.json'),report.body);
+    }
+    const csv=await services.originalWorkspaceReport.read({...scope,type:'review',dataIds:groupKey,accept:'text/csv',useNewVersion:true});
+    assert.equal(archive.get('reviews.csv'),csv.body);
+   }finally{at=previous;}
+  });
+  await t.test('numeric Testlet aliases match Original labels and response order in workspace and ZIP reports',async()=>{
+   const groupKey='OWNED.A';
+   const labels={'8':'Direct','1':'First','2':'Second','19':'Nested','08':'Leading zero',
+    '-3':'Negative','9223372036854775808':'Outside int64'};
+   const unit=alias=>`<Unit id="OWNED.UNIT" alias="${alias}" label="${labels[alias]}"/>`;
+   const direct=unit('8'),nested=`<Testlet id="inner">${unit('19')}${unit('08')}</Testlet>`;
+   const block=`<Testlet id="outer">${unit('1')}${nested}${unit('2')}${unit('-3')}${unit('9223372036854775808')}</Testlet>`;
+   const publish=async(moved)=>{
+    const units=moved?block+direct:direct+block;
+    await upload('booklet.xml',xml('Booklet',`<Metadata><Id>OWNED.REVIEW</Id><Label>${moved?'Current':'Previous'} Booklet</Label></Metadata><Units>${units}</Units>`));
+   };
+   await publish(false);
+   const person=await services.originalAuthentication.login({name:'ordered-2',password:''});
+   const testNumber=await services.originalTest.create({token:person.token,bookletName:'OWNED.REVIEW'});
+   for(const unitName of Object.keys(labels)){
+    await services.originalReview.create({token:person.token,testNumber,unitName,body:{...body,entry:'Numbered '+unitName}});
+   }
+   const report=input=>services.originalWorkspaceReport.read({...scope,type:'review',dataIds:groupKey,accept:'application/json',...input});
+   const inspect=reportBody=>Object.fromEntries(JSON.parse(reportBody).filter(row=>row.entry.startsWith('Numbered ')).map(row=>[row.unitname,row.unitlabel]));
+   const expected={'8':'','1':'First','2':'Nested','19':'','08':'Leading zero','-3':'','9223372036854775808':'Outside int64'};
+   const previous=await report({useNewVersion:true});
+   assert.deepEqual(inspect(previous.body),expected);
+   const legacy=await report({useNewVersion:false});
+   await publish(true);
+   await reopen();
+   const current=await report({useNewVersion:true});
+   const currentLabels={...expected,'8':'Direct','1':'Nested','2':'Second'};
+   assert.deepEqual(inspect(current.body),currentLabels);
+   assert.deepEqual(await report({useNewVersion:false}),legacy);
+   const participant=await services.originalReview.export({token:person.token,format:'json'});
+   assert.deepEqual(inspect(participant.body),currentLabels);
+   const archive=await readArchive([groupKey]);
+   assert.equal(archive.get('reviews.json'),current.body);
+   assert.equal(archive.get('reviews.csv'),(await report({useNewVersion:true,accept:'text/csv'})).body);
+   const response=await report({type:'response',useNewVersion:false});
+   for(const json of [response.body,archive.get('responses.json')]){
+    const aliasOrder=JSON.parse(json).map(row=>row.unitname).filter(unitName=>Object.hasOwn(labels,unitName));
+    assert.deepEqual(aliasOrder,['-3','08','1','19','2','8','9223372036854775808']);
+   }
   });
   await t.test('Source57 native response and log report bytes survive durable reopen',async()=>{
    const previous=at;try{await assertNativeResultReportWitness({services:()=>services,tenantKey:tenant.tenantKey,setNow:value=>{at=value;},reopen});}finally{at=previous;}
@@ -244,6 +433,58 @@ for(const kind of kinds)test(`${kind}: native Review is scoped, durable and atom
     const [repaired]=await repository.listOriginalUnitsByWorkspace(tenant.tenantId,witness.workspaceId);assert.equal(repaired.stateInitialized,true);assert.deepEqual(repaired.state,{});
     await services.workspaceAdminRead.exportOriginalResultArchive({tenantKey:tenant.tenantKey,workspaceKey:witness.workspaceKey,groupKeys:[witness.groupKey]});
    }finally{at=previous;}
+  });
+  await t.test('native report and archive rows follow a new group only after credential login',async()=>{
+   const loginName='report-history-person',firstGroup='OWNED.HISTORY.A',secondGroup='OWNED.HISTORY.B';
+   const publish=group=>upload('history.xml',xml('Testtakers',`<Metadata/><Group id="${group}" label="History group"><Login name="${loginName}" mode="run-trial"><Booklet codes="Alpha Beta">OWNED.REVIEW</Booklet></Login></Group>`));
+   await publish(firstGroup);
+   const login=await services.originalAuthentication.login({name:loginName,password:''});
+   const enter=code=>services.originalAuthentication.person({loginToken:login.token,code});
+   const tests=new Map();
+   for(const [index,code] of ['Alpha','Beta'].entries()){
+    const person=await enter(code);
+    const token=person.token,testNumber=await services.originalTest.create({token,bookletName:'OWNED.REVIEW'});
+    const unitName='08',target={token,testNumber,unitName};
+    const timeStamp=100+10*index;
+    await services.originalTest.read({token,testNumber});
+    await services.originalUnit.patchState({...target,body:{originalUnitId:'OWNED.UNIT',newState:[{key:'PRESENTATION_PROGRESS',content:'complete',timeStamp}]}});
+    await services.originalUnit.putResponse({...target,body:{timeStamp:timeStamp+1,dataParts:{answer:'Owned answer '+code},responseType:'owned'}});
+    await services.originalTest.putLog({token,testNumber,body:[{key:'HISTORY',content:code,timeStamp:timeStamp+2}]});
+    await services.originalReview.create({...target,body:{...body,entry:'Owned review '+code}});
+    tests.set(code,testNumber);
+   }
+   const reports=async group=>{
+    const request={...scope,dataIds:group,accept:'application/json'};
+    return Promise.all([['response',false],['log',false],['review',false],['review',true]].map(async([type,useNewVersion])=>{
+     const {body}=await services.originalWorkspaceReport.read({...request,type,useNewVersion});
+     return body?JSON.parse(body):[];
+    }));
+   };
+   const withoutGroup=rows=>rows.map(report=>report.map(({groupname,...row})=>row));
+   const before=await reports(firstGroup);
+   assert.ok(before.every(rows=>new Set(rows.map(row=>row.code)).size===2));
+   assert.deepEqual(await reports(secondGroup),[[],[],[],[]]);
+
+   await publish(secondGroup);
+   const codeOnly=await enter('Alpha');
+   assert.equal(await services.originalTest.create({token:codeOnly.token,bookletName:'OWNED.REVIEW'}),tests.get('Alpha'));
+   await reopen();
+   assert.deepEqual(await reports(firstGroup),before);
+   assert.deepEqual(await reports(secondGroup),[[],[],[],[]]);
+   const reentry=await services.originalAuthentication.login({name:loginName,password:''});
+   assert.equal(reentry.token,login.token);
+   await reopen();
+   assert.deepEqual(await reports(firstGroup),[[],[],[],[]]);
+   const moved=await reports(secondGroup);
+   assert.ok(moved.every(rows=>rows.every(row=>row.groupname===secondGroup)));
+   assert.deepEqual(withoutGroup(moved),withoutGroup(before));
+   const archive=await readArchive([secondGroup]);
+   for(const [file,report] of [['responses',0],['logs',1],['reviews',3]]){
+    assert.deepEqual(JSON.parse(archive.get(file+'.json')),moved[report]);
+   }
+   const secondPerson=await enter('Beta');
+   assert.equal(await services.originalTest.create({token:secondPerson.token,bookletName:'OWNED.REVIEW'}),tests.get('Beta'));
+   assert.deepEqual(await reports(secondGroup),moved);
   });
  }finally{await storage?.shutdown();if(admin){await admin.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);await admin.end();}await rm(directory,{recursive:true,force:true});}
 });

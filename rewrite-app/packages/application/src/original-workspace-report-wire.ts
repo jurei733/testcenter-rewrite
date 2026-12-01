@@ -63,12 +63,15 @@ export function formatOriginalResponseReport(rows:OriginalResponseReportRecord[]
     ['groupname','loginname','code','bookletname','unitname','originalUnitId','responses','laststate']);
 }
 
-export function formatOriginalLogReport(rows:OriginalLogReportRecord[], format:OriginalReportFormat):string {
+export const originalLogReportColumns=['groupname','loginname','code','bookletname','unitname','originalUnitId','timestamp','logentry'];
+export function projectOriginalLogReportRows(rows:OriginalLogReportRecord[],format:OriginalReportFormat){
   // AdminDAO uses UNION ALL, without an ORDER BY: retain the supplied sequence.
-  return render(format, rows.map(row => ({...identity(row), originalUnitId:row.originalUnitId,
+  return rows.map(row => ({...identity(row), originalUnitId:row.originalUnitId,
     timestamp:row.originalClientTimestamp === undefined ? row.timestamp : format === 'csv' ? exactParticipantTestLogTimestamp(row) :
-      (JSON as unknown as {rawJSON:(value:string)=>unknown}).rawJSON(exactParticipantTestLogTimestamp(row)), logentry:row.logentry})),
-  ['groupname','loginname','code','bookletname','unitname','originalUnitId','timestamp','logentry']);
+      (JSON as unknown as {rawJSON:(value:string)=>{readonly rawJSON:string}}).rawJSON(exactParticipantTestLogTimestamp(row)), logentry:row.logentry}));
+}
+export function formatOriginalLogReport(rows:OriginalLogReportRecord[], format:OriginalReportFormat):string {
+  return render(format,projectOriginalLogReportRows(rows,format),originalLogReportColumns);
 }
 
 const trim = (text:string):string => text.replace(/^[ \t\n\r\0\v]+|[ \t\n\r\0\v]+$/g,'');
@@ -118,17 +121,21 @@ export const originalReviewReportCategoryKeys = (rows:ReadonlyArray<Pick<Origina
   return keys.sort(compareCategory);
 };
 
-export function formatOriginalReviewReport(input:{rows:OriginalReviewReportRecord[]; format:OriginalReportFormat;
-  useNewVersion:boolean; labels?:(bookletName:string,unitName:string)=>OriginalReportLabels}):string {
-  const keys=originalReviewReportCategoryKeys(input.rows);
-  const rows=input.rows.map(row => {
+type OriginalReviewReportInput={
+  rows:OriginalReviewReportRecord[];
+  format:OriginalReportFormat;
+  useNewVersion:boolean;
+  labels?:(bookletName:string,unitName:string)=>OriginalReportLabels;
+};
+export function projectOriginalReviewReportRows(input:OriginalReviewReportInput,keys=originalReviewReportCategoryKeys(input.rows)){
+  return input.rows.map(row => {
     const values=trim(row.categories).split(' ');
     const categories=Object.fromEntries(keys.map(key => {
       const selected=values.includes(key);
       return input.useNewVersion ? ['category_'+key,input.format==='csv'?(selected?'TRUE':'FALSE'):selected]
         : ['category: '+key,selected?'X':null];
     }));
-    const record:Record<string,unknown>={...identity(row),priority:row.priority,...categories,
+    const record:Record<string,string|number|boolean|null|{readonly rawJSON:string}>={...identity(row),priority:row.priority,...categories,
       reviewtime:row.reviewtime,...(input.useNewVersion?{}:{entry:row.entry}),page:row.page&&typeof row.page==='object'&&input.format==='csv'?row.page.rawJSON:row.page,pagelabel:row.pagelabel,
       originalUnitId:row.originalUnitId,userAgent:row.userAgent};
     if (input.useNewVersion) {
@@ -138,7 +145,9 @@ export function formatOriginalReviewReport(input:{rows:OriginalReviewReportRecor
     }
     return record;
   });
-  return render(input.format,rows);
+}
+export function formatOriginalReviewReport(input:OriginalReviewReportInput):string {
+  return render(input.format,projectOriginalReviewReportRows(input));
 }
 
 /** Source TimeStamp::toDisplayFormat: seconds, configured system timezone,

@@ -4,10 +4,11 @@ import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { createFirstSliceServices } from "@testcenter-rewrite-app/application";
 import { createInMemoryFirstSliceRepository } from "@testcenter-rewrite-app/memory-store";
 import { createFileFirstSliceRepository } from "@testcenter-rewrite-app/file-store";
-import { createSqliteFirstSliceRepository } from "@testcenter-rewrite-app/sqlite-store";
+import { createSqliteFirstSliceRepository, createSqliteFirstSliceStorage } from "@testcenter-rewrite-app/sqlite-store";
 import { createPostgresFirstSliceStorage } from "@testcenter-rewrite-app/postgres-store";
 import { captureResultGroupSnapshot, assertGroupDeletionMatchesSnapshot,
   assertResultGroupRemoved, assertResultGroupRetained } from "./group-result-deletion-check.mjs";
@@ -98,6 +99,110 @@ if (process.env.FIRST_SLICE_STORE === "postgres") {
   assert.ok(process.env.FIRST_SLICE_POSTGRES_URL);
   snapshotStores.push("postgres");
 }
+
+test("SQLite canonical group deletion rolls back if its audit cannot commit and retries after reopening", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "testcenter-group-results-rollback-"));
+  const file = join(directory, "owned.sqlite");
+  let storage = createSqliteFirstSliceStorage(file);
+  let repository = storage.repository;
+  let services = createFirstSliceServices({repository});
+  const scope = {tenantKey: "owned-result-rollback", workspaceKey: "owned"};
+  const createdAt = "2026-11-29T05:00:00.000Z";
+  try {
+    const tenant = await services.platform.createTenant({tenantKey: scope.tenantKey, displayName: "Owned results"});
+    const workspace = await services.platform.createWorkspace({...scope, displayName: "Owned results"});
+    const ids = {tenantId: tenant.tenantId, workspaceId: workspace.workspaceId};
+    const contentReleaseId = randomUUID();
+    const bookletKey = "owned-booklet";
+    const unitKey = "owned-unit";
+    const variableId = "owned-photo";
+    await repository.saveContentRelease({...ids, contentReleaseId, importJobId: randomUUID(),
+      releaseLabel: "Owned results", status: "active", createdAt, activatedAt: createdAt,
+      runtimeSnapshot: {bookletEntries: [{bookletKey, displayLabel: "Owned booklet", testletEntries: [],
+        unitEntries: [{unitKey, displayLabel: "Owned unit", requestedAttachments: [{variableId, attachmentType: "capture-image"}]}]}]}});
+    const rows = [];
+    for (const groupKey of ["selected", "retained"]) {
+      const participantSessionId = randomUUID(), testRunId = randomUUID();
+      const attachmentFileId = randomUUID();
+      await repository.saveParticipantSession({...ids, participantSessionId, contentReleaseId,
+        loginKey: groupKey, groupKey, status: "launched", createdAt});
+      await repository.saveTestRun({...ids, participantSessionId, testRunId, contentReleaseId,
+        bookletKey, executionMode: "run-hot-return", status: "running", currentUnitKey: unitKey,
+        testletTimers: {}, unitResponses: {[unitKey]: "Exact " + groupKey + " Ä/β"},
+        createdAt, updatedAt: createdAt, completedAt: null});
+      await services.workspaceReview.createReview({...scope, participantSessionId, testRunId, unitKey,
+        reviewerId: "owned-reviewer", category: "owned", comment: groupKey});
+      await repository.saveParticipantTestLogs([{...ids, participantSessionId, testRunId,
+        participantTestLogId: randomUUID(), unitKey, originalUnitId: unitKey, logKey: "OWNED",
+        logContent: groupKey, timestamp: Date.parse(createdAt), recordedAt: createdAt}]);
+      await repository.saveAttachmentFile({...ids, attachmentFileId,
+        attachmentId: "att-" + Buffer.from(JSON.stringify([testRunId, unitKey, variableId])).toString("base64url"),
+        fileName: "owned.png", mediaType: "image/png", dataBase64: "aW1hZ2U=", createdAt});
+      rows.push({participantSessionId, testRunId, attachmentFileId});
+    }
+    const [selected, retained] = rows;
+    // Stored native/historical files retain the Run identity even when the
+    // canonical Booklet no longer advertises their Unit and variable.
+    const archiveFileId = randomUUID();
+    await repository.saveAttachmentFile({...ids, attachmentFileId: archiveFileId,
+      attachmentId: "att-" + Buffer.from(JSON.stringify([selected.testRunId, "native-unit", "archived-photo"])).toString("base64url"),
+      fileName: "archived.png", mediaType: "image/png", dataBase64: "YXJjaGl2ZQ==", createdAt});
+    const archived = await repository.getAttachmentFileById(archiveFileId);
+    assert.ok(archived);
+    const readGroup = async ({participantSessionId, testRunId, attachmentFileId}) => ({
+      session: await repository.getParticipantSessionById(participantSessionId),
+      run: await repository.getTestRunById(testRunId),
+      attachment: await repository.getAttachmentFileById(attachmentFileId),
+      reviews: (await repository.listWorkspaceReviewsByWorkspace(ids.tenantId, ids.workspaceId))
+        .filter(row => row.testRunId === testRunId),
+      logs: (await repository.listParticipantTestLogsByWorkspace(ids.tenantId, ids.workspaceId))
+        .filter(row => row.testRunId === testRunId)
+    });
+    const audit = () => repository.listWorkspaceActivityEventsByWorkspace(ids.tenantId, ids.workspaceId, ["group_results_deleted"]);
+    const removeSelected = () => services.workspaceResults.deleteGroupResultsBulk({...scope, groupKeys: ["selected"], confirmation: scope.workspaceKey});
+    const before = await Promise.all(rows.map(readGroup));
+    assert.deepEqual(await audit(), []);
+    const control = new DatabaseSync(file);
+    try {
+      control.exec("CREATE TRIGGER owned_deletion_audit_failure BEFORE INSERT ON workspace_activity_events " +
+        "WHEN NEW.event_type = 'group_results_deleted' BEGIN SELECT RAISE(ABORT, 'owned audit cannot commit'); END");
+      await assert.rejects(removeSelected, /owned audit cannot commit/);
+      assert.deepEqual(await Promise.all(rows.map(readGroup)), before);
+      assert.deepEqual(await repository.getAttachmentFileById(archiveFileId), archived);
+      assert.deepEqual(await audit(), []);
+    } finally {
+      control.exec("DROP TRIGGER IF EXISTS owned_deletion_audit_failure");
+      control.close();
+    }
+    await storage.shutdown();
+    storage = createSqliteFirstSliceStorage(file);
+    repository = storage.repository;
+    services = createFirstSliceServices({repository});
+    assert.deepEqual(await Promise.all(rows.map(readGroup)), before);
+    assert.deepEqual(await repository.getAttachmentFileById(archiveFileId), archived);
+    assert.deepEqual(await audit(), []);
+    const deletion = await removeSelected();
+    assert.deepEqual(deletion.deletedTestRunIds, [selected.testRunId]);
+    assert.equal(deletion.deletedResponseCount, 1);
+    assert.equal(deletion.deletedReviewCount, 1);
+    assert.equal(deletion.deletedTestLogCount, 1);
+    assert.deepEqual(await readGroup(selected), {
+      session: before[0].session, run: null, attachment: null, reviews: [], logs: []
+    });
+    assert.deepEqual(await readGroup(retained), before[1]);
+    assert.equal(await repository.getAttachmentFileById(archiveFileId), null);
+    const events = await audit();
+    assert.equal(events.length, 1);
+    assert.deepEqual(events[0].details, {
+      groupKeys: ["selected"], deletedTestRunCount: 1, deletedResponseCount: 1,
+      deletedReviewCount: 1, deletedTestLogCount: 1, deletedAttachmentFileCount: 2,
+      affectedParticipantSessionIds: [selected.participantSessionId], deletedTestRunIds: [selected.testRunId]
+    });
+  } finally {
+    await storage.shutdown();
+    await rm(directory, {recursive: true, force: true});
+  }
+});
 for (const {kind,timing} of snapshotStores.flatMap(kind =>
   ["initialized","expired","paused"].map(timing => ({kind,timing})))) {
   const description = {initialized:"follows monitor timer initialization",

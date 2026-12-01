@@ -15,6 +15,19 @@ const baseline = JSON.parse(read("./fixtures/ci-coverage-baseline.json"));
 const actionVersions = JSON.parse(read("./fixtures/ci-action-versions.json"));
 const qualificationTiers = ['quick-extended-long','quick-extended'].map(id => workflow.jobs[id]);
 const qualificationRows = qualificationTiers.flatMap(job => job.strategy.matrix.include);
+test('Compose preflight validates the same bootstrap flags and password policy as the API',()=>{
+  const {services}=parse(read('../docker-compose.postgres.yml'));
+  const api=services['rewrite-app-api'].environment;
+  const preflight=services['rewrite-app-preflight'].environment;
+  for(const setting of [
+    'FIRST_SLICE_BOOTSTRAP_DEMO',
+    'FIRST_SLICE_ADMIN_PASSWORD_MIN_LENGTH',
+    'FIRST_SLICE_ADMIN_PASSWORD_PATTERN'
+  ]){
+    assert.notEqual(api[setting],undefined);
+    assert.equal(preflight[setting],api[setting],setting);
+  }
+});
 test('optional package/browser cache segments are bounded at every actual owner without weakening qualification',()=>{
  const users=[...Object.values(workflow.jobs).flatMap(job=>job.steps??[]),...action.runs.steps]
   .filter(step=>/^actions\/(setup-node|cache)@/.test(step.uses??''));
@@ -245,12 +258,24 @@ test('Original result export iteration retains the complete archive suite in uni
  assert.ok(scripts['test:unit:built'].split(/\s+/).includes(monitorFrontend));
  assert.ok(read('./run-postgres-integration.mjs').includes(JSON.stringify(monitorFrontend)));
  assert.ok(scripts['test:participant-auth:built'].split(/\s+/).includes(monitorFrontend));
+ const studyMembership='scripts/original-study-monitor-membership.test.mjs';
+ assert.ok(scripts['test:unit:built'].split(/\s+/).includes(studyMembership));
+ assert.ok(read('./run-postgres-integration.mjs').includes(JSON.stringify(studyMembership)));
+ assert.ok(scripts['test:participant-auth:built'].split(/\s+/).includes(studyMembership));
 
  for(const nativeReview of ['scripts/original-review.test.mjs','scripts/original-review-store.test.mjs']){
   assert.ok(scripts['test:unit:built'].split(/\s+/).includes(nativeReview));
   assert.ok(scripts['test:original-results:built'].split(/\s+/).includes(nativeReview));
   assert.ok(read('./run-postgres-integration.mjs').includes(JSON.stringify(nativeReview)));
  }
+ for(const nativeSystemCheck of ['scripts/original-syscheck-session.test.mjs', 'scripts/original-system-check.test.mjs','scripts/original-system-check-directory.test.mjs', 'scripts/original-system-check-http.test.mjs']){
+  for(const gate of ['test:unit:built','test:original-results:built','test:participant-auth:built'])assert.ok(scripts[gate].split(/\s+/).includes(nativeSystemCheck));
+  assert.ok(read('./run-postgres-integration.mjs').includes(JSON.stringify(nativeSystemCheck)));
+ }
+ assert.ok(scripts['test:unit:built'].split(/\s+/).includes('scripts/system-check-media.test.mjs'));
+ const attachmentResponse = 'scripts/original-attachment-response.test.mjs';
+ assert.ok(scripts['test:unit:built'].split(/\s+/).includes(attachmentResponse));
+ assert.ok(read('./run-postgres-integration.mjs').includes(JSON.stringify(attachmentResponse)));
  const testAdministration='scripts/original-test-administration.test.mjs';
  assert.ok(scripts['test:unit:built'].split(/\s+/).includes(testAdministration));
  assert.ok(scripts['test:original-results:built'].split(/\s+/).includes(testAdministration));
@@ -269,7 +294,7 @@ test('Original result export iteration retains the complete archive suite in uni
  assert.ok(scripts['test:unit:built'].split(/\s+/).includes(suite));
  assert.ok(read('./run-postgres-integration.mjs').includes(JSON.stringify(suite)));
  assert.equal(scripts['test:original-results'],'npm run build:core && npm run test:original-results:built');
- assert.equal(scripts['test:original-results:built'],'node --test scripts/original-workspace-report-wire.test.mjs '+suite+' scripts/original-group-results.test.mjs scripts/original-test-administration.test.mjs scripts/original-group-deletion.test.mjs scripts/original-result-state.test.mjs scripts/participant-response-part-types.test.mjs scripts/original-participant-group.test.mjs scripts/original-login-binding.test.mjs scripts/original-test-identity.test.mjs scripts/original-person-identity.test.mjs scripts/original-person-number.test.mjs scripts/original-login-protocol.test.mjs scripts/original-session.test.mjs scripts/original-test-creation.test.mjs scripts/original-review.test.mjs scripts/original-review-store.test.mjs scripts/original-native-command-source.test.mjs scripts/original-command-codec.test.mjs scripts/original-command.test.mjs scripts/original-operational-login.test.mjs scripts/original-monitor-auth.test.mjs scripts/original-monitor-sessions.test.mjs scripts/original-monitor-frontend-support.test.mjs scripts/original-monitor-locks.test.mjs scripts/original-person-content-migration.test.mjs scripts/participant-run-creation-api.test.mjs');
+ assert.equal(scripts['test:original-results:built'],'node --test scripts/original-workspace-report-wire.test.mjs '+suite+' scripts/original-group-results.test.mjs scripts/original-test-administration.test.mjs scripts/original-group-deletion.test.mjs scripts/original-result-state.test.mjs scripts/participant-response-part-types.test.mjs scripts/original-participant-group.test.mjs scripts/original-login-binding.test.mjs scripts/original-test-identity.test.mjs scripts/original-person-identity.test.mjs scripts/original-person-number.test.mjs scripts/original-login-protocol.test.mjs scripts/original-session.test.mjs scripts/original-test-creation.test.mjs scripts/original-attachment-response.test.mjs scripts/original-review.test.mjs scripts/original-review-store.test.mjs scripts/original-native-command-source.test.mjs scripts/original-command-codec.test.mjs scripts/original-command.test.mjs scripts/original-operational-login.test.mjs scripts/original-syscheck-session.test.mjs scripts/original-system-check.test.mjs scripts/original-system-check-directory.test.mjs scripts/original-system-check-http.test.mjs scripts/original-monitor-auth.test.mjs scripts/original-monitor-sessions.test.mjs scripts/original-study-monitor-membership.test.mjs scripts/original-monitor-frontend-support.test.mjs scripts/original-monitor-locks.test.mjs scripts/original-person-content-migration.test.mjs scripts/participant-run-creation-api.test.mjs');
  assert.ok(scripts['test:unit:built'].split(/\s+/).includes('scripts/original-result-state.test.mjs'));
  assert.ok(read('./run-postgres-integration.mjs').includes(JSON.stringify('scripts/original-result-state.test.mjs')));
  assert.ok(scripts['test:unit:built'].split(/\s+/).includes('scripts/original-person-identity.test.mjs'));
@@ -1111,9 +1136,18 @@ test('native monitor keeps protected real-browser coverage and all numeric, reco
  const row=workflow.jobs.quick.strategy.matrix.include.find(row=>row.check==='native-monitor');
  assert.equal(row.command,'npm run smoke:ui:native-monitor:built');
  assert.equal(workflow.jobs.quick.env.UI_SMOKE_HEADFUL,'true');
- assert.equal(scripts['smoke:ui:native-monitor:built'],'node scripts/smoke-native-monitor.mjs');
+ assert.equal(scripts['smoke:ui:native-monitor:built'],'npm run test:native-background-browser && node scripts/smoke-native-monitor.mjs && npm run smoke:ui:native-assets:built');
+ assert.equal(scripts['smoke:ui:native-assets:built'],'node scripts/smoke-native-assets.mjs');
+ for(const file of ['original-asset-http','original-asset-scope'])assert.ok(scripts['test:unit:built'].split(/\s+/).includes('scripts/'+file+'.test.mjs'));
+ assert.ok(scripts['test:frontend-state'].split(/\s+/).includes('scripts/native-asset-context.test.mjs'));
+ assert.equal(scripts['smoke:ui:native-participant:built'],'npm run test:native-background-browser && node scripts/run-native-participant-smoke.mjs');
+ assert.equal(scripts['test:native-background-browser'],'node --test scripts/native-background-indexeddb.test.mjs');
  for(const file of ['native-monitor-wire','native-monitor-number','native-monitor-views','native-monitor-session','native-monitor-lifecycle'])assert.ok(scripts['test:frontend-state'].split(/\s+/).includes('scripts/'+file+'.test.mjs'));
- const driver=read('./smoke-native-monitor.mjs');
+ const aggregate=read('./smoke-native-monitor.mjs');
+ for(const entry of ['run-native-monitor-ui-smoke.mjs','run-native-participant-smoke.mjs','smoke-native-websocket.mjs'])assert.ok(aggregate.includes(entry));
+ assert.ok(aggregate.includes('Promise.allSettled'));
+ assert.ok(aggregate.includes('phaseTimeoutMs:60000,totalTimeoutMs:480000'));
+ const driver=read('./run-native-monitor-ui-smoke.mjs');
  for(const marker of ['real-native-protected-login-and-profile-choice','literal-int64-snapshots-real-booklet-and-profile-rendering','same-browser-workspace-switch-does-not-reuse-private-booklet-or-selection','real-empty-native-snapshot-clears-previous-rows','current-native-role-revocation-clears-monitor-and-local-bearer'])assert.ok(driver.includes(marker));
 });
 
@@ -1142,7 +1176,7 @@ test('complete native Monitor pixels are a required same-run Source and runtime 
  assert.ok(workflow.jobs.acceptance.needs.includes('native-monitor-visual'));
 });
 
-test('both native login roots require all ten exact Source states and retain immutable same-run evidence',()=>{
+test('both native login roots require exact desktop and verified narrow states and retain immutable same-run evidence',()=>{
  const job=workflow.jobs['native-login-visual'];
  assert.deepEqual(job.strategy.matrix.entry,['monitor','participant']);
  assert.deepEqual(job.strategy.matrix.scenario,['empty','name-filled','password','password-filled','password-visible','password-back','password-error','password-rate-limit','password-expired','password-scheduled','password-server-error']);
@@ -1157,7 +1191,7 @@ test('both native login roots require all ten exact Source states and retain imm
  assert.equal(download.id,'original-login-reference');assert.equal(download.with.name,'original-reference-${{ github.sha }}-${{ needs.original-reference-build.outputs.attempt }}');
  assert.equal(download.with['digest-mismatch'],'error');assert.equal(download.with['run-id'],undefined);assert.equal(download.with['github-token'],undefined);
  const controls=job.steps.find(step=>step.name==='Verify actual native paint and layout negative controls');assert.equal(controls.run,'xvfb-run --auto-servernum npm run test:browser-capture:built');
- const self=job.steps.find(step=>step.name==='Require exact Original login self-control'),pair=job.steps.find(step=>step.name==='Require eight exact complete Original-to-Rewrite login viewports');
+ const self=job.steps.find(step=>step.name==='Require exact Original login self-control'),pair=job.steps.find(step=>step.name==='Verify exact desktop and readable narrow login viewports');
  assert.equal(self.run,'timeout --signal=TERM --kill-after=15s 5m xvfb-run --auto-servernum node scripts/smoke-native-login-visual.mjs source-self-control');
  assert.equal(pair.run,'timeout --signal=TERM --kill-after=15s 5m xvfb-run --auto-servernum node scripts/smoke-native-login-visual.mjs rewrite');
  assert.ok(job.steps.indexOf(runtime)<job.steps.indexOf(controls));assert.ok(job.steps.indexOf(controls)<job.steps.indexOf(self));assert.ok(job.steps.indexOf(self)<job.steps.indexOf(pair));

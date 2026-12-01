@@ -41,9 +41,14 @@ import { RewriteAppRuntimeService } from "./rewrite-app-runtime.service";
 import { RewriteAppOperatorAccessService } from "./rewrite-app-operator-access.service";
 import { RewriteAppUiStateService } from "./rewrite-app-ui-state.service";
 import { RewriteAppViewStateService } from "./rewrite-app-view-state.service";
-import { RewriteAppWorkspaceService } from "./rewrite-app-workspace.service";
+import {
+  RewriteAppWorkspaceService,
+  normalizeStudyMonitorMatrixVisibleLimit
+} from "./rewrite-app-workspace.service";
 import { ConfirmationDialogService } from "./confirmation-dialog.service";
 import { RewriteAppShellRequestService } from "./rewrite-app-shell-request.service";
+import { InterfaceModeService } from "./interface-mode.service";
+import { RewriteAppOpsService } from "./rewrite-app-ops.service";
 
 type WorkspaceDirectorySortBy = "displayName" | "latestFileModificationAt";
 type WorkspaceDirectorySortDirection = "asc" | "desc";
@@ -59,6 +64,8 @@ export class WorkspaceViewFacade {
   private readonly workspaceService = inject(RewriteAppWorkspaceService);
   private readonly confirmation = inject(ConfirmationDialogService);
   private readonly requestState = inject(RewriteAppShellRequestService);
+  private readonly interfaceMode = inject(InterfaceModeService);
+  private readonly opsService = inject(RewriteAppOpsService);
 
   readonly workspace = this.uiState.workspace;
   workspaceDisplayNameDraft = "";
@@ -250,13 +257,9 @@ export class WorkspaceViewFacade {
       .toLowerCase();
     const statusFilter = this.workspace.studyMonitorMatrixStatusFilter.trim();
     const answerFilter = this.workspace.studyMonitorMatrixAnswerFilter.trim();
-    const limitValue = Number.parseInt(
-      this.workspace.studyMonitorMatrixLimit,
-      10
+    const visibleLimit = normalizeStudyMonitorMatrixVisibleLimit(
+      this.workspace.studyMonitorMatrixLimit
     );
-    const visibleLimit = Number.isFinite(limitValue)
-      ? Math.max(1, Math.min(limitValue, 200))
-      : 25;
     const filteredRows = matrix.rows.filter(row => {
       if (
         loginFilter &&
@@ -2404,6 +2407,13 @@ export class WorkspaceViewFacade {
 
   init(): void {
     this.viewState.setActiveView("workspace");
+    // Original's workspace selection publishes the session it reads. A direct
+    // visit to a protected content or administration view only restores it.
+    if (this.interfaceMode.mode() === "original" && this.uiState.adminSessionActive()) {
+      void this.opsService.refreshAdminSession({publishOriginalRights: true}).catch(() => {
+        // Invalid active sessions are cleared by the shared request service.
+      });
+    }
   }
 
   get canUseTenantScope(): boolean {
@@ -3174,10 +3184,11 @@ export class WorkspaceViewFacade {
 
     void this.router.navigateByUrl("/runtime");
     this.viewState.onActionAsync(async () => {
-      await this.runtimeService.loadParticipantSessionDetail();
-      await this.runtimeService.refreshRuntimeReads(true);
-      await this.runtimeService.loadDetailedResponses();
-      await this.runtimeService.loadReviews();
+      await Promise.all([
+        this.runtimeService.loadParticipantSessionDetail(),
+        this.runtimeService.loadDetailedResponses(),
+        this.runtimeService.loadReviews()
+      ]);
     });
   }
 

@@ -9,6 +9,7 @@ import { chromium } from "playwright";
 import { raceWithSmokeDeadline } from "./smoke-deadline.mjs";
 import { runOriginalApplicationSettingsSmoke } from "./original-application-settings-smoke.mjs";
 import { waitForMaterialDialog } from "./material-dialog-ready.mjs";
+import { checkOriginalAccountKeyboardFocus } from "./original-account-keyboard-focus.mjs";
 import {checkNativeNameInputBoundary,checkNativePasswordInputBoundary,selectAfterNativeMatrixFailure} from './original-administration-boundary-smoke.mjs';
 
 // Real protected API, native Original controls and an owned SQLite database.
@@ -68,7 +69,25 @@ try{
   const browserSignedIn=page.waitForResponse(response=>new URL(response.url()).pathname==="/api/v1/admin/auth/sign-in"&&response.ok());
   await page.locator("#adminSignInButton").click();let browserToken=(await(await browserSignedIn).json()).sessionToken;
   assert.notEqual(browserToken,token,"The browser must own its actual sign-in session, separate from setup.");
+  await page.locator('[data-cy="goto-superadmin-settings"]').click();
   const surface=page.locator('#originalSystemAdministration[aria-busy="false"]');await surface.waitFor();
+  const accountTrigger=page.locator("#originalAdministrationAccountButton");
+  const account=page.locator(".original-native-account-menu");
+  const systemRights=[
+    "Verwaltung von Testinhalten",
+    "Verwaltung von Nutzerrechten und von grundsätzlichen Systemeinstellungen"
+  ];
+  const checkAccountDetails=async expectedRights=>{
+    await accountTrigger.click();await account.waitFor();
+    const [name,group,...rightsAndVersion]=await account.locator("dd").allTextContents();
+    assert.deepEqual([name,group],["demo-admin",""]);
+    assert.deepEqual(rightsAndVersion.slice(0,-1),expectedRights);
+    assert.match(rightsAndVersion.at(-1),/^Rewrite(?: \([a-f0-9]{12}\))?$/);
+    await account.getByRole("button",{name:"Nutzerinformationen schließen"}).click();
+    await account.waitFor({state:"detached"});
+    assert.equal(await accountTrigger.evaluate(element=>document.activeElement===element),true);
+  };
+  await checkAccountDetails(systemRights);
   assert.equal(await page.locator("#originalAdministrationHeader h1").textContent(),"Systemverwaltung");
   assert.equal(await page.locator(".hero:visible,.view-nav:visible,.app-layout:visible").count(),0);
   assert.equal(await page.locator("#adminSessionToken").count(),0);
@@ -171,6 +190,8 @@ try{
   assert.equal(await unsavedCreatedAccess.isChecked(),true,"Rejected status changes retain the selected user's draft.");
   await page.locator("#globalConfirmationPasswordInput").fill("demo-admin-password");
   await page.locator("#globalConfirmationConfirmButton").click();await page.locator("mat-dialog-container").waitFor({state:"detached"});
+  await page.locator('[data-cy="add-user"]:focus').waitFor();
+  console.log("original_administration=superadmin-focus-restored:passed");
   const promoted=(await api("/api/v1/admin/users")).items.find(item=>item.adminUser.adminUserId===created.adminUser.adminUserId);
   assert.ok(promoted.roleAssignments.some(role=>role.role==="platform_admin"));
   assert.equal(promoted.roleAssignments.some(role=>role.workspaceId===alpha.workspaceId),false);
@@ -208,16 +229,38 @@ try{
   await guestPage.locator("#adminUsername").fill("owned-admin-a");await guestPage.locator("#adminPassword").fill("Reset-original-password-9!");
   const signedIn=guestPage.waitForResponse(response=>new URL(response.url()).pathname==="/api/v1/admin/auth/sign-in"&&response.ok());
   await guestPage.locator("#adminSignInButton").click();const guestToken=(await(await signedIn).json()).sessionToken;
-  await guestPage.locator("#requiredAdminPassword").fill("Own-original-password-9!");
-  await guestPage.locator("#requiredAdminPasswordConfirmation").fill("Own-original-password-9!");
-  await guestPage.locator("#requiredAdminPasswordSubmitButton").click();await guestPage.locator("#requiredAdminPasswordChangeDialog").waitFor({state:"detached"});
+  await guestPage.waitForURL(url=>url.pathname==='/app/operator-start');
+  const requiredNotice=guestPage.getByRole("dialog").filter({hasText:"Ihr Kennwort wurde vom Administrator zurückgesetzt"});
+  await requiredNotice.waitFor();
+  await guestPage.waitForFunction(()=>document.activeElement?.tagName==="MAT-DIALOG-CONTAINER");
+  assert.equal(await guestPage.locator('[data-cy^="workspace-card-"]').count(),0);
+  const lockedChoices=await fetch(base+"/api/v1/admin/auth/current-session?view=original-workspace-starter",{
+    headers:{authorization:`Bearer ${guestToken}`}
+  });
+  assert.equal(lockedChoices.status,200);
+  assert.deepEqual((await lockedChoices.json()).originalWorkspaceChoices,[]);
+  await requiredNotice.locator('[data-cy="dialog-confirm"]').click();
+  const currentPassword=guestPage.locator('[data-cy="newPasswordForm-used-pw"]');
+  await guestPage.waitForFunction(()=>document.activeElement?.getAttribute("data-cy")==="newPasswordForm-used-pw");
+  await currentPassword.fill("Reset-original-password-9!");
+  await guestPage.locator('[data-cy="newPasswordForm-new-pw"]').fill("Own-original-password-9!");
+  await guestPage.locator('[data-cy="newPasswordForm-confirm-pw"]').fill("Own-original-password-9!");
+  const change=guestPage.waitForResponse(response=>response.request().method()==="PATCH"&&
+    new URL(response.url()).pathname==="/user/"+adminNativeId+"/password");
+  await guestPage.locator('[data-cy="newPasswordForm-submit"]').click();
+  assert.equal((await change).status(),200);
+  await guestPage.getByText("Kennwort erfolgreich geändert. Sie werden abgemeldet.",{exact:true}).waitFor();
+  const logout=guestPage.waitForResponse(response=>response.request().method()==="DELETE"&&new URL(response.url()).pathname==="/session");
+  await guestPage.locator("app-original-required-password-flow").getByRole("button",{name:"Schließen",exact:true}).click();
+  assert.equal((await logout).status(),205);
+  await guestPage.waitForURL(url=>url.pathname==="/app/native-start/login");
   assert.equal((await fetch(base+"/api/v1/admin/auth/current-session",{headers:{authorization:`Bearer ${guestToken}`}})).status,401);
   await guest.close();await page.bringToFront();
   console.log("original_administration=reset-real-login-lazy-required-password-change-revokes-session:passed");
   await resetInOriginal("Reset-original-again-9!");
   const assets=await readdir(resolve(frontendRoot,"dist/apps/web/browser"));const passwordChunks=[];
   for(const name of assets.filter(name=>name.endsWith('.js'))){
-    if(/selectors:\s*\[\s*\[\s*"app-admin-password-dialogs"/.test(await readFile(resolve(frontendRoot,"dist/apps/web/browser",name),"utf8")))passwordChunks.push(name);
+    if(/selectors:\s*\[\s*\[\s*"app-original-required-password-flow"/.test(await readFile(resolve(frontendRoot,"dist/apps/web/browser",name),"utf8")))passwordChunks.push(name);
   }
   assert.equal(passwordChunks.length,1,"The actual lazy password renderer must be unambiguous.");
   const failedGuest=await browser.newContext({serviceWorkers:"block"});
@@ -227,10 +270,10 @@ try{
   await failedPage.locator("#adminUsername").fill("owned-admin-a");await failedPage.locator("#adminPassword").fill("Reset-original-again-9!");
   const failedLogin=failedPage.waitForResponse(response=>new URL(response.url()).pathname==="/api/v1/admin/auth/sign-in"&&response.ok());
   await failedPage.locator("#adminSignInButton").click();const failedToken=(await(await failedLogin).json()).sessionToken;
-  const fallback=failedPage.getByRole("alertdialog",{name:"Password form unavailable"});await fallback.waitFor();
+  const fallback=failedPage.getByRole("alertdialog",{name:"Kennwortformular nicht verfügbar"});await fallback.waitFor();
   const denied=await fetch(base+"/api/v1/admin/users",{headers:{authorization:`Bearer ${failedToken}`}});
   assert.equal(denied.status,403);assert.equal((await denied.json()).error,"admin_password_change_required");
-  await fallback.getByRole("button",{name:"Close",exact:true}).click();
+  await fallback.getByRole("button",{name:"Abmelden",exact:true}).click();
   await fallback.waitFor({state:"detached"});
   assert.equal((await fetch(base+"/api/v1/admin/auth/current-session",{headers:{authorization:`Bearer ${failedToken}`}})).status,401);
   await failedGuest.close();await page.bringToFront();
@@ -276,20 +319,40 @@ try{
       await page.locator(`[data-workspace-id="${alphaNativeId}"]`).click();
       await page.screenshot({path:join(artifacts,`${theme}-${label}-workspaces.png`),fullPage:false});
       await page.locator('[data-cy="superadmin-tabs:users"]').click();
+      await checkOriginalAccountKeyboardFocus(page,accountTrigger);
+      console.log(`original_administration_keyboard_account=${theme}-${label}:passed`);
     }
   }
   await page.setViewportSize({width:1280,height:844});
-  await page.locator("#originalAdministrationAccountButton").click();
-  const account=page.locator(".original-administration-account-menu");await account.waitFor();
-  assert.match(await account.innerText(),/demo-admin/);
-  assert.match(await account.innerText(),/Verwaltung von Nutzerrechten und von grundsätzlichen Systemeinstellungen/);
-  assert.match(await account.innerText(),/Rewrite/);
+  await checkAccountDetails([]);
+  const currentSessionPath="/api/v1/admin/auth/current-session";
+  const restoredSession=await fetch(base+currentSessionPath,{headers:{authorization:`Bearer ${browserToken}`}});
+  assert.equal(restoredSession.status,200);
+  assert.ok((await restoredSession.json()).roleAssignments.some(({role})=>role==="platform_admin"));
+  const workspaceRefresh=page.waitForResponse(response=>{
+    const url=new URL(response.url());
+    return url.pathname===currentSessionPath && url.searchParams.get('view')==='original-workspace-starter';
+  });
+  await page.locator('#originalAdministrationHeader [data-cy="logo"]').click();
+  const starterSession=await workspaceRefresh;
+  assert.equal(starterSession.status(),200);
+  assert.deepEqual((await starterSession.json()).originalWorkspaceChoices,[]);
+  await page.locator('[data-cy=goto-superadmin-settings]').click();
+  await page.locator('[data-cy="superadmin-tabs:users"]').click();await surface.waitFor();
+  await checkAccountDetails(systemRights);
+  console.log("original_administration_account=restored-session-and-workspace-publication:passed");
+  console.log("original_administration_account=source-rights-and-focus:passed");
+  await accountTrigger.click();
   await page.locator("#globalAdminSignOutButton").click();await waitForMaterialDialog(page);
+  assert.deepEqual((await page.locator("mat-dialog-container mat-dialog-actions button").allTextContents()).map(text=>text.trim()),
+    ["Abmelden","Hier bleiben"]);
   await page.locator("#originalParticipantLogoutCancelButton").click();await page.locator("mat-dialog-container").waitFor({state:"detached"});
   assert.equal((await fetch(base+"/api/v1/admin/auth/current-session",{headers:{authorization:`Bearer ${browserToken}`}})).status,200);
   await page.locator("#originalAdministrationAccountButton").click();await page.locator("#globalAdminSignOutButton").click();
   await waitForMaterialDialog(page);await page.locator("#originalParticipantLogoutConfirmButton").click();
-  await page.locator("#adminSignInButton").waitFor();
+  await page.waitForURL(/\/native-start\/login$/);
+  await page.locator('[data-cy="login-user"]').waitFor();
+  await page.locator('[data-cy="login-admin-form"]').waitFor();
   assert.equal((await fetch(base+"/api/v1/admin/auth/current-session",{headers:{authorization:`Bearer ${browserToken}`}})).status,401);
   assert.equal((await api("/api/v1/admin/auth/current-session")).adminUser.adminUserId,operator.adminUser.adminUserId);
   assert.deepEqual(errors,[]);await context.close();console.log("original_administration=all-real-api-actions-safe-logout-and-twelve-theme-captures:passed");
