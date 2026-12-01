@@ -50,9 +50,12 @@ export class OpsViewComponent implements OnInit {
     await this.view.signInFromOriginalInterface();
     if (
       (!this.view.requiresOriginalWorkspacePasswordChange && await this.continueToRequestedView()) ||
-      !this.view.canUseAdminSession ||
-      this.view.isMonitorOnlySession
+      !this.view.canUseAdminSession
     ) {
+      return;
+    }
+    if (this.view.isMonitorOnlySession) {
+      await this.router.navigateByUrl("/native-start/starter", { replaceUrl: true });
       return;
     }
     await this.router.navigate(["/operator-start"], {
