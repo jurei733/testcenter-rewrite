@@ -25,6 +25,7 @@ import {OriginalFooterComponent} from '../original-footer.component';
 import {NativeLoginBrowserNoticeComponent} from '../native-login-browser-notice.component';
 import {AlertComponent} from './shared/components/alert/alert.component';
 import {nativeLoginProblemText} from '../native-login-problem';
+import {resolveNativeLoginWelcomeText} from '../native-login-welcome-text';
 import {NativeLoginFailureService} from '../native-login-failure.service';
 import {OriginalParticipantLogoutDialogComponent} from '../original-participant-logout-dialog.component';
 import {HeaderService} from './shared/services/header.service';
@@ -41,6 +42,9 @@ export class NativeMonitorEntryComponent implements OnDestroy {
  private releaseLoginTab:(()=>void)|undefined;
  readonly backendProblem=signal('');
  readonly session=inject(NativeMonitorSessionService);readonly settings=inject(ApplicationSettingsService);
+ get loginWelcome() {
+  return resolveNativeLoginWelcomeText(this.settings.settings().customTexts,this.session.access()?.customTexts);
+ }
  readonly assets=inject(NativeAssetContext);
  readonly header=inject(HeaderService);readonly backend=inject(BackendService);
  private readonly headingProbe=viewChild<ElementRef<HTMLElement>>('headingProbe');

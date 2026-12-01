@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import ts from 'typescript';
 import * as core from '@angular/core';
 import * as rx from 'rxjs';
-import {redactBugReportText} from '@testcenter-rewrite-app/contracts';
+import * as contracts from '@testcenter-rewrite-app/contracts';
 class BrowserHttpError {constructor(value){Object.assign(this,value);this.headers=value.headers??{get:()=>null};this.message='Owned HTTP transport failure';}}
 const tokens=new Map(),names=new Map();let bindings;
 class HttpError extends Error {constructor(status){super('Owned private server detail');this.status=status;}}
@@ -16,10 +16,11 @@ function load(relative){
   if(spec==='@angular/core')return {...core,Component:()=>value=>value,effect:callback=>callback(),viewChild:()=>()=>undefined,inject:key=>{const name=names.get(key)??key.name;assert.ok(bindings.has(name),'Missing dependency '+name);return bindings.get(name);}};
   if(spec==='rxjs')return rx;
   if(spec==='@angular/common/http')return {HttpErrorResponse:BrowserHttpError,HttpHeaders:class{constructor(values){this.get=key=>values[key]??null;}}};
-  if(spec==='@testcenter-rewrite-app/contracts')return {redactBugReportText};
+  if(spec==='@testcenter-rewrite-app/contracts')return contracts;
   if(spec.endsWith('native-http-policy'))return load('native-participant/native-http-policy.ts');
   if(spec.endsWith('app.interfaces'))return load('native-participant/app.interfaces.ts');
   if(spec.endsWith('native-login-problem'))return load('native-login-problem.ts');
+  if(spec.endsWith('native-login-welcome-text'))return load('native-login-welcome-text.ts');
   if(spec.endsWith('native-session.service'))return {NativeMonitorSessionService:imports.NativeMonitorSessionService,NativeMonitorHttpError:HttpError};
   return imports;
  });return exports;
@@ -142,6 +143,22 @@ function fixture(Entry,snapshot){
  bindings.set('NativeTestStarterService',{});
  const component=new Entry();component.name='owned-login';return {component,session,failures};
 }
+test('Native login welcomes use configured texts, session overrides and the Original defaults',()=>{
+ const title = 'login_sidepanel_title';
+ const subtitle = 'login_sidepanel_subtitle';
+ for (const [kind, Entry] of entries) {
+  const {component,session} = fixture(Entry,{data:{explicitLogin:true},queryParamMap:{get:()=>null}});
+  const settings = {appTitle:'Owned',customTexts:{[title]:'Global <welcome>',[subtitle]:'Global help'}};
+  bindings.get('ApplicationSettingsService').settings = () => settings;
+  assert.deepEqual(component.loginWelcome,{title:'Global <welcome>',subtitle:'Global help'},kind);
+  session.access.set({customTexts:{[title]:'Own welcome',[subtitle]:''}});
+  assert.deepEqual(component.loginWelcome,{title:'Own welcome',subtitle:contracts.originalParticipantCustomTextDefaults[subtitle]},kind);
+  session.access.set(null);
+  delete settings.customTexts[title];
+  assert.deepEqual(component.loginWelcome,{title:contracts.originalParticipantCustomTextDefaults[title],subtitle:'Global help'},kind);
+  component.ngOnDestroy();
+ }
+});
 test('Going home from an unknown Original bookmark preserves the awaiting person-code session',()=>{
  const Entry=entries.find(([kind])=>kind==='participant')[1];
  const snapshot={data:{notFound:true},queryParamMap:{get:()=>'/archiv/fehlt'}};
