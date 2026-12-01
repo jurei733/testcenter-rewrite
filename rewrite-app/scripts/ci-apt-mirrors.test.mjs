@@ -25,7 +25,7 @@ for (const [name, source] of [
 });
 
 // Published Ubuntu x64 base output in actions/runner-images ubuntu24/20261122.23
-// when neither recognized cloud archive appears in the original sources.
+// when no recognized cloud archive appears in the original sources.
 const base = 'https://archive.ubuntu.com/ubuntu/\tpriority:2\n' +
   'https://security.ubuntu.com/ubuntu/\tpriority:3\n';
 test('APT preference keeps the published HTTPS-only Ubuntu base profile and does not inject a cloud fallback', () => {
@@ -68,4 +68,27 @@ for(const [name,source] of [
   ['an extra insecure option',aws.replace('priority:1','priority:1 trusted:yes')]
 ]) test('the captured AWS preference rejects '+name,()=>{
   assert.throws(()=>prefer(source),error=>error.message==='Unexpected runner APT mirror profile; no package source was changed.');
+});
+
+
+// Three ubuntu24/20261122.23.1 hosts reported these exact 152 bytes in their preflight evidence.
+const awsWest=aws.replace('us-east-2.ec2.archive.ubuntu.com','us-west-2.ec2.archive.ubuntu.com');
+test('the observed western AWS profile prefers the two official HTTPS archives',()=>{
+  assert.equal(Buffer.byteLength(awsWest),152);
+  assert.equal(createHash('sha256').update(awsWest).digest('hex'),'1d37d869d0c853abf8b235c1935fa2ad67b208485f11c4ac5e7b8a04acc51146');
+  const result=prefer(awsWest);
+  assert.equal(result,'https://archive.ubuntu.com/ubuntu/\tpriority:1\n'+
+    'https://security.ubuntu.com/ubuntu/\tpriority:2\nhttp://us-west-2.ec2.archive.ubuntu.com/ubuntu/\tpriority:3\n');
+  assert.equal(prefer(result),result);
+});
+for(const [name,source] of [
+  ['another western AWS region',awsWest.replace('us-west-2.','us-west-1.')],
+  ['a western host lookalike',awsWest.replace('ec2.archive.ubuntu.com/','ec2.archive.ubuntu.com.foreign.invalid/')],
+  ['an unobserved cloud transport',awsWest.replace('http://us-west-2.','https://us-west-2.')],
+  ['a mixed western and eastern AWS profile',awsWest.replace('https://archive.ubuntu.com/ubuntu/','http://us-east-2.ec2.archive.ubuntu.com/ubuntu/')],
+  ['a mixed western AWS and Azure profile',awsWest.replace('https://archive.ubuntu.com/ubuntu/','http://azure.archive.ubuntu.com/ubuntu/')],
+  ['an extra cloud archive',awsWest+'http://us-east-2.ec2.archive.ubuntu.com/ubuntu/\tpriority:1\n'],
+  ['an extra source option',awsWest.replace('priority:1','priority:1 trusted:yes')]
+]) test('the observed western AWS profile rejects '+name,()=>{
+  assert.throws(()=>prefer(source),/Unexpected runner APT mirror profile/);
 });

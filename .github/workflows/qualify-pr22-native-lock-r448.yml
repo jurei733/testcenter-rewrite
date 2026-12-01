@@ -23,14 +23,16 @@ jobs:
       CI: "true"
       R448_EXPECTED_LOCK_SHA256: 84ef9e466fe19403b8fa797a91111d1c5baa4a538b81ccb429ac746acb5b04a7
       R448_BASE_COMMIT: e00915f042d6ad09c85ce7325c2ec6cf38f42408
+      R448_QUALIFIER_PARENT: f513da072bc3ce3fc71f76cedce3bc10e671fcbf
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
       - name: Bind qualification to the exact application parent and lock
         run: |
-          test "$(git rev-parse HEAD^)" = "$R448_BASE_COMMIT"
+          test "$(git rev-parse HEAD^)" = "$R448_QUALIFIER_PARENT"
+          test "$(git rev-parse HEAD~2)" = "$R448_BASE_COMMIT"
           printf '%s  package-lock.json\n' "$R448_EXPECTED_LOCK_SHA256" | sha256sum --check
       - uses: ./.github/actions/rewrite-runtime
       - name: Capture the independent initial package inventory
