@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
-import {mkdtemp,mkdir,readFile,writeFile} from 'node:fs/promises';
+import {access,mkdtemp,mkdir,readFile,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -12,6 +12,8 @@ import {bindNativeSmokeServerOwner,stopNativeSmokeServer} from './native-monitor
 import {waitForMaterialDialog} from './material-dialog-ready.mjs';
 import {waitForFiniteDocumentAnimations} from './finite-animation-ready.mjs';
 import {raceWithSmokeDeadline} from './smoke-deadline.mjs';
+const frontendRoot=resolve(process.env.UI_SMOKE_FRONTEND_ROOT||'.');
+await access(join(frontendRoot,'dist/apps/web/browser/index.html'));
 const scratch=await mkdtemp(join(tmpdir(),'owned-native-results-'));
 const artifacts=process.env.UI_SMOKE_ARTIFACT_DIR?resolve(process.env.UI_SMOKE_ARTIFACT_DIR,'original-workspace-results'):scratch;
 await mkdir(artifacts,{recursive:true});console.log('owned_artifacts='+artifacts);
@@ -19,6 +21,7 @@ const schemaCache=resolve(process.env.FIRST_SLICE_XML_SCHEMA_CACHE||'.data/origi
 const file=join(scratch,'owned.sqlite'),storage=createSqliteFirstSliceStorage(file),services=createFirstSliceServices({repository:storage.repository,
  originalXmlSchemaValidator:await prepareOriginalXmlSchemaValidator(schemaCache,false),xmlSchemaProfile:'original-19'});
 const password='Owned-native-results-password-9!',key='owned-results',scope={tenantKey:'owned-results',workspaceKey:key};
+const workspaceLabel='Eigene Ergebnisse Ω';
 let visual;
 let browser,server,page,base,rootToken,writerToken,readerToken,workspaceId,ownedPersonToken;const markers=[],errors=[],wire=[];
 const xml=(type,body)=>`<${type} xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://w3id.org/iqb/spec/${type==='Unit'?'unit-xml/17.6':type==='Booklet'?'testcenter-booklet-xml/18.0':'testcenter-testtaker-xml/18.0'}">${body}</${type}>`;
@@ -33,18 +36,19 @@ async function tab(label){
  // Material tab bar owns scrolling the newly active link into view.
  await link.focus();await link.press('Enter');
  await page.locator(label==='Tests löschen'?'#originalWorkspaceTests[aria-busy="false"]':'#originalWorkspaceResults[aria-busy="false"]').waitFor();
+ assert.equal(new URL(page.url()).pathname,'/app/admin/'+workspaceId+(label==='Tests löschen'?'/tests':'/results'));
 }
 
 async function open(context,username='owned-results-writer',view='results'){
- page=await context.newPage();page.on('pageerror',e=>errors.push(String(e)));
+ page=await context.newPage();page.setDefaultTimeout(15000);page.on('pageerror',e=>errors.push(String(e)));
  page.on('request',r=>{const path=new URL(r.url()).pathname;if(/^\/workspace\//.test(path))wire.push({path,method:r.method(),native:!!r.headers().authtoken,canonical:!!r.headers().authorization});});
  await page.goto(base+'/app/ops?ui=original',{waitUntil:'domcontentloaded'});
  await page.locator('#adminUsername').fill(username);await page.locator('#adminPassword').fill(password);await page.locator('#adminSignInButton').click();
  await page.waitForURL(url=>url.pathname==='/app/operator-start');
- await page.goto(base+'/app/workspace?ui=original',{waitUntil:'domcontentloaded'});
- await page.locator('#tenantKey').fill(scope.tenantKey);await page.locator('#tenantKey').dispatchEvent('change');
- await page.locator('#workspaceKey').fill(scope.workspaceKey);await page.locator('#workspaceKey').dispatchEvent('change');
- await page.locator('[data-view-nav="content"]').click();await page.locator('#originalWorkspaceFiles[aria-busy="false"]').waitFor();
+ await page.locator('[data-cy="workspace-card-'+workspaceLabel+'"] button').click();
+ await page.locator('#originalWorkspaceFiles[aria-busy="false"]').waitFor();
+ assert.match(String(workspaceId),/^[1-9][0-9]*$/u);
+ assert.equal(new URL(page.url()).pathname,'/app/admin/'+workspaceId+'/files');
  await tab(view==='tests'?'Tests löschen':'Ergebnisse/Antworten');return page;
 }
 async function cancelDeletion(trigger,confirmLabel,message){
@@ -68,7 +72,7 @@ async function assertResultsIconSpacing(target,expectedMargin){
 }
 try{
  await services.platform.createTenant({tenantKey:scope.tenantKey,displayName:'Owned results'});
- const workspace=await services.platform.createWorkspace({...scope,displayName:'Eigene Ergebnisse Ω'});
+ await services.platform.createWorkspace({...scope,displayName:workspaceLabel});
  const upload=(fileName,sourceDocument,mediaType='application/xml')=>services.contentIntake.uploadWorkspaceFile({...scope,fileName,sourceDocument,mediaType});
  await upload('player.html','<html><script type="application/ld+json">'+JSON.stringify({$schema:'https://raw.githubusercontent.com/verona-interfaces/metadata/master/verona-module-metadata.json',id:'owned-results-player',version:'1.0.0',specVersion:'6.0',metadataVersion:'2.0',type:'player',name:[{lang:'de',value:'Owned Player'}]})+'</script></html>','text/html');
  await upload('unit.xml',xml('Unit','<Metadata><Id>OWNED.RESULT.UNIT</Id><Label>Owned result Unit</Label></Metadata><Definition player="owned-results-player@1.0.0">Owned</Definition>'));
@@ -102,7 +106,7 @@ try{
  workspaceId=(await services.originalWorkspaceAdministration.context({...scope,token:writerToken})).workspaceId;
  await storage.shutdown();
  const module=pathToFileURL(resolve('apps/api/dist/apps/api/src/index.js')).href,owner=pathToFileURL(resolve('scripts/native-monitor-smoke-io.mjs')).href;
- server=spawn(process.execPath,['--input-type=module','-e',`import{createProductionApiServer}from ${JSON.stringify(module)};import{bindNativeSmokeServerOwner}from ${JSON.stringify(owner)};const server=await createProductionApiServer();bindNativeSmokeServerOwner(server);server.listen(0,'127.0.0.1',()=>process.send({port:server.address().port}));`],{stdio:['ignore','ignore','inherit','ipc'],env:{...process.env,
+ server=spawn(process.execPath,['--input-type=module','-e',`import{createProductionApiServer}from ${JSON.stringify(module)};import{bindNativeSmokeServerOwner}from ${JSON.stringify(owner)};const server=await createProductionApiServer();bindNativeSmokeServerOwner(server);server.listen(0,'127.0.0.1',()=>process.send({port:server.address().port}));`],{cwd:frontendRoot,stdio:['ignore','ignore','inherit','ipc'],env:{...process.env,
   FIRST_SLICE_STORE:'sqlite',FIRST_SLICE_SQLITE_FILE:file,FIRST_SLICE_BOOTSTRAP_DEMO:'false',FIRST_SLICE_OPERATOR_AUTH_REQUIRED:'true',FIRST_SLICE_PROOF_OF_WORK_SCOPES:'',FIRST_SLICE_XML_SCHEMA_PROFILE:'original-19',FIRST_SLICE_XML_SCHEMA_DOWNLOAD:'false',FIRST_SLICE_XML_SCHEMA_CACHE:schemaCache}});
  const port=await raceWithSmokeDeadline(new Promise((yes,no)=>{server.once('message',m=>yes(m.port));server.once('error',no);server.once('exit',()=>no(Error('Owned API exited before readiness.')));}),20000,()=>{throw Error('Owned API startup timeout');});base='http://127.0.0.1:'+port;
  const bridge='/api/v1/tenants/'+scope.tenantKey+'/workspaces/'+scope.workspaceKey+'/original-administration';
