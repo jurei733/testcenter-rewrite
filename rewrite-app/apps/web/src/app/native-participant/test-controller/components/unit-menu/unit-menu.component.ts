@@ -13,13 +13,14 @@ import {
 import { TestControllerService } from '../../services/test-controller.service';
 import { type Testlet, isTestlet } from '../../interfaces/test-controller.interfaces';
 import { CustomtextService } from '../../../shared/services/customtext/customtext.service';
+import { TemplateContextDirective } from '../../../shared/directives/template-context.directive';
 
 @Component({
     selector: 'tc-unit-menu',
     templateUrl: './unit-menu.component.html',
     styleUrls: ['./unit-menu.component.css'],
     standalone: true,
-    imports:[AsyncPipe,NgIf,NgForOf,NgTemplateOutlet,KeyValuePipe,NgClass,UnitInaccessiblePipe,MatFormField,MatLabel,MatSelect,MatOption,MatButton,MatTooltip,NativeMonitorIconComponent,CustomtextPipe]
+    imports:[AsyncPipe,NgIf,NgForOf,NgTemplateOutlet,KeyValuePipe,NgClass,UnitInaccessiblePipe,MatFormField,MatLabel,MatSelect,MatOption,MatButton,MatTooltip,NativeMonitorIconComponent,CustomtextPipe,TemplateContextDirective]
 })
 export class UnitMenuComponent {
   @Output() close = new EventEmitter<void>();

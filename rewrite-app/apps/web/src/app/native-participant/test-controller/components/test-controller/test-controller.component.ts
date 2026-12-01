@@ -17,7 +17,7 @@ import {NativeTerminalCompletionService} from '../../../native-terminal-completi
 import {NativeHttpClient} from '../../../native-http-client';
 import { ActivatedRoute } from '@angular/router';
 import {
-  Component, HostListener, Inject, type OnDestroy, type OnInit, type TemplateRef, ViewChild
+  Component, Inject, type OnDestroy, type OnInit, type TemplateRef, ViewChild
 , inject } from '@angular/core';
 import { combineLatest, Observable, Subscription } from 'rxjs';
 import {
@@ -118,6 +118,8 @@ export class TestControllerComponent implements OnInit, OnDestroy {
   );
 
   ngOnInit(): void {
+    // Capture pagehide before the native HTTP owner retires its credential.
+    window.addEventListener('pagehide', this.onPageHide, true);
     this.initializationTimer=setTimeout(() => {
       if(!this.nativeHttp.isCurrent)return;
       this.mainDataService.clearErrorBuffer();
@@ -396,6 +398,7 @@ export class TestControllerComponent implements OnInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
+    window.removeEventListener('pagehide', this.onPageHide, true);
     if(this.initializationTimer!==undefined)clearTimeout(this.initializationTimer);
     Object.keys(this.subscriptions)
       .filter(subscriptionKey => this.subscriptions[subscriptionKey])
@@ -409,15 +412,14 @@ export class TestControllerComponent implements OnInit, OnDestroy {
     this.headerService.isHeaderHidden = false;
   }
 
-  @HostListener('window:unload', ['$event'])
-  unloadHandler(_event?: Event): void {
-    if (!this.tcs.testMode.saveResponses) {
+  private readonly onPageHide = (event: PageTransitionEvent): void => {
+    if (event.persisted || !this.nativeHttp.isCurrent || this.tcs.testId !== this.ownedTestId || !this.tcs.testMode.saveResponses) {
       return;
     }
     if (this.cmd.connectionStatus$.getValue() !== 'ws-online') {
-      this.bs.notifyDyingTest(this.tcs.testId);
+      this.bs.notifyDyingTest(this.ownedTestId);
     }
-  }
+  };
 
   private async enterFullScreen(): Promise<string | undefined> {
     if (!this.nativeHttp.isCurrent || this.mainDataService.isFullScreen) {

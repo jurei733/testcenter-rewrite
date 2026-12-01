@@ -1,276 +1,254 @@
-import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
-import { mkdtemp, readFile } from "node:fs/promises";
-import { createServer } from "node:net";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
-import { brotliDecompressSync } from "node:zlib";
-import { chromium } from "playwright";
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {createHash} from 'node:crypto';
+import {mkdtemp, readFile, writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join, resolve} from 'node:path';
+import {brotliDecompressSync} from 'node:zlib';
+import {launchOwnedNativeParticipant, nativeBrowserReply, nativeFixtureXml as xml,
+  withOwnedNativeParticipantBrowser} from './native-participant-browser-fixture.mjs';
+import {readNativeSmokeResponse} from './native-monitor-smoke-io.mjs';
 
-// Build into a fresh owned directory: never replace another runtime's frontend
-// or reset a caller-supplied database while checking Angular's dev-mode guards.
-const root = await mkdtemp(join(tmpdir(), "testcenter-verona-development-"));
-const appRoot = resolve(".");
-const run = (entry, args) => new Promise((done, reject) => {
-  const child = spawn(process.execPath, [entry, ...args], { stdio: "inherit" });
-  child.once("error", reject);
-  child.once("exit", code => code === 0 ? done() : reject(new Error(`Build exited ${code}.`)));
-});
-await run(resolve("node_modules/@angular/cli/bin/ng.js"), [
-  "build", "rewrite-app-web", "--configuration", "development",
-  "--output-path", join(root, "dist/apps/web")
-]);
-
-const crcTable = Array.from({ length: 256 }, (_, value) => {
-  let crc = value;
-  for (let bit = 0; bit < 8; bit += 1) crc = crc & 1 ? 0xedb88320 ^ crc >>> 1 : crc >>> 1;
-  return crc >>> 0;
-});
-const createZip = entries => {
-  const local = [], central = [];
-  let offset = 0;
-  for (const { fileName, content } of entries) {
-    const name = Buffer.from(fileName), bytes = Buffer.from(content);
-    let crc = 0xffffffff;
-    for (const byte of bytes) crc = crcTable[(crc ^ byte) & 255] ^ crc >>> 8;
-    crc = (crc ^ 0xffffffff) >>> 0;
-    const header = Buffer.alloc(30 + name.length);
-    header.writeUInt32LE(0x04034b50, 0); header.writeUInt16LE(20, 4);
-    header.writeUInt16LE(0x0800, 6); header.writeUInt32LE(crc, 14);
-    header.writeUInt32LE(bytes.length, 18); header.writeUInt32LE(bytes.length, 22);
-    header.writeUInt16LE(name.length, 26); name.copy(header, 30);
-    local.push(header, bytes);
-    const directory = Buffer.alloc(46 + name.length);
-    directory.writeUInt32LE(0x02014b50, 0); directory.writeUInt16LE(20, 4);
-    directory.writeUInt16LE(20, 6); directory.writeUInt16LE(0x0800, 8);
-    directory.writeUInt32LE(crc, 16); directory.writeUInt32LE(bytes.length, 20);
-    directory.writeUInt32LE(bytes.length, 24); directory.writeUInt16LE(name.length, 28);
-    directory.writeUInt32LE(offset, 42); name.copy(directory, 46); central.push(directory);
-    offset += header.length + bytes.length;
-  }
-  const directory = Buffer.concat(central), end = Buffer.alloc(22);
-  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(entries.length, 8);
-  end.writeUInt16LE(entries.length, 10); end.writeUInt32LE(directory.length, 12);
-  end.writeUInt32LE(offset, 16);
-  return Buffer.concat([...local, directory, end]);
-};
-const port = await new Promise((done, reject) => {
-  const listener = createServer();
-  listener.once("error", reject);
-  listener.listen(0, "127.0.0.1", () => {
-    const address = listener.address();
-    assert.ok(address && typeof address !== "string");
-    listener.close(error => error ? reject(error) : done(address.port));
+const root = await mkdtemp(join(tmpdir(), 'testcenter-verona-development-'));
+const devOutput = join(root, 'dist/apps/web');
+const sha256 = value => createHash('sha256').update(value).digest('hex');
+const build = spawn(process.execPath, [resolve('node_modules/@angular/cli/bin/ng.js'),
+  'build', 'rewrite-app-web', '--configuration', 'development', '--output-path', devOutput], {stdio: 'inherit'});
+await new Promise((done, reject) => {
+  build.once('error', reject);
+  build.once('exit', (code, signal) => {
+    if (code === 0) done();
+    else reject(Error('Development build exited ' + (signal ?? code)));
   });
 });
-const baseUrl = `http://127.0.0.1:${port}`;
-const server = spawn(process.execPath, [resolve("apps/api/dist/apps/api/src/index.js")], {
-  cwd: root, stdio: "inherit",
-  env: { ...process.env, PORT: String(port), FIRST_SLICE_STORE: "sqlite",
-    FIRST_SLICE_XML_SCHEMA_PROFILE: "legacy-compatibility",
-    FIRST_SLICE_SQLITE_FILE: join(root, "store.sqlite"), FIRST_SLICE_BOOTSTRAP_DEMO: "true",
-    FIRST_SLICE_OPERATOR_AUTH_REQUIRED: "true", REQUIRE_LOGIN_PASSWORD: "false" }
-});
-let browser, operatorToken;
-const json = async (path, body, token = operatorToken) => {
-  const response = await fetch(`${baseUrl}${path}`, {
-    method: body === undefined ? "GET" : "POST",
-    headers: { ...(body === undefined ? {} : { "content-type": "application/json" }),
-      ...(token ? { authorization: `Bearer ${token}` } : {}) },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) })
-  });
-  assert.ok(response.ok, `HTTP ${response.status}: ${path}`);
-  return response.json();
-};
-const poll = async action => {
-  const deadline = Date.now() + 20_000;
-  let lastError;
-  while (Date.now() < deadline) {
-    try { const result = await action(); if (result) return result; }
-    catch (error) { lastError = error; }
-    await delay(100);
-  }
-  throw lastError ?? new Error("Development Player condition did not become true.");
-};
-try {
-  await poll(async () => (await fetch(`${baseUrl}/readyz`)).ok);
-  operatorToken = (await json("/api/v1/admin/auth/sign-in", {
-    username: "demo-admin", password: "demo-admin-password"
-  }, null)).sessionToken;
-  assert.ok(operatorToken);
-  const corpus = JSON.parse(await readFile(resolve("test-fixtures/original-testcenter/corpus.json"), "utf8"));
-  const fixture = corpus.veronaPlayerFamilyPackages.find(entry => entry.family === "ABI scripted survey");
-  assert.ok(fixture);
-  const fixtureRoot = resolve("test-fixtures/original-testcenter");
-  const player = brotliDecompressSync(Buffer.from(await readFile(join(fixtureRoot, fixture.playerFixture), "utf8"), "base64")).toString("utf8");
-  const definition = Buffer.from(await readFile(join(fixtureRoot, fixture.definitionFixture), "utf8"), "base64").toString("utf8");
-  assert.equal(createHash("sha256").update(player).digest("hex"), fixture.playerSha256);
-  assert.equal(createHash("sha256").update(definition).digest("hex"), fixture.definitionSha256);
-  const tenantKey = "verona-development", workspaceKey = "verona-development";
-  const bookletKey = "BOOKLET.DEV.ABI", unitKeys = ["UNIT.DEV.ABI.1", "UNIT.DEV.ABI.2"];
-  const archive = createZip([
-    { fileName: "export/imsmanifest.xml", content: `<manifest xmlns="http://www.imsglobal.org/xsd/imscp_v1p1"><resources><resource identifier="${bookletKey}" href="booklets/Booklet.xml" />${unitKeys.map((key, index) => `<resource identifier="${key}" href="units/Unit${index}.xml" />`).join("")}<resource identifier="${fixture.playerKey}" href="players/Player.html" /></resources></manifest>` },
-    { fileName: "export/booklets/Booklet.xml", content: `<Booklet><Metadata><Id>${bookletKey}</Id><Label>Official ABI development regression</Label></Metadata><BookletConfig><Config key="toolbar_show_reload_button">TRUE</Config></BookletConfig><Units>${unitKeys.map(key => `<Unit id="${key}" label="${key}" />`).join("")}</Units></Booklet>` },
-    ...unitKeys.map((key, index) => ({ fileName: `export/units/Unit${index}.xml`, content: `<Unit><Metadata><Id>${key}</Id><Label>${key}</Label></Metadata><Definition player="${fixture.playerKey}" type="${fixture.unitDefinitionType}"><![CDATA[${definition}]]></Definition></Unit>` })),
-    { fileName: "export/players/Player.html", content: player }
-  ]);
-  await json("/api/v1/platform/tenants", { tenantKey, displayName: "Development smoke" });
-  const tenantPath = `/api/v1/tenants/${tenantKey}`;
-  await json(`${tenantPath}/workspaces`, { workspaceKey, displayName: "Development smoke" });
-  const workspacePath = `${tenantPath}/workspaces/${workspaceKey}`;
-  const source = await json(`${workspacePath}/source-packages`, { fileName: "abi-development.zip", mediaType: "application/zip", sourceDocument: `data:application/zip;base64,${archive.toString("base64")}` });
-  const imported = await json(`${workspacePath}/import-jobs`, { sourcePackageId: source.sourcePackage.sourcePackageId });
-  assert.equal(imported.importJob.status, "completed", JSON.stringify(imported.importJob.diagnostics));
-  await json(`${workspacePath}/content-releases/${imported.stagedContentRelease.contentReleaseId}/activate`, {});
-  await json(`${workspacePath}/participant-roster`, { rosterText: ["rewrite", "original"].map(layout => ({ loginKey: `abi-${layout}`, groupKey: "dev-regression", bookletKey, executionMode: "run-hot-return" })) });
-  browser = await chromium.launch({ headless: process.env.UI_SMOKE_HEADFUL !== "true" });
-  for (const layout of ["rewrite", "original"]) {
-    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
-    const errors = [];
-    page.on("pageerror", error => errors.push(error.message));
-    page.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
-    const clean = () => assert.deepEqual(errors, [], `No Angular/runtime errors in ${layout}.`);
-    const ready = async () => {
-      // Original deliberately hides the diagnostic label, not the real frame.
-      await page.locator("#participantVeronaPlayerVersion").filter({ hasText: `API ${fixture.playerApiVersion}` }).waitFor({ state: "attached" });
-      await page.frameLocator("#participantVeronaPlayerFrame").getByText("Abschnitt 1: Text und einfache Eingabe", { exact: true }).waitFor();
-      clean();
-    };
-    const login = page.waitForResponse(response => response.ok() && /\/participant\/(auth\/sign-in|starter:launch)$/u.test(new URL(response.url()).pathname));
-    await page.goto(`${baseUrl}/app/participant?${new URLSearchParams({ tenantKey, workspaceKey, loginKey: `abi-${layout}`, bookletKey, ui: layout })}`);
-    const credentials = await (await login).json();
-    const sessionId = credentials.participantSession.participantSessionId;
-    const participantToken = credentials.sessionToken;
-    assert.ok(participantToken);
-    const state = () => json(`/api/v1/participant/sessions/${sessionId}/current-state`, undefined, participantToken);
-    await ready();
-    // Moving unchanged Player-only CSS out of the initial shell must preserve
-    // its real layout, including Original's higher-specificity overrides.
-    const playerCss = await readFile(resolve(appRoot, "apps/web/src/app/verona-player-host.component.css"), "utf8");
-    const statusCss = await readFile(resolve(appRoot, "apps/web/src/app/participant-status-styles.component.css"), "utf8");
-    for (const width of [1280, 390]) {
-      await page.setViewportSize({ width, height: 900 });
-      const comparison = await page.evaluate(css => {
-        const selectors = [".verona-player-shell", ".verona-player-shell > header", ".verona-player-shell > footer",
-          "#participantVeronaFrameHost", "#participantVeronaPlayerFrame", ".verona-player-page-navigation"];
-        const properties = ["display", "position", "width", "height", "min-height", "padding", "gap",
-          "border", "border-radius", "background-color", "color", "font-family", "overflow", "align-items", "justify-content"];
-        const snapshot = () => selectors.map(selector => {
-          const element = document.querySelector(selector);
-          if (!element) return null;
-          const computed = getComputedStyle(element);
-          return Object.fromEntries(properties.map(property => [property, computed.getPropertyValue(property)]));
-        });
-        const movedStyles = [...document.head.querySelectorAll("style")].filter(style => style.textContent?.includes(".verona-player-shell"));
-        const hostStyle = movedStyles.find(style => !style.textContent?.includes(".is-original-player"));
-        if (!hostStyle) throw new Error("Player-only stylesheet must be delivered with the host");
-        const actual = snapshot();
-        const parent = hostStyle.parentNode, sibling = hostStyle.nextSibling;
-        hostStyle.remove();
-        const oldPlacement = document.createElement("style");
-        oldPlacement.textContent = css;
-        const initialStyles = document.head.querySelector("link[rel='stylesheet']");
-        if (initialStyles) initialStyles.after(oldPlacement); else document.head.prepend(oldPlacement);
-        const originalPlacement = snapshot();
-        oldPlacement.remove();
-        parent.insertBefore(hostStyle, sibling);
-        return { actual, originalPlacement };
-      }, playerCss);
-      assert.deepEqual(comparison.actual, comparison.originalPlacement,
-        `${layout} Player CSS remains identical at ${width}px after lazy delivery`);
-      const statusComparison = await page.evaluate(css => {
-        const elements = [...document.querySelectorAll(
-          ".participant-draft-state, .participant-draft-state *, .participant-completion-readiness, .participant-completion-readiness *"
-        )];
-        if (elements.length === 0) throw new Error("Participant save/readiness widgets must be present");
-        const properties = ["display", "position", "width", "height", "padding", "gap", "border", "border-radius",
-          "background", "color", "font-family", "font-size", "font-weight", "text-transform"];
-        const snapshot = () => elements.map(element => {
-          const computed = getComputedStyle(element);
-          return Object.fromEntries(properties.map(property => [property, computed.getPropertyValue(property)]));
-        });
-        const statusStyle = [...document.head.querySelectorAll("style")].find(style =>
-          style.textContent?.includes(".participant-review-panel") && !style.textContent?.includes(".is-original-player"));
-        if (!statusStyle) throw new Error("Status stylesheet must be delivered with the participant route");
-        const actual = snapshot(), parent = statusStyle.parentNode, sibling = statusStyle.nextSibling;
-        statusStyle.remove();
-        const oldPlacement = document.createElement("style");
-        oldPlacement.textContent = css;
-        const initialStyles = document.head.querySelector("link[rel='stylesheet']");
-        if (initialStyles) initialStyles.after(oldPlacement); else document.head.prepend(oldPlacement);
-        const originalPlacement = snapshot();
-        oldPlacement.remove();
-        parent.insertBefore(statusStyle, sibling);
-        const styleHost = document.querySelector("app-participant-status-styles");
-        return { actual, originalPlacement, styleHostDisplay: styleHost ? getComputedStyle(styleHost).display : null };
-      }, statusCss);
-      assert.deepEqual(statusComparison.actual, statusComparison.originalPlacement,
-        `${layout} save/readiness CSS remains identical at ${width}px after lazy delivery`);
-      assert.equal(statusComparison.styleHostDisplay, "none", "Style delivery must not add a visible row or grid gap");
-      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
-    }
-    await page.setViewportSize({ width: 1280, height: 900 });
-    const initial = (await state()).currentRunState;
-    const runId = initial.testRun.testRunId;
-    const frame = page.frameLocator("#participantVeronaPlayerFrame");
-    await frame.locator("input:not([type])").first().fill("Abi-42");
-    const secondaryChoice = frame.getByRole("radio", { name: "Sekundar I", exact: true });
-    // Historical Material paints the label while visually hiding the native
-    // input outside the viewport. Exercise its supported keyboard selection.
-    await secondaryChoice.press("Space");
-    assert.equal(await secondaryChoice.isChecked(), true);
-    const saved = await poll(async () => {
-      const current = (await state()).currentRunState;
-      const response = current.testRun.unitResponses[unitKeys[0]];
-      if (!response) return false;
-      const answers = JSON.parse(JSON.parse(response).unitState.dataParts.allResponses);
-      return answers.text_var1 === "Abi-42" && answers.mc_var1 === "2" ? current : false;
+const indexSha256 = sha256(await readFile(join(devOutput, 'browser/index.html')));
+process.env.UI_SMOKE_FRONTEND_ROOT = root;
+
+const corpusRoot = resolve('test-fixtures/original-testcenter');
+const corpus = JSON.parse(await readFile(join(corpusRoot, 'corpus.json'), 'utf8'));
+const fixture = corpus.veronaPlayerFamilyPackages.find(entry => entry.family === 'ABI scripted survey');
+assert.ok(fixture, 'Expected the pinned official ABI player.');
+const player = brotliDecompressSync(Buffer.from(await readFile(join(corpusRoot, fixture.playerFixture), 'utf8'), 'base64'));
+const definition = Buffer.from(await readFile(join(corpusRoot, fixture.definitionFixture), 'utf8'), 'base64');
+assert.equal(sha256(player), fixture.playerSha256);
+assert.equal(sha256(definition), fixture.definitionSha256);
+
+const tenantKey = 'verona-development', workspaceKey = 'verona-development';
+const booklet = 'BOOKLET.DEV.ABI';
+const units = [
+  {id: 'UNIT.DEV.ABI.1', alias: 'abi-first', title: 'ABI Entwicklungsaufgabe 1'},
+  {id: 'UNIT.DEV.ABI.2', alias: 'abi-second', title: 'ABI Entwicklungsaufgabe 2'}
+];
+const actors = [
+  {width: 1280, height: 900, name: 'abi-development-desktop', answer: 'Abi-42'},
+  {width: 390, height: 844, name: 'abi-development-narrow', answer: 'Abi-43'}
+];
+
+async function seed({services, password}) {
+  await services.platform.createTenant({tenantKey, displayName: 'Verona development'});
+  await services.platform.createWorkspace({tenantKey, workspaceKey, displayName: 'Verona development'});
+  const upload = async (fileName, sourceDocument, mediaType = 'application/xml') => {
+    const {sourcePackage, importJob} = await services.contentIntake.uploadWorkspaceFile({
+      tenantKey, workspaceKey, fileName, sourceDocument, mediaType
     });
-    const exactResponse = saved.testRun.unitResponses[unitKeys[0]];
-    if (layout === "original") await page.locator("#originalPlayerMoreButton").click();
-    await Promise.all([
-      page.waitForEvent("load"),
-      page.locator(layout === "rewrite" ? "#participantRouteReloadButton" : "#originalPlayerReloadButton").click()
-    ]);
-    await ready();
-    assert.equal(await page.frameLocator("#participantVeronaPlayerFrame").locator("input:not([type])").first().inputValue(), "Abi-42");
-    await page.reload();
-    await ready();
-    assert.equal((await state()).currentRunState.testRun.testRunId, runId);
-    const next = layout === "rewrite" ? "#participantRouteNextUnitButton" : "#originalUnitNavigation-forward";
-    await page.locator(next).click();
-    await poll(async () => (await state()).currentRunState.currentUnit.unitKey === unitKeys[1]);
-    await ready();
-    const previous = layout === "rewrite" ? "#participantRoutePreviousUnitButton" : "#originalUnitNavigation-backward";
-    await page.locator(previous).click();
-    await poll(async () => (await state()).currentRunState.currentUnit.unitKey === unitKeys[0]);
-    await ready();
-    const restored = (await state()).currentRunState;
-    assert.equal(restored.testRun.testRunId, runId);
-    const originalPacket = JSON.parse(exactResponse), restoredPacket = JSON.parse(restored.testRun.unitResponses[unitKeys[0]]);
-    const { fieldTimestamps: originalClocks, ...originalState } = originalPacket;
-    const { fieldTimestamps: restoredClocks, ...restoredState } = restoredPacket;
-    assert.deepEqual(restoredState, originalState, "Player data and their types remain exact after reload and navigation");
-    for (const [group, fields] of Object.entries(originalClocks ?? {})) {
-      for (const [field, clock] of Object.entries(fields)) {
-        assert.ok(restoredClocks?.[group]?.[field] >= clock, `Restored ${group}.${field} capture clock cannot regress`);
-      }
-    }
-    assert.equal(await page.locator("#bugReportDialog").count(), 0);
-    clean();
-    await page.close();
-    console.log(`PASS ABI Angular development lifecycle: ${layout}, load/save/reload/unit changes, exact saved response`);
+    assert.equal(sourcePackage.status, 'accepted', JSON.stringify(importJob?.diagnostics));
+  };
+  await upload(fixture.playerSourcePath, player.toString('utf8'), 'text/html');
+  await upload('abi-development.voud', definition.toString('utf8'), 'text/plain');
+  for (const {id, title} of units) {
+    await upload(id + '.xml', xml('Unit', 'unit-xml/17.6',
+      '<Metadata><Id>' + id + '</Id><Label>' + title + '</Label></Metadata>' +
+      '<DefinitionRef player="' + fixture.playerKey + '" type="' + fixture.unitDefinitionType + '">abi-development.voud</DefinitionRef>'));
   }
-} finally {
-  if (browser) await browser.close();
-  if (server.exitCode === null && server.signalCode === null) {
-    await new Promise(done => {
-      const deadline = setTimeout(() => server.kill("SIGKILL"), 10_000);
-      server.once("exit", () => { clearTimeout(deadline); done(); });
-      server.kill("SIGTERM");
-    });
-  }
-  console.log(`Development smoke artifacts retained in ${root}; shared dist and user databases were not changed.`);
+  const config = {toolbar_show_reload_button: 'TRUE', navbar_unit_label: 'INDEX',
+    navbar_unit_controls_hidden: 'FALSE', navbar_page_label: 'HIDDEN'};
+  await upload('abi-booklet.xml', xml('Booklet', 'testcenter-booklet-xml/18.0',
+    '<Metadata><Id>' + booklet + '</Id><Label>Official ABI development regression</Label></Metadata><BookletConfig>' +
+    Object.entries(config).map(([key, value]) => '<Config key="' + key + '">' + value + '</Config>').join('') +
+    '</BookletConfig><Units>' + units.map(({id, alias, title}) =>
+      '<Unit id="' + id + '" alias="' + alias + '" label="' + title + '"/>').join('') + '</Units>'));
+  await services.workspaceAdminRead.importParticipantRoster({tenantKey, workspaceKey,
+    rosterText: xml('Testtakers', 'testcenter-testtaker-xml/18.0',
+      '<Metadata/><Group id="ABI.DEVELOPMENT" label="Verona development">' + actors.map(({name}) =>
+        '<Login name="' + name + '" pw="' + password + '" mode="run-hot-return"><Booklet>' + booklet + '</Booklet></Login>'
+      ).join('') + '</Group>')});
 }
+
+const navigation = direction => '[data-cy="unit-navigation-' + direction + '"]';
+const position = (page, test, index) => page.waitForURL(new RegExp('/app/native-test/' + test + '/u/' + index + '(?:\\?|$)'));
+const playerFrame = (page, unit) => page.frameLocator('iframe.unitHost[title="' + unit.title + '"]');
+const responsePart = parts => JSON.parse(parts?.allResponses || '{}');
+
+async function playerReady(page, unit) {
+  const frame = playerFrame(page, unit);
+  await frame.getByText('Abschnitt 1: Text und einfache Eingabe', {exact: true}).waitFor();
+  await frame.locator('input:not([type])').first().waitFor();
+  return frame;
+}
+
+async function nativeUnit(base, own, unit) {
+  const path = '/test/' + own.id + '/unit/' + unit.id + '/alias/' + unit.alias;
+  const response = await readNativeSmokeResponse(base + path, {headers: {
+    AuthToken: own.token, 'X-Native-Unit-Protocol': '1'
+  }});
+  assert.equal(response.status, 200, 'Read the owned native unit ' + unit.alias);
+  const state = JSON.parse(response.text);
+  assert.equal(state.nativeClocks.version, 1);
+  assert.equal(state.definitionType, 'iqb-player-abi-3.3');
+  assert.equal(sha256(state.definition), fixture.definitionSha256);
+  return state;
+}
+
+function checkPreservedResponse(before, after) {
+  assert.deepEqual(after.dataParts, before.dataParts);
+  assert.equal(after.unitResponseType, before.unitResponseType);
+  for (const [kind, fields] of Object.entries(before.nativeClocks).filter(([key]) => key !== 'version')) {
+    for (const [field, clock] of Object.entries(fields)) {
+      assert.ok(after.nativeClocks[kind][field] >= clock, kind + '.' + field + ' capture clock cannot regress');
+    }
+  }
+}
+
+async function checkLayout(page, width) {
+  const controls = ['iframe.unitHost', '[data-cy="unit-screenheader"]', '.toolbar-header .menu-button',
+    navigation('forward'), navigation('backward')];
+  for (const selector of controls) await page.locator(selector).waitFor();
+  const geometry = await page.evaluate(selectors => ({
+    viewport: innerWidth, scrollWidth: document.documentElement.scrollWidth,
+    controls: selectors.map(selector => {
+      const {x, y, width, height, right} = document.querySelector(selector).getBoundingClientRect();
+      return {selector, x, y, width, height, right};
+    })
+  }), controls);
+  assert.equal(geometry.viewport, width);
+  assert.ok(geometry.scrollWidth <= width, 'Native player screen must fit horizontally.');
+  for (const control of geometry.controls) {
+    assert.ok(control.x >= -0.5 && control.right <= width + 0.5 && control.width > 0 && control.height > 0,
+      JSON.stringify(control));
+  }
+  return geometry;
+}
+
+await withOwnedNativeParticipantBrowser({scenario: 'native-verona-development', seed,
+  async run({browser, base, password, output}) {
+    const cases = [];
+    let passed = false;
+    try {
+      for (const {width, height, name, answer} of actors) {
+        const page = await browser.newPage({viewport: {width, height}, locale: 'de-DE'});
+        const errors = [], failedRequests = [];
+        let authenticated = false;
+        page.on('pageerror', error => errors.push(error.message));
+        page.on('console', message => {
+          if (message.type() === 'error') errors.push({message: message.text(), location: message.location()});
+        });
+        page.on('response', response => {
+          if (response.status() < 400) return;
+          const path = new URL(response.url()).pathname.replace(/^\/file\/[^/]+\//u, '/file/owned/');
+          const method = response.request().method(), status = response.status();
+          const loginEndpoint = method === 'PUT' && status === 400 && response.url() === base + '/session/login';
+          const request = loginEndpoint ? response.request().postDataJSON() : undefined;
+          const beforeLogin = !authenticated;
+          failedRequests.push((async () => {
+            const reason = loginEndpoint ? await response.text() : null;
+            let transition;
+            if (beforeLogin && request?.name === name) {
+              if (!request.password && reason === 'No Login for `' + name + '` with this password.') {
+                transition = 'password-prompt';
+              } else if (request.password === password &&
+                reason === 'Brute Force protection active. Challenge for this password must be solved to create a session') {
+                transition = 'proof-of-work';
+              }
+            }
+            return {status, method, path, reason, transition};
+          })().catch(() => ({status, method, path})));
+        });
+        try {
+          const loadedPlayer = nativeBrowserReply(page, 'GET', path => path.startsWith('/file/') &&
+            decodeURIComponent(path.split('/').at(-1)).toLowerCase() === fixture.playerSourcePath.toLowerCase(), 200);
+          const own = await launchOwnedNativeParticipant(page, base, name, password, booklet);
+          authenticated = true;
+          const [first, second] = units;
+          await position(page, own.id, 1);
+          let frame = await playerReady(page, first);
+          assert.equal(sha256(await (await loadedPlayer).body()), fixture.playerSha256);
+          assert.equal(await page.evaluate(() => typeof globalThis.ngDevMode === 'object' && globalThis.ngDevMode !== null),
+            true, 'The browser must execute the Angular development build.');
+          const geometry = await checkLayout(page, width);
+          const savedResponse = page.waitForResponse(response => {
+            const request = response.request();
+            if (request.method() !== 'PUT' || new URL(response.url()).pathname !== '/test/' + own.id + '/unit/' + first.alias + '/response') return false;
+            const answers = responsePart(request.postDataJSON().dataParts);
+            return answers.text_var1 === answer && answers.mc_var1 === '2';
+          });
+          void savedResponse.catch(() => {});
+          await frame.locator('input:not([type])').first().fill(answer);
+          const choice = frame.getByRole('radio', {name: 'Sekundar I', exact: true});
+          await choice.press('Space');
+          assert.equal(await choice.isChecked(), true);
+          const saved = await savedResponse;
+          assert.equal(saved.status(), 201);
+          assert.equal(await saved.request().headerValue('authtoken'), own.token);
+          const packet = saved.request().postDataJSON();
+          assert.equal(packet.originalUnitId, first.id);
+          // ABI 3.3 advertises a supported format and sends unitStateType.
+          // Both native Controllers consume unitStateDataType on Verona 2
+          // notifications and persist an empty type when that field is absent.
+          assert.equal(packet.responseType, '');
+          assert.ok(Number.isSafeInteger(packet.timeStamp) && packet.timeStamp > 0);
+          const stored = await nativeUnit(base, own, first);
+          assert.deepEqual(stored.dataParts, packet.dataParts);
+          assert.equal(stored.unitResponseType, packet.responseType);
+          assert.equal(stored.nativeClocks.partClocks.allResponses, packet.timeStamp);
+
+          const verifyAnswer = async () => {
+            await position(page, own.id, 1);
+            frame = await playerReady(page, first);
+            assert.equal(await frame.locator('input:not([type])').first().inputValue(), answer);
+            assert.equal(await frame.getByRole('radio', {name: 'Sekundar I', exact: true}).isChecked(), true);
+            checkPreservedResponse(stored, await nativeUnit(base, own, first));
+          };
+          await page.locator('.toolbar-header .menu-button').click();
+          await Promise.all([page.waitForEvent('load'), page.locator('[data-cy="reloadPage"]').click()]);
+          await verifyAnswer();
+          await page.reload();
+          await verifyAnswer();
+
+          await page.locator(navigation('forward')).click();
+          await position(page, own.id, 2);
+          const nextFrame = await playerReady(page, second);
+          assert.equal(await nextFrame.locator('input:not([type])').first().inputValue(), '');
+          assert.equal(responsePart((await nativeUnit(base, own, second)).dataParts).text_var1 || '', '');
+          await page.locator(navigation('backward')).click();
+          await verifyAnswer();
+
+          assert.equal(await page.getByRole('dialog', {name: /Fehler|Error/iu}).count(), 0);
+          const requests = await Promise.all(failedRequests);
+          assert.deepEqual(requests.map(request => request.transition), ['password-prompt', 'proof-of-work'],
+            JSON.stringify(requests));
+          // Both native login transitions use HTTP 400. Chromium reports those
+          // responses as resource errors, but any other failure remains fatal.
+          const loginNotices = errors.filter(error => error.location?.url === base + '/session/login' &&
+            error.message === 'Failed to load resource: the server responded with a status of 400 (Bad Request)');
+          assert.ok(loginNotices.length <= requests.length);
+          assert.deepEqual(errors.filter(error => !loginNotices.includes(error)), [], 'No Angular or ABI Player errors at ' + width + ' px.');
+          await page.screenshot({path: join(output, 'restored-' + width + '.png')});
+          cases.push({width, geometry, test: own.id, savedStatus: saved.status(), answer, responseType: packet.responseType,
+            verifiedNativeLoginTransitions: requests.map(request => request.transition),
+            storedClocks: stored.nativeClocks, sameOwnedTestAfterToolbarReloadBrowserReloadAndNavigation: true});
+          console.log('PASS native ABI Angular development lifecycle at ' + width + ' px');
+        } catch (error) {
+          await page.screenshot({path: join(output, 'failed-' + width + '.png')}).catch(() => {});
+          console.error('Development browser diagnostics at ' + width + ' px:', {errors, failedRequests: await Promise.all(failedRequests)});
+          throw error;
+        } finally {
+          await page.context().close();
+        }
+      }
+      passed = true;
+    } finally {
+      await writeFile(join(output, 'result.json'), JSON.stringify({passed, browser: browser.version(), indexSha256,
+        developmentBuild: root, playerSha256: fixture.playerSha256, definitionSha256: fixture.definitionSha256, cases}, null, 2) + '\n');
+    }
+  }
+});

@@ -37,6 +37,44 @@ function load(file){
 }
 const tokens=load('native-tokens.ts'),{NativeHttpClient}=load('native-http-client.ts'),{CommandService}=load('test-controller/services/command.service.ts');
 
+test('native pagehide preserves only the current saving Test polling disconnect notification', () => {
+  const file = resolve(root, 'test-controller/components/test-controller/test-controller.component.ts');
+  const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true);
+  const controller = source.statements.find(node => ts.isClassDeclaration(node) && node.name.text === 'TestControllerComponent');
+  const member = name => controller.members.find(node => node.name?.getText() === name);
+  assert.match(member('ngOnInit').getText(), /window\.addEventListener\('pagehide', this\.onPageHide, true\)/u);
+  assert.match(member('ngOnDestroy').getText(), /window\.removeEventListener\('pagehide', this\.onPageHide, true\)/u);
+  const body = ts.transpileModule('const listener = ' + member('onPageHide').initializer.getText(), {
+    compilerOptions: {target: ts.ScriptTarget.ES2022}
+  }).outputText;
+  const invoke = new Function('event', body + '\nlistener(event);');
+  const notified = [];
+  const owned = '9007199254740993';
+  let connection = 'polling';
+  const current = {
+    nativeHttp: {isCurrent: true}, ownedTestId: owned,
+    tcs: {testId: owned, testMode: {saveResponses: true}},
+    cmd: {connectionStatus$: {getValue: () => connection}},
+    bs: {notifyDyingTest: id => notified.push(id)}
+  };
+  invoke.call(current, {persisted: true});
+  current.nativeHttp.isCurrent = false;
+  invoke.call(current, {persisted: false});
+  current.nativeHttp.isCurrent = true;
+  current.tcs.testId = '9007199254740992';
+  invoke.call(current, {persisted: false});
+  current.tcs.testId = owned;
+  current.tcs.testMode.saveResponses = false;
+  invoke.call(current, {persisted: false});
+  current.tcs.testMode.saveResponses = true;
+  connection = 'ws-online';
+  invoke.call(current, {persisted: false});
+  assert.deepEqual(notified, []);
+  connection = 'polling';
+  invoke.call(current, {persisted: false});
+  assert.deepEqual(notified, [owned]);
+});
+
 test('only the exact Lottie 1.2.2 release resolves the download URL inside the opaque Player',async()=>{
  const {prepareNativePlayerHtml}=load('native-player-html.ts');
  const fixture=resolve(app,'test-fixtures/original-testcenter/players/iqb-player-lottie-1.2.2.html.br.base64');
