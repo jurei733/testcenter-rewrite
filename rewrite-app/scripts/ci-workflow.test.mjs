@@ -706,6 +706,8 @@ function extendsExplicitTestFiles(previous, current) {
 const nativeBrowserReplacements = new Map([
   ["UI_SMOKE_STOP_AFTER_STEP=study-monitor-participant-detail-review-response FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-participant-detail-review.sqlite node ./scripts/smoke-ui.mjs",
     ["node ./scripts/smoke-native-monitor-detail-review.mjs --participant-detail"]],
+  ["FIRST_SLICE_OPERATOR_AUTH_REQUIRED=true FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-auth.sqlite node ./scripts/smoke-ui.mjs",
+    ["node ./scripts/smoke-native-operator-auth.mjs"]],
   ["UI_SMOKE_STOP_AFTER_STEP=run-detail-select-review FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-run-detail-review.sqlite node ./scripts/smoke-ui.mjs",
     ["node ./scripts/smoke-native-monitor-detail-review.mjs --run-detail"]],
   ["UI_SMOKE_STOP_AFTER_STEP=study-monitor-unit-detail-review-response FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-unit-detail-review.sqlite node ./scripts/smoke-ui.mjs",
@@ -1025,11 +1027,14 @@ test("fast feedback is independent of the long matrix and full acceptance reject
   for (const id of Object.keys(workflow.jobs).filter(id => !["acceptance", "fast-feedback"].includes(id))) assert.ok(gate.needs.includes(id), id);
   assert.match(gate.steps[0].run, /result\.result !== "success"/);
 });
-test("Ops qualification is split into independent browser jobs without dropping its authenticated full flow", () => {
+test("Ops qualification keeps independent browser jobs and the scoped native authentication gate", () => {
   for (const name of ["original-xml-schema", "original-workspace-files", "deletion-confirmation", "delete-group-results", "admin-workspace-access", "admin-delete", "workspace-rename", "workspace-delete"]) {
     assert.equal(matrix.find(item => item.check === "ui-" + name)?.command, `npm run smoke:ui:${name}:built`);
   }
   assert.equal(matrix.find(item => item.check === "ui-ops").command, "npm run smoke:ui:operator-auth:built");
+  assert.equal(scripts["smoke:ui:operator-auth:built"], "node ./scripts/smoke-native-operator-auth.mjs");
+  assert.equal(scripts["smoke:ui:operator-auth:built"], scripts["smoke:ui:operator-auth:native:built"]);
+  assert.equal(scripts["smoke:ui:operator-auth"], "npm run build && npm run smoke:ui:operator-auth:built");
 });
 test('native Systemcheck reports retain their real browser journey in required workspace qualification',()=>{
  assert.equal(scripts['smoke:ui:original-workspace-files:built'],

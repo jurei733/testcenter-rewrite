@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
-import {access,mkdtemp,mkdir,writeFile} from 'node:fs/promises';
+import {access,mkdtemp,mkdir,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -25,6 +25,8 @@ const ro={tenantKey:rw.tenantKey,workspaceKey:'read-only-study',displayName:'Fre
 const foreign={tenantKey:'operator-auth-other',workspaceKey:rw.workspaceKey,displayName:'Studie im anderen Mandanten Ω'};
 const scopes=[rw,ro,foreign];
 const workspacePath=scope=>`/api/v1/tenants/${scope.tenantKey}/workspaces/${scope.workspaceKey}`;
+const scopedRole=(scope,role,accessMode)=>({role,tenantKey:scope.tenantKey,workspaceKey:scope.workspaceKey,
+ ...(accessMode?{accessMode}:{})});
 const nativePath=scope=>`/workspace/${scope.number}`;
 const filesRoute=scope=>`/app/admin/${scope.number}/files`;
 const currentSession='/api/v1/admin/auth/current-session';
@@ -93,7 +95,7 @@ async function assertRoleChoices(token,expected){
 }
 
 try{
- const api=pathToFileURL(resolve('apps/api/dist/apps/api/src/index.js')).href;
+ const api=pathToFileURL(resolve(frontendRoot,'apps/api/dist/apps/api/src/index.js')).href;
  const owner=new URL('./native-monitor-smoke-io.mjs',import.meta.url).href;
  server=spawn(process.execPath,['--input-type=module','-e',`
   import {createProductionApiServer} from ${JSON.stringify(api)};
@@ -117,7 +119,9 @@ try{
   await request('/api/v1/platform/tenants',{method:'POST',body:{tenantKey,displayName:tenantKey},status:201});
  }
  for(const scope of scopes){
-  await request(`/api/v1/tenants/${scope.tenantKey}/workspaces`,{method:'POST',body:{workspaceKey:scope.workspaceKey,displayName:scope.displayName},status:201});
+  const {workspace}=await json(`/api/v1/tenants/${scope.tenantKey}/workspaces`,{
+   method:'POST',body:{workspaceKey:scope.workspaceKey,displayName:scope.displayName},status:201});
+  scope.tenantId=workspace.tenantId;scope.workspaceId=workspace.workspaceId;
   await request(workspacePath(scope)+'/source-packages',{method:'POST',body:unitFile(scope),status:201});
  }
  const directory=await json('/workspaces',{native:true});
@@ -126,7 +130,7 @@ try{
   scope.number=String(matches[0].id);assert.match(scope.number,/^[1-9][0-9]*$/u);
  }
  const operator=await json('/api/v1/admin/users',{method:'POST',status:201,body:{username:operatorName,password:firstPassword,
-  roleAssignments:[[rw,'read_write'],[ro,'read_only']].map(([scope,accessMode])=>({role:'workspace_admin',tenantKey:scope.tenantKey,workspaceKey:scope.workspaceKey,accessMode}))}});
+  roleAssignments:[scopedRole(rw,'workspace_admin','read_write'),scopedRole(ro,'workspace_admin','read_only')]}});
  const initial=await signIn(operatorName,firstPassword);
  await request('/api/v1/admin/auth/password',{method:'POST',token:initial.sessionToken,body:{password}});
  await request(currentSession,{token:null,status:401});
@@ -173,8 +177,9 @@ try{
  assert.equal(identityB.adminUser.adminUserId,operator.adminUser.adminUserId);
  await starter(first).waitFor();await starter(second).waitFor();
  assert.equal(await first.locator('[data-cy="goto-superadmin-settings"]').count(),0);
- await first.goto(base+'/app/ops?ui=original',{waitUntil:'domcontentloaded'});
+ await first.goto(base+'/app/ops?ui=original&adminSection=users',{waitUntil:'domcontentloaded'});
  await starter(first).waitFor();assert.equal(new URL(first.url()).pathname,'/app/operator-start');
+ assert.equal(await first.locator('#originalSystemAdministration').count(),0);
  assert.equal(await card(first,foreign).count(),0);
  await deniedWorkspace(first,foreign);
  await request(nativePath(foreign)+'/files',{token:tokenA,native:true,status:404});
@@ -189,6 +194,50 @@ try{
  await request(nativePath(ro)+'/files',{method:'DELETE',token:tokenB,native:true,body:{},status:403});
  assert.deepEqual(await Promise.all([ro,foreign].map(scope=>json(workspacePath(scope)+'/source-packages'))),canaries);
  mark('real-scoped-browser-ro-rw-and-cross-tenant-boundaries');
+
+ const readerName='owned-pure-reader';
+ const readerIdentity=await json('/api/v1/admin/users',{method:'POST',status:201,body:{username:readerName,
+  password:firstPassword,roleAssignments:[scopedRole(ro,'workspace_admin','read_only')]}});
+ const readerInitial=await signIn(readerName,firstPassword);
+ await request('/api/v1/admin/auth/password',{method:'POST',token:readerInitial.sessionToken,body:{password}});
+ const reader=await fresh(1280);
+ page=reader;
+ const readerToken=await signInNativeAdmin(reader,base,readerName,password);
+ const readerState=await assertRoleChoices(readerToken,[[ro,'RO']]);
+ assert.equal(readerState.adminUser.adminUserId,readerIdentity.adminUser.adminUserId);
+ await starter(reader).waitFor();
+ assert.equal(await card(reader,rw).count(),0);
+ await openWorkspace(reader,ro,'RO');
+ for(const control of ['upload-files','upload-file-select','delete-files']){
+  assert.equal(await reader.locator('[data-cy="'+control+'"]').isDisabled(),true);
+ }
+ await request(nativePath(ro)+'/files',{token:readerToken,native:true});
+ assert.equal((await json('/api/v1/admin/users',{token:readerToken,status:403})).error,'admin_role_required');
+ assert.equal((await json('/api/v1/admin/auth/sessions',{token:readerToken,status:403})).error,'admin_role_required');
+ await request('/users',{token:readerToken,native:true,status:403});
+
+ const localName='owned-local-system-check';
+ const delegate=(scope,username,{token=tokenA,status=201}={})=>json('/api/v1/admin/users',{
+  method:'POST',token,status,
+  body:{username,password:firstPassword,roleAssignments:[scopedRole(scope,'system_check')]}});
+ const delegated=await delegate(rw,localName);
+ assert.equal(delegated.adminUser.username,localName);
+ assert.equal(delegated.adminUser.passwordChangeRequired,true);
+ assert.deepEqual(delegated.roleAssignments.map(role=>[role.role,role.tenantId,role.workspaceId]),[['system_check',rw.tenantId,rw.workspaceId]]);
+ for(const [scope,name] of [[ro,'denied-ro-system-check'],[foreign,'denied-cross-tenant-system-check']]){
+  assert.equal((await delegate(scope,name,{status:403})).error,'admin_delegation_scope_required');
+  assert.deepEqual((await json('/api/v1/admin/users?username='+name)).items,[]);
+ }
+ await request('/users',{token:tokenA,native:true,status:403});
+ await request('/user',{method:'PUT',token:tokenA,native:true,status:403,body:{n:'denied-native-root',p:firstPassword}});
+ assert.equal((await delegate(rw,'denied-reader-system-check',{token:readerToken,status:403})).error,'admin_role_required');
+ assert.deepEqual((await json('/api/v1/admin/users?username=denied-reader-system-check')).items,[]);
+ const scopedUsers=await json('/api/v1/admin/users',{token:tokenA});
+ assert.deepEqual(scopedUsers.items.map(item=>item.adminUser.username).sort(),[localName,operatorName].sort());
+ await reader.context().close();
+ page=first;
+ mark('pure-ro-and-local-delegation-preserve-native-system-authority');
+
 
  const matrixPath=nativePath(ro)+'/users';
  const matrix=await json(matrixPath,{token:browserRoot,native:true});
@@ -274,15 +323,19 @@ try{
  assert.deepEqual(errors,[]);
  await second.screenshot({path:join(artifacts,'signed-out.png')});
  mark('native-logout-cancel-and-confirm-isolate-other-valid-sessions');
- await writeFile(join(artifacts,'results.json'),JSON.stringify({verified:true,markers,roleScopes:scopes.map(scope=>({tenant:scope.tenantKey,workspace:scope.workspaceKey,number:scope.number})),
+ await writeFile(join(artifacts,'results.json'),JSON.stringify({verified:true,browserVersion:browser.version(),markers,roleScopes:scopes.map(scope=>({tenant:scope.tenantKey,workspace:scope.workspaceKey,number:scope.number})),
   singleRevocation:true,successfulBulkRevocations:batch.adminSessions.length,exactAuditEvents:audit.length,rootExclusionStatus:409,
   scopedCanonicalWriteDenial:refusal.error,logoutTransports:{browserCanonical:200,sourceNative:205},
-  preservedUnrelatedSessions:true,fullHistoricalGateReplaced:false},null,2));
+  preservedUnrelatedSessions:true,scopedOperatorAuthGateQualified:true,fullHistoricalGateReplaced:false},null,2));
 }catch(error){
  await page?.screenshot({path:join(failureArtifacts,'failure.png')}).catch(()=>{});
  await writeFile(join(failureArtifacts,'failure.json'),JSON.stringify({error:String(error),markers,url:page?.url(),pageErrors:errors},null,2)).catch(()=>{});
  throw error;
 }finally{
- await browser?.close();
- if(server)await stopNativeSmokeServer(server);
+ try{
+  await browser?.close();
+  if(server)await stopNativeSmokeServer(server);
+ }finally{
+  if(failureArtifacts!==scratch)await rm(scratch,{force:true,recursive:true});
+ }
 }
