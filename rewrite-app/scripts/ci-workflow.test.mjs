@@ -704,6 +704,8 @@ function extendsExplicitTestFiles(previous, current) {
   return Boolean(before && after && before.every(path => after.includes(path)));
 }
 const nativeBrowserReplacements = new Map([
+  ["UI_SMOKE_STOP_AFTER_STEP=activation-roster-warning-cards FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-activation-roster-warnings.sqlite node ./scripts/smoke-ui.mjs",
+    ["node ./scripts/smoke-native-activation-roster.mjs"]],
   ["UI_SMOKE_SKIP_OFFLINE_APP_SHELL=true UI_SMOKE_SKIP_WORKSPACE_RENAME=true UI_SMOKE_STOP_AFTER_STEP=content-prompt-read-model FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-content.sqlite node ./scripts/smoke-ui.mjs",
     ["node ./scripts/smoke-native-content.mjs"]],
   ["UI_SMOKE_STOP_AFTER_STEP=participant-entry-review-comments FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-participant-review.sqlite node ./scripts/smoke-ui.mjs",
