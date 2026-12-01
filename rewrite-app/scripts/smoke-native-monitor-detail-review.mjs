@@ -15,11 +15,13 @@ const mode = process.argv[2] ?? '--monitor-detail';
 const checkName = new Map([
   ['--monitor-detail', 'native-monitor-detail-review'],
   ['--workspace-reports', 'native-monitor-review-reports'],
-  ['--unit-detail', 'native-unit-detail-review']
+  ['--unit-detail', 'native-unit-detail-review'],
+  ['--run-detail', 'native-run-detail-review']
 ]).get(mode);
 assert.ok(checkName && process.argv.length <= 3);
 const reportMode = mode === '--workspace-reports';
 const unitMode = mode === '--unit-detail';
+const runMode = mode === '--run-detail';
 const runtime = resolve(process.env.UI_SMOKE_FRONTEND_ROOT || '.');
 await access(join(runtime, 'dist/apps/web/browser/index.html'));
 const require = createRequire(join(runtime, 'package.json'));
@@ -189,13 +191,18 @@ async function signIn(name) {
   return {page, identity: restored, token: identity.token};
 }
 
-async function openTest(actor) {
+async function openTest(actor, selectedBooklet = booklet, action = 'Starten') {
   const {page} = actor;
   assert.deepEqual(actor.identity.claims.test.map(claim => claim.id).sort(), [otherBooklet, booklet]);
-  await page.locator('[data-cy="booklet-' + booklet + '"]').getByRole('button', {name: 'Starten', exact: true}).click();
-  await page.waitForURL(/\/native-test\/[1-9][0-9]*(?:\/|$)/u);
-  const id = /\/native-test\/([1-9][0-9]*)/u.exec(new URL(page.url()).pathname)?.[1];
-  assert.ok(id);
+  const opened = observed(page, 'PUT', '/test');
+  await page.locator('[data-cy="booklet-' + selectedBooklet + '"]').getByRole('button', {name: action, exact: true}).click();
+  const response = await opened;
+  assert.equal(response.status(), 201);
+  assert.deepEqual(response.request().postDataJSON(), {bookletName: selectedBooklet});
+  assert.equal(await response.request().headerValue('authtoken'), actor.token);
+  const id = (await response.text()).trim();
+  assert.match(id, /^[1-9][0-9]*$/u);
+  await page.waitForURL(url => url.pathname.endsWith('/native-test/' + id + '/u/1'));
   const input = page.frameLocator('iframe').getByRole('textbox', {name: 'Eigene Antwort'});
   await input.waitFor();
   return {...actor, id, input};
@@ -216,13 +223,24 @@ async function openComments(page) {
   return panel;
 }
 
-async function leaveUnitComment(actor, path, message) {
+async function showCommentList(page) {
+  const panel = await openComments(page);
+  const list = panel.getByRole('heading', {name: 'Kommentarübersicht', exact: true});
+  if (!await list.isVisible()) await panel.locator('[data-cy=comment-toolbar-show-list]').click();
+  await list.waitFor();
+  return panel;
+}
+
+async function saveComment(actor, path, message, {wholeBooklet = false, category = 'content', priority = 1, reviewer} = {}) {
   const {page} = actor;
   const panel = await openComments(page);
-  await panel.locator('[data-cy=comment-diag-currentUnit] input').check();
+  await panel.locator('[data-cy=comment-toolbar-new-comment]').click();
+  const target = wholeBooklet ? 'currentBklt' : 'currentUnit';
+  await panel.locator('[data-cy=comment-diag-' + target + '] input').check();
+  if (reviewer !== undefined) await panel.locator('[data-cy=comment-diag-reviewer]').fill(reviewer);
   await panel.locator('[data-cy=comment-diag-comment]').fill(message);
-  await panel.locator('[data-cy=comment-diag-priority1] input').check();
-  await panel.locator('[data-cy=comment-diag-cat-content] input').check();
+  await panel.locator('[data-cy=comment-diag-priority' + priority + '] input').check();
+  await panel.locator('[data-cy=comment-diag-cat-' + category + '] input').check();
   const stored = observed(page, 'PUT', path + '/review');
   await panel.locator('[data-cy=comment-diag-submit]').click();
   const response = await stored;
@@ -230,11 +248,20 @@ async function leaveUnitComment(actor, path, message) {
   assert.equal(await response.request().headerValue('authtoken'), actor.token);
   const payload = response.request().postDataJSON();
   assert.deepEqual([payload.entry, payload.categories, payload.priority, payload.originalUnitId],
-    [message, 'content', 1, unit]);
-  const rows = JSON.parse(await nativeRequest('GET', path + '/reviews', 200, actor.token));
+    [message, category, priority, unit]);
+  if (reviewer !== undefined) assert.equal(payload.reviewer, reviewer);
+  const body = await nativeRequest('GET', path + '/reviews', 200, actor.token);
+  const rows = JSON.parse(body);
   assert.equal(rows.length, 1);
-  assert.deepEqual([rows[0].entry, rows[0].categories, rows[0].originalUnitId], [message, 'content', unit]);
+  const [record] = rows;
+  assert.deepEqual([record.entry, record.categories, record.priority], [message, category, priority]);
+  if (wholeBooklet) assert.equal(String(record.booklet_id), actor.id);
+  else assert.equal(record.originalUnitId, unit);
+  if (reviewer !== undefined) assert.equal(record.reviewer, reviewer);
   await panel.waitFor({state: 'detached'});
+  const id = /"id":([1-9][0-9]*)/u.exec(body)?.[1];
+  assert.ok(id);
+  return {id, record};
 }
 
 async function readUnitAnswer(actor, selectedUnit) {
@@ -280,7 +307,7 @@ async function exerciseDetail() {
   const foreignWorkspace = String(foreignStudy.identity.claims.studyMonitor[0].id);
   const foreignAggregate = JSON.parse(await nativeRequest('GET', '/workspace/' + foreignWorkspace + '/studyresults', 200, foreignStudy.token));
   assert.deepEqual(foreignAggregate.map(row => [row.groupName, row.groupLabel, row.bookletsStarted]), [[groupName, foreignGroupLabel, 1]]);
-  await leaveUnitComment(owner, selectedPath, 'Kommentar zur ausgewählten Aufgabe Ω');
+  await saveComment(owner, selectedPath, 'Kommentar zur ausgewählten Aufgabe Ω');
   assert.deepEqual(JSON.parse(await nativeRequest('GET', firstPath + '/reviews', 200, owner.token)), []);
   assert.deepEqual(JSON.parse(await nativeRequest('GET', ownerTest + '/reviews', 200, owner.token)), []);
   mark('selected-unit-comment-stays-separate-from-first-unit-and-booklet');
@@ -373,7 +400,7 @@ async function exerciseDetail() {
   });
   await review.input.fill('Reviewmodus speichert diese Antwort nicht');
   assert.equal(await review.input.evaluate(() => window.ownedTrustedInput), true);
-  await leaveUnitComment(review, '/test/' + review.id + '/unit/' + alias, 'Eigener Reviewmodus');
+  await saveComment(review, '/test/' + review.id + '/unit/' + alias, 'Eigener Reviewmodus');
   assert.deepEqual(reviewResponses, []);
   const reviewUnit = JSON.parse(await nativeRequest('GET', '/test/' + review.id + '/unit/' + unit + '/alias/' + alias, 200, review.token));
   assert.equal(reviewUnit.dataParts.answer, undefined);
@@ -403,10 +430,10 @@ async function exerciseWorkspaceReports() {
   const peerComment = 'Kommentar aus der nicht ausgewählten Gruppe';
   const selected = await openTest(await signIn('review-owner'));
   const selectedAnswer = await saveSelectedAnswer(selected, answer);
-  await leaveUnitComment(selected, selectedAnswer.selectedPath, selectedComment);
+  await saveComment(selected, selectedAnswer.selectedPath, selectedComment);
   const peer = await openTest(await signIn('review-report-peer'));
   const peerSaved = await saveSelectedAnswer(peer, peerAnswer);
-  await leaveUnitComment(peer, peerSaved.selectedPath, peerComment);
+  await saveComment(peer, peerSaved.selectedPath, peerComment);
   assert.notEqual(selected.id, peer.id);
   mark('distinct-live-trial-actors-save-answers-and-comments-in-two-groups');
 
@@ -561,11 +588,11 @@ async function exerciseUnitDetail() {
   await assertPlayer(unit, '');
   await page.frameLocator('iframe').getByLabel('Antwortformat').selectOption({value: firstResponseType});
   const first = await saveUnitAnswer(owner, unit, firstAnswer, firstResponseType);
-  await leaveUnitComment(owner, first.selectedPath, firstComment);
+  await saveComment(owner, first.selectedPath, firstComment);
   await nextTask(owner);
   await assertPlayer(alias, '');
   const selected = await saveUnitAnswer(owner, alias, answer, responseType);
-  await leaveUnitComment(owner, selected.selectedPath, selectedComment);
+  await saveComment(owner, selected.selectedPath, selectedComment);
   assert.deepEqual(await readUnitAnswer(owner, unit), first.retained);
   assert.deepEqual(await readUnitAnswer(owner, alias), selected.retained);
   mark('one-original-unit-keeps-two-distinct-native-alias-answers-types-and-comments');
@@ -574,10 +601,7 @@ async function exerciseUnitDetail() {
   // comments present while revisiting their aliases through the real Player.
   const showOwnList = async (target, present, absent) => {
     const reply = observed(page, 'GET', '/test/' + owner.id + '/unit/' + target + '/reviews');
-    const panel = await openComments(page);
-    const list = panel.getByRole('heading', {name: 'Kommentarübersicht', exact: true});
-    if (!await list.isVisible()) await panel.locator('[data-cy=comment-toolbar-show-list]').click();
-    await list.waitFor();
+    const panel = await showCommentList(page);
     const response = await reply;
     assert.equal(response.status(), 200);
     assert.equal(await response.request().headerValue('authtoken'), owner.token);
@@ -634,6 +658,127 @@ async function exerciseUnitDetail() {
   mark('monitor-status-does-not-expose-owner-unit-data-or-change-pending-peer-state');
 }
 
+async function exerciseRunDetail() {
+  const groupPath = '/monitor/group/' + encodeURIComponent(groupName) + '/test-sessions';
+  const monitor = await signIn('review-group');
+  const openedGroup = observed(monitor.page, 'GET', groupPath);
+  await monitor.page.getByRole('button', {name: 'Gruppen-Monitor Starten', exact: true}).click();
+  const snapshot = await openedGroup;
+  assert.equal(snapshot.status(), 200);
+  assert.equal(await snapshot.request().headerValue('authtoken'), monitor.token);
+  const assigned = (await snapshot.json()).filter(row => row.personLabel === 'review-owner');
+  assert.deepEqual(assigned.map(row => row.bookletName).sort(), [otherBooklet, booklet]);
+  assert.equal(new Set(assigned.map(row => String(row.personId))).size, 1);
+  assert.ok(assigned.every(row => row.testState.status === 'pending' && row.unitName === undefined));
+  const pending = assigned.find(row => row.bookletName === otherBooklet);
+
+  const owner = await signIn('review-owner');
+  const page = currentPage = owner.page;
+  const first = await openTest(owner);
+  assert.equal(first.id, String(assigned.find(row => row.bookletName === booklet).testId));
+  const firstAnswer = await saveUnitAnswer(first, unit, 'Antwort im ersten Testheft Ä', responseType);
+  const firstComment = {entry: 'Kommentar zum ersten Lauf Ä', reviewer: 'Erste Autorin Ä', priority: 1, category: 'content'};
+  const firstReview = await saveComment(first, '/test/' + first.id, firstComment.entry, {...firstComment, wholeBooklet: true});
+  const afterFirst = JSON.parse(await nativeRequest('GET', groupPath, 200, monitor.token));
+  assert.deepEqual(afterFirst.find(row => String(row.testId) === String(pending.testId)), pending);
+  await monitor.page.locator('tc-test-session[data-test-id="' + pending.testId + '"]').waitFor();
+  mark('starter-opens-the-chosen-test-and-leaves-the-other-booklet-pending');
+
+  const choose = async (target, action) => {
+    await page.goto(base + '/app/native-start/starter?ui=original', {waitUntil: 'domcontentloaded'});
+    return openTest(owner, target, action);
+  };
+  const requirePlayerAnswer = async (actor, value) => {
+    await actor.page.frameLocator('iframe').locator('input:enabled').waitFor();
+    assert.equal(await actor.input.inputValue(), value);
+    assert.equal(await actor.input.evaluate(() => window.ownedOpaqueLease), true);
+  };
+  const bookletList = async (actor, expected) => {
+    const requested = observed(page, 'GET', '/test/' + actor.id + '/reviews');
+    const panel = await showCommentList(page);
+    const response = await requested;
+    assert.equal(response.status(), 200);
+    assert.equal(await response.request().headerValue('authtoken'), owner.token);
+    const rows = await response.json();
+    assert.deepEqual(rows.map(row => row.entry), expected);
+    assert.equal(await panel.locator('[data-cy=comment-list-unit-comments]').count(), 0);
+    const entries = panel.locator('[data-cy=comment-list-booklet-comments]');
+    await page.waitForFunction(count =>
+      document.querySelectorAll('tc-review-panel [data-cy=comment-list-booklet-comments]').length === count, expected.length);
+    assert.deepEqual(await entries.allTextContents(), expected);
+    return panel;
+  };
+
+  const second = await choose(otherBooklet, 'Starten');
+  assert.equal(second.id, String(pending.testId));
+  assert.notEqual(first.id, second.id);
+  await requirePlayerAnswer(second, '');
+  const emptyList = await bookletList(second, []);
+  await emptyList.getByRole('button', {name: 'Schließen', exact: true}).click();
+  await emptyList.waitFor({state: 'detached'});
+  const secondAnswer = await saveUnitAnswer(second, unit, 'Antwort im zweiten Testheft Ω', responseType);
+  const secondComment = {entry: 'Kommentar zum zweiten Lauf Ω', reviewer: 'Zweiter Autor Ω', priority: 2, category: 'tech'};
+  const secondReview = await saveComment(second, '/test/' + second.id, secondComment.entry, {...secondComment, wholeBooklet: true});
+  assert.equal(firstReview.record.person_id, secondReview.record.person_id);
+  mark('the-second-native-test-keeps-an-independent-answer-and-booklet-comment-for-the-same-person');
+
+  const selectComment = async (actor, comment) => {
+    const panel = await bookletList(actor, [comment.entry]);
+    await panel.getByText(comment.entry, {exact: true}).click();
+    await panel.getByRole('heading', {name: 'Kommentar bearbeiten', exact: true}).waitFor();
+    assert.equal(await panel.locator('[data-cy=comment-diag-reviewer]').inputValue(), comment.reviewer);
+    assert.equal(await panel.locator('[data-cy=comment-diag-comment]').inputValue(), comment.entry);
+    assert.equal(await panel.locator('[data-cy=comment-diag-currentBklt] input').isChecked(), true);
+    assert.equal(await panel.locator('[data-cy=comment-diag-currentUnit] input').isDisabled(), true);
+    assert.equal(await panel.locator('[data-cy=comment-diag-priority' + comment.priority + '] input').isChecked(), true);
+    for (const category of ['tech', 'content', 'design']) {
+      assert.equal(await panel.locator('[data-cy=comment-diag-cat-' + category + '] input').isChecked(), category === comment.category);
+    }
+    return panel;
+  };
+
+  const resumedFirst = await choose(booklet, 'Weiter');
+  assert.equal(resumedFirst.id, first.id);
+  await requirePlayerAnswer(resumedFirst, firstAnswer.retained.dataParts.answer);
+  const firstEditor = await selectComment(resumedFirst, firstComment);
+  await page.screenshot({path: join(output, 'first-run-selected-comment.png')});
+  const editedText = 'Geänderter erster Kommentar Ä';
+  await firstEditor.locator('[data-cy=comment-diag-comment]').fill(editedText);
+  const patched = observed(page, 'PATCH', '/test/' + first.id + '/review/' + firstReview.id);
+  await firstEditor.locator('[data-cy=comment-diag-submit]').click();
+  const edited = await patched;
+  assert.equal(edited.status(), 200);
+  assert.equal(await edited.request().headerValue('authtoken'), owner.token);
+  const edit = edited.request().postDataJSON();
+  assert.deepEqual([edit.entry, edit.reviewer, edit.priority, edit.categories],
+    [editedText, firstComment.reviewer, firstComment.priority, firstComment.category]);
+  await firstEditor.waitFor({state: 'detached'});
+  mark('selecting-a-saved-run-comment-prefills-its-metadata-and-patches-only-that-exact-review');
+
+  const resumedSecond = await choose(otherBooklet, 'Weiter');
+  assert.equal(resumedSecond.id, second.id);
+  await requirePlayerAnswer(resumedSecond, secondAnswer.retained.dataParts.answer);
+  await selectComment(resumedSecond, secondComment);
+  await page.screenshot({path: join(output, 'second-run-unmodified-comment.png')});
+  const firstRecords = JSON.parse(await nativeRequest('GET', '/test/' + first.id + '/reviews', 200, owner.token));
+  const secondRecords = JSON.parse(await nativeRequest('GET', '/test/' + second.id + '/reviews', 200, owner.token));
+  assert.deepEqual(firstRecords.map(row => [String(row.id), row.entry]), [[firstReview.id, editedText]]);
+  assert.deepEqual(secondRecords, [secondReview.record]);
+  assert.deepEqual(await readUnitAnswer(first, unit), firstAnswer.retained);
+  assert.deepEqual(await readUnitAnswer(second, unit), secondAnswer.retained);
+
+  const otherParticipant = await signIn('review-commenter');
+  for (const outsider of [monitor, otherParticipant]) {
+    for (const actor of [first, second]) {
+      await nativeRequest('GET', '/test/' + actor.id + '/reviews', 403, outsider.token);
+      await nativeRequest('GET', '/test/' + actor.id + '/unit/' + unit, 403, outsider.token);
+    }
+  }
+  evidence.runSelection = {testNumbers: [first.id, second.id], booklets: [booklet, otherBooklet], sharedUnit: unit,
+    reviewNumbers: [firstReview.id, secondReview.id], pendingSnapshotPreserved: true};
+  mark('both-resumed-tests-preserve-their-own-response-and-unauthorized-actors-cannot-read-them');
+}
+
 try {
   await mkdir(output, {recursive: true});
   await seed();
@@ -665,6 +810,7 @@ try {
 
   if (reportMode) await exerciseWorkspaceReports();
   else if (unitMode) await exerciseUnitDetail();
+  else if (runMode) await exerciseRunDetail();
   else await exerciseDetail();
   assert.deepEqual(errors, []);
   requestGate.assertHealthy();
