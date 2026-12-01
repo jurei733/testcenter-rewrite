@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto';
+import {applyParticipantResourceCompatibility} from './participant-resource-compatibility.js';
 
 const bootstrapSha256 = '59d5c0d479f30f75a586df86fb76449ec96e68079cf352803c910fc86b1d8e2b';
 const gwtCacheSha256 = '440cd572322de7876a1a6eb4b140d3b47b5335e77f9afc72ec623098df6304a9';
@@ -11,6 +12,15 @@ const legacyDocument = 'function v(){if(t){return}var a=o.createElement(Q);a.id=
 export function originalResourceDelivery(path: string, bytes: Uint8Array, destination: unknown): {
   bytes: Uint8Array; varyByDestination?: true; adapter?: string;
 } {
+  const ibDocument = path.endsWith('/IB_SAMPLE_2025/runtimes/ib-runtime.9.9.0.html');
+  const ibScript = path.endsWith('/IB_SAMPLE_2025/runtimes/9.9.0/main.220e1b93.js');
+  if (ibDocument || ibScript) {
+    const raw = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const adapted = applyParticipantResourceCompatibility(ibDocument ? 'text/html' : 'text/javascript', raw);
+    if (adapted === raw) return {bytes};
+    if (destination !== (ibDocument ? 'iframe' : 'script')) return {bytes, varyByDestination: true};
+    return {bytes: adapted, varyByDestination: true, adapter: 'ib-opaque-parent-origin-v1'};
+  }
   const bootstrap = path.endsWith('/GeoGebra/HTML5/5.0/web3d/web3d.nocache.js');
   const cache = path.endsWith('/GeoGebra/HTML5/5.0/web3d/89EAAC7096ECFDF6F8E851E8D8B0340A.cache.js');
   if (!bootstrap && !cache) return {bytes};
