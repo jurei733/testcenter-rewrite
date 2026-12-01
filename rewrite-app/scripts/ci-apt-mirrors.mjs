@@ -20,6 +20,11 @@ const archiveProfiles = [
     'https://archive.ubuntu.com/ubuntu/',
     'https://security.ubuntu.com/ubuntu/',
     'http://us-west-2.ec2.archive.ubuntu.com/ubuntu/'
+  ],
+  [
+    'https://archive.ubuntu.com/ubuntu/',
+    'https://security.ubuntu.com/ubuntu/',
+    'http://us-east-1.ec2.archive.ubuntu.com/ubuntu/'
   ]
 ];
 

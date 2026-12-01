@@ -39,7 +39,7 @@ for (const [name, source] of [
   ['missing trailing slash', base.replace('/ubuntu/\t', '/ubuntu\t')],
   ['a duplicate entry', base.replace('security.ubuntu', 'archive.ubuntu')],
   ['an extra option', base.replace('priority:2', 'priority:2 weight:1')],
-  ['an unobserved cloud mirror', base + 'http://us-east-1.ec2.archive.ubuntu.com/ubuntu/\tpriority:1\n']
+  ['an unobserved cloud mirror', base + 'http://eu-west-1.ec2.archive.ubuntu.com/ubuntu/\tpriority:1\n']
 ]) test('APT preference rejects an altered HTTPS-only base profile with ' + name, () => {
   assert.throws(() => prefer(source), /Unexpected runner APT mirror profile/);
 });
@@ -58,7 +58,7 @@ test('the captured native AWS profile retains its exact three archives and deter
   assert.equal(prefer('# Actual AWS profile\r\n'+aws.replaceAll('\n','\r\n')),result);
 });
 for(const [name,source] of [
-  ['an unmeasured AWS region',aws.replace('us-east-2.','us-east-1.')],
+  ['an unmeasured AWS region',aws.replace('us-east-2.','eu-west-1.')],
   ['a lookalike cloud host',aws.replace('ec2.archive.ubuntu.com/','ec2.archive.ubuntu.com.foreign.invalid/')],
   ['credentials on an otherwise recognized host',aws.replace('http://us-east-2.','http://OWNED:OWNED_SECRET@us-east-2.')],
   ['a different cloud archive path',aws.replace('http://us-east-2.ec2.archive.ubuntu.com/ubuntu/','http://us-east-2.ec2.archive.ubuntu.com/other/')],
@@ -91,4 +91,17 @@ for(const [name,source] of [
   ['an extra source option',awsWest.replace('priority:1','priority:1 trusted:yes')]
 ]) test('the observed western AWS profile rejects '+name,()=>{
   assert.throws(()=>prefer(source),/Unexpected runner APT mirror profile/);
+});
+
+
+// Two ubuntu24/20261122.23.1 hosts reported these 152 bytes in run 46635678652.
+const awsEastOne=aws.replace('us-east-2.ec2.archive.ubuntu.com','us-east-1.ec2.archive.ubuntu.com');
+test('the additional observed AWS profile prefers the two official HTTPS archives',()=>{
+  assert.equal(Buffer.byteLength(awsEastOne),152);
+  assert.equal(createHash('sha256').update(awsEastOne).digest('hex'),'a2bb2df22268b8c38a7f8654324d15a598d4e20fac9f3ee733b68cae85c460cd');
+  const result=prefer(awsEastOne);
+  assert.equal(result,'https://archive.ubuntu.com/ubuntu/\tpriority:1\n'+
+    'https://security.ubuntu.com/ubuntu/\tpriority:2\nhttp://us-east-1.ec2.archive.ubuntu.com/ubuntu/\tpriority:3\n');
+  assert.equal(prefer(result),result);
+  assert.throws(()=>prefer(awsEastOne.replace('us-east-1.','eu-west-1.')),/Unexpected runner APT mirror profile/);
 });
