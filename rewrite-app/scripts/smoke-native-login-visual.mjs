@@ -167,7 +167,7 @@ const settings=(await native('GET',productionApiRoutes.system.getApplicationSett
    await page.waitForFunction(()=>document.getAnimations().every(a=>!Number.isFinite(a.effect?.getTiming().iterations)||a.playState==='finished'),{},{timeout:2000});
    if (verifyResponsiveLayout) {
     narrowLoginLayouts[side] = await readNarrowLoginLayout(page);
-    if (entry === 'participant') narrowLoginLayouts[side].footerVersion = await readLoginFooterVersion(page);
+    narrowLoginLayouts[side].footerVersion = await readLoginFooterVersion(page);
    }
    await writeFile(join(out,screen+'-'+side+'-scene.json'),JSON.stringify({scene,authenticated:loginState==='account',entryState:await page.evaluate(()=>{const field=document.querySelector('.login-section form input'),eye=document.querySelector('.mat-mdc-form-field-icon-suffix button');return {focusedInput:document.activeElement===field,inputType:field?.type,inputValueLength:field?.value.length,autofocus:field?.hasAttribute('autofocus'),visibilityPressed:eye?.getAttribute('aria-pressed')??null};}),text:await page.locator('body').innerText()},null,2));
    const inspectLayout=()=>page.evaluate(()=>{
@@ -253,7 +253,7 @@ const settings=(await native('GET',productionApiRoutes.system.getApplicationSett
      'The narrow welcome text must fit without horizontal clipping or scrolling');
    assert.equal(rewrite.headerBottom, source.headerBottom, 'The header must keep its original position');
    assert.equal(rewrite.footerTop, source.footerTop, 'The footer must keep its original position');
-   if (entry === 'participant') assert.ok(rewrite.footerVersion.visible, 'The entire version label must fit in the footer');
+   assert.ok(rewrite.footerVersion.visible, 'The entire version label must fit in the footer');
    assert.ok(Object.values(comparisons.mobile).every(({outsideExpectedRegions}) => outsideExpectedRegions === 0),
      'Narrow paint must match outside the responsive login and corrected short version');
  }
@@ -261,8 +261,7 @@ const settings=(await native('GET',productionApiRoutes.system.getApplicationSett
  await writeFile(join(out,'result.json'),JSON.stringify({
    success:true,
    exactParity:frames.every(frame=>frame.differingPixels===0),
-   mobileAcceptance:selfControl||loginState==='account'?'exact-viewport':
-     entry==='participant'?'readable-stacked-login-and-complete-version-with-exact-surrounding-paint':'readable-stacked-login-with-exact-shell',
+   mobileAcceptance:selfControl||loginState==='account'?'exact-viewport':'readable-stacked-login-and-complete-version-with-exact-surrounding-paint',
    browser:browser.version(), scene, nativeErrorInput, launchArgs:[],
    diagnosticOnly:process.env.GITHUB_ACTIONS!=='true', nativeLinuxMeasurement:process.env.GITHUB_ACTIONS==='true',
    candidate:{head:process.env.GITHUB_SHA,sourceHashes,dirty,
