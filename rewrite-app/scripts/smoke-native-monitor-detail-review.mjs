@@ -16,12 +16,14 @@ const checkName = new Map([
   ['--monitor-detail', 'native-monitor-detail-review'],
   ['--workspace-reports', 'native-monitor-review-reports'],
   ['--unit-detail', 'native-unit-detail-review'],
-  ['--run-detail', 'native-run-detail-review']
+  ['--run-detail', 'native-run-detail-review'],
+  ['--participant-detail', 'native-participant-detail-review']
 ]).get(mode);
 assert.ok(checkName && process.argv.length <= 3);
 const reportMode = mode === '--workspace-reports';
 const unitMode = mode === '--unit-detail';
 const runMode = mode === '--run-detail';
+const participantMode = mode === '--participant-detail';
 const runtime = resolve(process.env.UI_SMOKE_FRONTEND_ROOT || '.');
 await access(join(runtime, 'dist/apps/web/browser/index.html'));
 const require = createRequire(join(runtime, 'package.json'));
@@ -51,6 +53,12 @@ const alias = 'OWNED.SELECTED';
 const responseType = 'owned-monitor-review@1';
 const firstResponseType = 'owned-unit-detail-text@1';
 const pendingName = 'review-unit-pending';
+const participantNames = {
+  selected: 'review-owner-selected',
+  firstUnit: 'review-owner-other-unit',
+  unanswered: 'review-owner-unanswered',
+  otherPerson: 'review-other-participant'
+};
 const formatSelector = unitMode
   ? '<label>Antwortformat<select><option value="' + responseType + '">Standardformat</option>' +
     '<option value="' + firstResponseType + '">Textformat</option></select></label>'
@@ -123,12 +131,16 @@ async function seed() {
       await upload('unit.xml', xml('Unit', 'unit-xml/17.6', '<Metadata><Id>' + unit + '</Id>' +
         '<Label>Eigene Aufgabe</Label></Metadata><Definition player="owned-monitor-review-player@6.0.4">Aufgabe</Definition>'));
       await upload('booklet.xml', xml('Booklet', 'testcenter-booklet-xml/18.0', '<Metadata><Id>' + booklet + '</Id>' +
-        '<Label>Eigenes Review-Testheft</Label></Metadata><BookletConfig><Config key="unit_responses_buffer_time">250</Config></BookletConfig>' +
+        '<Label>Eigenes Review-Testheft</Label></Metadata><BookletConfig><Config key="unit_responses_buffer_time">250</Config>' +
+        (participantMode ? '<Config key="unit_state_buffer_time">250</Config>' : '') + '</BookletConfig>' +
         '<Units><Unit id="' + unit + '" label="Erste Aufgabe"/><Unit id="' + unit + '" alias="' + alias +
         '" label="Ausgewählte Aufgabe"/></Units>'));
       await upload('other-booklet.xml', xml('Booklet', 'testcenter-booklet-xml/18.0', '<Metadata><Id>' + otherBooklet + '</Id>' +
         '<Label>Anderes Testheft</Label></Metadata><Units><Unit id="' + unit + '" label="Andere Aufgabe"/></Units>'));
       if (unitMode && tenantKey === 'owned-review') roster.push([pendingName, 'run-trial']);
+      if (participantMode && tenantKey === 'owned-review') {
+        roster.push(...Object.values(participantNames).map(name => [name, 'run-trial']));
+      }
       const peerRoster = reportMode && tenantKey === 'owned-review'
         ? '<Group id="' + peerGroup + '" label="' + peerGroupLabel + '">' + loginXml('review-report-peer', 'run-trial') + '</Group>'
         : '';
@@ -782,6 +794,155 @@ async function exerciseRunDetail() {
   mark('both-resumed-tests-preserve-their-own-response-and-unauthorized-actors-cannot-read-them');
 }
 
+
+async function exerciseParticipantDetail() {
+  const {selected, firstUnit, unanswered, otherPerson} = participantNames;
+  const activate = async (name, selectedAlias) => {
+    const actor = await openTest(await signIn(name));
+    if (selectedAlias === alias) await nextTask(actor);
+    const label = selectedAlias === alias ? 'Ausgewählte Aufgabe' : 'Erste Aufgabe';
+    await actor.page.frameLocator('iframe[title="' + label + '"]').locator('input:enabled').waitFor();
+    return actor;
+  };
+  const saveAnsweredUnit = async (actor, unitAlias, responseText) => {
+    const path = '/test/' + actor.id + '/unit/' + unitAlias + '/state';
+    const progress = actor.page.waitForResponse(reply => reply.request().method() === 'PATCH' &&
+      new URL(reply.url()).pathname === path &&
+      reply.request().postDataJSON().newState.some(state => state.key === 'RESPONSE_PROGRESS' && state.content === 'complete'));
+    void progress.catch(() => {});
+    const answer = await saveUnitAnswer(actor, unitAlias, responseText, responseType);
+    const persistedProgress = await progress;
+    assert.equal(persistedProgress.status(), 200);
+    assert.equal(await persistedProgress.request().headerValue('authtoken'), actor.token);
+    return answer;
+  };
+  const target = await activate(selected, alias);
+  const targetText = 'Ausgewählte Teilnehmerantwort Ä';
+  const reviewText = 'Kommentar dieser Testperson Ω';
+  const saved = await saveAnsweredUnit(target, alias, targetText);
+  const review = await saveComment(target, saved.selectedPath, reviewText);
+  const withoutAnswer = await activate(unanswered, alias);
+  const onFirst = await activate(firstUnit, unit);
+  await saveAnsweredUnit(onFirst, unit, 'Antwort aus der ersten Aufgabe');
+  const differentParticipant = await activate(otherPerson, alias);
+  const differentAnswer = await saveAnsweredUnit(differentParticipant, alias, 'Antwort der anderen Person');
+  const foreign = await activate('review-foreign', alias);
+
+  const monitor = await signIn('review-group');
+  const page = currentPage = monitor.page;
+  await page.setViewportSize({width: 1440, height: 850});
+  const groupPath = '/monitor/group/' + encodeURIComponent(groupName) + '/test-sessions';
+  const requested = observed(page, 'GET', groupPath);
+  await page.getByRole('button', {name: 'Gruppen-Monitor Starten', exact: true}).click();
+  const response = await requested;
+  assert.equal(response.status(), 200);
+  assert.equal(await response.request().headerValue('authtoken'), monitor.token);
+  const roster = await response.json();
+  const started = [target, onFirst, withoutAnswer, differentParticipant];
+  const expectedUnits = [alias, unit, alias, alias];
+  const observedPeople = started.map((actor, index) => {
+    const row = roster.find(entry => String(entry.testId) === actor.id);
+    assert.ok(row);
+    assert.deepEqual([row.personLabel, row.groupName, row.bookletName, row.unitName, row.testState.CONTROLLER],
+      [actor.identity.loginName, groupName, booklet, expectedUnits[index], 'RUNNING']);
+    return row;
+  });
+  assert.equal(new Set(observedPeople.map(row => String(row.personId))).size, started.length);
+  assert.equal(observedPeople[0].unitState.RESPONSE_PROGRESS, 'complete');
+  assert.notEqual(observedPeople[2].unitState.RESPONSE_PROGRESS, 'complete');
+  assert.equal(observedPeople[3].unitState.RESPONSE_PROGRESS, 'complete');
+  assert.ok(roster.every(row => String(row.testId) !== foreign.id));
+  assert.doesNotMatch(JSON.stringify(roster), /Ausgewählte Teilnehmerantwort|Kommentar dieser Testperson|Antwort der anderen Person/u);
+  const pending = roster.find(row => row.personLabel === selected && row.bookletName === otherBooklet);
+  assert.deepEqual([pending?.testState.status, pending?.unitName], ['pending', undefined]);
+  assert.equal(String(pending.personId), String(observedPeople[0].personId));
+  mark('monitor-preserves-exact-person-test-group-booklet-unit-and-public-response-progress');
+
+  const rows = page.locator('tc-test-session[data-test-id]');
+  const row = id => rows.and(page.locator('[data-test-id="' + id + '"]'));
+  const requireVisibleIds = async ids => {
+    await page.waitForFunction(expected => JSON.stringify([...document.querySelectorAll('tc-test-session[data-test-id]')]
+      .map(element => element.getAttribute('data-test-id')).sort()) === JSON.stringify(expected), [...ids].sort());
+  };
+  await requireVisibleIds(roster.map(entry => String(entry.testId)));
+  const settings = () => page.locator('[data-cy=GM_setting_button]').click();
+  const showColumn = async flag => {
+    await settings();
+    await page.locator('[data-cy=GM_columns_button]').click();
+    await page.locator('[data-cy=GM_column_' + flag + '_button]').click();
+  };
+  await showColumn('group');
+  await showColumn('unit');
+  await page.locator('[data-cy=GM_search_button]').click();
+  const search = page.getByPlaceholder('Teilnehmer suchen');
+  await search.fill('review-owner');
+  await row(pending.testId).waitFor();
+  await row(differentParticipant.id).waitFor({state: 'detached'});
+
+  const addFilter = async (field, value, name, subValue) => {
+    await settings();
+    await page.locator('[data-cy=GM_filter_button]').click();
+    await page.locator('[data-cy=GM_add_filter_button]').click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByRole('switch', {name: 'Erweiterter Modus', exact: true}).click();
+    await dialog.locator('[data-cy=GM_filtersetting_field]').click();
+    await page.getByRole('option', {name: field, exact: true}).click();
+    await dialog.getByRole('switch', {name: /^nicht$/iu}).click();
+    const input = dialog.locator('[data-cy=comment-diag-value]');
+    await input.fill(value);
+    await input.press('Tab');
+    if (subValue) await dialog.locator('[data-cy=comment-diag-subValue]').fill(subValue);
+    await dialog.locator('[data-cy=comment-diag-name]').fill(name);
+    await dialog.locator('[data-cy=comment-diag-submit]').click();
+    await dialog.waitFor({state: 'detached'});
+  };
+  await addFilter('Detaillierter Teststatus', 'CONTROLLER', 'Laufende Tests', 'RUNNING');
+  await requireVisibleIds([target.id, onFirst.id, withoutAnswer.id]);
+  mark('native-participant-and-controller-filters-exclude-pending-and-other-participants');
+
+  await addFilter('Aufgaben-Id', alias, 'Ausgewählte Aufgabe');
+  await requireVisibleIds([target.id, withoutAnswer.id]);
+  const selectedRow = row(target.id);
+  const unansweredRow = row(withoutAnswer.id);
+  const complete = '.current-unit [data-mat-icon-name=done_all]';
+  await selectedRow.locator(complete).waitFor();
+  await unansweredRow.locator('.current-unit h2').waitFor();
+  assert.equal(await unansweredRow.locator(complete).count(), 0);
+  await selectedRow.locator(complete).hover();
+  await page.locator('.cdk-overlay-container').getByText('Fertig beantwortet', {exact: true}).waitFor();
+  await page.screenshot({path: join(output, 'selected-unit-two-participants.png')});
+  mark('native-unit-filter-distinguishes-answered-and-unanswered-people-on-the-same-unit');
+
+  if (!await search.isVisible()) await page.locator('[data-cy=GM_search_button]').click();
+  await search.fill(selected);
+  await requireVisibleIds([target.id]);
+  assert.equal((await selectedRow.locator('.user').innerText()).trim(), selected);
+  assert.equal((await selectedRow.locator('.group').innerText()).trim(), groupLabel);
+  assert.equal((await selectedRow.locator('.booklet').innerText()).trim(), 'Eigenes Review-Testheft');
+  assert.equal((await selectedRow.locator('.current-unit h2').innerText()).trim(), unit);
+  await selectedRow.locator('.current-unit h2').hover();
+  await page.locator('.cdk-overlay-container').getByText('Ausgewählte Aufgabe', {exact: true}).waitFor();
+  assert.equal(await selectedRow.getByRole('link').count(), 0);
+  assert.doesNotMatch(await selectedRow.innerText(), /Teilnehmerantwort|Kommentar dieser Testperson/u);
+  await page.screenshot({path: join(output, 'selected-participant-status.png')});
+
+  assert.deepEqual(await readUnitAnswer(target, alias), saved.retained);
+  assert.deepEqual(await readUnitAnswer(differentParticipant, alias), differentAnswer.retained);
+  assert.equal((await readUnitAnswer(withoutAnswer, alias)).dataParts.answer, undefined);
+  const record = JSON.parse(await nativeRequest('GET', saved.selectedPath + '/reviews', 200, target.token));
+  assert.deepEqual(record, [review.record]);
+  assert.deepEqual([String(review.record.person_id), String(review.record.test_id), review.record.unit_name],
+    [String(observedPeople[0].personId), target.id, alias]);
+  for (const actor of [monitor, withoutAnswer, foreign]) {
+    const denied = await nativeRequest('GET', '/test/' + target.id + '/unit/' + unit + '/alias/' + alias, 403, actor.token);
+    assert.doesNotMatch(denied, /Teilnehmerantwort/u);
+    await nativeRequest('GET', saved.selectedPath + '/reviews', 403, actor.token);
+  }
+  evidence.participantSelection = {login: selected, test: target.id, person: String(observedPeople[0].personId),
+    group: groupName, booklet, alias, unit, incompletePeerTest: withoutAnswer.id, foreignTest: foreign.id};
+  mark('filtered-person-owns-the-selected-answer-and-review-without-exposing-them-to-the-monitor');
+}
+
 try {
   await mkdir(output, {recursive: true});
   await seed();
@@ -814,6 +975,7 @@ try {
   if (reportMode) await exerciseWorkspaceReports();
   else if (unitMode) await exerciseUnitDetail();
   else if (runMode) await exerciseRunDetail();
+  else if (participantMode) await exerciseParticipantDetail();
   else await exerciseDetail();
   assert.deepEqual(errors, []);
   requestGate.assertHealthy();
