@@ -154,9 +154,13 @@ try {
       assert.ok(!JSON.stringify(persisted).includes("owned-password"));
       await name.fill('owned-modified-reset');
       const [popup]=await Promise.all([context.waitForEvent('page'),logo.click({modifiers:['ControlOrMeta']})]);
-      popup.on('pageerror',e=>errors.push(String(e)));await popup.waitForLoadState('networkidle');await page.waitForLoadState('networkidle');
-      await name.waitFor();const popupName=entryName(popup);await popupName.waitFor();
-      assert.equal(await name.inputValue(),"");assert.equal(await popupName.inputValue(),"");
+      popup.on('pageerror',e=>errors.push(String(e)));
+      for (const tab of [popup, page]) {
+        await tab.waitForURL(entry, { waitUntil: "domcontentloaded" });
+        const freshName = entryName(tab);
+        await freshName.waitFor();
+        assert.equal(await freshName.inputValue(), "");
+      }
       await popup.close();await context.close();console.log(`original_header_login=${theme}/${screen}:passed`);
       const adminContext = await browser.newContext({ viewport: {width, height}, locale: "de-DE" });
       const adminPage = await adminContext.newPage(); adminPage.on("pageerror", error => errors.push(String(error)));
@@ -171,8 +175,12 @@ try {
       await adminPage.locator("#adminUsername").fill("owned-modified-admin");
       const [adminPopup] = await Promise.all([adminContext.waitForEvent("page"), adminLogo.click({modifiers:["ControlOrMeta"]})]);
       adminPopup.on("pageerror", error => errors.push(String(error)));
-      await adminPopup.waitForLoadState("networkidle"); await adminPage.waitForLoadState("networkidle");
-      for (const tab of [adminPage, adminPopup]) { await entryName(tab).waitFor(); assert.equal(await entryName(tab).inputValue(), ""); }
+      for (const tab of [adminPopup, adminPage]) {
+        await tab.waitForURL(entry, { waitUntil: "domcontentloaded" });
+        const freshName = entryName(tab);
+        await freshName.waitFor();
+        assert.equal(await freshName.inputValue(), "");
+      }
       await adminContext.close(); console.log(`original_header_admin=${theme}/${screen}:passed`);
     }
   }
