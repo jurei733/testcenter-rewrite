@@ -10,21 +10,13 @@ import {waitForMaterialDialog} from './material-dialog-ready.mjs';
 import {checkOriginalAccountKeyboardFocus} from './original-account-keyboard-focus.mjs';
 import {stopNativeSmokeServer} from './native-monitor-smoke-io.mjs';
 import {createSmokeRouteFailureGate} from './smoke-route-failure-gate.mjs';
-const scratch=await mkdtemp(join(tmpdir(),'owned-original-files-'));
-const artifacts=process.env.UI_SMOKE_ARTIFACT_DIR?resolve(process.env.UI_SMOKE_ARTIFACT_DIR,'original-workspace-files'):await mkdtemp(join(tmpdir(),'original-workspace-files-results-'));
-await mkdir(artifacts,{recursive:true});console.log('owned_artifacts='+artifacts);
+
+const options=process.argv.slice(2);
+if(options.length>1||options.length===1&&options[0]!=='--postgres')throw Error('Usage: smoke-original-workspace-files.mjs [--postgres]');
+const postgresUrl=options.length?process.env.FIRST_SLICE_POSTGRES_URL:undefined;
+if(options.length&&!postgresUrl)throw Error('FIRST_SLICE_POSTGRES_URL is required for native Workspace Files in PostgreSQL mode.');
+
 const frontendRoot=resolve(process.env.UI_SMOKE_FRONTEND_ROOT||'.');
-const module=pathToFileURL(resolve('apps/api/dist/apps/api/src/index.js')).href;
-const ownership=new URL('./native-monitor-smoke-io.mjs',import.meta.url).href;
-const server=spawn(process.execPath,['--input-type=module','-e',`
- import{createProductionApiServer}from ${JSON.stringify(module)};
- import{bindNativeSmokeServerOwner}from ${JSON.stringify(ownership)};
- const server=await createProductionApiServer();bindNativeSmokeServerOwner(server);
- server.listen(0,'127.0.0.1',()=>process.send({port:server.address().port}));
-`],{cwd:frontendRoot,stdio:['ignore','ignore','inherit','ipc'],env:{...process.env,FIRST_SLICE_STORE:'sqlite',
- FIRST_SLICE_SQLITE_FILE:join(scratch,'owned.sqlite'),FIRST_SLICE_BOOTSTRAP_DEMO:'true',FIRST_SLICE_OPERATOR_AUTH_REQUIRED:'true',
- FIRST_SLICE_PROOF_OF_WORK_SCOPES:'',FIRST_SLICE_XML_SCHEMA_PROFILE:'original-19',FIRST_SLICE_XML_SCHEMA_DOWNLOAD:'false',
- FIRST_SLICE_XML_SCHEMA_CACHE:resolve(process.env.FIRST_SLICE_XML_SCHEMA_CACHE||'.data/original-xml-schemas')}});
 let browser,base,token,page;
 const api=async(path,body,method=body===undefined?'GET':'POST',status=200,credential=token)=>{
  const response=await fetch(base+path,{method,headers:{...(credential?{authorization:'Bearer '+credential}:{}),
@@ -116,7 +108,7 @@ async function upload(page,{workspace,browserToken},files,status=201) {
  return report;
 }
 
-try {
+async function checkNativeWorkspaceFiles(server, artifacts) {
  const port=await raceWithSmokeDeadline(new Promise((done,reject)=>{server.once('message',message=>done(message.port));server.once('error',reject);
   server.once('exit',()=>reject(Error('Owned native-files API exited before readiness.')));}),20000,()=>{throw Error('Owned native-files API did not start.');});
  base='http://127.0.0.1:'+port;token=(await api('/api/v1/admin/auth/sign-in',{username:'demo-admin',password:'demo-admin-password'})).sessionToken;
@@ -459,10 +451,43 @@ try {
    assert.deepEqual(mutations,[]);
    console.log('native_workspace_files_missing_bundle_recovery=passed');
  }finally{await missingContext.close();}
-}finally{
- try {await browser?.close();}
- finally {
-   try {await stopNativeSmokeServer(server);console.log('owned_native_files_api_stopped=true');}
-   finally {await rm(scratch,{recursive:true,force:true});}
+}
+
+async function runNativeWorkspaceFiles(scopedPostgresUrl) {
+ const scratch=await mkdtemp(join(tmpdir(),'owned-original-files-'));
+ let server;
+ try {
+  const artifacts=process.env.UI_SMOKE_ARTIFACT_DIR?resolve(process.env.UI_SMOKE_ARTIFACT_DIR,'original-workspace-files'):await mkdtemp(join(tmpdir(),'original-workspace-files-results-'));
+  await mkdir(artifacts,{recursive:true});console.log('owned_artifacts='+artifacts);
+  const module=pathToFileURL(resolve('apps/api/dist/apps/api/src/index.js')).href;
+  const ownership=new URL('./native-monitor-smoke-io.mjs',import.meta.url).href;
+  const storageEnvironment=scopedPostgresUrl
+   ?{FIRST_SLICE_STORE:'postgres',FIRST_SLICE_POSTGRES_URL:scopedPostgresUrl}
+   :{FIRST_SLICE_STORE:'sqlite',FIRST_SLICE_SQLITE_FILE:join(scratch,'owned.sqlite')};
+  server=spawn(process.execPath,['--input-type=module','-e',`
+   import{createProductionApiServer}from ${JSON.stringify(module)};
+   import{bindNativeSmokeServerOwner}from ${JSON.stringify(ownership)};
+   const server=await createProductionApiServer();bindNativeSmokeServerOwner(server);
+   server.listen(0,'127.0.0.1',()=>process.send({port:server.address().port}));
+  `],{cwd:frontendRoot,stdio:['ignore','ignore','inherit','ipc'],env:{...process.env,...storageEnvironment,
+   FIRST_SLICE_BOOTSTRAP_DEMO:'true',FIRST_SLICE_OPERATOR_AUTH_REQUIRED:'true',
+   FIRST_SLICE_PROOF_OF_WORK_SCOPES:'',FIRST_SLICE_XML_SCHEMA_PROFILE:'original-19',FIRST_SLICE_XML_SCHEMA_DOWNLOAD:'false',
+   FIRST_SLICE_XML_SCHEMA_CACHE:resolve(process.env.FIRST_SLICE_XML_SCHEMA_CACHE||'.data/original-xml-schemas')}});
+  await checkNativeWorkspaceFiles(server, artifacts);
+ } finally {
+  try {await browser?.close();}
+  finally {
+   try {
+    if(server){await stopNativeSmokeServer(server);console.log('owned_native_files_api_stopped=true');}
+   } finally {await rm(scratch,{recursive:true,force:true});}
+  }
  }
+}
+
+if(postgresUrl){
+ const {withPostgresTestScope}=await import('./postgres-test-scope.mjs');
+ await withPostgresTestScope(postgresUrl,runNativeWorkspaceFiles);
+ console.log('native_workspace_files_postgres_scope=cleaned');
+}else{
+ await runNativeWorkspaceFiles();
 }
