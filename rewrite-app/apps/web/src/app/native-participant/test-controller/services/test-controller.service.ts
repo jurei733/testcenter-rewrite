@@ -445,8 +445,8 @@ export class TestControllerService {
         unit.state.PRESENTATION_PROGRESS = value;
       }
 
-      if (stateKey === 'CURRENT_PAGE_ID') {
-        unit.state.CURRENT_PAGE_ID = value;
+      if (stateKey === 'CURRENT_PAGE_ID' || stateKey === 'CURRENT_PAGE_NR') {
+        unit.state[stateKey] = value;
       }
     };
 
