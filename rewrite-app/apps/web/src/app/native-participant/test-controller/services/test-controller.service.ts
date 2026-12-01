@@ -1477,10 +1477,9 @@ export class TestControllerService {
             content: ''
           })
         );
-        if (isLeaveConfirmed) {
-          await this.terminateConfirmedLeave();
-        }
-        return isLeaveConfirmed;
+        if (isLeaveConfirmed !== true) return false;
+        await this.terminateConfirmedLeave();
+        return true;
       }
     }
     return true;
