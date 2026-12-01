@@ -94,22 +94,22 @@ type PreviousError = Pick<DialogError, 'label' | 'description' | 'errorId' | 'de
             }
           </div>
         }
+        @if (error) {
+          <button mat-button type="button" aria-controls="native-run-bug-report"
+            [attr.aria-expanded]="!!reportText" (click)="toggleReport()">
+            {{reportText ? 'Fehlerbericht ausblenden' : 'Fehlerbericht anzeigen'}}
+          </button>
+          <section id="native-run-bug-report" aria-labelledby="native-run-bug-report-title" [hidden]="!reportText">
+            @if (reportText) {
+              <h3 id="native-run-bug-report-title">Bereinigter Fehlerbericht</h3>
+              <pre tabindex="0" aria-labelledby="native-run-bug-report-title">{{reportText}}</pre>
+              <button mat-button type="button" (click)="copyReport()">Kopieren</button>
+              <button mat-button type="button" (click)="downloadReport()">Herunterladen</button>
+              <p role="status">{{reportStatus}}</p>
+            }
+          </section>
+        }
       </mat-expansion-panel>
-      @if (error) {
-        <button mat-button type="button" aria-controls="native-run-bug-report"
-          [attr.aria-expanded]="!!reportText" (click)="toggleReport()">
-          {{reportText ? 'Fehlerbericht ausblenden' : 'Fehlerbericht anzeigen'}}
-        </button>
-        <section id="native-run-bug-report" aria-labelledby="native-run-bug-report-title" [hidden]="!reportText">
-          @if (reportText) {
-            <h3 id="native-run-bug-report-title">Bereinigter Fehlerbericht</h3>
-            <pre tabindex="0" aria-labelledby="native-run-bug-report-title">{{reportText}}</pre>
-            <button mat-button type="button" (click)="copyReport()">Kopieren</button>
-            <button mat-button type="button" (click)="downloadReport()">Herunterladen</button>
-            <p role="status">{{reportStatus}}</p>
-          }
-        </section>
-      }
     </mat-dialog-content>
     <mat-dialog-actions>
       <button mat-raised-button (click)="onClose()" data-cy="close">

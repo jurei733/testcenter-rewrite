@@ -367,6 +367,7 @@ try {
   const firstError = player.getByRole('button', {name: 'Trigger owned F11 error'});
   const replacementError = player.getByRole('button', {name: 'Trigger replacement F11 error'});
   const dialog = page.getByRole('dialog').filter({hasText: 'Fehler beim Abspielen der Aufgabe'});
+  const details = dialog.getByRole('button', {name: 'Fehlerdetails', exact: true});
   const toggle = dialog.getByRole('button', {name: 'Fehlerbericht anzeigen', exact: true});
   const region = dialog.getByRole('region', {name: 'Bereinigter Fehlerbericht'});
   const preview = region.locator('pre');
@@ -376,6 +377,9 @@ try {
     await dialog.waitFor();
     assert.equal(await page.getByRole('dialog').count(), 1);
     assert.equal(await page.locator('iframe').evaluate(frame => frame.inert), true);
+    await toggle.waitFor({state: 'hidden'});
+    await details.press('Enter');
+    await toggle.waitFor();
     assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
     await toggle.press('Enter');
     await preview.waitFor();
