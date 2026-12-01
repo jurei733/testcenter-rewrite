@@ -704,6 +704,8 @@ function extendsExplicitTestFiles(previous, current) {
   return Boolean(before && after && before.every(path => after.includes(path)));
 }
 const nativeBrowserReplacements = new Map([
+  ["UI_SMOKE_STOP_AFTER_STEP=attachment-manager FIRST_SLICE_OPERATOR_AUTH_REQUIRED=true FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-attachments.sqlite node ./scripts/smoke-ui.mjs",
+    ["node ./scripts/smoke-native-attachment-manager.mjs"]],
   ["UI_SMOKE_STOP_AFTER_STEP=workspace-delete UI_SMOKE_SKIP_OFFLINE_APP_SHELL=true FIRST_SLICE_OPERATOR_AUTH_REQUIRED=true FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-workspace-delete.sqlite node ./scripts/smoke-ui.mjs",
     ["node ./scripts/smoke-native-workspace-delete.mjs"]],
   ["UI_SMOKE_STOP_AFTER_STEP=generate-entry-links FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-json-roster.sqlite node ./scripts/smoke-ui.mjs",
@@ -720,6 +722,8 @@ const nativeBrowserReplacements = new Map([
     ["node ./scripts/smoke-native-open-run-sync.mjs"]],
   ["UI_SMOKE_STOP_AFTER_STEP=monitor-bulk-pause-resume FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-monitor-bulk.sqlite node ./scripts/smoke-ui.mjs",
     ["node ./scripts/smoke-native-monitor-bulk.mjs"]],
+  ["UI_SMOKE_STOP_AFTER_STEP=group-monitor-finish-all FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-monitor-finish-all.sqlite node ./scripts/smoke-ui.mjs",
+    ["node ./scripts/smoke-native-monitor-finish-all.mjs"]],
   ["UI_SMOKE_SKIP_OFFLINE_APP_SHELL=true UI_SMOKE_SKIP_WORKSPACE_RENAME=true UI_SMOKE_STOP_AFTER_STEP=content-prompt-read-model FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-content.sqlite node ./scripts/smoke-ui.mjs",
     ["node ./scripts/smoke-native-content.mjs"]],
   ["UI_SMOKE_STOP_AFTER_STEP=participant-entry-review-comments FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-participant-review.sqlite node ./scripts/smoke-ui.mjs",
