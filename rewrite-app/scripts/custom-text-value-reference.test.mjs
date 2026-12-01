@@ -311,9 +311,13 @@ function findWarning(node) {
 findWarning(playerMember);
 assert.ok(warningExpression);
 const actualTimerWarning = new Function("activeWarning", `return ${warningExpression};`);
-const participantTemplate = readFileSync(new URL("../apps/web/src/app/participant-view.component.ts", import.meta.url), "utf8");
-const fullscreenExpression = participantTemplate.match(/id="participantRouteFullscreenPromptTitle">\s*{{\s*(.*?)\s*}}/)[1];
-const actualFullscreenText = new Function("view", `return ${fullscreenExpression};`);
+const nativeController = new URL("../apps/web/src/app/native-participant/test-controller/components/test-controller/test-controller.component", import.meta.url);
+const controllerTemplate = readFileSync(new URL(nativeController.href + ".html"), "utf8");
+assert.match(controllerTemplate, /\{\{\s*fullscreenPromptText\$\s*\|\s*async\s*\}\}/u);
+const controllerSource = ts.createSourceFile("controller.ts", readFileSync(new URL(nativeController.href + ".ts"), "utf8"), ts.ScriptTarget.Latest, true);
+const controller = controllerSource.statements.find(node => ts.isClassDeclaration(node) && node.name?.text === "TestControllerComponent");
+const fullscreenField = controller.members.find(node => ts.isPropertyDeclaration(node) && node.name?.getText(controllerSource) === "fullscreenPromptText$");
+const actualFullscreenText = new Function(`return ${fullscreenField.initializer.getText(controllerSource)};`);
 for (const text of [undefined, "", " \t ", "  Own text  ", "%s / %s", "%%s", "0"]) {
   test(`actual timer warning keeps raw text and replaces only the first token: ${JSON.stringify(text)}`, async () => {
     const item = { scopes: [text === undefined ? {} : { value: text }] };
@@ -328,14 +332,14 @@ for (const text of [undefined, "", " \t ", "  Own text  ", "%s / %s", "%%s", "0"
   });
   test(`actual fullscreen prompt matches Original direct service read: ${JSON.stringify(text)}`, async () => {
     const item = { scopes: [text === undefined ? {} : { value: text }] };
-    const { actual, service } = directFixture(item, ["booklet_requestFullscreen"]);
+    const { service } = directFixture(item, ["booklet_requestFullscreen"]);
     let expected;
     const original = Object.assign(new directExports.OriginalComponent(), {
       cts: service, mainDataService: { isFullScreen: false },
       messageService: { showConfirmDialog: value => { expected = value.content; return of(false); } }
     });
     await original.requestFullScreen();
-    assert.equal(actualFullscreenText(actual), expected);
+    assert.equal(await firstValueFrom(actualFullscreenText.call({ cts: service })), expected);
   });
 }
 
@@ -383,14 +387,23 @@ const filterTemplate = reference.files.find(file => file.path.endsWith("add-filt
 assert.ok(filterTemplate.includes("('' | customtext : 'gm_col_' + target | async) || (target | customtext : 'gm_filter_target_' + target | async)"));
 assert.ok(filterTemplate.includes("type | customtext : 'gm_filter_type_' + type | async"));
 assert.ok(filterTemplate.includes("'Nicht' | customtext : 'gm_filter_not' | async"));
-const runtimeTemplate = readFileSync(new URL("../apps/web/src/app/runtime-view.component.ts", import.meta.url), "utf8");
-const negationExpression = runtimeTemplate.match(/{{\s*(view\.monitorText\("gm_filter_not"[^}]+)\s*}}/)[1].trim();
-const actualNegationToggle = new Function("view", `return ${negationExpression};`);
+const nativeMonitorRoot = new URL("../apps/web/src/app/native-monitor/", import.meta.url);
+const nativeFilterTemplate = readFileSync(new URL("group-monitor/components/add-filter-dialog/add-filter-dialog.component.html", nativeMonitorRoot), "utf8");
+const negationExpression = nativeFilterTemplate.match(/\{\{\s*(customtext\([^}]*'gm_filter_not'[^}]+)\s*\}\}/u)[1].trim();
+const actualNegationToggle = new Function("customtext", `return ${negationExpression};`);
+const nativePipeFile = "shared/pipes/customtext/customtext.pipe.ts";
+const { NativeMonitorText } = await import(moduleUrl(`
+export class NativeMonitorText {
+  constructor(private cts) {}
+  ${classMembers(nativePipeFile, readFileSync(new URL(nativePipeFile, nativeMonitorRoot), "utf8"), "CustomtextPipe", ["transform"])}
+}
+`));
 for (const item of cases) test(`actual negation toggle keeps its distinct Original template fallback: ${item.name}`, async () => {
   const scopes = item.scopes.map(scope => Object.hasOwn(scope, "value") ? { gm_filter_not: scope.value } : {});
-  const { service, actual } = monitorFixture(Object.assign({}, ...scopes), scopes);
+  const { service } = monitorFixture(Object.assign({}, ...scopes), scopes);
   const expected = await firstValueFrom(new exports.ReferencePipe(service).transform("Nicht", "gm_filter_not"));
-  assert.equal(actualNegationToggle(actual), expected);
+  const nativePipe = new NativeMonitorText(service);
+  assert.equal(actualNegationToggle(nativePipe.transform.bind(nativePipe)), expected);
 });
 const dropdownCases = [
   ["defaults", {}],

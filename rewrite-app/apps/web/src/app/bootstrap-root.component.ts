@@ -12,7 +12,7 @@ import {NativeErrorPresenterService,type NativeErrorPresenter} from './native-er
  styles:`:host{display:contents}.application-warning-banner,.offline-shell-banner{display:flex;gap:12px;align-items:center;padding:12px 24px;background:#fff4cf;color:#292a2c}`})
 export class BootstrapRootComponent {
  readonly settings=inject(ApplicationSettingsService);readonly nativeView=signal(false);readonly online=signal(navigator.onLine);
- readonly participantEntryView=signal(false);
+ readonly participantEntryView=signal(this.isParticipantEntryPath(location.pathname.replace(/^\/app(?=\/|$)/, '')));
  private readonly errors=inject(NativeErrorPresenterService);
  private readonly router=inject(Router);
  private readonly installation=inject(NativeSystemCheckInstallationService);
@@ -23,7 +23,15 @@ export class BootstrapRootComponent {
  private presentedInstallationProblem:unknown;
  private closeInstallationError:(()=>void)|undefined;
  private loadingNativeSettings=false;
- private readonly updateOnline=()=>this.online.set(navigator.onLine);
+ private readonly updateOnline=()=>{
+  const online=navigator.onLine;
+  if(online&&!this.online()&&this.participantEntryView()){
+   const problem=this.installation.problem();
+   if(problem instanceof TypeError)this.dismissedInstallationProblem=problem;
+   void this.installation.refresh().catch(()=>undefined);
+  }
+  this.online.set(online);
+ };
  private readonly dismissInstallationError=()=>{
   this.dismissedInstallationProblem=this.installation.problem();this.errorRevision++;
  };
@@ -33,13 +41,19 @@ export class BootstrapRootComponent {
    this.loadingNativeSettings=true;
    void this.settings.load().catch(()=>undefined).finally(()=>this.loadingNativeSettings=false);
   }
-  effect(()=>{const problem=this.installation.problem(),presenter=this.errors.presenter();if(problem&&problem!==this.dismissedInstallationProblem&&problem!==this.presentedInstallationProblem)untracked(()=>{void this.showInstallationError(problem,presenter);});});
+  effect(()=>{
+   const problem=this.installation.problem(),presenter=this.errors.presenter();
+   if(problem instanceof TypeError&&this.participantEntryView()&&!this.online())return;
+   if(problem&&problem!==this.dismissedInstallationProblem&&problem!==this.presentedInstallationProblem){
+    untracked(()=>{void this.showInstallationError(problem,presenter);});
+   }
+  });
   const update=()=>{
    const url=this.router.url.split('?',1)[0];
    const native=['/native-start','/native-test','/native-info','/group-monitor','/study-monitor','/attachment-manager','/check','/r/check-starter']
     .some(path=>url===path||url.startsWith(path+'/'));
    this.nativeView.set(native);
-   this.participantEntryView.set(url==='/native-start'||url.startsWith('/native-start/'));
+   this.participantEntryView.set(this.isParticipantEntryPath(url));
    if(native&&!this.settings.loaded()&&!this.loadingNativeSettings){
     this.loadingNativeSettings=true;
     void this.settings.load().catch(()=>undefined).finally(()=>this.loadingNativeSettings=false);
@@ -51,6 +65,9 @@ export class BootstrapRootComponent {
   // presentation whose lazy module has not arrived yet, without suppressing
   // a genuinely new request failure occurring after that navigation.
   window.addEventListener('popstate',this.dismissInstallationError);window.addEventListener('hashchange',this.dismissInstallationError);
+ }
+ private isParticipantEntryPath(path:string):boolean{
+  return path===''||path==='/'||path==='/native-start'||path.startsWith('/native-start/');
  }
  private async showInstallationError(error:unknown,presenter?:NativeErrorPresenter){
   const revision=++this.errorRevision;

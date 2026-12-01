@@ -120,11 +120,26 @@ try {
   assert.deepEqual(unavailable, [true, true], 'Native API requests stay offline rather than using a shell response.');
 
   reportSmokePhase('native-online-recovery');
+  const restoredInstallation = page.waitForResponse(response => {
+    const url = new URL(response.url());
+    return url.origin === base && url.pathname === '/sys-check-mode' && response.ok();
+  });
   await context.setOffline(false);
   await page.waitForFunction(() => navigator.onLine);
   await notice.waitFor({ state: 'hidden' });
+  await restoredInstallation;
   assert.equal(await page.evaluate(async () => (await fetch('/system/config', { cache: 'no-store' })).status), 200);
-  await pendingLogin(page);
+  try {
+    await pendingLogin(page);
+  } catch (error) {
+    console.error('Native login did not recover:', await page.evaluate(() => ({
+      path: location.pathname,
+      online: navigator.onLine,
+      dialog: document.querySelector('[role="dialog"]')?.textContent?.trim().slice(0, 1000),
+      status: document.querySelector('[role="status"]')?.textContent?.trim()
+    })));
+    throw error;
+  }
   console.log('native_offline_shell=retained-entry-routes,legacy-entry,protected-api,service-worker-shell,no-cached-api,online-recovery');
 } finally {
   try {
