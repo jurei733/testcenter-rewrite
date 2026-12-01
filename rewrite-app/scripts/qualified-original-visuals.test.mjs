@@ -38,6 +38,20 @@ test("the macOS paused-exit profile binds all Source cases without changing exit
   }
   assert.equal(createHash("sha256").update(JSON.stringify(cases)).digest("hex"), mac.referenceCasesSha256);
 });
+test("the macOS Player exit profile binds all pinned Source visual measurements", async () => {
+  const name = "original-player-exit";
+  const mac = await read("original-macos-arm64-player-exit");
+  assert.deepEqual(mac.source, source);
+  assert.deepEqual([mac.platform, mac.architecture, mac.nodeVersion, mac.browserVersion, mac.browserPackage, mac.browserMode],
+    ["darwin", "arm64", "22.23.4", "147.0.7727.15", "1.59.1", "headless"]);
+  for (const sha of [mac.provenance.sourceBuildManifestSha256, mac.provenance.capturedSourceSha256]) {
+    assert.match(sha, /^[a-f0-9]{64}$/);
+  }
+  const { measurements } = overlayOriginalVisuals(await read(name), profile.fixtures[name]);
+  assert.equal(Object.keys(measurements).length, 36);
+  assert.equal(Object.keys(measurements).length, mac.referenceMeasurementsCount);
+  assert.equal(createHash("sha256").update(JSON.stringify(measurements)).digest("hex"), mac.referenceMeasurementsSha256);
+});
 test("the macOS headless Systemcheck capture qualifies only the small-toolbar logo", async () => {
   const base = await read("original-system-check-welcome");
   const mac = await read("original-macos-arm64-system-check-welcome");

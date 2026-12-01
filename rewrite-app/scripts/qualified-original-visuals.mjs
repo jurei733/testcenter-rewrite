@@ -45,10 +45,11 @@ export async function loadOriginalVisualReference(name, {macParticipantLogin = f
   const macHeadless = macArmHeadless && !browserChannel;
   const macReviewToasts = macHeadless && name === "original-starter-review-toasts";
   const macPausedExit = macHeadless && name === "original-paused-exit";
+  const macPlayerExit = macHeadless && name === "original-player-exit";
   const macSystemCheck = macHeadless && name === "original-system-check-welcome";
   const macLoginNotices = macArmHeadless && macParticipantLogin && name === "original-login-notices" &&
     (!browserChannel || browserChannel === "chrome");
-  const macQualification = macReviewToasts || macPausedExit || macSystemCheck || macLoginNotices;
+  const macQualification = macReviewToasts || macPausedExit || macPlayerExit || macSystemCheck || macLoginNotices;
   if (process.platform !== "linux" && !macQualification) return base;
   const profile = await read("original-linux-chromium147");
   const source = await read("original-browser-source");
@@ -75,6 +76,12 @@ export async function loadOriginalVisualReference(name, {macParticipantLogin = f
     // All 44 independently measured cases match the existing visual values.
     assert.equal(Object.keys(reference.cases).length, qualification.referenceCaseCount);
     assert.equal(createHash("sha256").update(JSON.stringify(reference.cases)).digest("hex"), qualification.referenceCasesSha256);
+  }
+  if (macPlayerExit) {
+    assert.equal(process.versions.node, qualification.nodeVersion, "Unqualified Original Node version");
+    // All 36 independently measured cases match the existing visual values.
+    assert.equal(Object.keys(reference.measurements).length, qualification.referenceMeasurementsCount);
+    assert.equal(createHash("sha256").update(JSON.stringify(reference.measurements)).digest("hex"), qualification.referenceMeasurementsSha256);
   }
   if (macReviewToasts) {
     // Independent captures of all 18 macOS states matched these shared values.
