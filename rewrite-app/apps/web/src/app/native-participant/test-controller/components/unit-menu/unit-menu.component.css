@@ -38,18 +38,18 @@ h3 {
   width: 100%;
 }
 
-a {
+button {
   width: 100%;
   overflow: hidden;
   margin: 0.6em 0 0.6em;
   max-width: 32em;
 }
 
-a.current[disabled="true"] {
+button.current:disabled {
   color: black !important;
 }
 
-a:last-of-type {
+button:last-of-type {
   margin-bottom: 0;
 }
 
