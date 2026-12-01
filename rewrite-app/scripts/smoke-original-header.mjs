@@ -173,10 +173,14 @@ try {
       assert.equal(await entryName(adminPage).inputValue(), "");
       await adminPage.goto(`${baseUrl}/app/ops?ui=original`, {waitUntil:"networkidle"});
       await adminPage.locator("#adminUsername").fill("owned-modified-admin");
+      const adminDestination = new URL(await adminLogo.getAttribute("href"), baseUrl);
+      assert.equal(adminDestination.origin, baseUrl);
+      assert.equal(adminDestination.pathname, "/app/participant");
+      adminDestination.pathname = "/app/native-start/dispatch";
       const [adminPopup] = await Promise.all([adminContext.waitForEvent("page"), adminLogo.click({modifiers:["ControlOrMeta"]})]);
       adminPopup.on("pageerror", error => errors.push(String(error)));
       for (const tab of [adminPopup, adminPage]) {
-        await tab.waitForURL(entry, { waitUntil: "domcontentloaded" });
+        await tab.waitForURL(adminDestination.href, { waitUntil: "domcontentloaded" });
         const freshName = entryName(tab);
         await freshName.waitFor();
         assert.equal(await freshName.inputValue(), "");
