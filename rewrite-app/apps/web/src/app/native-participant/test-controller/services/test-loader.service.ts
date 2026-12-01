@@ -65,7 +65,7 @@ export class TestLoaderService extends BookletParserService<Unit, Testlet, Bookl
 
     this.tcs.state$.next('LOADING');
 
-    let testData = await this.bs.getTestData(this.tcs.testId).toPromise();
+    let testData = await this.bs.getTestData(this.tcs.testId, true).toPromise();
     if (!testData) {
       return Promise.reject(); // error is already thrown
     }

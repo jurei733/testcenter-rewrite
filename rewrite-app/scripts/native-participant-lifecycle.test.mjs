@@ -38,41 +38,52 @@ function load(file){
 const tokens=load('native-tokens.ts'),{NativeHttpClient}=load('native-http-client.ts'),{CommandService}=load('test-controller/services/command.service.ts');
 
 test('native pagehide preserves only the current saving Test polling disconnect notification', () => {
-  const file = resolve(root, 'test-controller/components/test-controller/test-controller.component.ts');
-  const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true);
-  const controller = source.statements.find(node => ts.isClassDeclaration(node) && node.name.text === 'TestControllerComponent');
-  const member = name => controller.members.find(node => node.name?.getText() === name);
-  assert.match(member('ngOnInit').getText(), /window\.addEventListener\('pagehide', this\.onPageHide, true\)/u);
-  assert.match(member('ngOnDestroy').getText(), /window\.removeEventListener\('pagehide', this\.onPageHide, true\)/u);
-  const body = ts.transpileModule('const listener = ' + member('onPageHide').initializer.getText(), {
-    compilerOptions: {target: ts.ScriptTarget.ES2022}
-  }).outputText;
-  const invoke = new Function('event', body + '\nlistener(event);');
-  const notified = [];
+  const memberFrom = (path, className) => {
+    const file = resolve(root, path);
+    const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true);
+    const controller = source.statements.find(node => ts.isClassDeclaration(node) && node.name.text === className);
+    return name => controller.members.find(node => node.name?.getText() === name);
+  };
+  const controller = memberFrom('test-controller/components/test-controller/test-controller.component.ts', 'TestControllerComponent');
+  const httpClient = memberFrom('native-http-client.ts', 'NativeHttpClient');
+  assert.match(controller('ngOnInit').getText(), /this\.nativeHttp\.onConnectionLoss\(this\.canReportConnectionLoss\)/u);
+  assert.match(controller('ngOnDestroy').getText(), /this\.unregisterConnectionLoss\?\.\(\)/u);
+  const invoke = node => new Function('event', ts.transpileModule(
+    'const listener = ' + node.initializer.getText() + ';', {compilerOptions: {target: ts.ScriptTarget.ES2022}}
+  ).outputText + '\nreturn listener(event);');
+  const eligible = invoke(controller('canReportConnectionLoss'));
+  const hide = invoke(httpClient('pageHide'));
+  const events = [];
   const owned = '9007199254740993';
   let connection = 'polling';
   const current = {
     nativeHttp: {isCurrent: true}, ownedTestId: owned,
     tcs: {testId: owned, testMode: {saveResponses: true}},
-    cmd: {connectionStatus$: {getValue: () => connection}},
-    bs: {notifyDyingTest: id => notified.push(id)}
+    cmd: {connectionStatus$: {getValue: () => connection}}
   };
-  invoke.call(current, {persisted: true});
+  const client = {
+    shouldNotifyConnectionLoss: () => eligible.call(current),
+    notifyConnectionLost: () => events.push('notify'),
+    retire: () => events.push('retire')
+  };
+  hide.call(client, {persisted: true});
+  assert.deepEqual(events, []);
   current.nativeHttp.isCurrent = false;
-  invoke.call(current, {persisted: false});
+  hide.call(client, {persisted: false});
   current.nativeHttp.isCurrent = true;
   current.tcs.testId = '9007199254740992';
-  invoke.call(current, {persisted: false});
+  hide.call(client, {persisted: false});
   current.tcs.testId = owned;
   current.tcs.testMode.saveResponses = false;
-  invoke.call(current, {persisted: false});
+  hide.call(client, {persisted: false});
   current.tcs.testMode.saveResponses = true;
   connection = 'ws-online';
-  invoke.call(current, {persisted: false});
-  assert.deepEqual(notified, []);
+  hide.call(client, {persisted: false});
+  assert.deepEqual(events, ['retire', 'retire', 'retire', 'retire']);
+  events.length = 0;
   connection = 'polling';
-  invoke.call(current, {persisted: false});
-  assert.deepEqual(notified, [owned]);
+  hide.call(client, {persisted: false});
+  assert.deepEqual(events, ['notify', 'retire']);
 });
 
 test('only the exact Lottie 1.2.2 release resolves the download URL inside the opaque Player',async()=>{

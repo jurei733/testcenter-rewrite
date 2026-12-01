@@ -4163,6 +4163,12 @@ const createRepositoryFromPool = (pool: Pool): FirstSliceRepository => {
         // Parent first, matching assignment reservation and parent deletion.
         const participantSession = mapParticipantSession((await client.query(
           "SELECT * FROM participant_sessions WHERE participant_session_id = $1 FOR UPDATE", [input.participantSessionId])).rows[0]);
+        if (input.requiredAccessTokenHash !== undefined && !(await client.query(
+          "SELECT 1 FROM participant_access_credentials WHERE participant_session_id = $1 AND token_hash = $2 FOR SHARE",
+          [input.participantSessionId, input.requiredAccessTokenHash])).rowCount) {
+          await client.query("ROLLBACK");
+          return null;
+        }
         const testRun = mapTestRun((await client.query(`SELECT ${testRunProjection} FROM test_runs WHERE test_run_id = $1 FOR UPDATE`, [input.testRunId])).rows[0]);
         const testRuns = (await client.query(`SELECT ${testRunProjection} FROM test_runs WHERE participant_session_id = $1`, [input.participantSessionId]))
           .rows.map(mapTestRun).filter((run): run is TestRun => run !== null);

@@ -4299,6 +4299,12 @@ export const createSqliteFirstSliceStorage = (
     async mutateParticipantRun(input, transform) {
       database.exec("BEGIN IMMEDIATE");
       try {
+        if (input.requiredAccessTokenHash !== undefined && !database.prepare(
+          "SELECT 1 FROM participant_access_credentials WHERE participant_session_id = ? AND token_hash = ?")
+          .get(input.participantSessionId, input.requiredAccessTokenHash)) {
+          database.exec("ROLLBACK");
+          return null;
+        }
         const testRun = mapTestRun(database.prepare("SELECT * FROM test_runs WHERE test_run_id = ?")
           .get(input.testRunId) as Record<string, unknown> | undefined);
         const participantSession = mapParticipantSession(database.prepare("SELECT * FROM participant_sessions WHERE participant_session_id = ?")

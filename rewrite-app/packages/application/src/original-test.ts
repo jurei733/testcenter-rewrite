@@ -9,7 +9,7 @@ import {encodeOriginalReportJson} from './original-workspace-report-wire.js';
 import {readOriginalTestLockFields,parseOriginalTestLockLog,parseOriginalTestLogEntries} from './original-test-log-json.js';
 import {hashOriginalSessionToken} from './original-session-token.js';
 import type {OriginalBookletFiles} from './original-test-files.js';
-import {parseOriginalNativeTestNumber,readOriginalTestPerson,resolveOriginalOwnedTest,resolveOriginalOwnedTestScope} from './original-test-access.js';
+import {assertOriginalTestUnlocked as unlocked,findOriginalTestRosterEntry,hashOriginalNativeConnectionPage,parseOriginalNativeTestNumber,readOriginalTestPerson,resolveOriginalOwnedTest,resolveOriginalOwnedTestScope} from './original-test-access.js';
 import {defaultParticipantExecutionMode,participantExecutionModeDefinitions,type OriginalNativeTestletTimer,type ParticipantExecutionMode} from '@testcenter-rewrite-app/domain';
 import {originalTestDelivery,prepareOriginalNativeDelivery} from './original-native-delivery.js';
 import type {OriginalNativeStateWriteBase, OriginalNativeStateWriteResult} from '@testcenter-rewrite-app/domain';
@@ -29,7 +29,7 @@ function orderedName(input:string):{name:string;fileId:string;states:Map<string,
   return {fileId, name: fileId + (states.size ? '#' + [...states].map(([key, value]) => `${key}:${value}`).join(';') : ''), states};
 }
 export function parseOriginalTestName(input:string):{name:string;fileId:string;states:Record<string,string>}{const parsed=orderedName(input);return{...parsed,states:Object.fromEntries(parsed.states)};}
-export type OriginalTestRead=OriginalBookletFiles&{mode:ParticipantExecutionMode|NonNullable<ParticipantSession['originalOperationalMode']>;laststate:Record<string,unknown>;firstStart:boolean;workspaceId:string;presetBookletStates:Map<string,string>;nativeStateBase?:OriginalNativeStateWriteBase;nativeResumePending?:true;nativeGotoPending?:{unitAlias:string;minutes?:number}};
+export type OriginalTestRead=OriginalBookletFiles&{mode:ParticipantExecutionMode|NonNullable<ParticipantSession['originalOperationalMode']>;laststate:Record<string,unknown>;firstStart:boolean;workspaceId:string;presetBookletStates:Map<string,string>;nativeStateBase?:OriginalNativeStateWriteBase;nativeResumePending?:true;nativeGotoPending?:{unitAlias:string;minutes?:number};nativeConnectionPage?:string};
 export function formatOriginalTestReadJson(value:OriginalTestRead):string{
  const resources=Object.entries(value.resources);
  const resourceJson=originalPhpMap(resources);
@@ -42,7 +42,7 @@ export type OriginalTestPort = {
   putLog(input:{token:string;testNumber:string;body:unknown;deliveryId?:unknown}):Promise<void>;
   patchLock(input:{token:string;testNumber:string;body:unknown}):Promise<void>;
   create(input: {token: string; bookletName: string}): Promise<string>;
-  read(input:{token:string;testNumber:string;nativeStateProtocol?:unknown}):Promise<OriginalTestRead>;
+  read(input:{token:string;testNumber:string;nativeStateProtocol?:unknown;nativeConnectionPage?:unknown}):Promise<OriginalTestRead>;
   enterTimer(input:{token:string;testNumber:string;body:unknown}):Promise<{
     testletKey:string;status:OriginalNativeTestletTimer['status'];startedAt:string;expiresAt:string|null;remainingMilliseconds:number;
     displayCeilingSeconds?:number;
@@ -119,7 +119,6 @@ export function createOriginalTestPort(input: {
   const number=parseOriginalNativeTestNumber;
   const forbidden=(raw:string)=>new FirstSliceError(403,'original_test_forbidden',`Access to test ${raw} is not provided.`);
   const owned=(token:string,raw:string)=>resolveOriginalOwnedTest(input,token,raw);
-  const unlocked=(run:TestRun,testNumber:string)=>{if(run.locked)throw new FirstSliceError(423,'original_test_locked',`Test #${testNumber} \`${run.originalResultState?.bookletLabel??''}\` is locked.`);};
   const savedState=(run:TestRun)=>{if(run.originalTestState!==undefined){assertOriginalTestState(run.originalTestState);return structuredClone(run.originalTestState);}if(run.originalResultState?.hasTestState===false)return{};throw new FirstSliceError(409,'original_test_state_unknown','The historical saved Test state is unavailable.');};
   return {
     async enterTimer({token,testNumber:raw,body}){
@@ -311,21 +310,29 @@ export function createOriginalTestPort(input: {
         ...(action==='enter'&&timer.status==='running'&&timer.displayCeilingSeconds!==undefined
           ?{displayCeilingSeconds:timer.displayCeilingSeconds}:{})};
     },
-    async read({token,testNumber:raw,nativeStateProtocol}){
+    async read({token,testNumber:raw,nativeStateProtocol,nativeConnectionPage}){
       const{person,run,testNumber}=await owned(token,raw);unlocked(run,testNumber);
       if(nativeStateProtocol!==undefined&&nativeStateProtocol!=='1')throw new FirstSliceError(400,'original_state_protocol_invalid','Invalid native Test-state protocol.');
+      if(nativeConnectionPage!==undefined&&(nativeConnectionPage!=='1'||nativeStateProtocol!=='1'))
+        throw new FirstSliceError(400,'original_connection_page_invalid','Invalid native participant page request.');
       const identity=run.originalResultState;if(typeof identity?.bookletName!=='string'||identity.lastOpenedAt===undefined)throw unavailable();savedState(run);
-      const entry=(await input.repository.listParticipantRosterEntriesByWorkspace(person.tenantId,person.workspaceId)).find(row=>row.originalLoginIdentity===true&&row.loginKey===person.originalLoginKey);if(!entry&&person.originalOperationalMode===undefined)throw new FirstSliceError(410,'original_login_gone','The Original login is no longer available.');
+      const entry=await findOriginalTestRosterEntry(input.repository,person);
+      if(!entry&&person.originalOperationalMode===undefined)throw new FirstSliceError(410,'original_login_gone','The Original login is no longer available.');
+      const mode=entry?.executionMode??defaultParticipantExecutionMode;
+      const pageId=nativeConnectionPage==='1'&&!person.originalOperationalMode&&participantExecutionModeDefinitions[mode].saveResponses
+        ? randomUUID() : undefined;
       const workspaceId=await input.repository.getOrCreateOriginalWorkspaceNumber(person),fileId=orderedName(identity.bookletName).fileId;
       let files:OriginalBookletFiles;try{files=await input.readBooklet(person,fileId);}catch(error){if(error instanceof FirstSliceError&&error.statusCode===404)throw new FirstSliceError(404,'original_booklet_unavailable',`No Booklet with id \`${fileId}\` found on workspace \`${workspaceId}\`!`);throw error;}
       let firstStart=false;
-      const result=await input.repository.mutateParticipantRun(run,context=>{unlocked(context.testRun,testNumber);savedState(context.testRun);
+      const scope=pageId?{...run,requiredAccessTokenHash:hashOriginalSessionToken(token)}:run;
+      const result=await input.repository.mutateParticipantRun(scope,context=>{unlocked(context.testRun,testNumber);savedState(context.testRun);
         if(context.testRun.originalResultState?.lastOpenedAt===undefined)throw unavailable();firstStart=context.testRun.originalResultState.lastOpenedAt===null;
         const initialize=nativeStateProtocol==='1'&&!context.testRun.originalResultState.nativeWriteGuard;
-        if(!firstStart&&!initialize)return null;
+        if(!firstStart&&!initialize&&!pageId)return null;
         const timestamp=firstStart?input.now():undefined;
         return{testRun:timestamp?{...context.testRun,updatedAt:timestamp}:context.testRun,testLogs:[],activityEvents:[],
-          ...(timestamp?{originalResultOpenedAt:timestamp}:{}),...(initialize?{initializeOriginalNativeWriteGuard:true as const}:{})};});
+          ...(timestamp?{originalResultOpenedAt:timestamp}:{}),...(initialize?{initializeOriginalNativeWriteGuard:true as const}:{}),
+          ...(pageId?{originalNativeConnectionPageHash:hashOriginalNativeConnectionPage(token,pageId)}:{})};});
       if(!result)throw forbidden(raw);
       const evidence=result.testRun.originalResultState,guard=evidence?.nativeWriteGuard;
       const laststate=savedState(result.testRun),control=evidence?.nativeTimerControl;
@@ -341,7 +348,8 @@ export function createOriginalTestPort(input: {
         (laststate.CONTROLLER==='PAUSED'&&recovery.controllerRevision===(guard.fields.CONTROLLER??0)||
          laststate.CONTROLLER==='RUNNING'&&!sameAlias)
         ? {unitAlias:recovery.unitAlias,...(recovery.minutes===undefined?{}:{minutes:recovery.minutes})} : undefined;
-      return{...files,workspaceId,mode:person.originalOperationalMode??entry?.executionMode??defaultParticipantExecutionMode,laststate,firstStart,presetBookletStates:orderedName(identity.bookletName).states,
+      return{...files,workspaceId,mode:person.originalOperationalMode??mode,laststate,firstStart,presetBookletStates:orderedName(identity.bookletName).states,
+        ...(pageId?{nativeConnectionPage:pageId}:{}),
         ...(nativeStateProtocol==='1'&&guard?{nativeStateBase:{version:1 as const,revision:guard.revision,controlEpoch:guard.controlEpoch}}:{}),
         ...(nativeResumePending?{nativeResumePending:true as const}:{}),...(nativeGotoPending?{nativeGotoPending}:{})};
     },

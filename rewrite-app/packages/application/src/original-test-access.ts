@@ -1,6 +1,20 @@
 import type {FirstSliceRepository} from './index.js';
+import type {ParticipantSession,TestRun} from '@testcenter-rewrite-app/domain';
 import type {OriginalAuthenticationPort} from './original-authentication.js';
 import {FirstSliceError} from './first-slice-error.js';
+import {hashOriginalSessionToken} from './original-session-token.js';
+
+export const hashOriginalNativeConnectionPage = (token: string, pageId: string): string =>
+  hashOriginalSessionToken('native-connection-page\0'+token+'\0'+pageId);
+
+export function assertOriginalTestUnlocked(run: TestRun, testNumber: string): void {
+  if (run.locked) throw new FirstSliceError(423, 'original_test_locked',
+    `Test #${testNumber} \`${run.originalResultState?.bookletLabel ?? ''}\` is locked.`);
+}
+export async function findOriginalTestRosterEntry(repository: FirstSliceRepository, person: ParticipantSession) {
+  const entries = await repository.listParticipantRosterEntriesByWorkspace(person.tenantId, person.workspaceId);
+  return entries.find(row => row.originalLoginIdentity === true && row.loginKey === person.originalLoginKey);
+}
 export function parseOriginalNativeTestNumber(raw:string):string{
  if(typeof raw!=='string'||!/^0*[1-9][0-9]*$/.test(raw)||raw.length>256||BigInt(raw)>9223372036854775807n)throw new FirstSliceError(400,'original_test_number_invalid','No valid test-Id: '+raw);return BigInt(raw).toString();
 }

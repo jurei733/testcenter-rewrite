@@ -117,9 +117,10 @@ export class TestControllerComponent implements OnInit, OnDestroy {
     map(([state, unitContentReady]) => state === 'LOADING' || (state === 'RUNNING' && !unitContentReady))
   );
 
+  private unregisterConnectionLoss?: () => void;
+
   ngOnInit(): void {
-    // Capture pagehide before the native HTTP owner retires its credential.
-    window.addEventListener('pagehide', this.onPageHide, true);
+    this.unregisterConnectionLoss = this.nativeHttp.onConnectionLoss(this.canReportConnectionLoss);
     this.initializationTimer=setTimeout(() => {
       if(!this.nativeHttp.isCurrent)return;
       this.mainDataService.clearErrorBuffer();
@@ -398,7 +399,7 @@ export class TestControllerComponent implements OnInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
-    window.removeEventListener('pagehide', this.onPageHide, true);
+    this.unregisterConnectionLoss?.();
     if(this.initializationTimer!==undefined)clearTimeout(this.initializationTimer);
     Object.keys(this.subscriptions)
       .filter(subscriptionKey => this.subscriptions[subscriptionKey])
@@ -412,14 +413,9 @@ export class TestControllerComponent implements OnInit, OnDestroy {
     this.headerService.isHeaderHidden = false;
   }
 
-  private readonly onPageHide = (event: PageTransitionEvent): void => {
-    if (event.persisted || !this.nativeHttp.isCurrent || this.tcs.testId !== this.ownedTestId || !this.tcs.testMode.saveResponses) {
-      return;
-    }
-    if (this.cmd.connectionStatus$.getValue() !== 'ws-online') {
-      this.bs.notifyDyingTest(this.ownedTestId);
-    }
-  };
+  private readonly canReportConnectionLoss = (): boolean =>
+    this.nativeHttp.isCurrent && this.tcs.testId === this.ownedTestId &&
+    this.tcs.testMode.saveResponses && this.cmd.connectionStatus$.getValue() !== 'ws-online';
 
   private async enterFullScreen(): Promise<string | undefined> {
     if (!this.nativeHttp.isCurrent || this.mainDataService.isFullScreen) {

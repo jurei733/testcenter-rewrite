@@ -2185,6 +2185,8 @@ const createFileRepository = (
     },
     async mutateParticipantRun(input, transform) {
       return mutateParticipantRunApplication(state => {
+      if (input.requiredAccessTokenHash !== undefined &&
+        state.participantAccessCredentials[input.participantSessionId]?.tokenHash !== input.requiredAccessTokenHash) return null;
       const testRun = state.testRuns[input.testRunId];
       const participantSession = state.participantSessions[input.participantSessionId];
       const prepared = prepareParticipantRunMutation(input, testRun && participantSession ? { testRun, participantSession,

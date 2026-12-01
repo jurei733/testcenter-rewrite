@@ -22,7 +22,7 @@ const time = (value: unknown): string => {
 export function withOriginalResultState(previous: TestRun, projected: TestRun,
   input: {openedAt?: string; testStateAt?: string; modifiedAt?: string; nativeTestState?: Record<string,unknown>;
     nativeStateKeys?: string[]; nativeTestletTimers?: OriginalTestResultState['nativeTestletTimers'];
-    initializeNativeWriteGuard?: true} = {}): TestRun {
+    initializeNativeWriteGuard?: true; nativeConnectionPageHash?: string | null} = {}): TestRun {
   const before = previous.originalResultState;
   if (before !== undefined && (!before || typeof before !== 'object' || Array.isArray(before) ||
     before.hasTestState !== undefined && typeof before.hasTestState !== 'boolean')) {
@@ -52,7 +52,7 @@ export function withOriginalResultState(previous: TestRun, projected: TestRun,
   if(input.nativeTestState!==undefined)result.originalTestState=structuredClone(input.nativeTestState);
   else if(previous.originalTestState!==undefined&&stateAt===undefined)result.originalTestState=structuredClone(previous.originalTestState);
   else delete result.originalTestState;
-  if (before === undefined && openedAt === undefined && stateAt === undefined && modifiedAt === undefined && !input.initializeNativeWriteGuard && input.nativeTestletTimers === undefined) {
+  if (before === undefined && openedAt === undefined && stateAt === undefined && modifiedAt === undefined && !input.initializeNativeWriteGuard && input.nativeTestletTimers === undefined && typeof input.nativeConnectionPageHash !== 'string') {
     delete result.originalResultState;
     return result;
   }
@@ -61,6 +61,8 @@ export function withOriginalResultState(previous: TestRun, projected: TestRun,
     ...(openedAt === undefined ? {} : {lastOpenedAt: openedAt}),
     ...(stateAt === undefined ? {} : {lastTestStateAt: stateAt, hasTestState: input.nativeTestState===undefined?true:Object.keys(input.nativeTestState).length>0}),
     ...(modifiedAt === undefined ? {} : {lastTestModifiedAt: modifiedAt})};
+  if (input.nativeConnectionPageHash === null) delete evidence.nativeConnectionPageHash;
+  else if (input.nativeConnectionPageHash !== undefined) evidence.nativeConnectionPageHash = input.nativeConnectionPageHash;
   if (before?.nativeWriteGuard || input.initializeNativeWriteGuard) {
     const guard = before?.nativeWriteGuard ?? initialOriginalNativeWriteGuard();
     const canonicalKeys = testFields.filter(key => JSON.stringify(fieldValue(previous, key)) !== JSON.stringify(fieldValue(projected, key)));
