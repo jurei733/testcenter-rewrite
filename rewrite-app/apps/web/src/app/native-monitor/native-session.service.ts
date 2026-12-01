@@ -25,10 +25,28 @@ export class NativeMonitorSessionService {
  private readonly finishTargets=new Map<string,string[]>();
  private loginController:AbortController|null=null;
  private accessController=new AbortController();
+ private readonly unprotectedPersonOnHttp=signal(false);
+ readonly insecureContextMessage='Die Anmeldung ist nur über eine verschlüsselte Verbindung (HTTPS) möglich. Bitte wenden Sie sich an den Betreiber dieses Servers.';
+ get passwordTransportUnavailable():boolean{return globalThis.isSecureContext!==true;}
+ get personTransportUnavailable():boolean{return this.passwordTransportUnavailable&&!this.unprotectedPersonOnHttp();}
  get accessSignal():AbortSignal{return this.accessController.signal;}
  private renewAccessScope(){this.accessController.abort();this.accessController=new AbortController();}
  readonly problem=signal('');
- constructor(){try{const token=localStorage.getItem(key);if(token)void this.restore(token,localStorage.getItem(purposeKey)==='participant'?'participant':'monitor');}catch{}}
+ constructor(){
+  if(this.passwordTransportUnavailable)void this.loadPublicTransportPolicy();
+  try{const token=localStorage.getItem(key);if(token)void this.restore(token,localStorage.getItem(purposeKey)==='participant'?'participant':'monitor');}catch{}
+ }
+ private async loadPublicTransportPolicy(){
+  try{
+   const response=await fetch('/system/config',{credentials:'omit',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(20000)});
+   if(!response.ok)return;
+   const config:unknown=await response.json();
+   const scopes=config&&typeof config==='object'&&'bruteForceProtection' in config?config.bruteForceProtection:null;
+   if(Array.isArray(scopes)&&scopes.every(scope=>scope==='admin'||scope==='login'||scope==='person')){
+    this.unprotectedPersonOnHttp.set(!scopes.includes('person'));
+   }
+  }catch{ /* Unavailable config leaves the protected transport closed. */ }
+ }
  private async restore(token:string,purpose:NativeSessionPurpose){
   const revision=this.revision;this.restoring.set(true);
   try{const access=await this.json<OriginalAccessSet>('GET','/session',undefined,token);if(revision===this.revision)this.set(access,purpose);}
@@ -60,6 +78,9 @@ export class NativeMonitorSessionService {
  }
  private async authenticate(request:CredentialRequest,purpose:NativeSessionPurpose,owner?:AbortSignal):Promise<OriginalAccessSet>{
   owner?.throwIfAborted();
+  if(request.kind==='person'?this.personTransportUnavailable:request.password&&this.passwordTransportUnavailable){
+   throw new Error(this.insecureContextMessage);
+  }
   try{sessionStorage.removeItem(systemCheckDraftStorageKey);}catch{}
   this.loginController?.abort();
   const attempt=new AbortController();this.loginController=attempt;
@@ -68,7 +89,6 @@ export class NativeMonitorSessionService {
   owner?.addEventListener('abort',cancel,{once:true});
   const current=()=>{attempt.signal.throwIfAborted();if(revision!==this.revision)throw new Error('Die Anmeldung wurde abgebrochen.');};
   try{
-   if(request.kind==='login'&&request.password&&!globalThis.isSecureContext)throw new Error('Die Anmeldung ist nur über eine verschlüsselte Verbindung (HTTPS) möglich.');
    const token=request.kind==='person'?request.token:'';
    // A credential write may commit before cancellation. Keep reading its finite
    // response so a retired owner can revoke the orphan credential it created.
@@ -78,6 +98,7 @@ export class NativeMonitorSessionService {
    catch(error){
     current();
     if(!(error instanceof NativeMonitorHttpError)||error.status!==400||!error.message.includes('Brute Force protection active'))throw error;
+    if(this.passwordTransportUnavailable)throw new Error(this.insecureContextMessage);
     const challenge=await credentialJson<OriginalWorkChallenge&{maxnumber?:number}>('POST',request.kind==='login'?'/session/challenge':'/session/person/challenge',request.kind==='login'?{loginType:'login',name:request.name,password:request.password??''}:{code:request.code});
     current();const {solveChallengeWorkers}=await import('altcha-lib');current();
     const workers:Worker[]=[];let abortWork:()=>void=()=>{},failWork:(error:Error)=>void=()=>{},workTimer:ReturnType<typeof setTimeout>|undefined;
