@@ -70,6 +70,91 @@ async function assertResultsIconSpacing(target,expectedMargin){
  const margins=await icons.evaluateAll(elements=>elements.map(icon=>getComputedStyle(icon).marginRight));
  assert.deepEqual(margins,Array(5).fill(expectedMargin));
 }
+
+async function assertMobileResultsLayout(browser, expected) {
+ const columns = [
+  ['bookletsStarted', 'Testhefte gestartet', ['2', '1']],
+  ['numUnitsMin', 'Aufgaben min', ['1', '1']],
+  ['numUnitsMax', 'Aufgaben max', ['1', '1']],
+  ['numUnitsAvg', 'Aufgaben Mittelwert', ['1.0', '1.0']],
+  ['lastChange', 'Letzte Testzeit', null],
+ ];
+ for (const [width, role] of [[320, 'RW'], [390, 'RO']]) {
+  const context = await browser.newContext({viewport:{width,height:844}, locale:'de-DE', timezoneId:'Europe/Berlin'});
+  const evidence = 'mobile-results-' + width + '-' + role;
+  try {
+   const mobile = await open(context, role === 'RW' ? 'owned-results-writer' : 'owned-results-reader');
+   await mobile.mouse.move(0,0);
+   const results = mobile.locator('#originalWorkspaceResults');
+   assert.equal(await results.locator('mat-row').count(), 2);
+   const list = results.getByRole('region', {name:'Ergebnisgruppen'});
+   const identity = list.locator('mat-row :is(.mat-column-selectCheckbox, .mat-column-groupName)');
+   const identityPositions = () => identity.evaluateAll(cells => cells.map(cell => cell.getBoundingClientRect().left));
+   const atStart = await identityPositions();
+   assert.equal(atStart.length, 4);
+   assert.ok(await list.evaluate(node => node.scrollWidth > node.clientWidth));
+   assert.equal(await mobile.evaluate(() => document.documentElement.scrollWidth), width);
+
+   await list.focus();
+   await mobile.keyboard.press('Tab');
+   await mobile.keyboard.press('Tab');
+   assert.ok(await list.locator('mat-header-cell.mat-column-groupName').evaluate(cell => cell.contains(document.activeElement)));
+   for (const [column, label, values] of columns) {
+    await mobile.keyboard.press('Tab');
+    await mobile.waitForFunction(column => {
+     const region = document.querySelector('#originalWorkspaceResults .results-table-scroll');
+     const header = region.querySelector('mat-header-cell.mat-column-' + column);
+     const sticky = region.querySelector('mat-header-cell.mat-column-groupName').getBoundingClientRect();
+     const range = header.getBoundingClientRect();
+     return header.contains(document.activeElement) && document.activeElement.matches(':focus-visible') &&
+      range.left >= sticky.right - 1 && range.right <= region.getBoundingClientRect().left + region.clientWidth + 1;
+    }, column);
+    const cells = await list.locator(':is(mat-header-cell, mat-cell).mat-column-' + column).evaluateAll(elements => elements.map(cell => {
+     const box = cell.getBoundingClientRect();
+     const text = document.createRange();
+     text.selectNodeContents(cell);
+     const pieces = [...text.getClientRects()].filter(rect => rect.width && rect.height);
+     return {text:cell.textContent.trim(), fullyVisible:pieces.length > 0 && pieces.every(rect =>
+      rect.left >= box.left - 1 && rect.right <= box.right + 1 && rect.top >= box.top - 1 && rect.bottom <= box.bottom + 1)};
+    }));
+    assert.equal(cells.length, 3);
+    assert.ok(cells.every(cell => cell.fullyVisible), `${width}px: ${label} is clipped`);
+    assert.equal(cells[0].text, label);
+    const data = cells.slice(1).map(cell => cell.text);
+    if (values) assert.deepEqual(data, values);
+    else for (const time of data) assert.match(time, /^\d{2}\.\d{2}\.\d{4} \d{2}:\d{2}$/);
+    assert.deepEqual(await identityPositions(), atStart, `${width}px: the group and selection columns must stay visible`);
+   }
+   assert.ok(await list.evaluate(node => node.scrollLeft > 0));
+   await mobile.screenshot({path:join(artifacts,evidence+'-last-statistic.png')});
+
+   const group = results.locator('mat-row').filter({hasText:'Ergebnisgruppe A'}).getByRole('checkbox');
+   await group.press('Space');
+   const lastExport = results.locator('[data-cy="download-comments"]');
+   await lastExport.and(mobile.locator(':enabled')).waitFor();
+   assert.equal(await group.isChecked(), true);
+   const controls = await results.locator('.flex-row button[data-cy]').evaluateAll(buttons => buttons.map(button => {
+    const rect = button.getBoundingClientRect();
+    const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+    return {action:button.dataset.cy, disabled:button.disabled,
+     reachable:rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight &&
+      (button.disabled || button.contains(hit))};
+   }));
+   assert.deepEqual(controls, ['download-responses','download-logs','download-comments-newFormat','download-comments','delete-files']
+    .map(action => ({action, disabled:role === 'RO' && action === 'delete-files', reachable:true})));
+   await mobile.screenshot({path:join(artifacts,evidence+'-selected.png')});
+   const downloaded = mobile.waitForEvent('download');
+   await lastExport.press('Enter');
+   const download = await downloaded;
+   assert.equal(download.suggestedFilename(), 'iqb-testcenter-reviews.csv');
+   const destination = join(artifacts,evidence+'-comments.csv');
+   await download.saveAs(destination);
+   assert.deepEqual(await readFile(destination), expected.comments);
+   mark(evidence+'-sticky-columns-full-statistics-and-reachable-exports');
+  } finally { await context.close(); }
+ }
+}
+
 try{
  await services.platform.createTenant({tenantKey:scope.tenantKey,displayName:'Owned results'});
  await services.platform.createWorkspace({...scope,displayName:workspaceLabel});
@@ -118,6 +203,7 @@ try{
   const r=await native('/workspace/'+workspaceId+'/report/'+type+'?dataIds=OWNED.RESULT.A&useNewVersion='+enhanced,writerToken,'GET',undefined,'text/csv');assert.equal(r.status,200);assert.ok(r.bytes.length>0);expected[label]=r.bytes;
  }
  browser=await chromium.launch({channel:process.env.UI_SMOKE_BROWSER_CHANNEL||(process.env.CI==='true'?undefined:'chrome'),headless:process.env.CI==='true'&&process.env.UI_SMOKE_HEADFUL!=='true'});
+ await assertMobileResultsLayout(browser, expected);
  for(const theme of ['Primar','Sekundar','Erwachsene'])for(const width of [1280,390])for(const role of process.env.ORIGINAL_BROWSER_REFERENCE_ROOT?['RW','RO']:['RW']){
   const settings=await fetch(base+'/api/v1/admin/original-interface/application-settings',{method:'PATCH',headers:{authorization:'Bearer '+rootToken,'Content-Type':'application/json'},body:JSON.stringify({themeName:theme})});assert.equal(settings.status,200);
   if(process.env.ORIGINAL_BROWSER_REFERENCE_ROOT&&!visual){const {createOriginalResultsVisualReference}=await import('./original-workspace-results-visual.mjs');visual=await createOriginalResultsVisualReference({browser,root:process.env.ORIGINAL_BROWSER_REFERENCE_ROOT,sourceRoot:process.env.ORIGINAL_SOURCE_ROOT,artifacts:join(artifacts,'visual')});}
