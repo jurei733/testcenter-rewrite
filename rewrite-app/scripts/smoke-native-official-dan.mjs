@@ -9,7 +9,16 @@ import {launchOwnedNativeParticipant, nativeBrowserReply, nativeFixtureXml as xm
 
 const sourceFile = file => new URL('../test-fixtures/original-testcenter/' + file, import.meta.url);
 const corpus = JSON.parse(await readFile(sourceFile('corpus.json'), 'utf8'));
-const fixture = corpus.veronaPlayerFamilyPackages.find(entry => entry.family === 'DAN current-release visual assessment');
+const releases = new Map([
+  ['--release-3.1', {version: '3.1', family: 'DAN current-release visual assessment',
+    answer: 'Der aktuelle DAN-Player stellt diese Antwort wieder her.'}],
+  ['--release-3.0', {version: '3.0', family: 'DAN visual assessment',
+    answer: 'Heute ging ich früher, um meinen Hunger zu stillen.'}]
+]);
+const release = releases.get(process.argv[2] ?? '--release-3.1');
+assert.ok(release && process.argv.length <= 3, 'Expected DAN release 3.1 or 3.0.');
+const {version, answer} = release;
+const fixture = corpus.veronaPlayerFamilyPackages.find(entry => entry.family === release.family);
 assert.ok(fixture, 'Expected the pinned official DAN release.');
 const sha256 = value => createHash('sha256').update(value).digest('hex');
 const player = brotliDecompressSync(Buffer.from(await readFile(sourceFile(fixture.playerFixture), 'utf8'), 'base64'));
@@ -18,13 +27,12 @@ assert.equal(sha256(player), fixture.playerSha256);
 assert.equal(sha256(definition), fixture.definitionSha256);
 
 const scope = {tenantKey: 'official-dan', workspaceKey: 'owned'};
-const booklet = 'BOOKLET.OFFICIAL.DAN-3.1';
-const unit = 'UNIT.OFFICIAL.DAN-3.1';
+const booklet = 'BOOKLET.OFFICIAL.DAN-' + version;
+const unit = 'UNIT.OFFICIAL.DAN-' + version;
 const alias = 'DAN.SELECTED';
 const user = 'student-official-dan';
 const exercise = 'Verbinde die vier folgenden Sätze zu einem Satz.';
-const answer = 'Der aktuelle DAN-Player stellt diese Antwort wieder her.';
-const definitionType = 'iqb-player-dan-3.1';
+const definitionType = 'iqb-player-dan-' + version;
 
 async function seed({services, password}) {
   await services.platform.createTenant({tenantKey: scope.tenantKey, displayName: 'Official DAN Player'});
@@ -67,7 +75,7 @@ async function readOwnedUnit(base, actor) {
   return data;
 }
 
-await withOwnedNativeParticipantBrowser({scenario: 'native-official-dan', seed,
+await withOwnedNativeParticipantBrowser({scenario: version === '3.1' ? 'native-official-dan' : 'native-official-dan-3-0', seed,
   async run({browser, base, password, output}) {
     const page = await browser.newPage({viewport: {width: 1280, height: 960}, locale: 'de-DE'});
     const errors = [];
@@ -166,7 +174,7 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-official-dan', seed,
       proof = {test: actor.id, unit, alias, trustedReadyVersion: ready.version, definitionType, answer, checked: true,
         savedStatus: reply.status(), storedResponseType: stored.unitResponseType, partClock: packet.timeStamp,
         selectedChoice, sameOwnedTestAndResponseAfterReload: true};
-      console.log('PASS official DAN 3.1 Verona 4 ready, typed text and choice save, and native reload');
+      console.log('PASS official DAN ' + version + ' Verona ' + ready.version + ' ready, typed text and choice save, and native reload');
     } catch (error) {
       failure = {message: String(error), dialog: await page.locator('mat-dialog-container').allTextContents(), sentResponses,
         choice: await inspectChoice?.().catch(() => undefined)};
@@ -175,7 +183,7 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-official-dan', seed,
     } finally {
       await page.context().close();
       await writeFile(join(output, 'result.json'), JSON.stringify({passed: Boolean(proof), browser: browser.version(),
-        playerSha256: fixture.playerSha256, definitionSha256: fixture.definitionSha256, loadedPlayerSha256,
+        version, playerSha256: fixture.playerSha256, definitionSha256: fixture.definitionSha256, loadedPlayerSha256,
         ready, proof, failure, errors}, null, 2) + '\n');
     }
   }
