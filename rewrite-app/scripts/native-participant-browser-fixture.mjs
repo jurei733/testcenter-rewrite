@@ -97,7 +97,7 @@ export async function withOwnedNativeParticipantBrowser({scenario, seed, run}) {
     };
     browser = await chromium.launch({channel: process.env.UI_SMOKE_BROWSER_CHANNEL?.trim() || undefined,
       headless: process.env.CI === 'true' && process.env.UI_SMOKE_HEADFUL !== 'true'});
-    await run({browser, base, password, output, read});
+    await run({browser, base, password, output, read, sqliteFile});
     gate.assertHealthy();
   } finally {
     try {
