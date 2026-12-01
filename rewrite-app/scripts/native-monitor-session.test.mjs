@@ -122,6 +122,20 @@ test('late native restoration cannot replace a newer real login',()=>fixture(asy
 test('logout prevents a late restoring request from bringing a native session back',()=>fixture(async values=>{
  const pending=deferred();globalThis.fetch=()=>pending.promise;const session=new NativeMonitorSessionService();await session.logout();pending.resolve(response(access('old')));await settle();assert.equal(session.access(),null);assert.equal(values.has(storageKey),false);
 },'old'));
+test('a stale native owner logs out only itself and keeps the replacement stored by another tab',()=>fixture(async values=>{
+ const requests=[];
+ globalThis.fetch=async(path,options)=>{
+  requests.push({path,method:options.method,token:options.headers.AuthToken});
+  return options.method==='DELETE'?new Response(null,{status:205}):response(access('older-tab'));
+ };
+ const session=new NativeMonitorSessionService();
+ await session.login('owned','password');
+ values.set(storageKey,'newer-tab');
+ await session.logout();
+ assert.equal(session.access(),null);
+ assert.equal(values.get(storageKey),'newer-tab');
+ assert.deepEqual(requests.filter(row=>row.method==='DELETE'),[{path:'/session',method:'DELETE',token:'older-tab'}]);
+}));
 test('current revoked native credentials clear local access; a stale old-token failure cannot clear a replacement',()=>fixture(async values=>{
  let handler=()=>response(access('current'));globalThis.fetch=(path,options)=>handler(path,options);const session=new NativeMonitorSessionService();await session.login('owned','password');
  handler=()=>response('revoked current',403);await assert.rejects(session.text('GET','/monitor/group/owned/test-sessions'),error=>error instanceof NativeMonitorHttpError&&error.status===403&&!error.message.includes('current'));assert.equal(session.access(),null);assert.equal(values.has(storageKey),false);

@@ -54,7 +54,7 @@ function isEmptyStarter(access:OriginalAccessSet|null):boolean {
     }
   }
  `,
- template:`<app-original-overlay-styles /><header><mat-toolbar data-cy="header"><div class="side">@if(!session.busy()&&!explicitLogin&&!showCode){@if(session.access();as access){<app-native-account-menu [access]="access" (logout)="logout()" />}}</div><div class="center">@if(publicHeader.title();as title){<h1>{{title}}</h1>}</div><div class="side logo"><a #starterHome [routerLink]="logoDestination" aria-label="Gehe zur Startseite" (click)="logoClick()"><img [src]="settings.assetUrl('logo',settings.settings().mainLogo)" data-cy="logo" alt="Logo der Anwendung" matTooltip="Zur Startseite" matTooltipClass="original-application-logo-tooltip" /></a></div></mat-toolbar></header>
+ template:`<app-original-overlay-styles /><header><mat-toolbar data-cy="header"><div class="side">@if(!session.busy()&&!explicitLogin&&!showCode){@if(session.access();as access){<app-native-account-menu [access]="access" (logout)="logout()" />}}</div><div class="center">@if(publicHeader.title();as title){<h1>{{title}}</h1>}</div><div class="side logo"><a #starterHome [attr.href]="logoHref" aria-label="Gehe zur Startseite" (click)="logoClick($event)"><img [src]="settings.assetUrl('logo',settings.settings().mainLogo)" data-cy="logo" alt="Logo der Anwendung" matTooltip="Zur Startseite" matTooltipClass="original-application-logo-tooltip" /></a></div></mat-toolbar></header>
  @if(problem()){<p class="native-error" role="alert">{{problem()}}</p>}
  @if(missingRoute!==null){
   <main class="missing-route">
@@ -93,7 +93,12 @@ export class NativeParticipantEntryComponent {
  readonly explicitLogin=this.route?.data.explicitLogin===true;
  readonly missingRoute=this.route?.data.notFound===true?this.route.queryParamMap.get('path')??'':null;
  private readonly legacyEntry=this.route?.data.legacyEntry;
- readonly logoDestination=this.explicitLogin?'/native-start/login':this.legacyEntry==='starter'?'/native-start/starter':'/native-start';
+ private get logoDestination(): string {
+  if(this.missingRoute!==null)return '/native-start';
+  if(this.explicitLogin||this.showCode)return '/native-start/login';
+  return this.session.access()||this.legacyEntry==='starter'?'/native-start/starter':'/native-start/login';
+ }
+ get logoHref(): string {return new URL(this.logoDestination.slice(1),document.baseURI).pathname;}
  private readonly initialNavigation=this.router.getCurrentNavigation()?.previousNavigation===null;
  private singleActor:string|undefined;
  private readonly view=new AbortController();private logoutCleanup:(()=>void)|undefined;
@@ -274,7 +279,35 @@ export class NativeParticipantEntryComponent {
    this.problem.set(error instanceof Error?error.message:'Problem bei der Anmeldung.');
   }
  }
- logoClick(){if(this.missingRoute!==null||(!this.showCode&&!this.explicitLogin)||!this.session.access()||this.view.signal.aborted)return;const pending=this.session.logout(),scope=this.session.accessSignal;void pending.catch(error=>{if(!this.view.signal.aborted&&scope===this.session.accessSignal&&!this.session.access())this.problem.set(error instanceof Error?error.message:'Abmeldung fehlgeschlagen.');});}
+ logoClick(event:MouseEvent):void {
+  if(event.button!==0||this.missingRoute!==null||this.view.signal.aborted)return;
+  const modified=event.ctrlKey||event.metaKey||event.shiftKey||event.altKey;
+  if(!this.explicitLogin&&!this.showCode&&(this.session.access()||this.session.restoring())){
+   // A live Starter stays owned by the current tab on modified activation.
+   event.preventDefault();
+   if(!modified&&!this.session.restoring())void this.router.navigateByUrl(this.logoDestination);
+   return;
+  }
+  if(!modified)event.preventDefault();
+  const destination = this.logoDestination;
+  const pending = this.session.logout(), scope = this.session.accessSignal;
+  this.name = '';
+  this.password = '';
+  this.showPassword = false;
+  this.passwordStep.set(false);
+  this.clearLoginWarning();
+  this.codeProblem.set('');
+  this.problem.set('');
+  if (event.currentTarget instanceof HTMLAnchorElement) event.currentTarget.blur();
+  const current = () => !this.view.signal.aborted && scope === this.session.accessSignal && !this.session.access();
+  // Keep the document alive so retired credential writes can revoke orphan sessions.
+  void pending.then(() => {
+    if (current()) return this.router.navigateByUrl(destination, { replaceUrl: true });
+    return undefined;
+  }).catch(error => {
+    if (current()) this.problem.set(error instanceof Error ? error.message : 'Abmeldung fehlgeschlagen.');
+  });
+ }
  logout(){if(this.logoutCleanup||this.view.signal.aborted)return;const claims=this.session.access()?.claims,isOperator=['superAdmin','workspaceAdmin','testGroupMonitor'].some(key=>!!claims&&Object.hasOwn(claims,key));const scope=this.session.accessSignal,ref=this.dialog.open(OriginalParticipantLogoutDialogComponent,{panelClass:'original-participant-logout-dialog',data:{safeMode:!isOperator&&this.settings.effectiveThemeName()==='Primar'},autoFocus:'dialog'}),subscriptions=new Subscription();
   const retire=()=>{subscriptions.unsubscribe();ref.componentRef?.location.nativeElement.remove();ref.close();if(this.logoutCleanup===retire)this.logoutCleanup=undefined;};this.logoutCleanup=retire;subscriptions.add(fromEvent(scope,'abort').subscribe(retire));
   subscriptions.add(ref.afterClosed().pipe(take(1)).subscribe(result=>{retire();if(result&&!this.view.signal.aborted&&scope===this.session.accessSignal&&!scope.aborted){void this.session.logout().catch(error=>{if(!this.view.signal.aborted&&!this.session.access())this.problem.set(String(error));});}}));
