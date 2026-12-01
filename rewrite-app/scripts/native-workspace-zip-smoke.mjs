@@ -79,7 +79,7 @@ export async function runNativeWorkspaceZipSmoke({browser, base, out, fixture, m
     const anonymous = await attemptNativeZipUpload(reader,base,{bytes:attempted,authenticated:false}); assert.equal(anonymous.status(),401);
     const foreign = await attemptNativeZipUpload(writer,base,{bytes:attempted,number:fixture.rootArchive.foreignWorkspaceNumber});
     assert.equal(foreign.status(),404);
-    assert.match(await foreign.text(),/Workspace not found/);
+    assert.equal(await foreign.text(),'Workspace `'+fixture.rootArchive.foreignWorkspaceNumber+'` not found.');
     const canonicalForeignPath = '/api/v1/tenants/'+fixture.scope.tenantKey+'/workspaces/'+fixture.rootArchive.foreignWorkspaceKey+'/files';
     const canonicalForeign = await writer.context.request.post(base+canonicalForeignPath,{
       headers:{Authorization:'Bearer '+writer.token},
