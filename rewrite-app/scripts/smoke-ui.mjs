@@ -20,7 +20,7 @@ import { waitForOriginalSampleResource } from "./original-sample-readiness.mjs";
 import { matchesVeronaSavedResponse } from "./verona-save-response-match.mjs";
 import { matchesParticipantRunRequest } from "./participant-run-request-match.mjs";
 import { captureResultGroupSnapshot, assertGroupDeletionMatchesSnapshot,
-  assertResultGroupRemoved, assertResultGroupRetained } from "./group-result-deletion-check.mjs";
+  assertResultGroupRemoved, assertResultGroupRetained, readStoredZipTextEntries } from "./group-result-deletion-check.mjs";
 import { withChromiumIbRuntime } from "./chromium-ib-runtime.mjs";
 import { runParticipantUnitLabelSmoke } from "./participant-unit-label-smoke.mjs";
 import { matchesMergedReturnBaseline } from "./merged-return-baseline.mjs";
@@ -153,32 +153,6 @@ const createStoredZipBuffer = entries => {
     centralDirectory,
     endOfCentralDirectory
   ]);
-};
-
-const readStoredZipTextEntries = archive => {
-  const entries = new Map();
-  let offset = 0;
-  while (
-    offset + 30 <= archive.length &&
-    archive.readUInt32LE(offset) === 0x04034b50
-  ) {
-    assert.equal(archive.readUInt16LE(offset + 8), 0);
-    const contentLength = archive.readUInt32LE(offset + 18);
-    const fileNameLength = archive.readUInt16LE(offset + 26);
-    const extraLength = archive.readUInt16LE(offset + 28);
-    const fileNameStart = offset + 30;
-    const contentStart = fileNameStart + fileNameLength + extraLength;
-    const contentEnd = contentStart + contentLength;
-    assert.ok(contentEnd <= archive.length);
-    entries.set(
-      archive
-        .subarray(fileNameStart, fileNameStart + fileNameLength)
-        .toString("utf8"),
-      archive.subarray(contentStart, contentEnd).toString("utf8")
-    );
-    offset = contentEnd;
-  }
-  return entries;
 };
 
 class UiSmokeEarlyExit extends Error {
