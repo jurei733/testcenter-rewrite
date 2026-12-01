@@ -90,6 +90,68 @@ for(const kind of kinds)test(`${kind}: real native command producer, queue and A
    await services.originalTest.patchState({token,testNumber,patch:[{key:'CONNECTION',content:'LOST',timeStamp:889}]});const already=await run(),alreadyLogs=await repository.listParticipantTestLogsByWorkspace(ids.tenantId,ids.workspaceId);
    await services.originalCommand.connectionLost({token,testNumber,stillDisconnected:()=>true});assert.deepEqual(await run(),already);assert.deepEqual(await repository.listParticipantTestLogsByWorkspace(ids.tenantId,ids.workspaceId),alreadyLogs);
   });
+  await t.test('only the current authenticated polling page can record one Source connection-loss event', async () => {
+   const {person} = await authenticate('owned-command-canonical');
+   const testNumber = await create('connection-page', person);
+   const access = {token: person.token, testNumber};
+   const testRun = () => run(testNumber, person);
+   const {testRunId} = await current(testNumber, person);
+   const lossLogs = async () => (await repository.listParticipantTestLogsByWorkspace(ids.tenantId, ids.workspaceId))
+     .filter(log => log.testRunId === testRunId && log.logKey === '"CONNECTION"' && log.logContent === 'LOST');
+   const read = {...access, nativeStateProtocol: '1'};
+   const claim = async () => {
+    const {nativeConnectionPage} = await services.originalTest.read({...read, nativeConnectionPage: '1'});
+    assert.match(nativeConnectionPage, /^[a-f0-9-]{36}$/);
+    return nativeConnectionPage;
+   };
+   const depart = pageId => services.originalCommand.pageConnectionLost({...access, pageId});
+
+   await services.originalTest.patchState({
+    ...access, patch: [{key: 'CONNECTION', content: 'POLLING', timeStamp: 900}]
+   });
+   const oldPage = await claim();
+   const currentPage = await claim();
+   assert.notEqual(currentPage, oldPage);
+   const before = await testRun();
+   assert.equal((await services.originalTest.read(read)).nativeConnectionPage, undefined);
+   await depart(oldPage);
+   await assert.rejects(services.originalCommand.pageConnectionLost({
+    ...access, token: peer.person.token, pageId: currentPage
+   }), error => error.statusCode === 403);
+   assert.deepEqual(await testRun(), before);
+   assert.deepEqual(await lossLogs(), []);
+
+   await Promise.all([depart(currentPage), depart(currentPage)]);
+   const after = await testRun();
+   assert.deepEqual(after.originalTestState, before.originalTestState);
+   assert.deepEqual(after.originalResultState.nativeWriteGuard, before.originalResultState.nativeWriteGuard);
+   assert.equal(after.originalResultState.nativeConnectionPageHash, undefined);
+   const logs = await lossLogs();
+   assert.deepEqual(logs.map(log => log.timestamp), [0]);
+
+   const revokedPage = await claim();
+   const beforeRevocation = await testRun();
+   const reachedMutation = Promise.withResolvers();
+   const releaseMutation = Promise.withResolvers();
+   const held = createFirstSliceServices({repository: {
+    ...repository,
+    async mutateParticipantRun(scope, transform) {
+     reachedMutation.resolve();
+     await releaseMutation.promise;
+     return repository.mutateParticipantRun(scope, transform);
+    }
+   }, originalXmlSchemaValidator: validator, xmlSchemaProfile: 'original-19'});
+   const pending = held.originalCommand.pageConnectionLost({...access, pageId: revokedPage});
+   try {
+    await Promise.race([reachedMutation.promise, pending]);
+    await services.originalAuthentication.logout({token: person.token});
+   } finally {
+    releaseMutation.resolve();
+   }
+   await assert.rejects(pending, error => error.statusCode === 403);
+   assert.deepEqual(await testRun(), beforeRevocation);
+   assert.deepEqual(await lossLogs(), logs);
+  });
   await t.test('all52 production Source67 producer vectors retain their real allocation gap, packet values and insert-failure atomicity across restart',async()=>{
    const fresh=label=>create('command-edge:'+label);
    const marker=async label=>{const target=await fresh('marker-'+label);await send({keyword:'edge.marker',timestamp:clock+100,testIds:[Number(target)]});const packet=JSON.parse(await poll(target));assert.equal(packet.length,1);return packet[0].id;};
