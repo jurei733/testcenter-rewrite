@@ -30,6 +30,7 @@ const bookletPath = person => '/booklet/' + person.booklet;
 const snapshotPath = scope => '/monitor/group/' + scope.group + '/test-sessions';
 const commandPath = '/monitor/command';
 const lockPath = '/monitor/group/' + owned.group + '/tests/lock';
+const unlockPath = '/monitor/group/' + owned.group + '/tests/unlock';
 const incompleteXml = '<Booklet><Metadata><Id>BOOKERR.XML</Id><Label>Altes Testheft</Label></Metadata></Booklet>';
 let foreignToken;
 
@@ -187,6 +188,13 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-monitor-booklet-error
       return activePage;
     };
     const file = (person, token) => fetch(base + bookletPath(person), {headers: {AuthToken: token}});
+    const changeLock = async (path, token, testIds, status) => {
+      const reply = await fetch(base + path, {method: 'POST', headers: {
+        AuthToken: token, 'Content-Type': 'application/json'
+      }, body: JSON.stringify({testIds: testIds.map(Number)})});
+      const message = await reply.text();
+      assert.equal(reply.status, status, path + ' ' + message);
+    };
     try {
       const participant = await page(390);
       const actor = await launchOwnedNativeParticipant(participant, base, healthy.name, password, healthy.booklet);
@@ -257,11 +265,7 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-monitor-booklet-error
       assert.notEqual(saved(baseline, actor.id).workspace, saved(baseline, foreignId).workspace);
 
       stage = 'no invalid navigation or cross-actor writes';
-      const denied = await fetch(base + lockPath, {method: 'POST', headers: {
-        AuthToken: foreignToken, 'Content-Type': 'application/json'
-      }, body: JSON.stringify({testIds: brokenIds.map(Number)})});
-      assert.equal(denied.status, 403);
-      await denied.text();
+      await changeLock(lockPath, foreignToken, brokenIds, 403);
       const select = monitor.locator('[data-cy=GM_control_all_tests]').getByRole('switch');
       if (await select.getAttribute('aria-checked') === 'true' && await select.isEnabled()) await select.click();
       const writes = () => wire.filter(item => [commandPath, lockPath].includes(item.path));
@@ -297,26 +301,22 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-monitor-booklet-error
         [[actor.id, afterGoto.actor.id, 'goto', 1]]);
       for (const id of [...brokenIds, foreignId]) assert.deepEqual(saved(afterGoto, id), saved(baseline, id));
 
-      stage = 'fatal saved booklet identity stops native finish';
-      const rejectedReply = nativeBrowserReply(monitor, 'POST', lockPath);
+      stage = 'numeric target authorization and sequential lock effects';
+      const blankId = fixtures.get('missing-id').number;
+      await changeLock(lockPath, operator.token, [foreignId, blankId], 404);
+      assert.deepEqual(persisted(sqliteFile), afterGoto);
+      await changeLock(lockPath, operator.token, [blankId, foreignId], 404);
+      const partial = persisted(sqliteFile);
+      assert.deepEqual(saved(partial, blankId), {...saved(afterGoto, blankId), locked: 1});
+      assert.deepEqual(saved(partial, foreignId), saved(afterGoto, foreignId));
+      assert.deepEqual(partial.commands, afterGoto.commands);
+      assert.deepEqual(partial.locks, [{number: blankId, actor: partial.actor.number, timestamp: 0, original: 0}]);
+      await changeLock(unlockPath, operator.token, [blankId], 200);
+      assert.deepEqual(persisted(sqliteFile), {...afterGoto, locks: partial.locks});
+
+      stage = 'explicit owned finish locks all four diagnostic rows';
       const end = monitor.locator('[data-cy=GM_end_button]');
       const confirm = monitor.locator('[data-cy=dialog-confirm]');
-      await end.click();
-      await confirm.click();
-      const rejected = await rejectedReply;
-      assert.equal(rejected.status(), 409);
-      assert.equal(await rejected.text(), 'The Original Test identity is unavailable.');
-      const attempted = rejected.request().postDataJSON().testIds.map(String);
-      assert.equal(attempted[0], fixtures.get('missing-id').number);
-      assert.deepEqual(ids(attempted), ownIds);
-      await monitor.getByText('Die Testdurchführung konnte nicht beendet werden.', {exact: true}).waitFor();
-      assert.deepEqual(writes(), [{method: 'PUT', path: commandPath}, {method: 'POST', path: lockPath}]);
-      assert.deepEqual(persisted(sqliteFile), afterGoto);
-      report.rejectedBlankIdentity = {status: rejected.status(), firstId: attempted[0], noMutation: true};
-
-      stage = 'explicit owned finish with known identities and unreadable files';
-      restoreIdentity();
-      const repairedIdentity = persisted(sqliteFile);
       const lockReply = nativeBrowserReply(monitor, 'POST', lockPath);
       const terminateReply = nativeBrowserReply(monitor, 'PUT', commandPath);
       const terminateAck = ack();
@@ -338,10 +338,11 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-monitor-booklet-error
       await card.getByText('Fertig', {exact: true}).waitFor();
       assert.equal(await card.isDisabled(), true);
       const finished = persisted(sqliteFile);
-      assert.deepEqual(ids(finished.locks.map(item => item.number)), ownIds);
+      assert.deepEqual(ids(finished.locks.map(item => item.number)), ids([...ownIds, blankId]));
       for (const lock of finished.locks) assert.deepEqual([lock.actor, lock.timestamp, lock.original], [finished.actor.number, 0, 0]);
       for (const id of ownIds) assert.equal(saved(finished, id).locked, 1);
-      for (const id of brokenIds) assert.deepEqual(saved(finished, id), {...saved(repairedIdentity, id), locked: 1});
+      for (const id of brokenIds) assert.deepEqual(saved(finished, id), {...saved(baseline, id), locked: 1});
+      assert.equal(saved(finished, blankId).booklet, '');
       assert.deepEqual(saved(finished, foreignId), saved(baseline, foreignId));
       assert.deepEqual(finished.commands.map(item => [item.number, item.actor, item.keyword, item.executed]),
         [[actor.id, finished.actor.id, 'goto', 1], [actor.id, finished.actor.id, 'terminate', 1]]);
@@ -350,6 +351,7 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-monitor-booklet-error
       const retry = monitor.getByRole('button', {name: 'Übersicht erneut laden', exact: true});
       await monitor.getByText('An assigned Booklet is unavailable.', {exact: true}).waitFor();
       await retry.waitFor();
+      restoreIdentity();
       restoreFiles();
       const refreshed = nativeBrowserReply(monitor, 'GET', '/session', 200);
       await retry.click();
@@ -363,12 +365,13 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-monitor-booklet-error
       await live.locator('[data-cy=gm-testlet-select]').first().waitFor();
       assert.equal(await row(foreignId).count(), 0);
       assert.deepEqual(writes(), [{method: 'PUT', path: commandPath}, {method: 'POST', path: lockPath},
-        {method: 'POST', path: lockPath}, {method: 'PUT', path: commandPath}]);
+        {method: 'PUT', path: commandPath}]);
       assert.deepEqual(browserErrors, []);
       await monitor.screenshot({path: join(output, 'repaired-native-booklets.png')});
       Object.assign(report, {passed: true, healthy: actor.id, foreign: foreignId, errors: errors.map(item =>
         ({kind: item.kind, status: item.status ?? null, id: fixtures.get(item.kind).number})),
-      locked: ownIds, durableCommands: finished.commands});
+      locked: ownIds, retainedBlankIdentity: true, boundedMixedLock: {firstDenied: foreignId, firstCommitted: blankId, status: 404},
+      durableCommands: finished.commands});
       console.log('native-monitor-booklet-errors passed ' + output);
     } catch (error) {
       Object.assign(report, {stage, error: String(error), url: activePage?.url(), browserErrors});

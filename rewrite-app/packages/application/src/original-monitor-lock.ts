@@ -4,7 +4,7 @@ import {originalMonitorGroupSelection} from './original-monitor-session.js';
 import {assertOriginalMonitorActor, readOriginalMonitorCollectionMembership, type OriginalMonitorData, type OriginalMonitorPerson, type OriginalMonitorCollections} from './original-monitor-store.js';
 import {selectOriginalPersonNumber} from './original-person-number.js';
 import type {OriginalTestNumberRecord} from './original-test-number.js';
-import {prepareOriginalTestLock} from './original-test-lock.js';
+import {prepareOriginalMonitorTestLock} from './original-test-lock.js';
 import {FirstSliceError} from './first-slice-error.js';
 import {OriginalPhpObject, OriginalPhpNumber} from './original-test-log-json.js';
 
@@ -45,7 +45,7 @@ export function prepareOriginalMonitorSelectedLock(data: OriginalMonitorData, ca
   if (entries.length + operational.length > 1) throw new FirstSliceError(409, 'original_monitor_target_ambiguous', 'The current native Login is ambiguous.');
   const currentGroup = entries[0]?.groupKey ?? operational[0]?.groupKey;
   if (currentGroup !== groupKey) throw new FirstSliceError(400, 'original_monitor_test_group_mismatch', `Test \`${testNumber}\` not found in group \`${groupKey}\``);
-  const effect = {...prepareOriginalTestLock(timestamp, target.resultState), locked};
+  const effect = {...prepareOriginalMonitorTestLock(timestamp, target.resultState), locked};
   return {effect, result: {scope: {...target.scope}, actorPersonNumber} satisfies OriginalMonitorLockResult};
 }
 
