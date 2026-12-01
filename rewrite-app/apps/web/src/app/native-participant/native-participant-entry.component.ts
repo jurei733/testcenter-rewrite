@@ -299,13 +299,13 @@ export class NativeParticipantEntryComponent {
   this.codeProblem.set('');
   this.problem.set('');
   if (event.currentTarget instanceof HTMLAnchorElement) event.currentTarget.blur();
-  const current = () => !this.view.signal.aborted && scope === this.session.accessSignal && !this.session.access();
-  // Keep the document alive so retired credential writes can revoke orphan sessions.
-  void pending.then(() => {
-    if (current()) return this.router.navigateByUrl(destination, { replaceUrl: true });
-    return undefined;
-  }).catch(error => {
-    if (current()) this.problem.set(error instanceof Error ? error.message : 'Abmeldung fehlgeschlagen.');
+  // Start the same-document navigation before a later click can take priority.
+  // The pending logout and retired credential requests continue in this document.
+  const navigation = this.router.navigateByUrl(destination, { replaceUrl: true });
+  void Promise.all([pending, navigation]).catch(error => {
+    if (!this.view.signal.aborted && scope === this.session.accessSignal && !this.session.access()) {
+      this.problem.set(error instanceof Error ? error.message : 'Abmeldung fehlgeschlagen.');
+    }
   });
  }
  logout(){if(this.logoutCleanup||this.view.signal.aborted)return;const claims=this.session.access()?.claims,isOperator=['superAdmin','workspaceAdmin','testGroupMonitor'].some(key=>!!claims&&Object.hasOwn(claims,key));const scope=this.session.accessSignal,ref=this.dialog.open(OriginalParticipantLogoutDialogComponent,{panelClass:'original-participant-logout-dialog',data:{safeMode:!isOperator&&this.settings.effectiveThemeName()==='Primar'},autoFocus:'dialog'}),subscriptions=new Subscription();

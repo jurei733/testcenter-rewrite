@@ -2,7 +2,7 @@ import { raceWithSmokeDeadline } from "./smoke-deadline.mjs";
 import { loadOriginalVisualReference, assertOriginalVisualBrowser } from "./qualified-original-visuals.mjs";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { access, mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -12,7 +12,8 @@ import { createServerRequestFailureGate } from "./server-request-failure-gate.mj
 // Source header link and settled tooltip, plus real authorized Starter entry.
 // Own the API/SQLite. Never consume or reset the interactive participant DB.
 const frontendRoot = resolve(process.env.UI_SMOKE_FRONTEND_ROOT || ".");
-await access(join(frontendRoot, "dist/apps/web/browser/index.html"));
+const browserRoot = join(frontendRoot, "dist/apps/web/browser");
+await access(join(browserRoot, "index.html"));
 const artifacts = process.env.UI_SMOKE_ARTIFACT_DIR ?
   resolve(process.env.UI_SMOKE_ARTIFACT_DIR, "original-header") : await mkdtemp(join(tmpdir(), "testcenter-original-header-"));
 await mkdir(artifacts, { recursive: true });
@@ -175,24 +176,66 @@ try {
       await adminContext.close(); console.log(`original_header_admin=${theme}/${screen}:passed`);
     }
   }
-  // At the code prompt the logo cancels the real partial access set.
-  const coded = await browser.newPage();
-  await coded.goto(entry);
-  const partial = await login(coded, "header-code");
-  await coded.locator("app-native-code-login").waitFor();
-  await coded.getByRole("textbox", { name: "Code", exact: true }).fill("Unsubmitted");
-  const [logout] = await Promise.all([
-    coded.waitForResponse(response => response.request().method() === "DELETE" &&
-      new URL(response.url()).pathname === "/session"),
-    logoLink(coded).click()
-  ]);
-  assert.equal(logout.status(), 205);
-  await entryName(coded).waitFor();
-  assert.equal(await entryName(coded).inputValue(), "");
-  assert.equal(await coded.locator("app-native-code-login").count(), 0);
-  assert.equal(await coded.evaluate(() => localStorage.getItem("testcenter-native-monitor-session")), null);
-  await coded.close();
-  console.log("original_header_partial_code=reset-and-session-delete:passed");
+  // Hold a real response and the real cold notice module to cover the interval
+  // between the newer Footer navigation starting and the old view retiring.
+  const noticeChunks = [];
+  for (const file of await readdir(browserRoot)) {
+    if (/^chunk-.*\.js$/u.test(file) && (await readFile(join(browserRoot,file),"utf8")).includes("app-native-public-info-page")) {
+      noticeChunks.push(file);
+    }
+  }
+  assert.equal(noticeChunks.length, 1, "Expected one compiled native public notice module");
+  const coded = await browser.newPage({ viewport: { width: 390, height: 844 }, locale: "de-DE", serviceWorkers: "block" });
+  const logoutHeld = Promise.withResolvers(), releaseLogout = Promise.withResolvers();
+  const noticeHeld = Promise.withResolvers(), releaseNotice = Promise.withResolvers();
+  try {
+    await coded.goto(entry);
+    const partial = await login(coded, "header-code");
+    await coded.locator("app-native-code-login").waitFor();
+    await coded.getByRole("textbox", { name: "Code", exact: true }).fill("Unsubmitted");
+    await coded.route(baseUrl + "/session", async route => {
+      if (route.request().method() !== "DELETE") return route.continue();
+      const owner = await route.request().headerValue("AuthToken");
+      const response = await route.fetch();
+      logoutHeld.resolve({ status: response.status(), sameOwner: owner === partial.token });
+      await releaseLogout.promise;
+      await route.fulfill({ response });
+    });
+    await coded.route(baseUrl + "/app/" + noticeChunks[0], async route => {
+      noticeHeld.resolve();
+      await releaseNotice.promise;
+      await route.continue();
+    });
+    const logoutReply = coded.waitForResponse(response => response.request().method() === "DELETE" &&
+      new URL(response.url()).pathname === "/session");
+    void logoutReply.catch(() => undefined);
+    await logoLink(coded).click();
+    assert.deepEqual(await raceWithSmokeDeadline(logoutHeld.promise, 5000, () => {
+      throw new Error("Logo did not revoke the partial code session");
+    }), { status: 205, sameOwner: true });
+    await entryName(coded).waitFor();
+    assert.equal(await entryName(coded).inputValue(), "");
+    assert.equal(await coded.locator("app-native-code-login").count(), 0);
+    assert.equal(await coded.evaluate(() => localStorage.getItem("testcenter-native-monitor-session")), null);
+    await coded.getByRole("link", { name: "Datenschutz", exact: true }).click();
+    await raceWithSmokeDeadline(noticeHeld.promise, 5000, () => {
+      throw new Error("Footer did not start lazy notice navigation");
+    });
+    releaseLogout.resolve();
+    const reply = await logoutReply;
+    assert.equal(reply.status(), 205);
+    await reply.finished();
+    await coded.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+    releaseNotice.resolve();
+    await coded.waitForURL(baseUrl + "/app/native-info/privacy", { timeout: 5000 });
+    await coded.getByRole("heading", { name: "Datenschutz", exact: true }).waitFor();
+    await native("GET", "/session", partial.token, undefined, 401);
+    console.log("original_header_partial_code=reset-owned-session-and-retain-newer-footer-navigation:passed");
+  } finally {
+    releaseLogout.resolve();
+    releaseNotice.resolve();
+    await coded.close();
+  }
 
   // A stale local form cannot erase credentials another tab has since established.
   const tabs = await browser.newContext();
