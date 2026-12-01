@@ -10,6 +10,11 @@ import {waitForMaterialDialog} from './material-dialog-ready.mjs';
 import {raceWithSmokeDeadline} from './smoke-deadline.mjs';
 import {signInNativeAdmin} from './original-workspace-deletion-smoke.mjs';
 
+const options=process.argv.slice(2);
+if(options.length>1||options.length===1&&options[0]!=='--postgres')throw Error('Usage: smoke-native-operator-auth.mjs [--postgres]');
+const postgresUrl=options.length?process.env.FIRST_SLICE_POSTGRES_URL:undefined;
+if(options.length&&!postgresUrl)throw Error('FIRST_SLICE_POSTGRES_URL is required for native Operator Auth in PostgreSQL mode.');
+
 const frontendRoot=resolve(process.env.UI_SMOKE_FRONTEND_ROOT||'.');
 await access(join(frontendRoot,'dist/apps/web/browser/index.html'));
 const scratch=await mkdtemp(join(tmpdir(),'owned-native-operator-auth-'));
@@ -94,15 +99,18 @@ async function assertRoleChoices(token,expected){
  return active;
 }
 
-try{
+async function runNativeOperatorAuth(scopedPostgresUrl){
  const api=pathToFileURL(resolve(frontendRoot,'apps/api/dist/apps/api/src/index.js')).href;
  const owner=new URL('./native-monitor-smoke-io.mjs',import.meta.url).href;
+ const storeEnvironment=scopedPostgresUrl
+  ?{FIRST_SLICE_STORE:'postgres',FIRST_SLICE_POSTGRES_URL:scopedPostgresUrl}
+  :{FIRST_SLICE_STORE:'sqlite',FIRST_SLICE_SQLITE_FILE:join(scratch,'owned.sqlite')};
  server=spawn(process.execPath,['--input-type=module','-e',`
   import {createProductionApiServer} from ${JSON.stringify(api)};
   import {bindNativeSmokeServerOwner} from ${JSON.stringify(owner)};
   const server=await createProductionApiServer();bindNativeSmokeServerOwner(server);
   server.listen(0,'127.0.0.1',()=>process.send({port:server.address().port}));
- `],{cwd:frontendRoot,stdio:['ignore','ignore','inherit','ipc'],env:{...process.env,FIRST_SLICE_STORE:'sqlite',FIRST_SLICE_SQLITE_FILE:join(scratch,'owned.sqlite'),
+ `],{cwd:frontendRoot,stdio:['ignore','ignore','inherit','ipc'],env:{...process.env,...storeEnvironment,
   FIRST_SLICE_BOOTSTRAP_DEMO:'false',FIRST_SLICE_OPERATOR_AUTH_REQUIRED:'true',FIRST_SLICE_PROOF_OF_WORK_SCOPES:'',
   FIRST_SLICE_XML_SCHEMA_PROFILE:'original-19',FIRST_SLICE_XML_SCHEMA_CACHE:schemaCache,FIRST_SLICE_XML_SCHEMA_DOWNLOAD:'false'}});
  const port=await raceWithSmokeDeadline(new Promise((done,reject)=>{
@@ -326,16 +334,34 @@ try{
  await writeFile(join(artifacts,'results.json'),JSON.stringify({verified:true,browserVersion:browser.version(),markers,roleScopes:scopes.map(scope=>({tenant:scope.tenantKey,workspace:scope.workspaceKey,number:scope.number})),
   singleRevocation:true,successfulBulkRevocations:batch.adminSessions.length,exactAuditEvents:audit.length,rootExclusionStatus:409,
   scopedCanonicalWriteDenial:refusal.error,logoutTransports:{browserCanonical:200,sourceNative:205},
-  preservedUnrelatedSessions:true,scopedOperatorAuthGateQualified:true,fullHistoricalGateReplaced:false},null,2));
-}catch(error){
- await page?.screenshot({path:join(failureArtifacts,'failure.png')}).catch(()=>{});
- await writeFile(join(failureArtifacts,'failure.json'),JSON.stringify({error:String(error),markers,url:page?.url(),pageErrors:errors},null,2)).catch(()=>{});
- throw error;
-}finally{
+  preservedUnrelatedSessions:true,scopedOperatorAuthGateQualified:true,fullHistoricalGateReplaced:false,
+  ...(scopedPostgresUrl?{storageKind:'postgres'}:{})},null,2));
+}
+
+async function qualifyOperatorAuth(scopedPostgresUrl){
  try{
-  await browser?.close();
-  if(server)await stopNativeSmokeServer(server);
+  await runNativeOperatorAuth(scopedPostgresUrl);
+ }catch(error){
+  await page?.screenshot({path:join(failureArtifacts,'failure.png')}).catch(()=>{});
+  await writeFile(join(failureArtifacts,'failure.json'),JSON.stringify({error:String(error),markers,url:page?.url(),pageErrors:errors},null,2)).catch(()=>{});
+  throw error;
  }finally{
-  if(failureArtifacts!==scratch)await rm(scratch,{force:true,recursive:true});
+  try{
+   await browser?.close();
+  }finally{
+   try{
+    if(server)await stopNativeSmokeServer(server);
+   }finally{
+    if(failureArtifacts!==scratch)await rm(scratch,{force:true,recursive:true});
+   }
+  }
  }
+}
+
+if(postgresUrl){
+ const {withPostgresTestScope}=await import('./postgres-test-scope.mjs');
+ await withPostgresTestScope(postgresUrl,qualifyOperatorAuth);
+ console.log('native_operator_auth_postgres_scope=cleaned');
+}else{
+ await qualifyOperatorAuth();
 }

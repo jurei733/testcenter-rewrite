@@ -210,6 +210,7 @@
     "smoke:ui:operator-auth": "npm run build && npm run smoke:ui:operator-auth:built",
     "smoke:ui:operator-auth:built": "node ./scripts/smoke-native-operator-auth.mjs",
     "smoke:ui:operator-auth:native:built": "node ./scripts/smoke-native-operator-auth.mjs",
+    "smoke:ui:operator-auth:postgres:built": "node ./scripts/smoke-native-operator-auth.mjs --postgres",
     "smoke:ui:postgres": "npm run build && node ./scripts/run-postgres-ui-smoke.mjs",
     "smoke:ui:postgres:built": "node ./scripts/run-postgres-ui-smoke.mjs",
     "smoke:local-demo": "npm run build && node ./scripts/smoke-local-demo.mjs",
