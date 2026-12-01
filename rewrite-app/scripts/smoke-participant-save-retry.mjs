@@ -1,253 +1,355 @@
-import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
-import { access, mkdir, mkdtemp, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
-import { chromium } from "playwright";
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import {writeFile} from 'node:fs/promises';
+import {dirname, join} from 'node:path';
+import {DatabaseSync} from 'node:sqlite';
+import {launchOwnedNativeParticipant, nativeBrowserReply, nativeFixtureXml as xml,
+  withOwnedNativeParticipantBrowser} from './native-participant-browser-fixture.mjs';
 
-// Own content, protected SQLite and native input/connectivity events. Hold the
-// real foreground request until after reconnection, then settle its old failure.
-const root = resolve(process.env.UI_SMOKE_FRONTEND_ROOT || ".");
-await access(join(root, "dist/apps/web/browser/index.html"));
-const artifacts = process.env.UI_SMOKE_ARTIFACT_DIR || await mkdtemp(join(tmpdir(), "testcenter-save-retry-"));
-await mkdir(artifacts, { recursive: true });
-console.log(`owned_artifacts=${artifacts}`);
-const { localDemoSourcePackage } = await import(pathToFileURL(join(root, "apps/api/dist/apps/api/src/local-demo-bootstrap.js")));
-const entry = pathToFileURL(join(root, "apps/api/dist/apps/api/src/index.js")).href;
-const server = spawn(process.execPath, ["--input-type=module", "-e", `
-  import { createProductionApiServer } from ${JSON.stringify(entry)};
-  const server = await createProductionApiServer();
-  server.listen(0, '127.0.0.1', () => process.send({port:server.address().port}));
-  process.once('SIGTERM',()=>server.close(()=>process.exit(0)));
-`], { cwd: root, env: { ...process.env, FIRST_SLICE_STORE: "sqlite",
-  FIRST_SLICE_SQLITE_FILE: join(artifacts, "store.sqlite"), FIRST_SLICE_BOOTSTRAP_DEMO: "true",
-  FIRST_SLICE_OPERATOR_AUTH_REQUIRED: "true", FIRST_SLICE_PROOF_OF_WORK_SCOPES: "",
-  FIRST_SLICE_XML_SCHEMA_PROFILE: "legacy-compatibility", REQUIRE_LOGIN_PASSWORD: "false" },
-  stdio: ["ignore", "ignore", "inherit", "ipc"] });
-let browser, page, releaseHeld = () => {};
-const evidence = [], errors = [];
-try {
-  const port = await new Promise((done, reject) => {
-    const timer = setTimeout(() => reject(Error("Owned save-retry API startup timed out")), 20_000);
-    server.once("message", ({port}) => { clearTimeout(timer); done(port); });
-    server.once("error", error => { clearTimeout(timer); reject(error); });
+const tenantKey = 'owned-save-retry';
+const workspaceKey = 'owned';
+const booklet = 'OWNED.RETRY';
+const unit = 'OWNED.UNIT';
+const secondaryUnit = 'OWNED.SECOND';
+const responseType = 'owned-retry@1';
+const journalPrefix = 'testcenter-native-unit-journal:v1:';
+const cases = [1280, 390].flatMap(width => [0, 60_000].map(skew => ({width, skew, login: 'retry-' + width + '-' + skew})));
+
+async function seed({services, password}) {
+  await services.platform.createTenant({tenantKey, displayName: 'Owned save retry'});
+  await services.platform.createWorkspace({tenantKey, workspaceKey, displayName: 'Owned save retry'});
+  const upload = (fileName, sourceDocument, mediaType = 'application/xml') =>
+    services.contentIntake.uploadWorkspaceFile({tenantKey, workspaceKey, fileName, sourceDocument, mediaType});
+  const metadata = JSON.stringify({
+    $schema: 'https://raw.githubusercontent.com/verona-interfaces/metadata/master/verona-module-metadata.json',
+    id: 'owned-retry-player', version: '6.0.4', specVersion: '6.0', metadataVersion: '2.0', type: 'player',
+    name: [{lang: 'de', value: 'Eigener Player'}]
   });
-  const base = `http://127.0.0.1:${port}`;
-  let token;
-  const api = async (path, body, method = body === undefined ? "GET" : "POST") => {
-    const response = await fetch(base + path, { method,
-      headers: { ...(token ? {authorization:`Bearer ${token}`} : {}),
-        ...(body === undefined ? {} : {"content-type":"application/json"}) },
-      ...(body === undefined ? {} : {body:JSON.stringify(body)}) });
-    assert.ok(response.ok, `${method} ${path}: ${response.status}`);
-    return response.status === 204 ? null : response.json();
-  };
-  assert.equal((await fetch(base + "/api/v1/admin/users")).status, 401);
-  token = (await api("/api/v1/admin/auth/sign-in", {username:"demo-admin", password:"demo-admin-password"})).sessionToken;
-  const workspace = "/api/v1/tenants/demo-tenant/workspaces/owned-save-retry";
-  await api("/api/v1/tenants/demo-tenant/workspaces", {workspaceKey:"owned-save-retry", displayName:"Own save retry"});
-  const content = JSON.parse(localDemoSourcePackage.sourceDocument);
-  // This own Player emits exactly one state packet per native input. Window
-  // focus notifications would create unrelated newer packets and obscure the
-  // same-delivery retry being tested here.
-  content.playerEntries[0].html = `<!doctype html><html lang="en"><head>
-    <meta charset="utf-8"><title>Own save retry Player</title>
-    <script type="application/ld+json">{"type":"player","id":"testcenter-demo-player",
-      "name":[{"value":"Own save retry Player","lang":"en"}],"version":"1.0.0",
-      "specVersion":"6.0","metadataVersion":"2.0",
-      "maintainer":{"name":[{"value":"Testcenter Rewrite","lang":"en"}]},
-      "code":{"licenseType":"MIT"}}</script></head><body>
-    <label for="demoPlayerAnswer">Own answer</label>
-    <textarea id="demoPlayerAnswer" hidden></textarea>
-    <span id="demoPlayerAnswerStatus" role="status">Not answered</span>
+  const player = `<!doctype html><html><script type="application/ld+json">${metadata}</script><body>
+    <label>Eigene Antwort<textarea id="answer" disabled></textarea></label>
     <script>
-      const answer=document.querySelector("#demoPlayerAnswer");
-      const status=document.querySelector("#demoPlayerAnswerStatus");
-      let sessionId="";
-      const updateStatus=()=>status.textContent=answer.value?"Answer captured":"Not answered";
-      addEventListener("message",event=>{
-        if(event.data?.type!=="vopStartCommand")return;
-        sessionId=event.data.sessionId;
-        answer.value=event.data.unitState?.dataParts?.answer||"";
-        answer.hidden=false;updateStatus();
+      const answer = document.querySelector('#answer');
+      let sessionId;
+      addEventListener('message', event => {
+        if (event.source !== parent || event.data?.type !== 'vopStartCommand') return;
+        sessionId = event.data.sessionId;
+        answer.value = event.data.unitState?.dataParts?.answer || '';
+        answer.disabled = false;
+        document.body.dataset.started = 'true';
       });
-      answer.addEventListener("input",()=>{
-        updateStatus();
-        parent.postMessage({type:"vopStateChangedNotification",sessionId,
-          unitState:{dataParts:{answer:answer.value},presentationProgress:"complete",
-            responseProgress:answer.value?"complete":"none"}},"*");
+      answer.addEventListener('input', event => {
+        window.ownedTrustedInput = event.isTrusted;
+        parent.postMessage({type:'vopStateChangedNotification', sessionId,
+          unitState:{dataParts:{answer:answer.value}, unitStateDataType:'${responseType}',
+            presentationProgress:'complete', responseProgress:'complete'}}, '*');
       });
-      setTimeout(()=>parent.postMessage({type:"vopReadyNotification",
-        metadata:{specVersion:"6.0"}},"*"),0);
+      parent.postMessage({type:'vopReadyNotification', metadata:{specVersion:'6.0'}}, '*');
     </script></body></html>`;
-  content.bookletEntries[0].config = { ...content.bookletEntries[0].config,
-    unit_responses_buffer_time:"0", unit_state_buffer_time:"0" };
-  const source = await api(workspace + "/source-packages", {fileName:"own-save-retry.json", mediaType:"application/json", sourceDocument:JSON.stringify(content)});
-  const imported = await api(workspace + "/import-jobs", {sourcePackageId:source.sourcePackage.sourcePackageId});
-  await api(workspace + `/content-releases/${imported.stagedContentRelease.contentReleaseId}/activate`, {activatedByActorId:"own-save-retry"});
-  await api(workspace + "/participant-roster", {rosterText:["loginKey,groupKey,bookletKey,executionMode",
-    ...["original-1280","original-390","rewrite-1280","rewrite-390",
-      "original-1280-skew","original-390-skew","rewrite-1280-skew","rewrite-390-skew","foreign"]
-      .map(key=>`${key},own-group,booklet:demo,run-hot-return`)].join("\n")});
-  const foreignIdentity = await api("/api/v1/participant/auth/sign-in", {tenantKey:"demo-tenant",workspaceKey:"owned-save-retry",loginKey:"foreign"});
-  token = foreignIdentity.sessionToken;
-  const foreign = await api(`/api/v1/participant/sessions/${foreignIdentity.participantSession.participantSessionId}/resume`, {bookletKey:"booklet:demo"});
-  const foreignPath = `/api/v1/participant/sessions/${foreignIdentity.participantSession.participantSessionId}/current-state?testRunId=${foreign.testRun.testRunId}`;
-  const foreignBefore = JSON.stringify((await api(foreignPath)).currentRunState.testRun);
-  browser = await chromium.launch({headless:true});
-  for (const clockSkewMs of [0,60_000]) for (const mode of ["original","rewrite"]) for (const width of [1280,390]) {
-    // Exercise the supported foreground fallback independently of a Worker
-    // racing to deliver the same packet. Existing full Worker gates stay intact.
-    const context = await browser.newContext({viewport:{width,height:width===1280?720:844}});
-    await context.addInitScript(clockSkewMs=>{
-      const realNow=Date.now.bind(Date);
-      Date.now=()=>realNow()-clockSkewMs;
-    },clockSkewMs);
-    await context.route(base+"/app/service-worker.js",route=>route.abort("failed"));
-    await context.addInitScript(()=>{
-      globalThis.ownRetryEvents=[];
-      for(const type of ["input","offline","online"]) addEventListener(type,event=>{
-        if(type!=="input" || event.target?.id==="demoPlayerAnswer")
-          globalThis.ownRetryEvents.push({type,trusted:event.isTrusted});
-      },true);
+  await upload('owned-retry-player-6.0.html', player, 'text/html');
+  await upload('owned-unit.xml', xml('Unit', 'unit-xml/17.6',
+    '<Metadata><Id>' + unit + '</Id><Label>Eigene Aufgabe</Label></Metadata>' +
+    '<Definition player="owned-retry-player@6.0.4">Aufgabe</Definition>'));
+  const assembled = await upload('owned-booklet.xml', xml('Booklet', 'testcenter-booklet-xml/18.0',
+    '<Metadata><Id>' + booklet + '</Id><Label>Eigenes Testheft</Label></Metadata>' +
+    '<BookletConfig><Config key="unit_responses_buffer_time">250</Config></BookletConfig>' +
+    '<Units><Unit id="' + unit + '" label="Eigene Aufgabe"/><Unit id="' + unit +
+    '" alias="' + secondaryUnit + '" label="Zweite Aufgabe"/></Units>'));
+  assert.equal(assembled.workspaceAvailability.status, 'available');
+  const logins = [...cases.map(row => row.login), 'foreign'].map(login =>
+    '<Login name="' + login + '" pw="' + password + '" mode="run-hot-return"><Booklet>' + booklet + '</Booklet></Login>');
+  await upload('owned-roster.xml', xml('Testtakers', 'testcenter-testtaker-xml/18.0',
+    '<Metadata/><Group id="OWNED.RETRY" label="Eigene Gruppe">' + logins.join('') + '</Group>'));
+}
+
+function identity(sqliteFile, number) {
+  const db = new DatabaseSync(sqliteFile, {readOnly: true});
+  try {
+    db.exec('PRAGMA busy_timeout=1000');
+    const row = db.prepare(`SELECT test_run_id AS testRunId, participant_session_id AS participantSessionId
+      FROM original_test_numbers WHERE test_number = ?`).get(number);
+    assert.ok(row);
+    return {...row};
+  } finally {db.close();}
+}
+
+function unitPath(number, alias = unit) {
+  return '/test/' + number + '/unit/' + alias;
+}
+
+async function nativeResponse(base, actor, path, status, method = 'GET', body) {
+  const reply = await fetch(base + path, {method, headers: {AuthToken: actor.token, 'X-Native-Unit-Protocol': '1',
+    ...(body === undefined ? {} : {'Content-Type': 'application/json'})},
+    ...(body === undefined ? {} : {body: JSON.stringify(body)})});
+  assert.equal(reply.status, status, method + ' ' + path);
+  const bytes = await reply.text();
+  return method === 'GET' && reply.ok ? JSON.parse(bytes) : bytes;
+}
+
+async function foregroundPage(browser, width, skew, errors) {
+  const context = await browser.newContext({viewport: {width, height: width === 1280 ? 720 : 844},
+    locale: 'de-DE'});
+  await context.addInitScript(skew => {
+    const realNow = Date.now.bind(Date);
+    Date.now = () => realNow() - skew;
+    if (window !== window.top) return;
+    // Let Chrome reject a registration for a missing same-origin Worker.
+    // Playwright's global registration stub also runs inside the opaque Player.
+    const worker = navigator.serviceWorker;
+    const register = worker.register.bind(worker);
+    worker.register = async (url, options) => {
+      const missing = new URL(url, location.href);
+      missing.pathname = '/app/owned-service-worker-unavailable.js';
+      try {
+        return await register(missing, options);
+      } catch (error) {
+        window.ownedWorkerUnavailable = true;
+        throw error;
+      }
+    };
+    window.ownedConnectivity = [];
+    for (const type of ['offline', 'online']) addEventListener(type, event => {
+      window.ownedConnectivity.push({type, trusted: event.isTrusted});
     });
-    page = await context.newPage();
-    page.on("pageerror", error=>errors.push(String(error)));
-    await page.goto(base + `/app/participant?ui=${mode}&tenantKey=demo-tenant&workspaceKey=owned-save-retry`);
-    await (mode==="original" ? page.getByLabel("Anmeldename",{exact:true}) : page.locator("#participantLoginKey")).fill(`${mode}-${width}${clockSkewMs?"-skew":""}`);
-    const signedIn = page.waitForResponse(response=>response.url().endsWith("/participant/auth/sign-in") && response.request().method()==="POST");
-    await (mode==="original" ? page.getByRole("button",{name:"Weiter",exact:true}) : page.locator("#participantRouteSignInButton")).click();
-    const identity = await (await signedIn).json(); token = identity.sessionToken;
-    const sessionId = identity.participantSession.participantSessionId;
-    const own = await api(`/api/v1/participant/sessions/${sessionId}/resume`, {bookletKey:"booklet:demo"});
-    const runId = own.testRun.testRunId;
-    const currentPath = `/api/v1/participant/sessions/${sessionId}/current-state?testRunId=${runId}`;
-    const savePath = `/api/v1/participant/test-runs/${runId}/save-progress`;
-    let legacyClock;
-    if (clockSkewMs) {
-      await api(savePath,{responseUnitKey:"unit-intro",unitResponse:"",status:"running"});
-      const baseline=(await api(currentPath)).currentRunState.testRun;
-      assert.equal(baseline.unitResponses["unit-intro"],"");
-      legacyClock=baseline.unitResponseFieldTimestamps["unit-intro"].opaque;
-      assert.ok(Number.isSafeInteger(legacyClock) && legacyClock>0);
+  }, skew);
+  const page = await context.newPage();
+  page.setDefaultTimeout(15000);
+  page.on('pageerror', error => errors.push(String(error)));
+  return {context, page};
+}
+
+async function start(page, base, login, password) {
+  const actor = await launchOwnedNativeParticipant(page, base, login, password, booklet);
+  await page.waitForURL(new RegExp('/native-test/' + actor.id + '/u/1(?:[?]|$)'));
+  const player = page.frameLocator('iframe.unitHost');
+  await player.locator('body[data-started=true]').waitFor();
+  await page.waitForFunction(() => window.ownedWorkerUnavailable === true);
+  assert.deepEqual(await page.evaluate(async () => ({
+    controller: Boolean(navigator.serviceWorker.controller), registered: (await navigator.serviceWorker.getRegistrations()).length
+  })), {controller: false, registered: 0});
+  return {...actor, player, bookmark: page.url()};
+}
+
+function connectivity(page, online, count) {
+  return page.waitForFunction(({online, count}) => navigator.onLine === online &&
+    window.ownedConnectivity.filter(event => event.trusted && event.type === (online ? 'online' : 'offline')).length === count,
+  {online, count});
+}
+
+function journalEntry(page, testId, id) {
+  return page.waitForFunction(({testId, id, journalPrefix}) => {
+    for (const key of Object.keys(localStorage)) {
+      if (!key.startsWith(journalPrefix)) continue;
+      const document = JSON.parse(localStorage.getItem(key));
+      const entry = document.testId === testId && document.entries.find(row => row.id === id);
+      if (entry) return {entry, key};
     }
-    assert.equal((await fetch(base+foreignPath,{headers:{authorization:`Bearer ${token}`}})).status,401);
-    await page.goto(base+`/app/participant?ui=${mode}&participantSessionId=${sessionId}&testRunId=${runId}`);
-    const frame = page.frameLocator("#participantVeronaPlayerFrame");
-    await frame.locator("#demoPlayerAnswer").waitFor();
-    const answer = `Own native retry ${mode} ${width}\n ä🙂 whitespace  `;
-    let heldPacket, holdNext = false;
-    let resolveHeld;
-    const held = new Promise(done => { resolveHeld=done; });
-    const gate = new Promise(release => { releaseHeld = release; });
-    await page.route(base+savePath, async route => {
-        const body = route.request().postDataJSON();
-        let value;
-        try { value = JSON.parse(body.unitResponse).unitState?.dataParts?.answer; } catch {}
-        if (holdNext && !heldPacket && body.responseUnitKey==="unit-intro" && value===answer) {
-          heldPacket=body; resolveHeld(body); await gate; await route.abort("failed");
-        } else if (!holdNext) await route.abort("failed");
-        else await route.continue();
+    return false;
+  }, {testId, id, journalPrefix}).then(handle => handle.jsonValue());
+}
+
+async function exercise({browser, base, password, sqliteFile, foreign, width, skew, login, errors, output}) {
+  const {context, page} = await foregroundPage(browser, width, skew, errors);
+  let releaseHeld;
+  const gate = new Promise(release => { releaseHeld = release; });
+  try {
+    const actor = await start(page, base, login, password);
+    const originalIdentity = identity(sqliteFile, actor.id);
+    assert.notEqual(actor.id, foreign.id);
+    assert.notEqual(originalIdentity.participantSessionId, foreign.participantSessionId);
+    assert.notEqual(originalIdentity.testRunId, foreign.testRunId);
+    const primaryPath = unitPath(actor.id);
+    const secondaryPath = unitPath(actor.id, secondaryUnit);
+    const secondaryRead = primaryPath + '/alias/' + secondaryUnit;
+    await nativeResponse(base, actor, unitPath(foreign.id), 403);
+    await nativeResponse(base, foreign, primaryPath, 403);
+    await nativeResponse(base, foreign, primaryPath + '/response', 403, 'PUT',
+      {timeStamp: Date.now(), dataParts: {answer: 'Fremder Schreibversuch'}, originalUnitId: unit, responseType});
+
+    // Original orders each data part by its captured timestamp. Advance a
+    // separate part on the server while a slow device has an answer to save.
+    let serverClock;
+    if (skew) {
+      serverClock = Date.now();
+      await nativeResponse(base, actor, primaryPath + '/state', 200, 'PATCH', {newState: [], originalUnitId: unit});
+      await nativeResponse(base, actor, primaryPath + '/response', 201, 'PUT',
+        {timeStamp: serverClock, dataParts: {clockControl: 'Zeitstempel vom Server'}, originalUnitId: unit, responseType});
+      assert.ok(await page.evaluate(() => Date.now()) < serverClock);
+    }
+
+    const answer = 'Eigene Antwort ' + width + '/' + skew + '\n ä🙂 Leerraum  ';
+    const input = actor.player.locator('#answer');
+    const responseUrl = base + primaryPath + '/response';
+    const attempts = [];
+    let phase = 'offline';
+    await page.route(responseUrl, async route => {
+      const request = route.request();
+      if (request.method() !== 'PUT' || request.postDataJSON()?.dataParts?.answer !== answer) {
+        await route.continue();
+        return;
+      }
+      attempts.push({phase, request});
+      if (phase === 'hold') {
+        phase = 'held';
+        await gate;
+        await route.abort('failed');
+      } else if (phase === 'accept') {
+        await route.continue();
+      } else {
+        await route.abort('internetdisconnected');
+      }
     });
-    const requested = page.waitForRequest(request=>request.url()===base+savePath && request.method()==="POST" &&
-      request.postDataJSON()?.responseUnitKey==="unit-intro", {timeout:15_000});
-    const focusedFailure = page.waitForEvent("requestfailed", {timeout:15_000, predicate: request=>{
-      if (request.url()!==base+savePath || request.method()!=="POST") return false;
-      const body=request.postDataJSON();
-      let value;
-      try { value=JSON.parse(body.unitResponse).unitState?.dataParts?.answer; } catch {}
-      return body.responseUnitKey==="unit-intro" && value===answer &&
-        body.logs?.some(batch=>batch.entries.some(entry=>entry.key==="FOCUS"));
-    }});
-    await frame.locator("#demoPlayerAnswer").fill(answer);
-    await requested;
-    // Native focus is itself logged by the host after its debounce. Let that
-    // real newer packet finish its initial failed attempt before holding a
-    // retry of the final durable packet. No extra input is made afterwards.
-    const failedFocusPacket=(await focusedFailure).postDataJSON();
-    await page.waitForFunction(({runId,deliveryId})=>{
-      const packet=JSON.parse(localStorage.getItem("testcenter-rewrite:participant-save-outbox:v1")||"{}").entries
-        ?.find(entry=>entry.testRunId===runId && entry.unitKey==="unit-intro");
-      return packet?.deliveryId===deliveryId &&
-        packet.logs.some(batch=>batch.entries.some(entry=>entry.key==="FOCUS")) &&
-        document.querySelector("#participantVeronaSaveStatus")?.textContent==="queued offline";
-    },{runId,deliveryId:failedFocusPacket.deliveryId},{timeout:15_000});
-    // Register before either connectivity transition: the real retry can
-    // reach the route while setOffline is still settling its native events.
-    const heldRequest=page.waitForRequest(request=>request.url()===base+savePath && request.method()==="POST" &&
-      request.postDataJSON()?.deliveryId===failedFocusPacket.deliveryId,{timeout:15_000});
-    holdNext=true;
+    const firstFailure = page.waitForEvent('requestfailed', {predicate: request =>
+      request.url() === responseUrl && request.method() === 'PUT' && request.postDataJSON()?.dataParts?.answer === answer});
+    void firstFailure.catch(() => {});
     await context.setOffline(true);
-    await page.waitForFunction(()=>!navigator.onLine && globalThis.ownRetryEvents.some(event=>event.type==="offline" && event.trusted));
+    await connectivity(page, false, 1);
+    await input.fill(answer);
+    assert.equal(await input.evaluate(() => window.ownedTrustedInput), true);
+    const failed = await firstFailure;
+    const deliveryId = await failed.headerValue('x-native-delivery-id');
+    assert.match(deliveryId ?? '', /^[0-9a-f-]{36}$/u);
+    assert.equal(await failed.headerValue('authtoken'), actor.token);
+    const failedBody = failed.postData();
+    const data = JSON.parse(failedBody);
+    assert.ok(Number.isSafeInteger(data.timeStamp));
+    assert.deepEqual(data, {timeStamp: data.timeStamp, dataParts: {answer}, originalUnitId: unit, responseType});
+    const captured = await journalEntry(page, actor.id, deliveryId);
+    assert.equal(captured.entry.phase, 'ready');
+    assert.equal(captured.entry.payload, failedBody);
+    assert.equal(captured.entry.unitAlias, unit);
+    assert.equal(captured.entry.originalUnitId, unit);
+    if (skew) assert.ok(data.timeStamp < serverClock);
+    const during = await nativeResponse(base, actor, primaryPath, 200);
+    assert.equal(during.dataParts.answer, undefined);
+
+    phase = 'hold';
     await context.setOffline(false);
-    await heldRequest;
-    const packet = await held;
-    assert.equal(packet.deliveryId,failedFocusPacket.deliveryId,"Retry the actual failed focus-bearing delivery");
-    assert.equal(packet.responseOnly,true,"Durable answers must use response-only transport");
-    if (clockSkewMs) {
-      assert.ok(await page.evaluate(()=>Date.now())<legacyClock,"Exercise an actual device clock behind the stored legacy response");
-      assert.ok(JSON.parse(packet.unitResponse).fieldTimestamps.dataParts.answer>legacyClock,
-        "The native input must advance the stored legacy clock despite the device clock skew");
-    }
-    assert.equal(await frame.locator("#demoPlayerAnswer").evaluate(()=>globalThis.ownRetryEvents.findLast(event=>event.type==="input")?.trusted),true);
-    const secondaryEnvelope = JSON.parse(packet.unitResponse);
-    secondaryEnvelope.unitState.dataParts.answer = `Own secondary ${mode} ${width}\n ä🙂\u0000 whitespace  `;
-    const secondary = { version:1, deliveryId:`own-retry-${randomUUID()}`,testRunId:runId,unitKey:"unit-practice",
-      response:JSON.stringify(secondaryEnvelope)+"\n  ", status:"running",logs:[],queuedAt:new Date().toISOString() };
-    await page.evaluate(secondary=>{
-      const key="testcenter-rewrite:participant-save-outbox:v1";
-      const document=JSON.parse(localStorage.getItem(key));
-      if(!document?.entries?.some(entry=>entry.testRunId===secondary.testRunId && entry.unitKey==="unit-intro"))
-        throw Error("The real native answer must already be durable before seeding the secondary own packet");
-      document.entries.push(secondary); localStorage.setItem(key,JSON.stringify(document));
-    },secondary);
+    await connectivity(page, true, 1);
+    await page.waitForFunction(() => window.ownedConnectivity.length === 2);
+    // The test route records the actual in-flight request before awaiting the
+    // gate. It cannot settle while the second real connectivity cycle runs.
+    const holding = async () => {
+      const deadline = Date.now() + 5000;
+      while (!attempts.some(attempt => attempt.phase === 'hold') && Date.now() < deadline) {
+        await new Promise(resolve => setTimeout(resolve, 10));
+      }
+      return attempts.find(attempt => attempt.phase === 'hold')?.request;
+    };
+    const held = await holding();
+    assert.ok(held, 'The same foreground delivery must be in flight after reconnect');
+    assert.equal(await held.headerValue('x-native-delivery-id'), deliveryId);
+    assert.equal(held.postData(), failedBody);
+
+    // Independent durable entry in the same actual owned journal. Native Unit
+    // data parts are UTF-8 strings, so represent NUL inside its JSON payload.
+    const anotherAnswer = JSON.stringify('Zweite Antwort ' + width + '/' + skew + '\n ä🙂\u0000 Leerraum  ');
+    const secondary = {...captured.entry, id: randomUUID(), unitAlias: secondaryUnit,
+      payload: JSON.stringify({...data, dataParts: {answer: anotherAnswer}})};
+    await page.evaluate(({key, deliveryId, secondary}) => {
+      const journal = JSON.parse(localStorage.getItem(key));
+      if (!journal?.entries.some(row => row.id === deliveryId)) throw Error('Expected the original durable delivery');
+      journal.entries.push(secondary);
+      localStorage.setItem(key, JSON.stringify(journal));
+    }, {key: captured.key, deliveryId, secondary});
+    const secondSaved = nativeBrowserReply(page, 'PUT', secondaryPath + '/response', 201);
     await context.setOffline(true);
-    await page.waitForFunction(()=>navigator.onLine===false && globalThis.ownRetryEvents.some(event=>event.type==="offline" && event.trusted));
+    await connectivity(page, false, 2);
     await context.setOffline(false);
-    await page.waitForFunction(()=>navigator.onLine && globalThis.ownRetryEvents.filter(event=>event.type==="online" && event.trusted).length===2);
-    const pending = await page.evaluate(runId=>JSON.parse(localStorage.getItem("testcenter-rewrite:participant-save-outbox:v1")).entries
-      .find(entry=>entry.testRunId===runId && entry.unitKey==="unit-intro"),runId);
-    assert.equal(pending.deliveryId,packet.deliveryId,"Reconnection must retain the same in-flight delivery, not create a newer packet");
-    assert.equal(pending.response,packet.unitResponse);
-    const retried = page.waitForResponse(response=>response.url()===base+savePath && response.request().method()==="POST" &&
-      response.request().postDataJSON()?.deliveryId===packet.deliveryId, {timeout:15_000});
+    await connectivity(page, true, 2);
+    const pending = await journalEntry(page, actor.id, deliveryId);
+    assert.deepEqual(pending, captured);
+    const saved = nativeBrowserReply(page, 'PUT', primaryPath + '/response', 201);
+    phase = 'accept';
     releaseHeld();
-    assert.equal((await retried).status(),200);
-    await page.waitForFunction(runId=>!JSON.parse(localStorage.getItem("testcenter-rewrite:participant-save-outbox:v1")||"{}").entries?.some(entry=>entry.testRunId===runId),runId,{timeout:15_000});
-    const after = await api(currentPath);
-    assert.equal(after.currentRunState.testRun.testRunId,runId);
-    assert.equal(after.currentRunState.participantSession.participantSessionId,sessionId);
-    assert.equal(after.currentRunState.testRun.unitResponses["unit-intro"],packet.unitResponse);
-    assert.equal(after.currentRunState.testRun.unitResponses["unit-practice"],secondary.response);
-    await page.unrouteAll({behavior:"wait"});
+    const primaryReceipt = await saved;
+    const secondReceipt = await secondSaved;
+    for (const [receipt, id, bytes] of [[primaryReceipt, deliveryId, failedBody], [secondReceipt, secondary.id, secondary.payload]]) {
+      assert.equal(await receipt.request().headerValue('authtoken'), actor.token);
+      assert.equal(await receipt.request().headerValue('x-native-delivery-id'), id);
+      assert.equal(receipt.request().postData(), bytes);
+    }
+    await page.waitForFunction(({testId, ids, journalPrefix}) => Object.keys(localStorage)
+      .filter(key => key.startsWith(journalPrefix)).map(key => JSON.parse(localStorage.getItem(key)))
+      .every(document => document.testId !== testId || !document.entries.some(entry => ids.includes(entry.id))),
+    {testId: actor.id, ids: [deliveryId, secondary.id], journalPrefix});
+    assert.ok(attempts.length >= 3);
+    for (const {request} of attempts) {
+      assert.equal(await request.headerValue('x-native-delivery-id'), deliveryId);
+      assert.equal(request.postData(), failedBody);
+    }
+
+    const persistedPrimary = await nativeResponse(base, actor, primaryPath, 200);
+    const persistedSecondary = await nativeResponse(base, actor, secondaryRead, 200);
+    assert.equal(persistedPrimary.dataParts.answer, answer);
+    assert.equal(persistedSecondary.dataParts.answer, anotherAnswer);
+    assert.equal(persistedPrimary.nativeClocks.partClocks.answer, data.timeStamp);
+    if (skew) {
+      assert.equal(persistedPrimary.dataParts.clockControl, 'Zeitstempel vom Server');
+      assert.equal(persistedPrimary.nativeClocks.partClocks.clockControl, serverClock);
+      await nativeResponse(base, actor, primaryPath + '/response', 201, 'PUT',
+        {timeStamp: data.timeStamp, dataParts: {clockControl: 'Ältere Änderung'}, originalUnitId: unit, responseType});
+      const afterStaleWrite = await nativeResponse(base, actor, primaryPath, 200);
+      assert.deepEqual(afterStaleWrite.dataParts, persistedPrimary.dataParts);
+      assert.deepEqual(afterStaleWrite.nativeClocks.partClocks, persistedPrimary.nativeClocks.partClocks);
+    }
+    await page.unrouteAll({behavior: 'wait'});
+    const restored = nativeBrowserReply(page, 'GET', '/test/' + actor.id, 200);
     await page.reload();
-    await frame.locator("#demoPlayerAnswerStatus").filter({hasText:"Answer captured"}).waitFor({timeout:15_000});
-    assert.equal(await frame.locator("#demoPlayerAnswer").inputValue(),answer);
-    const restored = await api(currentPath);
-    assert.equal(restored.currentRunState.testRun.testRunId,runId);
-    assert.equal(restored.currentRunState.testRun.unitResponses["unit-intro"],packet.unitResponse);
-    assert.equal(restored.currentRunState.testRun.unitResponses["unit-practice"],secondary.response);
-    evidence.push({mode,width,clockSkewMs,legacyClock,responseOnly:true,foregroundFallback:true,sameSessionRun:true,nativeInput:true,nativeOfflineOnline:true,sameDeliveryRetry:true,exactAnswers:true,reload:true});
-    console.log(`native_save_retry=${mode}:${width}:skew-${clockSkewMs}:same-delivery:same-session-run:exact-answer`);
+    assert.equal(await (await restored).request().headerValue('authtoken'), actor.token);
+    await page.waitForURL(actor.bookmark);
+    await actor.player.locator('body[data-started=true]').waitFor();
+    assert.equal(await input.inputValue(), answer);
+    assert.deepEqual(identity(sqliteFile, actor.id), originalIdentity);
+    assert.equal((await nativeResponse(base, actor, secondaryRead, 200)).dataParts.answer, anotherAnswer);
+    console.log('native_save_retry=' + width + ':skew-' + skew + ':same-delivery:same-session-run:exact-answers');
+    return {width, skew, nativeId: actor.id, ...originalIdentity, serverClock, successfulExactRetries: 2,
+      trustedInput: true, trustedConnectivity: true, serviceWorkerBlocked: true, foreignReadWriteDenied: true,
+      primaryRestored: true, secondaryPersisted: true};
+  } catch (error) {
+    await page.screenshot({path: join(output, 'failure.png')}).catch(() => undefined);
+    throw error;
+  } finally {
+    releaseHeld();
     await context.close();
   }
-  token=foreignIdentity.sessionToken;
-  assert.equal(JSON.stringify((await api(foreignPath)).currentRunState.testRun),foreignBefore);
-  assert.deepEqual(errors,[]);
-  await writeFile(join(artifacts,"evidence.json"),JSON.stringify({evidence,errors},null,2));
-  assert.equal(evidence.length,8);
-  console.log("native_save_retry=8:passed; foreign_session_run=unchanged");
-} catch(error) {
-  if(page && !page.isClosed()) await page.screenshot({path:join(artifacts,"failure.png"),fullPage:true});
-  await writeFile(join(artifacts,"failure.json"),JSON.stringify({error:String(error),evidence,errors},null,2));
-  throw error;
-} finally {
-  releaseHeld();
-  if(page && !page.isClosed()) await page.unrouteAll({behavior:"wait"});
-  await browser?.close();
-  if(server.exitCode===null) {
-    const exited=new Promise(done=>server.once("exit",done)); server.kill("SIGTERM"); await exited;
-  }
 }
+
+await withOwnedNativeParticipantBrowser({scenario: 'native-participant-save-retry', seed,
+  async run({browser, base, password, output, sqliteFile}) {
+    const evidence = [];
+    const errors = [];
+    const artifactRoot = process.env.UI_SMOKE_ARTIFACT_DIR ? dirname(output) : output;
+    const {context, page} = await foregroundPage(browser, 1280, 0, errors);
+    try {
+      const foreign = await start(page, base, 'foreign', password);
+      Object.assign(foreign, identity(sqliteFile, foreign.id));
+      const foreignPath = unitPath(foreign.id);
+      const initial = nativeBrowserReply(page, 'PUT', foreignPath + '/response', 201);
+      const progress = page.waitForResponse(reply => new URL(reply.url()).pathname === foreignPath + '/state' &&
+        reply.request().method() === 'PATCH' && reply.status() === 200 &&
+        reply.request().postDataJSON()?.newState?.some(row => row.key === 'RESPONSE_PROGRESS' && row.content === 'complete'));
+      void progress.catch(() => {});
+      await foreign.player.locator('#answer').fill('Antwort der anderen Person');
+      await initial;
+      await progress;
+      await context.close();
+      const foreignTestPath = '/test/' + foreign.id;
+      const foreignTest = await nativeResponse(base, foreign, foreignTestPath, 200);
+      const before = await nativeResponse(base, foreign, foreignPath, 200);
+      for (const scenario of cases) {
+        evidence.push(await exercise({browser, base, password, sqliteFile, foreign, errors, output: artifactRoot, ...scenario}));
+      }
+      assert.deepEqual(await nativeResponse(base, foreign, foreignTestPath, 200), foreignTest);
+      assert.deepEqual(await nativeResponse(base, foreign, foreignPath, 200), before);
+      assert.deepEqual(identity(sqliteFile, foreign.id),
+        {testRunId: foreign.testRunId, participantSessionId: foreign.participantSessionId});
+      assert.deepEqual(errors, []);
+      assert.equal(evidence.length, 4);
+      await writeFile(join(output, 'evidence.json'), JSON.stringify({browser: browser.version(), evidence, errors, foreignUnchanged: true}, null, 2) + '\n');
+      console.log('native_save_retry=4:passed; foreign_session_run=unchanged');
+    } catch (error) {
+      await writeFile(join(artifactRoot, 'failure.json'), JSON.stringify({error: String(error), evidence, errors}, null, 2) + '\n');
+      throw error;
+    } finally {await context.close();}
+  }
+});
