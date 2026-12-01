@@ -16,14 +16,19 @@ const demo=JSON.parse(localDemoSourcePackage.sourceDocument),player=completeness
 const server=createServer(async(req,res)=>{try{const pathname=new URL(req.url,'http://localhost').pathname,file=resolve(root,extname(pathname)?'.'+pathname:'index.html');if(relative(root,file).startsWith('..'))return res.writeHead(404).end();res.setHeader('content-type',{'.html':'text/html','.js':'text/javascript','.css':'text/css','.svg':'image/svg+xml','.woff2':'font/woff2'}[extname(file)]||'application/octet-stream');res.end(await readFile(file));}catch{res.writeHead(404).end();}});
 await new Promise(done=>server.listen(0,'127.0.0.1',done));const base=`http://127.0.0.1:${server.address().port}`;
 const errors=[],unknown=[],states={};let browser;
+const headless=process.env.ORIGINAL_PAUSED_SOURCE_HEADLESS==='true';
+const cases=process.env.ORIGINAL_PAUSED_SOURCE_CASES?.split(',');
+const browserPackage=JSON.parse(await readFile(new URL('../node_modules/playwright/package.json',import.meta.url),'utf8')).version;
 try{
- browser=await chromium.launch({headless:false});
+ browser=await chromium.launch({headless});
  const lockOnTermination=process.env.ORIGINAL_PAUSED_LOCK_ONLY==='true';
  for(const mode of (lockOnTermination?['run-hot-return']:['run-hot-return','run-hot-restart'])) for(const theme of (mode==='run-hot-return'&&!lockOnTermination?['Primar','Sekundar','Erwachsene']:['Primar']))
  for(const [screen,width,height] of (mode==='run-hot-return'&&!lockOnTermination?[['desktop',1280,720],['mobile',390,844]]:[['desktop',1280,720]]))
  for(const restriction of (lockOnTermination?['forbidden']:['allowed','confirm','forbidden'])) for(const silent of [false,true]) {
   const scope='unit',lockConfirm=true,hidden=false;
-  const key=`${mode}-${theme}-${screen}-${restriction}-${silent}${lockOnTermination?'-locked':''}`,context=await browser.newContext({viewport:{width,height},locale:'de-DE'}),page=await context.newPage(),requests=[];
+  const key=`${mode}-${theme}-${screen}-${restriction}-${silent}${lockOnTermination?'-locked':''}`;
+  if(cases&&!cases.includes(key))continue;
+  const context=await browser.newContext({viewport:{width,height},locale:'de-DE'}),page=await context.newPage(),requests=[];
   page.on('pageerror',error=>errors.push({key,error:String(error)}));
   let pauseRequested=false;
   const auth={token:'owned-player-exit',displayName:'exit-person',loginName:'exit-person',groupLabel:'Exit Group',flags:[],customTexts:{},groupToken:'owned-exit-group',viewSettings:{theme},claims:{test:[{id:'owned-exit',label:'Logo Testheft',workspaceId:'1',description:'',type:'test',flags:{}}]}};
@@ -77,4 +82,7 @@ try{
   await context.close();console.log(`source_player_exit=${key}:passed`);
  }
  assert.deepEqual(unknown,[]);assert.deepEqual(errors,[]);
-}finally{await writeFile(join(artifacts,'exit.json'),JSON.stringify({states,unknown,errors,callerVerifiedReferenceCommit:process.env.ORIGINAL_PLAYER_REFERENCE_COMMIT,scope:'Unmodified Source frontend on owned API/player fixtures; no Source backend authorization proof'},null,2));await browser?.close();await new Promise(done=>server.close(done));}
+ if(cases)assert.deepEqual(Object.keys(states).sort(),[...cases].sort());
+}finally{await writeFile(join(artifacts,'exit.json'),JSON.stringify({states,unknown,errors,renderer:{platform:process.platform,architecture:process.arch,nodeVersion:process.versions.node,
+  browserPackage,browserVersion:browser?.version(),browserMode:headless?'headless':'visible'},fixtureDisplayName:'exit-person',
+  callerVerifiedReferenceCommit:process.env.ORIGINAL_PLAYER_REFERENCE_COMMIT,scope:'Unmodified Source frontend on owned API/player fixtures; no Source backend authorization proof'},null,2));await browser?.close();await new Promise(done=>server.close(done));}

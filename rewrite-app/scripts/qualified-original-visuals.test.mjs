@@ -16,6 +16,28 @@ test("the independent macOS Review toast capture qualifies all shared states", a
   assert.equal(Object.keys(states).length, 18);
   assert.equal(createHash("sha256").update(JSON.stringify(states)).digest("hex"), mac.referenceStatesSha256);
 });
+test("the macOS paused-exit profile binds all Source cases without changing exit behavior", async () => {
+  const name = "original-paused-exit";
+  const mac = await read("original-macos-arm64-paused-exit");
+  const base = await read(name);
+  assert.deepEqual(mac.source, source);
+  assert.deepEqual([mac.platform, mac.architecture, mac.nodeVersion, mac.browserVersion, mac.browserPackage, mac.browserMode],
+    ["darwin", "arm64", "22.23.4", "147.0.7727.15", "1.59.1", "headless"]);
+  assert.deepEqual(Object.keys(mac.provenance.capturedSourceSha256), ["lane-1", "lane-2", "lane-3", "lane-4", "locked"]);
+  for (const sha of [mac.provenance.sourceBuildManifestSha256, ...Object.values(mac.provenance.capturedSourceSha256)]) {
+    assert.match(sha, /^[a-f0-9]{64}$/);
+  }
+  const { cases } = overlayOriginalVisuals(base, profile.fixtures[name]);
+  assert.equal(Object.keys(cases).length, 44);
+  assert.equal(Object.keys(cases).length, mac.referenceCaseCount);
+  assert.deepEqual(Object.keys(cases), Object.keys(base.cases));
+  for (const [key, tested] of Object.entries(cases)) {
+    assert.deepEqual(tested.left, base.cases[key].left);
+    assert.equal(tested.confirmation?.title, base.cases[key].confirmation?.title);
+    assert.equal(tested.confirmation?.content, base.cases[key].confirmation?.content);
+  }
+  assert.equal(createHash("sha256").update(JSON.stringify(cases)).digest("hex"), mac.referenceCasesSha256);
+});
 test("the macOS headless Systemcheck capture qualifies only the small-toolbar logo", async () => {
   const base = await read("original-system-check-welcome");
   const mac = await read("original-macos-arm64-system-check-welcome");
