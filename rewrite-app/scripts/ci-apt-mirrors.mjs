@@ -15,11 +15,16 @@ const archiveProfiles = [
     'https://archive.ubuntu.com/ubuntu/',
     'https://security.ubuntu.com/ubuntu/',
     'http://us-east-2.ec2.archive.ubuntu.com/ubuntu/'
+  ],
+  [
+    'https://archive.ubuntu.com/ubuntu/',
+    'https://security.ubuntu.com/ubuntu/',
+    'http://us-west-2.ec2.archive.ubuntu.com/ubuntu/'
   ]
 ];
 
 // Ubuntu x64 runner-images tag ubuntu24/20261122.23 emits these two entries
-// when the base sources lack both recognized cloud mirrors.
+// when the base sources lack a recognized cloud mirror.
 const officialBaseProfile = [
   ['https://archive.ubuntu.com/ubuntu/', 'priority:2'],
   ['https://security.ubuntu.com/ubuntu/', 'priority:3']
