@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {randomBytes} from 'node:crypto';
 import {once} from 'node:events';
-import {access, mkdir, mkdtemp, rm, writeFile} from 'node:fs/promises';
+import {access, mkdir, mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
 import {createRequire} from 'node:module';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
@@ -10,6 +10,9 @@ import {pathToFileURL} from 'node:url';
 import {readNativeSmokeResponse, stopNativeSmokeServer} from './native-monitor-smoke-io.mjs';
 import {createServerRequestFailureGate} from './server-request-failure-gate.mjs';
 
+const reportMode = process.argv[2] === '--workspace-reports';
+assert.deepEqual(process.argv.slice(2), reportMode ? ['--workspace-reports'] : []);
+const checkName = reportMode ? 'native-monitor-review-reports' : 'native-monitor-detail-review';
 const runtime = resolve(process.env.UI_SMOKE_FRONTEND_ROOT || '.');
 await access(join(runtime, 'dist/apps/web/browser/index.html'));
 const require = createRequire(join(runtime, 'package.json'));
@@ -20,14 +23,18 @@ const {createSqliteFirstSliceStorage} =
   await import(pathToFileURL(require.resolve('@testcenter-rewrite-app/sqlite-store')).href);
 const directory = await mkdtemp(join(tmpdir(), 'owned-native-monitor-review-'));
 const output = process.env.UI_SMOKE_ARTIFACT_DIR
-  ? resolve(process.env.UI_SMOKE_ARTIFACT_DIR, 'native-monitor-detail-review')
-  : await mkdtemp(join(tmpdir(), 'native-monitor-detail-review-evidence-'));
+  ? resolve(process.env.UI_SMOKE_ARTIFACT_DIR, checkName)
+  : await mkdtemp(join(tmpdir(), checkName + '-evidence-'));
 const database = join(directory, 'owned.sqlite');
 const schemaCache = resolve(process.env.FIRST_SLICE_XML_SCHEMA_CACHE || '.data/original-xml-schemas');
 const password = 'Owned native Review ' + randomBytes(18).toString('hex');
 const groupName = 'OWNED.REVIEW.GROUP';
 const groupLabel = 'Eigene Review-Gruppe';
 const foreignGroupLabel = 'Fremde Review-Gruppe';
+const peerGroup = 'OWNED.REVIEW.PEER';
+const peerGroupLabel = 'Weitere Review-Gruppe';
+const readerName = 'review-report-reader';
+const reportWorkspaces = new Map();
 const booklet = 'OWNED.REVIEW';
 const otherBooklet = 'OWNED.OTHER';
 const unit = 'OWNED.UNIT';
@@ -43,7 +50,7 @@ let server, browser, base, currentPage, passed = false;
 const requestGate = createServerRequestFailureGate();
 const mark = name => {
   checks.push(name);
-  console.log('native_monitor_detail_review=' + name + ':passed');
+  console.log(checkName.replaceAll('-', '_') + '=' + name + ':passed');
 };
 const xml = (type, schema, body) => '<' + type +
   ' xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://w3id.org/iqb/spec/' +
@@ -89,7 +96,8 @@ async function seed() {
       ['foreign-review', foreignGroupLabel, [['review-foreign', 'run-trial'], ['review-foreign-study', 'monitor-study']]]
     ]) {
       await services.platform.createTenant({tenantKey, displayName: label});
-      const {workspaceKey} = await services.platform.createWorkspace({tenantKey, workspaceKey: 'review', displayName: label});
+      const workspace = await services.platform.createWorkspace({tenantKey, workspaceKey: 'review', displayName: label});
+      const {workspaceKey} = workspace;
       const scope = {tenantKey, workspaceKey};
       const upload = (fileName, sourceDocument, mediaType = 'application/xml') =>
         services.contentIntake.uploadWorkspaceFile({...scope, fileName, sourceDocument, mediaType});
@@ -102,9 +110,25 @@ async function seed() {
         '" label="Ausgewählte Aufgabe"/></Units>'));
       await upload('other-booklet.xml', xml('Booklet', 'testcenter-booklet-xml/18.0', '<Metadata><Id>' + otherBooklet + '</Id>' +
         '<Label>Anderes Testheft</Label></Metadata><Units><Unit id="' + unit + '" label="Andere Aufgabe"/></Units>'));
+      const peerRoster = reportMode && tenantKey === 'owned-review'
+        ? '<Group id="' + peerGroup + '" label="' + peerGroupLabel + '">' + loginXml('review-report-peer', 'run-trial') + '</Group>'
+        : '';
       await services.workspaceAdminRead.importParticipantRoster({...scope, rosterText:
         xml('Testtakers', 'testcenter-testtaker-xml/18.0', '<Metadata/><Group id="' + groupName + '" label="' + label + '">' +
-          roster.map(([name, mode]) => loginXml(name, mode)).join('') + '</Group>')});
+          roster.map(([name, mode]) => loginXml(name, mode)).join('') + '</Group>' + peerRoster)});
+      if (reportMode) {
+        reportWorkspaces.set(tenantKey, await storage.repository.getOrCreateOriginalWorkspaceNumber(workspace));
+        if (tenantKey === 'owned-review') {
+          const adminName = 'owned-report-root';
+          await services.adminAuth.bootstrapAdminUser({username: adminName, password});
+          const {adminSession} = await services.adminAuth.signIn({username: adminName, password});
+          const initialPassword = 'Owned initial report 9! ' + randomBytes(12).toString('hex');
+          await services.adminDirectory.createAdminUser({sessionToken: adminSession.token, username: readerName, password: initialPassword,
+            roleAssignments: [{role: 'workspace_admin', ...scope, accessMode: 'read_only'}]});
+          const reader = await services.adminAuth.signIn({username: readerName, password: initialPassword});
+          await services.adminAuth.changeOwnPassword({sessionToken: reader.adminSession.token, password});
+        }
+      }
     }
   } finally { await storage.shutdown(); }
 }
@@ -187,57 +211,34 @@ async function leaveUnitComment(actor, path, message) {
   assert.deepEqual([rows[0].entry, rows[0].categories, rows[0].originalUnitId], [message, 'content', unit]);
 }
 
-try {
-  await mkdir(output, {recursive: true});
-  await seed();
-  const api = pathToFileURL(join(runtime, 'apps/api/dist/apps/api/src/index.js')).href;
-  const io = new URL('./native-monitor-smoke-io.mjs', import.meta.url).href;
-  server = spawn(process.execPath, ['--input-type=module', '-e', [
-    'import {createProductionApiServer} from ' + JSON.stringify(api) + ';',
-    'import {bindNativeSmokeServerOwner} from ' + JSON.stringify(io) + ';',
-    'const api = await createProductionApiServer(); bindNativeSmokeServerOwner(api);',
-    "api.listen(0, '127.0.0.1', () => process.send(api.address().port));"
-  ].join('\n')], {cwd: runtime, env: {...process.env,
-    FIRST_SLICE_STORE: 'sqlite', FIRST_SLICE_SQLITE_FILE: database, FIRST_SLICE_BOOTSTRAP_DEMO: 'false',
-    FIRST_SLICE_OPERATOR_AUTH_REQUIRED: 'true', REQUIRE_LOGIN_PASSWORD: 'false',
-    FIRST_SLICE_XML_SCHEMA_PROFILE: 'original-19', FIRST_SLICE_XML_SCHEMA_CACHE: schemaCache,
-    FIRST_SLICE_XML_SCHEMA_DOWNLOAD: 'false', FIRST_SLICE_PROOF_OF_WORK_SCOPES: '',
-    FIRST_SLICE_NATIVE_WEBSOCKET_ENABLED: 'false'
-  }, stdio: ['ignore', 'pipe', 'pipe', 'ipc']});
-  requestGate.observeStream(server.stdout);
-  requestGate.observeStream(server.stderr);
-  const startup = new AbortController();
-  const port = await Promise.race([
-    once(server, 'message', {signal: startup.signal}).then(([value]) => value),
-    once(server, 'exit', {signal: startup.signal}).then(([code]) => {throw Error('Owned API startup exited ' + code);}),
-    once(AbortSignal.timeout(20_000), 'abort', {signal: startup.signal}).then(() => {throw Error('Owned API startup timed out');})
-  ]).finally(() => startup.abort());
-  base = 'http://127.0.0.1:' + port;
-  browser = await chromium.launch({channel: process.env.UI_SMOKE_BROWSER_CHANNEL?.trim() || undefined,
-    headless: process.env.CI === 'true' && process.env.UI_SMOKE_HEADFUL !== 'true'});
-
-  const owner = await openTest(await signIn('review-owner'));
-  await nextTask(owner);
-  const ownerTest = '/test/' + owner.id;
+async function saveSelectedAnswer(actor, answer) {
+  await nextTask(actor);
+  const ownerTest = '/test/' + actor.id;
   const firstPath = ownerTest + '/unit/' + unit;
   const selectedPath = ownerTest + '/unit/' + alias;
-  const responseSaved = observed(owner.page, 'PUT', selectedPath + '/response');
-  await owner.input.fill(answer);
-  assert.equal(await owner.input.evaluate(() => window.ownedTrustedInput), true);
+  const responseSaved = observed(actor.page, 'PUT', selectedPath + '/response');
+  await actor.input.fill(answer);
+  assert.equal(await actor.input.evaluate(() => window.ownedTrustedInput), true);
   const saved = await responseSaved;
   assert.equal(saved.status(), 201);
-  assert.equal(await saved.request().headerValue('authtoken'), owner.token);
+  assert.equal(await saved.request().headerValue('authtoken'), actor.token);
   const answerBody = saved.request().postDataJSON();
   assert.ok(Number.isSafeInteger(answerBody.timeStamp));
   assert.deepEqual(answerBody, {timeStamp: answerBody.timeStamp, dataParts: {answer}, originalUnitId: unit, responseType});
   const readSelected = async () => {
-    const {dataParts, unitResponseType} = JSON.parse(await nativeRequest('GET', firstPath + '/alias/' + alias, 200, owner.token));
+    const {dataParts, unitResponseType} = JSON.parse(await nativeRequest('GET', firstPath + '/alias/' + alias, 200, actor.token));
     return {dataParts, unitResponseType};
   };
   const retained = await readSelected();
   assert.deepEqual(retained.dataParts, {answer});
   assert.equal(retained.unitResponseType, responseType);
-  assert.equal(JSON.parse(await nativeRequest('GET', firstPath, 200, owner.token)).dataParts.answer, undefined);
+  assert.equal(JSON.parse(await nativeRequest('GET', firstPath, 200, actor.token)).dataParts.answer, undefined);
+  return {ownerTest, firstPath, selectedPath, answerBody, readSelected, retained};
+}
+
+async function exerciseDetail() {
+  const owner = await openTest(await signIn('review-owner'));
+  const {ownerTest, firstPath, selectedPath, answerBody, readSelected, retained} = await saveSelectedAnswer(owner, answer);
   evidence.selectedTrial = {testNumber: owner.id, unitAlias: alias, originalUnitId: unit, responseType};
   mark('trusted-trial-answer-keeps-exact-native-test-alias-and-response-type');
 
@@ -348,6 +349,183 @@ try {
   assert.deepEqual(await readSelected(), retained);
   evidence.selectedReview = {testNumber: review.id, unitAlias: alias, savedAnswer: false, savedComment: true};
   mark('native-review-mode-owns-its-comment-without-saving-or-borrowing-a-trial-response');
+}
+
+function readFixtureCsv(csv) {
+  // The authored fields contain semicolons and escaped quotes, with no row break.
+  const readRow = line => line.split(/;(?=(?:[^"]*"[^"]*")*[^"]*$)/u).map(field => {
+    if (field === '') return '';
+    assert.match(field, /^"(?:[^"]|"")*"$/u);
+    return field.slice(1, -1).replaceAll('""', '"');
+  });
+  const [header, ...rows] = csv.toString('utf8').slice(1).split('\n').map(readRow);
+  return rows.map(fields => {
+    assert.equal(fields.length, header.length);
+    return Object.fromEntries(header.map((name, index) => [name, fields[index]]));
+  });
+}
+
+async function exerciseWorkspaceReports() {
+  const selectedComment = 'Eigener Berichtskommentar Ω mit ; und "';
+  const peerAnswer = 'Antwort aus der nicht ausgewählten Gruppe';
+  const peerComment = 'Kommentar aus der nicht ausgewählten Gruppe';
+  const selected = await openTest(await signIn('review-owner'));
+  const selectedAnswer = await saveSelectedAnswer(selected, answer);
+  await leaveUnitComment(selected, selectedAnswer.selectedPath, selectedComment);
+  const peer = await openTest(await signIn('review-report-peer'));
+  const peerSaved = await saveSelectedAnswer(peer, peerAnswer);
+  await leaveUnitComment(peer, peerSaved.selectedPath, peerComment);
+  assert.notEqual(selected.id, peer.id);
+  mark('distinct-live-trial-actors-save-answers-and-comments-in-two-groups');
+
+  const workspace = reportWorkspaces.get('owned-review');
+  const foreignWorkspace = reportWorkspaces.get('foreign-review');
+  assert.match(workspace, /^[1-9][0-9]*$/u);
+  assert.notEqual(workspace, foreignWorkspace);
+  const report = '/workspace/' + workspace + '/report/';
+  const reportQuery = (group, enhanced) => '?' + new URLSearchParams({dataIds: group, useNewVersion: String(enhanced)});
+  const study = await signIn('review-study');
+  const groupMonitor = await signIn('review-group');
+  const aggregate = JSON.parse(await nativeRequest('GET', '/workspace/' + workspace + '/studyresults', 200, study.token));
+  assert.deepEqual(aggregate.map(row => row.groupName).sort(), [groupName, peerGroup]);
+  for (const actor of [study, groupMonitor, selected]) {
+    const forbidden = await nativeRequest('GET', report + 'review' + reportQuery(groupName, true), 403, actor.token);
+    assert.doesNotMatch(forbidden, /Berichtskommentar|nicht ausgewählten/u);
+  }
+  mark('monitor-scope-shows-aggregates-and-keeps-workspace-reports-private');
+
+  const context = await browser.newContext({viewport: {width: 1280, height: 850}, locale: 'de-DE', acceptDownloads: true});
+  const page = currentPage = await context.newPage();
+  page.setDefaultTimeout(20_000);
+  page.on('pageerror', error => errors.push(String(error)));
+  await page.goto(base + '/app/ops?ui=original', {waitUntil: 'domcontentloaded'});
+  await page.locator('#adminUsername').fill(readerName);
+  await page.locator('#adminPassword').fill(password);
+  await page.locator('#adminSignInButton').click();
+  await page.waitForURL(url => url.pathname === '/app/operator-start');
+  await page.locator('[data-cy="workspace-card-' + groupLabel + '"] button').click();
+  await page.locator('#originalWorkspaceFiles[aria-busy="false"]').waitFor();
+  await page.locator('[data-cy="Ergebnisse/Antworten"]').click();
+  await page.waitForURL(url => url.pathname === '/app/admin/' + workspace + '/results');
+  const results = page.locator('#originalWorkspaceResults[aria-busy="false"]');
+  await results.waitFor();
+  await page.getByRole('heading', {name: 'Verwaltung "' + groupLabel + '" (RO)', exact: true}).waitFor();
+  assert.equal(await results.locator('mat-row').count(), 2);
+  const groupCheckbox = results.locator('mat-row').filter({hasText: groupLabel}).locator('input[type=checkbox]');
+  const peerCheckbox = results.locator('mat-row').filter({hasText: peerGroupLabel}).locator('input[type=checkbox]');
+  let token;
+  const csvReports = new Map();
+  for (const [action, type, enhanced] of [
+    ['download-responses', 'response', false],
+    ['download-comments', 'review', false],
+    ['download-comments-newFormat', 'review', true]
+  ]) {
+    const button = results.locator('[data-cy="' + action + '"]');
+    assert.equal(await button.isDisabled(), true);
+    await groupCheckbox.check();
+    assert.equal(await peerCheckbox.isChecked(), false);
+    const requested = observed(page, 'GET', report + type);
+    const downloaded = page.waitForEvent('download');
+    void downloaded.catch(() => {});
+    await button.click();
+    const [response, download] = await Promise.all([requested, downloaded]);
+    assert.equal(response.status(), 200);
+    assert.equal(response.headers()['content-type'], 'text/csv;charset=UTF-8');
+    assert.equal(await response.request().headerValue('accept'), 'text/csv');
+    assert.equal(await response.request().headerValue('authorization'), null);
+    const requestToken = await response.request().headerValue('authtoken');
+    assert.ok(requestToken);
+    token ??= requestToken;
+    assert.equal(requestToken, token);
+    const query = new URL(response.url()).searchParams;
+    assert.deepEqual([...query].sort(), [...new URLSearchParams(reportQuery(groupName, enhanced))].sort());
+    assert.equal(download.suggestedFilename(), 'iqb-testcenter-' + (type === 'response' ? 'responses' : 'reviews') + '.csv');
+    const csv = await readFile(await download.path());
+    // CDP's text decoding can omit the UTF-8 BOM from response.body().
+    const replay = await fetch(response.url(), {headers: {AuthToken: token, Accept: 'text/csv'}, signal: AbortSignal.timeout(15_000)});
+    assert.equal(replay.status, 200);
+    assert.deepEqual(csv, Buffer.from(await replay.arrayBuffer()));
+    assert.deepEqual([...csv.subarray(0, 3)], [0xef, 0xbb, 0xbf]);
+    assert.ok(csv.includes(groupName) && csv.includes(alias));
+    assert.equal(csv.includes(peerGroup), false);
+    assert.equal(csv.includes('review-foreign'), false);
+    assert.doesNotMatch(csv.toString('utf8'), /nicht ausgewählten|Fremde Review-Gruppe/u);
+    csvReports.set(action, readFixtureCsv(csv));
+    await writeFile(join(output, action + '.csv'), csv);
+    assert.equal(await groupCheckbox.isChecked(), false);
+    assert.equal(await peerCheckbox.isChecked(), false);
+    assert.equal(await button.isDisabled(), true);
+  }
+  await page.screenshot({path: join(output, 'selected-reports-ro.png')});
+  mark('native-ro-results-downloads-exact-selected-response-and-both-comment-csv-formats');
+
+  const responses = JSON.parse(await nativeRequest('GET', report + 'response' + reportQuery(groupName, false), 200, token));
+  assert.ok(responses.every(row => row.groupname === groupName && row.loginname === 'review-owner' && row.bookletname === booklet));
+  const answered = responses.filter(row => row.responses.length > 0);
+  assert.equal(answered.length, 1);
+  assert.deepEqual([answered[0].unitname, answered[0].originalUnitId, answered[0].responses],
+    [alias, unit, [{id: 'answer', content: answer, ts: selectedAnswer.answerBody.timeStamp, responseType}]]);
+  const csvAnswered = csvReports.get('download-responses').filter(row => JSON.parse(row.responses).length > 0);
+  assert.equal(csvAnswered.length, 1);
+  assert.deepEqual([csvAnswered[0].unitname, csvAnswered[0].originalUnitId, JSON.parse(csvAnswered[0].responses)],
+    [alias, unit, answered[0].responses]);
+  for (const enhanced of [false, true]) {
+    const comments = JSON.parse(await nativeRequest('GET', report + 'review' + reportQuery(groupName, enhanced), 200, token));
+    assert.equal(comments.length, 1);
+    const [comment] = comments;
+    assert.deepEqual([comment.groupname, comment.loginname, comment.bookletname, comment.unitname, comment.originalUnitId,
+      comment.entry, comment.priority], [groupName, 'review-owner', booklet, alias, unit, selectedComment, 1]);
+    if (enhanced) assert.deepEqual([comment.category_content, comment.unitlabel, comment.bookletlabel],
+      [true, 'Ausgewählte Aufgabe', 'Eigenes Review-Testheft']);
+    else assert.equal(comment['category: content'], 'X');
+    const csvComments = csvReports.get(enhanced ? 'download-comments-newFormat' : 'download-comments');
+    assert.equal(csvComments.length, 1);
+    assert.deepEqual([csvComments[0].unitname, csvComments[0].originalUnitId, csvComments[0].entry,
+      csvComments[0][enhanced ? 'category_content' : 'category: content']], [alias, unit, selectedComment, enhanced ? 'TRUE' : 'X']);
+  }
+  const peerResponse = JSON.parse(await nativeRequest('GET', report + 'response' + reportQuery(peerGroup, false), 200, token));
+  const peerComments = JSON.parse(await nativeRequest('GET', report + 'review' + reportQuery(peerGroup, true), 200, token));
+  assert.deepEqual(peerResponse.flatMap(row => row.responses.map(part => part.content)), [peerAnswer]);
+  assert.deepEqual(peerComments.map(row => row.entry), [peerComment]);
+  await nativeRequest('GET', '/workspace/' + foreignWorkspace + '/report/review' + reportQuery(groupName, true), 404, token);
+  await nativeRequest('DELETE', '/workspace/' + workspace + '/responses', 403, token, {groups: [groupName]});
+  assert.deepEqual(await selectedAnswer.readSelected(), selectedAnswer.retained);
+  evidence.selectedReport = {workspace, foreignWorkspace, ownerRun: selected.id, peerRun: peer.id,
+    groupName, peerGroup, booklet, alias, originalUnitId: unit, responseType};
+  mark('report-json-keeps-exact-typed-answer-review-and-group-identities-with-read-only-scope');
+}
+
+try {
+  await mkdir(output, {recursive: true});
+  await seed();
+  const api = pathToFileURL(join(runtime, 'apps/api/dist/apps/api/src/index.js')).href;
+  const io = new URL('./native-monitor-smoke-io.mjs', import.meta.url).href;
+  server = spawn(process.execPath, ['--input-type=module', '-e', [
+    'import {createProductionApiServer} from ' + JSON.stringify(api) + ';',
+    'import {bindNativeSmokeServerOwner} from ' + JSON.stringify(io) + ';',
+    'const api = await createProductionApiServer(); bindNativeSmokeServerOwner(api);',
+    "api.listen(0, '127.0.0.1', () => process.send(api.address().port));"
+  ].join('\n')], {cwd: runtime, env: {...process.env,
+    FIRST_SLICE_STORE: 'sqlite', FIRST_SLICE_SQLITE_FILE: database, FIRST_SLICE_BOOTSTRAP_DEMO: 'false',
+    FIRST_SLICE_OPERATOR_AUTH_REQUIRED: 'true', REQUIRE_LOGIN_PASSWORD: 'false',
+    FIRST_SLICE_XML_SCHEMA_PROFILE: 'original-19', FIRST_SLICE_XML_SCHEMA_CACHE: schemaCache,
+    FIRST_SLICE_XML_SCHEMA_DOWNLOAD: 'false', FIRST_SLICE_PROOF_OF_WORK_SCOPES: '',
+    FIRST_SLICE_NATIVE_WEBSOCKET_ENABLED: 'false'
+  }, stdio: ['ignore', 'pipe', 'pipe', 'ipc']});
+  requestGate.observeStream(server.stdout);
+  requestGate.observeStream(server.stderr);
+  const startup = new AbortController();
+  const port = await Promise.race([
+    once(server, 'message', {signal: startup.signal}).then(([value]) => value),
+    once(server, 'exit', {signal: startup.signal}).then(([code]) => {throw Error('Owned API startup exited ' + code);}),
+    once(AbortSignal.timeout(20_000), 'abort', {signal: startup.signal}).then(() => {throw Error('Owned API startup timed out');})
+  ]).finally(() => startup.abort());
+  base = 'http://127.0.0.1:' + port;
+  browser = await chromium.launch({channel: process.env.UI_SMOKE_BROWSER_CHANNEL?.trim() || undefined,
+    headless: process.env.CI === 'true' && process.env.UI_SMOKE_HEADFUL !== 'true'});
+
+  if (reportMode) await exerciseWorkspaceReports();
+  else await exerciseDetail();
   assert.deepEqual(errors, []);
   requestGate.assertHealthy();
   passed = true;
