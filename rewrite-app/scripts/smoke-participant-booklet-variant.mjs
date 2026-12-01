@@ -1,435 +1,393 @@
-import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { access, mkdtemp, mkdir } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
-import { pathToFileURL } from "node:url";
-import { chromium } from "playwright";
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { access, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { chromium } from 'playwright';
+import { readNativeSmokeResponse, stopNativeSmokeServer } from './native-monitor-smoke-io.mjs';
+import { raceWithSmokeDeadline } from './smoke-deadline.mjs';
 
-const frontendRoot = resolve(process.env.UI_SMOKE_FRONTEND_ROOT || ".");
-await access(join(frontendRoot, "dist/apps/web/browser/index.html"));
-const scratch = await mkdtemp(join(tmpdir(), "testcenter-participant-variant-"));
-const artifacts = process.env.UI_SMOKE_ARTIFACT_DIR ? resolve(process.env.UI_SMOKE_ARTIFACT_DIR) : scratch;
+const frontend = resolve(process.env.UI_SMOKE_FRONTEND_ROOT || '.');
+await access(join(frontend, 'dist/apps/web/browser/index.html'));
+const scratch = await mkdtemp(join(tmpdir(), 'testcenter-native-variant-'));
+const artifacts = resolve(process.env.UI_SMOKE_ARTIFACT_DIR || scratch, 'native-participant-variant');
 await mkdir(artifacts, { recursive: true });
-process.stdout.write(`owned_artifacts=${artifacts}\n`);
-const apiModule = pathToFileURL(resolve("apps/api/dist/apps/api/src/index.js")).href;
-const server = spawn(process.execPath, ["--input-type=module", "-e", `
-  import { createProductionApiServer } from ${JSON.stringify(apiModule)};
-  const server = await createProductionApiServer();
-  server.listen(0, "127.0.0.1", () => process.send({ port: server.address().port }));
-  process.once("SIGTERM", () => server.close(() => process.exit(0)));
-`], { cwd: frontendRoot, env: { ...process.env, PORT: "4310", FIRST_SLICE_STORE: "sqlite",
-  FIRST_SLICE_SQLITE_FILE: join(scratch, "store.sqlite"), FIRST_SLICE_BOOTSTRAP_DEMO: "true",
-  FIRST_SLICE_OPERATOR_AUTH_REQUIRED: "true", FIRST_SLICE_PROOF_OF_WORK_SCOPES: "",
-  FIRST_SLICE_XML_SCHEMA_PROFILE: "legacy-compatibility", REQUIRE_LOGIN_PASSWORD: "false" },
-  stdio: ["ignore", "ignore", "inherit", "ipc"] });
-let browser;
-let activeContext;
-let activePage;
-try {
-  const port = await new Promise((done, reject) => {
-    const timer = setTimeout(() => reject(new Error("Owned API startup timed out.")), 20_000);
-    server.once("message", message => { clearTimeout(timer); done(message.port); });
-    server.once("error", error => { clearTimeout(timer); reject(error); });
-    server.once("exit", () => { clearTimeout(timer); reject(new Error("Owned API exited before ready.")); });
-  });
-  const baseUrl = `http://127.0.0.1:${port}`;
-  process.stdout.write(`owned_base_url=${baseUrl}\n`);
-  let operatorToken;
-  const api = async (path, body) => {
-    const response = await fetch(`${baseUrl}${path}`, { method: "POST",
-      headers: { "content-type": "application/json", ...(operatorToken ? { authorization: `Bearer ${operatorToken}` } : {}) },
-      body: JSON.stringify(body) });
-    assert.ok(response.ok, `POST ${path}: ${response.status}`);
-    return response.json();
-  };
-  operatorToken = (await api("/api/v1/admin/auth/sign-in", { username: "demo-admin", password: "demo-admin-password" })).sessionToken;
-  const headful = ["1", "true", "yes", "on"].includes(String(process.env.UI_SMOKE_HEADFUL || "").toLowerCase());
-  browser = await chromium.launch({ headless: process.env.CI === "true" && !headful,
-    channel: process.env.UI_SMOKE_BROWSER_CHANNEL || undefined });
-  for (const ui of ["rewrite", "original"]) {
-    const workspaceKey = `variant-${ui}`;
-    await api("/api/v1/tenants/demo-tenant/workspaces", { workspaceKey, displayName: `Owned variant ${ui}` });
-    const workspace = `/api/v1/tenants/demo-tenant/workspaces/${workspaceKey}`;
-    const source = await api(`${workspace}/source-packages`, {
-      fileName: "variant.json", mediaType: "application/json", contentStructure: { bookletEntries: [{
-        bookletKey: "variant-booklet", displayLabel: "Preset variants",
-        config: { browserBehaviour: "preventNav", toolbar_show_reload_button: "TRUE" },
-        stateEntries: [{ stateKey: "level", displayLabel: "Level", options: [
-          { optionKey: "advanced", displayLabel: "Advanced", conditions: [{
-            source: { type: "Value", variableKey: "value", unitKey: "variant-unit", defaultValue: "0" },
-            expression: { type: "greaterThan", value: "1" }
-          }] },
-          { optionKey: "beginner", displayLabel: "Beginner", conditions: [] }
-        ] }],
-        unitEntries: [{ unitKey: "variant-unit", displayLabel: "Variant response", content: "Owned exact-answer fixture" }]
-      }] }
-    });
-    const imported = await api(`${workspace}/import-jobs`, { sourcePackageId: source.sourcePackage.sourcePackageId });
-    await api(`${workspace}/content-releases/${imported.stagedContentRelease.contentReleaseId}/activate`, { activatedByActorId: "owned-variant-smoke" });
-    await api(`${workspace}/participant-roster`, {
-      rosterText: '<Testtakers><Group id="variant-group"><Login mode="run-hot-return" name="variant-browser">' +
-        '<Booklet state="level:advanced">variant-booklet</Booklet><Booklet state="level:beginner">variant-booklet</Booklet>' +
-        '</Login></Group></Testtakers>'
-    });
-    const context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
-    activeContext = context;
-    await context.tracing.start({ screenshots: true, snapshots: true, sources: true });
-    const page = await context.newPage();
-    activePage = page;
-    const errors = [];
-    page.on("pageerror", error => errors.push(String(error)));
-    await page.goto(`${baseUrl}/app/participant?ui=${ui}&tenantKey=demo-tenant&workspaceKey=${workspaceKey}`, { waitUntil: "domcontentloaded" });
-    if (ui === "original") {
-      await page.getByLabel("Anmeldename", { exact: true }).fill("variant-browser");
-    } else {
-      await page.locator("#participantLoginKey").fill("variant-browser");
-    }
-    const [signedIn] = await Promise.all([
-      page.waitForResponse(response => new URL(response.url()).pathname === "/api/v1/participant/auth/sign-in" && response.request().method() === "POST"),
-      ui === "original" ? page.getByRole("button", { name: "Weiter", exact: true }).click()
-        : page.locator("#participantRouteSignInButton").click()
-    ]);
-    assert.equal(signedIn.status(), 200);
-    const identity = await signedIn.json();
-    assert.notEqual(identity.sessionToken, operatorToken);
-    const assignment = "variant-booklet#level:advanced";
-    const select = async (selectedAssignment = assignment) => {
-      if (ui === "original") await page.locator(`[data-booklet-key="${selectedAssignment}"] button`).click();
-      else {
-        await page.locator("#participantRouteBookletKey").selectOption(selectedAssignment);
-        await page.locator("#participantRouteStartOrResumeButton").click();
-      }
-    };
-    const launched = page.waitForResponse(response => /\/sessions\/[^/]+\/resume$/u.test(new URL(response.url()).pathname));
-    await select();
-    const first = await launched;
-    assert.equal(first.status(), 200);
-    const initial = (await first.json()).testRun;
-    assert.equal(initial.bookletAssignmentKey, assignment);
-    const textarea = page.locator("#participantRouteUnitResponse");
-    const returnToStarter = page.locator(ui === "original" ? "#participantApplicationLogoButton" : "#participantRouteReturnToStarterButton");
-    await textarea.waitFor();
-    const exactAnswer = `Exact browser answer: ä/β · ${ui}`;
-    await textarea.fill(exactAnswer);
-    await returnToStarter.click();
-    await page.locator("#participantConfirmationContinueButton").waitFor();
-    const returned = page.waitForResponse(response => new URL(response.url()).pathname === `/api/v1/participant/test-runs/${initial.testRunId}/return-to-starter`);
-    await page.locator("#participantConfirmationContinueButton").click();
-    const left = await returned;
-    assert.equal(left.status(), 200);
-    const paused = (await left.json()).testRun;
-    assert.equal(paused.status, "paused");
-    assert.deepEqual(paused.unitResponses, { "variant-unit": exactAnswer });
-    if (ui === "original") await page.locator("#originalParticipantStarter").waitFor();
-    else await page.locator("#participantRouteEntry").waitFor();
-    const resumed = page.waitForResponse(response => /\/sessions\/[^/]+\/resume$/u.test(new URL(response.url()).pathname));
-    await select();
-    const again = await resumed;
-    assert.equal(again.status(), 200);
-    const run = (await again.json()).testRun;
-    assert.equal(run.testRunId, initial.testRunId);
-    assert.equal(run.bookletAssignmentKey, assignment);
-    assert.deepEqual(run.presetBookletStates, { level: "advanced" });
-    assert.deepEqual(run.unitResponses, { "variant-unit": exactAnswer });
-    await textarea.waitFor();
-    assert.equal(await textarea.inputValue(), exactAnswer);
-    const reentryLink = new URL(await page.locator("#participantRouteSessionAnchor").getAttribute("href"));
-    assert.equal(reentryLink.searchParams.get("participantSessionId"), identity.participantSession.participantSessionId);
-    assert.equal(reentryLink.searchParams.get("testRunId"), initial.testRunId);
-    assert.equal(reentryLink.searchParams.get("bookletKey"), assignment);
-    reentryLink.searchParams.set("ui", ui);
-    const leave = async id => {
-      await returnToStarter.click();
-      await page.locator("#participantConfirmationContinueButton").waitFor();
-      const response = page.waitForResponse(value => new URL(value.url()).pathname === `/api/v1/participant/test-runs/${id}/return-to-starter`);
-      await page.locator("#participantConfirmationContinueButton").click();
-      const result = await response;
-      assert.equal(result.status(), 200);
-      const payload = (await result.json()).testRun;
-      assert.equal(payload.status, "paused");
-      await page.locator(ui === "original" ? "#originalParticipantStarter" : "#participantRouteEntry").waitFor();
-      return payload;
-    };
-    const enter = async selectedAssignment => {
-      const response = page.waitForResponse(value => /\/sessions\/[^/]+\/resume$/u.test(new URL(value.url()).pathname));
-      await select(selectedAssignment);
-      const result = await response;
-      assert.equal(result.status(), 200);
-      const payload = (await result.json()).testRun;
-      await textarea.waitFor();
-      await page.waitForFunction(id => new URL(location.href).searchParams.get("testRunId") === id, payload.testRunId);
-      assert.equal(new URL(page.url()).searchParams.get("bookletKey"), selectedAssignment);
-      return payload;
-    };
-    await leave(initial.testRunId);
-    // Both Runs are created through the actual guarded Starter workflow. No
-    // repository seeding may stand in for starting the second unfinished test.
-    const secondAssignment = "variant-booklet#level:beginner";
-    const otherRun = await enter(secondAssignment);
-    const otherRunId = otherRun.testRunId;
-    assert.notEqual(otherRunId, initial.testRunId);
-    assert.deepEqual(otherRun.presetBookletStates, { level: "beginner" });
-    const secondAnswer = `Independent beginner bytes: 漢字/β · ${ui}`;
-    await textarea.fill(secondAnswer);
-    assert.deepEqual((await leave(otherRunId)).unitResponses, { "variant-unit": secondAnswer });
-    assert.deepEqual((await enter(secondAssignment)).unitResponses, { "variant-unit": secondAnswer });
-    await page.reload({ waitUntil: "domcontentloaded" });
-    await textarea.waitFor();
-    await page.waitForFunction(answer => document.querySelector("#participantRouteUnitResponse")?.value === answer, secondAnswer);
-    assert.equal(new URL(page.url()).searchParams.get("testRunId"), otherRunId);
-    await leave(otherRunId);
-    assert.deepEqual((await enter(assignment)).unitResponses, { "variant-unit": exactAnswer });
-    // Exercise the actual Router guard after switching between two real Runs.
-    // Native history is manipulated only to create Back/Forward destinations;
-    // the application must restore its exact selected URL without reloading.
-    const protectedUrl = page.url();
-    const protectedPath = new URL(protectedUrl);
-    assert.equal(protectedPath.searchParams.get("ui"), ui);
-    const navigationDraft = `Unsaved protected navigation draft: ä/β · ${ui}`;
-    await textarea.fill(navigationDraft);
-    await page.evaluate(async path => {
-      history.replaceState(history.state, "", "/app/runtime");
-      history.pushState(history.state, "", path);
-      await new Promise(done => {
-        addEventListener("popstate", done, { once: true });
-        history.back();
-      });
-    }, `${protectedPath.pathname}${protectedPath.search}`);
-    await page.locator("#participantRouteNavigationNoticeTitle")
-      .filter({ hasText: "Browser navigation disabled" }).waitFor();
-    await page.waitForURL(protectedUrl);
-    assert.equal(await textarea.inputValue(), navigationDraft);
-    assert.equal(await page.locator("#participantRouteRunId").innerText(), initial.testRunId);
-    await page.evaluate(async () => {
-      history.pushState(history.state, "", "/app/runtime");
-      await new Promise(done => {
-        addEventListener("popstate", done, { once: true });
-        history.back();
-      });
-    });
-    await page.waitForURL(protectedUrl);
-    await page.evaluate(() => new Promise(done => {
-      addEventListener("popstate", done, { once: true });
-      history.forward();
-    }));
-    await page.waitForURL(protectedUrl);
-    assert.equal(await textarea.inputValue(), navigationDraft);
-    assert.equal(await page.locator("#participantRouteRunId").innerText(), initial.testRunId);
-    await page.screenshot({ path: join(artifacts, `${ui}-protected-navigation.png`) });
-    await textarea.fill(exactAnswer);
-    if (ui === "original") {
-      // The Original surface hides the Rewrite fallback toolbar. Verify the
-      // real browser reload here; its Verona toolbar has separate acceptance.
-      await page.reload({ waitUntil: "domcontentloaded" });
-    } else {
-      await Promise.all([page.waitForEvent("load"), page.locator("#participantRouteReloadButton").click()]);
-    }
-    await textarea.waitFor();
-    await page.waitForFunction(answer => document.querySelector("#participantRouteUnitResponse")?.value === answer, exactAnswer);
-    assert.equal(page.url(), protectedUrl);
-    assert.equal(await page.locator("#participantRouteRunId").innerText(), initial.testRunId);
-    process.stdout.write(`participant_navigation=${ui}: prevented Back/Forward preserve exact Run URL and unsaved draft; ${ui === "original" ? "browser" : "shared fallback"} reload preserves saved answer and interface\n`);
-    const sessionPath = `/api/v1/participant/sessions/${identity.participantSession.participantSessionId}`;
-    const participantHeaders = { authorization: `Bearer ${identity.sessionToken}` };
-    const saveOther = async answer => {
-      const response = await fetch(`${baseUrl}/api/v1/participant/test-runs/${otherRunId}/save-progress`, {
-        method: "POST", headers: { ...participantHeaders, "content-type": "application/json" },
-        body: JSON.stringify({ responseUnitKey: "variant-unit", unitResponse: answer, status: "running" })
-      });
-      assert.equal(response.status, 200);
-      assert.equal((await response.json()).testRun.unitResponses["variant-unit"], answer);
-    };
-    await saveOther(secondAnswer);
-    const legacy = await fetch(`${baseUrl}${sessionPath}/current-state`, { headers: participantHeaders });
-    assert.equal(legacy.status, 200);
-    assert.equal((await legacy.json()).currentRunState.testRun.testRunId, otherRunId,
-      "The selection fixture must really have a different latest run.");
-    // This page owns a persistent event stream. Document and scoped Run
-    // assertions below establish readiness; global network idleness cannot.
-    const eventPath = `${sessionPath}/events`;
-    const [, channel, acknowledgement] = await Promise.all([
-      page.goto(reentryLink.href, { waitUntil: "domcontentloaded" }),
-      page.waitForResponse(response => new URL(response.url()).pathname === eventPath &&
-        new URL(response.url()).searchParams.get("testRunId") === initial.testRunId),
-      page.waitForResponse(response => new URL(response.url()).pathname === `${eventPath}/acknowledgements` &&
-        response.request().postDataJSON()?.testRunId === initial.testRunId)
-    ]);
-    assert.equal(channel.status(), 200);
-    assert.equal(acknowledgement.status(), 200);
-    await textarea.waitFor();
-    await page.waitForFunction(answer => document.querySelector("#participantRouteUnitResponse")?.value === answer, exactAnswer);
-    await page.reload({ waitUntil: "domcontentloaded" });
-    await textarea.waitFor();
-    await page.waitForFunction(answer => document.querySelector("#participantRouteUnitResponse")?.value === answer, exactAnswer);
-    assert.equal(await textarea.inputValue(), exactAnswer);
-    assert.equal(await page.locator("#participantRouteRunId").innerText(), initial.testRunId);
-    const monitorPath = `${workspace}/monitor/open-runs/${initial.testRunId}/commands`;
-    const commandCompletions = new Map();
-    const captureCommandCompletion = response => {
-      const request = response.request();
-      if (request.method() !== "POST" || new URL(request.url()).pathname !== `${sessionPath}/command-completions`) return;
-      const packet = request.postDataJSON();
-      if (packet.command?.kind !== "remote") return;
-      void response.json().then(payload => commandCompletions.set(packet.command.commandId,
-        { status: response.status(), payload })).catch(error => commandCompletions.set(packet.command.commandId, { error }));
-    };
-    page.on("response", captureCommandCompletion);
-    const waitCommandCompletion = async command => {
-      const deadline = Date.now() + 30_000;
-      while (!commandCompletions.has(command.commandId)) {
-        assert.ok(Date.now() < deadline, `The selected ${command.commandType} must finish its actual command completion.`);
-        await delay(20);
-      }
-      const receipt = commandCompletions.get(command.commandId);
-      if (receipt.error) throw receipt.error;
-      assert.equal(receipt.status, 200);
-      assert.equal(receipt.payload.completion.testRunId, initial.testRunId);
-      assert.deepEqual(receipt.payload.completion.command, { kind: "remote", commandId: command.commandId });
-      assert.equal(typeof receipt.payload.completion.applied, "boolean");
-    };
-    const pauseCommand = (await api(monitorPath, { commandType: "pause", actorId: "owned-selection-smoke" })).command;
-    await saveOther("Owned background beginner update after advanced pause");
-    await page.waitForFunction(() => document.querySelector("#participantRouteStatus")?.textContent?.trim() === "paused");
-    await page.locator("#participantRoutePausedState").waitFor();
-    assert.equal(await page.locator("#participantRouteRunId").innerText(), initial.testRunId);
-    assert.equal(await textarea.count(), 0, "A selected monitor pause must remove answer editing.");
-    await waitCommandCompletion(pauseCommand);
-    const resumeCommand = (await api(monitorPath, { commandType: "resume", actorId: "owned-selection-smoke" })).command;
-    await saveOther("Owned background beginner update after advanced resume");
-    await textarea.waitFor();
-    await page.waitForFunction(answer => document.querySelector("#participantRouteUnitResponse")?.value === answer, exactAnswer);
-    assert.equal(await page.locator("#participantRouteRunId").innerText(), initial.testRunId);
-    await waitCommandCompletion(resumeCommand);
-    // The legacy endpoint selects by updatedAt. Command application/completion
-    // can advance the selected Run after its answer control already appears.
-    // Keep the competing writes above, then deliberately make the other Run
-    // latest after the actual accepted command has finished, before asserting
-    // that its legacy projection cannot replace the selected browser Run.
-    await saveOther("Owned background beginner update after confirmed advanced resume");
-    const latestOther = await fetch(`${baseUrl}${sessionPath}/current-state`, { headers: participantHeaders });
-    assert.equal(latestOther.status, 200);
-    assert.equal((await latestOther.json()).currentRunState.testRun.testRunId, otherRunId);
-    page.off("response", captureCommandCompletion);
-    const completedOther = await fetch(`${baseUrl}/api/v1/participant/test-runs/${otherRunId}/complete`, {
-      method: "POST", headers: { ...participantHeaders, "content-type": "application/json" }, body: "{}"
-    });
-    assert.equal(completedOther.status, 200);
-    const completedEntry = await fetch(`${baseUrl}${sessionPath}/resume`, {
-      method: "POST", headers: { ...participantHeaders, "content-type": "application/json" },
-      body: JSON.stringify({ bookletKey: secondAssignment })
-    });
-    assert.equal(completedEntry.status, 409);
-    assert.equal((await completedEntry.json()).error, "booklet_already_completed");
-    await page.reload({ waitUntil: "domcontentloaded" });
-    await textarea.waitFor();
-    await page.waitForFunction(answer => document.querySelector("#participantRouteUnitResponse")?.value === answer, exactAnswer);
-    assert.equal(await page.locator("#participantRouteRunId").innerText(), initial.testRunId,
-      "Completing the other assignment must not close the unfinished selected Run.");
-    await page.screenshot({ path: join(artifacts, `${ui}-resumed.png`) });
-    assert.deepEqual(errors, []);
-    await context.tracing.stop({ path: join(artifacts, `${ui}-trace.zip`) });
-    await context.close();
-    process.stdout.write(`participant_variant=${ui}: same assignment/run/answer after real starter return and hard reload\n`);
-    process.stdout.write(`participant_selection=${ui}: two real unfinished Starter launches, exact URLs and hard reloads, scoped live acknowledgement, pause/resume, completion and background-save isolation\n`);
+console.log('owned_artifacts=' + artifacts);
 
-    // Non-saving entries share the same facade, but must not inherit the
-    // read-only re-entry behavior that preserves saved A/B answers above.
-    // Use real login, unlock and reload; never seed or reset repository data.
-    const entryWorkspaceKey = `ephemeral-${ui}`;
-    await api("/api/v1/tenants/demo-tenant/workspaces", {
-      workspaceKey: entryWorkspaceKey, displayName: `Owned ephemeral ${ui}`
+const server = spawn(process.execPath, ['--input-type=module', '-e', `
+  import {createProductionApiServer} from ${JSON.stringify(new URL('../apps/api/dist/apps/api/src/index.js', import.meta.url).href)};
+  import {bindNativeSmokeServerOwner} from ${JSON.stringify(new URL('./native-monitor-smoke-io.mjs', import.meta.url).href)};
+  const server = await createProductionApiServer();
+  bindNativeSmokeServerOwner(server);
+  server.listen(0, '127.0.0.1', () => process.send({port:server.address().port}));
+`], { cwd: frontend, env: {
+  ...process.env, FIRST_SLICE_STORE: 'sqlite', FIRST_SLICE_SQLITE_FILE: join(scratch, 'store.sqlite'),
+  FIRST_SLICE_BOOTSTRAP_DEMO: 'true', FIRST_SLICE_OPERATOR_AUTH_REQUIRED: 'true',
+  FIRST_SLICE_PROOF_OF_WORK_SCOPES: '', REQUIRE_LOGIN_PASSWORD: 'false',
+  FIRST_SLICE_XML_SCHEMA_PROFILE: 'original-19', FIRST_SLICE_XML_SCHEMA_DOWNLOAD: 'false',
+  FIRST_SLICE_XML_SCHEMA_CACHE: process.env.FIRST_SLICE_XML_SCHEMA_CACHE || join(frontend, '.data/original-xml-schemas')
+}, stdio: ['ignore', 'ignore', 'inherit', 'ipc'] });
+
+const booklet = 'OWNED.VARIANT';
+const entryBooklet = 'OWNED.ENTRY';
+const unit = 'OWNED.VARIANT.UNIT';
+const alias = 'answer-unit';
+const modes = ['run-demo', 'run-review', 'run-simulation'];
+const advanced = booklet + '#level:advanced';
+const beginner = booklet + '#level:beginner';
+const locker = page => page.locator('.unit-lock-code');
+const answer = page => page.frameLocator('iframe').getByRole('textbox', { name: 'Owned answer', exact: true });
+const sessionKey = 'testcenter-native-monitor-session';
+const evidence = [];
+const errors = [];
+let browser, base, operatorToken;
+
+const pathOf = message => new URL(message.url()).pathname;
+function responseFor(page, method, path, filter = () => true) {
+  const pending = page.waitForResponse(response => response.request().method() === method &&
+    (typeof path === 'string' ? pathOf(response) === path : path.test(pathOf(response))) && filter(response));
+  void pending.catch(() => {});
+  return pending;
+}
+const exactRoute = id => new RegExp('/app/native-test/' + id + '/u/1(?:[?#]|$)');
+const card = (page, name) => page.locator('[data-cy="booklet-' + name + '"]');
+
+async function api(method, path, body, { token, status = 200, operator = false } = {}) {
+  const response = await readNativeSmokeResponse(base + path, { method, headers: {
+    ...(token ? { AuthToken: token } : {}), ...(operator && operatorToken ? { Authorization: 'Bearer ' + operatorToken } : {}),
+    ...(body === undefined ? {} : { 'Content-Type': 'application/json' })
+  }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+  assert.equal(response.status, status, method + ' ' + path + ' returned ' + response.status +
+    (response.ok ? '' : ' ' + response.text));
+  return response.text;
+}
+
+function xml(type, body) {
+  const schema = { Unit: 'unit-xml/17.6', Booklet: 'testcenter-booklet-xml/18.0', Testtakers: 'testcenter-testtaker-xml/18.0' }[type];
+  return '<' + type + ' xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" ' +
+    'xsi:noNamespaceSchemaLocation="https://w3id.org/iqb/spec/' + schema + '">' + body + '</' + type + '>';
+}
+
+async function seed() {
+  const create = (path, body) => api('POST', path, body, { operator: true, status: 201 });
+  operatorToken = JSON.parse(await api('POST', '/api/v1/admin/auth/sign-in', {
+    username: 'demo-admin', password: 'demo-admin-password'
+  })).sessionToken;
+  const tenant = '/api/v1/tenants/demo-tenant/workspaces';
+  await create(tenant, { workspaceKey: 'owned-native-variant', displayName: 'Owned native variants' });
+  const workspace = tenant + '/owned-native-variant';
+  const upload = async (fileName, sourceDocument, mediaType = 'application/xml') => {
+    const { importJob } = JSON.parse(await create(workspace + '/files', { fileName, sourceDocument, mediaType }));
+    assert.notEqual(importJob?.status, 'failed', fileName + ': ' + JSON.stringify(importJob?.diagnostics));
+  };
+  const metadata = {
+    $schema: 'https://raw.githubusercontent.com/verona-interfaces/metadata/master/verona-module-metadata.json',
+    id: 'owned-variant-player', version: '1.0.0', specVersion: '6.0', metadataVersion: '2.0',
+    type: 'player', name: [{ lang: 'de', value: 'Own variant Player' }],
+    description: [{ lang: 'de', value: 'Owned fixture' }]
+  };
+  await upload('owned-variant-player-1.0.html', `<!doctype html><script type="application/ld+json">${JSON.stringify(metadata)}</script>
+    <body><label>Owned answer <input disabled></label><label>Owned local draft <input></label><script>
+    const answer=document.querySelector('input');let sessionId;
+    addEventListener('message',e=>{
+      if(e.source!==parent||e.data?.type!=='vopStartCommand')return;
+      sessionId=e.data.sessionId;
+      answer.value=e.data.unitState?.dataParts?.owned??'';
+      answer.disabled=false;
+      document.body.dataset.started='true';
     });
-    const entryWorkspace = `/api/v1/tenants/demo-tenant/workspaces/${entryWorkspaceKey}`;
-    const entrySource = await api(`${entryWorkspace}/source-packages`, {
-      fileName: "Booklet-entry.xml", mediaType: "application/xml",
-      sourceDocument: '<Booklet><Metadata><Id>entry-booklet</Id><Label>Owned transient entry</Label></Metadata><Units>' +
-        '<Testlet id="entry-block"><Restrictions><CodeToEnter code="ENTRY-CODE">Owned code</CodeToEnter>' +
-        '<TimeMax minutes="5" leave="allowed"/></Restrictions><Unit id="entry-unit" label="Owned answer"><Definition>Owned response fixture</Definition></Unit></Testlet>' +
-        '</Units></Booklet>'
-    });
-    const entryImport = await api(`${entryWorkspace}/import-jobs`, { sourcePackageId: entrySource.sourcePackage.sourcePackageId });
-    await api(`${entryWorkspace}/content-releases/${entryImport.stagedContentRelease.contentReleaseId}/activate`, { activatedByActorId: "owned-entry-smoke" });
-    const nonSavingModes = ["run-demo", "run-review", "run-simulation"];
-    await api(`${entryWorkspace}/participant-roster`, {
-      rosterText: '<Testtakers><Group id="entry-group">' + nonSavingModes.map(mode =>
-        `<Login name="${mode}" mode="${mode}"><Booklet>entry-booklet</Booklet></Login>`).join("") + '</Group></Testtakers>'
-    });
-    for (const mode of nonSavingModes) {
-      const entryContext = await browser.newContext({ viewport: { width: 1280, height: 800 } });
-      activeContext = entryContext;
-      await entryContext.tracing.start({ screenshots: true, snapshots: true, sources: true });
-      const entryPage = await entryContext.newPage();
-      activePage = entryPage;
-      const entryErrors = [];
-      entryPage.on("pageerror", error => entryErrors.push(String(error)));
-      await entryPage.goto(`${baseUrl}/app/participant?${new URLSearchParams({ ui, tenantKey: "demo-tenant", workspaceKey: entryWorkspaceKey })}`, { waitUntil: "domcontentloaded" });
-      if (ui === "original") await entryPage.getByLabel("Anmeldename", { exact: true }).fill(mode);
-      else await entryPage.locator("#participantLoginKey").fill(mode);
-      const identityResponse = entryPage.waitForResponse(value =>
-        new URL(value.url()).pathname === "/api/v1/participant/auth/sign-in" && value.request().method() === "POST");
-      if (ui === "original") await entryPage.getByRole("button", { name: "Weiter", exact: true }).click();
-      else await entryPage.locator("#participantRouteSignInButton").click();
-      const entrySignedIn = await identityResponse;
-      assert.equal(entrySignedIn.status(), 200);
-      const entryIdentity = await entrySignedIn.json();
-      const entrySessionPath = `/api/v1/participant/sessions/${entryIdentity.participantSession.participantSessionId}`;
-      const readEntry = async () => {
-        const value = await fetch(`${baseUrl}${entrySessionPath}/current-state`, {
-          headers: { authorization: `Bearer ${entryIdentity.sessionToken}` }
-        });
-        assert.equal(value.status, 200);
-        return (await value.json()).currentRunState;
+    answer.addEventListener('input',()=>parent.postMessage({type:'vopStateChangedNotification',sessionId,
+      unitState:{dataParts:{owned:answer.value},presentationProgress:'complete',responseProgress:'some'}},'*'));
+    parent.postMessage({type:'vopReadyNotification',metadata:{specVersion:'6.0'}},'*');
+    </script>`, 'text/html');
+  await upload('VariantUnit.xml', xml('Unit', '<Metadata><Id>' + unit + '</Id><Label>Owned variant unit</Label></Metadata>' +
+    '<Definition player="owned-variant-player@1.0.0">Owned definition</Definition>' +
+    '<BaseVariables><Variable id="value" type="integer"/></BaseVariables>'));
+  const unitNode = '<Unit id="' + unit + '" alias="' + alias + '" label="Owned answer"/>';
+  await upload('Variants.xml', xml('Booklet', '<Metadata><Id>' + booklet + '</Id><Label>Owned variants</Label></Metadata>' +
+    '<BookletConfig><Config key="browserBehaviour">preventNav</Config><Config key="toolbar_show_reload_button">TRUE</Config></BookletConfig>' +
+    '<States><State id="level" label="Level"><Option id="advanced" label="Advanced">' +
+    '<If><Value of="value" from="answer-unit" /><Is greaterThan="1" /></If></Option>' +
+    '<Option id="beginner" label="Beginner"/></State></States><Units>' + unitNode + '</Units>'));
+  await upload('Entry.xml', xml('Booklet', '<Metadata><Id>' + entryBooklet + '</Id><Label>Owned transient entry</Label></Metadata>' +
+    '<BookletConfig><Config key="toolbar_show_time_left">TRUE</Config></BookletConfig>' +
+    '<Units><Testlet id="entry-block"><Restrictions><CodeToEnter code="ENTRY-CODE">Owned code</CodeToEnter>' +
+    '<TimeMax minutes="5" leave="allowed"/></Restrictions>' + unitNode + '</Testlet></Units>'));
+  const assignment = state => '<Booklet' + (state ? ' state="level:' + state + '"' : '') + '>' +
+    (state ? booklet : entryBooklet) + '</Booklet>';
+  const rosterText = xml('Testtakers', '<Metadata/><Group id="OWNED.VARIANTS" label="Owned variants">' +
+    '<Login mode="run-hot-return" name="owned-variants">' + assignment('advanced') + assignment('beginner') + '</Login>' +
+    '<Login mode="monitor-group" name="owned-variant-monitor"/>' +
+    '<Login mode="run-hot-return" name="owned-other-actor">' + assignment('advanced') + '</Login>' +
+    modes.map(mode => '<Login mode="' + mode + '" name="owned-' + mode + '">' + assignment('') + '</Login>').join('') +
+    '</Group>');
+  await create(workspace + '/participant-roster', { rosterText });
+}
+
+async function withPage(run) {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const page = await context.newPage();
+  page.setDefaultTimeout(20_000);
+  page.on('pageerror', error => errors.push(error.message));
+  const wire = [];
+  page.on('response', response => {
+    if (pathOf(response).startsWith('/test/')) wire.push([response.request().method(), pathOf(response), response.status(),
+      ...(pathOf(response).endsWith('/response') ? [response.request().postDataJSON()] : [])]);
+  });
+  try {
+    await run(page);
+  } catch (error) {
+    await page.screenshot({ path: join(artifacts, 'failure.png'), fullPage: true }).catch(() => undefined);
+    await writeFile(join(artifacts, 'partial-evidence.json'), JSON.stringify({ evidence, errors, wire, message: error.message }, null, 2));
+    throw error;
+  } finally {
+    await context.close();
+  }
+}
+
+async function signIn(page, name, path = '/app/native-start/login') {
+  await page.goto(base + path);
+  await page.locator('input[name=name]').fill(name);
+  const signedIn = responseFor(page, 'PUT', '/session/login');
+  await page.locator('[data-cy=login-user]').click();
+  assert.equal((await signedIn).status(), 200);
+  await page.waitForFunction(key => localStorage.getItem(key), sessionKey);
+  return page.evaluate(key => localStorage.getItem(key), sessionKey);
+}
+
+async function open(page, action, assignment, expected = {}) {
+  const creation = responseFor(page, 'PUT', '/test');
+  const read = responseFor(page, 'GET', /^\/test\/[1-9]\d*$/);
+  await action();
+  const created = await creation;
+  const id = (await created.text()).trim();
+  assert.deepEqual(created.request().postDataJSON(), { bookletName: assignment });
+  assert.equal(created.status(), 201, id);
+  assert.match(id, /^[1-9]\d*$/);
+  const opened = await read;
+  assert.equal(pathOf(opened), '/test/' + id);
+  assert.equal(opened.status(), 200);
+  const test = await opened.json();
+  assert.equal(String(test.mode).toLowerCase(), expected.mode || 'run-hot-return');
+  assert.deepEqual(test.presetBookletStates, expected.states || []);
+  if (expected.id !== undefined) assert.equal(id, expected.id);
+  await page.waitForURL(exactRoute(id));
+  return id;
+}
+
+async function inputValue(page, value) {
+  const field = answer(page);
+  await field.waitFor();
+  await page.frameLocator('iframe').locator('body[data-started=true]').waitFor();
+  assert.equal(await field.inputValue(), value);
+}
+
+function responsePath(id) {
+  return '/test/' + id + '/unit/' + alias + '/response';
+}
+
+async function save(page, id, value) {
+  const written = responseFor(page, 'PUT', responsePath(id), response =>
+    response.request().postDataJSON()?.dataParts?.owned === value);
+  await answer(page).fill(value);
+  const reply = await written;
+  assert.equal(reply.status(), 201, await reply.text());
+}
+
+async function leave(page) {
+  await page.getByRole('link', { name: 'Gehe zur Startseite', exact: true }).click();
+  await page.locator('[data-cy=dialog-confirm]').click();
+  await page.waitForURL(/\/app\/native-start(?:[?#]|$)/);
+  assert.equal(await page.locator('iframe').count(), 0);
+}
+
+async function reload(page, id, value) {
+  const read = responseFor(page, 'GET', '/test/' + id);
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  assert.equal((await read).status(), 200);
+  await page.waitForURL(exactRoute(id));
+  await inputValue(page, value);
+}
+
+try {
+  const ready = new Promise((done, reject) => {
+    server.once('error', reject);
+    server.once('exit', code => reject(new Error('Owned native variant API exited (' + code + ').')));
+    server.once('message', ({ port }) => done(port));
+  });
+  const port = await raceWithSmokeDeadline(ready, 20_000, () => { throw Error('Owned native variant API startup timed out.'); });
+  base = 'http://127.0.0.1:' + port;
+  await seed();
+  const headful = /^(1|true|yes|on)$/i.test(process.env.UI_SMOKE_HEADFUL || '');
+  browser = await chromium.launch({ headless: process.env.CI === 'true' && !headful,
+    channel: process.env.UI_SMOKE_BROWSER_CHANNEL || undefined });
+
+  await withPage(async page => {
+    const token = await signIn(page, 'owned-variants');
+    assert.notEqual(token, operatorToken);
+    const select = (name, label = 'Starten') => () => card(page, name).getByRole('button', { name: label, exact: true }).click();
+    const first = await open(page, select(advanced), advanced, { states: { level: 'advanced' } });
+    const firstValue = 'Owned advanced answer ä/β';
+    await inputValue(page, '');
+    await save(page, first, firstValue);
+    await leave(page);
+    const second = await open(page, select(beginner), beginner, { states: { level: 'beginner' } });
+    assert.notEqual(second, first);
+    const secondValue = 'Independent beginner answer 漢字';
+    await inputValue(page, '');
+    await save(page, second, secondValue);
+    await reload(page, second, secondValue);
+    await leave(page);
+    await open(page, select(advanced, 'Weiter'), advanced, { id: first, states: { level: 'advanced' } });
+    await inputValue(page, firstValue);
+
+    const selectedUrl = page.url();
+    // Navigation guards must keep the original live player during genuine
+    // popstate navigation. The synthetic entry supplies the history destination.
+    const draft = page.frameLocator('iframe').getByRole('textbox', { name: 'Owned local draft', exact: true });
+    await draft.fill('Still local ä/β');
+    const outsidePath = '/app/native-start/login';
+    await page.evaluate(path => {
+      const current = location.href;
+      window.variantPlayer = document.querySelector('iframe');
+      history.pushState(history.state, '', path);
+      history.pushState(history.state, '', current);
+      window.variantHistory = [];
+      addEventListener('popstate', () => window.variantHistory.push(location.pathname));
+    }, outsidePath);
+    await page.goBack();
+    await page.waitForFunction(path => window.variantHistory.includes(path), outsidePath);
+    await page.waitForURL(selectedUrl);
+    await page.evaluate(path => history.pushState(history.state, '', path), outsidePath);
+    await page.goBack();
+    await page.waitForURL(selectedUrl);
+    await page.goForward();
+    await page.waitForFunction(path => window.variantHistory.filter(entry => entry === path).length === 2, outsidePath);
+    await page.waitForURL(selectedUrl);
+    assert.equal(await page.evaluate(() => window.variantPlayer === document.querySelector('iframe')), true);
+    await inputValue(page, firstValue);
+    assert.equal(await draft.inputValue(), 'Still local ä/β');
+    await page.screenshot({ path: join(artifacts, 'native-protected-navigation.png') });
+
+    // A competing accepted native response leaves the selected variant unchanged.
+    const saveCompeting = async value => {
+      await api('PUT', responsePath(second), { timeStamp: Date.now(), originalUnitId: unit, dataParts: { owned: value } },
+        { token, status: 201 });
+      const read = JSON.parse(await api('GET', '/test/' + second + '/unit/' + unit + '/alias/' + alias, undefined, { token }));
+      assert.equal(read.dataParts.owned, value);
+    };
+    await saveCompeting('Newer background beginner answer');
+    await reload(page, first, firstValue);
+    const monitor = await browser.newPage();
+    try {
+      monitor.setDefaultTimeout(20_000);
+      const monitorToken = await signIn(monitor, 'owned-variant-monitor', '/app/group-monitor/OWNED.VARIANTS');
+      assert.notEqual(monitorToken, token);
+      const command = async keyword => {
+        const acknowledged = responseFor(page, 'PATCH', new RegExp('^/test/' + first + '/command/[1-9]\\d*/executed$'));
+        await api('PUT', '/monitor/command', { keyword, arguments: [], timestamp: Math.floor(Date.now() / 1000),
+          testIds: [first] }, { token: monitorToken, status: 201 });
+        const receipt = await acknowledged;
+        assert.equal(receipt.status(), 200);
+        assert.deepEqual(receipt.request().postDataJSON(), {});
+        return pathOf(receipt);
       };
-      await entryPage.locator("#participantRouteTestletUnlockCode").fill("ENTRY-CODE");
-      await entryPage.locator("#participantRouteTestletUnlockButton").click();
-      const entryAnswer = entryPage.locator("#participantRouteUnitResponse");
-      await entryAnswer.waitFor();
-      const transientAnswer = `Owned ephemeral answer ä/β · ${mode}/${ui}`;
-      await entryAnswer.fill(transientAnswer);
-      const beforeEntry = await readEntry();
-      assert.equal(beforeEntry.executionMode.saveResponses, false);
-      assert.equal(beforeEntry.testRun.currentUnitKey, "entry-unit");
-      assert.deepEqual(beforeEntry.testRun.unlockedTestletKeys, ["entry-block"]);
-      assert.ok(beforeEntry.testRun.testletTimers["entry-block"]);
-      assert.deepEqual(beforeEntry.testRun.unitResponses, {});
-      const entryRunId = beforeEntry.testRun.testRunId;
-      assert.equal(new URL(entryPage.url()).searchParams.get("testRunId"), entryRunId);
-      const resetEntry = entryPage.waitForResponse(response =>
-        new URL(response.url()).pathname === `${entrySessionPath}/resume` && response.request().method() === "POST");
-      await entryPage.reload({ waitUntil: "domcontentloaded" });
-      assert.equal((await resetEntry).status(), 200);
-      await entryPage.locator("#participantRouteTestletUnlockCode").waitFor();
-      const afterEntry = await readEntry();
-      assert.equal(afterEntry.testRun.testRunId, entryRunId);
-      assert.equal(afterEntry.testRun.currentUnitKey, null, "Non-saving hard reload must restore the code gate.");
-      assert.deepEqual(afterEntry.testRun.unlockedTestletKeys, []);
-      assert.deepEqual(afterEntry.testRun.testletTimers, {});
-      assert.deepEqual(afterEntry.testRun.lockedTestletKeys, []);
-      assert.deepEqual(afterEntry.testRun.lockedUnitKeys, []);
-      assert.deepEqual(afterEntry.testRun.unitResponses, {});
-      assert.equal(await entryPage.evaluate(answerValue =>
-        Object.values(localStorage).some(value => value.includes(answerValue)), transientAnswer), false);
-      await entryPage.locator("#participantRouteTestletUnlockCode").waitFor();
-      assert.deepEqual(entryErrors, []);
-      await entryPage.screenshot({ path: join(artifacts, `${ui}-${mode}.png`) });
-      await entryContext.tracing.stop({ path: join(artifacts, `${ui}-${mode}-trace.zip`) });
-      await entryContext.close();
-      process.stdout.write(`participant_entry=${ui}/${mode}: exact Run, transient answer cleared, code gate and timers reset\n`);
+      const paused = await command('pause');
+      await page.getByText('Der Test wurde kurz angehalten.', { exact: true }).waitFor();
+      assert.equal(await answer(page).isVisible(), false);
+      await saveCompeting('Newer beginner answer while advanced paused');
+      const resumed = await command('resume');
+      assert.notEqual(paused, resumed);
+      await inputValue(page, firstValue);
+      await page.waitForURL(exactRoute(first));
+      await saveCompeting('Newer beginner answer after advanced resumed');
+      await inputValue(page, firstValue);
+    } finally {
+      await monitor.close();
     }
-  }
-} catch (error) {
-  await activePage?.screenshot({ path: join(artifacts, "failure.png"), fullPage: true }).catch(() => undefined);
-  await activeContext?.tracing.stop({ path: join(artifacts, "failure-trace.zip") }).catch(() => undefined);
-  throw error;
+
+    await api('PATCH', '/test/' + second + '/lock', { timeStamp: Date.now(), message: 'Test completed' }, { token });
+    await api('PUT', '/test', { bookletName: beginner }, { token, status: 423 });
+    await reload(page, first, firstValue);
+    await page.screenshot({ path: join(artifacts, 'native-selected-variant.png') });
+    evidence.push({ test: 'variants', first, second, sameActor: true, presetStates: ['advanced', 'beginner'],
+      playerRetainedOnHistory: true, selectedAnswerAfterCompetingWrite: true,
+      scopedPauseResumeAcknowledged: true, otherCompletionDoesNotCloseSelected: true });
+
+    const stranger = await browser.newPage();
+    try {
+      stranger.setDefaultTimeout(20_000);
+      const actorRead = responseFor(stranger, 'PUT', '/test');
+      const actorToken = await signIn(stranger, 'owned-other-actor');
+      const created = await actorRead;
+      assert.equal(created.status(), 201);
+      const actorRun = (await created.text()).trim();
+      assert.notEqual(actorRun, first);
+      assert.notEqual(actorToken, token);
+      await stranger.waitForURL(exactRoute(actorRun));
+      await inputValue(stranger, '');
+      await api('GET', '/test/' + first, undefined, { token: actorToken, status: 403 });
+      await api('DELETE', '/session', undefined, { token: actorToken, status: 205 });
+      await api('GET', '/test/' + actorRun, undefined, { token: actorToken, status: 403 });
+      await inputValue(page, firstValue);
+      evidence.push({ test: 'actor-boundary', actorRun, readSelectedDenied: true, retiredActorDenied: true });
+    } finally {
+      await stranger.close();
+    }
+  });
+
+  for (const mode of modes) await withPage(async page => {
+    const run = await open(page, async () => {
+      await signIn(page, 'owned-' + mode);
+      const entry = card(page, entryBooklet);
+      const choice = await Promise.race([
+        page.waitForURL(/\/app\/native-test\//).then(() => 'automatic'),
+        entry.waitFor().then(() => 'card')
+      ]);
+      if (choice === 'card') await entry.getByRole('button', { name: 'Starten', exact: true }).click();
+    }, entryBooklet, { mode });
+    await locker(page).waitFor();
+    await locker(page).locator('[data-cy=code-input]').fill('ENTRY-CODE');
+    await locker(page).getByRole('button', { name: 'Weiter', exact: true }).click();
+    await inputValue(page, '');
+    const writes = [];
+    page.on('request', request => {
+      if (/^(PUT|PATCH)$/.test(request.method()) &&
+          new RegExp('^/test/' + run + '/(?:state|unit/[^/]+/(?:state|response))$').test(pathOf(request))) {
+        writes.push(pathOf(request));
+      }
+    });
+    const value = 'Owned unsaved answer ä/β ' + mode;
+    await answer(page).fill(value);
+    await inputValue(page, value);
+    await page.locator('[data-cy=time-value]').waitFor();
+    const read = responseFor(page, 'GET', '/test/' + run);
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    const reopened = await read;
+    assert.equal(reopened.status(), 200);
+    const restored = await reopened.json();
+    assert.equal(String(restored.mode).toLowerCase(), mode);
+    assert.deepEqual(restored.laststate, [], 'Transient mode must not reload durable Controller state.');
+    await page.waitForURL(exactRoute(run));
+    await locker(page).waitFor();
+    assert.equal(await page.locator('[data-cy=time-value]').count(), 0);
+    await locker(page).locator('[data-cy=code-input]').fill('ENTRY-CODE');
+    await locker(page).getByRole('button', { name: 'Weiter', exact: true }).click();
+    await inputValue(page, '');
+    await page.locator('[data-cy=time-value]').waitFor();
+    assert.deepEqual(writes, []);
+    assert.equal(await page.evaluate(value => [localStorage, sessionStorage].some(storage =>
+      Object.values(storage).some(item => item.includes(value))), value), false);
+    await page.screenshot({ path: join(artifacts, mode + '.png') });
+    evidence.push({ test: mode, run, codeRequiredAfterReload: true, responseWrites: writes.length, transientAnswerCleared: true });
+  });
+
+  assert.deepEqual(errors, []);
+  await writeFile(join(artifacts, 'evidence.json'), JSON.stringify({ evidence, errors }, null, 2));
+  console.log('native_participant_variant=passed ' + evidence.map(item => item.test).join(','));
 } finally {
-  await browser?.close().catch(() => undefined);
-  if (server.exitCode === null) {
-    const stopped = new Promise(done => server.once("exit", done));
-    server.kill("SIGTERM");
-    await Promise.race([stopped, delay(5_000)]);
-    if (server.exitCode === null) { server.kill("SIGKILL"); await stopped; }
-  }
-  process.stdout.write("owned_api=shutdown\n");
+  await browser?.close();
+  await stopNativeSmokeServer(server);
+  if (process.env.UI_SMOKE_ARTIFACT_DIR) await rm(scratch, { recursive: true, force: true });
+  console.log('owned_api=shutdown');
 }
