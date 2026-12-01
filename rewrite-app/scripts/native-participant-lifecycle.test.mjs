@@ -37,13 +37,14 @@ function load(file){
 }
 const tokens=load('native-tokens.ts'),{NativeHttpClient}=load('native-http-client.ts'),{CommandService}=load('test-controller/services/command.service.ts');
 
+const memberFrom = (path, className) => {
+  const file = resolve(root, path);
+  const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true);
+  const controller = source.statements.find(node => ts.isClassDeclaration(node) && node.name.text === className);
+  return name => controller.members.find(node => node.name?.getText() === name);
+};
+
 test('native pagehide preserves only the current saving Test polling disconnect notification', () => {
-  const memberFrom = (path, className) => {
-    const file = resolve(root, path);
-    const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true);
-    const controller = source.statements.find(node => ts.isClassDeclaration(node) && node.name.text === className);
-    return name => controller.members.find(node => node.name?.getText() === name);
-  };
   const controller = memberFrom('test-controller/components/test-controller/test-controller.component.ts', 'TestControllerComponent');
   const httpClient = memberFrom('native-http-client.ts', 'NativeHttpClient');
   assert.match(controller('ngOnInit').getText(), /this\.nativeHttp\.onConnectionLoss\(this\.canReportConnectionLoss\)/u);
@@ -84,6 +85,27 @@ test('native pagehide preserves only the current saving Test polling disconnect 
   connection = 'polling';
   hide.call(client, {persisted: false});
   assert.deepEqual(events, ['notify', 'retire']);
+});
+
+test('native Player startup restores the reported page or the saved legacy index when enabled', () => {
+  const fromHost = memberFrom('test-controller/components/unithost/unithost.component.ts', 'UnithostComponent');
+  const code = ts.transpileModule('class Host { ' + fromHost('getPlayerConfig').getText() + ' }',
+    { compilerOptions: {target: ts.ScriptTarget.ES2022} }).outputText;
+  const getPlayerConfig = new Function('window', 'isVeronaNavigationTarget', code +
+    '\nreturn Host.prototype.getPlayerConfig;')({location: {origin: 'http://127.0.0.1'}}, () => true);
+  const startPage = (state, restore = 'ON') => getPlayerConfig.call({
+    tcs: {currentUnit: {state}, booklet: {config: {restore_current_page_on_return: restore}}},
+    mds: {getAuthData: () => ({groupToken: 'owned'})},
+    bs: {backendUrl: '/'}
+  }, {targets: {}}).startPage;
+  assert.equal(startPage({CURRENT_PAGE_NR: 'authored-page', CURRENT_PAGE_ID: '0'}), 'authored-page');
+  assert.equal(startPage({CURRENT_PAGE_NR: '0', CURRENT_PAGE_ID: '3'}), '0');
+  assert.equal(startPage({CURRENT_PAGE_ID: '7'}), '7');
+  assert.equal(startPage({CURRENT_PAGE_ID: '-1'}), undefined);
+  assert.equal(startPage({CURRENT_PAGE_NR: 'undefined', CURRENT_PAGE_ID: '-1'}), undefined);
+  assert.equal(startPage({CURRENT_PAGE_NR: 'null', CURRENT_PAGE_ID: '-1'}), undefined);
+  assert.equal(startPage({CURRENT_PAGE_NR: 'authored-page', CURRENT_PAGE_ID: '0'}, 'OFF'), undefined);
+  assert.equal(startPage({CURRENT_PAGE_ID: '7'}, 'OFF'), undefined);
 });
 
 test('only the exact Lottie 1.2.2 release resolves the download URL inside the opaque Player',async()=>{

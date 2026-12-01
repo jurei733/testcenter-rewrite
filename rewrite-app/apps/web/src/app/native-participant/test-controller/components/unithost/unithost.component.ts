@@ -521,9 +521,11 @@ export class UnithostComponent implements OnInit, OnDestroy {
     };
     const { CURRENT_PAGE_NR: reportedPage, CURRENT_PAGE_ID: pageIndex } = this.tcs.currentUnit.state;
     const missingReportedPage = pageIndex === '-1' && (reportedPage === 'undefined' || reportedPage === 'null');
-    if (reportedPage && !missingReportedPage && this.tcs.booklet.config.restore_current_page_on_return === 'ON') {
-      // CURRENT_PAGE_ID indexes the controller's page list.
-      playerConfig.startPage = reportedPage;
+    const savedIndex = pageIndex === '-1' ? undefined : pageIndex;
+    const page = (!missingReportedPage && reportedPage) || savedIndex;
+    if (page && this.tcs.booklet.config.restore_current_page_on_return === 'ON') {
+      // Older records may contain only the controller's page index.
+      playerConfig.startPage = page;
     }
     return playerConfig;
   }
