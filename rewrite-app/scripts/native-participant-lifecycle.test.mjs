@@ -132,6 +132,33 @@ test('only the exact EVA 1.0.0 release announces its declared Verona API version
   const alternate = published + '<!-- local edition -->';
   assert.equal(await prepareNativePlayerHtml(alternate), alternate);
 });
+test('only the exact Simple 1.0.1 release restores native stored answers and the authored page', async () => {
+  const {prepareNativePlayerHtml} = load('native-player-html.ts');
+  const filename = resolve(app, 'test-fixtures/original-testcenter/players/verona-simple-player-1.0.1.html.br.base64');
+  const published = brotliDecompressSync(Buffer.from(readFileSync(filename, 'utf8'), 'base64')).toString('utf8');
+  const prepared = await prepareNativePlayerHtml(published);
+  assert.notEqual(prepared, published);
+  const marker = 'selectDataPartFromUnitState = ';
+  const start = prepared.indexOf(marker) + marker.length;
+  const end = prepared.indexOf('_setUnitData =', start);
+  assert.ok(start >= marker.length && end > start);
+  const selectPart = new Function('return (' + prepared.slice(start, end).trim() + ');')();
+  const answers = {text: 'owned answer'};
+  assert.deepEqual(selectPart({dataParts: {all: JSON.stringify({answers})}}, 'answers'), answers);
+  assert.deepEqual(selectPart({dataParts: {all: {answers}}}, 'answers'), answers);
+  assert.deepEqual(selectPart({dataParts: {all: 'invalid'}}, 'answers'), {});
+  const page = prepared.split(/\r?\n/u).find(line => line.includes('this._setPlayerState(data["playerState"]'));
+  assert.ok(page);
+  const readPage = new Function('data', page);
+  const pageValues = [];
+  const receiver = {_setPlayerState: value => pageValues.push(value.currentPage)};
+  readPage.call(receiver, {playerConfig: {startPage: '2'}});
+  readPage.call(receiver, {playerConfig: {startPage: '2'}, playerState: {currentPage: '3'}});
+  readPage.call(receiver, {});
+  assert.deepEqual(pageValues, ['2', '3', undefined]);
+  const nonPinned = published + '<!-- local edition -->';
+  assert.equal(await prepareNativePlayerHtml(nonPinned), nonPinned);
+});
 test('destroying the actual owned injector retires only its Router adapter and preserves global navigation',async()=>{
  const core=await import(pathToFileURL(require.resolve('@angular/core')).href),{nativeOwnedRouter}=load('native-owned-router.ts');
  const {DefaultUrlSerializer}=await import(pathToFileURL(require.resolve('@angular/router')).href);const serializer=new DefaultUrlSerializer();
