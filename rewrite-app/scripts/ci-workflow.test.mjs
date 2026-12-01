@@ -442,6 +442,10 @@ test("all 29 browser scenarios run once across fast and extended shards, with co
 test("the early browser set is bounded and retains real authentication, isolation, Start restoration and Systemcheck", () => {
   assert.deepEqual(workflow.jobs.quick.strategy.matrix.include.map(item=>item.check).sort(),
     ["bug-report","native-monitor","original-login","original-login-protected","original-admin-login","proof-of-work","system-check","participant-variant","ib-player"].sort());
+  assert.deepEqual(workflow.jobs.quick.strategy.matrix.include
+    .filter(item => item.check === "ib-player")
+    .flatMap(item => expand(item.command).split("&&").map(leaf => leaf.trim())),
+    ["node ./scripts/smoke-ib-player.mjs"]);
   assert.equal(qualificationRows.length,20);
   assert.equal(workflow.jobs["quick-extended"].strategy.matrix.include.length,19);
   assert.deepEqual(workflow.jobs["quick-extended-long"].strategy.matrix.include.map(row=>row.check),["json-roster"]);
@@ -700,6 +704,10 @@ function extendsExplicitTestFiles(previous, current) {
   return Boolean(before && after && before.every(path => after.includes(path)));
 }
 const nativeBrowserReplacements = new Map([
+  ["FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-ib-player.sqlite UI_SMOKE_INTERFACE=rewrite node ./scripts/smoke-ib-player.mjs",
+    ["node ./scripts/smoke-ib-player.mjs"]],
+  ["FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-ib-player-original.sqlite UI_SMOKE_INTERFACE=original node ./scripts/smoke-ib-player.mjs",
+    ["node ./scripts/smoke-ib-player.mjs"]],
   ["node ./scripts/smoke-original-participant-login.mjs",
     ['node ./scripts/smoke-original-participant-login.mjs --unprotected']],
   ["FIRST_SLICE_PROOF_OF_WORK_SCOPES=participant,second_code FIRST_SLICE_PROOF_OF_WORK_SECRET=owned-original-login-challenge-secret-not-production FIRST_SLICE_PROOF_OF_WORK_MAX_NUMBER=128 node scripts/smoke-original-participant-login.mjs",
