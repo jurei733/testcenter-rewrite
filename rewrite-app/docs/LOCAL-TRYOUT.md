@@ -12,44 +12,25 @@ Bei bereits installierten Abhängigkeiten genügt `npm run start:local`.
 Der Befehl baut die Anwendung, migriert `.data/local.sqlite` und startet
 die geschützte API mit Demo-Daten. Sobald der Server bereit ist:
 
-- Startseite: <http://127.0.0.1:4310/app>
-- Administration: <http://127.0.0.1:4310/app/workspace>
-- Benutzername: `demo-admin`
-- Passwort: `demo-admin-password`
-- Mandant / Arbeitsbereich: `demo-tenant` / `demo-workspace`
-- [Demo-Teilnehmer öffnen](http://127.0.0.1:4310/participant?tenantKey=demo-tenant&workspaceKey=demo-workspace&loginKey=student-demo&groupKey=group%3Astudent-demo&bookletKey=booklet%3Ademo)
+- [Testtakerbereich](http://127.0.0.1:4310/app/)
+- [Adminbereich](http://127.0.0.1:4310/app/ops)
+- [Öffentlicher Systemcheck](http://127.0.0.1:4310/app/r/check-starter)
+- Admin-Zugangsdaten `demo-admin` / `demo-admin-password`
 
 ## Kurzer Rundgang
 
-1. Als Administrator anmelden und den Demo-Arbeitsbereich öffnen.
-2. Den Teilnehmerlink in einem zweiten Tab öffnen. Falls die Starterseite
-   erscheint, das Demo-Booklet wählen und „Weiter“ drücken.
-3. Im eingebetteten Player eine Antwort eingeben und das Eingabefeld verlassen.
-   Den gespeicherten Fortschritt abwarten, dann die Seite neu laden: Die Antwort
-   muss erhalten bleiben.
-4. Zwischen den drei Aufgaben navigieren. In der Administration unter Runtime
-   den Testlauf, Antworten und Monitor-Funktionen ansehen.
-5. Zum Abschluss den Test beenden. Für einen bereits begonnenen Test kann
-   der Teilnehmerlink wieder die Starterseite mit der Fortsetzen-Aktion öffnen.
+1. Als Administrator anmelden und die Systemverwaltung öffnen. Zugewiesene
+   Arbeitsbereiche stehen in der Studienauswahl.
+2. Für einen Teilnehmerdurchlauf den Testtakerbereich in einem zweiten Tab
+   öffnen und den Anmeldenamen aus einer importierten Original-Testtakers-Datei
+   verwenden. Der vorbereitete Login `student-demo` gehört zum API-Demodatensatz.
+3. Das zugewiesene Testheft öffnen. Bei einem speichernden Test eine Antwort
+   eingeben, den Speichervorgang abwarten und die Seite neu laden.
+4. Über das Logo und die Bestätigung zur Testheftauswahl zurückkehren. Die
+   passende Karte setzt einen wiederaufnehmbaren Testlauf fort.
 
-Die Demo verwendet einen eingebetteten Verona-6-Player. Sie zeigt Anmeldung,
-Antwortspeicherung und Wiederaufnahme; die Parität zusätzlicher Originalpakete
-wird separat in [PARITY.md](./PARITY.md) bewertet.
-
-## Optionale Original-Oberfläche
-
-Auf der Startseite lässt sich unter der Oberflächenauswahl die
-„Original“-Vorschau aktivieren und wieder auf „Rewrite“ wechseln. Alternativ
-öffnen: <http://127.0.0.1:4310/app/participant?ui=original&tenantKey=demo-tenant&workspaceKey=demo-workspace>.
-Bei einem anderen lokalen Port die Portnummer entsprechend ersetzen.
-
-Die Original-Anmeldung fragt zuerst den Namen und bei Bedarf das Kennwort ab.
-Bei mehreren zugewiesenen Testheften erscheint die nummerierte Kartenauswahl.
-Aus einem laufenden Test führt das Logo nach Bestätigung zurück zur Auswahl;
-die passende Karte setzt denselben Testlauf fort. Gesperrte oder abgeschlossene
-Testhefte haben eine deaktivierte Aktion. Review-Anmeldungen finden darunter
-„Reviews downloaden“. Die Oberfläche ist weiterhin eine Vorschau; Player,
-Administration und vollständige visuelle Gleichheit sind noch in Arbeit.
+Die Parität zusätzlicher Originalpakete wird in [PARITY.md](./PARITY.md)
+bewertet.
 
 ## Frische Demo neben einer vorhandenen Installation
 
@@ -61,8 +42,8 @@ separate Demo mit eigener Datenbank und eigenem Port:
 FIRST_SLICE_SQLITE_FILE=./.data/tryout-20260908.sqlite PORT=4311 npm run start:local
 ```
 
-Dann <http://127.0.0.1:4311/app> öffnen und dieselben initialen Demo-Zugangsdaten
-verwenden. Im Teilnehmerlink oben ebenfalls `4310` durch `4311` ersetzen.
+Dann den Adminbereich unter <http://127.0.0.1:4311/app/ops> öffnen und dieselben
+initialen Admin-Zugangsdaten verwenden.
 Auch diese Datenbank bleibt bei Neustarts erhalten. Für eine weitere frische
 Demo einen neuen Dateinamen und einen freien Port wählen.
 
@@ -82,21 +63,12 @@ curl --fail http://127.0.0.1:4310/manifest
 laufenden Build. Wenn Port 4310 belegt ist, den vorhandenen Prozess zuerst
 identifizieren; eine zweite Instanz nicht gegen dieselbe lokale Datenbank starten.
 
-Der vorhandene automatisierte Demo-Test verwendet seine eigene Testdatenbank:
+Nach dem Build prüft dieser Chrome-Test die verbleibenden Einstiegspfade und
+den Offline-Start in einer eigenen Testdatenbank:
 
 ```bash
-npm run smoke:local-demo
+UI_SMOKE_BROWSER_CHANNEL=chrome npm run smoke:ui:offline-shell:built
 ```
-
-Für einen gezielten lokalen UI-Smoke kann bei fehlendem Playwright-Chromium
-der bereits installierte Chrome verwendet werden (ohne Änderung der CI):
-
-```bash
-UI_SMOKE_BROWSER_CHANNEL=chrome FIRST_SLICE_STORE=memory UI_SMOKE_SKIP_OFFLINE_APP_SHELL=true UI_SMOKE_STOP_AFTER_STEP=participant-entry-sign-in node scripts/smoke-ui.mjs
-```
-
-Dieser verkürzte Test prüft nicht die späteren Player-/Monitor-Abläufe. Der
-Chrome-Gegenlauf ersetzt auch nicht den vollständigen Chromium-Nachweis der CI.
 
 Nur wenn alle lokalen Demo-Daten ausdrücklich verworfen werden sollen:
 Server beenden, `npm run reset:local` ausführen und erneut starten. Das löscht

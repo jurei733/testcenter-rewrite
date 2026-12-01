@@ -198,6 +198,7 @@ function rootFixture(t,pathname='/app/r/check-starter',online=true){
  return {component,opens,closed,open,fallback,problem(value){problem=value;effects[0]();},register(value=open){presenter=value;effects[0]();},
   navigate(){window.dispatchEvent(new Event('popstate'));},
   goOnline(){navigator.onLine=true;window.dispatchEvent(new Event('online'));effects[0]();},
+  goOffline(){navigator.onLine=false;window.dispatchEvent(new Event('offline'));effects[0]();},
   get refreshes(){return refreshes;}};
 }
 const settleRoot=()=>new Promise(done=>setImmediate(done));
@@ -232,6 +233,12 @@ test('the offline Systemcheck entry retains its own network-error dialog',t=>{
  const f=rootFixture(t,'/app/r/check-starter',false),failure=new TypeError('Network unavailable');
  f.register();f.problem(failure);
  assert.equal(f.opens[0].error,failure);
+});
+test('switching an open participant entry offline closes its existing redundant dialog',t=>{
+ const f=rootFixture(t,'/app/native-start/login'),failure=new TypeError('Network unavailable');
+ f.register();f.problem(failure);assert.equal(f.opens[0].error,failure);
+ f.goOffline();assert.deepEqual(f.closed,[failure]);
+ f.goOnline();assert.equal(f.opens.length,1);assert.equal(f.refreshes,1);
 });
 
 test('startup never sends the public mode request until independent error code is available',async()=>{

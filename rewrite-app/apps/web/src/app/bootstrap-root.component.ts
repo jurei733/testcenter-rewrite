@@ -2,6 +2,7 @@ import {Component,Injector,effect,inject,signal,untracked} from '@angular/core';
 import {Router,RouterOutlet,NavigationEnd} from '@angular/router';
 import {takeUntilDestroyed} from '@angular/core/rxjs-interop';
 import {ApplicationSettingsService} from './application-settings.service';
+import {InterfaceModeService} from './interface-mode.service';
 import {NativeSystemCheckInstallationService} from './native-system-check/native-system-check-installation.service';
 import {NativeErrorPresenterService,type NativeErrorPresenter} from './native-error-presenter.service';
 
@@ -36,6 +37,8 @@ export class BootstrapRootComponent {
   this.dismissedInstallationProblem=this.installation.problem();this.errorRevision++;
  };
  constructor(){
+  // Apply the shared Original styles before any routed component finishes loading.
+  inject(InterfaceModeService);
   // Source loads public settings independently from its lazy routed modules.
   if(!this.settings.loaded()){
    this.loadingNativeSettings=true;
@@ -43,7 +46,14 @@ export class BootstrapRootComponent {
   }
   effect(()=>{
    const problem=this.installation.problem(),presenter=this.errors.presenter();
-   if(problem instanceof TypeError&&this.participantEntryView()&&!this.online())return;
+   if(problem instanceof TypeError&&this.participantEntryView()&&!this.online()){
+    if(problem===this.presentedInstallationProblem){
+     this.closeInstallationError?.();
+     this.closeInstallationError=undefined;
+     this.presentedInstallationProblem=undefined;
+    }
+    return;
+   }
    if(problem&&problem!==this.dismissedInstallationProblem&&problem!==this.presentedInstallationProblem){
     untracked(()=>{void this.showInstallationError(problem,presenter);});
    }

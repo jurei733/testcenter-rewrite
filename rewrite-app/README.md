@@ -773,7 +773,7 @@ For a durable one-command local app start, run:
 npm run start:local
 ```
 
-That builds the API and Angular shell, migrates `./.data/local.sqlite`, starts the API with SQLite persistence and protected operator routes, then serves the app at `http://127.0.0.1:4310/app`. The root opens a compact start surface for Participant, System Check, and operator sign-in; protected Workspace, Content, Runtime, and Diagnostics surfaces are no longer presented as the signed-out landing page. In protected mode, a direct administration or monitoring link is routed through the focused operator sign-in without issuing an unauthorized API request, then resumes the requested route after successful authentication. Open-auth development deployments retain direct route access.
+That builds the API and Angular shell, migrates `./.data/local.sqlite`, starts the API with SQLite persistence and serves the Original-style participant entry at `http://127.0.0.1:4310/app/`. The administration entry is `/app/ops`. Protected workspace and monitoring pages enforce their native access checks.
 The local start also fills `APP_BUILD_SHA` from Git and `APP_BUILD_TIMESTAMP` from the current UTC time when they are not already set, so `/manifest`, `/metrics`, and the startup banner identify the running build.
 
 `start:local` also enables the local demo bootstrap. On a clean local database it creates:
@@ -781,7 +781,7 @@ The local start also fills `APP_BUILD_SHA` from Git and `APP_BUILD_TIMESTAMP` fr
 - platform admin: `demo-admin` / `demo-admin-password`
 - tenant/workspace: `demo-tenant` / `demo-workspace`
 - active demo content release with a three-unit, Verona API 6-backed demo booklet
-- participant entry URL: `http://127.0.0.1:4310/participant?tenantKey=demo-tenant&workspaceKey=demo-workspace&loginKey=student-demo&groupKey=group%3Astudent-demo&bookletKey=booklet%3Ademo`
+- API participant fixture `student-demo`. For the browser flow, follow the Original Testtakers sign-in in [Local tryout](./docs/LOCAL-TRYOUT.md).
 
 The demo Player uses the same sandboxed handshake, autosave, Unit navigation,
 and reload restoration path as imported production Verona packages. It does not

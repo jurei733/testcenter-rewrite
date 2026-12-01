@@ -131,6 +131,8 @@ try {
   assert.equal(await page.evaluate(async () => (await fetch('/system/config', { cache: 'no-store' })).status), 200);
   try {
     await pendingLogin(page);
+    await page.getByRole('textbox', { name: 'Anmeldename' }).click();
+    assert.equal(await page.getByRole('textbox', { name: 'Anmeldename' }).evaluate(field => document.activeElement === field), true);
   } catch (error) {
     console.error('Native login did not recover:', await page.evaluate(() => ({
       path: location.pathname,
