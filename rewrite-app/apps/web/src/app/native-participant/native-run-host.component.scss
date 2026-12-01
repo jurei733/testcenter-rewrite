@@ -33,13 +33,33 @@
 }
 
 // Pinned Source shared/components/header/header.component.scss.
-header mat-toolbar { display: flex; flex-direction: row; justify-content: space-between; padding: 8px 24px; }
-.side { height: 100%; display: flex; align-items: center; }
-.center { position: absolute; left: 50%; transform: translateX(-50%); }
+header mat-toolbar {
+  display: grid;
+  grid-template-columns: min(25%, 112px) minmax(0, 1fr) min(25%, 112px);
+  column-gap: 4px;
+  min-height: 64px;
+  height: auto;
+  padding: 8px 24px;
+}
+.side { display: flex; align-items: center; min-width: 0; }
+.center { justify-self: center; max-width: 100%; }
+.center h1 { margin: 0; overflow-wrap: anywhere; text-align: center; white-space: normal; }
 .logo a, .logo img { height: 100%; }
+header .logo { justify-content: flex-end; }
+header .logo a { display: flex; align-items: center; height: 48px; max-width: 100%; }
+header .logo img { max-width: 100%; object-fit: contain; }
 .standalone-logo { height: 48px; position: absolute; top: 8px; right: 8px; z-index: 2; }
 
 @media (max-width: 600px) {
+  header mat-toolbar {
+    grid-template-columns: minmax(0, 1fr) min(29%, 112px);
+    column-gap: 12px;
+    min-height: 56px;
+  }
+  header .side:first-child { display: none; }
+  .center h1 { font-size: clamp(16px, 5vw, 20px); line-height: 1.2; }
+  header .logo a { height: 40px; }
+
   .standalone-logo {
     position: static;
     align-self: flex-end;
