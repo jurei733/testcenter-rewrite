@@ -764,6 +764,9 @@ const nativeBrowserReplacements = new Map([
     ["node ./scripts/smoke-native-workspace-rename.mjs"]],
   ["UI_SMOKE_STOP_AFTER_STEP=admin-user-bulk-delete FIRST_SLICE_OPERATOR_AUTH_REQUIRED=true FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-admin-delete.sqlite node ./scripts/smoke-ui.mjs",
     ["node ./scripts/smoke-native-admin-bulk-delete.mjs"]],
+  ["UI_SMOKE_STOP_AFTER_STEP=filter-reviews FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-review-readiness.sqlite node ./scripts/smoke-ui.mjs",
+    ["node --test --test-name-pattern='^(local demo bootstrap seeds a directly usable app state|participant runtime uses saved roster defaults for group and booklet)$' ./apps/api/dist/apps/api/src/integration.test.js",
+      "node ./scripts/smoke-native-review-readiness.mjs"]],
   ["UI_SMOKE_STOP_AFTER_STEP=participant-entry-second-code FIRST_SLICE_PROOF_OF_WORK_SCOPES='admin,participant,second_code' FIRST_SLICE_PROOF_OF_WORK_SECRET='ui-smoke-proof-of-work-secret-1234567890' FIRST_SLICE_PROOF_OF_WORK_MAX_NUMBER=128 FIRST_SLICE_PROOF_OF_WORK_TTL_MS=120000 FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-proof-of-work.sqlite node ./scripts/smoke-ui.mjs",
     ['UI_SMOKE_ADMIN_PROOF_OF_WORK=true node scripts/smoke-original-admin-login.mjs', 'node ./scripts/smoke-original-session.mjs']]
 ]);
