@@ -12,7 +12,7 @@ const require=createRequire(resolve(app,'package.json')),ts=require('typescript'
 await import(pathToFileURL(require.resolve('@angular/compiler')).href);
 const {signal}=await import(pathToFileURL(require.resolve('@angular/core')).href);
 const http=await import(pathToFileURL(require.resolve('@angular/common/http')).href);
-class MaterialDialog{}class MaterialSnack{}class OwnedEnvironment{}class OwnedDocument{}
+class MaterialDialog{}class CdkDialog{}class MaterialSnack{}class OwnedEnvironment{}class OwnedDocument{}
 const bindings=new Map(),cache=new Map();class Session{}class Settings{}class Tcs{}class HttpError extends Error{constructor(status,body){super(body);this.status=status;this.body=body;}}
 const navigationTypes={Router:class{},NavigationEnd:class{constructor(id){this.id=id;}},NavigationCancel:class{constructor(id){this.id=id;}},NavigationError:class{constructor(id){this.id=id;}}};
 let publishSettings;
@@ -22,7 +22,7 @@ function load(file){
  const source=file.endsWith('/native-owned-router.ts')&&process.env.NATIVE_PARTICIPANT_ROUTER_SOURCE_FILE?readFileSync(process.env.NATIVE_PARTICIPANT_ROUTER_SOURCE_FILE,'utf8'):readFileSync(file,'utf8');
  const code=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,experimentalDecorators:true}}).outputText;
  new Function('exports','require',code)(exports,spec=>{
-  if(spec==='@angular/core')return angular;if(spec==='@angular/common')return {DOCUMENT:OwnedDocument};if(spec==='@angular/material/dialog')return {MatDialog:MaterialDialog};if(spec==='@angular/material/snack-bar')return {MatSnackBar:MaterialSnack};if(spec==='@angular/common/http')return http;if(spec==='@angular/router')return navigationTypes;if(spec.startsWith('@angular/'))return new Proxy({}, {get:()=>class{}});if(spec==='rxjs')return rx;if(spec==='rxjs/operators')return ops;
+  if(spec==='@angular/core')return angular;if(spec==='@angular/common')return {DOCUMENT:OwnedDocument};if(spec==='@angular/cdk/dialog')return {Dialog:CdkDialog};if(spec==='@angular/material/dialog')return {MatDialog:MaterialDialog};if(spec==='@angular/material/snack-bar')return {MatSnackBar:MaterialSnack};if(spec==='@angular/common/http')return http;if(spec==='@angular/router')return navigationTypes;if(spec.startsWith('@angular/'))return new Proxy({}, {get:()=>class{}});if(spec==='rxjs')return rx;if(spec==='rxjs/operators')return ops;
   if(spec.endsWith('application-settings.service'))return{ApplicationSettingsService:Settings};
   if(spec.endsWith('native-session.service'))return{NativeMonitorSessionService:Session,NativeMonitorHttpError:HttpError};
   if(spec.endsWith('test-controller.service'))return{TestControllerService:Tcs};
@@ -480,13 +480,14 @@ test('native participant header physically clears its title at retirement and ig
 const {NativeOwnedDialog,NativeOwnedSnackBar}=load('native-owned-overlays.ts');
 function overlayUi(){
  const dialogs=[],snacks=[],nodes=new Map();
- const parentDialog={open(component,config){const closed=new rx.Subject(),element={removed:false,remove(){this.removed=true;}},ref={config,element,closes:0,detects:0,afterClosed:()=>closed,close(value){this.closes++;closed.next(value);closed.complete();},componentRef:{location:{nativeElement:element},changeDetectorRef:{detectChanges(){ref.detects++;}}}};dialogs.push(ref);return ref;}};
+ const parentDialog={open(component,config){const closed=new rx.Subject(),element={removed:false,remove(){this.removed=true;}},ref={id:dialogs.length,config,element,closes:0,disposes:0,detects:0,afterClosed:()=>closed,close(value){this.closes++;closed.next(value);closed.complete();},componentRef:{location:{nativeElement:element},changeDetectorRef:{detectChanges(){ref.detects++;}}}};dialogs.push(ref);return ref;}};
+ const cdkDialog={getDialogById(id){const ref=dialogs[id];return ref&&{overlayRef:{dispose(){ref.disposes++;ref.element.remove();ref.close();}}};}};
  const parentSnack={open(message,action,config){const dismissed=new rx.Subject(),panel=config.panelClass.at(-1),element={removed:false,remove(){this.removed=true;nodes.delete(panel);}},ref={message,config,element,dismisses:0,afterDismissed:()=>dismissed,dismiss(){this.dismisses++;dismissed.next();dismissed.complete();}};snacks.push(ref);nodes.set(panel,element);return ref;},dismiss(){throw Error('Unowned global dismissal');}};
- return{dialogs,snacks,parentDialog,parentSnack,document:{querySelectorAll(selector){return nodes.has(selector.slice(1))?[nodes.get(selector.slice(1))]:[];}}};
+ return{dialogs,snacks,parentDialog,cdkDialog,parentSnack,document:{querySelectorAll(selector){return nodes.has(selector.slice(1))?[nodes.get(selector.slice(1))]:[];}}};
 }
 function overlays(ui=overlayUi()){
  const f=playerChannel(),client={ownError:error=>error,accessSignal:f.owner.signal,get isCurrent(){return !f.owner.signal.aborted;}},injector={owned:true};
- for(const[key,value]of[[NativeHttpClient,client],[VeronaAPIService,{channel:f.channel}],[MaterialDialog,ui.parentDialog],[MaterialSnack,ui.parentSnack],[OwnedEnvironment,injector],[OwnedDocument,ui.document]])bindings.set(key,value);
+ for(const[key,value]of[[NativeHttpClient,client],[VeronaAPIService,{channel:f.channel}],[MaterialDialog,ui.parentDialog],[CdkDialog,ui.cdkDialog],[MaterialSnack,ui.parentSnack],[OwnedEnvironment,injector],[OwnedDocument,ui.document]])bindings.set(key,value);
  return{...f,ui,client,injector,dialog:new NativeOwnedDialog(),snack:new NativeOwnedSnackBar()};
 }
 test('native dialog Stay releases only its own hold and preserves the navigation hold',()=>{
@@ -497,6 +498,29 @@ test('unit replacement cancels and physically removes only its owned dialog with
  const f=overlays(),values=[];f.dialog.open(class{}).afterClosed().subscribe(v=>values.push(v));const ref=f.ui.dialogs[0],next={isConnected:true,inert:false,contentWindow:{postMessage(){}},remove(){this.isConnected=false;}};
  f.channel.bind(next,'UNIT_B',()=>true);assert.equal(ref.closes,1);assert.equal(ref.element.removed,true);assert.equal(f.frame.isConnected,false);assert.equal(next.inert,false);assert.deepEqual(values,[]);
  f.dialog.open(class{}).afterClosed().subscribe(v=>values.push(v));assert.equal(next.inert,true);f.ui.dialogs[1].close(true);assert.deepEqual(values,[true]);assert.equal(next.inert,false);f.dialog.ngOnDestroy();
+});
+test('a Run-owned error keeps replacement Players inert and disappears when its owner retires',()=>{
+ const f=overlays(),values=[];
+ f.dialog.open(class{}, {}, 'run').afterClosed().subscribe(value=>values.push(value));
+ const ref=f.ui.dialogs[0],next={isConnected:true,inert:false,contentWindow:{postMessage(){}},remove(){this.isConnected=false;}};
+ assert.equal(f.frame.inert,true);
+ f.channel.bind(next,'UNIT_A',()=>true);
+ assert.equal(ref.closes,0);assert.equal(f.frame.isConnected,false);assert.equal(next.inert,true);
+ f.owner.abort();
+ assert.equal(ref.closes,1);assert.equal(ref.element.removed,true);assert.equal(next.isConnected,false);
+ assert.deepEqual(values,[]);f.dialog.ngOnDestroy();
+});
+test('transferring a Run error disposes only its owned overlay immediately and only once',()=>{
+ const f=overlays(),values=[];
+ const notice=f.dialog.open(class{}, {}, 'run');
+ notice.afterClosed().subscribe(value=>values.push(value));
+ f.dialog.open(class{});
+ const [old,other]=f.ui.dialogs;
+ notice.retire();
+ assert.equal(old.disposes,1);assert.equal(old.element.removed,true);assert.deepEqual(values,[]);
+ assert.equal(other.disposes,0);assert.equal(other.element.removed,false);assert.equal(f.frame.inert,true);
+ notice.retire();f.dialog.ngOnDestroy();
+ assert.equal(old.disposes,1);assert.equal(other.closes,1);
 });
 test('actor retirement cannot close or release a replacement dialog and drops late opens',()=>{
  const ui=overlayUi(),a=overlays(ui),values=[];a.dialog.open(class{}).afterClosed().subscribe(v=>values.push(v));const b=overlays(ui);b.dialog.open(class{});a.owner.abort();assert.equal(ui.dialogs[0].element.removed,true);assert.equal(ui.dialogs[0].closes,1);assert.equal(ui.dialogs[1].element.removed,false);assert.equal(ui.dialogs[1].closes,0);assert.equal(b.frame.inert,true);assert.deepEqual(values,[]);

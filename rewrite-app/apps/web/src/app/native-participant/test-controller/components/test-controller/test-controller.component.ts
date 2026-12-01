@@ -298,7 +298,8 @@ export class TestControllerComponent implements OnInit, OnDestroy {
       case 'resume':
         return this.tcs.resume();
       case 'terminate':
-        return this.tcs.terminateTest('BOOKLETLOCKEDbyOPERATOR', true, params.indexOf('lock') > -1);
+        return this.tcs.terminateTest('BOOKLETLOCKEDbyOPERATOR', true, params.indexOf('lock') > -1,
+          this.messageService.terminalRuntimeError());
       case 'goto':
         return this.tcs.executeGotoCommand(params,commandId);
       default:

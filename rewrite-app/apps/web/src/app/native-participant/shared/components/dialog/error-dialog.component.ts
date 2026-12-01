@@ -16,6 +16,19 @@ import {buildNativeRunBugReport, nativeRunReportUrl, redactRunDiagnostic} from '
 const previousErrorLimit = 5;
 type DialogError = Pick<AppError, 'type' | 'testMode' | 'label' | 'description' | 'errorId' | 'details' | 'stack'>;
 type PreviousError = Pick<DialogError, 'label' | 'description' | 'errorId' | 'details'>;
+export interface TerminalRuntimeErrorNotice {
+  message: string;
+  error: Pick<DialogError, 'type' | 'label' | 'description'>;
+  timestamp: string;
+  booklet: string;
+  mode: string;
+}
+export interface TerminalRuntimeErrorHandoff {
+  runtimeErrorNotice: TerminalRuntimeErrorNotice | undefined;
+  runtimeErrorOwner: AbortSignal;
+  retireRunDialog: (() => void) | undefined;
+}
+type TerminalErrorDialogData = {notice: TerminalRuntimeErrorNotice; reload: () => void};
 
 function rememberError(history: PreviousError[], error: DialogError | null): void {
   if (!error) return;
@@ -88,9 +101,9 @@ function rememberError(history: PreviousError[], error: DialogError | null): voi
         <p><b>Browser: </b>{{browser?.browser?.name}} {{browser?.browser?.version}}</p>
         <p><b>Betriebssystem: </b>{{browser?.os?.name}} {{browser?.os?.version}}</p>
         <p><b>Gerät: </b>{{browser?.device?.type}} {{browser?.device?.vendor}} {{browser?.device?.model}}</p>
-        <p><b>Booklet: </b>{{ tcs.booklet?.metadata?.label || tcs.booklet?.metadata?.id || '' }}</p>
+        <p><b>Booklet: </b>{{bookletName}}</p>
         <p><b>Login: </b>{{loginName}}</p>
-        <p><b>Mode: </b>{{ tcs.testMode.modeLabel }}</p>
+        <p><b>Mode: </b>{{modeLabel}}</p>
         <p>{{error?.details}}</p>
 
         @if (errorBuffer.length) {
@@ -105,7 +118,7 @@ function rememberError(history: PreviousError[], error: DialogError | null): voi
             }
           </div>
         }
-        @if (error) {
+        @if (error && !terminal) {
           <button mat-button type="button" aria-controls="native-run-bug-report"
             [attr.aria-expanded]="!!reportText" (click)="toggleReport()">
             {{reportText ? 'Fehlerbericht ausblenden' : 'Fehlerbericht anzeigen'}}
@@ -149,8 +162,13 @@ function rememberError(history: PreviousError[], error: DialogError | null): voi
 })
 export class ErrorDialogComponent implements OnInit {
   private readonly detector=inject(ChangeDetectorRef);
-  private readonly lease = inject(VeronaAPIService).channel.ownedLease();
-  errorMessage = inject<string>(MAT_DIALOG_DATA);
+  private readonly data = inject<string | TerminalErrorDialogData | null>(MAT_DIALOG_DATA);
+  protected readonly terminal = typeof this.data === 'object' && this.data !== null ? this.data : undefined;
+  private readonly tcs = this.terminal ? undefined : inject(TestControllerService);
+  private readonly mainDataService = this.terminal ? undefined : inject(MainDataService);
+  private readonly lease = this.terminal || this.mainDataService?.appError?.type === 'verona_player_runtime_error' ?
+    undefined : inject(VeronaAPIService).channel.ownedLease();
+  readonly errorMessage = typeof this.data === 'string' ? this.data : this.terminal?.notice.message ?? '';
   private appErrorSubscription: Subscription | null = null;
   private readonly displayedPlayerErrors = new Set<string>();
   private diagnosticError: DialogError | null = null;
@@ -167,18 +185,27 @@ export class ErrorDialogComponent implements OnInit {
   url: string = '';
   browser: UAParser.IResult | null = null;
 
-  constructor(public tcs: TestControllerService, public mainDataService: MainDataService) {
-    const authData = this.mainDataService.getAuthData();
+  get bookletName(): string {return this.terminal?.notice.booklet ?? (this.tcs?.booklet?.metadata?.label || this.tcs?.booklet?.metadata?.id || '');}
+  get modeLabel(): string {return this.terminal?.notice.mode ?? this.tcs?.testMode.modeLabel ?? '';}
+
+  constructor() {
+    const authData = this.mainDataService?.getAuthData();
     if (authData) {
       this.loginName = authData.displayName;
     }
   }
 
   ngOnInit(): void {
-    this.mainDataService.ownerScope.addEventListener('abort', this.clearReport, {once: true});
-    this.lease?.signal.addEventListener('abort', this.clearReport, {once: true});
     this.browser = new UAParser().getResult();
-    this.appErrorSubscription = this.mainDataService.appError$
+    if (this.terminal) {
+      this.error = this.terminal.notice.error;
+      this.timestamp = this.terminal.notice.timestamp;
+      this.loginName = '';
+      return;
+    }
+    this.mainDataService!.ownerScope.addEventListener('abort', this.clearReport, {once: true});
+    this.lease?.signal.addEventListener('abort', this.clearReport, {once: true});
+    this.appErrorSubscription = this.mainDataService!.appError$
       .pipe(distinctUntilChanged())
       .subscribe(err => {
         if (!err || !this.reportIsOwned) {
@@ -216,7 +243,16 @@ export class ErrorDialogComponent implements OnInit {
   }
 
   private get reportIsOwned(): boolean {
-    return this.mainDataService.http.isCurrent && !this.lease?.signal.aborted;
+    return !!this.mainDataService?.http.isCurrent && !this.lease?.signal.aborted;
+  }
+
+  terminalNotice(): TerminalRuntimeErrorNotice | undefined {
+    if (!this.reportIsOwned || this.error?.type !== 'verona_player_runtime_error') return undefined;
+    // The handoff keeps the visible, redacted notice. Run diagnostics, login,
+    // URL, and support report never leave their live Run context.
+    const {type, label, description} = this.error;
+    return {message:this.errorMessage, error:{type,label,description}, timestamp:this.timestamp,
+      booklet:redactRunDiagnostic(this.bookletName,256), mode:redactRunDiagnostic(this.modeLabel,128)};
   }
 
   private openReport(): void {
@@ -270,12 +306,16 @@ export class ErrorDialogComponent implements OnInit {
   };
 
   protected onClose() {
+    if (this.terminal) {
+      this.terminal.reload();
+      return;
+    }
     const resetAuthData = this.error?.type === 'session';
-    this.mainDataService.reloadPage(resetAuthData);
+    this.mainDataService!.reloadPage(resetAuthData);
   }
 
   ngOnDestroy(): void {
-    this.mainDataService.ownerScope.removeEventListener('abort', this.clearReport);
+    this.mainDataService?.ownerScope.removeEventListener('abort', this.clearReport);
     this.lease?.signal.removeEventListener('abort', this.clearReport);
     this.appErrorSubscription?.unsubscribe();
     this.clearReport();

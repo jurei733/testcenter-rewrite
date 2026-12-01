@@ -1,5 +1,6 @@
 import {EnvironmentInjector, Injectable, inject} from '@angular/core';
 import {DOCUMENT} from '@angular/common';
+import {Dialog} from '@angular/cdk/dialog';
 import type {ComponentType} from '@angular/cdk/portal';
 import {MatDialog, type MatDialogConfig} from '@angular/material/dialog';
 import {MatSnackBar, type MatSnackBarConfig, type MatSnackBarRef, type TextOnlySnackBar} from '@angular/material/snack-bar';
@@ -12,6 +13,7 @@ import {VeronaAPIService} from './test-controller/services/verona-api.service';
 @Injectable()
 export class NativeOwnedDialog {
  private readonly parent=inject(MatDialog);
+ private readonly cdkDialog=inject(Dialog);
  private readonly http=inject(NativeHttpClient);
  private readonly api=inject(VeronaAPIService);
  private readonly injector=inject(EnvironmentInjector);
@@ -20,12 +22,16 @@ export class NativeOwnedDialog {
  private retired=false;
  private readonly retire=()=>{this.retired=true;for(const close of [...this.records])close();};
  constructor(){this.http.accessSignal.addEventListener('abort',this.retire,{once:true});}
- open<T,D=any,R=any>(component:ComponentType<T>,config:MatDialogConfig<D>={}):{afterClosed():Observable<R|undefined>}{
+ open<T,D=any,R=any>(component:ComponentType<T>,config:MatDialogConfig<D>={},owner:'player'|'run'='player'):{
+  afterClosed():Observable<R|undefined>;component?:T;retire?:()=>void;
+ }{
   if(this.retired||!this.http.isCurrent)return {afterClosed:()=>EMPTY};
-  const lease=this.api.channel.ownedLease(),release=this.api.channel.hold(),cancelled=new Subject<void>();
+  const lease=owner==='player'?this.api.channel.ownedLease():undefined;
+  const release=owner==='player'?this.api.channel.hold():this.api.channel.holdRun(),cancelled=new Subject<void>();
   let ref;
   try{ref=this.parent.open<T,D,R>(component,{...config,injector:this.injector});}
   catch(error){release();throw error;}
+  const runOverlay=owner==='run'?this.cdkDialog.getDialogById(ref.id)?.overlayRef:undefined;
   const panelClasses=typeof config.panelClass==='string'?[config.panelClass]:config.panelClass??[];
   let removeBacking: (()=>void)|undefined;
   let cleaned=false;
@@ -37,7 +43,16 @@ export class NativeOwnedDialog {
    lease?.signal.removeEventListener('abort',cancel);
    release();
   };
-  const cancel=()=>{cancelled.next();cancelled.complete();cleanup();ref.componentRef?.location.nativeElement.remove();ref.close();};
+  const cancel=()=>{
+   if(cleaned)return;
+   cancelled.next();
+   cancelled.complete();
+   cleanup();
+   // A transferred notice must give up its dialog container and backdrop before
+   // the Starter installs the successor. Material's animated close leaves them mounted.
+   if(runOverlay)runOverlay.dispose();
+   else{ref.componentRef?.location.nativeElement.remove();ref.close();}
+  };
   this.records.add(cancel);lease?.signal.addEventListener('abort',cancel,{once:true});
   const current=()=>!this.retired&&this.http.isCurrent&&(!lease||this.api.channel.isCurrent(lease));
   const closed=ref.afterClosed().pipe(takeUntil(cancelled),filter(current));
@@ -50,7 +65,7 @@ export class NativeOwnedDialog {
    });
   }
   if(!current())cancel();
-  return {afterClosed:()=>closed};
+  return {afterClosed:()=>closed,component:ref.componentInstance,retire:owner==='run'?cancel:undefined};
  }
 
  private addStackedBacking(content:HTMLElement):(()=>void)|undefined{

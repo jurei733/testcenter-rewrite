@@ -25,6 +25,7 @@ import {nativeLoginProblemText} from '../native-login-problem';
 import {resolveNativeLoginWelcomeText} from '../native-login-welcome-text';
 import {NativeLoginFailureService} from '../native-login-failure.service';
 import {OriginalParticipantLogoutDialogComponent} from '../original-participant-logout-dialog.component';
+import {ErrorDialogComponent,type TerminalRuntimeErrorHandoff} from './shared/components/dialog/error-dialog.component';
 import {NativeStarterComponent} from './starter/native-starter.component';
 import {NativeTestStarterService} from './native-test-starter.service';
 import {NativeCodeLoginComponent} from './native-code-login.component';
@@ -133,8 +134,31 @@ export class NativeParticipantEntryComponent {
    });
   });
   this.restoreStarterHomeFocus(this.starterNavigationInfo);
+  this.restoreTerminalRuntimeError(this.starterNavigationInfo);
   if(this.directLoginName)void this.openDirectLogin(this.directLoginName);
   else if(this.missingRoute===null&&!this.explicitLogin&&this.session.access()&&!this.showCode)void this.refreshStarter();
+ }
+ private restoreTerminalRuntimeError(info: unknown): void {
+  if (!info || typeof info !== 'object' || !('runtimeErrorNotice' in info) || !('runtimeErrorOwner' in info)) return;
+  const handoff=info as TerminalRuntimeErrorHandoff;
+  const {runtimeErrorNotice:notice,runtimeErrorOwner:owner,retireRunDialog}=handoff;
+  handoff.runtimeErrorNotice=undefined;
+  handoff.retireRunDialog=undefined;
+  if (!notice) return;
+  afterNextRender(()=>{
+   const current=()=>owner===this.session.accessSignal&&!owner.aborted&&!this.view.signal.aborted;
+   if (!current() || !this.session.access()?.claims.test?.length || this.explicitLogin || this.showCode || this.missingRoute!==null) return;
+   retireRunDialog?.();
+   const ref=this.dialog.open(ErrorDialogComponent,{
+    data:{notice,reload:()=>{if(current())globalThis.location.reload();}},
+    panelClass:'original-participant-error-dialog',disableClose:true,autoFocus:'dialog'
+   });
+   const scope=AbortSignal.any([owner,this.view.signal]);
+   const retire=()=>{ref.componentRef?.location.nativeElement.remove();ref.close();};
+   scope.addEventListener('abort',retire,{once:true});
+   ref.afterClosed().pipe(take(1)).subscribe(()=>scope.removeEventListener('abort',retire));
+   if(!current())retire();
+  });
  }
  private restoreStarterHomeFocus(info: unknown): void {
   if (!info || typeof info !== 'object' || !('starterHomeFocusOwner' in info)) return;
