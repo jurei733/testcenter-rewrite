@@ -39,7 +39,7 @@ const server = spawn(process.execPath, ["--input-type=module", "-e", `
 } });
 let serverLog = "";
 server.stderr.on("data", value => { serverLog += value; });
-const settlements = [], errors = [];
+const settlements = [], scopeTransitions = [], errors = [];
 let browser, baseUrl, adminToken;
 const participantPassword = "Owned attachment participant password";
 const monitorPassword = "Owned attachment monitor password";
@@ -174,10 +174,26 @@ async function checkRows(page, target) {
 }
 
 async function signOutFromOverview(page) {
-  await page.getByRole("link", { name: "Gehe zur Startseite", exact: true }).press("Enter");
+  const logo = page.getByRole("link", { name: "Gehe zur Startseite", exact: true });
+  await logo.waitFor();
+  await waitView(page);
+  const hitbox = await logo.evaluate(link => {
+    const bounds = link.getBoundingClientRect();
+    const hit = document.elementFromPoint(bounds.left + bounds.width / 2, bounds.top + bounds.height / 2);
+    const overview = document.querySelector("app-native-attachment-overview");
+    const tableTop = overview.querySelector("table").getBoundingClientRect().top;
+    const groupBottom = document.querySelector("app-native-attachment-entry .group-label").getBoundingClientRect().bottom;
+    const { position, flexGrow, minHeight } = getComputedStyle(overview);
+    return { logoHit: link.contains(hit), tableTop, groupBottom, position, flexGrow, minHeight };
+  });
+  assert.ok(hitbox.logoHit, "The attachment table must leave the centre of the Logo link clickable");
+  assert.ok(hitbox.tableTop >= hitbox.groupBottom, "The attachment table must start below the group label");
+  await logo.click();
+  await page.waitForURL(baseUrl + "/app/native-start/starter");
   await page.locator("app-native-account-menu button.account-button").click();
   await page.locator('[data-cy="logout-button"]').click();
   await page.getByRole("dialog").getByRole("button", { name: "Abmelden", exact: true }).click();
+  return hitbox;
 }
 
 async function retireScope(page, target, peer) {
@@ -195,13 +211,13 @@ async function retireScope(page, target, peer) {
       await route.fulfill({ response });
     } finally { await response.dispose(); }
   });
-  let primary;
+  let primary, hitbox;
   await page.route(endpoint, handler);
   try {
     const document = await page.evaluateHandle(() => window.document);
     await openOverview(page, target);
     await within(arrived.promise, "First group's native list never arrived");
-    await signOutFromOverview(page);
+    hitbox = await signOutFromOverview(page);
     await signIn(page, peer);
     await openOverview(page, peer);
     await checkRows(page, peer);
@@ -215,6 +231,7 @@ async function retireScope(page, target, peer) {
   } catch (error) { primary = error; }
   finally { gate.beginCleanup(); release.resolve(); await gate.settle(); await page.unroute(endpoint, handler); }
   const failure = gate.failure(primary); if (failure) throw failure;
+  return hitbox;
 }
 
 try {
@@ -241,7 +258,7 @@ try {
         await page.goto(baseUrl + "/app/native-start/login", { waitUntil: "domcontentloaded" });
         let identity = await signIn(page, target);
         if (item.name === "defaults") {
-          await retireScope(page, target, peer);
+          scopeTransitions.push({ width, ...await retireScope(page, target, peer) });
           console.log(`attachment_scope=native/${width}:passed`);
           await signOutFromOverview(page);
           identity = await signIn(page, target);
@@ -293,7 +310,7 @@ try {
       } finally { await context.close(); }
     }
   }
-  await writeFile(join(artifacts, "evidence.json"), JSON.stringify({ browser: browser.version(), settlements, errors }, null, 2) + "\n");
+  await writeFile(join(artifacts, "evidence.json"), JSON.stringify({ browser: browser.version(), settlements, scopeTransitions, errors }, null, 2) + "\n");
 } finally {
   try { await browser?.close(); }
   finally {
