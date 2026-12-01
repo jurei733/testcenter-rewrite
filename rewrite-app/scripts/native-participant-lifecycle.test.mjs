@@ -386,6 +386,34 @@ test('the actual Source Unit host starts only its own ready frame with opaque se
  assert.equal(data.playerConfig.directDownloadUrl,browserOrigin+'/file/cap-A/ws_9223372036854775807/Resource');
  f.host.ngOnDestroy();f.api.ngOnDestroy();
 });
+test('the native Unit host accepts a major-only Verona Ready from its own frame', async t => {
+ const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+ Object.defineProperty(globalThis, 'window', {configurable:true, value:{location:{origin:'https://owned.invalid'}}});
+ t.after(() => {
+  if (previousWindow) Object.defineProperty(globalThis, 'window', previousWindow);
+  else delete globalThis.window;
+ });
+ const f = unitHost();
+ t.after(() => {f.host.ngOnDestroy();f.api.ngOnDestroy();});
+ const ready = {...f.event, data:{type:'vopReadyNotification', apiVersion:'4'}};
+ const started = f.host.handleIncomingMessage(ready);
+ f.resolve({targets:{}});
+ await started;
+ assert.equal(f.mds.appError,undefined);
+ assert.equal(f.sent.length,1);
+ assert.equal(f.sent[0].data.type,'vopStartCommand');
+ assert.equal(f.sent[0].data.sessionId,f.lease.nonce);
+ for (const apiVersion of ['1','7','4bad','4-beta','4.1.2.3']) {
+  const invalid = unitHost();
+  try {
+   const pending = invalid.host.handleIncomingMessage({...invalid.event, data:{...ready.data, apiVersion}});
+   invalid.resolve({targets:{}});
+   await pending;
+   assert.equal(invalid.mds.appError?.label,'Unpassende Verona-Version',apiVersion);
+   assert.deepEqual(invalid.sent,[]);
+  } finally {invalid.host.ngOnDestroy();invalid.api.ngOnDestroy();}
+ }
+});
 for(const failure of [false,true])test('the actual Unit host drops late '+(failure?'failed':'successful')+' ready work after unit replacement',async()=>{
  const f=unitHost(),pending=f.host.handleIncomingMessage(f.event);f.tcs.currentUnit={...f.unit,alias:'UNIT_B',sequenceId:2,definition:'B secret'};const nextFrame={contentWindow:{postMessage(){}},isConnected:true,remove(){this.isConnected=false;}};f.api.channel.bind(nextFrame,'UNIT_B',()=>true);
  if(failure)f.reject(Error('A private failure'));else f.resolve({targets:{}});await pending;assert.deepEqual(f.sent,[]);assert.equal(f.mds.appError,undefined);f.host.ngOnDestroy();assert.equal(nextFrame.isConnected,true,'old view destruction cannot detach B');f.api.ngOnDestroy();

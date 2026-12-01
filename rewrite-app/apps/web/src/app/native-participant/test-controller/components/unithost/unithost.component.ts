@@ -155,7 +155,7 @@ export class UnithostComponent implements OnInit, OnDestroy {
         type: 'verona_player_runtime_error'
       });
     }
-    const match=/^([0-9]{1,3})(?:\.[0-9]+){1,2}(?:-[a-z0-9.-]+)?$/i.exec(playerApiVersion);
+    const match=/^([0-9]{1,3})(?:(?:\.[0-9]+){1,2}(?:-[a-z0-9.-]+)?)?$/i.exec(playerApiVersion);
     const playerApiVersionMajor = match ? Number(match[1]) : NaN;
 
     if (
