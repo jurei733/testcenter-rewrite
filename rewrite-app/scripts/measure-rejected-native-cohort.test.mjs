@@ -8,7 +8,7 @@ import {fileURLToPath} from 'node:url';
 import {parse} from 'yaml';
 import {cohortDigest} from './ci-browser-cohort-certificates.mjs';
 import {canonicalMaterial} from './ci-browser-material-contract.mjs';
-import {qualifiedNativeCohortFixture,qualifiedLockCohortFixture} from './qualified-native-cohort-fixture.mjs';
+import {qualifiedNativeCohortFixture,qualifiedLockCohortFixture,syntheticSameImageCohortFixture} from './qualified-native-cohort-fixture.mjs';
 import {validateRejectedNativeInputs,validateRejectedSourceFamily,successfulTapSummary,executeRejectedMeasurementStep,publicRejectedMirrorProfile} from './measure-rejected-native-cohort.mjs';
 
 const root=fileURLToPath(new URL('../',import.meta.url)),historical=await qualifiedNativeCohortFixture(),known=await qualifiedLockCohortFixture();
@@ -21,15 +21,31 @@ test('an actually measured historical inventory can be eligible only for evidenc
  assert.equal(result.measurementOnly,true);assert.equal(result.productionAdmission,false);assert.equal(result.newCertificatePrepared,false);
  assert.equal(result.beforeInventorySha256,mismatch.actual);assert.equal(result.context.imageVersion,older.id);
 });
-test('matching or changed inventories, changed locks, invalid hosts and already qualified image labels cannot enter rejection measurement',()=>{
+test('matching or changed inventories, changed locks, invalid hosts and qualified pairs cannot enter rejection measurement',()=>{
  const call=(c=context,b=before,m=mismatch)=>validateRejectedNativeInputs(c,b,m,known.registry.records,known.bindings);
  assert.throws(()=>call(context,before+'\n'));
  assert.throws(()=>call(context,before,{...mismatch,actual:mismatch.expected}));
  assert.throws(()=>call(context,before,{...mismatch,expected:mismatch.actual}));
  assert.throws(()=>call(context,before,{...mismatch,version:2}));
  assert.throws(()=>call({...context,lockSha256:'0'.repeat(64)}));
- assert.throws(()=>call({...context,imageVersion:known.registry.records[0].id}));
+ const qualified=known.registry.records[0].nativeOracle;
+ assert.throws(()=>call({...context,imageVersion:qualified.context.imageVersion},qualified.beforeInventory,
+  {...mismatch,actual:mismatch.expected,expected:mismatch.actual}),/already qualified image and inventory/);
  for(const [key,value]of [['platform','darwin'],['arch','arm64'],['nodeMajor','23'],['imageOS','ubuntu22'],['imageVersion','../unknown']])assert.throws(()=>call({...context,[key]:value}));
+});
+test('rejection measurement allows a new inventory on an already qualified image',async()=>{
+ const fixture=await syntheticSameImageCohortFixture(),records=fixture.registry.records;
+ const context=records[0].nativeOracle.context,unknown=fixture.unknownInventory;
+ const expected=cohortDigest(unknown);
+ for(const {nativeOracle}of records){
+  const before=nativeOracle.beforeInventory;
+  assert.throws(()=>validateRejectedNativeInputs(context,before,{version:1,actual:cohortDigest(before),expected},
+   records,fixture.bindings),/already qualified image and inventory/);
+ }
+ const actual=cohortDigest(unknown),producer=cohortDigest(records[0].nativeOracle.beforeInventory);
+ const candidate=validateRejectedNativeInputs(context,unknown,{version:1,actual,expected:producer},records,fixture.bindings);
+ assert.deepEqual(candidate,{measurementOnly:true,productionAdmission:false,newCertificatePrepared:false,
+  context,beforeInventorySha256:actual,producerBeforeInventorySha256:producer});
 });
 test('real earlier native files may differ while their exact qualified Source family remains mandatory',()=>{
  assert.notEqual(older.nativeOracle.runtimeMaterial.materialSha256,known.registry.records[0].nativeOracle.runtimeMaterial.materialSha256);

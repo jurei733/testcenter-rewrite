@@ -22,7 +22,9 @@ export function validateRejectedNativeInputs(context,before,mismatch,records,bin
  assert.equal(cohortDigest(before),mismatch.actual,'Rejected inventory evidence changed');
  assert.notEqual(mismatch.expected,mismatch.actual,'A matching producer needs no rejection measurement');
  assert.equal(context.lockSha256,bindings.lockSha256,'Rejected checkout lock changed');
- assert.ok(records.length>0&&records.every(record=>record.id!==context.imageVersion),'Known cohorts require their existing certificate, not replacement measurement');
+ const alreadyQualified=records.some(({nativeOracle})=>nativeOracle.context.imageVersion===context.imageVersion&&
+  cohortDigest(nativeOracle.beforeInventory)===mismatch.actual);
+ assert.ok(records.length>0&&!alreadyQualified,'An already qualified image and inventory require their existing certificate');
  return Object.freeze({measurementOnly:true,productionAdmission:false,newCertificatePrepared:false,
   context,beforeInventorySha256:mismatch.actual,producerBeforeInventorySha256:mismatch.expected});
 }
