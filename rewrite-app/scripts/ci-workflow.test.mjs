@@ -617,6 +617,11 @@ test('global early eligibility uses the complete accepted 60-row observation wit
  assert.ok(unchanged.jobs['native-login-visual']);delete unchanged.jobs['native-login-visual'];
  assert.deepEqual(unchanged.jobs.quick.strategy.matrix.include.filter(row=>row.check==='native-monitor'),[{check:'native-monitor',group:'entry',command:'npm run smoke:ui:native-monitor:built'}]);
  unchanged.jobs.quick.strategy.matrix.include=unchanged.jobs.quick.strategy.matrix.include.filter(row=>row.check!=='native-monitor');
+ const nativeProof=unchanged.jobs.quick.strategy.matrix.include.find(row=>row.check==='proof-of-work');
+ assert.deepEqual(nativeProof,{check:'proof-of-work',group:'entry',command:'npm run smoke:ui:original-session:built'});
+ assert.deepEqual(unchanged.jobs.quick.strategy.matrix.include.find(row=>row.check==='original-admin-login'),
+  {check:'original-admin-login',group:'entry',command:'npm run smoke:ui:original-admin-login:built'});
+ nativeProof.command='npm run smoke:ui:proof-of-work:built && npm run smoke:ui:original-session:built';
  for(const id of['verify-long-ui','verify-memory-sqlite','quick-extended'])unchanged.jobs[id].strategy.matrix.include=[];
  unchanged.jobs.acceptance.needs=unchanged.jobs.acceptance.needs.filter(id=>!['quick-extended-long','native-monitor-visual','native-login-visual'].includes(id));
  for(const id of ['verify-long-ui','verify-memory-sqlite']){
@@ -696,11 +701,13 @@ function extendsExplicitTestFiles(previous, current) {
 }
 const nativeBrowserReplacements = new Map([
   ['UI_SMOKE_STOP_AFTER_STEP=offline-app-shell FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-offline-shell.sqlite node ./scripts/smoke-ui.mjs',
-    'node ./scripts/smoke-native-offline-shell.mjs'],
+    ['node ./scripts/smoke-native-offline-shell.mjs']],
   ['UI_SMOKE_SKIP_OFFLINE_APP_SHELL=true UI_SMOKE_STOP_AFTER_STEP=central-bug-report FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-bug-report.sqlite node ./scripts/smoke-ui.mjs',
-    'node scripts/smoke-native-run-bug-report.mjs'],
+    ['node scripts/smoke-native-run-bug-report.mjs']],
   ['UI_SMOKE_STOP_AFTER_STEP=system-check-report FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-system-check.sqlite node ./scripts/smoke-ui.mjs',
-    'node scripts/smoke-native-system-check.mjs']
+    ['node scripts/smoke-native-system-check.mjs']],
+  ["UI_SMOKE_STOP_AFTER_STEP=participant-entry-second-code FIRST_SLICE_PROOF_OF_WORK_SCOPES='admin,participant,second_code' FIRST_SLICE_PROOF_OF_WORK_SECRET='ui-smoke-proof-of-work-secret-1234567890' FIRST_SLICE_PROOF_OF_WORK_MAX_NUMBER=128 FIRST_SLICE_PROOF_OF_WORK_TTL_MS=120000 FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-proof-of-work.sqlite node ./scripts/smoke-ui.mjs",
+    ['UI_SMOKE_ADMIN_PROOF_OF_WORK=true node scripts/smoke-original-admin-login.mjs', 'node ./scripts/smoke-original-session.mjs']]
 ]);
 for (const item of [...baseline.commands, ...baseline.additional]) test(`the complete prior ${item.check} qualification is retained`, () => {
   for (const leaf of item.leaves) {
@@ -715,7 +722,7 @@ for (const item of [...baseline.commands, ...baseline.additional]) test(`the com
     // its output so type checking cannot overwrite a production browser input.
     const isolatedDevelopmentBuild = leaf === 'ng build rewrite-app-web --configuration development' &&
       leaves.includes(leaf + ' --output-path dist/typecheck-development');
-    const nativeBrowserGate = leaves.includes(nativeBrowserReplacements.get(leaf));
+    const nativeBrowserGate = nativeBrowserReplacements.get(leaf)?.every(replacement => leaves.includes(replacement));
     assert.ok(leaves.includes(leaf) || retainedPrelude || attachedPrelude || expandedFiles || isolatedDevelopmentBuild || nativeBrowserGate, `Lost qualification: ${leaf}`);
   }
 });

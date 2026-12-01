@@ -253,7 +253,8 @@ try {
   await request('GET', '/session', undefined, person.token, 403);
   mark('reload-preserves-first-person-spelling-and-empty-205-logout-keeps-login-capability');
   setPhase('actual-ui-entry-for-native-created-test');
-  await page.goto(entryUrl, {waitUntil: 'domcontentloaded'});
+  await page.goto(base + '/app/#/r/login', {waitUntil: 'domcontentloaded'});
+  await page.waitForURL(entryUrl + '/login');
   await page.getByRole('textbox', {name: 'Anmeldename', exact: true}).fill('native-browser');
   await page.getByRole('button', {name: 'Weiter', exact: true}).click();
   setPhase('actual-ui-password');
@@ -261,6 +262,8 @@ try {
   const [solvedPassword] = await Promise.all([
     page.waitForResponse(response => response.request().method() === 'PUT' &&
       new URL(response.url()).pathname === '/session' && response.ok()),
+    page.waitForResponse(response => response.request().method() === 'POST' &&
+      new URL(response.url()).pathname === '/session/challenge' && response.ok()),
     page.getByRole('button', {name: 'Anmelden', exact: true}).click()
   ]);
   const loginAccess = await solvedPassword.json();
@@ -268,7 +271,18 @@ try {
   assert.deepEqual(loginAccess.flags, ['codeRequired']);
   setPhase('actual-ui-second-code');
   const codeForm = page.locator('tc-code-text-field-form');
-  await codeForm.getByRole('textbox', {name: 'Code', exact: true}).fill('Shared');
+  const codeInput = codeForm.getByRole('textbox', {name: 'Code', exact: true});
+  const submitCode = codeForm.locator('[data-cy="continue"]');
+  await codeInput.fill('Wrong');
+  await Promise.all([
+    page.waitForResponse(response => response.request().method() === 'PUT' &&
+      new URL(response.url()).pathname === '/session' && response.status() === 400),
+    submitCode.click()
+  ]);
+  await page.getByText('Ups, falscher Code!', {exact: true}).waitFor();
+  assert.equal(new URL(page.url()).pathname, '/app/native-start');
+  mark('protected-code-rejection-leaves-original-link-actor-at-code-entry');
+  await codeInput.fill('Shared');
   const nativeTestPath = '/test/' + createdTest.rawText;
   const [authenticated, selectedResponse, unitResponse] = await Promise.all([
     page.waitForResponse(response => response.request().method() === 'PUT' &&
@@ -277,7 +291,9 @@ try {
       new URL(response.url()).pathname === '/test' && response.status() === 201),
     page.waitForResponse(response => response.request().method() === 'GET' &&
       new URL(response.url()).pathname.startsWith(nativeTestPath + '/unit/OWNED.UNIT/alias/') && response.ok()),
-    codeForm.locator('[data-cy="continue"]').click()
+    page.waitForResponse(response => response.request().method() === 'POST' &&
+      new URL(response.url()).pathname === '/session/person/challenge' && response.ok()),
+    submitCode.click()
   ]);
   const access = await authenticated.json();
   const actorToken = access.token;
@@ -290,6 +306,7 @@ try {
   await page.waitForURL(new RegExp('/app/native-test/' + createdTest.rawText + '/u/[1-9][0-9]*$'));
   const player = page.frameLocator('iframe');
   await player.locator('main[data-started="true"]').waitFor();
+  assert.equal(await page.evaluate(() => JSON.stringify(localStorage).includes('Shared')), false);
   assert.equal((await unitResponse.request().allHeaders()).authtoken, actorToken);
   const activeUnitRead = new URL(unitResponse.url()).pathname;
   const activeAlias = decodeURIComponent(activeUnitRead.split('/').at(-1));
