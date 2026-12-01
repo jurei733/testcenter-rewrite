@@ -108,7 +108,7 @@ await services.workspaceAdminRead.importParticipantRoster({...scope,rosterText:x
 const starsFixture=!backgroundOnly&&!largeStateOnly&&!geometryOnly?await prepareNativeStarsFixture({services,tenantKey:tenant.tenantKey,app}):undefined;
 if(starsFixture){qualificationFiles.push('scripts/native-stars-recovery-smoke.mjs','scripts/run-native-stars-recovery-smoke.mjs',...starsFixture.fixturePaths);qualificationHashes=await hashQualification();}
 const fullCohort=!(backgroundOnly||starsOnly||capacityOnly||largeStateOnly||starsClosureOnly||geometryOnly);
-const geoGebraFixture=geometryOnly||fullCohort?await prepareNativeGeoGebraFixture({services,tenantKey:tenant.tenantKey,app,password}):undefined;
+const geoGebraFixture=geometryOnly||fullCohort?await prepareNativeGeoGebraFixture({services,repository:storage.repository,tenantKey:tenant.tenantKey,app,password}):undefined;
 if(geoGebraFixture){qualificationFiles.push(...geoGebraFixture.fixturePaths);qualificationHashes=await hashQualification();}
 const seed=await services.originalSession.login({name:'native-seed',password:''});await services.originalTest.create({token:seed.token,bookletName:'OWNED.BROWSER'});await storage.shutdown();
 const {DatabaseSync}=await import('node:sqlite'),db=new DatabaseSync(file);assert.equal(db.prepare('UPDATE original_test_number_counter SET last_number=? WHERE singleton=1').run('9007199254740992').changes,1);assert.equal(db.prepare('UPDATE original_native_command_counter SET last_number=? WHERE singleton=1').run('9007199254740992').changes,1);assert.equal(db.prepare('UPDATE original_native_review_counters SET last_number=?').run('9007199254740992').changes,2);db.close();

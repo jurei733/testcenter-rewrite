@@ -65,7 +65,7 @@ async function cachedAsset(app,asset,environment) {
   return bytes;
 }
 
-export async function prepareNativeGeoGebraFixture({services,tenantKey,app,password}) {
+export async function prepareNativeGeoGebraFixture({services,repository,tenantKey,app,password}) {
   const root=join(app,'test-fixtures/original-testcenter');
   const manifest=JSON.parse(await readFile(join(root,'native-geogebra/manifest.json'),'utf8'));
   const corpus=JSON.parse(await readFile(join(root,'corpus.json'),'utf8'));
@@ -122,10 +122,12 @@ export async function prepareNativeGeoGebraFixture({services,tenantKey,app,passw
     const password='Owned geometry '+key+' changed password-2!';
     await services.adminAuth.changeOwnPassword({sessionToken:session,password});operators[key]={username:initial.username,password};
   }
-  return {scope,manifest,definitionSha256:hash(document),largeDefinitionSha256:hash(largeDocument),login:'native-geogebra',password,
+  const foreignWorkspaceNumber=await repository.getOrCreateOriginalWorkspaceNumber(foreignWorkspace);
+  return {scope,workspaceLabel:workspace.displayName,manifest,definitionSha256:hash(document),largeDefinitionSha256:hash(largeDocument),login:'native-geogebra',password,
     resourceUpload:{bytes:runtime,...operators},
-    rootZipFixture:{scope:archiveScope,manifest,definitionSha256:hash(document),largeDefinitionSha256:hash(largeDocument),login:'native-root-zip',password,
-      resourceUpload:{...operators},rootArchive:{bytes:workspaceZip(archiveEntries),entries:archiveEntries,foreignWorkspaceKey:foreignWorkspace.workspaceKey}},
+    rootZipFixture:{scope:archiveScope,workspaceLabel:archiveWorkspace.displayName,manifest,definitionSha256:hash(document),largeDefinitionSha256:hash(largeDocument),login:'native-root-zip',password,
+      resourceUpload:{...operators},rootArchive:{bytes:workspaceZip(archiveEntries),entries:archiveEntries,
+        foreignWorkspaceKey:foreignWorkspace.workspaceKey,foreignWorkspaceNumber}},
     fixturePaths:['test-fixtures/original-testcenter/native-geogebra/manifest.json','test-fixtures/original-testcenter/native-geogebra/geogebra.base64',
       'test-fixtures/original-testcenter/native-geogebra/web3d.nocache.js.base64',
       'test-fixtures/original-testcenter/'+source.playerFixture,'test-fixtures/original-testcenter/'+source.definitionFixture]};
