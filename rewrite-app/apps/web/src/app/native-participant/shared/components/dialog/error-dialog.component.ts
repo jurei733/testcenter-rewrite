@@ -17,6 +17,17 @@ const previousErrorLimit = 5;
 type DialogError = Pick<AppError, 'type' | 'testMode' | 'label' | 'description' | 'errorId' | 'details' | 'stack'>;
 type PreviousError = Pick<DialogError, 'label' | 'description' | 'errorId' | 'details'>;
 
+function rememberError(history: PreviousError[], error: DialogError | null): void {
+  if (!error) return;
+  history.push({
+    label: error.label,
+    description: error.description.slice(0, 512),
+    errorId: error.errorId,
+    details: error.details?.slice(0, 1024)
+  });
+  if (history.length > previousErrorLimit) history.shift();
+}
+
 @Component({
   selector: 'app-error',
   imports: [
@@ -141,6 +152,9 @@ export class ErrorDialogComponent implements OnInit {
   private readonly lease = inject(VeronaAPIService).channel.ownedLease();
   errorMessage = inject<string>(MAT_DIALOG_DATA);
   private appErrorSubscription: Subscription | null = null;
+  private readonly displayedPlayerErrors = new Set<string>();
+  private diagnosticError: DialogError | null = null;
+  private diagnosticHistory: PreviousError[] = [];
   private receivedAt = 0;
   private reportId = '';
   protected reportText = '';
@@ -172,18 +186,10 @@ export class ErrorDialogComponent implements OnInit {
           this.detector.markForCheck();
           return;
         }
-        if (this.error) {
-          this.errorBuffer.push({
-            label: this.error.label,
-            description: this.error.description.slice(0, 512),
-            errorId: this.error.errorId,
-            details: this.error.details?.slice(0, 1024)
-          });
-          if (this.errorBuffer.length > previousErrorLimit) this.errorBuffer.shift();
-        }
+        rememberError(this.diagnosticHistory, this.diagnosticError);
         const errorId = redactRunDiagnostic(err.errorId, 128).replace(/\s+/g, ' ').trim();
         const stack = redactRunDiagnostic(err.stack, 8192);
-        this.error = {
+        this.diagnosticError = {
           type: err.type,
           testMode: err.testMode,
           label: redactRunDiagnostic(err.label, 256).replace(/\s+/g, ' ').trim(),
@@ -195,7 +201,15 @@ export class ErrorDialogComponent implements OnInit {
         this.receivedAt = Date.now();
         this.reportId = errorId || (globalThis.crypto?.randomUUID?.() ?? String(this.receivedAt));
         this.url = nativeRunReportUrl();
-        this.timestamp = originalErrorTimestamp(this.receivedAt);
+        // Source presents each stack and error ID once. The support report
+        // still needs the latest notification and its preceding diagnostics.
+        const playerErrorKey = (err.stack ?? '') + (err.errorId ?? '');
+        if (err.type !== 'verona_player_runtime_error' || !this.displayedPlayerErrors.has(playerErrorKey)) {
+          if (err.type === 'verona_player_runtime_error') this.displayedPlayerErrors.add(playerErrorKey);
+          rememberError(this.errorBuffer, this.error);
+          this.error = this.diagnosticError;
+          this.timestamp = originalErrorTimestamp(this.receivedAt);
+        }
         if (this.reportText) this.openReport();
         this.detector.markForCheck();
       });
@@ -206,9 +220,9 @@ export class ErrorDialogComponent implements OnInit {
   }
 
   private openReport(): void {
-    if (!this.reportIsOwned || !this.error) return;
-    this.reportText = buildNativeRunBugReport(this.error, this.reportId, this.receivedAt, this.url,
-      this.errorBuffer.map(err => `${err.label}: ${err.description}`));
+    if (!this.reportIsOwned || !this.diagnosticError) return;
+    this.reportText = buildNativeRunBugReport(this.diagnosticError, this.reportId, this.receivedAt, this.url,
+      this.diagnosticHistory.map(err => `${err.label}: ${err.description}`));
     this.reportStatus = '';
   }
 
@@ -245,6 +259,9 @@ export class ErrorDialogComponent implements OnInit {
   private readonly clearReport = () => {
     this.error = null;
     this.errorBuffer = [];
+    this.displayedPlayerErrors.clear();
+    this.diagnosticError = null;
+    this.diagnosticHistory = [];
     this.reportText = '';
     this.reportStatus = '';
     this.reportId = '';

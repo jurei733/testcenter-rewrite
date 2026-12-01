@@ -389,6 +389,7 @@ try {
   };
   await openReport(firstError);
   await preview.filter({hasText: 'marker-8'}).waitFor();
+  assert.match(await dialog.locator('mat-expansion-panel h3 + p').first().textContent(), /marker-1$/);
   const report = await preview.textContent();
   assert.match(report, /^Error ID: [a-f0-9-]{36}$/m);
   assert.match(report, /^Timestamp: \d{4}-\d\d-\d\dT\d\d:\d\d:\d\d.*Z$/m);
