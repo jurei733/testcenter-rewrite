@@ -238,6 +238,24 @@ for(const [entry,Entry]of entries){
 }
 
 const {NativeLoginFailureService}=load('native-login-failure.service.ts');
+test('a rejected participant code and rate limiting use distinct, localized feedback',async()=>{
+ const Entry=entries.find(([name])=>name==='participant')[1];
+ const {component,session}=fixture(Entry);
+ session.access.set({token:'owned-pending',flags:['codeRequired']});
+ session.person=async()=>{session.problem.set('Private invalid-code response');throw new HttpError(400);};
+ await component.code('owned-typo');
+ assert.equal(component.problem(),'');
+ assert.equal(component.codeProblem(),'Der Code ist leider nicht gültig.');
+ assert.equal(session.problem(),'');
+
+ session.person=async()=>{session.problem.set('Too many login attempts');throw new HttpError(429);};
+ await component.code('owned-code');
+ assert.equal(component.codeProblem(),'');
+ assert.equal(component.problem(),'Zu viele Fehlversuche! Probieren Sie es zu einem späteren Zeitpunkt noch einmal.');
+ assert.equal(session.problem(),'');
+ component.ngOnDestroy();
+});
+
 function dialogFixture(t){
  let scope=new AbortController();const view=new AbortController(),opens=[],closed=new rx.Subject();let removed=0,closes=0,reloads=0,clears=0;
  const previousWindow=globalThis.window,previousDocument=globalThis.document;let location='http://owned.invalid/app/native-start';globalThis.window={location:{get href(){return location;},set href(value){location=value;reloads++;}}};globalThis.document={baseURI:'http://owned.invalid/app/'};t.after(()=>{if(previousWindow===undefined)delete globalThis.window;else globalThis.window=previousWindow;if(previousDocument===undefined)delete globalThis.document;else globalThis.document=previousDocument;});

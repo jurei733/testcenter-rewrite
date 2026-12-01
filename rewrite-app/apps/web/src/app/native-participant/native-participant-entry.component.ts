@@ -70,7 +70,7 @@ function isEmptyStarter(access:OriginalAccessSet|null):boolean {
  @else if(explicitLogin||!session.access()){
  <div class="native-login-outlet"><div class="native-login-host"><div class="login-page"><div class="welcome-section"><img [src]="settings.assetUrl('loginIllustration')" alt=""/><div><p class="heading">Willkommen im IQB‑Testcenter</p><p>Das IQB-Testcenter ist eine Anwendung des Instituts zur Qualitätsentwicklung im Bildungswesen (IQB) zur Durchführung digitaler Tests und Befragungen. Der Zugang ist mit den Zugangsdaten möglich, die Sie vorab erhalten haben.</p></div></div>
  <div class="login-section">@if(!passwordStep()){<form (ngSubmit)="submit()"><h2>Anmeldenamen eingeben</h2><mat-form-field appearance="outline"><mat-label>Anmeldename</mat-label><input matInput name="name" [(ngModel)]="name" required minlength="3" autocomplete="username" autocapitalize="off" /></mat-form-field>@if(loginProblem()){<tc-alert [attr.data-cy]="'login-problem:'+loginProblemCode()" [level]="loginProblemLevel()" [text]="loginProblem()" />}<button matButton="filled" class="login-submit" type="submit" data-cy="login-user" [disabled]="session.busy()||name.trim().length<3">@if(!passwordStep()){<mat-icon svgIcon="chevron_right" />}{{passwordStep()?'Anmelden':'Weiter'}}</button>@if(session.busy()){<p role="status">Sicherheitsprüfung …</p>}</form>}@else{<form (ngSubmit)="submit()"><div class="password-headline"><button matIconButton type="button" (click)="passwordStep.set(false);password=''" aria-label="Zurück"><mat-icon svgIcon="chevron_left" /></button><h2>Kennwort eingeben</h2></div><mat-form-field appearance="outline"><mat-label>Kennwort</mat-label><input matInput name="password" autofocus (keyup)="passwordKeyUp($event)" [(ngModel)]="password" [type]="showPassword?'text':'password'" autocomplete="current-password"/><button mat-icon-button matSuffix type="button" aria-label="Kennwort anzeigen" [attr.aria-pressed]="showPassword" (click)="showPassword=!showPassword"><mat-icon svgIcon="visibility" /></button></mat-form-field>@if(loginProblem()){<tc-alert [attr.data-cy]="'login-problem:'+loginProblemCode()" [level]="loginProblemLevel()" [text]="loginProblem()" />}<button matButton="filled" class="login-submit" type="submit" data-cy="login-user" [disabled]="session.busy()||name.trim().length<3">@if(!passwordStep()){<mat-icon svgIcon="chevron_right" />}{{passwordStep()?'Anmelden':'Weiter'}}</button>@if(session.busy()){<p role="status">Sicherheitsprüfung …</p>}</form>}<app-native-login-browser-notice /><div class="button-section"><button matButton="tonal" type="button" routerLink="/ops" data-cy="login-admin-form">Adminbereich</button></div></div></div></div></div>
- }@else if(showCode){<div class="native-login-outlet"><app-native-code-login [inputType]="codeInputType" [length]="codeLength" [disabled]="session.busy()" [problemText]="problem()" (submitCode)="code($event)" /></div>}
+ }@else if(showCode){<div class="native-login-outlet"><app-native-code-login [inputType]="codeInputType" [length]="codeLength" [disabled]="session.busy()" [problemText]="codeProblem()" (submitCode)="code($event)" /></div>}
  @else if(refreshFailed()){<button matButton="filled" (click)="refreshStarter()">Übersicht erneut laden</button>}
  @else{<div class="native-login-outlet">@for(scope of ownerKeys;track scope){<app-native-starter />}</div>}@if(missingRoute===null&&(explicitLogin||!session.access())){<app-original-footer noticePrefix="/native-info" />}`})
 export class NativeParticipantEntryComponent {
@@ -100,6 +100,7 @@ export class NativeParticipantEntryComponent {
  private textScope:AbortSignal|undefined;
  private readonly clearTexts=()=>this.cts.restoreDefault(true);
  readonly passwordStep=signal(false);readonly problem=signal('');name='';password='';showPassword=false;
+ readonly codeProblem=signal('');
  private readonly loginFailure=inject(NativeLoginFailureService);
  readonly loginProblem=signal('');readonly loginProblemCode=signal(0);readonly loginProblemLevel=signal<'error'|'warning'>('error');
  clearLoginWarning(){this.loginProblem.set('');this.loginProblemCode.set(0);this.loginProblemLevel.set('error');}
@@ -182,7 +183,7 @@ export class NativeParticipantEntryComponent {
  }
  private bindTexts(texts:Record<string,string>){
   const scope=this.session.accessSignal;if(this.textScope===scope)return;
-  this.refreshFailed.set(false);this.problem.set('');
+  this.refreshFailed.set(false);this.problem.set('');this.codeProblem.set('');
   this.textScope?.removeEventListener('abort',this.clearTexts);this.clearTexts();this.textScope=scope;
   if(!scope.aborted){this.cts.addCustomTexts(texts);scope.addEventListener('abort',this.clearTexts,{once:true});}
  }
@@ -251,13 +252,21 @@ export class NativeParticipantEntryComponent {
  async code(value:string){
   if(this.session.busy()||this.startingTest())return;
   this.problem.set('');
+  this.codeProblem.set('');
   try{
    const access=await this.session.person(value,this.view.signal);
    if(this.view.signal.aborted||this.session.access()!==access)return;
    this.bindTexts(access.customTexts);
    await this.startSingleTest(access);
   }catch(error){
-   if(!this.view.signal.aborted)this.problem.set(error instanceof Error?error.message:'Problem bei der Anmeldung.');
+   if(this.view.signal.aborted||(error instanceof Error&&error.name==='AbortError'))return;
+   this.session.problem.set('');
+   if(error instanceof NativeMonitorHttpError){
+    if(error.status===400)this.codeProblem.set('Der Code ist leider nicht gültig.');
+    else this.problem.set(nativeLoginProblemText(error.status)??'Problem bei der Anmeldung.');
+    return;
+   }
+   this.problem.set(error instanceof Error?error.message:'Problem bei der Anmeldung.');
   }
  }
  logoClick(){if(this.missingRoute!==null||(!this.showCode&&!this.explicitLogin)||!this.session.access()||this.view.signal.aborted)return;const pending=this.session.logout(),scope=this.session.accessSignal;void pending.catch(error=>{if(!this.view.signal.aborted&&scope===this.session.accessSignal&&!this.session.access())this.problem.set(error instanceof Error?error.message:'Abmeldung fehlgeschlagen.');});}
