@@ -4,7 +4,6 @@ import {createHash} from 'node:crypto';
 import {access,mkdtemp,mkdir,readFile,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
-import {DatabaseSync} from 'node:sqlite';
 import {pathToFileURL} from 'node:url';
 import {chromium} from 'playwright';
 import {PDFDocument} from 'pdf-lib';
@@ -12,6 +11,7 @@ import QRCode from 'qrcode';
 import {bindNativeSmokeServerOwner,stopNativeSmokeServer} from './native-monitor-smoke-io.mjs';
 import {raceWithSmokeDeadline} from './smoke-deadline.mjs';
 import {createSmokeRouteFailureGate} from './smoke-route-failure-gate.mjs';
+import {scopePath,pathFor,listPath,matchRow,seedAttachmentWorkspace,onWire,signInAttachmentActor,storedAttachmentFile} from './native-attachment-smoke-fixture.mjs';
 
 const frontendRoot=resolve(process.env.UI_SMOKE_FRONTEND_ROOT||'.');
 await access(join(frontendRoot,'dist/apps/web/browser/index.html'));
@@ -23,14 +23,10 @@ await mkdir(artifacts,{recursive:true});
 console.log(`owned_artifacts=${artifacts}`);
 const schemaCache=resolve(process.env.FIRST_SLICE_XML_SCHEMA_CACHE||'.data/original-xml-schemas');
 const password='Owned attachment monitor and participant password';
-const booklet='OWNED.ATTACH.BOOK',unit='OWNED.ATTACH.UNIT',code='own-code';
 const ownedGroup='experimental-attachment-owned';
 const manager={tenant:'demo-tenant',workspace:'owned-attachment',group:ownedGroup,label:'Eigene Gruppe Ω',person:'attach-own-person',login:'attach-own-manager'};
 const reader={tenant:manager.tenant,workspace:manager.workspace,group:'owned-attachment-read',label:'Lesegruppe Ω',person:'attach-reader-person',login:'attach-reader-monitor'};
 const foreign={tenant:'other-attachment-tenant',workspace:manager.workspace,group:ownedGroup,label:'Fremder Mandant Ω',person:'attach-foreign-person',login:'attach-foreign-manager'};
-const scopePath=target=>`/api/v1/tenants/${target.tenant}/workspaces/${target.workspace}`;
-const pathFor=(item,operation)=>'/attachment/'+encodeURIComponent(item.attachmentId)+'/'+operation;
-const listPath=target=>'/attachments/list?'+new URLSearchParams({group:target.group});
 const routeBase=target=>'/app/attachment-manager/'+encodeURIComponent(target.group);
 const overviewRoute=target=>routeBase(target)+'/attachment-overview';
 const captureRoute=target=>routeBase(target)+'/capture-image';
@@ -52,49 +48,10 @@ async function request(path,{method='GET',token=rootToken,native=false,body,stat
 const json=async(path,options)=>(await request(path,options)).json();
 const native=(path,token,options={})=>request(path,{...options,native:true,token});
 const rows=target=>json(listPath(target),{native:true,token:target.token});
-const xml=(kind,schema,body)=>`<${kind} xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://w3id.org/iqb/spec/${schema}">${body}</${kind}>`;
 const canManage=target=>target!==reader;
-function matchRow(items,variableId){
- const row=items.find(item=>item.variableId===variableId);
- assert.ok(row,`Expected owned attachment ${variableId}.`);
- return row;
-}
-async function seed(scopes){
- const scope=scopes[0];
- await request(`/api/v1/tenants/${scope.tenant}/workspaces`,{method:'POST',status:201,body:{workspaceKey:scope.workspace,displayName:scope.label}});
- const player={$schema:'https://raw.githubusercontent.com/verona-interfaces/metadata/master/verona-module-metadata.json',id:'owned-attach-player',
-  version:'1.0.0',specVersion:'6.0',metadataVersion:'2.0',type:'player',name:[{lang:'de',value:'Eigener Player'}]};
- const variables=['<Variable id="own-photo" type="attachment" format="capture-image"/>','<Variable id="second-photo" type="attachment" format="capture-image"/>',
-  '<Variable id="source-audio" type="attachment" format="audio"/>'].join('');
- const unitXml=xml('Unit','unit-xml/17.6',`<Metadata><Id>${unit}</Id><Label>Eigene Aufgabe Ω</Label></Metadata><Definition player="owned-attach-player@1.0.0">Eigene Definition</Definition><BaseVariables>${variables}</BaseVariables>`);
- const bookXml=xml('Booklet','testcenter-booklet-xml/18.0',`<Metadata><Id>${booklet}</Id><Label>Eigener Test Ω</Label></Metadata><Units><Unit id="${unit}" alias="first" label="Eigene Aufgabe Ω"/></Units>`);
- const roster=xml('Testtakers','testcenter-testtaker-xml/18.0','<Metadata/>'+scopes.map(target=>
-  `<Group id="${target.group}" label="${target.label}"><Login name="${target.person}" pw="${password}" mode="run-hot-return"><Booklet codes="${code}">${booklet}</Booklet></Login><Login name="${target.login}" pw="${password}" mode="monitor-group"/></Group>`).join(''));
- for(const [fileName,sourceDocument,mediaType] of [['owned-attach-player-1.0.html','<!doctype html><script type="application/ld+json">'+JSON.stringify(player)+'</script><main>Eigener Player</main>','text/html'],
-  ['unit.xml',unitXml,'application/xml'],['booklet.xml',bookXml,'application/xml'],['roster.xml',roster,'application/xml']]){
-  const uploaded=await json(scopePath(scope)+'/files',{method:'POST',status:201,body:{fileName,sourceDocument,mediaType}});
-  assert.equal(uploaded.sourcePackage.status,'accepted',JSON.stringify(uploaded.importJob?.diagnostics));
- }
- for(const target of scopes){
-  const login=await json('/session/login',{native:true,token:null,method:'PUT',body:{name:target.person,password}});
-  const person=await json('/session/person',{native:true,token:login.token,method:'PUT',body:{code}});
-  const testNumber=await (await native('/test',person.token,{method:'PUT',status:201,body:{bookletName:booklet}})).text();
-  assert.match(testNumber,/^[1-9][0-9]*$/u);
-  await native('/test/'+testNumber,person.token);
-  await native(`/test/${testNumber}/unit/first/state`,person.token,{method:'PATCH',body:{originalUnitId:unit,newState:[]}});
-  await native(`/test/${testNumber}/unit/first/response`,person.token,{method:'PUT',status:201,body:{originalUnitId:unit,timeStamp:10,dataParts:{owned:'Antwort Ω'},responseType:'owned'}});
-  const monitor=await json('/session/login',{native:true,token:null,method:'PUT',body:{name:target.login,password}});
-  assert.deepEqual(monitor.claims.attachmentManager?.map(claim=>claim.id)??[],canManage(target)?[target.group]:[]);
-  Object.assign(target,{testNumber,personToken:person.token,token:monitor.token,personLabel:`${target.label}/${target.person}/${code}`});
-  const items=await rows(target);
-  assert.equal(items.length,3);
-  assert.ok(items.every(item=>item.personLabel===target.personLabel&&item.attachmentId.startsWith(testNumber+':')&&item.dataType==='missing'));
-  target.photo=matchRow(items,'own-photo');
-  target.audio=matchRow(items,'source-audio');
-  assert.equal(target.photo.attachmentType,'capture-image');assert.equal(target.audio.attachmentType,'audio');
- }
-}
-
+const seed=scopes=>seedAttachmentWorkspace(scopes,{request,json,native,rows,password,canManage});
+const signIn=(view,target)=>signInAttachmentActor(view,target,password,canManage);
+const storedFile=id=>storedAttachmentFile(databaseFile,id);
 const multipart=(bytes,fileName)=>{
  const body=new FormData();body.set('type','image');body.set('attachment',new Blob([bytes],{type:'image/png'}),fileName);
  return body;
@@ -103,21 +60,6 @@ async function seedReadOnlyPreview(target,bytes,fileName){
  const index=await json(scopePath(target)+'/attachments');
  const attachment=index.items.find(row=>row.groupKey===target.group&&row.variableId==='own-photo');assert.ok(attachment);
  await request(`${scopePath(target)}/attachments/${encodeURIComponent(attachment.attachmentId)}/files`,{method:'POST',status:201,body:{fileName,mediaType:'image/png',dataBase64:bytes.toString('base64')}});
-}
-function onWire(view,method,path){
- const pending=view.waitForResponse(reply=>reply.request().method()===method&&new URL(reply.url()).pathname===path);
- void pending.catch(()=>{});return pending;
-}
-async function signIn(view,target){
- await view.getByRole('textbox',{name:'Anmeldename',exact:true}).fill(target.login);
- const button=view.locator('[data-cy="login-user"]');await button.click();
- await view.getByLabel('Kennwort',{exact:true}).fill(password);
- const pending=onWire(view,'PUT','/session/login');await button.click();
- const reply=await pending;assert.equal(reply.status(),200);
- const identity=await reply.json();assert.equal(identity.loginName,target.login);
- assert.deepEqual(identity.claims.attachmentManager?.map(claim=>claim.id)??[],canManage(target)?[target.group]:[]);
- await view.waitForURL(url=>url.pathname==='/app/native-start'||url.pathname==='/app/native-start/starter');
- return identity.token;
 }
 async function goOverview(view,target,fromStarter=false){
  const loaded=onWire(view,'GET','/attachments/list');
@@ -141,13 +83,6 @@ async function verifyFile(target,fileId,token,expected){
  const persisted=storedFile(fileId);
  assert.equal(persisted?.media_type,'image/png');
  assert.deepEqual(Buffer.from(persisted.data_base64,'base64'),expected);
-}
-function storedFile(id){
- const connection=new DatabaseSync(databaseFile,{readOnly:true});
- try{
-  connection.exec('PRAGMA busy_timeout=1000');
-  return connection.prepare('SELECT media_type,data_base64 FROM attachment_files WHERE attachment_file_id=?').get(id);
- }finally{connection.close();}
 }
 async function downloadFile(view,expected,fileName){
  const downloaded=view.waitForEvent('download');void downloaded.catch(()=>{});

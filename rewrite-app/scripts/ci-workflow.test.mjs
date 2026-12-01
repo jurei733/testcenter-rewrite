@@ -722,6 +722,8 @@ const nativeBrowserReplacements = new Map([
     ["node ./scripts/smoke-native-open-run-sync.mjs"]],
   ["UI_SMOKE_STOP_AFTER_STEP=monitor-bulk-pause-resume FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-monitor-bulk.sqlite node ./scripts/smoke-ui.mjs",
     ["node ./scripts/smoke-native-monitor-bulk.mjs"]],
+  ["UI_SMOKE_STOP_AFTER_STEP=group-monitor-auto-next-block FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-monitor-auto-next.sqlite node ./scripts/smoke-ui.mjs",
+    ["node ./scripts/smoke-native-monitor-auto-next.mjs"]],
   ["UI_SMOKE_STOP_AFTER_STEP=group-monitor-finish-all FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-monitor-finish-all.sqlite node ./scripts/smoke-ui.mjs",
     ["node ./scripts/smoke-native-monitor-finish-all.mjs"]],
   ["UI_SMOKE_SKIP_OFFLINE_APP_SHELL=true UI_SMOKE_SKIP_WORKSPACE_RENAME=true UI_SMOKE_STOP_AFTER_STEP=content-prompt-read-model FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-content.sqlite node ./scripts/smoke-ui.mjs",
