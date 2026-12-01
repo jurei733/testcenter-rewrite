@@ -700,6 +700,12 @@ function extendsExplicitTestFiles(previous, current) {
   return Boolean(before && after && before.every(path => after.includes(path)));
 }
 const nativeBrowserReplacements = new Map([
+  ["node ./scripts/smoke-original-participant-login.mjs",
+    ['node ./scripts/smoke-original-participant-login.mjs --unprotected']],
+  ["FIRST_SLICE_PROOF_OF_WORK_SCOPES=participant,second_code FIRST_SLICE_PROOF_OF_WORK_SECRET=owned-original-login-challenge-secret-not-production FIRST_SLICE_PROOF_OF_WORK_MAX_NUMBER=128 node scripts/smoke-original-participant-login.mjs",
+    ['node ./scripts/smoke-original-participant-login.mjs --protected']],
+  ["FIRST_SLICE_PROOF_OF_WORK_SCOPES=second_code FIRST_SLICE_PROOF_OF_WORK_SECRET=owned-original-login-challenge-secret-not-production FIRST_SLICE_PROOF_OF_WORK_MAX_NUMBER=128 node scripts/smoke-original-participant-login.mjs",
+    ['node ./scripts/smoke-original-participant-login.mjs --protected']],
   ['UI_SMOKE_STOP_AFTER_STEP=offline-app-shell FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-offline-shell.sqlite node ./scripts/smoke-ui.mjs',
     ['node ./scripts/smoke-native-offline-shell.mjs']],
   ['UI_SMOKE_SKIP_OFFLINE_APP_SHELL=true UI_SMOKE_STOP_AFTER_STEP=central-bug-report FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-bug-report.sqlite node ./scripts/smoke-ui.mjs',
