@@ -486,8 +486,8 @@ for (const marker of [
 const webManifest = JSON.parse(
   await readFile(resolve(frontendBuildDirectory, "manifest.webmanifest"), "utf8")
 );
-if (webManifest.start_url !== "/app/participant") {
-  throw new Error("Frontend web manifest must start at /app/participant.");
+if (webManifest.start_url !== "/app/native-start/dispatch") {
+  throw new Error("Frontend web manifest must start at /app/native-start/dispatch.");
 }
 if (webManifest.scope !== "/app/") {
   throw new Error("Frontend web manifest must stay scoped to /app/.");

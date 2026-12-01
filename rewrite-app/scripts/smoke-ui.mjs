@@ -527,51 +527,40 @@ try {
       "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/90.0.4430.93 Safari/537.36"
   });
   const outdatedBrowserPage = await outdatedBrowserContext.newPage();
-  await outdatedBrowserPage.goto(`${baseUrl}/app/home`, {
+  const outdatedBrowserMessage =
+    "Ihr Browser Chrome 90.0.4430 ist veraltet und könnte zu Fehlern führen. Bitte verwenden Sie eine aktuelle Version.";
+  const browserCompatibilityWarning = outdatedBrowserPage.locator(
+    "app-native-login-browser-notice mat-card"
+  );
+  const warningText = outdatedBrowserPage.getByText(outdatedBrowserMessage, { exact: true });
+  await outdatedBrowserPage.goto(`${baseUrl}/app/privacy`, {
     waitUntil: "networkidle"
   });
-  await outdatedBrowserPage.locator("#applicationStartView").waitFor();
+  await outdatedBrowserPage.locator("app-native-public-info-page").waitFor();
   assert.equal(
-    await outdatedBrowserPage.locator("#browserCompatibilityWarning").count(),
+    await warningText.count(),
     0,
-    "The outdated-browser warning must not leak into the global application shell."
+    "The outdated-browser warning must stay off public information pages."
   );
   await outdatedBrowserPage.goto(`${baseUrl}/participant`, {
     waitUntil: "networkidle"
   });
-  const browserCompatibilityWarning = outdatedBrowserPage.locator(
-    "#browserCompatibilityWarning"
-  );
   await browserCompatibilityWarning.waitFor();
   assert.equal(
-    await browserCompatibilityWarning.getAttribute("data-browser-family"),
-    "Chrome"
+    (await browserCompatibilityWarning.locator("mat-card-content").innerText()).trim(),
+    outdatedBrowserMessage
   );
   assert.equal(
-    await browserCompatibilityWarning.getAttribute("data-browser-version"),
-    "90.0.4430.93"
-  );
-  assert.equal(
-    (
-      await outdatedBrowserPage
-        .locator("#browserCompatibilityWarningMessage")
-        .innerText()
-    ).trim(),
-    "Ihr Browser Chrome 90.0.4430.93 ist veraltet und könnte zu Fehlern führen. Bitte verwenden Sie eine aktuelle Version."
-  );
-  assert.equal(
-    await outdatedBrowserPage
-      .locator("#browserCompatibilityWarningDismissButton")
-      .count(),
+    await browserCompatibilityWarning.getByRole("button").count(),
     0,
     "The current login-page warning is informational and has no global-banner close control."
   );
   await outdatedBrowserPage.goto(`${baseUrl}/app/ops`, {
     waitUntil: "networkidle"
   });
-  await outdatedBrowserPage.locator("#operatorAccessCard").waitFor();
+  await outdatedBrowserPage.locator("app-original-admin-login").waitFor();
   assert.equal(
-    await outdatedBrowserPage.locator("#browserCompatibilityWarning").count(),
+    await warningText.count(),
     0,
     "The outdated-browser warning must be absent from operator sign-in."
   );
@@ -579,6 +568,7 @@ try {
     waitUntil: "networkidle"
   });
   await browserCompatibilityWarning.waitFor();
+  await outdatedBrowserContext.close();
   stopAfter("browser-compatibility-warning");
   if (!Number.isFinite(busyStartTimeoutMs) || busyStartTimeoutMs < 0) {
     throw new Error("UI_SMOKE_BUSY_START_TIMEOUT_MS must be a non-negative integer.");

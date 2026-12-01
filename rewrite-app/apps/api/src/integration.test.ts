@@ -50458,7 +50458,7 @@ test("frontend shell exposes multi-view navigation and diagnostics entrypoints",
     scope: string;
     display: string;
   };
-  assert.equal(webManifest.start_url, "/app/participant");
+  assert.equal(webManifest.start_url, "/app/native-start/dispatch");
   assert.equal(webManifest.scope, "/app/");
   assert.equal(webManifest.display, "standalone");
 });
