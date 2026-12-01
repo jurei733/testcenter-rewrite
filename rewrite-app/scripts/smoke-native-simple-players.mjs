@@ -1,0 +1,235 @@
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {readFile, writeFile} from 'node:fs/promises';
+import {join} from 'node:path';
+import {brotliDecompressSync} from 'node:zlib';
+import {readNativeSmokeResponse} from './native-monitor-smoke-io.mjs';
+import {launchOwnedNativeParticipant, nativeBrowserReply, nativeFixtureXml as xml,
+  withOwnedNativeParticipantBrowser} from './native-participant-browser-fixture.mjs';
+
+const release = new Map([
+  ['--api-2', {api: '2.1.0', major: '2', part: 'all', responseType: '', resourceName: 'verona-simple-player-1.0'}],
+  ['--api-4', {api: '4.0', major: '4', part: 'answers', responseType: 'iqb-simple-player@2.0.0'}],
+  ['--api-5', {api: '5.2', major: '5', part: 'answers', responseType: 'iqb-standard@1.0'}]
+]).get(process.argv[2]);
+assert.ok(release && process.argv.length === 3, 'Expected one of --api-2, --api-4 or --api-5.');
+const {api, major, part, responseType} = release;
+const legacy = major === '2';
+const fixturePath = file => new URL('../test-fixtures/original-testcenter/' + file, import.meta.url);
+const corpus = JSON.parse(await readFile(fixturePath('corpus.json'), 'utf8'));
+const fixture = corpus.veronaSimplePlayerPackages.find(asset => asset.playerApiVersion === api);
+assert.ok(fixture, 'Expected the pinned official Simple Player.');
+const sha256 = value => createHash('sha256').update(value).digest('hex');
+const player = brotliDecompressSync(Buffer.from(await readFile(fixturePath(fixture.fixture), 'utf8'), 'base64'));
+assert.equal(sha256(player), fixture.sha256);
+// The API 2 .html module ID includes the release digits and cannot be reached
+// through Source FileID normalization. Use its exact bytes as the scoped
+// ordinary Resource named by the authored Unit's normalized player reference.
+const playerFile = release.resourceName ?? fixture.sourcePath;
+const definitionType = fixture.playerKey.replace('@', '-');
+const scope = {tenantKey: 'owned-simple-player', workspaceKey: 'owned'};
+const booklet = 'BOOKLET.OFFICIAL.VERONA-' + major;
+const first = 'UNIT.OFFICIAL.VERONA-' + major + '.1';
+const second = 'UNIT.OFFICIAL.VERONA-' + major + '.2';
+const user = 'student-official-simple-' + major;
+const input = 'answer-' + major;
+const answer = 'Restored by the Verona ' + major + ' host';
+const firstLegend = 'Official Verona ' + major + ' first unit';
+const secondLegend = 'Official Verona ' + major + ' second unit';
+const pageTwoLegend = 'Official Verona 2 restored page';
+const fieldset = (title, name) => '<fieldset><legend>' + title + '</legend><label>Protocol answer ' +
+  '<input name="' + name + '" /></label></fieldset>';
+const firstDefinition = fieldset(firstLegend, input) + (legacy ? '<fieldset><legend>' +
+  pageTwoLegend + '</legend><p>Legacy player state is restored.</p></fieldset>' : '');
+
+async function seed({services, password}) {
+  await services.platform.createTenant({tenantKey: scope.tenantKey, displayName: 'Official Simple Player'});
+  await services.platform.createWorkspace({...scope, displayName: 'Official Simple Player'});
+  const upload = async (fileName, sourceDocument, mediaType = 'application/xml') => {
+    const result = await services.contentIntake.uploadWorkspaceFile({...scope, fileName, sourceDocument, mediaType});
+    assert.equal(result.sourcePackage.status, 'accepted', JSON.stringify(result.importJob?.diagnostics));
+    if (result.importJob) {
+      assert.equal(result.importJob.status, 'completed', JSON.stringify(result.importJob.diagnostics));
+      assert.ok(!result.importJob.diagnostics.some(diagnostic => diagnostic.severity === 'error'));
+    }
+    return result;
+  };
+  await upload(playerFile, player.toString('utf8'), legacy ? 'application/octet-stream' : 'text/html');
+  const unitXml = (name, title, definition) => xml('Unit', 'unit-xml/17.6',
+    '<Metadata><Id>' + name + '</Id><Label>' + title + '</Label></Metadata>' +
+    '<Definition player="' + fixture.playerKey + '" type="' + fixture.unitDefinitionType + '"><![CDATA[' +
+    definition + ']]></Definition>');
+  await upload('Unit1.xml', unitXml(first, firstLegend, firstDefinition));
+  await upload('Unit2.xml', unitXml(second, secondLegend, fieldset(secondLegend, 'second-' + major)));
+  const published = await upload('Booklet.xml', xml('Booklet', 'testcenter-booklet-xml/18.0',
+    '<Metadata><Id>' + booklet + '</Id><Label>Official Verona ' + major + ' Player</Label></Metadata>' +
+    '<BookletConfig><Config key="paging_mode">separate</Config><Config key="restore_current_page_on_return">ON</Config>' +
+    '<Config key="unit_responses_buffer_time">250</Config></BookletConfig><Units>' +
+    '<Unit id="' + first + '" label="Protocol first unit"/><Unit id="' + second + '" label="Protocol second unit"/></Units>'));
+  assert.equal(published.workspaceAvailability.status, 'available');
+  await services.workspaceAdminRead.importParticipantRoster({...scope, rosterText: xml('Testtakers',
+    'testcenter-testtaker-xml/18.0', '<Metadata/><Group id="OFFICIAL.SIMPLE" label="Official Simple Player">' +
+    '<Login name="' + user + '" pw="' + password + '" mode="run-hot-return"><Booklet>' +
+    booklet + '</Booklet></Login></Group>')});
+}
+
+function answerFrom(parts) {
+  const data = JSON.parse(parts[part] ?? 'null');
+  if (legacy) return data?.answers?.[input];
+  if (major === '4') return data?.[input];
+  return data?.find(item => item.id === input)?.value;
+}
+
+await withOwnedNativeParticipantBrowser({scenario: 'native-simple-api-' + major, seed,
+  async run({browser, base, password, output}) {
+    const page = await browser.newPage({viewport: {width: 1280, height: 960}, locale: 'de-DE'});
+    const errors = [];
+    const proof = {};
+    let failure;
+    page.on('pageerror', error => errors.push(error.stack ?? error.message));
+    try {
+      await page.addInitScript(() => {
+        if (window !== window.top) {
+          window.ownedSimpleStart = [];
+          window.addEventListener('message', event => {
+            if (event.source !== window.parent || event.data?.type !== 'vopStartCommand') return;
+            const {playerConfig, playerState, unitState} = event.data;
+            window.ownedSimpleStart.push({trusted: event.isTrusted, configPage: playerConfig?.startPage ?? null,
+              legacyPage: playerState?.currentPage ?? null, partKeys: Object.keys(unitState?.dataParts ?? {}),
+              allValueType: typeof unitState?.dataParts?.all});
+          });
+          return;
+        }
+        window.ownedSimpleMessages = [];
+        window.ownedSimpleReadyFrames = new WeakMap();
+        window.addEventListener('message', event => {
+          const frame = document.querySelector('iframe.unitHost');
+          if (!frame || event.source !== frame.contentWindow) return;
+          const {type, apiVersion, metadata, target, targetRelative} = event.data ?? {};
+          if (type === 'vopReadyNotification' || type === 'vopUnitNavigationRequestedNotification') {
+            const observation = {type, version: apiVersion || metadata?.specVersion,
+              target: target || targetRelative, trusted: event.isTrusted};
+            window.ownedSimpleMessages.push(observation);
+            if (type === 'vopReadyNotification' && event.isTrusted) {
+              window.ownedSimpleReadyFrames.set(frame, observation);
+            }
+          }
+        });
+      });
+      const asset = nativeBrowserReply(page, 'GET', path => path.startsWith('/file/') &&
+        decodeURIComponent(path.split('/').at(-1)).toLowerCase() === playerFile.toLowerCase(), 200);
+      const actor = await launchOwnedNativeParticipant(page, base, user, password, booklet);
+      const served = await asset;
+      proof.playerSha256 = sha256(await served.body());
+      assert.equal(proof.playerSha256, fixture.sha256);
+      proof.playerMediaType = await served.headerValue('content-type');
+      const testPath = '/test/' + actor.id;
+      const unitPath = testPath + '/unit/' + first;
+      const readUnit = async () => {
+        const reply = await readNativeSmokeResponse(base + unitPath + '/alias/' + first, {headers: {
+          AuthToken: actor.token, 'X-Native-Unit-Protocol': '1'
+        }});
+        assert.equal(reply.status, 200);
+        const state = JSON.parse(reply.text);
+        assert.equal(state.definition, firstDefinition);
+        assert.equal(state.definitionType, definitionType);
+        assert.equal(state.nativeClocks.version, 1);
+        return state;
+      };
+      const frame = page.frameLocator('iframe.unitHost');
+      const answerInput = frame.locator('input[name="' + input + '"]');
+      const currentStart = async () => {
+        const starts = await frame.locator('body').evaluate(() => window.ownedSimpleStart);
+        assert.equal(starts.length, 1);
+        assert.equal(starts[0].trusted, true);
+        return starts[0];
+      };
+      const awaitUnit = async (index, legend) => {
+        await page.waitForURL(url => url.pathname === '/app/native-test/' + actor.id + '/u/' + index);
+        await frame.getByText(legend, {exact: true}).waitFor({state: 'attached'});
+        const event = await page.waitForFunction(() => window.ownedSimpleReadyFrames.get(
+          document.querySelector('iframe.unitHost')));
+        const ready = await event.jsonValue();
+        assert.equal(ready.version, api);
+        return ready;
+      };
+      proof.ready = await awaitUnit(1, firstLegend);
+      proof.starts = {initial: await currentStart()};
+      assert.equal(await frame.getByText(firstLegend, {exact: true}).isVisible(), true);
+      const pending = page.waitForResponse(response => {
+        const request = response.request();
+        return request.method() === 'PUT' && new URL(response.url()).pathname === unitPath + '/response' &&
+          answerFrom(request.postDataJSON().dataParts) === answer;
+      });
+      void pending.catch(() => {});
+      await answerInput.pressSequentially(answer);
+      const saved = await pending;
+      assert.equal(saved.status(), 201);
+      assert.equal(await saved.request().headerValue('authtoken'), actor.token);
+      const packet = saved.request().postDataJSON();
+      assert.equal(packet.originalUnitId, first);
+      assert.equal(packet.responseType, responseType);
+      assert.ok(Number.isSafeInteger(packet.timeStamp) && packet.timeStamp > 0);
+      const before = await readUnit();
+      assert.deepEqual(before.dataParts, packet.dataParts);
+      assert.equal(before.unitResponseType, responseType);
+      assert.equal(before.nativeClocks.partClocks[part], packet.timeStamp);
+      proof.saved = {status: saved.status(), responseType, part, partClock: packet.timeStamp, answer: answerFrom(before.dataParts)};
+
+      if (legacy) {
+        const paged = page.waitForResponse(response => {
+          const request = response.request();
+          return request.method() === 'PATCH' && new URL(response.url()).pathname === unitPath + '/state' &&
+            request.postDataJSON().newState.some(entry => entry.key === 'CURRENT_PAGE_NR' && entry.content === '2');
+        });
+        void paged.catch(() => {});
+        await frame.locator('#next-page').press('Enter');
+        await frame.getByText(pageTwoLegend, {exact: true}).waitFor();
+        assert.equal((await paged).status(), 200);
+        const stored = await readUnit();
+        assert.equal(stored.state.CURRENT_PAGE_NR, '2');
+        proof.pageTwo = {number: stored.state.CURRENT_PAGE_NR, index: stored.state.CURRENT_PAGE_ID};
+      }
+
+      await frame.locator('#next-unit').click();
+      await awaitUnit(2, secondLegend);
+      const departed = await readUnit();
+      proof.pageBeforeReturn = {id: departed.state.CURRENT_PAGE_NR, index: departed.state.CURRENT_PAGE_ID};
+      assert.equal(proof.pageBeforeReturn.id, legacy ? '2' : '1');
+      await frame.locator('#prev-unit').click();
+      await awaitUnit(1, firstLegend);
+      proof.starts.returned = await currentStart();
+      proof.navigation = await page.evaluate(() => window.ownedSimpleMessages.filter(message =>
+        message.type === 'vopUnitNavigationRequestedNotification'));
+      assert.deepEqual(proof.navigation.map(({target, trusted}) => [target, trusted]),
+        [[legacy ? '#next' : 'next', true], [legacy ? '#previous' : 'previous', true]]);
+      const observeRestored = async () => ({answer: await answerInput.inputValue(),
+        ...(legacy ? {pageTwoVisible: await frame.getByText(pageTwoLegend, {exact: true}).isVisible()} : {})});
+      proof.returned = await observeRestored();
+      await page.reload();
+      await awaitUnit(1, firstLegend);
+      proof.starts.reloaded = await currentStart();
+      proof.reloaded = await observeRestored();
+      const after = await readUnit();
+      proof.storedAfterReload = {answer: answerFrom(after.dataParts), responseType: after.unitResponseType,
+        partClock: after.nativeClocks.partClocks[part], pageNumber: after.state.CURRENT_PAGE_NR};
+      const expected = {answer, ...(legacy ? {pageTwoVisible: true} : {})};
+      assert.deepEqual([proof.returned, proof.reloaded], [expected, expected]);
+      assert.deepEqual(after.dataParts, before.dataParts);
+      assert.equal(after.unitResponseType, responseType);
+      assert.equal(after.nativeClocks.partClocks[part], packet.timeStamp);
+      assert.deepEqual(errors, []);
+      await page.screenshot({path: join(output, 'restored-simple.png')});
+      console.log('PASS official native Simple Player Verona ' + api + ' save, Unit navigation and reload');
+    } catch (error) {
+      failure = {message: String(error), dialog: await page.locator('mat-dialog-container').allTextContents()};
+      await page.screenshot({path: join(output, 'failed-simple.png')}).catch(() => {});
+      throw error;
+    } finally {
+      await page.context().close();
+      await writeFile(join(output, 'result.json'), JSON.stringify({passed: !failure, browser: browser.version(),
+        api, playerOriginalFilename: fixture.sourcePath, publishedPlayerResource: playerFile,
+        fixtureSha256: fixture.sha256, proof, failure, errors}, null, 2) + '\n');
+    }
+  }
+});
