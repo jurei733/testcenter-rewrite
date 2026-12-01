@@ -39,7 +39,7 @@ import {
   type MonitorViewProfileFilter
 } from "@testcenter-rewrite-app/domain";
 
-import type { RecordCollectionItem } from "./record-collection.component";
+import type { RecordCollectionItem } from "./record-collection";
 import type { SummaryCard } from "./rewrite-app-shell.types";
 import { buildParticipantEntryUrl } from "./participant-session-links";
 import { ApplicationSettingsService } from "./application-settings.service";

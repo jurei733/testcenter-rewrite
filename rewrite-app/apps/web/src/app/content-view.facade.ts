@@ -27,7 +27,7 @@ import {
   readStringValue,
   readUnknownValue
 } from "./rewrite-app-shell.readers";
-import type { RecordCollectionItem } from "./record-collection.component";
+import type { RecordCollectionItem } from "./record-collection";
 import {
   type ParticipantSessionEntryLinkContext,
   participantSessionLinkRows as buildParticipantSessionLinkRows

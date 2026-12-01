@@ -46,7 +46,7 @@ import type {
   RecordCollectionItem,
   RecordCollectionProgressPreview,
   RecordCollectionRow
-} from "./record-collection.component";
+} from "./record-collection";
 import type { SummaryCard } from "./rewrite-app-shell.types";
 import {
   parseJsonDocument,

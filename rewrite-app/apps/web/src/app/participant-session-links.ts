@@ -1,4 +1,4 @@
-import type { RecordCollectionRow } from "./record-collection.component";
+import type { RecordCollectionRow } from "./record-collection";
 
 export type ParticipantSessionEntryLinkContext = {
   tenantKey?: string | null;

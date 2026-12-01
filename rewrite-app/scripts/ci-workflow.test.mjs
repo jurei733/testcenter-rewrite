@@ -694,6 +694,14 @@ function extendsExplicitTestFiles(previous, current) {
   const before = files(previous), after = files(current);
   return Boolean(before && after && before.every(path => after.includes(path)));
 }
+const nativeBrowserReplacements = new Map([
+  ['UI_SMOKE_STOP_AFTER_STEP=offline-app-shell FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-offline-shell.sqlite node ./scripts/smoke-ui.mjs',
+    'node ./scripts/smoke-native-offline-shell.mjs'],
+  ['UI_SMOKE_SKIP_OFFLINE_APP_SHELL=true UI_SMOKE_STOP_AFTER_STEP=central-bug-report FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-bug-report.sqlite node ./scripts/smoke-ui.mjs',
+    'node scripts/smoke-native-run-bug-report.mjs'],
+  ['UI_SMOKE_STOP_AFTER_STEP=system-check-report FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-system-check.sqlite node ./scripts/smoke-ui.mjs',
+    'node scripts/smoke-native-system-check.mjs']
+]);
 for (const item of [...baseline.commands, ...baseline.additional]) test(`the complete prior ${item.check} qualification is retained`, () => {
   for (const leaf of item.leaves) {
     // Removing the first build leaves an environment-only prelude in the old
@@ -707,7 +715,8 @@ for (const item of [...baseline.commands, ...baseline.additional]) test(`the com
     // its output so type checking cannot overwrite a production browser input.
     const isolatedDevelopmentBuild = leaf === 'ng build rewrite-app-web --configuration development' &&
       leaves.includes(leaf + ' --output-path dist/typecheck-development');
-    assert.ok(leaves.includes(leaf) || retainedPrelude || attachedPrelude || expandedFiles || isolatedDevelopmentBuild, `Lost qualification: ${leaf}`);
+    const nativeBrowserGate = leaves.includes(nativeBrowserReplacements.get(leaf));
+    assert.ok(leaves.includes(leaf) || retainedPrelude || attachedPrelude || expandedFiles || isolatedDevelopmentBuild || nativeBrowserGate, `Lost qualification: ${leaf}`);
   }
 });
 test('local type checking emits no frontend and CI retains the full isolated development build', () => {

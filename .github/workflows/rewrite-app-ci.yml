@@ -684,7 +684,7 @@ jobs:
             command: npm run smoke:ui:participant-debug:built
           - check: offline-shell
             group: entry
-            command: npm run smoke:ui:offline-shell:built && npm run smoke:ui:native-offline-shell:built
+            command: npm run smoke:ui:offline-shell:built
           - check: system-check-saved
             group: system-check
             command: npm run smoke:ui:system-check-saved:built

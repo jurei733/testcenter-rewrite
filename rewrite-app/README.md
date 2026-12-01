@@ -219,19 +219,15 @@ For a short German walkthrough with the local demo credentials, participant
 link, restart behavior, and verification commands, see
 [`docs/LOCAL-TRYOUT.md`](./docs/LOCAL-TRYOUT.md).
 
-The Start page offers a reversible, browser-local interface choice. Direct
-links can use `?ui=original` or `?ui=rewrite`; both use the same application,
-permissions and stored sessions. The optional Original 19 layout is still a
-preview: participant login, starter, grouped Player navigation, full-height
-content, toolbar, modal task/comment side panels and public/authorized
-Systemcheck selection, welcome cards, step navigation, automatic network test
-with the source's two charts/restart action, questionnaire, and full-height Unit
-surface with numbered Material page navigation are adapted,
-as is the report card with the source's three lists and send/cancel actions,
-while the remaining full-page comparisons stay open in
+The web app uses the Original 19-style interface. Open `/app/` for the
+participant entry, `/app/ops` for administrator sign-in, and
+`/app/r/check-starter` for public Systemcheck selection. Existing bookmarks
+are routed to the corresponding retained pages with their usual permission
+checks. The `ui` query parameter has no effect on presentation. The status of
+the remaining full-page comparisons is tracked in
 [`docs/ORIGINAL-UI-PARITY.md`](./docs/ORIGINAL-UI-PARITY.md).
 
-When a configured proof-of-work scope requires HTTPS, both interfaces explain
+When a configured proof-of-work scope requires HTTPS, the sign-in form explains
 and disable that login in an insecure browser context. The shared protection
 service rejects before any challenge or credential request, including direct
 submits. Original name entry advances locally to the blocked password step.
@@ -345,7 +341,7 @@ complete-flow, publication CI or full Original-UI acceptance.
 
 Run-bound browser addresses are synchronized through Angular Router, not native
 history replacement. Prevented Back/Forward keeps the exact selected Run and
-current draft; explicit interface selection survives reload. Reload actions wait
+current draft. Reload actions wait
 for URL synchronization rather than reopening a stale assignment. These shared
 safeguards are covered by the mandatory variant browser gate and actual facade
 regressions, not a claim of complete Original-UI identity.
@@ -466,18 +462,17 @@ The optional signed-out administrator entry now also adapts the actual Original
 states passed in each production/development build, with the same authorized
 operator service and return-route logic. Real browser gates cover password
 errors, scheduled/expired access, proof-of-work, pending duplicate submits,
-failed post-login asset reads and lazy-renderer fallback. Native administrator
-entry and first-deployment setup remain available via the interface selection
-or `?ui=rewrite`. This is not an Original-rendered signed-in administration
-console or a completed full UI comparison; screenshot raster differences and
-the remaining matrix rows are still recorded in the acceptance document.
+failed post-login asset reads and the visible error when a lazy renderer cannot
+load. The deployment commands below provision the first administrator from a
+secret file. Screenshot differences and the remaining acceptance checks are
+recorded in the acceptance document.
 
 The optional participant starter now has source-rendered verification of its
 fixed-width cards, typography, completed/Review actions, viewport scrolling and
 account control. All 48 equal-fixture states passed in production/development;
 the mandatory quick-CI gate additionally verifies keyboard scrolling, pending
 duplicate rejection, exact answer resumption and participant-bound Review
-export. Rewrite remains a separate responsive choice. Pixel differences,
+export. Pixel differences,
 additional starter states and full publication acceptance remain explicit open
 requirements, not completed 100% parity.
 

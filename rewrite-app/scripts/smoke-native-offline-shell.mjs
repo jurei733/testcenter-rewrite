@@ -46,11 +46,38 @@ try {
   const port = await raceWithSmokeDeadline(listening, 20_000, () => { throw new Error('Native shell API did not start.'); });
   assert.ok(Number.isInteger(port) && port > 0);
   const base = `http://127.0.0.1:${port}`;
+  const manifestResponse = await fetch(`${base}/app/manifest.webmanifest`);
+  assert.equal(manifestResponse.status, 200);
+  const manifest = await manifestResponse.json();
+  assert.equal(manifest.start_url, '/app/native-start/dispatch');
   const headful = ['1', 'true', 'yes', 'on'].includes((process.env.UI_SMOKE_HEADFUL ?? '').toLowerCase());
-  browser = await chromium.launch({ headless: !headful });
+  browser = await chromium.launch({
+    headless: !headful,
+    channel: process.env.UI_SMOKE_BROWSER_CHANNEL || undefined
+  });
   context = await browser.newContext({ serviceWorkers: 'allow', locale: 'de-DE' });
+  await context.addInitScript(() => localStorage.setItem('testcenter-interface-mode', 'rewrite'));
   const page = await context.newPage();
   page.setDefaultTimeout(15_000);
+
+  const retainedEntryRoutes = [
+    ['/app/', '/app/native-start/dispatch', 'app-native-participant-entry'],
+    [manifest.start_url, manifest.start_url, 'app-native-participant-entry'],
+    ['/app/home?ui=rewrite', '/app/native-start/dispatch', 'app-native-participant-entry'],
+    ['/app/participant?ui=rewrite', '/app/native-start/dispatch', 'app-native-participant-entry'],
+    ['/app/runtime?ui=rewrite', '/app/native-start/starter', 'app-native-participant-entry'],
+    ['/app/workspace?ui=rewrite', '/app/ops', 'app-original-admin-login'],
+    ['/app/content?ui=rewrite', '/app/ops', 'app-original-admin-login'],
+    ['/app/ops?ui=rewrite', '/app/ops', 'app-original-admin-login'],
+    ['/app/system-check?ui=rewrite', '/app/r/check-starter', 'app-native-system-check-starter'],
+    ['/app/privacy?ui=rewrite', '/app/native-info/privacy', 'app-native-public-info-page']
+  ];
+  for (const [entry, destination, component] of retainedEntryRoutes) {
+    await page.goto(base + entry, { waitUntil: 'domcontentloaded' });
+    await page.waitForURL(url => url.origin === base && url.pathname === destination);
+    await page.locator(component).waitFor({ state: 'attached' });
+    assert.equal(await page.evaluate(() => document.documentElement.dataset.interfaceMode), 'original');
+  }
 
   await page.goto(`${base}/app/#/r/login`, { waitUntil: 'domcontentloaded' });
   await page.waitForURL(`${base}${entryPath}`);
@@ -76,7 +103,8 @@ try {
   await notice.waitFor();
   assert.equal(await notice.getAttribute('aria-live'), 'polite');
   assert.match(await notice.locator('strong').innerText(), /^Offline\b/u);
-  assert.ok((await notice.locator('span').innerText()).trim(), 'The offline status explains why a connection is needed.');
+  assert.equal(await notice.locator('span').innerText(),
+    'Die Oberfläche ist verfügbar. Für Anmeldung, Testinhalte und Speichern ist eine Internetverbindung erforderlich.');
 
   const shellCache = await page.evaluate(async () => {
     const name = (await caches.keys()).find(key => key.startsWith('testcenter-rewrite-app-shell-'));
@@ -97,7 +125,7 @@ try {
   await notice.waitFor({ state: 'hidden' });
   assert.equal(await page.evaluate(async () => (await fetch('/system/config', { cache: 'no-store' })).status), 200);
   await pendingLogin(page);
-  console.log('native_offline_shell=legacy-entry,protected-api,service-worker-shell,no-cached-api,online-recovery');
+  console.log('native_offline_shell=retained-entry-routes,legacy-entry,protected-api,service-worker-shell,no-cached-api,online-recovery');
 } finally {
   try {
     await context?.close();

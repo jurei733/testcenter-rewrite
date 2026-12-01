@@ -1,7 +1,5 @@
-import { CommonModule } from "@angular/common";
-import { ChangeDetectorRef, Component, Input, inject } from "@angular/core";
+import { ChangeDetectorRef, Directive, Input, inject } from "@angular/core";
 import type { OnChanges, OnDestroy } from "@angular/core";
-import { RouterLink } from "@angular/router";
 
 import type { WorkspaceAttachment } from "@testcenter-rewrite-app/domain";
 
@@ -18,119 +16,8 @@ type AttachmentManagerScope = {
   workspaceKey: string;
 };
 
-@Component({
-  selector: "app-attachment-manager",
-  standalone: true,
-  imports: [CommonModule, RouterLink],
-  styles: [`
-    :host { display: block; width: 100%; max-width: 100%; min-width: 0; overflow-x: clip; }
-    .attachment-layout { display: grid; gap: 1rem; grid-template-columns: minmax(0, 1fr); min-width: 0; max-width: 100%; }
-    .attachment-list { display: grid; gap: .65rem; min-width: 0; max-width: 100%; }
-    .attachment-row { border: 1px solid var(--border-subtle, #d9dee8); border-radius: .75rem; padding: .8rem; background: var(--surface-raised, #fff); text-align: left; width: 100%; min-width: 0; max-width: 100%; }
-    .attachment-row.is-selected { border-color: var(--accent, #3157d5); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent, #3157d5) 18%, transparent); }
-    .attachment-row-header, .attachment-meta, .attachment-files { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; }
-    .attachment-row-header { justify-content: space-between; }
-    .attachment-meta { color: var(--text-muted, #596273); font-size: .88rem; margin-top: .35rem; }
-    .attachment-code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .72rem; overflow-wrap: anywhere; }
-    .attachment-preview { max-width: 100%; max-height: 26rem; border-radius: .75rem; border: 1px solid var(--border-subtle, #d9dee8); background: #f5f6f8; }
-    .attachment-side { min-width: 0; }
-    .attachment-file-actions { display: flex; gap: .4rem; flex-wrap: wrap; margin-top: .5rem; }
-    .attachment-status { min-height: 1.4rem; }
-  `],
-  template: `
-    <article id="attachmentManagerCard" class="card">
-      <div class="section-heading">
-        <div>
-          <h2>{{ originalInterface ? 'Verwaltung der Aufgabenanhänge' : 'Attachment Manager' }}</h2>
-        </div>
-        <span class="status-pill">{{ attachments.length }} requested · {{ captureCount }} capture-ready · {{ imageCount }} captured</span>
-      </div>
-      <p>Inspect every requested participant attachment by group, login, test, unit, and variable. Camera capture is available for the original <code>capture-image</code> format; other imported formats remain visible without pretending to offer an unsupported workflow.</p>
-      <h3 *ngIf="originalInterface">{{ customText('am_tools_headline', 'Tools') }}</h3>
-      <div class="actions">
-        <button id="loadAttachmentsButton" class="primary" type="button" [disabled]="busy || !hasScope" (click)="load()">{{ busy ? 'Working…' : 'Load Attachments' }}</button>
-        <button id="downloadAttachmentPagesButton" class="secondary" type="button" [disabled]="busy || captureCount === 0" (click)="downloadPages()">Download capture QR pages</button>
-        <a id="openAttachmentCaptureButton" class="button-link secondary" routerLink="/attachment-capture" *ngIf="captureCount > 0">{{ customText('am_capture_image', 'Open camera capture') }}</a>
-      </div>
-      <label>
-        QR page label template
-        <input id="attachmentLabelTemplate" type="text" maxlength="500" [value]="labelTemplate" (input)="setLabelTemplate($event)" />
-      </label>
-      <p class="attachment-meta">Placeholders: %GROUP%, %TESTTAKER%, %BOOKLET%, %UNIT%, %VAR%, %LOGIN%, %CODE%</p>
-      <p id="attachmentManagerStatus" class="attachment-status" role="status">{{ status }}</p>
-
-      <div class="attachment-layout" *ngIf="attachments.length > 0; else attachmentEmpty">
-        <div id="attachmentRows" class="attachment-list">
-          <button
-            class="attachment-row"
-            type="button"
-            *ngFor="let attachment of attachments; trackBy: trackAttachment"
-            [class.is-selected]="attachment.attachmentId === selectedAttachmentId"
-            [attr.data-attachment-id]="attachment.attachmentId"
-            (click)="select(attachment)"
-          >
-            <span class="attachment-row-header">
-              <strong>{{ attachment.personLabel }}</strong>
-              <span class="status-pill">{{ attachment.dataType }}</span>
-            </span>
-            <span class="attachment-meta">
-              <span>{{ attachment.groupKey }} / {{ attachment.loginKey }}</span>
-              <span>{{ attachment.testLabel }}</span>
-              <span>{{ attachment.unitLabel }} · {{ attachment.variableId }}</span>
-              <span>type: {{ isCaptureImage(attachment) ? customText('am_attachment_type_capture-image', 'capture-image') : attachment.attachmentType || 'unspecified' }}</span>
-            </span>
-          </button>
-        </div>
-
-        <section class="attachment-side" *ngIf="selectedAttachment as selected" [attr.data-attachment-type]="selected.attachmentType">
-          <h3>{{ selected.unitLabel }} · {{ selected.variableId }}</h3>
-          <p>Attachment type: <code>{{ isCaptureImage(selected) ? customText('am_attachment_type_capture-image', 'capture-image') : selected.attachmentType || 'unspecified' }}</code></p>
-          <p class="attachment-code" id="selectedAttachmentCode">{{ selected.attachmentId }}</p>
-          <div class="actions">
-            <button class="ghost" type="button" (click)="copyCode(selected.attachmentId)">Copy attachment code</button>
-            <button id="downloadSelectedAttachmentPageButton" class="secondary" type="button" [disabled]="busy" (click)="downloadSelectedPage(selected)" *ngIf="isCaptureImage(selected)">Download QR page</button>
-            <a
-              id="captureSelectedAttachmentButton"
-              class="button-link secondary"
-              routerLink="/attachment-capture"
-              [queryParams]="{ code: selected.attachmentId }"
-              *ngIf="!readOnly && isCaptureImage(selected)"
-            >{{ customText('am_capture_image', 'Capture on this device') }}</a>
-          </div>
-          <p id="unsupportedAttachmentType" *ngIf="!isCaptureImage(selected)">
-            This attachment declaration is retained for Original Testcenter compatibility. No {{ selected.attachmentType || 'unspecified' }} capture workflow is implemented yet.
-          </p>
-          <label *ngIf="isCaptureImage(selected)">
-            Add PNG or JPEG (max. 10 MiB)
-            <input
-              id="attachmentFileInput"
-              type="file"
-              accept="image/png,image/jpeg"
-              [disabled]="busy || readOnly"
-              (change)="uploadSelected($event)"
-            />
-          </label>
-          <div class="attachment-files" *ngIf="selected.attachmentFileIds.length > 0">
-            <div *ngFor="let fileId of selected.attachmentFileIds">
-              <span class="attachment-code">{{ fileId }}</span>
-              <div class="attachment-file-actions">
-                <button class="secondary" type="button" [disabled]="busy" (click)="preview(selected, fileId)">Preview</button>
-                <button class="secondary" type="button" [disabled]="busy" (click)="downloadFile(selected, fileId)">{{ originalInterface ? 'Anhang herunterladen' : 'Download' }}</button>
-                <button class="danger" type="button" [disabled]="busy || readOnly" (click)="deleteFile(selected, fileId)">{{ customText('am_button_delete_attachment', 'Delete') }}</button>
-              </div>
-            </div>
-          </div>
-          <img id="attachmentPreview" class="attachment-preview" *ngIf="previewUrl" [src]="previewUrl" alt="Selected participant attachment preview" />
-        </section>
-      </div>
-
-      <ng-template #attachmentEmpty>
-        <p id="attachmentEmptyState">No requested attachments are loaded for this workspace.</p>
-      </ng-template>
-    </article>
-  `
-})
-export class AttachmentManagerComponent implements OnChanges, OnDestroy {
+@Directive()
+export abstract class AttachmentManagerComponent implements OnChanges, OnDestroy {
   private readonly manager = inject(AttachmentManagerService);
   private readonly interfaceMode = inject(InterfaceModeService);
   private readonly applicationSettings = inject(ApplicationSettingsService);

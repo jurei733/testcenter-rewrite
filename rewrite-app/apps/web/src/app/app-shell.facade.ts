@@ -15,7 +15,6 @@ import { parseJsonDocument, readStringValue } from "./rewrite-app-shell.readers"
 import { RewriteAppUiStateService } from "./rewrite-app-ui-state.service";
 import { RewriteAppOperatorAccessService } from "./rewrite-app-operator-access.service";
 import { AdminPasswordChangeService } from "./admin-password-change.service";
-import type { LiveContextSection } from "./live-context.component";
 import { RewriteAppShellPersistenceService } from "./rewrite-app-shell-persistence.service";
 
 const localDemoParticipantLink = buildParticipantEntryUrl(
@@ -274,98 +273,6 @@ export class AppShellFacade {
   toggleRawDebug(): void {
     this.uiState.showRawDebug = !this.uiState.showRawDebug;
     this.persistence.persistShellState();
-  }
-
-  get liveContextSections(): LiveContextSection[] {
-    if (this.operatorAccess.isMonitorOnly) {
-      return [
-        {
-          title: "Monitor Scope",
-          route: "/runtime",
-          items: [
-            { label: "Tenant", value: this.displayValue(this.workspace.tenantKey) },
-            {
-              label: "Workspace",
-              value: this.displayValue(this.workspace.workspaceKey)
-            },
-            { label: "Access", value: this.operatorAccess.label },
-            {
-              label: "Selected Run",
-              value: this.displayValue(this.runtime.testRunId)
-            }
-          ]
-        },
-        {
-          title: "Operator Session",
-          route: "/ops",
-          items: [
-            { label: "Operator", value: this.displayValue(this.ops.adminUsername) },
-            { label: "Role", value: this.operatorAccess.label },
-            {
-              label: "Session",
-              value: this.ops.adminSessionToken.trim() ? "signed in" : "not signed in"
-            }
-          ]
-        }
-      ];
-    }
-    return [
-      {
-        title: "Workspace Scope",
-        route: "/workspace",
-        items: [
-          { label: "Tenant", value: this.displayValue(this.workspace.tenantKey) },
-          { label: "Workspace", value: this.displayValue(this.workspace.workspaceKey) }
-        ]
-      },
-      {
-        title: "Content Intake",
-        route: "/content",
-        items: [
-          {
-            label: "Source Package",
-            value: this.displayValue(this.content.sourcePackageId)
-          },
-          { label: "Import Job", value: this.displayValue(this.content.importJobId) },
-          {
-            label: "Release",
-            value: this.displayValue(this.content.contentReleaseId)
-          }
-        ]
-      },
-      {
-        title: "Participant Runtime",
-        route: "/participant",
-        items: [
-          {
-            label: "Participant",
-            value: this.displayValue(
-              this.runtime.participantDisplayName || this.runtime.loginKey
-            )
-          },
-          {
-            label: "Session",
-            value: this.displayValue(this.runtime.participantSessionId)
-          },
-          { label: "Run", value: this.displayValue(this.runtime.testRunId) },
-          {
-            label: "Unit",
-            value: this.displayValue(this.runtime.currentUnitKey)
-          }
-        ]
-      },
-      {
-        title: "Admin Access",
-        route: "/ops",
-        items: [
-          { label: "Admin", value: this.displayValue(this.ops.adminUsername) },
-          {
-            label: "Session",
-            value: this.ops.adminSessionToken.trim() ? "signed in" : "not signed in"
-          }
-        ]
-      }
-    ];
   }
 
   init(initialView: AppView | null = null): void {

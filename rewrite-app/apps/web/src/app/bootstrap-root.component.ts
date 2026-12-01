@@ -7,11 +7,12 @@ import {NativeErrorPresenterService,type NativeErrorPresenter} from './native-er
 
 @Component({selector:'app-root',standalone:true,imports:[RouterOutlet],
  template:`@if(nativeView()&&settings.activeWarningText();as warning){<section class="application-warning-banner" role="alert" aria-live="assertive"><strong>Service notice</strong><span>{{warning}}</span></section>}
- @if(nativeView()&&!online()){<section class="offline-shell-banner" role="status" aria-live="polite"><strong>Offline</strong><span>Die Oberfläche ist verfügbar. Für Anmeldung, Testinhalte und Speichern ist eine Internetverbindung erforderlich.</span></section>}
+ @if(participantEntryView()&&!online()){<section class="offline-shell-banner" role="status" aria-live="polite"><strong>Offline</strong><span>Die Oberfläche ist verfügbar. Für Anmeldung, Testinhalte und Speichern ist eine Internetverbindung erforderlich.</span></section>}
  <router-outlet />`,
  styles:`:host{display:contents}.application-warning-banner,.offline-shell-banner{display:flex;gap:12px;align-items:center;padding:12px 24px;background:#fff4cf;color:#292a2c}`})
 export class BootstrapRootComponent {
  readonly settings=inject(ApplicationSettingsService);readonly nativeView=signal(false);readonly online=signal(navigator.onLine);
+ readonly participantEntryView=signal(false);
  private readonly errors=inject(NativeErrorPresenterService);
  private readonly router=inject(Router);
  private readonly installation=inject(NativeSystemCheckInstallationService);
@@ -32,10 +33,18 @@ export class BootstrapRootComponent {
    this.loadingNativeSettings=true;
    void this.settings.load().catch(()=>undefined).finally(()=>this.loadingNativeSettings=false);
   }
-  // Capture the entry presentation before an authentication guard redirects
-  // its URL and loads the protected administration shell.
   effect(()=>{const problem=this.installation.problem(),presenter=this.errors.presenter();if(problem&&problem!==this.dismissedInstallationProblem&&problem!==this.presentedInstallationProblem)untracked(()=>{void this.showInstallationError(problem,presenter);});});
-  const update=()=>{const url=this.router.url.split('?',1)[0];const native=['/native-start','/native-test','/native-info','/group-monitor','/study-monitor','/attachment-manager','/check','/r/check-starter'].some(path=>url===path||url.startsWith(path+'/'));this.nativeView.set(native);if(native&&!this.settings.loaded()&&!this.loadingNativeSettings){this.loadingNativeSettings=true;void this.settings.load().catch(()=>undefined).finally(()=>this.loadingNativeSettings=false);}};
+  const update=()=>{
+   const url=this.router.url.split('?',1)[0];
+   const native=['/native-start','/native-test','/native-info','/group-monitor','/study-monitor','/attachment-manager','/check','/r/check-starter']
+    .some(path=>url===path||url.startsWith(path+'/'));
+   this.nativeView.set(native);
+   this.participantEntryView.set(url==='/native-start'||url.startsWith('/native-start/'));
+   if(native&&!this.settings.loaded()&&!this.loadingNativeSettings){
+    this.loadingNativeSettings=true;
+    void this.settings.load().catch(()=>undefined).finally(()=>this.loadingNativeSettings=false);
+   }
+  };
   this.router.events.pipe(takeUntilDestroyed()).subscribe(event=>{if(event instanceof NavigationEnd)update();});
   window.addEventListener('online',this.updateOnline);window.addEventListener('offline',this.updateOnline);
   // Source closes an error on browser-history navigation. Also retire a

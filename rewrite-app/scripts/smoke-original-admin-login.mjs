@@ -45,6 +45,10 @@ const server = spawn(process.execPath, ["--input-type=module", "-e", `
 } });
 let baseUrl, token, browser;
 const password = "demo-admin-password";
+const waitForOperatorStarter = async page => {
+  await page.waitForURL(url => url.pathname === "/app/operator-start");
+  await page.locator("app-original-operator-starter .cards[aria-busy=false]").waitFor();
+};
 const api = async (path, body, method = body === undefined ? "GET" : "POST") => {
   const response = await fetch(`${baseUrl}${path}`, { method, headers: {
     ...(body === undefined ? {} : { "content-type": "application/json" }),
@@ -133,8 +137,7 @@ try {
           assert.equal(await notice.count(), 0); assert.equal(await submit.isDisabled(), false);
           const authenticated = page.waitForResponse(response => new URL(response.url()).pathname === "/api/v1/admin/auth/sign-in" && response.ok());
           await submit.click(); assert.equal((await authenticated).status(), 200);
-          await page.waitForURL(url => url.pathname === "/app/workspace"); assert.equal(credentialRequests.length, 1);
-          await page.locator("#workspaceDirectorySortCard").waitFor();
+          await waitForOperatorStarter(page); assert.equal(credentialRequests.length, 1);
         }
         await page.bringToFront();
         await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
@@ -147,7 +150,7 @@ try {
             viewport:{width:innerWidth,height:innerHeight,visual:visualViewport?.toJSON?.() ??
               {width:visualViewport?.width,height:visualViewport?.height,scale:visualViewport?.scale,pageTop:visualViewport?.pageTop}},
             root:document.querySelector("app-root")?.getBoundingClientRect().toJSON(),
-            workspace:document.querySelector("app-workspace-view")?.getBoundingClientRect().toJSON(),
+            workspace:document.querySelector("app-original-operator-starter")?.getBoundingClientRect().toJSON(),
             animations:document.getAnimations().map(a=>({pending:a.pending,state:a.playState,timing:a.effect?.getComputedTiming()}))
           }));
           await writeFile(join(artifacts, `${captureName}-capture-failure.json`), JSON.stringify({error:String(error),...packet},null,2));
@@ -241,7 +244,7 @@ try {
       // Enter on the readonly field still reaches ngSubmit: the controller,
       // not just a disabled mouse target, must reject that duplicate.
       await pw.press("Enter"); assert.equal(signIns.length, 1);
-      pending.resolve(); await page.waitForURL(url => url.pathname === "/app/workspace");
+      pending.resolve(); await waitForOperatorStarter(page);
       assert.equal(signIns.length, 2);
       const identity = await signIns[1].json(); assert.equal(identity.adminUser.username, "demo-admin"); assert.ok(identity.sessionToken);
       await page.locator("#originalAdminLogin").waitFor({ state: "detached" });
@@ -282,8 +285,9 @@ try {
     await page.locator(`[data-cy="login-problem:${expectedCode}"]`).filter({ hasText: copy }).waitFor();
     assert.equal(await page.locator("#adminPassword").inputValue(), "");
     await page.locator('[data-cy="login-testtaker-form"]').click();
-    await page.waitForURL(url => url.pathname === "/app/participant");
-    await page.locator("#originalParticipantLogin").waitFor(); await context.close();
+    await page.waitForURL(url => url.pathname === "/app/native-start");
+    await page.locator("app-native-participant-entry").getByRole("heading", { name: "Anmeldenamen eingeben" }).waitFor();
+    await context.close();
     process.stdout.write(`original_admin_window=${name}:passed\n`);
   }
   const browserRoot = join(frontendRoot, "dist/apps/web/browser");
@@ -305,7 +309,7 @@ try {
   await assetPage.locator("#adminUsername").fill("demo-admin"); await assetPage.locator("#adminPassword").fill(password);
   const authenticated = assetPage.waitForResponse(response => new URL(response.url()).pathname === "/api/v1/admin/auth/sign-in" && response.ok());
   await assetPage.locator("#adminSignInButton").click(); const acknowledgedIdentity = await (await authenticated).json();
-  await assetPage.waitForURL(url => url.pathname === "/app/workspace");
+  await waitForOperatorStarter(assetPage);
   assert.ok(assetReads > 0); assert.ok(acknowledgedIdentity.sessionToken);
   const retained = await fetch(`${baseUrl}/api/v1/admin/auth/current-session`, { headers: { authorization: `Bearer ${acknowledgedIdentity.sessionToken}` } });
   assert.equal(retained.status, 200);
@@ -323,12 +327,11 @@ try {
   fallback.on("request", request => { if (new URL(request.url()).pathname === "/api/v1/admin/auth/sign-in") requests++; });
   await fallback.route(`**/${componentChunk.name}`, route => { blocked++; return route.abort("failed"); });
   await fallback.goto(`${baseUrl}/app/ops?ui=original`, { waitUntil: "networkidle" });
-  await fallback.getByRole("button", { name: "Rewrite-Anmeldung öffnen", exact: true }).click();
-  await fallback.locator("#adminSignInButton").filter({ hasText: "Sign In" }).waitFor();
-  await fallback.locator("#firstDeploymentSetup").waitFor();
+  await fallback.getByRole("alert").filter({ hasText: "Die Anmeldung konnte nicht geladen werden." }).waitFor();
+  assert.equal(await fallback.locator("#adminSignInButton").count(), 0);
   assert.ok(blocked > 0); assert.equal(requests, 0); await fallbackContext.close();
   if (proof) assert.ok(browserChallenges >= 24, "Every browser credential attempt must solve its own admin challenge.");
-  process.stdout.write(`original_admin_login=failed-chunk-safe-rewrite; browser_challenges=${browserChallenges}\n`);
+  process.stdout.write(`original_admin_login=failed-chunk-visible-error; browser_challenges=${browserChallenges}\n`);
 } finally {
   await browser?.close().catch(() => undefined);
   if (server.exitCode === null) {
