@@ -3,8 +3,7 @@ import type { NativeSystemCheckEntryComponent } from "./native-system-check/nati
 import {Injector,inject} from '@angular/core';
 
 import {
-  rejectSystemCheckOperator,
-  requireAuthenticatedOperator,
+  requireOriginalOpsActor,
   requireAdministrativeOperator,
   requireOriginalWorkspaceSession,
   requireOriginalNumericWorkspaceActor,
@@ -14,24 +13,9 @@ import {
   resolveLegacySuperadminBookmark
 } from "./rewrite-app-admin-route.guard";
 import { matchOriginalNumericWorkspace, resolveOriginalNumericWorkspace } from "./original-workspace-browser-route";
-import { preventParticipantBrowserNavigation } from "./participant-navigation.guard";
-import { gateAttachmentManager, gateAttachmentOverview, gateLegacyGroupMonitorBookmark, gateStudyMonitor } from "./native-monitor/native-session-route.guard";
+import { gateAttachmentManager, gateAttachmentOverview, gateLegacyGroupMonitorBookmark, gateStudyMonitor, resolveLegacyAttachmentCapture } from "./native-monitor/native-session-route.guard";
 
-const canonicalRoutes: Routes = [
-  { path: "", pathMatch: "full", redirectTo: "home" },
-  {
-    path: "home",
-    loadComponent: () =>
-      import("./home-view.component").then(module => module.HomeViewComponent)
-  },
-  {
-    path: "workspace",
-    loadComponent: () =>
-      import("./workspace-view.component").then(
-        module => module.WorkspaceViewComponent
-      ),
-    canActivate: [requireAdministrativeOperator]
-  },
+const operatorRoutes: Routes = [
   {
     path: "operator-start",
     loadComponent: () =>
@@ -52,99 +36,35 @@ const canonicalRoutes: Routes = [
     {path: "**", canActivate: [resolveLegacySuperadminBookmark], data: {fallbackSection: true}, children: []}
   ]},
   {
-    path: "content",
-    loadComponent: () =>
-      import("./content-view.component").then(
-        module => module.ContentViewComponent
-      ),
-    canActivate: [requireAdministrativeOperator]
-  },
-  {
-    path: "runtime",
-    loadComponent: () =>
-      import("./runtime-view.component").then(
-        module => module.RuntimeViewComponent
-      ),
-    canActivate: [requireAuthenticatedOperator]
-  },
-  {
-    path: "participant",
-    loadComponent: () =>
-      import("./participant-view.component").then(
-        module => module.ParticipantViewComponent
-      ),
-    canDeactivate: [preventParticipantBrowserNavigation]
-  },
-  {
-    path: "system-check",
-    loadComponent: () =>
-      import("./system-check-view.component").then(
-        module => module.SystemCheckViewComponent
-      )
-  },
-  {
-    path: "attachment-capture",
-    loadComponent: () =>
-      import("./attachment-capture.component").then(
-        module => module.AttachmentCaptureComponent
-      ),
-    canActivate: [requireAuthenticatedOperator]
-  },
-  {
-    path: "legal-notice",
-    loadComponent: () =>
-      import("./public-info-page.component").then(
-        module => module.PublicInfoPageComponent
-      ),
-    data: {
-      title: "Legal notice",
-      contentKey: "legalNoticeHtml",
-      contentId: "applicationLegalNoticeContent",
-      emptyId: "applicationLegalNoticeEmptyState"
-    }
-  },
-  {
-    path: "privacy",
-    loadComponent: () =>
-      import("./public-info-page.component").then(
-        module => module.PublicInfoPageComponent
-      ),
-    data: {
-      title: "Privacy",
-      contentKey: "privacyNotice",
-      contentId: "applicationPrivacyNoticeContent",
-      emptyId: "applicationPrivacyNoticeEmptyState"
-    }
-  },
-  {
-    path: "accessibility",
-    loadComponent: () =>
-      import("./public-info-page.component").then(
-        module => module.PublicInfoPageComponent
-      ),
-    data: {
-      title: "Accessibility",
-      contentKey: "accessibilityNotice",
-      contentId: "applicationAccessibilityNoticeContent",
-      emptyId: "applicationAccessibilityNoticeEmptyState"
-    }
-  },
-  {
     path: "ops",
     loadComponent: () =>
       import("./ops-view.component").then(module => module.OpsViewComponent),
-    canActivate: [rejectSystemCheckOperator],
+    canActivate: [requireOriginalOpsActor],
     runGuardsAndResolvers: "paramsOrQueryParamsChange"
-  },
-  { path: "**", redirectTo: "home" }
+  }
 ];
+
+const publicNotices = ["legal-notice", "privacy", "accessibility"];
+const formerViewDestinations = {
+  home: "native-start/dispatch",
+  participant: "native-start/dispatch",
+  "system-check": "r/check-starter",
+  workspace: "operator-start",
+  content: "operator-start",
+  runtime: "native-start/starter"
+};
 
 const participantEntry = () => import('./native-participant/native-participant-entry.component')
   .then(module => module.NativeParticipantEntryComponent);
 const nativeInfoPage = () => import('./native-public-info-page.component').then(module => module.NativePublicInfoPageComponent);
 
 export const appRoutes: Routes = [
-  ...['legal-notice','privacy','accessibility'].map(notice=>({path:'native-info/'+notice,loadComponent:nativeInfoPage,data:{notice}})),
+  {path: "", pathMatch: "full", redirectTo: "native-start/dispatch"},
+  ...Object.entries(formerViewDestinations).map(([path, redirectTo]) => ({path, pathMatch: "full", redirectTo} as const)),
+  ...publicNotices.flatMap(notice => [
+    {path: notice, pathMatch: "full", redirectTo: "native-info/" + notice} as const,
+    {path: "native-info/" + notice, loadComponent: nativeInfoPage, data: {notice}}
+  ]),
   {path:'r/check-starter',pathMatch:'full',loadComponent:()=>import('./native-system-check/native-system-check-starter.component').then(module=>module.NativeSystemCheckStarterComponent)},
   {
     path: 'check/:workspaceId/:checkName/:step',
@@ -165,6 +85,7 @@ export const appRoutes: Routes = [
   {path:'native-test',loadChildren:()=>import('./native-participant/native-routes').then(module=>module.nativeParticipantRoutes)},
   {path:'study-monitor/:workspace',canActivate:[gateStudyMonitor],loadComponent:()=>
     import('./native-monitor/native-study-monitor.component').then(module=>module.NativeStudyMonitorComponent)},
+  {path:"attachment-capture",pathMatch:"full",canActivate:[resolveLegacyAttachmentCapture],children:[]},
   {path:'attachment-manager/:group',loadComponent:()=>
     import('./native-monitor/native-attachment-entry.component').then(module=>module.NativeAttachmentEntryComponent),children:[
       {path:'',pathMatch:'full',redirectTo:'attachment-overview'},
@@ -182,5 +103,6 @@ export const appRoutes: Routes = [
     const {AppShellFacade}=await import('./app-shell.facade');
     injector.get(AppShellFacade).init();
     return true;
-  }],canActivateChild:[requireOriginalPasswordStarter],loadComponent:()=>import("./app.component").then(module=>module.AppComponent),children:canonicalRoutes}
+  }],canActivateChild:[requireOriginalPasswordStarter],loadComponent:()=>import("./app.component").then(module=>module.AppComponent),children:operatorRoutes},
+  {path: "**", redirectTo: "native-start/not-found"}
 ];
