@@ -6,13 +6,14 @@ import * as core from '@angular/core';
 import * as rx from 'rxjs';
 import * as contracts from '@testcenter-rewrite-app/contracts';
 class BrowserHttpError {constructor(value){Object.assign(this,value);this.headers=value.headers??{get:()=>null};this.message='Owned HTTP transport failure';}}
+class BrowserAnchorElement {blur() {}}
 const tokens=new Map(),names=new Map();let bindings;
 class HttpError extends Error {constructor(status){super('Owned private server detail');this.status=status;}}
 const imports=new Proxy({}, {get:(_,name)=>{if(name==='then')return undefined;if(!tokens.has(name)){const token=class{};tokens.set(name,token);names.set(token,name);}return tokens.get(name);}});
 function load(relative){
  const source=readFileSync(new URL('../apps/web/src/app/'+relative,import.meta.url),'utf8');
  const code=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,experimentalDecorators:true}}).outputText;
- const exports={};new Function('exports','require',code)(exports,spec=>{
+ const exports={};new Function('exports','require','HTMLAnchorElement',code)(exports,spec=>{
   if(spec==='@angular/core')return {...core,Component:()=>value=>value,effect:callback=>callback(),viewChild:()=>()=>undefined,inject:key=>{const name=names.get(key)??key.name;assert.ok(bindings.has(name),'Missing dependency '+name);return bindings.get(name);}};
   if(spec==='rxjs')return rx;
   if(spec==='@angular/common/http')return {HttpErrorResponse:BrowserHttpError,HttpHeaders:class{constructor(values){this.get=key=>values[key]??null;}}};
@@ -23,7 +24,7 @@ function load(relative){
   if(spec.endsWith('native-login-welcome-text'))return load('native-login-welcome-text.ts');
   if(spec.endsWith('native-session.service'))return {NativeMonitorSessionService:imports.NativeMonitorSessionService,NativeMonitorHttpError:HttpError};
   return imports;
- });return exports;
+ },BrowserAnchorElement);return exports;
 }
 const {NativePublicHeaderService}=load('native-public-header.service.ts');
 const {isExplicitOriginalAdminLogin,originalMissingRouteBookmark,originalParticipantBookmark,originalParticipantReturnPath,
@@ -133,6 +134,14 @@ test('Unknown nested Original bookmarks display their full path without turning 
  }
 });
 const entries=[['monitor',load('native-monitor/native-monitor-entry.component.ts').NativeMonitorEntryComponent],['participant',load('native-participant/native-participant-entry.component.ts').NativeParticipantEntryComponent]];
+function clickLogo(component) {
+ const event=new Event('click',{cancelable:true});
+ Object.defineProperties(event,{
+  button:{value:0},
+  currentTarget:{value:new BrowserAnchorElement()}
+ });
+ component.logoClick(event);
+}
 function fixture(Entry,snapshot){
  const scope=new AbortController(),problem$=new rx.BehaviorSubject('');
  const failures=[];
@@ -141,6 +150,7 @@ function fixture(Entry,snapshot){
  bindings.set('NativePublicHeaderService',new NativePublicHeaderService());
  bindings.set('NativeBackgroundService',{});
  bindings.set('NativeTestStarterService',{});
+ bindings.get('Router').navigateByUrl=async()=>true;
  const component=new Entry();component.name='owned-login';return {component,session,failures};
 }
 test('Native login welcomes use configured texts, session overrides and the Original defaults',()=>{
@@ -166,7 +176,7 @@ test('Going home from an unknown Original bookmark preserves the awaiting person
  let logoutCalls=0;
  session.access.set({flags:['codeRequired']});
  session.logout=async()=>{logoutCalls++;};
- component.logoClick();
+ clickLogo(component);
  assert.equal(component.missingRoute,'/archiv/fehlt');
  assert.equal(logoutCalls,0);
  component.ngOnDestroy();
@@ -205,7 +215,7 @@ test('The logo on an explicit Original Starter preserves the pending-code sessio
  session.access.set(pending);
  let calls=0;
  session.logout=async()=>{calls++;};
- component.logoClick();
+ clickLogo(component);
  assert.equal(component.showCode,false);
  assert.equal(component.logoDestination,'/native-start/starter');
  assert.equal(session.access(),pending);
@@ -341,14 +351,14 @@ for(const replacement of ['actor','view',null])test('code-login logo logout cann
  const Entry=entries.find(([name])=>name==='participant')[1],f=fixture(Entry);let reject,calls=0;
  f.session.access.set({token:'actor-A',flags:['codeRequired']});
  f.session.logout=()=>{calls++;f.session.access.set(null);f.session.accessSignal=new AbortController().signal;return new Promise((_done,fail)=>{reject=fail;});};
- f.component.logoClick();assert.equal(calls,1);assert.equal(f.session.access(),null);
+ clickLogo(f.component);assert.equal(calls,1);assert.equal(f.session.access(),null);
  if(replacement==='actor'){f.session.accessSignal=new AbortController().signal;f.session.access.set({token:'actor-B',flags:[]});}else if(replacement==='view')f.component.ngOnDestroy();
  reject(Error('Owned logout failure'));await new Promise(done=>setImmediate(done));assert.equal(f.component.problem(),replacement===null?'Owned logout failure':'');f.component.ngOnDestroy();
 });
 test('the logo preserves a verified Starter session and a retired code view cannot log out',()=>{
  const Entry=entries.find(([name])=>name==='participant')[1],f=fixture(Entry);let calls=0;f.session.logout=async()=>{calls++;};
- f.session.access.set({token:'actor-A',flags:[]});f.component.logoClick();assert.equal(calls,0);
- f.component.ngOnDestroy();f.session.access.set({token:'actor-A',flags:['codeRequired']});f.component.logoClick();assert.equal(calls,0);
+ f.session.access.set({token:'actor-A',flags:[]});clickLogo(f.component);assert.equal(calls,0);
+ f.component.ngOnDestroy();f.session.access.set({token:'actor-A',flags:['codeRequired']});clickLogo(f.component);assert.equal(calls,0);
 });
 
 for(const role of ['testGroupMonitor','workspaceAdmin','superAdmin'])test('general native entry preserves Source adult confirmation for a Primar '+role+' claim',()=>{
