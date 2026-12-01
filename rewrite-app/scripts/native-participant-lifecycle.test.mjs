@@ -88,6 +88,17 @@ test('only the exact Lottie 1.2.2 release resolves the download URL inside the o
  const other='<p>Another Player</p>';
  assert.equal(await prepareNativePlayerHtml(other),other);
 });
+test('only the exact EVA 1.0.0 release announces its declared Verona API version', async () => {
+  const {prepareNativePlayerHtml} = load('native-player-html.ts');
+  const fixture = resolve(app, 'test-fixtures/original-testcenter/players/verona-player-eva-1.0.0.html.br.base64');
+  const published = brotliDecompressSync(Buffer.from(readFileSync(fixture, 'utf8'), 'base64')).toString('utf8');
+  const previous = 'apiVersion:this.playerMetadata.get("version")';
+  const replacement = 'apiVersion:this.playerMetadata.get("api-version")';
+  assert.equal(published.split(previous).length, 2);
+  assert.equal(await prepareNativePlayerHtml(published), published.replace(previous, replacement));
+  const alternate = published + '<!-- local edition -->';
+  assert.equal(await prepareNativePlayerHtml(alternate), alternate);
+});
 test('destroying the actual owned injector retires only its Router adapter and preserves global navigation',async()=>{
  const core=await import(pathToFileURL(require.resolve('@angular/core')).href),{nativeOwnedRouter}=load('native-owned-router.ts');
  const {DefaultUrlSerializer}=await import(pathToFileURL(require.resolve('@angular/router')).href);const serializer=new DefaultUrlSerializer();
