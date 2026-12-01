@@ -89,6 +89,19 @@ test("the macOS Player version error profile qualifies only the six measured mob
   assert.equal(Object.keys(cases).length, mac.referenceCaseCount);
   assert.equal(createHash("sha256").update(JSON.stringify(cases)).digest("hex"), mac.referenceCasesSha256);
 });
+test("the macOS runtime error contract binds all 28 independently measured Source cases", async () => {
+  const name = "original-runtime-error-contract";
+  const mac = await read("original-macos-arm64-runtime-error-contract");
+  assert.deepEqual(mac.source, source);
+  assert.deepEqual([mac.platform, mac.architecture, mac.nodeVersion, mac.browserVersion, mac.browserPackage, mac.browserMode],
+    ["darwin", "arm64", "22.23.4", "147.0.7727.15", "1.59.1", "headless"]);
+  const {cases} = overlayOriginalVisuals(await read(name), profile.fixtures[name]);
+  assert.equal(Object.keys(cases).length, 28);
+  assert.equal(Object.keys(cases).length, mac.referenceCaseCount);
+  assert.equal(createHash("sha256").update(JSON.stringify(cases)).digest("hex"), mac.referenceCasesSha256);
+  assert.match(mac.provenance.sourceBuildManifestSha256, /^[a-f0-9]{64}$/);
+  assert.match(mac.provenance.capturedSourceSha256, /^[a-f0-9]{64}$/);
+});
 test("the macOS headless Systemcheck capture qualifies only the small-toolbar logo", async () => {
   const base = await read("original-system-check-welcome");
   const mac = await read("original-macos-arm64-system-check-welcome");

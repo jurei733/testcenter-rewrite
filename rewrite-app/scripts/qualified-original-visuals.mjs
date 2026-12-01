@@ -48,11 +48,12 @@ export async function loadOriginalVisualReference(name, {macParticipantLogin = f
   const macPlayerExit = macHeadless && name === "original-player-exit";
   const macExitCompleteness = macHeadless && name === "original-exit-completeness";
   const macPlayerVersionError = macHeadless && name === "original-player-version-error";
+  const macRuntimeErrorContract = macHeadless && name === "original-runtime-error-contract";
   const macSystemCheck = macHeadless && name === "original-system-check-welcome";
   const macLoginNotices = macArmHeadless && macParticipantLogin && name === "original-login-notices" &&
     (!browserChannel || browserChannel === "chrome");
   const macQualification = macReviewToasts || macPausedExit || macPlayerExit || macExitCompleteness ||
-    macPlayerVersionError || macSystemCheck || macLoginNotices;
+    macPlayerVersionError || macRuntimeErrorContract || macSystemCheck || macLoginNotices;
   if (process.platform !== "linux" && !macQualification) return base;
   const profile = await read("original-linux-chromium147");
   const source = await read("original-browser-source");
@@ -74,9 +75,9 @@ export async function loadOriginalVisualReference(name, {macParticipantLogin = f
     validateOriginalVisualProfile(profile, source, environment);
   }
   let reference = overlayOriginalVisuals(base, macSystemCheck || macLoginNotices ? qualification.visualOverrides : profile.fixtures[name]);
-  if (macPausedExit) {
+  if (macPausedExit || macRuntimeErrorContract) {
     assert.equal(process.versions.node, qualification.nodeVersion, "Unqualified Original Node version");
-    // All 44 independently measured cases match the existing visual values.
+    // Independent Source captures match the existing visual values.
     assert.equal(Object.keys(reference.cases).length, qualification.referenceCaseCount);
     assert.equal(createHash("sha256").update(JSON.stringify(reference.cases)).digest("hex"), qualification.referenceCasesSha256);
   }

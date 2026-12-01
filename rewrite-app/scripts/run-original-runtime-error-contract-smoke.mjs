@@ -2,11 +2,11 @@ import { spawn } from "node:child_process";
 
 for (const [variant, extra] of [
   ["native", {}],
-  ["lazy-load-fallback", {UI_SMOKE_RUNTIME_DIALOG_FAILURE:"true"}]
+  ["eager-dialog-with-late-scripts-blocked", {UI_SMOKE_RUNTIME_DIALOG_FAILURE:"true"}]
 ]) {
   const code = await new Promise((done, reject) => {
-    const child = spawn(process.execPath, ["scripts/smoke-original-runtime-error.mjs"], {
-      stdio:"inherit", env:{...process.env, UI_SMOKE_RUNTIME_CONTRACT:"true", ...extra}
+    const child = spawn(process.execPath, ["scripts/smoke-native-runtime-error-contract.mjs"], {
+      stdio:"inherit", env:{...process.env, ...extra}
     });
     child.once("error", reject); child.once("close", done);
   });
