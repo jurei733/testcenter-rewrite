@@ -83,6 +83,7 @@ interface PausedTimerDisplay {
   providedIn: 'root'
 })
 export class TestControllerService {
+  readonly simplePlayerPages = new WeakMap<Unit, string>();
   private readonly nativeHttp=inject(NativeHttpClient);
   private readonly nativeTestId=inject(NATIVE_RUN_TEST_ID);
   private readonly pausedTimerKey=`testcenter:native-paused-timer:${this.nativeTestId}`;
@@ -445,8 +446,8 @@ export class TestControllerService {
         unit.state.PRESENTATION_PROGRESS = value;
       }
 
-      if (stateKey === 'CURRENT_PAGE_ID' || stateKey === 'CURRENT_PAGE_NR') {
-        unit.state[stateKey] = value;
+      if (stateKey === 'CURRENT_PAGE_ID') {
+        unit.state.CURRENT_PAGE_ID = value;
       }
     };
 

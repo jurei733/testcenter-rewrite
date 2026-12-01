@@ -87,25 +87,53 @@ test('native pagehide preserves only the current saving Test polling disconnect 
   assert.deepEqual(events, ['notify', 'retire']);
 });
 
-test('native Player startup restores the reported page or the saved legacy index when enabled', () => {
+test('only the current verified Simple Player receives its authored page when restoration is enabled', () => {
   const fromHost = memberFrom('test-controller/components/unithost/unithost.component.ts', 'UnithostComponent');
-  const code = ts.transpileModule('class Host { ' + fromHost('getPlayerConfig').getText() + ' }',
+  const methods = ['simplePageId', 'getPlayerConfig', 'handleStateChangedNotification'].map(name => fromHost(name).getText());
+  const code = ts.transpileModule('class Host { ' + methods.join('\n') + ' }',
     { compilerOptions: {target: ts.ScriptTarget.ES2022} }).outputText;
-  const getPlayerConfig = new Function('window', 'isVeronaNavigationTarget', code +
-    '\nreturn Host.prototype.getPlayerConfig;')({location: {origin: 'http://127.0.0.1'}}, () => true);
-  const startPage = (state, restore = 'ON') => getPlayerConfig.call({
-    tcs: {currentUnit: {state}, booklet: {config: {restore_current_page_on_return: restore}}},
-    mds: {getAuthData: () => ({groupToken: 'owned'})},
-    bs: {backendUrl: '/'}
-  }, {targets: {}}).startPage;
-  assert.equal(startPage({CURRENT_PAGE_NR: 'authored-page', CURRENT_PAGE_ID: '0'}), 'authored-page');
-  assert.equal(startPage({CURRENT_PAGE_NR: '0', CURRENT_PAGE_ID: '3'}), '0');
-  assert.equal(startPage({CURRENT_PAGE_ID: '7'}), '7');
+  const Host = new Function('window', 'isVeronaNavigationTarget', code +
+    '\nreturn Host;')({location: {origin: 'http://127.0.0.1'}}, () => true);
+  const simple = {restoresAuthoredPageIds: true};
+  const ordinary = {restoresAuthoredPageIds: false};
+  const stale = {restoresAuthoredPageIds: true};
+  const unit = {sequenceId: 1, state: {}};
+  const other = {sequenceId: 2, state: {}};
+  const simplePlayerPages = new WeakMap();
+  const host = Object.assign(new Host(), {
+    playerLease: simple,
+    tcs: {currentUnit: unit, unitAliasMap: {owned: 1, other: 2}, getUnit: index => index === 1 ? unit : other,
+      simplePlayerPages, AddToUnitStateBuffer: () => {}, booklet: {config: {restore_current_page_on_return: 'ON'}}},
+    mds: {getAuthData: () => ({groupToken: 'owned'})}, bs: {backendUrl: '/'},
+    pageService: {updateValidPages: () => {}, currentPageIndex: 1, pages: [{id: '1'}, {id: '2'}]}
+  });
+  const startPage = (state, requested = host.playerLease) => {
+    unit.state = state;
+    return host.getPlayerConfig({targets: {}}, requested).startPage;
+  };
+  assert.equal(startPage({CURRENT_PAGE_NR: '2', CURRENT_PAGE_ID: '0'}), '2');
+  assert.equal(startPage({CURRENT_PAGE_ID: '1'}), '2');
+  assert.equal(startPage({CURRENT_PAGE_ID: '0'}), '1');
   assert.equal(startPage({CURRENT_PAGE_ID: '-1'}), undefined);
   assert.equal(startPage({CURRENT_PAGE_NR: 'undefined', CURRENT_PAGE_ID: '-1'}), undefined);
   assert.equal(startPage({CURRENT_PAGE_NR: 'null', CURRENT_PAGE_ID: '-1'}), undefined);
-  assert.equal(startPage({CURRENT_PAGE_NR: 'authored-page', CURRENT_PAGE_ID: '0'}, 'OFF'), undefined);
-  assert.equal(startPage({CURRENT_PAGE_ID: '7'}, 'OFF'), undefined);
+  assert.equal(startPage({}), undefined);
+  host.handleStateChangedNotification({sessionId: 'owned', playerState: {currentPage: '3'}}, stale);
+  host.handleStateChangedNotification({sessionId: 'other', playerState: {currentPage: '3'}}, simple);
+  assert.equal(simplePlayerPages.has(unit), false);
+  assert.equal(simplePlayerPages.has(other), false);
+  host.handleStateChangedNotification({sessionId: 'owned', playerState: {currentPage: '3'}}, simple);
+  assert.equal(startPage({CURRENT_PAGE_NR: '2', CURRENT_PAGE_ID: '0'}), '3');
+  assert.equal(startPage({CURRENT_PAGE_NR: '2', CURRENT_PAGE_ID: '0'}, stale), '0');
+  host.playerLease = ordinary;
+  host.handleStateChangedNotification({sessionId: 'owned', playerState: {currentPage: '4'}}, ordinary);
+  assert.equal(simplePlayerPages.get(unit), '3');
+  assert.equal(startPage({CURRENT_PAGE_NR: 'page-2', CURRENT_PAGE_ID: '1'}), '1');
+  assert.equal(startPage({CURRENT_PAGE_ID: '-1'}), '-1');
+  host.tcs.booklet.config.restore_current_page_on_return = 'OFF';
+  assert.equal(startPage({CURRENT_PAGE_ID: '1'}), undefined);
+  host.playerLease = simple;
+  assert.equal(startPage({CURRENT_PAGE_NR: '2', CURRENT_PAGE_ID: '1'}), undefined);
 });
 
 test('only the exact Lottie 1.2.2 release resolves the download URL inside the opaque Player',async()=>{
@@ -133,10 +161,12 @@ test('only the exact EVA 1.0.0 release announces its declared Verona API version
   assert.equal(await prepareNativePlayerHtml(alternate), alternate);
 });
 test('only the exact Simple 1.0.1 release restores native stored answers and the authored page', async () => {
-  const {prepareNativePlayerHtml} = load('native-player-html.ts');
+  const {prepareNativePlayerDocument, prepareNativePlayerHtml} = load('native-player-html.ts');
   const filename = resolve(app, 'test-fixtures/original-testcenter/players/verona-simple-player-1.0.1.html.br.base64');
   const published = brotliDecompressSync(Buffer.from(readFileSync(filename, 'utf8'), 'base64')).toString('utf8');
-  const prepared = await prepareNativePlayerHtml(published);
+  const {html: prepared, restoresAuthoredPageIds} = await prepareNativePlayerDocument(published);
+  assert.equal(restoresAuthoredPageIds, true);
+  assert.equal(await prepareNativePlayerHtml(published), prepared);
   assert.notEqual(prepared, published);
   const marker = 'selectDataPartFromUnitState = ';
   const start = prepared.indexOf(marker) + marker.length;
@@ -158,6 +188,18 @@ test('only the exact Simple 1.0.1 release restores native stored answers and the
   assert.deepEqual(pageValues, ['2', '3', undefined]);
   const nonPinned = published + '<!-- local edition -->';
   assert.equal(await prepareNativePlayerHtml(nonPinned), nonPinned);
+  assert.deepEqual(await prepareNativePlayerDocument(nonPinned), {html: nonPinned, restoresAuthoredPageIds: false});
+});
+
+test('the official Simple 4 and 5 bytes opt the native lease into authored page IDs', async () => {
+  const {prepareNativePlayerDocument} = load('native-player-html.ts');
+  for (const version of ['4.0.0', '5.2.0']) {
+    const filename = resolve(app, 'test-fixtures/original-testcenter/players/verona-simple-player-' + version + '.html.br.base64');
+    const html = brotliDecompressSync(Buffer.from(readFileSync(filename, 'utf8'), 'base64')).toString('utf8');
+    assert.deepEqual(await prepareNativePlayerDocument(html), {html, restoresAuthoredPageIds: true});
+    const altered = html + '<!-- local edition -->';
+    assert.deepEqual(await prepareNativePlayerDocument(altered), {html: altered, restoresAuthoredPageIds: false});
+  }
 });
 test('destroying the actual owned injector retires only its Router adapter and preserves global navigation',async()=>{
  const core=await import(pathToFileURL(require.resolve('@angular/core')).href),{nativeOwnedRouter}=load('native-owned-router.ts');

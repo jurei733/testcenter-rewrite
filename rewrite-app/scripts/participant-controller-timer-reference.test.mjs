@@ -155,7 +155,7 @@ function extractNativeMethods(file, className, names) {
 
 const nativeTimerSource = `
 export const load = ({firstValueFrom, concat, defer, EMPTY, timer, createTicker, performance, AppError, sessionStorage,
-  MaxTimerEvent, concatMap, expand, filter, ignoreElements, take, takeUntil, tap, UnitNavigationTarget, prepareNativePlayerHtml,
+  MaxTimerEvent, concatMap, expand, filter, ignoreElements, take, takeUntil, tap, UnitNavigationTarget, prepareNativePlayerDocument,
   from, of, map, last, lastValueFrom, takeWhile, PRIMARY_OUTLET, BehaviorSubject,
   parseVeronaIncomingNotification, resolveVeronaNavigationRequest, TestletLockTypes, isTestlet}) => {
  class TimerData {
@@ -209,7 +209,8 @@ async function nativeExpiryFixture(replies, {remainingMilliseconds=1000, savedDi
   concatMap, expand, filter, ignoreElements, take, takeUntil, tap,
   from, of, map, last, lastValueFrom, takeWhile, PRIMARY_OUTLET:'primary', BehaviorSubject,
   parseVeronaIncomingNotification, resolveVeronaNavigationRequest,
-  UnitNavigationTarget: {PAUSE:pauseTarget, NEXT:'next'}, prepareNativePlayerHtml,
+  UnitNavigationTarget: {PAUSE:pauseTarget, NEXT:'next'},
+  prepareNativePlayerDocument: async html => ({html: await prepareNativePlayerHtml(html), restoresAuthoredPageIds: false}),
   TestletLockTypes: ['show', 'time', 'code', 'afterLeave'], isTestlet: value => 'children' in value,
   sessionStorage: {getItem: key => savedTimers.get(key), setItem: (key, value) => savedTimers.set(key,value), removeItem: key => savedTimers.delete(key)},
  });

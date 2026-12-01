@@ -4,6 +4,7 @@ export interface NativePlayerLease {
  readonly frame:HTMLIFrameElement;
  readonly current:()=>boolean;
  readonly signal:AbortSignal;
+ readonly restoresAuthoredPageIds:boolean;
  state:'waiting'|'preparing'|'active'|'retired';
 }
 const types=new Set(['vopReadyNotification','vopStateChangedNotification','vopUnitNavigationRequestedNotification','vopWindowFocusChangedNotification','vopRuntimeErrorNotification']);
@@ -16,8 +17,8 @@ export class NativePlayerChannel {
  private releaseRunFrame?:()=>void;
  private readonly retire=()=>this.clear();
  constructor(private readonly scope:AbortSignal,private readonly current:()=>boolean){scope.addEventListener('abort',this.retire,{once:true});}
- bind(frame:HTMLIFrameElement,alias:string,current:()=>boolean):NativePlayerLease{
-  this.clear();const lifetime=new AbortController();const lease:NativePlayerLease={nonce:crypto.randomUUID(),alias,frame,current,signal:lifetime.signal,state:'waiting'};this.lifetimes.set(lease,lifetime);
+ bind(frame:HTMLIFrameElement,alias:string,current:()=>boolean,restoresAuthoredPageIds=false):NativePlayerLease{
+  this.clear();const lifetime=new AbortController();const lease:NativePlayerLease={nonce:crypto.randomUUID(),alias,frame,current,signal:lifetime.signal,restoresAuthoredPageIds,state:'waiting'};this.lifetimes.set(lease,lifetime);
   if(this.scope.aborted||!this.current()){lease.state='retired';frame.remove();lifetime.abort();return lease;}
   this.lease=lease;
   if(this.runHolds)this.releaseRunFrame=this.hold();
