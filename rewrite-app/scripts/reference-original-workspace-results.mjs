@@ -39,6 +39,10 @@ let exactComparisons=0,responsiveResultsComparisons=0,mobileTestsHeaderCompariso
 const decoder=await chromium.launch({headless:true});
 try {
  const page=await decoder.newPage();
+ const replayUrl='http://127.0.0.1/results-pixel-replay';
+ await page.route(replayUrl,route=>route.fulfill({contentType:'text/html',body:'<!doctype html>'}));
+ await page.goto(replayUrl);
+ assert.equal(await page.evaluate(()=>globalThis.isSecureContext && !!crypto.subtle),true);
  for (const row of visual.results) {
   const {key,sourceGeometry,rewriteGeometry}=row;
   assert.equal(row.candidate,visual.manifest.appCommit,key);
