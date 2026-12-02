@@ -324,7 +324,7 @@ try{
     }
   }
   await page.setViewportSize({width:1280,height:844});
-  await checkAccountDetails([]);
+  await checkAccountDetails(systemRights);
   const currentSessionPath="/api/v1/admin/auth/current-session";
   const restoredSession=await fetch(base+currentSessionPath,{headers:{authorization:`Bearer ${browserToken}`}});
   assert.equal(restoredSession.status,200);
