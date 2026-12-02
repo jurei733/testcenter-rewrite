@@ -197,9 +197,27 @@ test('only the exact Simple 1.0.1 release restores native stored answers and the
   assert.deepEqual(await prepareNativePlayerDocument(nonPinned), {html: nonPinned, restoresAuthoredPageIds: false});
 });
 
+test('only the exact native Simple 2.1.0 release receives structured Verona 3 answers', async () => {
+  const {prepareNativePlayerDocument, prepareNativePlayerHtml} = load('native-player-html.ts');
+  const filename = resolve(app, 'test-fixtures/original-testcenter/players/verona-simple-player-2.1.0.html.br.base64');
+  const published = brotliDecompressSync(Buffer.from(readFileSync(filename, 'utf8'), 'base64')).toString('utf8');
+  const {html, restoresAuthoredPageIds} = await prepareNativePlayerDocument(published);
+  assert.equal(restoresAuthoredPageIds, true);
+  assert.equal(await prepareNativePlayerHtml(published), published);
+  const marker = 'selectDataPartFromUnitState = ';
+  const start = html.indexOf(marker) + marker.length;
+  const end = html.indexOf('elementIsRequired =', start);
+  assert.ok(start >= marker.length && end > start);
+  const selectPart = new Function('return (' + html.slice(start, end).trim() + ');')();
+  const answers = {text: 'owned answer'};
+  assert.deepEqual(selectPart({dataParts: {all: JSON.stringify({answers})}}, 'answers'), answers);
+  assert.deepEqual(selectPart({dataParts: {all: {answers}}}, 'answers'), answers);
+  assert.deepEqual(selectPart({dataParts: {all: 'invalid'}}, 'answers'), {});
+});
+
 test('only the exact native Simple releases fall back when a saved authored page is missing', async () => {
   const {prepareNativePlayerDocument, prepareNativePlayerHtml} = load('native-player-html.ts');
-  for (const version of ['1.0.1', '4.0.0', '5.2.0']) {
+  for (const version of ['1.0.1', '2.1.0', '4.0.0', '5.2.0']) {
     const filename = resolve(app, 'test-fixtures/original-testcenter/players/verona-simple-player-' + version + '.html.br.base64');
     const html = brotliDecompressSync(Buffer.from(readFileSync(filename, 'utf8'), 'base64')).toString('utf8');
     const prepared = await prepareNativePlayerDocument(html);
