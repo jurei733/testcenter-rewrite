@@ -419,6 +419,39 @@ async function checkNativeWorkspaceFiles(server, artifacts) {
     finally {await readContext.close();}
   }
  }
+ const longTitleKey='native-files-long-title',longTitle='V04 Prüfmaterial mit langem Titel Nachweis 1280';
+ await api('/api/v1/tenants/demo-tenant/workspaces',{workspaceKey:longTitleKey,displayName:longTitle},'POST',201);
+ const longTitleWriter=await createOperator(longTitleKey,'writer-'+longTitleKey,'read_write');
+ for (const [width,height] of [[1280,900],[390,844]]) {
+  const context=await browser.newContext({viewport:{width,height},locale:'de-DE'});
+  try {
+   const {page:titlePage}=await signIn(context,longTitle,longTitleWriter);
+   const toolbar=titlePage.locator('#originalWorkspaceFileHeader');
+   await toolbar.getByRole('heading',{name:`Verwaltung "${longTitle}" (RW)`}).waitFor();
+   const layout=await toolbar.evaluate(async header=>{
+    const logo=header.querySelector('img');
+    const account=header.querySelector('[data-cy="account-button"]');
+    await Promise.all([document.fonts.ready,logo.decode()]);
+    await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    const range=document.createRange();range.selectNodeContents(header.querySelector('h1'));
+    const lines=[...range.getClientRects()];
+    const pointerReaches=element=>{
+     const {x,y,width,height}=element.getBoundingClientRect();
+     return element.contains(document.elementFromPoint(x+width/2,y+height/2));
+    };
+    const {right:accountRight}=account.getBoundingClientRect();
+    const {left:logoLeft}=logo.getBoundingClientRect();
+    return {documentWidth:document.documentElement.scrollWidth,lineCount:lines.length,
+     fitsBetweenControls:lines.every(line=>line.left>=accountRight && line.right<=logoLeft),
+     accountReachable:pointerReaches(account),logoReachable:pointerReaches(logo)};
+   });
+   const {lineCount,...reachableLayout}=layout;
+   assert.ok(width===1280 ? lineCount===1 : lineCount>1, `Unexpected title line count at ${width}px: ${lineCount}`);
+   assert.deepEqual(reachableLayout,{documentWidth:width,fitsBetweenControls:true,accountReachable:true,logoReachable:true});
+   await titlePage.screenshot({path:join(artifacts,'long-title-'+width+'.png')});
+   console.log('native_workspace_files_long_title='+width+':passed');
+  } finally {await context.close();}
+ }
  // The native route's cold component must fail closed if its exact bundle is
  // unavailable. A fresh document and the genuine Starter card retry the route.
  const browserRoot=join(frontendRoot,'dist/apps/web/browser'),candidates=[];
