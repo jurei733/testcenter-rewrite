@@ -45,3 +45,39 @@ export async function prepareMixedStarterReference(base, loginName) {
     }
   }
 }
+
+export function measureStarterHorizontalLayout(starter) {
+  return starter.evaluate(element => {
+    const active = '.intro, .cards, mat-card, mat-card-header, .intro img, tc-alert, button';
+    const measures = [...element.querySelectorAll(active)].map(node => {
+      const {left, right, top, width, height} = node.getBoundingClientRect();
+      return {tag: node.tagName, left, right, top, width, height,
+        clientWidth: node.clientWidth, scrollWidth: node.scrollWidth};
+    }).filter(node => node.width > 0 && node.height > 0);
+    return {
+      viewportWidth: innerWidth,
+      pageWidth: document.documentElement.scrollWidth,
+      text: [...element.querySelectorAll('.intro, .cards, tc-alert, .button-box')]
+        .map(node => node.innerText).join(' ').replace(/\s+/gu, ' ').trim(),
+      measures,
+    };
+  });
+}
+
+export function qualifyStarterViewport(comparison, source, rewrite) {
+  if (comparison.differingPixels === 0) return {mode: 'exact'};
+  const outsideViewport = (node, width) => node.left < -0.5 || node.right > width + 0.5;
+  assert.equal(rewrite.viewportWidth, source.viewportWidth);
+  assert.ok(source.viewportWidth < 684 &&
+    source.measures.some(node => outsideViewport(node, source.viewportWidth)),
+    'Starter pixels may differ only where the Original clips content on a narrow viewport.');
+  assert.equal(rewrite.pageWidth, rewrite.viewportWidth, 'The narrow Starter must not scroll horizontally.');
+  assert.equal(rewrite.text, source.text, 'The responsive layout must retain every Starter label and control.');
+  for (const node of rewrite.measures) {
+    assert.ok(!outsideViewport(node, rewrite.viewportWidth) && node.scrollWidth <= node.clientWidth + 1,
+      'The responsive Starter must fit each visible control and text region: ' + JSON.stringify(node));
+  }
+  const contentTop = Math.floor(Math.min(...source.measures.map(node => node.top), ...rewrite.measures.map(node => node.top)));
+  assert.ok(comparison.bounds.top >= Math.max(0, contentTop), 'The responsive change must not alter the header.');
+  return {mode: 'responsive', source, rewrite};
+}

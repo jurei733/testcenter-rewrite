@@ -5,7 +5,25 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { verifyOriginalBuild, verifyOriginalDirectorySource, originalDirectoryReference, verifyOriginalAdministrationSource, verifyOriginalSettingsSource, verifyOriginalAssetDeletionSource, verifyOriginalSettingsPatchSource, originalBrowserSource, originalReferenceTasks, originalCaptureEnvironment } from "./original-browser-reference.mjs";
+import { qualifyStarterViewport } from "./native-starter-reference-fixture.mjs";
 const digest = text => createHash("sha256").update(text).digest("hex");
+
+test("Starter accepts only readable narrow layouts when the Source clips its controls", () => {
+  const clipped = {left: -147, right: 537, top: 104, clientWidth: 684, scrollWidth: 684};
+  const fitted = {left: 16, right: 374, top: 104, clientWidth: 358, scrollWidth: 358};
+  const layout = node => ({viewportWidth: 390, pageWidth: 390, text: "Alpha Booklet Starten", measures: [node]});
+  const source = layout(clipped);
+  const candidate = layout(fitted);
+  const difference = {differingPixels: 10, bounds: {top: 110}};
+  assert.equal(qualifyStarterViewport(difference, source, candidate).mode, "responsive");
+  assert.equal(qualifyStarterViewport({differingPixels: 0}).mode, "exact");
+  assert.throws(() => qualifyStarterViewport(difference, candidate, candidate), /Original clips/);
+  assert.throws(() => qualifyStarterViewport(difference, source, layout(clipped)), /fit each visible control/);
+  assert.throws(() => qualifyStarterViewport(difference, source, layout({...fitted, scrollWidth: 400})), /fit each visible control/);
+  assert.throws(() => qualifyStarterViewport(difference, source, {...candidate, pageWidth: 410}), /scroll horizontally/);
+  assert.throws(() => qualifyStarterViewport(difference, source, {...candidate, text: "Alpha Booklet"}), /retain every Starter label/);
+  assert.throws(() => qualifyStarterViewport({...difference, bounds: {top: 20}}, source, candidate), /alter the header/);
+});
 for (const change of ['none', 'revision', 'bytes', 'excerpt', 'missing-excerpt', 'path', 'missing-file']) test(`directory Source provenance rejects substituted tables or DTOs: ${change}`, async t => {
   const root = await mkdtemp(join(tmpdir(), 'original-directory-policy-'));
   t.after(() => rm(root, {recursive: true, force: true}));

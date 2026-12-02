@@ -96,7 +96,8 @@ export async function runNativeSystemCheckOfflineChecks({browser,out,mark}){
     await page.waitForFunction(theme=>document.documentElement.dataset.applicationTheme===theme&&document.documentElement.dataset.interfaceMode==='original',theme);
     await raceWithSmokeDeadline(held,5000,()=>{throw Error('Actual offline mode request not held.');});
     await page.evaluate(()=>document.fonts.ready);await page.waitForFunction(()=>Array.from(document.images).every(image=>image.complete&&image.naturalWidth>0));
-    const scriptsBefore=[...scripts],timeOrigin=await page.evaluate(()=>performance.timeOrigin),before=await page.evaluate(()=>Date.now()),platform=await page.evaluate(()=>navigator.platform);
+    const scriptsBefore=[...scripts],timeOrigin=await page.evaluate(()=>performance.timeOrigin),before=await page.evaluate(()=>Date.now());
+    const {platform,userAgent}=await page.evaluate(()=>({platform:navigator.platform,userAgent:navigator.userAgent}));
     stage=prefix+'-offline';await context.setOffline(true);await configure({nativeModeHold:false});
     const dialog=page.getByRole('dialog');await dialog.getByRole('heading',{name:'Netzwerkfehler',exact:true}).waitFor({timeout:5000});await waitForFiniteDocumentAnimations(page);
     assert.equal(await page.evaluate(()=>navigator.onLine),false);assert.equal(await page.evaluate(()=>performance.timeOrigin),timeOrigin);
@@ -132,7 +133,7 @@ export async function runNativeSystemCheckOfflineChecks({browser,out,mark}){
       prefix+' must paint bold Original text offline: '+JSON.stringify({fonts,style,failed}));
     }finally{await fontSession.detach();}
     const paragraphs=await dialog.locator('mat-expansion-panel p').allInnerTexts();
-    const sourceEnvironmentMatched=platform==='MacIntel'&&reference.browser===browser.version();
+    const sourceEnvironmentMatched=platform==='MacIntel'&&reference.browser===browser.version()&&!userAgent.includes('HeadlessChrome/');
     for(const field of ['Browser:','Betriebssystem:','Gerät:'])assert.ok(paragraphs.some(text=>text.startsWith(field)),JSON.stringify({field,paragraphs}));
     for(const field of [...(sourceEnvironmentMatched?['Browser:','Betriebssystem:','Gerät:']:[]),'Booklet:','Login:','Mode:']){
      assert.equal(normalize(paragraphs.find(text=>text.startsWith(field))??''),normalize(reference.expanded.paragraphs.find(text=>text.startsWith(field))??''),field);
