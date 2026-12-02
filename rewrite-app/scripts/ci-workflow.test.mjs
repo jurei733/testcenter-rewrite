@@ -786,7 +786,7 @@ for (const item of [...baseline.commands, ...baseline.additional]) test(`the com
     // Keep the immutable baseline's complete development build. Only relocate
     // its output so type checking cannot overwrite a production browser input.
     const isolatedDevelopmentBuild = leaf === 'ng build rewrite-app-web --configuration development' &&
-      leaves.includes(leaf + ' --output-path dist/typecheck-development');
+      leaves.includes('architect rewrite-app-web:build:development --output-path dist/typecheck-development');
     const nativeBrowserGate = nativeBrowserReplacements.get(leaf)?.every(replacement => leaves.includes(replacement));
     assert.ok(leaves.includes(leaf) || retainedPrelude || attachedPrelude || expandedFiles || isolatedDevelopmentBuild || nativeBrowserGate, `Lost qualification: ${leaf}`);
   }
@@ -796,7 +796,7 @@ test('local type checking emits no frontend and CI retains the full isolated dev
   assert.equal(scripts['typecheck:web'], 'ngc -p apps/web/tsconfig.app.json --noEmit');
   const core = baseline.commands.find(item=>item.check==='typecheck').leaves[0];
   assert.equal(scripts['typecheck:core'], core);
-  assert.equal(scripts['typecheck:ci'], 'npm run typecheck:core && ng build rewrite-app-web --configuration development --output-path dist/typecheck-development');
+  assert.equal(scripts['typecheck:ci'], 'npm run typecheck:core && architect rewrite-app-web:build:development --output-path dist/typecheck-development');
   assert.ok(workflow.jobs.typecheck.steps.some(step=>step.run==='npm run typecheck:ci'));
   assert.ok(scripts['test:ci-policy'].split(/\s+/).includes('scripts/angular-typecheck.test.mjs'));
   const config=JSON.parse(read('../apps/web/tsconfig.json'));
@@ -805,7 +805,8 @@ test('local type checking emits no frontend and CI retains the full isolated dev
   const angular=JSON.parse(read('../angular.json')).projects['rewrite-app-web'].architect.build;
   assert.equal(angular.options.tsConfig,'apps/web/tsconfig.app.json');
   assert.equal(angular.defaultConfiguration,'production');
-  assert.equal(scripts['build:web'],'ng build rewrite-app-web');
+  assert.equal(angular.builder,'@angular/build:application');
+  assert.equal(scripts['build:web'],'architect rewrite-app-web:build');
   assert.ok(scripts.build.split(' && ').includes('npm run build:web'));
 });
 test("coverage may add explicit tests but cannot remove files or change test-runner flags", () => {

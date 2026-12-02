@@ -12,8 +12,8 @@ import {readNativeSmokeResponse} from './native-monitor-smoke-io.mjs';
 const root = await mkdtemp(join(tmpdir(), 'testcenter-verona-development-'));
 const devOutput = join(root, 'dist/apps/web');
 const sha256 = value => createHash('sha256').update(value).digest('hex');
-const build = spawn(process.execPath, [resolve('node_modules/@angular/cli/bin/ng.js'),
-  'build', 'rewrite-app-web', '--configuration', 'development', '--output-path', devOutput], {stdio: 'inherit'});
+const build = spawn(process.execPath, [resolve('node_modules/@angular-devkit/architect-cli/bin/cli.js'),
+  'rewrite-app-web:build:development', '--output-path', devOutput], {stdio: 'inherit'});
 await new Promise((done, reject) => {
   build.once('error', reject);
   build.once('exit', (code, signal) => {

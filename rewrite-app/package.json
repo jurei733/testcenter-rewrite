@@ -15,7 +15,7 @@
     "provision:xml-schemas": "npm run build:core && npm run provision:xml-schemas:built",
     "provision:xml-schemas:built": "node ./scripts/provision-xml-schemas.mjs",
     "build:core": "tsc -b packages/domain packages/contracts packages/application packages/memory-store packages/file-store packages/sqlite-store packages/postgres-store apps/api",
-    "build:web": "ng build rewrite-app-web",
+    "build:web": "architect rewrite-app-web:build",
     "ci": "npm run typecheck && npm run test:unit && npm run build && npm run test:compatibility:built && npm run test:integration && npm run smoke:startup:sqlite && FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/preflight-ci.sqlite npm run db:migrate:sqlite:built && FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/preflight-ci.sqlite RUNTIME_PREFLIGHT_REQUIRE_BUILD_METADATA=false npm run preflight:runtime:built && npm run smoke:shutdown:sqlite && npm run smoke:ui && npm run smoke:ui:operator-auth && npm run smoke:local-demo",
     "ci:static": "npm run typecheck && npm run test:unit && npm run build && FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/preflight-ci-static.sqlite npm run db:migrate:sqlite:built && FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/preflight-ci-static.sqlite RUNTIME_PREFLIGHT_REQUIRE_BUILD_METADATA=false npm run preflight:runtime:built",
     "ci:storage": "npm run test:integration && npm run smoke:startup:file && npm run smoke:shutdown:file && npm run smoke:startup:sqlite && npm run smoke:shutdown:sqlite",
@@ -300,7 +300,7 @@
     "test:browser-capture:built": "node --test --test-concurrency=1 scripts/stable-viewport-capture.test.mjs scripts/original-sample-diagnostics.test.mjs scripts/finite-animation-ready.test.mjs scripts/exit-completeness-diagnostics.test.mjs scripts/ci-browser-material-capture.test.mjs scripts/starter-scroll-ready.test.mjs",
     "typecheck:core": "tsc -b --pretty packages/domain packages/contracts packages/application packages/memory-store packages/file-store packages/sqlite-store packages/postgres-store apps/api",
     "typecheck:web": "ngc -p apps/web/tsconfig.app.json --noEmit",
-    "typecheck:ci": "npm run typecheck:core && ng build rewrite-app-web --configuration development --output-path dist/typecheck-development",
+    "typecheck:ci": "npm run typecheck:core && architect rewrite-app-web:build:development --output-path dist/typecheck-development",
     "smoke:ui:original-session:built": "node ./scripts/smoke-original-session.mjs",
     "smoke:ui:original-session": "npm run build && npm run smoke:ui:original-session:built",
     "smoke:ui:native-participant:built": "npm run test:native-background-browser && node scripts/run-native-participant-smoke.mjs",
@@ -317,7 +317,7 @@
   "devDependencies": {
     "@angular/build": "21.2.26",
     "@angular/cdk": "20.2.14",
-    "@angular/cli": "21.2.28",
+    "@angular-devkit/architect-cli": "0.2102.26",
     "@angular/common": "21.2.25",
     "@angular/compiler": "21.2.25",
     "@angular/compiler-cli": "21.2.25",
@@ -336,6 +336,7 @@
     "playwright": "^1.54.1",
     "rxjs": "^7.8.2",
     "typescript": "^5.8.3",
+    "ws": "8.23.0",
     "yaml": "2.9.1"
   },
   "dependencies": {
@@ -347,10 +348,10 @@
     "ua-parser-js": "1.0.41"
   },
   "overrides": {
-    "@modelcontextprotocol/sdk": "1.32.0",
     "vite": "7.3.7",
     "glob": "14.0.7",
     "minimatch": "11.0.10",
+    "terser": "5.51.4",
     "@angular/build": {
       "undici": "7.30.1"
     }
