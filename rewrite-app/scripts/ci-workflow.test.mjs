@@ -703,7 +703,33 @@ function extendsExplicitTestFiles(previous, current) {
   const before = files(previous), after = files(current);
   return Boolean(before && after && before.every(path => after.includes(path)));
 }
+const fullNativeBrowserCoverage = [
+  'node ./scripts/smoke-native-browser-warning.mjs',
+  'node ./scripts/smoke-native-offline-shell.mjs',
+  'node scripts/smoke-native-run-bug-report.mjs',
+  'node scripts/smoke-native-system-check.mjs',
+  'node ./scripts/smoke-native-operator-auth.mjs',
+  'node scripts/smoke-original-administration.mjs',
+  'node scripts/smoke-original-workspace-files.mjs',
+  'node scripts/smoke-original-system-check-reports.mjs',
+  'node scripts/smoke-original-workspace-results.mjs',
+  'node ./scripts/smoke-native-content.mjs',
+  'node ./scripts/smoke-native-attachment-manager.mjs',
+  'node ./scripts/smoke-native-participant-entry.mjs',
+  'UI_SMOKE_ADMIN_PROOF_OF_WORK=true node scripts/smoke-original-admin-login.mjs',
+  'node ./scripts/smoke-original-session.mjs',
+  'node ./scripts/smoke-verona-development.mjs --built',
+  'node ./scripts/smoke-participant-navigation-completeness.mjs',
+  'node --test scripts/native-background-indexeddb.test.mjs',
+  'node scripts/run-native-participant-smoke.mjs',
+  'node ./scripts/smoke-native-participant-monitor-live.mjs',
+  'node ./scripts/smoke-native-monitor-detail-review.mjs',
+];
 const nativeBrowserReplacements = new Map([
+  ['FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke.sqlite node ./scripts/smoke-ui.mjs',
+    fullNativeBrowserCoverage],
+  ['UI_SMOKE_STOP_AFTER_STEP=participant-verona-player FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-verona-player.sqlite node ./scripts/smoke-ui.mjs',
+    ['node ./scripts/smoke-verona-development.mjs --built', 'node ./scripts/smoke-participant-navigation-completeness.mjs']],
   ["UI_SMOKE_STOP_AFTER_STEP=study-monitor-participant-detail-review-response FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-participant-detail-review.sqlite node ./scripts/smoke-ui.mjs",
     ["node ./scripts/smoke-native-monitor-detail-review.mjs --participant-detail"]],
   ["FIRST_SLICE_OPERATOR_AUTH_REQUIRED=true FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-auth.sqlite node ./scripts/smoke-ui.mjs",
@@ -774,6 +800,12 @@ const nativeBrowserReplacements = new Map([
   ["UI_SMOKE_STOP_AFTER_STEP=participant-entry-second-code FIRST_SLICE_PROOF_OF_WORK_SCOPES='admin,participant,second_code' FIRST_SLICE_PROOF_OF_WORK_SECRET='ui-smoke-proof-of-work-secret-1234567890' FIRST_SLICE_PROOF_OF_WORK_MAX_NUMBER=128 FIRST_SLICE_PROOF_OF_WORK_TTL_MS=120000 FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-proof-of-work.sqlite node ./scripts/smoke-ui.mjs",
     ['UI_SMOKE_ADMIN_PROOF_OF_WORK=true node scripts/smoke-original-admin-login.mjs', 'node ./scripts/smoke-original-session.mjs']]
 ]);
+test('the full SQLite browser gate runs the native journeys on the production build', () => {
+  const row = workflow.jobs['verify-long-ui'].strategy.matrix.include.find(item => item.check === 'ui-full');
+  assert.equal(row.playwright, true);
+  assert.equal(row.command, 'npm run smoke:ui:built');
+  assert.deepEqual(expand(row.command).split(' && '), fullNativeBrowserCoverage);
+});
 for (const item of [...baseline.commands, ...baseline.additional]) test(`the complete prior ${item.check} qualification is retained`, () => {
   for (const leaf of item.leaves) {
     // Removing the first build leaves an environment-only prelude in the old

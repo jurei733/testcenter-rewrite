@@ -9,23 +9,30 @@ import {launchOwnedNativeParticipant, nativeBrowserReply, nativeFixtureXml as xm
   withOwnedNativeParticipantBrowser} from './native-participant-browser-fixture.mjs';
 import {readNativeSmokeResponse} from './native-monitor-smoke-io.mjs';
 
-const root = await mkdtemp(join(tmpdir(), 'testcenter-verona-development-'));
-const devOutput = join(root, 'dist/apps/web');
 const sha256 = value => createHash('sha256').update(value).digest('hex');
-const build = spawn(process.execPath, [resolve('node_modules/@angular-devkit/architect-cli/bin/cli.js'),
-  'rewrite-app-web:build:development', '--output-path', devOutput], {stdio: 'inherit'});
-await new Promise((done, reject) => {
-  build.once('error', reject);
-  build.once('exit', (code, signal) => {
-    if (code === 0) done();
-    else reject(Error('Development build exited ' + (signal ?? code)));
+const args = process.argv.slice(2);
+assert.ok(args.length === 0 || (args.length === 1 && args[0] === '--built'),
+  'Use --built to exercise the existing production bundle.');
+const development = args.length === 0;
+const configuration = development ? 'development' : 'production';
+let root = resolve(process.env.UI_SMOKE_FRONTEND_ROOT || '.');
+if (development) {
+  root = await mkdtemp(join(tmpdir(), 'testcenter-verona-development-'));
+  const build = spawn(process.execPath, [resolve('node_modules/@angular-devkit/architect-cli/bin/cli.js'),
+    'rewrite-app-web:build:development', '--output-path', join(root, 'dist/apps/web')], {stdio: 'inherit'});
+  await new Promise((done, reject) => {
+    build.once('error', reject);
+    build.once('exit', (code, signal) => {
+      if (code === 0) done();
+      else reject(Error('Development build exited ' + (signal ?? code)));
+    });
   });
-});
-const indexSha256 = sha256(await readFile(join(devOutput, 'browser/index.html')));
-// Load the built API and its dependencies from the workspace while serving this isolated frontend.
-await symlink(resolve('apps'), join(root, 'apps'), 'dir');
-await symlink(resolve('node_modules'), join(root, 'node_modules'), 'dir');
-process.env.UI_SMOKE_FRONTEND_ROOT = root;
+  // Load the built API and dependencies from the workspace while serving the isolated frontend.
+  await symlink(resolve('apps'), join(root, 'apps'), 'dir');
+  await symlink(resolve('node_modules'), join(root, 'node_modules'), 'dir');
+  process.env.UI_SMOKE_FRONTEND_ROOT = root;
+}
+const indexSha256 = sha256(await readFile(join(root, 'dist/apps/web/browser/index.html')));
 
 const corpusRoot = resolve('test-fixtures/original-testcenter');
 const corpus = JSON.parse(await readFile(join(corpusRoot, 'corpus.json'), 'utf8'));
@@ -132,7 +139,7 @@ async function checkLayout(page, width) {
   return geometry;
 }
 
-await withOwnedNativeParticipantBrowser({scenario: 'native-verona-development', seed,
+await withOwnedNativeParticipantBrowser({scenario: 'native-verona-' + configuration, seed,
   async run({browser, base, password, output}) {
     const cases = [];
     let passed = false;
@@ -176,7 +183,7 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-verona-development', 
           let frame = await playerReady(page, first);
           assert.equal(sha256(await (await loadedPlayer).body()), fixture.playerSha256);
           assert.equal(await page.evaluate(() => typeof globalThis.ngDevMode === 'object' && globalThis.ngDevMode !== null),
-            true, 'The browser must execute the Angular development build.');
+            development, 'The browser must execute the selected Angular build configuration.');
           const geometry = await checkLayout(page, width);
           const savedResponse = page.waitForResponse(response => {
             const request = response.request();
@@ -239,10 +246,10 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-verona-development', 
           cases.push({width, geometry, test: own.id, savedStatus: saved.status(), answer, responseType: packet.responseType,
             verifiedNativeLoginTransitions: requests.map(request => request.transition),
             storedClocks: stored.nativeClocks, sameOwnedTestAfterToolbarReloadBrowserReloadAndNavigation: true});
-          console.log('PASS native ABI Angular development lifecycle at ' + width + ' px');
+          console.log('PASS native ABI Angular ' + configuration + ' lifecycle at ' + width + ' px');
         } catch (error) {
           await page.screenshot({path: join(output, 'failed-' + width + '.png')}).catch(() => {});
-          console.error('Development browser diagnostics at ' + width + ' px:', {errors, failedRequests: await Promise.all(failedRequests)});
+          console.error('ABI browser diagnostics at ' + width + ' px:', {configuration, errors, failedRequests: await Promise.all(failedRequests)});
           throw error;
         } finally {
           await page.context().close();
@@ -251,7 +258,7 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-verona-development', 
       passed = true;
     } finally {
       await writeFile(join(output, 'result.json'), JSON.stringify({passed, browser: browser.version(), indexSha256,
-        developmentBuild: root, playerSha256: fixture.playerSha256, definitionSha256: fixture.definitionSha256, cases}, null, 2) + '\n');
+        configuration, frontendRoot: root, playerSha256: fixture.playerSha256, definitionSha256: fixture.definitionSha256, cases}, null, 2) + '\n');
     }
   }
 });
