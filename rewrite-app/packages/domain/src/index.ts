@@ -39,6 +39,28 @@ export const sourcePackageStatuses = [
   "accepted",
   "rejected"
 ] as const satisfies readonly SourcePackageStatus[];
+export type WorkspaceFileValidationReport={error?:string[];warning?:string[];info?:string[]};
+export type OriginalWorkspaceUploadReport=Record<string, WorkspaceFileValidationReport | []> | [];
+export type OriginalWorkspaceFileDeletionReport = {
+  deleted:string[]; did_not_exist:string[]; not_allowed:string[]; was_used:string[]; incorrect_path:string[]; error:string[];
+};
+export type WorkspaceArchiveUploadReport = {
+  fileName:string;
+  sha256:string;
+  importedCount:number;
+  replacedCount:number;
+  rejectedCount:number;
+  entries:Array<{
+    entryName:string;
+    fileName:string;
+    status:'imported'|'replaced'|'rejected';
+    sourcePackageId:string|null;
+    message:string;
+    errorCode?:string;
+    validationReport?:WorkspaceFileValidationReport;
+  }>;
+};
+
 export type WorkspaceFileType =
   | "Testtakers"
   | "Booklet"
@@ -386,6 +408,16 @@ export type ParticipantViewSettings = {
   };
 };
 
+export type OriginalAssetAssignmentLayers = {group:Record<string,string>;user:Record<string,string>};
+
+export type OriginalStudyMonitorMembership = Pick<ParticipantRosterEntry,
+  'groupKey' | 'groupLabel' | 'executionMode' | 'validFrom' | 'validTo' | 'validForMinutes' |
+  'bookletKeys' | 'bookletStatePresets' | 'bookletAssignments'> & {
+  /** Optional for snapshots written before booklet assignments were retained. */
+  bookletKey?: ParticipantRosterEntry['bookletKey'];
+  provenance?: 'unknown';
+};
+
 export type ParticipantRosterEntry = {
   participantRosterEntryId: string;
   tenantId: string;
@@ -397,6 +429,10 @@ export type ParticipantRosterEntry = {
   groupLabel?: string | null;
   /** Server-recorded provenance; only validated Original Testtakers XML sets this. */
   originalLoginIdentity?: true;
+  /** For native rows, undefined predates provenance and null is the older
+   * non-monitorable import marker. An ambiguous historical definition can
+   * retain its group and window without carrying forward a booklet assignment. */
+  originalStudyMonitorMembership?: 'physical' | OriginalStudyMonitorMembership | null;
   bookletKey: string | null;
   bookletKeys?: string[];
   bookletStatePresets?: Record<string, Record<string, string>>;
@@ -410,6 +446,8 @@ export type ParticipantRosterEntry = {
   viewSettings?: ParticipantViewSettings;
   /** Original application asset filenames keyed by the Testtakers slot name. */
   assetAssignments?: Record<string, string>;
+  /** Authored layers retain the group fallback hidden by a user assignment. */
+  originalAssetAssignmentLayers?: OriginalAssetAssignmentLayers;
   importedAt: string;
 };
 
@@ -445,7 +483,9 @@ export type ParticipantRosterValidationWarning = {
   message: string;
 };
 
-export type WorkspaceParticipantRosterItem = ParticipantRosterEntry & {
+export type PublicParticipantRosterEntry = Omit<ParticipantRosterEntry, "originalStudyMonitorMembership">;
+
+export type WorkspaceParticipantRosterItem = PublicParticipantRosterEntry & {
   validationWarnings: ParticipantRosterValidationWarning[];
 };
 
@@ -592,6 +632,8 @@ export type OperationalLoginMigrationCandidate = {
   customTexts: Record<string, string>;
   /** Original application asset filenames keyed by the Testtakers slot name. */
   assetAssignments?: Record<string, string>;
+  /** Authored layers retain the group fallback hidden by a user assignment. */
+  originalAssetAssignmentLayers?: OriginalAssetAssignmentLayers;
   unresolvedProfileIds: string[];
   validFrom?: string | null;
   validTo?: string | null;
@@ -1172,6 +1214,23 @@ export type ParticipantProgressDelivery = {
   deliveryId: string;
   payloadSha256: string;
   acceptedAt: string;
+  nativeStateWriteResult?: OriginalNativeStateWriteResult;
+};
+
+/** Server-owned causal evidence; client wall clocks are not write versions. */
+export type OriginalNativeWriteGuard = {
+  version: 1; revision: number; controlEpoch: number; fields: Record<string, number>;
+};
+export type OriginalNativeStateWriteBase = {
+  version: 1; revision: number; controlEpoch: number; previousDeliveryId?: string;
+  /** Later entries may follow an acknowledged remote command, without rebasing earlier entries. */
+  segments?: Array<{start: number; revision: number; controlEpoch: number}>;
+};
+export type OriginalNativeStateWriteResult = {
+  version: 1; revision: number; controlEpoch: number;
+  fieldBases: Record<string, number>; controlBase: number;
+  appliedKeys: string[]; supersededKeys: string[];
+  currentSuperseded?: boolean;
 };
 
 /** Original's first Test identity and opened/state evidence are independent of Run.updatedAt.
@@ -1185,6 +1244,39 @@ export type OriginalTestResultState = {
   /** Source tests.timestamp_server also advances on lock/open without nonempty state. */
   lastTestModifiedAt?: string | null;
   hasTestState?: boolean;
+  nativeWriteGuard?: OriginalNativeWriteGuard;
+  /** Current authenticated participant page receipt, consumed on HTTP departure. */
+  nativeConnectionPageHash?: string;
+  /** Native controller clock metadata, independent of the Original's saved-state snapshots. */
+  nativeTestletTimers?: Record<string, OriginalNativeTestletTimer>;
+  nativeTimerControl?: {
+    commandId: string;
+    paused: boolean;
+    resumeFromControllerRevision?: number;
+    resumeParkedTimer?: { unitAlias: string; timerKey: string };
+    gotoRecovery?: { unitAlias: string; minutes?: number; unitRevision: number; controllerRevision: number };
+    reopen?: { unitAlias: string; minutes: number; timerKey?: string } |
+      { unitAlias: string; minutes: null; timerKey: string };
+  };
+};
+
+export type OriginalNativeTestletTimer = TestletTimerState & {
+  /** A new identity for each running interval, including a resumed interval. */
+  exitPhase?: string;
+  reopenCommandId?: string;
+  parkedByGoto?: true;
+  /** The restored display balance for this running interval. It never grants time. */
+  displayCeilingSeconds?: number;
+  /** The running interval that the current pause captured. */
+  pausedFromExpiresAt?: string;
+  /** Acknowledged jumps that can still enter this continuously parked clock. */
+  pendingGotoEntries?: { commandId: string; unitAlias: string }[];
+  expirySuccessor?: {
+    fromUnitAlias: string;
+    unitAlias: string;
+    parkedStartedAt: string;
+    commandId: string;
+  };
 };
 
 export type TestRun = {
@@ -1408,7 +1500,7 @@ export type OpenMonitorRun = {
   loginKey: string;
   groupKey: string;
   executionMode: ParticipantExecutionMode;
-  participantRosterEntry: ParticipantRosterEntry | null;
+  participantRosterEntry: PublicParticipantRosterEntry | null;
   bookletKey: string;
   bookletLabel?: string;
   bookletSpecies: string | null;
@@ -1553,7 +1645,7 @@ export type ParticipantSessionScope = {
 
 export type ParticipantRuntimeState = {
   participantSession: ParticipantSession;
-  participantRosterEntry: ParticipantRosterEntry | null;
+  participantRosterEntry: PublicParticipantRosterEntry | null;
   scope: ParticipantSessionScope;
   executionMode: ParticipantExecutionModeDefinition;
   latestTestRun: TestRun | null;
@@ -1574,7 +1666,7 @@ export type ParticipantRuntimeBooklet = {
 
 export type ParticipantCurrentRunState = {
   participantSession: ParticipantSession;
-  participantRosterEntry: ParticipantRosterEntry | null;
+  participantRosterEntry: PublicParticipantRosterEntry | null;
   scope: ParticipantSessionScope;
   executionMode: ParticipantExecutionModeDefinition;
   testRun: TestRun;
@@ -1762,7 +1854,7 @@ export type WorkspaceStudyMonitorBookletProgress = {
 
 export type WorkspaceStudyMonitorGroupSession = {
   participantSession: ParticipantSession;
-  participantRosterEntry: ParticipantRosterEntry | null;
+  participantRosterEntry: PublicParticipantRosterEntry | null;
   latestTestRun: TestRun | null;
   testRunCount: number;
   responseCount: number;
@@ -1773,7 +1865,7 @@ export type WorkspaceStudyMonitorGroupSession = {
 export type WorkspaceStudyMonitorGroupRun = {
   testRun: TestRun;
   participantSession: ParticipantSession | null;
-  participantRosterEntry: ParticipantRosterEntry | null;
+  participantRosterEntry: PublicParticipantRosterEntry | null;
   responseCount: number;
   reviewCount: number;
 };
@@ -1781,7 +1873,7 @@ export type WorkspaceStudyMonitorGroupRun = {
 export type WorkspaceStudyMonitorUnitRun = {
   testRun: TestRun;
   participantSession: ParticipantSession | null;
-  participantRosterEntry: ParticipantRosterEntry | null;
+  participantRosterEntry: PublicParticipantRosterEntry | null;
   expected: boolean;
   answered: boolean;
   response: string | null;
@@ -1792,7 +1884,7 @@ export type WorkspaceStudyMonitorUnitRun = {
 export type WorkspaceStudyMonitorBookletRun = {
   testRun: TestRun;
   participantSession: ParticipantSession | null;
-  participantRosterEntry: ParticipantRosterEntry | null;
+  participantRosterEntry: PublicParticipantRosterEntry | null;
   responseCount: number;
   reviewCount: number;
 };
@@ -1814,7 +1906,7 @@ export type WorkspaceStudyMonitorRunDetail = {
   generatedAt: string;
   testRun: TestRun;
   participantSession: ParticipantSession | null;
-  participantRosterEntry: ParticipantRosterEntry | null;
+  participantRosterEntry: PublicParticipantRosterEntry | null;
   bookletKey: string;
   bookletLabel: string;
   adaptiveStates: ParticipantCurrentRunState["adaptiveStates"];
@@ -1874,7 +1966,7 @@ export type WorkspaceStudyMonitorParticipantDetail = {
   displayName: string | null;
   rosterBookletKey: string | null;
   generatedAt: string;
-  rosterEntry: ParticipantRosterEntry | null;
+  rosterEntry: PublicParticipantRosterEntry | null;
   participantSessionCount: number;
   testRunCount: number;
   responseCount: number;
@@ -1901,7 +1993,7 @@ export type WorkspaceStudyMonitorGroupDetail = {
   completedCount: number;
   responseCount: number;
   reviewCount: number;
-  rosterEntries: ParticipantRosterEntry[];
+  rosterEntries: PublicParticipantRosterEntry[];
   sessions: WorkspaceStudyMonitorGroupSession[];
   testRuns: WorkspaceStudyMonitorGroupRun[];
   unitProgress: WorkspaceStudyMonitorUnitProgress[];
@@ -1920,7 +2012,7 @@ export type WorkspaceStudyMonitorUnitDetail = {
   unexpectedResponseCount: number;
   completedRunCount: number;
   reviewCount: number;
-  rosterEntries: ParticipantRosterEntry[];
+  rosterEntries: PublicParticipantRosterEntry[];
   testRuns: WorkspaceStudyMonitorUnitRun[];
 };
 
@@ -1942,7 +2034,7 @@ export type WorkspaceStudyMonitorBookletDetail = {
   responseCount: number;
   reviewCount: number;
   unitCount: number;
-  rosterEntries: ParticipantRosterEntry[];
+  rosterEntries: PublicParticipantRosterEntry[];
   testRuns: WorkspaceStudyMonitorBookletRun[];
   unitProgress: WorkspaceStudyMonitorUnitProgress[];
 };
@@ -2107,7 +2199,7 @@ export type WorkspaceImportJobDetail = {
 
 export type WorkspaceParticipantSessionListItem = {
   participantSession: ParticipantSession;
-  participantRosterEntry: ParticipantRosterEntry | null;
+  participantRosterEntry: PublicParticipantRosterEntry | null;
   latestTestRun: TestRun | null;
   contentRelease: ContentReleaseSummary | null;
 };
@@ -2120,7 +2212,7 @@ export type WorkspaceParticipantSessionRunSummary = {
 
 export type WorkspaceParticipantSessionDetail = {
   participantSession: ParticipantSession;
-  participantRosterEntry: ParticipantRosterEntry | null;
+  participantRosterEntry: PublicParticipantRosterEntry | null;
   contentRelease: ContentRelease | null;
   testRuns: TestRun[];
   runSummaries: WorkspaceParticipantSessionRunSummary[];
@@ -2134,7 +2226,7 @@ export type WorkspaceDetailedResponse = {
   workspaceKey: string;
   loginKey: string;
   groupKey: string;
-  participantRosterEntry: ParticipantRosterEntry | null;
+  participantRosterEntry: PublicParticipantRosterEntry | null;
   participantSessionId: string;
   testRunId: string;
   bookletKey: string;
@@ -2211,7 +2303,7 @@ export type WorkspaceReview = {
 export type WorkspaceReviewListItem = {
   review: WorkspaceReview;
   participantSession: ParticipantSession | null;
-  participantRosterEntry: ParticipantRosterEntry | null;
+  participantRosterEntry: PublicParticipantRosterEntry | null;
   testRun: TestRun | null;
 };
 

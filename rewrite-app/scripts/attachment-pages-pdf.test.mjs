@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import ts from "typescript";
+import QRCode from "qrcode";
 import { PDFArray, PDFDocument, PDFName, PDFNull, PDFRawStream, decodePDFRawStream } from "pdf-lib";
 
 // Inspect the PDF actually produced by the production renderer, including its
@@ -42,8 +43,14 @@ async function rendered(input) {
   const pages = pdf.getPages();
   return pages.map(page => {
     const streams = pdf.context.lookup(page.node.Contents(), PDFArray);
-    const content = Array.from({length:streams.size()},(_,i)=>Buffer.from(decodePDFRawStream(
-      pdf.context.lookup(streams.get(i),PDFRawStream)).decode()).toString("ascii")).join("\n");
+    const streamsText = Array.from({length:streams.size()},(_,i)=>Buffer.from(decodePDFRawStream(
+      pdf.context.lookup(streams.get(i),PDFRawStream)).decode()).toString("ascii"));
+    const content = streamsText.join("\n");
+    const nativeQrStreams = streamsText.filter(stream=>stream.startsWith("q\n0 0 0 rg\n"));
+    const modules = nativeQrStreams.flatMap(stream=>stream.trimEnd().split("\n").slice(2,-1).map(operator=>{
+      assert.match(operator,/^[-\d.]+ [-\d.]+ [-\d.]+ [-\d.]+ re f$/);
+      return operator.split(" ").slice(0,4).map(Number);
+    }));
     const images = content.split("q\n").filter(block=>/\/Image[^\s]* Do/.test(block));
     const image = images[0];
     // Source can overflow the authored label onto another page; only its final
@@ -56,20 +63,91 @@ async function rendered(input) {
       matrix=[aa*a+cc*b,bb*a+dd*b,aa*c+cc*d,bb*c+dd*d,aa*e+cc*f+ee,bb*e+dd*f+ff];
     }
     const fonts = page.node.Resources().lookup(PDFName.of("Font"));
-    return {page,content,matrix,fonts,pdf,imageCount:images.length};
+    return {page,content,matrix,fonts,pdf,imageCount:images.length,nativeQrCount:nativeQrStreams.length,modules};
   });
 }
 
+test("Original labels print WinAnsi punctuation with one fallback per unsupported Unicode character", async () => {
+  const labelTemplate = "Grüße € „A“ ’ – — œ Ł Ω 🙂";
+  const [{content, pdf}] = await rendered({attachments:[attachment], layout:"original", labelTemplate});
+  const text = content.match(/<([a-f\d]+)> Tj/i)?.[1];
+  const x = Number(content.match(/1 0 0 1 ([-\d.]+) [-\d.]+ Tm/)?.[1]);
+  assert.ok(text);
+  assert.equal(new TextDecoder("windows-1252").decode(Buffer.from(text,"hex")), "Grüße € „A“ ’ – — œ ? ? ?");
+  assert.equal(x, 227.396);
+  assert.equal(pdf.getTitle(),labelTemplate);
+});
+
+test("Original wraps the authored Unicode before measuring the encoded line for centering", async () => {
+  const labelTemplate = "Bögen – Łódź Ω/zulu-person-12094744 | CY-BKLT_TC-5-12094744 | CY-UNIT.SAMPLE-101 | sheet";
+  const [{content}] = await rendered({attachments:[attachment], layout:"original", labelTemplate});
+  const lines = [...content.matchAll(/<([a-f\d]+)> Tj/gi)];
+  assert.equal(lines.length, 1);
+  assert.equal(new TextDecoder("windows-1252").decode(Buffer.from(lines[0][1],"hex")),
+    "Bögen – ?ód? ?/zulu-person-12094744 | CY-BKLT_TC-5-12094744 | CY-UNIT.SAMPLE-101 | sheet");
+  near(Number(content.match(/1 0 0 1 ([-\d.]+) [-\d.]+ Tm/)?.[1]),31.172);
+});
+
+// Text bytes and positions from the pinned Original's authenticated /attachment/:id/page response.
+const longLabel = "Teilnehmendengruppe Abschlussprüfung Lesen und Schreiben im Frühjahr bei Sonnenschein";
+const longWord = "Wörterbuchübersetzungsmöglichkeiten".repeat(2);
+for (const [name, labelTemplate, expected] of [
+  ["unbroken soft hyphen", `${longLabel} Lesekompetenz\u00adprüfung`, [
+    [48.518, 801.804, longLabel], [234.938, 786.803999, "Lesekompetenzprüfung"]
+  ]],
+  ["soft hyphen at a wrap", `${longWord}\u00adMehrsprachigkeitsstudie`, [
+    [88.232, 801.804, `${longWord}-`], [232.952, 786.803999, "Mehrsprachigkeitsstudie"]
+  ]],
+  ["narrow no-break spaces", `${longLabel}\u202fNord\u202fWest`, [
+    [32.180, 801.804, `${longLabel}?Nord`], [283.970, 786.803999, "West"]
+  ]],
+  ["legacy no-break spaces", `${longLabel}\u00a0Nord\u00a0West`, [
+    [88.208, 801.804, longLabel.replace(" Sonnenschein", "")], [229.610, 786.803999, "Sonnenschein Nord West"]
+  ]],
+  ["tabs and a blank line", "Müller\tNord\tWest\n\nTeilnahme Ä Ö Ü", [
+    [248.636, 801.804, "Müller\tNord\tWest"], [251.624, 771.803998, "Teilnahme Ä Ö Ü"]
+  ]],
+  ["mixed separators and a vertical tab", "\u00a0\u202f\u2009\tNord\u00a0Süd\x0b\u202f\u00a0", [
+    [252.950, 801.804, " ??\tNord Süd\x0b? "]
+  ]],
+  ["raw bytes for C1 separators", "\x85\u2003Nord\u3000\x85", [
+    [265.964, 801.804, "\x85?Nord?\x85"]
+  ]],
+  ["C0 control bytes and WinAnsi fallback", "Nord\0Süd\tWest\ufffd\x07👩🏿\nSonderzeichen\x1b und\x9c", [
+    [244.622, 801.804, "Nord\0Süd\tWest\x07??"], [237.314, 786.803999, "Sonderzeichen\x1b und\x9c"]
+  ]],
+  ["the NEL byte both before and after a line break", `${longLabel}\x85Nord\x85West`, [
+    [48.518, 801.804, longLabel], [264.968, 786.803999, "Nord\x85West"]
+  ]]
+]) test(`Original PDF preserves ${name}`, async () => {
+  const [{ content }] = await rendered({ attachments: [attachment], layout: "original", labelTemplate });
+  const lines = [...content.matchAll(/1 0 0 1 ([-\d.]+) ([-\d.]+) Tm\n<([a-f\d]+)> Tj/gi)];
+  assert.equal(lines.length, expected.length);
+  for (const [index, [, x, y, encoded]] of lines.entries()) {
+    const [expectedX, expectedY, expectedText] = expected[index];
+    near(Number(x), expectedX);
+    near(Number(y), expectedY);
+    assert.equal(Buffer.from(encoded, "hex").toString("latin1"), expectedText);
+  }
+});
+
 test("Original printed QR occupies the Source 20/20/40/40 mm region on each attachment's final label page",async()=>{
-  const rows = await rendered({attachments:[attachment,{...attachment,attachmentId:"second-owned-qr"}],layout:"original",labelTemplate:"Own long label ".repeat(30)});
+  const attachments = [attachment,{...attachment,attachmentId:"second-owned-qr"}];
+  const rows = await rendered({attachments,layout:"original",labelTemplate:"Own long label ".repeat(30)});
   assert.equal(rows.length,2);
-  for(const {page,matrix,imageCount} of rows) {
-    assert.ok(matrix,"Each five-line attachment page must contain its real QR");
-    assert.equal(imageCount,1);
+  for(const [index,{page,nativeQrCount,imageCount,modules}] of rows.entries()) {
+    assert.equal(nativeQrCount,1);
+    assert.equal(imageCount,0,"Only the dark modules may paint over the label");
     near(page.getWidth(),595.276); near(page.getHeight(),841.89);
-    near(matrix[0],40*mm); near(matrix[3],40*mm);
-    near(matrix[4],20*mm); near(page.getHeight()-matrix[5]-matrix[3],20*mm);
-    near(matrix[1],0); near(matrix[2],0);
+    const {modules: qr} = QRCode.create(attachments[index].attachmentId,{errorCorrectionLevel:"L"});
+    const expected = [];
+    const size = 40 * mm / qr.size;
+    for(let row=0;row<qr.size;row++) for(let column=0;column<qr.size;column++) {
+      if(qr.get(row,column)) expected.push([
+        20 * mm + column * size, page.getHeight() - 20 * mm - row * size, size, -size
+      ].map(value=>Number(value.toFixed(6))));
+    }
+    assert.deepEqual(modules,expected);
   }
 });
 
@@ -81,14 +159,15 @@ for(const reference of originalReference.cases) {
       personLabel:"Own Group/own-login/own-code",bookletKey:"Own Booklet",unitKey:"Own Unit"}],
       layout:"original",labelTemplate:reference.labelTemplate});
     assert.equal(rows.length,reference.pages.length,"All Source pages must be retained");
-    for(const [index,{page,content,matrix,fonts,pdf,imageCount}] of rows.entries()) {
+    for(const [index,{page,content,fonts,pdf,imageCount,nativeQrCount,modules}] of rows.entries()) {
       const expected = reference.pages[index];
       near(page.getWidth(),expected.width); near(page.getHeight(),expected.height);
-      assert.equal(Boolean(matrix),expected.qr,"The QR belongs on the same Source page");
-      assert.equal(imageCount,Number(expected.qr),"Exactly one QR per attachment, with none on earlier overflow pages");
-      if(matrix) {
-        near(matrix[0],40*mm); near(matrix[3],40*mm); near(matrix[4],20*mm);
-        near(page.getHeight()-matrix[5]-matrix[3],20*mm);
+      assert.equal(nativeQrCount,Number(expected.qr),"The QR belongs on the same Source page");
+      assert.equal(imageCount,0);
+      if(expected.qr) {
+        assert.ok(modules.length>100);
+        assert.ok(Math.abs(modules[0][0]-20*mm)<.000001);
+        assert.ok(Math.abs(page.getHeight()-modules[0][1]-20*mm)<.000001);
       }
       const text = [...content.matchAll(/BT\n([\s\S]*?)ET/g)].map(match=>{
         const position = match[1].match(/1 0 0 1 ([-\d.]+) ([-\d.]+) Tm/);
@@ -122,8 +201,8 @@ test("default and explicit Rewrite PDFs retain the existing centered 80 mm QR ge
 });
 
 test("Original PDF matches rendered Source regular Helvetica 12 and excludes handoff captions/footer",async()=>{
-  const [{content,fonts,pdf,imageCount}] = await rendered({attachments:[attachment],layout:"original",labelTemplate:"Own label"});
-  assert.equal(imageCount,1);
+  const [{content,fonts,pdf,nativeQrCount}] = await rendered({attachments:[attachment],layout:"original",labelTemplate:"Own label"});
+  assert.equal(nativeQrCount,1);
   assert.equal(pdf.getCreator(),"IQB-Testcenter");
   const text = [...content.matchAll(/\/([^\s]+) ([\d.]+) Tf/g)];
   assert.equal(text.length,1,"Only the authored label is visible text");
@@ -172,6 +251,47 @@ for(const reference of bookmarkReference.cases) {
     assert.equal(root.get(PDFName.of("Last")).toString(),previous.toString());
   });
 }
+
+// Metadata values measured from the pinned PHP AttachmentTemplate and TCPDF.
+for (const [input, title, bookmark] of [
+  ["\u200bMüller\u200bWest\u200b", "MüllerWest", "MüllerWest"],
+  ["\u00a0\u202f\u2009\tNord\u00a0Süd\x0b\u202f\u00a0", null, "\u00a0\u202f\u2009\tNord\u00a0Süd"],
+  ["\u0085\u2003Nord\u3000\u0085", null, "Nord"],
+  ["\ufeffNord\ufeffWest\ufeff", null, "\ufeffNord\ufeffWest\ufeff"],
+  ["Nord\0Süd\tWest\ufffd\u0007👩🏿", null, "NordSüd\tWest\ufffd\u0007👩🏿"],
+  ["Vor <a title='Raum > Gruppe'>Nord</a> nach <日>Tokyo</日>", null, "Vor Nord nach Tokyo"],
+  ["Nord <?xml version=\"1.0\">West <?info (\"X ?> Y\") ?> Süd", null, "Nord West  Süd"],
+  ["Vor <!-- Kalender > ungelesen --> Nord <!NOTATION notice> Süd <a title=\"halb", null, "Vor  Nord  Süd"],
+]) test(`Original PDF normalizes bookmark and document metadata for ${JSON.stringify(input)}`, async () => {
+  const pdf = await PDFDocument.load(await createAttachmentPagesPdf({
+    attachments: [attachment], layout: "original", labelTemplate: input
+  }));
+  const outlines = pdf.catalog.lookup(PDFName.of("Outlines"));
+  const bookmarkItem = outlines.lookup(PDFName.of("First"));
+  assert.equal(pdf.getTitle(), title ?? input);
+  assert.equal(bookmarkItem.lookup(PDFName.of("Title")).decodeText(), bookmark);
+});
+
+test("Original PDF preserves bookmark order and destinations after a page overflow", async () => {
+  const label = "Abschnitt A\n" + "Zeile A\n".repeat(51) + "Ende A";
+  const attachments = [
+    { ...attachment, personLabel: label.replace("Abschnitt ", "Abschnitt\u200b "), groupLabel: "Nord" },
+    { ...attachment, attachmentId: "second-attachment", personLabel: "Abschnitt\u200bB\nEnde B", groupLabel: "Süd" },
+    { ...attachment, attachmentId: "third-attachment", personLabel: "Abschnitt\u200bC", groupLabel: "Süd" }
+  ];
+  const pdf = await PDFDocument.load(await createAttachmentPagesPdf({
+    attachments, layout: "original", labelTemplate: "%TESTTAKER%"
+  }));
+  assert.equal(pdf.getPageCount(), 4);
+  const outlines = pdf.catalog.lookup(PDFName.of("Outlines"));
+  let item = outlines.lookup(PDFName.of("First"));
+  for (const [page, title] of [[0, label], [2, "AbschnittB\nEnde B"], [3, "AbschnittC"]]) {
+    assert.equal(item.lookup(PDFName.of("Title")).decodeText(), title);
+    assert.equal(item.lookup(PDFName.of("Dest"), PDFArray).get(0).toString(), pdf.getPages()[page].ref.toString());
+    item = item.lookup(PDFName.of("Next"));
+  }
+  assert.equal(item, undefined);
+});
 
 test("default and explicit Rewrite retain their existing viewer mode without Original bookmarks",async()=>{
   for(const layout of [undefined,"rewrite"]) {

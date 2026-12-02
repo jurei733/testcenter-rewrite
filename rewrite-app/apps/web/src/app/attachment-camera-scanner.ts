@@ -51,73 +51,81 @@ export class AttachmentCameraScanner {
     private readonly onError: (error: unknown) => void,
     preferredCamera = "environment",
     private readonly dependencies = defaultDependencies,
-    private readonly onActivityChange: (active: boolean) => void = () => undefined
+    private readonly onActivityChange: (active: boolean, starting: boolean) => void = () => undefined,
+    private readonly onResumeError = onError
   ) {
     this.preferredCamera = preferredCamera;
     this.unsubscribeVisibility = dependencies.visibility?.subscribe(() => {
       if (this.destroyed) return;
       if (dependencies.visibility?.hidden()) {
         this.visibilityVersion++;
-        const requested = this.requested;
-        this.stop();
-        this.requested = requested;
+        this.release();
+        if (this.requested) this.onActivityChange(false, true);
       } else if (this.requested && !this.active) {
-        void this.start().catch(error => {
-          if (!this.destroyed && !(error instanceof DOMException && error.name === "AbortError")) this.onError(error);
-        });
+        void this.open(this.onResumeError);
       }
     });
   }
 
-  async start(): Promise<void> {
+  start(): Promise<void> {
+    return this.open();
+  }
+
+  private async open(onResumeError?: (error: unknown) => void): Promise<void> {
     if (this.destroyed) throw new DOMException("Camera scanner was destroyed.", "AbortError");
-    this.stop();
+    this.release();
     this.requested = true;
-    if (this.dependencies.visibility?.hidden()) return;
     const generation = this.generation;
     const visibilityVersion = this.visibilityVersion;
-    const cancelledByVisibility = () => !this.destroyed && this.requested &&
-      visibilityVersion !== this.visibilityVersion;
+    this.onActivityChange(false, true);
+    if (this.dependencies.visibility?.hidden()) return;
     const preference = /^(environment|user)$/.test(this.preferredCamera)
       ? { facingMode: { ideal: this.preferredCamera } }
       : { deviceId: { exact: this.preferredCamera } };
-    const stream = await this.dependencies.getUserMedia({
-      audio: false,
-      video: { ...preference, width: { ideal: 1280 }, height: { ideal: 720 } }
-    });
-    if (generation !== this.generation || this.destroyed) {
-      stream.getTracks().forEach(track => track.stop());
-      if (cancelledByVisibility()) return;
-      throw new DOMException("Camera start was cancelled.", "AbortError");
-    }
-    this.stream = stream;
-    this.video.srcObject = stream;
-    this.video.muted = true;
-    this.video.playsInline = true;
-    const mirrored = attachmentCameraMirrored(stream);
-    this.video.style.transform = mirrored ? "scaleX(-1)" : "";
     try {
+      const stream = await this.dependencies.getUserMedia({
+        audio: false,
+        video: { ...preference, width: { ideal: 1280 }, height: { ideal: 720 } }
+      });
+      if (generation !== this.generation) {
+        stream.getTracks().forEach(track => track.stop());
+        throw new DOMException("Camera start was cancelled.", "AbortError");
+      }
+      this.stream = stream;
+      this.video.srcObject = stream;
+      this.video.muted = true;
+      this.video.playsInline = true;
+      const mirrored = attachmentCameraMirrored(stream);
+      this.video.style.transform = mirrored ? "scaleX(-1)" : "";
       await this.video.play();
-      if (generation !== this.generation || this.destroyed) {
-        if (cancelledByVisibility()) return;
+      if (generation !== this.generation) {
         throw new DOMException("Camera start was cancelled.", "AbortError");
       }
       this.decoder = this.dependencies.createDecoder();
       this.active = true;
-      this.onActivityChange(true);
+      this.onActivityChange(true, false);
       this.schedule(generation, 0);
     } catch (error) {
-      if (generation !== this.generation && cancelledByVisibility()) return;
-      // A cancelled old start must never stop a replacement camera's stream.
-      if (generation === this.generation) this.stop();
-      throw error;
+      if (generation !== this.generation) {
+        // A visibility pause transfers ownership to the next attempt even if it later fails or stops.
+        if (onResumeError || (!this.destroyed && visibilityVersion !== this.visibilityVersion)) return;
+        throw new DOMException("Camera start was cancelled.", "AbortError");
+      }
+      this.stop();
+      if (!onResumeError) throw error;
+      onResumeError(error);
     }
   }
 
   stop(): void {
-    this.generation++;
+    const wasRequested = this.requested;
     this.requested = false;
-    const wasActive = this.active;
+    this.release();
+    if (wasRequested) this.onActivityChange(false, false);
+  }
+
+  private release(): void {
+    this.generation++;
     this.active = false;
     this.flash = false;
     if (this.timer !== null) this.dependencies.cancel(this.timer);
@@ -131,7 +139,6 @@ export class AttachmentCameraScanner {
       this.video.pause();
       this.video.srcObject = null;
     }
-    if (wasActive) this.onActivityChange(false);
   }
 
   destroy(): void {

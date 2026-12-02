@@ -57,15 +57,29 @@ import { CustomtextPipe } from '../shared/pipes/customtext/customtext.pipe';
       padding: 16px 24px;
       border-radius: 4px;
       border: 1px solid var(--mat-sys-primary);
+      background-color: var(--mat-sys-surface);
       flex-direction: row;
       align-items: center;
       gap: 24px;
+    }
+    .flex-column {
+      display: flex;
+      flex-direction: column;
     }
     .number {
       font-size: 57px;
     }
     mat-card-header {
       padding: 0;
+    }
+    @media (max-width: 715px) {
+      .flex-column {
+        min-width: 0;
+      }
+      mat-card-header p {
+        min-width: 0;
+        overflow-wrap: anywhere;
+      }
     }
     :host ::ng-deep mat-card button .mat-icon {
       vertical-align: bottom;
@@ -79,6 +93,7 @@ import { CustomtextPipe } from '../shared/pipes/customtext/customtext.pipe';
     button.test-done {
       background-color: transparent;
       color: var(--mat-sys-primary);
+      opacity: 1;
     }
   `
 })

@@ -1,4 +1,4 @@
-import { Injectable, inject, signal } from "@angular/core";
+import { Injectable, computed, inject, signal } from "@angular/core";
 
 import type {
   GetApplicationSettingsResponse,
@@ -30,12 +30,24 @@ const defaultApplicationAssetNames: Record<ApplicationAssetSlotName, string> = {
 @Injectable({ providedIn: "root" })
 export class ApplicationSettingsService {
   private readonly api = inject(RewriteAppApiService);
+  private tabSubtitle: { value: string; release: () => void } | undefined;
   private warningExpirationTimer: ReturnType<typeof setTimeout> | null = null;
-  private participantThemeOverride: ApplicationSettings["themeName"] | null = null;
+  private readonly participantThemeOverride = signal<ApplicationSettings["themeName"] | null>(null);
+  // Undefined means no native view owns the theme. Null means an active native
+  // view uses global settings, independent of a retained canonical session.
+  private readonly nativeThemeOverride = signal<ApplicationSettings["themeName"] | null | undefined>(undefined);
   private participantAssetOverrides: Record<string, string> = {};
+  private readonly nativeAssetUrls = signal<Record<string,string>|null>(null);
+
+  setNativeAssetUrls(urls:Record<string,string>):void { this.nativeAssetUrls.set({...urls}); }
+  clearNativeAssetUrls():void { this.nativeAssetUrls.set(null); }
 
   readonly settings = signal<ApplicationSettings>({
     ...defaultApplicationSettings
+  });
+  readonly effectiveThemeName = computed(() => {
+    const native = this.nativeThemeOverride();
+    return (native === undefined ? this.participantThemeOverride() : native) ?? this.settings().themeName;
   });
   readonly activeWarningText = signal<string | null>(null);
   readonly loaded = signal(false);
@@ -77,16 +89,27 @@ export class ApplicationSettingsService {
   }
 
   applyParticipantTheme(theme?: string | null): void {
-    this.participantThemeOverride =
-      theme === "Primar" || theme === "Sekundar" || theme === "Erwachsene"
-        ? theme
-        : null;
+    this.participantThemeOverride.set(this.validTheme(theme));
     this.syncDocumentTheme();
   }
 
   clearParticipantTheme(): void {
-    this.participantThemeOverride = null;
+    this.participantThemeOverride.set(null);
     this.syncDocumentTheme();
+  }
+
+  setNativeTheme(theme?: unknown): void {
+    this.nativeThemeOverride.set(this.validTheme(theme));
+    this.syncDocumentTheme();
+  }
+
+  clearNativeTheme(): void {
+    this.nativeThemeOverride.set(undefined);
+    this.syncDocumentTheme();
+  }
+
+  private validTheme(theme: unknown): ApplicationSettings["themeName"] | null {
+    return theme === "Primar" || theme === "Sekundar" || theme === "Erwachsene" ? theme : null;
   }
 
   applyParticipantAssets(assetAssignments?: Record<string, string> | null): void {
@@ -97,9 +120,11 @@ export class ApplicationSettingsService {
     slot: ApplicationAssetSlotName,
     fallback = ""
   ): string {
-    const originalName =
+    const nativeUrls=this.nativeAssetUrls();
+    if(nativeUrls?.[slot])return nativeUrls[slot];
+    const originalName = nativeUrls===null ? (
       this.participantAssetOverrides[slot] ??
-      this.settings().assetAssignments[slot];
+      this.settings().assetAssignments[slot]) : undefined;
     if (originalName) {
       return `${productionApiRoutes.system.getApplicationAsset}?originalName=${encodeURIComponent(originalName)}`;
     }
@@ -110,8 +135,7 @@ export class ApplicationSettingsService {
     ) {
       return fallback;
     }
-    const themeName =
-      this.participantThemeOverride ?? this.settings().themeName;
+    const themeName = this.effectiveThemeName();
     const assetName =
       themeName === "Sekundar" && slot === "codeInputIllustration"
         ? "code-input-illustration-teens.png"
@@ -127,17 +151,41 @@ export class ApplicationSettingsService {
   /** Accept an already verified, current-session response from a settings editor. */
   applyServerSettings(settings: ApplicationSettings): void { this.apply(settings); }
 
+  /** The current claim owns the subtitle until released or its optional scope ends. */
+  claimTabSubtitle(value: string, scope?: AbortSignal): () => void {
+    if (scope?.aborted) return () => {};
+    const release = () => {
+      scope?.removeEventListener("abort", release);
+      if (this.tabSubtitle !== claim) return;
+      this.tabSubtitle = undefined;
+      this.syncDocumentTitle();
+    };
+    const claim = { value, release };
+    const previous = this.tabSubtitle;
+    this.tabSubtitle = claim;
+    previous?.release();
+    scope?.addEventListener("abort", release, { once: true });
+    this.syncDocumentTitle();
+    return release;
+  }
+
+  private syncDocumentTitle(): void {
+    const base = this.settings().appTitle;
+    const subtitle = this.tabSubtitle?.value;
+    document.title = subtitle ? `${base} | ${subtitle}` : base;
+  }
+
   private apply(settings: ApplicationSettings): void {
     this.settings.set({ ...settings, assetAssignments: settings.assetAssignments ?? {} });
     this.loaded.set(true);
-    document.title = settings.appTitle;
+    this.syncDocumentTitle();
     this.syncDocumentTheme();
     this.scheduleWarningExpiration();
   }
 
   private syncDocumentTheme(): void {
     document.documentElement.dataset["applicationTheme"] =
-      this.participantThemeOverride ?? this.settings().themeName;
+      this.effectiveThemeName();
   }
 
   private scheduleWarningExpiration(): void {

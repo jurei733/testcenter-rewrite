@@ -20,7 +20,7 @@ import { waitForOriginalSampleResource } from "./original-sample-readiness.mjs";
 import { matchesVeronaSavedResponse } from "./verona-save-response-match.mjs";
 import { matchesParticipantRunRequest } from "./participant-run-request-match.mjs";
 import { captureResultGroupSnapshot, assertGroupDeletionMatchesSnapshot,
-  assertResultGroupRemoved, assertResultGroupRetained } from "./group-result-deletion-check.mjs";
+  assertResultGroupRemoved, assertResultGroupRetained, readStoredZipTextEntries } from "./group-result-deletion-check.mjs";
 import { withChromiumIbRuntime } from "./chromium-ib-runtime.mjs";
 import { runParticipantUnitLabelSmoke } from "./participant-unit-label-smoke.mjs";
 import { matchesMergedReturnBaseline } from "./merged-return-baseline.mjs";
@@ -29,6 +29,7 @@ import { runCurrentOriginalBookletConfigSmoke } from "./current-original-booklet
 import { setWorkspaceAutoRefreshEnabled } from "./workspace-auto-refresh-smoke.mjs";
 import { createAttachmentQrCameraVideo } from "./attachment-camera-fixture.mjs";
 import { createServerRequestFailureGate } from "./server-request-failure-gate.mjs";
+import { runOriginalHashDirectLoginSmoke } from "./original-hash-direct-login-smoke.mjs";
 
 const participantHttpActor = createParticipantHttpTestActor();
 const fetch = participantHttpActor.fetch;
@@ -152,32 +153,6 @@ const createStoredZipBuffer = entries => {
     centralDirectory,
     endOfCentralDirectory
   ]);
-};
-
-const readStoredZipTextEntries = archive => {
-  const entries = new Map();
-  let offset = 0;
-  while (
-    offset + 30 <= archive.length &&
-    archive.readUInt32LE(offset) === 0x04034b50
-  ) {
-    assert.equal(archive.readUInt16LE(offset + 8), 0);
-    const contentLength = archive.readUInt32LE(offset + 18);
-    const fileNameLength = archive.readUInt16LE(offset + 26);
-    const extraLength = archive.readUInt16LE(offset + 28);
-    const fileNameStart = offset + 30;
-    const contentStart = fileNameStart + fileNameLength + extraLength;
-    const contentEnd = contentStart + contentLength;
-    assert.ok(contentEnd <= archive.length);
-    entries.set(
-      archive
-        .subarray(fileNameStart, fileNameStart + fileNameLength)
-        .toString("utf8"),
-      archive.subarray(contentStart, contentEnd).toString("utf8")
-    );
-    offset = contentEnd;
-  }
-  return entries;
 };
 
 class UiSmokeEarlyExit extends Error {
@@ -526,51 +501,40 @@ try {
       "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/90.0.4430.93 Safari/537.36"
   });
   const outdatedBrowserPage = await outdatedBrowserContext.newPage();
-  await outdatedBrowserPage.goto(`${baseUrl}/app/home`, {
+  const outdatedBrowserMessage =
+    "Ihr Browser Chrome 90.0.4430 ist veraltet und könnte zu Fehlern führen. Bitte verwenden Sie eine aktuelle Version.";
+  const browserCompatibilityWarning = outdatedBrowserPage.locator(
+    "app-native-login-browser-notice mat-card"
+  );
+  const warningText = outdatedBrowserPage.getByText(outdatedBrowserMessage, { exact: true });
+  await outdatedBrowserPage.goto(`${baseUrl}/app/privacy`, {
     waitUntil: "networkidle"
   });
-  await outdatedBrowserPage.locator("#applicationStartView").waitFor();
+  await outdatedBrowserPage.locator("app-native-public-info-page").waitFor();
   assert.equal(
-    await outdatedBrowserPage.locator("#browserCompatibilityWarning").count(),
+    await warningText.count(),
     0,
-    "The outdated-browser warning must not leak into the global application shell."
+    "The outdated-browser warning must stay off public information pages."
   );
   await outdatedBrowserPage.goto(`${baseUrl}/participant`, {
     waitUntil: "networkidle"
   });
-  const browserCompatibilityWarning = outdatedBrowserPage.locator(
-    "#browserCompatibilityWarning"
-  );
   await browserCompatibilityWarning.waitFor();
   assert.equal(
-    await browserCompatibilityWarning.getAttribute("data-browser-family"),
-    "Chrome"
+    (await browserCompatibilityWarning.locator("mat-card-content").innerText()).trim(),
+    outdatedBrowserMessage
   );
   assert.equal(
-    await browserCompatibilityWarning.getAttribute("data-browser-version"),
-    "90.0.4430.93"
-  );
-  assert.equal(
-    (
-      await outdatedBrowserPage
-        .locator("#browserCompatibilityWarningMessage")
-        .innerText()
-    ).trim(),
-    "Ihr Browser Chrome 90.0.4430.93 ist veraltet und könnte zu Fehlern führen. Bitte verwenden Sie eine aktuelle Version."
-  );
-  assert.equal(
-    await outdatedBrowserPage
-      .locator("#browserCompatibilityWarningDismissButton")
-      .count(),
+    await browserCompatibilityWarning.getByRole("button").count(),
     0,
     "The current login-page warning is informational and has no global-banner close control."
   );
   await outdatedBrowserPage.goto(`${baseUrl}/app/ops`, {
     waitUntil: "networkidle"
   });
-  await outdatedBrowserPage.locator("#operatorAccessCard").waitFor();
+  await outdatedBrowserPage.locator("app-original-admin-login").waitFor();
   assert.equal(
-    await outdatedBrowserPage.locator("#browserCompatibilityWarning").count(),
+    await warningText.count(),
     0,
     "The outdated-browser warning must be absent from operator sign-in."
   );
@@ -578,6 +542,7 @@ try {
     waitUntil: "networkidle"
   });
   await browserCompatibilityWarning.waitFor();
+  await outdatedBrowserContext.close();
   stopAfter("browser-compatibility-warning");
   if (!Number.isFinite(busyStartTimeoutMs) || busyStartTimeoutMs < 0) {
     throw new Error("UI_SMOKE_BUSY_START_TIMEOUT_MS must be a non-negative integer.");
@@ -2993,7 +2958,11 @@ try {
     await page.waitForFunction(() => document.querySelector("#originalSystemCheckUnitTitle").getBoundingClientRect().bottom <=
       document.querySelector("#originalSystemCheckUnit").getBoundingClientRect().top);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
-    assert.equal(await page.locator("#originalSystemCheckPageNavigation mat-button-toggle-group").evaluate(group => {
+    const pagerGroup = page.locator("#originalSystemCheckPageNavigation mat-button-toggle-group");
+    assert.equal(await pagerGroup.evaluate(group => group.getBoundingClientRect().height), 36);
+    const disabledPagerArrow = page.locator("#originalSystemCheckPageNavigation button:disabled");
+    assert.equal(await disabledPagerArrow.evaluate(arrow => getComputedStyle(arrow).opacity), "1");
+    assert.equal(await pagerGroup.evaluate(group => {
       const bounds = group.getBoundingClientRect();
       return [...group.querySelectorAll(".mat-button-toggle-label-content")].every(label => {
         const text = document.createRange();
@@ -3003,6 +2972,19 @@ try {
       });
     }), true, "Both numbered page labels must remain inside the visible toggle group on mobile");
     if (artifactDirectory) await page.screenshot({ path: resolve(artifactDirectory, "original-system-check-unit-mobile.png"), fullPage: true });
+    await page.setViewportSize({ width: 320, height: 844 });
+    const mobilePager = page.locator("#originalSystemCheckPageNavigation");
+    await mobilePager.locator("[data-cy='page-navigation-0'] button[aria-checked='true']").waitFor();
+    const pagerTop = await mobilePager.evaluate(nav => nav.getBoundingClientRect().top);
+    await mobilePager.getByRole("button", { name: "Nächste Seite" }).click();
+    await originalUnitFrame.getByRole("textbox", { name: "Second page answer" }).waitFor();
+    assert.ok(await mobilePager.evaluate((nav, top) =>
+      scrollY > 0 && nav.getBoundingClientRect().top < top,
+    pagerTop), "A wrapped page arrow scrolls the document, moving the pager above the embedded Player arrow");
+    await mobilePager.getByRole("button", { name: "Vorherige Seite" }).click();
+    await originalUnitFrame.locator("#var1").waitFor();
+    assert.equal(await originalUnitFrame.locator("#var1").inputValue(), "Original Systemcheck Unit answer");
+    await page.evaluate(() => scrollTo(0, 0));
     await page.setViewportSize(choiceViewport);
     await page.evaluate(() => {
       window.postMessage({ type: "vopRuntimeErrorNotification", code: "untrusted", message: "Wrong-source Systemcheck message" }, "*");
@@ -7651,6 +7633,20 @@ try {
   logStep("participant-entry-sign-in");
   const participantEntrySignInLoginKey = "student-entry-sign-in";
   const legacyShortLinkLoginKey = "student-legacy-short-link";
+  const canonicalShortLink = loginKey => `${baseUrl}/participant?${new URLSearchParams({
+    tenantKey: "",
+    workspaceKey: "",
+    loginKey,
+    legacyShortLink: "true"
+  })}`;
+  const waitForOpaqueCanonicalLink = participantPage => participantPage.waitForURL(url =>
+    url.pathname.endsWith("/participant") &&
+    Boolean(url.searchParams.get("participantSessionId")) &&
+    url.searchParams.size === 1 &&
+    url.hash === ""
+  );
+  const isCanonicalSignIn = response => response.request().method() === "POST" &&
+    new URL(response.url()).pathname === "/api/v1/participant/auth/sign-in";
   const participantEntrySignInGroupKey = "group:participant-entry-sign-in";
   const participantEntrySignInDisplayName = "Student Entry Sign In";
   await sendSmokeJsonAndDrain(
@@ -7673,6 +7669,10 @@ try {
       }
     }
   );
+  await runOriginalHashDirectLoginSmoke({
+    browser, frontendRoot, rejectedLoginName: legacyShortLinkLoginKey,
+    protectCode: configuredProofOfWorkScopes.has("second_code"), logStep
+  });
   logStep("participant-entry-legacy-short-link");
   const legacyShortLinkContext = await browser.newContext();
   participantHttpActor.observeContext(legacyShortLinkContext);
@@ -7697,17 +7697,20 @@ try {
     }
   );
   const legacyShortLinkPage = await legacyShortLinkContext.newPage();
-  await legacyShortLinkPage.goto(
-    `${baseUrl}/#/${encodeURIComponent(legacyShortLinkLoginKey)}`,
-    { waitUntil: "domcontentloaded" }
-  );
-  await legacyShortLinkPage.waitForURL(url =>
-    url.pathname.endsWith("/participant") &&
-    Boolean(url.searchParams.get("participantSessionId")) &&
-    url.searchParams.get("legacyShortLink") == null &&
-    url.searchParams.get("loginKey") == null &&
-    url.hash === ""
-  );
+  const [legacyShortLinkSignIn] = await Promise.all([
+    legacyShortLinkPage.waitForResponse(isCanonicalSignIn),
+    legacyShortLinkPage.goto(canonicalShortLink(legacyShortLinkLoginKey), { waitUntil: "domcontentloaded" })
+  ]);
+  assert.ok(legacyShortLinkSignIn.ok());
+  const canonicalShortLinkCredentials = legacyShortLinkSignIn.request().postDataJSON();
+  assert.equal(canonicalShortLinkCredentials.loginKey, legacyShortLinkLoginKey);
+  assert.equal(canonicalShortLinkCredentials.workspaceKey, "");
+  assert.equal(canonicalShortLinkCredentials.tenantKey, undefined);
+  assert.equal(canonicalShortLinkCredentials.groupKey, undefined);
+  await waitForOpaqueCanonicalLink(legacyShortLinkPage);
+  const { participantSession: canonicalShortLinkSession } = await legacyShortLinkSignIn.json();
+  assert.equal(new URL(legacyShortLinkPage.url()).searchParams.get("participantSessionId"),
+    canonicalShortLinkSession.participantSessionId);
   await legacyShortLinkPage.waitForFunction(
     () =>
       document.querySelector("#participantEntryStatus")?.textContent?.trim() ===
@@ -7723,6 +7726,7 @@ try {
     .filter({ hasText: "Student Legacy Short Link" })
     .waitFor();
   await legacyShortLinkContext.close();
+  logStep("participant-entry-canonical-short-link-passed");
   stopAfter("participant-entry-legacy-short-link");
 
   await page.goto(`${baseUrl}/participant`, { waitUntil: "domcontentloaded" });
@@ -8108,7 +8112,7 @@ try {
     .locator("#participantStarterScrollButton")
     .waitFor({ state: "detached" });
   await page.setViewportSize({ width: 1280, height: 720 });
-  await page.goto(`${baseUrl}/#/${encodeURIComponent(participantReviewLoginKey)}`, {
+  await page.goto(canonicalShortLink(participantReviewLoginKey), {
     waitUntil: "domcontentloaded"
   });
   await page.waitForFunction(
@@ -8227,7 +8231,7 @@ try {
       )
   );
   await page.locator("#participantRouteClearSessionButton").click();
-  await page.goto(`${baseUrl}/#/${encodeURIComponent(participantReviewLoginKey)}`, {
+  await page.goto(canonicalShortLink(participantReviewLoginKey), {
     waitUntil: "domcontentloaded"
   });
   await page.locator("#participantRouteDownloadReviewsButton").waitFor();
@@ -8593,27 +8597,29 @@ try {
   participantHttpActor.observeContext(codedLegacyContext);
   const codedLegacyPage = await codedLegacyContext.newPage();
   await codedLegacyPage.goto(
-    `${baseUrl}/#/${encodeURIComponent(codedParticipantLoginKey)}`,
+    canonicalShortLink(codedParticipantLoginKey),
     { waitUntil: "domcontentloaded" }
   );
   await codedLegacyPage.locator("#participantCodeKeypad").waitFor({ timeout: 15_000 });
   await codedLegacyPage.locator("#participantCodeKeypadValue-4").click();
   await codedLegacyPage.locator("#participantCodeKeypadValue-5").click();
-  await codedLegacyPage.locator("#participantCodeKeypadValue-6").click();
-  await codedLegacyPage.waitForURL(url =>
-    url.pathname.endsWith("/participant") &&
-    Boolean(url.searchParams.get("participantSessionId")) &&
-    url.searchParams.get("legacyShortLink") == null &&
-    url.searchParams.get("loginKey") == null &&
-    url.hash === ""
-  );
+  const [codedLegacySignIn] = await Promise.all([
+    codedLegacyPage.waitForResponse(isCanonicalSignIn),
+    codedLegacyPage.locator("#participantCodeKeypadValue-6").click()
+  ]);
+  assert.ok(codedLegacySignIn.ok());
+  await waitForOpaqueCanonicalLink(codedLegacyPage);
   const codedLegacySessionId = new URL(codedLegacyPage.url()).searchParams.get(
     "participantSessionId"
   );
   assert.ok(
     codedLegacySessionId,
-    "The legacy code link should be replaced with an opaque participant session link."
+    "The canonical code link should be replaced with an opaque participant session link."
   );
+  const { participantSession: codedLegacySession } = await codedLegacySignIn.json();
+  assert.equal(codedLegacySession.participantCode, "456");
+  assert.equal(codedLegacySession.participantSessionId, codedLegacySessionId);
+  assert.notEqual(codedLegacySessionId, codedParticipantSessionId);
   const codedLegacyStartedPayload = await pollJsonWithPredicate(
     `${baseUrl}/api/v1/participant/sessions/${codedLegacySessionId}/current-state`,
     payload =>
@@ -8644,6 +8650,7 @@ try {
     "Legacy-link participant codes must not be persisted in shell localStorage."
   );
   await codedLegacyContext.close();
+  logStep("participant-entry-canonical-short-link-code-passed");
   for (const scope of configuredProofOfWorkScopes) {
     assert.equal(
       observedProofOfWorkScopes.has(scope),
@@ -11750,6 +11757,7 @@ try {
     storageKey => localStorage.getItem(storageKey) === null,
     "testcenter-rewrite:participant-save-outbox:v1"
   );
+  logStep("participant-official-verona-6-player-passed");
   stopAfter("participant-original-verona-player");
 
   logStep("participant-official-verona-3-player");
@@ -12068,6 +12076,7 @@ try {
       .inputValue(),
     legacyPlayerResponse
   );
+  logStep("participant-official-verona-3-player-passed");
   stopAfter("participant-verona-3-player");
 
   logStep("participant-official-verona-2-4-5-players");
@@ -12388,6 +12397,7 @@ try {
         .inputValue(),
       protocolResponse
     );
+    logStep(`participant-official-verona-${apiMajor}-player-passed`);
   }
   stopAfter("participant-verona-2-5-players");
 
@@ -14992,217 +15002,199 @@ try {
   }, "testcenter-rewrite:participant-save-outbox:v1");
   stopAfter("participant-official-stars-player-family");
 
-  logStep("participant-official-stars-current-release-player-family");
-  const currentStarsPlayerPackage =
-    officialProtocolCorpus.veronaPlayerFamilyPackages.find(
-      playerPackage =>
-        playerPackage.family === "STARS current-release choice interaction"
+  for (const { version, step } of [
+    { version: "0.6.19", step: "participant-official-stars-historical-release-player-family" },
+    { version: "0.7.2", step: "participant-official-stars-current-release-player-family" }
+  ]) {
+    logStep(step);
+    const starsRelease = officialProtocolCorpus.veronaPlayerFamilyPackages.find(
+      candidate => candidate.playerModuleId === "iqb-player-stars" && candidate.playerModuleVersion === version
     );
-  assert.ok(
-    currentStarsPlayerPackage,
-    "The current official STARS release should be pinned."
-  );
-  const currentStarsTenantKey = `${tenantKey}-verona-stars-current`;
-  const currentStarsWorkspaceKey = `${workspaceKey}-verona-stars-current`;
-  const currentStarsBookletKey = "BOOKLET.OFFICIAL.STARS-0.7.2";
-  const currentStarsUnitKey = "UNIT.OFFICIAL.STARS-0.7.2";
-  const currentStarsLoginKey = "student-official-stars-current";
-  const [currentStarsPlayerDocument, currentStarsDefinitionDocument] =
-    await Promise.all([
-      readBrotliBase64Text(
-        resolve(
-          "test-fixtures/original-testcenter",
-          currentStarsPlayerPackage.playerFixture
-        )
-      ),
-      readFile(
-        resolve(
-          "test-fixtures/original-testcenter",
-          currentStarsPlayerPackage.definitionFixture
+    assert.ok(starsRelease, `Official STARS ${version} should be pinned.`);
+    const releaseTenantKey = `${tenantKey}-verona-stars-${version.replaceAll(".", "-")}`;
+    const releaseWorkspaceKey = `${workspaceKey}-verona-stars-${version.replaceAll(".", "-")}`;
+    const bookletKey = `BOOKLET.OFFICIAL.STARS-${version}`;
+    const unitKey = `UNIT.OFFICIAL.STARS-${version}`;
+    const loginKey = "student-official-stars";
+    const displayName = `Official STARS ${version} Player`;
+    const [playerDocument, definitionDocument] =
+      await Promise.all([
+        readBrotliBase64Text(
+          resolve(
+            "test-fixtures/original-testcenter",
+            starsRelease.playerFixture
+          )
         ),
-        "utf8"
-      ).then(encoded => Buffer.from(encoded.trim(), "base64").toString("utf8"))
+        readFile(
+          resolve(
+            "test-fixtures/original-testcenter",
+            starsRelease.definitionFixture
+          ),
+          "utf8"
+        ).then(encoded => Buffer.from(encoded.trim(), "base64").toString("utf8"))
+      ]);
+    assert.equal(createHash("sha256").update(playerDocument).digest("hex"), starsRelease.playerSha256);
+    assert.equal(createHash("sha256").update(definitionDocument).digest("hex"), starsRelease.definitionSha256);
+    const packageZip = createStoredZipBuffer([
+      {
+        fileName: "export/imsmanifest.xml",
+        content: `
+          <manifest xmlns="http://www.imsglobal.org/xsd/imscp_v1p1">
+            <resources>
+              <resource identifier="${bookletKey}" href="booklets/Booklet.xml" />
+              <resource identifier="${unitKey}" href="units/Unit.xml" />
+              <resource identifier="${starsRelease.playerKey}" href="players/Player.html" />
+            </resources>
+          </manifest>
+        `
+      },
+      {
+        fileName: "export/booklets/Booklet.xml",
+        content: `
+          <Booklet>
+            <Metadata>
+              <Id>${bookletKey}</Id>
+              <Label>${displayName}</Label>
+            </Metadata>
+            <Units>
+              <Unit id="${unitKey}" label="STARS choice" />
+            </Units>
+          </Booklet>
+        `
+      },
+      {
+        fileName: "export/units/Unit.xml",
+        content: `
+          <Unit>
+            <Metadata>
+              <Id>${unitKey}</Id>
+              <Label>STARS choice</Label>
+            </Metadata>
+            <Definition player="${starsRelease.playerKey}" type="${starsRelease.unitDefinitionType}"><![CDATA[${definitionDocument}]]></Definition>
+          </Unit>
+        `
+      },
+      {
+        fileName: "export/players/Player.html",
+        content: playerDocument
+      }
     ]);
-  const currentStarsPlayerZip = createStoredZipBuffer([
-    {
-      fileName: "export/imsmanifest.xml",
-      content: `
-        <manifest xmlns="http://www.imsglobal.org/xsd/imscp_v1p1">
-          <resources>
-            <resource identifier="${currentStarsBookletKey}" href="booklets/Booklet.xml" />
-            <resource identifier="${currentStarsUnitKey}" href="units/Unit.xml" />
-            <resource identifier="${currentStarsPlayerPackage.playerKey}" href="players/Player.html" />
-          </resources>
-        </manifest>
-      `
-    },
-    {
-      fileName: "export/booklets/Booklet.xml",
-      content: `
-        <Booklet>
-          <Metadata>
-            <Id>${currentStarsBookletKey}</Id>
-            <Label>Official STARS 0.7.2 Player</Label>
-          </Metadata>
-          <Units>
-            <Unit id="${currentStarsUnitKey}" label="Current STARS choice" />
-          </Units>
-        </Booklet>
-      `
-    },
-    {
-      fileName: "export/units/Unit.xml",
-      content: `
-        <Unit>
-          <Metadata>
-            <Id>${currentStarsUnitKey}</Id>
-            <Label>Current STARS choice</Label>
-          </Metadata>
-          <Definition player="${currentStarsPlayerPackage.playerKey}" type="${currentStarsPlayerPackage.unitDefinitionType}"><![CDATA[${currentStarsDefinitionDocument}]]></Definition>
-        </Unit>
-      `
-    },
-    {
-      fileName: "export/players/Player.html",
-      content: currentStarsPlayerDocument
-    }
-  ]);
-  await sendSmokeJsonAndDrain(`${baseUrl}/api/v1/platform/tenants`, {
-    body: {
-      tenantKey: currentStarsTenantKey,
-      displayName: "Official STARS 0.7.2 Player"
-    }
-  });
-  await sendSmokeJsonAndDrain(
-    `${baseUrl}/api/v1/tenants/${currentStarsTenantKey}/workspaces`,
-    {
+    await sendSmokeJsonAndDrain(`${baseUrl}/api/v1/platform/tenants`, {
       body: {
-        workspaceKey: currentStarsWorkspaceKey,
-        displayName: "Official STARS 0.7.2 Player"
+        tenantKey: releaseTenantKey,
+        displayName
       }
-    }
-  );
-  const currentStarsWorkspaceApiUrl =
-    `${baseUrl}/api/v1/tenants/${currentStarsTenantKey}` +
-    `/workspaces/${currentStarsWorkspaceKey}`;
-  const currentStarsSourceResponse = await sendSmokeJson(
-    `${currentStarsWorkspaceApiUrl}/source-packages`,
-    {
-      body: {
-        fileName: "official-stars-0.7.2-browser-smoke.zip",
-        mediaType: "application/zip",
-        sourceDocument: `data:application/zip;base64,${currentStarsPlayerZip.toString("base64")}`
-      }
-    }
-  );
-  const currentStarsSourcePayload = await currentStarsSourceResponse.json();
-  const currentStarsImportResponse = await sendSmokeJson(
-    `${currentStarsWorkspaceApiUrl}/import-jobs`,
-    {
-      body: {
-        sourcePackageId:
-          currentStarsSourcePayload.sourcePackage.sourcePackageId
-      }
-    }
-  );
-  const currentStarsImportPayload = await currentStarsImportResponse.json();
-  assert.equal(
-    currentStarsImportPayload.importJob.status,
-    "completed",
-    JSON.stringify(currentStarsImportPayload.importJob.diagnostics)
-  );
-  const currentStarsReleaseId =
-    currentStarsImportPayload.stagedContentRelease?.contentReleaseId;
-  assert.ok(currentStarsReleaseId, "Official STARS 0.7.2 should stage a release.");
-  await sendSmokeJsonAndDrain(
-    `${currentStarsWorkspaceApiUrl}/content-releases/${currentStarsReleaseId}/activate`,
-    { body: {} }
-  );
-  await sendSmokeJsonAndDrain(`${currentStarsWorkspaceApiUrl}/participant-roster`, {
-    body: {
-      rosterText: [
-        {
-          loginKey: currentStarsLoginKey,
-          groupKey: "group:official-stars-current",
-          bookletKey: currentStarsBookletKey,
-          displayName: "Official STARS 0.7.2 Participant",
-          executionMode: "run-hot-return"
+    });
+    await sendSmokeJsonAndDrain(
+      `${baseUrl}/api/v1/tenants/${releaseTenantKey}/workspaces`,
+      {
+        body: {
+          workspaceKey: releaseWorkspaceKey,
+          displayName
         }
-      ]
-    }
-  });
-  await page.goto(
-    `${baseUrl}/participant?${new URLSearchParams({
-      tenantKey: currentStarsTenantKey,
-      workspaceKey: currentStarsWorkspaceKey,
-      loginKey: currentStarsLoginKey,
-      bookletKey: currentStarsBookletKey
-    }).toString()}`,
-    { waitUntil: "domcontentloaded" }
-  );
-  await page
-    .locator("#participantVeronaPlayerVersion")
-    .filter({ hasText: `API ${currentStarsPlayerPackage.playerApiVersion}` })
-    .waitFor({ timeout: 30_000 });
-  const currentStarsParticipantSessionId = await page
-    .locator("#participantRouteSessionId")
-    .inputValue();
-  assert.ok(currentStarsParticipantSessionId);
-  const currentStarsFrame = page.frameLocator("#participantVeronaPlayerFrame");
-  const currentStarsChoice = currentStarsFrame.locator(
-    '[data-cy="button-2"] input'
-  );
-  await currentStarsChoice.waitFor({ state: "attached", timeout: 30_000 });
-  await currentStarsChoice.dispatchEvent("click");
-  await pollJsonWithPredicate(
-    `${baseUrl}/api/v1/participant/sessions/${currentStarsParticipantSessionId}/current-state`,
-    payload => {
-      const response =
-        payload?.currentRunState?.testRun?.unitResponses?.[
-          currentStarsUnitKey
-        ];
-      if (typeof response !== "string") return false;
-      try {
-        const unitState = JSON.parse(response).unitState;
-        if (
-          unitState?.unitStateDataType !==
-          currentStarsPlayerPackage.unitStateType
-        ) return false;
-        const responses = unitState?.dataParts?.responses;
-        if (typeof responses !== "string") return false;
-        return JSON.parse(responses)?.some(
-          value =>
-            value?.id === "BUTTONS" &&
-            value?.status === "VALUE_CHANGED" &&
-            String(value?.value) === "3"
-        );
-      } catch {
-        return false;
       }
-    },
-    30_000
-  );
-  await participantHttpActor.goto(page,
-    `${baseUrl}/participant?participantSessionId=${encodeURIComponent(
-      currentStarsParticipantSessionId
-    )}`,
-    { waitUntil: "domcontentloaded" }
-  );
-  await page
-    .locator("#participantVeronaPlayerVersion")
-    .filter({ hasText: `API ${currentStarsPlayerPackage.playerApiVersion}` })
-    .waitFor({ timeout: 30_000 });
-  const restoredCurrentStarsChoice = page
-    .frameLocator("#participantVeronaPlayerFrame")
-    .locator('[data-cy="button-2"] input');
-  await restoredCurrentStarsChoice.waitFor({
-    state: "attached",
-    timeout: 30_000
-  });
-  assert.equal(
-    await restoredCurrentStarsChoice.getAttribute("data-selected"),
-    "true"
-  );
+    );
+    const workspaceApiUrl =
+      `${baseUrl}/api/v1/tenants/${releaseTenantKey}` +
+      `/workspaces/${releaseWorkspaceKey}`;
+    const sourceResponse = await sendSmokeJson(
+      `${workspaceApiUrl}/source-packages`,
+      {
+        body: {
+          fileName: `official-stars-${version}-browser-smoke.zip`,
+          mediaType: "application/zip",
+          sourceDocument: `data:application/zip;base64,${packageZip.toString("base64")}`
+        }
+      }
+    );
+    const sourcePayload = await sourceResponse.json();
+    const importResponse = await sendSmokeJson(
+      `${workspaceApiUrl}/import-jobs`,
+      {
+        body: {
+          sourcePackageId: sourcePayload.sourcePackage.sourcePackageId
+        }
+      }
+    );
+    const importPayload = await importResponse.json();
+    assert.equal(
+      importPayload.importJob.status,
+      "completed",
+      JSON.stringify(importPayload.importJob.diagnostics)
+    );
+    const releaseId = importPayload.stagedContentRelease?.contentReleaseId;
+    assert.ok(releaseId, `${displayName} should stage a release.`);
+    await sendSmokeJsonAndDrain(
+      `${workspaceApiUrl}/content-releases/${releaseId}/activate`,
+      { body: {} }
+    );
+    await sendSmokeJsonAndDrain(`${workspaceApiUrl}/participant-roster`, {
+      body: {
+        rosterText: [
+          {
+            loginKey,
+            groupKey: "group:official-stars",
+            bookletKey,
+            displayName: `${displayName} Participant`,
+            executionMode: "run-hot-return"
+          }
+        ]
+      }
+    });
+    await page.goto(
+      `${baseUrl}/participant?${new URLSearchParams({
+        tenantKey: releaseTenantKey,
+        workspaceKey: releaseWorkspaceKey,
+        loginKey,
+        bookletKey
+      }).toString()}`,
+      { waitUntil: "domcontentloaded" }
+    );
+    await page
+      .locator("#participantVeronaPlayerVersion")
+      .filter({ hasText: `API ${starsRelease.playerApiVersion}` })
+      .waitFor({ timeout: 30_000 });
+    const sessionId = await page.locator("#participantRouteSessionId").inputValue();
+    assert.ok(sessionId);
+    const playerFrame = page.frameLocator("#participantVeronaPlayerFrame");
+    const choice = playerFrame.locator('[data-cy="button-2"]');
+    await choice.locator('input[data-selected="false"]').waitFor({ state: "attached", timeout: 30_000 });
+    await choice.locator("input").press("Space", { timeout: 30_000 });
+    const stateUrl = `${baseUrl}/api/v1/participant/sessions/${sessionId}/current-state`;
+    const saved = (await pollJsonWithPredicate(stateUrl, payload => {
+      const response = payload.currentRunState?.testRun?.unitResponses?.[unitKey];
+      const unitState = parseVeronaUnitResponse(response)?.unitState;
+      const responses = unitState?.dataParts?.responses;
+      return unitState?.unitStateDataType === starsRelease.unitStateType &&
+        typeof responses === "string" &&
+        JSON.parse(responses).some(value =>
+          value.id === "BUTTONS" && value.status === "VALUE_CHANGED" && String(value.value) === "3"
+        );
+    }, 30_000)).currentRunState.testRun;
+
+    await participantHttpActor.goto(page,
+      `${baseUrl}/participant?participantSessionId=${encodeURIComponent(sessionId)}`,
+      { waitUntil: "domcontentloaded" }
+    );
+    await page.locator("#participantVeronaPlayerVersion")
+      .filter({ hasText: `API ${starsRelease.playerApiVersion}` })
+      .waitFor({ timeout: 30_000 });
+    await choice.locator('input[data-selected="true"]').waitFor({ state: "attached", timeout: 30_000 });
+    assert.equal(await choice.locator("input").isChecked(), true);
+    const restored = (await pollJsonWithPredicate(stateUrl, payload =>
+      Boolean(payload.currentRunState?.testRun?.unitResponses?.[unitKey])
+    )).currentRunState.testRun;
+    assert.equal(restored.testRunId, saved.testRunId);
+    const savedState = parseVeronaUnitResponse(saved.unitResponses[unitKey]).unitState;
+    const restoredState = parseVeronaUnitResponse(restored.unitResponses[unitKey]).unitState;
+    assert.equal(restoredState.unitStateDataType, savedState.unitStateDataType);
+    assert.equal(typeof restoredState.dataParts.responses, "string");
+    // Audio may continue reporting its own progress after the answer is saved.
+    const answer = state => JSON.parse(state.dataParts.responses).find(value => value.id === "BUTTONS");
+    assert.deepEqual(answer(restoredState), answer(savedState));
+    logStep(`${step}-restored`);
+    stopAfter(step);
+  }
 
   logStep("participant-official-speedtest-player-family");
   const speedtestPlayerPackage =
@@ -16749,6 +16741,10 @@ try {
         }),
       expectedParameters
     );
+  const lottiePlayerResource = page.waitForResponse(
+    response => /\/resources\/\.access\/r1\.[A-Za-z0-9_-]{43}\/avatar\/avatar\.json$/.test(new URL(response.url()).pathname),
+    { timeout: 30_000 }
+  ).catch(() => null);
   await page.goto(
     `${baseUrl}/participant?${new URLSearchParams({
       tenantKey: lottieTenantKey,
@@ -16766,6 +16762,8 @@ try {
     .locator("#participantRouteSessionId")
     .inputValue();
   assert.ok(lottieParticipantSessionId);
+  assert.equal((await lottiePlayerResource)?.status(), 200,
+    "The isolated Lottie Player should fetch the authored avatar before pointer input.");
   const lottieResourceResponse = await fetch(
     `${baseUrl}/api/v1/participant/sessions/${lottieParticipantSessionId}` +
       "/resources/avatar/avatar.json"

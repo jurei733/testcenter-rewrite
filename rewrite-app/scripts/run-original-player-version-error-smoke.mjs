@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 
 const variants = [
   ["native", {}],
-  ["lazy-load-fallback", {UI_SMOKE_RUNTIME_DIALOG_FAILURE:"true"}],
+  ["eager-dialog-with-late-scripts-blocked", {UI_SMOKE_RUNTIME_DIALOG_FAILURE:"true"}],
   ["pending-save", {UI_SMOKE_RUNTIME_SAVE_FAILURE:"delay"}],
   ["failed-save", {UI_SMOKE_RUNTIME_SAVE_FAILURE:"reject"}],
   ["pending-log-after-answer-save", {UI_SMOKE_VERSION_LOG_FAILURE:"delay"}],

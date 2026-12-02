@@ -54,6 +54,8 @@ export interface TestData {
   laststate: { [k in TestStateKey]?: string };
   resources: TestDataResourcesMap;
   firstStart: boolean;
+  resumePending?: boolean;
+  gotoPending?: {unitAlias: string; minutes?: number};
   workspaceId: string;
   presetBookletStates: { [ k :string]: string };
 }
@@ -286,6 +288,15 @@ export const navigationDirections = ['forward', 'backward'] as const;
 export type NavigationDirection = typeof navigationDirections[number];
 export type NavigationDirectionValue = 'yes' | 'no' | 'markedNo';
 export type NavigationDirections = Readonly<Record<NavigationDirection, NavigationDirectionValue>>;
+export interface UnitEntryNavigation {
+  unitSequenceId: number;
+  commandId?: string;
+  ownsGoto?: () => boolean;
+  canEnterGoto?: (unit: Unit) => boolean;
+  acceptGoto?: (unit: Unit) => boolean;
+  refreshTimer?: () => boolean;
+}
+
 export interface NavigationState {
   readonly targets: NavigationTargets;
   readonly directions: NavigationDirections;

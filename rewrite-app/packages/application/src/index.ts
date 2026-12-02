@@ -1,7 +1,24 @@
+import {selectOriginalPhysicalWorkspaceFiles,readOriginalPhysicalLoginMode,readOriginalPhysicalTesttakers} from './original-workspace-content-type.js';
+export * from './original-workspace-content-type.js';
+import {decodeSourceBase64} from './source-base64.js';
+import {createOriginalAssetPort} from './original-asset.js';
+import {createOriginalSystemCheckPort} from './original-system-check.js';
+export {originalPhysicalSourceIds} from './original-workspace-content-type.js';
+export {readOriginalSystemCheckCollections,prepareOriginalSystemCheckEffect,transactOriginalSystemCheckCollections} from './original-system-check.js';
+export type {OriginalSystemCheckSelector,OriginalSystemCheckSnapshot,OriginalSystemCheckEffect,OriginalSystemCheckRepository} from './original-system-check.js';
+export type {OriginalAssetPort} from './original-asset.js';
+import {applicationAssetImageType} from './application-asset-image.js';
+export {prepareOriginalApplicationAssets,originalApplicationAssetScope} from './original-application-asset.js';
+export type {OriginalApplicationAssetIdentity,OriginalApplicationAssetSummary,OriginalApplicationAsset,OriginalApplicationAssetContext} from './original-application-asset.js';
+import {readWorkspaceFileReport,appendWorkspaceFileReport,workspaceFileReportErrors,workspaceFileOverwriteWarning} from './original-workspace-file-report.js';
+import {createOriginalWorkspaceArchives,assertWorkspaceUploadName,applyWorkspaceArchiveTimestamps,decodeWorkspaceBzip2Member,type WorkspaceArchiveOrigin} from './original-workspace-archive.js';
+import {originalResourceMediaType} from './original-resource-media-type.js';
+import type {OriginalWorkspaceUploadReport} from '@testcenter-rewrite-app/domain';
+import type {WorkspaceArchiveUploadReport} from '@testcenter-rewrite-app/domain';
+import {createOriginalResourcePackages} from './original-resource-package.js';
 import {createOriginalReportTextComparator} from './original-report-collation.js';
-import {readOriginalReviewReports,type OriginalReviewReportProjection} from './original-review-report.js';
-import {originalReviewReportCategoryKeys,encodeOriginalReportJson,formatOriginalResponseReport,formatOriginalUnitStateReport} from './original-workspace-report-wire.js';
-import {originalUnitLogIdPrefix,originalTestLogIdPrefix,originalTestStateLogIdPrefix} from '@testcenter-rewrite-app/domain';
+import {originalReviewReportCategoryKeys,projectOriginalReviewReportRows,encodeOriginalReportJson,formatOriginalResponseReport,formatOriginalUnitStateReport,
+  originalLogReportColumns,projectOriginalLogReportRows,type OriginalLogReportRecord} from './original-workspace-report-wire.js';
 import {originalReviewHistoryUnavailable} from './original-review-record.js';
 import {createOriginalReviewPort} from './original-review.js';
 export * from './original-review.js';
@@ -21,8 +38,10 @@ import {compareOriginalParticipantGroupKeys} from './original-participant-group.
 import {originalMonitorable} from './original-monitor-session.js';
 import {createOriginalMonitorPort} from './original-monitor.js';
 export type {OriginalMonitorPort} from './original-monitor.js';
-export {assertOriginalMonitorActor,selectOriginalMonitorSessions,readOriginalMonitorCollections} from './original-monitor-store.js';
-export type {OriginalMonitorData,OriginalMonitorPerson,OriginalMonitorLogin,OriginalMonitorRepository} from './original-monitor-store.js';
+import {originalStudyMonitorDefinition,originalStudyMonitorLockable, type OriginalMonitorLogin} from './original-monitor-store.js';
+export {assertOriginalMonitorActor,selectOriginalMonitorSessions,readOriginalMonitorCollections,readOriginalStudyMonitorCollections,selectOriginalStudyMonitorMembers,retainOriginalStudyMonitorMembership,recordOriginalStudyMonitorLegacyDeletion,originalStudyMonitorCollectionFiles} from './original-monitor-store.js';
+export * from './original-study-monitor-registration.js';
+export type {OriginalMonitorData,OriginalMonitorPerson,OriginalMonitorLogin,OriginalMonitorRepository,OriginalStudyMonitorFiles,OriginalStudyMonitorLockGroup} from './original-monitor-store.js';
 export {originalMonitorable,originalMonitorGroupSelection,originalMonitorCurrentUnit,projectOriginalMonitorSession,formatOriginalMonitorSessionsJson} from './original-monitor-session.js';
 export type {OriginalMonitorActor,OriginalMonitorTest,OriginalMonitorUnit,OriginalMonitorPacket} from './original-monitor-session.js';
 import {readOriginalArchiveNativeUnits} from './original-archive-native-units.js';
@@ -37,11 +56,23 @@ export {decodeOriginalTestLogJson,encodeOriginalTestLogContent,parseOriginalTest
 export {prepareOriginalTestLock,lockOriginalTestCollection} from './original-test-lock.js';
 export {assertOriginalTestLogInput,prepareOriginalTestLogs,appendOriginalTestLogCollection,formatOriginalTestLogEntry} from './original-test-log.js';
 import {createOriginalUnitPort} from './original-unit.js';
+import {assertOriginalUnitParent, assertOriginalUnitRecord, originalUnitRecordKey} from './original-unit-record.js';
+import {type AttachmentFileChange, type OriginalAttachmentMutation} from './original-attachment-response.js';
+import {attachmentStorageId} from './attachment-storage-id.js';
+import {attachmentGroupKeys} from './attachment-group-scope.js';
 export {formatOriginalUnitReadJson} from './original-unit.js';
 export type {OriginalUnitPort,OriginalUnitRead} from './original-unit.js';
-export {readOriginalUnitCollection,mutateOriginalUnitCollection,invalidateOriginalUnitCollection} from './original-unit-collections.js';
+export {readOriginalUnitCollection,readOriginalUnitAttachmentCollection,mutateOriginalUnitCollection,mutateOriginalAttachmentCollection,invalidateOriginalUnitCollection} from './original-unit-collections.js';
+export {prepareOriginalAttachmentResponse, indexOriginalAttachmentFiles, originalAttachmentHistoryProjector, projectOriginalAttachmentHistory, type OriginalAttachmentFileMetadata, type OriginalAttachmentMutation} from './original-attachment-response.js';
+export {groupAttachmentStorageRunPrefixes} from './attachment-storage-id.js';
 export {originalUnitHistoryUnavailable,assertOriginalUnitParent,assertOriginalUnitInput,assertOriginalUnitRecord,originalUnitParentMatches,originalUnitRecordKey,selectOriginalUnitName,prepareOriginalUnitMutation,patchOriginalUnitState,patchOriginalUnitParts} from './original-unit-record.js';
 export type {OriginalUnitScope,OriginalUnitInput,OriginalUnitEffect,OriginalUnitTransform} from './original-unit-record.js';
+export {originalUnitDelivery,prepareOriginalUnitDelivery} from './original-unit-delivery.js';
+export type {OriginalUnitDelivery} from './original-unit-delivery.js';
+export {originalTestDelivery,prepareOriginalNativeDelivery} from './original-native-delivery.js';
+export {readOriginalNativeStateBase} from './original-native-write-state.js';
+export type {OriginalNativeDelivery} from './original-native-delivery.js';
+export type {OriginalTestLogInput} from './original-test-log.js';
 export {preserveOriginalTestState} from './original-test-state.js';
 export {encodeOriginalReportJson} from './original-workspace-report-wire.js';
 import {createOriginalTestFiles} from './original-test-files.js';
@@ -57,22 +88,32 @@ export {prepareOriginalPersonNumber,selectOriginalPersonNumber,validateOriginalP
 export type {OriginalPersonNumberScope,OriginalPersonNumberRecord} from './original-person-number.js';
 export {prepareOriginalTestNumber, assertOriginalTestCreationCandidate} from './original-test-number.js';
 export type {OriginalTestNumberRun, OriginalTestNumberScope, OriginalTestNumberRecord, OriginalTestNumberInput} from './original-test-number.js';
+import {resultParentUnavailable} from './result-artifact-parent.js';
 export {assertResultArtifactParent, guardResultArtifactCollections, activityResultParent, attachmentResultParent, resultParentUnavailable, type ResultArtifactParent} from './result-artifact-parent.js';
 export {prepareOriginalGroupDeletionInput, selectOriginalGroupDeletionKeys, deleteOriginalGroupsFromCollections, attachmentTestRunId} from './original-group-deletion.js';
 export type {OriginalGroupDeletionInput, OriginalGroupDeletionResult} from './original-group-deletion.js';
-export {projectOriginalGroupResultInventory} from './original-group-results.js';
+export {projectOriginalGroupResultInventory, readOriginalGroupResultCollections} from './original-group-results.js';
+import {selectGroupResultsDeletion, type GroupResultsDeletionInput, type GroupResultsDeletion} from './group-results-deletion.js';
+export {deleteGroupResultsFromCollections, requireCurrentGroupResultsDeletion} from './group-results-deletion.js';
 export type {OriginalGroupResultInventory} from './original-group-results.js';
 export {projectOriginalResultTest} from './original-group-results.js';
-export type {OriginalResultTest} from './original-group-results.js';
-import {createOriginalGroupResultsPort} from './original-group-results.js';
+export type {OriginalResultNativeUnit, OriginalResultTest} from './original-group-results.js';
+import {createOriginalGroupResultsPort, projectOriginalGroupResults, projectOriginalStartedTests, type OriginalGroupResultInventory} from './original-group-results.js';
+import {MAX_SELECTED_RESULT_GROUPS, type WorkspaceResultGroupsView} from '@testcenter-rewrite-app/contracts/original-group-results';
 export {prepareOriginalTestSelection,prepareOriginalTestDeletionInput,selectOriginalTestDeletion,deleteOriginalSelectedTestsFromCollections} from './original-test-deletion.js';
 export type {OriginalTestSelection,OriginalTestDeletionInput,OriginalTestDeletionResult} from './original-test-deletion.js';
-import {createOriginalWorkspaceReportPort} from './original-workspace-reports.js';
+import {compareOriginalResponseReportRows,createOriginalWorkspaceReportPort,isOriginalReportLog,prepareOriginalWorkspaceReviewRows,type PreparedOriginalWorkspaceReviews} from './original-workspace-reports.js';
 export {selectOriginalReportParents,projectOriginalWorkspaceReport,assertOriginalReportRowCount,readOriginalWorkspaceReportCollections,originalReportUnitIdentity,originalReportFormat,originalReportQuery} from './original-workspace-reports.js';
 export type {OriginalReportMetadata,OriginalReportParent,OriginalReportRun,OriginalReportFamily,OriginalReportRequest,OriginalWorkspaceReportSnapshot,OriginalReportStoredUnit,OriginalReportStoredReview} from './original-workspace-reports.js';
-export {assertOriginalWorkspaceWrite,guardOriginalWorkspaceWriteCollections,originalWorkspaceWriteSqlSnapshot} from './original-workspace-write.js';
-export type {OriginalWorkspaceWriteAuthority,OriginalWorkspaceWriteSnapshot} from './original-workspace-write.js';
+export {assertOriginalWorkspaceWrite,guardOriginalWorkspaceWriteCollections,originalWorkspaceWriteSqlSnapshot,
+  originalWorkspaceFileMutationActive,originalWorkspaceFileMutationLifetimeMs} from './original-workspace-write.js';
+export type {OriginalWorkspaceWriteAuthority,OriginalWorkspaceWriteSnapshot,OriginalWorkspaceFileMutation} from './original-workspace-write.js';
 import {createOriginalWorkspaceAdministrationPort} from './original-workspace-administration.js';
+export {findOriginalWorkspaceFile, projectOriginalWorkspaceFileDigests, readOriginalWorkspaceFileSelection} from './original-workspace-files.js';
+export {deleteOriginalWorkspaceFiles, readOriginalWorkspaceFileDeletion} from './original-workspace-file-deletion.js';
+import type {OriginalWorkspaceWriteAuthority} from './original-workspace-write.js';
+export {deleteOriginalSystemCheckReportEventsFromCollections} from './original-system-check.js';
+export {prepareOriginalSystemCheckReportSelection} from './original-workspace-administration.js';
 export {readOriginalWorkspaceAdministrationCollection,parseOriginalWorkspaceNumber,originalExplicitWorkspaceAccess,prepareOriginalNativeTestSelection,prepareOriginalNativeGroupSelection} from './original-workspace-administration.js';
 export type {OriginalWorkspaceAdministrationScope,OriginalWorkspaceAdministrationPort} from './original-workspace-administration.js';
 import {createOriginalTestAdministrationPort} from './original-test-administration.js';
@@ -81,7 +122,8 @@ export type {OriginalTestAdministrationInventory,OriginalTestAdministrationGroup
 export {projectOriginalSessionTest} from './original-session.js';
 export type {OriginalSessionTest} from './original-session.js';
 import {selectOriginalParticipantAssignments} from './original-participant-assignments.js';
-import {createOriginalSessionPort} from './original-session.js';
+import {createOriginalSessionPort, type CompleteOriginalStudyMonitorLogin} from './original-session.js';
+import {createOriginalAttachmentPort} from './original-attachment.js';
 import {createOriginalAdminDirectoryPort} from './original-admin-directory.js';
 import {createOriginalAdminPermissionsPort} from './original-admin-permissions.js';
 export {validateOriginalAdminRoleChanges} from './original-admin-permissions.js';
@@ -106,20 +148,26 @@ export {prepareOriginalSessionToken, selectOriginalSessionToken, originalSession
   createOriginalSessionToken, OriginalSessionTokenCollisionError} from './original-session-token.js';
 export type {OriginalSessionToken, OriginalSessionTokenRepository} from './original-session-token.js';
 import {createOriginalAuthentication} from './original-authentication.js';
-import {findOriginalOperationalDefinition,isOriginalOperationalLogin} from './original-operational-login.js';
+import {findOriginalOperationalDefinition,isOriginalOperationalLogin,selectOriginalOperationalDefinition, type OriginalOperationalDefinition} from './original-operational-login.js';
 export {prepareOriginalOperationalLogins,projectOriginalOperationalModes} from './original-operational-login.js';
 export type {OriginalOperationalLogin} from './original-operational-login.js';
 export type {OriginalAuthenticationPort, OriginalAuthenticationState} from './original-authentication.js';
 import type {WorkspaceFilePublicationInput} from "./workspace-file-publication.js";
+import {
+  sourcePackageImportActivityIds, sourcePackageImportActivityTypes, sourcePackageImportReservationCode,
+  type SourcePackageImportAttempt, type SourcePackageImportMutation
+} from "./source-package-import.js";
+export { prepareSourcePackageImportMutation, sourcePackageImportActivityIds, sourcePackageImportActivityTypes } from "./source-package-import.js";
 export {createWorkspaceFilePublicationRevision,prepareWorkspaceFilePublication} from "./workspace-file-publication.js";
 export {createContentReleaseActivationRevision,prepareContentReleaseActivation} from "./content-release-activation.js";
 import type {ContentReleaseActivationCommit} from "./content-release-activation.js";
 import { workspaceFileReplacementConflict } from './workspace-file-replacement.js';
 import { FirstSliceError } from "./first-slice-error.js";
 import { buildWorkspaceFileCatalog, selectCurrentWorkspaceFiles, normalizeWorkspacePlayerResourceId, workspaceFileReplacementIdentity } from './workspace-file-catalog.js';
+import { inspectOriginalHtmlResource } from './original-resource-metadata.js';
 import type { WorkspaceFileCatalog } from '@testcenter-rewrite-app/domain';
 export { FirstSliceError } from "./first-slice-error.js";
-export { prepareApplicationAssetDeletion, validateApplicationAssetReferences } from "./application-asset-mutation.js";
+export { prepareApplicationAssetDeletion, validateApplicationAssetReferences, readOriginalAssetAssignmentLayers } from "./application-asset-mutation.js";
 export type { ApplicationAssetDeletionInput, ApplicationAssetDeletionContext, ApplicationAssetAssignmentRow } from "./application-asset-mutation.js";
 import { evaluateAdaptiveStates, buildParticipantDebugSnapshot } from "@testcenter-rewrite-app/contracts/participant-debug-runtime";
 import { evaluateParticipantDebugConditions, parseParticipantDebugConditionElement } from "@testcenter-rewrite-app/contracts/participant-debug-condition";
@@ -147,11 +195,15 @@ import {
   scryptSync,
   timingSafeEqual
 } from "node:crypto";
-import { TextDecoder } from "node:util";
+import { isDeepStrictEqual, TextDecoder } from "node:util";
 import { inflateRawSync } from "node:zlib";
 
 import iconv from "iconv-lite";
+import { decodeIso2022XmlBytes, getIso2022XmlEncoding, isValidIso2022XmlBytes } from "./xml-iso2022.js";
+import { decodeLegacyXmlEncodingAlias, isLegacyXmlEncodingAlias } from "./xml-legacy-aliases.js";
+import { decodeIso6937XmlBytes, isIso6937XmlEncoding, isValidIso6937XmlBytes } from "./xml-iso6937.js";
 import { decodeUtf7XmlBytes, isUtf7XmlEncoding } from "./xml-utf7.js";
+import { composeTcvnXmlText } from "./xml-tcvn.js";
 import type { ParticipantAssignmentRunInitializer } from "./participant-assignment-runs.js";
 export { selectParticipantAssignmentRun, prepareParticipantAssignmentRunCreation } from "./participant-assignment-runs.js";
 export type { ParticipantAssignmentRunInitializer, ParticipantAssignmentRunCreationEffect } from "./participant-assignment-runs.js";
@@ -170,7 +222,19 @@ import type {
   Element as XmlElement
 } from "@xmldom/xmldom";
 import { formatOriginalReportCsv, formatOriginalParticipantLogEntry } from "./original-report-csv.js";
+import {
+  captureOriginalSystemCheckImport,
+  formatOriginalSystemCheckReports,
+  originalSystemCheckDigest,
+  originalSystemCheckReportFields,
+  originalSystemCheckReportIdentity,
+  summarizeOriginalSystemCheckReports,
+  type OriginalSystemCheckImportDocument,
+  type OriginalSystemCheckReportOverview,
+  type OriginalSystemCheckSections
+} from "./original-system-check-report-wire.js";
 import { selectOriginalSavedUnitKeys, originalReviewUnitEventTypes } from "./original-saved-unit-projection.js";
+import { inspectOriginalXmlSchemaReference } from "./original-xml-schema.js";
 import type {
   OriginalXmlRoot, OriginalXmlSchemaValidator, XmlSchemaProfile
 } from "./original-xml-schema.js";
@@ -200,6 +264,7 @@ import {
   mergeVeronaSharedParameters,
   normalizeVeronaSharedParameters,
   parseVeronaUnitResponse,
+  serializeVeronaUnitResponse,
   projectVeronaPageState,
   readBookletConfigValues,
   readVeronaLegacyHtmlMetadata,
@@ -275,6 +340,7 @@ import type {
   ParticipantTestLogEntryInput,
   ParticipantRosterImportSummary,
   ParticipantRosterEntry,
+  PublicParticipantRosterEntry,
   ParticipantRuntimeBooklet,
   ParticipantSession,
   ParticipantSessionScope,
@@ -289,6 +355,7 @@ import type {
   SourcePackageUnitEntry,
   SystemCheckReport,
   SystemCheckReportDeletion,
+  OriginalWorkspaceFileDeletionReport,
   SystemCheckReportEntry,
   SystemCheckReportStatistics,
   Tenant,
@@ -437,6 +504,12 @@ export type ContentIntakePort = {
     mediaType: string;
     sourceDocument: string;
   }): Promise<UploadWorkspaceFileResult>;
+  uploadOriginalWorkspaceFiles(input: {
+    tenantKey: string;
+    workspaceKey: string;
+    authority: OriginalWorkspaceWriteAuthority;
+    files: Array<{fileName:string;bytes:Uint8Array}>;
+  }): Promise<{report:OriginalWorkspaceUploadReport; containsErrors:boolean}>;
   replaceWorkspaceFile(input: {
     tenantKey: string;
     workspaceKey: string;
@@ -449,6 +522,7 @@ export type ContentIntakePort = {
     workspaceKey: string;
     sourcePackageId: string;
     confirmation: string;
+    authority?: OriginalWorkspaceWriteAuthority;
   }): Promise<WorkspaceSourcePackageDeletion>;
   activateContentRelease(input: {
     tenantKey: string;
@@ -459,7 +533,8 @@ export type ContentIntakePort = {
   }): Promise<ActivateContentReleaseResult>;
 };
 
-export type UploadWorkspaceFileResult = {
+export type SingleWorkspaceFileUploadResult = {
+  archiveReport?:never;
   workspaceAvailability?: WorkspaceFileAvailability;
   sourcePackage: SourcePackage;
   replacedSourcePackageId: string | null;
@@ -468,7 +543,18 @@ export type UploadWorkspaceFileResult = {
   participantRosterImport?: CreateImportJobResult['participantRosterImport'];
 };
 
+export type UploadWorkspaceFileResult = SingleWorkspaceFileUploadResult | {
+  sourcePackage:null; replacedSourcePackageId:null; importJob:null; stagedContentRelease:null;
+  archiveReport:WorkspaceArchiveUploadReport; workspaceAvailability?:WorkspaceFileAvailability;
+};
+
 export type ReplaceWorkspaceFileResult = Omit<Awaited<ReturnType<ContentIntakePort['replaceSourcePackage']>>, 'importJob'> & {importJob: ImportJob | null; workspaceAvailability?: WorkspaceFileAvailability};
+
+type ResultExportOptions = {
+  /** A bounded selection either fits the report row limit or fails as a whole. */
+  completeSelection?: boolean;
+  verifyCurrentAccess?: (target: Pick<Workspace, "tenantId" | "workspaceId">) => Promise<void>;
+};
 
 export type WorkspaceAdminReadPort = {
   getWorkspaceOverview(input: {
@@ -538,7 +624,7 @@ export type WorkspaceAdminReadPort = {
     unitKey?: string;
     logKey?: string;
     limit?: number;
-  }): Promise<string>;
+  } & ResultExportOptions): Promise<string>;
   exportActivityCsv(input: {
     tenantKey: string;
     workspaceKey: string;
@@ -602,7 +688,7 @@ export type WorkspaceAdminReadPort = {
     sortDirection?: "asc" | "desc";
     limit?: number;
   }): Promise<WorkspaceSourcePackageListResult>;
-  getWorkspaceFileCatalog(input: { tenantKey: string; workspaceKey: string }): Promise<WorkspaceFileCatalog>;
+  getWorkspaceFileCatalog(input: { tenantKey: string; workspaceKey: string; original?: {includeDependencies: boolean} }): Promise<WorkspaceFileCatalog>;
   exportSourcePackagesCsv(input: {
     tenantKey: string;
     workspaceKey: string;
@@ -678,11 +764,16 @@ export type WorkspaceAdminReadPort = {
     unitKey?: string;
     status?: TestRun["status"];
     limit?: number;
+    verifyCurrentAccess?: (target: Pick<Workspace, "tenantId" | "workspaceId">) => Promise<void>;
   }): Promise<WorkspaceDetailedResponse[]>;
   listGroupResults(input: {
     tenantKey: string;
     workspaceKey: string;
   }): Promise<WorkspaceGroupResultSummary[]>;
+  listCompleteGroupResults(input: {
+    tenantKey: string;
+    workspaceKey: string;
+  }): Promise<WorkspaceResultGroupsView>;
   exportResponseCsv(input: {
     tenantKey: string;
     workspaceKey: string;
@@ -695,13 +786,13 @@ export type WorkspaceAdminReadPort = {
     unitKey?: string;
     status?: TestRun["status"];
     limit?: number;
-  }): Promise<string>;
+  } & ResultExportOptions): Promise<string>;
   exportOriginalResultArchive(input: {
     tenantKey: string;
     workspaceKey: string;
     /** Omitted selects every workspace group; an explicit empty selection selects none. */
     groupKeys?: string[];
-  }): Promise<WorkspaceOriginalResultArchive>;
+  } & ResultExportOptions): Promise<WorkspaceOriginalResultArchive>;
   getContentReleaseActivationReadiness(input: {
     tenantKey: string;
     workspaceKey: string;
@@ -763,6 +854,16 @@ export type WorkspaceAdminReadPort = {
     checkIds?: string[];
     limit?: number;
   }): Promise<string>;
+  exportOriginalSystemCheckReports(input: {
+    tenantKey: string;
+    workspaceKey: string;
+    checkIds: string[] | null;
+    format: "csv" | "json";
+  }): Promise<string>;
+  listOriginalSystemCheckReportOverview(input: {
+    tenantKey: string;
+    workspaceKey: string;
+  }): Promise<OriginalSystemCheckReportOverview[]>;
   getSystemCheckReportStatistics(input: {
     tenantKey: string;
     workspaceKey: string;
@@ -823,6 +924,12 @@ export type WorkspaceResultsPort = {
     checkIds: string[];
     confirmation: string;
   }): Promise<SystemCheckReportDeletion>;
+  deleteOriginalSystemCheckReports(input: {
+    tenantKey: string;
+    workspaceKey: string;
+    checkIds: string[];
+    authority: OriginalWorkspaceWriteAuthority;
+  }): Promise<OriginalWorkspaceFileDeletionReport>;
   importSystemCheckReport(input: {
     tenantKey: string;
     workspaceKey: string;
@@ -896,7 +1003,7 @@ export type WorkspaceReviewPort = {
     reviewerId?: string;
     category?: string;
     limit?: number;
-  }): Promise<string>;
+  } & ResultExportOptions): Promise<string>;
 };
 
 export type ParticipantRuntimePort = {
@@ -1312,6 +1419,11 @@ export type ApplicationSettingsPort = {
     globalWarningExpiresAt?: string | null;
   }): Promise<ApplicationSettings>;
   patchOriginalApplicationSettings(input: Partial<Omit<Parameters<ApplicationSettingsPort["updateApplicationSettings"]>[0], "sessionToken">> & {sessionToken:string}): Promise<ApplicationSettings>;
+  patchNativeSystemConfig(input: {
+    token: string;
+    category: "app" | "custom-texts";
+    body: Record<string, unknown>;
+  }): Promise<void>;
   listApplicationAssets(input: {
     sessionToken: string;
   }): Promise<ApplicationAsset[]>;
@@ -1335,6 +1447,7 @@ export type ApplicationSettingsPort = {
 export type FirstSlicePorts = {
   applicationSettings: ApplicationSettingsPort;
   attachments: AttachmentPort;
+  originalAttachments: import('./original-attachment.js').OriginalAttachmentPort;
   adminAuth: AdminAuthPort;
   adminDirectory: AdminDirectoryPort;
   platform: PlatformPort;
@@ -1352,6 +1465,8 @@ export type FirstSlicePorts = {
   originalUnit:import('./original-unit.js').OriginalUnitPort;
   originalReview:import('./original-review.js').OriginalReviewPort;
   originalSession: import('./original-session.js').OriginalSessionPort;
+  originalAssets:import('./original-asset.js').OriginalAssetPort;
+  originalSystemCheck:import('./original-system-check.js').OriginalSystemCheckPort;
   originalAdminSession: import('./original-admin-session.js').OriginalAdminSessionPort;
   originalAdminDirectory: import('./original-admin-directory.js').OriginalAdminDirectoryPort;
   originalAdminPermissions: import('./original-admin-permissions.js').OriginalAdminPermissionsPort;
@@ -1492,11 +1607,13 @@ export type FirstSliceServices = FirstSlicePorts & {
   }): Promise<CreateImportJobResult>;
 };
 
-export type FirstSliceRepository = import('./original-admin-session.js').OriginalAdminSessionRepository & import('./original-monitor-store.js').OriginalMonitorRepository & import('./original-command-queue.js').OriginalCommandRepository & ParticipantAccessRepository & import('./original-session-token.js').OriginalSessionTokenRepository & {
+export type FirstSliceRepository = import('./original-system-check.js').OriginalSystemCheckRepository & import('./original-admin-session.js').OriginalAdminSessionRepository & import('./original-monitor-store.js').OriginalMonitorRepository & import('./original-command-queue.js').OriginalCommandRepository & ParticipantAccessRepository & import('./original-session-token.js').OriginalSessionTokenRepository & {
   getApplicationSettings(): Promise<ApplicationSettings | null>;
   saveApplicationSettings(settings: ApplicationSettings): Promise<void>;
   /** Read, validate assets, and commit settings plus audit in one shared write boundary. */
-  mutateApplicationSettings(transform: (previous: ApplicationSettings | null) => {settings:ApplicationSettings; auditEvent:AdminAuditEvent}): Promise<ApplicationSettings>;
+  mutateApplicationSettings(transform: (previous: ApplicationSettings | null, assets?: ReadonlyArray<import('./original-application-asset.js').OriginalApplicationAsset>) => {settings:ApplicationSettings; auditEvent:AdminAuditEvent}, originalAssets?:true): Promise<ApplicationSettings>;
+  getOriginalApplicationAssets(context?:import('./original-application-asset.js').OriginalApplicationAssetContext):Promise<{assets:import('./original-application-asset.js').OriginalApplicationAsset[];settings:ApplicationSettings|null;scopedAssignments:Record<string,string>}>;
+  getOriginalApplicationAssetByStoredName(storedName:string):Promise<ApplicationAsset|null>;
   listApplicationAssets(): Promise<ApplicationAsset[]>;
   getApplicationAssetById(
     applicationAssetId: string
@@ -1504,7 +1621,7 @@ export type FirstSliceRepository = import('./original-admin-session.js').Origina
   getApplicationAssetByOriginalName(
     originalName: string
   ): Promise<ApplicationAsset | null>;
-  saveApplicationAsset(applicationAsset: ApplicationAsset, replaceByOriginalName?: boolean): Promise<{ applicationAsset: ApplicationAsset; replaced: boolean }>;
+  saveApplicationAsset(applicationAsset: ApplicationAsset, replaceByOriginalName?: boolean): Promise<{ applicationAsset: ApplicationAsset; replaced: boolean; originalAsset: import('./original-application-asset.js').OriginalApplicationAsset }>;
   deleteApplicationAsset(applicationAssetId: string): Promise<boolean>;
   mutateApplicationAssetDeletion(input: import("./application-asset-mutation.js").ApplicationAssetDeletionInput): Promise<ApplicationAsset | null>;
   listAttachmentFilesByWorkspace(
@@ -1573,29 +1690,43 @@ export type FirstSliceRepository = import('./original-admin-session.js').Origina
   saveWorkspaceActivityEvent(
     activityEvent: WorkspaceActivityEvent
   ): Promise<void>;
+  /** Compare with current reports and append an import in the same write boundary. */
+  saveSystemCheckReportImport(
+    activityEvent: WorkspaceActivityEvent,
+    findExisting: (events: WorkspaceActivityEvent[]) => SystemCheckReport | undefined
+  ): Promise<SystemCheckReport | undefined>;
   deleteWorkspaceActivityEventsByIds(activityEventIds: string[]): Promise<number>;
+  deleteOriginalSystemCheckReportEvents(input: {
+    authority: OriginalWorkspaceWriteAuthority;
+    activityEventIds: string[];
+  }): Promise<string[]>;
   getSourcePackageById(sourcePackageId: string): Promise<SourcePackage | null>;
   listSourcePackagesByWorkspace(
     tenantId: string,
     workspaceId: string
   ): Promise<SourcePackage[]>;
   saveSourcePackage(sourcePackage: SourcePackage): Promise<void>;
+  mutateSourcePackageImport(mutation: SourcePackageImportMutation): Promise<boolean>;
   reserveSourcePackageAssembly(input: {
     assembledSourcePackage: SourcePackage;
     assemblyActivityEvent: WorkspaceActivityEvent;
     expectedWorkspaceSourcePackageReferenceRevision: string;
   }): Promise<boolean>;
   publishWorkspaceFiles(input: WorkspaceFilePublicationInput): Promise<boolean>;
+  acquireOriginalWorkspaceFileMutation(input:{authority:OriginalWorkspaceWriteAuthority;id:string}):Promise<boolean>;
+  releaseOriginalWorkspaceFileMutation(input:{tenantId:string;workspaceId:string;id:string}):Promise<void>;
   reserveWorkspaceFileUpload(input: {
     sourcePackage: SourcePackage;
     createdActivityEvent: WorkspaceActivityEvent;
     expectedWorkspaceSourcePackageReferenceRevision: string;
+    authority?: OriginalWorkspaceWriteAuthority;
   }): Promise<boolean>;
   reserveSourcePackageReplacement(input: {
     replacedSourcePackageId: string;
     replacementSourcePackage: SourcePackage;
     replacementActivityEvent: WorkspaceActivityEvent;
     expectedWorkspaceSourcePackageReferenceRevision: string;
+    authority?: OriginalWorkspaceWriteAuthority;
   }): Promise<boolean>;
   deleteSourcePackageAggregate(input: {
     tenantId: string;
@@ -1604,6 +1735,8 @@ export type FirstSliceRepository = import('./original-admin-session.js').Origina
     expectedImportJobIds: string[];
     expectedContentReleaseIds: string[];
     expectedWorkspaceSourcePackageReferenceRevision: string;
+    authority?: OriginalWorkspaceWriteAuthority;
+    deletionActivityEvent?: WorkspaceActivityEvent;
   }): Promise<boolean>;
   getImportJobById(importJobId: string): Promise<ImportJob | null>;
   listImportJobsByWorkspace(
@@ -1653,8 +1786,10 @@ export type FirstSliceRepository = import('./original-admin-session.js').Origina
     tenantId: string,
     workspaceId: string,
     candidates: OriginalTestcenterOperationalLoginCandidate[],
-    nativeLogins?: import('./original-operational-login.js').OriginalOperationalLogin[]
-  ): Promise<void>;
+    nativeLogins?: import('./original-operational-login.js').OriginalOperationalLogin[],
+    expectedPhysicalRosterRevision?: string,
+    preserveExistingNativeLogins?: boolean
+  ): Promise<boolean>;
   /** Private native identities; never serialized as public migration candidates. */
   listOriginalOperationalLoginsByWorkspace(tenantId: string, workspaceId: string): Promise<import('./original-operational-login.js').OriginalOperationalLogin[]>;
   getParticipantRosterPasswordHash(
@@ -1687,15 +1822,18 @@ export type FirstSliceRepository = import('./original-admin-session.js').Origina
   /** Session claims read only scope/identity/lock/opening metadata, never answer or timer payloads. */
   listOriginalSessionTestFlags(participantSessionId: string): Promise<import('./original-session.js').OriginalSessionTest[]>;
   /** One committed inventory snapshot; never returns response/timer values or private review text. */
-  getOriginalUnit(input: import('./original-unit-record.js').OriginalUnitInput): Promise<import('@testcenter-rewrite-app/domain').OriginalNativeUnit | null>;
+  getOriginalUnit(input: import('./original-unit-record.js').OriginalUnitInput, attachmentTestNumber?: string): Promise<import('@testcenter-rewrite-app/domain').OriginalNativeUnit | null>;
   mutateOriginalUnit(input: import('./original-unit-record.js').OriginalUnitInput, transform: import('./original-unit-record.js').OriginalUnitTransform): Promise<import('@testcenter-rewrite-app/domain').OriginalNativeUnit | null>;
-  listOriginalUnitsByWorkspace(tenantId: string, workspaceId: string): Promise<import("@testcenter-rewrite-app/domain").OriginalNativeUnit[]>;
+  mutateOriginalAttachment(input: OriginalAttachmentMutation): Promise<void>;
+  listOriginalUnitsByWorkspace(tenantId: string, workspaceId: string, testRunIds?: string[], options?: {includeLegacyAttachmentParts: true}): Promise<import("@testcenter-rewrite-app/domain").OriginalNativeUnit[]>;
   listOriginalReviews(scope:import('./original-review-record.js').OriginalReviewScope):Promise<import('./original-review-record.js').OriginalNativeReview[]>;
   mutateOriginalReview(scope:import('./original-review-record.js').OriginalReviewScope,operation:import('./original-review-record.js').OriginalReviewMutation):Promise<import('./original-review-record.js').OriginalNativeReview|null>;
   listOriginalReviewsByPerson(scope:{participantSessionId:string;tenantId:string;workspaceId:string}):Promise<import('./original-review-record.js').OriginalNativeReview[]>;
   getOriginalGroupResultInventory(tenantId: string, workspaceId: string): Promise<import('./original-group-results.js').OriginalGroupResultInventory>;
   getOriginalTestAdministrationInventory(tenantId:string,workspaceId:string):Promise<import('./original-test-administration.js').OriginalTestAdministrationInventory>;
   deleteOriginalSelectedTests(input:import('./original-test-deletion.js').OriginalTestDeletionInput):Promise<import('./original-test-deletion.js').OriginalTestDeletionResult|null>;
+  /** Commit canonical group Run results and their audit record together. */
+  deleteGroupResultsAggregate(input: GroupResultsDeletionInput): Promise<GroupResultsDeletion | null>;
   /** Atomically delete native group snapshots, current session descendants and capabilities. */
   deleteOriginalGroupResults(input: import('./original-group-deletion.js').OriginalGroupDeletionInput): Promise<import('./original-group-deletion.js').OriginalGroupDeletionResult | null>;
   listTestRunsByParticipantSessionId(
@@ -1712,7 +1850,7 @@ export type FirstSliceRepository = import('./original-admin-session.js').Origina
   matchesOriginalWorkspaceNumber(input: import('./original-workspace-number.js').OriginalWorkspaceNumberScope & {workspaceNumber:string}): Promise<boolean>;
   findOriginalTestNumber(input: {testNumber:string;tenantId:string;workspaceId:string;participantSessionId:string}): Promise<import('./original-test-number.js').OriginalTestNumberRecord|null>;
   /** Append native Test logs under current metadata ownership, without rewriting its Run. */
-  appendOriginalTestLogs(input: import('./original-test-number.js').OriginalTestNumberRecord, logs: ParticipantTestLog[]): Promise<void>;
+  appendOriginalTestLogs(input: import('./original-test-log.js').OriginalTestLogInput, logs: ParticipantTestLog[]): Promise<void>;
   lockOriginalTest(input: import('./original-test-number.js').OriginalTestNumberRecord, timestamp: string): Promise<void>;
   getOrCreateOriginalTestNumber(input: import('./original-test-number.js').OriginalTestNumberInput): Promise<string>;
   saveTestRun(testRun: TestRun): Promise<void>;
@@ -1731,7 +1869,7 @@ export type FirstSliceRepository = import('./original-admin-session.js').Origina
     transform: (context: ParticipantRunCommandApplicationContext) => ParticipantRunCommandEffect
   ): Promise<ParticipantRunCommandApplicationResult | null>;
   /** Reserve/reuse one exact assignment; initialize a fresh Run and all its artifacts in that same write. */
-  getOrCreateOriginalPersonTest(candidate:TestRun):Promise<import('./original-person-tests.js').OriginalPersonTestReservation>;
+  getOrCreateOriginalPersonTest(candidate:TestRun, consumeExistingSequence?:boolean):Promise<import('./original-person-tests.js').OriginalPersonTestReservation>;
   getOrCreateTestRunForAssignment(
     candidate: TestRun,
     initialize?: ParticipantAssignmentRunInitializer,
@@ -1787,6 +1925,7 @@ export type FirstSliceDependencies = {
 type XmlValidationContext = {
   profile: XmlSchemaProfile;
   validateSchema?: OriginalXmlSchemaValidator;
+  includeSyntaxDetails?: boolean;
 };
 
 const ADMIN_SESSION_TTL_MS = 12 * 60 * 60 * 1_000;
@@ -2713,25 +2852,27 @@ const decodePersistedSourceDocument = (
   const mediaType = dataUrlMatch[1]?.trim() || sourcePackage.mediaType;
   const payload = dataUrlMatch[3] ?? "";
   if (dataUrlMatch[2]) {
-    const normalizedPayload = payload
-      .replace(/\s+/g, "")
-      .replace(/-/g, "+")
-      .replace(/_/g, "/");
-    if (
-      !/^[A-Za-z0-9+/]*={0,2}$/.test(normalizedPayload) ||
-      normalizedPayload.length % 4 === 1
-    ) {
-      return null;
-    }
-    return {
-      mediaType,
-      bytes: Buffer.from(normalizedPayload, "base64")
-    };
+    const bytes = decodeSourceBase64(payload);
+    return bytes === null ? null : {mediaType, bytes};
   }
 
   const bytes = decodePercentEncodedDataUrlPayload(payload);
   return bytes ? { mediaType, bytes } : null;
 };
+
+export function projectOriginalWorkspaceFile(source: SourcePackage) {
+    const decoded = decodePersistedSourceDocument(source);
+    // Catalogs never inspect ZIP bytes as text. Decoding a large ITCR archive
+    // into a throwaway UTF-8 string on every dependency pass is expensive.
+    const sourceText=decoded&&!/\.zip$/i.test(source.fileName)?readPersistedSourceText(source,decoded):null;
+    return {sourcePackageId:source.sourcePackageId, fileName:source.fileName,
+      fileType:/\.xml$/i.test(source.fileName) ? classifyWorkspaceSourcePackage(
+        {...source, mediaType:'application/xml', contentStructure:null}, decoded ? {...decoded,mediaType:'application/xml'} : null)
+        : /\.zip$/i.test(source.fileName) && !/\.itcr\.zip$/i.test(source.fileName) && !source.fileName.startsWith('Resource/') ? 'Package' as const : 'Resource' as const,
+      status:source.status, uploadedAt:source.uploadedAt, fileSizeBytes:decoded?.bytes.byteLength ?? null,
+      sourceText,...(decoded&&/\.html$/i.test(source.fileName)?{sourceBytes:decoded.bytes}:{}),
+      resourceIdentifier:null};
+  }
 
 const stripTextByteOrderMark = (value: string): string =>
   value.startsWith("\uFEFF") ? value.slice(1) : value;
@@ -2840,13 +2981,14 @@ const detectSourceTextByteEncoding = (
   return null;
 };
 
-const readDeclaredXmlEncoding = (sourceDocument: string): string | null =>
-  sourceDocument.match(
-    /<\?xml\b[^>]*\bencoding\s*=\s*["']\s*([^"'\s]+)\s*["']/i
-  )?.[1] ?? null;
+const xmlEncodingPattern = /\bencoding\s*=\s*["']\s*([^"'\s]+)\s*["']/i;
 
 const normalizeSourceTextEncodingName = (value: string): string =>
   value.toLowerCase().replace(/_/g, "-");
+
+const readDeclaredXmlEncoding = (sourceDocument: string): string | null =>
+  sourceDocument.match(/^<\?xml[ \t\r\n][\t\r\n\x20-\x7e]*?\?>/)?.[0]
+    ?.match(xmlEncodingPattern)?.[1] ?? null;
 
 const decodeUtf32Bytes = (
   bytes: Buffer,
@@ -2976,6 +3118,23 @@ const ICONV_XML_ENCODING_NAMES = new Map<string, string>([
   ["iso-ir-226", "iso-8859-16"],
   ["latin10", "iso-8859-16"],
   ["l10", "iso-8859-16"],
+  ["koi8-t", "koi8-t"],
+  ["ibm1125", "cp1125"],
+  ["ibm737", "cp737"],
+  ["ibm720", "cp720"],
+  ["mac-cyrillic", "maccyrillic"],
+  ["viscii", "viscii"],
+  ["tcvn", "tcvn"],
+  ["tcvn-5712", "tcvn"],
+  ["tcvn5712-1", "tcvn"],
+  ["pt154", "pt154"],
+  ["rk1048", "rk1048"],
+  ["strk1048-2002", "rk1048"],
+  ["georgian-ps", "georgianps"],
+  ["hp-roman8", "hproman8"],
+  ["roman8", "hproman8"],
+  ["r8", "hproman8"],
+  ["cshproman8", "hproman8"],
   ["437", "cp437"],
   ["cp437", "cp437"],
   ["ibm437", "cp437"],
@@ -3046,20 +3205,29 @@ const isSupportedEbcdicEncodingName = (normalizedEncoding: string): boolean =>
     ...IBM1141_ENCODING_NAMES
   ].includes(normalizedEncoding);
 
+// Original libxml keeps ISO-8859-1's C1 code points. WHATWG TextDecoder
+// treats these aliases as Windows-1252 instead.
+const ISO_8859_1_ENCODING_NAMES = new Set([
+  "iso-8859-1", "iso8859-1", "latin1", "latin-1", "cp819", "ibm819",
+  "iso88591", "iso-ir-100", "l1", "csisolatin1"
+]);
+
 const decodeSourceTextBytesWithDeclaredEncoding = (
   bytes: Buffer,
   declaredEncoding: string
 ): string | null => {
   const normalizedEncoding = normalizeSourceTextEncodingName(declaredEncoding);
+  if (isLegacyXmlEncodingAlias(normalizedEncoding)) {
+    return decodeLegacyXmlEncodingAlias(bytes, normalizedEncoding);
+  }
   if (isUtf7XmlEncoding(normalizedEncoding)) {
     const decoded = decodeUtf7XmlBytes(bytes);
     return decoded === null ? null : stripTextByteOrderMark(decoded);
   }
-  if (
-    ["iso-8859-1", "iso8859-1", "latin1", "latin-1"].includes(
-      normalizedEncoding
-    )
-  ) {
+  if (isIso6937XmlEncoding(declaredEncoding)) {
+    return decodeIso6937XmlBytes(bytes);
+  }
+  if (ISO_8859_1_ENCODING_NAMES.has(normalizedEncoding)) {
     return bytes.toString("latin1");
   }
   if (
@@ -3121,17 +3289,31 @@ const decodeSourceTextBytesWithDeclaredEncoding = (
     );
   } catch {
     const iconvEncoding = ICONV_XML_ENCODING_NAMES.get(normalizedEncoding);
-    return iconvEncoding
-      ? stripTextByteOrderMark(iconv.decode(bytes, iconvEncoding))
-      : null;
+    if (!iconvEncoding) return null;
+    const decoded = stripTextByteOrderMark(iconv.decode(bytes, iconvEncoding));
+    // Match the Original's libxml tables where iconv-lite uses other glyphs
+    // or preserves undefined codes as C1 control characters.
+    switch (iconvEncoding) {
+      case "cp1125":
+        return decoded.replaceAll("·", "÷").replaceAll("√", "±");
+      case "cp720":
+        return decoded.replace(/[\u0080\u0081\u0084\u0086\u008D-\u0090]/gu, "\uFFFD");
+      case "maccyrillic":
+        return decoded.replaceAll("¢", "Ґ").replaceAll("∂", "ґ");
+      case "tcvn":
+        return composeTcvnXmlText(decoded);
+      default:
+        return decoded;
+    }
   }
 };
 
 const isSupportedSourceTextEncoding = (declaredEncoding: string): boolean =>
-  decodeSourceTextBytesWithDeclaredEncoding(
-    Buffer.alloc(0),
-    declaredEncoding
-  ) !== null;
+  Boolean(getIso2022XmlEncoding(normalizeSourceTextEncodingName(declaredEncoding))) ||
+  decodeSourceTextBytesWithDeclaredEncoding(Buffer.alloc(0), declaredEncoding) !== null;
+
+const readSourceTextMimeCharset = (mediaType?: string): string | undefined =>
+  mediaType?.match(/;\s*charset\s*=\s*["']?([^;"'\s]+)/i)?.[1];
 
 const decodeSourceTextBytes = (bytes: Buffer, mediaType?: string): string => {
   const detectedEncoding = detectSourceTextByteEncoding(bytes);
@@ -3174,13 +3356,23 @@ const decodeSourceTextBytes = (bytes: Buffer, mediaType?: string): string => {
     }
   }
 
-  const declarationProbe = bytes.subarray(0, 1024).toString("latin1");
-  const declaredXmlEncoding = readDeclaredXmlEncoding(declarationProbe);
+  // Text in a comment or CDATA cannot declare the document's encoding.
+  const declarationEnd = bytes.toString("latin1", 0, 5) === "<?xml"
+    ? bytes.indexOf("?>", 5)
+    : -1;
+  const declaredXmlEncoding = declarationEnd === -1
+    ? null
+    : readDeclaredXmlEncoding(bytes.toString("latin1", 0, declarationEnd + 2));
+  const iso2022Encoding = declaredXmlEncoding && getIso2022XmlEncoding(
+    normalizeSourceTextEncodingName(declaredXmlEncoding)
+  );
+  if (iso2022Encoding) {
+    return decodeIso2022XmlBytes(bytes, iso2022Encoding) ?? bytes.toString("utf8");
+  }
   const declaredEncoding = declaredXmlEncoding ??
-    mediaType?.match(/;\s*charset\s*=\s*["']?([^;"'\s]+)/i)?.[1];
+    readSourceTextMimeCharset(mediaType);
   if (declaredEncoding &&
-      (!isUtf7XmlEncoding(normalizeSourceTextEncodingName(declaredEncoding)) ||
-       (declaredXmlEncoding && /^\s*<\?xml\b/i.test(declarationProbe)))) {
+      (declaredXmlEncoding || !isUtf7XmlEncoding(normalizeSourceTextEncodingName(declaredEncoding)))) {
     const decodedSourceDocument = decodeSourceTextBytesWithDeclaredEncoding(
       bytes,
       declaredEncoding
@@ -3215,7 +3407,7 @@ const readPersistedSourceText = (
 const encodeUnicodeSourceTextForAssembly = (sourceDocument: string): Buffer =>
   Buffer.from(
     sourceDocument.replace(
-      /(<\?xml\b[^>]*\bencoding\s*=\s*)(["'])[^"']+\2/i,
+      /^(\s*<\?xml[ \t\r\n][^>]*\bencoding\s*=\s*)(["'])[^"']+\2/i,
       "$1$2utf-8$2"
     ),
     "utf8"
@@ -4198,20 +4390,26 @@ const readStandaloneTestcenterFileIdentity = (
   );
 };
 
-const inferVeronaPlayerResourceIdFromFileName = (
-  fileName: string
-): string | null => normalizeWorkspacePlayerResourceId(fileName);
+const normalizeCanonicalPlayerResourceId = (reference: string): string | null => {
+  const baseName = reference.split(/[\\/]/).at(-1) ?? reference;
+  const stem = baseName.replace(/\.html?$/i, '');
+  const versioned = /^(.+?)[@-](\d+)\.(\d+)(?:\.\d+)?(?:[-+][0-9A-Za-z.-]+)?$/.exec(stem);
+  return versioned?.[1] ? `${versioned[1]}-${Number.parseInt(versioned[2]!,10)}.${Number.parseInt(versioned[3]!,10)}` : null;
+};
 
 const readVeronaPlayerResourceId = (
   playerHtml: string,
   fileName: string
 ): string | null => {
+  // The canonical package API supports historical metadata without $schema.
+  // Physical Original files use inspectOriginalHtmlResource in their catalog
+  // and reservation gates instead; do not replace this compatibility identity.
   const metadata = validateVeronaPlayerMetadata(playerHtml);
-  if (metadata.status === "valid") {
-    const moduleVersion = normalizeVeronaMajorMinorVersion(metadata.version);
-    return moduleVersion ? `${metadata.id}-${moduleVersion}` : null;
+  if (metadata.status === 'valid') {
+    const version = normalizeVeronaMajorMinorVersion(metadata.version);
+    return version ? `${metadata.id}-${version}` : null;
   }
-  return inferVeronaPlayerResourceIdFromFileName(fileName);
+  return normalizeCanonicalPlayerResourceId(fileName);
 };
 
 const readStandaloneVeronaPlayerResourceId = (
@@ -5738,6 +5936,75 @@ const normalizeGlobalWarningExpiration = (value: unknown): string | null => {
   return new Date(timestamp).toISOString();
 };
 
+type ApplicationSettingsPatch = Omit<
+  Parameters<ApplicationSettingsPort["patchOriginalApplicationSettings"]>[0], "sessionToken" | "customTexts"
+> & { customTexts?: unknown };
+
+const nativeAppConfigTextKeys = [
+  "appTitle", "legalNoticeHtml", "privacyNotice", "accessibilityNotice", "globalWarningText"
+] as const;
+
+function nativeWarningExpiration(
+  day: unknown, hour: unknown, previous: string | null, timeZone: string
+): string | null | undefined {
+  if (day === undefined && hour === undefined) return undefined;
+  const invalid = () => new FirstSliceError(400, "application_warning_expiration_invalid",
+    "Warning expiration requires a valid local calendar day and an hour from 00 to 23.");
+  const previousTimestamp = Date.parse(previous ?? "");
+  const previousParts = Number.isFinite(previousTimestamp) ? readTimeZoneParts(previousTimestamp, timeZone) : null;
+  if (hour != null && (typeof hour !== "string" || !/^(?:[01]?\d|2[0-3])?$/u.test(hour))) throw invalid();
+  if (day === "" || day === null) return null;
+
+  let date = previousParts?.slice(0, 3);
+  const wallHour = hour === undefined ? previousParts?.[3] ?? 0 : Number(hour ?? "");
+  if (typeof day === "string") {
+    const localDay = /^(\d{4}-\d{2}-\d{2})(T00:00:00)?$/u.exec(day);
+    if (localDay) {
+      date = localDay[1]!.split("-").map(Number);
+      // Echoing the native projection must keep the exact stored instant, including
+      // sub-hour precision and the chosen instant in a repeated DST hour.
+      if (localDay[2] && hour !== "" && hour !== null && previousParts?.[3] === wallHour &&
+          date.every((part, index) => part === previousParts[index])) return undefined;
+    } else {
+      // Angular's native datepicker serializes a Date as a UTC ISO timestamp.
+      const timestamp = new Date(day);
+      if (!Number.isFinite(timestamp.getTime()) || timestamp.toISOString() !== day) throw invalid();
+      date = readTimeZoneParts(timestamp.getTime(), timeZone).slice(0, 3);
+    }
+  } else if (day !== undefined) {
+    throw invalid();
+  }
+  if (!date) {
+    if (hour) throw invalid();
+    return null;
+  }
+  const expiration = localDateTimeToIso([date[0]!, date[1]!, date[2]!, wallHour, 0, 0], timeZone);
+  if (!expiration) throw invalid();
+  return expiration;
+}
+
+function nativeAppConfigPatch(
+  body: Record<string, unknown>, previous: ApplicationSettings, timeZone: string
+): ApplicationSettingsPatch {
+  const patch: ApplicationSettingsPatch = {};
+  for (const [key, value] of Object.entries(body)) {
+    if (key === "globalWarningExpiredDay" || key === "globalWarningExpiredHour") continue;
+    if (key === "themeName") {
+      patch.themeName = normalizeApplicationTheme(value);
+      continue;
+    }
+    const field = nativeAppConfigTextKeys.find(candidate => candidate === key);
+    if (!field || typeof value !== "string") {
+      throw new FirstSliceError(400, "original_app_config_invalid", "Invalid native application setting.");
+    }
+    patch[field] = value;
+  }
+  patch.globalWarningExpiresAt = nativeWarningExpiration(
+    body.globalWarningExpiredDay, body.globalWarningExpiredHour, previous.globalWarningExpiresAt, timeZone
+  );
+  return patch;
+}
+
 const normalizeApplicationAssetInput = (input: {
   originalName: string;
   mediaType: string;
@@ -5746,20 +6013,12 @@ const normalizeApplicationAssetInput = (input: {
   ApplicationAsset,
   "originalName" | "mediaType" | "dataBase64" | "byteLength"
 > => {
-  const originalName = input.originalName.trim().split(/[\\/]/).at(-1)?.trim() ?? "";
-  if (!originalName || originalName.length > 255) {
+  const originalName = input.originalName.split(/[\\/]/).at(-1) ?? "";
+  if (!originalName || [...originalName].length > 255 || originalName.includes("\0")) {
     throw new FirstSliceError(
       400,
       "application_asset_name_invalid",
       "Application asset filenames must contain between 1 and 255 characters."
-    );
-  }
-  const mediaType = input.mediaType.trim().toLowerCase();
-  if (!(["image/png", "image/jpeg", "image/webp"] as string[]).includes(mediaType)) {
-    throw new FirstSliceError(
-      400,
-      "application_asset_media_type_invalid",
-      "Application assets must be PNG, JPEG, or WebP images."
     );
   }
   const dataBase64 = input.dataBase64.replace(/\s+/g, "");
@@ -5783,30 +6042,24 @@ const normalizeApplicationAssetInput = (input: {
       "Application assets must contain data and must not exceed 2 MiB."
     );
   }
-  const validSignature =
-    mediaType === "image/png"
-      ? bytes.length >= 8 &&
-        bytes.subarray(0, 8).equals(
-          Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
-        )
-      : mediaType === "image/jpeg"
-        ? bytes.length >= 3 &&
-          bytes[0] === 0xff &&
-          bytes[1] === 0xd8 &&
-          bytes[2] === 0xff
-        : bytes.length >= 12 &&
-          bytes.subarray(0, 4).toString("ascii") === "RIFF" &&
-          bytes.subarray(8, 12).toString("ascii") === "WEBP";
-  if (!validSignature) {
+  const mediaType = applicationAssetImageType(bytes);
+  if (!mediaType) {
     throw new FirstSliceError(
       400,
       "application_asset_image_signature_invalid",
-      "Application asset data does not match its declared media type."
+      "Application asset data must contain readable PNG, JPEG, or WebP image headers."
+    );
+  }
+  if (!/\.(?:png|jpe?g|webp)$/i.test(originalName)) {
+    throw new FirstSliceError(
+      400,
+      "application_asset_extension_invalid",
+      "Application assets require a PNG, JPEG, or WebP filename extension."
     );
   }
   return {
     originalName,
-    mediaType: mediaType as ApplicationAsset["mediaType"],
+    mediaType,
     dataBase64,
     byteLength: bytes.length
   };
@@ -6067,8 +6320,9 @@ const findParticipantRosterEntryByLoginKey = async (
   return entries.find(entry => entry.loginKey === loginKey) ?? null;
 };
 
+type RosterBooklets = Partial<Pick<ParticipantRosterEntry, 'bookletKey' | 'bookletKeys' | 'bookletStatePresets' | 'bookletAssignments'>>;
 const getParticipantRosterBookletKeys = (
-  entry: ParticipantRosterEntry | null | undefined
+  entry: RosterBooklets | null | undefined
 ): string[] => [
   ...new Set(
     (entry?.bookletAssignments?.length
@@ -6085,7 +6339,7 @@ const getParticipantRosterBookletKeys = (
 ];
 
 const getParticipantRosterBookletAssignments = (
-  entry: ParticipantRosterEntry | null | undefined
+  entry: RosterBooklets | null | undefined
 ): NonNullable<ParticipantRosterEntry["bookletAssignments"]> => {
   const assignments: NonNullable<ParticipantRosterEntry["bookletAssignments"]> =
     entry?.bookletAssignments?.length
@@ -6146,7 +6400,7 @@ const getParticipantRosterBookletAssignments = (
 
 /** XMLFileTesttakers uppercases the authored reference before appending raw
  * Booklet-state presets. Keep this native spelling separate from canonical IDs. */
-const getOriginalParticipantBookletAssignments=(entry:ParticipantRosterEntry)=>getParticipantRosterBookletAssignments(entry).map(assignment=>{
+const getOriginalParticipantBookletAssignments=(entry:RosterBooklets)=>getParticipantRosterBookletAssignments(entry).map(assignment=>{
   const reference=assignment.bookletKey;
   if(!assignment.assignmentKey.startsWith(reference))throw new FirstSliceError(409,'original_assignment_history_unknown','The authored Original Test reference is unavailable.');
   const nativeReference=reference.replace(/[a-z]/g,letter=>letter.toUpperCase());
@@ -6183,10 +6437,18 @@ const getParticipantCodeBookletAssignments = (
   );
 };
 
+function toPublicParticipantRosterEntry(entry: ParticipantRosterEntry): PublicParticipantRosterEntry;
+function toPublicParticipantRosterEntry(entry: ParticipantRosterEntry | null | undefined): PublicParticipantRosterEntry | null;
+function toPublicParticipantRosterEntry(entry: ParticipantRosterEntry | null | undefined): PublicParticipantRosterEntry | null {
+  if (!entry) return null;
+  const { originalStudyMonitorMembership: _membership, ...publicEntry } = entry;
+  return publicEntry;
+}
+
 const sanitizeParticipantRosterEntryForSession = (
   entry: ParticipantRosterEntry | null,
   participantCode: string | null | undefined
-): ParticipantRosterEntry | null => {
+): PublicParticipantRosterEntry | null => {
   if (!entry) {
     return null;
   }
@@ -6198,7 +6460,7 @@ const sanitizeParticipantRosterEntryForSession = (
     ...new Set(bookletAssignments.map(assignment => assignment.bookletKey))
   ];
   return {
-    ...entry,
+    ...toPublicParticipantRosterEntry(entry),
     bookletKey: bookletKeys[0] ?? null,
     bookletKeys,
     bookletAssignments,
@@ -6332,7 +6594,7 @@ const buildParticipantRosterReadItems = (
       }
 
       return {
-        ...entry,
+        ...toPublicParticipantRosterEntry(entry),
         validationWarnings
       };
     })
@@ -6762,11 +7024,11 @@ const listOpenMonitorRunsForActiveRelease = async (input: {
         executionMode: normalizeParticipantExecutionMode(
           normalizedTestRun.executionMode
         ),
-        participantRosterEntry: participantSession
-          ? participantRosterEntries.find(
-              entry => entry.loginKey === participantSession.loginKey
-            ) ?? null
-          : null,
+        participantRosterEntry: toPublicParticipantRosterEntry(
+          participantSession ? participantRosterEntries.find(
+            entry => entry.loginKey === participantSession.loginKey
+          ) : null
+        ),
         bookletKey: testRun.bookletKey,
         bookletLabel: location.bookletLabel,
         bookletSpecies: location.bookletSpecies,
@@ -7453,21 +7715,92 @@ const filterOpenMonitorRuns = (
     : filteredItems.slice(0, resolveOperatorReadLimit(input.limit));
 };
 
-const listDetailedResponsesForWorkspace = (input: {
-  tenantKey: string;
-  workspaceKey: string;
-  participantSessions: ParticipantSession[];
-  participantRosterEntries?: ParticipantRosterEntry[];
-  testRuns: TestRun[];
-} & DetailedResponseFilters): WorkspaceDetailedResponse[] => {
+type WorkspaceResponseRun = {
+  run: TestRun;
+  person: ParticipantSession | undefined;
+  responses: Map<string, string>;
+};
+
+const mergeNativeUnitResponses = async (
+  repository: FirstSliceRepository,
+  { tenantId, workspaceId }: Workspace,
+  selectedRuns: ReadonlyMap<string, WorkspaceResponseRun>,
+  resolveBooklet: (run: TestRun) => ContentReleaseBookletEntry | undefined | Promise<ContentReleaseBookletEntry | undefined>,
+  unitKeyFilter?: string
+): Promise<void> => {
+  if (!selectedRuns.size) {
+    return;
+  }
+
+  const nativeUnits = await repository.listOriginalUnitsByWorkspace(
+    tenantId, workspaceId, [...selectedRuns.keys()], { includeLegacyAttachmentParts: true }
+  );
+  const projectedNativeKeys = new Set<string>();
+  for (const unit of nativeUnits) {
+    const entry = selectedRuns.get(unit.testRunId);
+    if (!entry) {
+      throw resultParentUnavailable();
+    }
+    assertOriginalUnitRecord(unit);
+    assertOriginalUnitParent(unit, entry.run, entry.person);
+    // An unknown or state-only native Unit contributes no response, as in the group count.
+    if (unit.unknownHistory || !unit.parts.length) {
+      continue;
+    }
+    const { responses } = entry;
+    const storedResponseKey = responses.has(unit.unitName)
+      ? unit.unitName
+      : [...responses.keys()].find(key => sameOriginalTestName(key, unit.unitName)) ?? unit.unitName;
+    const booklet = await resolveBooklet(entry.run);
+    const matchingUnitKeys = booklet?.unitEntries
+      .map(entry => entry.unitKey)
+      .filter(key => sameOriginalTestName(key, unit.unitName)) ?? [];
+    const expectedUnitKey = matchingUnitKeys.includes(unit.unitName)
+      ? unit.unitName
+      : matchingUnitKeys.length === 1 ? matchingUnitKeys[0]! : storedResponseKey;
+    // Retain explicit reads by the old spelling unless it identifies a separate booklet Unit.
+    const legacyAlias = expectedUnitKey !== storedResponseKey && !matchingUnitKeys.includes(storedResponseKey)
+      ? storedResponseKey
+      : undefined;
+    const unitKey = unitKeyFilter && unitKeyFilter === legacyAlias ? legacyAlias : expectedUnitKey;
+    if (unitKeyFilter && unitKey !== unitKeyFilter) {
+      continue;
+    }
+    const nativeKey = originalUnitRecordKey({ testRunId: unit.testRunId, unitName: unitKey });
+    if (projectedNativeKeys.has(nativeKey)) {
+      throw new FirstSliceError(409, "original_unit_ambiguous", "The stored Unit identity is ambiguous.");
+    }
+    projectedNativeKeys.add(nativeKey);
+    if (legacyAlias && legacyAlias !== unitKey) {
+      responses.delete(legacyAlias);
+    }
+    responses.set(unitKey, serializeVeronaUnitResponse({
+      unitState: {
+        dataParts: Object.fromEntries(unit.parts.map(part => [part.id, part.content])),
+        unitStateDataType: unit.parts.at(-1)?.responseType
+      }
+    }));
+  }
+};
+
+const listDetailedResponsesForWorkspace = async (
+  repository: FirstSliceRepository,
+  workspace: Workspace,
+  input: DetailedResponseFilters & { tenantKey: string; workspaceKey: string },
+  projectRelease: (release: ContentRelease) => Promise<ContentRelease>
+): Promise<WorkspaceDetailedResponse[]> => {
+  const { tenantId, workspaceId } = workspace;
+  const { tenantKey, workspaceKey } = input;
+  const [participantSessions, participantRosterEntries, testRuns] = await Promise.all([
+    repository.listParticipantSessionsByWorkspace(tenantId, workspaceId),
+    repository.listParticipantRosterEntriesByWorkspace(tenantId, workspaceId),
+    repository.listTestRunsByWorkspace(tenantId, workspaceId)
+  ]);
   const participantSessionsById = new Map(
-    input.participantSessions.map(participantSession => [
-      participantSession.participantSessionId,
-      participantSession
-    ])
+    participantSessions.map(person => [person.participantSessionId, person])
   );
   const participantRosterEntriesByLoginKey = new Map(
-    (input.participantRosterEntries ?? []).map(entry => [entry.loginKey, entry])
+    participantRosterEntries.map(entry => [entry.loginKey, entry])
   );
   const filters = {
     loginKey: normalizeExactFilter(input.loginKey),
@@ -7481,70 +7814,98 @@ const listDetailedResponsesForWorkspace = (input: {
     unitKey: normalizeExactFilter(input.unitKey),
     status: input.status
   };
+  const groupKeys = filters.groupKeys && new Set(filters.groupKeys);
 
-  return input.testRuns
-    .flatMap(testRun => {
-      const normalizedTestRun = normalizeTestRun(testRun);
-      const participantSession =
-        participantSessionsById.get(normalizedTestRun.participantSessionId) ?? null;
+  const selectedRuns = new Map(testRuns.flatMap(rawRun => {
+    const run = normalizeTestRun(rawRun);
+    const person = participantSessionsById.get(run.participantSessionId);
+    const loginKey = person?.loginKey ?? "";
+    const groupKey = person?.groupKey ?? "";
+    const rosterEntry = person ? participantRosterEntriesByLoginKey.get(loginKey) ?? null : null;
+    if (
+      (filters.loginKey && loginKey !== filters.loginKey) ||
+      (filters.groupKey && groupKey !== filters.groupKey) ||
+      (groupKeys?.size && !groupKeys.has(groupKey)) ||
+      (filters.bookletKey && run.bookletKey !== filters.bookletKey && rosterEntry?.bookletKey !== filters.bookletKey) ||
+      (filters.participantSessionId && run.participantSessionId !== filters.participantSessionId) ||
+      (filters.testRunId && run.testRunId !== filters.testRunId) ||
+      (filters.status && run.status !== filters.status)
+    ) {
+      return [];
+    }
+    return [[run.testRunId, {
+      run, person, loginKey, groupKey, rosterEntry,
+      responses: new Map(Object.entries(run.unitResponses))
+    }] as const];
+  }));
+  const releases = new Map<string, Promise<ContentRelease | null>>();
+  const resolveBooklet = async (run: TestRun) => {
+    let release = releases.get(run.contentReleaseId);
+    if (!release) {
+      release = repository.getContentReleaseById(run.contentReleaseId).then(async stored => {
+        if (!stored || stored.tenantId !== tenantId || stored.workspaceId !== workspaceId) {
+          return null;
+        }
+        try {
+          return await projectRelease(stored);
+        } catch (error) {
+          if (error instanceof FirstSliceError && error.errorCode === "workspace_file_runtime_unavailable") {
+            return stored;
+          }
+          throw error;
+        }
+      });
+      releases.set(run.contentReleaseId, release);
+    }
+    return (await release)?.runtimeSnapshot.bookletEntries.find(entry => entry.bookletKey === run.bookletKey);
+  };
+  await mergeNativeUnitResponses(repository, workspace, selectedRuns, resolveBooklet, filters.unitKey);
 
-      return Object.entries(normalizedTestRun.unitResponses).map(
-        ([unitKey, response]) => ({
-          tenantKey: input.tenantKey,
-          workspaceKey: input.workspaceKey,
-          loginKey: participantSession?.loginKey ?? "",
-          groupKey: participantSession?.groupKey ?? "",
-          participantRosterEntry: participantSession
-            ? participantRosterEntriesByLoginKey.get(participantSession.loginKey) ??
-              null
-            : null,
-          participantSessionId: normalizedTestRun.participantSessionId,
-          testRunId: normalizedTestRun.testRunId,
-          bookletKey: normalizedTestRun.bookletKey,
-          unitKey,
-          response,
-          responseLength: response.length,
-          status: normalizedTestRun.status,
-          updatedAt: normalizedTestRun.updatedAt,
-          completedAt: normalizedTestRun.completedAt
-        })
-      );
-    })
-    .filter(
-      row =>
-        (!filters.loginKey || row.loginKey === filters.loginKey) &&
-        (!filters.groupKey || row.groupKey === filters.groupKey) &&
-        (!filters.groupKeys?.length || filters.groupKeys.includes(row.groupKey)) &&
-        (!filters.bookletKey ||
-          row.bookletKey === filters.bookletKey ||
-          row.participantRosterEntry?.bookletKey === filters.bookletKey) &&
-        (!filters.participantSessionId ||
-          row.participantSessionId === filters.participantSessionId) &&
-        (!filters.testRunId || row.testRunId === filters.testRunId) &&
-        (!filters.unitKey || row.unitKey === filters.unitKey) &&
-        (!filters.status || row.status === filters.status)
-    )
-    .sort(
-      (left, right) =>
-        left.loginKey.localeCompare(right.loginKey) ||
-        left.participantSessionId.localeCompare(right.participantSessionId) ||
-        left.testRunId.localeCompare(right.testRunId) ||
-        left.unitKey.localeCompare(right.unitKey)
-    )
-    .slice(0, resolveOperatorReadLimit(input.limit, input.limitMaximum));
+  const rows: WorkspaceDetailedResponse[] = [];
+  for (const { run, loginKey, groupKey, rosterEntry, responses } of selectedRuns.values()) {
+    for (const [unitKey, response] of responses) {
+      if (filters.unitKey && unitKey !== filters.unitKey) {
+        continue;
+      }
+      rows.push({
+        tenantKey,
+        workspaceKey,
+        loginKey,
+        groupKey,
+        participantRosterEntry: toPublicParticipantRosterEntry(rosterEntry),
+        participantSessionId: run.participantSessionId,
+        testRunId: run.testRunId,
+        bookletKey: run.bookletKey,
+        unitKey,
+        response,
+        responseLength: response.length,
+        status: run.status,
+        updatedAt: run.updatedAt,
+        completedAt: run.completedAt
+      });
+    }
+  }
+  return rows.sort(
+    (left, right) =>
+      left.loginKey.localeCompare(right.loginKey) ||
+      left.participantSessionId.localeCompare(right.participantSessionId) ||
+      left.testRunId.localeCompare(right.testRunId) ||
+      left.unitKey.localeCompare(right.unitKey)
+  ).slice(0, resolveOperatorReadLimit(input.limit, input.limitMaximum));
 };
 
 const listGroupResultsForWorkspace = (input: {
   tenantKey: string;
   workspaceKey: string;
-  participantSessions: ParticipantSession[];
+  tenantId: string;
+  workspaceId: string;
+  inventory: OriginalGroupResultInventory;
   participantRosterEntries: ParticipantRosterEntry[];
-  testRuns: TestRun[];
-  reviews: WorkspaceReview[];
   testLogs: ParticipantTestLog[];
 }): WorkspaceGroupResultSummary[] => {
+  const {inventory} = input;
   const participantSessionsById = new Map(
-    input.participantSessions.map(participantSession => [
+    inventory.people.map(participantSession => [
       participantSession.participantSessionId,
       participantSession
     ])
@@ -7553,7 +7914,7 @@ const listGroupResultsForWorkspace = (input: {
     input.participantRosterEntries
   );
   const reviewsByTestRunId = new Map<string, number>();
-  for (const review of input.reviews) {
+  for (const review of inventory.reviews) {
     reviewsByTestRunId.set(
       review.testRunId,
       (reviewsByTestRunId.get(review.testRunId) ?? 0) + 1
@@ -7567,61 +7928,73 @@ const listGroupResultsForWorkspace = (input: {
     );
   }
 
-  const groupRuns = new Map<
-    string,
-    Array<{
-      testRun: TestRun;
-      responseCount: number;
-      reviewCount: number;
-      testLogCount: number;
-    }>
-  >();
-  for (const rawTestRun of input.testRuns) {
-    const testRun = normalizeTestRun(rawTestRun);
-    const participantSession = participantSessionsById.get(
-      testRun.participantSessionId
-    );
-    if (!participantSession?.groupKey) {
-      continue;
-    }
-    const rows = groupRuns.get(participantSession.groupKey) ?? [];
-    rows.push({
-      testRun,
-      responseCount: Object.keys(testRun.unitResponses).length,
-      reviewCount: reviewsByTestRunId.get(testRun.testRunId) ?? 0,
-      testLogCount: testLogsByTestRunId.get(testRun.testRunId) ?? 0
-    });
-    groupRuns.set(participantSession.groupKey, rows);
-  }
-
-  return [...groupRuns.entries()]
-    .map(([groupKey, rows]) => {
-      const responseCounts = rows.map(row => row.responseCount);
-      const responseCount = responseCounts.reduce((total, count) => total + count, 0);
-      const lastChangeAt = rows.reduce(
-        (latest, row) =>
-          row.testRun.updatedAt.localeCompare(latest) > 0
-            ? row.testRun.updatedAt
-            : latest,
-        rows[0]?.testRun.updatedAt ?? ""
-      );
-
-      return {
+  // Old runs without an opening marker remain accessible through the legacy
+  // summary. The strict Original endpoint still requires complete history.
+  const started = projectOriginalStartedTests({
+    ...inventory, tenantId: input.tenantId, workspaceId: input.workspaceId,
+    runs: inventory.runs.filter(run => run.lastOpenedAt !== undefined)
+  });
+  const nativeByRun = new Map(Array.from(started, result => [result.run.testRunId, result]));
+  const canonicalStarted = inventory.runs.filter(run => {
+    const person = participantSessionsById.get(run.participantSessionId);
+    return person && person.originalLoginKey === undefined &&
+      person.tenantId === input.tenantId && person.workspaceId === input.workspaceId &&
+      run.tenantId === input.tenantId && run.workspaceId === input.workspaceId &&
+      person.contentReleaseId === run.contentReleaseId &&
+      typeof run.lastOpenedAt === "string" && Number.isFinite(Date.parse(run.lastOpenedAt)) &&
+      typeof run.lastTestModifiedAt === "string" && Number.isFinite(Date.parse(run.lastTestModifiedAt));
+  });
+  const canonicalSavedUnits = selectOriginalSavedUnitKeys({
+    testRuns: canonicalStarted,
+    persistedUnitKeys: new Map(canonicalStarted.map(run => [run.testRunId, run.savedUnitKeys])),
+    reviews: inventory.reviews,
+    activityEvents: inventory.events
+  });
+  const summaries = new Map<string, WorkspaceGroupResultSummary>();
+  for (const run of inventory.runs) {
+    const person = participantSessionsById.get(run.participantSessionId);
+    if (!person?.groupKey) continue;
+    if (run.lastOpenedAt === null) continue;
+    const native = nativeByRun.get(run.testRunId);
+    const canonicalUnits = canonicalSavedUnits.get(run.testRunId);
+    const groupKey = person.groupKey;
+    const responseCount = run.responseCount ?? 0;
+    const unitCount = native?.unitCount ?? canonicalUnits?.size ?? responseCount;
+    const lastChangeAt = native
+      ? new Date(native.lastChange * 1000).toISOString()
+      : (canonicalUnits ? run.lastTestModifiedAt : run.updatedAt) ?? "";
+    let summary = summaries.get(groupKey);
+    if (!summary) {
+      summary = {
         tenantKey: input.tenantKey,
         workspaceKey: input.workspaceKey,
         groupKey,
         groupLabel: groupLabels.get(groupKey) ?? groupKey,
-        bookletsStarted: rows.length,
-        numUnitsMin: Math.min(...responseCounts),
-        numUnitsMax: Math.max(...responseCounts),
-        numUnitsTotal: responseCount,
-        numUnitsAvg: responseCount / rows.length,
-        responseCount,
-        reviewCount: rows.reduce((total, row) => total + row.reviewCount, 0),
-        testLogCount: rows.reduce((total, row) => total + row.testLogCount, 0),
+        bookletsStarted: 0,
+        numUnitsMin: unitCount,
+        numUnitsMax: unitCount,
+        numUnitsTotal: 0,
+        numUnitsAvg: 0,
+        responseCount: 0,
+        reviewCount: 0,
+        testLogCount: 0,
         lastChangeAt
       };
-    })
+      summaries.set(groupKey, summary);
+    }
+    if (native) summary.groupLabel = native.group.groupLabel;
+    summary.bookletsStarted += 1;
+    summary.numUnitsMin = Math.min(summary.numUnitsMin, unitCount);
+    summary.numUnitsMax = Math.max(summary.numUnitsMax, unitCount);
+    summary.numUnitsTotal += unitCount;
+    summary.numUnitsAvg = summary.numUnitsTotal / summary.bookletsStarted;
+    summary.responseCount += responseCount;
+    summary.reviewCount += reviewsByTestRunId.get(run.testRunId) ?? 0;
+    summary.testLogCount += testLogsByTestRunId.get(run.testRunId) ?? 0;
+    if (lastChangeAt > summary.lastChangeAt) summary.lastChangeAt = lastChangeAt;
+  }
+
+  return [...summaries.values()]
     .sort(
       (left, right) =>
         right.lastChangeAt.localeCompare(left.lastChangeAt) ||
@@ -7629,15 +8002,20 @@ const listGroupResultsForWorkspace = (input: {
     );
 };
 
-const formatResponseCsv = (input: {
-  tenantKey: string;
-  workspaceKey: string;
-  participantSessions: ParticipantSession[];
-  participantRosterEntries?: ParticipantRosterEntry[];
-  testRuns: TestRun[];
-} & DetailedResponseFilters): string => {
-  const rows = listDetailedResponsesForWorkspace(input);
+const readGroupResultsForWorkspace = async (
+  repository: FirstSliceRepository,
+  scope: {tenantKey: string; workspaceKey: string; tenantId: string; workspaceId: string},
+  knownInventory?: OriginalGroupResultInventory
+): Promise<WorkspaceGroupResultSummary[]> => {
+  const [inventory, participantRosterEntries, testLogs] = await Promise.all([
+    knownInventory ?? repository.getOriginalGroupResultInventory(scope.tenantId, scope.workspaceId),
+    repository.listParticipantRosterEntriesByWorkspace(scope.tenantId, scope.workspaceId),
+    repository.listParticipantTestLogsByWorkspace(scope.tenantId, scope.workspaceId)
+  ]);
+  return listGroupResultsForWorkspace({...scope, inventory, participantRosterEntries, testLogs});
+};
 
+const formatResponseCsv = (rows: WorkspaceDetailedResponse[]): string => {
   const header = [
     "tenantKey",
     "workspaceKey",
@@ -7682,6 +8060,14 @@ const formatResponseCsv = (input: {
   ].join("\n") + "\n";
 };
 
+const projectPublicWorkspaceActivityEvent = (activityEvent: WorkspaceActivityEvent): WorkspaceActivityEvent => {
+  if (activityEvent.eventType !== 'source_package_deleted' ||
+      !Object.hasOwn(activityEvent.details, 'studyMonitorLegacyMembershipRecorded')) return activityEvent;
+  const details = {...activityEvent.details};
+  delete details.studyMonitorLegacyMembershipRecorded;
+  return {...activityEvent, details};
+};
+
 const formatWorkspaceActivityCsv = (input: {
   tenantKey: string;
   workspaceKey: string;
@@ -7718,12 +8104,25 @@ const formatWorkspaceActivityCsv = (input: {
         activityEvent.subjectId,
         activityEvent.occurredAt,
         activityEvent.summary,
-        JSON.stringify(activityEvent.details)
+        JSON.stringify(projectPublicWorkspaceActivityEvent(activityEvent).details)
       ]
         .map(escapeCsvCell)
         .join(",")
     )
   ].join("\n") + "\n";
+};
+
+const resultExportRowLimit = 50_000;
+const resultExportReadLimit = (completeSelection?: boolean): number =>
+  resultExportRowLimit + (completeSelection ? 1 : 0);
+
+const assertCompleteResultExport = (rowCount: number, completeSelection?: boolean): void => {
+  if (completeSelection && rowCount > resultExportRowLimit) {
+    throw new FirstSliceError(
+      413, "result_export_too_large",
+      "The selected result export exceeds the 50,000-row limit. Select fewer groups."
+    );
+  }
 };
 
 const listParticipantTestLogsForWorkspace = (input: {
@@ -7745,6 +8144,7 @@ const listParticipantTestLogsForWorkspace = (input: {
     input.participantSessions.map(session => [session.participantSessionId, session])
   );
   const runsById = new Map(input.testRuns.map(testRun => [testRun.testRunId, testRun]));
+  const groupKeys = input.groupKeys && new Set(input.groupKeys);
   return input.testLogs
     .flatMap(testLog => {
       const participantSession = sessionsById.get(testLog.participantSessionId);
@@ -7765,7 +8165,7 @@ const listParticipantTestLogsForWorkspace = (input: {
     .filter(item =>
       (!input.loginKey || item.loginKey === input.loginKey) &&
       (!input.groupKey || item.groupKey === input.groupKey) &&
-      (!input.groupKeys?.length || input.groupKeys.includes(item.groupKey)) &&
+      (!groupKeys?.size || groupKeys.has(item.groupKey)) &&
       (!input.bookletKey || item.bookletKey === input.bookletKey) &&
       (!input.testRunId || item.testLog.testRunId === input.testRunId) &&
       (!input.unitKey || item.testLog.unitKey === input.unitKey) &&
@@ -7779,6 +8179,21 @@ const listParticipantTestLogsForWorkspace = (input: {
       )
     )
     .slice(0, input.limit);
+};
+
+const readWorkspaceTestLogs = async (
+  repository: FirstSliceRepository,
+  workspace: Workspace,
+  input: Parameters<WorkspaceAdminReadPort["listParticipantTestLogs"]>[0],
+  limit: number
+): Promise<WorkspaceParticipantTestLogListItem[]> => {
+  const { tenantId, workspaceId } = workspace;
+  const [testLogs, participantSessions, testRuns] = await Promise.all([
+    repository.listParticipantTestLogsByWorkspace(tenantId, workspaceId),
+    repository.listParticipantSessionsByWorkspace(tenantId, workspaceId),
+    repository.listTestRunsByWorkspace(tenantId, workspaceId)
+  ]);
+  return listParticipantTestLogsForWorkspace({ ...input, testLogs, participantSessions, testRuns, limit });
 };
 
 const formatParticipantTestLogCsv = (
@@ -8619,6 +9034,7 @@ const buildWorkspaceReviewListItems = (input: {
     reviewerId: normalizeExactFilter(input.reviewerId),
     category: normalizeExactFilter(input.category)
   };
+  const groupKeys = filters.groupKeys && new Set(filters.groupKeys);
 
   return [...input.reviews]
     .map(normalizeWorkspaceReview)
@@ -8629,10 +9045,9 @@ const buildWorkspaceReviewListItems = (input: {
       return {
         review,
         participantSession,
-        participantRosterEntry: participantSession
-          ? participantRosterEntriesByLoginKey.get(participantSession.loginKey) ??
-            null
-          : null,
+        participantRosterEntry: toPublicParticipantRosterEntry(
+          participantSession ? participantRosterEntriesByLoginKey.get(participantSession.loginKey) : null
+        ),
         testRun: testRunsById.get(review.testRunId) ?? null
       };
     })
@@ -8642,9 +9057,8 @@ const buildWorkspaceReviewListItems = (input: {
           item.participantSession?.loginKey === filters.loginKey) &&
         (!filters.groupKey ||
           item.participantSession?.groupKey === filters.groupKey) &&
-        (!filters.groupKeys?.length ||
-          (item.participantSession !== null &&
-            filters.groupKeys.includes(item.participantSession.groupKey))) &&
+        (!groupKeys?.size ||
+          (item.participantSession !== null && groupKeys.has(item.participantSession.groupKey))) &&
         (!filters.bookletKey ||
           item.testRun?.bookletKey === filters.bookletKey ||
           item.participantRosterEntry?.bookletKey === filters.bookletKey) &&
@@ -8672,23 +9086,9 @@ const formatReviewCsv = (input: {
   participantSessions: ParticipantSession[];
   participantRosterEntries?: ParticipantRosterEntry[];
   testRuns: TestRun[];
-} & WorkspaceReviewFilters): string => {
-  const items = buildWorkspaceReviewListItems({
-    reviews: input.reviews,
-    participantSessions: input.participantSessions,
-    participantRosterEntries: input.participantRosterEntries,
-    testRuns: input.testRuns,
-    loginKey: input.loginKey,
-    groupKey: input.groupKey,
-    bookletKey: input.bookletKey,
-    participantSessionId: input.participantSessionId,
-    testRunId: input.testRunId,
-    unitKey: input.unitKey,
-    reviewerId: input.reviewerId,
-    category: input.category,
-    limit: input.limit,
-    limitMaximum: input.limitMaximum
-  });
+} & WorkspaceReviewFilters & Pick<ResultExportOptions, "completeSelection">): string => {
+  const items = buildWorkspaceReviewListItems(input);
+  assertCompleteResultExport(items.length, input.completeSelection);
   const header = [
     "tenantKey",
     "workspaceKey",
@@ -8864,7 +9264,7 @@ const hasValidXmlByteSequence = (
     normalizedDeclaredEncoding ??
     "utf-8";
 
-  if (effectiveEncoding === "ibm037") {
+  if (effectiveEncoding === "ibm037" || ISO_8859_1_ENCODING_NAMES.has(effectiveEncoding)) {
     return true;
   }
   if (
@@ -8889,6 +9289,16 @@ const hasValidXmlByteSequence = (
   if (isUtf7XmlEncoding(effectiveEncoding)) {
     return decodeUtf7XmlBytes(encodedBytes) !== null;
   }
+  if (!detectedEncoding && declaredEncoding && isIso6937XmlEncoding(declaredEncoding)) {
+    return isValidIso6937XmlBytes(encodedBytes);
+  }
+  const iso2022Encoding = getIso2022XmlEncoding(effectiveEncoding);
+  if (iso2022Encoding) {
+    return isValidIso2022XmlBytes(encodedBytes, iso2022Encoding);
+  }
+  if (isLegacyXmlEncodingAlias(effectiveEncoding)) {
+    return decodeLegacyXmlEncodingAlias(encodedBytes, effectiveEncoding) !== null;
+  }
   if (ICONV_XML_ENCODING_NAMES.has(effectiveEncoding)) {
     // These single-byte pages cannot encode an authored U+FFFD. Some have
     // undefined bytes that iconv substitutes with it; reject before parsing.
@@ -8912,9 +9322,10 @@ const validateXmlEncoding = (
   mediaType?: string
 ): ImportJobDiagnostic[] => {
   const detectedEncoding = detectSourceTextByteEncoding(bytes)?.encoding;
+  const declaredXmlEncoding = readDeclaredXmlEncoding(decodedSourceDocument);
   const declaredEncoding =
-    readDeclaredXmlEncoding(decodedSourceDocument) ??
-    mediaType?.match(/;\s*charset\s*=\s*["']?([^;"'\s]+)/i)?.[1] ??
+    declaredXmlEncoding ??
+    readSourceTextMimeCharset(mediaType) ??
     null;
   if (!declaredEncoding) {
     return hasValidXmlByteSequence(bytes, decodedSourceDocument)
@@ -8927,10 +9338,10 @@ const validateXmlEncoding = (
         ];
   }
 
+  const normalizedEncoding = normalizeSourceTextEncodingName(declaredEncoding);
   if (!isSupportedSourceTextEncoding(declaredEncoding) ||
-      (isUtf7XmlEncoding(normalizeSourceTextEncodingName(declaredEncoding)) &&
-       (!readDeclaredXmlEncoding(decodedSourceDocument) ||
-        !/^\s*<\?xml\b/i.test(decodedSourceDocument)))) {
+      (!declaredXmlEncoding &&
+       (getIso2022XmlEncoding(normalizedEncoding) || isUtf7XmlEncoding(normalizedEncoding)))) {
     return [
       createImportDiagnostic(
         "source_document_xml_encoding_unsupported",
@@ -9047,12 +9458,13 @@ const normalizeUnitCodingScheme = (value: unknown): UnitCodingScheme | null => {
 };
 
 const normalizeUnitAttachmentRequests = (
-  value: unknown
+  value: unknown,
+  fromOriginalXml = false
 ): UnitAttachmentRequest[] => {
   if (!Array.isArray(value)) {
     return [];
   }
-  const requests = new Map<string, UnitAttachmentRequest>();
+  const requests: UnitAttachmentRequest[] = [];
   for (const candidate of value) {
     if (typeof candidate !== "object" || candidate === null) {
       continue;
@@ -9063,12 +9475,19 @@ const normalizeUnitAttachmentRequests = (
     if (!variableId) {
       continue;
     }
-    requests.set(variableId.toLowerCase(), {
-      variableId,
-      attachmentType
-    });
+    requests.push({variableId, attachmentType});
   }
-  return [...requests.values()];
+  if (!fromOriginalXml) {
+    return [...new Map(requests.map(request => [request.variableId.toLowerCase(), request])).values()];
+  }
+  // Stable sorting groups equivalent IDs while keeping their first XML declaration first.
+  const byVariableId = [...requests].sort((left, right) =>
+    compareOriginalParticipantGroupKeys(left.variableId, right.variableId)
+  );
+  const firstDeclarations = new Set(byVariableId.filter((request, index) =>
+    index === 0 || compareOriginalParticipantGroupKeys(byVariableId[index - 1]!.variableId, request.variableId) !== 0
+  ));
+  return requests.filter(request => firstDeclarations.has(request));
 };
 
 const normalizeSourcePackageUnitEntry = (
@@ -10548,6 +10967,22 @@ const decodeXmlTextContent = (value: string): string =>
       .trim()
   );
 
+const xmlNonElementSection = /<!\[CDATA\[([\s\S]*?)\]\]>|<!--[\s\S]*?-->|<\?[\s\S]*?\?>/;
+const xmlTagBody = /(?:[^<>"']|"[^"]*"|'[^']*')*/;
+
+const decodeXmlBookletLabel = (value: string): string =>
+  decodeXmlAttributeValue(
+    value
+      .replace(
+        new RegExp(`${xmlNonElementSection.source}|<${xmlTagBody.source}>`, "g"),
+        // Escape CDATA ampersands so the shared entity decoder leaves them literal.
+        (_markup, cdata: string | undefined) =>
+          cdata === undefined ? " " : cdata.replace(/&/g, "&amp;")
+      )
+      .replace(/\s+/g, " ")
+      .trim()
+  );
+
 const parseXmlAttributes = (rawAttributes: string): Record<string, string> => {
   const attributes: Record<string, string> = {};
 
@@ -10609,25 +11044,34 @@ const readXmlChildText = (
   return undefined;
 };
 
-const readXmlChildTextPreservingEmpty = (
+const readXmlProjectedChildText = (
   content: string,
-  ...candidateTagNames: string[]
+  candidateTagNames: string[],
+  {
+    matchableContent = content,
+    decode = decodeXmlTextContent,
+    preserveEmpty = true
+  } = {}
 ): string | undefined => {
   for (const tagName of candidateTagNames) {
-    const pairedMatch = content.match(
+    const pairedRange = matchableContent.match(
       new RegExp(
-        `<((?:[a-zA-Z_][\\w.-]*:)?${tagName})\\b[^>]*>([\\s\\S]*?)<\\/\\1>`,
-        "i"
+        `<((?:[a-zA-Z_][\\w.-]*:)?${tagName})\\b${xmlTagBody.source}>([\\s\\S]*?)<\\/\\1>`,
+        "id"
       )
-    );
-    if (pairedMatch?.[2] !== undefined) {
-      return decodeXmlTextContent(pairedMatch[2]);
+    )?.indices?.[2];
+    if (pairedRange) {
+      const value = decode(content.slice(...pairedRange));
+      if (value || preserveEmpty) {
+        return value;
+      }
     }
     if (
+      preserveEmpty &&
       new RegExp(
-        `<(?:[a-zA-Z_][\\w.-]*:)?${tagName}\\b[^>]*/>`,
+        `<(?:[a-zA-Z_][\\w.-]*:)?${tagName}\\b${xmlTagBody.source}/>`,
         "i"
-      ).test(content)
+      ).test(matchableContent)
     ) {
       return "";
     }
@@ -10952,6 +11396,16 @@ const getTestcenterXmlSchemaLocation = (root: XmlElement): string =>
     "noNamespaceSchemaLocation"
   ) || root.getAttribute("xsi:noNamespaceSchemaLocation") || "";
 
+// Original 19 accepts VariablesRef in its Unit XSD but does not resolve it
+// as a workspace file. Its booklet evaluates variables from Player responses.
+const usesOriginalTestcenterVariablesRef = (
+  root: XmlElement,
+  profile: XmlSchemaProfile
+): boolean =>
+  profile === "original-19" &&
+  Boolean(xmlElementText(xmlChildrenNamed(root, "VariablesRef")[0])) &&
+  "schema" in inspectOriginalXmlSchemaReference("Unit", getTestcenterXmlSchemaLocation(root));
+
 const declaresTestcenterXmlSchemaProfile = (root: XmlElement): boolean =>
   Boolean(getTestcenterXmlSchemaLocation(root)) ||
   Array.from(
@@ -11192,28 +11646,31 @@ const validateTestcenterXmlSourceDocument = (
     ];
   }
 
-  const parserErrors: string[] = [];
+  let parserError: { message: string; level?: string } | undefined;
   let document: XmlDocument | null = null;
   try {
     document = new DOMParser({
       onError(level, message) {
         if (!isXmlReplacementCharacterWarning(level, message)) {
-          parserErrors.push(`${level}: ${message}`);
+          parserError ??= { level, message };
         }
       }
     }).parseFromString(sourceDocument, "application/xml");
   } catch (error) {
-    parserErrors.push(error instanceof Error ? error.message : String(error));
+    parserError ??= { message: error instanceof Error ? error.message : String(error) };
   }
 
-  if (parserErrors.length > 0 || !document?.documentElement) {
+  if (parserError || !document?.documentElement) {
+    let detail: string | undefined;
+    if (parserError && context.includeSyntaxDetails) {
+      detail = parserError.message.replace(/\s+/g, " ").trim().slice(0, 240);
+    } else if (parserError && context.profile === "legacy-compatibility") {
+      detail = parserError.level ? `${parserError.level}: ${parserError.message}` : parserError.message;
+    }
     return [
       createImportDiagnostic(
         "source_document_xml_malformed",
-        `Source package '${sourceFileName}' contained malformed XML${
-          context.profile === "legacy-compatibility" && parserErrors[0]
-            ? `: ${parserErrors[0]}` : "."
-        }`
+        `Source package '${sourceFileName}' contained malformed XML${detail ? `: ${detail}` : "."}`
       )
     ];
   }
@@ -12443,9 +12900,16 @@ const validateTestcenterXmlSourceDocument = (
         }
       }
     }
-    const variables = variableContainers.flatMap(container =>
-      xmlChildrenNamed(container, "Variable")
-    );
+    const variables = variableContainers
+      .flatMap(container => xmlChildrenNamed(container, "Variable"))
+      .map(element => {
+        const authoredId = element.getAttribute("id") ?? "";
+        // Before 14.10, xs:ID collapses XML whitespace before length and uniqueness checks.
+        const id = supportsExtendedVariableIds
+          ? authoredId
+          : authoredId.replace(/[\t\n\r ]+/gu, " ").replace(/^ | $/gu, "");
+        return { element, id };
+      });
     const variableTypes = new Set([
       "string",
       "integer",
@@ -12458,8 +12922,7 @@ const validateTestcenterXmlSourceDocument = (
       variableTypes.add("no-value");
     }
     const maximumVariableIdLength = supportsExtendedVariableIds ? 50 : 20;
-    for (const variable of variables) {
-      const variableId = variable.getAttribute("id") ?? "";
+    for (const { element: variable, id: variableId } of variables) {
       validateElementOnlyContent(
         variable,
         `Variable '${variableId || "unknown"}'`
@@ -12670,8 +13133,8 @@ const validateTestcenterXmlSourceDocument = (
     }
     diagnostics.push(
       ...validateUniqueTestcenterXmlValues(
-        variables.map(variable => ({
-          value: variable.getAttribute("id") ?? "",
+        variables.map(({ id }) => ({
+          value: id,
           label: "variable id"
         })),
         "testcenter_xml_variable_id_duplicate",
@@ -12681,9 +13144,7 @@ const validateTestcenterXmlSourceDocument = (
     if (
       !supportsExtendedVariableIds &&
       metadataId &&
-      variables.some(
-        variable => variable.getAttribute("id")?.trim() === metadataId
-      )
+      variables.some(({ id }) => id === metadataId)
     ) {
       diagnostics.push(
         createImportDiagnostic(
@@ -12919,9 +13380,9 @@ const validateTestcenterXmlSourceDocument = (
             const value = speed.getAttribute(attributeName);
             if (
               (attributeName === "min" && value === null) ||
-              (value !== null &&
-                (!isTestcenterXmlInteger(value) ||
-                  !Number.isSafeInteger(Number(value))))
+              // The XSD declares xs:integer, not a JavaScript safe integer.
+              // Native Syscheck JSON preserves Source's PHP int64 conversion.
+              (value !== null && !isTestcenterXmlInteger(value))
             ) {
               diagnostics.push(
                 createImportDiagnostic(
@@ -14673,9 +15134,15 @@ type XmlBookletHierarchy = {
   unitTestletPaths: Map<string, string[]>;
 };
 
-const collectXmlBookletHierarchies = (
-  sourceDocument: string
-): Map<string, XmlBookletHierarchy> => {
+type XmlBookletDetails = {
+  hierarchies: Map<string, XmlBookletHierarchy>;
+  originalBookletDisplayLabel?: string;
+};
+
+const collectXmlBookletDetails = (
+  sourceDocument: string,
+  profile: XmlSchemaProfile
+): XmlBookletDetails => {
   const hierarchies = new Map<string, XmlBookletHierarchy>();
   let document: XmlDocument | null = null;
   try {
@@ -14686,19 +15153,26 @@ const collectXmlBookletHierarchies = (
       }
     }).parseFromString(sourceDocument, "application/xml");
   } catch {
-    return hierarchies;
+    return { hierarchies };
   }
   const root = document?.documentElement;
   if (!root) {
-    return hierarchies;
+    return { hierarchies };
   }
   const bookletElements = [
     ...(xmlElementLocalName(root).toLowerCase() === "booklet" ? [root] : []),
     ...xmlDescendantsNamed(root, "Booklet")
   ];
 
+  let originalBookletDisplayLabel: string | undefined;
   for (const booklet of bookletElements) {
     const metadata = xmlChildrenNamed(booklet, "Metadata")[0];
+    if (profile === "original-19" && booklet === root && root.nodeName === "Booklet" && !root.namespaceURI && metadata) {
+      const label = xmlChildrenNamed(metadata, "Label")[0];
+      if (label) {
+        originalBookletDisplayLabel = xmlElementDirectText(label).replace(/\s+/g, " ");
+      }
+    }
     const bookletKey =
       booklet.getAttribute("id")?.trim() ||
       (metadata ? xmlElementText(xmlChildrenNamed(metadata, "Id")[0]) : "");
@@ -15010,26 +15484,55 @@ const collectXmlBookletHierarchies = (
     });
   }
 
-  return hierarchies;
+  return { hierarchies, originalBookletDisplayLabel };
+};
+
+const matchXmlBookletElements = (
+  matchableDocument: string,
+  bookletTagNames: string
+) =>
+  matchableDocument.matchAll(new RegExp(
+    `<((?:[a-zA-Z_][\\w.-]*:)?(?:${bookletTagNames}))\\b([^>]*)>([\\s\\S]*?)<\\/\\1>`,
+    "dgi"
+  ));
+
+const maskXmlNonElementSections = (value: string): string =>
+  // Preserve offsets for slicing the original text after matching real tags.
+  value.replace(
+    new RegExp(xmlNonElementSection.source, "g"),
+    section => " ".repeat(section.length)
+  );
+
+const xmlBookletUnitPattern =
+  /<((?:[a-zA-Z_][\w.-]*:)?(?:unit|unitRef|unit-ref|unitReference|unitDefinition|assessmentItem|assessment-item|assessmentItemRef|assessment-item-ref|itemRef|item-ref|unitFile|unit-file|resource|file|item|task|module))\b([^>]*?)(?:\/>|>([\s\S]*?)<\/\1>)/dgi;
+
+const readXmlMatchedContent = (source: string, match: RegExpMatchArray): string => {
+  const range = match.indices?.[3];
+  return range ? source.slice(...range) : "";
 };
 
 const collectXmlBookletEntries = (
   sourceDocument: string,
-  bookletTagNames: string
+  matchableDocument: string,
+  bookletTagNames: string,
+  { hierarchies, originalBookletDisplayLabel }: XmlBookletDetails
 ): SourcePackageContentStructure["bookletEntries"] => {
   const bookletEntries: SourcePackageContentStructure["bookletEntries"] = [];
-  const hierarchies = collectXmlBookletHierarchies(sourceDocument);
 
-  const readBookletConfig = (bookletContent: string): Record<string, string> => {
-    const configContent = bookletContent.match(
-      /<((?:[a-zA-Z_][\w.-]*:)?BookletConfig)\b[^>]*>([\s\S]*?)<\/\1>/i
-    )?.[2];
-    if (!configContent) {
+  const readBookletConfig = (
+    bookletContent: string,
+    matchableBookletContent: string
+  ): Record<string, string> => {
+    const configRange = matchableBookletContent.match(
+      /<((?:[a-zA-Z_][\w.-]*:)?BookletConfig)\b[^>]*>([\s\S]*?)<\/\1>/id
+    )?.indices?.[2];
+    if (!configRange) {
       return {};
     }
+    const configContent = bookletContent.slice(...configRange);
     return Object.fromEntries(
-      [...configContent.matchAll(
-        /<((?:[a-zA-Z_][\w.-]*:)?Config)\b([^>]*?)(?:\/>|>([\s\S]*?)<\/\1>)/gi
+      [...matchableBookletContent.slice(...configRange).matchAll(
+        /<((?:[a-zA-Z_][\w.-]*:)?Config)\b([^>]*?)(?:\/>|>([\s\S]*?)<\/\1>)/dgi
       )].flatMap(configMatch => {
         const attributes = parseXmlAttributes(configMatch[2] ?? "");
         const key = normalizeManifestToken(
@@ -15037,27 +15540,22 @@ const collectXmlBookletEntries = (
         );
         const value = normalizeManifestToken(
           readXmlAttribute(attributes, "value") ??
-            decodeXmlTextContent(configMatch[3] ?? "")
+            decodeXmlTextContent(readXmlMatchedContent(configContent, configMatch))
         );
         return key ? [[key, value] as const] : [];
       })
     );
   };
 
-  for (const bookletMatch of sourceDocument.matchAll(
-    new RegExp(
-      `<((?:[a-zA-Z_][\\w.-]*:)?(?:${bookletTagNames}))\\b([^>]*)>([\\s\\S]*?)<\\/\\1>`,
-      "gi"
-    )
-  )) {
+  for (const bookletMatch of matchXmlBookletElements(matchableDocument, bookletTagNames)) {
+    const bookletContent = readXmlMatchedContent(sourceDocument, bookletMatch);
+    const matchableBookletContent = bookletMatch[3] ?? "";
     const bookletAttributes = parseXmlAttributes(bookletMatch[2] ?? "");
     const unitEntries: SourcePackageContentStructure["bookletEntries"][number]["unitEntries"] = [];
 
-    for (const unitMatch of (bookletMatch[3] ?? "").matchAll(
-      /<((?:[a-zA-Z_][\w.-]*:)?(?:unit|unitRef|unit-ref|unitReference|unitDefinition|assessmentItem|assessment-item|assessmentItemRef|assessment-item-ref|itemRef|item-ref|unitFile|unit-file|resource|file|item|task|module))\b([^>]*?)(?:\/>|>([\s\S]*?)<\/\1>)/gi
-    )) {
+    for (const unitMatch of matchableBookletContent.matchAll(xmlBookletUnitPattern)) {
       const unitAttributes = parseXmlAttributes(unitMatch[2] ?? "");
-      const unitContent = unitMatch[3] ?? "";
+      const unitContent = readXmlMatchedContent(bookletContent, unitMatch);
       const unitKey = readXmlUnitEntryKey(unitAttributes, unitContent);
       const originalUnitId = String(
         readXmlAttribute(
@@ -15119,12 +15617,9 @@ const collectXmlBookletEntries = (
           "name",
           "displayName"
         ) ??
-        readXmlChildTextPreservingEmpty(
+        readXmlProjectedChildText(
           unitContent,
-          "title",
-          "label",
-          "name",
-          "displayName"
+          ["title", "label", "name", "displayName"]
         );
       unitEntries.push({
         unitKey,
@@ -15156,28 +15651,32 @@ const collectXmlBookletEntries = (
           "alias",
           "code"
         ) ??
-          readXmlChildText(
-            bookletMatch[3] ?? "",
-            "bookletKey",
-            "bookletId",
-            "testletKey",
-            "testletId",
-            "assessmentTestKey",
-            "assessmentTestId",
-            "assessmentSectionKey",
-            "assessmentSectionId",
-            "sectionKey",
-            "sectionId",
-            "identifier",
-            "key",
-            "id",
-            "alias",
-            "code"
+          readXmlProjectedChildText(
+            bookletContent,
+            [
+              "bookletKey",
+              "bookletId",
+              "testletKey",
+              "testletId",
+              "assessmentTestKey",
+              "assessmentTestId",
+              "assessmentSectionKey",
+              "assessmentSectionId",
+              "sectionKey",
+              "sectionId",
+              "identifier",
+              "key",
+              "id",
+              "alias",
+              "code"
+            ],
+            { matchableContent: matchableBookletContent, preserveEmpty: false }
           ) ??
           ""
       ).trim();
     const hierarchy = hierarchies.get(bookletKey);
     const authoredDisplayLabel =
+      (bookletMatch[1] === "Booklet" ? originalBookletDisplayLabel : undefined) ??
       readXmlAttribute(
         bookletAttributes,
         "displayLabel",
@@ -15186,12 +15685,10 @@ const collectXmlBookletEntries = (
         "name",
         "displayName"
       ) ??
-      readXmlChildTextPreservingEmpty(
-        bookletMatch[3] ?? "",
-        "title",
-        "label",
-        "name",
-        "displayName"
+      readXmlProjectedChildText(
+        bookletContent,
+        ["title", "label", "name", "displayName"],
+        { matchableContent: matchableBookletContent, decode: decodeXmlBookletLabel }
       );
     bookletEntries.push({
       bookletKey,
@@ -15202,7 +15699,7 @@ const collectXmlBookletEntries = (
       ...(hierarchy && Object.keys(hierarchy.customTexts).length > 0
         ? { customTexts: hierarchy.customTexts }
         : {}),
-      config: readBookletConfig(bookletMatch[3] ?? ""),
+      config: readBookletConfig(bookletContent, matchableBookletContent),
       ...(hierarchy?.rootRestrictions
         ? { rootRestrictions: hierarchy.rootRestrictions }
         : {}),
@@ -15229,14 +15726,14 @@ const collectXmlBookletUnitContentPathCandidates = (
 ): Map<string, string[]> => {
   const candidatesByUnitKey = new Map<string, string[]>();
 
-  for (const bookletMatch of sourceDocument.matchAll(
-    /<((?:[a-zA-Z_][\w.-]*:)?(?:booklet|testlet|assessmentTest|assessment-test|assessmentSection|assessment-section|section))\b([^>]*)>([\s\S]*?)<\/\1>/gi
+  for (const bookletMatch of matchXmlBookletElements(
+    maskXmlNonElementSections(sourceDocument),
+    "booklet|testlet|assessmentTest|assessment-test|assessmentSection|assessment-section|section"
   )) {
-    for (const unitMatch of (bookletMatch[3] ?? "").matchAll(
-      /<((?:[a-zA-Z_][\w.-]*:)?(?:unit|unitRef|unit-ref|unitReference|unitDefinition|assessmentItem|assessment-item|assessmentItemRef|assessment-item-ref|itemRef|item-ref|unitFile|unit-file|resource|file|item|task|module))\b([^>]*?)(?:\/>|>([\s\S]*?)<\/\1>)/gi
-    )) {
+    const bookletContent = readXmlMatchedContent(sourceDocument, bookletMatch);
+    for (const unitMatch of (bookletMatch[3] ?? "").matchAll(xmlBookletUnitPattern)) {
       const unitAttributes = parseXmlAttributes(unitMatch[2] ?? "");
-      const unitContent = unitMatch[3] ?? "";
+      const unitContent = readXmlMatchedContent(bookletContent, unitMatch);
       const unitKey = readXmlUnitEntryKey(unitAttributes, unitContent);
       const unitIdentity = readXmlUnitEntryIdentity(unitAttributes, unitContent);
       const contentPath = String(
@@ -15418,7 +15915,8 @@ const parseSystemCheckSourceDocument = (
 };
 
 const normalizeParsedXmlContentStructure = (
-  sourceDocument: string
+  sourceDocument: string,
+  profile: XmlSchemaProfile
 ): ContentReleaseRuntimeSnapshot | null => {
   const systemCheckEntries = parseSystemCheckSourceDocument(sourceDocument);
   if (systemCheckEntries.length > 0) {
@@ -15427,13 +15925,19 @@ const normalizeParsedXmlContentStructure = (
       true
     );
   }
+  const matchableDocument = maskXmlNonElementSections(sourceDocument);
+  const bookletDetails = collectXmlBookletDetails(sourceDocument, profile);
   const explicitBookletEntries = collectXmlBookletEntries(
     sourceDocument,
-    "booklet|testlet"
+    matchableDocument,
+    "booklet|testlet",
+    bookletDetails
   );
   const assessmentTestBookletEntries = collectXmlBookletEntries(
     sourceDocument,
-    "assessmentTest|assessment-test"
+    matchableDocument,
+    "assessmentTest|assessment-test",
+    bookletDetails
   );
 
   if (explicitBookletEntries.length > 0) {
@@ -15450,7 +15954,9 @@ const normalizeParsedXmlContentStructure = (
 
   const sectionBookletEntries = collectXmlBookletEntries(
     sourceDocument,
-    "assessmentSection|assessment-section|section"
+    matchableDocument,
+    "assessmentSection|assessment-section|section",
+    bookletDetails
   );
 
   if (sectionBookletEntries.length > 0) {
@@ -15487,7 +15993,7 @@ const normalizeParsedXmlContentStructure = (
 
   return normalizeContentStructure(
     {
-      bookletEntries: collectXmlBookletEntries(sourceDocument, "test")
+      bookletEntries: collectXmlBookletEntries(sourceDocument, matchableDocument, "test", bookletDetails)
     },
     true
   );
@@ -15502,6 +16008,7 @@ type ZipEntry = {
   compressedSize: number;
   uncompressedSize: number;
   localHeaderOffset: number;
+  modifiedAt?:string;
 };
 
 type ZipManifestExtractionResult =
@@ -15736,7 +16243,7 @@ const decodeZipFileName = (
   return fileName;
 };
 
-const readZipEntries = (zipBuffer: Buffer): ZipEntry[] | null => {
+const readZipEntries = (zipBuffer: Buffer, maximumEntries = Number.MAX_SAFE_INTEGER): ZipEntry[] | null => {
   const endOfCentralDirectoryOffset =
     findZipEndOfCentralDirectoryOffset(zipBuffer);
   if (endOfCentralDirectoryOffset < 0) {
@@ -15778,6 +16285,7 @@ const readZipEntries = (zipBuffer: Buffer): ZipEntry[] | null => {
     zip64Metadata?.centralDirectoryEnd ??
     resolvedCentralDirectoryOffset + resolvedCentralDirectorySize;
   if (
+    resolvedEntryCount > maximumEntries ||
     diskNumber !== 0 ||
     centralDirectoryDisk !== 0 ||
     (usesZip64 && !zip64Metadata) ||
@@ -15874,6 +16382,10 @@ const readZipEntries = (zipBuffer: Buffer): ZipEntry[] | null => {
     }
 
     entries.push({
+      // Source PHP/libzip1.7.3 uses the central DOS time for stat/extract.
+      // Its measured behavior normalizes zero dates and ignores UT/NTFS times.
+      modifiedAt:new Date(Date.UTC(1980+(zipBuffer.readUInt16LE(offset+14)>>9),((zipBuffer.readUInt16LE(offset+14)>>5)&15)-1,
+        zipBuffer.readUInt16LE(offset+14)&31,zipBuffer.readUInt16LE(offset+12)>>11,(zipBuffer.readUInt16LE(offset+12)>>5)&63,(zipBuffer.readUInt16LE(offset+12)&31)*2)).toISOString(),
       fileName,
       rawFileName,
       generalPurposeBitFlag,
@@ -15902,7 +16414,8 @@ const readZipEntries = (zipBuffer: Buffer): ZipEntry[] | null => {
 const readZipEntryBuffer = (
   zipBuffer: Buffer,
   entry: ZipEntry,
-  maxOutputBytes: number
+  maxOutputBytes: number,
+  allowBzip2 = false
 ): Buffer | null => {
   if (
     entry.uncompressedSize > maxOutputBytes ||
@@ -15982,14 +16495,17 @@ const readZipEntryBuffer = (
   const compressedData = zipBuffer.subarray(dataStart, dataEnd);
   let data: Buffer | null = null;
   try {
-    data =
-      entry.compressionMethod === 0
-        ? compressedData
-        : entry.compressionMethod === 8
-          ? inflateRawSync(compressedData, {
-              maxOutputLength: maxOutputBytes + 1
-            })
-          : null;
+    switch (entry.compressionMethod) {
+      case 0:
+        data = compressedData;
+        break;
+      case 8:
+        data = inflateRawSync(compressedData, { maxOutputLength: maxOutputBytes + 1 });
+        break;
+      case 12:
+        if (allowBzip2) data = decodeWorkspaceBzip2Member(compressedData, entry.uncompressedSize);
+        break;
+    }
   } catch {
     return null;
   }
@@ -16149,17 +16665,11 @@ type OriginalLogReportRow = {
   bookletname: string;
   unitname: string;
   originalUnitId: string;
-  timestamp: string | {readonly rawJSON:string};
+  timestamp: string;
   logentry: string;
 };
 
 type OriginalReviewReportRow = Record<string, string | number | boolean | null | {readonly rawJSON:string}>;
-
-const formatOriginalLogReportCsv = (
-  columns: string[],
-  rows: OriginalLogReportRow[]
-): string =>
-  formatOriginalReportCsv(columns, rows.map(row=>({...row,timestamp:typeof row.timestamp==='object'?row.timestamp.rawJSON:row.timestamp})));
 
 const formatOriginalReviewReportCsv = (
   columns: string[],
@@ -16299,7 +16809,7 @@ const buildOriginalResponseReportRows = (input: {
     })
     .sort(
       (left, right) =>
-        nativeCompare ? nativeCompare(left.groupname,right.groupname)||nativeCompare(left.loginname,right.loginname)||nativeCompare(left.code,right.code)||nativeCompare(left.bookletname,right.bookletname)||nativeCompare(left.unitname,right.unitname)||nativeCompare(left.originalUnitId,right.originalUnitId) :
+        nativeCompare ? compareOriginalResponseReportRows(left,right,nativeCompare) :
         left.groupname.localeCompare(right.groupname) ||
         left.loginname.localeCompare(right.loginname) ||
         left.bookletname.localeCompare(right.bookletname) ||
@@ -16307,41 +16817,25 @@ const buildOriginalResponseReportRows = (input: {
     );
 };
 
-const buildOriginalLogReportRows = (input: {
+const buildLegacyArchiveLogRows = (input: {
   participantSessions: ParticipantSession[];
   testRuns: TestRun[];
   testLogs: ParticipantTestLog[];
   groupKeys: string[];
 }): OriginalLogReportRow[] => {
-  const people=new Map(input.participantSessions.map(person=>[person.participantSessionId,person]));
-  const runs=new Map(input.testRuns.map(run=>[run.testRunId,run]));
-  const native=(log:ParticipantTestLog)=>typeof people.get(log.participantSessionId)?.originalLoginKey==='string'&&
-    [originalUnitLogIdPrefix,originalTestLogIdPrefix,originalTestStateLogIdPrefix].some(prefix=>log.participantTestLogId.startsWith(prefix));
-  // AdminDAO UNION ALL emits Unit logs then Test logs, without a branch ORDER BY.
-  // Keep the supplied raw collection rank; do not inherit UI timestamp/UUID order.
-  const raw=input.testLogs.filter(native);
-  const ranks=new Map([...raw.filter(log=>log.unitKey!==null),...raw.filter(log=>log.unitKey===null)].map((log,i)=>[log.participantTestLogId,i]));
   const items=listParticipantTestLogsForWorkspace({tenantKey:'',workspaceKey:'',...input,limit:50_001});
-  items.sort((left,right)=>{
-    const a=ranks.get(left.testLog.participantTestLogId),b=ranks.get(right.testLog.participantTestLogId);
-    if(a!==undefined||b!==undefined)return a===undefined?1:b===undefined?-1:a-b;
-    return Number(exactParticipantTestLogTimestamp(left.testLog))-Number(exactParticipantTestLogTimestamp(right.testLog))||
-      left.groupKey.localeCompare(right.groupKey)||left.loginKey.localeCompare(right.loginKey);
-  });
-  return items.map(item=>{
-    const person=people.get(item.testLog.participantSessionId)!,run=runs.get(item.testLog.testRunId)!,isNative=ranks.has(item.testLog.participantTestLogId);
-    if(isNative&&(typeof person.originalNameSuffix!=='string'||typeof run.originalResultState?.bookletName!=='string'))throw new FirstSliceError(409,'original_log_history_unknown','The historical native log identity is unavailable.');
-    return {
-      groupname:item.groupKey,
-      loginname:isNative?person.originalLoginKey!:item.loginKey,
-      code:isNative?person.originalNameSuffix??'':item.participantCode,
-      bookletname:isNative?run.originalResultState?.bookletName??item.bookletAssignmentKey:item.bookletAssignmentKey,
-      unitname:item.testLog.unitKey??'',originalUnitId:item.testLog.originalUnitId??'',
-      timestamp:isNative?(JSON as unknown as {rawJSON:(value:string)=>{readonly rawJSON:string}}).rawJSON(exactParticipantTestLogTimestamp(item.testLog)):
-        String(item.testLog.originalTimestamp??exactParticipantTestLogTimestamp(item.testLog)),
-      logentry:formatOriginalParticipantLogEntry(item.testLog)
-    };
-  });
+  items.sort((left,right)=>compareParticipantTestLogTimestamps(left.testLog,right.testLog)||
+    left.groupKey.localeCompare(right.groupKey)||left.loginKey.localeCompare(right.loginKey));
+  return items.map(item=>({
+    groupname:item.groupKey,
+    loginname:item.loginKey,
+    code:item.participantCode,
+    bookletname:item.bookletAssignmentKey,
+    unitname:item.testLog.unitKey??'',
+    originalUnitId:item.testLog.originalUnitId??'',
+    timestamp:String(item.testLog.originalTimestamp??exactParticipantTestLogTimestamp(item.testLog)),
+    logentry:formatOriginalParticipantLogEntry(item.testLog)
+  }));
 };
 
 const buildOriginalReviewReportRows = (input: {
@@ -16351,7 +16845,7 @@ const buildOriginalReviewReportRows = (input: {
   reviews: WorkspaceReview[];
   contentReleases: ContentRelease[];
   groupKeys: string[];
-  nativeReviews?:OriginalReviewReportProjection[];
+  nativeReviewReport?:PreparedOriginalWorkspaceReviews;
 }): { rows: OriginalReviewReportRow[]; categoryColumns: string[] } => {
   const contentReleasesById = new Map(
     input.contentReleases.map(release => [release.contentReleaseId, release])
@@ -16365,23 +16859,16 @@ const buildOriginalReviewReportRows = (input: {
     limit: 50_001,
     limitMaximum: 50_001
   });
-  const nativeById=new Map((input.nativeReviews??[]).map(row=>[row.reviewId,row]));
-  // Source AdminDAO emits the Unit branch then the Booklet branch. Native
-  // collection order must not inherit the canonical UI's latest-edit sort.
-  // Source has no within-branch ORDER BY; retain the supplied native order.
-  const nativeOrder=[...(input.nativeReviews??[]).filter(row=>row.record.unitname!==''),...(input.nativeReviews??[]).filter(row=>row.record.unitname==='')];
-  const nativeRank=new Map(nativeOrder.map((row,index)=>[row.reviewId,index]));
-  if(nativeRank.size)items.sort((left,right)=>{
-    const a=nativeRank.get(left.review.reviewId),b=nativeRank.get(right.review.reviewId);
-    return a===undefined?(b===undefined?0:1):b===undefined?-1:a-b;
-  });
-  const categories = items.some(item=>nativeById.has(item.review.reviewId)) ? originalReviewReportCategoryKeys(items.map(item=>({categories:nativeById.get(item.review.reviewId)?.record.categories??item.review.categories.join(' ')}))) : Array.from(
-    new Set(items.flatMap(item => item.review.categories))
-  ).sort();
+  const native = input.nativeReviewReport;
+  const categories = native?.rows.length ? originalReviewReportCategoryKeys([
+    ...native.rows,
+    ...items.map(item => ({categories:item.review.categories.join(' ')}))
+  ]) : Array.from(new Set(items.flatMap(item => item.review.categories))).sort();
   const categoryColumns = categories.map(category => `category_${category}`);
-  const rows = items.map(item => {
-    const native=nativeById.get(item.review.reviewId);
-    const selectedCategories=native?native.record.categories.replace(/^[ \t\n\r\0\v]+|[ \t\n\r\0\v]+$/g,'').split(' '):item.review.categories;
+  const nativeRows = native ? projectOriginalReviewReportRows({
+    ...native, format: "json", useNewVersion: true
+  }, categories) : [];
+  const legacyRows = items.map(item => {
     const testRun = item.testRun ? normalizeTestRun(item.testRun) : null;
     const unit = testRun
       ? resolveOriginalReportUnit({
@@ -16403,12 +16890,9 @@ const buildOriginalReviewReportRows = (input: {
         : "",
       unitname: item.review.unitKey ?? "",
       priority: String(item.review.priority),
-      ...Object.fromEntries(
-        categories.map(category => [
-          `category_${category}`,
-          selectedCategories.includes(category)
-        ])
-      ),
+      ...Object.fromEntries(categories.map(category => [
+        `category_${category}`, item.review.categories.includes(category)
+      ])),
       reviewtime: toOriginalReportDateTime(item.review.createdAt),
       page: item.review.page,
       pagelabel: item.review.pageLabel,
@@ -16417,12 +16901,10 @@ const buildOriginalReviewReportRows = (input: {
       reviewer: item.review.reviewerId,
       entry: item.review.comment,
       unitlabel: unit.unitLabel,
-      bookletlabel: unit.bookletLabel,
-      ...(native?Object.fromEntries(Object.entries(native.record).filter(([key])=>key!=='categories')):{}),
-      ...(native?native.labels:{})
+      bookletlabel: unit.bookletLabel
     } satisfies OriginalReviewReportRow;
   });
-  return { rows, categoryColumns };
+  return { rows:[...nativeRows, ...legacyRows], categoryColumns };
 };
 
 const formatParticipantReviewReport = (input: {
@@ -16493,15 +16975,23 @@ const createOriginalResultArchive = (input: {
   testLogs: ParticipantTestLog[];
   activityEvents: WorkspaceActivityEvent[];
   contentReleases: ContentRelease[];
-  nativeReviews:OriginalReviewReportProjection[];
+  nativeReviewReport?:PreparedOriginalWorkspaceReviews;
+  nativePersonIds: ReadonlySet<string>;
+  nativeLogs: OriginalLogReportRecord[];
   nativeUnits: import("@testcenter-rewrite-app/domain").OriginalNativeUnit[];
 }): WorkspaceOriginalResultArchive => {
   const responseRows = input.groupKeys.length ? buildOriginalResponseReportRows(input) : [];
-  const logRows = input.groupKeys.length ? buildOriginalLogReportRows(input) : [];
-  const reviewReport = input.groupKeys.length ? buildOriginalReviewReportRows(input) : { rows: [], categoryColumns: [] };
+  const legacyLogs = input.groupKeys.length ? buildLegacyArchiveLogRows({
+    ...input,
+    testLogs: input.testLogs.filter(log=>!input.nativePersonIds.has(log.participantSessionId)||!isOriginalReportLog(log))
+  }) : [];
+  const reviewReport = input.groupKeys.length ? buildOriginalReviewReportRows({
+    ...input,
+    reviews: input.reviews.filter(review => !input.nativePersonIds.has(review.participantSessionId))
+  }) : { rows: [], categoryColumns: [] };
   const counts = {
     responses: responseRows.length,
-    logs: logRows.length,
+    logs: input.nativeLogs.length + legacyLogs.length,
     reviews: reviewReport.rows.length
   };
   if (Object.values(counts).some(count => count > 50_000)) {
@@ -16521,16 +17011,6 @@ const createOriginalResultArchive = (input: {
     "originalUnitId",
     "responses",
     "laststate"
-  ];
-  const logColumns = [
-    "groupname",
-    "loginname",
-    "code",
-    "bookletname",
-    "unitname",
-    "originalUnitId",
-    "timestamp",
-    "logentry"
   ];
   const reviewColumns = [
     "groupname",
@@ -16585,9 +17065,9 @@ const createOriginalResultArchive = (input: {
     ["manifest.json", `${JSON.stringify(manifest, null, 2)}\n`],
     ["responses.json", input.nativeUnits.length&&responseRows.length ? formatOriginalResponseReport(responseRows,"json") : JSON.stringify(responseRows)],
     ["responses.csv", input.nativeUnits.length&&responseRows.length ? formatOriginalResponseReport(responseRows,"csv") : formatOriginalReportCsv(responseColumns, responsesCsvRows)],
-    ["logs.json", logRows.some(row=>typeof row.timestamp==='object') ? encodeOriginalReportJson(logRows) : JSON.stringify(logRows)],
-    ["logs.csv", formatOriginalLogReportCsv(logColumns, logRows)],
-    ["reviews.json", input.nativeReviews.length ? encodeOriginalReportJson(reviewReport.rows) : JSON.stringify(reviewReport.rows)],
+    ["logs.json", input.nativeLogs.length ? encodeOriginalReportJson([...projectOriginalLogReportRows(input.nativeLogs,"json"), ...legacyLogs]) : JSON.stringify(legacyLogs)],
+    ["logs.csv", formatOriginalReportCsv(originalLogReportColumns, [...projectOriginalLogReportRows(input.nativeLogs,"csv"), ...legacyLogs])],
+    ["reviews.json", input.nativeReviewReport?.rows.length ? encodeOriginalReportJson(reviewReport.rows) : JSON.stringify(reviewReport.rows)],
     ["reviews.csv", formatOriginalReviewReportCsv(reviewColumns, reviewCsvRows)]
   ] as const;
   return {
@@ -16623,13 +17103,20 @@ const xmlAttribute = (value: string): string =>
     .replace(/>/g, "&gt;");
 
 const collectAssemblyResourceIdentifiers = (
-  entry: SourcePackageAssemblyEntry
+  entry: SourcePackageAssemblyEntry,
+  originalFileIds = false
 ): string[] => {
   const fileName = entry.fileName;
   const baseName = fileName.split("/").at(-1) ?? fileName;
   const stem = baseName.replace(/\.(?:html?|xml|json)$/i, "");
   const identifiers = new Set([fileName, baseName, stem].filter(Boolean));
   const text = decodeSourceTextBytes(entry.bytes);
+  if (originalFileIds && /\.html?$/i.test(baseName)) {
+    // Native Unit FileIDs and the catalog must resolve to the same physical
+    // Player, including filename-derived IDs when Source ignores its schema.
+    const resource = inspectOriginalHtmlResource(fileName, text, entry.bytes);
+    if (resource.errors.length === 0) identifiers.add(resource.identifier);
+  }
   if (/^\s*(?:<\?xml[^>]*>\s*)?<(?:Booklet|Unit|SysCheck)\b/i.test(text)) {
     const metadataId = text.match(
       /<Metadata\b[^>]*>[\s\S]*?<Id\b[^>]*>([^<]+)<\/Id>/i
@@ -16680,12 +17167,13 @@ const collectAssemblyResourceIdentifiers = (
 };
 
 const createAssemblyManifest = (
-  entries: SourcePackageAssemblyEntry[]
+  entries: SourcePackageAssemblyEntry[],
+  originalFileIds = false
 ): string => {
   const resources: string[] = [];
   const identifiers = new Map<string, string>();
   for (const entry of entries) {
-    for (const identifier of collectAssemblyResourceIdentifiers(entry)) {
+    for (const identifier of collectAssemblyResourceIdentifiers(entry, originalFileIds)) {
       const normalizedIdentifier = identifier.toLowerCase();
       if (identifiers.has(normalizedIdentifier)) {
         continue;
@@ -16706,8 +17194,51 @@ const createAssemblyManifest = (
   ].join("\n");
 };
 
+const assembleSourcePackageMemberBytes = (
+  sourcePackage: SourcePackage,
+  decodedDocument: { bytes: Buffer; mediaType: string }
+): Buffer => {
+  const { bytes, mediaType } = decodedDocument;
+  const encodedXml = /\.xml$/i.test(sourcePackage.fileName) &&
+    /^data:/i.test(sourcePackage.sourceDocument ?? "");
+  if (!encodedXml) {
+    const sourceText = isTextualSourcePackageForAssembly(sourcePackage, mediaType)
+      ? readPersistedSourceText(sourcePackage, decodedDocument)
+      : null;
+    return sourceText === null ? bytes : encodeUnicodeSourceTextForAssembly(sourceText);
+  }
+
+  const charset = readSourceTextMimeCharset(mediaType);
+  if (!charset) {
+    return bytes;
+  }
+
+  const sourceText = decodeSourceTextBytes(bytes, mediaType);
+  if (readDeclaredXmlEncoding(sourceText)) {
+    return bytes;
+  }
+
+  const [encodingError] = validateXmlEncoding(bytes, sourceText, sourcePackage.fileName, mediaType);
+  if (encodingError) {
+    const archiveText = decodeSourceTextBytes(bytes);
+    if (validateXmlEncoding(bytes, archiveText, sourcePackage.fileName).length === 0) {
+      // ZIP members carry no MIME charset. Without this check the archive
+      // would accept a member the standalone XML importer rejects.
+      throw new FirstSliceError(409, encodingError.code, encodingError.message);
+    }
+    return bytes;
+  }
+
+  // Only a valid MIME-only encoding needs transcoding before ZIP validation.
+  return detectSourceTextByteEncoding(bytes) ||
+    isXmlEncodingCompatibleWithDetectedBytes(charset, "utf-8")
+    ? bytes
+    : Buffer.from(sourceText, "utf8");
+};
+
 const assembleSourcePackageArchive = (
-  sourcePackages: SourcePackage[]
+  sourcePackages: SourcePackage[],
+  originalFileIds = false
 ): { archive: Buffer; members: SourcePackageAssemblyEntry[] } => {
   const members = sourcePackages.map(sourcePackage => {
     const decodedDocument = decodePersistedSourceDocument(sourcePackage);
@@ -16718,16 +17249,7 @@ const assembleSourcePackageArchive = (
         `Source package '${sourcePackage.sourcePackageId}' has no readable source document.`
       );
     }
-    const sourceText = isTextualSourcePackageForAssembly(
-      sourcePackage,
-      decodedDocument.mediaType
-    )
-      ? readPersistedSourceText(sourcePackage, decodedDocument)
-      : null;
-    const bytes =
-      sourceText === null
-        ? decodedDocument.bytes
-        : encodeUnicodeSourceTextForAssembly(sourceText);
+    const bytes = assembleSourcePackageMemberBytes(sourcePackage, decodedDocument);
     if (bytes.length > MAX_EXTRACTED_RESOURCE_BYTES) {
       throw new FirstSliceError(
         413,
@@ -16771,7 +17293,7 @@ const assembleSourcePackageArchive = (
       : [
           {
             fileName: "imsmanifest.xml",
-            bytes: Buffer.from(createAssemblyManifest(members), "utf8")
+            bytes: Buffer.from(createAssemblyManifest(members, originalFileIds), "utf8")
           }
         ]),
     ...members.map(member => ({ fileName: member.fileName, bytes: member.bytes }))
@@ -16780,16 +17302,13 @@ const assembleSourcePackageArchive = (
 };
 
 const collectLooseSourcePackageDependencyReferences = (
-  sourcePackage: SourcePackage
+  sourcePackage: SourcePackage,
+  originalFileIds = false,
+  xmlSchemaProfile: XmlSchemaProfile = "legacy-compatibility"
 ): string[] => {
+  if (sourcePackage.fileName.toLowerCase().endsWith(".zip") || sourcePackage.mediaType.toLowerCase().includes("zip")) return [];
   const decodedDocument = decodePersistedSourceDocument(sourcePackage);
-  if (
-    !decodedDocument ||
-    sourcePackage.fileName.toLowerCase().endsWith(".zip") ||
-    sourcePackage.mediaType.toLowerCase().includes("zip")
-  ) {
-    return [];
-  }
+  if (!decodedDocument) return [];
 
   const sourceDocument = readPersistedSourceText(sourcePackage, decodedDocument);
   if (sourceDocument === null) {
@@ -16847,7 +17366,9 @@ const collectLooseSourcePackageDependencyReferences = (
       xmlChildrenNamed(root, "DefinitionRef")[0] ??
       xmlChildrenNamed(root, "Definition")[0];
     const playerReference = definition?.getAttribute("player");
-    addReference(playerReference ? normalizeWorkspacePlayerResourceId(playerReference) ?? playerReference : null);
+    addReference(playerReference ? (originalFileIds
+      ? normalizeWorkspacePlayerResourceId(playerReference)
+      : normalizeCanonicalPlayerResourceId(playerReference)) ?? playerReference : null);
     if (definition && xmlElementLocalName(definition) === "DefinitionRef") {
       addReference(
         ["href", "path", "src", "uri", "file", "fileName", "filename"]
@@ -16855,7 +17376,9 @@ const collectLooseSourcePackageDependencyReferences = (
           .find(Boolean) ?? xmlElementText(definition)
       );
     }
-    addReference(xmlElementText(xmlChildrenNamed(root, "VariablesRef")[0]));
+    if (!usesOriginalTestcenterVariablesRef(root, xmlSchemaProfile)) {
+      addReference(xmlElementText(xmlChildrenNamed(root, "VariablesRef")[0]));
+    }
     const codingSchemeReference = xmlChildrenNamed(root, "CodingSchemeRef")[0];
     addReference(
       codingSchemeReference
@@ -16890,14 +17413,9 @@ const collectLooseSourcePackageDependencyReferences = (
 const collectLooseSchemaDeclaredBookletUnitReferences = (
   sourcePackage: SourcePackage
 ): TestcenterBookletUnitReference[] => {
+  if (sourcePackage.fileName.toLowerCase().endsWith(".zip") || sourcePackage.mediaType.toLowerCase().includes("zip")) return [];
   const decodedDocument = decodePersistedSourceDocument(sourcePackage);
-  if (
-    !decodedDocument ||
-    sourcePackage.fileName.toLowerCase().endsWith(".zip") ||
-    sourcePackage.mediaType.toLowerCase().includes("zip")
-  ) {
-    return [];
-  }
+  if (!decodedDocument) return [];
   const sourceDocument = readPersistedSourceText(sourcePackage, decodedDocument);
   return sourceDocument === null
     ? []
@@ -17021,6 +17539,78 @@ export const hasActiveSourcePackageReplacement = (input: {
   });
 };
 
+type WorkspaceDependencyCandidate = {
+  sourcePackage: SourcePackage; identifierKeys: Set<string>;
+  normalizedFileName: string; normalizedFileBaseName: string;
+};
+const projectWorkspaceDependencyCandidate = (
+  sourcePackage: SourcePackage, originalFileIds = false
+): WorkspaceDependencyCandidate | null => {
+  const decodedDocument = decodePersistedSourceDocument(sourcePackage);
+  if (!decodedDocument) {
+    return null;
+  }
+  const assemblyEntry: SourcePackageAssemblyEntry = {
+    sourcePackageId: sourcePackage.sourcePackageId,
+    fileName: sourcePackage.fileName.trim().replace(/\\/g, "/"),
+    bytes: /^data:/i.test(sourcePackage.sourceDocument ?? "")
+      ? decodedDocument.bytes
+      : encodeUnicodeSourceTextForAssembly(sourcePackage.sourceDocument ?? "")
+  };
+  const normalizedFileName = normalizeZipEntryPath(
+    assemblyEntry.fileName
+  ).toLowerCase();
+  const normalizedMediaType = sourcePackage.mediaType.toLowerCase();
+  const metadataReadable =
+    normalizedMediaType.startsWith("text/") ||
+    normalizedMediaType.includes("json") ||
+    normalizedMediaType.includes("xml") ||
+    /\.(?:html?|json|xml|manifest|imsmanifest)$/i.test(normalizedFileName);
+  const fileBaseName =
+    assemblyEntry.fileName.split("/").at(-1) ?? assemblyEntry.fileName;
+  const identifierKeys = new Set(
+    (metadataReadable
+      ? collectAssemblyResourceIdentifiers(assemblyEntry, originalFileIds)
+      : [assemblyEntry.fileName, fileBaseName]
+    ).flatMap(workspaceDependencyReferenceKeys)
+  );
+  return {
+    sourcePackage,
+    identifierKeys,
+    normalizedFileName,
+    normalizedFileBaseName:
+      normalizedFileName.split("/").at(-1) ?? normalizedFileName
+  };
+};
+type WorkspaceDependencyAnalysis = {
+  candidate: typeof projectWorkspaceDependencyCandidate;
+  references(source: SourcePackage, originalFileIds?: boolean): string[];
+};
+/** Reuse derived metadata only inside one synchronous workspace snapshot.
+ * FileID modes stay separate; no decoded archive buffers are retained. */
+const createWorkspaceDependencyAnalysis = (
+  xmlSchemaProfile: XmlSchemaProfile
+): WorkspaceDependencyAnalysis => {
+  const candidates = new WeakMap<SourcePackage, Map<boolean, WorkspaceDependencyCandidate | null>>();
+  const references = new WeakMap<SourcePackage, Map<boolean, string[]>>();
+  return {
+    candidate(source, originalFileIds = false) {
+      let modes = candidates.get(source);
+      if (!modes) {modes = new Map(); candidates.set(source, modes);}
+      if (!modes.has(originalFileIds)) modes.set(originalFileIds, projectWorkspaceDependencyCandidate(source, originalFileIds));
+      return modes.get(originalFileIds)!;
+    },
+    references(source, originalFileIds = false) {
+      let modes = references.get(source);
+      if (!modes) {modes = new Map(); references.set(source, modes);}
+      if (!modes.has(originalFileIds)) {
+        modes.set(originalFileIds, collectLooseSourcePackageDependencyReferences(source, originalFileIds, xmlSchemaProfile));
+      }
+      return modes.get(originalFileIds)!;
+    }
+  };
+};
+
 type WorkspaceDependencySourceResolution =
   | { status: "not_applicable" }
   | { status: "resolved"; sourcePackages: SourcePackage[] }
@@ -17031,9 +17621,15 @@ const resolveWorkspaceDependencySourcePackages = (input: {
   workspaceSourcePackages: SourcePackage[];
   dependencySourcePackageIds?: string[];
   dependencySelectionRevision?: string;
+  originalFileIds?: boolean;
+  xmlSchemaProfile: XmlSchemaProfile;
+  analysis?: WorkspaceDependencyAnalysis;
 }): WorkspaceDependencySourceResolution => {
-  const rootReferences = collectLooseSourcePackageDependencyReferences(
-    input.rootSourcePackage
+  const references = input.analysis?.references ?? ((source: SourcePackage, originalFileIds?: boolean) =>
+    collectLooseSourcePackageDependencyReferences(source, originalFileIds, input.xmlSchemaProfile));
+  const rootReferences = references(
+    input.rootSourcePackage,
+    input.originalFileIds
   );
   if (rootReferences.length === 0) {
     return { status: "not_applicable" };
@@ -17045,49 +17641,10 @@ const resolveWorkspaceDependencySourcePackages = (input: {
         sourcePackage.sourcePackageId !== input.rootSourcePackage.sourcePackageId &&
         sourcePackage.sourceDocument
     )
-    .map(sourcePackage => {
-      const decodedDocument = decodePersistedSourceDocument(sourcePackage);
-      if (!decodedDocument) {
-        return null;
-      }
-      const assemblyEntry: SourcePackageAssemblyEntry = {
-        sourcePackageId: sourcePackage.sourcePackageId,
-        fileName: sourcePackage.fileName.trim().replace(/\\/g, "/"),
-        bytes: /^data:/i.test(sourcePackage.sourceDocument ?? "")
-          ? decodedDocument.bytes
-          : encodeUnicodeSourceTextForAssembly(sourcePackage.sourceDocument ?? "")
-      };
-      const normalizedFileName = normalizeZipEntryPath(
-        assemblyEntry.fileName
-      ).toLowerCase();
-      const normalizedMediaType = sourcePackage.mediaType.toLowerCase();
-      const metadataReadable =
-        normalizedMediaType.startsWith("text/") ||
-        normalizedMediaType.includes("json") ||
-        normalizedMediaType.includes("xml") ||
-        /\.(?:html?|json|xml|manifest|imsmanifest)$/i.test(normalizedFileName);
-      const fileBaseName =
-        assemblyEntry.fileName.split("/").at(-1) ?? assemblyEntry.fileName;
-      const identifierKeys = new Set(
-        (metadataReadable
-          ? collectAssemblyResourceIdentifiers(assemblyEntry)
-          : [assemblyEntry.fileName, fileBaseName]
-        ).flatMap(workspaceDependencyReferenceKeys)
-      );
-      return {
-        sourcePackage,
-        identifierKeys,
-        normalizedFileName,
-        normalizedFileBaseName:
-          normalizedFileName.split("/").at(-1) ?? normalizedFileName
-      };
-    })
-    .filter(Boolean) as Array<{
-      sourcePackage: SourcePackage;
-      identifierKeys: Set<string>;
-      normalizedFileName: string;
-      normalizedFileBaseName: string;
-    }>;
+    .map(sourcePackage => input.analysis
+      ? input.analysis.candidate(sourcePackage, input.originalFileIds)
+      : projectWorkspaceDependencyCandidate(sourcePackage, input.originalFileIds))
+    .filter((candidate): candidate is WorkspaceDependencyCandidate => candidate !== null);
 
   const requestedDependencySourcePackageIds =
     input.dependencySourcePackageIds ?? [];
@@ -17162,8 +17719,9 @@ const resolveWorkspaceDependencySourcePackages = (input: {
         reference => [reference.unitId.toLowerCase(), reference]
       )
     );
-    for (const reference of collectLooseSourcePackageDependencyReferences(
-      currentSourcePackage
+    for (const reference of references(
+      currentSourcePackage,
+      input.originalFileIds
     )) {
       const referenceKeys = workspaceDependencyReferenceKeys(reference);
       const exactReferenceKey = reference.trim().toLowerCase();
@@ -17331,6 +17889,7 @@ const resolveWorkspaceDependencySourcePackages = (input: {
 const collectWorkspaceSourcePackageReferences = (input: {
   sourcePackages: SourcePackage[];
   activityEvents: WorkspaceActivityEvent[];
+  xmlSchemaProfile: XmlSchemaProfile;
 }): Array<{
   sourcePackageId: string;
   referencingSourcePackageId: string;
@@ -17379,6 +17938,10 @@ const collectWorkspaceSourcePackageReferences = (input: {
     sourcePackage =>
       !replacementBySourcePackageId.has(sourcePackage.sourcePackageId)
   );
+  const originalFileIdSources = new Set(input.activityEvents.flatMap(event =>
+    event.eventType === 'source_package_created' && event.details.intakeMode === 'workspace_file' ? [event.subjectId] :
+    event.eventType === 'source_package_replaced' && event.details.replacementMode === 'workspace_file' &&
+      typeof event.details.replacementSourcePackageId === 'string' ? [event.details.replacementSourcePackageId] : []));
   const references = new Map<
     string,
     { sourcePackageId: string; referencingSourcePackageId: string }
@@ -17400,18 +17963,21 @@ const collectWorkspaceSourcePackageReferences = (input: {
     });
   };
 
+  const analysis = createWorkspaceDependencyAnalysis(input.xmlSchemaProfile);
   for (const rootSourcePackage of activeRootSourcePackages) {
     let resolution: WorkspaceDependencySourceResolution;
     try {
       if (
-        collectLooseSourcePackageDependencyReferences(rootSourcePackage)
-          .length === 0
+        analysis.references(rootSourcePackage).length === 0
       ) {
         continue;
       }
       resolution = resolveWorkspaceDependencySourcePackages({
         rootSourcePackage,
-        workspaceSourcePackages: activeRootSourcePackages
+        workspaceSourcePackages: activeRootSourcePackages,
+        originalFileIds: originalFileIdSources.has(rootSourcePackage.sourcePackageId),
+        xmlSchemaProfile: input.xmlSchemaProfile,
+        analysis
       });
     } catch {
       continue;
@@ -18671,7 +19237,8 @@ const extractZipUnitAttachmentRequests = (
       .map(variable => ({
         variableId: variable.getAttribute("id"),
         attachmentType: variable.getAttribute("format")
-      }))
+      })),
+    true
   );
 };
 
@@ -18886,6 +19453,7 @@ const extractTesttakersRosterDocumentsFromZipSourcePackage = (
 
 type TesttakersRosterIdentityValues = {
   groupIds: Map<string, string>;
+  exactGroupIds: Map<string, string>;
   loginNames: Map<string, string>;
 };
 
@@ -18914,6 +19482,7 @@ const collectTesttakersRosterIdentityValues = (
   }
 
   const groupIds = new Map<string, string>();
+  const exactGroupIds = new Map<string, string>();
   const loginNames = new Map<string, string>();
   for (const rosterDocument of rosterDocuments) {
     if (typeof rosterDocument.rosterText !== "string") {
@@ -18926,6 +19495,7 @@ const collectTesttakersRosterIdentityValues = (
       continue;
     }
     for (const group of structure.groups) {
+      if (group.groupId) exactGroupIds.set(group.groupId, group.groupId);
       const normalizedGroupId = group.groupId.toLocaleLowerCase("en-US");
       if (normalizedGroupId && !groupIds.has(normalizedGroupId)) {
         groupIds.set(normalizedGroupId, group.groupId);
@@ -18939,7 +19509,7 @@ const collectTesttakersRosterIdentityValues = (
     }
   }
   return groupIds.size > 0 || loginNames.size > 0
-    ? { groupIds, loginNames }
+    ? { groupIds, exactGroupIds, loginNames }
     : null;
 };
 
@@ -19043,7 +19613,8 @@ const extractXmlManifestFromZipSourceDocument = (
 };
 
 const normalizeParsedZipXmlContentStructure = (
-  manifestExtraction: Extract<ZipManifestExtractionResult, { status: "found" }>
+  manifestExtraction: Extract<ZipManifestExtractionResult, { status: "found" }>,
+  profile: XmlSchemaProfile
 ): ContentReleaseRuntimeSnapshot | null => {
   const manifestResources = collectXmlManifestResources(
     manifestExtraction.manifestText
@@ -19071,7 +19642,8 @@ const normalizeParsedZipXmlContentStructure = (
   };
 
   let runtimeSnapshot = normalizeParsedXmlContentStructure(
-    manifestExtraction.manifestText
+    manifestExtraction.manifestText,
+    profile
   );
   const visitedReferencedEntryPaths = new Set<string>();
   const referencedRuntimeSnapshots = [...manifestResources.values()].flatMap(resource => {
@@ -19106,7 +19678,7 @@ const normalizeParsedZipXmlContentStructure = (
       collectXmlBookletUnitContentPathCandidates(sourceDocument)
     );
 
-    const referencedSnapshot = normalizeParsedXmlContentStructure(sourceDocument);
+    const referencedSnapshot = normalizeParsedXmlContentStructure(sourceDocument, profile);
     return referencedSnapshot ? [referencedSnapshot] : [];
   });
   const referencedBookletEntries = referencedRuntimeSnapshots.flatMap(
@@ -19490,7 +20062,7 @@ const validateZipXmlEntries = (
   }
   const unitVariablesById = new Map<
     string,
-    { sourceFileName: string; variableIds: Set<string> }
+    { sourceFileName: string; variableIds: Set<string>; usesResponseVariables: boolean }
   >();
   const availableUnitReferenceKeys = new Set<string>();
   const adaptiveVariableReferences: TestcenterAdaptiveVariableReference[] = [];
@@ -19584,7 +20156,8 @@ const validateZipXmlEntries = (
     if (!unitVariablesById.has(unitId.toLowerCase())) {
       unitVariablesById.set(unitId.toLowerCase(), {
         sourceFileName: entry.fileName,
-        variableIds
+        variableIds,
+        usesResponseVariables: usesOriginalTestcenterVariablesRef(root, context.profile)
       });
     }
   }
@@ -19660,6 +20233,7 @@ const validateZipXmlEntries = (
     const unitVariables = unitVariablesById.get(reference.unitId.toLowerCase());
     if (
       unitVariables &&
+      !unitVariables.usesResponseVariables &&
       !unitVariables.variableIds.has(reference.variableId)
     ) {
       diagnostics.push(
@@ -20737,7 +21311,7 @@ const deriveRuntimeSnapshotFromSourceDocument = (
       return { runtimeSnapshot: null, diagnostics };
     }
     return {
-      runtimeSnapshot: normalizeParsedXmlContentStructure(decodedSourceDocument),
+      runtimeSnapshot: normalizeParsedXmlContentStructure(decodedSourceDocument, context.profile),
       diagnostics
     };
   }
@@ -20785,7 +21359,8 @@ const deriveRuntimeSnapshotFromSourceDocument = (
         return { runtimeSnapshot: null, diagnostics };
       }
       const runtimeSnapshot = normalizeParsedZipXmlContentStructure(
-        acceptedManifestExtraction
+        acceptedManifestExtraction,
+        context.profile
       );
       const retainsStandaloneTestcenterEntries =
         entryAcceptance.rejectedEntryPaths.length === 0 &&
@@ -21106,6 +21681,21 @@ const hasCompleteBookletStatesSnapshot = (
       option => option.optionKey === testRun.bookletStates?.[state.stateKey]
     )
   );
+
+const hasAdaptiveResponseChange = (
+  previous: string | undefined,
+  next: string
+): boolean => {
+  if (previous === next) return false;
+  const before = parseVeronaUnitResponse(previous)?.unitState;
+  const after = parseVeronaUnitResponse(next)?.unitState;
+  // Evaluation consumes the response data type and reads data parts in order.
+  return before?.unitStateDataType !== after?.unitStateDataType ||
+    !isDeepStrictEqual(
+      Object.values(before?.dataParts ?? {}),
+      Object.values(after?.dataParts ?? {})
+    );
+};
 
 const resolveVisibleBookletUnits = (
   booklet: ContentReleaseBookletEntry | undefined,
@@ -21473,6 +22063,41 @@ const participantControllerUnitAccessible = (booklet: ContentReleaseBookletEntry
   return cause.by === "code" && first?.unitKey === unit.unitKey && !own.show && !own.time && !own.afterLeave;
 };
 
+const originalUnitAfterTimerExpiry = (booklet: ContentReleaseBookletEntry, run: TestRun, fromUnitAlias: string,
+  timers: NonNullable<NonNullable<TestRun["originalResultState"]>["nativeTestletTimers"]>, timestamp: string): string | null => {
+  const index = booklet.unitEntries.findIndex(unit => sameOriginalTestName(unit.unitKey, fromUnitAlias));
+  const state = run.originalTestState;
+  if (index < 0 || !state) return null;
+  const field = (key: string, fallback: unknown): unknown => {
+    if (!Object.hasOwn(state, key)) return fallback;
+    const raw = state[key];
+    if (typeof raw !== "string") return null;
+    try { return JSON.parse(raw); } catch { return null; }
+  };
+  const unlocked = field("TESTLETS_CLEARED_CODE", []);
+  const locked = field("TESTLETS_LOCKED_AFTER_LEAVE", []);
+  const unitLocks = field("UNITS_LOCKED_AFTER_LEAVING", []);
+  const bookletStates = field("BOOKLET_STATES", {});
+  if (!Array.isArray(unlocked) || !unlocked.every(key => typeof key === "string") ||
+      !Array.isArray(locked) || !locked.every(key => typeof key === "string") ||
+      !Array.isArray(unitLocks) || !bookletStates || typeof bookletStates !== "object" || Array.isArray(bookletStates)) return null;
+  const lockedUnitKeys: string[] = [];
+  // Original saves one-based Unit positions for this field, not aliases.
+  for (const id of unitLocks) {
+    const sequence = typeof id === "number" || typeof id === "string" && /^[1-9]\d*$/.test(id) ? Number(id) : NaN;
+    if (!Number.isSafeInteger(sequence) || sequence < 1 || sequence > booklet.unitEntries.length) return null;
+    lockedUnitKeys.push(booklet.unitEntries[sequence - 1].unitKey);
+  }
+  const states = new Map<string, string>();
+  for (const [key, option] of Object.entries(bookletStates)) {
+    if (typeof option !== "string") return null;
+    states.set(key, option);
+  }
+  const navigationRun = {...run, testletTimers: timers, unlockedTestletKeys: unlocked, lockedTestletKeys: locked, lockedUnitKeys};
+  return booklet.unitEntries.slice(index + 1).find(unit =>
+    participantControllerUnitAccessible(booklet, navigationRun, unit, timestamp, states))?.unitKey ?? null;
+};
+
 const participantCurrentTestletCodeGate = (booklet: ContentReleaseBookletEntry | undefined, run: TestRun) => {
   const index = booklet?.unitEntries.findIndex(unit => unit.unitKey === run.currentUnitKey) ?? -1;
   if (!booklet || index < 0 || !participantCurrentUnitParentLocked(booklet, run)) return null;
@@ -21754,12 +22379,11 @@ const reconcileExpiredTestletTimers = (
 const findClosedTimedTestlet = (
   booklet: ContentReleaseBookletEntry | undefined,
   testRun: TestRun,
-  unitKey: string | null
+  unit: SourcePackageUnitEntry | undefined
 ): SourcePackageTestletEntry | null => {
-  if (!booklet || !unitKey) {
+  if (!booklet || !unit) {
     return null;
   }
-  const unit = booklet.unitEntries.find(candidate => candidate.unitKey === unitKey);
   const rootTimer = testRun.testletTimers?.[originalBookletRootTestletKey];
   if (
     booklet.rootRestrictions?.timeMax &&
@@ -21767,7 +22391,7 @@ const findClosedTimedTestlet = (
   ) {
     return resolveBookletRootTestlet(booklet);
   }
-  for (const testletKey of unit?.testletPath ?? []) {
+  for (const testletKey of unit.testletPath ?? []) {
     const timer = testRun.testletTimers?.[testletKey];
     if (timer?.status === "expired" || timer?.status === "cancelled") {
       return (
@@ -22457,13 +23081,13 @@ const resolveBookletNavigationState = (
       reasons.push(reason);
     }
   };
-  const isUnitInaccessible = (unitKey: string | null): boolean =>
+  const isUnitInaccessible = (unit: SourcePackageUnitEntry): boolean =>
     executionMode.forceNaviRestrictions &&
-    (isUnitLeaveLocked(booklet, testRun, unitKey) ||
-      Boolean(findClosedTimedTestlet(booklet, testRun, unitKey)));
+    (isUnitLeaveLocked(booklet, testRun, unit.unitKey) ||
+      Boolean(findClosedTimedTestlet(booklet, testRun, unit)));
   let previousUnitIndex = -1;
   for (let index = currentIndex - 1; index >= 0; index -= 1) {
-    if (!isUnitInaccessible(units[index]?.unitKey ?? null)) {
+    if (!isUnitInaccessible(units[index])) {
       previousUnitIndex = index;
       break;
     }
@@ -22474,7 +23098,7 @@ const resolveBookletNavigationState = (
     index < units.length;
     index += 1
   ) {
-    if (!isUnitInaccessible(units[index]?.unitKey ?? null)) {
+    if (!isUnitInaccessible(units[index])) {
       nextUnitIndex = index;
       break;
     }
@@ -22639,7 +23263,7 @@ const requireBookletNavigationAllowed = (input: {
   const closedTimedTestlet = findClosedTimedTestlet(
     booklet,
     input.testRun,
-    input.targetUnitKey
+    units[targetIndex]
   );
   if (
     closedTimedTestlet &&
@@ -22802,6 +23426,7 @@ const resolveRuntimeBookletUnits = (
     contentRelease.runtimeSnapshot.bookletEntries.find(
       candidate => candidate.bookletKey === bookletKey
     ) ?? contentRelease.runtimeSnapshot.bookletEntries[0];
+  const { forceNaviRestrictions } = resolveParticipantExecutionMode(testRun.executionMode);
 
   return (
     resolveVisibleBookletUnits(bookletEntry, testRun).map(unitEntry => ({
@@ -22809,7 +23434,8 @@ const resolveRuntimeBookletUnits = (
       displayLabel: unitEntry.displayLabel,
       ...(unitEntry.shortLabel ? { shortLabel: unitEntry.shortLabel } : {}),
       testletPath: unitEntry.testletPath ?? [],
-      isLocked: isUnitLeaveLocked(bookletEntry, testRun, unitEntry.unitKey),
+      isLocked: isUnitLeaveLocked(bookletEntry, testRun, unitEntry.unitKey) ||
+        (forceNaviRestrictions && Boolean(findClosedTimedTestlet(bookletEntry, testRun, unitEntry))),
       ...(unitEntry.description ? { description: unitEntry.description } : {}),
       ...(unitEntry.content ? { content: unitEntry.content } : {})
     })) ?? []
@@ -22944,6 +23570,36 @@ const getLatestTestRunByParticipantSessionId = (
     }
   }
   return latestBySessionId;
+};
+
+const projectStudyMonitorResponseRuns = async (
+  repository: FirstSliceRepository,
+  workspace: Workspace,
+  sessions: ParticipantSession[],
+  testRuns: Iterable<TestRun>,
+  contentReleases: ContentRelease[]
+): Promise<Map<string, WorkspaceResponseRun>> => {
+  const sessionsById = new Map(sessions.map(person => [person.participantSessionId, person]));
+  const responseRuns = new Map<string, WorkspaceResponseRun>();
+  for (const run of testRuns) {
+    const person = sessionsById.get(run.participantSessionId);
+    if (person) {
+      responseRuns.set(run.testRunId, { run, person, responses: new Map(Object.entries(run.unitResponses)) });
+    }
+  }
+
+  const releasesById = new Map(contentReleases.map(release => [release.contentReleaseId, release]));
+  const bookletsByKey = new Map<string, ContentReleaseBookletEntry>();
+  for (const release of contentReleases) {
+    for (const booklet of release.runtimeSnapshot.bookletEntries) {
+      if (!bookletsByKey.has(booklet.bookletKey)) bookletsByKey.set(booklet.bookletKey, booklet);
+    }
+  }
+  await mergeNativeUnitResponses(repository, workspace, responseRuns, run =>
+    releasesById.get(run.contentReleaseId)?.runtimeSnapshot.bookletEntries.find(booklet =>
+      booklet.bookletKey === run.bookletKey) ?? bookletsByKey.get(run.bookletKey)
+  );
+  return responseRuns;
 };
 
 const scopeStudyMonitorDataToMonitorableModes = (input: {
@@ -23604,11 +24260,11 @@ const buildStudyMonitorParticipantMatrix = (input: {
   generatedAt: string;
   participantSessions: ParticipantSession[];
   participantRosterEntries: ParticipantRosterEntry[];
-  testRuns: TestRun[];
+  latestRunsBySessionId: ReadonlyMap<string, TestRun>;
   contentReleases: ContentRelease[];
   reviews: WorkspaceReview[];
+  responseRuns: ReadonlyMap<string, WorkspaceResponseRun>;
 }): WorkspaceStudyMonitorParticipantMatrix => {
-  const latestRunsBySessionId = getLatestTestRunByParticipantSessionId(input.testRuns);
   const rosterEntriesByLoginKey = new Map(
     input.participantRosterEntries.map(rosterEntry => [
       rosterEntry.loginKey,
@@ -23661,11 +24317,14 @@ const buildStudyMonitorParticipantMatrix = (input: {
     const expectedUnits = inputRow.testRun
       ? resolveVisibleBookletUnits(inputRow.booklet ?? undefined, inputRow.testRun)
       : inputRow.booklet?.unitEntries ?? [];
-    const responseUnitKeys = Object.keys(inputRow.testRun?.unitResponses ?? {});
+    const responses = inputRow.testRun
+      ? input.responseRuns.get(inputRow.testRun.testRunId)?.responses ??
+        new Map(Object.entries(inputRow.testRun.unitResponses))
+      : undefined;
     const unitEntries =
       expectedUnits.length > 0
         ? expectedUnits
-        : responseUnitKeys.map(unitKey => ({
+        : Array.from(responses?.keys() ?? [], unitKey => ({
             unitKey,
             displayLabel: unitKey
           }));
@@ -23681,8 +24340,7 @@ const buildStudyMonitorParticipantMatrix = (input: {
           ];
 
     return units.map(unit => {
-      const response =
-        inputRow.testRun?.unitResponses[unit.unitKey] ?? null;
+      const response = responses?.get(unit.unitKey) ?? null;
       const reviewCount = inputRow.testRun
         ? reviewsByRunAndUnit.get(`${inputRow.testRun.testRunId}\u0000${unit.unitKey}`) ??
           0
@@ -23722,7 +24380,7 @@ const buildStudyMonitorParticipantMatrix = (input: {
   const sessionRows = input.participantSessions.flatMap(participantSession => {
     const rosterEntry = rosterEntriesByLoginKey.get(participantSession.loginKey) ?? null;
     const latestRun =
-      latestRunsBySessionId.get(participantSession.participantSessionId) ?? null;
+      input.latestRunsBySessionId.get(participantSession.participantSessionId) ?? null;
     const contentRelease =
       (latestRun ? contentReleasesById.get(latestRun.contentReleaseId) : null) ??
       (participantSession.contentReleaseId === null ? undefined : contentReleasesById.get(participantSession.contentReleaseId)) ??
@@ -23786,17 +24444,21 @@ const buildStudyMonitorParticipantMatrix = (input: {
   };
 };
 
-const buildStudyMonitorParticipantDetail = (input: {
-  tenantKey: string;
-  workspaceKey: string;
-  loginKey: string;
-  generatedAt: string;
-  participantSessions: ParticipantSession[];
-  participantRosterEntries: ParticipantRosterEntry[];
-  testRuns: TestRun[];
-  contentReleases: ContentRelease[];
-  reviews: WorkspaceReview[];
-}): WorkspaceStudyMonitorParticipantDetail => {
+const buildStudyMonitorParticipantDetail = async (
+  repository: FirstSliceRepository,
+  workspace: Workspace,
+  input: {
+    tenantKey: string;
+    workspaceKey: string;
+    loginKey: string;
+    generatedAt: string;
+    participantSessions: ParticipantSession[];
+    participantRosterEntries: ParticipantRosterEntry[];
+    testRuns: TestRun[];
+    contentReleases: ContentRelease[];
+    reviews: WorkspaceReview[];
+  }
+): Promise<WorkspaceStudyMonitorParticipantDetail> => {
   const loginKey = input.loginKey.trim();
   const rosterEntry =
     input.participantRosterEntries.find(entry => entry.loginKey === loginKey) ??
@@ -23827,13 +24489,23 @@ const buildStudyMonitorParticipantDetail = (input: {
       participantSession
     ])
   );
+  const responseRuns = await projectStudyMonitorResponseRuns(
+    repository, workspace, sessions, testRuns, input.contentReleases
+  );
+  const runDetails = testRuns.map(testRun => ({
+    testRun,
+    participantSession: sessionsById.get(testRun.participantSessionId) ?? null,
+    responseCount: responseRuns.get(testRun.testRunId)?.responses.size ?? Object.keys(testRun.unitResponses).length,
+    reviewCount: reviews.filter(review => review.testRunId === testRun.testRunId).length
+  }));
   const matrix = buildStudyMonitorParticipantMatrix({
     tenantKey: input.tenantKey,
     workspaceKey: input.workspaceKey,
     generatedAt: input.generatedAt,
     participantSessions: sessions,
     participantRosterEntries: rosterEntry ? [rosterEntry] : [],
-    testRuns,
+    latestRunsBySessionId: getLatestTestRunByParticipantSessionId(testRuns),
+    responseRuns,
     contentReleases: input.contentReleases,
     reviews
   });
@@ -23858,24 +24530,14 @@ const buildStudyMonitorParticipantDetail = (input: {
     displayName: rosterEntry?.displayName ?? null,
     rosterBookletKey: rosterEntry?.bookletKey ?? null,
     generatedAt: input.generatedAt,
-    rosterEntry,
+    rosterEntry: toPublicParticipantRosterEntry(rosterEntry),
     participantSessionCount: sessions.length,
     testRunCount: testRuns.length,
-    responseCount: testRuns.reduce(
-      (total, testRun) => total + Object.keys(testRun.unitResponses).length,
-      0
-    ),
+    responseCount: runDetails.reduce((total, run) => total + run.responseCount, 0),
     reviewCount: reviews.length,
     latestActivityAt,
     sessions,
-    testRuns: testRuns.map(testRun => ({
-      testRun,
-      participantSession:
-        sessionsById.get(testRun.participantSessionId) ?? null,
-      responseCount: Object.keys(testRun.unitResponses).length,
-      reviewCount: reviews.filter(review => review.testRunId === testRun.testRunId)
-        .length
-    })),
+    testRuns: runDetails,
     unitRows: matrix.rows
   };
 };
@@ -23949,8 +24611,9 @@ const buildStudyMonitorGroupDetail = (input: {
 
     return {
       participantSession,
-      participantRosterEntry:
-        groupRosterEntriesByLoginKey.get(participantSession.loginKey) ?? null,
+      participantRosterEntry: toPublicParticipantRosterEntry(
+        groupRosterEntriesByLoginKey.get(participantSession.loginKey)
+      ),
       latestTestRun:
         latestRunsBySessionId.get(participantSession.participantSessionId) ??
         null,
@@ -23999,7 +24662,7 @@ const buildStudyMonitorGroupDetail = (input: {
     completedCount,
     responseCount: countResponses(groupTestRuns),
     reviewCount: groupReviews.length,
-    rosterEntries: groupRosterEntries,
+    rosterEntries: groupRosterEntries.map(entry => toPublicParticipantRosterEntry(entry)),
     sessions,
     testRuns: groupTestRuns.map(testRun => {
       const participantSession =
@@ -24008,9 +24671,9 @@ const buildStudyMonitorGroupDetail = (input: {
       return {
         testRun,
         participantSession,
-        participantRosterEntry: participantSession
-          ? groupRosterEntriesByLoginKey.get(participantSession.loginKey) ?? null
-          : null,
+        participantRosterEntry: toPublicParticipantRosterEntry(
+          participantSession ? groupRosterEntriesByLoginKey.get(participantSession.loginKey) : null
+        ),
         responseCount: Object.keys(testRun.unitResponses).length,
         reviewCount: groupReviews.filter(
           review => review.testRunId === testRun.testRunId
@@ -24130,7 +24793,7 @@ const buildStudyMonitorBookletDetail = (input: {
     ),
     reviewCount: bookletReviews.length,
     unitCount: booklet?.unitEntries.length ?? 0,
-    rosterEntries: bookletRosterEntries,
+    rosterEntries: bookletRosterEntries.map(entry => toPublicParticipantRosterEntry(entry)),
     testRuns: bookletTestRuns.map(testRun => {
       const participantSession =
         participantSessionsById.get(testRun.participantSessionId) ?? null;
@@ -24138,9 +24801,9 @@ const buildStudyMonitorBookletDetail = (input: {
       return {
         testRun,
         participantSession,
-        participantRosterEntry: participantSession
-          ? bookletRosterEntriesByLoginKey.get(participantSession.loginKey) ?? null
-          : null,
+        participantRosterEntry: toPublicParticipantRosterEntry(
+          participantSession ? bookletRosterEntriesByLoginKey.get(participantSession.loginKey) : null
+        ),
         responseCount: Object.keys(testRun.unitResponses).length,
         reviewCount: bookletReviews.filter(
           review => review.testRunId === testRun.testRunId
@@ -24234,9 +24897,9 @@ const buildStudyMonitorUnitDetail = (input: {
         {
           testRun,
           participantSession,
-          participantRosterEntry: participantSession
-            ? rosterEntriesByLoginKey.get(participantSession.loginKey) ?? null
-            : null,
+          participantRosterEntry: toPublicParticipantRosterEntry(
+            participantSession ? rosterEntriesByLoginKey.get(participantSession.loginKey) : null
+          ),
           expected,
           answered,
           response,
@@ -24304,7 +24967,7 @@ const buildStudyMonitorUnitDetail = (input: {
       item => item.testRun.status === "completed"
     ).length,
     reviewCount: testRuns.reduce((total, item) => total + item.reviewCount, 0),
-    rosterEntries,
+    rosterEntries: rosterEntries.map(entry => toPublicParticipantRosterEntry(entry)),
     testRuns
   };
 };
@@ -24406,7 +25069,7 @@ const buildStudyMonitorRunDetail = (input: {
     generatedAt: input.generatedAt,
     testRun,
     participantSession,
-    participantRosterEntry,
+    participantRosterEntry: toPublicParticipantRosterEntry(participantRosterEntry),
     bookletKey: testRun.bookletKey,
     bookletLabel: booklet?.displayLabel ?? testRun.bookletKey,
     adaptiveStates: resolveAdaptiveStates(booklet ?? undefined, testRun),
@@ -24454,7 +25117,7 @@ export const createFirstSliceServices = (
   const workspaceFiles = createWorkspaceFileRuntime({repository, now, id: idGenerator,
     project: source => projectWorkspaceFile(source),
     compile: (sources, scope) => {
-      const {archive, members} = assembleSourcePackageArchive(sources);
+      const {archive, members} = assembleSourcePackageArchive(sources, true);
       const sourcePackage: SourcePackage = {sourcePackageId: idGenerator(), ...scope,
         fileName: 'workspace-files.zip', mediaType: 'application/zip', contentStructure: null,
         sourceDocument: 'data:application/zip;base64,' + archive.toString('base64'), status: 'accepted', uploadedAt: now()};
@@ -24595,6 +25258,7 @@ export const createFirstSliceServices = (
     workspace: Workspace;
     sourcePackage: SourcePackage;
     excludedSourcePackageIds?: string[];
+    exactOriginalGroupIds?: boolean;
   }): Promise<void> => {
     const incomingIdentities = collectTesttakersRosterIdentityValues(
       input.sourcePackage
@@ -24708,10 +25372,13 @@ export const createFirstSliceServices = (
           );
         }
       }
-      for (const [normalizedGroupId, groupId] of incomingIdentities.groupIds) {
-        const existingGroupId = existingIdentities.groupIds.get(
-          normalizedGroupId
-        );
+      // Original compares authored Group IDs exactly when checking physical
+      // Testtakers files. Group lookup uses a separate database collation.
+      const useExactGroups = input.exactOriginalGroupIds && sourcePackage.fileName.startsWith("Testtakers/");
+      const incomingGroups = useExactGroups ? incomingIdentities.exactGroupIds : incomingIdentities.groupIds;
+      const existingGroups = useExactGroups ? existingIdentities.exactGroupIds : existingIdentities.groupIds;
+      for (const [comparisonKey, groupId] of incomingGroups) {
+        const existingGroupId = existingGroups.get(comparisonKey);
         if (existingGroupId) {
           throw new FirstSliceError(
             409,
@@ -24723,6 +25390,7 @@ export const createFirstSliceServices = (
               conflictingSourcePackageId: sourcePackage.sourcePackageId,
               conflictingFileName: sourcePackage.fileName,
               conflictingWorkspaceKey: workspace.workspaceKey,
+              ...(input.exactOriginalGroupIds?{conflictingWorkspaceName:workspace.displayName}:{}),
               sameWorkspace:
                 workspace.workspaceId === input.workspace.workspaceId
             }
@@ -24943,19 +25611,13 @@ export const createFirstSliceServices = (
       groupKeys:
         fullScopeAssignments.length > 0
           ? null
-          : [
-              ...new Set(
-                groupScopeAssignments.flatMap(roleAssignment =>
-                  roleAssignment.groupKey ? [roleAssignment.groupKey] : []
-                )
-              )
-            ].sort()
+          : attachmentGroupKeys(groupScopeAssignments, input.write)
     };
   };
 
-  const buildWorkspaceAttachments = async (
+  const buildWorkspaceAttachmentTargets = async (
     workspace: Workspace
-  ): Promise<WorkspaceAttachment[]> => {
+  ) => {
     const [attachmentFiles, testRuns, participantSessions, rosterEntries, releases] =
       await Promise.all([
         repository.listAttachmentFilesByWorkspace(
@@ -25010,14 +25672,7 @@ export const createFirstSliceServices = (
 
         return booklet.unitEntries.flatMap(unitEntry =>
           (unitEntry.requestedAttachments ?? []).map(request => {
-            const attachmentId = `att-${Buffer.from(
-              JSON.stringify([
-                testRun.testRunId,
-                unitEntry.unitKey,
-                request.variableId
-              ]),
-              "utf8"
-            ).toString("base64url")}`;
+            const attachmentId = attachmentStorageId(testRun.testRunId, unitEntry.unitKey, request.variableId);
             const files = (filesByAttachmentId.get(attachmentId) ?? []).sort(
               (left, right) =>
                 left.createdAt.localeCompare(right.createdAt) ||
@@ -25028,7 +25683,7 @@ export const createFirstSliceServices = (
               ? Date.parse(latestFile.createdAt)
               : null;
 
-            return {
+            const attachment: WorkspaceAttachment = {
               attachmentId,
               tenantId: workspace.tenantId,
               workspaceId: workspace.workspaceId,
@@ -25052,12 +25707,13 @@ export const createFirstSliceServices = (
                 lastModified !== null && Number.isFinite(lastModified)
                   ? lastModified
                   : null
-            } satisfies WorkspaceAttachment;
+            };
+            return {attachment, originalUnitId: unitEntry.originalUnitId ?? unitEntry.unitKey};
           })
         );
       })
       .sort(
-        (left, right) =>
+        ({attachment: left}, {attachment: right}) =>
           left.groupKey.localeCompare(right.groupKey) ||
           left.loginKey.localeCompare(right.loginKey) ||
           left.bookletKey.localeCompare(right.bookletKey) ||
@@ -25066,30 +25722,33 @@ export const createFirstSliceServices = (
           left.attachmentId.localeCompare(right.attachmentId)
       );
   };
+  const buildWorkspaceAttachments = async (workspace: Workspace): Promise<WorkspaceAttachment[]> =>
+    (await buildWorkspaceAttachmentTargets(workspace)).map(({attachment}) => attachment);
 
   const requireScopedAttachment = async (input: {
     workspace: Workspace;
     groupKeys: string[] | null;
     attachmentId: string;
-  }): Promise<WorkspaceAttachment> => {
-    const attachment = (await buildWorkspaceAttachments(input.workspace)).find(
-      candidate => candidate.attachmentId === input.attachmentId.trim()
+  }) => {
+    const attachmentId = input.attachmentId.trim();
+    const target = (await buildWorkspaceAttachmentTargets(input.workspace)).find(
+      ({attachment}) => attachment.attachmentId === attachmentId
     );
-    if (!attachment) {
+    if (!target) {
       throw new FirstSliceError(
         404,
         "attachment_not_found",
         "The requested attachment was not found."
       );
     }
-    if (input.groupKeys && !input.groupKeys.includes(attachment.groupKey)) {
+    if (input.groupKeys && !input.groupKeys.includes(target.attachment.groupKey)) {
       throw new FirstSliceError(
         403,
         "attachment_group_scope_forbidden",
         "The attachment is outside the monitor's assigned groups."
       );
     }
-    return attachment;
+    return target;
   };
 
   const normalizeAttachmentFileInput = (input: {
@@ -25278,7 +25937,7 @@ export const createFirstSliceServices = (
       participantSessionId
     );
     if (participantSession.originalOperationalMode !== undefined ||
-      (participantSession.originalLoginKey !== undefined && (await repository.listOriginalOperationalLoginsByWorkspace(participantSession.tenantId,participantSession.workspaceId)).some(login=>login.loginKey===participantSession.loginKey))) {
+      (participantSession.originalLoginKey !== undefined && (await repository.listOperationalLoginMigrationCandidatesByWorkspace(participantSession.tenantId,participantSession.workspaceId)).some(login=>login.loginKey===participantSession.loginKey))) {
       throw new FirstSliceError(403,'participant_operational_identity_forbidden','An operational native identity cannot use canonical participant access.');
     }
     const rosterEntry = await findParticipantRosterEntryByLoginKey(
@@ -25534,12 +26193,32 @@ export const createFirstSliceServices = (
       executionMode: result.testRun.executionMode, bookletAssignmentKey: result.testRun.bookletAssignmentKey } };
   };
 
+  const readPhysicalRoster = async (workspace: Workspace) => {
+    const [sourcePackages, activityEvents] = await Promise.all([
+      repository.listSourcePackagesByWorkspace(workspace.tenantId, workspace.workspaceId),
+      repository.listWorkspaceActivityEventsByWorkspace(workspace.tenantId, workspace.workspaceId)
+    ]);
+    const {sources, revision} = readOriginalPhysicalTesttakers({sourcePackages, activityEvents});
+    const documents = sources.flatMap(source => {
+      const file = projectWorkspaceFile(source);
+      return file.fileType === 'Testtakers' && file.sourceText !== null ? [{
+        sourcePackageId: source.sourcePackageId,
+        sourceFileName: file.fileName,
+        rosterText: file.sourceText
+      }] : [];
+    });
+    return {documents, revision};
+  };
+  const physicalRosterConflict = () => new FirstSliceError(409, 'workspace_file_roster_conflict',
+    'Testtakers files changed during registration. Refresh and retry.');
+
   const importParticipantRosterDocumentsForWorkspace = async (input: {
     tenantKey: string;
     workspaceKey: string;
     rosterDocuments: ParticipantRosterDocument[];
     sourcePackageId?: string;
     importJobId?: string;
+    physicalRoster?: {revision: string; siblingDocuments?: ParticipantRosterDocument[]};
   }) => {
     const workspace = await requireWorkspace(
       repository,
@@ -25547,12 +26226,15 @@ export const createFirstSliceServices = (
       input.workspaceKey
     );
     const parsedEntries = [] as ReturnType<typeof parseParticipantRosterText>;
-    const operationalLoginCandidates = [] as OriginalTestcenterOperationalLoginCandidate[];
+    const operationalLoginCandidates: OriginalTestcenterOperationalLoginCandidate[] = [];
+    const importedOperationalLoginCandidates: OriginalTestcenterOperationalLoginCandidate[] = [];
     const nativeEntries = new Set<ReturnType<typeof parseParticipantRosterText>[number]>();
     const nativeOperationalEntries = new Set<OriginalTestcenterOperationalLoginCandidate>();
     const nativeOperationalPasswords = new Map<OriginalTestcenterOperationalLoginCandidate, {password: string; profiles: import('@testcenter-rewrite-app/contracts').OriginalMonitorProfile[]}>();
 
-    for (const rosterDocument of input.rosterDocuments) {
+    const importedDocuments = new Set(input.rosterDocuments);
+    for (const rosterDocument of [...input.rosterDocuments, ...(input.physicalRoster?.siblingDocuments ?? [])]) {
+      const isImportedDocument = importedDocuments.has(rosterDocument);
       const jsonInspection = inspectParticipantRosterJsonSource(
         rosterDocument.rosterText
       );
@@ -25585,7 +26267,9 @@ export const createFirstSliceServices = (
           );
         }
       }
-      const documentEntries = parseParticipantRosterText(rosterDocument.rosterText);
+      // Sibling files already own their participants. Only their operational
+      // Logins are needed for this workspace-wide credential replacement.
+      const documentEntries = isImportedDocument ? parseParticipantRosterText(rosterDocument.rosterText) : [];
       const documentOperationalEntries = parseOriginalTestcenterOperationalLogins(rosterDocument.rosterText);
       // Only the server-validated Original XML path can establish native identity.
       // JSON flags and legacy XML cannot opt into this storage relationship.
@@ -25607,9 +26291,10 @@ export const createFirstSliceServices = (
       }
       parsedEntries.push(...documentEntries);
       operationalLoginCandidates.push(...documentOperationalEntries);
+      if (isImportedDocument) importedOperationalLoginCandidates.push(...documentOperationalEntries);
     }
 
-    if (parsedEntries.length === 0 && operationalLoginCandidates.length === 0) {
+    if (parsedEntries.length === 0 && importedOperationalLoginCandidates.length === 0) {
       throw new FirstSliceError(
         400,
         "participant_roster_empty",
@@ -25661,7 +26346,7 @@ export const createFirstSliceServices = (
     const referencedAssetNames = Array.from(
       new Set(
         [...parsedEntries, ...operationalLoginCandidates].flatMap(entry =>
-          Object.values(entry.assetAssignments ?? {})
+          [...Object.values(entry.assetAssignments ?? {}),...Object.values(entry.originalAssetAssignmentLayers?.group??{}),...Object.values(entry.originalAssetAssignmentLayers?.user??{})]
         )
       )
     ).sort();
@@ -25737,7 +26422,10 @@ export const createFirstSliceServices = (
         tenantId: workspace.tenantId,
         workspaceId: workspace.workspaceId,
         loginKey: parsedEntry.loginKey,
-        ...(nativeEntries.has(parsedEntry) ? {originalLoginIdentity: true as const} : {}),
+        ...(nativeEntries.has(parsedEntry) ? {
+          originalLoginIdentity: true as const,
+          originalStudyMonitorMembership: input.physicalRoster ? 'physical' as const : null
+        } : {}),
         executionMode:
           parsedEntry.executionMode ??
           existingEntry?.executionMode ??
@@ -25763,12 +26451,17 @@ export const createFirstSliceServices = (
         validForMinutes: parsedEntry.validForMinutes ?? null,
         customTexts: parsedEntry.customTexts ?? {},
         viewSettings: parsedEntry.viewSettings ?? {},
+        ...(parsedEntry.originalAssetAssignmentLayers?{originalAssetAssignmentLayers:parsedEntry.originalAssetAssignmentLayers}:{}),
         ...(parsedEntry.assetAssignments &&
         Object.keys(parsedEntry.assetAssignments).length > 0
           ? { assetAssignments: parsedEntry.assetAssignments }
           : {}),
         importedAt: now()
       };
+
+      if (!input.physicalRoster && originalStudyMonitorLockable(participantRosterEntry)) {
+        participantRosterEntry.originalStudyMonitorMembership = originalStudyMonitorDefinition(participantRosterEntry);
+      }
 
       await repository.saveParticipantRosterEntry(
         participantRosterEntry,
@@ -25815,12 +26508,19 @@ export const createFirstSliceServices = (
       }
     }
 
-    await repository.replaceOperationalLoginMigrationCandidatesByWorkspace(
+    // A direct participant-only import carries no native operational roster.
+    // Preserve the current credential projection without rebuilding it from XML.
+    const preserveExistingNativeLogins = input.sourcePackageId === undefined &&
+      nativeEntries.size === 0 && operationalLoginCandidates.length === 0;
+    const registered = await repository.replaceOperationalLoginMigrationCandidatesByWorkspace(
       workspace.tenantId,
       workspace.workspaceId,
       operationalLoginCandidates,
-      nativeOperationalLogins
+      nativeOperationalLogins,
+      input.physicalRoster?.revision,
+      preserveExistingNativeLogins
     );
+    if (!registered) throw physicalRosterConflict();
 
     const migrationOnly = parsedEntries.length === 0;
     await recordWorkspaceActivity({
@@ -25830,14 +26530,14 @@ export const createFirstSliceServices = (
       subjectType: "workspace",
       subjectId: workspace.workspaceId,
       summary: migrationOnly
-        ? `Classified ${operationalLoginCandidates.length} operational login candidate${operationalLoginCandidates.length === 1 ? "" : "s"} for explicit account migration.`
+        ? `Classified ${importedOperationalLoginCandidates.length} operational login candidate${importedOperationalLoginCandidates.length === 1 ? "" : "s"} for explicit account migration.`
         : `Imported ${importedCount} and updated ${updatedCount} participant roster entries.`,
       details: {
         importedCount,
         updatedCount,
         parsedCount: parsedEntries.length,
         migrationOnly,
-        operationalLoginCandidateCount: operationalLoginCandidates.length,
+        operationalLoginCandidateCount: importedOperationalLoginCandidates.length,
         ...(input.sourcePackageId
           ? {
               sourcePackageId: input.sourcePackageId,
@@ -25853,7 +26553,7 @@ export const createFirstSliceServices = (
     return {
       importedCount,
       updatedCount,
-      operationalLoginCandidates,
+      operationalLoginCandidates: importedOperationalLoginCandidates,
       items: buildParticipantRosterReadItems(
         Array.from(entriesByLoginKey.values()),
         await getActiveWorkspaceRelease(
@@ -25883,6 +26583,53 @@ export const createFirstSliceServices = (
     });
   };
 
+  const sourcePackageImportConflict = (mode: SourcePackageImportAttempt["mode"]) => new FirstSliceError(
+    409,
+    mode === "retry" ? "source_package_retry_not_allowed" : "source_package_import_conflict",
+    mode === "retry"
+      ? "This source package changed or another import is in progress. Refresh the source package before retrying."
+      : "This source package changed or another import is in progress. Refresh the source package before importing again."
+  );
+
+  const readSourcePackageImportDraft = async (workspace: Workspace, sourcePackageId: string) => {
+    // Capture history before the source so a completed import with identical
+    // source bytes still invalidates a competing attempt.
+    const events = await repository.listWorkspaceActivityEventsByWorkspace(
+      workspace.tenantId, workspace.workspaceId, sourcePackageImportActivityTypes
+    );
+    const source = await requireSourcePackage(repository, sourcePackageId);
+    if (source.tenantId !== workspace.tenantId || source.workspaceId !== workspace.workspaceId) {
+      throw new FirstSliceError(
+        409,
+        "source_package_workspace_mismatch",
+        `Source package '${sourcePackageId}' does not belong to workspace '${workspace.workspaceKey}'.`
+      );
+    }
+    return { source, expectedImportActivityIds: sourcePackageImportActivityIds(source.sourcePackageId, events) };
+  };
+
+  const startSourcePackageImport = (
+    draft: Pick<SourcePackageImportAttempt, "source" | "expectedImportActivityIds">,
+    mode: SourcePackageImportAttempt["mode"]
+  ): SourcePackageImportAttempt => ({
+    ...draft,
+    mode,
+    job: {
+      importJobId: idGenerator(),
+      tenantId: draft.source.tenantId,
+      workspaceId: draft.source.workspaceId,
+      sourcePackageId: draft.source.sourcePackageId,
+      status: "running",
+      createdAt: now(),
+      finishedAt: null,
+      diagnostics: [createImportDiagnostic(
+        sourcePackageImportReservationCode,
+        mode === "retry" ? "Import retry in progress." : "Import in progress.",
+        "warning"
+      )]
+    }
+  });
+
   const createImportJobWithRelease = async (input: {
     tenantKey: string;
     workspaceKey: string;
@@ -25890,9 +26637,13 @@ export const createFirstSliceServices = (
     dependencySourcePackageIds?: string[];
     dependencySelectionRevision?: string;
   }, options: {
-    resolveWorkspaceDependencies?: boolean;
     currentWorkspaceFilesOnly?: boolean;
-  } = {}): Promise<CreateImportJobResult> => {
+    retry?: {
+      workspace: Workspace;
+      attempt: SourcePackageImportAttempt;
+      correctedSource: SourcePackage;
+    };
+  } = {}): Promise<CreateImportJobResult & { retrySourcePackage?: SourcePackage }> => {
     if (
       input.dependencySourcePackageIds !== undefined &&
       (!Array.isArray(input.dependencySourcePackageIds) ||
@@ -25939,32 +26690,24 @@ export const createFirstSliceServices = (
         "dependencySourcePackageIds must not contain the root sourcePackageId."
       );
     }
-    const workspace = await requireWorkspace(
+    const { retry } = options;
+    const workspace = retry?.workspace ?? await requireWorkspace(
       repository,
       input.tenantKey,
       input.workspaceKey
     );
-    const sourcePackage = await requireSourcePackage(repository, input.sourcePackageId);
-
-    if (
-      sourcePackage.tenantId !== workspace.tenantId ||
-      sourcePackage.workspaceId !== workspace.workspaceId
-    ) {
-      throw new FirstSliceError(
-        409,
-        "source_package_workspace_mismatch",
-        `Source package '${input.sourcePackageId}' does not belong to workspace '${input.workspaceKey}'.`
-      );
-    }
-
-    const standaloneImportResolution = buildRuntimeSnapshot(sourcePackage, xmlValidationContext);
+    const attempt = retry?.attempt ?? startSourcePackageImport(
+      await readSourcePackageImportDraft(workspace, input.sourcePackageId), "import"
+    );
+    let sourcePackage = retry?.correctedSource ?? attempt.source;
+    let dependency: { source: SourcePackage; event: WorkspaceActivityEvent; expectedRevision: string } | undefined;
+    let standaloneImportResolution = buildRuntimeSnapshot(sourcePackage, xmlValidationContext);
     const sourceDocumentRejected = xmlValidationContext.profile === "original-19" &&
       standaloneImportResolution.diagnostics.some(diagnostic =>
         diagnostic.severity === "error" && diagnostic.code !== "source_document_runtime_structure_invalid");
     let workspaceDependencyDiagnostic: ImportJobDiagnostic | null = null;
     if (
       !sourceDocumentRejected &&
-      options.resolveWorkspaceDependencies !== false &&
       (standaloneImportResolution.runtimeSnapshot ||
         readStandaloneTestcenterFileIdentity(sourcePackage)?.fileType ===
           "Testtakers")
@@ -25986,14 +26729,17 @@ export const createFirstSliceServices = (
           workspaceSourcePackages: selectCurrentWorkspaceFiles(workspaceSourcePackages, workspaceActivityEvents)
             .filter(source => !options.currentWorkspaceFilesOnly || source.status !== 'rejected'),
           dependencySourcePackageIds,
-          dependencySelectionRevision: input.dependencySelectionRevision
+          dependencySelectionRevision: input.dependencySelectionRevision,
+          originalFileIds: options.currentWorkspaceFilesOnly === true,
+          xmlSchemaProfile: xmlValidationContext.profile
         });
       if (workspaceDependencyResolution.status === "blocked") {
         workspaceDependencyDiagnostic = workspaceDependencyResolution.diagnostic;
       }
       if (workspaceDependencyResolution.status === "resolved") {
         const { archive, members } = assembleSourcePackageArchive(
-          workspaceDependencyResolution.sourcePackages
+          workspaceDependencyResolution.sourcePackages,
+          options.currentWorkspaceFilesOnly === true
         );
         const sourceBaseName = (sourcePackage.fileName
           .replace(/\\/g, "/")
@@ -26035,43 +26781,24 @@ export const createFirstSliceServices = (
             }))
           }
         };
-        const reserved =
-          await repository.reserveSourcePackageAssembly({
-            assembledSourcePackage: dependencySnapshot,
-            assemblyActivityEvent,
-            expectedWorkspaceSourcePackageReferenceRevision:
-              createWorkspaceSourcePackageReferenceRevision({
-                sourcePackages: workspaceSourcePackages,
-                activityEvents: workspaceActivityEvents
-              })
-          });
-        if (!reserved) {
-          throw new FirstSliceError(
-            409,
-            "source_document_workspace_dependency_snapshot_conflict",
-            "Workspace dependencies changed while the immutable package was being prepared. Refresh the source packages and retry the import."
-          );
-        }
-        return createImportJobWithRelease(
-          {
-            tenantKey: input.tenantKey,
-            workspaceKey: input.workspaceKey,
-            sourcePackageId: dependencySnapshot.sourcePackageId
-          },
-          { resolveWorkspaceDependencies: false }
-        );
+        dependency = {
+          source: dependencySnapshot,
+          event: assemblyActivityEvent,
+          expectedRevision: createWorkspaceSourcePackageReferenceRevision({
+            sourcePackages: workspaceSourcePackages,
+            activityEvents: workspaceActivityEvents
+          })
+        };
+        sourcePackage = dependencySnapshot;
+        standaloneImportResolution = buildRuntimeSnapshot(sourcePackage, xmlValidationContext);
       }
     }
 
     const timestamp = now();
     const importJob: ImportJob = {
-      importJobId: idGenerator(),
-      tenantId: workspace.tenantId,
-      workspaceId: workspace.workspaceId,
+      ...attempt.job,
       sourcePackageId: sourcePackage.sourcePackageId,
       status: "completed",
-      createdAt: timestamp,
-      finishedAt: null,
       diagnostics: []
     };
     const importResolution: {
@@ -26085,9 +26812,57 @@ export const createFirstSliceServices = (
         }
       : standaloneImportResolution;
 
+    let reservationRequested = false;
+    const persistImportOutcome = async (
+      job: ImportJob,
+      updatedSource: SourcePackage,
+      contentRelease: ContentRelease | null,
+      activity: Parameters<typeof buildWorkspaceActivity>[0]
+    ): Promise<SourcePackage | undefined> => {
+      const root = dependency
+        ? (retry ? { ...retry.correctedSource, status: updatedSource.status } : attempt.source)
+        : updatedSource;
+      const activityEvents = [];
+      if (dependency && !reservationRequested) activityEvents.push(dependency.event);
+      activityEvents.push(buildWorkspaceActivity(dependency ? {
+        ...activity,
+        details: { ...activity.details, rootSourcePackageId: root.sourcePackageId }
+      } : activity));
+      if (retry) activityEvents.push(buildWorkspaceActivity({
+        tenantId: workspace.tenantId,
+        workspaceId: workspace.workspaceId,
+        eventType: "source_package_import_retried",
+        subjectType: "source_package",
+        subjectId: root.sourcePackageId,
+        summary: `Import retried for '${root.fileName}'.`,
+        details: {
+          importJobId: job.importJobId,
+          stagedContentReleaseId: contentRelease?.contentReleaseId ?? null
+        }
+      }));
+      const committed = await repository.mutateSourcePackageImport({
+        kind: "complete",
+        attempt,
+        checkedAt: now(),
+        requiresReservation: reservationRequested,
+        updatedSource: root,
+        ...(dependency ? {
+          dependencySnapshot: updatedSource,
+          ...(reservationRequested
+            ? { reservedDependencySource: dependency.source }
+            : { expectedDependencyRevision: dependency.expectedRevision })
+        } : {}),
+        importJob: job,
+        contentRelease,
+        activityEvents
+      });
+      if (!committed) throw sourcePackageImportConflict(attempt.mode);
+      return retry ? root : undefined;
+    };
+
     const failImport = async (
       diagnostics: ImportJobDiagnostic[]
-    ): Promise<CreateImportJobResult> => {
+    ): Promise<CreateImportJobResult & { retrySourcePackage?: SourcePackage }> => {
       const failedImportJob: ImportJob = {
         ...importJob,
         status: "failed",
@@ -26095,12 +26870,10 @@ export const createFirstSliceServices = (
         diagnostics
       };
 
-      await repository.saveImportJob(failedImportJob);
-      await repository.saveSourcePackage({
+      const retrySourcePackage = await persistImportOutcome(failedImportJob, {
         ...sourcePackage,
         status: "rejected"
-      });
-      await recordWorkspaceActivity({
+      }, null, {
         tenantId: workspace.tenantId,
         workspaceId: workspace.workspaceId,
         eventType: "import_job_failed",
@@ -26115,16 +26888,13 @@ export const createFirstSliceServices = (
 
       return {
         importJob: failedImportJob,
-        stagedContentRelease: null
+        stagedContentRelease: null,
+        ...(retrySourcePackage ? { retrySourcePackage } : {})
       };
     };
 
-    if (!importResolution.runtimeSnapshot) {
-      return failImport(importResolution.diagnostics);
-    }
-
-    const rosterDocuments =
-      extractTesttakersRosterDocumentsFromZipSourcePackage(
+    const rosterDocuments = importResolution.runtimeSnapshot
+      ? extractTesttakersRosterDocumentsFromZipSourcePackage(
         sourcePackage,
         importResolution.acceptedZipEntryPaths
           ? new Set(
@@ -26133,128 +26903,167 @@ export const createFirstSliceServices = (
               )
             )
           : undefined
-      );
-    let participantRosterImport: ParticipantRosterImportSummary | undefined;
-    if (rosterDocuments.length > 0) {
-      try {
-        const rosterImport =
-          await importParticipantRosterDocumentsForWorkspace({
-            tenantKey: input.tenantKey,
-            workspaceKey: input.workspaceKey,
-            rosterDocuments,
-            sourcePackageId: sourcePackage.sourcePackageId,
-            importJobId: importJob.importJobId
-          });
-        participantRosterImport = {
-          sourceFileNames: rosterDocuments.map(
-            rosterDocument => rosterDocument.sourceFileName
-          ),
-          importedCount: rosterImport.importedCount,
-          updatedCount: rosterImport.updatedCount,
-          operationalLoginCandidateCount:
-            rosterImport.operationalLoginCandidates.length
-        };
-      } catch (error) {
-        if (!(error instanceof FirstSliceError)) {
-          throw error;
+      ) : [];
+    try {
+      // The existing dependency reservation is needed by ordinary imports and
+      // by roster imports, which write participants before the final outcome.
+      if (rosterDocuments.length > 0 || (dependency && !retry)) {
+        reservationRequested = true;
+        if (!await repository.mutateSourcePackageImport({ kind: "reserve", attempt, checkedAt: now() })) {
+          throw sourcePackageImportConflict(attempt.mode);
         }
-        return failImport([
-          createImportDiagnostic(
-            "source_document_testtakers_import_failed",
-            `Testtakers import failed compatibility validation (${error.errorCode}).`
-          )
-        ]);
+        if (dependency && !await repository.reserveSourcePackageAssembly({
+          assembledSourcePackage: dependency.source,
+          assemblyActivityEvent: dependency.event,
+          expectedWorkspaceSourcePackageReferenceRevision: dependency.expectedRevision
+        })) {
+          throw retry ? sourcePackageImportConflict(attempt.mode) : new FirstSliceError(
+            409,
+            "source_document_workspace_dependency_snapshot_conflict",
+            "Workspace dependencies changed while the immutable package was being prepared. Refresh the source packages and retry the import."
+          );
+        }
       }
-    }
+      if (!importResolution.runtimeSnapshot) return await failImport(importResolution.diagnostics);
+      let participantRosterImport: ParticipantRosterImportSummary | undefined;
+      if (rosterDocuments.length > 0) {
+        try {
+          // Loose files are validated and imported one at a time. Their
+          // operational credentials replace a workspace-wide index, so include
+          // the other current physical sources without importing them as part
+          // of this job or rewriting their participant rows.
+          let physicalRoster: Parameters<typeof importParticipantRosterDocumentsForWorkspace>[0]['physicalRoster'];
+          const root = attempt.source;
+          if (options.currentWorkspaceFilesOnly && root.fileName.startsWith('Testtakers/')) {
+            const {documents, revision} = await readPhysicalRoster(workspace);
+            if (!documents.some(document => document.sourcePackageId === root.sourcePackageId)) {
+              throw physicalRosterConflict();
+            }
+            physicalRoster = {revision, siblingDocuments: documents.filter(
+              document => document.sourcePackageId !== root.sourcePackageId)};
+          }
+          const rosterImport =
+            await importParticipantRosterDocumentsForWorkspace({
+              tenantKey: input.tenantKey,
+              workspaceKey: input.workspaceKey,
+              rosterDocuments,
+              sourcePackageId: sourcePackage.sourcePackageId,
+              importJobId: importJob.importJobId,
+              physicalRoster
+            });
+          participantRosterImport = {
+            sourceFileNames: rosterDocuments.map(
+              rosterDocument => rosterDocument.sourceFileName
+            ),
+            importedCount: rosterImport.importedCount,
+            updatedCount: rosterImport.updatedCount,
+            operationalLoginCandidateCount:
+              rosterImport.operationalLoginCandidates.length
+          };
+        } catch (error) {
+          if (!(error instanceof FirstSliceError) || error.errorCode === 'workspace_file_roster_conflict') {
+            throw error;
+          }
+          return await failImport([
+            createImportDiagnostic(
+              "source_document_testtakers_import_failed",
+              `Testtakers import failed compatibility validation (${error.errorCode}).`
+            )
+          ]);
+        }
+      }
 
-    const completedImportJob: ImportJob = {
-      ...importJob,
-      status: "completed",
-      finishedAt: timestamp,
-      diagnostics: importResolution.diagnostics
-    };
-    if (importResolution.runtimeSnapshot.bookletEntries.length === 0) {
-      const systemCheckCount =
-        importResolution.runtimeSnapshot.systemCheckEntries?.length ?? 0;
-      await repository.saveImportJob(completedImportJob);
-      await repository.saveSourcePackage({
+      const completedImportJob: ImportJob = {
+        ...importJob,
+        status: "completed",
+        finishedAt: timestamp,
+        diagnostics: importResolution.diagnostics
+      };
+      if (importResolution.runtimeSnapshot.bookletEntries.length === 0) {
+        const systemCheckCount =
+          importResolution.runtimeSnapshot.systemCheckEntries?.length ?? 0;
+        const retrySourcePackage = await persistImportOutcome(completedImportJob, {
+          ...sourcePackage,
+          contentStructure: {
+            bookletEntries: [],
+            ...(importResolution.runtimeSnapshot.playerEntries?.length
+              ? {
+                  playerEntries: importResolution.runtimeSnapshot.playerEntries
+                }
+              : {}),
+            systemCheckEntries:
+              importResolution.runtimeSnapshot.systemCheckEntries ?? []
+          },
+          status: "accepted"
+        }, null, {
+          tenantId: workspace.tenantId,
+          workspaceId: workspace.workspaceId,
+          eventType: "import_job_completed",
+          subjectType: "import_job",
+          subjectId: completedImportJob.importJobId,
+          summary: systemCheckCount > 0
+            ? `System-check definition import completed for '${sourcePackage.fileName}'.`
+            : `Import completed for '${sourcePackage.fileName}' without a content release.`,
+          details: {
+            sourcePackageId: sourcePackage.sourcePackageId,
+            contentReleaseId: null,
+            systemCheckCount,
+            acceptedZipEntryPaths:
+              importResolution.acceptedZipEntryPaths ?? null,
+            diagnostics: completedImportJob.diagnostics
+          }
+        });
+        return {
+          importJob: completedImportJob,
+          stagedContentRelease: null,
+          ...(retrySourcePackage ? { retrySourcePackage } : {}),
+          ...(participantRosterImport ? { participantRosterImport } : {})
+        };
+      }
+      const stagedContentRelease: ContentRelease = {
+        contentReleaseId: idGenerator(),
+        tenantId: workspace.tenantId,
+        workspaceId: workspace.workspaceId,
+        importJobId: completedImportJob.importJobId,
+        releaseLabel: `${sourcePackage.fileName} import`,
+        runtimeSnapshot: importResolution.runtimeSnapshot,
+        status: "staged",
+        createdAt: timestamp,
+        activatedAt: null
+      };
+
+      const retrySourcePackage = await persistImportOutcome(completedImportJob, {
         ...sourcePackage,
-        contentStructure: {
-          bookletEntries: [],
-          ...(importResolution.runtimeSnapshot.playerEntries?.length
-            ? {
-                playerEntries: importResolution.runtimeSnapshot.playerEntries
-              }
-            : {}),
-          systemCheckEntries:
-            importResolution.runtimeSnapshot.systemCheckEntries ?? []
-        },
         status: "accepted"
-      });
-      await recordWorkspaceActivity({
+      }, stagedContentRelease, {
         tenantId: workspace.tenantId,
         workspaceId: workspace.workspaceId,
         eventType: "import_job_completed",
         subjectType: "import_job",
         subjectId: completedImportJob.importJobId,
-        summary: systemCheckCount > 0
-          ? `System-check definition import completed for '${sourcePackage.fileName}'.`
-          : `Import completed for '${sourcePackage.fileName}' without a content release.`,
+        summary: `Import completed for '${sourcePackage.fileName}'.`,
         details: {
           sourcePackageId: sourcePackage.sourcePackageId,
-          contentReleaseId: null,
-          systemCheckCount,
+          contentReleaseId: stagedContentRelease.contentReleaseId,
+          participantRosterImport: participantRosterImport ?? null,
           acceptedZipEntryPaths:
             importResolution.acceptedZipEntryPaths ?? null,
           diagnostics: completedImportJob.diagnostics
         }
       });
+
       return {
         importJob: completedImportJob,
-        stagedContentRelease: null,
+        stagedContentRelease,
+        ...(retrySourcePackage ? { retrySourcePackage } : {}),
         ...(participantRosterImport ? { participantRosterImport } : {})
       };
-    }
-    const stagedContentRelease: ContentRelease = {
-      contentReleaseId: idGenerator(),
-      tenantId: workspace.tenantId,
-      workspaceId: workspace.workspaceId,
-      importJobId: completedImportJob.importJobId,
-      releaseLabel: `${sourcePackage.fileName} import`,
-      runtimeSnapshot: importResolution.runtimeSnapshot,
-      status: "staged",
-      createdAt: timestamp,
-      activatedAt: null
-    };
-
-    await repository.saveImportJob(completedImportJob);
-    await repository.saveContentRelease(stagedContentRelease);
-    await repository.saveSourcePackage({
-      ...sourcePackage,
-      status: "accepted"
-    });
-    await recordWorkspaceActivity({
-      tenantId: workspace.tenantId,
-      workspaceId: workspace.workspaceId,
-      eventType: "import_job_completed",
-      subjectType: "import_job",
-      subjectId: completedImportJob.importJobId,
-      summary: `Import completed for '${sourcePackage.fileName}'.`,
-      details: {
-        sourcePackageId: sourcePackage.sourcePackageId,
-        contentReleaseId: stagedContentRelease.contentReleaseId,
-        participantRosterImport: participantRosterImport ?? null,
-        acceptedZipEntryPaths:
-          importResolution.acceptedZipEntryPaths ?? null,
-        diagnostics: completedImportJob.diagnostics
+    } catch (error) {
+      if (reservationRequested) {
+        await repository.mutateSourcePackageImport({ kind: "cancel", attempt });
       }
-    });
-
-    return {
-      importJob: completedImportJob,
-      stagedContentRelease,
-      ...(participantRosterImport ? { participantRosterImport } : {})
-    };
+      throw error;
+    }
   };
 
   const currentSystemCheckFiles = (sources: SourcePackage[], events: WorkspaceActivityEvent[]) => {
@@ -26587,24 +27396,40 @@ export const createFirstSliceServices = (
     fileData: legacySystemCheckFileData(report)
   });
 
-  const systemCheckReportMigrationDigest = (
-    report: SystemCheckReport
-  ): string =>
-    createHash("sha256")
-      .update(
-        JSON.stringify({
-          date: report.sourceDate ?? formatLegacySystemCheckDate(report.createdAt),
-          checkId: report.checkId.toUpperCase(),
-          checkLabel: report.checkLabel,
-          title: report.title,
-          responses: report.responses,
-          environment: report.environment,
-          network: report.network,
-          questionnaire: report.questionnaire,
-          unit: report.unit
-        })
-      )
-      .digest("hex");
+  const systemCheckReportMigrationContent = (
+    report: SystemCheckReport,
+    date: string | null
+  ) => ({
+    date,
+    checkId: report.checkId.toUpperCase(),
+    checkLabel: report.checkLabel,
+    title: report.title,
+    responses: report.responses,
+    environment: report.environment,
+    network: report.network,
+    questionnaire: report.questionnaire,
+    unit: report.unit
+  });
+
+  const legacySystemCheckImportIdentityDate = (
+    report: SystemCheckReport,
+    document: OriginalSystemCheckImportDocument | undefined,
+    importedAt: unknown,
+    requestedSourceDate: string
+  ): string | null => {
+    const date = report.sourceDate ?? "";
+    const modifiedAt = report.fileModifiedAt ?? report.createdAt;
+    if (
+      document?.date?.trim() || report.createdAt !== modifiedAt ||
+      (requestedSourceDate !== "" && date === requestedSourceDate) ||
+      (!document && date !== formatLegacySystemCheckDate(modifiedAt))
+    ) {
+      return date;
+    }
+    // Older imports persisted the same instantaneous value in both fields
+    // when the request supplied neither a report date nor a file timestamp.
+    return modifiedAt === importedAt ? null : modifiedAt;
+  };
 
   const readSystemCheckReportRecords = async (input: {
     tenantKey: string;
@@ -26612,7 +27437,14 @@ export const createFirstSliceServices = (
     checkId?: string;
     checkIds?: string[];
     limit?: number;
-  }): Promise<Array<{ activityEventId: string; report: SystemCheckReport }>> => {
+    originalCheckIds?: string[] | null;
+    tieBreakByActivityEventId?: boolean;
+  }): Promise<Array<{
+    activityEventId: string;
+    report: SystemCheckReport;
+    nativeSections?: OriginalSystemCheckSections;
+    nativeImportDocument?: OriginalSystemCheckImportDocument;
+  }>> => {
     const workspace = await requireWorkspace(
       repository,
       input.tenantKey,
@@ -26628,29 +27460,40 @@ export const createFirstSliceServices = (
     const keys = [...(input.checkId?.trim() ? [input.checkId] : []), ...(input.checkIds ?? [])];
     const selectedCheckIds = input.checkIds === undefined && keys.length === 0 ? null
       : new Set(keys.map(key => key.trim().toUpperCase()));
+    const native = input.originalCheckIds !== undefined;
+    const originalCheckIds = input.originalCheckIds ? new Set(input.originalCheckIds) : null;
     const events = await repository.listWorkspaceActivityEventsByWorkspace(
       workspace.tenantId,
-      workspace.workspaceId
+      workspace.workspaceId,
+      ['system_check_report_saved']
     );
     const records = events
-      .filter(event => event.eventType === "system_check_report_saved")
       .flatMap(event => {
-        const report = event.details.report;
-        return report && typeof report === "object" && !Array.isArray(report)
-          ? [{
-              activityEventId: event.activityEventId,
-              report: normalizeStoredSystemCheckReport(report as SystemCheckReport)
-            }]
-          : [];
+        const stored = event.details.report;
+        if (!stored || typeof stored !== "object" || Array.isArray(stored)) return [];
+        const report = normalizeStoredSystemCheckReport(stored as SystemCheckReport);
+        if (native && typeof (stored as SystemCheckReport).sourceDate === "string") {
+          report.sourceDate = (stored as SystemCheckReport).sourceDate;
+        }
+        return [{
+          activityEventId: event.activityEventId,
+          report,
+          nativeSections: native ? event.details.nativeSections as OriginalSystemCheckSections | undefined : undefined,
+          nativeImportDocument: event.details.nativeImportDocument as OriginalSystemCheckImportDocument | undefined
+        }];
       })
       .filter(
         record =>
-          selectedCheckIds === null ||
-          selectedCheckIds.has(record.report.checkId.toUpperCase())
+          native ? originalCheckIds === null || originalCheckIds.has(originalSystemCheckReportIdentity(record).id) :
+            selectedCheckIds === null || selectedCheckIds.has(record.report.checkId.toUpperCase())
       )
-      .sort((left, right) =>
-        right.report.createdAt.localeCompare(left.report.createdAt)
-      );
+      .sort((left, right) => {
+        const newestFirst = right.report.createdAt.localeCompare(left.report.createdAt);
+        if (newestFirst !== 0 || !input.tieBreakByActivityEventId) return newestFirst;
+        // Native overview labels and export order share this persisted tie-breaker.
+        if (left.activityEventId === right.activityEventId) return 0;
+        return left.activityEventId < right.activityEventId ? -1 : 1;
+      });
     return input.limit == null ? records : records.slice(0, limit);
   };
 
@@ -26674,9 +27517,10 @@ export const createFirstSliceServices = (
     checkId?: string;
     checkIds?: string[];
   }): Promise<SystemCheckReportStatistics[]> => {
-    const reports = (await readSystemCheckReportRecords(input)).map(
-      record => record.report
-    );
+    const records = await readSystemCheckReportRecords(input);
+    const reports = records.map(record => record.report);
+    const digests = new Map(records.map(({report,nativeImportDocument}) =>
+      [report, originalSystemCheckDigest(report, nativeImportDocument)]));
     const breakdown = (values: string[], trim = true): Array<{ value: string; count: number }> => {
       const counts = new Map<string, number>();
       for (const rawValue of values) {
@@ -26703,8 +27547,6 @@ export const createFirstSliceServices = (
     // SysCheckReportFile::getDigest uses exact authored labels, not entry IDs.
     // Preserve its literal separator even when either field is absent; keep
     // the established name-only canonical distributions independently intact.
-    const originalEnvironment = (report: SystemCheckReport, label: string): string =>
-      String(report.environment.find(entry => entry.label === label)?.value ?? "");
     const byCheckId = new Map<string, SystemCheckReport[]>();
     for (const report of reports) {
       const key = report.checkId.toUpperCase();
@@ -26724,10 +27566,8 @@ export const createFirstSliceServices = (
         browsers: breakdown(
           group.map(report => entryValue(report, "environment", ["browser"], ["browser"]))
         ),
-        operatingSystemVersions: breakdown(group.map(report =>
-          originalEnvironment(report, "Betriebssystem") + " " + originalEnvironment(report, "Betriebssystemversion")), false),
-        browserVersions: breakdown(group.map(report =>
-          originalEnvironment(report, "Browser") + " " + originalEnvironment(report, "Browserversion")), false),
+        operatingSystemVersions: breakdown(group.map(report => digests.get(report)!.os), false),
+        browserVersions: breakdown(group.map(report => digests.get(report)!.browser), false),
         overallRatings: breakdown(
           group.map(report =>
             entryValue(report, "network", ["nw-overall"], ["gesamtbewertung"])
@@ -26744,7 +27584,7 @@ export const createFirstSliceServices = (
     checkIds?: string[];
     limit?: number;
   }): Promise<string> => {
-    const reports = (await readSystemCheckReportRecords(input)).map(record => record.report);
+    const records = await readSystemCheckReportRecords(input);
     const baseHeaders = [
       "Titel",
       "SysCheck-Id",
@@ -26755,7 +27595,8 @@ export const createFirstSliceServices = (
       "FileName"
     ];
     const dynamicHeaders: string[] = [];
-    const rows = reports.map(report => {
+    const rows = records.map(record => {
+      const {report} = record;
       const values = new Map<string, unknown>([
         ["Titel", report.title],
         ["SysCheck-Id", report.checkId],
@@ -26769,15 +27610,9 @@ export const createFirstSliceServices = (
           (Array.isArray(report.responses) && report.responses.length === 0)
             ? ""
             : JSON.stringify(report.responses)
-        ],
-        ...legacySystemCheckFileData(report).map(entry => [entry.label, entry.value] as const)
+        ]
       ]);
-      for (const entry of [
-        ...report.environment,
-        ...report.network,
-        ...report.questionnaire,
-        ...report.unit
-      ]) {
+      for (const entry of originalSystemCheckReportFields(record,legacySystemCheckFileData(report))) {
         values.set(entry.label, entry.value);
         if (!baseHeaders.includes(entry.label) && !dynamicHeaders.includes(entry.label)) {
           dynamicHeaders.push(entry.label);
@@ -26826,105 +27661,47 @@ export const createFirstSliceServices = (
       );
     }
 
-    const groupKeySet = new Set(groupKeys);
-    const [participantSessions, testRuns] = await Promise.all([
-      repository.listParticipantSessionsByWorkspace(
-        workspace.tenantId,
-        workspace.workspaceId
-      ),
-      repository.listTestRunsByWorkspace(workspace.tenantId, workspace.workspaceId)
-    ]);
-    const affectedParticipantSessionIds = participantSessions
-      .filter(participantSession => groupKeySet.has(participantSession.groupKey))
-      .map(participantSession => participantSession.participantSessionId)
-      .sort();
-    const affectedParticipantSessionIdSet = new Set(
-      affectedParticipantSessionIds
-    );
-    const deletedTestRuns = testRuns
-      .filter(testRun =>
-        affectedParticipantSessionIdSet.has(testRun.participantSessionId)
-      )
-      .sort((left, right) => left.createdAt.localeCompare(right.createdAt));
-    const deletedTestRunIds = deletedTestRuns.map(testRun => testRun.testRunId);
-    const deletedResponseCount = deletedTestRuns.reduce(
-      (total, testRun) =>
-        total + Object.keys(normalizeTestRun(testRun).unitResponses).length,
-      0
-    );
-    const deletedTestRunIdSet = new Set(deletedTestRunIds);
-    const deletedAttachmentIds = new Set(
-      (await buildWorkspaceAttachments(workspace))
-        .filter(attachment => deletedTestRunIdSet.has(attachment.testRunId))
-        .map(attachment => attachment.attachmentId)
-    );
-    const deletedAttachmentFiles = (
-      await repository.listAttachmentFilesByWorkspace(
-        workspace.tenantId,
-        workspace.workspaceId
-      )
-    ).filter(attachmentFile =>
-      deletedAttachmentIds.has(attachmentFile.attachmentId)
-    );
-    // Presence transitions atomically check (and in PostgreSQL lock) their
-    // parent Run. Remove that parent before child cleanup so an already queued
-    // lease sweep cannot create an orphan CONNECTION log after logs are deleted.
-    // Capture attachment references above while the selected Runs still exist.
-    const deletedTestRunCount = await repository.deleteTestRunsByIds(
-      deletedTestRunIds
-    );
-    for (const attachmentFile of deletedAttachmentFiles) {
-      await repository.deleteAttachmentFile(attachmentFile.attachmentFileId);
-    }
-    const deletedAttachmentFileCount = deletedAttachmentFiles.length;
-    const deletedReviewCount =
-      await repository.deleteWorkspaceReviewsByTestRunIds(deletedTestRunIds);
-    const deletedTestLogCount =
-      await repository.deleteParticipantTestLogsByTestRunIds(deletedTestRunIds);
+    const scope = {tenantId: workspace.tenantId, workspaceId: workspace.workspaceId, groupKeys};
+    const selected = selectGroupResultsDeletion(scope, await repository.getOriginalGroupResultInventory(
+      workspace.tenantId, workspace.workspaceId
+    ));
     const legacyGroupKey = groupKeys[0];
-
-    await recordWorkspaceActivity({
-      tenantId: workspace.tenantId,
-      workspaceId: workspace.workspaceId,
-      eventType: "group_results_deleted",
-      subjectType: "workspace",
-      subjectId: workspace.workspaceId,
-      summary: input.legacySingleGroupActivity
-        ? `Deleted ${deletedTestRunCount} test run(s) for group '${legacyGroupKey}'.`
-        : `Deleted ${deletedTestRunCount} test run(s) for ${groupKeys.length} selected group(s).`,
-      details: input.legacySingleGroupActivity
-        ? {
-            groupKey: legacyGroupKey,
-            deletedTestRunCount,
-            deletedResponseCount,
-            deletedReviewCount,
-            deletedTestLogCount,
-            deletedAttachmentFileCount,
-            affectedParticipantSessionIds,
-            deletedTestRunIds
-          }
-        : {
-            groupKeys,
-            deletedTestRunCount,
-            deletedResponseCount,
-            deletedReviewCount,
-            deletedTestLogCount,
-            deletedAttachmentFileCount,
-            affectedParticipantSessionIds,
-            deletedTestRunIds
-          }
+    const deletion = await repository.deleteGroupResultsAggregate({
+      ...scope, expected: selected,
+      buildActivity: result => buildWorkspaceActivity({
+        tenantId: workspace.tenantId,
+        workspaceId: workspace.workspaceId,
+        eventType: "group_results_deleted",
+        subjectType: "workspace",
+        subjectId: workspace.workspaceId,
+        summary: input.legacySingleGroupActivity
+          ? `Deleted ${result.deletedTestRunCount} test run(s) for group '${legacyGroupKey}'.`
+          : `Deleted ${result.deletedTestRunCount} test run(s) for ${groupKeys.length} selected group(s).`,
+        details: {
+          ...(input.legacySingleGroupActivity ? {groupKey: legacyGroupKey} : {groupKeys}),
+          deletedTestRunCount: result.deletedTestRunCount,
+          deletedResponseCount: result.deletedResponseCount,
+          deletedReviewCount: result.deletedReviewCount,
+          deletedTestLogCount: result.deletedTestLogCount,
+          deletedAttachmentFileCount: result.deletedAttachmentFileCount,
+          affectedParticipantSessionIds: result.affectedParticipantSessionIds,
+          deletedTestRunIds: result.deletedTestRunIds
+        }
+      })
     });
-
+    if (!deletion) {
+      throw new FirstSliceError(409, "group_result_delete_conflict", "The selected workspace is no longer available.");
+    }
     return {
       tenantKey: input.tenantKey,
       workspaceKey: input.workspaceKey,
       groupKeys,
-      deletedTestRunCount,
-      deletedResponseCount,
-      deletedReviewCount,
-      deletedTestLogCount,
-      affectedParticipantSessionIds,
-      deletedTestRunIds
+      deletedTestRunCount: deletion.deletedTestRunCount,
+      deletedResponseCount: deletion.deletedResponseCount,
+      deletedReviewCount: deletion.deletedReviewCount,
+      deletedTestLogCount: deletion.deletedTestLogCount,
+      affectedParticipantSessionIds: deletion.affectedParticipantSessionIds,
+      deletedTestRunIds: deletion.deletedTestRunIds
     };
   };
 
@@ -27189,16 +27966,21 @@ export const createFirstSliceServices = (
 
 
   const updateApplicationSettings = async (
-    input: Parameters<ApplicationSettingsPort["patchOriginalApplicationSettings"]>[0], originalPatch=false
-  ):Promise<ApplicationSettings> => {
+    sessionToken: string,
+    patchFields: (previous: ApplicationSettings) => ApplicationSettingsPatch,
+    mode: "replace" | "patch" | "native-patch" = "replace"
+  ): Promise<ApplicationSettings> => {
     const currentSession = await requireActiveAdminSession(
       repository,
-      input.sessionToken,
-      now()
+      sessionToken,
+      now(),
+      { enforceAccessWindow: mode === "native-patch" }
     );
     requireAdminRole(currentSession.roleAssignments, ["platform_admin"]);
+    const originalPatch = mode !== "replace";
     return repository.mutateApplicationSettings(previous => {
       const previousSettings = previous ?? defaultApplicationSettings;
+      const input = patchFields(previousSettings);
       const updatedSettings: ApplicationSettings = {
         appTitle: originalPatch && input.appTitle === undefined ? previousSettings.appTitle : normalizeApplicationTitle(input.appTitle),
         mainLogo:
@@ -27240,10 +28022,10 @@ export const createFirstSliceServices = (
             : normalizeApplicationCustomTexts(originalPatch ? {...previousSettings.customTexts,...normalizeApplicationCustomTexts(input.customTexts)} : input.customTexts),
         assetAssignments: input.assetAssignments === undefined ? previousSettings.assetAssignments :
           Object.fromEntries(Object.entries(input.assetAssignments).map(([slot,originalName]) => {
-            if (!(applicationAssetSlotNames as readonly string[]).includes(slot) || typeof originalName !== "string" || !originalName.trim()) {
+            if ((!(applicationAssetSlotNames as readonly string[]).includes(slot) && (previousSettings.assetAssignments as Record<string,string>)[slot] !== originalName) || typeof originalName !== "string" || !originalName) {
               throw new FirstSliceError(400,"application_asset_assignment_invalid",`Application asset assignment '${slot}' is invalid.`);
             }
-            return [slot, originalName.trim()];
+            return [slot, originalName];
           })),
         globalWarningText: originalPatch && input.globalWarningText === undefined ? previousSettings.globalWarningText : normalizeGlobalWarningText(input.globalWarningText),
         globalWarningExpiresAt: originalPatch && input.globalWarningExpiresAt === undefined ? previousSettings.globalWarningExpiresAt : normalizeGlobalWarningExpiration(input.globalWarningExpiresAt),
@@ -27343,26 +28125,50 @@ export const createFirstSliceServices = (
 
   // Source loose files are typed by extension/root, never by a caller's MIME
   // hint or a supplied runtime structure. The decoded bytes remain unchanged.
-  const projectWorkspaceFile = (source: SourcePackage) => {
-    const decoded = decodePersistedSourceDocument(source);
-    return {sourcePackageId:source.sourcePackageId, fileName:source.fileName,
-      fileType:/\.xml$/i.test(source.fileName) ? classifyWorkspaceSourcePackage(
-        {...source, mediaType:'application/xml', contentStructure:null}, decoded ? {...decoded,mediaType:'application/xml'} : null)
-        : /\.zip$/i.test(source.fileName) && !/\.itcr\.zip$/i.test(source.fileName) ? 'Package' as const : 'Resource' as const,
-      status:source.status, uploadedAt:source.uploadedAt, fileSizeBytes:decoded?.bytes.byteLength ?? null,
-      sourceText:decoded ? readPersistedSourceText(source,decoded) : null,
-      resourceIdentifier:/\.html$/i.test(source.fileName) ? readStandaloneVeronaPlayerResourceId(source) : null};
+  const projectWorkspaceFile = projectOriginalWorkspaceFile;
+  const readWorkspaceZipEntry = (zip:Buffer,entry:ZipEntry,limit:number) =>
+    readZipEntryBuffer(zip,entry,limit,true);
+  const originalResourcePackages=createOriginalResourcePackages({decode:decodePersistedSourceDocument,
+    entries:readZipEntries,read:readWorkspaceZipEntry,safe:isSafeRelativeArchivePath,normalize:normalizeZipEntryPath,
+    comment:bytes=>{
+      const offset=findZipEndOfCentralDirectoryOffset(bytes);
+      return offset<0?'':bytes.subarray(offset+22,offset+22+bytes.readUInt16LE(offset+20)).toString('utf8');
+    }});
+  const originalTestFiles=createOriginalTestFiles({repository,project:projectWorkspaceFile,decode:decodePersistedSourceDocument,
+    readPackage:(source,path)=>originalResourcePackages.read(source,path)});
+  const isRosterOnlyWorkspaceFile = (source:SourcePackage):boolean => {
+    const file=projectWorkspaceFile(source);if(file.fileType!=='Testtakers'||file.sourceText===null)return false;
+    const root=new DOMParser({onError(){}}).parseFromString(file.sourceText,'application/xml').documentElement;
+    return Boolean(root&&collectTesttakersBookletReferences(root).length===0);
   };
-  const originalTestFiles=createOriginalTestFiles({repository,project:projectWorkspaceFile,decode:decodePersistedSourceDocument});
-  const validateWorkspaceFile = (source: SourcePackage) => {
+  const importRosterOnlyWorkspaceFile = async (source:SourcePackage,scope:{tenantKey:string;workspaceKey:string}):Promise<ParticipantRosterImportSummary> => {
+    const workspace=await requireWorkspace(repository,scope.tenantKey,scope.workspaceKey);
+    const {documents: rosterDocuments, revision} = await readPhysicalRoster(workspace);
+    if (!rosterDocuments.length) {
+      if (!await repository.replaceOperationalLoginMigrationCandidatesByWorkspace(
+        workspace.tenantId, workspace.workspaceId, [], [], revision
+      )) throw physicalRosterConflict();
+      return {sourceFileNames: [], importedCount: 0, updatedCount: 0, operationalLoginCandidateCount: 0};
+    }
+    const imported = await importParticipantRosterDocumentsForWorkspace({...scope, sourcePackageId: source.sourcePackageId,
+      rosterDocuments, physicalRoster: {revision}});
+    return{sourceFileNames:rosterDocuments.map(row=>row.sourceFileName),importedCount:imported.importedCount,updatedCount:imported.updatedCount,
+      operationalLoginCandidateCount:imported.operationalLoginCandidates.length};
+  };
+  const validateWorkspaceFile = (source: SourcePackage, context = xmlValidationContext) => {
     const decoded = decodePersistedSourceDocument(source);
     if (source.sourceDocument === null || !decoded) throw new FirstSliceError(400,
       'workspace_file_document_invalid', 'A workspace file requires actual source bytes.');
     const file = projectWorkspaceFile(source);
+    if (/\.itcr\.zip$/i.test(source.fileName)) originalResourcePackages.validate(source);
+    if(file.fileType==='Resource'&&/\.html$/i.test(file.fileName)){
+      const metadata=buildWorkspaceFileCatalog([file]).items[0]!;
+      if(metadata.validationDiagnostics?.some(row=>row.severity==='error'))throw new FirstSliceError(400,'workspace_file_validation_failed','The file did not pass Testcenter metadata validation.',{diagnostics:metadata.validationDiagnostics});
+    }
     if (/\.xml$/i.test(source.fileName)) {
       const diagnostics = [
         ...(/^data:/i.test(source.sourceDocument) ? validateXmlEncoding(decoded.bytes,file.sourceText ?? '',source.fileName,decoded.mediaType) : []),
-        ...validateTestcenterXmlSourceDocument(file.sourceText ?? '',source.fileName,xmlValidationContext)
+        ...validateTestcenterXmlSourceDocument(file.sourceText ?? '',source.fileName,context)
       ];
       if (diagnostics.some(value=>value.severity==='error') || file.fileType==='Resource' || file.fileType==='Package') {
         throw new FirstSliceError(400,'workspace_file_validation_failed',
@@ -27390,22 +28196,181 @@ export const createFirstSliceServices = (
     if (duplicate) throw new FirstSliceError(409,'workspace_file_identifier_duplicate',
       'A current file of the same type already uses this identifier.',{conflictingSourcePackageId:duplicate.sourcePackageId});
   };
+  const workspaceArchives=createOriginalWorkspaceArchives({decode:decodePersistedSourceDocument,
+    entries:readZipEntries,read:readWorkspaceZipEntry,
+    safe:isSafeRelativeArchivePath,normalize:normalizeZipEntryPath});
+  type WorkspaceUploadScope = {tenantKey:string; workspaceKey:string};
+  type WorkspaceUploadMember = {entryName:string; fileName:string; bytes:Uint8Array; archiveOrigin?:WorkspaceArchiveOrigin};
+  type WorkspaceUploadOptions = {archiveOrigin?:WorkspaceArchiveOrigin; authority?:OriginalWorkspaceWriteAuthority; deferAvailability?:boolean; includeXmlSyntaxDetails?:boolean};
+  const encodedWorkspaceDocument = (bytes:Uint8Array, mediaType:string) =>
+    'data:'+mediaType+';base64,'+Buffer.from(bytes.buffer,bytes.byteOffset,bytes.byteLength).toString('base64');
+  const archiveInput = (workspace:Workspace,fileName:string,mediaType:string,sourceDocument:string):SourcePackage => ({
+    sourcePackageId:'unpersisted-archive-input',tenantId:workspace.tenantId,workspaceId:workspace.workspaceId,
+    fileName,mediaType,sourceDocument,contentStructure:null,status:'uploaded',uploadedAt:now()
+  });
+  const readWorkspaceArchiveMembers = (archive:SourcePackage,reportPrefix='') => {
+    const members=workspaceArchives.read(archive);
+    const sha256=createHash('sha256').update(decodePersistedSourceDocument(archive)!.bytes).digest('hex');
+    return {sha256,members:members.map(member=>({
+      entryName:reportPrefix+member.entryName, fileName:member.entryName.split('/').at(-1)!, bytes:member.bytes,
+      archiveOrigin:{archiveFileName:archive.fileName,archiveSha256:sha256,archiveEntryName:member.entryName,
+        ...(member.modifiedAt?{archiveEntryModifiedAt:member.modifiedAt}:{})}
+    }))};
+  };
+  const isWorkspaceArchive = (fileName:string) => /\.zip$/i.test(fileName)&&!/\.itcr\.zip$/i.test(fileName);
+  const workspaceUploadOrder: WorkspaceFileType[]=['Resource','Unit','Booklet','Testtakers','SysCheck'];
+  const uploadWorkspaceMembers = async (workspace:Workspace,scope:WorkspaceUploadScope,members:WorkspaceUploadMember[],
+      authority?:OriginalWorkspaceWriteAuthority):Promise<WorkspaceArchiveUploadReport['entries']> => {
+    const entries:WorkspaceArchiveUploadReport['entries']=[];
+    const candidates=members.map((member,index)=>{
+      const {fileName}=member,mediaType=originalResourceMediaType(fileName);
+      const probe=archiveInput(workspace,member.archiveOrigin&&isWorkspaceArchive(fileName)?'Resource/'+fileName:fileName,
+        mediaType,encodedWorkspaceDocument(member.bytes,mediaType));
+      probe.sourcePackageId='unpersisted-member-'+index;
+      const projected=projectWorkspaceFile(probe);
+      const {identifier}=workspaceFileReplacementIdentity(projected);
+      const typeOrder=workspaceUploadOrder.indexOf(projected.fileType);
+      const unrecognizedXml=typeOrder===0&&/\.xml$/i.test(fileName);
+      const order=typeOrder<0||unrecognizedXml?workspaceUploadOrder.length:typeOrder;
+      return{...member,index,mediaType,sourceDocument:probe.sourceDocument!,order,projected,identifier};
+    }).sort((a,b)=>a.order-b.order||a.index-b.index);
+    // Original validates Resource+Unit as a category before Booklet and roster.
+    // Its upload-time unused warnings describe that cache, not the final graph.
+    const hasUnitUpload=candidates.some(member=>member.order===1);
+    const [initialSources,initialEvents]=await Promise.all([repository.listSourcePackagesByWorkspace(workspace.tenantId,workspace.workspaceId),repository.listWorkspaceActivityEventsByWorkspace(workspace.tenantId,workspace.workspaceId)]);
+    const categoryInputs=selectCurrentWorkspaceFiles(initialSources,initialEvents).filter(value=>value.status!=='rejected').map(projectWorkspaceFile)
+      .filter(value=>value.fileType==='Resource'||hasUnitUpload&&value.fileType==='Unit');
+    const categoryByName=new Map(categoryInputs.map(file=>[file.fileType+'/'+file.fileName.split('/').at(-1),file]));
+    for(const member of candidates.filter(value=>value.order<=1))categoryByName.set(member.projected.fileType+'/'+member.fileName,member.projected);
+    const categoryCatalog=buildWorkspaceFileCatalog([...categoryByName.values()]),categoryFiles=new Map(categoryCatalog.items.map(file=>[file.sourcePackageId,file]));
+    const usedResourceIds=new Set<string>();
+    if(hasUnitUpload)for(const file of categoryCatalog.items.filter(value=>value.fileType==='Unit'))for(const relation of file.dependencies){
+      const target=categoryFiles.get(relation.sourcePackageId);if(target?.fileType==='Resource')usedResourceIds.add((relation.relationship==='usesPlayer'?target.fileName.split('/').at(-1)!:target.metadata.identifier).replace(/[a-z]/g,letter=>letter.toUpperCase()));
+    }
+    // A Unit replaces the primary cache entry only when its ID and basename
+    // match. Unit members keep their archive order.
+    const cachedUnitsById=new Map<string,{fileName:string;index?:number}>();
+    for(const file of categoryInputs){
+      if(file.fileType!=='Unit')continue;
+      const {identifier}=workspaceFileReplacementIdentity(file);
+      if(!cachedUnitsById.has(identifier))cachedUnitsById.set(identifier,{fileName:file.fileName.split(/[\\/]/).at(-1)!});
+    }
+    const supersededUnitMembers=new Set<number>();
+    for(const member of candidates){
+      if(member.projected.fileType!=='Unit')continue;
+      const cached=cachedUnitsById.get(member.identifier);
+      if(cached&&cached.fileName!==member.fileName)continue;
+      if(cached?.index!==undefined)supersededUnitMembers.add(cached.index);
+      cachedUnitsById.set(member.identifier,member);
+    }
+    const finalResourceCandidate=new Map(candidates.filter(member=>member.order===0).map(member=>[member.identifier,member]));
+    for(const member of candidates){
+      const unused=(member.order===1&&!supersededUnitMembers.has(member.index))||member.order===2||
+        (member.order===0&&finalResourceCandidate.get(member.identifier)===member&&!usedResourceIds.has(member.identifier));
+      const readValidationReport=()=>readWorkspaceFileReport(member.projected,{unused,...(/\.itcr\.zip$/i.test(member.fileName)?{archiveEntries:readZipEntries(Buffer.from(member.bytes.buffer,member.bytes.byteOffset,member.bytes.byteLength),10_000)?.length}:{})});
+      try{
+        const result=await uploadPhysicalWorkspaceFile({...scope,fileName:member.fileName,mediaType:member.mediaType,sourceDocument:member.sourceDocument},
+          {archiveOrigin:member.archiveOrigin, authority, deferAvailability:true, includeXmlSyntaxDetails:true});
+        const validationReport=readValidationReport();
+        const failed=result.importJob?.status==='failed';
+        const messages=result.importJob?.diagnostics.filter(d=>d.severity==='error').map(d=>d.message)??[];
+        const status=failed?'rejected':result.replacedSourcePackageId?'replaced':'imported';
+        if(failed)for(const message of messages.length?messages:['Import fehlgeschlagen.']){
+          appendWorkspaceFileReport(validationReport,'error',message);
+        }
+        if(status==='replaced')appendWorkspaceFileReport(validationReport,'warning',workspaceFileOverwriteWarning(member.fileName));
+        entries.push({entryName:member.entryName,fileName:member.fileName,status,validationReport,sourcePackageId:result.sourcePackage.sourcePackageId,
+          message:failed?messages.join('\n')||'Import fehlgeschlagen.':status==='replaced'?'Datei aktualisiert.':'Datei hochgeladen.',...(failed?{errorCode:'workspace_archive_member_import_failed'}:{})});
+      }catch(error){
+        // Validation failures belong to this member. Infrastructure, scope and
+        // optimistic-concurrency failures remain request failures.
+        if(!(error instanceof FirstSliceError)||![400,409,413,422].includes(error.statusCode)||
+          ['workspace_file_upload_conflict','workspace_file_roster_conflict','source_package_replacement_conflict','workspace_file_replacement_conflict','original_workspace_file_mutation_blocked'].includes(error.errorCode))throw error;
+        const malformedXml=error.errorCode==='workspace_file_validation_failed'
+          && (error.details as {diagnostics?:ImportJobDiagnostic[]}|undefined)?.diagnostics?.some(
+            diagnostic=>diagnostic.code==='source_document_xml_malformed');
+        const validationReport=malformedXml?{}:readValidationReport();
+        const diagnostics=workspaceFileReportErrors(member.projected,error);
+        if(error.errorCode==='workspace_file_identifier_duplicate'){
+          const id=error.details&&typeof error.details==='object'&&'conflictingSourcePackageId'in error.details?error.details.conflictingSourcePackageId:null;
+          const duplicate=typeof id==='string'?await repository.getSourcePackageById(id):null;
+          if(duplicate)diagnostics.splice(0,diagnostics.length,`Duplicate ${member.projected.fileType}-Id: \`${member.identifier}\` (${duplicate.fileName.split('/').at(-1)})`);
+        }
+        for(const message of diagnostics)appendWorkspaceFileReport(validationReport,'error',message);
+        entries.push({entryName:member.entryName,fileName:member.fileName,status:'rejected',validationReport,sourcePackageId:null,message:diagnostics.join('\n')||error.message,errorCode:error.errorCode});
+      }
+    }
+    return entries;
+  };
+
   const uploadWorkspaceFile = async (input: Parameters<ContentIntakePort['uploadWorkspaceFile']>[0]): Promise<UploadWorkspaceFileResult> => {
+    if(typeof input.fileName!=='string'||!isWorkspaceArchive(input.fileName))return uploadPhysicalWorkspaceFile(input);
+    const workspace=await requireWorkspace(repository,input.tenantKey,input.workspaceKey);
+    assertWorkspaceUploadName(input.fileName);
+    if(typeof input.sourceDocument!=='string')throw new FirstSliceError(400,'workspace_file_document_invalid','A workspace file requires a string or encoded bytes.');
+    const mediaType=normalizeSourcePackageText(input.mediaType,'mediaType','source_package_media_type_required');
+    const {sha256,members}=readWorkspaceArchiveMembers(archiveInput(workspace,input.fileName,mediaType,input.sourceDocument));
+    const entries=await uploadWorkspaceMembers(workspace,input,members);
+    const report:WorkspaceArchiveUploadReport={fileName:input.fileName,sha256,
+      importedCount:entries.filter(entry=>entry.status==='imported').length,
+      replacedCount:entries.filter(entry=>entry.status==='replaced').length,
+      rejectedCount:entries.filter(entry=>entry.status==='rejected').length,entries};
+    return{sourcePackage:null,replacedSourcePackageId:null,importJob:null,stagedContentRelease:null,archiveReport:report,
+      ...((report.importedCount+report.replacedCount)>0?{workspaceAvailability:await workspaceFiles.ensureAvailable(workspace)}:{})};
+  };
+
+  const uploadOriginalWorkspaceFiles = async (input:Parameters<ContentIntakePort['uploadOriginalWorkspaceFiles']>[0]) => {
+    const scope={tenantKey:input.tenantKey,workspaceKey:input.workspaceKey};
+    const workspace=await requireWorkspace(repository,scope.tenantKey,scope.workspaceKey);
+    const members:WorkspaceUploadMember[]=[];
+    let expandedBytes=0;
+    // Source stages each top-level filename once. A later part with the same
+    // name supplies the bytes. Every archive is validated before intake starts.
+    const files=new Map(input.files.map(file=>[file.fileName,file]));
+    for(const {fileName,bytes} of files.values()){
+      if(!isWorkspaceArchive(fileName)){
+        members.push({entryName:fileName,fileName,bytes});
+        continue;
+      }
+      assertWorkspaceUploadName(fileName);
+      const mediaType=originalResourceMediaType(fileName);
+      const archive=archiveInput(workspace,fileName,mediaType,encodedWorkspaceDocument(bytes,mediaType));
+      const {members:expanded}=readWorkspaceArchiveMembers(archive,fileName+'_Extract/');
+      for(const member of expanded)expandedBytes+=member.bytes.byteLength;
+      if(expandedBytes>50*1024*1024||members.length+expanded.length>10_000){
+        throw new FirstSliceError(413,'workspace_archive_too_large','The ZIP archives exceed the workspace upload expansion limit.');
+      }
+      members.push(...expanded);
+    }
+    const entries=await uploadWorkspaceMembers(workspace,scope,members,input.authority);
+    const availability=entries.some(entry=>entry.status!=='rejected')?await workspaceFiles.ensureAvailable(workspace):null;
+    const report=Object.fromEntries(entries.map(entry=>{
+      const validation=entry.validationReport??{};
+      return [entry.entryName,Object.keys(validation).length?validation:[] as []];
+    }));
+    const publicationFailed=availability?.status==='failed'||availability?.status==='conflict';
+    if(publicationFailed){
+      const summary=report.Upload;
+      const validation=summary&&!Array.isArray(summary)?summary:{};
+      appendWorkspaceFileReport(validation,'error',availability.status==='failed'
+        ?'Dateien gespeichert. Die Bereitstellung für Teilnehmende ist fehlgeschlagen.'
+        :'Dateien gespeichert. Gleichzeitige Änderungen haben die Bereitstellung verhindert.');
+      report.Upload=validation;
+    }
+    return{report:entries.length?report:[] as [],containsErrors:publicationFailed||entries.some(entry=>entry.status==='rejected')};
+  };
+  const uploadPhysicalWorkspaceFile = async (input: Parameters<ContentIntakePort['uploadWorkspaceFile']>[0], options:WorkspaceUploadOptions={}): Promise<SingleWorkspaceFileUploadResult> => {
+    const {archiveOrigin,authority,deferAvailability,includeXmlSyntaxDetails}=options;
     const workspace = await requireWorkspace(repository,input.tenantKey,input.workspaceKey);
-    if (typeof input.fileName!=='string' || !input.fileName.trim() || /[\\/\x00-\x1f\x7f]/.test(input.fileName) ||
-        input.fileName==='.' || input.fileName==='..') throw new FirstSliceError(400,
-      'workspace_file_name_invalid','A workspace file requires a basename without paths or control characters.');
-    // Keep authored whitespace; Source limits the basename to 120 UTF-8 bytes.
-    if (Buffer.byteLength(input.fileName,'utf8')>ORIGINAL_SOURCE_PACKAGE_FILE_NAME_MAX_BYTES) throw new FirstSliceError(400,
-      'source_package_file_name_too_long','Source package file names must not exceed 120 UTF-8 bytes.');
+    assertWorkspaceUploadName(input.fileName);
     if (typeof input.sourceDocument!=='string') throw new FirstSliceError(400,
       'workspace_file_document_invalid','A workspace file requires a string or encoded bytes.');
     const sourcePackage: SourcePackage = {sourcePackageId:idGenerator(),tenantId:workspace.tenantId,workspaceId:workspace.workspaceId,
       fileName:input.fileName,mediaType:normalizeSourcePackageText(input.mediaType,'mediaType','source_package_media_type_required'),
       sourceDocument:input.sourceDocument,contentStructure:null,status:'uploaded',uploadedAt:now()};
-    const file = validateWorkspaceFile(sourcePackage);
-    if (file.fileType==='Package' || /\.zip$/i.test(input.fileName)) throw new FirstSliceError(400,
-      'workspace_file_container_upload_unsupported','This loose-file endpoint does not yet materialize ZIP archive members.');
+    if(archiveOrigin&&/\.zip$/i.test(input.fileName)&&!/\.itcr\.zip$/i.test(input.fileName))sourcePackage.fileName='Resource/'+input.fileName;
+    const file = validateWorkspaceFile(sourcePackage,includeXmlSyntaxDetails
+      ? {...xmlValidationContext,includeSyntaxDetails:true} : xmlValidationContext);
     // Type folders let a Unit and Booklet share their original basename.
     sourcePackage.fileName = file.fileType+'/'+input.fileName;
     if (/\.xml$/i.test(input.fileName)) sourcePackage.mediaType='application/xml';
@@ -27418,36 +28383,41 @@ export const createFirstSliceServices = (
       value.fileName.split(/[\\/]/).at(-1)===input.fileName);
     if (sameName) {
       const result = await replaceSourcePackageInternal({...input,sourcePackageId:sameName.sourcePackageId},true,
-        createWorkspaceSourcePackageReferenceRevision({sourcePackages:[sameName],activityEvents:[]}));
+        createWorkspaceSourcePackageReferenceRevision({sourcePackages:[sameName],activityEvents:[]}),options);
       return {sourcePackage:result.replacementSourcePackage,replacedSourcePackageId:sameName.sourcePackageId,
         importJob:result.importJob,stagedContentRelease:result.stagedContentRelease,workspaceAvailability:result.workspaceAvailability,
         ...(result.participantRosterImport ? {participantRosterImport:result.participantRosterImport} : {})};
     }
     assertWorkspaceFileIdentity(sourcePackage,sourcePackages,activityEvents);
     assertWorkspaceFileDependencies(sourcePackage,sourcePackages,activityEvents);
-    if (file.fileType==='Testtakers') await assertTenantTesttakersIdentitiesAvailable({workspace,sourcePackage});
-    const independent = file.fileType==='Unit' || file.fileType==='Resource';
+    if (file.fileType==='Testtakers') await assertTenantTesttakersIdentitiesAvailable({
+      workspace,sourcePackage,exactOriginalGroupIds:authority!==undefined
+    });
+    const rosterOnly=isRosterOnlyWorkspaceFile(sourcePackage);
+    const independent = file.fileType==='Unit' || file.fileType==='Resource' || rosterOnly;
     sourcePackage.status='accepted';
     const createdActivityEvent: WorkspaceActivityEvent = {activityEventId:idGenerator(),tenantId:workspace.tenantId,
       workspaceId:workspace.workspaceId,eventType:'source_package_created',actorId:null,subjectType:'source_package',
       subjectId:sourcePackage.sourcePackageId,occurredAt:now(),summary:`Workspace file '${input.fileName}' uploaded.`,
-      details:{fileName:sourcePackage.fileName,mediaType:sourcePackage.mediaType,intakeMode:'workspace_file'}};
-    if (!await repository.reserveWorkspaceFileUpload({sourcePackage,createdActivityEvent,
+      details:{fileName:sourcePackage.fileName,mediaType:sourcePackage.mediaType,intakeMode:'workspace_file',...(archiveOrigin??{})}};
+    if (!await repository.reserveWorkspaceFileUpload({sourcePackage,createdActivityEvent,authority,
       expectedWorkspaceSourcePackageReferenceRevision:createWorkspaceSourcePackageReferenceRevision({sourcePackages,activityEvents})})) {
       throw new FirstSliceError(409,'workspace_file_upload_conflict','Workspace files changed during upload. Refresh and retry.');
     }
-    if (independent) return {sourcePackage,replacedSourcePackageId:null,importJob:null,stagedContentRelease:null, workspaceAvailability:await workspaceFiles.ensureAvailable(workspace)};
+    const rosterImport=rosterOnly?await importRosterOnlyWorkspaceFile(sourcePackage,input):null;
+    if (independent) return {sourcePackage,replacedSourcePackageId:null,importJob:null,stagedContentRelease:null,...(rosterImport?{participantRosterImport:rosterImport}:{}), ...(deferAvailability?{}:{workspaceAvailability:await workspaceFiles.ensureAvailable(workspace)})};
     const result = await createImportJobWithRelease({tenantKey:input.tenantKey,workspaceKey:input.workspaceKey,
       sourcePackageId:sourcePackage.sourcePackageId},{currentWorkspaceFilesOnly:true});
     return {...result,sourcePackage:(await repository.getSourcePackageById(sourcePackage.sourcePackageId)) ?? sourcePackage,
-      replacedSourcePackageId:null, workspaceAvailability:await workspaceFiles.ensureAvailable(workspace)};
+      replacedSourcePackageId:null,...(deferAvailability?{}:{workspaceAvailability:await workspaceFiles.ensureAvailable(workspace)})};
   };
 
-  function replaceSourcePackageInternal(input: Parameters<ContentIntakePort['replaceSourcePackage']>[0], workspaceFile: true, expectedSourceRevision?: string): Promise<ReplaceWorkspaceFileResult>;
+  function replaceSourcePackageInternal(input: Parameters<ContentIntakePort['replaceSourcePackage']>[0], workspaceFile: true, expectedSourceRevision?: string, options?:WorkspaceUploadOptions): Promise<ReplaceWorkspaceFileResult>;
   function replaceSourcePackageInternal(input: Parameters<ContentIntakePort['replaceSourcePackage']>[0], workspaceFile?: false): ReturnType<ContentIntakePort['replaceSourcePackage']>;
   async function replaceSourcePackageInternal(
-    input: Parameters<ContentIntakePort['replaceSourcePackage']>[0], workspaceFile = false, expectedSourceRevision?: string
+    input: Parameters<ContentIntakePort['replaceSourcePackage']>[0], workspaceFile = false, expectedSourceRevision?: string, options:WorkspaceUploadOptions={}
   ): Promise<ReplaceWorkspaceFileResult> {
+    const {archiveOrigin,authority,deferAvailability}=options;
     const workspace = await requireWorkspace(
       repository,
       input.tenantKey,
@@ -27511,7 +28481,7 @@ export const createFirstSliceServices = (
         `Source package '${replacedSourcePackage.fileName}' already has a replacement. Replace the latest version to preserve a linear history.`
       );
     }
-    let independentWorkspaceFile = false;
+    let independentWorkspaceFile = false,rosterOnlyWorkspaceFile=false;
     if (workspaceFile) {
       if (replacementSourcePackage.sourceDocument === null) throw new FirstSliceError(400,
         'workspace_file_document_required', 'A workspace file replacement requires an actual source document or encoded bytes.');
@@ -27527,8 +28497,8 @@ export const createFirstSliceServices = (
       if (/\.xml$/i.test(replacementSourcePackage.fileName)) replacementSourcePackage.mediaType='application/xml';
       const conflict = workspaceFileReplacementConflict(oldFile, newFile);
       if (conflict) throw new FirstSliceError(409, conflict.code, conflict.message);
-      independentWorkspaceFile = newFile.fileType === 'Unit' ||
-        (newFile.fileType === 'Resource' && !/\.zip$/i.test(replacementSourcePackage.fileName));
+      rosterOnlyWorkspaceFile=isRosterOnlyWorkspaceFile(replacementSourcePackage);
+      independentWorkspaceFile = newFile.fileType === 'Unit' || newFile.fileType === 'Resource' || rosterOnlyWorkspaceFile;
       if (newFile.fileType==='Unit') assertWorkspaceFileDependencies(replacementSourcePackage,sourcePackages,activityEvents,
         replacedSourcePackage.sourcePackageId);
       // A valid loose file is accepted in the same reservation as its lineage.
@@ -27544,7 +28514,7 @@ export const createFirstSliceServices = (
     });
     if (!workspaceFile || projectWorkspaceFile(replacementSourcePackage).fileType==='Testtakers') {
       await assertTenantTesttakersIdentitiesAvailable({workspace,sourcePackage:replacementSourcePackage,
-        excludedSourcePackageIds:[replacedSourcePackage.sourcePackageId]});
+        excludedSourcePackageIds:[replacedSourcePackage.sourcePackageId],exactOriginalGroupIds:workspaceFile&&authority!==undefined});
     }
     const replacementActivityEvent: WorkspaceActivityEvent = {
       activityEventId: idGenerator(),
@@ -27559,7 +28529,7 @@ export const createFirstSliceServices = (
         ? `Workspace file '${replacedSourcePackage.fileName}' replaced by '${replacementSourcePackage.fileName}'.`
         : `Source package '${replacedSourcePackage.fileName}' replacement reserved for '${replacementSourcePackage.fileName}'.`,
       details: {
-        ...(workspaceFile ? {replacementMode:'workspace_file'} : {}),
+        ...(workspaceFile ? {replacementMode:'workspace_file'} : {}),...(archiveOrigin??{}),
         replacedSourcePackageId: replacedSourcePackage.sourcePackageId,
         replacementSourcePackageId:
           replacementSourcePackage.sourcePackageId,
@@ -27570,7 +28540,7 @@ export const createFirstSliceServices = (
     const reserved = await repository.reserveSourcePackageReplacement({
       replacedSourcePackageId: replacedSourcePackage.sourcePackageId,
       replacementSourcePackage,
-      replacementActivityEvent,
+      replacementActivityEvent,authority,
       expectedWorkspaceSourcePackageReferenceRevision:
         createWorkspaceSourcePackageReferenceRevision({
           sourcePackages,
@@ -27584,8 +28554,9 @@ export const createFirstSliceServices = (
         "Source package lineage changed while the replacement was being prepared. Refresh the source packages and retry against the latest version."
       );
     }
+    const rosterImport=rosterOnlyWorkspaceFile?await importRosterOnlyWorkspaceFile(replacementSourcePackage,input):null;
     if (independentWorkspaceFile) return {replacedSourcePackage, replacementSourcePackage,
-      importJob:null, stagedContentRelease:null,workspaceAvailability:await workspaceFiles.ensureAvailable(workspace)};
+      importJob:null, stagedContentRelease:null,...(rosterImport?{participantRosterImport:rosterImport}:{}),...(deferAvailability?{}:{workspaceAvailability:await workspaceFiles.ensureAvailable(workspace)})};
     const result = await createImportJobWithRelease({
       tenantKey: input.tenantKey,
       workspaceKey: input.workspaceKey,
@@ -27600,7 +28571,7 @@ export const createFirstSliceServices = (
       ...replacementActivityEvent,
       summary: `Source package '${replacedSourcePackage.fileName}' replaced by '${persistedReplacement.fileName}'.`,
       details: {
-        ...(workspaceFile ? {replacementMode:'workspace_file'} : {}),
+        ...(workspaceFile ? {replacementMode:'workspace_file'} : {}),...(archiveOrigin??{}),
         replacedSourcePackageId: replacedSourcePackage.sourcePackageId,
         replacementSourcePackageId: persistedReplacement.sourcePackageId,
         importJobId: result.importJob.importJobId,
@@ -27611,7 +28582,7 @@ export const createFirstSliceServices = (
     return {
       replacedSourcePackage,
       replacementSourcePackage: persistedReplacement,
-      ...(workspaceFile ? {workspaceAvailability:await workspaceFiles.ensureAvailable(workspace)} : {}),
+      ...(workspaceFile && !deferAvailability ? {workspaceAvailability:await workspaceFiles.ensureAvailable(workspace)} : {}),
       importJob: result.importJob,
       stagedContentRelease: result.stagedContentRelease,
       ...(result.participantRosterImport
@@ -27621,7 +28592,10 @@ export const createFirstSliceServices = (
   };
 
   const authenticateParticipantCredentials = async (
-    workspace: Workspace, rosterEntry: Pick<ParticipantRosterEntry,'loginKey'|'groupKey'|'groupLabel'|'passwordRequired'|'validFrom'|'validTo'|'originalLoginIdentity'> | null, loginKey: string,
+    workspace: Workspace,
+    rosterEntry: (Pick<ParticipantRosterEntry, 'loginKey' | 'groupKey' | 'groupLabel' | 'passwordRequired' | 'validFrom' | 'validTo' | 'originalLoginIdentity'> &
+      Partial<Pick<OriginalOperationalDefinition, 'originalOperationalMode'>>) | null,
+    loginKey: string,
     input: {password?: string; groupKey?: string}, nativeFirstFactor = false, nativeCredential?: {passwordHash:string|null}
   ) => {
     const signInTimestamp = now();
@@ -27675,10 +28649,12 @@ export const createFirstSliceServices = (
         workspace.workspaceId,
         loginKey
       ) : nativeCredential.passwordHash;
+      // Original Mode::requiresPassword exempts only the imported Systemcheck role.
+      const passwordlessSystemcheck = nativeCredential?.passwordHash === null && rosterEntry?.originalOperationalMode === 'sys-check-login';
       if (
         typeof input.password !== "string" ||
         (passwordHash ? !verifyPassword(input.password, passwordHash) :
-          !(nativeFirstFactor && !requireLoginPassword && !rosterEntry?.passwordRequired && input.password === ""))
+          !(nativeFirstFactor && (!requireLoginPassword || passwordlessSystemcheck) && !rosterEntry?.passwordRequired && input.password === ""))
       ) {
         const failedAt = now();
         await repository.recordParticipantLoginFailure({
@@ -27753,7 +28729,9 @@ export const createFirstSliceServices = (
       );
     }
 
-    if ((await repository.listOriginalOperationalLoginsByWorkspace(workspace.tenantId,workspace.workspaceId)).some(login=>login.loginKey===loginKey)) {
+    // An unqualified operational import is not permission to reuse an older
+    // ordinary roster entry through the canonical sign-in either.
+    if ((await repository.listOperationalLoginMigrationCandidatesByWorkspace(workspace.tenantId,workspace.workspaceId)).some(login=>login.loginKey===loginKey)) {
       throw new FirstSliceError(403,'participant_operational_identity_forbidden','An operational native identity cannot sign in as a canonical participant.');
     }
     const activeRelease = nativePrincipal ? null : await getActiveWorkspaceRelease(
@@ -27952,8 +28930,14 @@ export const createFirstSliceServices = (
     invalidAccess: () => new FirstSliceError(401, 'participant_session_invalid', 'Participant access is invalid or has expired.'),
     now, allowLegacySessionIds: true
   });
-  const operationalDefinition = (scope:{tenantId:string;workspaceId:string},loginKey:string) =>
-    findOriginalOperationalDefinition(repository,scope,loginKey,value=>normalizeParticipantAccessBoundary(value,participantAccessTimeZone));
+  const operationalDefinition = async (scope:{tenantId:string;workspaceId:string},loginKey:string) => {
+    const [sourcePackages,activityEvents]=await Promise.all([repository.listSourcePackagesByWorkspace(scope.tenantId,scope.workspaceId),repository.listWorkspaceActivityEventsByWorkspace(scope.tenantId,scope.workspaceId)]);
+    const physical=readOriginalPhysicalLoginMode({sourcePackages,activityEvents},loginKey,projectWorkspaceFile);
+    if(physical.managed&&physical.mode===null)throw new FirstSliceError(410,'original_login_gone','The Original login is no longer available.');
+    const operational=await findOriginalOperationalDefinition(repository,scope,loginKey,value=>normalizeParticipantAccessBoundary(value,participantAccessTimeZone));
+    if(physical.managed&&(operational?physical.mode!==operational.definition.originalOperationalMode:['monitor-group','monitor-study','sys-check-login'].includes(physical.mode!)))throw new FirstSliceError(410,'original_login_gone','The Original login mode is no longer available.');
+    return operational;
+  };
   const activeNativeWorkspace = async (scope:{tenantId:string;workspaceId:string}) => {
     const tenant=(await repository.listTenants()).find(row=>row.tenantId===scope.tenantId&&row.status==='active');
     return tenant?(await repository.listWorkspacesByTenantId(tenant.tenantId)).find(row=>row.workspaceId===scope.workspaceId&&row.status==='active'):undefined;
@@ -27982,7 +28966,7 @@ export const createFirstSliceServices = (
     const timestamp=now(),entry=principal.rosterEntry;
     const candidate:ParticipantSession={participantSessionId:idGenerator(),tenantId:principal.workspace.tenantId,workspaceId:principal.workspace.workspaceId,
       contentReleaseId:null,loginKey:entry.loginKey,groupKey:principal.binding.groupKey,originalLoginKey:entry.loginKey,
-      originalNameSuffix:'',originalOperationalMode:entry.originalOperationalMode,participantCode:'',status:'signed_in',createdAt:timestamp,
+      originalNameSuffix:createOriginalPersonNameSuffix('',entry.originalOperationalMode==='sys-check-login'),originalOperationalMode:entry.originalOperationalMode,participantCode:'',status:'signed_in',createdAt:timestamp,
       validUntil:resolveParticipantSessionValidUntil(entry,timestamp)};
     assertParticipantAccessWindow(entry,timestamp,candidate.validUntil);
     const result=await repository.resolveOriginalParticipantSession(candidate,person=>assertParticipantAccessWindow(entry,timestamp,person.validUntil));
@@ -27995,7 +28979,27 @@ export const createFirstSliceServices = (
     if(!booklet)throw new FirstSliceError(404,'original_booklet_unavailable','No Booklet with id `'+fileId+'` found on workspace `'+person.workspaceId+'`!');
     const release=await requireParticipantContentRelease(person);return{booklet,contentReleaseId:release.contentReleaseId};
   };
-  const materializeOriginalMonitor=async(actor:ParticipantSession)=>{
+  const originalMonitorGroupClaims = (entry: OriginalOperationalDefinition, members: readonly OriginalMonitorLogin[]) => {
+    if (entry.originalOperationalMode === 'sys-check-login') return [];
+    const groups = entry.originalOperationalMode === 'monitor-group' ?
+      [{groupKey: entry.groupKey, groupLabel: entry.groupLabel ?? entry.groupKey, validFrom: undefined, validTo: undefined}] :
+      members.map(member => ({groupKey: member.groupKey, groupLabel: member.groupLabel ?? '', validFrom: member.validFrom, validTo: member.validTo}))
+        .sort((a, b) => compareOriginalParticipantGroupKeys(a.groupLabel, b.groupLabel));
+    const current = new Map(groups.map(group => [group.groupKey, group]));
+    const toWholeSeconds = (timestamp: string) => Math.floor(Date.parse(timestamp) / 1000) * 1000;
+    const clock = toWholeSeconds(now());
+    const profiles = entry.originalMonitorProfiles?.map(profile => ({profileId: profile.id, label: profile.label})) ?? entry.monitorProfiles;
+    return [...current.values()].flatMap(group => {
+      const from = normalizeParticipantAccessBoundary(group.validFrom, participantAccessTimeZone);
+      const to = normalizeParticipantAccessBoundary(group.validTo, participantAccessTimeZone);
+      const flags: {expired?: number; scheduled?: number} = to && clock > toWholeSeconds(to) ? {expired: toWholeSeconds(to)} :
+        from && clock < toWholeSeconds(from) ? {scheduled: toWholeSeconds(from)} : {};
+      const base = {id: group.groupKey, type: 'testGroupMonitor' as const, label: group.groupLabel};
+      return profiles.length ? profiles.map(profile => ({...base, flags: {...flags, profile: profile.profileId, subLabel: profile.label}})) :
+        [{...base, flags: Object.keys(flags).length ? flags : [] as []}];
+    });
+  };
+  const materializeOriginalMonitor = async (actor: ParticipantSession, completeStudyLogin: CompleteOriginalStudyMonitorLogin) => {
     if(actor.originalOperationalMode!=='monitor-group'&&actor.originalOperationalMode!=='monitor-study')return;
     const current=await operationalDefinition(actor,actor.originalLoginKey!);
     const binding=(await repository.listOriginalLoginBindingsByWorkspace(actor.tenantId,actor.workspaceId)).find(row=>row.loginKey===actor.originalLoginKey);
@@ -28003,14 +29007,68 @@ export const createFirstSliceServices = (
       !sameOriginalTestName(current.definition.groupKey,actor.groupKey)||!sameOriginalTestName(binding.groupKey,actor.groupKey)){
       throw new FirstSliceError(409,'original_login_scope_changed','The Original monitor scope changed during authentication.');
     }
+    if (actor.originalOperationalMode === 'monitor-study') {
+      const monitor = {...actor, originalLoginKey: actor.originalLoginKey!, mode: 'monitor-study' as const};
+      for (let attempt = 0; attempt < 4; attempt++) {
+        const snapshot = await repository.readOriginalStudyMonitorMembers(monitor);
+        const eligible = snapshot.filter(member => member.bookletKey !== undefined && originalMonitorable(member) &&
+          !participantExecutionModeDefinitions[member.executionMode!].alwaysNewSession);
+        const assigned = eligible.map(member => ({
+          member, assignments: collectOriginalParticipantAssignments(getOriginalParticipantBookletAssignments(member))
+        }));
+        const files = assigned.length ? await workspaceFiles.read(actor) : undefined;
+        const booklets = files?.compilation?.runtimeSnapshot?.bookletEntries;
+        const committed = await repository.materializeOriginalStudyMonitor(monitor, {
+          snapshot, workspaceFileRevision: files?.revision, now, id: idGenerator,
+          prepareAccess(members, logins, candidates) {
+            const entry = selectOriginalOperationalDefinition({tenantId: actor.tenantId, workspaceId: actor.workspaceId}, monitor.originalLoginKey,
+              value => normalizeParticipantAccessBoundary(value, participantAccessTimeZone), logins, candidates)?.definition;
+            if (entry?.originalOperationalMode !== monitor.mode || !sameOriginalTestName(entry.groupKey, monitor.groupKey)) {
+              throw new FirstSliceError(409, 'original_login_scope_changed', 'The Original monitor scope changed during authentication.');
+            }
+            return completeStudyLogin(entry, originalMonitorGroupClaims(entry, members));
+          },
+          prepare: () => assigned.map(({member, assignments}) => ({
+            member,
+            people: [...assignments].map(([code, tests]) => {
+              const timestamp = now();
+              return {
+                candidate: {
+                  participantSessionId: idGenerator(), tenantId: actor.tenantId, workspaceId: actor.workspaceId,
+                  contentReleaseId: null, loginKey: member.loginKey, originalLoginKey: member.loginKey,
+                  originalNameSuffix: createOriginalPersonNameSuffix(code, false), participantCode: code,
+                  groupKey: member.groupKey, executionMode: member.executionMode, status: 'signed_in',
+                  createdAt: timestamp, validUntil: resolveParticipantSessionValidUntil({
+                    validTo: normalizeParticipantAccessBoundary(member.validTo, participantAccessTimeZone),
+                    validForMinutes: member.validForMinutes
+                  }, timestamp)
+                },
+                tests: tests.map(assignment => {
+                  const name = parseOriginalTestName(assignment.assignmentKey);
+                  const booklet = booklets?.find(entry => sameOriginalTestName(entry.bookletKey, name.fileId));
+                  if (!booklet) throw new FirstSliceError(404, 'original_booklet_unavailable',
+                    'No Booklet with id `'+name.fileId+'` found on workspace `'+actor.workspaceId+'`!');
+                  return {name, booklet};
+                })
+              };
+            })
+          }))
+        });
+        if (committed) return committed;
+      }
+      throw new FirstSliceError(409, 'original_login_scope_changed', 'The Original member scope changed during registration.');
+    }
     // A reimport can retain an older ordinary roster entry for a current
     // operational Login. Never materialize it as a dependent and demote its
     // authenticated monitor person (including a different study monitor).
-    const operationalKeys=new Set((await repository.listOriginalOperationalLoginsByWorkspace(actor.tenantId,actor.workspaceId)).map(login=>login.loginKey));
-    const members=(await repository.listParticipantRosterEntriesByWorkspace(actor.tenantId,actor.workspaceId)).filter(member=>
-      !operationalKeys.has(member.loginKey)&&originalMonitorable(member)&&!participantExecutionModeDefinitions[member.executionMode!].alwaysNewSession&&
-      (actor.originalOperationalMode==='monitor-study'||sameOriginalTestName(member.groupKey,actor.groupKey)));
+    const operationalKeys=new Set((await repository.listOperationalLoginMigrationCandidatesByWorkspace(actor.tenantId,actor.workspaceId)).map(login=>login.loginKey));
+    const members = (await repository.listParticipantRosterEntriesByWorkspace(actor.tenantId,actor.workspaceId))
+      .filter(member => sameOriginalTestName(member.groupKey,actor.groupKey));
     for(const member of members){
+      // Older membership snapshots can prove the group without proving its
+      // assignments. Do not create dependent identities or tests from them.
+      if (member.bookletKey === undefined || operationalKeys.has(member.loginKey) ||
+          !originalMonitorable(member) || participantExecutionModeDefinitions[member.executionMode!].alwaysNewSession) continue;
       let memberBinding=(await repository.listOriginalLoginBindingsByWorkspace(actor.tenantId,actor.workspaceId)).find(row=>row.loginKey===member.loginKey);
       if(!memberBinding){
         const group=await repository.getOrCreateOriginalParticipantGroup({tenantId:actor.tenantId,workspaceId:actor.workspaceId,groupKey:member.groupKey,groupLabel:member.groupLabel??'',createdAt:now()});
@@ -28028,7 +29086,9 @@ export const createFirstSliceServices = (
         const timestamp=now();
         const resolved=await repository.resolveOriginalParticipantSession({participantSessionId:idGenerator(),tenantId:actor.tenantId,workspaceId:actor.workspaceId,contentReleaseId:null,
           loginKey:member.loginKey,originalLoginKey:member.loginKey,originalNameSuffix:createOriginalPersonNameSuffix(code,false),participantCode:code,groupKey:memberBinding.groupKey,
-          executionMode:member.executionMode,status:'signed_in',createdAt:timestamp,validUntil:resolveParticipantSessionValidUntil(member,timestamp)});
+          executionMode:member.executionMode,status:'signed_in',createdAt:timestamp,validUntil:resolveParticipantSessionValidUntil({
+            validTo: normalizeParticipantAccessBoundary(member.validTo, participantAccessTimeZone), validForMinutes: member.validForMinutes
+          },timestamp)});
         if(!resolved||typeof resolved.participantSession.originalNameSuffix!=='string')throw new FirstSliceError(409,'original_person_history_unknown','The Original dependent person identity is unavailable.');
         const person=resolved.participantSession;
         // Source allowExpired=true, forceUpdateToken=false. This conditional
@@ -28052,7 +29112,14 @@ export const createFirstSliceServices = (
         if (tenant.status !== 'active') continue;
         for (const workspace of await repository.listWorkspacesByTenantId(tenant.tenantId)) {
           if (workspace.status !== 'active') continue;
-          const operational = await operationalDefinition(workspace,name);
+          let operational:Awaited<ReturnType<typeof operationalDefinition>>;
+          try{operational=await operationalDefinition(workspace,name);}
+          catch(error){
+            // Unqualified public operational imports are not credentials and
+            // must not resurrect a retained participant row during first factor.
+            if(error instanceof FirstSliceError&&error.errorCode==='original_login_gone')continue;
+            throw error;
+          }
           if(operational){candidates.push({workspace,rosterEntry:operational.definition,nativeCredential:{passwordHash:operational.passwordHash}});continue;}
           const rosterEntry = (await repository.listParticipantRosterEntriesByWorkspace(workspace.tenantId, workspace.workspaceId))
             .find(entry => entry.originalLoginIdentity === true && entry.loginKey === name);
@@ -28084,8 +29151,37 @@ export const createFirstSliceServices = (
     enter: (principal, code) => isOriginalOperationalLogin(principal.rosterEntry) ? enterOperational(principal,code) : signInParticipant({loginKey: principal.rosterEntry.loginKey, participantCode: code}, {...principal,rosterEntry:principal.rosterEntry})
   });
 
-  return {
-    applicationSettings: {
+  const uploadApplicationAsset=async(input:Parameters<ApplicationSettingsPort['uploadApplicationAsset']>[0])=>{
+    const currentSession = await requireActiveAdminSession(
+      repository,
+      input.sessionToken,
+      now()
+    );
+    requireAdminRole(currentSession.roleAssignments, ["platform_admin"]);
+    const normalized = normalizeApplicationAssetInput(input);
+    const timestamp = now();
+    const candidate: ApplicationAsset = {
+      applicationAssetId: `asset:${idGenerator()}`,
+      ...normalized, createdAt: timestamp, updatedAt: timestamp
+    };
+    // Resolve filename identity under the same registry lock as deletion.
+    const { applicationAsset, replaced, originalAsset } = await repository.saveApplicationAsset(candidate, true);
+    await recordAdminAuditEvent({
+      eventType: "application_asset_uploaded",
+      actorAdminUserId: currentSession.adminUser.adminUserId,
+      summary: `Platform admin '${currentSession.adminUser.username}' ${replaced ? "replaced" : "uploaded"} application asset '${applicationAsset.originalName}'.`,
+      details: {
+        applicationAssetId: applicationAsset.applicationAssetId,
+        originalName: applicationAsset.originalName,
+        mediaType: applicationAsset.mediaType,
+        byteLength: applicationAsset.byteLength,
+        replaced
+      }
+    });
+    return {applicationAsset,originalAsset};
+  };
+
+  const applicationSettings:ApplicationSettingsPort = {
       async getApplicationSettings() {
         return (
           (await repository.getApplicationSettings()) ?? {
@@ -28104,7 +29200,7 @@ export const createFirstSliceServices = (
       },
       async getApplicationAsset(input) {
         const applicationAssetId = input.applicationAssetId?.trim();
-        const originalName = input.originalName?.trim();
+        const originalName = input.originalName;
         const applicationAsset = applicationAssetId
           ? await repository.getApplicationAssetById(applicationAssetId)
           : originalName
@@ -28120,33 +29216,7 @@ export const createFirstSliceServices = (
         return applicationAsset;
       },
       async uploadApplicationAsset(input) {
-        const currentSession = await requireActiveAdminSession(
-          repository,
-          input.sessionToken,
-          now()
-        );
-        requireAdminRole(currentSession.roleAssignments, ["platform_admin"]);
-        const normalized = normalizeApplicationAssetInput(input);
-        const timestamp = now();
-        const candidate: ApplicationAsset = {
-          applicationAssetId: `asset:${idGenerator()}`,
-          ...normalized, createdAt: timestamp, updatedAt: timestamp
-        };
-        // Resolve filename identity under the same registry lock as deletion.
-        const { applicationAsset, replaced } = await repository.saveApplicationAsset(candidate, true);
-        await recordAdminAuditEvent({
-          eventType: "application_asset_uploaded",
-          actorAdminUserId: currentSession.adminUser.adminUserId,
-          summary: `Platform admin '${currentSession.adminUser.username}' ${replaced ? "replaced" : "uploaded"} application asset '${applicationAsset.originalName}'.`,
-          details: {
-            applicationAssetId: applicationAsset.applicationAssetId,
-            originalName: applicationAsset.originalName,
-            mediaType: applicationAsset.mediaType,
-            byteLength: applicationAsset.byteLength,
-            replaced
-          }
-        });
-        return applicationAsset;
+        return (await uploadApplicationAsset(input)).applicationAsset;
       },
       async deleteApplicationAsset(input) {
         const currentSession = await requireActiveAdminSession(
@@ -28167,176 +29237,233 @@ export const createFirstSliceServices = (
         if(!applicationAsset)throw new FirstSliceError(404,"application_asset_not_found","The requested application asset was not found.");
         return applicationAsset;
       },
-      updateApplicationSettings: input => updateApplicationSettings(input),
-      patchOriginalApplicationSettings: input => updateApplicationSettings(input,true)
-    },
-    attachments: {
-      async listAttachments(input) {
-        const access = await requireAttachmentAccess({
-          ...input,
-          write: false
-        });
-        const requestedGroupKey = input.groupKey?.trim();
-        if (
-          requestedGroupKey &&
-          access.groupKeys &&
-          !access.groupKeys.includes(requestedGroupKey)
-        ) {
-          throw new FirstSliceError(
-            403,
-            "attachment_group_scope_forbidden",
-            "The requested group is outside the monitor's assigned groups."
-          );
-        }
-        return (await buildWorkspaceAttachments(access.workspace)).filter(
-          attachment =>
-            (!access.groupKeys || access.groupKeys.includes(attachment.groupKey)) &&
-            (!requestedGroupKey || attachment.groupKey === requestedGroupKey)
-        );
-      },
-      async getAttachment(input) {
-        const access = await requireAttachmentAccess({
-          ...input,
-          write: false
-        });
-        return requireScopedAttachment({
-          workspace: access.workspace,
-          groupKeys: access.groupKeys,
-          attachmentId: input.attachmentId
-        });
-      },
-      async uploadAttachmentFile(input) {
-        const access = await requireAttachmentAccess({
-          ...input,
-          write: true
-        });
-        const attachment = await requireScopedAttachment({
-          workspace: access.workspace,
-          groupKeys: access.groupKeys,
-          attachmentId: input.attachmentId
-        });
-        if (attachment.attachmentType !== "capture-image") {
-          throw new FirstSliceError(
-            409,
-            "attachment_capture_type_unsupported",
-            `Attachment type '${attachment.attachmentType || "unspecified"}' is retained for compatibility but does not support image capture.`
-          );
-        }
-        const normalizedFile = normalizeAttachmentFileInput(input);
-        const attachmentFile: AttachmentFile = {
-          attachmentFileId: `image:${idGenerator()}.${normalizedFile.extension}`,
-          attachmentId: attachment.attachmentId,
-          tenantId: access.workspace.tenantId,
-          workspaceId: access.workspace.workspaceId,
-          fileName: normalizedFile.fileName,
-          mediaType: normalizedFile.mediaType,
-          dataBase64: normalizedFile.dataBase64,
-          createdAt: now()
-        };
-        await repository.saveAttachmentFile(attachmentFile);
-        await recordWorkspaceActivity({
-          tenantId: access.workspace.tenantId,
-          workspaceId: access.workspace.workspaceId,
-          eventType: "attachment_file_uploaded",
-          actorId: access.actorAdminUserId,
-          subjectType: "test_run",
-          subjectId: attachment.testRunId,
-          summary: `Uploaded attachment image '${attachmentFile.fileName}' for '${attachment.loginKey}'.`,
-          details: {
-            attachmentId: attachment.attachmentId,
-            attachmentFileId: attachmentFile.attachmentFileId,
-            groupKey: attachment.groupKey,
-            loginKey: attachment.loginKey,
-            bookletKey: attachment.bookletKey,
-            unitKey: attachment.unitKey,
-            variableId: attachment.variableId,
-            mediaType: attachmentFile.mediaType
-          }
-        });
-        return requireScopedAttachment({
-          workspace: access.workspace,
-          groupKeys: access.groupKeys,
-          attachmentId: attachment.attachmentId
-        });
-      },
-      async getAttachmentFile(input) {
-        const access = await requireAttachmentAccess({
-          ...input,
-          write: false
-        });
-        const attachment = await requireScopedAttachment({
-          workspace: access.workspace,
-          groupKeys: access.groupKeys,
-          attachmentId: input.attachmentId
-        });
-        const attachmentFile = await repository.getAttachmentFileById(
-          input.attachmentFileId.trim()
-        );
-        if (
-          !attachmentFile ||
-          attachmentFile.attachmentId !== attachment.attachmentId ||
-          attachmentFile.tenantId !== access.workspace.tenantId ||
-          attachmentFile.workspaceId !== access.workspace.workspaceId
-        ) {
-          throw new FirstSliceError(
-            404,
-            "attachment_file_not_found",
-            "The requested attachment file was not found."
-          );
-        }
-        return attachmentFile;
-      },
-      async deleteAttachmentFile(input) {
-        const access = await requireAttachmentAccess({
-          ...input,
-          write: true
-        });
-        const attachment = await requireScopedAttachment({
-          workspace: access.workspace,
-          groupKeys: access.groupKeys,
-          attachmentId: input.attachmentId
-        });
-        const attachmentFile = await repository.getAttachmentFileById(
-          input.attachmentFileId.trim()
-        );
-        if (
-          !attachmentFile ||
-          attachmentFile.attachmentId !== attachment.attachmentId ||
-          attachmentFile.tenantId !== access.workspace.tenantId ||
-          attachmentFile.workspaceId !== access.workspace.workspaceId
-        ) {
-          throw new FirstSliceError(
-            404,
-            "attachment_file_not_found",
-            "The requested attachment file was not found."
-          );
-        }
-        await repository.deleteAttachmentFile(attachmentFile.attachmentFileId);
-        await recordWorkspaceActivity({
-          tenantId: access.workspace.tenantId,
-          workspaceId: access.workspace.workspaceId,
-          eventType: "attachment_file_deleted",
-          actorId: access.actorAdminUserId,
-          subjectType: "test_run",
-          subjectId: attachment.testRunId,
-          summary: `Deleted attachment image '${attachmentFile.fileName}' for '${attachment.loginKey}'.`,
-          details: {
-            attachmentId: attachment.attachmentId,
-            attachmentFileId: attachmentFile.attachmentFileId,
-            groupKey: attachment.groupKey,
-            loginKey: attachment.loginKey,
-            bookletKey: attachment.bookletKey,
-            unitKey: attachment.unitKey,
-            variableId: attachment.variableId
-          }
-        });
-        return requireScopedAttachment({
-          workspace: access.workspace,
-          groupKeys: access.groupKeys,
-          attachmentId: attachment.attachmentId
-        });
+      updateApplicationSettings: input => updateApplicationSettings(input.sessionToken, () => input),
+      patchOriginalApplicationSettings: input => updateApplicationSettings(input.sessionToken, () => input, "patch"),
+      async patchNativeSystemConfig({ token, category, body }) {
+        await updateApplicationSettings(token, previous => category === "app"
+          ? nativeAppConfigPatch(body, previous, participantAccessTimeZone)
+          : { customTexts: body }, "native-patch");
       }
+    };
+  const mutateAttachmentFile = async ({attachment, originalUnitId}: {attachment: WorkspaceAttachment; originalUnitId: string},
+    change: AttachmentFileChange, occurredAt: string) => {
+    const run = (await repository.listOriginalPersonTestIdentities(attachment))
+      .find(row => row.testRunId === attachment.testRunId);
+    if (run?.originalResultState?.bookletName) {
+      const inventory = await repository.getOriginalTestAdministrationInventory(attachment.tenantId, attachment.workspaceId);
+      const number = inventory.numbers.find(row => row.testRunId === run.testRunId &&
+        row.participantSessionId === attachment.participantSessionId &&
+        row.contentReleaseId === run.contentReleaseId);
+      if (number) {
+        await repository.mutateOriginalAttachment({
+          testRunId: run.testRunId, participantSessionId: attachment.participantSessionId,
+          tenantId: attachment.tenantId, workspaceId: attachment.workspaceId, contentReleaseId: run.contentReleaseId,
+          unitName: attachment.unitKey, attachmentId: attachment.attachmentId, variableId: attachment.variableId,
+          testNumber: number.testNumber, originalUnitId, occurredAt, change
+        });
+        return;
+      }
+    }
+    if ('file' in change) await repository.saveAttachmentFile(change.file);
+    else if (!await repository.deleteAttachmentFile(change.deleteFileId)) {
+      throw new FirstSliceError(404, 'attachment_file_not_found', 'The requested attachment file was not found.');
+    }
+  };
+  const attachmentOperations = (authorize: typeof requireAttachmentAccess): AttachmentPort => ({
+    async listAttachments(input) {
+      const access = await authorize({
+        ...input,
+        write: false
+      });
+      const requestedGroupKey = input.groupKey?.trim();
+      if (
+        requestedGroupKey &&
+        access.groupKeys &&
+        !access.groupKeys.includes(requestedGroupKey)
+      ) {
+        throw new FirstSliceError(
+          403,
+          "attachment_group_scope_forbidden",
+          "The requested group is outside the monitor's assigned groups."
+        );
+      }
+      return (await buildWorkspaceAttachments(access.workspace)).filter(
+        attachment =>
+          (!access.groupKeys || access.groupKeys.includes(attachment.groupKey)) &&
+          (!requestedGroupKey || attachment.groupKey === requestedGroupKey)
+      );
     },
+    async getAttachment(input) {
+      const access = await authorize({
+        ...input,
+        write: false
+      });
+      const {attachment} = await requireScopedAttachment({
+        workspace: access.workspace,
+        groupKeys: access.groupKeys,
+        attachmentId: input.attachmentId
+      });
+      return attachment;
+    },
+    async uploadAttachmentFile(input) {
+      const access = await authorize({
+        ...input,
+        write: true
+      });
+      const target = await requireScopedAttachment({
+        workspace: access.workspace,
+        groupKeys: access.groupKeys,
+        attachmentId: input.attachmentId
+      });
+      const {attachment} = target;
+      if (attachment.attachmentType !== "capture-image") {
+        throw new FirstSliceError(
+          409,
+          "attachment_capture_type_unsupported",
+          `Attachment type '${attachment.attachmentType || "unspecified"}' is retained for compatibility but does not support image capture.`
+        );
+      }
+      const normalizedFile = normalizeAttachmentFileInput(input);
+      const attachmentFile: AttachmentFile = {
+        attachmentFileId: `image:${idGenerator()}.${normalizedFile.extension}`,
+        attachmentId: attachment.attachmentId,
+        tenantId: access.workspace.tenantId,
+        workspaceId: access.workspace.workspaceId,
+        fileName: normalizedFile.fileName,
+        mediaType: normalizedFile.mediaType,
+        dataBase64: normalizedFile.dataBase64,
+        createdAt: now()
+      };
+      await mutateAttachmentFile(target, {file: attachmentFile}, attachmentFile.createdAt);
+      await recordWorkspaceActivity({
+        tenantId: access.workspace.tenantId,
+        workspaceId: access.workspace.workspaceId,
+        eventType: "attachment_file_uploaded",
+        actorId: access.actorAdminUserId,
+        subjectType: "test_run",
+        subjectId: attachment.testRunId,
+        summary: `Uploaded attachment image '${attachmentFile.fileName}' for '${attachment.loginKey}'.`,
+        details: {
+          attachmentId: attachment.attachmentId,
+          attachmentFileId: attachmentFile.attachmentFileId,
+          groupKey: attachment.groupKey,
+          loginKey: attachment.loginKey,
+          bookletKey: attachment.bookletKey,
+          unitKey: attachment.unitKey,
+          variableId: attachment.variableId,
+          mediaType: attachmentFile.mediaType
+        }
+      });
+      const current = await requireScopedAttachment({
+        workspace: access.workspace,
+        groupKeys: access.groupKeys,
+        attachmentId: attachment.attachmentId
+      });
+      return current.attachment;
+    },
+    async getAttachmentFile(input) {
+      const access = await authorize({
+        ...input,
+        write: false
+      });
+      const {attachment} = await requireScopedAttachment({
+        workspace: access.workspace,
+        groupKeys: access.groupKeys,
+        attachmentId: input.attachmentId
+      });
+      const attachmentFile = await repository.getAttachmentFileById(
+        input.attachmentFileId.trim()
+      );
+      if (
+        !attachmentFile ||
+        attachmentFile.attachmentId !== attachment.attachmentId ||
+        attachmentFile.tenantId !== access.workspace.tenantId ||
+        attachmentFile.workspaceId !== access.workspace.workspaceId
+      ) {
+        throw new FirstSliceError(
+          404,
+          "attachment_file_not_found",
+          "The requested attachment file was not found."
+        );
+      }
+      return attachmentFile;
+    },
+    async deleteAttachmentFile(input) {
+      const access = await authorize({
+        ...input,
+        write: true
+      });
+      const target = await requireScopedAttachment({
+        workspace: access.workspace,
+        groupKeys: access.groupKeys,
+        attachmentId: input.attachmentId
+      });
+      const {attachment} = target;
+      const attachmentFile = await repository.getAttachmentFileById(
+        input.attachmentFileId.trim()
+      );
+      if (
+        !attachmentFile ||
+        attachmentFile.attachmentId !== attachment.attachmentId ||
+        attachmentFile.tenantId !== access.workspace.tenantId ||
+        attachmentFile.workspaceId !== access.workspace.workspaceId
+      ) {
+        throw new FirstSliceError(
+          404,
+          "attachment_file_not_found",
+          "The requested attachment file was not found."
+        );
+      }
+      await mutateAttachmentFile(target, {deleteFileId: attachmentFile.attachmentFileId}, now());
+      await recordWorkspaceActivity({
+        tenantId: access.workspace.tenantId,
+        workspaceId: access.workspace.workspaceId,
+        eventType: "attachment_file_deleted",
+        actorId: access.actorAdminUserId,
+        subjectType: "test_run",
+        subjectId: attachment.testRunId,
+        summary: `Deleted attachment image '${attachmentFile.fileName}' for '${attachment.loginKey}'.`,
+        details: {
+          attachmentId: attachment.attachmentId,
+          attachmentFileId: attachmentFile.attachmentFileId,
+          groupKey: attachment.groupKey,
+          loginKey: attachment.loginKey,
+          bookletKey: attachment.bookletKey,
+          unitKey: attachment.unitKey,
+          variableId: attachment.variableId
+        }
+      });
+      const current = await requireScopedAttachment({
+        workspace: access.workspace,
+        groupKeys: access.groupKeys,
+        attachmentId: attachment.attachmentId
+      });
+      return current.attachment;
+    }
+  });
+  const attachments = attachmentOperations(requireAttachmentAccess);
+  const originalAttachments = createOriginalAttachmentPort({
+    auth: originalAuthentication,
+    workspace: async scope => {
+      const workspace = await activeNativeWorkspace(scope);
+      const tenant = workspace && (await repository.listTenants()).find(row => row.tenantId === workspace.tenantId && row.status === 'active');
+      return workspace && tenant ? {...workspace, tenantKey: tenant.tenantKey} : undefined;
+    },
+    inventory: (tenantId, workspaceId) => repository.getOriginalTestAdministrationInventory(tenantId, workspaceId),
+    attachments: buildWorkspaceAttachmentTargets,
+    units: (tenantId, workspaceId, testRunIds) => repository.listOriginalUnitsByWorkspace(tenantId, workspaceId, testRunIds),
+    scopedOperations: authorize => attachmentOperations(async request => {
+      const access = await authorize(request.sessionToken);
+      if (access.workspace.tenantKey !== request.tenantKey || access.workspace.workspaceKey !== request.workspaceKey) {
+        throw new FirstSliceError(404, 'original_attachment_not_found', 'The requested attachment was not found.');
+      }
+      return access;
+    })
+  });
+  return {
+    applicationSettings,
+    attachments,
+    originalAttachments,
     adminAuth: {
       async bootstrapAdminUser(input) {
         const existingAdminUsers = await repository.listAdminUsers();
@@ -29920,7 +31047,14 @@ export const createFirstSliceServices = (
           reviews
         });
 
+        const latestRunsBySessionId = getLatestTestRunByParticipantSessionId(studyMonitorData.testRuns);
+        const responseRuns = await projectStudyMonitorResponseRuns(
+          repository, workspace, studyMonitorData.participantSessions, latestRunsBySessionId.values(), contentReleases
+        );
+
         const matrix = buildStudyMonitorParticipantMatrix({
+          latestRunsBySessionId,
+          responseRuns,
           tenantKey: input.tenantKey,
           workspaceKey: input.workspaceKey,
           generatedAt: now(),
@@ -29979,7 +31113,7 @@ export const createFirstSliceServices = (
           testRuns,
           reviews
         });
-        const detail = buildStudyMonitorParticipantDetail({
+        const detail = await buildStudyMonitorParticipantDetail(repository, workspace, {
           tenantKey: input.tenantKey,
           workspaceKey: input.workspaceKey,
           loginKey,
@@ -30290,51 +31424,22 @@ export const createFirstSliceServices = (
           )
           .sort((left, right) => right.occurredAt.localeCompare(left.occurredAt))
           .slice(0, limit)
-          .map(activityEvent => ({ activityEvent }));
+          .map(activityEvent => ({activityEvent: projectPublicWorkspaceActivityEvent(activityEvent)}));
       },
       async listParticipantTestLogs(input) {
-        const workspace = await requireWorkspace(
-          repository,
-          input.tenantKey,
-          input.workspaceKey
-        );
-        const [testLogs, participantSessions, testRuns] = await Promise.all([
-          repository.listParticipantTestLogsByWorkspace(
-            workspace.tenantId,
-            workspace.workspaceId
-          ),
-          repository.listParticipantSessionsByWorkspace(
-            workspace.tenantId,
-            workspace.workspaceId
-          ),
-          repository.listTestRunsByWorkspace(
-            workspace.tenantId,
-            workspace.workspaceId
-          )
-        ]);
-
-        return listParticipantTestLogsForWorkspace({
-          tenantKey: input.tenantKey,
-          workspaceKey: input.workspaceKey,
-          testLogs,
-          participantSessions,
-          testRuns,
-          loginKey: input.loginKey,
-          groupKey: input.groupKey,
-          groupKeys: input.groupKeys,
-          bookletKey: input.bookletKey,
-          testRunId: input.testRunId,
-          unitKey: input.unitKey,
-          logKey: input.logKey,
-          limit: Math.max(1, Math.min(input.limit ?? 100, 50_000))
-        });
+        const workspace = await requireWorkspace(repository, input.tenantKey, input.workspaceKey);
+        const limit = Math.max(1, Math.min(input.limit ?? 100, resultExportRowLimit));
+        return readWorkspaceTestLogs(repository, workspace, input, limit);
       },
       async exportLogCsv(input) {
-        const items = await this.listParticipantTestLogs({
-          ...input,
-          limit: input.limit ?? 50_000
-        });
-        return formatParticipantTestLogCsv(items);
+        const workspace = await requireWorkspace(repository, input.tenantKey, input.workspaceKey);
+        const maximum = resultExportReadLimit(input.completeSelection);
+        const limit = resolveOperatorReadLimit(input.completeSelection ? maximum : input.limit, maximum);
+        const items = await readWorkspaceTestLogs(repository, workspace, input, limit);
+        assertCompleteResultExport(items.length, input.completeSelection);
+        const csv = formatParticipantTestLogCsv(items);
+        await input.verifyCurrentAccess?.({ tenantId: workspace.tenantId, workspaceId: workspace.workspaceId });
+        return csv;
       },
       async exportActivityCsv(input) {
         const workspace = await requireWorkspace(
@@ -30527,7 +31632,8 @@ export const createFirstSliceServices = (
           workspaceSourcePackageReferences:
             collectWorkspaceSourcePackageReferences({
               sourcePackages,
-              activityEvents
+              activityEvents,
+              xmlSchemaProfile: xmlValidationContext.profile
             })
         });
       },
@@ -30535,29 +31641,50 @@ export const createFirstSliceServices = (
         const workspace = await requireWorkspace(repository, input.tenantKey, input.workspaceKey);
         const [sourcePackages, activityEvents] = await Promise.all([
           repository.listSourcePackagesByWorkspace(workspace.tenantId, workspace.workspaceId),
-          repository.listWorkspaceActivityEventsByWorkspace(workspace.tenantId, workspace.workspaceId)
+          repository.listWorkspaceActivityEventsByWorkspace(workspace.tenantId, workspace.workspaceId, [
+            'source_package_created', 'source_package_replaced', 'source_package_assembled'
+          ])
         ]);
         // Assemblies and replaced immutable revisions stay available through
         // canonical history/download APIs, but are not current loose files.
-        const sourceFileIds = new Set(activityEvents.flatMap(event=>
-          event.eventType==='source_package_created' && event.details.intakeMode==='workspace_file' ? [event.subjectId] :
-          event.eventType==='source_package_replaced' && event.details.replacementMode==='workspace_file' &&
-            typeof event.details.replacementSourcePackageId==='string' ? [event.details.replacementSourcePackageId] : []));
+        const sourceFileEvents = new Map<string, 'created' | 'replaced'>();
+        for (const event of activityEvents) {
+          if (event.eventType === 'source_package_created' && event.details.intakeMode === 'workspace_file') {
+            sourceFileEvents.set(event.subjectId, 'created');
+          }
+          if (event.eventType === 'source_package_replaced' && event.details.replacementMode === 'workspace_file' &&
+              typeof event.details.replacementSourcePackageId === 'string') {
+            sourceFileEvents.set(event.details.replacementSourcePackageId, 'replaced');
+          }
+        }
         const currentFiles=selectCurrentWorkspaceFiles(sourcePackages,activityEvents);
-        const catalog=buildWorkspaceFileCatalog(currentFiles
+        const catalog=buildWorkspaceFileCatalog(applyWorkspaceArchiveTimestamps(currentFiles
           .map(source => {
-            if (sourceFileIds.has(source.sourcePackageId)) return projectWorkspaceFile(source);
+            if (sourceFileEvents.has(source.sourcePackageId)) return projectWorkspaceFile(source);
             const decoded = decodePersistedSourceDocument(source);
             return {sourcePackageId: source.sourcePackageId, fileName: source.fileName,
               fileType: classifyWorkspaceSourcePackage(source, decoded), status: source.status,
               uploadedAt: source.uploadedAt, fileSizeBytes: decoded?.bytes.byteLength ?? null,
               sourceText: decoded ? readPersistedSourceText(source, decoded) : null,
-              resourceIdentifier: readStandaloneVeronaPlayerResourceId(source)};
-          }));
+              ...(decoded&&/\.html$/i.test(source.fileName)?{sourceBytes:decoded.bytes}:{}),
+              resourceIdentifier: null};
+          }),activityEvents), {requireDependencies:input.original?.includeDependencies, includeVeronaModuleType:!!input.original});
         const byId=new Map(currentFiles.map(source=>[source.sourcePackageId,source]));
         for (const file of catalog.items) {
           const source=byId.get(file.sourcePackageId);
-          if (!source || !/\.xml$/i.test(source.fileName)) continue;
+          if(!source)continue;
+          if(file.fileType==='Resource'&&/\.itcr\.zip$/i.test(source.fileName)){
+            try{
+              const metadata=originalResourcePackages.metadata(source);
+              file.metadata.description=metadata.comment;
+              file.validationDiagnostics=[{code:'workspace_resource_archive_info',severity:'info',message:`Contains ${metadata.entryCount} files.`}];
+            }catch{
+              // Legacy/canonical rows remain listable without publishing raw
+              // archive errors, contents, paths or unbounded parser messages.
+              file.validationDiagnostics=[{code:'workspace_resource_archive_invalid',severity:'error',message:'Das Ressourcenarchiv konnte nicht gelesen werden.'}];
+            }
+          }
+          if (!/\.xml$/i.test(source.fileName)) continue;
           const decoded=decodePersistedSourceDocument(source), text=decoded ? readPersistedSourceText(source,decoded) ?? '' : '';
           const diagnostics=[
             ...(decoded && /^data:/i.test(source.sourceDocument ?? '') ? validateXmlEncoding(decoded.bytes,text,source.fileName,decoded.mediaType) : []),
@@ -30578,6 +31705,24 @@ export const createFirstSliceServices = (
           };
           file.validationDiagnostics=diagnostics.map(({code,severity})=>({code,severity,
             message:messages[code]??'Die XML-Datei konnte nicht vollständig geprüft werden.'}));
+          // The notice generator emits only fixed deprecation paths and an
+          // attachment count for XML; raw validation/roster text stays private.
+          const notices=readWorkspaceFileReport({sourcePackageId:source.sourcePackageId,fileName:source.fileName,
+            fileType:file.fileType,status:source.status,uploadedAt:source.uploadedAt,fileSizeBytes:file.fileSizeBytes,
+            sourceText:text,resourceIdentifier:null});
+          for(const level of ['warning','info'] as const)for(const message of notices[level]??[]){
+            file.validationDiagnostics.push({code:'workspace_xml_'+level,severity:level,message});
+          }
+        }
+        // The replacement event commits with the new physical revision. Only
+        // the catalog's current revision can carry its overwrite warning.
+        for (const file of catalog.items) {
+          if (file.status === 'rejected' || sourceFileEvents.get(file.sourcePackageId) !== 'replaced') continue;
+          (file.validationDiagnostics ??= []).push({
+            code: 'workspace_file_overwritten',
+            severity: 'warning',
+            message: workspaceFileOverwriteWarning(file.fileName)
+          });
         }
         return catalog;
       },
@@ -30622,7 +31767,8 @@ export const createFirstSliceServices = (
         const workspaceSourcePackageReferences =
           collectWorkspaceSourcePackageReferences({
             sourcePackages,
-            activityEvents
+            activityEvents,
+            xmlSchemaProfile: xmlValidationContext.profile
           });
 
         const limit = Math.max(1, Math.min(input.limit ?? 100, 500));
@@ -31023,10 +32169,11 @@ export const createFirstSliceServices = (
 
             return {
               participantSession,
-              participantRosterEntry:
+              participantRosterEntry: toPublicParticipantRosterEntry(
                 participantRosterEntriesByLoginKey.get(
                   participantSession.loginKey
-                ) ?? null,
+                )
+              ),
               latestTestRun: sessionRuns[0] ?? null,
               contentRelease: participantSession.contentReleaseId === null ? null : contentReleaseSummariesById.get(
                 participantSession.contentReleaseId
@@ -31197,10 +32344,11 @@ export const createFirstSliceServices = (
 
         return {
           participantSession,
-          participantRosterEntry:
+          participantRosterEntry: toPublicParticipantRosterEntry(
             participantRosterEntries.find(
               entry => entry.loginKey === participantSession.loginKey
-            ) ?? null,
+            )
+          ),
           contentRelease: contentRelease ?? null,
           testRuns,
           runSummaries: testRuns.map(testRun => ({
@@ -31219,43 +32367,10 @@ export const createFirstSliceServices = (
         };
       },
       async listDetailedResponses(input) {
-        const workspace = await requireWorkspace(
-          repository,
-          input.tenantKey,
-          input.workspaceKey
-        );
-        const [participantSessions, participantRosterEntries, testRuns] =
-          await Promise.all([
-            repository.listParticipantSessionsByWorkspace(
-              workspace.tenantId,
-              workspace.workspaceId
-            ),
-            repository.listParticipantRosterEntriesByWorkspace(
-              workspace.tenantId,
-              workspace.workspaceId
-            ),
-            repository.listTestRunsByWorkspace(
-              workspace.tenantId,
-              workspace.workspaceId
-            )
-          ]);
-
-        return listDetailedResponsesForWorkspace({
-          tenantKey: input.tenantKey,
-          workspaceKey: input.workspaceKey,
-          participantSessions,
-          participantRosterEntries,
-          testRuns,
-          loginKey: input.loginKey,
-          groupKey: input.groupKey,
-          groupKeys: input.groupKeys,
-          bookletKey: input.bookletKey,
-          participantSessionId: input.participantSessionId,
-          testRunId: input.testRunId,
-          unitKey: input.unitKey,
-          status: input.status,
-          limit: input.limit
-        });
+        const workspace = await requireWorkspace(repository, input.tenantKey, input.workspaceKey);
+        const rows = await listDetailedResponsesForWorkspace(repository, workspace, input, workspaceFiles.projectRelease);
+        await input.verifyCurrentAccess?.({ tenantId: workspace.tenantId, workspaceId: workspace.workspaceId });
+        return rows;
       },
       async listGroupResults(input) {
         const workspace = await requireWorkspace(
@@ -31263,84 +32378,51 @@ export const createFirstSliceServices = (
           input.tenantKey,
           input.workspaceKey
         );
-        const [
-          participantSessions,
-          participantRosterEntries,
-          testRuns,
-          reviews,
-          testLogs
-        ] = await Promise.all([
-          repository.listParticipantSessionsByWorkspace(
-            workspace.tenantId,
-            workspace.workspaceId
-          ),
-          repository.listParticipantRosterEntriesByWorkspace(
-            workspace.tenantId,
-            workspace.workspaceId
-          ),
-          repository.listTestRunsByWorkspace(
-            workspace.tenantId,
-            workspace.workspaceId
-          ),
-          repository.listWorkspaceReviewsByWorkspace(
-            workspace.tenantId,
-            workspace.workspaceId
-          ),
-          repository.listParticipantTestLogsByWorkspace(
-            workspace.tenantId,
-            workspace.workspaceId
-          )
-        ]);
-
-        return listGroupResultsForWorkspace({
-          tenantKey: input.tenantKey,
-          workspaceKey: input.workspaceKey,
-          participantSessions,
-          participantRosterEntries,
-          testRuns,
-          reviews,
-          testLogs
-        });
+        const scope = {...input, tenantId: workspace.tenantId, workspaceId: workspace.workspaceId};
+        return readGroupResultsForWorkspace(repository, scope);
+      },
+      async listCompleteGroupResults(input) {
+        const {tenantId, workspaceId} = await requireWorkspace(repository, input.tenantKey, input.workspaceKey);
+        const scope = {...input, tenantId, workspaceId};
+        const inventory = await repository.getOriginalGroupResultInventory(tenantId, workspaceId);
+        const canonicalPeople = new Set(inventory.people.filter(person =>
+          person.tenantId === tenantId && person.workspaceId === workspaceId &&
+          person.originalLoginKey === undefined && !!person.groupKey
+        ).map(person => person.participantSessionId));
+        // Missing opening markers are included by the existing canonical
+        // summary for older data. A known unopened run adds no visible result.
+        const includesCanonical = inventory.runs.some(run =>
+          run.tenantId === tenantId && run.workspaceId === workspaceId &&
+          run.lastOpenedAt !== null && canonicalPeople.has(run.participantSessionId)
+        );
+        if (!includesCanonical) {
+          return {includesCanonical, items: projectOriginalGroupResults({...scope, ...inventory})};
+        }
+        const summaries = await readGroupResultsForWorkspace(repository, scope, inventory);
+        const items = summaries.map(summary => ({
+          groupName: summary.groupKey,
+          groupLabel: summary.groupLabel,
+          bookletsStarted: summary.bookletsStarted,
+          numUnitsMin: summary.numUnitsMin,
+          numUnitsMax: summary.numUnitsMax,
+          numUnitsTotal: summary.numUnitsTotal,
+          numUnitsAvg: summary.numUnitsAvg,
+          lastChange: summary.lastChangeAt ? Math.floor(Date.parse(summary.lastChangeAt) / 1000) : 0
+        })).sort((left, right) => left.groupName.localeCompare(right.groupName));
+        return {includesCanonical, items};
       },
       async exportResponseCsv(input) {
-        const workspace = await requireWorkspace(
-          repository,
-          input.tenantKey,
-          input.workspaceKey
-        );
-        const [participantSessions, participantRosterEntries, testRuns] =
-          await Promise.all([
-            repository.listParticipantSessionsByWorkspace(
-              workspace.tenantId,
-              workspace.workspaceId
-            ),
-            repository.listParticipantRosterEntriesByWorkspace(
-              workspace.tenantId,
-              workspace.workspaceId
-            ),
-            repository.listTestRunsByWorkspace(
-              workspace.tenantId,
-              workspace.workspaceId
-            )
-          ]);
-
-        return formatResponseCsv({
-          tenantKey: input.tenantKey,
-          workspaceKey: input.workspaceKey,
-          participantSessions,
-          participantRosterEntries,
-          testRuns,
-          loginKey: input.loginKey,
-          groupKey: input.groupKey,
-          groupKeys: input.groupKeys,
-          bookletKey: input.bookletKey,
-          participantSessionId: input.participantSessionId,
-          testRunId: input.testRunId,
-          unitKey: input.unitKey,
-          status: input.status,
-          limit: input.limit ?? 50_000,
-          limitMaximum: 50_000
-        });
+        const workspace = await requireWorkspace(repository, input.tenantKey, input.workspaceKey);
+        const maximum = resultExportReadLimit(input.completeSelection);
+        const rows = await listDetailedResponsesForWorkspace(repository, workspace, {
+          ...input,
+          limit: input.completeSelection ? maximum : input.limit ?? maximum,
+          limitMaximum: maximum
+        }, workspaceFiles.projectRelease);
+        assertCompleteResultExport(rows.length, input.completeSelection);
+        const csv = formatResponseCsv(rows);
+        await input.verifyCurrentAccess?.({ tenantId: workspace.tenantId, workspaceId: workspace.workspaceId });
+        return csv;
       },
       async exportOriginalResultArchive(input) {
         const workspace = await requireWorkspace(
@@ -31351,11 +32433,12 @@ export const createFirstSliceServices = (
         const selectedGroupKeys = input.groupKeys === undefined ? undefined : Array.from(
           new Set(input.groupKeys.map(groupKey => groupKey.trim()).filter(Boolean))
         ).sort();
-        if (selectedGroupKeys && selectedGroupKeys.length > 100) {
+        const maximumGroups = input.completeSelection ? MAX_SELECTED_RESULT_GROUPS : 100;
+        if (selectedGroupKeys && selectedGroupKeys.length > maximumGroups) {
           throw new FirstSliceError(
             400,
             "result_archive_group_limit_exceeded",
-            "At most 100 result groups can be exported at once."
+            `At most ${maximumGroups} result groups can be exported at once.`
           );
         }
         const [
@@ -31385,8 +32468,7 @@ export const createFirstSliceServices = (
           ),
           repository.listParticipantTestLogsByWorkspace(
             workspace.tenantId,
-            workspace.workspaceId,
-            {order:"collection"}
+            workspace.workspaceId
           ),
           repository.listContentReleasesByWorkspace(
             workspace.tenantId,
@@ -31397,19 +32479,57 @@ export const createFirstSliceServices = (
         const groupKeys = selectedGroupKeys ?? Array.from(
           new Set(participantSessions.map(session => session.groupKey))
         ).sort();
-        const nativeUnits = await readOriginalArchiveNativeUnits(repository, {
-          tenantId:workspace.tenantId,workspaceId:workspace.workspaceId,testRuns,participantSessions,groupKeys
-        });
-        const nativeReviews:OriginalReviewReportProjection[]=[];
-        for(const person of participantSessions){
-          if(person.tenantId!==workspace.tenantId||person.workspaceId!==workspace.workspaceId||typeof person.originalLoginKey!=='string'||!groupKeys.includes(person.groupKey))continue;
-          const reports=await readOriginalReviewReports({repository,timeZone:participantAccessTimeZone,
-            labels:(scope,name)=>originalTestFiles.reviewLabels(scope,parseOriginalTestName(name).fileId)},person);
-          if(reports.some(row=>!groupKeys.some(key=>archiveUnitNamesEqual(key,row.record.groupname))))throw originalReviewHistoryUnavailable();
-          nativeReviews.push(...reports);
+        const nativePeople = participantSessions.filter(person =>
+          person.tenantId === workspace.tenantId && person.workspaceId === workspace.workspaceId &&
+          typeof person.originalLoginKey === "string"
+        );
+        const selectedKeys = new Set(groupKeys);
+        const hasSelectedNativePeople = nativePeople.some(person => selectedKeys.has(person.groupKey));
+        const nativeScope = {
+          tenantId: workspace.tenantId, workspaceId: workspace.workspaceId,
+          groups: selectedGroupKeys ?? null, archive: true as const
+        };
+        const [nativeUnits, nativeReviews, nativeLogs] = await Promise.all([
+          readOriginalArchiveNativeUnits(repository, {
+            tenantId:workspace.tenantId,workspaceId:workspace.workspaceId,testRuns,participantSessions,groupKeys
+          }),
+          hasSelectedNativePeople
+            ? repository.getOriginalWorkspaceReportSnapshot({
+                ...nativeScope, type:"review"
+              }).catch(error => {
+                if (error instanceof FirstSliceError && error.errorCode === "original_report_history_unknown") {
+                  throw originalReviewHistoryUnavailable();
+                }
+                throw error;
+              })
+            : undefined,
+          hasSelectedNativePeople
+            ? repository.getOriginalWorkspaceReportSnapshot({...nativeScope, type:"log"}).catch(error => {
+                if (error instanceof FirstSliceError && error.errorCode === "original_report_history_unknown") {
+                  throw new FirstSliceError(409,"original_log_history_unknown","The historical native log identity is unavailable.");
+                }
+                throw error;
+              })
+            : undefined
+        ]);
+        if (nativeReviews && nativeReviews.type !== "review") throw originalReviewHistoryUnavailable();
+        if (nativeLogs && nativeLogs.type !== "log") {
+          throw new FirstSliceError(409,"original_log_history_unknown","The historical native log identity is unavailable.");
         }
-        return createOriginalResultArchive({
-          nativeReviews,
+        let nativeReviewReport:PreparedOriginalWorkspaceReviews | undefined;
+        if (nativeReviews) {
+          nativeReviewReport = await prepareOriginalWorkspaceReviewRows({
+            scope:workspace, rows:nativeReviews.rows, timeZone:participantAccessTimeZone,
+            readLabels:(scope,name)=>originalTestFiles.reviewLabels(scope,parseOriginalTestName(name).fileId)
+          });
+        }
+        // Native rows are authoritative from one workspace snapshot. A concurrent
+        // mirror write must never be exported as a second, legacy Review.
+        const nativePersonIds = new Set(nativePeople.map(person => person.participantSessionId));
+        const archive = createOriginalResultArchive({
+          nativeReviewReport,
+          nativeLogs: nativeLogs?.rows ?? [],
+          nativePersonIds,
           tenantKey: input.tenantKey,
           workspaceKey: input.workspaceKey,
           groupKeys,
@@ -31423,6 +32543,12 @@ export const createFirstSliceServices = (
           contentReleases,
           activityEvents
         });
+        if (input.verifyCurrentAccess) {
+          await input.verifyCurrentAccess({
+            tenantId: workspace.tenantId, workspaceId: workspace.workspaceId
+          });
+        }
+        return archive;
       },
       async getContentReleaseActivationReadiness(input) {
         const workspace = await requireWorkspace(
@@ -31552,6 +32678,18 @@ export const createFirstSliceServices = (
       async exportSystemCheckReportsJson(input) {
         return exportSystemCheckReportsJson(input);
       },
+      async exportOriginalSystemCheckReports({checkIds,format,...scope}) {
+        const records = await readSystemCheckReportRecords({
+          ...scope, originalCheckIds: checkIds, tieBreakByActivityEventId: true
+        });
+        return formatOriginalSystemCheckReports(records, format, legacySystemCheckFileData);
+      },
+      async listOriginalSystemCheckReportOverview(scope) {
+        const records = await readSystemCheckReportRecords({
+          ...scope, originalCheckIds: null, tieBreakByActivityEventId: true
+        });
+        return summarizeOriginalSystemCheckReports(records);
+      },
       async getSystemCheckReportStatistics(input) {
         return buildSystemCheckReportStatistics(input);
       }
@@ -31670,29 +32808,14 @@ export const createFirstSliceServices = (
           ),
           createdAt
         };
-        report.sourceDigest = systemCheckReportMigrationDigest(report);
-        const existingReport = (
-          await readSystemCheckReportRecords({
-            tenantKey: input.tenantKey,
-            workspaceKey: input.workspaceKey
-          })
-        )
-          .map(record => record.report)
-          .find(
-            candidate =>
-              candidate.originalFileName?.toUpperCase() ===
-                originalFileName.toUpperCase() &&
-              (candidate.sourceDigest ??
-                systemCheckReportMigrationDigest(candidate)) ===
-                report.sourceDigest
-          );
-        if (existingReport) {
-          return {
-            report: existingReport,
-            disposition: "already_imported"
-          };
-        }
-        await recordWorkspaceActivity({
+        // Keep the first import's display time without making the server clock
+        // part of the document's identity.
+        const importIdentityDate = sourceDate || (requestedModifiedAt ? fileModifiedAt : null);
+        const content = systemCheckReportMigrationContent(report, importIdentityDate);
+        report.sourceDigest = createHash("sha256").update(JSON.stringify(content)).digest("hex");
+        const nativeImportDocument = captureOriginalSystemCheckImport(source);
+        const fileNameKey = originalFileName.toUpperCase();
+        const event = buildWorkspaceActivity({
           tenantId: workspace.tenantId,
           workspaceId: workspace.workspaceId,
           eventType: "system_check_report_saved",
@@ -31701,10 +32824,35 @@ export const createFirstSliceServices = (
           summary: `Imported legacy system-check report '${originalFileName}' for '${report.checkId}'.`,
           details: {
             report,
+            nativeImportDocument,
             importFormat: "original_testcenter_json",
+            importIdentityDate,
             importedAt
           }
         });
+        const existingReport = await repository.saveSystemCheckReportImport(event, events => {
+          let latest: SystemCheckReport | undefined;
+          for (const {details} of events) {
+            if (details.importFormat !== "original_testcenter_json" ||
+              !details.report || typeof details.report !== "object" || Array.isArray(details.report)) {
+              continue;
+            }
+            const candidate = normalizeStoredSystemCheckReport(details.report as SystemCheckReport);
+            if (candidate.originalFileName?.toUpperCase() !== fileNameKey) continue;
+            const previousDocument = details.nativeImportDocument as OriginalSystemCheckImportDocument | undefined;
+            const previousIdentityDate = details.importIdentityDate === null || typeof details.importIdentityDate === "string"
+              ? details.importIdentityDate
+              : legacySystemCheckImportIdentityDate(candidate, previousDocument, details.importedAt, sourceDate);
+            if (!isDeepStrictEqual(systemCheckReportMigrationContent(candidate, previousIdentityDate), content)) continue;
+            if (previousDocument && !isDeepStrictEqual(
+              {...previousDocument, keyPhrase: ""},
+              {...nativeImportDocument, keyPhrase: ""}
+            )) continue;
+            if (!latest || candidate.createdAt > latest.createdAt) latest = candidate;
+          }
+          return latest;
+        });
+        if (existingReport) return { report: existingReport, disposition: "already_imported" };
         return { report, disposition: "imported" };
       },
       async deleteGroupResults(input) {
@@ -31748,6 +32896,25 @@ export const createFirstSliceServices = (
           workspaceKey: input.workspaceKey,
           groupKeys: input.groupKeys
         });
+      },
+      async deleteOriginalSystemCheckReports({authority,checkIds,...scope}) {
+        const result: OriginalWorkspaceFileDeletionReport = {
+          deleted: [], did_not_exist: [], not_allowed: [], was_used: [], incorrect_path: [], error: []
+        };
+        const records = checkIds.length ? await readSystemCheckReportRecords({...scope,originalCheckIds:checkIds}) : [];
+        const deletable = records.filter(record => {
+          if (!record.report.originalFileName?.includes('..')) return true;
+          result.not_allowed.push(originalSystemCheckReportIdentity(record).id);
+          return false;
+        });
+        const removed=new Set(await repository.deleteOriginalSystemCheckReportEvents({
+          authority,activityEventIds:deletable.map(record=>record.activityEventId)
+        }));
+        for(const record of deletable){
+          const status=removed.has(record.activityEventId)?'deleted':'did_not_exist';
+          result[status].push(originalSystemCheckReportIdentity(record).id);
+        }
+        return result;
       },
       async deleteSystemCheckReports(input) {
         const workspace = await requireWorkspace(
@@ -31969,10 +33136,11 @@ export const createFirstSliceServices = (
         return {
           review,
           participantSession,
-          participantRosterEntry:
+          participantRosterEntry: toPublicParticipantRosterEntry(
             participantRosterEntries.find(
               entry => entry.loginKey === participantSession.loginKey
-            ) ?? null,
+            )
+          ),
           testRun: normalizeTestRun(testRun)
         };
       },
@@ -32108,11 +33276,11 @@ export const createFirstSliceServices = (
         return {
           review,
           participantSession,
-          participantRosterEntry: participantSession
-            ? participantRosterEntries.find(
-                entry => entry.loginKey === participantSession.loginKey
-              ) ?? null
-            : null,
+          participantRosterEntry: toPublicParticipantRosterEntry(
+            participantSession ? participantRosterEntries.find(
+              entry => entry.loginKey === participantSession.loginKey
+            ) : null
+          ),
           testRun: testRun ? normalizeTestRun(testRun) : null
         };
       },
@@ -32185,25 +33353,18 @@ export const createFirstSliceServices = (
             )
           ]);
 
-        return formatReviewCsv({
-          tenantKey: input.tenantKey,
-          workspaceKey: input.workspaceKey,
+        const maximum = resultExportReadLimit(input.completeSelection);
+        const csv = formatReviewCsv({
+          ...input,
           reviews,
           participantSessions,
           participantRosterEntries,
           testRuns,
-          loginKey: input.loginKey,
-          groupKey: input.groupKey,
-          groupKeys: input.groupKeys,
-          bookletKey: input.bookletKey,
-          participantSessionId: input.participantSessionId,
-          testRunId: input.testRunId,
-          unitKey: input.unitKey,
-          reviewerId: input.reviewerId,
-          category: input.category,
-          limit: input.limit ?? 50_000,
-          limitMaximum: 50_000
+          limit: input.completeSelection ? maximum : input.limit ?? maximum,
+          limitMaximum: maximum
         });
+        await input.verifyCurrentAccess?.({ tenantId: workspace.tenantId, workspaceId: workspace.workspaceId });
+        return csv;
       }
     },
     contentIntake: {
@@ -32396,18 +33557,8 @@ export const createFirstSliceServices = (
           input.tenantKey,
           input.workspaceKey
         );
-        const sourcePackage = await requireSourcePackage(repository, input.sourcePackageId);
-
-        if (
-          sourcePackage.tenantId !== workspace.tenantId ||
-          sourcePackage.workspaceId !== workspace.workspaceId
-        ) {
-          throw new FirstSliceError(
-            409,
-            "source_package_workspace_mismatch",
-            `Source package '${input.sourcePackageId}' does not belong to workspace '${input.workspaceKey}'.`
-          );
-        }
+        const draft = await readSourcePackageImportDraft(workspace, input.sourcePackageId);
+        const sourcePackage = draft.source;
         if (sourcePackage.status === "accepted") {
           throw new FirstSliceError(
             409,
@@ -32450,29 +33601,17 @@ export const createFirstSliceServices = (
           sourcePackage: updatedSourcePackage,
           excludedSourcePackageIds: [sourcePackage.sourcePackageId]
         });
-        await repository.saveSourcePackage(updatedSourcePackage);
+        const attempt = startSourcePackageImport(draft, "retry");
         const result = await createImportJobWithRelease({
           tenantKey: input.tenantKey,
           workspaceKey: input.workspaceKey,
           sourcePackageId: updatedSourcePackage.sourcePackageId
-        });
-        await recordWorkspaceActivity({
-          tenantId: workspace.tenantId,
-          workspaceId: workspace.workspaceId,
-          eventType: "source_package_import_retried",
-          subjectType: "source_package",
-          subjectId: updatedSourcePackage.sourcePackageId,
-          summary: `Import retried for '${updatedSourcePackage.fileName}'.`,
-          details: {
-            importJobId: result.importJob.importJobId,
-            stagedContentReleaseId: result.stagedContentRelease?.contentReleaseId ?? null
-          }
-        });
-
+        }, { retry: { workspace, attempt, correctedSource: updatedSourcePackage } });
+        if (!result.retrySourcePackage) {
+          throw new Error("Source package retry completed without its committed source.");
+        }
         return {
-          sourcePackage:
-            (await repository.getSourcePackageById(updatedSourcePackage.sourcePackageId)) ??
-            updatedSourcePackage,
+          sourcePackage: result.retrySourcePackage,
           importJob: result.importJob,
           stagedContentRelease: result.stagedContentRelease,
           ...(result.participantRosterImport
@@ -32482,6 +33621,7 @@ export const createFirstSliceServices = (
       },
       replaceSourcePackage: input => replaceSourcePackageInternal(input),
       uploadWorkspaceFile,
+      uploadOriginalWorkspaceFiles,
       replaceWorkspaceFile: input => replaceSourcePackageInternal({...input, fileName: ''}, true),
       async deleteSourcePackage(input) {
         const workspace = await requireWorkspace(
@@ -32541,6 +33681,10 @@ export const createFirstSliceServices = (
               workspace.workspaceId
             )
           ]);
+        if (input.authority && !selectCurrentWorkspaceFiles(sourcePackages, activityEvents)
+          .some(source => source.sourcePackageId === sourcePackage.sourcePackageId)) {
+          throw new FirstSliceError(404, "source_package_not_found", "File not found.");
+        }
         const readiness = buildSourcePackageDeletionReadiness({
           sourcePackage,
           importJobs,
@@ -32550,7 +33694,8 @@ export const createFirstSliceServices = (
           workspaceSourcePackageReferences:
             collectWorkspaceSourcePackageReferences({
               sourcePackages,
-              activityEvents
+              activityEvents,
+              xmlSchemaProfile: xmlValidationContext.profile
             })
         });
         if (!readiness.canDelete) {
@@ -32562,6 +33707,27 @@ export const createFirstSliceServices = (
           );
         }
 
+        const deletion: WorkspaceSourcePackageDeletion = {
+          sourcePackageId: sourcePackage.sourcePackageId,
+          fileName: sourcePackage.fileName,
+          deletedImportJobCount: readiness.importJobs.length,
+          deletedContentReleaseCount: readiness.contentReleases.length
+        };
+        const deletionActivity = {
+          tenantId: workspace.tenantId,
+          workspaceId: workspace.workspaceId,
+          eventType: "source_package_deleted",
+          subjectType: "source_package",
+          subjectId: sourcePackage.sourcePackageId,
+          summary: `Source package '${sourcePackage.fileName}' deleted.`,
+          details: {
+            fileName: sourcePackage.fileName,
+            mediaType: sourcePackage.mediaType,
+            deletedImportJobCount: deletion.deletedImportJobCount,
+            deletedContentReleaseCount: deletion.deletedContentReleaseCount
+          }
+        } satisfies Parameters<typeof buildWorkspaceActivity>[0];
+        const recordsDeletionAtomically = Boolean(input.authority) || sourcePackage.fileName.startsWith('Testtakers/');
         const deleted = await repository.deleteSourcePackageAggregate({
           tenantId: workspace.tenantId,
           workspaceId: workspace.workspaceId,
@@ -32576,7 +33742,11 @@ export const createFirstSliceServices = (
             createWorkspaceSourcePackageReferenceRevision({
               sourcePackages,
               activityEvents
-            })
+            }),
+          authority: input.authority,
+          ...(recordsDeletionAtomically ? {
+            deletionActivityEvent: buildWorkspaceActivity(deletionActivity)
+          } : {})
         });
         if (!deleted) {
           throw new FirstSliceError(
@@ -32586,26 +33756,8 @@ export const createFirstSliceServices = (
           );
         }
 
-        const deletion: WorkspaceSourcePackageDeletion = {
-          sourcePackageId: sourcePackage.sourcePackageId,
-          fileName: sourcePackage.fileName,
-          deletedImportJobCount: readiness.importJobs.length,
-          deletedContentReleaseCount: readiness.contentReleases.length
-        };
-        await recordWorkspaceActivity({
-          tenantId: workspace.tenantId,
-          workspaceId: workspace.workspaceId,
-          eventType: "source_package_deleted",
-          subjectType: "source_package",
-          subjectId: sourcePackage.sourcePackageId,
-          summary: `Source package '${sourcePackage.fileName}' deleted.`,
-          details: {
-            fileName: sourcePackage.fileName,
-            mediaType: sourcePackage.mediaType,
-            deletedImportJobCount: deletion.deletedImportJobCount,
-            deletedContentReleaseCount: deletion.deletedContentReleaseCount
-          }
-        });
+        if (!recordsDeletionAtomically) await recordWorkspaceActivity(deletionActivity);
+        if(sourcePackage.fileName.startsWith('Testtakers/')&&selectOriginalPhysicalWorkspaceFiles({sourcePackages,activityEvents}).some(row=>row.sourcePackageId===sourcePackage.sourcePackageId))await importRosterOnlyWorkspaceFile(sourcePackage,input);
         return deletion;
       },
       async activateContentRelease(input) {
@@ -32710,9 +33862,32 @@ export const createFirstSliceServices = (
     createImportJobWithRelease,
     participantAccess,
     originalAuthentication,
-    originalUnit:createOriginalUnitPort({auth:originalAuthentication,repository,now,id:idGenerator,file:(scope,name)=>originalTestFiles.unit(scope,name)}),
+    originalSystemCheck:createOriginalSystemCheckPort({repository,auth:originalAuthentication,now,id:idGenerator,date:formatLegacySystemCheckDate,
+      files:{project:projectWorkspaceFile,decode:decodePersistedSourceDocument},
+      accessWindow(candidate,person,timestamp){
+        const validFrom=normalizeParticipantAccessBoundary(candidate.validFrom,participantAccessTimeZone),validTo=normalizeParticipantAccessBoundary(candidate.validTo,participantAccessTimeZone);
+        if(candidate.validFrom&&!validFrom||candidate.validTo&&!validTo||validFrom&&validTo&&validFrom>validTo)throw new FirstSliceError(410,'original_login_gone','The Original login validity is unavailable.');
+        assertParticipantAccessWindow({validFrom,validTo},timestamp,person.validUntil);
+      }}),
+    originalAssets:createOriginalAssetPort({repository,settings:applicationSettings,upload:async request=>(await uploadApplicationAsset(request)).originalAsset,auth:originalAuthentication,now,id:idGenerator,
+      admin:async(token,root)=>{const session=await requireActiveAdminSession(repository,token,now(),{enforceAccessWindow:true});if(root)requireAdminRole(session.roleAssignments,['platform_admin']);return session.adminUser;}}),
+    originalUnit:createOriginalUnitPort({auth:originalAuthentication,repository,now,id:idGenerator,
+      file:(scope,name,includeReferencedDefinition)=>originalTestFiles.unit(scope,name,includeReferencedDefinition)}),
     originalReview:createOriginalReviewPort({auth:originalAuthentication,repository,now,id:idGenerator,timeZone:participantAccessTimeZone,labels:(scope,name)=>originalTestFiles.reviewLabels(scope,parseOriginalTestName(name).fileId)}),
-    originalCommand: createOriginalCommandPort({auth:originalAuthentication,repository,now,id:idGenerator}),
+    originalCommand: createOriginalCommandPort({auth:originalAuthentication,repository,now,id:idGenerator,
+      resolveTimerDestination:async(person,run,alias)=>{
+        const name=run.originalResultState?.bookletName;
+        if(!name)return undefined;
+        let booklet:ContentReleaseBookletEntry;
+        try{({booklet}=await currentOriginalBooklet(person,parseOriginalTestName(name).fileId));}
+        catch(error){if(error instanceof FirstSliceError&&error.statusCode===404)return undefined;throw error;}
+        const unit=booklet.unitEntries.find(entry=>sameOriginalTestName(entry.unitKey,alias));
+        if(!unit)return undefined;
+        const timerKey=resolveTimedTestletForUnit(booklet,unit.unitKey)?.testletKey??null;
+        const immediateParent=unit.testletPath?.at(-1)??originalBookletRootTestletKey;
+        return {unitAlias:unit.unitKey,timerKey,inheritsTimer:timerKey!==null&&timerKey!==immediateParent};
+      }
+    }),
     originalMonitor: createOriginalMonitorPort({auth:originalAuthentication,repository,now,id:idGenerator,
       async profiles(actor){const entry=(await operationalDefinition(actor,actor.originalLoginKey))?.definition;
         return entry?.originalMonitorProfiles??(entry?.monitorProfiles.length===0?[]:undefined);},
@@ -32724,7 +33899,14 @@ export const createFirstSliceServices = (
     originalTest: createOriginalTestPort({auth: originalAuthentication, repository, now, id: idGenerator,
       readBooklet:(scope,fileId)=>originalTestFiles.booklet(scope,fileId),
       readResource:(scope,path)=>originalTestFiles.resource(scope,path),
-      currentBooklet:currentOriginalBooklet
+      currentBooklet:currentOriginalBooklet,
+      unitAfterTimerExpiry:originalUnitAfterTimerExpiry,
+      timedBlock:(booklet,alias)=>{
+        const unit=booklet.unitEntries.find(entry=>sameOriginalTestName(entry.unitKey,alias));
+        const timed=resolveTimedTestletForUnit(booklet,unit?.unitKey??null);
+        const limit=timed?.restrictions?.timeMax;
+        return timed&&limit?{key:timed.testletKey,minutes:limit.minutes,leave:limit.leave}:null;
+      }
     }),
     originalGroupResults: createOriginalGroupResultsPort(repository, (tenantKey, workspaceKey) => requireWorkspace(repository, tenantKey, workspaceKey)),
     originalWorkspaceAdministration: createOriginalWorkspaceAdministrationPort({repository,now,admin:token=>requireActiveAdminSession(repository,token,now(),{enforceAccessWindow:true})}),
@@ -32736,7 +33918,7 @@ export const createFirstSliceServices = (
     originalSession: createOriginalSessionPort({auth: originalAuthentication, repository, registerDependants:materializeOriginalMonitor,
       operational: async (scope,loginKey)=>(await operationalDefinition(scope,loginKey))?.definition??null,
       async monitorAssignments(entry){
-        if(entry.originalOperationalMode==='monitor-study')return[];
+        if(entry.originalOperationalMode!=='monitor-group')return[];
         const entries=await repository.listParticipantRosterEntriesByWorkspace(entry.tenantId,entry.workspaceId);
         const assignments=new Map<string,import('@testcenter-rewrite-app/domain').ParticipantBookletAssignment>();
         for(const member of entries)if(member.originalLoginIdentity&&sameOriginalTestName(member.groupKey,entry.groupKey))for(const assignment of getOriginalParticipantBookletAssignments(member)){
@@ -32744,23 +33926,26 @@ export const createFirstSliceServices = (
         }
         return [...assignments.values()];
       },
-      async monitorGroups(entry){
-        const groups:Array<{groupKey:string;groupLabel:string;validFrom?:string|null;validTo?:string|null}>=entry.originalOperationalMode==='monitor-group'?
-          [{groupKey:entry.groupKey,groupLabel:entry.groupLabel??entry.groupKey}]:
-          (await repository.listParticipantRosterEntriesByWorkspace(entry.tenantId,entry.workspaceId)).filter(originalMonitorable)
-            .map(member=>({groupKey:member.groupKey,groupLabel:member.groupLabel??'',validFrom:member.validFrom,validTo:member.validTo}))
-            .sort((a,b)=>compareOriginalParticipantGroupKeys(a.groupLabel,b.groupLabel));
-        const current=new Map<string,typeof groups[number]>();for(const group of groups)current.set(group.groupKey,group);
-        const clock=Math.floor(Date.parse(now())/1000)*1000;
-        return [...current.values()].flatMap(group=>{
-          const from=normalizeParticipantAccessBoundary(group.validFrom,participantAccessTimeZone),to=normalizeParticipantAccessBoundary(group.validTo,participantAccessTimeZone);
-          const flags:{expired?:number;scheduled?:number}=to&&clock>Math.floor(Date.parse(to)/1000)*1000?{expired:Math.floor(Date.parse(to)/1000)*1000}:
-            from&&clock<Math.floor(Date.parse(from)/1000)*1000?{scheduled:Math.floor(Date.parse(from)/1000)*1000}:{};
-          const base={id:group.groupKey,type:'testGroupMonitor' as const,label:group.groupLabel};
-          const profiles=entry.originalMonitorProfiles?.map(profile=>({profileId:profile.id,label:profile.label}))??entry.monitorProfiles;
-          return profiles.length?profiles.map(profile=>({...base,flags:{...flags,profile:profile.profileId,subLabel:profile.label}})):
-            [{...base,flags:Object.keys(flags).length?flags:[] as []}];
-        });
+      async monitorGroups(entry, person) {
+        const members = entry.originalOperationalMode === 'monitor-study' ? await repository.readOriginalStudyMonitorMembers({
+          tenantId: entry.tenantId, workspaceId: entry.workspaceId, participantSessionId: person.participantSessionId,
+          originalLoginKey: entry.loginKey, groupKey: person.groupKey, mode: 'monitor-study'
+        }) : [];
+        return originalMonitorGroupClaims(entry, members);
+      },
+      async studyWorkspace(entry) {
+        const workspace = await activeNativeWorkspace(entry);
+        if (!workspace) throw new FirstSliceError(410, 'original_login_gone', 'The Original workspace is no longer available.');
+        return {id: await repository.getOrCreateOriginalWorkspaceNumber({tenantId: workspace.tenantId, workspaceId: workspace.workspaceId}), type: 'studyMonitor',
+          label: workspace.displayName, flags: []};
+      },
+      async systemChecks(entry){
+        if(entry.originalOperationalMode!=='sys-check-login')return[];
+        const [sources,events]=await Promise.all([repository.listSourcePackagesByWorkspace(entry.tenantId,entry.workspaceId),repository.listWorkspaceActivityEventsByWorkspace(entry.tenantId,entry.workspaceId)]);
+        const files=currentSystemCheckFiles(sources,events);
+        if(!files.length)return[];
+        const workspaceId=await repository.getOrCreateOriginalWorkspaceNumber(entry);
+        return files.map(({metadata})=>({id:metadata.identifier,type:'sysCheck' as const,label:metadata.label,flags:[] as [],workspaceId,description:metadata.description}));
       },
       assignments: (entry, code) => selectOriginalParticipantAssignments(getOriginalParticipantBookletAssignments(entry), code),
       async bookletLabels(scope) {
@@ -34146,23 +35331,28 @@ export const createFirstSliceServices = (
         if (executionMode.saveResponses && responseUnitKey && nextUnitResponse != null) {
           nextUnitResponse = responseRun.unitResponses[responseUnitKey]!;
         }
-        const hasTransientEvaluation =
+        const hasAdaptiveInput =
           Object.keys(transientUnitResponses).length > 0 ||
-          Boolean(responseUnitKey && nextUnitResponse != null);
-        const transientEvaluationResponses = {
-          ...responseRun.unitResponses,
-          ...transientUnitResponses,
-          ...(responseUnitKey && nextUnitResponse != null
-            ? { [responseUnitKey]: nextUnitResponse }
-            : {})
-        };
-        const transientEvaluationRun =
-          hasTransientEvaluation
-            ? withEvaluatedBookletStates(booklet, {
-                ...responseRun,
-                unitResponses: transientEvaluationResponses
-              })
-            : responseRun;
+          Boolean(
+            responseUnitKey && nextUnitResponse != null &&
+            (!executionMode.saveResponses ||
+              hasAdaptiveResponseChange(testRun.unitResponses[responseUnitKey], nextUnitResponse))
+          );
+        // Use the same effective snapshot to authorize and commit navigation.
+        let evaluationRun = responseRun;
+        if (hasAdaptiveInput || !responseRun.bookletStates ||
+            !hasCompleteBookletStatesSnapshot(booklet, responseRun)) {
+          const unitResponses = executionMode.saveResponses
+            ? responseRun.unitResponses
+            : {
+                ...responseRun.unitResponses,
+                ...transientUnitResponses,
+                ...(responseUnitKey && nextUnitResponse != null
+                  ? { [responseUnitKey]: nextUnitResponse }
+                  : {})
+              };
+          evaluationRun = withEvaluatedBookletStates(booklet, { ...responseRun, unitResponses });
+        }
         let navigationTestRun = responseRun;
         let activatedLeaveLock: ReturnType<
           typeof resolveCurrentLeaveLock
@@ -34175,7 +35365,7 @@ export const createFirstSliceServices = (
           );
           requireBookletNavigationAllowed({
             contentRelease,
-            testRun: transientEvaluationRun,
+            testRun: evaluationRun,
             targetUnitKey: nextCurrentUnitKey,
             confirmTestletTimeLeave: input.confirmTestletTimeLeave,
             confirmTestletLeaveLock: input.confirmTestletLeaveLock
@@ -34224,14 +35414,6 @@ export const createFirstSliceServices = (
           }
         }
 
-        const nextUnitResponses = { ...navigationTestRun.unitResponses };
-        if (
-          executionMode.saveResponses &&
-          responseUnitKey &&
-          nextUnitResponse != null
-        ) {
-          nextUnitResponses[responseUnitKey] = nextUnitResponse;
-        }
         const reportedSharedParameters =
           nextUnitResponse == null
             ? undefined
@@ -34248,7 +35430,7 @@ export const createFirstSliceServices = (
           timestamp
         );
 
-        const evaluatedUpdatedRun = withEvaluatedBookletStates(booklet, {
+        const updatedRun: TestRun = {
           ...statusAdjustedRun,
           status: nextStatus,
           pauseSource:
@@ -34258,19 +35440,10 @@ export const createFirstSliceServices = (
                 : "participant"
               : undefined,
           currentUnitKey: nextCurrentUnitKey,
-          unitResponses: nextUnitResponses,
+          bookletStates: evaluationRun.bookletStates,
           sharedParameters: nextSharedParameters,
           updatedAt: timestamp
-        });
-        const updatedRun =
-          !executionMode.saveResponses &&
-          hasTransientEvaluation &&
-          transientEvaluationRun.bookletStates
-            ? {
-                ...evaluatedUpdatedRun,
-                bookletStates: transientEvaluationRun.bookletStates
-              }
-            : evaluatedUpdatedRun;
+        };
         const logTimestamp = Date.parse(timestamp);
         const runtimeLogBatches: Array<{
           unitKey?: string | null;
@@ -35389,11 +36562,11 @@ export const createFirstSliceServices = (
               executionMode: normalizeParticipantExecutionMode(
                 testRun.executionMode
               ),
-              participantRosterEntry: participantSession
-                ? participantRosterEntries.find(
-                    entry => entry.loginKey === participantSession.loginKey
-                  ) ?? null
-                : null,
+              participantRosterEntry: toPublicParticipantRosterEntry(
+                participantSession ? participantRosterEntries.find(
+                  entry => entry.loginKey === participantSession.loginKey
+                ) : null
+              ),
               bookletKey: testRun.bookletKey,
               bookletLabel: location.bookletLabel,
               bookletSpecies: location.bookletSpecies,

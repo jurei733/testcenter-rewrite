@@ -1,0 +1,71 @@
+{
+  "version": 1,
+  "source": {
+    "repository": "iqb-berlin/testcenter",
+    "commit": "eedae41840cbe90e5547c0211da818bdf620f5aa",
+    "frontendLockSha256": "69322fcf80bc8f6431e4725225458c74b4a6e6e6215e2c6b5d64e55b1b43ca29"
+  },
+  "platform": "darwin",
+  "architecture": "arm64",
+  "nodeVersion": "22.23.4",
+  "browserVersion": "147.0.7727.15",
+  "browserMode": "headless",
+  "nodeMajor": 22,
+  "browserPackage": "1.59.1",
+  "referenceCaseCount": 12,
+  "referenceCasesSha256": "64f069ec11b58e54fc2e0a28dcf340b6c3f2ff4dafb70efcb0a312ac0c12db35",
+  "provenance": {
+    "method": "Pinned unmodified Original frontend on scoped mock API responses and a synthetic player",
+    "sourceBuildManifestSha256": "e7edf6a423bb8af337e30c8d3fd802685a3d643af804f144dddf66d2a543f1c3",
+    "capturedSourceSha256": {
+      "missing": "799cdaf6477aa5dc751ec3e95238414f760aefdd9f875a8c6aee33ad774a8b8a",
+      "unsupported": "39b40a7186db4e96fa0fc324c5c8dbafa90c3595cb544e5b5ed5c322912ec07c"
+    }
+  },
+  "visualOverrides": {
+    "cases": {
+      "missing-run-hot-return-Primar-mobile-forbidden-false": {
+        "collapsedDialog": {
+          "expansion": {
+            "width": 310
+          }
+        }
+      },
+      "missing-run-hot-return-Sekundar-mobile-forbidden-false": {
+        "collapsedDialog": {
+          "expansion": {
+            "width": 310
+          }
+        }
+      },
+      "missing-run-hot-return-Erwachsene-mobile-forbidden-false": {
+        "collapsedDialog": {
+          "expansion": {
+            "width": 310
+          }
+        }
+      },
+      "unsupported-run-hot-return-Primar-mobile-forbidden-false": {
+        "collapsedDialog": {
+          "expansion": {
+            "width": 310
+          }
+        }
+      },
+      "unsupported-run-hot-return-Sekundar-mobile-forbidden-false": {
+        "collapsedDialog": {
+          "expansion": {
+            "width": 310
+          }
+        }
+      },
+      "unsupported-run-hot-return-Erwachsene-mobile-forbidden-false": {
+        "collapsedDialog": {
+          "expansion": {
+            "width": 310
+          }
+        }
+      }
+    }
+  }
+}

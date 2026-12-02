@@ -1,538 +1,291 @@
-import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { access, mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
-import { createServer as createNetServer } from "node:net";
-import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
-import { brotliDecompressSync } from "node:zlib";
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { once } from 'node:events';
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { setTimeout as delay } from 'node:timers/promises';
+import { pathToFileURL } from 'node:url';
+import { brotliDecompressSync } from 'node:zlib';
+import { chromium } from 'playwright';
+import { workspaceZip } from './workspace-zip-fixture.mjs';
+import { withChromiumIbRuntime } from './chromium-ib-runtime.mjs';
+import { captureChromiumFrameDiagnostics } from './chromium-frame-diagnostics.mjs';
 
-import { chromium } from "playwright";
-import { createParticipantHttpTestActor } from "./participant-http-test-actor.mjs";
-import { captureChromiumFrameDiagnostics, redactBrowserDiagnostic } from "./chromium-frame-diagnostics.mjs";
-import { withChromiumIbRuntime } from "./chromium-ib-runtime.mjs";
-
-const participantHttpActor = createParticipantHttpTestActor();
-const fetch = participantHttpActor.fetch;
-
-const store = process.env.FIRST_SLICE_STORE ?? "sqlite";
-const serverEntry = resolve("apps/api/dist/apps/api/src/index.js");
-const frontendRoot = resolve(process.env.UI_SMOKE_FRONTEND_ROOT || ".");
-await access(join(frontendRoot, "dist/apps/web/browser/index.html"));
-const artifacts = await mkdtemp(join(tmpdir(), "testcenter-ib-player-"));
+const frontend = resolve(process.env.UI_SMOKE_FRONTEND_ROOT || '.');
+await access(join(frontend, 'dist/apps/web/browser/index.html'));
+const scratch = await mkdtemp(join(tmpdir(), 'owned-native-ib-'));
+const artifacts = process.env.UI_SMOKE_ARTIFACT_DIR
+  ? resolve(process.env.UI_SMOKE_ARTIFACT_DIR, 'native-ib-player')
+  : await mkdtemp(join(tmpdir(), 'testcenter-native-ib-result-'));
+await mkdir(artifacts, { recursive: true });
 process.stdout.write(`owned_artifacts=${artifacts}\n`);
-const ibRuntimeReadyTimeoutMs = 60_000;
-const interfaceMode = process.env.UI_SMOKE_INTERFACE === "original" ? "original" : "rewrite";
-const recordResourceProof = (phase, resources) => process.stdout.write(
-  `ib_browser_resource_proof=${JSON.stringify({ phase, interfaceMode,
-    resources: [resources.document, resources.script].map(response => ({
-      type: response.type, status: response.status, frameId: response.frameId,
-      loaderId: response.loaderId, contentType: response.headers["content-type"],
-      xFrameOptions: response.headers["x-frame-options"] ?? null,
-      fromDiskCache: response.fromDiskCache, fromServiceWorker: response.fromServiceWorker
-    })) })}\n`
-);
-
-const readBrotliBase64Text = async fixturePath =>
-  brotliDecompressSync(
-    Buffer.from(await readFile(fixturePath, "utf8"), "base64")
-  ).toString("utf8");
-
-const crc32Table = Array.from({ length: 256 }, (_, value) => {
-  let crc = value;
-  for (let bit = 0; bit < 8; bit += 1) {
-    crc = (crc & 1) !== 0 ? 0xedb88320 ^ (crc >>> 1) : crc >>> 1;
-  }
-  return crc >>> 0;
+const receipt = { success: false, stages: [], resourceResponses: [], browserErrors: [] };
+const mark = stage => { receipt.stages.push(stage); console.log('native_ib_stage=' + stage); };
+const xml = (name, schema, body) => `<${name} xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://w3id.org/iqb/spec/${schema}">${body}</${name}>`;
+const hash = data => createHash('sha256').update(data).digest('hex');
+const redact = value => String(value).replace(/\/file\/[^/\s]+/g, '/file/<capability>');
+const fixtureRoot = resolve('test-fixtures/original-testcenter');
+const sqliteFile = join(scratch, 'owned.sqlite');
+const xmlSchemaCache = resolve(process.env.FIRST_SLICE_XML_SCHEMA_CACHE || '.data/original-xml-schemas');
+Object.assign(process.env, {
+  FIRST_SLICE_STORE: 'sqlite', FIRST_SLICE_SQLITE_FILE: sqliteFile,
+  FIRST_SLICE_BOOTSTRAP_DEMO: 'false', FIRST_SLICE_OPERATOR_AUTH_REQUIRED: 'true',
+  FIRST_SLICE_XML_SCHEMA_PROFILE: 'original-19', FIRST_SLICE_XML_SCHEMA_DOWNLOAD: 'false',
+  FIRST_SLICE_XML_SCHEMA_CACHE: xmlSchemaCache,
+  REQUIRE_LOGIN_PASSWORD: 'false', FIRST_SLICE_PROOF_OF_WORK_SCOPES: ''
 });
 
-const crc32 = content => {
-  let crc = 0xffffffff;
-  for (const byte of content) {
-    crc = crc32Table[(crc ^ byte) & 0xff] ^ (crc >>> 8);
-  }
-  return (crc ^ 0xffffffff) >>> 0;
-};
-
-const createStoredZipBuffer = entries => {
-  const localFileHeaders = [];
-  const centralDirectoryHeaders = [];
-  let offset = 0;
-
-  for (const entry of entries) {
-    const fileName = Buffer.from(entry.fileName, "utf8");
-    const content = Buffer.from(entry.content);
-    const checksum = crc32(content);
-    const localHeader = Buffer.alloc(30 + fileName.length);
-    localHeader.writeUInt32LE(0x04034b50, 0);
-    localHeader.writeUInt16LE(20, 4);
-    localHeader.writeUInt16LE(0x0800, 6);
-    localHeader.writeUInt32LE(checksum, 14);
-    localHeader.writeUInt32LE(content.length, 18);
-    localHeader.writeUInt32LE(content.length, 22);
-    localHeader.writeUInt16LE(fileName.length, 26);
-    fileName.copy(localHeader, 30);
-    localFileHeaders.push(localHeader, content);
-
-    const centralDirectoryHeader = Buffer.alloc(46 + fileName.length);
-    centralDirectoryHeader.writeUInt32LE(0x02014b50, 0);
-    centralDirectoryHeader.writeUInt16LE(20, 4);
-    centralDirectoryHeader.writeUInt16LE(20, 6);
-    centralDirectoryHeader.writeUInt16LE(0x0800, 8);
-    centralDirectoryHeader.writeUInt32LE(checksum, 16);
-    centralDirectoryHeader.writeUInt32LE(content.length, 20);
-    centralDirectoryHeader.writeUInt32LE(content.length, 24);
-    centralDirectoryHeader.writeUInt16LE(fileName.length, 28);
-    centralDirectoryHeader.writeUInt32LE(offset, 42);
-    fileName.copy(centralDirectoryHeader, 46);
-    centralDirectoryHeaders.push(centralDirectoryHeader);
-    offset += localHeader.length + content.length;
-  }
-
-  const centralDirectory = Buffer.concat(centralDirectoryHeaders);
-  const endOfCentralDirectory = Buffer.alloc(22);
-  endOfCentralDirectory.writeUInt32LE(0x06054b50, 0);
-  endOfCentralDirectory.writeUInt16LE(entries.length, 8);
-  endOfCentralDirectory.writeUInt16LE(entries.length, 10);
-  endOfCentralDirectory.writeUInt32LE(centralDirectory.length, 12);
-  endOfCentralDirectory.writeUInt32LE(offset, 16);
-  return Buffer.concat([
-    ...localFileHeaders,
-    centralDirectory,
-    endOfCentralDirectory
-  ]);
-};
-
-const allocatePort = () =>
-  new Promise((resolvePromise, reject) => {
-    const server = createNetServer();
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => {
-      const address = server.address();
-      if (!address || typeof address === "string") {
-        reject(new Error("Could not allocate an IB smoke port."));
-        return;
-      }
-      server.close(error =>
-        error ? reject(error) : resolvePromise(address.port)
-      );
-    });
-  });
-
-const pollReady = async url => {
-  const deadline = Date.now() + 20_000;
-  let lastError;
-  while (Date.now() < deadline) {
-    try {
-      const response = await fetch(url);
-      assert.equal(response.status, 200);
-      return;
-    } catch (error) {
-      lastError = error;
-      await delay(250);
-    }
-  }
-  throw lastError ?? new Error(`Timed out waiting for ${url}`);
-};
-
-let operatorToken;
-const sendJson = async (url, body) => {
-  const response = await fetch(url, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      ...(operatorToken ? { authorization: `Bearer ${operatorToken}` } : {})
-    },
-    body: JSON.stringify(body)
-  });
-  assert.equal(
-    response.ok,
-    true,
-    `${response.status} ${url}: ${await response.clone().text()}`
-  );
-  return response;
-};
-
-const stopChild = child =>
-  new Promise(resolvePromise => {
-    if (child.exitCode !== null) {
-      resolvePromise();
-      return;
-    }
-    const timeout = setTimeout(() => child.kill("SIGKILL"), 2_000);
-    child.once("exit", () => {
-      clearTimeout(timeout);
-      resolvePromise();
-    });
-    child.kill("SIGTERM");
-  });
-
-const sqliteFile = resolve(
-  process.env.FIRST_SLICE_SQLITE_FILE ?? "./.data/ui-smoke-ib-player.sqlite"
-);
-if (store === "sqlite") {
-  process.env.FIRST_SLICE_SQLITE_FILE = sqliteFile;
-  await mkdir(dirname(sqliteFile), { recursive: true });
-  await Promise.all(
-    [sqliteFile, `${sqliteFile}-wal`, `${sqliteFile}-shm`, `${sqliteFile}-journal`].map(
-      filePath => rm(filePath, { force: true })
-    )
-  );
-}
-
-const port = await allocatePort();
-const baseUrl = `http://127.0.0.1:${port}`;
-const child = spawn(process.execPath, [serverEntry], {
-  cwd: frontendRoot,
-  stdio: "inherit",
-  env: { ...process.env, PORT: String(port), FIRST_SLICE_STORE: store,
-    FIRST_SLICE_XML_SCHEMA_PROFILE: process.env.FIRST_SLICE_XML_SCHEMA_PROFILE || "legacy-compatibility" }
-});
-let browser;
-let context;
-let page;
-let participantOperatorCredentialLeaks = 0;
-
+let server, browser, context, page;
 try {
-  await pollReady(`${baseUrl}/readyz`);
-  if (["1", "true", "yes", "on"].includes(String(process.env.FIRST_SLICE_OPERATOR_AUTH_REQUIRED || "").toLowerCase())) {
-    const signedIn = await sendJson(`${baseUrl}/api/v1/admin/auth/sign-in`, {
-      username: process.env.UI_SMOKE_ADMIN_USERNAME || "demo-admin",
-      password: process.env.UI_SMOKE_ADMIN_PASSWORD || "demo-admin-password"
-    });
-    operatorToken = (await signedIn.json()).sessionToken;
-    assert.ok(operatorToken, "Protected fixture setup requires a real operator session.");
-  }
-  const headful = ["1", "true", "yes", "on"].includes(String(process.env.UI_SMOKE_HEADFUL || "").toLowerCase());
-  browser = await chromium.launch({ headless: process.env.CI === "true" && !headful,
-    channel: process.env.UI_SMOKE_BROWSER_CHANNEL || undefined });
-  process.stdout.write(`ib_browser_version=${browser.version()}, ui=${interfaceMode}, headful=${headful}\n`);
-  context = await browser.newContext();
-  const startPackets = [];
-  await context.exposeBinding("__recordOwnedIbStart", (source, packet) => {
-    startPackets.push({ frame: source.frame, ...packet });
-  });
-  await context.addInitScript(() => {
-    if (window === window.top) return;
-    window.addEventListener("message", event => {
-      if (event.source !== window.parent || event.data?.type !== "vopStartCommand") return;
-      void window.__recordOwnedIbStart({ unitState: structuredClone(event.data.unitState),
-        playerSessionId: event.data.sessionId, trusted: event.isTrusted });
-    });
-  });
-  await context.tracing.start({ screenshots: true, snapshots: true, sources: true });
+  const { createProductionApiServer } = await import(pathToFileURL(resolve('apps/api/dist/apps/api/src/index.js')));
+  process.chdir(frontend);
+  server = await createProductionApiServer();
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const post = async (path, body, status, token) => {
+    const response = await fetch(base + path, { method: 'POST', headers: {
+      'content-type': 'application/json', ...(token ? { authorization: 'Bearer ' + token } : {})
+    }, body: JSON.stringify(body), signal: AbortSignal.timeout(20000) });
+    const payload = await response.json();
+    assert.equal(response.status, status, path + ': ' + (payload.error || payload.message || 'unexpected status'));
+    return payload;
+  };
+  const credentials = { username: 'owned-ib-root', password: 'Owned IB admin pass-1!' };
+  await post('/api/v1/admin/auth/bootstrap', { ...credentials, displayName: 'Owned IB admin' }, 201);
+  const { sessionToken } = await post('/api/v1/admin/auth/sign-in', credentials, 200);
+  const corpus = JSON.parse(await readFile(join(fixtureRoot, 'corpus.json'), 'utf8'));
+  const source = corpus.veronaPlayerFamilyPackages.find(item => item.family === 'IB ItemBuilder migration study');
+  const player = brotliDecompressSync(Buffer.from(await readFile(join(fixtureRoot, source.playerFixture), 'utf8'), 'base64'));
+  const definition = await readFile(join(fixtureRoot, source.definitionFixture), 'utf8');
+  const resource = Buffer.from(await readFile(join(fixtureRoot, source.resourceFixture), 'utf8'), 'base64');
+  assert.deepEqual([hash(player), hash(definition), hash(resource)], [source.playerSha256, source.definitionSha256, source.resourceSha256]);
+  receipt.corpus = { playerCommit: source.sourceCommit, runtimeCommit: source.runtimeSourceCommit, playerHash: source.playerSha256,
+    definitionHash: source.definitionSha256, resourceHash: source.resourceSha256 };
+
+  const tenantKey = 'owned-native-ib', workspaceKey = 'ib', actor = 'student-official-ib';
+  const booklet = 'BOOKLET.OFFICIAL.IB-0.2', unit = 'UNIT.OFFICIAL.IB-SIMPLE';
+  await post('/api/v1/platform/tenants', { tenantKey, displayName: 'Owned IB' }, 201, sessionToken);
+  const workspace = '/api/v1/tenants/' + tenantKey + '/workspaces';
+  await post(workspace, { workspaceKey, displayName: 'Owned IB' }, 201, sessionToken);
+  const archive = workspaceZip([
+    ['Booklet.xml', xml('Booklet', 'testcenter-booklet-xml/18.0', `<Metadata><Id>${booklet}</Id><Label>Official IB ItemBuilder migration study</Label></Metadata><Units><Unit id="${unit}" label="IB Simple sample"/></Units>`)],
+    ['Simple.xml', xml('Unit', 'unit-xml/17.6', `<Metadata><Id>${unit}</Id><Label>IB Simple sample</Label></Metadata><Definition player="${source.playerKey}"><![CDATA[${definition}]]></Definition><Dependencies><File for="player">${source.requiredResourceId}</File></Dependencies>`)],
+    ['verona-player-ib-0.2.0.html', player],
+    ['IB_SAMPLE_2025.itcr.zip', resource],
+    ['Testtakers.xml', xml('Testtakers', 'testcenter-testtaker-xml/18.0', `<Metadata/><Group id="Owned.IB" label="Owned IB group"><Login name="${actor}" mode="run-hot-return"><Booklet>${booklet}</Booklet></Login></Group>`)]
+  ].map(([name, bytes]) => [name, Buffer.from(bytes)]));
+  const imported = await post(workspace + '/' + workspaceKey + '/files', { fileName: 'official-ib.zip', mediaType: 'application/zip', sourceDocument: 'data:application/zip;base64,' + archive.toString('base64') }, 201, sessionToken);
+  receipt.intake = { archiveReport: imported.archiveReport, workspaceAvailability: imported.workspaceAvailability };
+  assert.equal(imported.archiveReport.rejectedCount, 0, JSON.stringify(imported.archiveReport));
+  assert.equal(imported.archiveReport.importedCount, 5);
+  assert.equal(imported.workspaceAvailability.status, 'available');
+  mark('owned-xsd-validated-packaged-ib-imported-and-available');
+
+  const headful = ['1', 'true', 'yes', 'on'].includes(String(process.env.UI_SMOKE_HEADFUL || '').toLowerCase());
+  browser = await chromium.launch({ channel: process.env.UI_SMOKE_BROWSER_CHANNEL || undefined,
+    headless: process.env.CI === 'true' && !headful });
+  receipt.browser = browser.version();
+  context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   page = await context.newPage();
-  page.on("request", request => {
-    if (operatorToken && request.url().startsWith(`${baseUrl}/api/v1/participant/`) &&
-        request.headers().authorization === `Bearer ${operatorToken}`) {
-      participantOperatorCredentialLeaks += 1;
-    }
+  page.setDefaultTimeout(16000);
+  page.on('pageerror', error => receipt.browserErrors.push(redact(error)));
+  let operatorCredentialLeaks = 0;
+  page.on('request', request => {
+    const requestHeaders = request.headers();
+    if (requestHeaders.authorization === `Bearer ${sessionToken}` || requestHeaders.authtoken === sessionToken) operatorCredentialLeaks++;
   });
-  page.on("pageerror", error => process.stderr.write(`ib_page_error=${redactBrowserDiagnostic(error)}\n`));
-  page.on("requestfailed", request => {
-    if (request.url().includes("/IB_SAMPLE_2025/")) {
-      process.stderr.write(redactBrowserDiagnostic(`ib_resource_failure=${request.url()}: ${request.failure()?.errorText}\n`));
-    }
-  });
-  participantHttpActor.observePage(page);
-  const corpus = JSON.parse(
-    await readFile("test-fixtures/original-testcenter/corpus.json", "utf8")
-  );
-  const playerPackage = corpus.veronaPlayerFamilyPackages.find(
-    candidate => candidate.family === "IB ItemBuilder migration study"
-  );
-  assert.ok(playerPackage);
-
-  const [playerDocument, definitionDocument, resourcePackage] =
-    await Promise.all([
-      readBrotliBase64Text(
-        resolve("test-fixtures/original-testcenter", playerPackage.playerFixture)
-      ),
-      readFile(
-        resolve("test-fixtures/original-testcenter", playerPackage.definitionFixture),
-        "utf8"
-      ),
-      readFile(
-        resolve("test-fixtures/original-testcenter", playerPackage.resourceFixture),
-        "utf8"
-      ).then(encoded => Buffer.from(encoded.trim(), "base64"))
-    ]);
-
-  const suffix = Date.now();
-  const tenantKey = `ib-smoke-${suffix}`;
-  const workspaceKey = `ib-smoke-${suffix}`;
-  const bookletKey = "BOOKLET.OFFICIAL.IB-0.2";
-  const unitKey = "UNIT.OFFICIAL.IB-SIMPLE";
-  const loginKey = "student-official-ib";
-  const sourcePackage = createStoredZipBuffer([
-    {
-      fileName: "export/imsmanifest.xml",
-      content: `<manifest xmlns="http://www.imsglobal.org/xsd/imscp_v1p1"><resources><resource identifier="${bookletKey}" href="booklets/Booklet.xml" /><resource identifier="${unitKey}" href="units/Simple.xml" /><resource identifier="${playerPackage.playerKey}" href="players/player.html" /><resource identifier="${playerPackage.requiredResourceId}" href="resources/IB_SAMPLE_2025.itcr.zip" /></resources></manifest>`
-    },
-    {
-      fileName: "export/booklets/Booklet.xml",
-      content: `<Booklet><Metadata><Id>${bookletKey}</Id><Label>Official IB ItemBuilder migration study</Label></Metadata><Units><Unit id="${unitKey}" label="IB Simple sample" /></Units></Booklet>`
-    },
-    {
-      fileName: "export/units/Simple.xml",
-      content: `<Unit><Metadata><Id>${unitKey}</Id><Label>IB Simple sample</Label></Metadata><Definition player="${playerPackage.playerKey}"><![CDATA[${definitionDocument}]]></Definition><Dependencies><File for="player">${playerPackage.requiredResourceId}</File></Dependencies></Unit>`
-    },
-    { fileName: "export/players/player.html", content: playerDocument },
-    {
-      fileName: "export/resources/IB_SAMPLE_2025.itcr.zip",
-      content: resourcePackage
-    }
-  ]);
-
-  await sendJson(`${baseUrl}/api/v1/platform/tenants`, {
-    tenantKey,
-    displayName: "IB player smoke"
-  });
-  await sendJson(`${baseUrl}/api/v1/tenants/${tenantKey}/workspaces`, {
-    workspaceKey,
-    displayName: "IB player smoke"
-  });
-  const workspaceUrl =
-    `${baseUrl}/api/v1/tenants/${tenantKey}/workspaces/${workspaceKey}`;
-  const sourceResponse = await sendJson(`${workspaceUrl}/source-packages`, {
-    fileName: "official-ib-browser-smoke.zip",
-    mediaType: "application/zip",
-    sourceDocument: `data:application/zip;base64,${sourcePackage.toString("base64")}`
-  });
-  const sourcePayload = await sourceResponse.json();
-  const importResponse = await sendJson(`${workspaceUrl}/import-jobs`, {
-    sourcePackageId: sourcePayload.sourcePackage.sourcePackageId
-  });
-  const importPayload = await importResponse.json();
-  assert.equal(
-    importPayload.importJob.status,
-    "completed",
-    JSON.stringify(importPayload.importJob.diagnostics)
-  );
-  await sendJson(
-    `${workspaceUrl}/content-releases/${importPayload.stagedContentRelease.contentReleaseId}/activate`,
-    {}
-  );
-  await sendJson(`${workspaceUrl}/participant-roster`, {
-    rosterText: [
-      {
-        loginKey,
-        groupKey: "group:official-ib",
-        bookletKey,
-        displayName: "Official IB ItemBuilder Participant",
-        executionMode: "run-hot-return"
-      }
-    ]
-  });
-
-  await page.goto(
-    `${baseUrl}/participant?${new URLSearchParams({
-      tenantKey,
-      workspaceKey,
-      loginKey,
-      bookletKey,
-      ui: interfaceMode
-    })}`,
-    { waitUntil: "domcontentloaded" }
-  );
-  await page
-    .locator("#participantVeronaPlayerVersion")
-    .filter({ hasText: `API ${playerPackage.playerApiVersion}` })
-    .waitFor({ state: interfaceMode === "original" ? "attached" : "visible", timeout: ibRuntimeReadyTimeoutMs });
-  assert.equal(await page.locator("html").getAttribute("data-interface-mode"), interfaceMode);
-  const participantSessionId = await page
-    .locator("#participantRouteSessionId")
-    .inputValue();
-  assert.ok(participantSessionId);
-  const beforeInputResources = await withChromiumIbRuntime(context, page, participantSessionId, async runtime => {
-    await runtime.waitVisible("input[type=checkbox], input[type=text], button");
+  await page.goto(base + '/app/');
+  await page.getByRole('textbox', { name: 'Anmeldename' }).fill(actor);
+  const signIn = page.waitForResponse(item => item.request().method() === 'PUT' && new URL(item.url()).pathname === '/session/login');
+  const opened = page.waitForResponse(item => item.request().method() === 'GET' && /^\/test\/[1-9]\d*$/.test(new URL(item.url()).pathname));
+  await page.getByRole('button', { name: 'Weiter', exact: true }).click();
+  const access = await signIn;
+  assert.equal(access.status(), 200);
+  const actorAccess = await access.json();
+  assert.deepEqual(actorAccess.access.test, [booklet]);
+  const start = page.locator(`[data-cy="booklet-${booklet}"] button`);
+  await Promise.race([start.waitFor(), page.waitForURL(/\/native-test\//)]);
+  if (!new URL(page.url()).pathname.includes('/native-test/')) await start.click();
+  await page.waitForURL(/\/native-test\/[1-9]\d*\/u\/1$/);
+  receipt.path = new URL(page.url()).pathname;
+  mark('ordinary-native-login-opened-owned-ib-test');
+  const test = await opened;
+  assert.equal(test.status(), 200);
+  const testPath = new URL(test.url()).pathname;
+  const { workspaceId: workspaceNumber } = await test.json();
+  const scope = { groupToken: actorAccess.groupToken, workspaceNumber };
+  const resourceWitness = async (runtime, phase) => {
     const resources = await runtime.reloadResources();
-    recordResourceProof("before-input", resources);
-    return resources;
-  }, ibRuntimeReadyTimeoutMs);
-  process.stdout.write(`IB browser Document and Script downloads completed before input, ui=${interfaceMode}\n`);
-  let foreignSessionVerified = false;
-  await assert.rejects(withChromiumIbRuntime(context, page, `${participantSessionId}-foreign`, async () => {
-    foreignSessionVerified = true;
-  }), /selected participant Session/u);
-  assert.equal(foreignSessionVerified, false);
-  const responseText = "7";
-  await withChromiumIbRuntime(context, page, participantSessionId, async runtime => {
-    assert.equal(runtime.identity.frameId, beforeInputResources.document.frameId);
-    assert.equal(runtime.identity.loaderId, beforeInputResources.document.loaderId);
-    await runtime.waitVisible("html");
-    await runtime.waitVisible("input, textarea, button");
-    assert.equal(await runtime.evaluate("document.querySelectorAll('input[type=checkbox]').length"), 1);
-    assert.equal(await runtime.evaluate("document.querySelectorAll('input[type=text]').length"), 1);
-    assert.deepEqual(await runtime.evaluate("[...document.querySelectorAll('button')].map(button=>button.textContent)"),
-      ["Next Task", "Cancel Task"]);
-    assert.equal(await runtime.evaluate("[...document.querySelectorAll('span,label')].some(element=>element.textContent==='CheckBoxA')"), true);
+    for (const response of [resources.document, resources.script]) {
+      assert.equal(response.headers['x-testcenter-resource-adapter'], 'ib-opaque-parent-origin-v1');
+      assert.equal(response.headers.vary, 'Sec-Fetch-Dest');
+      receipt.resourceResponses.push({ phase, path: redact(new URL(response.url).pathname), status: response.status,
+        resourceType: response.type, contentType: response.headers['content-type'], frameId: response.frameId,
+        loaderId: response.loaderId, adapter: response.headers['x-testcenter-resource-adapter'] });
+    }
+    return resources.document;
+  };
+  const rawRoot = `/file/${encodeURIComponent(scope.groupToken)}/ws_${workspaceNumber}/Resource/`;
+  for (const [member, digest] of [
+    ['IB_SAMPLE_2025.itcr.zip', source.resourceSha256],
+    ['IB_SAMPLE_2025/runtimes/ib-runtime.9.9.0.html', '80ab4da7e66af31bb51c8f59f32447cff6ce6a08218aa1f98266eddb0fb41f9d'],
+    ['IB_SAMPLE_2025/runtimes/9.9.0/main.220e1b93.js', '126598c5211ed8cf88858fda0fcfee40f8cb454f83cae03919a3956e09b8f008']
+  ]) {
+    const raw = await fetch(base + rawRoot + member, { signal: AbortSignal.timeout(10000) });
+    assert.equal(raw.status, 200);
+    assert.equal(raw.headers.get('x-testcenter-resource-adapter'), null);
+    assert.equal(hash(Buffer.from(await raw.arrayBuffer())), digest);
+  }
+  mark('ordinary-native-resource-downloads-preserve-pinned-package-and-members');
+
+  const before = await withChromiumIbRuntime(context, page, scope, async runtime => {
+    await runtime.waitVisible('input[type=checkbox]');
+    return resourceWitness(runtime, 'before-input');
+  });
+  await assert.rejects(withChromiumIbRuntime(context, page, { ...scope, groupToken: scope.groupToken + '-foreign' },
+    () => assert.fail('Foreign runtime must fail before dispatching pointer input.')), /selected native group and workspace/u);
+  await withChromiumIbRuntime(context, page, scope, async runtime => {
+    assert.deepEqual(runtime.identity, { frameId: before.frameId, loaderId: before.loaderId });
+    assert.deepEqual(await runtime.evaluate("[...document.querySelectorAll('button')].map(button => button.textContent)"), ['Next Task', 'Cancel Task']);
     assert.equal(await runtime.evaluate("document.querySelector('input[type=checkbox]').checked"), false);
-    await page.evaluate(() => {
-      const rect = document.querySelector("#participantVeronaPlayerFrame").getBoundingClientRect();
-      const cover = document.createElement("div"); cover.id = "ib-pointer-proof-cover";
-      Object.assign(cover.style, { position: "fixed", left: `${rect.x}px`, top: `${rect.y}px`,
-        width: `${rect.width}px`, height: `${rect.height}px`, zIndex: "2147483647", pointerEvents: "auto" });
+    const player = page.locator('iframe.unitHost');
+    await player.evaluate(element => {
+      const rect = element.getBoundingClientRect();
+      const cover = document.createElement('div');
+      cover.id = 'ib-pointer-proof-cover';
+      Object.assign(cover.style, { position: 'fixed', left: `${rect.x}px`, top: `${rect.y}px`,
+        width: `${rect.width}px`, height: `${rect.height}px`, zIndex: '2147483647' });
       document.body.append(cover);
     });
     try {
-      await assert.rejects(runtime.click("input[type=checkbox]"), /Player must not be covered/u);
+      await assert.rejects(runtime.click('input[type=checkbox]'), /Player must not be covered/u);
       assert.equal(await runtime.evaluate("document.querySelector('input[type=checkbox]').checked"), false);
-    } finally { await page.locator("#ib-pointer-proof-cover").evaluate(element => element.remove()); }
-    await runtime.click("input[type=checkbox]");
+    } finally { await page.locator('#ib-pointer-proof-cover').evaluate(element => element.remove()); }
+    await runtime.click('input[type=checkbox]');
     assert.equal(await runtime.evaluate("document.querySelector('input[type=checkbox]').checked"), true);
-    await runtime.click("input[type=text]");
-    await page.keyboard.type(responseText);
-    await page.keyboard.press("Tab");
-    assert.equal(await runtime.evaluate("document.querySelector('input[type=text]').value"), responseText);
+    await runtime.click('input[type=text]');
+    await page.keyboard.type('7');
+    await page.keyboard.press('Tab');
+    assert.equal(await runtime.evaluate("document.querySelector('input[type=text]').value"), '7');
     const events = await runtime.inputEvents();
-    for (const inputType of ["checkbox", "text"]) assert.ok(events.some(event =>
-      event.type === "input" && event.inputType === inputType && event.trusted),
-    `The ${inputType} interaction must use a trusted actual browser event.`);
-    await page.locator("#participantVeronaPlayerFrame").screenshot({ path: join(artifacts, "interactive-player.png") });
-  }, ibRuntimeReadyTimeoutMs);
-  const stateDeadline = Date.now() + 10_000;
-  let savedUnitResponse = "";
-  let savedPartTypes;
-  let capturedInteractions = false;
-  while (!capturedInteractions && Date.now() < stateDeadline) {
-    await delay(250);
-    const currentStateResponse = await fetch(
-      `${baseUrl}/api/v1/participant/sessions/${participantSessionId}/current-state`
-    );
-    assert.equal(currentStateResponse.status, 200);
-    const currentState = await currentStateResponse.json();
-    savedUnitResponse =
-      currentState.currentRunState.testRun.unitResponses[unitKey] ?? "";
-    savedPartTypes = currentState.currentRunState.testRun.unitResponsePartTypes?.[unitKey];
-    // The Player reports data parts separately. An initial envelope or the
-    // checkbox save can arrive before the text interaction's score part.
-    const parts = savedUnitResponse
-      ? JSON.parse(savedUnitResponse).unitState?.dataParts
-      : null;
-    if (
-      typeof parts?.variables === "string" &&
-      typeof parts?.scores === "string"
-    ) {
-      capturedInteractions = JSON.parse(parts.scores).some(
-        score => score.id === "nbUserInteractions" && score.value >= 2
-      );
-    }
-  }
-  assert.ok(
-    capturedInteractions,
-    "The IB runtime must persist variables and scores for both interactions before reload."
-  );
-  const savedUnitState = JSON.parse(savedUnitResponse).unitState;
-  assert.equal(savedUnitState.unitStateDataType, "iqb-standard@1.4");
-  for (const part of ['variables', 'scores']) assert.equal(savedPartTypes?.[part], 'iqb-standard@1.4',
-    'The actual Player save must persist each accepted part type in the same Run transaction.');
-  const savedVariables = JSON.parse(savedUnitState.dataParts.variables);
-  assert.equal(savedVariables.find(variable => variable.id === "VarA")?.value, 0);
-  const savedScores = JSON.parse(savedUnitState.dataParts.scores);
-  assert.ok(
-    savedScores.find(score => score.id === "nbUserInteractions")?.value >= 2
-  );
+    for (const inputType of ['checkbox', 'text']) assert.ok(events.some(event => event.type === 'input' && event.inputType === inputType && event.trusted));
+    await player.screenshot({ path: join(artifacts, 'interactive-player.png') });
+  });
+  mark('trusted-checkbox-and-text-events-on-the-official-opaque-runtime');
 
-  // Old-page current-state replies may still arrive while navigation commits.
-  // Bind the restoration witness to requests started by the new document and
-  // consume their bodies immediately, before any later document can evict them.
-  let reEntryCommitted = false;
-  const freshRequests = new WeakSet();
-  const markReEntry = frame => {
-    if (frame === page.mainFrame() && new URL(frame.url()).searchParams.get("participantSessionId") === participantSessionId) reEntryCommitted = true;
+  const unitRead = testPath + '/unit/' + unit + '/alias/' + unit;
+  const readUnit = async () => {
+    const response = await fetch(base + unitRead, { headers: { AuthToken: actorAccess.token }, signal: AbortSignal.timeout(10000) });
+    assert.equal(response.status, 200);
+    return response.json();
   };
-  const markFreshRequest = request => { if (reEntryCommitted) freshRequests.add(request); };
-  page.on("framenavigated", markReEntry);
-  page.on("request", markFreshRequest);
-  const reEntryResponse = page.waitForResponse(response => {
-    const pathname = new URL(response.url()).pathname;
-    return freshRequests.has(response.request()) && response.status() === 200 && [
-      `/api/v1/participant/sessions/${participantSessionId}/current-state`,
-      `/api/v1/participant/sessions/${participantSessionId}/resume`
-    ].includes(pathname);
-  }).then(response => response.json());
-  let reEntryPayload;
-  try {
-    await participantHttpActor.goto(page,
-      `${baseUrl}/participant?participantSessionId=${encodeURIComponent(participantSessionId)}`,
-      { waitUntil: "domcontentloaded" }
-    );
-    reEntryPayload = await reEntryResponse;
-  } finally {
-    page.off("framenavigated", markReEntry);
-    page.off("request", markFreshRequest);
-  }
-  const reEntryRun = reEntryPayload.currentRunState?.testRun ?? reEntryPayload.testRun;
-  assert.ok(reEntryRun?.unitResponses?.[unitKey], "The actual re-entry read must return the saved IB response.");
-  const reEntryResponseEnvelope = JSON.parse(reEntryRun.unitResponses[unitKey]);
-  assert.equal(reEntryResponseEnvelope.unitState.dataParts.variables, savedUnitState.dataParts.variables,
-    "Authored variables must survive the actual re-entry response exactly.");
-  const savedInteractionCount = savedScores.find(score => score.id === "nbUserInteractions").value;
-  const restoredInteractions = envelope => JSON.parse(envelope.unitState.dataParts.scores)
-    .find(score => score.id === "nbUserInteractions")?.value ?? -1;
-  assert.ok(restoredInteractions(reEntryResponseEnvelope) >= savedInteractionCount,
-    "The actual re-entry read must retain the trusted interaction scores, not default state.");
-  assert.deepEqual(reEntryResponseEnvelope.dataPartValueTypes, JSON.parse(savedUnitResponse).dataPartValueTypes);
-  const reEntryResources = await withChromiumIbRuntime(context, page, participantSessionId, async runtime => {
-    await runtime.waitVisible("input[type=text]");
-    const player = await page.locator("#participantVeronaPlayerFrame").elementHandle();
-    const restoredPlayerFrame = await player.contentFrame();
-    const deadline = Date.now() + 10_000;
-    let start;
-    while (!start && Date.now() < deadline) {
-      start = startPackets.find(packet => packet.frame === restoredPlayerFrame && packet.unitState?.dataParts);
-      if (!start) await delay(50);
+  const interactions = value => JSON.parse(value.dataParts.scores || '[]').find(score => score.id === 'nbUserInteractions')?.value ?? -1;
+  const saved = await (async () => {
+    const deadline = Date.now() + 12000;
+    while (Date.now() < deadline) {
+      const current = await readUnit();
+      if (current.dataParts.variables && interactions(current) >= 2) return current;
+      await delay(150);
     }
-    assert.ok(start, "The exact restored opaque Player must receive its real parent Start command.");
-    assert.equal(start.trusted, true);
-    assert.deepEqual(start.unitState, reEntryResponseEnvelope.unitState,
-      "Every restored field and raw data part must reach the real IB Player unchanged.");
-    const resources = await runtime.reloadResources();
-    recordResourceProof("after-participant-re-entry", resources);
-    return resources;
-  }, ibRuntimeReadyTimeoutMs);
-  process.stdout.write(`IB browser Document and Script downloads completed after participant re-entry, ui=${interfaceMode}\n`);
-  await withChromiumIbRuntime(context, page, participantSessionId, async runtime => {
-    assert.equal(runtime.identity.frameId, reEntryResources.document.frameId);
-    assert.equal(runtime.identity.loaderId, reEntryResources.document.loaderId);
-    await runtime.waitVisible("input[type=text]");
-    assert.equal(await page.locator("html").getAttribute("data-interface-mode"), interfaceMode);
-    await page.locator("#participantVeronaPlayerFrame").screenshot({ path: join(artifacts, "restored-player.png") });
-  }, ibRuntimeReadyTimeoutMs);
-  const restoredStateResponse = await fetch(
-    `${baseUrl}/api/v1/participant/sessions/${participantSessionId}/current-state`
-  );
-  assert.equal(restoredStateResponse.status, 200);
-  const restoredState = await restoredStateResponse.json();
-  const restoredEnvelope = JSON.parse(restoredState.currentRunState.testRun.unitResponses[unitKey]);
-  assert.equal(restoredState.currentRunState.testRun.testRunId, reEntryRun.testRunId);
-  assert.equal(restoredEnvelope.unitState.unitStateDataType, savedUnitState.unitStateDataType);
-  for (const part of ['variables', 'scores']) assert.equal(restoredState.currentRunState.testRun.unitResponsePartTypes?.[unitKey]?.[part], savedPartTypes[part],
-    'Reloaded native Player state must retain accepted per-part types.');
-  assert.equal(restoredEnvelope.unitState.dataParts.variables, savedUnitState.dataParts.variables);
-  assert.deepEqual(restoredEnvelope.dataPartValueTypes, reEntryResponseEnvelope.dataPartValueTypes);
-  assert.ok(restoredInteractions(restoredEnvelope) >= savedInteractionCount,
-    "New runtime clock notifications cannot erase persisted interactions.");
-  assert.equal(restoredEnvelope.unitState.responseProgress, savedUnitState.responseProgress);
-  assert.equal(restoredEnvelope.unitState.presentationProgress, savedUnitState.presentationProgress);
-  // The real IB runtime emits new execution-time scores after it resumes.
-  // Exact restoration is asserted at its actual Start command above, before
-  // those legitimate new notifications can replace the durable score part.
-  assert.equal(participantOperatorCredentialLeaks, 0,
-    "Participant browser requests must never carry the fixture operator credential.");
-  process.stdout.write(
-    `IB player smoke passed trusted input, rejected foreign/covered targets and exact Start-state restoration and live score updates for store=${store}, ui=${interfaceMode}\n`
-  );
-  await page.screenshot({ path: join(artifacts, "restored.png"), fullPage: true });
-  await context.tracing.stop({ path: join(artifacts, "trace.zip") });
+    throw new Error('Both real IB input interactions did not persist before reload.');
+  })();
+  assert.equal(saved.unitResponseType, source.unitStateType);
+  assert.equal(JSON.parse(saved.dataParts.variables).find(variable => variable.id === 'VarA')?.value, 0);
+  const verifyPartTypes = () => {
+    const database = new DatabaseSync(sqliteFile, { readOnly: true });
+    try {
+      const rows = database.prepare('SELECT unit_json FROM original_native_units WHERE original_native_units.unit_name = ? COLLATE NOCASE').all(unit);
+      assert.equal(rows.length, 1, 'Only the owned native unit record may provide part-type evidence.');
+      const parts = JSON.parse(rows[0].unit_json).parts;
+      for (const id of ['variables', 'scores']) assert.equal(parts.find(part => part.id === id)?.responseType, source.unitStateType);
+    } finally { database.close(); }
+  };
+  verifyPartTypes();
+  mark('real-native-http-returns-persisted-variables-and-scores');
+
+  await page.addInitScript(() => {
+    if (window !== window.top) return;
+    const gate = { ready: false, armed: false };
+    window.__ownedIbGate = gate;
+    const add = window.setTimeout.bind(window);
+    const cancel = window.clearTimeout.bind(window);
+    const pending = new Map();
+    window.addEventListener('message', event => {
+      const player = document.querySelector('iframe.unitHost');
+      if (player && event.source === player.contentWindow && event.isTrusted && event.data?.type === 'vopReadyNotification') gate.ready = true;
+    }, { capture: true });
+    window.setTimeout = (callback, timeout, ...args) => {
+      if (!gate.ready || gate.armed || timeout !== 0 || typeof callback !== 'function') return add(callback, timeout, ...args);
+      const proceed = () => {
+        if (!gate.armed) { pending.set(first, add(proceed, 10)); return; }
+        pending.delete(first);
+        callback(...args);
+      };
+      const first = add(proceed, 0);
+      pending.set(first, first);
+      return first;
+    };
+    window.clearTimeout = id => { cancel(pending.get(id) ?? id); pending.delete(id); };
+  });
+  const beforeReload = await page.evaluate(() => performance.timeOrigin);
+  const freshRead = page.waitForResponse(item => item.request().method() === 'GET' && new URL(item.url()).pathname.startsWith(testPath + '/unit/' + unit + '/alias/'));
+  await page.reload();
+  const response = await freshRead;
+  assert.equal(response.status(), 200);
+  assert.equal((await response.request().allHeaders()).authtoken, actorAccess.token);
+  assert.notEqual(await page.evaluate(() => performance.timeOrigin), beforeReload);
+  await page.waitForURL(url => url.pathname === receipt.path);
+  assert.equal(new URL(page.url()).pathname, receipt.path);
+  const reentered = await response.json();
+  assert.equal(reentered.dataParts.variables, saved.dataParts.variables);
+  assert.ok(interactions(reentered) >= interactions(saved));
+  await withChromiumIbRuntime(context, page, scope, async runtime => {
+    await runtime.waitVisible('input[type=text]');
+    const restored = await runtime.evaluatePlayer('window.__ownedIbStart ?? null');
+    const start = restored?.find(packet => packet.trusted && packet.state?.dataParts);
+    assert.ok(start, 'The rebound opaque Player must receive a genuine native Start.');
+    assert.deepEqual(start.state.dataParts, reentered.dataParts);
+    assert.equal(start.state.presentationProgress, reentered.state.PRESENTATION_PROGRESS);
+    assert.equal(start.state.responseProgress, reentered.state.RESPONSE_PROGRESS);
+    receipt.observedStart = { trusted: start.trusted, parts: Object.keys(start.state.dataParts), matchedExactWireParts: true };
+    await resourceWitness(runtime, 'after-native-reload');
+  }, 25000, async evaluatePlayer => {
+    await evaluatePlayer(`(() => {
+      window.__ownedIbStart = [];
+      window.addEventListener('message', event => {
+        if (event.source === window.parent && event.data?.type === 'vopStartCommand') {
+          window.__ownedIbStart.push({ trusted: event.isTrusted, state: structuredClone(event.data.unitState) });
+        }
+      }, { capture: true });
+      return true;
+    })()`);
+    await page.evaluate(() => { window.__ownedIbGate.armed = true; });
+  });
+  const after = await readUnit();
+  assert.equal(after.dataParts.variables, saved.dataParts.variables);
+  assert.ok(interactions(after) >= interactions(saved));
+  assert.equal(after.unitResponseType, source.unitStateType);
+  verifyPartTypes();
+  assert.equal(operatorCredentialLeaks, 0);
+  assert.deepEqual(receipt.browserErrors, []);
+  mark('new-native-document-refetched-owned-unit-and-retained-persisted-ib-state');
+  await page.screenshot({ path: join(artifacts, 'restored-player.png') });
+  receipt.success = true;
 } catch (error) {
-  if (page && context) await captureChromiumFrameDiagnostics(context, page,
-    line => process.stderr.write(`${line}\n`)).catch(() => undefined);
-  await page?.screenshot({ path: join(artifacts, "failure.png"), fullPage: true }).catch(() => undefined);
-  await context?.tracing.stop({ path: join(artifacts, "failure-trace.zip") }).catch(() => undefined);
+  if (page) {
+    receipt.frames = page.frames().map(frame => ({ name: frame.name(), path: redact(frame.url()) }));
+    receipt.visible = await page.locator('body').innerText().catch(() => undefined);
+    await captureChromiumFrameDiagnostics(context, page, line => process.stderr.write(redact(line) + '\n')).catch(() => undefined);
+    await page.screenshot({ path: join(artifacts, 'failure.png') }).catch(() => undefined);
+  }
+  receipt.error = redact(error);
   throw error;
 } finally {
   await browser?.close();
-  await stopChild(child);
+  if (server) await new Promise(done => server.close(done));
+  await rm(scratch, { recursive: true, force: true });
+  await writeFile(join(artifacts, 'result.json'), JSON.stringify(receipt, null, 2) + '\n');
 }

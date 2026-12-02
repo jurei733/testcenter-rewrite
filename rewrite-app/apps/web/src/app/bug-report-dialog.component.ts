@@ -1,13 +1,13 @@
+import { CdkTrapFocus } from "@angular/cdk/a11y";
 import { CommonModule } from "@angular/common";
-import { Component, ElementRef, ViewChild, inject } from "@angular/core";
-import type { AfterViewChecked } from "@angular/core";
+import { Component, ElementRef, afterRenderEffect, inject, viewChild } from "@angular/core";
 
 import { BugReportService } from "./bug-report.service";
 
 @Component({
   selector: "app-bug-report-dialog",
   standalone: true,
-  imports: [CommonModule],
+  imports: [CommonModule, CdkTrapFocus],
   template: `
     <section
       *ngIf="reports.isOpen()"
@@ -20,6 +20,8 @@ import { BugReportService } from "./bug-report.service";
         class="bug-report-dialog"
         role="dialog"
         aria-modal="true"
+        cdkTrapFocus
+        cdkTrapFocusAutoCapture
         aria-labelledby="bugReportTitle"
         aria-describedby="bugReportPrivacy"
       >
@@ -51,6 +53,7 @@ import { BugReportService } from "./bug-report.service";
         <div class="actions">
           <button
             #closeButton
+            cdkFocusInitial
             id="bugReportCloseButton"
             class="secondary"
             type="button"
@@ -68,14 +71,19 @@ import { BugReportService } from "./bug-report.service";
             type="button"
             (click)="reports.download()"
           >Herunterladen</button>
-          <button
-            *ngIf="reports.config().enabled"
-            id="bugReportSubmitButton"
-            class="primary"
-            type="button"
-            [disabled]="reports.status().kind === 'working'"
-            (click)="reports.submit()"
-          >Senden</button>
+          @if (reports.config().enabled) {
+            @for (preview of [reports.reportText()]; track preview) {
+              <button
+                id="bugReportSubmitButton"
+                class="primary"
+                type="button"
+                [attr.aria-disabled]="reports.delivery() !== 'ready'"
+                (pointerdown)="beginPointerConfirmation($event, preview)"
+                (pointercancel)="cancelPointerConfirmation($event)"
+                (click)="confirmSend($event, preview)"
+              >Senden</button>
+            }
+          }
         </div>
       </article>
     </section>
@@ -101,7 +109,7 @@ import { BugReportService } from "./bug-report.service";
       padding: clamp(24px, 5vw, 38px);
       border: 1px solid var(--line);
       border-radius: var(--radius-xl);
-      background: var(--surface);
+      background: var(--surface, #fff);
       box-shadow: 0 28px 80px rgba(8, 22, 25, 0.4);
     }
 
@@ -146,29 +154,66 @@ import { BugReportService } from "./bug-report.service";
     .actions {
       justify-content: flex-end;
     }
+
+    .actions button[aria-disabled="true"] {
+      cursor: not-allowed;
+      opacity: 0.65;
+      transform: none;
+    }
   `
 })
-export class BugReportDialogComponent implements AfterViewChecked {
+export class BugReportDialogComponent {
   readonly reports = inject(BugReportService);
 
-  @ViewChild("closeButton")
-  private closeButton?: ElementRef<HTMLButtonElement>;
+  private readonly closeButton = viewChild<ElementRef<HTMLButtonElement>>("closeButton");
+  private renderedPreview?: string;
+  private pointerConfirmation?: { preview: string; pointerId: number };
 
-  private focused = false;
+  constructor() {
+    afterRenderEffect(() => {
+      const preview = this.reports.reportText();
+      const closeButton = this.closeButton()?.nativeElement;
+      const replaced = this.renderedPreview !== undefined && this.renderedPreview !== preview;
+      this.renderedPreview = closeButton ? preview : undefined;
+      if (replaced && closeButton) {
+        const document = closeButton.ownerDocument;
+        if (document.activeElement === document.body) {
+          closeButton.focus();
+        }
+      }
+    });
+  }
 
-  ngAfterViewChecked(): void {
-    if (!this.reports.isOpen()) {
-      this.focused = false;
-      return;
-    }
-    if (!this.focused) {
-      this.focused = true;
-      this.closeButton?.nativeElement.focus();
+  beginPointerConfirmation(event: PointerEvent, preview: string): void {
+    if (event.isPrimary && event.button === 0) {
+      this.pointerConfirmation = { preview, pointerId: event.pointerId };
     }
   }
 
+  cancelPointerConfirmation(event: PointerEvent): void {
+    if (this.pointerConfirmation?.pointerId === event.pointerId) {
+      this.pointerConfirmation = undefined;
+    }
+  }
+
+  confirmSend(event: MouseEvent, preview: string): void {
+    const confirmation = this.pointerConfirmation;
+    this.pointerConfirmation = undefined;
+    const pointerClick = event instanceof PointerEvent && event.pointerType !== "";
+    // Touch may generate a click on the replacement button even when the
+    // gesture began on a different preview.
+    if (pointerClick) {
+      if (confirmation?.preview !== preview || confirmation.pointerId !== event.pointerId) return;
+    } else if (event.detail > 0 && confirmation?.preview !== preview) {
+      return;
+    }
+    void this.reports.submit(preview);
+  }
+
   handleKeydown(event: KeyboardEvent): void {
-    if (event.key === "Escape") {
+    if (event.key === "Enter" && event.repeat) {
+      event.preventDefault();
+    } else if (event.key === "Escape") {
       event.preventDefault();
       this.reports.close();
     }

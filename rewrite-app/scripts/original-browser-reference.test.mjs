@@ -5,7 +5,48 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { verifyOriginalBuild, verifyOriginalDirectorySource, originalDirectoryReference, verifyOriginalAdministrationSource, verifyOriginalSettingsSource, verifyOriginalAssetDeletionSource, verifyOriginalSettingsPatchSource, originalBrowserSource, originalReferenceTasks, originalCaptureEnvironment } from "./original-browser-reference.mjs";
+import { qualifyStarterViewport, starterResponsiveRegions } from "./native-starter-reference-fixture.mjs";
+import { compareExactRgba } from "./exact-rgba-comparison.mjs";
 const digest = text => createHash("sha256").update(text).digest("hex");
+
+test("Starter accepts only readable narrow layouts when the Source clips its controls", () => {
+  const clipped = {left: -147, right: 537, top: 104, clientWidth: 684, scrollWidth: 684};
+  const fitted = {left: 16, right: 374, top: 104, clientWidth: 358, scrollWidth: 358};
+  const layout = node => ({viewportWidth: 390, viewportHeight: 844, headerBottom: 56,
+    pageWidth: 390, text: "Alpha Booklet Starten", measures: [node]});
+  const source = layout(clipped);
+  const candidate = layout(fitted);
+  const difference = {differingPixels: 10, bounds: {top: 110}, outsideExpectedRegions: 0};
+  assert.equal(qualifyStarterViewport(difference, source, candidate).mode, "responsive");
+  assert.equal(qualifyStarterViewport({differingPixels: 0}).mode, "exact");
+  assert.throws(() => qualifyStarterViewport(difference, candidate, candidate), /Original clips/);
+  assert.throws(() => qualifyStarterViewport(difference, source, layout(clipped)), /fit each visible control/);
+  assert.throws(() => qualifyStarterViewport(difference, source, layout({...fitted, scrollWidth: 400})), /fit each visible control/);
+  assert.throws(() => qualifyStarterViewport(difference, source, {...candidate, pageWidth: 410}), /scroll horizontally/);
+  assert.throws(() => qualifyStarterViewport(difference, source, {...candidate, text: "Alpha Booklet"}), /retain every Starter label/);
+  assert.throws(() => qualifyStarterViewport({...difference, outsideExpectedRegions: 1}, source, candidate), /alter the header/);
+  assert.throws(() => qualifyStarterViewport(difference, source, {...candidate, headerBottom: 57}), /alter the header geometry/);
+});
+
+test("a measured vertical Starter scrollbar cannot excuse a pixel in the actual header or adjacent margin", async () => {
+  const width=390, height=844;
+  const source={viewportWidth:width,viewportHeight:height,headerBottom:56,measures:[{top:104}]};
+  const rail={left:375,right:390,top:56,bottom:844,overflowY:"auto",scrollHeight:1046,clientHeight:788};
+  const rewrite={...source,verticalScrollbar:rail};
+  const original={width,height,data:Buffer.alloc(width*height*4,255)};
+  const candidate={...original,data:Buffer.from(original.data)};
+  const paint=(x,y)=>{candidate.data[(y*width+x)*4]=100;};
+  paint(375,56);
+  paint(389,103);
+  paint(222,104);
+  const compare=layout=>compareExactRgba({source:original,candidate,expectedDifferenceRegions:starterResponsiveRegions(source,layout)});
+  assert.equal((await compare(rewrite)).outsideExpectedRegions,0);
+  assert.equal((await compare({...rewrite,verticalScrollbar:{...rail,scrollHeight:788}})).outsideExpectedRegions,2);
+  assert.equal((await compare({...rewrite,verticalScrollbar:{...rail,top:55}})).outsideExpectedRegions,2);
+  paint(389,55);
+  paint(374,56);
+  assert.equal((await compare(rewrite)).outsideExpectedRegions,2);
+});
 for (const change of ['none', 'revision', 'bytes', 'excerpt', 'missing-excerpt', 'path', 'missing-file']) test(`directory Source provenance rejects substituted tables or DTOs: ${change}`, async t => {
   const root = await mkdtemp(join(tmpdir(), 'original-directory-policy-'));
   t.after(() => rm(root, {recursive: true, force: true}));
@@ -100,12 +141,13 @@ for (const change of ["corrupt", "extra", "missing", "symlink", "directory-link"
 test("capture tasks cover each renderer family without duplicates or substituted Source", async () => {
   assert.deepEqual(Object.keys(originalReferenceTasks), ["entry", "dialogs", "starter", "administration", "directory"]);
   const tasks = Object.values(originalReferenceTasks).flat();
-  assert.equal(tasks.length, 24); assert.equal(new Set(tasks.map(task => task.name)).size, tasks.length);
-  assert.deepEqual(tasks.map(task => task.name).filter(name => !['directory','entry-viewports','starter-viewports','starter-empty-viewports','starter-asset-viewports'].includes(name)).sort(), [
+  assert.equal(tasks.length, 25); assert.equal(new Set(tasks.map(task => task.name)).size, tasks.length);
+  assert.deepEqual(tasks.map(task => task.name).filter(name => !['workspace-results','directory','entry-viewports','starter-viewports','starter-empty-viewports','starter-asset-viewports'].includes(name)).sort(), [
     'system-check-welcome', 'login', 'insecure-participant', 'insecure-admin', 'header-login', 'header-admin', 'header-starter',
     'exit', 'completeness', 'legacy-completeness', 'runtime', 'runtime-contract', 'version-missing', 'version-unsupported',
     'starter', 'paused', 'paused-locked', 'advisories', 'settings'
   ].sort(), 'The new directory family cannot replace any of the prior 19 Source tasks');
+  assert.deepEqual(originalReferenceTasks.administration.filter(t=>t.name==='workspace-results'),[{name:'workspace-results',script:'reference-original-workspace-results.mjs',environment:{},output:'workspace-results.json'}]);
   assert.deepEqual(originalReferenceTasks.directory, [{name: 'directory', script: 'reference-original-administration-directory.mjs', environment: {}, output: 'directory.json'}]);
   assert.deepEqual(originalReferenceTasks.entry.filter(task=>task.name==='entry-viewports'),
     [{name:'entry-viewports',script:'reference-original-participant-entry-viewports.mjs',environment:{},output:'entry-viewports.json'}]);

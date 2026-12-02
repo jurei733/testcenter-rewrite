@@ -5,7 +5,7 @@ import {
 } from '@angular/router';
 import { TestControllerService } from '../services/test-controller.service';
 import { MessageService } from '../../shared/services/message.service';
-import { type Unit } from '../interfaces/test-controller.interfaces';
+import { type Unit, type UnitEntryNavigation } from '../interfaces/test-controller.interfaces';
 
 @Injectable()
 export class UnitActivateGuard implements CanActivate {
@@ -29,7 +29,7 @@ export class UnitActivateGuard implements CanActivate {
       return this.router.parseUrl(`/native-test/${testId}`);
     }
 
-    let targetUnit: Unit | undefined;
+    let targetUnit: Unit;
     const targetUnitSequenceId: number = Number(route.params.u);
 
     try {
@@ -53,13 +53,18 @@ export class UnitActivateGuard implements CanActivate {
       return false;
     }
 
-    if (targetUnit && TestControllerService.unitIsInaccessible(targetUnit)) {
+    const entry = this.router.currentNavigation()?.extras.info as UnitEntryNavigation | undefined;
+    const goto = entry?.unitSequenceId === targetUnitSequenceId ? entry.canEnterGoto : undefined;
+    if (goto && entry?.ownsGoto?.() === false) return false;
+
+    if (goto ? !goto(targetUnit) : TestControllerService.unitIsInaccessible(targetUnit)) {
       // we navigate to a locked unit. example: we leave timed block to status and return.
       const navigation = this.tcs.getNavigationState(targetUnitSequenceId);
       if (navigation.targets.next) {
         // a later unit is accessible, so we go there
         return this.router.parseUrl(`/native-test/${this.tcs.testId}/u/${navigation.targets.next}`);
       }
+      if (goto) return false;
     }
 
     // new unit is accessible, or we didn't have a good alternative where to go

@@ -1,8 +1,9 @@
 import {
-  bufferWhen, concatMap, filter, last, map, scan, share, shareReplay, take, takeUntil, takeWhile, tap, timeout, withLatestFrom
+  bufferWhen, concatMap, expand, filter, ignoreElements, last, map, scan, share, shareReplay, take, takeUntil, takeWhile,
+  tap, timeout, withLatestFrom
 } from 'rxjs/operators';
 import {
-  BehaviorSubject, combineLatest, firstValueFrom, forkJoin, from,
+  BehaviorSubject, combineLatest, concat, defer, EMPTY, firstValueFrom, forkJoin, from,
   lastValueFrom, merge, Observable, of, Subject,
   Subscription, timer
 } from 'rxjs';
@@ -35,12 +36,13 @@ import {
   type TestStateKey,
   type TestStateUpdate,
   type Unit,
+  type UnitEntryNavigation,
   type UnitDataParts,
   UnitNavigationTarget, type UnitStateKey,
   type UnitStateUpdate,
   type WindowFocusState
 } from '../interfaces/test-controller.interfaces';
-import { BackendService } from './backend.service';
+import { BackendService, type NativeTimerClock } from './backend.service';
 import {
   BookletConfig,
   CustomtextService,
@@ -68,22 +70,35 @@ type LeaveCheckResult =
   // user just acknowledges (no real choice involved)
   | { kind: 'deny'; notify?: string; infoDialog?: { title: string; content: string } }
   // block unless the user explicitly confirms leaving
-  | { kind: 'confirm'; title: string; content: string; onConfirmed: () => string | undefined };
+  | { kind: 'confirm'; title: string; content: string; onConfirmed: () => string | undefined | Promise<boolean> };
+
+interface PausedTimerDisplay {
+  testletKey: string;
+  startedAt: string;
+  expiresAt?: string;
+  displayedSeconds: number;
+}
 
 @Injectable({
   providedIn: 'root'
 })
 export class TestControllerService {
+  readonly simplePlayerPages = new WeakMap<Unit, string>();
   private readonly nativeHttp=inject(NativeHttpClient);
   private readonly nativeTestId=inject(NATIVE_RUN_TEST_ID);
+  private readonly pausedTimerKey=`testcenter:native-paused-timer:${this.nativeTestId}`;
+  private readonly resumedTimerKey=`testcenter:native-resumed-timer:${this.nativeTestId}`;
   private readonly nativeSubscriptions=new Subscription();
   private readonly nativeRetired$=new Subject<void>();
   private readonly nativeCloseTimers=new Set<ReturnType<typeof setTimeout>>();
   private nativeRetired=false;
+  private recoveryToast?:{dismiss:()=>void};
+  private recoveryToastMode='none';
   private get nativeCurrent(){return !this.nativeRetired&&this.nativeHttp.isCurrent;}
   private readonly retireNative=()=>{
     if(this.nativeRetired)return;
     this.nativeRetired=true;
+    this.recoveryToast?.dismiss();this.recoveryToast=undefined;
     this.nativeSubscriptions.unsubscribe();
     for(const name of Object.keys(this.subscriptions))this.destroySubscription(name);
     this.timerIntervalSubscription?.unsubscribe();this.timerIntervalSubscription=null;
@@ -113,6 +128,9 @@ export class TestControllerService {
   unitAliasMap: { [unitId: string] : number } = {};
 
   private _currentUnitSequenceId = -Infinity;
+  // Pause can replace the host before the next route can replay the mounted Player's LOADING.
+  currentUnitCanReplayLoading = false;
+  private pausedResumeUnitSequenceId?: number;
   readonly currentUnitSequenceId$ = new BehaviorSubject<number>(-Infinity);
   configChanged$ = new Subject<void>(); // merely tracked that something changed, not interested in value
   get currentUnitSequenceId(): number {
@@ -120,6 +138,7 @@ export class TestControllerService {
   }
 
   set currentUnitSequenceId(value: number) {
+    this.currentUnitCanReplayLoading = false;
     this._currentUnitSequenceId = value;
     this.currentUnitSequenceId$.next(value);
   }
@@ -131,6 +150,10 @@ export class TestControllerService {
   timers$ = new Subject<TimerData>();
   timers: KeyValuePairNumber = {}; // TODO remove the redundancy with timers$
   currentTimerId = '';
+  private timerUnitAlias?: string;
+  private visibleTimer?: { startedAt: string; expiresAt: string | null; exitPhase?: string; data: TimerData };
+  private timerRefreshId = 0;
+  private pausedTimers?: PausedTimerDisplay[];
   private timerIntervalSubscription: Subscription | null = null;
   timerWarningPoints: number[] = [];
 
@@ -179,6 +202,18 @@ export class TestControllerService {
   ) {
     this.nativeHttp.accessSignal.addEventListener('abort',this.retireNative,{once:true});
     if(!this.nativeHttp.isCurrent){this.retireNative();return;}
+    this.nativeSubscriptions.add(combineLatest([this.nativeHttp.unitRecoveryPending$,this.nativeHttp.unitStorageUnsecured$]).subscribe(([pending,unsecured])=>{
+      const mode=unsecured?'unsecured':pending?'local':'none';
+      if(mode!==this.recoveryToastMode||mode==='none'){this.recoveryToast?.dismiss();this.recoveryToast=undefined;this.recoveryToastMode=mode;}
+      if(!this.nativeCurrent||mode==='none'||this.recoveryToast)return;
+      const text=unsecured?'Die Antwort konnte nicht lokal gesichert werden. Bitte diesen Tab geöffnet lassen.':'Antworten sind lokal gesichert. Die Übertragung steht noch aus.';
+      const toast=this.messageService.openSnackbar(text,'Erneut speichern',0);this.recoveryToast=toast;
+      this.nativeSubscriptions.add(toast.afterDismissed$.subscribe(()=>{
+        if(this.recoveryToast===toast)this.recoveryToast=undefined;if(!this.nativeCurrent)return;
+        if(this.nativeHttp.hasUnsecuredUnitWrites)void this.closeAllBuffers('retry unsecured native response').then(()=>this.nativeHttp.retryPendingUnits());
+        else void this.nativeHttp.retryPendingUnits();
+      }));
+    }));
     this.setupUnitDataPartsBuffer();
     this.setupUnitStateBuffer();
     this.setupTestStateBuffer();
@@ -302,11 +337,13 @@ export class TestControllerService {
 
   addToTestStateBuffer(key: TestStateKey, content: string): void {
     if (this.testState[key] === content) return;
+    const state=[{ key, content, timeStamp: Date.now() }];
+    if(this.testMode.saveResponses)this.nativeHttp.captureTestState(state);
     this.testState[key] = content;
     this.testStateBuffer$.next(<TestStateUpdate>{
       testId: this.testId,
       unitAlias: '',
-      state: [{ key, content, timeStamp: Date.now() }]
+      state
     });
   }
 
@@ -348,10 +385,13 @@ export class TestControllerService {
   }
 
   reset(): void {
+    this.timerRefreshId += 1;
     this.players = {};
     this.sharedParameters = [];
 
     this.currentUnitSequenceId = -Infinity;
+    this.pausedResumeUnitSequenceId = undefined;
+    this.pausedTimers = undefined;
     this.unitContentReady$.next(false);
 
     this.booklet = null;
@@ -365,11 +405,7 @@ export class TestControllerService {
     this.timers = {};
     this.testState = {};
 
-    if (this.timerIntervalSubscription !== null) {
-      this.timerIntervalSubscription.unsubscribe();
-      this.timerIntervalSubscription = null;
-    }
-    this.currentTimerId = '';
+    this.finishTimer();
   }
 
   AddToUnitStateDataPartsBuffer(unitSequenceId: number, dataParts: KeyValuePairString, unitStateDataType: string): void {
@@ -382,11 +418,12 @@ export class TestControllerService {
           !unit.dataParts[dataPartId] ||
           (unit.dataParts[dataPartId] !== dataParts[dataPartId])
         ) {
-          unit.dataParts[dataPartId] = dataParts[dataPartId];
           changedParts[dataPartId] = dataParts[dataPartId];
         }
       });
     if (Object.keys(changedParts).length) {
+      if(this.testMode.saveResponses)this.nativeHttp.captureUnitResponse(unit.alias,unit.id,changedParts,unitStateDataType);
+      Object.assign(unit.dataParts,changedParts);
       this.unitDataPartsBuffer$.next({
         testId: this.testId,
         unitAlias: unit.alias,
@@ -423,6 +460,7 @@ export class TestControllerService {
         }
         return true;
       });
+    if(changedStates.length&&this.testMode.saveResponses)this.nativeHttp.captureUnitState(unit.alias,unit.id,changedStates);
     changedStates
       .forEach(changedState => setUnitState(changedState.key, changedState.content));
     if (changedStates.length) {
@@ -447,10 +485,9 @@ export class TestControllerService {
   }
 
   clearCodeLock(testletId: string): void {
-    if (!this.testlets[testletId] || !this.testlets[testletId].restrictions.codeToEnter?.code) {
-      return;
-    }
-    this.updateSingleLock(this.testlets[testletId], 'code', false);
+    const testlet = this.testlets[testletId];
+    if (!testlet?.locks.code) return;
+    this.updateSingleLock(testlet, 'code', false);
     const unlockedTestlets = Object.values(this.testlets)
       .filter(t => t.restrictions.codeToEnter?.code && !t.locks.code)
       .map(t => t.id);
@@ -459,6 +496,10 @@ export class TestControllerService {
 
   activateTestletLeaveLock(testletId: string): void {
     this.updateSingleLock(this.testlets[testletId], 'afterLeave', true);
+    this.writeTestletLeaveLocks();
+  }
+
+  private writeTestletLeaveLocks(): void {
     const lockedTestlets = Object.values(this.testlets)
       .filter(t => (t.restrictions.lockAfterLeaving?.scope === 'testlet') && t.locks.afterLeave)
       .map(t => t.id);
@@ -467,6 +508,10 @@ export class TestControllerService {
 
   activateUnitLeaveLock(unitSequenceId: number): void {
     this.units[unitSequenceId].lockedAfterLeaving = true;
+    this.writeUnitLeaveLocks();
+  }
+
+  private writeUnitLeaveLocks(): void {
     const lockedUnits = Object.values(this.units)
       .filter(u => (u.parent.restrictions.lockAfterLeaving?.scope === 'unit') && u.lockedAfterLeaving)
       .map(u => u.sequenceId);
@@ -490,7 +535,7 @@ export class TestControllerService {
     return unit;
   }
 
-  private getUnitBlockIds(sequenceId: number): number[] {
+  getUnitBlockIds(sequenceId: number): number[] {
     const unit = this.getUnit(sequenceId);
     if (!unit.parent) {
       return [sequenceId];
@@ -525,38 +570,154 @@ export class TestControllerService {
     this.updateSingleLock(testlet, 'time', false);
   }
 
-  startTimer(testlet: Testlet): void {
-    if (!testlet.restrictions?.timeMax) {
-      return;
+  async startTimer(testlet: Testlet, unit: Unit, changedUnit: boolean, ownsEntry: () => boolean, gotoCommandId?: string): Promise<boolean> {
+    const current=()=>this.nativeCurrent&&this.currentUnit===unit&&ownsEntry();
+    const active = this.visibleTimer;
+    const saved = active?.data.id === testlet.id
+      ? { startedAt: active.startedAt, expiresAt: active.expiresAt, displayedSeconds: active.data.displayedSeconds }
+      : this.readPausedTimerDisplays().find(display => display.testletKey === testlet.id);
+    const pausedHint=saved&&typeof saved.startedAt==='string'&&saved.startedAt.length<=32&&
+      typeof saved.expiresAt==='string'&&saved.expiresAt.length<=32&&
+      Number.isSafeInteger(saved.displayedSeconds)&&saved.displayedSeconds>=0
+      ?{startedAt:saved.startedAt,expiresAt:saved.expiresAt,displayedSeconds:saved.displayedSeconds}:undefined;
+    let clock=await firstValueFrom(this.bs.timer(this.nativeTestId,unit.alias,'enter',{gotoCommandId,pausedDisplay:pausedHint}),{defaultValue:null});
+    if(!current()||!clock)return false;
+    if(clock.testletKey===testlet.id&&changedUnit&&!this.testMode.forceTimeRestrictions&&
+      (clock.status==='expired'||clock.status==='cancelled')){
+      clock=await firstValueFrom(this.bs.timer(this.nativeTestId,unit.alias,'reenter',{previousStartedAt:clock.startedAt}),{defaultValue:null});
+      if(!current()||!clock)return false;
     }
-    const timeLeftMinutes = (this.timers[testlet.id] && (this.timers[testlet.id] > 0)) ?
-      Math.min(this.timers[testlet.id], testlet.restrictions.timeMax.minutes) :
-      testlet.restrictions.timeMax.minutes;
-    if (this.timerIntervalSubscription !== null) {
-      this.timerIntervalSubscription.unsubscribe();
+    if(clock.testletKey!==testlet.id||!Number.isSafeInteger(clock.remainingMilliseconds)||clock.remainingMilliseconds<0){
+      throw new Error('Ungültige serverseitige Testzeit.');
     }
-    this.timers$.next(new TimerData(timeLeftMinutes, testlet.id, MaxTimerEvent.STARTED));
+    // Resume can also be issued while the authoritative timer is already running.
+    // In that case the existing subscription still owns the same deadline.
+    const visible = this.visibleTimer;
+    if (visible?.data.id === testlet.id && clock.status === 'running' && clock.remainingMilliseconds > 0 &&
+        visible.startedAt === clock.startedAt && visible.expiresAt === clock.expiresAt && visible.exitPhase === clock.exitPhase) {
+      return true;
+    }
+    this.finishTimer();
+    if(clock.status==='paused'){
+      await this.pause();
+      return false;
+    }
+    const pausedDisplay=this.consumePausedTimerDisplay(clock);
+    if(clock.status!=='running'||clock.remainingMilliseconds===0){
+      if(!this.testMode.forceTimeRestrictions)return true;
+      this.timers$.next(new TimerData(0,testlet.id,MaxTimerEvent.ENDED));
+      return false;
+    }
+    const resumedDisplayBudget=clock.displayCeilingSeconds??this.restoreResumedTimerDisplay(clock,pausedDisplay);
+    const timeBudget=clock.remainingMilliseconds;
+    const deadline=performance.now()+timeBudget;
+    const publishTimer=(type:MaxTimerEvent,elapsedTicks=0)=>{
+      const remaining=Math.max(0,Math.ceil((deadline-performance.now())/1000));
+      const displayBalance=resumedDisplayBudget===undefined?undefined:Math.min(remaining,resumedDisplayBudget-elapsedTicks);
+      const data=new TimerData(remaining/60,testlet.id,type,displayBalance);
+      this.visibleTimer={startedAt:clock.startedAt,expiresAt:clock.expiresAt,exitPhase:clock.exitPhase,data};
+      this.timers$.next(data);
+    };
     this.currentTimerId = testlet.id;
+    this.timerUnitAlias=unit.alias;
+    publishTimer(MaxTimerEvent.STARTED);
 
-    const timeTicker$ = createTicker();
-    this.timerIntervalSubscription = this.owned(() => timeTicker$
-      .pipe(
-        takeUntil(
-          timer(timeLeftMinutes * 60 * 1000)
-        ),
-        map(val => (timeLeftMinutes * 60) - val - 1)
-      ).subscribe({
-        next: val => {
-          this.timers$.next(new TimerData(val / 60, testlet.id, MaxTimerEvent.STEP));
-        },
-        error: e => {
-          throw e;
-        },
-        complete: () => {
-          this.timers$.next(new TimerData(0, testlet.id, MaxTimerEvent.ENDED));
-          this.finishTimer();
+    this.timerIntervalSubscription = this.owned(() => concat(
+      createTicker().pipe(
+        takeUntil(timer(timeBudget)),
+        tap(elapsedTicks => publishTimer(MaxTimerEvent.STEP, elapsedTicks)),
+        ignoreElements()
+      ),
+      this.confirmTimerExpiry(unit.alias, clock)
+    ).subscribe({
+      next: () => {
+        this.finishTimer();
+        this.timers$.next(new TimerData(0, testlet.id, MaxTimerEvent.ENDED));
+      },
+      error: (error: unknown) => {
+        this.finishTimer();
+        this.mds.appError = error instanceof AppError ? error : new AppError({
+          label: 'Die Testzeit konnte nicht geprüft werden.',
+          description: String(error),
+          type: 'backend'
+        });
+      }
+    }));
+    return true;
+  }
+
+  private consumePausedTimerDisplay(clock: NativeTimerClock): number | undefined {
+    const saved=this.takePausedTimerDisplay(clock.testletKey);
+    if(saved?.startedAt===clock.startedAt&&
+      Number.isSafeInteger(saved.displayedSeconds)&&saved.displayedSeconds>=0){
+      return saved.displayedSeconds;
+    }
+    return undefined;
+  }
+
+  private restoreResumedTimerDisplay(clock:NativeTimerClock,pausedDisplay:number|undefined):number|undefined {
+    if(!clock.expiresAt)return pausedDisplay;
+    // Keep the displayed balance of a resumed countdown through a document
+    // reload. The server deadline still caps the display and owns expiry.
+    try {
+      const {testletKey,startedAt,expiresAt}=clock;
+      if(pausedDisplay!==undefined){
+        sessionStorage.setItem(this.resumedTimerKey,JSON.stringify({testletKey,startedAt,expiresAt,displayedSeconds:pausedDisplay}));
+        return pausedDisplay;
+      }
+      const saved=JSON.parse(sessionStorage.getItem(this.resumedTimerKey)??'null') as
+        (PausedTimerDisplay & {expiresAt:string}) | null;
+      if(saved?.testletKey===testletKey&&saved.startedAt===startedAt&&saved.expiresAt===expiresAt&&
+        Number.isSafeInteger(saved.displayedSeconds)&&saved.displayedSeconds>=0){
+        return saved.displayedSeconds;
+      }
+    } catch { /* Countdown presentation still works without browser storage. */ }
+    return pausedDisplay;
+  }
+
+  private readPausedTimerDisplays(): PausedTimerDisplay[] {
+    if(this.pausedTimers)return this.pausedTimers;
+    try {
+      const stored=JSON.parse(sessionStorage.getItem(this.pausedTimerKey) ?? 'null') as PausedTimerDisplay | PausedTimerDisplay[] | null;
+      // Existing sessions stored one display for the paused block.
+      this.pausedTimers=(Array.isArray(stored)?stored:stored?[stored]:[]).filter(item=>item&&typeof item.testletKey==='string');
+    } catch {
+      // The server balance remains available when browser storage is disabled.
+    }
+    return this.pausedTimers??[];
+  }
+
+  private writePausedTimerDisplays(displays: PausedTimerDisplay[]): void {
+    this.pausedTimers=displays;
+    try {
+      if(displays.length)sessionStorage.setItem(this.pausedTimerKey,JSON.stringify(displays.length===1?displays[0]:displays));
+      else sessionStorage.removeItem(this.pausedTimerKey);
+    } catch {}
+  }
+
+  private takePausedTimerDisplay(testletKey: string): PausedTimerDisplay | undefined {
+    const displays=this.readPausedTimerDisplays();
+    const saved=displays.find(entry=>entry.testletKey===testletKey);
+    if(saved)this.writePausedTimerDisplays(displays.filter(entry=>entry.testletKey!==testletKey));
+    return saved;
+  }
+
+  private confirmTimerExpiry(unitAlias: string, clock: NativeTimerClock): Observable<NativeTimerClock> {
+    const read = () => this.bs.timer(this.nativeTestId, unitAlias, 'expire');
+    const sameClock = (result: NativeTimerClock) => result.testletKey === clock.testletKey &&
+      result.startedAt === clock.startedAt && result.expiresAt === clock.expiresAt;
+    return defer(read).pipe(
+      expand(result => {
+        // Pause, cancellation or a new deadline belongs to the Monitor command path.
+        if (!sameClock(result) || result.status !== 'running') return EMPTY;
+        if (!Number.isSafeInteger(result.remainingMilliseconds) || result.remainingMilliseconds <= 0) {
+          throw new Error('Ungültige serverseitige Restzeit.');
         }
-      }));
+        return timer(result.remainingMilliseconds).pipe(concatMap(read));
+      }),
+      filter(result => sameClock(result) && result.status === 'expired' && result.remainingMilliseconds === 0),
+      take(1)
+    );
   }
 
   private finishTimer() {
@@ -565,10 +726,13 @@ export class TestControllerService {
     }
     this.timerIntervalSubscription = null;
     this.currentTimerId = '';
+    this.timerUnitAlias=undefined;
+    this.visibleTimer=undefined;
   }
 
   cancelTimer(): void {
     if (this.currentTimerId) {
+      this.takePausedTimerDisplay(this.currentTimerId);
       this.timers$.next(new TimerData(0, this.currentTimerId, MaxTimerEvent.CANCELLED));
     }
     this.finishTimer();
@@ -581,7 +745,32 @@ export class TestControllerService {
     this.finishTimer();
   }
 
-  async terminateTest(logEntryKey: string, force: boolean, lockTest: boolean = false): Promise<boolean> {
+  private prepareTimedBlockExit(action: 'cancel' | 'interrupt'): () => Promise<boolean> {
+    const alias = this.timerUnitAlias;
+    const timerId = this.currentTimerId;
+    const ticker = this.timerIntervalSubscription;
+    const expectedExitPhase = this.visibleTimer?.exitPhase;
+    // A Monitor command can replace the same block's timer during the dialog or the request.
+    const ownsTimer = () => this.nativeCurrent && timerId === this.currentTimerId &&
+      ticker === this.timerIntervalSubscription && expectedExitPhase === this.visibleTimer?.exitPhase;
+
+    return async () => {
+      if (!ownsTimer()) return false;
+      if (alias) {
+        const result = await firstValueFrom(this.bs.timer(this.nativeTestId, alias, action, {
+          expectedExitPhase
+        }), { defaultValue: null });
+        if (result?.exitSuperseded || !ownsTimer()) return false;
+      }
+      if (action === 'cancel') this.cancelTimer();
+      else this.interruptTimer();
+      return true;
+    };
+  }
+
+  async terminateTest(
+    logEntryKey: string, force: boolean, lockTest: boolean = false, starterFocusInfo?: unknown
+  ): Promise<boolean> {
     if (this.state$.getValue() === 'TERMINATED') return true; // sometimes terminateTest get called two times
 
     const navigationSuccessful = await lastValueFrom(this.canDeactivateUnit('/r/starter', force));
@@ -595,34 +784,66 @@ export class TestControllerService {
       await lastValueFrom(this.bs.lockTest(this.testId, Date.now(), logEntryKey));
     }
 
-    return this.router.navigate(['/r/starter'], { state: { force: force } });
+    return this.router.navigate(['/r/starter'], {
+      state: { force: force },
+      ...(starterFocusInfo === undefined ? {} : { info: starterFocusInfo })
+    });
   }
 
-  async executeGotoCommand(params: string[]): Promise<boolean> {
+  async executeGotoCommand(params: string[], commandId?: string): Promise<boolean> {
     this.state$.next('RUNNING');
     let gotoTarget = '';
     if ((params.length > 1) && (params[0] === 'id')) {
       gotoTarget = (this.unitAliasMap[params[1]]).toString(10);
-    } else if (params.length >= 1) {
+    } else if (params.length === 1) {
       gotoTarget = params[0];
     }
     if (gotoTarget && gotoTarget !== '0') {
+      const entryId = ++this.timerRefreshId;
       const targetUnit = this.units[parseInt(gotoTarget, 10)];
-      if (targetUnit) {
-        if (targetUnit.parent.timerId !== this.currentUnit?.parent.timerId) {
-          this.cancelTimer();
-          this.restoreTime(targetUnit.parent, parseInt(params[2].trim().split(' ').pop()!, 10));
+      if (!targetUnit) return this.setUnitNavigationRequest(gotoTarget, true);
+      const targetTimerId = targetUnit.parent.timerId;
+      if (targetTimerId !== this.currentUnit?.parent.timerId) {
+        this.cancelTimer();
+        const timedTestlet = targetTimerId && this.testlets[targetTimerId];
+        if (timedTestlet) {
+          this.restoreTime(timedTestlet, parseInt(params[2]?.trim().split(' ').pop()??'', 10));
         }
-        this.updateSingleLock(targetUnit.parent, 'afterLeave', false);
-        targetUnit.lockedAfterLeaving = false;
-        this.clearCodeLock(targetUnit.parent.id);
       }
-      return this.setUnitNavigationRequest(gotoTarget, true);
+
+      const ownsGoto = () => this.nativeCurrent && this.timerRefreshId === entryId && this.state$.getValue() === 'RUNNING';
+      const canEnterGoto = (unit: Unit) => {
+        if (unit !== targetUnit || !ownsGoto()) return false;
+        const block = unit.parent;
+        // Inherited locks have precedence. GOTO can lift only this Unit's
+        // leave lock and the code and leave locks of its immediate block.
+        return !block.locks.show && !block.locks.time && (!block.locked || block.locked.through === block);
+      };
+      return this.setUnitNavigationRequest(gotoTarget, true, {
+        commandId,
+        unitSequenceId: targetUnit.sequenceId,
+        ownsGoto,
+        canEnterGoto,
+        acceptGoto: unit => {
+          if (!canEnterGoto(unit) || this.currentUnit !== unit) return false;
+          const block = unit.parent;
+          const unitWasLocked = unit.lockedAfterLeaving;
+          unit.lockedAfterLeaving = false;
+          if (block.locks.afterLeave) {
+            this.updateSingleLock(block, 'afterLeave', false);
+            this.writeTestletLeaveLocks();
+          }
+          if (unitWasLocked) this.writeUnitLeaveLocks();
+          this.clearCodeLock(block.id);
+          return true;
+        }
+      });
     }
     return Promise.reject();
   }
 
-  async setUnitNavigationRequest(navString: string, force = false): Promise<boolean> {
+  async setUnitNavigationRequest(navString: string, force = false,
+    unitEntry?: UnitEntryNavigation): Promise<boolean> {
     if (!this.booklet) {
       throw new AppError({
         label: 'Kein Booklet gefunden.',
@@ -658,16 +879,22 @@ export class TestControllerService {
       );
     default:
       const targetIsCurrent = this.currentUnitSequenceId.toString(10) === navString;
+      let reload = Date.now() >> 11;
+      if (unitEntry?.refreshTimer || unitEntry?.ownsGoto) {
+        reload = Date.now();
+        if (this.router.parseUrl(this.router.url).queryParams['reload'] === String(reload)) reload += 1;
+      }
       return this.router.navigate(
         [`/native-test/${this.testId}/u/${navString}`],
         {
           state: { force },
-          queryParams: targetIsCurrent ? { reload: Date.now() >> 11 } : {}
+          info: unitEntry,
+          queryParams: targetIsCurrent ? { reload } : {}
           //  unit shall be reloaded even if we are there already there
         }
       )
         .then(navOk => {
-          if (!navOk && !targetIsCurrent) {
+          if (!navOk && !targetIsCurrent && unitEntry?.ownsGoto?.() !== false) {
             // happens when a goto goes to a unit which does exist, but is not accessible
             if (this.shouldShowConfirmationUI()) {
               this.ms.showSnackbar(`Navigation zu ${navString} nicht erlaubt.`);
@@ -683,19 +910,43 @@ export class TestControllerService {
     this.totalLoadingProgress = 0;
     this.state$.next('ERROR');
     if(this.booklet)void this.setUnitNavigationRequest(UnitNavigationTarget.ERROR);
-    else this.messageService.showErrorDialog(this.cts.getCustomText('booklet_errormessage'));
+    // A locked Test read fails before the Original can open the Booklet error dialog.
+    else if(this.mds.appError?.code!==423)this.messageService.showErrorDialog(this.cts.getCustomText('booklet_errormessage'));
   }
 
   pause(): Promise<boolean> {
+    this.timerRefreshId += 1;
+    if(this.visibleTimer){
+      const {startedAt,expiresAt,data}=this.visibleTimer;
+      const displays=this.readPausedTimerDisplays().filter(entry=>entry.testletKey!==data.id);
+      this.writePausedTimerDisplays([...displays,{testletKey:data.id,startedAt,displayedSeconds:data.displayedSeconds,
+        ...(expiresAt?{expiresAt}:{})}]);
+    }
     this.interruptTimer();
     this.state$.next('PAUSED');
     return this.setUnitNavigationRequest(UnitNavigationTarget.PAUSE, true);
   }
 
+  restorePausedTest(unitSequenceId: number): Promise<boolean> {
+    this.pausedResumeUnitSequenceId = this.units[unitSequenceId]?.sequenceId;
+    this.state$.next('PAUSED');
+    return this.setUnitNavigationRequest(UnitNavigationTarget.PAUSE);
+  }
+
   resume(): Promise<boolean> {
-    const target = (this.currentUnitSequenceId > 0) ? String(this.currentUnitSequenceId) : UnitNavigationTarget.FIRST;
+    const unit = this.currentUnit;
+    const target = unit?.sequenceId ?? this.pausedResumeUnitSequenceId ??
+      this.getNavigationState(-Infinity).targets.next;
+    if (target === null) return Promise.resolve(false);
+    const refreshId = ++this.timerRefreshId;
+    // The server can have paused this timer even if its PAUSE receipt never arrived.
+    // A newer command can take control before the old Unit navigation settles.
+    const entry: UnitEntryNavigation | undefined = this.currentTimerId && unit?.parent.timerId === this.currentTimerId
+      ? { unitSequenceId: target,
+        refreshTimer: () => this.timerRefreshId === refreshId && this.state$.getValue() === 'RUNNING' }
+      : undefined;
     this.state$.next('RUNNING');
-    return this.setUnitNavigationRequest(target, true);
+    return this.setUnitNavigationRequest(String(target), true, entry);
   }
 
   updateSingleLock(testlet: Testlet, key: TestletLockType, value: boolean): void {
@@ -763,8 +1014,6 @@ export class TestControllerService {
     if (this.currentUnit && this.checkCompleteness(this.currentUnit, 'backward').length) {
       backward = 'markedNo';
     }
-
-    first = previous;
 
     return {
       directions: { forward, backward },
@@ -960,36 +1209,33 @@ export class TestControllerService {
       return of({ kind: 'allow' });
     }
 
-    // when time restrictions aren't enforced (test/preview mode), interrupt the timer and let the
-    // caller show an informational toast instead of actually blocking/asking
-    const allowWithNotice = (text: string): LeaveCheckResult => {
-      this.interruptTimer();
-      return { kind: 'allow', notify: text };
-    };
+    const leaveWithoutConfirmation = (action: 'cancel' | 'interrupt', notify?: string): Observable<LeaveCheckResult> =>
+      defer(this.prepareTimedBlockExit(action)).pipe(
+        map(allowed => allowed ? { kind: 'allow', notify } : { kind: 'deny' })
+      );
 
     if (this.testlets[this.currentTimerId].restrictions.timeMax?.leave === 'forbidden') {
       if (!this.testMode.forceTimeRestrictions) {
-        return of(allowWithNotice('Im Testmodus wäre die Navigation vor Ablauf der Zeit nicht möglich.'));
+        return leaveWithoutConfirmation('interrupt', 'Im Testmodus wäre die Navigation vor Ablauf der Zeit nicht möglich.');
       }
       return of({ kind: 'deny', notify: 'Es darf erst weiter geblättert werden, wenn die Zeit abgelaufen ist.' });
     }
 
     if (this.testlets[this.currentTimerId].restrictions.timeMax?.leave === 'allowed') {
-      this.cancelTimer();
-      return of({ kind: 'allow' });
+      return leaveWithoutConfirmation('cancel');
     }
 
     if (!this.testMode.forceTimeRestrictions) {
-      return of(allowWithNotice(
+      return leaveWithoutConfirmation('interrupt',
         'Im normalen Testablauf wird beim Verlassen des zeitbegrenzten Blocks eine Warnung angezeigt.'
-      ));
+      );
     }
 
     return of({
       kind: 'confirm',
       title: this.cts.getCustomText('booklet_warningLeaveTimerBlockTitle'),
       content: this.cts.getCustomText('booklet_warningLeaveTimerBlockTextPrompt'),
-      onConfirmed: () => { this.cancelTimer(); return undefined; } // does lock the block
+      onConfirmed: this.prepareTimedBlockExit('cancel')
     });
   }
 
@@ -1086,21 +1332,25 @@ export class TestControllerService {
           confirmText: 'Hier bleiben',
           cancelText: 'Trotzdem weiter'
         }).pipe(
-          concatMap(cdresult => {
+          concatMap(async cdresult => {
             if (cdresult !== false) {
-              return of(false); // user chose "Hier bleiben" - stay
+              return false; // user chose "Hier bleiben" - stay
             }
-            const followUpNotify = result.onConfirmed();
-            if (followUpNotify) {
-              this.ms.showSnackbar(followUpNotify);
+            const confirmation = await result.onConfirmed();
+            if (confirmation === false) {
+              return false;
+            }
+            if (typeof confirmation === 'string' && confirmation) {
+              this.ms.showSnackbar(confirmation);
             }
             if (!alsoEndsTest) {
-              return of(true);
+              return true;
             }
             // terminateConfirmedLeave() transitions state$ away from RUNNING/PAUSED before this
             // resolves, so confirmEndTestIfNeeded() (called next, by TestControllerDeactivateGuard)
             // will see that and skip its own dialog/termination.
-            return from(this.terminateConfirmedLeave()).pipe(map(() => true));
+            await this.terminateConfirmedLeave();
+            return true;
           })
         );
       default:
@@ -1123,12 +1373,15 @@ export class TestControllerService {
       return of(true);
     }
 
-    let newUnit: Unit | null = null;
-    const match = nextStateUrl.match(/t\/(\d+)\/u\/(\d+)$/);
-    if (match) {
-      const targetUnitSequenceId = Number(match[2]);
-      newUnit = this.units[targetUnitSequenceId] || null;
-    }
+    const segments = this.router.parseUrl(nextStateUrl).root.children[PRIMARY_OUTLET]?.segments;
+    const unitSegment = segments?.[3]?.path;
+    const newUnit = segments?.length === 4 &&
+      segments[0].path === 'native-test' &&
+      segments[1].path === this.nativeTestId &&
+      segments[2].path === 'u' &&
+      unitSegment && /^\d+$/.test(unitSegment) ?
+      this.units[Number(unitSegment)] ?? null :
+      null;
 
     const forceNavigation = ignoreRouterState ?? this.router.getCurrentNavigation()?.extras?.state?.force ?? false;
     if (forceNavigation) {
@@ -1181,6 +1434,7 @@ export class TestControllerService {
   private pendingUnitDeactivationCheck: { navigationId: number; result$: Observable<boolean> } | null = null;
 
   getUnitDeactivationCheck(nextStateUrl: string): Observable<boolean> {
+    if(this.nativeHttp.hasUnsecuredUnitWrites)return of(false);
     const navigationId = this.router.getCurrentNavigation()?.id ?? -1;
     if (!this.pendingUnitDeactivationCheck || this.pendingUnitDeactivationCheck.navigationId !== navigationId) {
       this.pendingUnitDeactivationCheck = {
@@ -1193,9 +1447,13 @@ export class TestControllerService {
 
   // Terminates the test as a consequence of the user confirming they want to leave/end it.
   private async terminateConfirmedLeave(): Promise<void> {
+    const leaveInfo = this.router.getCurrentNavigation()?.extras.info;
+    // Termination replaces the guard's pending navigation with its own Starter navigation.
+    const starterFocusInfo = leaveInfo && typeof leaveInfo === 'object' && 'starterHomeFocusOwner' in leaveInfo
+      ? leaveInfo : undefined;
     await this.closeAllBuffers(`setUnitNavigationRequest(${UnitNavigationTarget.PAUSE} NEXT`);
     await this.terminateTest(
-      'BOOKLETLOCKEDbyTESTEE', true, this.booklet?.config.lock_test_on_termination === 'ON'
+      'BOOKLETLOCKEDbyTESTEE', true, this.booklet?.config.lock_test_on_termination === 'ON', starterFocusInfo
     );
     this.cts.restoreDefault(false);
   }
@@ -1220,10 +1478,9 @@ export class TestControllerService {
             content: ''
           })
         );
-        if (isLeaveConfirmed) {
-          await this.terminateConfirmedLeave();
-        }
-        return isLeaveConfirmed;
+        if (isLeaveConfirmed !== true) return false;
+        await this.terminateConfirmedLeave();
+        return true;
       }
     }
     return true;

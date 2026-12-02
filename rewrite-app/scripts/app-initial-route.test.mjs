@@ -1,63 +1,56 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "typescript";
 
-const relative = "rewrite-app/apps/web/src/app/app.component.ts";
-const source = process.env.APP_INITIAL_ROUTE_REFERENCE
-  ? execFileSync("git", ["show", `${process.env.APP_INITIAL_ROUTE_REFERENCE}:${relative}`], { encoding: "utf8" })
-  : readFileSync(new URL("../apps/web/src/app/app.component.ts", import.meta.url), "utf8");
-const ast = ts.createSourceFile("app.ts", source, ts.ScriptTarget.ES2022, true);
-const component = ast.statements.find(node => ts.isClassDeclaration(node) && node.name?.text === "AppComponent");
-const routes = ast.statements.find(node => ts.isVariableStatement(node) && node.declarationList.declarations.some(declaration => declaration.name.getText(ast) === "routeViews"));
-const names = ["ngOnInit", "getInitialViewFromLocation", "getLegacyParticipantLoginFromHash"];
-const methods = names.map(name => component.members.find(node => ts.isMethodDeclaration(node) && node.name.getText(ast) === name));
-assert.ok(routes && methods.every(Boolean));
-const module = ts.transpileModule(`${routes.getText(ast)} export class InitialRoute { ${methods.map(method => method.getText(ast)).join("\n")} }`, {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext }
+const readSource = name => readFileSync(new URL(`../apps/web/src/${name}`, import.meta.url), "utf8");
+const source = ts.createSourceFile("main.ts", readSource("main.ts"), ts.ScriptTarget.Latest, true);
+const normalize = source.statements
+  .filter(ts.isVariableStatement)
+  .flatMap(statement => [...statement.declarationList.declarations])
+  .find(declaration => declaration.name.getText(source) === "normalizeOriginalEntry");
+assert.ok(normalize);
+
+const compiled = ts.transpileModule(
+  readSource("app/native-participant/original-participant-bookmark.ts"), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext }
+  }
+).outputText;
+const bookmarks = await import(`data:text/javascript;base64,${Buffer.from(compiled).toString("base64")}`);
+const entryScript = ts.transpileModule(`const ${normalize.getText(source)}; normalizeOriginalEntry();`, {
+  compilerOptions: { target: ts.ScriptTarget.ES2022 }
 }).outputText;
-const { InitialRoute } = await import(`data:text/javascript;base64,${Buffer.from(module).toString("base64")}`);
+const normalizeEntry = new Function(
+  "window", "originalParticipantBookmark", "originalMissingRouteBookmark", "prepareOriginalResultsEntry",
+  entryScript
+);
 
-for (const routerUrl of ["/", ""]) for (const [pathname, expected] of [
-  ["/", "home"], ["/app", "home"], ["/app/", "home"],
-  ["/app/attachment-capture", null], ["/app/legal-notice", null],
-  ["/app/privacy", null], ["/app/accessibility", null],
-  ["/app/ops", "ops"], ["/app/participant", "participant"]
-]) test(`initial ${pathname} survives transient router URL ${JSON.stringify(routerUrl)}`, async () => {
-  const previous = Object.getOwnPropertyDescriptor(globalThis, "window");
-  Object.defineProperty(globalThis, "window", { configurable: true, value: {
-    location: { pathname, hash: "" }, addEventListener() {}
-  } });
-  const host = new InitialRoute(), initialized = [], navigations = [];
-  Object.assign(host, { applicationSettings: { load: async () => {} },
-    app: { init: view => initialized.push(view) },
-    router: { url: routerUrl, navigateByUrl: async (...args) => navigations.push(args) } });
-  try {
-    await host.ngOnInit();
-    assert.deepEqual(initialized, [expected]);
-    assert.deepEqual(navigations, expected === "home" ? [["/home", { replaceUrl: true }]] : []);
-  } finally {
-    if (previous) Object.defineProperty(globalThis, "window", previous);
-    else delete globalThis.window;
-  }
-});
-
-test("initial legacy hash login retains its participant route and scoped handoff", async () => {
-  const previous = Object.getOwnPropertyDescriptor(globalThis, "window");
-  Object.defineProperty(globalThis, "window", { configurable: true, value: {
-    location: { pathname: "/app/", hash: "#/owned%20login" }, addEventListener() {}
-  } });
-  const host = new InitialRoute(), initialized = [], navigations = [];
-  Object.assign(host, { applicationSettings: { load: async () => {} },
-    app: { init: view => initialized.push(view) },
-    router: { url: "/", navigate: async (...args) => navigations.push(args), navigateByUrl: async () => assert.fail("No home redirect") } });
-  try {
-    await host.ngOnInit();
-    assert.deepEqual(initialized, ["participant"]);
-    assert.deepEqual(navigations, [[["/participant"], { queryParams: { tenantKey: "", workspaceKey: "", loginKey: "owned login", legacyShortLink: "true" }, replaceUrl: true }]]);
-  } finally {
-    if (previous) Object.defineProperty(globalThis, "window", previous);
-    else delete globalThis.window;
-  }
-});
+for (const [incoming, expected] of [
+  ["/", null],
+  ["/app", null],
+  ["/app/", null],
+  ["/app/native-start/login", null],
+  ["/app/attachment-capture", null],
+  ["/app/ops?ui=rewrite", null],
+  ["/app/#/r/login", "/app/native-start/login"],
+  ["/app/#/owned%20login", "/app/native-start/direct?name=owned+login"],
+  ["/app/?ui=rewrite&returnUrl=%2Fcontent#/r/admin-login", "/app/ops?ui=original&legacyLogin=1"],
+  ["/app/#/r/check-starter", "/app/r/check-starter"],
+  ["/app/#/check/3/owned/w", "/app/check/3/owned/w"],
+  ["/app/#/admin/3/files", "/app/admin/3/files?legacyBookmark=1&ui=original"],
+  ["/app/#/unrecognized/path", "/app/native-start/not-found?path=%2Funrecognized%2Fpath"]
+]) {
+  test(`initial entry normalizes ${incoming}`, () => {
+    const origin = "http://owned.invalid";
+    const state = { navigationId: 1 };
+    const calls = [];
+    const window = {
+      location: new URL(incoming, origin),
+      history: { state, length: 1, replaceState: (...args) => calls.push(args) },
+      sessionStorage: { getItem: () => null }
+    };
+    normalizeEntry(window, bookmarks.originalParticipantBookmark,
+      bookmarks.originalMissingRouteBookmark, bookmarks.prepareOriginalResultsEntry);
+    assert.deepEqual(calls, expected ? [[state, "", new URL(expected, origin)]] : []);
+  });
+}

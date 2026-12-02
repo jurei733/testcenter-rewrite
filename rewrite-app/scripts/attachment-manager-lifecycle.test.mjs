@@ -21,7 +21,7 @@ const attachment = { attachmentId: "owned-first", attachmentType: "capture-image
 const fixture = () => {
   const response = deferred(), encoding = deferred(), calls = [], renders = [];
   const value = Object.assign(new exports.Actual(), {
-    requestVersion: 0, destroyed: false, sessionToken: "owned-token", tenantKey: "owned-tenant", workspaceKey: "workspace-a",
+    requestVersion: 0, selectionVersion: 0, destroyed: false, sessionToken: "owned-token", tenantKey: "owned-tenant", workspaceKey: "workspace-a",
     attachments: [{ ...attachment }], selectedAttachmentId: attachment.attachmentId, previewUrl: null, status: "initial", busy: false, readOnly: false,
     labelTemplateOverride: null, interfaceMode: { mode: () => "original" }, applicationSettings: { settings: () => ({ customTexts: {} }) }, operatorAccess: { customTexts: {} },
     changeDetectorRef: { detectChanges() { renders.push(true); } },
@@ -36,6 +36,7 @@ const fixture = () => {
 };
 const methods = {
   load: value => value.load(), preview: value => value.preview(attachment, "own-file"),
+  downloadFile: value => value.downloadFile(attachment, "own-file"),
   downloadPage: value => value.downloadSelectedPage(attachment), downloadPages: value => value.downloadPages(),
   delete: value => value.deleteFile(attachment, "own-file")
 };
@@ -96,6 +97,47 @@ test("a preview cannot appear under a different selected attachment", async () =
   const f = fixture(), before = urls.length, pending = f.value.preview(attachment, "own-file");
   f.value.select({ ...attachment, attachmentId: "owned-second" }); f.response.resolve(result("preview")); await pending;
   assert.equal(f.value.previewUrl, null); assert.equal(urls.length, before); assert.equal(f.value.busy, false);
+});
+test("a read-only operator can download the selected file without clearing its preview", async () => {
+  const f = fixture(), before = downloads.length;
+  f.value.readOnly = true;
+  f.value.previewUrl = "blob:owned-preview";
+  const pending = f.value.downloadFile(attachment, "own-file");
+  assert.deepEqual(f.calls, [{ method: "download", args: [
+    { sessionToken: "owned-token", tenantKey: "owned-tenant", workspaceKey: "workspace-a" },
+    attachment.attachmentId, "own-file"
+  ] }]);
+  const blob = new Blob(["owned image"], { type: "image/png" });
+  f.response.resolve({ blob, filename: "Aufgabe ä.png" });
+  await pending;
+  assert.deepEqual(downloads.slice(before), [{ blob, filename: "Aufgabe ä.png" }]);
+  assert.equal(f.value.previewUrl, "blob:owned-preview");
+  assert.equal(f.value.busy, false);
+});
+for (const switchBack of [false, true]) {
+  const selectionChange = switchBack ? "selecting another attachment and returning" : "selecting another attachment";
+  for (const rejected of [false, true]) test(`a late download ${rejected ? "403" : "success"} is ignored after ${selectionChange}`, async () => {
+    const f = fixture(), before = downloads.length;
+    const pending = f.value.downloadFile(attachment, "own-file");
+    f.value.select({ ...attachment, attachmentId: "owned-second" });
+    if (switchBack) f.value.select(attachment);
+    if (rejected) f.response.reject(Object.assign(new Error("Forbidden attachment"), { status: 403 }));
+    else f.response.resolve({ blob: new Blob(["owned image"]), filename: "owned.png" });
+    await pending;
+    assert.equal(downloads.length, before);
+    assert.equal(f.value.status, "initial");
+    assert.equal(f.value.busy, false);
+  });
+}
+test("a download 403 is shown when the original selection stays active", async () => {
+  const f = fixture(), before = downloads.length;
+  const pending = f.value.downloadFile(attachment, "own-file");
+  f.value.select(attachment);
+  f.response.reject(Object.assign(new Error("Forbidden attachment"), { status: 403 }));
+  await pending;
+  assert.equal(downloads.length, before);
+  assert.equal(f.value.status, "Forbidden attachment");
+  assert.equal(f.value.busy, false);
 });
 test("a completed deletion retains a different selected attachment's preview", async () => {
   const f = fixture(), pending = f.value.deleteFile(attachment, "own-file");

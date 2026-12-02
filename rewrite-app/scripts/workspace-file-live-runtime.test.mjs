@@ -42,6 +42,25 @@ for(const kind of kinds)test(kind+': Source files become live without manual act
  const scope={tenantKey:tenant.tenantKey,workspaceKey:workspace.workspaceKey};
  const upload=(fileName,sourceDocument,mediaType='application/xml')=>services.contentIntake.uploadWorkspaceFile({...scope,fileName,sourceDocument,mediaType}).catch(error=>assert.fail(JSON.stringify({fileName,code:error.errorCode,details:error.details})));
  let parent,run,initialOrigin,protectedFields;
+ await t.test('Source filename-derived Player IDs resolve through actual live publication and participant resources',async()=>{
+  const fallbackScope={tenantKey:tenant.tenantKey,workspaceKey:'filename-player'};
+  await services.platform.createWorkspace({...fallbackScope,displayName:'Owned filename Player'});
+  const html='<html><title>Owned filename Player</title><main>Exact fallback Player bytes</main></html>';
+  const put=(fileName,sourceDocument,mediaType='application/xml')=>services.contentIntake.uploadWorkspaceFile({...fallbackScope,fileName,sourceDocument,mediaType});
+  await put('unvers.html',html,'text/html');
+  await put('unit.xml',xml('Unit','FALLBACK.UNIT','<Definition player="unversioned">Owned fallback definition</Definition>'));
+  const uploaded=await put('booklet.xml',xml('Booklet','FALLBACK.BOOK','<Units><Unit id="FALLBACK.UNIT" label="Fallback"/></Units>'));
+  assert.equal(uploaded.importJob.status,'completed',JSON.stringify(uploaded.importJob.diagnostics));
+  assert.equal(uploaded.workspaceAvailability.status,'available',JSON.stringify(uploaded.workspaceAvailability));
+  await put('people.xml',xml('Testtakers','',
+   '<Group id="fallback" label="Owned fallback"><Login name="fallback-person" mode="run-hot-return"><Booklet>FALLBACK.BOOK</Booklet></Login></Group>'));
+  const person=await services.participantRuntime.signIn({...fallbackScope,loginKey:'fallback-person'});
+  const run=await services.participantRuntime.launch({participantSessionId:person.participantSessionId,bookletKey:'FALLBACK.BOOK'});
+  const state=await services.participantRuntime.getCurrentRunState({participantSessionId:person.participantSessionId,testRunId:run.testRunId,includeBookletAssets:true});
+  assert.ok(JSON.stringify(state.bookletAssets).includes(html),'The actual live snapshot must contain the selected Player bytes.');
+  const resource=await services.participantRuntime.getResource({participantSessionId:person.participantSessionId,resourcePath:'unvers.html'});
+  assert.equal(Buffer.from(resource.dataBase64,'base64').toString(),html);
+ });
  await t.test('a normal Source upload makes the whole workspace available without calling activateContentRelease',async()=>{
   await upload('player.html',player('Player version one'),'text/html');
   await upload('unit.xml',unit('Definition version one'));
@@ -189,6 +208,68 @@ for(const kind of kinds)test(kind+': Source files become live without manual act
   assert.deepEqual(await services.systemCheck.getSystemCheck({...other,checkId:'CANONICAL.CHECK'}),pinned);
   const current=await services.systemCheck.getSystemCheck({...other,checkId:'NATIVE.OTHER'});
   assert.equal(current.sourcePackageId,native.sourcePackage.sourcePackageId);assert.equal(current.unit.unitDefinition,'Current native Unit');
+ });
+ await t.test('dependency snapshots retain published edges and see unpublished same-ID edits without timestamp changes',async()=>{
+  const other={tenantKey:tenant.tenantKey,workspaceKey:'reference-snapshots'};
+  await services.platform.createWorkspace({...other,displayName:'Owned dependency snapshots'});
+  const put=(fileName,sourceDocument,mediaType='application/xml')=>services.contentIntake.uploadWorkspaceFile({...other,fileName,sourceDocument,mediaType});
+  await put('player.html',player('Owned reference Player'),'text/html');
+  const one=await put('one.xml',unit('Owned first').replaceAll('LIVE.UNIT','REF.ONE'));
+  const two=await put('two.xml',unit('Owned second').replaceAll('LIVE.UNIT','REF.TWO'));
+  const book=await put('book.xml',booklet('REF.BOOK').replaceAll('LIVE.UNIT','REF.ONE'));
+  const references=async asset=>(await services.workspaceAdminRead.getSourcePackageDeletionReadiness({...other,sourcePackageId:asset.sourcePackage.sourcePackageId})).blockingDependencies.filter(row=>row.dependencyType==='workspace_source_package_reference').map(row=>row.dependencyId).sort();
+  const original=await repository.getSourcePackageById(book.sourcePackage.sourcePackageId);
+  const before=[await references(one),await references(two)];assert.ok(before[0].includes(original.sourcePackageId));assert.ok(!before[1].includes(original.sourcePackageId));
+  assert.deepEqual([await references(one),await references(two)],before);
+  await repository.saveSourcePackage({...original,sourceDocument:original.sourceDocument.replaceAll('REF.ONE','REF.TWO')});
+  assert.ok((await references(one)).includes(original.sourcePackageId),'The recorded published dependency remains protected.');assert.ok((await references(two)).includes(original.sourcePackageId),'The new live body also contributes its current dependency.');
+  assert.equal((await repository.getSourcePackageById(original.sourcePackageId)).uploadedAt,original.uploadedAt);
+  await repository.saveSourcePackage(original);assert.deepEqual([await references(one),await references(two)],before);
+  // This root has no recorded assembly. It exercises canonical and native
+  // FileID modes together without weakening protection for published history.
+  const unpublished={...original,sourcePackageId:randomUUID(),fileName:'unpublished.xml',sourceDocument:original.sourceDocument.replace('<Id>REF.BOOK</Id>','<Id>REF.UNPUBLISHED</Id>')};
+  await repository.saveSourcePackage(unpublished);
+  const localBefore=[await references(one),await references(two)];assert.ok(localBefore[0].includes(unpublished.sourcePackageId));assert.ok(!localBefore[1].includes(unpublished.sourcePackageId));
+  await repository.saveSourcePackage({...unpublished,sourceDocument:unpublished.sourceDocument.replaceAll('REF.ONE','REF.TWO')});
+  assert.ok(!(await references(one)).includes(unpublished.sourcePackageId));assert.ok((await references(two)).includes(unpublished.sourcePackageId));
+  assert.equal((await repository.getSourcePackageById(unpublished.sourcePackageId)).uploadedAt,unpublished.uploadedAt);
+  await repository.saveSourcePackage(unpublished);assert.deepEqual([await references(one),await references(two)],localBefore);
+ });
+ await t.test('native roster uploads distinguish Group ID spelling and reject an exact duplicate before replacing a file',async()=>{
+  const username='owned-live-group-admin',password='Owned-Live-Group-Secret!';
+  const {adminUser}=await services.adminAuth.bootstrapAdminUser({username,password});
+  const {adminSession}=await services.adminAuth.signIn({username,password});
+  const scopes=[];
+  for(const workspaceKey of ['native-group-one','native-group-two']){
+   const scope={tenantKey:tenant.tenantKey,workspaceKey};
+   const workspace=await services.platform.createWorkspace({...scope,displayName:workspaceKey});
+   const {tenantId,workspaceId}=workspace;
+   await repository.saveAdminRoleAssignment({roleAssignmentId:randomUUID(),adminUserId:adminUser.adminUserId,
+    role:'workspace_admin',accessMode:'read_write',tenantId,workspaceId,groupKey:null,monitorProfiles:[],
+    monitorBookletVisibility:'visible',createdAt:'2026-10-23T12:00:00.000Z'});
+   const workspacePathSegment=await repository.getOrCreateOriginalWorkspaceNumber({tenantId,workspaceId});
+   scopes.push(await services.originalWorkspaceAdministration.authorizeWrite({token:adminSession.token,workspacePathSegment}));
+  }
+  const fileName='people.xml';
+  const people=(group,name)=>xml('Testtakers','',`<Group id="${group}" label="Owned"><Login name="${name}" mode="monitor-study"/></Group>`);
+  const send=(scope,source)=>services.contentIntake.uploadOriginalWorkspaceFiles({...scope,files:[{fileName,bytes:Buffer.from(source)}]});
+  const [first,second]=scopes;
+  const uppercase=people('OWNED.SHARED','owned-native-group-first');
+  const lowercase=people('owned.shared','owned-native-group-second');
+  const exact=people('OWNED.SHARED','owned-native-group-second');
+  assert.equal((await send(first,uppercase)).containsErrors,false);
+  const expected={error:['Duplicate group: `OWNED.SHARED` - also on workspace `native-group-one` in file `people.xml`']};
+  assert.deepEqual((await send(second,exact)).report[fileName],expected);
+  await assert.rejects(services.contentIntake.uploadWorkspaceFile({...second,fileName,mediaType:'application/xml',sourceDocument:lowercase}),
+   error=>error.errorCode==='source_package_testtakers_group_duplicate');
+  assert.equal((await send(second,lowercase)).containsErrors,false);
+  const rosterId=async()=> (await services.workspaceAdminRead.getWorkspaceFileCatalog(second)).items.find(file=>file.fileType==='Testtakers').sourcePackageId;
+  const previous=await rosterId();
+  assert.deepEqual((await send(second,exact)).report[fileName],expected);
+  assert.equal(await rosterId(),previous);
+  assert.equal((await send(first,people('OWNED.RETIRED','owned-native-group-first'))).containsErrors,false);
+  assert.equal((await send(second,exact)).containsErrors,false);
+  assert.notEqual(await rosterId(),previous);
  });
  }finally{if(storage)await storage.shutdown();if(pool){await pool.query('DROP SCHEMA \"'+schema+'\" CASCADE');await pool.end();}await rm(folder,{recursive:true,force:true});}
 });

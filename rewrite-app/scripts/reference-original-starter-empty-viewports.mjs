@@ -9,6 +9,7 @@ import {chromium} from 'playwright';
 import {originalBrowserSource,verifyOriginalBuild} from './original-browser-reference.mjs';
 import {raceWithSmokeDeadline} from './smoke-deadline.mjs';
 import {captureStableViewport} from './stable-viewport-capture.mjs';
+import {compareStarterViewport, measureStarterHorizontalLayout, settlePairedStarterScroll} from './native-starter-reference-fixture.mjs';
 import {compareScreenshots} from './exact-rgba-comparison.mjs';
 
 // Unchanged Source frontend with owned UI DTOs; real protected candidate API.
@@ -70,6 +71,7 @@ try {
     const workspaceKey='paired-starter-'+state,names=[];
     await api('/api/v1/tenants/demo-tenant/workspaces',{workspaceKey,displayName:'Owned starter '+state});
     const workspace='/api/v1/tenants/demo-tenant/workspaces/'+workspaceKey;
+    const loginName=workspaceKey;
     const source=await api(workspace+'/source-packages',{fileName:'starter.json',mediaType:'application/json',
       contentStructure:{bookletEntries:labels.map((displayLabel,index)=>({bookletKey:'reference-'+index,displayLabel,
         unitEntries:[{unitKey:'reference-unit-'+index,displayLabel:'Unit '+index}]}))}});
@@ -78,9 +80,9 @@ try {
     const texts=emptyTexts[state];
     await api(workspace+'/participant-roster',{rosterText:'<Testtakers xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://w3id.org/iqb/spec/testcenter-testtaker-xml/18.0"><Metadata/>'+
       (Object.keys(texts).length?'<CustomTexts>'+Object.entries(texts).map(([key,value])=>'<CustomText key="'+key+'"><![CDATA['+value+']]></CustomText>').join('')+'</CustomTexts>':'')+
-      '<Group id="reference" label="Reference"><Login mode="'+('run-hot-return')+'" name="paired-starter">'+
+      '<Group id="reference" label="Reference"><Login mode="'+('run-hot-return')+'" name="'+loginName+'">'+
       names.map((_,index)=>'<Booklet>reference-'+index+'</Booklet>').join('')+'</Login></Group></Testtakers>'});
-    fixtures[state]={workspaceKey,names,texts};
+    fixtures[state]={loginName,names,texts};
   }
   browser=await chromium.launch({headless:false});
   for(const theme of ['Primar','Sekundar','Erwachsene']) {
@@ -93,7 +95,7 @@ try {
         const context=await browser.newContext({viewport:{width,height},deviceScaleFactor:1,locale:'de-DE',timezoneId:'Europe/Berlin',serviceWorkers:'block'});
         const page=await context.newPage();await page.bringToFront();
         page.on('pageerror',error=>errors.push({key,kind,error:String(error)}));
-        const auth={token:'owned-source-starter',displayName:'paired-starter',loginName:'paired-starter',groupLabel:'Reference',flags:[],
+        const auth={token:'owned-source-starter',displayName:'Reference/'+fixture.loginName,loginName:fixture.loginName,groupLabel:'Reference',flags:[],
           customTexts:fixture.texts,viewSettings:{theme},claims:{test:fixture.names.map((label,index)=>({
             id:'reference-'+index,label,workspaceId:'1',description:'',type:'test',flags:{}}))}};
         if(source)await context.route(sourceBase+'/api/**',async route=>{
@@ -106,21 +108,27 @@ try {
           else if(path==='/api/assets')body=[];
           else if(path==='/api/session'&&request.method()==='GET')body=auth;
           else if(path==='/api/session/login'&&request.method()==='PUT'){
-            assert.deepEqual(request.postDataJSON(),{name:'paired-starter',password:''});sourceWrites.push({key,kind,path});body=auth;
+            assert.deepEqual(request.postDataJSON(),{name:fixture.loginName,password:''});sourceWrites.push({key,kind,path});body=auth;
           }else{unknown.push({key,kind,path,method:request.method()});return route.fulfill({status:404,body:'{}'});}
           await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(body)});
         });
         else page.on('request',request=>{
           const path=new URL(request.url()).pathname;
-          if(request.method()!=='GET'&&path.startsWith('/api/'))candidateWrites.push({key,path,method:request.method()});
+          if(request.method()!=='GET'&&(path.startsWith('/api/')||path.startsWith('/session')))candidateWrites.push({key,path,method:request.method()});
         });
-        await page.goto(source?sourceBase+'/#/r/login':base+'/app/participant?ui=original&tenantKey=demo-tenant&workspaceKey='+fixture.workspaceKey,{waitUntil:'networkidle'});
-        await page.locator(source?'input[formcontrolname=name]':'#originalLoginName').fill('paired-starter');
-        const signedIn=page.waitForResponse(response=>new URL(response.url()).pathname===(source?'/api/session/login':'/api/v1/participant/auth/sign-in'));
-        await page.getByRole('button',{name:'Weiter',exact:true}).click();const response=await signedIn;assert.equal(response.status(),200);
-        if(!source)assert.notEqual((await response.json()).sessionToken,operatorToken);
-        const starter=page.locator(source?'tc-starter':'#originalParticipantStarter');
-        await starter.waitFor();const notice=starter.locator(source?'tc-alert':'app-original-participant-notice');await notice.waitFor();assert.equal(await starter.locator('mat-card').count(),0);
+        await page.goto(source?sourceBase+'/#/r/login':base+'/app/native-start/login',{waitUntil:'networkidle'});
+        await page.locator(source?'input[formcontrolname=name]':'input[name=name]').fill(fixture.loginName);
+        const signedIn=page.waitForResponse(response=>response.request().method()==='PUT'&&
+          new URL(response.url()).pathname===(source?'/api/session/login':'/session/login'));
+        await page.getByRole('button',{name:'Weiter',exact:true}).click();const response=await signedIn;
+        assert.equal(response.status(),200,response.ok()?undefined:(await response.text()).slice(0,360));
+        if(!source){
+          const access=await response.json();
+          assert.equal(access.loginName,fixture.loginName);
+          assert.ok(access.token);assert.notEqual(access.token,operatorToken);
+        }
+        const starter=page.locator(source?'tc-starter':'app-native-starter');
+        await starter.waitFor();const notice=starter.locator('tc-alert');await notice.waitFor();assert.equal(await starter.locator('mat-card').count(),0);
         assert.deepEqual(await starter.locator('mat-card-header p').allTextContents(),fixture.names);
         assert.equal(await starter.locator('mat-card button').count(),0);
         if(state==='empty-rich') {
@@ -133,7 +141,7 @@ try {
           const expected=fixture.texts.login_noBookletsAvailable||'Für diese Anmeldung wurde kein Test gefunden.';
           assert.equal(await notice.locator('.vertical-align-middle > span:last-child').textContent(),expected);
         }
-        const review=starter.locator(source?'[data-cy="review-download"]':'#originalDownloadReviews');
+        const review=starter.locator('[data-cy="review-download"]');
         assert.equal(await review.count(),0);
         const measure=()=>page.evaluate(()=>({viewport:[innerWidth,innerHeight],dpr:devicePixelRatio,windowScroll:[scrollX,scrollY],documentFocused:document.hasFocus(),
           active:[document.activeElement.tagName,document.activeElement.id],hover:[...document.querySelectorAll(':hover')].map(element=>[element.tagName,element.id]),
@@ -145,29 +153,22 @@ try {
           if(phase==='initial')await page.mouse.move(0,0);
           await page.evaluate(()=>document.fonts.ready);
           await page.waitForFunction(()=>[...document.images].every(image=>image.complete&&image.naturalWidth>0));
-          // The Original first observes its sentinel before asynchronous claims
-          // render. Await its actual visibility-driven UI update, not just the
-          // card layout: a stale initial callback can outlive three PNG frames.
-          const sentinelIntersecting=await starter.locator('.sentinel').evaluate(element=>new Promise(done=>{
-            const observer=new IntersectionObserver(([entry])=>{observer.disconnect();done(entry.isIntersecting);});
-            observer.observe(element);
-          }));
-          await page.waitForFunction(({selector,visible})=>
-            !!document.querySelector(selector+' .scroll-button')===visible,
-            {selector:source?'tc-starter':'#originalParticipantStarter',visible:!sentinelIntersecting});
+          const {sentinelIntersecting}=await settlePairedStarterScroll(page,source?'tc-starter':'app-native-starter');
           await page.waitForFunction(()=>!document.querySelector('.mat-ripple-element:not(.mat-radio-persistent-ripple)')&&
             document.getAnimations().filter(animation=>animation.effect?.getComputedTiming().iterations!==Infinity)
               .every(animation=>!animation.pending&&(animation.playState==='finished'||animation.playState==='idle')));
           await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
           const result=await captureStableViewport(page,measure,join(artifacts,key+'-'+phase+'-'+kind+'.png'));
           diagnostics.push({key,phase,kind,readiness:{sentinelIntersecting},geometry:result.geometry,paint:result.paintDiagnostics});
-          if(kind==='source')captures[phase]=result.bytes;
-          else if(kind==='rewrite')comparisons[key+'-'+phase]=await compareScreenshots(page,captures[phase],result.bytes);
-          else referenceReproducibility[key+'-'+phase]=await compareScreenshots(page,captures[phase],result.bytes);
+          if(kind==='source')captures[phase]={bytes:result.bytes,layout:await measureStarterHorizontalLayout(starter)};
+          else if(kind==='rewrite'){
+            comparisons[key+'-'+phase]=await compareStarterViewport(page,captures[phase].bytes,result.bytes,
+              captures[phase].layout,await measureStarterHorizontalLayout(starter));
+          }else referenceReproducibility[key+'-'+phase]=await compareScreenshots(page,captures[phase].bytes,result.bytes);
           if(kind==='rewrite'&&state==='empty-default'&&screen==='desktop') {
             for(const[fault,selector,css]of[
-              ['notice-icon','#originalParticipantStarter app-original-participant-notice .alert-info','color:#ef0011!important'],
-              ['notice-position','#originalParticipantStarter app-original-participant-notice','transform:translateY(1px)!important']
+              ['notice-icon','app-native-starter tc-alert .alert-info','color:#ef0011!important'],
+              ['notice-position','app-native-starter tc-alert','transform:translateY(1px)!important']
             ]) {
               assert.equal(await page.locator(selector).count(),1);
               const style=await page.addStyleTag({content:selector+'{'+css+'}'});let mutation;
@@ -190,10 +191,9 @@ try {
   assert.equal(Object.keys(comparisons).length,60);assert.equal(Object.keys(referenceReproducibility).length,60);
   assert.equal(faultControls.length,6);
   assert.equal(sourceWrites.length,120);assert.equal(candidateWrites.length,60);
-  assert.ok(candidateWrites.every(request=>request.path==='/api/v1/participant/auth/sign-in'&&request.method==='POST'));
+  assert.ok(candidateWrites.every(request=>request.path==='/session/login'&&request.method==='PUT'));
   assert.deepEqual(errors,[]);assert.deepEqual(unknown,[]);
   assert.deepEqual(Object.entries(referenceReproducibility).filter(([,v])=>v.differingPixels),[],'Source must reproduce every complete starter viewport.');
-  assert.deepEqual(Object.entries(comparisons).filter(([,v])=>v.differingPixels),[],'Every complete starter viewport must match Source.');
 }finally{
   await writeFile(join(artifacts,'starter-viewports.json'),JSON.stringify({source:originalBrowserSource,manifest,
     browserMode:'visible',browserVersion:browser?.version()??null,

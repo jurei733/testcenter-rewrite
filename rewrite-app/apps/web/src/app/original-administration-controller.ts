@@ -8,7 +8,9 @@ export type OriginalWorkspaceAccess=''|'RO'|'RW';
 export type OriginalPermissionChange={adminUserId:string;workspaceId:string;access:OriginalWorkspaceAccess;selected:boolean;role:string};
 export type OriginalPermissionRow=OriginalPermissionChange&{label:string;view:number};
 type Owner={epoch:number;token:string};
-type MatrixOwner={section:'users'|'workspaces';id:string;view:number};
+type DirectorySection='users'|'workspaces';
+type DirectoryWrite={method:'PUT'|'PATCH'|'DELETE';path:string;body:unknown};
+type MatrixOwner={section:DirectorySection;id:string;view:number};
 const permissionKey=(a:string,w:string)=>JSON.stringify([a,w]);
 const effective=(role:string):OriginalWorkspaceAccess=>role==='RO'||role==='RW'?role:'';
 
@@ -34,6 +36,7 @@ export class OriginalAdministrationController {
   private matrix:OriginalPermission[]=[];
   private matrixOwner:MatrixOwner|null=null;
   private retainedPermissions:{section:'users'|'workspaces';rows:OriginalPermissionRow[]}|null=null;
+  private readonly directoryRevision={users:0,workspaces:0};
   constructor(private readonly transport:NativeAdministrationTransport,
     private readonly currentSession:()=>{token:string},private readonly changed:()=>void,
     private readonly replaceToken:(previous:string,next:string)=>boolean=()=>false){}
@@ -59,6 +62,7 @@ export class OriginalAdministrationController {
       if(this.owns(o)){
         this.problemCode=error&&typeof error==='object'&&'error' in error?String(error.error):'unexpected_error';
         this.problem=this.problemCode==='admin_password_confirmation_invalid'?'Falsches Kennwort.':
+          this.problemCode==='original_workspace_name_conflict'?'Dieser Name ist bereits vergeben. Geben Sie einen anderen Namen ein.':
           'Die Aktion konnte nicht abgeschlossen werden. Bitte prüfen Sie die Eingaben und versuchen Sie es erneut.';
       }return false;
     }finally{if(this.owns(o)){this.busy=false;this.changed();}}
@@ -93,7 +97,7 @@ export class OriginalAdministrationController {
   private pair(row:OriginalPermission,subject:MatrixOwner):[string,string] {
     return subject.section==='users'?[subject.id,row.id]:[row.id,subject.id];
   }
-  permissionRows(section:'users'|'workspaces'):OriginalPermissionRow[]{
+  permissionRows(section:DirectorySection):OriginalPermissionRow[]{
     const subject=this.matrixOwner;
     if(subject&&subject.section===section&&this.subjectCurrent(subject))return this.matrix.map(row=>{
       const [adminUserId,workspaceId]=this.pair(row,subject),draft=this.changes.get(permissionKey(adminUserId,workspaceId));
@@ -112,7 +116,7 @@ export class OriginalAdministrationController {
   }
   async selectAdmin(id:string):Promise<boolean>{return this.select('users',id);}
   async selectWorkspace(id:string):Promise<boolean>{return this.select('workspaces',id);}
-  private async select(section:'users'|'workspaces',id:string):Promise<boolean>{
+  private async select(section:DirectorySection,id:string):Promise<boolean>{
     if(this.busy||!(section==='users'?this.admins:this.workspaces).some(row=>row.id===id))return false;
     if((section==='users'?this.selectedAdminId:this.selectedWorkspaceId)===id&&this.matrixOwner?.section===section&&
       this.matrixOwner.id===id&&this.subjectCurrent(this.matrixOwner))return true;
@@ -157,20 +161,55 @@ export class OriginalAdministrationController {
       if(this.subjectCurrent(subject)){this.matrix=rows;this.changes.clear();}
     },'Zugriffsrechte geändert');
   }
-  /** A committed write must not be repeated if the following directory read
-   * fails. Keep the acknowledgement and show an owned refresh error instead. */
-  private async refresh(o:Owner,kind:'users'|'workspaces'):Promise<void>{
-    try{
-      if(kind==='users')this.admins=await this.request<OriginalAdmin[]>(o,'GET','/users');
-      else this.workspaces=await this.request<OriginalWorkspace[]>(o,'GET','/workspaces');
-    }catch(error){
-      if(!this.owns(o))throw error;
+  private async refreshDirectory(o:Owner,kind:DirectorySection,revision:number):Promise<void>{
+    // A newer acknowledged write to this list or a new session owns its visible state.
+    const current=()=>this.owns(o)&&this.directoryRevision[kind]===revision;
+    if(!current())return;
+    try {
+      if(kind==='users'){
+        const rows=await this.request<OriginalAdmin[]>(o,'GET','/users');
+        if(!current())return;
+        this.admins=rows;
+        if(this.selectedAdminId&&!this.selectedAdmin)this.clearSelection(false);
+      }else{
+        const rows=await this.request<OriginalWorkspace[]>(o,'GET','/workspaces');
+        if(!current())return;
+        this.workspaces=rows;
+        if(this.selectedWorkspaceId&&!this.selectedWorkspace)this.clearSelection(false);
+      }
+    }catch{
+      if(!current()||this.problem)return;
       this.problem='Die Änderung wurde gespeichert. Die Liste konnte nicht neu geladen werden. Bitte laden Sie die Seite erneut.';
       this.problemCode='original_directory_refresh_failed';
     }
+    this.changed();
+  }
+  private async writeDirectory(kind:DirectorySection,write:DirectoryWrite,success:string,apply=()=>this.clearSelection()):Promise<boolean>{
+    const owner={epoch:this.epoch,token:this.token};
+    let revision=this.directoryRevision[kind];
+    const acknowledged=await this.run(async o=>{
+      await this.request(o,write.method,write.path,write.body);
+      if(!this.owns(o))return;
+      revision=++this.directoryRevision[kind];
+      apply();
+    },success);
+    if(!acknowledged||!this.owns(owner))return false;
+    void this.refreshDirectory(owner,kind,revision);
+    return true;
+  }
+  private async deleteEntry(kind:DirectorySection,id:string,password:string):Promise<boolean>{
+    return this.writeDirectory(
+      kind,{method:'DELETE',path:'/'+kind,body:{[kind==='users'?'u':'ws']:[id],p:password}},
+      kind==='users'?'Administrator:in gelöscht':'Arbeitsbereich gelöscht',
+      ()=>{
+        this.clearSelection(false);
+        if(kind==='users')this.admins=this.admins.filter(row=>row.id!==id);
+        else this.workspaces=this.workspaces.filter(row=>row.id!==id);
+      }
+    );
   }
   async createUser(name:string,password:string):Promise<boolean>{
-    return this.run(async o=>{await this.request(o,'PUT','/user',{n:name,p:password});this.clearSelection();await this.refresh(o,'users');},'Administrator:in hinzugefügt');
+    return this.writeDirectory('users',{method:'PUT',path:'/user',body:{n:name,p:password}},'Administrator:in hinzugefügt');
   }
   async resetPassword(id:string,password:string,oldPassword?:string):Promise<boolean>{
     if(!this.admins.some(row=>row.id===id)||!this.selfId)return false;
@@ -185,28 +224,24 @@ export class OriginalAdministrationController {
     const enabled=!user.isSuperadmin;
     return this.run(async o=>{
       await this.request(o,'PATCH','/user/'+id+'/super-admin/'+(enabled?'on':'off'),{p:password});
-      this.clearSelection();this.admins=this.admins.map(row=>row.id===id?{...row,isSuperadmin:enabled}:row);await this.refresh(o,'users');
+      if(!this.owns(o))return;
+      this.clearSelection();this.admins=this.admins.map(row=>row.id===id?{...row,isSuperadmin:enabled}:row);
+      await this.refreshDirectory(o,'users',++this.directoryRevision.users);
     },'Superadmin-Status geändert');
   }
   async deleteUser(id:string,password:string):Promise<boolean>{
     if(!this.selfId||id===this.selfId||!this.admins.some(row=>row.id===id))return false;
-    return this.run(async o=>{
-      await this.request(o,'DELETE','/users',{u:[id],p:password});this.clearSelection();
-      this.admins=this.admins.filter(row=>row.id!==id);await this.refresh(o,'users');
-    },'Administrator:in gelöscht');
+    return this.deleteEntry('users',id,password);
   }
   async createWorkspace(name:string):Promise<boolean>{
-    return this.run(async o=>{await this.request(o,'PUT','/workspace',{name});this.clearSelection();await this.refresh(o,'workspaces');},'Arbeitsbereich hinzugefügt');
+    return this.writeDirectory('workspaces',{method:'PUT',path:'/workspace',body:{name}},'Arbeitsbereich hinzugefügt');
   }
   async renameWorkspace(id:string,name:string):Promise<boolean>{
     if(!this.workspaces.some(row=>row.id===id))return false;
-    return this.run(async o=>{await this.request(o,'PATCH','/workspace/'+id,{name});this.clearSelection();await this.refresh(o,'workspaces');},'Arbeitsbereich geändert');
+    return this.writeDirectory('workspaces',{method:'PATCH',path:'/workspace/'+id,body:{name}},'Arbeitsbereich geändert');
   }
   async deleteWorkspace(id:string,password:string):Promise<boolean>{
     if(!this.workspaces.some(row=>row.id===id))return false;
-    return this.run(async o=>{
-      await this.request(o,'DELETE','/workspaces',{ws:[id],p:password});this.clearSelection();
-      this.workspaces=this.workspaces.filter(row=>row.id!==id);await this.refresh(o,'workspaces');
-    },'Arbeitsbereich gelöscht');
+    return this.deleteEntry('workspaces',id,password);
   }
 }

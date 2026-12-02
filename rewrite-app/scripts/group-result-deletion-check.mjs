@@ -6,7 +6,7 @@ const ordered = rows => [...rows].sort((left, right) =>
 
 // Use all Runs from each authorized Session detail, not only the latest Run
 // or saved-response rows. Zero-response and historical Runs must count too.
-export async function captureResultGroupSnapshot(readJson, workspaceUrl, groupKey) {
+export async function captureResultGroupSnapshot(readJson, workspaceUrl, groupKey, { nativeResponses = false } = {}) {
   const inventory = await readJson(`${workspaceUrl}/results/groups`);
   const summary = inventory.items.find(item => item.groupKey === groupKey);
   assert.ok(summary, `Expected result inventory for group ${groupKey}.`);
@@ -34,7 +34,18 @@ export async function captureResultGroupSnapshot(readJson, workspaceUrl, groupKe
   const testRunIds = testRuns.map(run => run.testRunId).sort();
   assert.equal(new Set(testRunIds).size, testRunIds.length, "Duplicate fixture Run IDs.");
   assert.equal(testRuns.length, summary.bookletsStarted, "Incomplete group Run inventory.");
-  assert.equal(testRuns.reduce((count, run) => count + Object.keys(run.unitResponses).length, 0),
+  // Original-native Unit responses live outside the canonical Run's unitResponses map.
+  const responses = nativeResponses ? (await readJson(`${workspaceUrl}/responses/detailed?${query}`)).items : null;
+  if (responses) {
+    assert.ok(responses.length < 500, "Fixture response inventory must not reach its read limit.");
+    for (const response of responses) {
+      assert.equal(response.groupKey, groupKey);
+      const run = testRuns.find(run => run.testRunId === response.testRunId);
+      assert.ok(run, "Response belongs to an unselected Run.");
+      assert.equal(response.participantSessionId, run.participantSessionId);
+    }
+  }
+  assert.equal(responses?.length ?? testRuns.reduce((count, run) => count + Object.keys(run.unitResponses).length, 0),
     summary.responseCount, "Incomplete group response inventory.");
   assert.equal(reviews.length, summary.reviewCount, "Incomplete group review inventory.");
   for (const review of reviews)
@@ -47,7 +58,8 @@ export async function captureResultGroupSnapshot(readJson, workspaceUrl, groupKe
     assert.ok(testRunIds.includes(log.testLog.testRunId), "Log belongs to an unselected Run.");
   }
   return { workspaceUrl, groupKey, summary, sessionIds: sessionIds.sort(), testRunIds,
-    testRuns: ordered(testRuns), reviews: ordered(reviews), logs: ordered(logs) };
+    testRuns: ordered(testRuns), reviews: ordered(reviews), logs: ordered(logs),
+    ...(responses ? { responses: ordered(responses) } : {}) };
 }
 
 export function assertGroupDeletionMatchesSnapshot(deletion, snapshot) {
@@ -80,8 +92,34 @@ export async function assertResultGroupRemoved(readJson, snapshot) {
   }
 }
 
-export async function assertResultGroupRetained(readJson, snapshot) {
+export async function assertResultGroupRetained(readJson, snapshot, options) {
   assert.deepEqual(await captureResultGroupSnapshot(
-    readJson, snapshot.workspaceUrl, snapshot.groupKey
+    readJson, snapshot.workspaceUrl, snapshot.groupKey, options
   ), snapshot, "Unselected group's exact Runs, answers, reviews and logs must survive.");
+}
+
+export function readStoredZipTextEntries(archive) {
+  const entries = new Map();
+  let offset = 0;
+  while (
+    offset + 30 <= archive.length &&
+    archive.readUInt32LE(offset) === 0x04034b50
+  ) {
+    assert.equal(archive.readUInt16LE(offset + 8), 0);
+    const contentLength = archive.readUInt32LE(offset + 18);
+    const fileNameLength = archive.readUInt16LE(offset + 26);
+    const extraLength = archive.readUInt16LE(offset + 28);
+    const fileNameStart = offset + 30;
+    const contentStart = fileNameStart + fileNameLength + extraLength;
+    const contentEnd = contentStart + contentLength;
+    assert.ok(contentEnd <= archive.length);
+    entries.set(
+      archive
+        .subarray(fileNameStart, fileNameStart + fileNameLength)
+        .toString("utf8"),
+      archive.subarray(contentStart, contentEnd).toString("utf8")
+    );
+    offset = contentEnd;
+  }
+  return entries;
 }

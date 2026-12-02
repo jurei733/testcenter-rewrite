@@ -1,22 +1,55 @@
+import {applyWorkspaceArchiveTimestamps} from './original-workspace-archive.js';
 import type {SourcePackage,WorkspaceFileCatalog} from '@testcenter-rewrite-app/domain';
 import type {FirstSliceRepository} from './index.js';
 import {buildWorkspaceFileCatalog,selectCurrentWorkspaceFiles,type WorkspaceCatalogInput} from './workspace-file-catalog.js';
 import {originalParticipantGroupKeysEqual} from './original-participant-group.js';
 import {FirstSliceError} from './first-slice-error.js';
 import {originalResourceMediaType} from './original-resource-media-type.js';
+import {originalResourcePackagePrefix} from './original-resource-package.js';
 import {createWorkspaceFilePublicationRevision} from './workspace-file-publication.js';
 import {DOMParser,type Element} from '@xmldom/xmldom';
 import {normalizeWorkspacePlayerResourceId} from './workspace-file-catalog.js';
 type Scope={tenantId:string;workspaceId:string};
 export type OriginalBookletFiles={xml:string;resources:Record<string,Record<string,string[]>>};
-export function createOriginalTestFiles(deps:{repository:FirstSliceRepository;project:(source:SourcePackage)=>WorkspaceCatalogInput;decode:(source:SourcePackage)=>{bytes:Uint8Array}|null}){
+
+function originalReviewLabelKey(alias:string):string|bigint {
+  if(!/^(?:0|-?[1-9]\d{0,18})$/.test(alias))return alias;
+  const value=BigInt(alias);
+  return value>=-(1n<<63n)&&value<(1n<<63n)?value:alias;
+}
+
+function originalReviewUnitLabels(node:Element):Map<string|bigint,string> {
+  let labels=new Map<string|bigint,string>();
+  for(let child=node.firstChild;child;child=child.nextSibling){
+    if(child.nodeType!==1)continue;
+    const element=child as Element;
+    if(element.tagName==='Unit'){
+      const raw=element.getAttribute('alias');
+      const alias=raw&&raw!=='0'?raw:element.getAttribute('id')??'';
+      labels.set(originalReviewLabelKey(alias),element.getAttribute('label')??'');
+      continue;
+    }
+    // The Original merges each child's labels with PHP array_merge. It
+    // renumbers integer keys from both maps and preserves string aliases.
+    const nested=originalReviewUnitLabels(element),merged=new Map<string|bigint,string>();
+    let nextIndex=0n;
+    for(const entries of [labels,nested]){
+      for(const [key,label] of entries)merged.set(typeof key==='bigint'?nextIndex++:key,label);
+    }
+    labels=merged;
+  }
+  return labels;
+}
+
+export function createOriginalTestFiles(deps:{repository:FirstSliceRepository;project:(source:SourcePackage)=>WorkspaceCatalogInput;decode:(source:SourcePackage)=>{bytes:Uint8Array}|null;
+ readPackage:(source:SourcePackage,path:string)=>Uint8Array|null}){
  const cache=new Map<string,{revision:string;catalog:WorkspaceFileCatalog;bytes:number}>();let retainedBytes=0;
  const current=async(scope:Scope)=>{
   const[sources,events]=await Promise.all([deps.repository.listSourcePackagesByWorkspace(scope.tenantId,scope.workspaceId),deps.repository.listWorkspaceActivityEventsByWorkspace(scope.tenantId,scope.workspaceId)]);
   const physical=selectCurrentWorkspaceFiles(sources,events).filter(source=>source.status!=='rejected');
   const revision=createWorkspaceFilePublicationRevision({sourcePackages:sources,activityEvents:events}),key=JSON.stringify([scope.tenantId,scope.workspaceId]),known=cache.get(key);
   if(known?.revision===revision)return{physical,catalog:known.catalog};
-  const catalog=buildWorkspaceFileCatalog(physical.map(deps.project),{requireDependencies:true}),bytes=Buffer.byteLength(JSON.stringify(catalog),'utf8');
+  const catalog=buildWorkspaceFileCatalog(applyWorkspaceArchiveTimestamps(physical.map(deps.project),events),{requireDependencies:true}),bytes=Buffer.byteLength(JSON.stringify(catalog),'utf8');
   if(known){retainedBytes-=known.bytes;cache.delete(key);}if(bytes<=64*1024*1024){cache.set(key,{revision,catalog,bytes});retainedBytes+=bytes;
    while(cache.size>16||retainedBytes>64*1024*1024){const oldest=cache.keys().next().value!;retainedBytes-=cache.get(oldest)!.bytes;cache.delete(oldest);}}
   return{physical,catalog};
@@ -30,15 +63,12 @@ export function createOriginalTestFiles(deps:{repository:FirstSliceRepository;pr
    if(typeof xml!=='string')return{bookletLabel:'',unitLabels:{}};
    const document=new DOMParser({onError(){}}).parseFromString(xml,'application/xml'),root=document.documentElement;
    const metadata=Array.from(root?.childNodes??[]).find(node=>node.nodeType===1&&(node as Element).tagName==='Metadata') as Element|undefined;
-   const bookletLabel=metadata?.getElementsByTagName('Label')[0]?.textContent??'',unitLabels:Record<string,string>={};
+   const bookletLabel=metadata?.getElementsByTagName('Label')[0]?.textContent??'';
    const units=root?.getElementsByTagName('Units')[0];
-   for(const unit of Array.from(units?.getElementsByTagName('Unit')??[])){
-    const raw=unit.getAttribute('alias'),alias=raw&&raw!=='0'?raw:unit.getAttribute('id')??'';
-    Object.defineProperty(unitLabels,alias,{value:unit.getAttribute('label')??'',enumerable:true,writable:true,configurable:true});
-   }
+   const unitLabels=units?Object.fromEntries(Array.from(originalReviewUnitLabels(units),([key,label])=>[String(key),label])):{};
    return{bookletLabel,unitLabels};
   },
-  async unit(scope:Scope,fileId:string):Promise<{definition:string;definitionType:string}>{
+  async unit(scope:Scope,fileId:string,includeReferencedDefinition=true):Promise<{definition:string;definitionType:string}>{
    const{physical,catalog}=await current(scope),matches=catalog.items.filter(file=>file.fileType==='Unit'&&originalParticipantGroupKeysEqual(file.metadata.identifier,fileId));
    if(matches.length!==1)throw new FirstSliceError(matches.length?409:404,'original_unit_file_unavailable','The current physical Unit is unavailable.');
    const file=matches[0]!;if(file.unresolvedReferences.length)throw new FirstSliceError(404,'original_unit_file_unavailable','The current physical Unit is unavailable.');
@@ -55,7 +85,12 @@ export function createOriginalTestFiles(deps:{repository:FirstSliceRepository;pr
     const resourceSource=resource?physical.find(row=>row.sourcePackageId===resource.sourcePackageId):null;
     const decoded=resourceSource?deps.decode(resourceSource):null;
     if(!decoded)throw new FirstSliceError(404,'original_unit_file_unavailable','The current physical Unit definition is unavailable.');
-    try{definition=new TextDecoder('utf-8',{fatal:true}).decode(decoded.bytes);}
+    try{
+     const referencedDefinition=new TextDecoder('utf-8',{fatal:true}).decode(decoded.bytes);
+     // Original's Unit response has only the inline Definition. The loader
+     // fetches DefinitionRef through the separately authorized resource route.
+     if(includeReferencedDefinition)definition=referencedDefinition;
+    }
     catch{throw new FirstSliceError(409,'original_unit_definition_encoding','The Unit definition is not valid UTF-8.');}
    }
    const player=file.dependencies.find(row=>row.relationship==='usesPlayer'),target=player?catalog.items.find(row=>row.sourcePackageId===player.sourcePackageId):null;
@@ -82,8 +117,16 @@ export function createOriginalTestFiles(deps:{repository:FirstSliceRepository;pr
    if(!path.startsWith('Resource/'))throw new FirstSliceError(403,'original_resource_forbidden',`Access to file \`${path}\` not allowed with group-token.`);
    const segments=path.split('/');if(segments.some(part=>!part||part==='.'||part==='..')||/[\\\u0000-\u001f\u007f]/.test(path))throw new FirstSliceError(404,'original_resource_unavailable',`File not found: \`${path}\``);
    const[sources,events]=await Promise.all([deps.repository.listSourcePackagesByWorkspace(scope.tenantId,scope.workspaceId),deps.repository.listWorkspaceActivityEventsByWorkspace(scope.tenantId,scope.workspaceId)]);
-   const matches=selectCurrentWorkspaceFiles(sources,events).filter(row=>row.status!=='rejected'&&row.fileName===path);
-   if(matches.length!==1)throw new FirstSliceError(404,'original_resource_unavailable',`File not found: \`${path}\``);const decoded=deps.decode(matches[0]!);
+   const current=selectCurrentWorkspaceFiles(sources,events).filter(row=>row.status!=='rejected'&&row.fileName.startsWith('Resource/'));
+   const matches=current.filter(row=>row.fileName===path);
+   const packages=current.filter(row=>/\.itcr\.zip$/i.test(row.fileName)&&path.startsWith(originalResourcePackagePrefix(row.fileName)+'/'));
+   if(matches.length+packages.length!==1)throw new FirstSliceError(404,'original_resource_unavailable',`File not found: \`${path}\``);
+   if(packages.length){const source=packages[0]!,prefix=originalResourcePackagePrefix(source.fileName);
+    const bytes=deps.readPackage(source,path.slice(prefix.length+1));
+    if(!bytes)throw new FirstSliceError(404,'original_resource_unavailable',`File not found: \`${path}\``);
+    return{bytes,contentType:originalResourceMediaType(path)};
+   }
+   const decoded=deps.decode(matches[0]!);
    if(!decoded)throw new FirstSliceError(404,'original_resource_unavailable',`File not found: \`${path}\``);
    return{bytes:decoded.bytes,contentType:originalResourceMediaType(path)};
   }

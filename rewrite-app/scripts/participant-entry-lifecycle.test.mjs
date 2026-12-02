@@ -23,36 +23,38 @@ const { outputText } = ts.transpileModule(`export const createEntryHost = (produ
 const { createEntryHost } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
 const EntryHost = createEntryHost(productionApiRoutes, resolveRoutePath, value => JSON.stringify(value));
 
-const componentSource = readFileSync(new URL('../apps/web/src/app/participant-view.component.ts', import.meta.url), 'utf8');
-const componentAst = ts.createSourceFile('component.ts', componentSource, ts.ScriptTarget.ES2022, true);
-const componentClass = componentAst.statements.find(node => ts.isClassDeclaration(node) && node.name?.text === 'ParticipantViewComponent');
-const initialization = componentClass.members.find(node => ts.isMethodDeclaration(node) && node.name.getText(componentAst) === 'ngOnInit');
-assert.ok(initialization);
-const lifecycleModule = ts.transpileModule(`export class EntryComponent { ${initialization.getText(componentAst)} }`, {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext }
-}).outputText;
-const { EntryComponent } = await import(`data:text/javascript;base64,${Buffer.from(lifecycleModule).toString('base64')}`);
-for (const leaveBeforeEntry of [false, true]) test(`direct-link initialization waits until after parent checking and respects route destruction: ${leaveBeforeEntry}`, async () => {
-  const previous = Object.getOwnPropertyDescriptor(globalThis, 'window');
-  Object.defineProperty(globalThis, 'window', { configurable: true, value: { location: {
-    search: '?tenantKey=owned&workspaceKey=selected&participantSessionId=owned-session&testRunId=selected-run&view=starter'
-  } } });
-  const events = [], component = new EntryComponent();
-  component.destruction = { destroyed: false };
-  component.view = { init() { events.push('init'); }, startFromEntryParameters(parameters) { events.push(parameters); } };
-  component.changeDetector = { markForCheck() { events.push('render'); } };
-  try {
-    component.ngOnInit(); assert.deepEqual(events, ['init']);
-    component.destruction.destroyed = leaveBeforeEntry;
-    await Promise.resolve();
-    if (leaveBeforeEntry) assert.deepEqual(events, ['init']);
-    else {
-      assert.equal(events[1].tenantKey, 'owned'); assert.equal(events[1].workspaceKey, 'selected');
-      assert.equal(events[1].participantSessionId, 'owned-session'); assert.equal(events[1].testRunId, 'selected-run');
-      assert.equal(events[1].openStarter, true); assert.equal(events[2], 'render');
-    }
-  } finally { if (previous) Object.defineProperty(globalThis, 'window', previous); else delete globalThis.window; }
-});
+for (const outcome of ["active", "route retired", "access replaced"]) {
+  test(`native direct sign-in respects its route and session owner: ${outcome}`, async () => {
+    const directLogin = nativeStarterMethod("native-participant-entry", "openDirectLogin")();
+    const view = new AbortController();
+    const pending = Promise.withResolvers();
+    const access = Object.freeze({});
+    let current = access;
+    const calls = [];
+    const host = {
+      view,
+      session: {
+        loginParticipant(name, password, signal) {
+          calls.push(["login", name, password, signal]);
+          return pending.promise;
+        },
+        access: () => current
+      },
+      startSingleTest: async (...args) => { calls.push(["test", ...args]); },
+      startSingleCheck: async (...args) => { calls.push(["check", ...args]); },
+      router: { navigate: async (...args) => { calls.push(["starter", ...args]); } }
+    };
+    const completing = directLogin.call(host, "owned login");
+    assert.deepEqual(calls, [["login", "owned login", undefined, view.signal]]);
+    if (outcome === "route retired") view.abort();
+    if (outcome === "access replaced") current = Object.freeze({});
+    pending.resolve(access);
+    await completing;
+    assert.deepEqual(calls.slice(1), outcome === "active" ? [
+      ["test", access, true], ["check", access, true], ["starter", ["/native-start"], { replaceUrl: true }]
+    ] : []);
+  });
+}
 
 const parameters = testRunId => ({ bookletKey: "BOOKLET#level:beginner", testRunId });
 const state = (mode, overrides = {}) => ({
@@ -459,42 +461,134 @@ test("a stale error dialog cannot reload a different active error", async () => 
 });
 
 
-// Exercise the production observer and ViewChild lifecycle. An unobserved
-// target can still occur in an already queued batch (Intersection Observer 3.2).
-const observationNames=['showStarterScrollButton','starterBottomElement','starterScrollObserver','participantStarterBottomSentinel'];
-const observationMembers=observationNames.map(name=>{
-  const node=componentClass.members.find(member=>member.name?.getText(componentAst)===name);assert.ok(node);
-  return node.getText(componentAst).replace(/@ViewChild\("participantStarterBottomSentinel"\)\s*/, '');
+function nativeStarterMethod(component, name) {
+  const relative = '../apps/web/src/app/native-participant/' + component + '.component.ts';
+  const source = readFileSync(new URL(relative, import.meta.url), 'utf8');
+  const ast = ts.createSourceFile(relative, source, ts.ScriptTarget.ES2022, true);
+  const type = ast.statements.find(ts.isClassDeclaration);
+  const method = type.members.find(node => ts.isMethodDeclaration(node) && node.name.getText(ast) === name);
+  assert.ok(method, 'Production ' + name + ' method must exist');
+  const {outputText} = ts.transpileModule(`class Host { ${method.getText(ast)} }; return Host.prototype.${name};`, {
+    compilerOptions: {target:ts.ScriptTarget.ES2022, module:ts.ModuleKind.None}
+  });
+  return new Function('document','afterNextRender','KeyboardEvent',outputText);
+}
+
+test('native run keyboard return passes focus only from the active participant navigation', () => {
+  class TestKeyboardEvent {
+    constructor(key, properties = {}) {
+      this.key = key;
+      Object.assign(this, properties);
+    }
+  }
+  const method = nativeStarterMethod('native-run-host','returnToStarterWithFocus')(undefined, undefined, TestKeyboardEvent);
+  const access = new AbortController();
+  const calls = [];
+  const host = {
+    view:new AbortController(), ownedContext:{current:true},
+    session:{access:()=>({claims:{test:[{}]}}),accessSignal:access.signal},
+    router:{navigate:(...args)=>calls.push(args)}
+  };
+  let prevented = 0;
+  const event = new TestKeyboardEvent('Enter',{preventDefault:()=>prevented++});
+  method.call(host,new TestKeyboardEvent('Enter',{metaKey:true,preventDefault:()=>prevented++}));
+  method.call(host,new TestKeyboardEvent('Tab',{preventDefault:()=>prevented++}));
+  assert.deepEqual(calls,[]);
+  method.call(host,event);
+  assert.deepEqual(calls,[[['/native-start'],{info:{starterHomeFocusOwner:access.signal}}]]);
+  assert.equal(prevented,1);
+  access.abort();
+  method.call(host,event);
+  assert.equal(calls.length,1);
+  assert.equal(prevented,1);
 });
-const observationModule=ts.transpileModule(`export const createObservationHost=(IntersectionObserver,signal)=>class ObservationHost {${observationMembers.join('\n')}}`,{
-  compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}
-}).outputText;
-const {createObservationHost}=await import(`data:text/javascript;base64,${Buffer.from(observationModule).toString('base64')}`);
-const observationFixture=()=>{
-  class Observer {constructor(callback){this.callback=callback;this.targets=new Set();}observe(element){this.targets.add(element);}unobserve(element){this.targets.delete(element);}}
-  const signal=initial=>{let value=initial;const read=()=>value;read.set=next=>{value=next;};return read;};
-  const Host=createObservationHost(Observer,signal),host=new Host(),retired={},current={};
-  host.participantStarterBottomSentinel={nativeElement:retired};host.participantStarterBottomSentinel={nativeElement:current};
-  assert.equal(host.starterScrollObserver.targets.has(retired),false);assert.equal(host.starterScrollObserver.targets.has(current),true);
-  return{host,retired,current,notify:entries=>host.starterScrollObserver.callback(entries)};
-};
-test('a coalesced retired/current intersection batch follows the active starter sentinel',()=>{
-  const {host,retired,current,notify}=observationFixture();
-  notify([{target:retired,isIntersecting:true},{target:current,isIntersecting:false}]);
-  assert.equal(host.showStarterScrollButton(),true);
+
+test('native Starter restores the home link only after an owned keyboard return without newer focus', () => {
+  const body = {};
+  const document = {body,activeElement:body,hasFocus:()=>true};
+  const pending = [];
+  const method = nativeStarterMethod('native-participant-entry','restoreStarterHomeFocus')(document, callback=>pending.push(callback));
+  const current = new AbortController(), retired = new AbortController(), view = new AbortController();
+  const calls = [];
+  const host = {
+    view, session:{access:()=>({claims:{test:[{}]}}),accessSignal:current.signal},
+    explicitLogin:false, showCode:false, missingRoute:null,
+    starterHome:()=>({nativeElement:{focus:options=>calls.push(options)}})
+  };
+  const request = {starterHomeFocusOwner:current.signal};
+  method.call(host,undefined);
+  method.call(host,current.signal);
+  assert.deepEqual(pending,[]);
+  method.call(host,request);
+  assert.deepEqual(calls,[]);
+  pending.shift()();
+  assert.deepEqual(calls,[{preventScroll:true}]);
+
+  const suppress = (info, beforeRender, afterRender) => {
+    method.call(host,info);
+    beforeRender();
+    pending.shift()();
+    assert.equal(calls.length,1);
+    afterRender?.();
+  };
+  suppress({starterHomeFocusOwner:retired.signal},()=>{});
+  suppress(request,()=>{document.activeElement={};},()=>{document.activeElement=body;});
+  suppress(request,()=>{host.session.access=()=>null;},()=>{host.session.access=()=>({claims:{test:[{}]}});});
+  suppress(request,()=>{host.explicitLogin=true;},()=>{host.explicitLogin=false;});
+  suppress(request,()=>{view.abort();});
 });
-test('late observations for a retired starter cannot hide the current scroll control',()=>{
-  const {host,retired,current,notify}=observationFixture();
-  notify([{target:current,isIntersecting:false}]);assert.equal(host.showStarterScrollButton(),true);
-  notify([{target:retired,isIntersecting:true}]);assert.equal(host.showStarterScrollButton(),true);
-});
-test('the last observation of the active starter wins within a mixed queued batch',()=>{
-  const {host,retired,current,notify}=observationFixture();
-  notify([{target:current,isIntersecting:false},{target:retired,isIntersecting:false},{target:current,isIntersecting:true}]);
-  assert.equal(host.showStarterScrollButton(),false);
-});
-test('removing the starter cannot resurrect its scroll control through queued callbacks',()=>{
-  const {host,current,notify}=observationFixture();host.participantStarterBottomSentinel=undefined;
-  assert.equal(host.starterScrollObserver.targets.size,0);
-  notify([{target:current,isIntersecting:false}]);assert.equal(host.showStarterScrollButton(),false);
+
+test('native confirmed leave preserves keyboard intent through the replacement Starter navigation', async () => {
+  const relative = '../apps/web/src/app/native-participant/test-controller/services/test-controller.service.ts';
+  const source = readFileSync(new URL(relative, import.meta.url), 'utf8');
+  const ast = ts.createSourceFile(relative, source, ts.ScriptTarget.ES2022, true);
+  const type = ast.statements.find(node => ts.isClassDeclaration(node) && node.name?.text === 'TestControllerService');
+  const methods = ['terminateTest','terminateConfirmedLeave'].map(name=>{
+    const method = type.members.find(node=>ts.isMethodDeclaration(node)&&node.name.getText(ast)===name);
+    assert.ok(method);
+    return method.getText(ast);
+  });
+  const {outputText} = ts.transpileModule(`class Host { ${methods.join('\n')} }; return Host;`, {
+    compilerOptions: {target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.None}
+  });
+  const Host = new Function('lastValueFrom','UnitNavigationTarget',outputText)(async value=>value,{PAUSE:'PAUSE'});
+  const fixture = info => {
+    const host = new Host();
+    const navigations = [];
+    const firstDrain = Promise.withResolvers();
+    let state = 'RUNNING';
+    let drains = 0;
+    let currentInfo = info;
+    Object.assign(host,{
+      router:{
+        getCurrentNavigation:()=>({extras:{info:currentInfo}}),
+        navigate:(...args)=>{navigations.push(args);return Promise.resolve(true);}
+      },
+      state$:{getValue:()=>state,next:value=>{state=value;}},
+      canDeactivateUnit:()=>true,
+      closeAllBuffers:()=>drains++===0?firstDrain.promise:Promise.resolve(),
+      booklet:{config:{lock_test_on_termination:'OFF'}},
+      cts:{restoreDefault(){}}
+    });
+    return {host,navigations,replaceInfo:value=>{currentInfo=value;},release:firstDrain.resolve};
+  };
+  const info = {starterHomeFocusOwner:new AbortController().signal};
+  const keyboard = fixture(info);
+  const leaving = keyboard.host.terminateConfirmedLeave();
+  keyboard.replaceInfo(undefined);
+  keyboard.release();
+  await leaving;
+  assert.deepEqual(keyboard.navigations,[[['/r/starter'],{state:{force:true},info}]]);
+
+  const other = fixture({unrelated:'different navigation intent'});
+  const pointerLeave = other.host.terminateConfirmedLeave();
+  other.release();
+  await pointerLeave;
+  assert.deepEqual(other.navigations,[[['/r/starter'],{state:{force:true}}]]);
+
+  const remote = fixture(info);
+  const terminating = remote.host.terminateTest('remote',true);
+  remote.release();
+  await terminating;
+  assert.deepEqual(remote.navigations,[[['/r/starter'],{state:{force:true}}]]);
 });

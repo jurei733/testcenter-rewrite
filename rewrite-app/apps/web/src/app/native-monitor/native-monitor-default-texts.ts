@@ -1,4 +1,5 @@
-// Original Testcenter default Monitor texts, MIT; see SOURCE-LICENSE.txt.
+// Original Testcenter default Monitor texts, MIT. See SOURCE-LICENSE.txt.
+// Rewrite Monitor notices share the same CustomtextService fallback.
 export const nativeMonitorDefaultTexts:Record<string,string>={
   "gm_headline": "Gruppenüberwachung",
   "gm_show_monitor": "Testgruppen-Überwachung",
@@ -23,6 +24,7 @@ export const nativeMonitorDefaultTexts:Record<string,string>={
   "gm_control_goto": "Springe zu",
   "gm_control_unlock": "Test Entsperren",
   "gm_control_goto_unlock_blocks_confirm_text": "Zeit wiederherstellen bei Sprung in zeitgesteuerten Block?",
+  "gm_control_goto_inherited_timer_notice": "Für wieder geöffnete übergeordnete Zeitblöcke gilt die Dauer aus dem Testheft. Ihre Eingabe gilt nur für Zeitlimits direkt am Zielblock.",
   "gm_control_goto_unlock_blocks_confirm_headline": "Sprung bestätigen",
   "gm_control_unlock_success_warning": "ACHTUNG! Die betreffenden Browser und diese Testleiterkonsole müssen ggf. neu gestartet werden.",
   "gm_control_finish_everything": "Testung beenden",

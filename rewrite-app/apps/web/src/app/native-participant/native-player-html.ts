@@ -1,0 +1,86 @@
+const lottie122DownloadBase = 'new URL(t,parent.location.origin)';
+const lottie122Sha256 = '6a46febd83579359d943788c9eea3634ec46b55b04507f19448ffa0ca54d43a0';
+const eva100ReadyVersion = 'apiVersion:this.playerMetadata.get("version")';
+const eva100Sha256 = '609f2d1fda73e85b78b950d637e7d82239637627e159d169dc3793147efd8387';
+const simpleLegacyAll = 'const all = dataParts.all || {};';
+const simple101LegacyPage = 'this._setPlayerState(data["playerState"] || {});';
+const simple101StartPage = 'Pages.goto(playerState.currentPage || 1);';
+const simple101Sha256 = '08b1c6baca5e2f6e03964fc31253d4ad61028b34e09cd50310b1f449dc748526';
+const simpleStartPage = 'Pages.goto(playerConfig.startPage || 1);';
+const simple210Sha256 = '95343e3c9a9855da177f805b81a3b1a43136b4c9ca6f7a1c87a43cd34fb70770';
+const simple400Sha256 = '3d7023bc70bbaf1996480ba24feecb0fe5394dcf58a325da6b9c3e07cac35f6b';
+const simple520Sha256 = '23177baf0020355e04c52841b61e872c62aed7c536dfa93155783d3ae1bf0727';
+
+export type PreparedNativePlayerDocument = {html: string; restoresAuthoredPageIds: boolean};
+
+export async function prepareNativePlayerHtml(html: string): Promise<string> {
+  return (await preparePlayerDocument(html, false)).html;
+}
+
+export function prepareNativePlayerDocument(html: string): Promise<PreparedNativePlayerDocument> {
+  return preparePlayerDocument(html, true);
+}
+
+async function preparePlayerDocument(html: string, boundRestoredPage: boolean): Promise<PreparedNativePlayerDocument> {
+  const ordinary = {html, restoresAuthoredPageIds: false};
+  const knownCode = html.includes(lottie122DownloadBase) || html.includes(eva100ReadyVersion) ||
+    html.includes(simple101LegacyPage) || html.includes(simpleStartPage);
+  if (!knownCode || !globalThis.crypto?.subtle) {
+    return ordinary;
+  }
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(html));
+  const sha256 = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+
+  if (sha256 === lottie122Sha256) {
+    // Lottie 1.2.2 reads its parent's origin before fetching avatar.json.
+    // The host sends an absolute download URL, so the sandboxed Player needs no base.
+    return {...ordinary, html: html.replace(lottie122DownloadBase, 'new URL(t)')};
+  }
+  if (sha256 === eva100Sha256) {
+    // EVA 1.0.0 sends its module version in the ready message's Verona API field.
+    return {...ordinary, html: html.replace(eva100ReadyVersion, 'apiVersion:this.playerMetadata.get("api-version")')};
+  }
+  if (sha256 === simple101Sha256) {
+    // Simple 1.0.1 expects structured all data and the Verona 2 page field.
+    // Keep the native stored string parts and adapt this release in its iframe.
+    const restored = withSimpleAllState(html).replace(simple101LegacyPage,
+      'this._setPlayerState(data["playerState"] || { currentPage: data.playerConfig && data.playerConfig.startPage });');
+    return {
+      html: boundRestoredPage ? withSimplePageBounds(restored, simple101StartPage, 'playerState.currentPage') : restored,
+      restoresAuthoredPageIds: true
+    };
+  }
+  if (sha256 === simple210Sha256 && boundRestoredPage) {
+    // Verona 3 expects an object in all and a one-based startPage in its native iframe.
+    return {
+      html: withSimplePageBounds(withSimpleAllState(html), simpleStartPage, 'playerConfig.startPage'),
+      restoresAuthoredPageIds: true
+    };
+  }
+  if (sha256 === simple400Sha256 || sha256 === simple520Sha256) {
+    return {
+      html: boundRestoredPage ? withSimplePageBounds(html, simpleStartPage, 'playerConfig.startPage') : html,
+      restoresAuthoredPageIds: true
+    };
+  }
+  return ordinary;
+}
+
+function withSimpleAllState(html: string): string {
+  return html.replace(simpleLegacyAll, [
+    'let all = dataParts.all || {};',
+    'if (typeof all === "string") {',
+    '    try { all = JSON.parse(all) || {}; } catch { all = {}; }',
+    '}'
+  ].join('\n            '));
+}
+
+function withSimplePageBounds(html: string, startCall: string, savedPage: string): string {
+  // These releases have loaded the Unit and enumerated its fieldsets before restoring.
+  return html.replace(startCall, [
+    'const restoredPage = Number(' + savedPage + ');',
+    'const pageExists = Number.isSafeInteger(restoredPage) && restoredPage > 0 && restoredPage <= Pages.pageCount &&',
+    '  document.querySelector("fieldset:nth-of-type(" + restoredPage + ")");',
+    'Pages.goto(pageExists ? restoredPage : 1);'
+  ].join('\n      '));
+}

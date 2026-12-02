@@ -4,19 +4,24 @@ import {MatDialog,type MatDialogRef} from '@angular/material/dialog';
 import {redactBugReportText} from '@testcenter-rewrite-app/contracts';
 import {NativeMonitorHttpError,NativeMonitorSessionService} from './native-monitor/native-session.service';
 import {nativeRequestError} from './native-participant/native-http-policy';
-import type {NativeLoginErrorDialogComponent} from './native-login-error-dialog.component';
+import {NativeLoginErrorDialogComponent} from './native-login-error-dialog.component';
+import {AppError} from './native-participant/app.interfaces';
+import {NativeErrorPresenterService} from './native-error-presenter.service';
+import {openNativeSystemCheckInstallationError} from './native-system-check/native-system-check-installation-error';
 
-/** Source's global error dialog, owned by this unauthenticated entry view. */
+/** Source's global error dialog, owned by the view that made the request. */
 @Injectable()
 export class NativeLoginFailureService implements OnDestroy {
  private readonly dialogs=inject(MatDialog);
  private readonly session=inject(NativeMonitorSessionService);
  private destroyed=false;
  private close:(()=>void)|undefined;
- async show(error:NativeMonitorHttpError,view:AbortSignal):Promise<void>{
-  if(this.destroyed)return;this.close?.();
+ constructor(){inject(NativeErrorPresenterService).register(openNativeSystemCheckInstallationError);}
+ async show(error:NativeMonitorHttpError|AppError,view:AbortSignal,copy?:{label:string;description:string},
+  context?:{login?:string;returnPath?:string;anonymous?:true}):Promise<void>{
   const scope=this.session.accessSignal;
-  if(view.aborted||scope.aborted)return;
+  if(this.destroyed||view.aborted||scope.aborted)return;
+  this.close?.();
   let retired=false,ref:MatDialogRef<NativeLoginErrorDialogComponent>|undefined;
   const current=()=>!retired&&!view.aborted&&!scope.aborted&&scope===this.session.accessSignal;
   const retire=()=>{
@@ -27,15 +32,31 @@ export class NativeLoginFailureService implements OnDestroy {
   };
   this.close=retire;view.addEventListener('abort',retire,{once:true});scope.addEventListener('abort',retire,{once:true});
   try{
-   const {NativeLoginErrorDialogComponent}=await import('./native-login-error-dialog.component');
+   // Preserve the asynchronous owner-retirement boundary with preloaded UI.
+   await Promise.resolve();
    if(!current())return;
-   let payload:unknown=error.message;try{payload=JSON.parse(error.message);}catch{}
-   const mapped=nativeRequestError(new HttpErrorResponse({status:error.status,error:payload,
-    statusText:error.response?.statusText,url:error.response?.url,headers:new HttpHeaders({...error.response?.errorId?{'error-id':error.response.errorId}:{},...error.response?.testMode?{'test-mode':error.response.testMode}:{}})}));
+   let mapped:AppError;
+   if(error instanceof AppError)mapped=error;
+   else if(context?.anonymous&&(error.status===401||error.status===403)){
+    const description='Bitte melden Sie sich erneut an, um den Gruppenmonitor zu öffnen.';
+    mapped=nativeRequestError(new HttpErrorResponse({status:error.status,error:description}));
+    mapped.details='HTTP '+error.status;
+   }else{
+    let payload:unknown=error.message;try{payload=JSON.parse(error.message);}catch{}
+    mapped=nativeRequestError(new HttpErrorResponse({status:error.status,error:payload,
+     statusText:error.response?.statusText,url:error.response?.url,headers:new HttpHeaders({...error.response?.errorId?{'error-id':error.response.errorId}:{},...error.response?.testMode?{'test-mode':error.response.testMode}:{}})}));
+   }
+   if(copy)mapped=new AppError(copy);
    mapped.description=redactBugReportText(mapped.description);mapped.details=redactBugReportText(mapped.details??'');
    ref=this.dialogs.open(NativeLoginErrorDialogComponent,{panelClass:'original-native-login-error-dialog',disableClose:true,autoFocus:'dialog',
-    data:{error:mapped,url:redactBugReportText(window.location.href),timestamp:Date.now(),reload:()=>{
-     if(!current())return;retire();if(mapped.type==='session')this.session.clear();window.location.reload();
+    data:{error:mapped,url:context?.anonymous?'':redactBugReportText(window.location.href),timestamp:Date.now(),
+    login:context?.anonymous?undefined:context?.login,reload:()=>{
+     if(!current())return;
+     retire();
+     const expiredSession=mapped.type==='session';
+     if(expiredSession&&!context?.anonymous)this.session.clear();
+     const returnPath=expiredSession?'native-start':context?.returnPath??'native-start';
+     window.location.href=new URL(returnPath,document.baseURI).href;
     }}});
    ref.afterClosed().subscribe(retire);
    if(!current())retire();

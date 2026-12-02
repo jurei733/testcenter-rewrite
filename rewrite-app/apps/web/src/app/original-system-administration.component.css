@@ -1,11 +1,64 @@
 :host { display:flex; flex-direction:column; flex:1; min-height:0; color-scheme:light; color:var(--mat-sys-on-surface); background:white; font:16px 'Nunito Sans',sans-serif; }
 app-original-overlay-styles { display:none; }
-mat-toolbar { display:flex; justify-content:space-between; position:relative; flex:0 0 auto; padding:8px 24px; background:var(--secondary); color:white; }
-mat-toolbar .side { height:100%; display:flex; align-items:center; }
-mat-toolbar .center { position:absolute; left:50%; transform:translateX(-50%); }
-mat-toolbar h1 { margin:0; font:400 22px/28px 'Nunito Sans'; letter-spacing:normal; }
-.logo a,.logo img { height:100%; }
-.logo img { width:auto; display:block; }
+
+#originalAdministrationHeader.mat-toolbar-single-row {
+  --administration-toolbar-height: var(--mat-toolbar-standard-height, 64px);
+  display: grid;
+  /* Keep the title centered while the logo fits in the right column. */
+  grid-template-columns: minmax(max-content, 1fr) minmax(0, max-content) minmax(0, 1fr);
+  column-gap: 8px;
+  align-items: center;
+  flex: 0 0 auto;
+  height: auto;
+  min-height: var(--administration-toolbar-height);
+  padding: 8px 24px;
+  background: var(--secondary);
+  color: white;
+}
+
+#originalAdministrationHeader .side { display: flex; align-items: center; }
+#originalAdministrationHeader h1 {
+  margin: 0;
+  font: 400 22px/28px 'Nunito Sans';
+  letter-spacing: normal;
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+#originalAdministrationHeader .logo { justify-content: flex-end; }
+#originalAdministrationHeader .logo a {
+  height: calc(var(--administration-toolbar-height) - 16px);
+  min-width: 0;
+  max-width: 100%;
+}
+#originalAdministrationHeader .logo img {
+  display: block;
+  width: auto;
+  height: 100%;
+  max-width: 100%;
+  object-fit: contain;
+  object-position: right center;
+}
+
+@media (max-width: 599px) {
+  #originalAdministrationHeader.mat-toolbar-single-row {
+    --administration-toolbar-height: var(--mat-toolbar-mobile-height, 56px);
+    /* A capped logo can use more space than the account button on narrow screens. */
+    grid-template-columns: minmax(max-content, 1fr) minmax(0, max-content) minmax(max-content, 1fr);
+  }
+
+  #originalAdministrationHeader h1 { font-size: 18px; line-height: 24px; }
+  #originalAdministrationHeader .logo img { max-width: 25vw; }
+}
+
+@media (max-width: 359px) {
+  #originalAdministrationHeader.mat-toolbar-single-row {
+    column-gap: 6px;
+    padding-inline: 16px;
+  }
+}
+
 .account-button { background:white; color:var(--secondary); border-radius:12px; font-family:revert; font-weight:revert; }
 #originalSystemAdministration { display:flex; flex-direction:column; flex:1; min-height:0; padding:25px; }
 /* Match the Source headings rather than inheriting the Rewrite-wide box model. */
@@ -23,3 +76,20 @@ button:hover { transform:none; }
 button.mat-mdc-button-base:disabled { opacity:1; }
 mat-checkbox { display:inline-block; }
 [role=alert] { color:var(--mat-sys-error); }
+.admin-selection-hint-narrow { display: none; }
+
+@media (max-width: 599px) {
+  .admin-directory {
+    flex-direction: column;
+    gap: 16px;
+  }
+  .admin-directory .directory-list,
+  .admin-directory .directory-permissions { width: 100%; }
+  .admin-directory .directory-list .toolbar { flex-wrap: wrap; }
+  .admin-directory .permission-heading > div,
+  .admin-directory .mat-column-label { overflow-wrap: anywhere; }
+  .admin-directory .permission-heading > button { flex-shrink: 0; }
+  .admin-directory .mat-column-selectCheckbox { flex: 0 0 120px; }
+  .admin-selection-hint-wide { display: none; }
+  .admin-selection-hint-narrow { display: inline; }
+}

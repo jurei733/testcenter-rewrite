@@ -50,6 +50,44 @@
   margin-right: 20px;
 }
 
+.toolbar-header:has(.toolbar-timer) .toolbar-right {
+  flex-wrap: wrap;
+}
+
+@media (max-width: 600px) {
+  .nav-header {
+    flex-wrap: wrap;
+  }
+
+  .toolbar-header {
+    flex-wrap: wrap;
+  }
+
+  .toolbar-header > p {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .toolbar-header .toolbar-right {
+    min-width: 0;
+    flex-wrap: wrap;
+  }
+
+  .toolbar-header:has(.toolbar-timer) {
+    padding-block: 4px;
+  }
+
+  .toolbar-header:has(.toolbar-timer) .toolbar-right {
+    flex: 1 1 100%;
+    column-gap: 12px;
+  }
+
+  .toolbar-header .toolbar-right .toolbar-timer {
+    flex: 1 0 7rem;
+    margin-right: 0;
+  }
+}
+
 .mat-drawer-container {
   flex: 1;
 }

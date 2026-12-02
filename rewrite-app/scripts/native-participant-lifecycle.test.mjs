@@ -1,25 +1,29 @@
 import test from 'node:test';
+import {nativeUnitJournalFixture} from './native-unit-journal.test.mjs';
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import {readFileSync} from 'node:fs';
 import {resolve,dirname} from 'node:path';
 import {pathToFileURL,fileURLToPath} from 'node:url';
+import {brotliDecompressSync} from 'node:zlib';
 const app=fileURLToPath(new URL('..',import.meta.url));
 const root=resolve(app,'apps/web/src/app/native-participant');
 const require=createRequire(resolve(app,'package.json')),ts=require('typescript'),rx=require('rxjs'),ops=require('rxjs/operators');
 await import(pathToFileURL(require.resolve('@angular/compiler')).href);
 const {signal}=await import(pathToFileURL(require.resolve('@angular/core')).href);
 const http=await import(pathToFileURL(require.resolve('@angular/common/http')).href);
-class MaterialDialog{}class MaterialSnack{}class OwnedEnvironment{}class OwnedDocument{}
-const bindings=new Map(),cache=new Map();class Session{}class Tcs{}class HttpError extends Error{constructor(status,body){super(body);this.status=status;this.body=body;}}
-const navigationTypes={NavigationEnd:class{constructor(id){this.id=id;}},NavigationCancel:class{constructor(id){this.id=id;}},NavigationError:class{constructor(id){this.id=id;}}};
-const angular={signal,EnvironmentInjector:OwnedEnvironment,Injectable:()=>value=>value,InjectionToken:class{constructor(name){this.name=name;}},inject:key=>{assert.ok(bindings.has(key),'missing '+String(key?.name));return bindings.get(key);}};
+class MaterialDialog{}class CdkDialog{}class MaterialSnack{}class OwnedEnvironment{}class OwnedDocument{}
+const bindings=new Map(),cache=new Map();class Session{}class Settings{}class Tcs{}class HttpError extends Error{constructor(status,body){super(body);this.status=status;this.body=body;}}
+const navigationTypes={Router:class{},NavigationEnd:class{constructor(id){this.id=id;}},NavigationCancel:class{constructor(id){this.id=id;}},NavigationError:class{constructor(id){this.id=id;}}};
+let publishSettings;
+const angular={signal,effect:callback=>{publishSettings=callback;},untracked:callback=>callback(),EnvironmentInjector:OwnedEnvironment,Injectable:()=>value=>value,InjectionToken:class{constructor(name){this.name=name;}},inject:key=>{assert.ok(bindings.has(key),'missing '+String(key?.name));return bindings.get(key);}};
 function load(file){
- file=resolve(root,file);if(cache.has(file))return cache.get(file);const exports={};cache.set(file,exports);
+ file=resolve(root,file);if(file.endsWith('.js'))return require(file);if(cache.has(file))return cache.get(file);const exports={};cache.set(file,exports);
  const source=file.endsWith('/native-owned-router.ts')&&process.env.NATIVE_PARTICIPANT_ROUTER_SOURCE_FILE?readFileSync(process.env.NATIVE_PARTICIPANT_ROUTER_SOURCE_FILE,'utf8'):readFileSync(file,'utf8');
  const code=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,experimentalDecorators:true}}).outputText;
  new Function('exports','require',code)(exports,spec=>{
-  if(spec==='@angular/core')return angular;if(spec==='@angular/common')return {DOCUMENT:OwnedDocument};if(spec==='@angular/material/dialog')return {MatDialog:MaterialDialog};if(spec==='@angular/material/snack-bar')return {MatSnackBar:MaterialSnack};if(spec==='@angular/common/http')return http;if(spec==='@angular/router')return navigationTypes;if(spec.startsWith('@angular/'))return new Proxy({}, {get:()=>class{}});if(spec==='rxjs')return rx;if(spec==='rxjs/operators')return ops;
+  if(spec==='@angular/core')return angular;if(spec==='@angular/common')return {DOCUMENT:OwnedDocument};if(spec==='@angular/cdk/dialog')return {Dialog:CdkDialog};if(spec==='@angular/material/dialog')return {MatDialog:MaterialDialog};if(spec==='@angular/material/snack-bar')return {MatSnackBar:MaterialSnack};if(spec==='@angular/common/http')return http;if(spec==='@angular/router')return navigationTypes;if(spec.startsWith('@angular/'))return new Proxy({}, {get:()=>class{}});if(spec==='rxjs')return rx;if(spec==='rxjs/operators')return ops;
+  if(spec.endsWith('application-settings.service'))return{ApplicationSettingsService:Settings};
   if(spec.endsWith('native-session.service'))return{NativeMonitorSessionService:Session,NativeMonitorHttpError:HttpError};
   if(spec.endsWith('test-controller.service'))return{TestControllerService:Tcs};
   if(spec.endsWith('code-input.component'))return{CodeInputComponent:class{}};
@@ -28,10 +32,215 @@ function load(file){
   if(spec.endsWith('worker.util'))return{createTicker:()=>{throw Error('Unexpected worker in buffer fixture');}};
   if(spec==='@iqb/responses')return require(spec);
   if(spec.startsWith('.')&&spec.endsWith('.json'))return {default:JSON.parse(readFileSync(resolve(dirname(file),spec),'utf8'))};
-  if(spec.startsWith('.'))return load(resolve(dirname(file),spec+'.ts'));return require(spec);
+  if(spec.startsWith('.'))return load(resolve(dirname(file),spec.endsWith('.js')?spec:spec+'.ts'));return require(spec);
  });return exports;
 }
 const tokens=load('native-tokens.ts'),{NativeHttpClient}=load('native-http-client.ts'),{CommandService}=load('test-controller/services/command.service.ts');
+
+const memberFrom = (path, className) => {
+  const file = resolve(root, path);
+  const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true);
+  const controller = source.statements.find(node => ts.isClassDeclaration(node) && node.name.text === className);
+  return name => controller.members.find(node => node.name?.getText() === name);
+};
+
+test('native pagehide preserves only the current saving Test polling disconnect notification', () => {
+  const controller = memberFrom('test-controller/components/test-controller/test-controller.component.ts', 'TestControllerComponent');
+  const httpClient = memberFrom('native-http-client.ts', 'NativeHttpClient');
+  assert.match(controller('ngOnInit').getText(), /this\.nativeHttp\.onConnectionLoss\(this\.canReportConnectionLoss\)/u);
+  assert.match(controller('ngOnDestroy').getText(), /this\.unregisterConnectionLoss\?\.\(\)/u);
+  const invoke = node => new Function('event', ts.transpileModule(
+    'const listener = ' + node.initializer.getText() + ';', {compilerOptions: {target: ts.ScriptTarget.ES2022}}
+  ).outputText + '\nreturn listener(event);');
+  const eligible = invoke(controller('canReportConnectionLoss'));
+  const hide = invoke(httpClient('pageHide'));
+  const events = [];
+  const owned = '9007199254740993';
+  let connection = 'polling';
+  const current = {
+    nativeHttp: {isCurrent: true}, ownedTestId: owned,
+    tcs: {testId: owned, testMode: {saveResponses: true}},
+    cmd: {connectionStatus$: {getValue: () => connection}}
+  };
+  const client = {
+    shouldNotifyConnectionLoss: () => eligible.call(current),
+    notifyConnectionLost: () => events.push('notify'),
+    retire: () => events.push('retire')
+  };
+  hide.call(client, {persisted: true});
+  assert.deepEqual(events, []);
+  current.nativeHttp.isCurrent = false;
+  hide.call(client, {persisted: false});
+  current.nativeHttp.isCurrent = true;
+  current.tcs.testId = '9007199254740992';
+  hide.call(client, {persisted: false});
+  current.tcs.testId = owned;
+  current.tcs.testMode.saveResponses = false;
+  hide.call(client, {persisted: false});
+  current.tcs.testMode.saveResponses = true;
+  connection = 'ws-online';
+  hide.call(client, {persisted: false});
+  assert.deepEqual(events, ['retire', 'retire', 'retire', 'retire']);
+  events.length = 0;
+  connection = 'polling';
+  hide.call(client, {persisted: false});
+  assert.deepEqual(events, ['notify', 'retire']);
+});
+
+test('only the current verified Simple Player receives its authored page when restoration is enabled', () => {
+  const fromHost = memberFrom('test-controller/components/unithost/unithost.component.ts', 'UnithostComponent');
+  const methods = ['simplePageId', 'getPlayerConfig', 'handleStateChangedNotification'].map(name => fromHost(name).getText());
+  const code = ts.transpileModule('class Host { ' + methods.join('\n') + ' }',
+    { compilerOptions: {target: ts.ScriptTarget.ES2022} }).outputText;
+  const Host = new Function('window', 'isVeronaNavigationTarget', code +
+    '\nreturn Host;')({location: {origin: 'http://127.0.0.1'}}, () => true);
+  const simple = {restoresAuthoredPageIds: true};
+  const ordinary = {restoresAuthoredPageIds: false};
+  const stale = {restoresAuthoredPageIds: true};
+  const unit = {sequenceId: 1, state: {}};
+  const other = {sequenceId: 2, state: {}};
+  const simplePlayerPages = new WeakMap();
+  const host = Object.assign(new Host(), {
+    playerLease: simple,
+    tcs: {currentUnit: unit, unitAliasMap: {owned: 1, other: 2}, getUnit: index => index === 1 ? unit : other,
+      simplePlayerPages, AddToUnitStateBuffer: () => {}, booklet: {config: {restore_current_page_on_return: 'ON'}}},
+    mds: {getAuthData: () => ({groupToken: 'owned'})}, bs: {backendUrl: '/'},
+    pageService: {updateValidPages: () => {}, currentPageIndex: 1, pages: [{id: '1'}, {id: '2'}]}
+  });
+  const startPage = (state, requested = host.playerLease) => {
+    unit.state = state;
+    return host.getPlayerConfig({targets: {}}, requested).startPage;
+  };
+  assert.equal(startPage({CURRENT_PAGE_NR: '2', CURRENT_PAGE_ID: '0'}), '2');
+  assert.equal(startPage({CURRENT_PAGE_ID: '1'}), '2');
+  assert.equal(startPage({CURRENT_PAGE_ID: '0'}), '1');
+  assert.equal(startPage({CURRENT_PAGE_ID: '-1'}), undefined);
+  assert.equal(startPage({CURRENT_PAGE_NR: 'undefined', CURRENT_PAGE_ID: '-1'}), undefined);
+  assert.equal(startPage({CURRENT_PAGE_NR: 'null', CURRENT_PAGE_ID: '-1'}), undefined);
+  assert.equal(startPage({}), undefined);
+  host.handleStateChangedNotification({sessionId: 'owned', playerState: {currentPage: '3'}}, stale);
+  host.handleStateChangedNotification({sessionId: 'other', playerState: {currentPage: '3'}}, simple);
+  assert.equal(simplePlayerPages.has(unit), false);
+  assert.equal(simplePlayerPages.has(other), false);
+  host.tcs.AddToUnitStateBuffer = () => { throw new Error('page capture failed'); };
+  assert.throws(() => host.handleStateChangedNotification({sessionId: 'owned', playerState: {currentPage: '3'}}, simple),
+    /page capture failed/);
+  assert.equal(simplePlayerPages.has(unit), false);
+  host.tcs.AddToUnitStateBuffer = () => {};
+  host.handleStateChangedNotification({sessionId: 'owned', playerState: {currentPage: '3'}}, simple);
+  assert.equal(startPage({CURRENT_PAGE_NR: '2', CURRENT_PAGE_ID: '0'}), '3');
+  assert.equal(startPage({CURRENT_PAGE_NR: '2', CURRENT_PAGE_ID: '0'}, stale), '0');
+  host.playerLease = ordinary;
+  host.handleStateChangedNotification({sessionId: 'owned', playerState: {currentPage: '4'}}, ordinary);
+  assert.equal(simplePlayerPages.get(unit), '3');
+  assert.equal(startPage({CURRENT_PAGE_NR: 'page-2', CURRENT_PAGE_ID: '1'}), '1');
+  assert.equal(startPage({CURRENT_PAGE_ID: '-1'}), '-1');
+  host.tcs.booklet.config.restore_current_page_on_return = 'OFF';
+  assert.equal(startPage({CURRENT_PAGE_ID: '1'}), undefined);
+  host.playerLease = simple;
+  assert.equal(startPage({CURRENT_PAGE_NR: '2', CURRENT_PAGE_ID: '1'}), undefined);
+});
+
+test('only the exact Lottie 1.2.2 release resolves the download URL inside the opaque Player',async()=>{
+ const {prepareNativePlayerHtml}=load('native-player-html.ts');
+ const fixture=resolve(app,'test-fixtures/original-testcenter/players/iqb-player-lottie-1.2.2.html.br.base64');
+ const published=brotliDecompressSync(Buffer.from(readFileSync(fixture,'utf8'),'base64')).toString('utf8');
+ const previous='new URL(t,parent.location.origin)';
+ const replacement='new URL(t)';
+ assert.equal(published.split(previous).length,2);
+ assert.equal(await prepareNativePlayerHtml(published),published.replace(previous,replacement));
+ const alternate=published+'<!-- local edition -->';
+ assert.equal(await prepareNativePlayerHtml(alternate),alternate);
+ const other='<p>Another Player</p>';
+ assert.equal(await prepareNativePlayerHtml(other),other);
+});
+test('only the exact EVA 1.0.0 release announces its declared Verona API version', async () => {
+  const {prepareNativePlayerHtml} = load('native-player-html.ts');
+  const fixture = resolve(app, 'test-fixtures/original-testcenter/players/verona-player-eva-1.0.0.html.br.base64');
+  const published = brotliDecompressSync(Buffer.from(readFileSync(fixture, 'utf8'), 'base64')).toString('utf8');
+  const previous = 'apiVersion:this.playerMetadata.get("version")';
+  const replacement = 'apiVersion:this.playerMetadata.get("api-version")';
+  assert.equal(published.split(previous).length, 2);
+  assert.equal(await prepareNativePlayerHtml(published), published.replace(previous, replacement));
+  const alternate = published + '<!-- local edition -->';
+  assert.equal(await prepareNativePlayerHtml(alternate), alternate);
+});
+test('only the exact Simple 1.0.1 release restores native stored answers and the authored page', async () => {
+  const {prepareNativePlayerDocument, prepareNativePlayerHtml} = load('native-player-html.ts');
+  const filename = resolve(app, 'test-fixtures/original-testcenter/players/verona-simple-player-1.0.1.html.br.base64');
+  const published = brotliDecompressSync(Buffer.from(readFileSync(filename, 'utf8'), 'base64')).toString('utf8');
+  const {html: prepared, restoresAuthoredPageIds} = await prepareNativePlayerDocument(published);
+  assert.equal(restoresAuthoredPageIds, true);
+  const legacy = await prepareNativePlayerHtml(published);
+  assert.ok(legacy.includes('Pages.goto(playerState.currentPage || 1);'));
+  assert.notEqual(prepared, published);
+  const marker = 'selectDataPartFromUnitState = ';
+  const start = prepared.indexOf(marker) + marker.length;
+  const end = prepared.indexOf('_setUnitData =', start);
+  assert.ok(start >= marker.length && end > start);
+  const selectPart = new Function('return (' + prepared.slice(start, end).trim() + ');')();
+  const answers = {text: 'owned answer'};
+  assert.deepEqual(selectPart({dataParts: {all: JSON.stringify({answers})}}, 'answers'), answers);
+  assert.deepEqual(selectPart({dataParts: {all: {answers}}}, 'answers'), answers);
+  assert.deepEqual(selectPart({dataParts: {all: 'invalid'}}, 'answers'), {});
+  const page = prepared.split(/\r?\n/u).find(line => line.includes('this._setPlayerState(data["playerState"]'));
+  assert.ok(page);
+  const readPage = new Function('data', page);
+  const pageValues = [];
+  const receiver = {_setPlayerState: value => pageValues.push(value.currentPage)};
+  readPage.call(receiver, {playerConfig: {startPage: '2'}});
+  readPage.call(receiver, {playerConfig: {startPage: '2'}, playerState: {currentPage: '3'}});
+  readPage.call(receiver, {});
+  assert.deepEqual(pageValues, ['2', '3', undefined]);
+  const nonPinned = published + '<!-- local edition -->';
+  assert.equal(await prepareNativePlayerHtml(nonPinned), nonPinned);
+  assert.deepEqual(await prepareNativePlayerDocument(nonPinned), {html: nonPinned, restoresAuthoredPageIds: false});
+});
+
+test('only the exact native Simple 2.1.0 release receives structured Verona 3 answers', async () => {
+  const {prepareNativePlayerDocument, prepareNativePlayerHtml} = load('native-player-html.ts');
+  const filename = resolve(app, 'test-fixtures/original-testcenter/players/verona-simple-player-2.1.0.html.br.base64');
+  const published = brotliDecompressSync(Buffer.from(readFileSync(filename, 'utf8'), 'base64')).toString('utf8');
+  const {html, restoresAuthoredPageIds} = await prepareNativePlayerDocument(published);
+  assert.equal(restoresAuthoredPageIds, true);
+  assert.equal(await prepareNativePlayerHtml(published), published);
+  const marker = 'selectDataPartFromUnitState = ';
+  const start = html.indexOf(marker) + marker.length;
+  const end = html.indexOf('elementIsRequired =', start);
+  assert.ok(start >= marker.length && end > start);
+  const selectPart = new Function('return (' + html.slice(start, end).trim() + ');')();
+  const answers = {text: 'owned answer'};
+  assert.deepEqual(selectPart({dataParts: {all: JSON.stringify({answers})}}, 'answers'), answers);
+  assert.deepEqual(selectPart({dataParts: {all: {answers}}}, 'answers'), answers);
+  assert.deepEqual(selectPart({dataParts: {all: 'invalid'}}, 'answers'), {});
+});
+
+test('only the exact native Simple releases fall back when a saved authored page is missing', async () => {
+  const {prepareNativePlayerDocument, prepareNativePlayerHtml} = load('native-player-html.ts');
+  for (const version of ['1.0.1', '2.1.0', '4.0.0', '5.2.0']) {
+    const filename = resolve(app, 'test-fixtures/original-testcenter/players/verona-simple-player-' + version + '.html.br.base64');
+    const html = brotliDecompressSync(Buffer.from(readFileSync(filename, 'utf8'), 'base64')).toString('utf8');
+    const prepared = await prepareNativePlayerDocument(html);
+    assert.equal(prepared.restoresAuthoredPageIds, true);
+    const start = prepared.html.indexOf('const restoredPage = Number(');
+    const goto = 'Pages.goto(pageExists ? restoredPage : 1);';
+    const end = prepared.html.indexOf(goto, start);
+    assert.ok(start >= 0 && end > start, version);
+    const restore = new Function('Pages', 'document', 'playerState', 'playerConfig', prepared.html.slice(start, end + goto.length));
+    const pages = [];
+    const document = {querySelector: selector => ['fieldset:nth-of-type(1)', 'fieldset:nth-of-type(2)'].includes(selector)};
+    const player = {pageCount: 3, goto: page => pages.push(page)};
+    for (const savedPage of ['2', '3', '4', '0', undefined]) {
+      restore(player, document, {currentPage: savedPage}, {startPage: savedPage});
+    }
+    assert.deepEqual(pages, [2, 1, 1, 1, 1], version);
+    if (version !== '1.0.1') {
+      assert.equal(await prepareNativePlayerHtml(html), html);
+    }
+    const altered = html + '<!-- local edition -->';
+    assert.deepEqual(await prepareNativePlayerDocument(altered), {html: altered, restoresAuthoredPageIds: false});
+  }
+});
 test('destroying the actual owned injector retires only its Router adapter and preserves global navigation',async()=>{
  const core=await import(pathToFileURL(require.resolve('@angular/core')).href),{nativeOwnedRouter}=load('native-owned-router.ts');
  const {DefaultUrlSerializer}=await import(pathToFileURL(require.resolve('@angular/router')).href);const serializer=new DefaultUrlSerializer();
@@ -47,6 +256,36 @@ test('destroying the actual owned injector retires only its Router adapter and p
 bindings.set(tokens.NATIVE_RENDER_NOTIFY,()=>{});
 bindings.set(tokens.NATIVE_ERROR_RECEIVER,null);
 const {CustomtextService:NativeTexts}=load('shared/services/customtext/customtext.service.ts');
+const globalSettings=signal({customTexts:{}});
+bindings.set(Settings,{settings:globalSettings});
+test('native custom text follows global, login and active Booklet scopes on the same subscription',()=>{
+ session();
+ globalSettings.set({customTexts:{}});
+ const texts=new NativeTexts();
+ const key='login_testEndButtonLabel';
+ const defaultText=texts.getCustomText(key);
+ const observed=texts.getCustomText$(key);
+ assert.equal(observed.value,defaultText);
+ globalSettings.set({customTexts:{[key]:'Global'}});
+ publishSettings();
+ assert.equal(observed.value,'Global');
+ texts.addCustomTexts({[key]:'Login'});
+ texts.setBookletTexts({[key]:'Booklet'});
+ assert.equal(observed.value,'Booklet');
+ globalSettings.set({customTexts:{[key]:'New global'}});
+ publishSettings();
+ assert.equal(observed.value,'Booklet');
+ texts.setBookletTexts({[key]:''});
+ assert.equal(observed.value,'');
+ texts.restoreDefault(false);
+ assert.equal(observed.value,'Login');
+ texts.restoreDefault(true);
+ assert.equal(observed.value,'New global');
+ globalSettings.set({customTexts:{}});
+ publishSettings();
+ assert.equal(observed.value,defaultText);
+ texts.ngOnDestroy();
+});
 test('native custom text reset clears existing unknown-key subscribers and retirement clears retained subjects',()=>{
  session();const texts=new NativeTexts();texts.addCustomTexts({'owned-private-key':'Actor A private'});const retained=texts.getCustomText$('owned-private-key');assert.equal(retained.value,'Actor A private');
  texts.restoreDefault(true);assert.equal(retained.value,null);assert.equal(texts.getCustomText$('owned-private-key'),retained);texts.addCustomTexts({'owned-private-key':'Actor B private'});assert.equal(retained.value,'Actor B private');
@@ -54,6 +293,79 @@ test('native custom text reset clears existing unknown-key subscribers and retir
 });
 const settle=()=>new Promise(done=>setImmediate(done));globalThis.window={};globalThis.location={origin:'https://native.invalid'};
 function session(){let scope=new AbortController(),token='actor-A';const value={access:()=>token?{token}:null,get accessSignal(){return scope.signal;},clear(){scope.abort();scope=new AbortController();token=null;},replace(){scope.abort();scope=new AbortController();token='actor-B';}};bindings.set(Session,value);bindings.set(tokens.NATIVE_RUN_TEST_ID,'1');return value;}
+test('native MainDataService separates Verona iframe focus from document visibility and retires both listeners', t => {
+ const window = new EventTarget();
+ const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+ const previousDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
+ const previousHttp = bindings.get(NativeHttpClient);
+ const sessionOwner = session();
+ const owner = new AbortController();
+ let documentFocused = true;
+ let focusSamples = 0;
+ let documentHidden = false;
+ let visibilitySamples = 0;
+ const document = new EventTarget();
+ document.hasFocus = () => {
+  focusSamples++;
+  return documentFocused;
+ };
+ Object.defineProperty(document, 'hidden', {get() {
+  visibilitySamples++;
+  return documentHidden;
+ }});
+ Object.defineProperty(globalThis, 'window', {configurable:true, value:window});
+ Object.defineProperty(globalThis, 'document', {configurable:true, value:document});
+ bindings.set(NativeHttpClient, {accessSignal:owner.signal});
+ const {MainDataService} = load('shared/services/maindata/maindata.service.ts');
+ const service = new MainDataService();
+ t.after(() => {
+  service.ngOnDestroy();
+  Object.defineProperty(globalThis, 'window', previousWindow);
+  if (previousDocument) Object.defineProperty(globalThis, 'document', previousDocument);
+  else delete globalThis.document;
+  if (previousHttp) bindings.set(NativeHttpClient, previousHttp);
+  else bindings.delete(NativeHttpClient);
+  sessionOwner.clear();
+ });
+ const values = [];
+ let completed = false;
+ service.appWindowHasFocus$.subscribe({
+  next: value => values.push(value),
+  complete: () => { completed = true; }
+ });
+
+ // Focus moved into the iframe, so the parent receives blur and still owns focus.
+ window.dispatchEvent(new Event('blur'));
+ assert.deepEqual(values, [true, true]);
+
+ documentFocused = false;
+ window.dispatchEvent(new Event('blur'));
+ assert.deepEqual(values, [true, true, false]);
+
+ documentFocused = true;
+ window.dispatchEvent(new Event('focus'));
+ assert.deepEqual(values, [true, true, false, true]);
+
+ // With the iframe still active, the top-level browser emits only visibility changes.
+ documentFocused = false;
+ documentHidden = true;
+ document.dispatchEvent(new Event('visibilitychange'));
+ assert.deepEqual(values, [true, true, false, true, false]);
+
+ documentFocused = true;
+ documentHidden = false;
+ document.dispatchEvent(new Event('visibilitychange'));
+ assert.deepEqual(values, [true, true, false, true, false, true]);
+
+ owner.abort();
+ assert.equal(completed, true);
+ const samplesAtRetirement = [focusSamples, visibilitySamples];
+ window.dispatchEvent(new Event('blur'));
+ window.dispatchEvent(new Event('focus'));
+ document.dispatchEvent(new Event('visibilitychange'));
+ assert.deepEqual([focusSamples, visibilitySamples], samplesAtRetirement);
+ assert.deepEqual(values, [true, true, false, true, false, true]);
+});
 test('native HTTP sends only the captured AuthToken and rejects foreign, canonical and other-test paths',async()=>{
  const owner=session(),client=new NativeHttpClient(),requests=[];globalThis.fetch=async(url,options)=>{requests.push({url:String(url),options});return new Response('');};
  assert.equal(await rx.firstValueFrom(client.patch('/test/1/command/9223372036854775807/executed',{})),null);
@@ -74,6 +386,60 @@ test('native resource progress counts actual UTF8 bytes and returns unmodified t
 test('native 401 retires the actor even with an empty response body',async()=>{
  const owner=session(),client=new NativeHttpClient();globalThis.fetch=async()=>new Response('',{status:401});let completed=false;client.get('/test/1/commands').subscribe({complete:()=>completed=true});await settle();await settle();assert.equal(owner.access(),null);assert.equal(completed,true);
 });
+test('actual native transport keeps a newer pre-buffer draft when an older write is acknowledged, then recovers it with durable IDs',async t=>{
+ const f=nativeUnitJournalFixture();t.after(()=>f.close());const priorStorage=Object.getOwnPropertyDescriptor(globalThis,'localStorage'),priorNavigator=Object.getOwnPropertyDescriptor(globalThis,'navigator');
+ Object.defineProperty(globalThis,'localStorage',{configurable:true,value:f.storage});Object.defineProperty(globalThis,'navigator',{configurable:true,value:{locks:f.manager}});
+ t.after(()=>{if(priorStorage)Object.defineProperty(globalThis,'localStorage',priorStorage);else delete globalThis.localStorage;if(priorNavigator)Object.defineProperty(globalThis,'navigator',priorNavigator);else delete globalThis.navigator;});
+ session();const client=new NativeHttpClient();await client.prepareUnitJournal(true);let release;const requests=[];
+ globalThis.fetch=async(url,options)=>{requests.push({url:String(url),headers:options.headers,payload:options.body});return new Promise(done=>{release=done;});};
+ client.captureUnitResponse('UNIT_A','ORIGINAL',{answer:'old'},'owned');
+ const done=rx.firstValueFrom(client.unitWrite('response','1','UNIT_A',{timeStamp:111,dataParts:{answer:'old'},responseType:'owned',originalUnitId:'ORIGINAL'}));await turn();
+ assert.equal(requests.length,1);assert.match(requests[0].headers['X-Native-Delivery-Id'],/^[a-f0-9-]{36}$/);assert.equal(requests[0].headers.AuthToken,'actor-A');
+ client.captureUnitResponse('UNIT_A','ORIGINAL',{answer:'new before buffer'},'owned');release(new Response('',{status:201}));await done;client.ngOnDestroy();await turn();
+ const resumed=new NativeHttpClient();t.after(()=>resumed.ngOnDestroy());globalThis.fetch=async(url,options)=>{requests.push({url:String(url),headers:options.headers,payload:options.body});return new Response('',{status:201});};
+ await resumed.prepareUnitJournal(true);await resumed.retryPendingUnits();assert.equal(requests.length,3);assert.ok(requests[1].url.endsWith('/state'));assert.ok(requests[2].url.endsWith('/response'));
+ assert.equal(JSON.parse(requests[2].payload).dataParts.answer,'new before buffer');assert.notEqual(requests[2].headers['X-Native-Delivery-Id'],requests[0].headers['X-Native-Delivery-Id']);
+ assert.equal(requests[1].headers['X-Native-Delivery-Id'],requests[2].headers['X-Native-Delivery-Id']);assert.equal(f.storage.length,0);
+});
+test('native durable writes reject a mutable foreign Run before creating a delivery or sending it',async t=>{
+ session();const client=new NativeHttpClient();t.after(()=>client.ngOnDestroy());let requests=0;globalThis.fetch=async()=>{requests++;return new Response('');};
+ await assert.rejects(rx.firstValueFrom(client.unitWrite('response','2','UNIT_A',{timeStamp:1,dataParts:{answer:'foreign'},responseType:'owned',originalUnitId:'ORIGINAL'})));assert.equal(requests,0);
+});
+function testJournalStorage(t){
+ const f=nativeUnitJournalFixture(),priorStorage=Object.getOwnPropertyDescriptor(globalThis,'localStorage'),priorNavigator=Object.getOwnPropertyDescriptor(globalThis,'navigator');
+ Object.defineProperty(globalThis,'localStorage',{configurable:true,value:f.storage});Object.defineProperty(globalThis,'navigator',{configurable:true,value:{locks:f.manager}});
+ t.after(()=>{f.close();if(priorStorage)Object.defineProperty(globalThis,'localStorage',priorStorage);else delete globalThis.localStorage;if(priorNavigator)Object.defineProperty(globalThis,'navigator',priorNavigator);else delete globalThis.navigator;});return f;
+}
+const nativeBase={version:1,revision:0,controlEpoch:0};
+const stateAck=(superseded=false)=>new Response('',{headers:{'X-Native-State-Result':JSON.stringify({version:1,revision:1,controlEpoch:1,superseded})}});
+test('actual native transport recovers pre-buffer Test state with the original base and predecessor before accepting new input',async t=>{
+ const f=testJournalStorage(t);session();let currentBase=nativeBase;const calls=[];
+ globalThis.fetch=async(url,options)=>{calls.push({url:String(url),headers:options.headers,body:options.body});return options.method==='GET'?new Response('{"workspaceId":1}',{headers:{'X-Native-State-Base':JSON.stringify(currentBase)}}):stateAck();};
+ const first=new NativeHttpClient();await rx.firstValueFrom(first.get('/test/1',{nativeStateProtocol:true}));assert.equal(calls[0].headers['X-Native-State-Protocol'],'1');assert.equal(await first.prepareJournals(true),false);
+ first.captureTestState([{key:'CURRENT_UNIT_ID',content:'first',timeStamp:1}]);await rx.firstValueFrom(first.testWrite('state','1',[{key:'CURRENT_UNIT_ID',content:'first',timeStamp:1}]));
+ const sent=calls.at(-1);first.captureTestState([{key:'CURRENT_UNIT_ID',content:'pre-buffer',timeStamp:2}]);first.ngOnDestroy();await turn();
+ const resumed=new NativeHttpClient();t.after(()=>resumed.ngOnDestroy());currentBase={version:1,revision:7,controlEpoch:3};await rx.firstValueFrom(resumed.get('/test/1',{nativeStateProtocol:true}));
+ assert.equal(await resumed.prepareJournals(true),true);const recovered=calls.at(-1);assert.equal(JSON.parse(recovered.body)[0].content,'pre-buffer');assert.deepEqual(JSON.parse(recovered.headers['X-Native-State-Base']),{...nativeBase,previousDeliveryId:sent.headers['X-Native-Delivery-Id']});
+ await rx.firstValueFrom(resumed.get('/test/1',{nativeStateProtocol:true}));resumed.captureTestState([{key:'FOCUS',content:'HAS',timeStamp:3}]);await rx.firstValueFrom(resumed.testWrite('state','1',[{key:'FOCUS',content:'HAS',timeStamp:3}]));
+ assert.deepEqual(JSON.parse(calls.at(-1).headers['X-Native-State-Base']),currentBase);assert.equal(f.storage.length,0);
+});
+test('a superseded normal state is acknowledged locally and raises one reload error without retrying an accepted packet',async t=>{
+ const f=testJournalStorage(t);session();let writes=0;globalThis.fetch=async(_url,options)=>options.method==='GET'?new Response('{"workspaceId":1}',{headers:{'X-Native-State-Base':JSON.stringify(nativeBase)}}):(writes++,stateAck(true));
+ const client=new NativeHttpClient();t.after(()=>client.ngOnDestroy());await rx.firstValueFrom(client.get('/test/1',{nativeStateProtocol:true}));await client.prepareJournals(true);
+ client.captureTestState([{key:'CONTROLLER',content:'RUNNING',timeStamp:1}]);await assert.rejects(rx.firstValueFrom(client.testWrite('state','1',[{key:'CONTROLLER',content:'RUNNING',timeStamp:1}])),error=>error.code===409&&error.description.includes('neu laden'));assert.equal(writes,1);assert.equal(f.storage.length,0);
+});
+test('a real command ACK changes only future event contexts and obsolete earlier entries do not block command completion',async t=>{
+ const f=testJournalStorage(t);session();const calls=[],newBase={version:1,revision:7,controlEpoch:5};
+ globalThis.fetch=async(url,options)=>{calls.push({path:new URL(url).pathname,options});
+  if(options.method==='GET')return new Response('{"workspaceId":1}',{headers:{'X-Native-State-Base':JSON.stringify(nativeBase)}});
+  if(String(url).endsWith('/executed'))return new Response('',{headers:{'X-Native-State-Base':JSON.stringify(newBase)}});
+  return new Response('',{headers:{'X-Native-State-Result':JSON.stringify({...newBase,revision:8,controlEpoch:6,superseded:true,currentSuperseded:false})}});
+ };
+ const client=new NativeHttpClient();t.after(()=>client.ngOnDestroy());await rx.firstValueFrom(client.get('/test/1',{nativeStateProtocol:true}));await client.prepareJournals(true);
+ const old={key:'CURRENT_UNIT_ID',content:'old',timeStamp:1},fresh={key:'CONTROLLER',content:'TERMINATED',timeStamp:2};client.captureTestState([old]);
+ await rx.firstValueFrom(client.patch('/test/1/command/9007199254740993/executed',{}));assert.equal(calls.at(-1).options.headers['X-Native-State-Protocol'],'1');client.captureTestState([fresh]);
+ await rx.firstValueFrom(client.testWrite('state','1',[old,fresh]));assert.deepEqual(JSON.parse(calls.at(-1).options.headers['X-Native-State-Base']),{...nativeBase,segments:[{start:1,revision:7,controlEpoch:5}]});assert.equal(f.storage.length,0);
+});
 function commands(t){
  t.mock.timers.enable({apis:['setTimeout','setInterval','Date']});const scope=new AbortController(),started=[],tcs={testId:'1',state$:new rx.BehaviorSubject('INIT'),testMode:{receiveRemoteCommands:false}};
  const client={accessSignal:scope.signal,get isCurrent(){return !scope.signal.aborted;},patch(path,body){const response=new rx.Subject();started.push({path,body,response,time:Date.now()});return response;}};
@@ -86,6 +452,76 @@ test('native ACK starts one second apart, overlaps, deduplicates pending packets
 });
 test('a failed native ACK produces no effect and a later poll can retry it',t=>{
  const f=commands(t);f.send('1');f.started[0].response.error(Error('HTTP500'));assert.deepEqual(f.effects,[]);f.send('1');t.mock.timers.tick(1000);assert.equal(f.started.length,2);f.started[1].response.next(null);f.started[1].response.complete();assert.deepEqual(f.effects.map(x=>x.id),['1']);
+});
+for(const [code,retry] of [[0,true],[503,true],[404,false]])test(`native ACK recovery after HTTP ${code} waits for the command transport to recover`,t=>{
+ const f=commands(t),packets=new rx.Subject(),{AppError}=load('app.interfaces.ts');
+ f.service.observeEndpointAndChannel=()=>packets;
+ f.tcs.testMode.receiveRemoteCommands=true;f.tcs.state$.next('RUNNING');
+ const command={id:'1',keyword:'pause',arguments:[],timestamp:'1'};
+ packets.next([command]);
+ f.started[0].response.error(new AppError({code,label:'Owned failure',description:''}));
+ t.mock.timers.tick(20000);
+ assert.equal(f.started.length,1);assert.deepEqual(f.effects,[]);
+ // The persisted ACK has already removed this command from the queue.
+ packets.next([]);
+ assert.equal(f.started.length,retry?2:1);
+ if(!retry)return;
+ assert.equal(f.started[1].path,f.started[0].path);
+ packets.next([command]);
+ t.mock.timers.tick(10000);assert.equal(f.started.length,2);assert.deepEqual(f.effects,[]);
+ f.started[1].response.next(null);f.started[1].response.complete();
+ packets.next([]);packets.next([command]);
+ t.mock.timers.tick(10000);assert.equal(f.started.length,2);
+ assert.deepEqual(f.effects.map(value=>value.id),['1']);
+});
+for (const [older, newer, expected] of [
+  ['pause', 'resume', ['resume']],
+  ['resume', 'pause', ['pause']],
+  ['pause', 'terminate', ['terminate']],
+  ['terminate', 'resume', ['resume']],
+  ['pause', 'goto', ['goto']],
+  ['goto', 'pause', ['pause']],
+  ['goto', 'goto', ['goto']],
+  ['pause', 'debug', ['debug', 'pause']]
+]) {
+  test(`native recovery of ${older} ACK after a newer ${newer} ACK`, t => {
+    const f = commands(t);
+    const packets = new rx.Subject();
+    const {AppError} = load('app.interfaces.ts');
+    const first = {id: '9223372036854775806', keyword: older, arguments: [], timestamp: '1'};
+    const second = {id: '9223372036854775807', keyword: newer, arguments: [], timestamp: '2'};
+    f.service.observeEndpointAndChannel = () => packets;
+    f.tcs.testMode.receiveRemoteCommands = true;
+    f.tcs.state$.next('RUNNING');
+
+    packets.next([first, second]);
+    f.started[0].response.error(new AppError({code: 0, label: 'Owned failure', description: ''}));
+    t.mock.timers.tick(1000);
+    f.started[1].response.next(null);
+    f.started[1].response.complete();
+    assert.deepEqual(f.effects, [second]);
+
+    // Both first-time ACKs were committed. The recovered snapshot has neither.
+    packets.next([]);
+    t.mock.timers.tick(1000);
+    assert.equal(f.started.length, 3);
+    assert.equal(f.started[2].path, f.started[0].path);
+    packets.next([]);
+    f.started[2].response.next(null);
+    f.started[2].response.complete();
+    packets.next([]);
+    t.mock.timers.tick(1000);
+    assert.equal(f.started.length, 3);
+    assert.deepEqual(f.effects.map(command => command.keyword), expected);
+  });
+}
+test('access retirement drops an ambiguous ACK before the next command snapshot',t=>{
+ const f=commands(t),packets=new rx.Subject(),{AppError}=load('app.interfaces.ts');
+ f.service.observeEndpointAndChannel=()=>packets;
+ f.tcs.testMode.receiveRemoteCommands=true;f.tcs.state$.next('RUNNING');
+ f.send('1');f.started[0].response.error(new AppError({code:0,label:'Owned failure',description:''}));
+ f.scope.abort();packets.next([]);t.mock.timers.tick(10000);
+ assert.equal(f.started.length,1);assert.deepEqual(f.effects,[]);
 });
 test('access retirement cancels pending native ACKs and queued starts',t=>{
  const f=commands(t);f.send('1');f.send('2');f.scope.abort();f.started[0].response.next(null);t.mock.timers.tick(10000);assert.equal(f.started.length,1);assert.deepEqual(f.effects,[]);
@@ -122,13 +558,52 @@ test('a delayed old native view cleanup cannot retire the replacement frame leas
 angular.Component=()=>value=>value;angular.ViewChild=()=>()=>{};
 const {VeronaAPIService}=load('test-controller/services/verona-api.service.ts'),{UnithostComponent}=load('test-controller/components/unithost/unithost.component.ts');
 function unitHost(){
+ bindings.set(navigationTypes.Router,{currentNavigation:()=>null,lastSuccessfulNavigation:()=>null});
  const owner=new AbortController(),client={accessSignal:owner.signal,get isCurrent(){return !owner.signal.aborted;}},sent=[];bindings.set(NativeHttpClient,client);bindings.set(tokens.NATIVE_FILE_SERVER_URL,'/');const api=new VeronaAPIService();
  const unit={alias:'UNIT_A',sequenceId:1,label:'Private A',definition:'<Unit>A raw Ω</Unit>',unitDefinitionType:'unit.test',dataParts:{a:'{"raw":true}'},state:{}},tcs={currentUnit:unit,currentUnitSequenceId:1,workspaceId:'9223372036854775807',booklet:{config:{}},sharedParameters:[],AddToUnitStateBuffer(){},testMode:{saveResponses:true}};let resolve,reject;const barrier=new Promise((a,b)=>{resolve=a;reject=b;});tcs.closeAllBuffers=()=>barrier;
  const mds={http:client,appConfig:{veronaPlayerApiVersionMin:2,veronaPlayerApiVersionMax:6},getAuthData:()=>({groupToken:'cap-A',viewSettings:{}})},host=new UnithostComponent(tcs,mds,{},api,{}, {},{backendUrl:'/'},{}),source={postMessage:(data,origin)=>sent.push({data,origin})},frame={contentWindow:source,isConnected:true,remove(){this.isConnected=false;}},lease=api.channel.bind(frame,unit.alias,()=>tcs.currentUnit===unit);host.playerLease=lease;
  return{owner,api,unit,tcs,mds,host,source,frame,lease,sent,resolve,reject,event:{source,origin:'null',data:{type:'vopReadyNotification',metadata:{specVersion:'6.0'}}}};
 }
-test('the actual Source Unit host starts only its own ready frame with opaque session and unchanged definition/state',async()=>{
- const f=unitHost(),pending=f.host.handleIncomingMessage(f.event);assert.equal(f.sent.length,0);f.resolve({targets:{}});await pending;assert.equal(f.sent.length,1);assert.equal(f.sent[0].data.sessionId,f.lease.nonce);assert.equal(f.sent[0].data.unitDefinition,f.unit.definition);assert.deepEqual(f.sent[0].data.unitState.dataParts,f.unit.dataParts);f.host.ngOnDestroy();f.api.ngOnDestroy();
+test('the actual Source Unit host starts only its own ready frame with opaque session and unchanged definition/state',async t=>{
+ const browserOrigin='https://owned.invalid';
+ const previousWindow=Object.getOwnPropertyDescriptor(globalThis,'window');
+ Object.defineProperty(globalThis,'window',{configurable:true,value:{location:{origin:browserOrigin}}});
+ t.after(()=>{if(previousWindow)Object.defineProperty(globalThis,'window',previousWindow);else delete globalThis.window;});
+ const f=unitHost(),pending=f.host.handleIncomingMessage(f.event);assert.equal(f.sent.length,0);f.resolve({targets:{}});await pending;
+ assert.equal(f.sent.length,1);
+ const {data}=f.sent[0];
+ assert.equal(data.sessionId,f.lease.nonce);assert.equal(data.unitDefinition,f.unit.definition);
+ assert.deepEqual(data.unitState.dataParts,f.unit.dataParts);
+ assert.equal(data.playerConfig.directDownloadUrl,browserOrigin+'/file/cap-A/ws_9223372036854775807/Resource');
+ f.host.ngOnDestroy();f.api.ngOnDestroy();
+});
+test('the native Unit host accepts a major-only Verona Ready from its own frame', async t => {
+ const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+ Object.defineProperty(globalThis, 'window', {configurable:true, value:{location:{origin:'https://owned.invalid'}}});
+ t.after(() => {
+  if (previousWindow) Object.defineProperty(globalThis, 'window', previousWindow);
+  else delete globalThis.window;
+ });
+ const f = unitHost();
+ t.after(() => {f.host.ngOnDestroy();f.api.ngOnDestroy();});
+ const ready = {...f.event, data:{type:'vopReadyNotification', apiVersion:'4'}};
+ const started = f.host.handleIncomingMessage(ready);
+ f.resolve({targets:{}});
+ await started;
+ assert.equal(f.mds.appError,undefined);
+ assert.equal(f.sent.length,1);
+ assert.equal(f.sent[0].data.type,'vopStartCommand');
+ assert.equal(f.sent[0].data.sessionId,f.lease.nonce);
+ for (const apiVersion of ['1','7','4bad','4-beta','4.1.2.3']) {
+  const invalid = unitHost();
+  try {
+   const pending = invalid.host.handleIncomingMessage({...invalid.event, data:{...ready.data, apiVersion}});
+   invalid.resolve({targets:{}});
+   await pending;
+   assert.equal(invalid.mds.appError?.label,'Unpassende Verona-Version',apiVersion);
+   assert.deepEqual(invalid.sent,[]);
+  } finally {invalid.host.ngOnDestroy();invalid.api.ngOnDestroy();}
+ }
 });
 for(const failure of [false,true])test('the actual Unit host drops late '+(failure?'failed':'successful')+' ready work after unit replacement',async()=>{
  const f=unitHost(),pending=f.host.handleIncomingMessage(f.event);f.tcs.currentUnit={...f.unit,alias:'UNIT_B',sequenceId:2,definition:'B secret'};const nextFrame={contentWindow:{postMessage(){}},isConnected:true,remove(){this.isConnected=false;}};f.api.channel.bind(nextFrame,'UNIT_B',()=>true);
@@ -158,6 +633,34 @@ test('actual native unit guard preserves the complete signed-int64 test route',a
 test('actual native unit guard rejects a different run before reading its unit or booklet',async()=>{
  bindings.set(tokens.NATIVE_RUN_TEST_ID,'1');const guard=new UnitActivateGuard({booklet:{},getUnit(){throw Error('must not read another run');}},{parseUrl:path=>path},{});assert.equal(await guard.canActivate({parent:{params:{t:'2'}},params:{u:'1'}}),'/native-test');
 });
+test('actual native unit guard applies GOTO admission only to its exact, still owned target', async () => {
+ bindings.set(tokens.NATIVE_RUN_TEST_ID, '1');
+ Tcs.unitIsInaccessible = unit => unit.lockedAfterLeaving;
+ const locked = {sequenceId: 2, lockedAfterLeaving: true};
+ const next = {sequenceId: 3, lockedAfterLeaving: false};
+ let owned = true, canEnter = true, fallback = 3;
+ let checked = 0;
+ const info = {
+  unitSequenceId: 2,
+  ownsGoto: () => owned,
+  canEnterGoto(unit) { assert.equal(unit, locked); checked++; return canEnter; }
+ };
+ const guard = new UnitActivateGuard({
+  testId: '1', booklet: {},
+  getUnit: sequence => sequence === 2 ? locked : next,
+  getNavigationState: () => ({targets: {next: fallback}})
+ }, {currentNavigation: () => ({extras: {info}}), parseUrl: path => path}, {});
+ const navigate = u => guard.canActivate({parent: {params: {t: '1'}}, params: {u}});
+ assert.equal(await navigate('2'), true);
+ canEnter = false;
+ assert.equal(await navigate('2'), '/native-test/1/u/3');
+ assert.equal(await navigate('3'), true);
+ fallback = null;
+ assert.equal(await navigate('2'), false);
+ owned = false;
+ assert.equal(await navigate('2'), false);
+ assert.equal(checked, 3);
+});
 angular.signal=(await import(pathToFileURL(require.resolve('@angular/core')).href)).signal;
 const {HeaderService:NativeParticipantHeader}=load('shared/services/header.service.ts');
 test('native participant header physically clears its title at retirement and ignores late old-view writes',()=>{
@@ -168,13 +671,14 @@ test('native participant header physically clears its title at retirement and ig
 const {NativeOwnedDialog,NativeOwnedSnackBar}=load('native-owned-overlays.ts');
 function overlayUi(){
  const dialogs=[],snacks=[],nodes=new Map();
- const parentDialog={open(component,config){const closed=new rx.Subject(),element={removed:false,remove(){this.removed=true;}},ref={config,element,closes:0,detects:0,afterClosed:()=>closed,close(value){this.closes++;closed.next(value);closed.complete();},componentRef:{location:{nativeElement:element},changeDetectorRef:{detectChanges(){ref.detects++;}}}};dialogs.push(ref);return ref;}};
+ const parentDialog={open(component,config){const closed=new rx.Subject(),element={removed:false,remove(){this.removed=true;}},ref={id:dialogs.length,config,element,closes:0,disposes:0,detects:0,afterClosed:()=>closed,close(value){this.closes++;closed.next(value);closed.complete();},componentRef:{location:{nativeElement:element},changeDetectorRef:{detectChanges(){ref.detects++;}}}};dialogs.push(ref);return ref;}};
+ const cdkDialog={getDialogById(id){const ref=dialogs[id];return ref&&{overlayRef:{dispose(){ref.disposes++;ref.element.remove();ref.close();}}};}};
  const parentSnack={open(message,action,config){const dismissed=new rx.Subject(),panel=config.panelClass.at(-1),element={removed:false,remove(){this.removed=true;nodes.delete(panel);}},ref={message,config,element,dismisses:0,afterDismissed:()=>dismissed,dismiss(){this.dismisses++;dismissed.next();dismissed.complete();}};snacks.push(ref);nodes.set(panel,element);return ref;},dismiss(){throw Error('Unowned global dismissal');}};
- return{dialogs,snacks,parentDialog,parentSnack,document:{querySelectorAll(selector){return nodes.has(selector.slice(1))?[nodes.get(selector.slice(1))]:[];}}};
+ return{dialogs,snacks,parentDialog,cdkDialog,parentSnack,document:{querySelectorAll(selector){return nodes.has(selector.slice(1))?[nodes.get(selector.slice(1))]:[];}}};
 }
 function overlays(ui=overlayUi()){
  const f=playerChannel(),client={ownError:error=>error,accessSignal:f.owner.signal,get isCurrent(){return !f.owner.signal.aborted;}},injector={owned:true};
- for(const[key,value]of[[NativeHttpClient,client],[VeronaAPIService,{channel:f.channel}],[MaterialDialog,ui.parentDialog],[MaterialSnack,ui.parentSnack],[OwnedEnvironment,injector],[OwnedDocument,ui.document]])bindings.set(key,value);
+ for(const[key,value]of[[NativeHttpClient,client],[VeronaAPIService,{channel:f.channel}],[MaterialDialog,ui.parentDialog],[CdkDialog,ui.cdkDialog],[MaterialSnack,ui.parentSnack],[OwnedEnvironment,injector],[OwnedDocument,ui.document]])bindings.set(key,value);
  return{...f,ui,client,injector,dialog:new NativeOwnedDialog(),snack:new NativeOwnedSnackBar()};
 }
 test('native dialog Stay releases only its own hold and preserves the navigation hold',()=>{
@@ -185,6 +689,29 @@ test('unit replacement cancels and physically removes only its owned dialog with
  const f=overlays(),values=[];f.dialog.open(class{}).afterClosed().subscribe(v=>values.push(v));const ref=f.ui.dialogs[0],next={isConnected:true,inert:false,contentWindow:{postMessage(){}},remove(){this.isConnected=false;}};
  f.channel.bind(next,'UNIT_B',()=>true);assert.equal(ref.closes,1);assert.equal(ref.element.removed,true);assert.equal(f.frame.isConnected,false);assert.equal(next.inert,false);assert.deepEqual(values,[]);
  f.dialog.open(class{}).afterClosed().subscribe(v=>values.push(v));assert.equal(next.inert,true);f.ui.dialogs[1].close(true);assert.deepEqual(values,[true]);assert.equal(next.inert,false);f.dialog.ngOnDestroy();
+});
+test('a Run-owned error keeps replacement Players inert and disappears when its owner retires',()=>{
+ const f=overlays(),values=[];
+ f.dialog.open(class{}, {}, 'run').afterClosed().subscribe(value=>values.push(value));
+ const ref=f.ui.dialogs[0],next={isConnected:true,inert:false,contentWindow:{postMessage(){}},remove(){this.isConnected=false;}};
+ assert.equal(f.frame.inert,true);
+ f.channel.bind(next,'UNIT_A',()=>true);
+ assert.equal(ref.closes,0);assert.equal(f.frame.isConnected,false);assert.equal(next.inert,true);
+ f.owner.abort();
+ assert.equal(ref.closes,1);assert.equal(ref.element.removed,true);assert.equal(next.isConnected,false);
+ assert.deepEqual(values,[]);f.dialog.ngOnDestroy();
+});
+test('transferring a Run error disposes only its owned overlay immediately and only once',()=>{
+ const f=overlays(),values=[];
+ const notice=f.dialog.open(class{}, {}, 'run');
+ notice.afterClosed().subscribe(value=>values.push(value));
+ f.dialog.open(class{});
+ const [old,other]=f.ui.dialogs;
+ notice.retire();
+ assert.equal(old.disposes,1);assert.equal(old.element.removed,true);assert.deepEqual(values,[]);
+ assert.equal(other.disposes,0);assert.equal(other.element.removed,false);assert.equal(f.frame.inert,true);
+ notice.retire();f.dialog.ngOnDestroy();
+ assert.equal(old.disposes,1);assert.equal(other.closes,1);
 });
 test('actor retirement cannot close or release a replacement dialog and drops late opens',()=>{
  const ui=overlayUi(),a=overlays(ui),values=[];a.dialog.open(class{}).afterClosed().subscribe(v=>values.push(v));const b=overlays(ui);b.dialog.open(class{});a.owner.abort();assert.equal(ui.dialogs[0].element.removed,true);assert.equal(ui.dialogs[0].closes,1);assert.equal(ui.dialogs[1].element.removed,false);assert.equal(ui.dialogs[1].closes,0);assert.equal(b.frame.inert,true);assert.deepEqual(values,[]);
@@ -203,11 +730,19 @@ const {TestControllerService:NativeController}=load('test-controller/services/te
 function nativeBuffers(){
  bindings.set(tokens.NATIVE_RUN_TEST_ID,'9223372036854775807');
  const f=overlays(),requests={unitData:new rx.Subject(),unitState:new rx.Subject(),testState:new rx.Subject()},calls=[];
+ bindings.get(NativeHttpClient).unitRecoveryPending$=rx.EMPTY;bindings.get(NativeHttpClient).unitStorageUnsecured$=rx.of(false);
+ const capturedTestStates=[];bindings.get(NativeHttpClient).captureTestState=state=>capturedTestStates.push(structuredClone(state));
  const backend={updateDataParts:(...args)=>{calls.push(['unitData',...args]);return requests.unitData;},patchUnitState:(...args)=>{calls.push(['unitState',...args]);return requests.unitState;},patchTestState:(...args)=>{calls.push(['testState',...args]);return requests.testState;}};
  const controller=new NativeController({},backend,{}, {},{}, {},{});controller.testId='9223372036854775807';controller.testMode={saveResponses:true};controller.units={1:{id:'original-unit',alias:'UNIT_A'}};controller.unitAliasMap={UNIT_A:1};controller.updateVariables=()=>false;
  const finish=()=>{controller.ngOnDestroy();f.owner.abort();f.dialog.ngOnDestroy();f.snack.ngOnDestroy();};
- return{...f,controller,requests,calls,finish,enqueue(){controller.unitDataPartsBuffer$.next({unitAlias:'UNIT_A',dataParts:{answer:'raw Ω'},unitStateDataType:'native'});controller.unitStateBuffer$.next({testId:controller.testId,unitAlias:'UNIT_A',state:[{key:'PRESENTATION',content:'complete',timeStamp:11}]});controller.addToTestStateBuffer('FOCUS','HAS');}};
+ return{...f,controller,requests,calls,capturedTestStates,finish,enqueue(){controller.unitDataPartsBuffer$.next({unitAlias:'UNIT_A',dataParts:{answer:'raw Ω'},unitStateDataType:'native'});controller.unitStateBuffer$.next({testId:controller.testId,unitAlias:'UNIT_A',state:[{key:'PRESENTATION',content:'complete',timeStamp:11}]});controller.addToTestStateBuffer('FOCUS','HAS');}};
 }
+test('a failed pre-buffer capture leaves the actual controller cache and Subject unchanged',()=>{
+ const f=nativeBuffers();try{const before=structuredClone(f.controller.testState),events=[];f.controller.testStateBuffer$.subscribe(event=>events.push(event));
+  bindings.get(NativeHttpClient).captureTestState=()=>{throw Error('owned persistence failure');};
+  assert.throws(()=>f.controller.addToTestStateBuffer('CURRENT_UNIT_ID','2'),/owned persistence failure/);assert.deepEqual(f.controller.testState,before);assert.deepEqual(events,[]);
+ }finally{f.finish();}
+});
 test('native internal navigation preserves only the immutable owned run, including unsafe integer IDs',async()=>{
  const {DefaultUrlSerializer}=await import(pathToFileURL(require.resolve('@angular/router')).href);
  navigationTypes.PRIMARY_OUTLET='primary';
@@ -216,6 +751,66 @@ test('native internal navigation preserves only the immutable owned run, includi
   for(const path of ['/native-test/9223372036854775807/u/2','/native-test/9223372036854775807/status','/native-test/9223372036854775807/u/1?mode=test'])assert.equal(f.controller.willAlsoEndTest(path),false,path);
   f.controller.testId='9223372036854775806';
   for(const path of ['/native-start','/native-test/9223372036854775806/u/1','/native-test/9223372036854775808/u/1','/t/9223372036854775807/u/1'])assert.equal(f.controller.willAlsoEndTest(path),true,path);
+ }finally{f.finish();}
+});
+test('native resume after a paused reload returns to the stored Unit before a player is mounted',async()=>{
+ const f=nativeBuffers();
+ try{
+  const {controller}=f, paths=[];
+  const setup=()=>{
+   controller.booklet={config:{}};
+   controller.units={
+    1:{sequenceId:1,parent:{locked:null}},
+    2:{sequenceId:2,parent:{locked:null}}
+   };
+  };
+  setup();
+  controller.closeAllBuffers=async()=>controller.navigation$.getValue();
+  controller.router={navigate:async([path],options)=>{paths.push([path,options.state.force]);return true;}};
+  await controller.restorePausedTest(2);
+  assert.equal(controller.state$.getValue(),'PAUSED');
+  assert.equal(controller.currentUnitSequenceId,-Infinity);
+  assert.equal(await controller.resume(),true);
+  assert.deepEqual(paths,[['/native-test/9223372036854775807/status',false],['/native-test/9223372036854775807/u/2',true]]);
+  controller.reset();
+  setup();
+  await controller.restorePausedTest(99);
+  assert.equal(await controller.resume(),true);
+  assert.deepEqual(paths.at(-1),['/native-test/9223372036854775807/u/1',true]);
+  await controller.restorePausedTest(99);
+  controller.units={};
+  assert.equal(await controller.resume(),false);
+  assert.equal(controller.state$.getValue(),'PAUSED');
+ }finally{f.finish();}
+});
+test('native TimeMax permits movement inside its block and refuses to leave through another run',async()=>{
+ const {DefaultUrlSerializer}=await import(pathToFileURL(require.resolve('@angular/router')).href);
+ navigationTypes.PRIMARY_OUTLET='primary';
+ const f=nativeBuffers();
+ try{
+  const parser=new DefaultUrlSerializer(),notices=[];
+  f.controller.router={parseUrl:url=>parser.parse(url)};
+  f.controller.ms={showSnackbar:text=>notices.push(text)};
+  f.controller.testMode={saveResponses:true,forceTimeRestrictions:true};
+  const timed={id:'timed',timerId:'timed',locked:null,restrictions:{timeMax:{minutes:2,leave:'forbidden'}}};
+  const untimed={id:'untimed',timerId:null,locked:null,restrictions:{}};
+  f.controller.testlets={timed};
+  f.controller.units={
+   1:{sequenceId:1,parent:timed,state:{}},
+   2:{sequenceId:2,parent:timed,state:{}},
+   3:{sequenceId:3,parent:untimed,state:{}}
+  };
+  f.controller.currentUnitSequenceId=1;
+  f.controller.currentTimerId='timed';
+  f.controller.state$.next('RUNNING');
+  const canLeave=url=>rx.firstValueFrom(f.controller.canDeactivateUnit(url,false));
+  assert.equal(await canLeave('/native-test/9223372036854775807/u/2?reload=42'),true);
+  assert.equal(f.controller.currentTimerId,'timed');
+  assert.deepEqual(notices,[]);
+  assert.equal(await canLeave('/native-test/9223372036854775807/u/3'),false);
+  assert.equal(await canLeave('/native-test/9223372036854775806/u/2'),false);
+  assert.equal(await canLeave('/t/9223372036854775807/u/2'),false);
+  assert.equal(notices.length,3);
  }finally{f.finish();}
 });
 test('native Source empty saved-buffer close requires all three distinct buffer kinds',async t=>{
@@ -289,6 +884,15 @@ test('native retries use the Original finite delays and frozen response bytes be
  for(const delay of[50,500,1000,2000]){t.mock.timers.tick(delay-1);await turn();const before=calls.length;t.mock.timers.tick(1);await turn();assert.equal(calls.length,before+1);}
  assert.equal(await done,null);assert.deepEqual(calls.map(c=>c.at-start),[0,50,550,1550,3550]);assert.equal(new Set(calls.map(c=>c.body)).size,1);assert.equal(JSON.parse(calls[4].body).dataParts.answer,'original Ω');
 });
+for(const kind of ['state','log'])test('native Test '+kind+' retries retain one delivery identity and frozen bytes, while a new packet gets its own identity',async t=>{
+ t.mock.timers.enable({apis:['setTimeout','Date']});session();const client=new NativeHttpClient(),calls=[],body=[{key:'OWNED',content:'first Ω',timeStamp:111}];t.after(()=>client.ngOnDestroy());
+ globalThis.fetch=async(url,options)=>{calls.push({url:String(url),headers:options.headers,body:options.body});return new Response(calls.length<5?'Temporary':'',{status:calls.length<5?503:kind==='state'?200:201});};
+ const send=()=>rx.firstValueFrom(kind==='state'?client.patch('/test/1/state',body):client.put('/test/1/log',body)),done=send();await turn();body[0].content='later edit';
+ for(const delay of[50,500,1000,2000]){t.mock.timers.tick(delay);await turn();}await done;
+ const id=calls[0].headers['X-Native-Delivery-Id'];assert.match(id,/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/);
+ assert.equal(calls.length,5);assert.ok(calls.every(row=>row.headers['X-Native-Delivery-Id']===id&&row.headers.AuthToken==='actor-A'));assert.equal(new Set(calls.map(row=>row.body)).size,1);assert.equal(JSON.parse(calls[4].body)[0].content,'first Ω');
+ await send();assert.notEqual(calls[5].headers['X-Native-Delivery-Id'],id);assert.equal(JSON.parse(calls[5].body)[0].content,'later edit');
+});
 test('exhausted native retries retain status/error metadata and route only to their original owner',async t=>{
  t.mock.timers.enable({apis:['setTimeout','Date']});session();const delivered=[];bindings.set(tokens.NATIVE_ERROR_RECEIVER,error=>delivered.push(error));const client=new NativeHttpClient();let calls=0;
  t.after(()=>{client.ngOnDestroy();bindings.set(tokens.NATIVE_ERROR_RECEIVER,null);});
@@ -342,6 +946,8 @@ test('terminal log retries retain the captured test, actor, bytes and one logica
  const lease=f.service.begin('9007199254740995','terminate lock'),done=lease.complete();await settle();t.mock.timers.tick(50);await settle();t.mock.timers.tick(500);await done;
  assert.equal(attempts.length,3);assert.equal(new Set(attempts.map(a=>JSON.stringify(a[2]))).size,1);assert.equal(new Set(attempts.map(a=>a[5])).size,1);
  assert.ok(attempts.every(a=>a[1]==='/test/9007199254740995/log'&&a[3]==='actor-A'));
+ assert.match(attempts[0][7],/^[a-f0-9-]{36}$/);assert.equal(new Set(attempts.map(a=>a[7])).size,1);
+ await f.service.begin('9007199254740995','terminate lock').complete();assert.notEqual(attempts[3][7],attempts[0][7]);
 });
 test('cancelled or invalid terminal completion leases cannot send a log',async t=>{
  const f=terminalCompletions(t),lease=f.service.begin('9007199254740995','terminate');lease.cancel();await lease.complete();
@@ -351,4 +957,73 @@ test('retirement during terminal-log backoff cancels the retry without an unhand
  t.mock.timers.enable({apis:['setTimeout']});const f=terminalCompletions(t);let requests=0;
  f.session.text=async()=>{requests++;throw new HttpError(503,'temporary');};
  const lease=f.service.begin('9007199254740995','terminate'),done=lease.complete();await settle();f.session.replace();await done;t.mock.timers.tick(5000);await settle();assert.equal(requests,1);
+});
+test('terminal completion retains the real journal after view destruction and recovers an exhausted log with exact identity and bytes',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']});const f=testJournalStorage(t),owner=session(),attempts=[];
+ globalThis.fetch=async()=>new Response('{"workspaceId":1}',{headers:{'X-Native-State-Base':JSON.stringify(nativeBase)}});
+ const client=new NativeHttpClient();await rx.firstValueFrom(client.get('/test/1',{nativeStateProtocol:true}));await client.prepareJournals(true);
+ owner.text=async(...args)=>{attempts.push(args);assert.equal(f.storage.length,1);throw new HttpError(503,'temporary');};
+ const service=new NativeTerminalCompletionService();t.after(()=>service.ngOnDestroy());const completion=service.begin('1','terminate lock',client.retainTestJournal());
+ client.ngOnDestroy();assert.equal(f.storage.length,0);const pending=completion.complete().then(()=>assert.fail('Unexpected success'),error=>error);
+ await turn();for(const delay of[50,500,1000,2000]){t.mock.timers.tick(delay);await turn();}assert.equal((await pending).status,503);await service.whenSettled(owner.accessSignal);
+ assert.equal(attempts.length,5);assert.equal(f.manager.active.size,0);assert.equal(f.storage.length,1);
+ const calls=[];globalThis.fetch=async(url,options)=>{calls.push({url:String(url),options});return options.method==='GET'?new Response('{"workspaceId":1}',{headers:{'X-Native-State-Base':JSON.stringify(nativeBase)}}):new Response('',{status:201});};
+ const resumed=new NativeHttpClient();t.after(()=>resumed.ngOnDestroy());await rx.firstValueFrom(resumed.get('/test/1',{nativeStateProtocol:true}));assert.equal(await resumed.prepareJournals(true),false);
+ assert.equal(calls[1].options.headers['X-Native-Delivery-Id'],attempts[0][7]);assert.equal(calls[1].options.body,JSON.stringify(attempts[0][2]));assert.equal(f.storage.length,0);
+});
+
+test('a Unit GET captured before recovery ACK still restores its pending answer; newer remote clocks win on the next GET',async t=>{
+ const f=nativeUnitJournalFixture();t.after(()=>f.close());const priorStorage=Object.getOwnPropertyDescriptor(globalThis,'localStorage'),priorNavigator=Object.getOwnPropertyDescriptor(globalThis,'navigator');
+ Object.defineProperty(globalThis,'localStorage',{configurable:true,value:f.storage});Object.defineProperty(globalThis,'navigator',{configurable:true,value:{locks:f.manager}});
+ t.after(()=>{if(priorStorage)Object.defineProperty(globalThis,'localStorage',priorStorage);else delete globalThis.localStorage;if(priorNavigator)Object.defineProperty(globalThis,'navigator',priorNavigator);else delete globalThis.navigator;});
+ const old=await f.open('actor-A','1');old.freeze('response','A',{originalUnitId:'ORIGINAL',timeStamp:200,dataParts:{answer:'pending Ω'},responseType:'pending/type'});old.close();await settle();
+ session();let putEntered,releasePut,readEntered,releaseRead;const putStarted=new Promise(done=>{putEntered=done;}),putGate=new Promise(done=>{releasePut=done;}),readStarted=new Promise(done=>{readEntered=done;}),readGate=new Promise(done=>{releaseRead=done;});let reads=0;
+ const value=(answer,clock)=>({state:{},dataParts:{answer},unitResponseType:'remote/type',definition:'opaque definition',definitionType:'owned',nativeClocks:{version:1,stateClocks:{},partClocks:{answer:clock}}});
+ globalThis.fetch=async(_url,options)=>{
+  if(options.method==='PUT'){putEntered();await putGate;return new Response('',{status:201});}
+  if(options.method==='PATCH')return new Response('',{status:200});
+  assert.equal(options.headers['X-Native-Unit-Protocol'],'1');if(reads++===0){readEntered();await readGate;return new Response(JSON.stringify(value('old snapshot',100)));}return new Response(JSON.stringify(value('newer remote',300)));
+ };
+ const client=new NativeHttpClient();t.after(()=>{releasePut();releaseRead();client.ngOnDestroy();});await client.prepareUnitJournal(true);await putStarted;
+ const pendingRead=rx.firstValueFrom(client.get('/test/1/unit/ORIGINAL/alias/A',{nativeUnitRead:{alias:'A',originalUnitId:'ORIGINAL'}}));await readStarted;releasePut();await client.retryPendingUnits();assert.equal(f.storage.length,0);
+ releaseRead();const first=await pendingRead;assert.equal(first.dataParts.answer,'pending Ω');assert.equal(first.unitResponseType,'pending/type');assert.equal(Object.hasOwn(first,'nativeClocks'),false);
+ const next=await rx.firstValueFrom(client.get('/test/1/unit/ORIGINAL/alias/A',{nativeUnitRead:{alias:'A',originalUnitId:'ORIGINAL'}}));assert.equal(next.dataParts.answer,'newer remote');assert.equal(next.unitResponseType,'remote/type');
+});
+
+test('the real native transport keeps an unsecured failed packet pending until explicit retry ACK and storage cleanup',async t=>{
+ const f=nativeUnitJournalFixture();t.after(()=>f.close());const priorStorage=Object.getOwnPropertyDescriptor(globalThis,'localStorage'),priorNavigator=Object.getOwnPropertyDescriptor(globalThis,'navigator');
+ Object.defineProperty(globalThis,'localStorage',{configurable:true,value:f.storage});Object.defineProperty(globalThis,'navigator',{configurable:true,value:{locks:f.manager}});
+ t.after(()=>{if(priorStorage)Object.defineProperty(globalThis,'localStorage',priorStorage);else delete globalThis.localStorage;if(priorNavigator)Object.defineProperty(globalThis,'navigator',priorNavigator);else delete globalThis.navigator;});
+ t.mock.timers.enable({apis:['setTimeout']});session();const client=new NativeHttpClient();t.after(()=>client.ngOnDestroy());await client.prepareUnitJournal(true);let offline=true,completed=0,failed=0;const sent=[];
+ globalThis.fetch=async(url,options)=>{sent.push({url:String(url),options});return new Response('',{status:options.method==='PATCH'?200:offline?503:201});};
+ f.storage.failing=true;client.captureUnitResponse('A','ORIGINAL',{answer:'keep current Ω'},'owned/type');assert.equal(client.hasUnsecuredUnitWrites,true);
+ const body={originalUnitId:'ORIGINAL',timeStamp:200,dataParts:{answer:'keep current Ω'},responseType:'owned/type'};client.unitWrite('response','1','A',body).subscribe({complete:()=>completed++,error:()=>failed++});await settle();
+ for(const delay of [50,500,1000,2000]){t.mock.timers.tick(delay);await settle();await settle();}
+ assert.equal(sent.length,5);assert.equal(completed,0,'A failed unsecured save must not emit the Source saved event');assert.equal(failed,0,'Storage capacity must not become a fatal Player error');assert.equal(f.storage.length,0);assert.equal(client.hasUnsecuredUnitWrites,true);
+ const id=sent[0].options.headers['X-Native-Delivery-Id'];assert.ok(sent.every(row=>row.options.headers['X-Native-Delivery-Id']===id&&row.options.body===JSON.stringify(body)));
+ offline=false;await client.retryPendingUnits();assert.equal(completed,1);assert.equal(failed,0);assert.equal(client.hasUnsecuredUnitWrites,true,'A server ACK cannot claim local cleanup when storage is still unavailable');assert.equal(sent.filter(row=>row.options.method==='PUT').length,6);assert.equal(sent.at(-1).options.body,JSON.stringify(body));assert.equal(sent.at(-1).options.headers['X-Native-Delivery-Id'],id);
+ f.storage.failing=false;await client.retryPendingUnits();assert.equal(client.hasUnsecuredUnitWrites,false);assert.equal(completed,1);assert.equal(sent.filter(row=>row.options.method==='PUT').length,6,'Cleanup must not invent another server delivery');
+});
+
+test('restored local storage before retry must still deliver the previously unsecured ready packet',async t=>{
+ const f=nativeUnitJournalFixture();t.after(()=>f.close());const priorStorage=Object.getOwnPropertyDescriptor(globalThis,'localStorage'),priorNavigator=Object.getOwnPropertyDescriptor(globalThis,'navigator');
+ Object.defineProperty(globalThis,'localStorage',{configurable:true,value:f.storage});Object.defineProperty(globalThis,'navigator',{configurable:true,value:{locks:f.manager}});
+ t.after(()=>{if(priorStorage)Object.defineProperty(globalThis,'localStorage',priorStorage);else delete globalThis.localStorage;if(priorNavigator)Object.defineProperty(globalThis,'navigator',priorNavigator);else delete globalThis.navigator;});
+ t.mock.timers.enable({apis:['setTimeout']});session();const client=new NativeHttpClient();t.after(()=>client.ngOnDestroy());await client.prepareUnitJournal(true);let offline=true,completed=0;const sent=[];
+ globalThis.fetch=async(url,options)=>{sent.push({url:String(url),options});return new Response('',{status:options.method==='PATCH'?200:offline?503:201});};f.storage.failing=true;
+ client.captureUnitResponse('A','ORIGINAL',{answer:'still deliver'},'owned');client.unitWrite('response','1','A',{originalUnitId:'ORIGINAL',timeStamp:200,dataParts:{answer:'still deliver'},responseType:'owned'}).subscribe({complete:()=>completed++});await settle();for(const delay of [50,500,1000,2000]){t.mock.timers.tick(delay);await settle();await settle();}assert.equal(completed,0);
+ offline=false;f.storage.failing=false;await client.retryPendingUnits();assert.equal(completed,1,'Persisting a ready packet must not remove it from the explicit retry');assert.equal(sent.filter(row=>row.options.method==='PUT').length,6);assert.equal(f.storage.length,0);
+});
+
+for(const storageRestored of [false,true])test(`an unsecured current Unit retries before abandoned Units, storage restored=${storageRestored}`,async t=>{
+ const f=nativeUnitJournalFixture();t.after(()=>f.close());const priorStorage=Object.getOwnPropertyDescriptor(globalThis,'localStorage'),priorNavigator=Object.getOwnPropertyDescriptor(globalThis,'navigator');
+ Object.defineProperty(globalThis,'localStorage',{configurable:true,value:f.storage});Object.defineProperty(globalThis,'navigator',{configurable:true,value:{locks:f.manager}});
+ t.after(()=>{if(priorStorage)Object.defineProperty(globalThis,'localStorage',priorStorage);else delete globalThis.localStorage;if(priorNavigator)Object.defineProperty(globalThis,'navigator',priorNavigator);else delete globalThis.navigator;});
+ const old=await f.open('actor-A','1');for(const alias of ['OLDER_A','OLDER_B'])old.captureResponse(alias,'ORIGINAL',{answer:alias},'owned',1);old.close();await settle();
+ session();let offline=true,completed=0;const sent=[];globalThis.fetch=async(url,options)=>{sent.push({url:String(url),options});if(options.method==='GET')return new Response('{"workspaceId":1,"laststate":{"CURRENT_UNIT_ID":"LIVE"}}',{headers:{'X-Native-State-Base':'{"version":1,"revision":0,"controlEpoch":0}'}});return new Response('',{status:options.method==='PATCH'?200:offline?503:201});};
+ const client=new NativeHttpClient();t.after(()=>client.ngOnDestroy());await rx.firstValueFrom(client.get('/test/1',{nativeStateProtocol:true}));await client.prepareUnitJournal(true);await client.retryPendingUnits();const before=[...f.storage.values];
+ t.mock.timers.enable({apis:['setTimeout']});f.storage.failing=true;client.captureUnitResponse('LIVE','ORIGINAL',{answer:'current'},'owned');client.unitWrite('response','1','LIVE',{originalUnitId:'ORIGINAL',timeStamp:200,dataParts:{answer:'current'},responseType:'owned'}).subscribe({complete:()=>completed++});await settle();for(const delay of [50,500,1000,2000]){t.mock.timers.tick(delay);await settle();await settle();}assert.equal(completed,0);
+ const offset=sent.length;offline=false;f.storage.failing=!storageRestored;await client.retryPendingUnits();assert.equal(completed,1);const delivered=sent.slice(offset).filter(row=>row.options.method==='PUT');assert.ok(delivered[0].url.endsWith('/unit/LIVE/response'));
+ if(storageRestored){assert.deepEqual(delivered.map(row=>row.url.split('/').at(-2)),['LIVE','OLDER_A','OLDER_B']);assert.equal(f.storage.length,0);}
+ else{assert.deepEqual([...f.storage.values],before,'An unrelated storage failure must preserve every abandoned packet');f.storage.failing=false;await client.retryPendingUnits();assert.equal(f.storage.length,0);}
 });

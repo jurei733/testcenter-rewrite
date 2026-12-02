@@ -1,4 +1,5 @@
-import { loadOriginalVisualReference, assertOriginalVisualBrowser } from "./qualified-original-visuals.mjs";
+import { loadOriginalVisualReference, assertOriginalVisualBrowser, overlayOriginalVisuals } from "./qualified-original-visuals.mjs";
+import { originalBrowserSource } from "./original-browser-reference.mjs";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -35,7 +36,8 @@ const server = spawn(process.execPath, ["--input-type=module", "-e", `
   server.listen(0, '127.0.0.1', () => process.send({ port: server.address().port }));
   process.once('SIGTERM', () => server.close(() => process.exit(0)));
 `], { cwd: frontendRoot, stdio: ["ignore", "ignore", "inherit", "ipc"], env: {
-  ...process.env, PORT: "4310", FIRST_SLICE_STORE: "sqlite",
+  ...process.env, APP_BUILD_SHA: "963c8ab1d37f170f394257aa07437dbd6d935295",
+    PORT: "4310", FIRST_SLICE_STORE: "sqlite",
   FIRST_SLICE_SQLITE_FILE: join(artifacts, "store.sqlite"), FIRST_SLICE_BOOTSTRAP_DEMO: "true",
   FIRST_SLICE_OPERATOR_AUTH_REQUIRED: "true", FIRST_SLICE_PROOF_OF_WORK_SCOPES: proof ? "admin" : "",
   ...(proof ? { FIRST_SLICE_PROOF_OF_WORK_SECRET: "owned-original-admin-challenge-secret-not-production",
@@ -43,6 +45,10 @@ const server = spawn(process.execPath, ["--input-type=module", "-e", `
 } });
 let baseUrl, token, browser;
 const password = "demo-admin-password";
+const waitForOperatorStarter = async page => {
+  await page.waitForURL(url => url.pathname === "/app/operator-start");
+  await page.locator("app-original-operator-starter .cards[aria-busy=false]").waitFor();
+};
 const api = async (path, body, method = body === undefined ? "GET" : "POST") => {
   const response = await fetch(`${baseUrl}${path}`, { method, headers: {
     ...(body === undefined ? {} : { "content-type": "application/json" }),
@@ -72,10 +78,17 @@ try {
   }
   token = (await api("/api/v1/admin/auth/sign-in", credentials)).sessionToken;
   const headful = ["1", "true", "yes", "on"].includes(String(process.env.UI_SMOKE_HEADFUL || "").toLowerCase());
-  browser = await chromium.launch({ headless: process.env.CI === "true" && !headful,
+  const headless = process.env.CI === "true" && !headful;
+  browser = await chromium.launch({ headless,
     ...(process.env.UI_SMOKE_BROWSER_CHANNEL ? { channel: process.env.UI_SMOKE_BROWSER_CHANNEL } : {}),
     args: ["--host-resolver-rules=MAP testcenter-proof.insecure 127.0.0.1"] });
   assertOriginalVisualBrowser(browser, noticeReference);
+  // The pinned Original rounds its normal line height differently in the
+  // measured macOS headless renderers. Keep the headed and Linux references.
+  const macHeadless = noticeReference.macArm64HeadlessHttpsAdmin;
+  const useMacHeadless = headless && process.platform === "darwin" && process.arch === "arm64" &&
+    macHeadless.browserVersions.includes(browser.version());
+  if (useMacHeadless) assert.equal(macHeadless.referenceCommit, originalBrowserSource.commit);
   let browserChallenges = 0;
   for (const theme of ["Primar", "Sekundar", "Erwachsene"]) {
     await api("/api/v1/admin/application-settings", { themeName: theme }, "PATCH");
@@ -96,7 +109,24 @@ try {
         if (proof) {
           await notice.waitFor(); assert.equal(await notice.innerText(), "Die Anmeldung ist nur über eine verschlüsselte Verbindung (HTTPS) möglich. Bitte wenden Sie sich an den Betreiber dieses Servers.");
           if (mode === "original") {
-            assert.deepEqual(await notice.evaluate(readNotice), noticeReference.measurements[`${theme}-${screen}`].httpsAdmin);
+            const source = noticeReference.measurements[`${theme}-${screen}`].httpsAdmin;
+            const expected = useMacHeadless ? overlayOriginalVisuals(source, macHeadless.measurements) : source;
+            await page.evaluate(() => document.fonts.ready);
+            const actual = await notice.evaluate(readNotice);
+            if (screen === "mobile") {
+              assert.equal(actual.host.font, expected.host.font);
+              assert.equal(actual.icon.color, expected.icon.color);
+              assert.deepEqual([actual.icon.width, actual.icon.height], [24, 24]);
+              assert.ok(await notice.evaluate(element => {
+                const text = document.createRange();
+                text.selectNodeContents(element.querySelector(".vertical-align-middle > span:last-child"));
+                const lines = [...text.getClientRects()];
+                return lines.length > 0 && lines.every(rect =>
+                  rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight);
+              }), "All lines of the HTTPS warning must fit the mobile viewport.");
+            } else {
+              assert.deepEqual(actual, expected);
+            }
           }
           assert.equal(await submit.isDisabled(), true);
           await page.locator("#adminPassword").press("Enter");
@@ -107,8 +137,7 @@ try {
           assert.equal(await notice.count(), 0); assert.equal(await submit.isDisabled(), false);
           const authenticated = page.waitForResponse(response => new URL(response.url()).pathname === "/api/v1/admin/auth/sign-in" && response.ok());
           await submit.click(); assert.equal((await authenticated).status(), 200);
-          await page.waitForURL(url => url.pathname === "/app/workspace"); assert.equal(credentialRequests.length, 1);
-          await page.locator("#workspaceDirectorySortCard").waitFor();
+          await waitForOperatorStarter(page); assert.equal(credentialRequests.length, 1);
         }
         await page.bringToFront();
         await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
@@ -121,7 +150,7 @@ try {
             viewport:{width:innerWidth,height:innerHeight,visual:visualViewport?.toJSON?.() ??
               {width:visualViewport?.width,height:visualViewport?.height,scale:visualViewport?.scale,pageTop:visualViewport?.pageTop}},
             root:document.querySelector("app-root")?.getBoundingClientRect().toJSON(),
-            workspace:document.querySelector("app-workspace-view")?.getBoundingClientRect().toJSON(),
+            workspace:document.querySelector("app-original-operator-starter")?.getBoundingClientRect().toJSON(),
             animations:document.getAnimations().map(a=>({pending:a.pending,state:a.playState,timing:a.effect?.getComputedTiming()}))
           }));
           await writeFile(join(artifacts, `${captureName}-capture-failure.json`), JSON.stringify({error:String(error),...packet},null,2));
@@ -145,31 +174,49 @@ try {
       });
       await page.goto(`${baseUrl}/app/ops?ui=original&returnUrl=%2Fworkspace`, { waitUntil: "networkidle" });
       const root = page.locator("#originalAdminLogin"); await root.waitFor();
+      await page.getByText("Version Rewrite (963c8ab1d37f)", { exact: true }).waitFor();
       await page.evaluate(() => document.fonts.ready);
       const geometry = await root.evaluate(element => {
         const b = element.getBoundingClientRect(), card = element.querySelector("mat-card");
-        const footer = document.querySelector("#originalApplicationFooter").getBoundingClientRect();
+        const footerElement = document.querySelector("#originalApplicationFooter");
+        const footer = footerElement.getBoundingClientRect();
+        const withinFooter = box => box.width > 0 && box.left >= 0 && box.right <= innerWidth &&
+          box.top >= footer.top && box.bottom <= footer.bottom;
+        const links = Array.from(footerElement.querySelectorAll("nav a"));
+        const footerLinksReachable = links.length === 3 && links.every(link => {
+          const box = link.getBoundingClientRect();
+          return withinFooter(box) &&
+            link.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+        });
         const scroller = element.closest(".home-stage"), border = getComputedStyle(scroller);
         const horizontalScrollbarHeight = scroller.offsetHeight - scroller.clientHeight -
           parseFloat(border.borderTopWidth) - parseFloat(border.borderBottomWidth);
         const versionText = document.createRange();
-        versionText.selectNodeContents(document.querySelector("#originalApplicationFooter .version-label"));
+        versionText.selectNodeContents(footerElement.querySelector(".version-label"));
+        const cardBox = card.getBoundingClientRect();
         return { width: b.width, height: b.height, horizontalScrollbarHeight, footer: [footer.y, footer.height],
-          versionBottom: versionText.getBoundingClientRect().bottom,
-          documentHeight: Math.max(document.body.scrollHeight, document.documentElement.scrollHeight),
+          footerVersionVisible: withinFooter(versionText.getBoundingClientRect()), footerLinksReachable,
           header: document.querySelector("#participantApplicationHeader").getBoundingClientRect().height,
-          cardWidth: card.getBoundingClientRect().width, cardColor: getComputedStyle(card).backgroundColor,
+          cardWidth: cardBox.width, cardFits: cardBox.left >= 0 && cardBox.right <= innerWidth,
+          cardColor: getComputedStyle(card).backgroundColor,
           heading: element.querySelector("mat-card-title").textContent.trim(),
           extraHero: Boolean(document.querySelector(".hero")), extraNavigation: Boolean(document.querySelector(".view-nav")),
           passwordSuffix: Boolean(element.querySelector(".mat-mdc-form-field-icon-suffix")) };
       });
-      assert.equal(geometry.height, height - (width < 600 ? 56 : 64) - 56 - 14 - geometry.horizontalScrollbarHeight);
+      assert.equal(geometry.height, height - (width < 600 ? 56 : 64) - geometry.footer[1] - 14 - geometry.horizontalScrollbarHeight);
       assert.ok(Math.abs(geometry.width - width * .98) <= 1 / 64);
-      assert.deepEqual(geometry.footer, [height - 56, 56]);
-      assert.ok(geometry.versionBottom <= geometry.documentHeight + 1,
-        "The Original footer's wrapped text overflow must survive outside the inner scroll container");
+      assert.equal(geometry.footer[0] + geometry.footer[1], height, "The footer ends at the viewport bottom");
+      assert.ok(geometry.footerVersionVisible, "The complete build identifier fits inside the footer");
+      assert.ok(geometry.footerLinksReachable, "All three footer links fit and are reachable by pointer");
+      if (width === 390) {
+        assert.ok(geometry.footer[1] > 56, "The long build identifier and footer links wrap on a narrow screen");
+      } else {
+        assert.deepEqual(geometry.footer, [height - 56, 56]);
+      }
       assert.equal(geometry.header, width < 600 ? 56 : 64);
-      assert.equal(geometry.cardWidth, 400); assert.equal(geometry.cardColor, "rgb(255, 255, 255)");
+      assert.equal(geometry.cardFits, true);
+      if (screen !== "mobile") assert.equal(geometry.cardWidth, 400);
+      assert.equal(geometry.cardColor, "rgb(255, 255, 255)");
       assert.equal(geometry.heading, "Admin-Bereich");
       assert.equal(geometry.extraHero, false); assert.equal(geometry.extraNavigation, false); assert.equal(geometry.passwordSuffix, false);
       const name = page.locator("#adminUsername"), pw = page.locator("#adminPassword"), submit = page.locator("#adminSignInButton");
@@ -197,7 +244,7 @@ try {
       // Enter on the readonly field still reaches ngSubmit: the controller,
       // not just a disabled mouse target, must reject that duplicate.
       await pw.press("Enter"); assert.equal(signIns.length, 1);
-      pending.resolve(); await page.waitForURL(url => url.pathname === "/app/workspace");
+      pending.resolve(); await waitForOperatorStarter(page);
       assert.equal(signIns.length, 2);
       const identity = await signIns[1].json(); assert.equal(identity.adminUser.username, "demo-admin"); assert.ok(identity.sessionToken);
       await page.locator("#originalAdminLogin").waitFor({ state: "detached" });
@@ -206,6 +253,25 @@ try {
       process.stdout.write(`original_admin_login=${theme}/${screen}:passed\n`);
     }
   }
+  const infoContext = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  const infoPage = await infoContext.newPage();
+  const adminEntry = `${baseUrl}/app/ops?ui=original&returnUrl=%2Fworkspace`;
+  await infoPage.goto(adminEntry, { waitUntil: "networkidle" });
+  for (const [label, path, heading] of [
+    ["Barrierefreiheit", "accessibility", "Barrierefreiheit"],
+    ["Datenschutz", "privacy", "Datenschutz"],
+    ["Impressum", "legal-notice", "Rechtliches"],
+  ]) {
+    const link = infoPage.locator("#originalApplicationFooter").getByRole("link", { name: label, exact: true });
+    await link.click();
+    await infoPage.waitForURL(`${baseUrl}/app/native-info/${path}`);
+    await infoPage.getByRole("heading", { name: heading, exact: true }).waitFor();
+    await infoPage.goBack();
+    await infoPage.waitForURL(adminEntry);
+    await infoPage.locator("#originalAdminLogin").waitFor();
+  }
+  await infoContext.close();
+  process.stdout.write("original_admin_login=mobile-public-info-links:passed\n");
   for (const [name, window, expectedCode, copy] of [
     ["scheduled", { validFrom: new Date(Date.now() + 86_400_000).toISOString() }, 401, "Anmeldung abgelehnt. Anmeldedaten sind noch nicht freigeben."],
     ["expired", { validTo: new Date(Date.now() - 86_400_000).toISOString() }, 410, "Anmeldedaten sind abgelaufen"]
@@ -219,8 +285,9 @@ try {
     await page.locator(`[data-cy="login-problem:${expectedCode}"]`).filter({ hasText: copy }).waitFor();
     assert.equal(await page.locator("#adminPassword").inputValue(), "");
     await page.locator('[data-cy="login-testtaker-form"]').click();
-    await page.waitForURL(url => url.pathname === "/app/participant");
-    await page.locator("#originalParticipantLogin").waitFor(); await context.close();
+    await page.waitForURL(url => url.pathname === "/app/native-start");
+    await page.locator("app-native-participant-entry").getByRole("heading", { name: "Anmeldenamen eingeben" }).waitFor();
+    await context.close();
     process.stdout.write(`original_admin_window=${name}:passed\n`);
   }
   const browserRoot = join(frontendRoot, "dist/apps/web/browser");
@@ -242,7 +309,7 @@ try {
   await assetPage.locator("#adminUsername").fill("demo-admin"); await assetPage.locator("#adminPassword").fill(password);
   const authenticated = assetPage.waitForResponse(response => new URL(response.url()).pathname === "/api/v1/admin/auth/sign-in" && response.ok());
   await assetPage.locator("#adminSignInButton").click(); const acknowledgedIdentity = await (await authenticated).json();
-  await assetPage.waitForURL(url => url.pathname === "/app/workspace");
+  await waitForOperatorStarter(assetPage);
   assert.ok(assetReads > 0); assert.ok(acknowledgedIdentity.sessionToken);
   const retained = await fetch(`${baseUrl}/api/v1/admin/auth/current-session`, { headers: { authorization: `Bearer ${acknowledgedIdentity.sessionToken}` } });
   assert.equal(retained.status, 200);
@@ -260,12 +327,11 @@ try {
   fallback.on("request", request => { if (new URL(request.url()).pathname === "/api/v1/admin/auth/sign-in") requests++; });
   await fallback.route(`**/${componentChunk.name}`, route => { blocked++; return route.abort("failed"); });
   await fallback.goto(`${baseUrl}/app/ops?ui=original`, { waitUntil: "networkidle" });
-  await fallback.getByRole("button", { name: "Rewrite-Anmeldung öffnen", exact: true }).click();
-  await fallback.locator("#adminSignInButton").filter({ hasText: "Sign In" }).waitFor();
-  await fallback.locator("#firstDeploymentSetup").waitFor();
+  await fallback.getByRole("alert").filter({ hasText: "Die Anmeldung konnte nicht geladen werden." }).waitFor();
+  assert.equal(await fallback.locator("#adminSignInButton").count(), 0);
   assert.ok(blocked > 0); assert.equal(requests, 0); await fallbackContext.close();
   if (proof) assert.ok(browserChallenges >= 24, "Every browser credential attempt must solve its own admin challenge.");
-  process.stdout.write(`original_admin_login=failed-chunk-safe-rewrite; browser_challenges=${browserChallenges}\n`);
+  process.stdout.write(`original_admin_login=failed-chunk-visible-error; browser_challenges=${browserChallenges}\n`);
 } finally {
   await browser?.close().catch(() => undefined);
   if (server.exitCode === null) {

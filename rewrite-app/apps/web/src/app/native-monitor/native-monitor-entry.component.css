@@ -7,16 +7,62 @@ header mat-toolbar { display:flex; flex-direction:row; justify-content:space-bet
 .center { position:absolute; left:50%; transform:translateX(-50%); }
 .center h1 { font-size:22px; line-height:28px; font-weight:400; margin:0; }
 .logo a,.logo img { height:100%; }
-.account-button { background-color:var(--mat-sys-on-primary); color:var(--mat-sys-primary); border-radius:12px; }
+header mat-toolbar.group-monitor-toolbar {
+  --monitor-toolbar-height: var(--mat-toolbar-standard-height, 64px);
+  position: relative;
+}
+.group-monitor-toolbar .heading-measurement {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  visibility: hidden;
+}
+.heading-measurement span {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  white-space: nowrap;
+  font-size: 22px;
+  line-height: 28px;
+  font-weight: 400;
+}
+header mat-toolbar.compact-heading {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 12px;
+  height: auto;
+  min-height: var(--monitor-toolbar-height);
+}
+.compact-heading > .side:first-child { display: none; }
+.compact-heading .center {
+  position: static;
+  transform: none;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.compact-heading h1 { font-size: 20px; line-height: 24px; }
+.heading-context {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+  line-height: 20px;
+}
+.group-monitor-toolbar .logo { justify-self: end; height: auto; }
+.group-monitor-toolbar .logo a { display: block; height: calc(var(--monitor-toolbar-height) - 16px); }
+.group-monitor-toolbar .logo img { display: block; }
+.compact-heading .logo img { max-width: 30vw; object-fit: contain; }
+@media (max-width: 599px) {
+  header mat-toolbar.group-monitor-toolbar { --monitor-toolbar-height: var(--mat-toolbar-mobile-height, 56px); }
+}
 /* Revert the generic Rewrite reset where Original uses the browser defaults. */
 :host ::ng-deep button[mat-icon-button] { font-family:revert; font-weight:revert; }
 :host ::ng-deep .mat-mdc-slide-toggle .mdc-label { display:revert; gap:normal; font:inherit; color:inherit; }
 
-.account-heading, dl { padding: 12px 16px; }
-dd { margin: 0 0 8px; }
-/* The pinned Original login layout. The shell supplies the real header/footer;
-   this flex child uses their remaining space, including narrow viewports. */
-/* Pinned AppRootComponent scroll outlet and LoginComponent host. */
+/* The shell supplies the header/footer and a scrollable login outlet. */
 .native-login-outlet { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: auto; }
 .native-login-host { flex: 1; max-height: 100%; }
 .login-page { display: flex; height: 100%; flex-direction: row; gap: 64px; color: var(--mat-sys-on-surface); }
@@ -35,6 +81,110 @@ dd { margin: 0 0 8px; }
 .password-headline > button { color: var(--mat-sys-primary); border: 1px solid var(--mat-sys-primary); border-radius: 12px; }
 .button-section { align-self: end; display: flex; gap: 9px; margin-top: auto; padding-bottom: 12px; margin-right: 24px; }
 .button-section button { border: 1px solid var(--mat-sys-primary); }
+
+@media (width < 900px) {
+  :host:has(.login-page) {
+    height: 100dvh;
+  }
+
+  .native-login-host {
+    max-height: none;
+  }
+
+  .login-page {
+    --login-inline-padding: clamp(16px, 6vw, 36px);
+    height: auto;
+    min-height: 100%;
+    flex-direction: column;
+    gap: 0;
+  }
+
+  .login-section {
+    order: -1;
+    flex: 0 0 auto;
+    width: 100%;
+    box-sizing: border-box;
+    padding: 28px var(--login-inline-padding) 20px;
+    gap: 20px;
+  }
+
+  .login-section form {
+    max-width: 32rem;
+    width: 100%;
+    margin-top: 0;
+    gap: 16px;
+  }
+
+  .login-section h2 {
+    margin: 0;
+    font-size: 26px;
+    line-height: 1.25;
+  }
+
+  .password-headline {
+    gap: 12px;
+  }
+
+  .password-headline > button {
+    flex: none;
+  }
+
+  .button-section {
+    margin: 0;
+    padding-bottom: 0;
+  }
+
+  .welcome-section {
+    flex: 1 0 auto;
+    flex-direction: row;
+    align-items: flex-start;
+    width: 100%;
+    max-height: none;
+    overflow: visible;
+    padding: 20px var(--login-inline-padding);
+    gap: 16px;
+    overflow-wrap: anywhere;
+  }
+
+  .welcome-section img {
+    flex: none;
+    width: 56px;
+  }
+
+  .welcome-section .heading {
+    margin-top: 0;
+    font-size: 20px;
+  }
+}
+
+@media (width < 390px) {
+  :host:has(.login-page) header mat-toolbar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    align-items: center;
+    column-gap: 8px;
+    padding-inline: 12px;
+  }
+
+  :host:has(.login-page) header .center {
+    position: static;
+    transform: none;
+  }
+
+  :host:has(.login-page) header .logo {
+    min-width: 0;
+    width: 100%;
+    justify-content: flex-end;
+  }
+
+  :host:has(.login-page) header .logo a,
+  :host:has(.login-page) header .logo img {
+    display: block;
+    max-width: 100%;
+    object-fit: contain;
+  }
+}
+
 .monitor-selection { max-width: 850px; width: 100%; margin: 32px auto; }
 .monitor-claim { margin: 8px; min-height: 72px; }
 .monitor-claim strong, .monitor-claim span { display: block; }

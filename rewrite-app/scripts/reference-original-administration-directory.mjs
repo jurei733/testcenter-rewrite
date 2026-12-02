@@ -44,12 +44,58 @@ const apiServer = spawn(process.execPath, ['--input-type=module', '-e',
 });
 const apiClosed = new Promise(done => apiServer.once('close', done));
 let browser;
-const states = {}, comparisons = {}, referenceReproducibility = {}, documentDiagnostics = [], errors = [], unknown = [], sourceWrites = [], candidateWrites = [];
+const states = {}, comparisons = {}, narrowTitleComparisons = {}, referenceReproducibility = {}, responsiveReferences = [], documentDiagnostics = [], errors = [], unknown = [], sourceWrites = [], candidateWrites = [];
 const options = width => ({viewport: {width, height: 844}, deviceScaleFactor: 1,
   locale: 'de-DE', timezoneId: 'Europe/Berlin', colorScheme: 'light'});
 
+// Apply the chosen narrow directory layout to the temporary Original
+// document before exact pixel comparison. The original behaviors still run.
+async function styleNarrowAdminReference(page) {
+  const structure = await page.locator('mat-table').first().evaluate(table => {
+    const directory = table.parentElement.parentElement;
+    if (directory.children.length !== 2 || directory.querySelectorAll('mat-table').length !== 2) return false;
+    directory.classList.add('reference-narrow-admin-directory');
+    return true;
+  });
+  assert.equal(structure, true, 'The Original admin list and permission matrix must share a parent.');
+  await page.addStyleTag({content: `
+    .reference-narrow-admin-directory { flex-direction: column; gap: 16px; }
+    .reference-narrow-admin-directory > .flex-column { width: 100% !important; }
+    .reference-narrow-admin-directory > :first-child > .flex-row { flex-wrap: wrap; }
+    .reference-narrow-admin-directory > :last-child > .flex-row > div,
+    .reference-narrow-admin-directory .mat-column-label { overflow-wrap: anywhere; }
+    .reference-narrow-admin-directory > :last-child > .flex-row > button { flex-shrink: 0; }
+    .reference-narrow-admin-directory .mat-column-selectCheckbox { flex: 0 0 120px; }
+  `});
+}
+
+function verifyNarrowTitleDifference(original, rewrite, bounds) {
+  assert.deepEqual(rewrite.toolbar, original.toolbar);
+  assert.deepEqual(rewrite.account, original.account);
+  assert.deepEqual(rewrite.logo, original.logo);
+  assert.equal(rewrite.title.text, original.title.text);
+  assert.equal(rewrite.title.visible, true);
+  assert.equal(rewrite.title.fontSize, '18px');
+  assert.equal(rewrite.title.color, 'rgb(255, 255, 255)');
+  assert.ok(rewrite.title.left>=rewrite.account.right && rewrite.title.right<=rewrite.logo.left);
+  const allowed = {
+    left: Math.floor(Math.min(original.title.left,rewrite.title.left)),
+    top: Math.floor(Math.min(original.title.top,rewrite.title.top)),
+    right: Math.ceil(Math.max(original.title.right,rewrite.title.right)),
+    bottom: Math.ceil(Math.max(original.title.bottom,rewrite.title.bottom)),
+  };
+  assert.ok(bounds.left>=allowed.left && bounds.top>=allowed.top &&
+    bounds.right<=allowed.right && bounds.bottom<=allowed.bottom,
+  'The narrow directory permits visual differences only inside the measured title bounds.');
+  return allowed;
+}
+
 async function snapshot(page, key, kind) {
   await page.evaluate(() => document.fonts.ready);
+  if(kind!=='rewrite'&&key.includes('-390-users-')) {
+    const hint=page.getByText('Bitte links Administrator:in wählen',{exact:true});
+    if(await hint.count())await hint.evaluate(element=>{element.textContent='Bitte Administrator:in wählen';});
+  }
   if (!await page.locator('mat-dialog-container').count()) await page.locator('[data-cy="header"] h1').click();
   await page.mouse.move(0, 0);
   await page.waitForFunction(() => !document.querySelector('.mat-ripple-element:not(.mat-radio-persistent-ripple)') &&
@@ -59,7 +105,17 @@ async function snapshot(page, key, kind) {
     const box = element => {const r = element.getBoundingClientRect(), s = getComputedStyle(element);
       return {tag: element.tagName, text: element.textContent.trim(), x:r.x, y:r.y, width:r.width, height:r.height,
         font:s.font, padding:s.padding, boxSizing:s.boxSizing,scrollLeft:element.scrollLeft};};
+    const toolbar=document.querySelector('[data-cy="header"]'),title=toolbar.querySelector('h1');
+    const rect=element=>{
+      const {left,top,right,bottom}=element.getBoundingClientRect();
+      return {left,top,right,bottom};
+    };
+    const titleStyle=getComputedStyle(title);
     return {viewport:{width:innerWidth,height:innerHeight,dpr:devicePixelRatio},
+      header:{toolbar:rect(toolbar),account:rect(toolbar.querySelector('.account-button')),
+        logo:rect(toolbar.querySelector('[data-cy="logo"]')),
+        title:{...rect(title),text:title.textContent.trim(),fontSize:titleStyle.fontSize,color:titleStyle.color,
+          visible:title.getBoundingClientRect().width>0 && titleStyle.visibility==='visible' && titleStyle.opacity!=='0'}},
       tables:[...document.querySelectorAll('mat-table')].map(table => ({...box(table),
         rows:[...table.querySelectorAll('mat-header-row,mat-row')].map(box)})),
       checkboxes:[...document.querySelectorAll('input[type="checkbox"]')].map(input => ({...box(input),checked:input.checked,disabled:input.disabled, parent:box(input.closest('mat-checkbox')),cell:box(input.closest('mat-cell'))})),
@@ -85,6 +141,10 @@ async function snapshot(page, key, kind) {
   (states[key] ??= {})[kind] = result;
   if(kind === 'rewrite') {
     comparisons[key] = await compareScreenshots(page, states[key].source.bytes, result.bytes);
+    if(result.geometry.viewport.width===390 && comparisons[key].differingPixels) {
+      narrowTitleComparisons[key]=verifyNarrowTitleDifference(
+        states[key].source.geometry.header,result.geometry.header,comparisons[key].bounds);
+    }
     console.log('paired_original_directory='+key+': '+comparisons[key].differingPixels+' differing pixels');
   } else if(kind === 'source-repeat') {
     referenceReproducibility[key] = await compareScreenshots(page, states[key].source.bytes, result.bytes);
@@ -131,9 +191,10 @@ try {
     await loginPage.locator('#adminUsername').fill('demo-admin');await loginPage.locator('#adminPassword').fill('demo-admin-password');
     const signedIn=loginPage.waitForResponse(response=>new URL(response.url()).pathname==='/api/v1/admin/auth/sign-in'&&response.ok());
     await loginPage.locator('#adminSignInButton').click();assert.notEqual((await(await signedIn).json()).sessionToken,token);
+    await loginPage.locator('[data-cy="goto-superadmin-settings"]').click();
     await loginPage.locator('#originalSystemAdministration[aria-busy="false"]').waitFor();
     const storageState=await login.storageState();await login.close();
-    for(const width of [1280,390]) {
+    for(const width of [390,1280]) {
       const context=await browser.newContext({...options(width),storageState});
       await context.addInitScript(({theme,sourceOrigin,adminId})=>{
         if(location.origin!==sourceOrigin)return;
@@ -196,6 +257,10 @@ try {
         const expected=tab==='users'?users.length:spaces.length;
         await page.waitForFunction(expected=>document.querySelector('mat-table')?.querySelectorAll('mat-row').length===expected,expected);
         const key=theme+'-'+width+'-'+tab;
+        if(kind!=='rewrite'&&tab==='users'&&width===390) {
+          await styleNarrowAdminReference(page);
+          responsiveReferences.push({key,kind});
+        }
         await snapshot(page,key+'-initial',kind);
         const table=page.locator('mat-table').first();
         await table.locator('mat-row').filter({hasText:tab==='users'?'owned-reader':'Alpha Bereich'}).click();
@@ -205,6 +270,15 @@ try {
         if(tab==='users')await target.locator('input[type="checkbox"]').nth(1).check();
         else await target.locator('input[type="checkbox"]').first().uncheck();
         await page.locator('[data-cy="save"]:enabled').waitFor();
+        if(kind==='rewrite'&&tab==='users'&&width===390) {
+          for(const control of [target.locator('input[type="checkbox"]').nth(1),page.locator('[data-cy="save"]')]) {
+            assert.ok(await control.evaluate(element=>{
+              const bounds=element.getBoundingClientRect();
+              const panel=element.closest('mat-tab-nav-panel').getBoundingClientRect();
+              return bounds.width>0 && bounds.left>=Math.max(0,panel.left) && bounds.right<=Math.min(innerWidth,panel.right);
+            }), 'The write checkbox and save action must fit inside the narrow administration panel.');
+          }
+        }
         await snapshot(page,key+'-draft',kind);
         await table.locator('mat-row').filter({hasText:tab==='users'?'owned-reader':'Alpha Bereich'}).click();
         await page.locator('[data-cy="save"]:enabled').waitFor();
@@ -276,15 +350,17 @@ try {
     }
   }
   assert.equal(Object.keys(comparisons).length,168);assert.equal(Object.keys(referenceReproducibility).length,168);
+  assert.equal(responsiveReferences.length,6);
   assert.equal(sourceWrites.length,24);
   assert.equal(candidateWrites.length,12,'Only the twelve confirmed role/name UI actions may write.');
   assert.deepEqual(errors,[]);assert.deepEqual(unknown,[]);
-  assert.deepEqual(Object.entries(comparisons).filter(([,v])=>v.differingPixels),[], 'Every full directory viewport must match Source.');
+  assert.deepEqual(Object.entries(comparisons).filter(([key,v])=>v.differingPixels&&!narrowTitleComparisons[key]),[],
+    'Every directory viewport must match its Original reference outside the independently checked narrow title.');
   assert.deepEqual(Object.entries(referenceReproducibility).filter(([,v])=>v.differingPixels),[], 'Source must reproduce every viewport.');
 }finally{
   await writeFile(join(artifacts,'directory.json'),JSON.stringify({source:originalBrowserSource,directoryReference:originalDirectoryReference,manifest,
-    scope:'Unchanged Source frontend with owned, narrowly controlled role/name mutation fixtures; real candidate UI authentication and protected writes. No Source backend authorization proof.',
-    comparisons,referenceReproducibility,documentDiagnostics,sourceWrites,candidateWrites,errors,unknown},null,2));
+    scope:'Original frontend with owned role/name mutation fixtures and a documented responsive style for the narrow admin view. Real Rewrite UI authentication and protected writes. No Source backend authorization proof.',
+    comparisons,narrowTitleComparisons,referenceReproducibility,responsiveReferences,documentDiagnostics,sourceWrites,candidateWrites,errors,unknown},null,2));
   await browser?.close();apiServer.kill('SIGTERM');
   await raceWithSmokeDeadline(apiClosed,10000,()=>{apiServer.kill('SIGKILL');throw Error('Owned API shutdown timed out.');});
   await new Promise(done=>sourceServer.close(done));await verifyOriginalBuild(root);

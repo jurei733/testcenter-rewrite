@@ -1,320 +1,146 @@
-import { NgTemplateOutlet } from "@angular/common";
-import {
-  ChangeDetectorRef,
-  Component,
-  effect,
-  inject,
-  signal
-} from "@angular/core";
-import type { OnDestroy, OnInit } from "@angular/core";
-import {
-  NavigationEnd,
-  Router,
-  RouterLink,
-  RouterLinkActive,
-  RouterOutlet
-} from "@angular/router";
+import { ChangeDetectorRef, Component, effect, inject, signal, type OnDestroy, type OnInit } from "@angular/core";
+import { NavigationEnd, Router, RouterOutlet } from "@angular/router";
+import { MatDialog, type MatDialogRef } from "@angular/material/dialog";
+import { firstValueFrom } from "rxjs";
 
-import { OperatorAccountPanelComponent } from "./operator-account-panel.component";
-import { ActivityFeedComponent } from "./activity-feed.component";
-import { AdminPasswordDialogsComponent } from "./admin-password-dialogs.component";
+import { OriginalRequiredPasswordFlowComponent } from "./original-required-password-flow.component";
 import { ApplicationSettingsService } from "./application-settings.service";
 import { AppShellFacade } from "./app-shell.facade";
 import { BugReportDialogComponent } from "./bug-report-dialog.component";
 import { BugReportService } from "./bug-report.service";
 import { ConfirmationDialogComponent } from "./confirmation-dialog.component";
 import { ConfirmationDialogService } from "./confirmation-dialog.service";
-import { LiveContextComponent } from "./live-context.component";
 import { InterfaceModeService } from "./interface-mode.service";
 import { OriginalFooterComponent } from "./original-footer.component";
-import { OriginalParticipantAccountComponent } from "./original-participant-account.component";
+import { OriginalWorkspaceOperatorHeaderComponent, OriginalWorkspaceOperatorHeaderState } from "./original-workspace-operator-header.component";
 import { OriginalApplicationLogoComponent } from "./original-application-logo.component";
-import { ParticipantShellStateService } from "./participant-shell-state.service";
-import type { AppView } from "./rewrite-app-shell.types";
-import { SummaryCardsComponent } from "./summary-cards.component";
-
-const routeViews: AppView[] = [
-  "home",
-  "workspace",
-  "content",
-  "runtime",
-  "participant",
-  "system-check",
-  "ops"
-];
+import { RewriteAppUiStateService } from "./rewrite-app-ui-state.service";
+import { NativeErrorPresenterService } from "./native-error-presenter.service";
+import { openNativeSystemCheckInstallationError } from "./native-system-check/native-system-check-installation-error";
+import { isExplicitOriginalAdminLogin, originalResultsHashDestination, rememberOriginalOperatorTab } from "./native-participant/original-participant-bookmark";
 
 @Component({
   selector: "app-canonical-shell",
   standalone: true,
-  imports: [
-    NgTemplateOutlet,
-    OperatorAccountPanelComponent,
-    AdminPasswordDialogsComponent,
-    RouterOutlet,
-    RouterLink,
-    RouterLinkActive,
-    SummaryCardsComponent,
-    ActivityFeedComponent,
-    BugReportDialogComponent,
-    ConfirmationDialogComponent,
-    LiveContextComponent,
-    OriginalFooterComponent,
-    OriginalParticipantAccountComponent,
-    OriginalApplicationLogoComponent
-  ],
+  imports: [RouterOutlet, OriginalRequiredPasswordFlowComponent, BugReportDialogComponent, ConfirmationDialogComponent,
+    OriginalFooterComponent, OriginalApplicationLogoComponent, OriginalWorkspaceOperatorHeaderComponent],
+  providers: [OriginalWorkspaceOperatorHeaderState],
   templateUrl: "./app.component.html",
   styleUrl: "./app.component.css"
 })
 export class AppComponent implements OnInit, OnDestroy {
-  readonly interfaceMode = inject(InterfaceModeService);
+  constructor() {
+    inject(InterfaceModeService).select("original");
+    inject(NativeErrorPresenterService).register(openNativeSystemCheckInstallationError);
+  }
   readonly app = inject(AppShellFacade);
+  readonly adminSessionOwnerGeneration = inject(RewriteAppUiStateService).adminSessionOwnerGeneration;
+  readonly originalWorkspaceHeader = inject(OriginalWorkspaceOperatorHeaderState);
   readonly applicationSettings = inject(ApplicationSettingsService);
   readonly bugReports = inject(BugReportService);
   readonly confirmation = inject(ConfirmationDialogService);
-  readonly participantShell = inject(ParticipantShellStateService);
   readonly isOffline = signal(!navigator.onLine);
+  // Retain the model consumed by the unmounted compatibility password component.
   requiredAdminPassword = "";
   requiredAdminPasswordConfirmation = "";
   requiredAdminPasswordError = "";
   ownAdminPasswordDialogOpen = false;
-  currentAdminPassword = "";
-  ownAdminPassword = "";
-  ownAdminPasswordConfirmation = "";
   ownAdminPasswordError = "";
   private readonly changeDetector = inject(ChangeDetectorRef);
+  private readonly dialogs = inject(MatDialog);
   private readonly router = inject(Router);
   private readonly routeVersion = signal(0);
-  private readonly routerEventsSubscription = this.router.events.subscribe(
-    event => {
-      if (event instanceof NavigationEnd) {
-        queueMicrotask(() =>
-          this.routeVersion.update(version => version + 1)
-        );
-      }
+  private readonly originalPasswordRedirectInfo = {};
+  private originalPasswordRedirectSource: { owner: number; url: string } | null = null;
+  private ownPasswordDialog?: MatDialogRef<unknown, {oldPassword:string; p:string}>;
+  private destroyed = false;
+  private readonly routerEventsSubscription = this.router.events.subscribe(event => {
+    if (!(event instanceof NavigationEnd)) return;
+    const fragment = this.router.parseUrl(event.urlAfterRedirects).fragment;
+    const destination = fragment ? originalResultsHashDestination("#" + fragment) : null;
+    if (destination) {
+      void this.router.navigateByUrl(destination, { replaceUrl: true });
+      return;
     }
-  );
-  private readonly operatorHero = signal(this.resolveOperatorHero());
-  private readonly synchronizeOperatorHero = effect(() => {
-    const next = this.resolveOperatorHero();
-    queueMicrotask(() => this.operatorHero.set(next));
+    const path = event.urlAfterRedirects.split(/[?#]/, 1)[0] ?? "";
+    rememberOriginalOperatorTab(window, this.app.ops.adminSessionToken.trim() !== "" &&
+      /^\/(?:operator-start|ops|admin(?:\/.*)?|superadmin(?:\/.*)?)$/.test(path));
+    queueMicrotask(() => this.routeVersion.update(version => version + 1));
   });
-  private readonly onlineListener = (): void => {
-    this.isOffline.set(false);
-  };
-  private readonly offlineListener = (): void => {
-    this.isOffline.set(true);
-  };
+  private readonly enforceOriginalWorkspacePasswordFlow = effect(onCleanup => {
+    this.app.renderVersion();
+    const owner = this.adminSessionOwnerGeneration();
+    const url = this.router.url;
+    const navigation = this.router.currentNavigation();
+    if (this.isOriginalOperatorStarter ||
+        !this.requiresOriginalWorkspacePasswordFlow ||
+        isExplicitOriginalAdminLogin(url)) {
+      this.originalPasswordRedirectSource = null;
+      return;
+    }
+    if (navigation) {
+      if (navigation.extras.info !== this.originalPasswordRedirectInfo) {
+        this.originalPasswordRedirectSource = null;
+      }
+      return;
+    }
+    const previous = this.originalPasswordRedirectSource;
+    if (previous?.owner === owner && previous.url === url) return;
 
-  get isParticipantView(): boolean {
-    return (
-      this.activeRouteView === "participant" ||
-      this.activeRouteView === "system-check" ||
-      this.isAttachmentCaptureView ||
-      this.isPublicInfoView
-    );
+    let current = true;
+    onCleanup(() => { current = false; });
+    queueMicrotask(() => {
+      if (!current || this.router.currentNavigation() || this.router.url !== url ||
+          this.adminSessionOwnerGeneration() !== owner || !this.requiresOriginalWorkspacePasswordFlow) return;
+
+      // Avoid retrying a failed starter load until the actor or navigation changes.
+      this.originalPasswordRedirectSource = { owner, url };
+      void this.router.navigate(["/operator-start"], {
+        queryParams: { ui: "original" },
+        replaceUrl: true,
+        info: this.originalPasswordRedirectInfo
+      }).catch(() => undefined);
+    });
+  });
+  private readonly updateOnlineStatus = (): void => this.isOffline.set(!navigator.onLine);
+
+  private get activePath(): string {
+    this.routeVersion();
+    return this.router.url.split(/[?#]/, 1)[0] ?? "";
   }
 
-  get adminPasswordMinimumLength(): number {
-    return this.app.adminPasswordMinimumLength;
-  }
-
-  get adminPasswordMaximumLength(): number {
-    return this.app.adminPasswordMaximumLength;
-  }
-
-  get adminPasswordPattern(): string {
-    return this.app.adminPasswordPattern;
-  }
-
-  get isHomeView(): boolean {
-    return this.activeRouteView === "home";
-  }
-
-  get isSignedOutOpsView(): boolean {
-    return this.activeRouteView === "ops" && !this.app.hasAdminSession;
+  get requiresOriginalWorkspacePasswordFlow(): boolean {
+    return this.app.requiresWorkspacePasswordChange;
   }
 
   get isOriginalAdminLogin(): boolean {
-    return this.interfaceMode.mode() === "original" && this.isSignedOutOpsView;
+    return this.activePath === "/ops" && (!this.app.hasAdminSession || isExplicitOriginalAdminLogin(this.router.url));
   }
 
-  get isOriginalAdministration(): boolean {
-    return this.interfaceMode.mode() === "original" && this.activeRouteView === "ops" && this.app.isPlatformAdmin;
+  get isOriginalOperatorStarter(): boolean {
+    return this.activePath === "/operator-start";
   }
 
   get isOriginalWorkspaceFiles(): boolean {
-    return this.interfaceMode.mode()==='original' && this.activeRouteView==='content' && this.app.hasAdminSession;
+    return this.app.hasAdminSession && this.activePath.startsWith("/admin/");
   }
 
-  get isNativeMonitorView(): boolean { return ['/group-monitor','/native-test','/native-start'].some(path=>this.router.url.split('?',1)[0].startsWith(path)); }
+  get adminPasswordMinimumLength(): number { return this.app.adminPasswordMinimumLength; }
+  get adminPasswordMaximumLength(): number { return this.app.adminPasswordMaximumLength; }
+  get adminPasswordPattern(): string { return this.app.adminPasswordPattern; }
 
-  get isOriginalNativeOperator(): boolean { return this.isOriginalAdministration || this.isOriginalWorkspaceFiles || this.isNativeMonitorView; }
-
-  get activeRouteView(): AppView {
-    this.routeVersion();
-    const routeSegment = this.router.url.split("?", 1)[0]?.split("/")[1];
-    return routeViews.find(view => view === routeSegment) ?? this.app.activeView;
-  }
-
-  get isFocusedEntryView(): boolean {
-    return this.operatorHero().focused;
-  }
-
-  get operatorHeroEyebrow(): string {
-    return this.operatorHero().eyebrow;
-  }
-
-  get operatorHeroTitle(): string {
-    return this.operatorHero().title;
-  }
-
-  get operatorHeroDetail(): string {
-    return this.operatorHero().detail;
-  }
-
-  private resolveOperatorHero(): {
-    focused: boolean;
-    eyebrow: string;
-    title: string;
-    detail: string;
-  } {
-    if (this.isHomeView) {
-      return {
-        focused: true,
-        eyebrow: "Assessment delivery",
-        title: "Run, Monitor, And Manage Assessments.",
-        detail:
-          "Choose a participant, system-check, or protected operator entry point. The application keeps each workflow focused while sharing one production runtime."
-      };
-    }
-    if (this.isSignedOutOpsView) {
-      return {
-        focused: true,
-        eyebrow: "Operator access",
-        title: "Sign In To Continue.",
-        detail:
-          "Administrative and monitoring tools stay private until an authorized operator session has been established."
-      };
-    }
-    if (this.app.isMonitorOnlySession) {
-      return {
-        focused: false,
-        eyebrow: this.app.operatorAccessLabel,
-        title: "Monitor The Active Test Session.",
-        detail:
-          "This console is limited to the assigned monitor scope and exposes only live runs and permitted monitor controls."
-      };
-    }
-    if (this.app.isReadOnlyAdminSession) {
-      return {
-        focused: false,
-        eyebrow: this.app.operatorAccessLabel,
-        title: "Inspect The Workspace Without Changing It.",
-        detail:
-          "This workspace administrator session can inspect operational data and exports. Changes require an RW role assignment."
-      };
-    }
-    return {
-      focused: false,
-      eyebrow: "Operator workspace",
-      title: "Operate The Assessment Workspace.",
-      detail:
-        "Manage workspace content, participant delivery, monitoring, results, and operational diagnostics from the protected Angular console."
-    };
-  }
-
-  get isParticipantHeaderHidden(): boolean {
-    return (
-      this.activeRouteView === "participant" &&
-      this.participantShell.headerHidden()
-    );
-  }
-
-  get participantPageTitle(): string {
-    if (this.isOriginalAdminLogin) return "Anmelden";
-    if (this.interfaceMode.mode() === "original" && this.activeRouteView === "participant") {
-      if (!this.app.runtime.participantSessionId) return "Anmelden";
-      if (!this.app.runtime.testRunId) return "Übersicht";
-      return this.participantShell.headerTitle();
-    }
-    if (this.isAttachmentCaptureView) return "Capture Attachment";
-    if (this.isPublicInfoView) return this.publicInfoTitle;
-    return this.activeRouteView === "system-check" ? (this.interfaceMode.mode() === "original" ? "Systemcheck" : "System Check") : "Participant Test";
-  }
-
-  leaveParticipantSession(): void {
-    if (this.isOriginalAdminLogin) {
-      void this.router.navigateByUrl("/participant");
-      return;
-    }
-    if (this.activeRouteView === "system-check") {
-      void this.router.navigateByUrl("/home");
-      return;
-    }
-    // The shared controller updates the header only after the guarded leave
-    // succeeds. Cancelling must preserve an authored hidden-header layout.
-    globalThis.dispatchEvent(new CustomEvent("participant-leave-session"));
-  }
-
-  openErrorReport(): void {
-    this.bugReports.openForMessage(
-      this.app.errorMessage() ?? "Unknown application error",
-      this.app.ops.buildRef
-    );
-  }
-
-  get isAttachmentCaptureView(): boolean {
-    return this.router.url.split("?", 1)[0] === "/attachment-capture";
-  }
-
-  get isPublicInfoView(): boolean {
-    return ["/legal-notice", "/privacy", "/accessibility"].includes(
-      this.router.url.split("?", 1)[0] ?? ""
-    );
-  }
-
-  get publicInfoTitle(): string {
-    const path = this.router.url.split("?", 1)[0];
-    return path === "/privacy"
-      ? "Privacy"
-      : path === "/accessibility"
-        ? "Accessibility"
-        : "Legal Notice";
-  }
-
-  async ngOnInit(): Promise<void> {
-    window.addEventListener("online", this.onlineListener);
-    window.addEventListener("offline", this.offlineListener);
+  ngOnInit(): void {
+    window.addEventListener("online", this.updateOnlineStatus);
+    window.addEventListener("offline", this.updateOnlineStatus);
     void this.applicationSettings.load().catch(() => undefined);
-    const legacyParticipantLogin = this.getLegacyParticipantLoginFromHash();
-    if (legacyParticipantLogin) {
-      this.app.init("participant");
-      await this.router.navigate(["/participant"], {
-        queryParams: {
-          tenantKey: "",
-          workspaceKey: "",
-          loginKey: legacyParticipantLogin,
-          legacyShortLink: "true"
-        },
-        replaceUrl: true
-      });
-      return;
-    }
-    const initialView = this.getInitialViewFromLocation();
-    // Router.url can still be '/' during an auxiliary route's initial guard.
-    // Only the actual entry path should trigger the default home navigation.
-    const isApplicationRoot = /^\/(?:app\/?)?$/.test(window.location.pathname);
-    this.app.init(initialView ?? (isApplicationRoot ? "home" : null));
-    if (!initialView && isApplicationRoot) {
-      await this.router.navigateByUrl("/home", {
-        replaceUrl: true
-      });
-    }
+    this.app.init();
   }
 
   ngOnDestroy(): void {
-    window.removeEventListener("online", this.onlineListener);
-    window.removeEventListener("offline", this.offlineListener);
+    this.destroyed = true;
+    this.ownPasswordDialog?.close();
+    window.removeEventListener("online", this.updateOnlineStatus);
+    window.removeEventListener("offline", this.updateOnlineStatus);
     this.routerEventsSubscription.unsubscribe();
   }
 
@@ -330,7 +156,7 @@ export class AppComponent implements OnInit, OnDestroy {
     if (!this.canSubmitRequiredAdminPassword) {
       this.requiredAdminPasswordError =
         this.describeAdminPasswordViolation(this.requiredAdminPassword) ??
-        "The password confirmation does not match.";
+        "Die Kennwörter stimmen nicht überein.";
       return;
     }
     this.requiredAdminPasswordError = "";
@@ -341,7 +167,7 @@ export class AppComponent implements OnInit, OnDestroy {
       this.changeDetector.detectChanges();
     } catch {
       this.requiredAdminPasswordError =
-        "The password could not be changed. Check the connection and try again.";
+        "Das Kennwort konnte nicht geändert werden. Prüfen Sie die Verbindung und versuchen Sie es erneut.";
       this.changeDetector.detectChanges();
     }
   }
@@ -370,122 +196,41 @@ export class AppComponent implements OnInit, OnDestroy {
     }
   }
 
-  async signOutAdmin(): Promise<void> {
-    try {
-      await this.app.signOutAdmin();
-    } finally {
-      this.ownAdminPasswordDialogOpen = false;
-      this.clearOwnAdminPasswordDialog();
-      this.changeDetector.detectChanges();
-      await this.router.navigateByUrl("/ops", { replaceUrl: true });
-    }
-  }
-
-  get canSubmitOwnAdminPassword(): boolean {
-    return (
-      this.currentAdminPassword.length > 0 &&
-      this.currentAdminPassword.length <= this.adminPasswordMaximumLength &&
-      this.app.getAdminPasswordViolation(this.ownAdminPassword) === null &&
-      this.ownAdminPassword === this.ownAdminPasswordConfirmation &&
-      this.app.activeRequestLabel() === null
-    );
-  }
-
-  openOwnAdminPasswordDialog(): void {
-    this.clearOwnAdminPasswordDialog();
+  async openOwnAdminPasswordDialog(): Promise<void> {
+    if (this.ownAdminPasswordDialogOpen || !this.app.hasAdminSession || this.app.requiresAdminPasswordChange) return;
+    const token = this.app.ops.adminSessionToken;
+    const owner = this.adminSessionOwnerGeneration();
+    const current = () => !this.destroyed && owner === this.adminSessionOwnerGeneration() && token === this.app.ops.adminSessionToken;
+    this.ownAdminPasswordError = "";
     this.ownAdminPasswordDialogOpen = true;
-  }
-
-  closeOwnAdminPasswordDialog(): void {
-    if (this.app.activeRequestLabel() !== null) {
-      return;
-    }
-    this.ownAdminPasswordDialogOpen = false;
-    this.clearOwnAdminPasswordDialog();
-  }
-
-  updateCurrentAdminPassword(event: Event): void {
-    this.currentAdminPassword = (event.target as HTMLInputElement).value;
-    this.ownAdminPasswordError = "";
-  }
-
-  updateOwnAdminPassword(event: Event): void {
-    this.ownAdminPassword = (event.target as HTMLInputElement).value;
-    this.ownAdminPasswordError = "";
-  }
-
-  updateOwnAdminPasswordConfirmation(event: Event): void {
-    this.ownAdminPasswordConfirmation = (event.target as HTMLInputElement).value;
-    this.ownAdminPasswordError = "";
-  }
-
-  async submitOwnAdminPassword(): Promise<void> {
-    if (!this.canSubmitOwnAdminPassword) {
-      this.ownAdminPasswordError =
-        this.currentAdminPassword.length === 0
-          ? "Enter the current password."
-          : this.currentAdminPassword.length > this.adminPasswordMaximumLength
-            ? "The current password is invalid."
-            : this.describeAdminPasswordViolation(this.ownAdminPassword) ??
-              "The password confirmation does not match.";
-      return;
-    }
-    this.ownAdminPasswordError = "";
     try {
-      await this.app.changeOwnAdminPassword(
-        this.currentAdminPassword,
-        this.ownAdminPassword
-      );
-      this.ownAdminPasswordDialogOpen = false;
-      this.clearOwnAdminPasswordDialog();
+      const { OriginalRequiredPasswordDialogComponent } = await import('./original-required-password-flow.component');
+      if (!current()) return;
+      this.ownPasswordDialog = this.dialogs.open(OriginalRequiredPasswordDialogComponent, {
+        panelClass: 'original-required-password-dialog', width: '600px', data: this.app.operatorAccountUsername
+      });
+      const password = await firstValueFrom(this.ownPasswordDialog.afterClosed());
+      if (password && current()) await this.app.changeOwnAdminPassword(password.oldPassword, password.p);
     } catch {
-      this.ownAdminPasswordError =
-        "The password could not be changed. Check the current password and try again.";
+      if (current()) this.ownAdminPasswordError = 'Das Kennwort konnte nicht geändert werden. Prüfen Sie das aktuelle Kennwort und versuchen Sie es erneut.';
     } finally {
-      this.changeDetector.detectChanges();
+      this.ownPasswordDialog = undefined;
+      this.ownAdminPasswordDialogOpen = false;
+      if (!this.destroyed) this.changeDetector.markForCheck();
     }
-  }
-
-  private clearOwnAdminPasswordDialog(): void {
-    this.currentAdminPassword = "";
-    this.ownAdminPassword = "";
-    this.ownAdminPasswordConfirmation = "";
-    this.ownAdminPasswordError = "";
   }
 
   private describeAdminPasswordViolation(password: string): string | null {
     const violation = this.app.getAdminPasswordViolation(password);
     if (violation === "minimum_length") {
-      return `The new password must contain at least ${this.adminPasswordMinimumLength} characters.`;
+      return `Das neue Kennwort muss mindestens ${this.adminPasswordMinimumLength} Zeichen enthalten.`;
     }
     if (violation === "maximum_length") {
-      return `The new password must contain no more than ${this.adminPasswordMaximumLength} characters.`;
+      return `Das neue Kennwort darf höchstens ${this.adminPasswordMaximumLength} Zeichen enthalten.`;
     }
     if (violation === "pattern") {
-      return `The new password must match the configured pattern ${this.adminPasswordPattern}.`;
+      return `Das neue Kennwort muss dem Muster ${this.adminPasswordPattern} entsprechen.`;
     }
     return null;
-  }
-
-  private getInitialViewFromLocation(): AppView | null {
-    const routeSegment = window.location.pathname
-      .replace(/^\/app\/?/, "")
-      .split("/")
-      .at(0);
-    return routeViews.find(view => view === routeSegment) ?? null;
-  }
-
-  private getLegacyParticipantLoginFromHash(): string | null {
-    const match = /^#\/([^/?#]+)\/?$/.exec(window.location.hash);
-    if (!match?.[1]) {
-      return null;
-    }
-
-    try {
-      const loginKey = decodeURIComponent(match[1]).trim();
-      return loginKey && !loginKey.includes("/") ? loginKey : null;
-    } catch {
-      return null;
-    }
   }
 }

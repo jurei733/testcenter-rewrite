@@ -1,3 +1,4 @@
+import {ToastContainerComponent} from '../../../shared/components/toast/toast-container.component';
 import {AsyncPipe,NgIf} from '@angular/common';
 import {RouterOutlet} from '@angular/router';
 import {MatButton,MatIconButton} from '@angular/material/button';
@@ -16,7 +17,7 @@ import {NativeTerminalCompletionService} from '../../../native-terminal-completi
 import {NativeHttpClient} from '../../../native-http-client';
 import { ActivatedRoute } from '@angular/router';
 import {
-  Component, HostListener, Inject, type OnDestroy, type OnInit, ViewChild
+  Component, Inject, type OnDestroy, type OnInit, type TemplateRef, ViewChild
 , inject } from '@angular/core';
 import { combineLatest, Observable, Subscription } from 'rxjs';
 import {
@@ -47,7 +48,7 @@ import { MessageService } from '../../../shared/services/message.service';
   templateUrl: './test-controller.component.html',
   styleUrls: ['./test-controller.component.css'],
   standalone: true,
-  imports:[AsyncPipe,NgIf,RouterOutlet,NativeRunOutletDirective,MatButton,MatIconButton,MatMenu,MatMenuTrigger,MatTooltip,MatSidenav,MatSidenavContainer,MatSidenavContent,NativeMonitorIconComponent,UnitMenuComponent,NavigationComponent,DebugPaneComponent,LoadingProgressComponent,ReviewPanelComponent]
+  imports:[ToastContainerComponent,AsyncPipe,NgIf,RouterOutlet,NativeRunOutletDirective,MatButton,MatIconButton,MatMenu,MatMenuTrigger,MatTooltip,MatSidenav,MatSidenavContainer,MatSidenavContent,NativeMonitorIconComponent,UnitMenuComponent,NavigationComponent,DebugPaneComponent,LoadingProgressComponent,ReviewPanelComponent]
 })
 export class TestControllerComponent implements OnInit, OnDestroy {
   private readonly nativeHttp=inject(NativeHttpClient);
@@ -55,6 +56,8 @@ export class TestControllerComponent implements OnInit, OnDestroy {
   private readonly ownedTestId=inject(NATIVE_RUN_TEST_ID);
   private initializationTimer:ReturnType<typeof setTimeout>|undefined;
   @ViewChild(ReviewPanelComponent) reviewComponent?: ReviewPanelComponent;
+  @ViewChild('fullscreenPrompt', { static: true }) private fullscreenPrompt!: TemplateRef<unknown>;
+  protected readonly fullscreenPromptText$ = this.cts.getCustomText$('booklet_requestFullscreen');
 
   private subscriptions: { [key: string]: Subscription | null } = {
     errorReporting: null,
@@ -114,7 +117,10 @@ export class TestControllerComponent implements OnInit, OnDestroy {
     map(([state, unitContentReady]) => state === 'LOADING' || (state === 'RUNNING' && !unitContentReady))
   );
 
+  private unregisterConnectionLoss?: () => void;
+
   ngOnInit(): void {
+    this.unregisterConnectionLoss = this.nativeHttp.onConnectionLoss(this.canReportConnectionLoss);
     this.initializationTimer=setTimeout(() => {
       if(!this.nativeHttp.isCurrent)return;
       this.mainDataService.clearErrorBuffer();
@@ -137,8 +143,8 @@ export class TestControllerComponent implements OnInit, OnDestroy {
         )
         .subscribe((command: Command) => {
           const completion=command.keyword.toLowerCase()==='terminate'?
-            this.terminalCompletions.begin(this.ownedTestId,CommandService.commandToString(command)):undefined;
-          this.handleCommand(command.keyword, command.arguments)
+            this.terminalCompletions.begin(this.ownedTestId,CommandService.commandToString(command),this.nativeHttp.retainTestJournal()):undefined;
+          this.handleCommand(command.keyword, command.arguments,typeof command.id==='string'?command.id:undefined)
             .then(() => {
               if(completion)return completion.complete();
               this.bs.addTestLog(this.tcs.testId, [{
@@ -175,7 +181,7 @@ export class TestControllerComponent implements OnInit, OnDestroy {
           this.startAppFocusLogging();
           this.startConnectionStatusLogging();
           if (this.tcs.booklet?.config.ask_for_fullscreen !== 'OFF') {
-            await this.requestFullScreen();
+            this.requestFullScreen();
           }
         });
 
@@ -286,7 +292,7 @@ export class TestControllerComponent implements OnInit, OnDestroy {
       });
   }
 
-  handleCommand(commandName: string, params: string[]): Promise<boolean> {
+  handleCommand(commandName: string, params: string[], commandId?: string): Promise<boolean> {
     switch (commandName.toLowerCase()) {
       case 'debug':
         return this.toggleDebugPane(params);
@@ -295,38 +301,13 @@ export class TestControllerComponent implements OnInit, OnDestroy {
       case 'resume':
         return this.tcs.resume();
       case 'terminate':
-        return this.tcs.terminateTest('BOOKLETLOCKEDbyOPERATOR', true, params.indexOf('lock') > -1);
+        return this.tcs.terminateTest('BOOKLETLOCKEDbyOPERATOR', true, params.indexOf('lock') > -1,
+          this.messageService.terminalRuntimeError());
       case 'goto':
-        return this.goto(params);
+        return this.tcs.executeGotoCommand(params,commandId);
       default:
         return Promise.reject();
     }
-  }
-
-  private goto(params: string[]): Promise<boolean> {
-    this.tcs.state$.next('RUNNING');
-    // eslint-disable-next-line no-case-declarations
-    let gotoTarget: string = '';
-    if ((params.length > 1) && (params[0] === 'id')) {
-      gotoTarget = (this.tcs.unitAliasMap[params[1]]).toString(10);
-    } else if (params.length === 1) {
-      gotoTarget = params[0];
-    }
-    if (gotoTarget && gotoTarget !== '0') {
-      const targetUnit = this.tcs.units[parseInt(gotoTarget, 10)];
-      if (targetUnit) {
-        if (targetUnit.parent.timerId !== this.tcs.currentUnit?.parent.timerId) {
-          this.tcs.cancelTimer();
-          // parse the last word as integer
-          this.tcs.restoreTime(targetUnit.parent, parseInt(params[2].trim().split(' ').pop()!, 10));
-        }
-        this.tcs.updateSingleLock(targetUnit.parent, 'afterLeave', false);
-        targetUnit.lockedAfterLeaving = false;
-        this.tcs.clearCodeLock(targetUnit.parent.id);
-      }
-      return this.tcs.setUnitNavigationRequest(gotoTarget, true);
-    }
-    return Promise.reject();
   }
 
   private toggleDebugPane(params: string[]): Promise<boolean> {
@@ -340,7 +321,6 @@ export class TestControllerComponent implements OnInit, OnDestroy {
   }
 
   private async handleTimer(timer: TimerData): Promise<boolean> {
-    const minute = timer.timeLeftSeconds / 60;
     switch (timer.type) {
       case MaxTimerEvent.STARTED:
         if (this.tcs.shouldShowConfirmationUI()) {
@@ -365,8 +345,9 @@ export class TestControllerComponent implements OnInit, OnDestroy {
         this.tcs.addToTestStateBuffer('TESTLETS_TIMELEFT', JSON.stringify(this.tcs.timers));
         this.timerValue = null;
         if (this.tcs.testMode.forceTimeRestrictions) {
-          if (this.tcs.currentUnit) {
-            this.tcs.updateSingleLock(this.tcs.currentUnit.parent, 'time', true);
+          const timedTestlet = this.tcs.testlets[timer.id];
+          if (timedTestlet) {
+            this.tcs.updateSingleLock(timedTestlet, 'time', true);
           }
           return this.tcs.setUnitNavigationRequest(
             UnitNavigationTarget.NEXT ?? UnitNavigationTarget.END,
@@ -385,34 +366,40 @@ export class TestControllerComponent implements OnInit, OnDestroy {
         // attention: TODO store timer as well in localStorage to prevent F5-cheating
         this.tcs.addToTestStateBuffer('TESTLETS_TIMELEFT', JSON.stringify(this.tcs.timers));
         this.timerValue = null;
-        if (this.tcs.testMode.forceTimeRestrictions && this.tcs.currentUnit) {
-          this.tcs.updateSingleLock(this.tcs.currentUnit.parent, 'time', true);
+        if (this.tcs.testMode.forceTimeRestrictions) {
+          const timedTestlet = this.tcs.testlets[timer.id];
+          if (timedTestlet) {
+            this.tcs.updateSingleLock(timedTestlet, 'time', true);
+          }
         }
         return true;
       case MaxTimerEvent.INTERRUPTED:
         this.timerValue = null;
         return true;
-      case MaxTimerEvent.STEP:
+      case MaxTimerEvent.STEP: {
         this.timerValue = timer;
         this.tcs.timers[timer.id] = timer.timeLeftSeconds / 60;
         if ((timer.timeLeftSeconds % 15) === 0) {
           // attention: TODO store timer as well in localStorage to prevent F5-cheating
           this.tcs.addToTestStateBuffer('TESTLETS_TIMELEFT', JSON.stringify(this.tcs.timers));
         }
-        if (this.tcs.timerWarningPoints.includes(minute) && this.tcs.shouldShowConfirmationUI()) {
-          const text = this.cts.getCustomText('booklet_msgSoonTimeOver').replace('%s', minute.toString(10));
+        const displayedMinutes = timer.displayedSeconds / 60;
+        if (this.tcs.timerWarningPoints.includes(displayedMinutes) && this.tcs.shouldShowConfirmationUI()) {
+          const text = this.cts.getCustomText('booklet_msgSoonTimeOver').replace('%s', displayedMinutes.toString(10));
           this.snackBar.open(text, '', {
             duration: 5000,
             panelClass: ['snackbar-timerWarning']
           });
         }
         return true;
+      }
       default:
         return true;
     }
   }
 
   ngOnDestroy(): void {
+    this.unregisterConnectionLoss?.();
     if(this.initializationTimer!==undefined)clearTimeout(this.initializationTimer);
     Object.keys(this.subscriptions)
       .filter(subscriptionKey => this.subscriptions[subscriptionKey])
@@ -421,60 +408,82 @@ export class TestControllerComponent implements OnInit, OnDestroy {
         this.subscriptions[subscriptionKey] = null;
       });
     if (this.mainDataService.isFullScreen) {
-      document.exitFullscreen();
+      void this.exitFullScreen();
     }
     this.headerService.isHeaderHidden = false;
   }
 
-  @HostListener('window:unload', ['$event'])
-  unloadHandler(_event?: Event): void {
-    if (!this.tcs.testMode.saveResponses) {
+  private readonly canReportConnectionLoss = (): boolean =>
+    this.nativeHttp.isCurrent && this.tcs.testId === this.ownedTestId &&
+    this.tcs.testMode.saveResponses && this.cmd.connectionStatus$.getValue() !== 'ws-online';
+
+  private async enterFullScreen(): Promise<string | undefined> {
+    if (!this.nativeHttp.isCurrent || this.mainDataService.isFullScreen) {
       return;
     }
-    if (this.cmd.connectionStatus$.getValue() !== 'ws-online') {
-      this.bs.notifyDyingTest(this.tcs.testId);
+    const root = document.documentElement as HTMLElement & {
+      webkitRequestFullscreen?: () => Promise<void> | void;
+    };
+    const request = typeof root?.requestFullscreen === 'function' ? root.requestFullscreen : root?.webkitRequestFullscreen;
+    if (typeof request !== 'function') {
+      return 'Vollbild ist in diesem Browser nicht verfügbar. Du kannst im aktuellen Fenster weiterarbeiten.';
+    }
+    try {
+      await request.call(root);
+    } catch {
+      return 'Vollbild konnte nicht gestartet werden. Du kannst im aktuellen Fenster weiterarbeiten.';
     }
   }
 
-  async setFullScreen(): Promise<void> {
-    if (this.mainDataService.isFullScreen) {
-      return;
+  private async exitFullScreen(): Promise<boolean> {
+    const fullscreenDocument = document as Document & { webkitExitFullscreen?: () => Promise<void> | void };
+    const exit = document.fullscreenElement && typeof document.exitFullscreen === 'function' ?
+      document.exitFullscreen : fullscreenDocument.webkitExitFullscreen;
+    if (typeof exit !== 'function') {
+      return false;
     }
-    const rootElem = document.documentElement;
-    if (!rootElem) {
-      return;
+    try {
+      await exit.call(document);
+      return true;
+    } catch {
+      return false;
     }
-    if ('requestFullscreen' in rootElem) {
-      await rootElem.requestFullscreen();
-      return;
-    }
-    if ('webkitRequestFullscreen' in rootElem) { // iOS
-      // eslint-disable-next-line @typescript-eslint/ban-ts-comment
-      // @ts-ignore
-      await rootElem.webkitRequestFullscreen();
-    }
+  }
+
+  private async showFullScreenFeedback(attempt: Promise<string | undefined>): Promise<void> {
+    const message = await attempt;
+    if (message) this.messageService.showSnackbar(message);
   }
 
   async toggleFullScreen(): Promise<void> {
-    if (this.mainDataService.isFullScreen) {
-      await document.exitFullscreen();
-    } else {
-      await this.setFullScreen();
+    if (!this.nativeHttp.isCurrent) return;
+    if (!this.mainDataService.isFullScreen) {
+      await this.showFullScreenFeedback(this.enterFullScreen());
+    } else if (!await this.exitFullScreen()) {
+      this.messageService.showSnackbar('Vollbild konnte nicht beendet werden. Verwende dafür die Vollbildsteuerung des Browsers.');
     }
   }
 
-  async requestFullScreen(): Promise<void> {
-    if (this.mainDataService.isFullScreen) {
+  private requestFullScreen(): void {
+    if (!this.nativeHttp.isCurrent || this.mainDataService.isFullScreen) {
       return;
     }
 
+    const channel = this.apiService.channel;
+    const lease = channel.ownedLease();
+    let attempt: Promise<string | undefined> | undefined;
     this.messageService.showConfirmDialog({
       title: 'Vollbild',
-      content: this.cts.getCustomText('booklet_requestFullscreen'),
+      contentTemplate: this.fullscreenPrompt,
       confirmText: 'Ja',
-      cancelText: 'Nein'
-    }).subscribe(async (confirmed: boolean) => {
-      if (confirmed) await this.setFullScreen();
+      cancelText: 'Nein',
+      onConfirm: () => {
+        // The browser call needs the activation from the confirm button.
+        if (!lease || channel.isCurrent(lease)) attempt ??= this.enterFullScreen();
+      }
+    }).subscribe((confirmed: boolean) => {
+      // Announce the failure after the dialog releases the background live region.
+      if (confirmed && attempt) void this.showFullScreenFeedback(attempt);
     });
   }
 

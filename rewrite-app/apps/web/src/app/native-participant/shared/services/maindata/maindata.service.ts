@@ -20,15 +20,39 @@ export class MainDataService implements OnDestroy {
   catch(error){if(this.http.isCurrent&&!scope.aborted)this.appError=error instanceof AppError?error:new AppError({type:'backend',label:'Systemstatus nicht verfügbar',description:String(error)});}
  }
  readonly appConfig={fileServiceUri:'',veronaPlayerApiVersionMin:2,veronaPlayerApiVersionMax:6,iqbStandardResponseTypeMin:1,iqbStandardResponseTypeMax:5};
- private focus=()=>this.appWindowHasFocus$.next(true);private blur=()=>this.appWindowHasFocus$.next(false);
- constructor(){window.addEventListener('focus',this.focus);window.addEventListener('blur',this.blur);if(this.ownerScope.aborted)this.retire();else this.ownerScope.addEventListener('abort',this.retire,{once:true});}
+ // Switching focus to the Verona iframe can blur the window while the document remains focused.
+ // A tab can also change visibility without notifying the parent window, for example while the Player owns focus.
+ private readonly updateFocus = (event: Event) => this.appWindowHasFocus$.next(
+  event.type === 'visibilitychange' ? !document.hidden : document.hasFocus()
+ );
+ constructor() {
+  window.addEventListener('focus', this.updateFocus);
+  window.addEventListener('blur', this.updateFocus);
+  document.addEventListener('visibilitychange', this.updateFocus);
+  if (this.ownerScope.aborted) this.retire();
+  else this.ownerScope.addEventListener('abort', this.retire, {once:true});
+ }
  getAuthData(){return this.http.isCurrent&&!this.ownerScope.aborted?this.session.access() as unknown as AuthData|null:null;}
- get isFullScreen(){return !!document.fullscreenElement;}
+ get isFullScreen(){
+  const fullscreenDocument=document as Document & {webkitFullscreenElement?: Element | null};
+  return !!(document.fullscreenElement||fullscreenDocument.webkitFullscreenElement);
+ }
  set appError(value:AppError|null){this.appError$.next(value);}
  get appError(){return this.appError$.value;}
  reloadPage(_clearCache=true){if(this.http.isCurrent&&!this.ownerScope.aborted)window.location.reload();}
  clearErrorBuffer(){this.appError$.next(null);}
  private retired=false;
- private retire=()=>{if(this.retired)return;this.retired=true;window.removeEventListener('focus',this.focus);window.removeEventListener('blur',this.blur);this.appError$.next(null);this.appSubTitle$.next('');this.appError$.complete();this.appWindowHasFocus$.complete();this.appSubTitle$.complete();};
+ private retire = () => {
+  if (this.retired) return;
+  this.retired = true;
+  window.removeEventListener('focus', this.updateFocus);
+  window.removeEventListener('blur', this.updateFocus);
+  document.removeEventListener('visibilitychange', this.updateFocus);
+  this.appError$.next(null);
+  this.appSubTitle$.next('');
+  this.appError$.complete();
+  this.appWindowHasFocus$.complete();
+  this.appSubTitle$.complete();
+ };
  ngOnDestroy(){this.ownerScope.removeEventListener('abort',this.retire);this.retire();}
 }

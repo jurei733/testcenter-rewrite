@@ -15,6 +15,19 @@ const baseline = JSON.parse(read("./fixtures/ci-coverage-baseline.json"));
 const actionVersions = JSON.parse(read("./fixtures/ci-action-versions.json"));
 const qualificationTiers = ['quick-extended-long','quick-extended'].map(id => workflow.jobs[id]);
 const qualificationRows = qualificationTiers.flatMap(job => job.strategy.matrix.include);
+test('Compose preflight validates the same bootstrap flags and password policy as the API',()=>{
+  const {services}=parse(read('../docker-compose.postgres.yml'));
+  const api=services['rewrite-app-api'].environment;
+  const preflight=services['rewrite-app-preflight'].environment;
+  for(const setting of [
+    'FIRST_SLICE_BOOTSTRAP_DEMO',
+    'FIRST_SLICE_ADMIN_PASSWORD_MIN_LENGTH',
+    'FIRST_SLICE_ADMIN_PASSWORD_PATTERN'
+  ]){
+    assert.notEqual(api[setting],undefined);
+    assert.equal(preflight[setting],api[setting],setting);
+  }
+});
 test('optional package/browser cache segments are bounded at every actual owner without weakening qualification',()=>{
  const users=[...Object.values(workflow.jobs).flatMap(job=>job.steps??[]),...action.runs.steps]
   .filter(step=>/^actions\/(setup-node|cache)@/.test(step.uses??''));
@@ -26,12 +39,14 @@ test('optional package/browser cache segments are bounded at every actual owner 
  }
  assert.ok(scripts['test:browser-capture:built'].split(/\s+/).includes('scripts/starter-scroll-ready.test.mjs'));
  const driver=read('./reference-original-starter-asset-viewports.mjs');
- assert.ok(driver.includes('waitForStarterScrollReadiness(page,'));
- assert.ok(driver.indexOf('imageFacts.push')<driver.indexOf('scrollReady=await waitForStarterScrollReadiness'));
- const consoleDriver=read('./smoke-participant-console-loading.mjs');
- assert.ok(consoleDriver.includes('loadingRoutes.route("**/current-state?*"'));
- assert.ok(consoleDriver.includes('"loading-release-current-view-routes",()=>loadingRoutes.drain()'));
- assert.ok(!consoleDriver.includes('loadingPage.unrouteAll('));
+ assert.ok(driver.includes('settlePairedStarterScroll(page,'));
+ assert.ok(driver.indexOf('imageFacts.push')<driver.indexOf('scrollReady=await settlePairedStarterScroll'));
+ const starterReference=read('./native-starter-reference-fixture.mjs');
+ assert.ok(starterReference.includes('return waitForStarterScrollReadiness(page, selector)'));
+ const consoleDriver=read('./smoke-native-console-ci.mjs');
+ assert.ok(consoleDriver.includes('await loadingRoutes.route(routePattern,'));
+ assert.ok(consoleDriver.includes('await loadingRoutes.drain();'));
+ assert.ok(!consoleDriver.includes('.unrouteAll('));
 });
 test('manual service feedback retains full selected suites, a fresh core build and the full security gate',()=>{
  const focused=parse(read('../../.github/workflows/rewrite-service-focus.yml'));
@@ -245,12 +260,24 @@ test('Original result export iteration retains the complete archive suite in uni
  assert.ok(scripts['test:unit:built'].split(/\s+/).includes(monitorFrontend));
  assert.ok(read('./run-postgres-integration.mjs').includes(JSON.stringify(monitorFrontend)));
  assert.ok(scripts['test:participant-auth:built'].split(/\s+/).includes(monitorFrontend));
+ const studyMembership='scripts/original-study-monitor-membership.test.mjs';
+ assert.ok(scripts['test:unit:built'].split(/\s+/).includes(studyMembership));
+ assert.ok(read('./run-postgres-integration.mjs').includes(JSON.stringify(studyMembership)));
+ assert.ok(scripts['test:participant-auth:built'].split(/\s+/).includes(studyMembership));
 
  for(const nativeReview of ['scripts/original-review.test.mjs','scripts/original-review-store.test.mjs']){
   assert.ok(scripts['test:unit:built'].split(/\s+/).includes(nativeReview));
   assert.ok(scripts['test:original-results:built'].split(/\s+/).includes(nativeReview));
   assert.ok(read('./run-postgres-integration.mjs').includes(JSON.stringify(nativeReview)));
  }
+ for(const nativeSystemCheck of ['scripts/original-syscheck-session.test.mjs', 'scripts/original-system-check.test.mjs','scripts/original-system-check-directory.test.mjs', 'scripts/original-system-check-http.test.mjs']){
+  for(const gate of ['test:unit:built','test:original-results:built','test:participant-auth:built'])assert.ok(scripts[gate].split(/\s+/).includes(nativeSystemCheck));
+  assert.ok(read('./run-postgres-integration.mjs').includes(JSON.stringify(nativeSystemCheck)));
+ }
+ assert.ok(scripts['test:unit:built'].split(/\s+/).includes('scripts/system-check-media.test.mjs'));
+ const attachmentResponse = 'scripts/original-attachment-response.test.mjs';
+ assert.ok(scripts['test:unit:built'].split(/\s+/).includes(attachmentResponse));
+ assert.ok(read('./run-postgres-integration.mjs').includes(JSON.stringify(attachmentResponse)));
  const testAdministration='scripts/original-test-administration.test.mjs';
  assert.ok(scripts['test:unit:built'].split(/\s+/).includes(testAdministration));
  assert.ok(scripts['test:original-results:built'].split(/\s+/).includes(testAdministration));
@@ -269,7 +296,7 @@ test('Original result export iteration retains the complete archive suite in uni
  assert.ok(scripts['test:unit:built'].split(/\s+/).includes(suite));
  assert.ok(read('./run-postgres-integration.mjs').includes(JSON.stringify(suite)));
  assert.equal(scripts['test:original-results'],'npm run build:core && npm run test:original-results:built');
- assert.equal(scripts['test:original-results:built'],'node --test scripts/original-workspace-report-wire.test.mjs '+suite+' scripts/original-group-results.test.mjs scripts/original-test-administration.test.mjs scripts/original-group-deletion.test.mjs scripts/original-result-state.test.mjs scripts/participant-response-part-types.test.mjs scripts/original-participant-group.test.mjs scripts/original-login-binding.test.mjs scripts/original-test-identity.test.mjs scripts/original-person-identity.test.mjs scripts/original-person-number.test.mjs scripts/original-login-protocol.test.mjs scripts/original-session.test.mjs scripts/original-test-creation.test.mjs scripts/original-review.test.mjs scripts/original-review-store.test.mjs scripts/original-native-command-source.test.mjs scripts/original-command-codec.test.mjs scripts/original-command.test.mjs scripts/original-operational-login.test.mjs scripts/original-monitor-auth.test.mjs scripts/original-monitor-sessions.test.mjs scripts/original-monitor-frontend-support.test.mjs scripts/original-monitor-locks.test.mjs scripts/original-person-content-migration.test.mjs scripts/participant-run-creation-api.test.mjs');
+ assert.equal(scripts['test:original-results:built'],'node --test scripts/original-workspace-report-wire.test.mjs '+suite+' scripts/original-group-results.test.mjs scripts/original-test-administration.test.mjs scripts/original-group-deletion.test.mjs scripts/original-result-state.test.mjs scripts/participant-response-part-types.test.mjs scripts/original-participant-group.test.mjs scripts/original-login-binding.test.mjs scripts/original-test-identity.test.mjs scripts/original-person-identity.test.mjs scripts/original-person-number.test.mjs scripts/original-login-protocol.test.mjs scripts/original-session.test.mjs scripts/original-test-creation.test.mjs scripts/original-attachment-response.test.mjs scripts/original-review.test.mjs scripts/original-review-store.test.mjs scripts/original-native-command-source.test.mjs scripts/original-command-codec.test.mjs scripts/original-command.test.mjs scripts/original-operational-login.test.mjs scripts/original-syscheck-session.test.mjs scripts/original-system-check.test.mjs scripts/original-system-check-directory.test.mjs scripts/original-system-check-http.test.mjs scripts/original-monitor-auth.test.mjs scripts/original-monitor-sessions.test.mjs scripts/original-study-monitor-membership.test.mjs scripts/original-monitor-frontend-support.test.mjs scripts/original-monitor-locks.test.mjs scripts/original-person-content-migration.test.mjs scripts/participant-run-creation-api.test.mjs');
  assert.ok(scripts['test:unit:built'].split(/\s+/).includes('scripts/original-result-state.test.mjs'));
  assert.ok(read('./run-postgres-integration.mjs').includes(JSON.stringify('scripts/original-result-state.test.mjs')));
  assert.ok(scripts['test:unit:built'].split(/\s+/).includes('scripts/original-person-identity.test.mjs'));
@@ -417,6 +444,10 @@ test("all 29 browser scenarios run once across fast and extended shards, with co
 test("the early browser set is bounded and retains real authentication, isolation, Start restoration and Systemcheck", () => {
   assert.deepEqual(workflow.jobs.quick.strategy.matrix.include.map(item=>item.check).sort(),
     ["bug-report","native-monitor","original-login","original-login-protected","original-admin-login","proof-of-work","system-check","participant-variant","ib-player"].sort());
+  assert.deepEqual(workflow.jobs.quick.strategy.matrix.include
+    .filter(item => item.check === "ib-player")
+    .flatMap(item => expand(item.command).split("&&").map(leaf => leaf.trim())),
+    ["node ./scripts/smoke-ib-player.mjs"]);
   assert.equal(qualificationRows.length,20);
   assert.equal(workflow.jobs["quick-extended"].strategy.matrix.include.length,19);
   assert.deepEqual(workflow.jobs["quick-extended-long"].strategy.matrix.include.map(row=>row.check),["json-roster"]);
@@ -505,7 +536,15 @@ test('broad verification dispatches recorded long jobs first without changing co
     assert.ok(duration(historicalOrder, count) <= duration(recorded.previousMatrix, count) - 300);
   }
 });
-test('the early long tier preserves exact workloads and browser mode behind every technical/security prerequisite', () => {
+const normalizeFullUiBrowser = steps => steps
+  .filter(step => step.name !== 'Run full UI in the qualified visible browser')
+  .map(step => {
+    if (step.name !== 'Run ${{ matrix.check }}') return step;
+    const {if: fullUiGuard, ...defaultStep} = step;
+    assert.equal(fullUiGuard, "matrix.check != 'ui-full'");
+    return defaultStep;
+  });
+test('the early long tier preserves exact workloads behind every technical/security prerequisite', () => {
   const early = workflow.jobs['verify-long-ui'], later = workflow.jobs['verify-memory-sqlite'];
   const receipt = JSON.parse(read('./fixtures/ci-long-ui-timings.json'));
   assert.equal(receipt.status, 'completed'); assert.equal(receipt.conclusion, 'success');
@@ -533,7 +572,7 @@ test('the early long tier preserves exact workloads and browser mode behind ever
     assert.deepEqual(early[key], later[key], key + ' must preserve the prior execution context');
   const excluded = ['Retain failed console loading evidence','Retain failed console debug evidence',
     'Retain scoped native tab failure evidence','Retain failed controller timer diagnostics'];
-  assert.deepEqual(early.steps, later.steps.filter(step => !excluded.includes(step.name)));
+  assert.deepEqual(normalizeFullUiBrowser(early.steps), later.steps.filter(step => !excluded.includes(step.name)));
   assert.ok(early.strategy.matrix.include.every(item => item.playwright === true));
   for (const check of ['ui-participant-console','ui-console-debug','ui-participant-native-routes','ui-controller-timer'])
     assert.ok(later.strategy.matrix.include.some(item => item.check === check),
@@ -592,7 +631,13 @@ test('global early eligibility uses the complete accepted 60-row observation wit
  assert.ok(unchanged.jobs['native-login-visual']);delete unchanged.jobs['native-login-visual'];
  assert.deepEqual(unchanged.jobs.quick.strategy.matrix.include.filter(row=>row.check==='native-monitor'),[{check:'native-monitor',group:'entry',command:'npm run smoke:ui:native-monitor:built'}]);
  unchanged.jobs.quick.strategy.matrix.include=unchanged.jobs.quick.strategy.matrix.include.filter(row=>row.check!=='native-monitor');
+ const nativeProof=unchanged.jobs.quick.strategy.matrix.include.find(row=>row.check==='proof-of-work');
+ assert.deepEqual(nativeProof,{check:'proof-of-work',group:'entry',command:'npm run smoke:ui:original-session:built'});
+ assert.deepEqual(unchanged.jobs.quick.strategy.matrix.include.find(row=>row.check==='original-admin-login'),
+  {check:'original-admin-login',group:'entry',command:'npm run smoke:ui:original-admin-login:built'});
+ nativeProof.command='npm run smoke:ui:proof-of-work:built && npm run smoke:ui:original-session:built';
  for(const id of['verify-long-ui','verify-memory-sqlite','quick-extended'])unchanged.jobs[id].strategy.matrix.include=[];
+ unchanged.jobs['verify-long-ui'].steps=normalizeFullUiBrowser(unchanged.jobs['verify-long-ui'].steps);
  unchanged.jobs.acceptance.needs=unchanged.jobs.acceptance.needs.filter(id=>!['quick-extended-long','native-monitor-visual','native-login-visual'].includes(id));
  for(const id of ['verify-long-ui','verify-memory-sqlite']){
   const runtime=unchanged.jobs[id].steps.find(step=>step.uses==='./.github/actions/rewrite-runtime');
@@ -669,6 +714,130 @@ function extendsExplicitTestFiles(previous, current) {
   const before = files(previous), after = files(current);
   return Boolean(before && after && before.every(path => after.includes(path)));
 }
+const fullNativeBrowserCoverage = [
+  'node ./scripts/smoke-native-browser-warning.mjs',
+  'node ./scripts/smoke-native-offline-shell.mjs',
+  'node scripts/smoke-native-run-bug-report.mjs',
+  'node scripts/smoke-native-system-check.mjs',
+  'node ./scripts/smoke-native-operator-auth.mjs',
+  'node scripts/smoke-original-administration.mjs',
+  'node scripts/smoke-original-workspace-files.mjs',
+  'node scripts/smoke-original-system-check-reports.mjs',
+  'node scripts/smoke-original-workspace-results.mjs',
+  'node ./scripts/smoke-native-content.mjs',
+  'node ./scripts/smoke-native-attachment-manager.mjs',
+  'node ./scripts/smoke-native-participant-entry.mjs',
+  'UI_SMOKE_ADMIN_PROOF_OF_WORK=true node scripts/smoke-original-admin-login.mjs',
+  'node ./scripts/smoke-original-session.mjs',
+  'node ./scripts/smoke-verona-development.mjs --built',
+  'node ./scripts/smoke-participant-navigation-completeness.mjs',
+  'node --test scripts/native-background-indexeddb.test.mjs',
+  'node scripts/run-native-participant-smoke.mjs',
+  'node ./scripts/smoke-native-participant-monitor-live.mjs',
+  'node ./scripts/smoke-native-monitor-detail-review.mjs',
+];
+const nativeBrowserReplacements = new Map([
+  ['FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke.sqlite node ./scripts/smoke-ui.mjs',
+    fullNativeBrowserCoverage],
+  ['UI_SMOKE_STOP_AFTER_STEP=participant-verona-player FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-verona-player.sqlite node ./scripts/smoke-ui.mjs',
+    ['node ./scripts/smoke-verona-development.mjs --built', 'node ./scripts/smoke-participant-navigation-completeness.mjs']],
+  ["UI_SMOKE_STOP_AFTER_STEP=study-monitor-participant-detail-review-response FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-participant-detail-review.sqlite node ./scripts/smoke-ui.mjs",
+    ["node ./scripts/smoke-native-monitor-detail-review.mjs --participant-detail"]],
+  ["FIRST_SLICE_OPERATOR_AUTH_REQUIRED=true FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-auth.sqlite node ./scripts/smoke-ui.mjs",
+    ["node ./scripts/smoke-native-operator-auth.mjs"]],
+  ["UI_SMOKE_STOP_AFTER_STEP=run-detail-select-review FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-run-detail-review.sqlite node ./scripts/smoke-ui.mjs",
+    ["node ./scripts/smoke-native-monitor-detail-review.mjs --run-detail"]],
+  ["UI_SMOKE_STOP_AFTER_STEP=study-monitor-unit-detail-review-response FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-unit-detail-review.sqlite node ./scripts/smoke-ui.mjs",
+    ["node ./scripts/smoke-native-monitor-detail-review.mjs --unit-detail"]],
+  ["UI_SMOKE_STOP_AFTER_STEP=study-monitor-review-queue-review-response FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-monitor-review.sqlite node ./scripts/smoke-ui.mjs",
+    ["node ./scripts/smoke-native-monitor-detail-review.mjs --workspace-reports"]],
+  ["UI_SMOKE_STOP_AFTER_STEP=study-monitor-group-detail-review-response FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-monitor-detail-review.sqlite node ./scripts/smoke-ui.mjs",
+    ["node ./scripts/smoke-native-monitor-detail-review.mjs"]],
+  ["UI_SMOKE_STOP_AFTER_STEP=attachment-manager FIRST_SLICE_OPERATOR_AUTH_REQUIRED=true FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-attachments.sqlite node ./scripts/smoke-ui.mjs",
+    ["node ./scripts/smoke-native-attachment-manager.mjs"]],
+  ["UI_SMOKE_STOP_AFTER_STEP=workspace-delete UI_SMOKE_SKIP_OFFLINE_APP_SHELL=true FIRST_SLICE_OPERATOR_AUTH_REQUIRED=true FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-workspace-delete.sqlite node ./scripts/smoke-ui.mjs",
+    ["node ./scripts/smoke-native-workspace-delete.mjs"]],
+  ["UI_SMOKE_STOP_AFTER_STEP=generate-entry-links FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-json-roster.sqlite node ./scripts/smoke-ui.mjs",
+    ["node ./scripts/smoke-native-json-roster.mjs"]],
+  ["UI_SMOKE_STOP_AFTER_STEP=admin-workspace-access-matrix UI_SMOKE_SKIP_OFFLINE_APP_SHELL=true FIRST_SLICE_OPERATOR_AUTH_REQUIRED=true FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-admin-workspace-access.sqlite node ./scripts/smoke-ui.mjs",
+    ["node ./scripts/smoke-native-admin-workspace-access.mjs"]],
+  ["UI_SMOKE_STOP_AFTER_STEP=delete-group-results FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-delete-group-results.sqlite node ./scripts/smoke-ui.mjs",
+    ["node ./scripts/smoke-native-group-result-deletion.mjs"]],
+  ["UI_SMOKE_STOP_AFTER_STEP=open-blocking-run-in-runtime FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-activation-blocking-runtime.sqlite node ./scripts/smoke-ui.mjs",
+    ["node ./scripts/smoke-native-activation-blocking-runtime.mjs"]],
+  ["UI_SMOKE_STOP_AFTER_STEP=activation-roster-warning-cards FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-activation-roster-warnings.sqlite node ./scripts/smoke-ui.mjs",
+    ["node ./scripts/smoke-native-activation-roster.mjs"]],
+  ["UI_SMOKE_STOP_AFTER_STEP=open-run-select-sync FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-open-run-sync.sqlite node ./scripts/smoke-ui.mjs",
+    ["node ./scripts/smoke-native-open-run-sync.mjs"]],
+  ["node ./scripts/smoke-participant-monitor-live.mjs",
+    ["node ./scripts/smoke-native-participant-monitor-live.mjs"]],
+  ["UI_SMOKE_STOP_AFTER_STEP=monitor-bulk-pause-resume FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-monitor-bulk.sqlite node ./scripts/smoke-ui.mjs",
+    ["node ./scripts/smoke-native-monitor-bulk.mjs"]],
+  ["UI_SMOKE_STOP_AFTER_STEP=group-monitor-auto-next-block FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-monitor-auto-next.sqlite node ./scripts/smoke-ui.mjs",
+    ["node ./scripts/smoke-native-monitor-auto-next.mjs"]],
+  ['node ./scripts/smoke-participant-controller-timer-interruption.mjs',
+    ['node ./scripts/smoke-native-timed-lock-exit.mjs']],
+  ['node ./scripts/smoke-participant-debug.mjs',
+    ['node ./scripts/smoke-native-console-ci.mjs debug']],
+  ['node ./scripts/smoke-participant-console-loading.mjs',
+    ['node ./scripts/smoke-native-console-ci.mjs loading']],
+  ['node ./scripts/smoke-participant-console-context-compat.mjs',
+    ['node ./scripts/smoke-native-open-run-sync.mjs']],
+  ['node ./scripts/smoke-participant-native-route.mjs',
+    ['node ./scripts/run-native-background-locked-smoke.mjs']],
+  ['node ./scripts/smoke-participant-native-tabs.mjs',
+    ['node ./scripts/smoke-native-console-ci.mjs tabs']],
+  ['node ./scripts/smoke-original-review.mjs',
+    ['node ./scripts/run-native-participant-review-smoke.mjs']],
+  ["UI_SMOKE_STOP_AFTER_STEP=group-monitor-booklet-error-copy FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-monitor-booklet-errors.sqlite node ./scripts/smoke-ui.mjs",
+    ["node ./scripts/smoke-native-monitor-booklet-errors.mjs"]],
+  ["UI_SMOKE_STOP_AFTER_STEP=group-monitor-finish-all FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-monitor-finish-all.sqlite node ./scripts/smoke-ui.mjs",
+    ["node ./scripts/smoke-native-monitor-finish-all.mjs"]],
+  ["UI_SMOKE_SKIP_OFFLINE_APP_SHELL=true UI_SMOKE_SKIP_WORKSPACE_RENAME=true UI_SMOKE_STOP_AFTER_STEP=content-prompt-read-model FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-content.sqlite node ./scripts/smoke-ui.mjs",
+    ["node ./scripts/smoke-native-content.mjs"]],
+  ["UI_SMOKE_STOP_AFTER_STEP=participant-entry-review-comments FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-participant-review.sqlite node ./scripts/smoke-ui.mjs",
+    ["node ./scripts/run-native-participant-review-smoke.mjs"]],
+  ["UI_SMOKE_STOP_AFTER_STEP=participant-entry-completed-session-reentry FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-participant-entry.sqlite node ./scripts/smoke-ui.mjs",
+    ["node ./scripts/smoke-native-participant-entry.mjs"]],
+  ["FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-ib-player.sqlite UI_SMOKE_INTERFACE=rewrite node ./scripts/smoke-ib-player.mjs",
+    ["node ./scripts/smoke-ib-player.mjs"]],
+  ["FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-ib-player-original.sqlite UI_SMOKE_INTERFACE=original node ./scripts/smoke-ib-player.mjs",
+    ["node ./scripts/smoke-ib-player.mjs"]],
+  ["node ./scripts/smoke-original-participant-login.mjs",
+    ['node ./scripts/smoke-original-participant-login.mjs --unprotected']],
+  ["FIRST_SLICE_PROOF_OF_WORK_SCOPES=participant,second_code FIRST_SLICE_PROOF_OF_WORK_SECRET=owned-original-login-challenge-secret-not-production FIRST_SLICE_PROOF_OF_WORK_MAX_NUMBER=128 node scripts/smoke-original-participant-login.mjs",
+    ['node ./scripts/smoke-original-participant-login.mjs --protected']],
+  ["FIRST_SLICE_PROOF_OF_WORK_SCOPES=second_code FIRST_SLICE_PROOF_OF_WORK_SECRET=owned-original-login-challenge-secret-not-production FIRST_SLICE_PROOF_OF_WORK_MAX_NUMBER=128 node scripts/smoke-original-participant-login.mjs",
+    ['node ./scripts/smoke-original-participant-login.mjs --protected']],
+  ['UI_SMOKE_STOP_AFTER_STEP=offline-app-shell FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-offline-shell.sqlite node ./scripts/smoke-ui.mjs',
+    ['node ./scripts/smoke-native-offline-shell.mjs']],
+  ['UI_SMOKE_SKIP_OFFLINE_APP_SHELL=true UI_SMOKE_STOP_AFTER_STEP=central-bug-report FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-bug-report.sqlite node ./scripts/smoke-ui.mjs',
+    ['node scripts/smoke-native-run-bug-report.mjs']],
+  ['UI_SMOKE_STOP_AFTER_STEP=system-check-report FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-system-check.sqlite node ./scripts/smoke-ui.mjs',
+    ['node scripts/smoke-native-system-check.mjs']],
+  ["UI_SMOKE_STOP_AFTER_STEP=workspace-rename UI_SMOKE_SKIP_OFFLINE_APP_SHELL=true FIRST_SLICE_OPERATOR_AUTH_REQUIRED=true FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-workspace-rename.sqlite node ./scripts/smoke-ui.mjs",
+    ["node ./scripts/smoke-native-workspace-rename.mjs"]],
+  ["UI_SMOKE_STOP_AFTER_STEP=admin-user-bulk-delete FIRST_SLICE_OPERATOR_AUTH_REQUIRED=true FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-admin-delete.sqlite node ./scripts/smoke-ui.mjs",
+    ["node ./scripts/smoke-native-admin-bulk-delete.mjs"]],
+  ["UI_SMOKE_STOP_AFTER_STEP=filter-reviews FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-review-readiness.sqlite node ./scripts/smoke-ui.mjs",
+    ["node --test --test-name-pattern='^(local demo bootstrap seeds a directly usable app state|participant runtime uses saved roster defaults for group and booklet)$' ./apps/api/dist/apps/api/src/integration.test.js",
+      "node ./scripts/smoke-native-review-readiness.mjs"]],
+  ["UI_SMOKE_STOP_AFTER_STEP=participant-entry-second-code FIRST_SLICE_PROOF_OF_WORK_SCOPES='admin,participant,second_code' FIRST_SLICE_PROOF_OF_WORK_SECRET='ui-smoke-proof-of-work-secret-1234567890' FIRST_SLICE_PROOF_OF_WORK_MAX_NUMBER=128 FIRST_SLICE_PROOF_OF_WORK_TTL_MS=120000 FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-proof-of-work.sqlite node ./scripts/smoke-ui.mjs",
+    ['UI_SMOKE_ADMIN_PROOF_OF_WORK=true node scripts/smoke-original-admin-login.mjs', 'node ./scripts/smoke-original-session.mjs']]
+]);
+test('the full SQLite browser gate runs the native journeys on the production build', () => {
+  const job = workflow.jobs['verify-long-ui'];
+  const row = job.strategy.matrix.include.find(item => item.check === 'ui-full');
+  assert.equal(row.playwright, true);
+  assert.equal(row.command, 'npm run smoke:ui:built');
+  assert.deepEqual(expand(row.command).split(' && '), fullNativeBrowserCoverage);
+  const defaultRun = job.steps.find(step => step.name === 'Run ${{ matrix.check }}');
+  const visibleRun = job.steps.find(step => step.name === 'Run full UI in the qualified visible browser');
+  assert.equal(defaultRun.if, "matrix.check != 'ui-full'");
+  assert.equal(visibleRun.if, "matrix.check == 'ui-full'");
+  assert.deepEqual(visibleRun.env, {...defaultRun.env, CI_BROWSER_COMMAND: '${{ matrix.command }}', UI_SMOKE_HEADFUL: 'true'});
+  assert.equal(visibleRun.run, 'xvfb-run --auto-servernum bash --noprofile --norc -e -o pipefail -c "$CI_BROWSER_COMMAND"');
+});
 for (const item of [...baseline.commands, ...baseline.additional]) test(`the complete prior ${item.check} qualification is retained`, () => {
   for (const leaf of item.leaves) {
     // Removing the first build leaves an environment-only prelude in the old
@@ -681,8 +850,9 @@ for (const item of [...baseline.commands, ...baseline.additional]) test(`the com
     // Keep the immutable baseline's complete development build. Only relocate
     // its output so type checking cannot overwrite a production browser input.
     const isolatedDevelopmentBuild = leaf === 'ng build rewrite-app-web --configuration development' &&
-      leaves.includes(leaf + ' --output-path dist/typecheck-development');
-    assert.ok(leaves.includes(leaf) || retainedPrelude || attachedPrelude || expandedFiles || isolatedDevelopmentBuild, `Lost qualification: ${leaf}`);
+      leaves.includes('architect rewrite-app-web:build:development --output-path dist/typecheck-development');
+    const nativeBrowserGate = nativeBrowserReplacements.get(leaf)?.every(replacement => leaves.includes(replacement));
+    assert.ok(leaves.includes(leaf) || retainedPrelude || attachedPrelude || expandedFiles || isolatedDevelopmentBuild || nativeBrowserGate, `Lost qualification: ${leaf}`);
   }
 });
 test('local type checking emits no frontend and CI retains the full isolated development build', () => {
@@ -690,7 +860,7 @@ test('local type checking emits no frontend and CI retains the full isolated dev
   assert.equal(scripts['typecheck:web'], 'ngc -p apps/web/tsconfig.app.json --noEmit');
   const core = baseline.commands.find(item=>item.check==='typecheck').leaves[0];
   assert.equal(scripts['typecheck:core'], core);
-  assert.equal(scripts['typecheck:ci'], 'npm run typecheck:core && ng build rewrite-app-web --configuration development --output-path dist/typecheck-development');
+  assert.equal(scripts['typecheck:ci'], 'npm run typecheck:core && architect rewrite-app-web:build:development --output-path dist/typecheck-development');
   assert.ok(workflow.jobs.typecheck.steps.some(step=>step.run==='npm run typecheck:ci'));
   assert.ok(scripts['test:ci-policy'].split(/\s+/).includes('scripts/angular-typecheck.test.mjs'));
   const config=JSON.parse(read('../apps/web/tsconfig.json'));
@@ -699,7 +869,8 @@ test('local type checking emits no frontend and CI retains the full isolated dev
   const angular=JSON.parse(read('../angular.json')).projects['rewrite-app-web'].architect.build;
   assert.equal(angular.options.tsConfig,'apps/web/tsconfig.app.json');
   assert.equal(angular.defaultConfiguration,'production');
-  assert.equal(scripts['build:web'],'ng build rewrite-app-web');
+  assert.equal(angular.builder,'@angular/build:application');
+  assert.equal(scripts['build:web'],'architect rewrite-app-web:build');
   assert.ok(scripts.build.split(' && ').includes('npm run build:web'));
 });
 test("coverage may add explicit tests but cannot remove files or change test-runner flags", () => {
@@ -788,7 +959,8 @@ test("isolated console shards retain each of the eight prior checks without a lo
   const prior=baseline.commands.find(item=>item.check==="ui-participant-console").leaves;
   const actual=shards.flatMap(item=>expand(item.command).split("&&").map(value=>value.trim()));
   assert.equal(actual.length,8);assert.equal(new Set(actual).size,8);
-  assert.deepEqual([...actual].sort(),[...prior].sort());
+  const required = prior.flatMap(leaf => nativeBrowserReplacements.get(leaf) ?? [leaf]);
+  assert.deepEqual([...actual].sort(),[...required].sort());
   for(const item of shards){assert.equal(item.playwright,true);assert.ok(item.command.split("&&").length<=2);}
   assert.ok(workflow.jobs.acceptance.needs.includes("verify-memory-sqlite"));
   const timer=workflow.jobs["verify-memory-sqlite"].steps.find(step=>step.name==="Retain failed controller timer diagnostics");
@@ -845,9 +1017,9 @@ test("the full PostgreSQL UI retains failure-only navigation evidence and its ex
   assert.equal(evidence.with.path.trim(), "${{ runner.temp }}/rewrite-postgres-ui.log\n${{ runner.temp }}/rewrite-postgres-ui-failure/");
 });
 test("the required loading leaf has independent fatal phase and total deadlines", () => {
-  const source = read('./smoke-participant-console-loading.mjs');
-  assert.equal(scripts['smoke:ui:participant-console-loading:built'], 'node ./scripts/smoke-participant-console-loading.mjs');
-  assert.ok(source.includes('if (!isSupervisedSmokeChild(import.meta.url))'));
+  const source = read('./smoke-native-console-ci.mjs');
+  assert.equal(scripts['smoke:ui:participant-console-loading:built'], 'node ./scripts/smoke-native-console-ci.mjs loading');
+  assert.ok(source.includes("scenario === 'loading' && !isSupervisedSmokeChild(import.meta.url)"));
   assert.ok(source.includes('process.exitCode = await runSupervisedSmoke('));
   assert.ok(source.includes('phaseTimeoutMs: 60_000, totalTimeoutMs: 480_000'));
   assert.ok(scripts['test:ci-policy'].split(/\s+/).includes('scripts/supervised-smoke.test.mjs'));
@@ -923,16 +1095,21 @@ test("fast feedback is independent of the long matrix and full acceptance reject
   for (const id of Object.keys(workflow.jobs).filter(id => !["acceptance", "fast-feedback"].includes(id))) assert.ok(gate.needs.includes(id), id);
   assert.match(gate.steps[0].run, /result\.result !== "success"/);
 });
-test("Ops qualification is split into independent browser jobs without dropping its authenticated full flow", () => {
+test("Ops qualification keeps independent browser jobs and the scoped native authentication gate", () => {
   for (const name of ["original-xml-schema", "original-workspace-files", "deletion-confirmation", "delete-group-results", "admin-workspace-access", "admin-delete", "workspace-rename", "workspace-delete"]) {
     assert.equal(matrix.find(item => item.check === "ui-" + name)?.command, `npm run smoke:ui:${name}:built`);
   }
   assert.equal(matrix.find(item => item.check === "ui-ops").command, "npm run smoke:ui:operator-auth:built");
+  assert.equal(scripts["smoke:ui:operator-auth:built"], "node ./scripts/smoke-native-operator-auth.mjs");
+  assert.equal(scripts["smoke:ui:operator-auth:built"], scripts["smoke:ui:operator-auth:native:built"]);
+  assert.equal(scripts["smoke:ui:operator-auth"], "npm run build && npm run smoke:ui:operator-auth:built");
 });
 test('native Systemcheck reports retain their real browser journey in required workspace qualification',()=>{
  assert.equal(scripts['smoke:ui:original-workspace-files:built'],
   'node scripts/smoke-original-workspace-files.mjs && npm run smoke:ui:original-system-check-reports:built');
- assert.equal(scripts['smoke:ui:original-system-check-reports:built'],'node scripts/smoke-original-system-check-reports.mjs');
+ assert.equal(scripts['smoke:ui:original-system-check-reports:built'],'node scripts/smoke-original-system-check-reports.mjs && npm run smoke:ui:original-workspace-results:built');
+ assert.equal(scripts['smoke:ui:original-workspace-results:built'],'node scripts/smoke-original-workspace-results.mjs');
+ assert.ok(scripts['test:frontend-state'].split(/\s+/).includes('scripts/original-workspace-results-controller.test.mjs'));
  assert.ok(scripts['test:frontend-state'].split(/\s+/).includes('scripts/original-system-check-reports-controller.test.mjs'));
  assert.equal(matrix.find(item=>item.check==='ui-original-workspace-files')?.command,'npm run smoke:ui:original-workspace-files:built');
 });
@@ -1109,9 +1286,21 @@ test('native monitor keeps protected real-browser coverage and all numeric, reco
  const row=workflow.jobs.quick.strategy.matrix.include.find(row=>row.check==='native-monitor');
  assert.equal(row.command,'npm run smoke:ui:native-monitor:built');
  assert.equal(workflow.jobs.quick.env.UI_SMOKE_HEADFUL,'true');
- assert.equal(scripts['smoke:ui:native-monitor:built'],'node scripts/smoke-native-monitor.mjs');
+ assert.equal(scripts['smoke:ui:native-monitor:built'],'npm run test:native-background-browser && node scripts/smoke-native-monitor.mjs && npm run smoke:ui:native-assets:built');
+ assert.equal(scripts['smoke:ui:native-assets:built'],'node scripts/smoke-native-assets.mjs');
+ for(const file of ['original-asset-http','original-asset-scope'])assert.ok(scripts['test:unit:built'].split(/\s+/).includes('scripts/'+file+'.test.mjs'));
+ assert.ok(scripts['test:frontend-state'].split(/\s+/).includes('scripts/native-asset-context.test.mjs'));
+ assert.equal(scripts['smoke:ui:native-participant:built'],'npm run test:native-background-browser && node scripts/run-native-participant-smoke.mjs');
+ assert.equal(scripts['test:native-background-browser'],'node --test scripts/native-background-indexeddb.test.mjs');
  for(const file of ['native-monitor-wire','native-monitor-number','native-monitor-views','native-monitor-session','native-monitor-lifecycle'])assert.ok(scripts['test:frontend-state'].split(/\s+/).includes('scripts/'+file+'.test.mjs'));
- const driver=read('./smoke-native-monitor.mjs');
+ const aggregate=read('./smoke-native-monitor.mjs');
+ for(const entry of ['run-native-monitor-ui-smoke.mjs','run-native-participant-smoke.mjs','smoke-native-websocket.mjs'])assert.ok(aggregate.includes(entry));
+ assert.ok(aggregate.includes('Promise.allSettled'));
+ assert.ok(aggregate.includes('const totalTimeoutMs=780_000'));
+ assert.ok(aggregate.includes("supervision:'native-participant-supervision',totalTimeoutMs:720_000"));
+ assert.ok(aggregate.includes('phaseTimeoutMs:60000,totalTimeoutMs:suite.totalTimeoutMs??480_000'));
+ assert.ok(read('./run-native-participant-smoke.mjs').includes('phaseTimeoutMs:60000,totalTimeoutMs:720_000'));
+ const driver=read('./run-native-monitor-ui-smoke.mjs');
  for(const marker of ['real-native-protected-login-and-profile-choice','literal-int64-snapshots-real-booklet-and-profile-rendering','same-browser-workspace-switch-does-not-reuse-private-booklet-or-selection','real-empty-native-snapshot-clears-previous-rows','current-native-role-revocation-clears-monitor-and-local-bearer'])assert.ok(driver.includes(marker));
 });
 
@@ -1140,7 +1329,7 @@ test('complete native Monitor pixels are a required same-run Source and runtime 
  assert.ok(workflow.jobs.acceptance.needs.includes('native-monitor-visual'));
 });
 
-test('both native login roots require all ten exact Source states and retain immutable same-run evidence',()=>{
+test('both native login roots require exact desktop and verified narrow states and retain immutable same-run evidence',()=>{
  const job=workflow.jobs['native-login-visual'];
  assert.deepEqual(job.strategy.matrix.entry,['monitor','participant']);
  assert.deepEqual(job.strategy.matrix.scenario,['empty','name-filled','password','password-filled','password-visible','password-back','password-error','password-rate-limit','password-expired','password-scheduled','password-server-error']);
@@ -1155,7 +1344,7 @@ test('both native login roots require all ten exact Source states and retain imm
  assert.equal(download.id,'original-login-reference');assert.equal(download.with.name,'original-reference-${{ github.sha }}-${{ needs.original-reference-build.outputs.attempt }}');
  assert.equal(download.with['digest-mismatch'],'error');assert.equal(download.with['run-id'],undefined);assert.equal(download.with['github-token'],undefined);
  const controls=job.steps.find(step=>step.name==='Verify actual native paint and layout negative controls');assert.equal(controls.run,'xvfb-run --auto-servernum npm run test:browser-capture:built');
- const self=job.steps.find(step=>step.name==='Require exact Original login self-control'),pair=job.steps.find(step=>step.name==='Require eight exact complete Original-to-Rewrite login viewports');
+ const self=job.steps.find(step=>step.name==='Require exact Original login self-control'),pair=job.steps.find(step=>step.name==='Verify exact desktop and readable narrow login viewports');
  assert.equal(self.run,'timeout --signal=TERM --kill-after=15s 5m xvfb-run --auto-servernum node scripts/smoke-native-login-visual.mjs source-self-control');
  assert.equal(pair.run,'timeout --signal=TERM --kill-after=15s 5m xvfb-run --auto-servernum node scripts/smoke-native-login-visual.mjs rewrite');
  assert.ok(job.steps.indexOf(runtime)<job.steps.indexOf(controls));assert.ok(job.steps.indexOf(controls)<job.steps.indexOf(self));assert.ok(job.steps.indexOf(self)<job.steps.indexOf(pair));

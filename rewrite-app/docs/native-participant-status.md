@@ -14,6 +14,8 @@ HTTP requests retain one20s logical deadline and the Source retry delays50,500,1
 
 Accepted terminal commands capture a narrow actor-bound completion before execution. Only their original command-executed log survives view navigation, with immutable Test ID/token/grant. Actor or grant retirement cancels it, including an in-flight request or retry. The new Starter waits for accepted logs before refreshing server Session claims. Failed refresh hides stale actions and provides an explicit retry while preserving the actor. Actual native201 and SQLite inspection prove the formerly missing terminate-lock log; the refreshed card is disabled.
 
+F22 requires visible feedback when the browser lacks fullscreen support or refuses the request. The native prompt uses the confirmation click to request fullscreen, and the prompt and toolbar both announce failures through the run's nonmodal toast. The task remains usable in the current window. This improves on Original, which returns silently when the API is missing and leaves a rejected request unhandled.
+
 ## Scoped functional evidence
 
 The combined mandatory visible Chrome156.0.8078.79 run passes43 Monitor and36 participant cases within the unchanged60s phase and480s total supervisor. It retains all earlier cases and the existing native-monitor artifact path. A focused standalone participant command is also available.

@@ -5,7 +5,7 @@ import {originalParticipantGroupKeysEqual} from './original-participant-group.js
 import {assertOriginalTestState,parseOriginalTestStatePatch} from './original-test-state.js';
 
 export type OriginalUnitScope=Pick<TestRun,'testRunId'|'participantSessionId'|'tenantId'|'workspaceId'|'contentReleaseId'>;
-export type OriginalUnitInput=OriginalUnitScope&{unitName:string};
+export type OriginalUnitInput=OriginalUnitScope&{unitName:string;delivery?:import('./original-unit-delivery.js').OriginalUnitDelivery};
 export type OriginalUnitEffect={unit?:OriginalNativeUnit;logs:ParticipantTestLog[]};
 export type OriginalUnitTransform=(previous:OriginalNativeUnit|null)=>OriginalUnitEffect;
 const keys=['testRunId','participantSessionId','tenantId','workspaceId','contentReleaseId'] as const;
@@ -40,13 +40,16 @@ export function assertOriginalUnitRecord(unit:OriginalNativeUnit):void{
  for(const key of Object.keys(unit.state))if(!Object.hasOwn(unit.stateClocks,key))throw invalid();
  if(!Array.isArray(unit.parts)||unit.parts.length>10000||new Set(unit.parts.map(part=>part.id)).size!==unit.parts.length)throw invalid();
  for(const part of unit.parts){originalUnitText(part.id,50);originalUnitText(part.responseType,50);if(part.content!==null)originalUnitText(part.content);if(!Number.isSafeInteger(part.ts))throw invalid();}
- if(Buffer.byteLength(JSON.stringify(unit),'utf8')>5*1024*1024)throw invalid();
+ // Source stores independent text parts. Their accumulated size can exceed
+ // one progress request; the native HTTP reader bounds each incoming packet.
 }
 export function prepareOriginalUnitMutation(input:OriginalUnitInput,previous:OriginalNativeUnit|null,transform:OriginalUnitTransform):OriginalUnitEffect{
  assertOriginalUnitInput(input);if(previous){assertOriginalUnitRecord(previous);if(!originalUnitParentMatches(input,previous)||!originalParticipantGroupKeysEqual(previous.unitName,input.unitName))throw invalid();}
  const effect=structuredClone(transform(structuredClone(previous)));
  if(effect.unit){const unit=effect.unit;assertOriginalUnitRecord(unit);if(!originalUnitParentMatches(input,unit)||!originalParticipantGroupKeysEqual(unit.unitName,input.unitName)||previous&&(unit.unitName!==previous.unitName||unit.originalUnitId!==previous.originalUnitId))throw invalid();}
  if(!Array.isArray(effect.logs)||effect.logs.some(log=>!keys.filter(key=>key!=='contentReleaseId').every(key=>log[key]===input[key])||typeof log.unitKey!=='string'||!originalParticipantGroupKeysEqual(log.unitKey,input.unitName)))throw invalid();
+ // Source's Unit log foreign key requires a saved Unit for nonempty batches.
+ if(effect.logs.length&&!previous&&!effect.unit)throw new FirstSliceError(500,'original_unit_log_target_missing','Internal error.');
  if(new Set(effect.logs.map(log=>log.participantTestLogId)).size!==effect.logs.length)throw Error('Native Unit log identity collision.');return effect;
 }
 export function createOriginalUnitRecord(input:OriginalUnitInput,originalUnitId:string):OriginalNativeUnit{

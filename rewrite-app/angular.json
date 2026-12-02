@@ -1,5 +1,5 @@
 {
-  "$schema": "./node_modules/@angular/cli/lib/config/schema.json",
+  "$schema": "https://cdn.jsdelivr.net/npm/@angular/cli@21.2.28/lib/config/schema.json",
   "version": 1,
   "cli": {
     "packageManager": "npm"
@@ -20,6 +20,11 @@
             "index": "apps/web/src/index.html",
             "tsConfig": "apps/web/tsconfig.app.json",
             "assets": [
+              {
+                "glob": "runtime.js",
+                "input": "apps/web/src/native-save-runtime",
+                "output": "/native-save-runtime"
+              },
               {
                 "glob": "service-worker.js",
                 "input": "apps/web/src",
@@ -56,6 +61,7 @@
           },
           "configurations": {
             "production": {
+              "conditions": ["module", "production"],
               "budgets": [
                 {
                   "type": "initial",
@@ -71,6 +77,7 @@
               "outputHashing": "all"
             },
             "development": {
+              "conditions": ["module", "development"],
               "optimization": false,
               "extractLicenses": false,
               "sourceMap": true

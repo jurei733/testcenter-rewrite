@@ -1,3 +1,4 @@
+import {workspaceFileMutationRollbackSql} from './original-workspace-migration-fixture.mjs';
 import assert from 'node:assert/strict';
 import {randomUUID,createHash} from 'node:crypto';
 import {mkdtemp,rm,readFile} from 'node:fs/promises';
@@ -6,7 +7,7 @@ import {join,resolve} from 'node:path';
 import test from 'node:test';
 import {Pool} from 'pg';
 import {DatabaseSync} from 'node:sqlite';
-import {createFirstSliceServices} from '@testcenter-rewrite-app/application';
+import {createFirstSliceServices,readOriginalPhysicalTesttakers} from '@testcenter-rewrite-app/application';
 import {createInMemoryFirstSliceRepository} from '@testcenter-rewrite-app/memory-store';
 import {createFileFirstSliceStorage} from '@testcenter-rewrite-app/file-store';
 import {createSqliteFirstSliceStorage} from '@testcenter-rewrite-app/sqlite-store';
@@ -56,7 +57,7 @@ for(const kind of kinds)test(`${kind}: Source65 native monitor is an uncoded per
    const exec=async sql=>kind==='sqlite'?control.exec(sql):control.query(sql);
    const columns=async()=>kind==='sqlite'?control.prepare('PRAGMA table_info(participant_sessions)').all().map(row=>row.name):(await control.query("SELECT column_name FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='participant_sessions'")).rows.map(row=>row.column_name);
    try{
-    await exec(`DROP TABLE IF EXISTS original_admin_numbers; DROP TABLE IF EXISTS original_admin_number_counter; DROP TABLE IF EXISTS original_native_reviews; DROP TABLE IF EXISTS original_native_review_counters; DROP TABLE IF EXISTS original_person_numbers; DROP TABLE IF EXISTS original_person_number_counter; DROP INDEX IF EXISTS original_person_number_parent_scope; DROP TABLE IF EXISTS original_native_commands; DROP TABLE IF EXISTS original_native_command_counter; ALTER TABLE participant_sessions DROP COLUMN original_operational_mode; DELETE FROM schema_migrations WHERE version>=${version}`);
+    await exec(workspaceFileMutationRollbackSql + `DROP INDEX IF EXISTS original_workspace_content_type; ALTER TABLE workspaces DROP COLUMN original_content_type; DROP TABLE IF EXISTS original_application_assets; DROP TABLE IF EXISTS original_application_asset_counter; ALTER TABLE participant_roster_entries DROP COLUMN original_asset_assignment_layers_json; DROP TABLE IF EXISTS original_admin_numbers; DROP TABLE IF EXISTS original_admin_number_counter; DROP TABLE IF EXISTS original_native_reviews; DROP TABLE IF EXISTS original_native_review_counters; DROP TABLE IF EXISTS original_person_numbers; DROP TABLE IF EXISTS original_person_number_counter; DROP INDEX IF EXISTS original_person_number_parent_scope; DROP TABLE IF EXISTS original_native_commands; DROP TABLE IF EXISTS original_native_command_counter; ALTER TABLE participant_sessions DROP COLUMN original_operational_mode; DELETE FROM schema_migrations WHERE version>=${version}`);
     await exec(kind==='sqlite'?`CREATE TRIGGER owned_monitor_mode_failure BEFORE INSERT ON schema_migrations WHEN NEW.version=${version} BEGIN SELECT RAISE(ABORT,'owned monitor mode failure'); END`:`CREATE FUNCTION owned_monitor_mode_failure() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'owned monitor mode failure'; END $$; CREATE TRIGGER owned_monitor_mode_failure BEFORE INSERT ON schema_migrations FOR EACH ROW WHEN (NEW.version=${version}) EXECUTE FUNCTION owned_monitor_mode_failure()`);
     await assert.rejects(open(),/owned monitor mode failure/);assert.equal((await columns()).includes('original_operational_mode'),false);
     await exec(kind==='sqlite'?'DROP TRIGGER owned_monitor_mode_failure':'DROP TRIGGER owned_monitor_mode_failure ON schema_migrations; DROP FUNCTION owned_monitor_mode_failure()');
@@ -73,7 +74,7 @@ for(const kind of kinds)test(`${kind}: Source65 native monitor is an uncoded per
   });
   await t.test('actual physical files produce the exact measured Source65 dual AccessSet and collect coded group-member Booklets under empty code',async()=>{
    const uploadFile=(fileName,sourceDocument,mediaType='application/xml')=>services.contentIntake.uploadWorkspaceFile({...scope,fileName,sourceDocument,mediaType});
-   await uploadFile('player.html','<html><script type="application/ld+json">'+JSON.stringify({id:'owned-monitor-player',version:'1.2.3',specVersion:'6.0',metadataVersion:'2.0',type:'player',name:[{lang:'en',value:'Owned Player'}]})+'</script><main>Owned</main></html>','text/html');
+   await uploadFile('player.html','<html><script type="application/ld+json">'+JSON.stringify({$schema:'https://raw.githubusercontent.com/verona-interfaces/metadata/master/verona-module-metadata.json',id:'owned-monitor-player',version:'1.2.3',specVersion:'6.0',metadataVersion:'2.0',type:'player',name:[{lang:'en',value:'Owned Player'}]})+'</script><main>Owned</main></html>','text/html');
    await uploadFile('unit.xml',xml('Unit','<Metadata><Id>OWNED.MONITOR.UNIT</Id><Label>Owned Unit</Label></Metadata><Definition player="owned-monitor-player@1.2.3">Owned definition</Definition>'));
    await uploadFile('booklet.xml',xml('Booklet',`<Metadata><Id>ORACLE.POW.BOOK</Id><Label>${esc(source.claims.test[0].label)}</Label></Metadata><Units><Unit id="OWNED.MONITOR.UNIT" label="Owned Unit"/></Units>`));
    const access=await services.originalSession.read({token:last.token});assert.deepEqual(publicAccess(access),publicAccess(source));
@@ -165,6 +166,99 @@ for(const kind of kinds)test(`${kind}: Source65 native monitor is an uncoded per
    await repository.saveWorkspace({...scope,workspace:{...workspace,status:'archived'}});await assert.rejects(read(last.token),e=>e.statusCode===410);
    await repository.saveWorkspace({...scope,workspace});assert.equal((await read(last.token)).kind,'person');
    await repository.deleteWorkspaceAggregate({...scope,tenantId:ids[0],workspaceId:ids[1],auditEvent:{adminAuditEventId:randomUUID(),eventType:'workspace_deleted',actorAdminUserId:null,subjectAdminUserId:null,occurredAt:new Date(time).toISOString(),summary:'Owned deletion',details:{}}});await assert.rejects(read(last.token),e=>[401,410].includes(e.statusCode));
+  });
+  await t.test('physical Testtakers retain their monitors across canonical participant import and physical replacement', async () => {
+   const rosterWorkspace = await services.platform.createWorkspace({...scope, workspaceKey:'physical-rosters', displayName:'Physical rosters'});
+   const fileScope = {...scope, workspaceKey:rosterWorkspace.workspaceKey};
+   const uploadFile = (fileName, sourceDocument, mediaType = 'application/xml') =>
+    services.contentIntake.uploadWorkspaceFile({...fileScope, fileName, sourceDocument, mediaType});
+   await uploadFile('multi-roster-player.html', '<html><script type="application/ld+json">'+JSON.stringify({
+    $schema:'https://raw.githubusercontent.com/verona-interfaces/metadata/master/verona-module-metadata.json',
+    id:'multi-roster-player', version:'1.0.0', specVersion:'6.0', metadataVersion:'2.0', type:'player',
+    name:[{lang:'en',value:'Synthetic player'}]
+   })+'</script><main>Synthetic</main></html>', 'text/html');
+   await uploadFile('unit.xml',xml('Unit','<Metadata><Id>MULTI.UNIT</Id><Label>Synthetic unit</Label></Metadata><Definition player="multi-roster-player@1.0.0">Synthetic</Definition>'));
+   await uploadFile('booklet.xml',xml('Booklet','<Metadata><Id>MULTI.BOOK</Id><Label>Synthetic booklet</Label></Metadata><Units><Unit id="MULTI.UNIT" label="Unit"/></Units>'));
+   const uploadRoster = async (file, group) => {
+    const result = await uploadFile(file,xml('Testtakers',
+     '<Metadata/><Profiles><GroupMonitor><Profile id="'+group+'" label="Profile '+group+
+     '"><Filter field="personLabel" type="equal" value="synthetic" label="Filter '+group+
+     '"/></Profile></GroupMonitor></Profiles><Group id="'+group+'" label="Group '+group+
+     '"><Login name="participant-'+group+'" pw="owned-password" mode="run-hot-return"><Booklet>MULTI.BOOK</Booklet></Login>'+
+     '<Login name="monitor-'+group+'" pw="owned-password" mode="monitor-group"><Profile id="'+group+'"/></Login></Group>'
+    ));
+    assert.equal(result.importJob.status,'completed',JSON.stringify(result.importJob.diagnostics));
+   };
+   const signIn = (role, group) => services.originalSession.login({name:role+'-'+group,password:'owned-password'});
+   const starter = async group => {
+    const person = await signIn('participant',group);
+    assert.deepEqual(person.access.test,['MULTI.BOOK']);
+    assert.equal(person.claims.testGroupMonitor,undefined);
+    await assert.rejects(services.originalMonitor.sessions({token:person.token,groupKey:group}),error=>error.statusCode===403);
+    return person;
+   };
+   const monitor = async (group, otherGroup, prior) => {
+    const person = prior ?? await signIn('monitor',group);
+    const access = await services.originalSession.read({token:person.token});
+    assert.deepEqual(access.access.testGroupMonitor,[group]);
+    assert.equal(access.claims.testGroupMonitor[0].flags.profile,group);
+    const profile = await services.originalMonitor.profile({token:person.token,profileId:group});
+    assert.equal(profile.filters[0].label,'Filter '+group);
+    assert.equal(typeof await services.originalMonitor.sessions({token:person.token,groupKey:group}),'string');
+    await assert.rejects(services.originalMonitor.sessions({token:person.token,groupKey:otherGroup}),error=>error.statusCode===403);
+    await assert.rejects(services.originalMonitor.profile({token:person.token,profileId:otherGroup}),error=>error.statusCode===404);
+    return person;
+   };
+
+   await uploadRoster('alpha.xml','ALPHA');
+   const originalStarter = await starter('ALPHA');
+   const originalMonitor = await monitor('ALPHA','BETA');
+   const rosterIds = [tenant.tenantId, rosterWorkspace.workspaceId];
+   const staleRevision = readOriginalPhysicalTesttakers({
+    sourcePackages:await repository.listSourcePackagesByWorkspace(...rosterIds),
+    activityEvents:await repository.listWorkspaceActivityEventsByWorkspace(...rosterIds)
+   }).revision;
+   await uploadRoster('beta.xml','BETA');
+   assert.equal(await repository.replaceOperationalLoginMigrationCandidatesByWorkspace(
+    ...rosterIds, [], [], staleRevision
+   ),false);
+   const privateBefore = await repository.listOriginalOperationalLoginsByWorkspace(...rosterIds);
+   const candidatesBefore = await repository.listOperationalLoginMigrationCandidatesByWorkspace(...rosterIds);
+   const importCanonicalMember = () => services.workspaceAdminRead.importParticipantRoster({
+    ...fileScope, rosterText:[{loginKey:'canonical-alpha', groupKey:'ALPHA', bookletKey:'MULTI.BOOK', executionMode:'run-hot-return'}]
+   });
+   const imported = await importCanonicalMember();
+   assert.equal(imported.importedCount,1);
+   assert.deepEqual(imported.operationalLoginCandidates,[]);
+   assert.deepEqual(await repository.listOriginalOperationalLoginsByWorkspace(...rosterIds),privateBefore);
+   assert.deepEqual(await repository.listOperationalLoginMigrationCandidatesByWorkspace(...rosterIds),candidatesBefore);
+   const canonical = await services.participantRuntime.signIn({...fileScope, loginKey:'canonical-alpha'});
+   assert.equal(canonical.groupKey,'ALPHA');
+   assert.equal(canonical.originalLoginKey,undefined);
+   await services.participantRuntime.launch({participantSessionId:canonical.participantSessionId, bookletKey:'MULTI.BOOK'});
+   await assert.rejects(services.originalSession.login({name:'canonical-alpha',password:''}),error=>error.statusCode===401);
+   await monitor('ALPHA','BETA',originalMonitor);
+   const alpha = await monitor('ALPHA','BETA');
+   const sessions = JSON.parse(await services.originalMonitor.sessions({token:alpha.token,groupKey:'ALPHA'}));
+   assert.deepEqual(sessions.map(row=>row.personLabel),['participant-ALPHA']);
+   const beta = await monitor('BETA','ALPHA');
+   const betaStarter = await starter('BETA');
+
+   await uploadRoster('alpha.xml','GAMMA');
+   const candidates = await repository.listOperationalLoginMigrationCandidatesByWorkspace(...rosterIds);
+   assert.deepEqual(candidates.map(row=>row.loginKey).sort(),['monitor-BETA','monitor-GAMMA']);
+   assert.equal((await importCanonicalMember()).updatedCount,1);
+   assert.deepEqual(await repository.listOperationalLoginMigrationCandidatesByWorkspace(...rosterIds),candidates);
+   await assert.rejects(signIn('participant','ALPHA'),error=>error.statusCode===401);
+   await assert.rejects(signIn('monitor','ALPHA'),error=>error.statusCode===401);
+   for(const person of [originalStarter,alpha]){
+    await assert.rejects(services.originalSession.read({token:person.token}),error=>error.statusCode===410);
+   }
+   assert.deepEqual((await services.originalSession.read({token:betaStarter.token})).access.test,['MULTI.BOOK']);
+   await monitor('BETA','GAMMA',beta);
+   await monitor('BETA','GAMMA');
+   await starter('GAMMA');
+   await monitor('GAMMA','BETA');
   });
  }finally{await close();if(created)await pool.query(`DROP SCHEMA "${schema}" CASCADE`);await pool?.end();await rm(dir,{recursive:true,force:true});}
 });

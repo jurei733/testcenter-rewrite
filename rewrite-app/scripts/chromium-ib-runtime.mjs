@@ -19,7 +19,7 @@ export function findBoundIbPlayerTree(frameTree, playerFrameId, pageUrl) {
 // Chrome can commit an opaque srcdoc and its nested document before Playwright
 // attaches renderer listeners. Use public CDP reads, not patched test-library
 // internals, and keep all actual input on the browser's mouse/keyboard path.
-export function findAuthorizedIbRuntime(frameTree, pageUrl, participantSessionId) {
+export function findAuthorizedIbRuntime(frameTree, pageUrl, participantScope) {
   if (frameTree.frame.url === "about:blank") return null;
   assert.equal(frameTree.frame.url, "about:srcdoc", "The Player must remain srcdoc-hosted.");
   const children = (frameTree.childFrames || []).filter(
@@ -31,11 +31,19 @@ export function findAuthorizedIbRuntime(frameTree, pageUrl, participantSessionId
   assert.equal(frame.parentId, frameTree.frame.id, "The runtime must be a direct Player child.");
   const url = new URL(frame.url);
   assert.equal(url.origin, new URL(pageUrl).origin, "The runtime must use the current API origin.");
-  const prefix = `/api/v1/participant/sessions/${encodeURIComponent(participantSessionId)}/resources/.access/`;
-  assert.ok(url.pathname.startsWith(prefix), "The runtime must belong to the selected participant Session.");
   assert.ok(url.pathname.endsWith(runtimeSuffix), "The exact pinned ItemBuilder runtime is required.");
-  const capability = url.pathname.slice(prefix.length, -runtimeSuffix.length);
-  assert.ok(capability && !capability.includes("/"), "Exactly one resource capability is required.");
+  if (typeof participantScope === "string") {
+    const prefix = `/api/v1/participant/sessions/${encodeURIComponent(participantScope)}/resources/.access/`;
+    assert.ok(url.pathname.startsWith(prefix), "The runtime must belong to the selected participant Session.");
+    const capability = url.pathname.slice(prefix.length, -runtimeSuffix.length);
+    assert.ok(capability && !capability.includes("/"), "Exactly one resource capability is required.");
+  } else {
+    const { groupToken, workspaceNumber } = participantScope;
+    assert.ok(typeof groupToken === "string" && groupToken && /^[1-9]\d*$/u.test(workspaceNumber),
+      "An authenticated group and numbered workspace are required.");
+    assert.ok(url.pathname === `/file/${encodeURIComponent(groupToken)}/ws_${workspaceNumber}/Resource${runtimeSuffix}`,
+      "The runtime must belong to the selected native group and workspace.");
+  }
   assert.equal(url.search, "", "Unexpected runtime query parameters are forbidden.");
   assert.equal(url.hash, "", "Unexpected runtime fragments are forbidden.");
   return frame;
@@ -62,9 +70,10 @@ export function ibPointerPoint(host, inner, target, viewport) {
   return { x, y };
 }
 
-export async function withChromiumIbRuntime(context, page, participantSessionId, verify, timeoutMs = 60_000) {
-  assert.ok(participantSessionId, "A selected participant Session is required.");
+export async function withChromiumIbRuntime(context, page, participantScope, verify, timeoutMs = 60_000, beforeRuntime) {
+  assert.ok(participantScope, "A selected participant Session is required.");
   assert.ok(Number.isFinite(timeoutMs) && timeoutMs > 0, "A bounded runtime deadline is required.");
+  const playerSelector = typeof participantScope === "string" ? "#participantVeronaPlayerFrame" : "iframe.unitHost";
   const deadline = Date.now() + timeoutMs;
   let session;
   let element;
@@ -84,7 +93,7 @@ export async function withChromiumIbRuntime(context, page, participantSessionId,
   const send = (method, params) => bounded(() => session.send(method, params));
   try {
     await bounded(() => page.bringToFront());
-    const host = page.locator("#participantVeronaPlayerFrame");
+    const host = page.locator(playerSelector);
     await bounded(() => host.waitFor({ state: "visible", timeout: timeoutMs }));
     assert.equal(await bounded(() => host.count()), 1, "Exactly one active Player is required.");
     await bounded(() => host.scrollIntoViewIfNeeded());
@@ -115,7 +124,7 @@ export async function withChromiumIbRuntime(context, page, participantSessionId,
     await send("Runtime.enable");
     if (parentTarget) {
       const { root } = await send("DOM.getDocument", { depth: 0 });
-      const { nodeId } = await send("DOM.querySelector", { nodeId: root.nodeId, selector: "#participantVeronaPlayerFrame" });
+      const { nodeId } = await send("DOM.querySelector", { nodeId: root.nodeId, selector: playerSelector });
       assert.ok(nodeId, "The native parent DOM must contain the selected Player owner.");
       const { node } = await send("DOM.describeNode", { nodeId, depth: 0 });
       assert.equal(node.localName, "iframe", "The native Player owner must be an iframe.");
@@ -126,13 +135,31 @@ export async function withChromiumIbRuntime(context, page, participantSessionId,
       const { frameTree } = await send("Page.getFrameTree");
       return parentTarget ? findBoundIbPlayerTree(frameTree, playerFrameId, page.url()) : frameTree;
     };
+    const evaluateExecution = async (expression, selected) => {
+      assert.equal(executions.get(selected.id)?.uniqueId, selected.uniqueId,
+        "The original execution context must still exist.");
+      assert.equal(await bounded(() => element.evaluate((node, selector) => node.isConnected &&
+        document.querySelectorAll(selector).length === 1 &&
+        document.querySelector(selector) === node, playerSelector)), true,
+        "The originally selected Player element must still be connected.");
+      const result = await send("Runtime.evaluate", { uniqueContextId: selected.uniqueId,
+        returnByValue: true, expression });
+      assert.equal(result.exceptionDetails, undefined, "The native DOM read must succeed.");
+      return result.result.value;
+    };
     let runtime, execution, outerExecution;
     while (Date.now() < deadline) {
       const frameTree = await readPlayerTree();
-      runtime = findAuthorizedIbRuntime(frameTree, page.url(), participantSessionId);
+      outerExecution = [...executions.values()].find(item => item.auxData?.isDefault && item.auxData.frameId === frameTree.frame.id);
+      if (beforeRuntime && frameTree.frame.url === "about:srcdoc" && outerExecution?.uniqueId) {
+        const evaluatePlayer = expression => evaluateExecution(expression, outerExecution);
+        assert.equal(await evaluatePlayer("globalThis.origin"), "null");
+        await bounded(() => beforeRuntime(evaluatePlayer));
+        beforeRuntime = undefined;
+      }
+      runtime = findAuthorizedIbRuntime(frameTree, page.url(), participantScope);
       if (runtime) {
         execution = [...executions.values()].find(item => item.auxData?.isDefault && item.auxData.frameId === runtime.id);
-        outerExecution = [...executions.values()].find(item => item.auxData?.isDefault && item.auxData.frameId === frameTree.frame.id);
         if (execution && outerExecution) break;
       }
       await bounded(() => delay(100));
@@ -141,19 +168,10 @@ export async function withChromiumIbRuntime(context, page, participantSessionId,
       "The exact authorized runtime and both native execution contexts must load.");
     const evaluate = async (expression, selected = execution) => {
       const frameTree = await readPlayerTree();
-      const current = findAuthorizedIbRuntime(frameTree, page.url(), participantSessionId);
+      const current = findAuthorizedIbRuntime(frameTree, page.url(), participantScope);
       assert.ok(current?.id === runtime.id && current.loaderId === runtime.loaderId,
         "A stale or replaced runtime cannot receive assertions or mouse input.");
-      assert.equal(executions.get(selected.id)?.uniqueId, selected.uniqueId,
-        "The original execution context must still exist.");
-      assert.equal(await bounded(() => element.evaluate(node => node.isConnected &&
-        document.querySelectorAll("#participantVeronaPlayerFrame").length === 1 &&
-        document.querySelector("#participantVeronaPlayerFrame") === node)), true,
-        "The originally selected Player element must still be connected.");
-      const result = await send("Runtime.evaluate", { uniqueContextId: selected.uniqueId,
-        returnByValue: true, expression });
-      assert.equal(result.exceptionDetails, undefined, "The native DOM read must succeed.");
-      return result.result.value;
+      return evaluateExecution(expression, selected);
     };
     assert.equal(await evaluate("globalThis.origin"), "null");
     assert.equal(await evaluate("globalThis.origin", outerExecution), "null");
@@ -197,11 +215,12 @@ export async function withChromiumIbRuntime(context, page, participantSessionId,
         clientLeft: element.clientLeft, clientTop: element.clientTop, offsetWidth: element.offsetWidth, offsetHeight: element.offsetHeight })));
       const viewport = await bounded(() => page.evaluate(() => ({ width: innerWidth, height: innerHeight })));
       const point = ibPointerPoint(geometry, inner, target, viewport);
-      assert.equal(await bounded(() => page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.id, point)),
-        "participantVeronaPlayerFrame", "The Player must not be covered at the input point.");
+      assert.equal(await bounded(() => page.evaluate(({ x, y, selector }) =>
+        document.elementFromPoint(x, y) === document.querySelector(selector), { ...point, selector: playerSelector })),
+      true, "The Player must not be covered at the input point.");
       await bounded(() => page.mouse.click(point.x, point.y));
     };
-    return await bounded(() => verify({ evaluate, waitVisible, click,
+    return await bounded(() => verify({ evaluate, evaluatePlayer: expression => evaluate(expression, outerExecution), waitVisible, click,
       identity: Object.freeze({ frameId: runtime.id, loaderId: runtime.loaderId }),
       // Reload invalidates this driver's loader/context binding. Finish this
       // callback, then bind a new driver before checking or using the new DOM.

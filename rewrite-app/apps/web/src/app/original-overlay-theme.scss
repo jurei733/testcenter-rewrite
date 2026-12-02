@@ -3,31 +3,78 @@
 
 // CDK overlays live under body, outside the component's themed host.
 // Scope their theme explicitly; never affect a Rewrite menu or dialog.
-:root[data-interface-mode='original'] .original-participant-account-menu,
-:root[data-interface-mode='original'] .original-administration-account-menu,
-:root[data-interface-mode='original'] .original-administration-settings-overlay,
-:root[data-interface-mode='original'] .original-administration-editor-dialog,
-:root[data-interface-mode='original'] .original-participant-logout-dialog,
-:root[data-interface-mode='original'] .original-system-check-save-report-dialog,
-:root[data-interface-mode='original'] .original-system-check-saved-dialog,
-:root[data-interface-mode='original'] .original-password-confirmation-dialog,
-:root[data-interface-mode='original'] .original-player-menu,
-:root[data-interface-mode='original'] .original-native-monitor-menu,
-:root[data-interface-mode='original'] .original-native-monitor-filter-dialog,
-:root[data-interface-mode='original'] .original-native-monitor-time-dialog,
-:root[data-interface-mode='original'] .original-native-monitor-confirmation-dialog,
-:root[data-interface-mode='original'] .original-native-monitor-filter-options,
-:root[data-interface-mode='original'] .original-application-logo-tooltip,
-:root[data-interface-mode='original'] .original-native-login-error-dialog,
-:root[data-interface-mode='original'] .original-participant-error-dialog,
-:root[data-interface-mode='original'] .original-participant-confirmation-dialog {
+:root[data-interface-mode='original'] :is(
+  .original-participant-account-menu,
+  .original-native-account-menu,
+  .original-administration-settings-overlay,
+  .original-administration-editor-dialog,
+  .original-required-password-dialog,
+  .original-participant-logout-dialog,
+  .original-system-check-save-report-dialog,
+  .original-system-check-saved-dialog,
+  .original-password-confirmation-dialog,
+  .original-player-menu,
+  .original-native-monitor-menu,
+  .original-native-monitor-filter-dialog,
+  .original-native-monitor-time-dialog,
+  .original-native-monitor-confirmation-dialog,
+  .original-native-monitor-filter-options,
+  .original-application-logo-tooltip,
+  .original-admin-delete-tooltip,
+  .original-system-check-navigation-tooltip,
+  .original-native-login-error-dialog,
+  .original-participant-error-dialog,
+  .original-native-participant-snackbar,
+  .snackbar-comment-saved,
+  .original-workspace-report-snackbar,
+  .original-participant-confirmation-dialog
+) {
   @include theme.apply();
+}
+
+.cdk-overlay-pane:has(.native-review-toolbar-tooltip),
+.native-review-toolbar-tooltip {
+  pointer-events: none;
+}
+
+:root[data-interface-mode='original'] .original-native-account-menu {
+  width: 330px;
+  padding: 12px;
+  color: var(--mat-sys-on-surface);
+
+  .heading {
+    display: flex;
+    align-items: center;
+    font-size: 22px;
+
+    button {
+      margin-left: auto;
+      border-radius: 12px;
+      border: 1px solid;
+    }
+  }
+
+  button:hover { transform: none; }
+  .heading .mat-mdc-button-persistent-ripple { border-radius: inherit; }
+  dt { margin-top: 12px; font-weight: 700; }
+  dd { margin-top: 4px; margin-inline-start: 0; }
+  .logout-button {
+    margin-top: 12px;
+    border: 1px solid var(--mat-sys-outline-variant);
+  }
+}
+
+:root[data-interface-mode='original'] :is(#originalAdministrationHeader, #originalWorkspaceFileHeader, #originalOperatorStarterHeader)
+  .account-button .mat-mdc-button-persistent-ripple {
+  border-radius: inherit;
 }
 
 // Rewrite's general button hover lifts by one pixel; the pinned Material
 // dialogs do not. Keep the correction local to these Original renderers.
+:root[data-interface-mode='original'] .original-system-check-save-report-dialog button.mat-mdc-button-base:hover,
 :root[data-interface-mode='original'] .original-password-confirmation-dialog button.mat-mdc-button-base:hover,
 :root[data-interface-mode='original'] .original-administration-editor-dialog button.mat-mdc-button-base:hover,
+:root[data-interface-mode='original'] .original-required-password-dialog button.mat-mdc-button-base:hover,
 :root[data-interface-mode='original'] .original-native-monitor-filter-dialog button.mat-mdc-button-base:hover,
 :root[data-interface-mode='original'] .original-native-monitor-time-dialog button.mat-mdc-button-base:hover,
 :root[data-interface-mode='original'] .original-native-monitor-confirmation-dialog button.mat-mdc-button-base:hover,
@@ -41,6 +88,7 @@
 // these tokens; the native Rewrite confirmation renderer stays untouched.
 :root[data-interface-mode='original'] .original-participant-logout-dialog,
 :root[data-interface-mode='original'] .original-administration-editor-dialog,
+:root[data-interface-mode='original'] .original-required-password-dialog,
 :root[data-interface-mode='original'] .original-native-monitor-filter-dialog,
 :root[data-interface-mode='original'] .original-native-monitor-time-dialog,
 :root[data-interface-mode='original'] .original-native-monitor-confirmation-dialog,
@@ -113,3 +161,10 @@
 // This body-level Source dialog retains browser defaults beneath Material's own rules.
 :where(:root[data-interface-mode='original'] .original-native-login-error-dialog,
        :root[data-interface-mode='original'] .original-native-login-error-dialog *){box-sizing:content-box}
+
+// The Source code-login page uses browser content-box defaults. Material's
+// own component rules retain their higher specificity within this view.
+:where(:root[data-interface-mode='original'] app-native-code-login,
+       :root[data-interface-mode='original'] app-native-code-login *) {
+  box-sizing: content-box;
+}

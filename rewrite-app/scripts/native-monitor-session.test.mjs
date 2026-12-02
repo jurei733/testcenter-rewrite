@@ -6,8 +6,15 @@ await import('@angular/compiler');
 const path=new URL('../apps/web/src/app/native-monitor/native-session.service.ts',import.meta.url);
 let code=ts.transpileModule(await readFile(path,'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ES2022,experimentalDecorators:true}}).outputText;
 code=code.replaceAll("'@angular/core'",JSON.stringify(import.meta.resolve('@angular/core'))).replace("import('altcha-lib')",'Promise.resolve(globalThis.__nativeMonitorChallengeFixture)');
+const errorCode=ts.transpileModule(await readFile(new URL('../apps/web/src/app/native-monitor/native-http-error.ts',import.meta.url),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ES2022}}).outputText;
+const errorModuleUrl='data:text/javascript;base64,'+Buffer.from(errorCode).toString('base64');
+code=code.replaceAll("'./native-http-error'",JSON.stringify(errorModuleUrl));
+const bookmarkCode=ts.transpileModule(await readFile(new URL('../apps/web/src/app/native-participant/original-participant-bookmark.ts',import.meta.url),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ES2022}}).outputText;
+const bookmarkModuleUrl='data:text/javascript;base64,'+Buffer.from(bookmarkCode).toString('base64');
+code=code.replace("'../native-participant/original-participant-bookmark'",JSON.stringify(bookmarkModuleUrl));
 const sessionModuleUrl='data:text/javascript;base64,'+Buffer.from(code).toString('base64');
 const {NativeMonitorSessionService,NativeMonitorHttpError}=await import(sessionModuleUrl);
+const {originalStarterRole,rememberOriginalStarterRole}=await import(bookmarkModuleUrl);
 const {createEnvironmentInjector,Injector}=await import('@angular/core');
 let starterCode=ts.transpileModule(await readFile(new URL('../apps/web/src/app/native-participant/native-test-starter.service.ts',import.meta.url),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ES2022,experimentalDecorators:true}}).outputText;
 starterCode=starterCode.replaceAll("'@angular/core'",JSON.stringify(import.meta.resolve('@angular/core'))).replace("'../native-monitor/native-session.service'",JSON.stringify(sessionModuleUrl));
@@ -36,6 +43,77 @@ test('a current verification of revoked credentials retires the actor and a stal
 }));
 async function fixture(run,token){const oldFetch=globalThis.fetch,oldStorage=globalThis.localStorage,oldTabStorage=globalThis.sessionStorage,oldSecure=globalThis.isSecureContext,values=new Map(token?[[storageKey,token]]:[]),tabValues=new Map();globalThis.localStorage={getItem:key=>values.get(key)??null,setItem:(key,value)=>values.set(key,value),removeItem:key=>values.delete(key)};globalThis.sessionStorage={getItem:key=>tabValues.get(key)??null,setItem:(key,value)=>tabValues.set(key,value),removeItem:key=>tabValues.delete(key)};globalThis.isSecureContext=true;try{await run(values,tabValues);}finally{globalThis.fetch=oldFetch;globalThis.localStorage=oldStorage;globalThis.sessionStorage=oldTabStorage;globalThis.isSecureContext=oldSecure;}}
 
+test('only an acknowledged native sign-in updates the last role for the old overview',()=>fixture(async()=>{
+ rememberOriginalStarterRole('admin');
+ globalThis.fetch=async()=>response(access('saved-monitor'));
+ const session=new NativeMonitorSessionService();
+ await settle();
+ assert.equal(session.access().token,'saved-monitor');
+ assert.equal(originalStarterRole(),'admin');
+ globalThis.fetch=async()=>response('invalid login',403);
+ await assert.rejects(session.login('owned','password'));
+ assert.equal(originalStarterRole(),'admin');
+ globalThis.fetch=async()=>response(access('signed-in-monitor'));
+ await session.login('owned','password');
+ assert.equal(originalStarterRole(),'native');
+},'saved-monitor'));
+
+test('an invalid restored session reports only its error ID once and removes the credential',()=>fixture(async values=>{
+ globalThis.fetch=async()=>new Response('private revoked credential', {status:403,headers:{'error-id':'owned-error'}});
+ const session=new NativeMonitorSessionService();
+ await settle();
+ assert.equal(session.restoring(),false);
+ assert.equal(session.access(),null);
+ assert.equal(values.has(storageKey),false);
+ assert.deepEqual({...session.takeRestoreRejection()},{errorId:'owned-error'});
+ assert.equal(session.takeRestoreRejection(),undefined);
+},'saved-monitor'));
+
+test('a late rejected restoration does not report an error for a replacement login',()=>fixture(async values=>{
+ const pending=deferred();
+ globalThis.fetch=async(_path,options)=>options.method==='GET'?pending.promise:response(access('new'));
+ const session=new NativeMonitorSessionService();
+ await session.login('owned','password');
+ pending.resolve(response('private revoked credential',403));
+ await settle();
+ assert.equal(values.get(storageKey),'new');
+ assert.equal(session.takeRestoreRejection(),undefined);
+},'saved-monitor'));
+
+for(const status of [401,403])test('monitor snapshot '+status+' clears access before reporting only the rejection status',()=>fixture(async values=>{
+ globalThis.fetch=async()=>response(access('current'));
+ const session=new NativeMonitorSessionService();await session.login('owned','password');
+ const previous=session.accessSignal,path='/monitor/group/private/test-sessions',info=[];
+ let cancelled=false;
+ const privateResponse=new Response(new ReadableStream({cancel(){cancelled=true;}}),{status});
+ globalThis.fetch=async()=>privateResponse;
+ await assert.rejects(session.monitorSnapshot(path,new AbortController().signal,()=>assert.fail('unexpected lease'),(code,owner)=>{
+  assert.equal(previous.aborted,true);assert.equal(session.access(),null);assert.equal(values.has(storageKey),false);
+  assert.equal(owner,session.accessSignal);assert.equal(owner.aborted,false);info.push([code,owner]);
+ }),error=>error.status===status&&error.message===''&&error.response===undefined);
+ assert.equal(cancelled,true);assert.equal(info[0][0],status);assert.equal(info.length,1);
+ globalThis.fetch=async()=>response(access('replacement'));
+ await session.login('owned','password');assert.equal(info[0][1].aborted,true);
+}));
+test('a retired snapshot view cannot clear current access or show a delayed rejection',()=>fixture(async values=>{
+ globalThis.fetch=async()=>response(access('current'));
+ const session=new NativeMonitorSessionService();await session.login('owned','password');
+ const scope=session.accessSignal,view=new AbortController(),pending=deferred();
+ globalThis.fetch=async()=>pending.promise;
+ const reading=session.monitorSnapshot('/monitor/group/retired/test-sessions',view.signal,()=>{},()=>assert.fail('retired snapshot'));
+ view.abort();pending.resolve(response('private payload',403));
+ await assert.rejects(reading,{name:'AbortError'});
+ assert.equal(session.accessSignal,scope);assert.equal(values.get(storageKey),'current');
+}));
+
+test('native terminal log delivery metadata is scoped to Test-log PUTs and retains the captured credential',()=>fixture(async()=>{
+ const requests=[];globalThis.fetch=async(path,options)=>{requests.push({path,options});return path.startsWith('/session')?response(access('current')):response('');};
+ const session=new NativeMonitorSessionService();await session.login('owned','password');const id='11111111-1111-4111-8111-111111111111',body=[{key:'command executed',content:'terminate lock',timeStamp:1}];
+ await session.text('PUT','/test/9007199254740995/log',body,'current',false,undefined,undefined,id);
+ const saved=requests.at(-1);assert.equal(saved.options.headers['X-Native-Delivery-Id'],id);assert.equal(saved.options.headers.AuthToken,'current');assert.equal(saved.options.body,JSON.stringify(body));const count=requests.length;
+ for(const [method,path,deliveryId] of [['PUT','/test/1/log','invalid'],['GET','/test/1/log',id],['PUT','/monitor/command',id]])await assert.rejects(session.text(method,path,body,'current',false,undefined,undefined,deliveryId),/Invalid native Test log delivery/);
+ assert.equal(requests.length,count);assert.equal(session.access().token,'current');
+}));
 test('late native restoration cannot replace a newer real login',()=>fixture(async values=>{
  const pending=deferred(),requests=[];globalThis.fetch=async(path,options)=>{requests.push({path,options});return options.method==='GET'?pending.promise:response(access('new'));};const session=new NativeMonitorSessionService();assert.equal(session.restoring(),true);
  await session.login('owned','password');pending.resolve(response(access('old')));await settle();assert.equal(session.access().token,'new');assert.equal(values.get(storageKey),'new');assert.equal(session.restoring(),false);
@@ -44,6 +122,20 @@ test('late native restoration cannot replace a newer real login',()=>fixture(asy
 test('logout prevents a late restoring request from bringing a native session back',()=>fixture(async values=>{
  const pending=deferred();globalThis.fetch=()=>pending.promise;const session=new NativeMonitorSessionService();await session.logout();pending.resolve(response(access('old')));await settle();assert.equal(session.access(),null);assert.equal(values.has(storageKey),false);
 },'old'));
+test('a stale native owner logs out only itself and keeps the replacement stored by another tab',()=>fixture(async values=>{
+ const requests=[];
+ globalThis.fetch=async(path,options)=>{
+  requests.push({path,method:options.method,token:options.headers.AuthToken});
+  return options.method==='DELETE'?new Response(null,{status:205}):response(access('older-tab'));
+ };
+ const session=new NativeMonitorSessionService();
+ await session.login('owned','password');
+ values.set(storageKey,'newer-tab');
+ await session.logout();
+ assert.equal(session.access(),null);
+ assert.equal(values.get(storageKey),'newer-tab');
+ assert.deepEqual(requests.filter(row=>row.method==='DELETE'),[{path:'/session',method:'DELETE',token:'older-tab'}]);
+}));
 test('current revoked native credentials clear local access; a stale old-token failure cannot clear a replacement',()=>fixture(async values=>{
  let handler=()=>response(access('current'));globalThis.fetch=(path,options)=>handler(path,options);const session=new NativeMonitorSessionService();await session.login('owned','password');
  handler=()=>response('revoked current',403);await assert.rejects(session.text('GET','/monitor/group/owned/test-sessions'),error=>error instanceof NativeMonitorHttpError&&error.status===403&&!error.message.includes('current'));assert.equal(session.access(),null);assert.equal(values.has(storageKey),false);
@@ -53,6 +145,53 @@ test('restored claims must still authorize the monitor and insecure password ent
  globalThis.fetch=async()=>response({token:'old',claims:{},customTexts:{}});const session=new NativeMonitorSessionService();await settle();assert.equal(session.access(),null);assert.equal(values.has(storageKey),false);
  globalThis.isSecureContext=false;let called=false;globalThis.fetch=async()=>{called=true;throw Error('Unexpected request');};await assert.rejects(session.login('owned','password'),/HTTPS/);assert.equal(called,false);assert.equal(session.busy(),false);
 },'old'));
+for(const [policy,permitted] of [
+ [{bruteForceProtection:['person']},false],
+ [{bruteForceProtection:[]},true],
+ [{bruteForceProtection:['unknown']},false],
+ [null,false]
+]){
+ test('native HTTP person transport follows verified public policy '+JSON.stringify(policy),()=>fixture(async()=>{
+  globalThis.isSecureContext=false;
+  const requests=[];
+  const config=deferred();
+  globalThis.fetch=async(path,options)=>{
+   requests.push([options.method??'GET',path]);
+   if(path==='/system/config')return config.promise;
+   if(path==='/session/login')return response({...access('empty-secret'),flags:['codeRequired']});
+   if(path==='/session/person')return response({...access('coded'),flags:[]});
+   throw Error('Unexpected request');
+  };
+  const session=new NativeMonitorSessionService();
+  await session.loginParticipant('owned','');
+  const scope=session.accessSignal;
+  assert.equal(session.personTransportUnavailable,true);
+  await assert.rejects(session.person('owned-synthetic-code'),/HTTPS/);
+  assert.equal(session.accessSignal,scope);
+  config.resolve(policy?response(policy):response('Unavailable',503));
+  await settle();
+  assert.equal(session.personTransportUnavailable,!permitted);
+  if(permitted){
+   assert.equal((await session.person('owned-synthetic-code')).token,'coded');
+  }else{
+   await assert.rejects(session.person('owned-synthetic-code'),/HTTPS/);
+   assert.equal(session.accessSignal,scope);
+  }
+  assert.deepEqual(requests,[['GET','/system/config'],['PUT','/session/login'],...(permitted?[['PUT','/session/person']]:[])]);
+ }));
+}
+test('native HTTP name probe does not begin a protected proof exchange',()=>fixture(async()=>{
+ globalThis.isSecureContext=false;
+ const requests=[];
+ globalThis.fetch=async(path,options)=>{
+  requests.push([options.method??'GET',path]);
+  return path==='/system/config'?response({bruteForceProtection:['login']}):response('Brute Force protection active',400);
+ };
+ const session=new NativeMonitorSessionService();
+ await assert.rejects(session.loginParticipant('owned',''),/HTTPS/);
+ assert.deepEqual(requests,[['GET','/system/config'],['PUT','/session/login']]);
+ assert.equal(session.busy(),false);
+}));
 test('snapshot cancellation is combined with the existing finite HTTP deadline',()=>fixture(async()=>{
  globalThis.fetch=async()=>response(access('current'));const session=new NativeMonitorSessionService();await session.login('owned','password');const controller=new AbortController();let received;
  globalThis.fetch=async(path,options)=>{received=options.signal;return response([]);};await session.text('GET','/monitor/group/owned/test-sessions',undefined,undefined,false,controller.signal);assert.notEqual(received,controller.signal);assert.equal(received.aborted,false);controller.abort();assert.equal(received.aborted,true);
@@ -157,7 +296,8 @@ test('late code completion cannot revoke a credential now owned by a replacement
 }));
 test('revoked current Login credentials clear the code stage without exposing its token',()=>fixture(async values=>{
  globalThis.fetch=async path=>path==='/session/login'?response(participant('private-login',['codeRequired'],{})):response('revoked private-login',403);
- const session=new NativeMonitorSessionService();await session.loginParticipant('owned','');await assert.rejects(session.person('code'),error=>error.status===403&&!error.message.includes('private-login'));assert.equal(session.access(),null);assert.equal(session.busy(),false);assert.equal(values.size,0);
+ const session=new NativeMonitorSessionService();await session.loginParticipant('owned','');await assert.rejects(session.person('code'),error=>error.status===403&&!error.message.includes('private-login'));assert.equal(session.access(),null);assert.equal(session.busy(),false);
+ assert.deepEqual([...values.values()],['native']);
 }));
 test('running-only participant refresh retains ownership; actual grant, lock and group changes retire it',()=>fixture(async()=>{
  let result=participant('person');globalThis.fetch=async()=>response(result);const session=new NativeMonitorSessionService();await session.loginParticipant('owned','');const scope=session.accessSignal;

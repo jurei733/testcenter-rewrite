@@ -1,4 +1,4 @@
-import { ChangeDetectorRef, Component, inject } from "@angular/core";
+import { ChangeDetectorRef, Component, ElementRef, ViewChild, inject } from "@angular/core";
 import { FormControl, FormGroup, ReactiveFormsModule, Validators } from "@angular/forms";
 import { MatButton } from "@angular/material/button";
 import { MAT_DIALOG_DATA, MatDialogActions, MatDialogContent, MatDialogRef, MatDialogTitle } from "@angular/material/dialog";
@@ -34,8 +34,9 @@ export type OriginalAdministrationEditorData = {
           </mat-form-field>
         } @else if (data.kind === 'create-workspace' || data.kind === 'rename-workspace') {
           <p><mat-form-field>
-            <input matInput id="originalAdministrationName" data-cy="new-user-name" formControlName="name"
-              placeholder="Name" autocomplete="off" [readonly]="busy" />
+            <input #workspaceName matInput id="originalAdministrationName" data-cy="new-user-name" formControlName="name"
+              placeholder="Name" autocomplete="off" [readonly]="busy"
+              [aria-describedby]="data.kind === 'rename-workspace' && problem ? 'originalAdministrationEditorError' : ''" />
             @if (form.controls.name.hasError('nativeNameLength')) { <mat-error>Maximallänge für den Namen ist 50 Zeichen.</mat-error> }
           </mat-form-field></p>
         }
@@ -82,6 +83,7 @@ export class OriginalAdministrationEditorComponent {
   readonly dialog = inject(MatDialogRef<OriginalAdministrationEditorComponent>);
   private readonly app = inject(AppShellFacade);
   private readonly changed = inject(ChangeDetectorRef);
+  @ViewChild("workspaceName") private workspaceName?: ElementRef<HTMLInputElement>;
   private destroyed = false;
   readonly hasPassword = this.data.kind==="create-user" || this.data.kind==="reset-password";
   readonly form = new FormGroup({
@@ -119,7 +121,12 @@ export class OriginalAdministrationEditorComponent {
     } catch {
       if (!this.destroyed) this.problem = "Die Aktion konnte nicht abgeschlossen werden. Bitte versuchen Sie es erneut.";
     } finally {
-      if (!this.destroyed) { this.busy = false; this.dialog.disableClose = false; this.changed.markForCheck(); }
+      if (!this.destroyed) {
+        this.busy = false;
+        this.dialog.disableClose = false;
+        if (this.problem && this.data.kind === "rename-workspace") this.workspaceName?.nativeElement.focus();
+        this.changed.markForCheck();
+      }
     }
   }
   ngOnDestroy(): void { this.destroyed = true; this.form.reset(); }

@@ -142,3 +142,73 @@ test('timeout kills an owned detached grandchild and leaves an unrelated process
     if (grandchild) {try {process.kill(grandchild, 'SIGKILL');} catch (error) {if(error.code !== 'ESRCH') throw error;}}
   }
 });
+
+test('parallel sibling progress cannot keep an independently stalled suite alive', () => fixture(
+  `import {runSupervisedSmoke} from ${JSON.stringify(helper)};
+   import {writeFile} from 'node:fs/promises';import {fileURLToPath} from 'node:url';
+   const entry=name=>fileURLToPath(new URL(name,import.meta.url));
+   await writeFile(entry('busy.mjs'),${JSON.stringify(`import {reportSmokePhase} from ${JSON.stringify(helper)};
+     import {existsSync} from 'node:fs';
+     const reaped = new URL('./stalled-reaped', import.meta.url);
+     let step = 0;
+     const timer = setInterval(() => {
+       const stalledReaped = existsSync(reaped);
+       reportSmokePhase('busy-' + step++);
+       if (stalledReaped) clearInterval(timer);
+     }, 25);`)});
+   await writeFile(entry('stalled.mjs'),${JSON.stringify(`import {reportSmokePhase} from ${JSON.stringify(helper)};
+     reportSmokePhase('stalled');setInterval(()=>{},1000);`)});
+   const run = name => runSupervisedSmoke({entry:entry(name+'.mjs'),artifactDirectory:entry(name),
+     phaseTimeoutMs:250,totalTimeoutMs:1500,killGraceMs:30,forwardPhases:name});
+   const codes = await Promise.all([
+     run('busy'),
+     run('stalled').then(async code => {
+       // The stalled supervisor resolves after it has reaped its child and persisted the evidence.
+       await writeFile(entry('stalled-reaped'), '');
+       return code;
+     })
+   ]);
+   process.exitCode=codes.every(code=>code===0)?0:1;`,
+  async (result, record, directory) => {
+    assert.equal(result,1);assert.equal(record.outcome,'failed');
+    const busy=JSON.parse(await readFile(join(directory,'busy','supervision.json'),'utf8'));
+    const stalled=JSON.parse(await readFile(join(directory,'stalled','supervision.json'),'utf8'));
+    assert.equal(busy.outcome,'passed');assert.equal(stalled.outcome,'phase-timeout');
+    const stalledPhase = stalled.phases.at(-1);
+    assert.equal(stalledPhase.phase, 'stalled');
+    assert.ok(stalled.ownedPids.includes(stalled.childPid));
+    const busyPhases = busy.phases.filter(({phase}) => phase.startsWith('busy-'));
+    assert.deepEqual(busyPhases.map(({phase}) => phase), busyPhases.map((_, index) => 'busy-' + index));
+    assert.ok(busyPhases.some(({at}) => stalledPhase.at <= at && at < stalled.failedAt),
+      'The sibling must progress while the stalled phase is still waiting.');
+    assert.ok(busyPhases.some(({at}) => at > stalled.failedAt),
+      'The sibling must still be progressing after the stalled suite fails.');
+    const lastBusyPhase = busyPhases.at(-1);
+    assert.ok(lastBusyPhase.at >= stalled.completedAt, 'The sibling must report progress after stalled cleanup completes.');
+    assert.ok(record.phases.some(({phase}) => phase === 'busy:' + lastBusyPhase.phase));
+  },{phaseTimeoutMs:1000,totalTimeoutMs:3000}));
+
+test('the unchanged aggregate deadline reclaims nested supervised descendants and preserves unrelated work', async () => {
+  const sentinel=spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore'});
+  let grandchild;
+  try {
+    await fixture(`import {runSupervisedSmoke} from ${JSON.stringify(helper)};
+      import {writeFile} from 'node:fs/promises';import {fileURLToPath} from 'node:url';
+      const entry=fileURLToPath(new URL('nested.mjs',import.meta.url));
+      await writeFile(entry,${JSON.stringify(`import {spawn} from 'node:child_process';import {reportSmokePhase} from ${JSON.stringify(helper)};
+        const child=spawn(process.execPath,['-e',"process.on('SIGTERM',()=>{});setInterval(()=>{},1000)"],{detached:true,stdio:'ignore'});
+        reportSmokePhase('owned-grandchild:'+child.pid);setInterval(()=>reportSmokePhase('active'),25);`)});
+      process.exitCode=await runSupervisedSmoke({entry,artifactDirectory:entry+'.evidence',phaseTimeoutMs:5000,totalTimeoutMs:10000,killGraceMs:30,forwardPhases:'nested'});`,
+    async (result,record) => {
+      assert.equal(result,1);assert.equal(record.outcome,'total-timeout');
+      const phase=record.phases.find(phase=>phase.phase.startsWith('nested:owned-grandchild:'));assert.ok(phase);
+      grandchild=Number(phase.phase.split(':').at(-1));assert.ok(record.ownedPids.includes(grandchild));
+      assert.ok(record.ownedPids.length>=3);assert.ok(!record.ownedPids.includes(sentinel.pid));process.kill(sentinel.pid,0);
+      let state;try{state=execFileSync('ps',['-o','stat=','-p',String(grandchild)],{encoding:'utf8'}).trim();}catch{state='';}
+      assert.ok(!state||state.startsWith('Z'),'Nested supervision must not orphan the detached child.');
+    },{phaseTimeoutMs:1000,totalTimeoutMs:1500});
+  } finally {
+    sentinel.kill('SIGKILL');
+    if(grandchild)try{process.kill(grandchild,'SIGKILL');}catch(error){if(error.code!=='ESRCH')throw error;}
+  }
+});

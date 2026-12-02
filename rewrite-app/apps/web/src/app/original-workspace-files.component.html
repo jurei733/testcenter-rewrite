@@ -1,43 +1,29 @@
 <app-original-overlay-styles />
 <app-original-workspace-file-surface-styles />
 <div id="originalWorkspaceFileFrame">
-  <mat-toolbar data-cy="header" id="originalWorkspaceFileHeader">
-    <div class="side">
-      <button mat-icon-button class="account-button" aria-label="Nutzerinformationen"
-        data-cy="account-button" [matMenuTriggerFor]="accountMenu" #account="matMenuTrigger">
-        <mat-icon originalWorkspaceFileIcon name="person" />
-      </button>
-      <mat-menu #accountMenu="matMenu" class="original-workspace-account-menu">
-        <div class="heading"><div>Nutzerinformationen</div>
-          <button mat-icon-button aria-label="Nutzerinformationen schließen"
-            (click)="account.closeMenu()"><mat-icon originalWorkspaceFileIcon name="close" /></button>
-        </div>
-        <dl><dt>Anmeldename:</dt><dd>{{app.operatorAccountUsername}}</dd>
-          <dt>Gruppe:</dt><dd></dd><dt>Berechtigung:</dt>
-          <dd>Verwaltung des Arbeitsbereichs</dd>
-          <dt>Version:</dt><dd>{{app.ops.buildRef}}</dd>
-        </dl><mat-divider />
-        <button mat-button id="globalAdminSignOutButton" class="logout-button"
-          data-cy="logout-button" (click)="$event.stopPropagation(); confirmLogout(account)">Abmelden</button>
-      </mat-menu>
-    </div>
-    <div class="center"><h1>{{title}}</h1></div>
-    <div class="side logo"><a routerLink="/workspace" aria-label="Gehe zur Startseite">
-      <img id="applicationLogo" data-cy="logo" alt="Logo der Anwendung"
-        matTooltip="Zur Startseite" [src]="settings.assetUrl('logo',settings.settings().mainLogo)" />
-    </a></div>
-  </mat-toolbar>
   <div class="workspace-files-view">
     <nav mat-tab-nav-bar [tabPanel]="tabPanel">
-      <a mat-tab-link routerLink="/content" data-cy="Dateien" [queryParams]="{tab:'files'}"
-        queryParamsHandling="merge" [active]="tab === 'files'"><h2>Dateien</h2></a>
-      <a mat-tab-link routerLink="/content" data-cy="Systemcheck Berichte" [queryParams]="{tab:'syscheck'}"
-        queryParamsHandling="merge" [active]="tab === 'syscheck'"><h2>Systemcheck Berichte</h2></a>
+      @for (link of tabs; track link.id) {
+        <a mat-tab-link [routerLink]="workspaceNumber ? ['/admin',workspaceNumber,link.id] : ['/content']"
+          [attr.data-cy]="link.label" [queryParams]="workspaceNumber ? {ui:'original'} : {tab:link.id}"
+          [queryParamsHandling]="workspaceNumber ? 'replace' : 'merge'" routerLinkActive #rla="routerLinkActive"
+          [routerLinkActiveOptions]="tabRouteMatch" [active]="rla.isActive && tab === link.id"><h2>{{link.label}}</h2></a>
+      }
     </nav>
     <mat-tab-nav-panel #tabPanel>
-    @if (tab === 'syscheck') {
+    @if (tab === 'results' || tab === 'tests') {
       @defer (when true) {
-        <app-original-system-check-reports [sessionToken]="sessionToken" [tenantKey]="tenantKey" [workspaceKey]="workspaceKey" />
+        <app-original-workspace-results [sessionToken]="sessionToken" [tenantKey]="tenantKey" [workspaceKey]="workspaceKey"
+          [view]="tab" [class.compact-results-toolbar]="compactResultsToolbar" (roleChange)="setResultsRole($event)" />
+      } @placeholder { <p role="status">Ergebnisse werden geladen…</p> }
+      @error {
+        <p role="alert">Die Ergebnisverwaltung konnte nicht geladen werden.</p>
+        <button mat-raised-button (click)="reloadReports()">Erneut laden</button>
+      }
+    } @else if (tab === 'syscheck') {
+      @defer (when true) {
+        <app-original-system-check-reports [sessionToken]="sessionToken" [tenantKey]="tenantKey" [workspaceKey]="workspaceKey"
+                                            [workspaceNumber]="workspaceNumber" [nativeRole]="nativeRole" />
       } @placeholder { <p role="status">Berichte werden geladen…</p> }
       @error {
         <p role="alert">Die Berichtsverwaltung konnte nicht geladen werden.</p>
@@ -45,9 +31,9 @@
       }
     } @else {
 <section id="originalWorkspaceFiles" class="columnhost"
-  [attr.aria-busy]="controller.busy">
+  [attr.aria-busy]="controller.loadingFiles">
   <div class="filelist">
-    @if (controller.busy) { <mat-progress-bar mode="indeterminate" /> }
+    @if (controller.loadingFiles) { <mat-progress-bar mode="indeterminate" /> }
     @if (controller.problem) {
       <p role="alert">{{controller.problem}}</p>
       <button mat-raised-button [disabled]="controller.busy"
@@ -70,12 +56,12 @@
               <ng-container matColumnDef="checked">
                 <mat-header-cell *matHeaderCellDef class="checkboxcell">
                   <mat-checkbox [attr.data-cy]="'files-checkAll-'+type"
-                    [disabled]="controller.busy"
+                    [disabled]="controller.loadingFiles"
                     (change)="controller.checkAll(type,$event.checked)" />
                 </mat-header-cell>
                 <mat-cell *matCellDef="let file" class="checkboxcell">
                   <mat-checkbox [attr.data-cy]="'files-checkbox-'+file.metadata.identifier"
-                    [checked]="file.isChecked" [disabled]="controller.busy"
+                    [checked]="file.isChecked" [disabled]="controller.loadingFiles"
                     (change)="controller.check(file,$event.checked)" />
                 </mat-cell>
               </ng-container>
@@ -83,14 +69,16 @@
                 <mat-header-cell *matHeaderCellDef class="namecell"
                   mat-sort-header>Dateiname</mat-header-cell>
                 <mat-cell *matCellDef="let file" class="namecell">
+                  @let standalone = file.fileType === 'Testtakers' || file.fileType === 'SysCheck';
+                  @let noDependants = standalone || !controller.usedBy(file).length;
                   <div class="file-report">
                     <button mat-button [attr.data-cy]="file.name"
                       (click)="download(file)">{{file.name}}</button>
                     <span class="vertical-align-middle">
-                      @if (errors(file).length) {
+                      @if (rowErrors(file).length) {
                         <mat-icon originalWorkspaceFileIcon class="report-error"
                           name="error" />
-                      } @else if (warnings(file).length || neverUsed(file)) {
+                      } @else if (warnings(file).length || noDependants) {
                         <mat-icon originalWorkspaceFileIcon class="report-warning"
                           name="warning" />
                       }
@@ -100,26 +88,27 @@
                         <mat-card-header><mat-card-title>
                           {{file.metadata.label}}
                           @if (file.metadata.identifier !== file.name.toUpperCase()) {
-                            <span [style.color]="file.metadata.label ? 'silver' : ''">#{{file.metadata.identifier}}</span>
+                            <span [style.color]="file.metadata.label ? 'silver' : ''"> #{{file.metadata.identifier}} </span>
                           }
-                        </mat-card-title><mat-card-subtitle>
-                          {{file.metadata.description}}
-                        </mat-card-subtitle></mat-card-header>
+                        </mat-card-title><mat-card-subtitle>{{file.metadata.description}}</mat-card-subtitle></mat-card-header>
                       }
                       <mat-card-content>
                         @if (file.metadata.participantCount) {
                           <app-original-workspace-file-notice level="info"
                             [text]="file.metadata.participantCount+' Teilnehmer definiert'" />
                         }
-                        @if (neverUsed(file)) {
+                        @if (noDependants && !standalone) {
                           <app-original-workspace-file-notice level="warning"
                             [text]="file.fileType+' is never used.'" />
                         }
-                        @for (message of errors(file); track $index) {
+                        @for (message of rowErrors(file); track $index) {
                           <app-original-workspace-file-notice level="error" [text]="message" />
                         }
                         @for (message of warnings(file); track $index) {
                           <app-original-workspace-file-notice level="warning" [text]="message" />
+                        }
+                        @for (message of information(file); track $index) {
+                          <app-original-workspace-file-notice level="info" [text]="message" />
                         }
                       </mat-card-content>
                     </mat-card>
@@ -137,7 +126,7 @@
                 <mat-header-cell *matHeaderCellDef mat-sort-header>
                   Volle Größe</mat-header-cell>
                 <mat-cell *matCellDef="let file" style="white-space:nowrap">
-                  @if (controller.busy) { <mat-spinner [diameter]="25" /> }
+                  @if (controller.loadingFiles) { <mat-spinner [diameter]="25" /> }
                   @else { {{size(file.totalSizeBytes)}} }
                 </mat-cell>
               </ng-container>
@@ -158,11 +147,11 @@
         matTooltip="Markierte Dateien löschen" matTooltipPosition="above"
         [disabled]="!controller.canWrite || controller.busy || !controller.selected.length"
         (click)="deleteFiles()">
-        @if (!controller.busy) { <mat-icon originalWorkspaceFileIcon name="delete" /> }
+        @if (!controller.loadingFiles) { <mat-icon originalWorkspaceFileIcon name="delete" /> }
         @else { <mat-spinner [diameter]="15" /> }
         Löschen
       </button>
-      <button mat-raised-button data-cy="upload-files"
+      <button #uploadButton mat-raised-button data-cy="upload-files"
         matTooltip="Dateien hochladen/aktualisieren" matTooltipPosition="above"
         [disabled]="!controller.canWrite || controller.busy || !!controller.uploads.length"
         (click)="hiddenfileinput.click()">
@@ -175,23 +164,80 @@
     @if (controller.uploads.length) {
       <mat-card appearance="raised">
         <mat-card-header><mat-card-title>Upload-Report</mat-card-title></mat-card-header>
-        <mat-card-content data-cy="upload-report">
+        <mat-card-content data-cy="upload-report" [class.native-upload-report]="workspaceNumber">
+          @let progress = controller.nativeUploadProgress;
           @for (upload of controller.uploads; track $index) {
-            <h2 class="subheading-2" [class.success]="upload.status === 'completed'"
-              [class.error]="upload.status === 'error'">{{upload.name}}</h2>
-            @if (upload.status === 'uploading' || upload.status === 'queued') {
-              <mat-progress-bar mode="indeterminate" />
+            @if (progress !== null) {
+              <div class="subheading-2">{{upload.name}}</div>
+            } @else if (upload.archiveEntries) {
+              <section data-cy="archive-upload-report">
+                @for (entry of upload.archiveEntries; track entry.entryName) {
+                  <div class="subheading-2" [class.error]="entry.status === 'rejected'"
+                    [class.success]="entry.status !== 'rejected'">
+                    {{upload.name}}_Extract/{{entry.entryName}} - {{entry.status === 'rejected' ? 'Abgelehnt' : 'Erfolgreich hochgeladen'}}
+                  </div>
+                  @if (entry.validationReport) {
+                    @for (message of entry.validationReport.error ?? []; track $index) {
+                      <app-original-workspace-file-notice level="error" [text]="message" />
+                    }
+                    @for (message of entry.validationReport.info ?? []; track $index) {
+                      <app-original-workspace-file-notice level="info" [text]="message" />
+                    }
+                    @for (message of entry.validationReport.warning ?? []; track $index) {
+                      <app-original-workspace-file-notice level="warning" [text]="message" />
+                    }
+                  } @else {
+                    <app-original-workspace-file-notice
+                      [level]="entry.status === 'rejected' ? 'error' : entry.status === 'replaced' ? 'warning' : 'success'"
+                      [text]="entry.message" />
+                  }
+                }
+              </section>
+              @if (upload.publicationProblem) {
+                <app-original-workspace-file-notice level="error" [text]="upload.publicationProblem" />
+              }
+            } @else if (upload.validationReport; as report) {
+              <div class="subheading-2" [class.error]="upload.status === 'error'" [class.success]="upload.status === 'completed'">
+                {{upload.name}} - {{upload.status === 'error' ? 'Abgelehnt' : 'Erfolgreich hochgeladen'}}
+              </div>
+              @for (message of report.error ?? []; track $index) {
+                <app-original-workspace-file-notice level="error" [text]="message" />
+              }
+              @for (message of report.info ?? []; track $index) {
+                <app-original-workspace-file-notice level="info" [text]="message" />
+              }
+              @for (message of report.warning ?? []; track $index) {
+                <app-original-workspace-file-notice level="warning" [text]="message" />
+              }
             } @else {
-              <app-original-workspace-file-notice
-                [level]="upload.status === 'error' ? 'error' : 'success'"
-                [text]="upload.message" />
+              <h2 class="subheading-2" [class.success]="upload.status === 'completed'"
+                [class.error]="upload.status === 'error'">{{upload.name}}</h2>
+              @if (upload.status === 'uploading' || upload.status === 'queued') {
+                <mat-progress-bar mode="indeterminate" />
+              } @else {
+                <app-original-workspace-file-notice
+                  [level]="upload.status === 'error' ? 'error' : 'success'"
+                  [text]="upload.message" />
+              }
             }
+          }
+          @if (progress !== null) {
+            <div>
+              <mat-progress-bar class="upload-progress-bar" [value]="progress"
+                [mode]="progress < 100 ? 'determinate' : 'indeterminate'" />
+            </div>
+            <div>
+              {{progress}}% Hochgeladen
+              @if (progress === 100) {
+                <span class="upload-reading"> · Dateien werden eingelesen</span>
+              }
+            </div>
           }
         </mat-card-content>
         <mat-card-actions>
-          @if (!controller.busy) {
+          @if (controller.canDismissUploadReport) {
             <button mat-raised-button data-cy="close-upload-report"
-              (click)="controller.clearUploads()">Ok</button>
+              (click)="dismissUploadReport()">Ok</button>
           }
         </mat-card-actions>
       </mat-card>

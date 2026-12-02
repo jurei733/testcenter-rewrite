@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
-import {BehaviorSubject,Subject,interval,timer,lastValueFrom,of,Observable} from 'rxjs';
-import {map,takeUntil} from 'rxjs/operators';
+import {parseVeronaIncomingNotification,resolveVeronaNavigationRequest} from '@testcenter-rewrite-app/contracts';
+import {BehaviorSubject,ReplaySubject,Subject,interval,timer,lastValueFrom,firstValueFrom,of,Observable,concat,defer,EMPTY,from} from 'rxjs';
+import {map,takeUntil,concatMap,expand,filter,ignoreElements,take,tap,takeWhile,last} from 'rxjs/operators';
 import {TestScheduler} from 'rxjs/testing';
 
 const fixture=JSON.parse(readFileSync(new URL('./fixtures/original-controller-timer-lifetime.json',import.meta.url),'utf8'));
@@ -141,3 +142,994 @@ for(const [balance,enforce] of [[0,true],[0,false],[2,true]])test(`actual Origin
   assert.equal(f.service.timers.timed*60,balance||5);assert.equal(f.service.currentTimerId,'timed');assert.equal(f.timerEvents.at(-1).type,'STARTED');assert.equal(parent.locks.time,false);
  }finally{f.cleanup();}
 });
+
+function extractNativeMethods(file, className, names) {
+ const url = new URL('../apps/web/src/app/native-participant/test-controller/' + file, import.meta.url);
+ const source = ts.createSourceFile(file, readFileSync(url, 'utf8'), ts.ScriptTarget.Latest, true);
+ const definition = source.statements.find(node => ts.isClassDeclaration(node) && node.name?.text === className);
+ const memberName = member => ts.isConstructorDeclaration(member) ? 'constructor' : member.name?.getText(source);
+ const methods = definition.members.filter(member => names.includes(memberName(member)));
+ assert.deepEqual(new Set(methods.map(memberName)), new Set(names));
+ return methods.map(member => member.getText(source)).join('\n');
+}
+
+const nativeTimerSource = `
+export const load = ({firstValueFrom, concat, defer, EMPTY, timer, createTicker, performance, AppError, sessionStorage,
+  MaxTimerEvent, concatMap, expand, filter, ignoreElements, take, takeUntil, tap, UnitNavigationTarget, prepareNativePlayerDocument,
+  from, of, map, last, lastValueFrom, takeWhile, PRIMARY_OUTLET, BehaviorSubject,
+  parseVeronaIncomingNotification, resolveVeronaNavigationRequest, TestletLockTypes, isTestlet}) => {
+ class TimerData {
+  ${extractNativeMethods('classes/test-controller.classes.ts', 'TimerData', ['constructor', 'displayedSeconds'])}
+ }
+ class NativeTestController {
+  ${extractNativeMethods('services/test-controller.service.ts', 'TestControllerService',
+    ['startTimer', 'consumePausedTimerDisplay', 'restoreResumedTimerDisplay', 'readPausedTimerDisplays', 'writePausedTimerDisplays', 'takePausedTimerDisplay',
+      'confirmTimerExpiry', 'finishTimer', 'cancelTimer', 'interruptTimer', 'prepareTimedBlockExit', 'resume', 'pause', 'executeGotoCommand', 'setUnitNavigationRequest',
+      'canDeactivateUnit', 'checkAndSolveCompleteness', 'checkAndSolveTimer', 'checkAndSolveLeaveLocks', 'resolveLeaveCheckResult',
+      'clearCodeLock', 'writeUnitLeaveLocks', 'writeTestletLeaveLocks',
+      'getNavigationState', 'unitIsInaccessible', 'restoreTime', 'updateSingleLock', 'updateAllLocks',
+      'willAlsoEndTest', 'shouldShowConfirmationUI', 'terminateConfirmedLeave', 'terminateTest',
+      '_currentUnitSequenceId', 'currentUnitSequenceId', 'currentUnitSequenceId$'])}
+ }
+ class NativeTimerRoot {
+  ${extractNativeMethods('components/test-controller/test-controller.component.ts', 'TestControllerComponent', ['handleTimer'])}
+ }
+ class NativeTimerBackend {
+  ${extractNativeMethods('services/backend.service.ts', 'BackendService', ['timer'])}
+ }
+ class NativeUnitHost {
+  ${extractNativeMethods('components/unithost/unithost.component.ts', 'UnithostComponent',
+    ['open', 'runUnit', 'ngOnDestroy', 'prepareUnit', 'reportPlayerLoading', 'handleUnitNavigationRequestedNotification'])}
+ }
+ const TestControllerService = NativeTestController;
+ return {NativeTestController, NativeTimerBackend, NativeUnitHost, NativeTimerRoot, TimerData};
+};`;
+const nativeTimerOutput = ts.transpileModule(nativeTimerSource, {
+ compilerOptions: {target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext},
+}).outputText;
+const nativeTimerModule = await import('data:text/javascript;base64,' + Buffer.from(nativeTimerOutput).toString('base64'));
+
+async function nativeExpiryFixture(replies, {remainingMilliseconds=1000, savedDisplay, savedResumed, expiresAt, exitPhase, nextClock,
+ prepareNativePlayerHtml = async html => html, pauseTarget = 'pause'}={}) {
+ const scheduler = new TestScheduler(assert.deepEqual);
+ const startedAt = '2026-11-25T12:00:00.000Z';
+ const clock = {
+  testletKey: 'timed', status: 'running', remainingMilliseconds, startedAt,
+  expiresAt: expiresAt??new Date(Date.parse(startedAt)+remainingMilliseconds).toISOString(),
+  exitPhase,
+ };
+ const pausedTimerKey = 'owned-paused-timer';
+ const resumedTimerKey = 'owned-resumed-timer';
+ const savedTimers = new Map(savedDisplay ? [[pausedTimerKey, JSON.stringify(savedDisplay)]] : []);
+ if(savedResumed)savedTimers.set(resumedTimerKey,JSON.stringify(savedResumed));
+ const {NativeTestController, NativeTimerBackend, NativeUnitHost, NativeTimerRoot, TimerData} = nativeTimerModule.load({
+  firstValueFrom, concat, defer, EMPTY, timer: delay => timer(delay, scheduler),
+  createTicker: () => interval(100, scheduler), performance: {now: () => scheduler.now()}, AppError: Error,
+  MaxTimerEvent: {STARTED: 'STARTED', STEP: 'STEP', ENDED: 'ENDED', INTERRUPTED: 'INTERRUPTED', CANCELLED: 'CANCELLED'},
+  concatMap, expand, filter, ignoreElements, take, takeUntil, tap,
+  from, of, map, last, lastValueFrom, takeWhile, PRIMARY_OUTLET:'primary', BehaviorSubject,
+  parseVeronaIncomingNotification, resolveVeronaNavigationRequest,
+  UnitNavigationTarget: {PAUSE:pauseTarget, NEXT:'next'},
+  prepareNativePlayerDocument: async html => ({html: await prepareNativePlayerHtml(html), restoresAuthoredPageIds: false}),
+  TestletLockTypes: ['show', 'time', 'code', 'afterLeave'], isTestlet: value => 'children' in value,
+  sessionStorage: {getItem: key => savedTimers.get(key), setItem: (key, value) => savedTimers.set(key,value), removeItem: key => savedTimers.delete(key)},
+ });
+ const controller = new NativeTestController();
+ const unit = {alias: 'owned-unit', sequenceId: 2, parent: {timerId: 'timed', locks: {afterLeave: false}}};
+ const events = [], expirations = [], entries = [];
+ Object.assign(controller, {
+  nativeCurrent: true, currentUnit: unit, testMode: {forceTimeRestrictions: true}, pausedTimerKey,resumedTimerKey,
+  currentTimerId: '', timerRefreshId: 0, timerIntervalSubscription: null, timers$: new Subject(), owned: subscribe => subscribe(), mds: {},
+  bs: {timer: (_id, alias, action, {gotoCommandId,pausedDisplay}={}) => {
+   if (action === 'enter') {
+    entries.push({alias, gotoCommandId, pausedDisplay});
+    return of(entries.length===1 ? clock : {...clock, ...nextClock});
+   }
+   assert.equal(action, 'expire');
+   const reply = replies[expirations.length];
+   assert.ok(reply, 'unexpected extra expiry request');
+   expirations.push(scheduler.now());
+   return of({...clock, ...reply});
+  }},
+ });
+ controller.timers$.subscribe(event => {
+  if (event.type !== 'STEP') events.push([scheduler.now(), event.type]);
+ });
+ assert.equal(await controller.startTimer({id: 'timed'}, unit, false, () => true), true);
+ const advance = frame => {scheduler.maxFrames = frame;scheduler.flush();};
+ return {controller, NativeTimerBackend, NativeUnitHost, NativeTimerRoot, TimerData, unit, clock, entries, expirations,
+  events, advance, savedTimers, resumedTimerKey, pausedTimerKey};
+}
+
+for (const type of ['CANCELLED','ENDED']) {
+ test(`native ${type} exhausts the timed Testlet and keeps its operator reentry scoped`, async () => {
+  const {controller, NativeTimerRoot, TimerData, unit} = await nativeExpiryFixture([]);
+  const testlet = (id, timerId, restrictions = {}) => ({
+   id, timerId, restrictions, children: [], locked: null,
+   locks: {show: false, time: false, code: false, afterLeave: false}
+  });
+  const rootTestlet = testlet('root', null);
+  const timed = testlet('timed', 'timed', {timeMax: {minutes: 3}});
+  const branch = testlet('branch', 'timed');
+  const nested = testlet('nested', 'timed');
+  const outside = testlet('outside', null);
+  const intro = {sequenceId: 1, parent: timed};
+  const nextUnit = {sequenceId: 3, parent: outside};
+  unit.parent = nested;
+  rootTestlet.children.push(timed, outside);
+  timed.children.push(intro, branch);
+  branch.children.push(nested);
+  nested.children.push(unit);
+  outside.children.push(nextUnit);
+  const writes = [];
+  const navigation = [];
+  Object.assign(controller, {
+   booklet: {units: rootTestlet, config: {silent_mode:'TRUE'}},
+   testlets: {root:rootTestlet, timed, branch, nested, outside},
+   timers: {timed: 0.5}, units: {1:intro, 2:unit, 3:nextUnit},
+   unitAliasMap: {[unit.alias]:unit.sequenceId},
+   state$: new BehaviorSubject('RUNNING'), updateNavigationState() {},
+   addToTestStateBuffer: (key, value) => writes.push([key, JSON.parse(value)]),
+   setUnitNavigationRequest: (...args) => {navigation.push(args); return Promise.resolve(true);}
+  });
+  const root = Object.assign(new NativeTimerRoot(), {tcs:controller});
+  try {
+   assert.equal(await root.handleTimer(new TimerData(0, 'timed', type)), true);
+   assert.deepEqual(writes, [['TESTLETS_TIMELEFT', {timed:0}]]);
+   assert.equal(timed.locks.time, true);
+   assert.equal(branch.locked.through, timed);
+   assert.equal(nested.locked.through, timed);
+   assert.equal(outside.locked, null);
+   assert.deepEqual(navigation, type === 'ENDED' ? [['next',true]] : []);
+
+   controller.finishTimer();
+   controller.currentUnit = nextUnit;
+   await controller.executeGotoCommand(['id', 'owned-unit', 'closed timeblock reopened - new remaining time 2'], '417');
+   assert.equal(controller.timers.timed, 2);
+   assert.equal(timed.locks.time, false);
+   assert.equal(nested.locked, null);
+   assert.equal(outside.locked, null);
+   assert.equal(navigation.at(-1)[2].commandId, '417');
+   assert.equal(navigation.at(-1)[2].canEnterGoto(unit), true);
+  } finally {
+   controller.finishTimer();
+  }
+ });
+}
+
+test('native Verona first selects the first accessible Unit independently of previous', async () => {
+ const {controller} = await nativeExpiryFixture([]);
+ controller.interruptTimer();
+ const parent = {locked: null};
+ controller.units = Object.fromEntries([1, 2, 3, 4].map(sequenceId => [
+  sequenceId, {sequenceId, parent, lockedAfterLeaving: sequenceId === 1}
+ ]));
+ controller.currentUnit = controller.units[4];
+ controller.checkCompleteness = () => [];
+ const {first, previous, last} = controller.getNavigationState(4).targets;
+ assert.deepEqual({first, previous, last}, {first: 2, previous: 3, last: 4});
+});
+
+test('native Verona follows owned aliases and relative commands through ordinary navigation', async () => {
+ const {controller, NativeUnitHost} = await nativeExpiryFixture([]);
+ controller.interruptTimer();
+ const parent = {locked: null};
+ const units = {
+  1: {sequenceId: 1, id: 'shared', parent},
+  2: {sequenceId: 2, id: 'shared', parent, lockedAfterLeaving: true},
+  3: {sequenceId: 3, id: 'shared', parent}
+ };
+ const requested = [], denied = [];
+ Object.assign(controller, {
+  units,
+  unitAliasMap: {next: 1, 'middle-alias': 2, 'current-alias': 3},
+  currentUnitSequenceId: 3,
+  currentUnit: units[3],
+  checkCompleteness: () => [],
+  setUnitNavigationRequest: (...args) => { requested.push(args); return Promise.resolve(true); }
+ });
+ const host = Object.assign(new NativeUnitHost(), {
+  tcs: controller,
+  handleNavigationDenial: reason => denied.push(reason)
+ });
+ const send = target => host.handleUnitNavigationRequestedNotification({
+  type: 'vopUnitNavigationRequestedNotification', sessionId: 'current-alias', ...target
+ });
+ send({target: 'next'});
+ send({targetRelative: '#first'});
+ send({target: 'previous'});
+ assert.deepEqual(requested, [['1'], ['#first'], ['#previous']]);
+ send({target: 'middle-alias'});
+ send({target: 'unassigned-alias'});
+ send({targetRelative: 'end'});
+ send({targetRelative: 'last'});
+ assert.equal(requested.length, 3);
+ assert.deepEqual(denied, Array.from({length: 4}, () => ({sourceUnitSequenceId: 3, reason: []})));
+});
+
+test('native GOTO saves only changed CodeToEnter and leave-lock snapshots', async () => {
+ const {controller} = await nativeExpiryFixture([]);
+ controller.interruptTimer();
+ const testlet = (id, scope, code = false) => ({
+  id,
+  timerId: 'timed',
+  locks: {afterLeave: scope === 'testlet', code},
+  restrictions: {lockAfterLeaving: {scope}, ...(code ? {codeToEnter: {code: 'synthetic'}} : {})}
+ });
+ const unitScope = testlet('unit-scope', 'unit');
+ const blockScope = testlet('block-scope', 'testlet', true);
+ const siblingBlock = testlet('sibling-block', 'testlet');
+ const writes = [];
+ let navigation;
+ Object.assign(controller, {
+  state$: new BehaviorSubject('RUNNING'),
+  units: {
+   1: {sequenceId: 1, parent: unitScope, lockedAfterLeaving: true},
+   2: {sequenceId: 2, parent: unitScope, lockedAfterLeaving: true},
+   3: {sequenceId: 3, parent: blockScope, lockedAfterLeaving: false}
+  },
+  testlets: {[unitScope.id]: unitScope, [blockScope.id]: blockScope, [siblingBlock.id]: siblingBlock},
+  updateSingleLock: (target, key, value) => { target.locks[key] = value; },
+  addToTestStateBuffer: (key, value) => writes.push([key, JSON.parse(value)]),
+  setUnitNavigationRequest: async (_target, _force, entry) => { navigation = entry; return true; }
+ });
+ const visit = async id => {
+  const writesBefore = writes.length;
+  await controller.executeGotoCommand([String(id)]);
+  const unit = controller.units[id];
+  assert.equal(navigation.canEnterGoto(unit), true);
+  assert.equal(writes.length, writesBefore);
+  assert.equal(navigation.acceptGoto(controller.units[2]), false);
+  controller.currentUnit = unit;
+  assert.equal(navigation.acceptGoto(unit), true);
+ };
+ await visit(1);
+ await visit(1);
+ await visit(3);
+ await visit(3);
+ assert.deepEqual(writes, [
+  ['UNITS_LOCKED_AFTER_LEAVE', [2]],
+  ['TESTLETS_LOCKED_AFTER_LEAVE', ['sibling-block']],
+  ['TESTLETS_CLEARED_CODE', ['block-scope']]
+ ]);
+});
+
+test('native GOTO leaves locks intact when the routed Unit becomes inaccessible before it loads', async () => {
+ const {controller, unit} = await nativeExpiryFixture([]);
+ controller.interruptTimer();
+ Object.assign(unit.parent, {
+  id: 'timed', locks: {afterLeave: true, code: true}, locked: {by: 'code', through: unit.parent}
+ });
+ unit.lockedAfterLeaving = true;
+ let goto;
+ Object.assign(controller, {
+  units: {[unit.sequenceId]: unit},
+  state$: new BehaviorSubject('RUNNING'),
+  setUnitNavigationRequest: async (_target, _force, entry) => { goto = entry; return true; },
+  addToTestStateBuffer: () => assert.fail('a denied exact entry must not write test state')
+ });
+ await controller.executeGotoCommand([String(unit.sequenceId)]);
+ assert.equal(goto.canEnterGoto(unit), true);
+
+ for (const lock of ['show', 'time']) {
+  unit.parent.locks[lock] = true;
+  assert.equal(goto.canEnterGoto(unit), false);
+  assert.equal(goto.acceptGoto(unit), false);
+  unit.parent.locks[lock] = false;
+ }
+ unit.parent.locked = {by: 'code', through: {id: 'ancestor'}};
+ assert.equal(goto.canEnterGoto(unit), false);
+ assert.equal(goto.acceptGoto(unit), false);
+ assert.equal(unit.lockedAfterLeaving, true);
+ assert.deepEqual(unit.parent.locks, {afterLeave: true, code: true, show: false, time: false});
+});
+
+for(const [action,status,event] of [['cancel','cancelled','CANCELLED'],['interrupt','paused','INTERRUPTED']]){
+ test(`native ${action} sends its observed phase and consumes a superseded exit once`, async () => {
+  const {controller,NativeTimerBackend,unit,clock,events}=await nativeExpiryFixture([],{
+   exitPhase:'observed-phase',nextClock:{exitPhase:'new-phase'}
+  });
+  const backend=new NativeTimerBackend(),requests=[];
+  const enterBackend=controller.bs;
+  const superseded={...clock,exitPhase:'new-phase',exitSuperseded:true};
+  const accepted={...clock,status,expiresAt:null};
+  backend.backendUrl='/';
+  backend.http={patch:(path,body)=>{
+   requests.push({path,body:JSON.parse(JSON.stringify(body))});
+   return of(requests.length===1?superseded:accepted);
+  }};
+  controller.nativeTestId='42';
+  controller.bs=backend;
+  assert.equal(await controller.prepareTimedBlockExit(action)(),false);
+  assert.deepEqual(requests,[{path:'/test/42/timer',body:{unitAlias:'owned-unit',action,expectedExitPhase:'observed-phase'}}]);
+  assert.equal(controller.visibleTimer.exitPhase,clock.exitPhase);
+  assert.deepEqual(events,[[0,'STARTED']]);
+  controller.bs=enterBackend;
+  assert.equal(await controller.startTimer({id:'timed'},unit,false,()=>true),true);
+  controller.bs=backend;
+  assert.equal(await controller.prepareTimedBlockExit(action)(),true);
+  assert.equal(requests.length,2);
+  assert.equal(requests[1].body.expectedExitPhase,'new-phase');
+  assert.equal(controller.visibleTimer,undefined);
+  assert.deepEqual(events,[[0,'STARTED'],[0,'STARTED'],[0,event]]);
+ });
+}
+
+test('a reloaded timer restores the display only for the same server clock', async () => {
+ const matching = {testletKey:'timed', startedAt:'2026-11-25T12:00:00.000Z', displayedSeconds:2};
+ const different = {...matching, startedAt:'2026-11-25T11:59:00.000Z', displayedSeconds:0};
+ const replies = [{status:'expired', remainingMilliseconds:0}];
+ for(const [savedDisplay, expectedDisplay] of [[matching,2],[different,3]]){
+  const fixture = await nativeExpiryFixture(replies,{remainingMilliseconds:2460,savedDisplay});
+  assert.equal(fixture.controller.visibleTimer.data.displayedSeconds,expectedDisplay);
+  assert.equal(fixture.savedTimers.has(fixture.pausedTimerKey),false);
+  fixture.advance(2460);
+  assert.deepEqual(fixture.expirations,[2460]);
+  assert.deepEqual(fixture.events,[[0,'STARTED'],[2460,'ENDED']]);
+ }
+});
+
+test('resuming a clock leaves the other paused block displays available', async () => {
+ const current = {testletKey:'timed', startedAt:'2026-11-25T12:00:00.000Z', displayedSeconds:2};
+ const parked = {...current,testletKey:'other',displayedSeconds:15};
+ const fixture = await nativeExpiryFixture([],{remainingMilliseconds:2460,savedDisplay:[current,parked]});
+ assert.equal(fixture.controller.visibleTimer.data.displayedSeconds,2);
+ assert.deepEqual(JSON.parse(fixture.savedTimers.get(fixture.pausedTimerKey)),parked);
+ assert.equal(fixture.controller.consumePausedTimerDisplay(parked),15);
+ assert.equal(fixture.savedTimers.has(fixture.pausedTimerKey),false);
+});
+
+test('a document reload retains a resumed display only while its timer identity and deadline match', async () => {
+ const savedDisplay={testletKey:'timed',startedAt:'2026-11-25T12:00:00.000Z',displayedSeconds:65};
+ const resumed=await nativeExpiryFixture([],{remainingMilliseconds:65840,savedDisplay});
+ const savedResumed=JSON.parse(resumed.savedTimers.get(resumed.resumedTimerKey));
+ assert.equal(resumed.controller.visibleTimer.data.displayedSeconds,65);
+ assert.equal(resumed.savedTimers.has(resumed.pausedTimerKey),false);
+ const cases=[
+  {remainingMilliseconds:65106,expiresAt:savedResumed.expiresAt,expected:65},
+  {remainingMilliseconds:63870,expiresAt:savedResumed.expiresAt,expected:64},
+  {remainingMilliseconds:65106,expiresAt:'2026-11-25T12:02:00.000Z',expected:66}
+ ];
+ for(const {remainingMilliseconds,expiresAt,expected} of cases){
+  const reloaded=await nativeExpiryFixture([{status:'expired',remainingMilliseconds:0}],{remainingMilliseconds,expiresAt,savedResumed});
+  assert.equal(reloaded.controller.visibleTimer.data.displayedSeconds,expected);
+  reloaded.advance(remainingMilliseconds);
+  assert.deepEqual(reloaded.events,[[0,'STARTED'],[remainingMilliseconds,'ENDED']]);
+ }
+});
+
+test('native countdown waits for the authoritative remaining milliseconds before advancing', async () => {
+ const fixture = await nativeExpiryFixture([{remainingMilliseconds: 18}, {status:'expired',remainingMilliseconds:0}]);
+ fixture.advance(1017);
+ assert.deepEqual(fixture.expirations, [1000]);
+ assert.deepEqual(fixture.events, [[0,'STARTED']]);
+ fixture.advance(1018);
+ assert.deepEqual(fixture.expirations, [1000,1018]);
+ assert.deepEqual(fixture.events, [[0,'STARTED'],[1018,'ENDED']]);
+ assert.equal(fixture.controller.currentTimerId, '');
+});
+
+test('interrupting the native countdown retires a pending expiry retry', async () => {
+ const fixture = await nativeExpiryFixture([{remainingMilliseconds: 18}]);
+ fixture.advance(1000);
+ fixture.controller.interruptTimer();
+ fixture.advance(1030);
+ assert.deepEqual(fixture.expirations, [1000]);
+ assert.deepEqual(fixture.events, [[0,'STARTED'],[1000,'INTERRUPTED']]);
+});
+
+test('a late expiry response for a replaced server deadline cannot advance the old clock', async () => {
+ const fixture = await nativeExpiryFixture([{status:'expired',remainingMilliseconds:0,expiresAt:'2026-11-25T12:00:02.000Z'}]);
+ fixture.advance(1030);
+ assert.deepEqual(fixture.expirations, [1000]);
+ assert.deepEqual(fixture.events, [[0,'STARTED']]);
+ fixture.controller.interruptTimer();
+});
+
+for (const pending of ['resources', 'resource error', 'timer reply', 'timer error', 'player preparation']) {
+ test(`a newer Pause retires the pending owned GOTO ${pending}`, async () => {
+  let prepare, readyToPrepare, finishPause;
+  const prepared = new Promise(resolve => {prepare = resolve;});
+  const preparing = new Promise(resolve => {readyToPrepare = resolve;});
+  const pausedNavigation = new Promise(resolve => {finishPause = resolve;});
+  const f = await nativeExpiryFixture([], {remainingMilliseconds: 3000,
+   prepareNativePlayerHtml: () => {readyToPrepare(); return prepared;}});
+  const timerPending = pending === 'timer reply' || pending === 'timer error';
+  const resourcePending = pending === 'resources' || pending === 'resource error';
+  const destination = {...f.unit, alias:'owned-destination', sequenceId:3, parent:{...f.unit.parent, id:'timed'}};
+  const resources = new Subject();
+  const timerReply = new Subject();
+  const timerRequests = [];
+  let navigationInfo, entering, preparations = 0, mounted = 0;
+  Object.assign(f.controller, {
+   currentUnitSequenceId: f.unit.sequenceId,
+   state$: new BehaviorSubject('RUNNING'),
+   unitContentReady$: new Subject(),
+   units: {[f.unit.sequenceId]:f.unit, [destination.sequenceId]:destination},
+   unitAliasMap: {[destination.alias]:destination.sequenceId},
+   testlets: {timed:{id:'timed'}},
+   updateSingleLock: () => {},
+   clearCodeLock: () => {},
+   unitBlockResourcesLoaded$: () => resources,
+   getPlayer: () => 'owned player',
+   updateNavigationState: () => {},
+   setUnitNavigationRequest: async (target, _force, entry) => {
+    if (target === 'pause') return pausedNavigation;
+    assert.equal(target, String(destination.sequenceId));
+    navigationInfo = entry;
+    return true;
+   }
+  });
+  Object.defineProperty(f.controller,'currentUnit',{
+   get: () => f.controller.units[f.controller.currentUnitSequenceId]
+  });
+  if (timerPending) f.controller.interruptTimer();
+  f.controller.bs.timer = (_id, alias, action, {gotoCommandId:commandId} = {}) => {
+   timerRequests.push({alias,action,commandId});
+   return timerReply;
+  };
+  const host = new f.NativeUnitHost();
+  Object.assign(host, {
+   tcs:f.controller, unitEntry:0, subscriptions:{},
+   router:{currentNavigation:()=>({extras:{info:navigationInfo}})},
+   pageService:{updateValidPages:()=>{}},
+   mds:{http:{isCurrent:true},appSubTitle$:new Subject()},
+   iFrameHostElement:{nativeElement:{hasChildNodes:()=>false}},
+   prepareUnit:()=>{preparations++;entering=host.runUnit();},
+   prepareIframe:()=>{mounted++;}
+  });
+  await f.controller.executeGotoCommand(['id',destination.alias], '101');
+  host.open(destination.sequenceId);
+  if (!resourcePending) resources.complete();
+  if (pending === 'player preparation') await preparing;
+  assert.deepEqual(timerRequests,timerPending ? [{alias:destination.alias,action:'enter',commandId:'101'}] : []);
+  const pausing = f.controller.pause();
+  assert.equal(f.controller.state$.getValue(),'PAUSED');
+  assert.equal(f.controller.currentTimerId,'');
+  if (pending === 'resources') resources.complete();
+  if (pending === 'resource error') resources.error(new Error('late owned resource error'));
+  if (pending === 'timer error') timerReply.error(new Error('late owned timer error'));
+  if (pending === 'timer reply') timerReply.next(f.clock);
+  prepare('owned player');
+  assert.equal(preparations,resourcePending ? 0 : 1);
+  await entering;
+  assert.equal(f.controller.currentTimerId,'');
+  assert.equal(f.controller.timerIntervalSubscription,null);
+  assert.equal(host.mds.appError,undefined);
+  assert.equal(mounted,0);
+  finishPause(true);
+  await pausing;
+ });
+}
+
+
+async function unitJournalFixture({waitForBTimer = false, restoreRunningPlayer = false, finishBOnCNavigation = false} = {}) {
+  const {controller, NativeUnitHost, clock} = await nativeExpiryFixture([]);
+  controller.interruptTimer();
+ const units = [null, ...['A', 'B', 'C'].map((alias, index) => ({
+   alias, sequenceId: index + 1, parent: {id: alias, locks: {afterLeave: false}}, state: {}
+  }))];
+  const timerReply = new Subject();
+  const timerRequests = [];
+  if (waitForBTimer) units[2].parent.timerId = 'timed';
+  if (restoreRunningPlayer) units[3].state.PLAYER = 'RUNNING';
+  const gatedB = new ReplaySubject(1);
+  const gatedC = new ReplaySubject(1);
+  const resources = [null, of(100), gatedB, gatedC];
+  const finish = gate => {gate.next(100);gate.complete();};
+  const journal = [], mounted = [];
+  let host, navigation, query = {};
+  const router = {
+   url: '/native-test/1/u/1',
+   currentNavigation: () => navigation,
+   lastSuccessfulNavigation: () => undefined,
+   parseUrl: () => ({queryParams: query}),
+   async navigate([url], extras) {
+    navigation = {extras};
+    if (url.endsWith('/status')) {
+     host.ngOnDestroy();
+     host = undefined;
+     return true;
+    }
+    const id = Number(url.split('/').at(-1));
+    const nextQuery = extras.queryParams;
+    if (id === 3 && finishBOnCNavigation) finish(gatedB);
+    open(id, !host || query.reload !== nextQuery.reload);
+    query = nextQuery;
+    return true;
+   }
+  };
+  function open(id, queryReload) {
+   host ??= Object.assign(new NativeUnitHost(), {
+    tcs: controller, unitEntry: 0, subscriptions: {}, router,
+    pageService: {updateValidPages() {}},
+    mds: {http: {isCurrent: true}, appSubTitle$: new Subject()},
+    iFrameHostElement: {nativeElement: {hasChildNodes: () => false}},
+    apiService: {channel: {clear() {}}},
+    prepareIframe: () => {
+     mounted.push(controller.currentUnit.alias);
+     host.playerLease = {};
+    }
+   });
+   host.open(id, queryReload);
+  }
+  Object.assign(controller, {
+   router, units, testId: '1', booklet: {}, state$: new BehaviorSubject('RUNNING'),
+   testlets: {timed: {id: 'timed'}},
+   unitContentReady$: new Subject(), closeAllBuffers: async () => {},
+   clearCodeLock() {}, updateSingleLock() {}, restoreTime() {}, updateNavigationState() {},
+   unitBlockResourcesLoaded$: id => resources[id],
+   getPlayer: () => 'local synthetic player',
+   addToTestStateBuffer: (key, content) => journal.push([key, content]),
+   AddToUnitStateBuffer: (id, [row]) => journal.push([units[id].alias, row.key, row.content])
+  });
+  Object.defineProperty(controller, 'currentUnit', {get: () => units[controller.currentUnitSequenceId]});
+  controller.bs.timer = (_id, alias, action, {gotoCommandId} = {}) => {
+   timerRequests.push({alias, action, gotoCommandId});
+   return timerReply;
+  };
+  return {
+   controller, open, gatedB, gatedC, finish, journal, mounted, timerRequests,
+   releaseTimer: () => timerReply.next(clock),
+   reload: () => query.reload,
+   cleanup: () => {host?.ngOnDestroy(); controller.interruptTimer();}
+  };
+}
+
+for (const pause of [true, false]) {
+ test(`the Unit journal skips a discarded GOTO when the host is ${pause ? 'recreated after Pause' : 'reused after a reload'}`, async () => {
+  const {controller, open, finish, gatedB, gatedC, journal, mounted, reload, cleanup} =
+   await unitJournalFixture({finishBOnCNavigation: !pause});
+  try {
+   open(1, true);
+   await settle();
+   assert.deepEqual(mounted, ['A']);
+   const discardedUnit = controller.units[2];
+   discardedUnit.parent.restrictions = {lockAfterLeaving: {scope: 'unit'}};
+   discardedUnit.lockedAfterLeaving = true;
+   journal.length = 0;
+   await controller.executeGotoCommand(['2'], '101');
+   if (pause) {
+    await controller.pause();
+    finish(gatedB);
+   } else {
+    await controller.executeGotoCommand(['2'], '102');
+    assert.ok(reload());
+   }
+   await controller.executeGotoCommand(['3'], '103');
+   assert.deepEqual(journal, []);
+   finish(gatedC);
+   await settle();
+   assert.deepEqual(journal, [['CURRENT_UNIT_ID', 'C'], ['C', 'PLAYER', 'LOADING']]);
+   assert.equal(discardedUnit.lockedAfterLeaving, true);
+   assert.deepEqual(mounted, ['A', 'C']);
+  } finally {
+   cleanup();
+  }
+ });
+}
+
+test('Pause and GOTO retain only the first LOADING for a Unit still waiting on its timer reply', async () => {
+ const {controller, open, finish, gatedB, gatedC, journal, mounted, timerRequests, releaseTimer, cleanup} =
+  await unitJournalFixture({waitForBTimer: true});
+ try {
+  open(1, true);
+  await settle();
+  journal.length = 0;
+  await controller.executeGotoCommand(['2'], '101');
+  finish(gatedB);
+  assert.deepEqual(timerRequests, [{alias: 'B', action: 'enter', gotoCommandId: '101'}]);
+  assert.deepEqual(journal, [['CURRENT_UNIT_ID', 'B'], ['B', 'PLAYER', 'LOADING']]);
+  assert.deepEqual(mounted, ['A']);
+  await controller.pause();
+  releaseTimer();
+  await controller.executeGotoCommand(['3'], '103');
+  finish(gatedC);
+  await settle();
+  assert.deepEqual(journal.filter(row => row[1] === 'PLAYER'), [
+   ['B', 'PLAYER', 'LOADING'], ['C', 'PLAYER', 'LOADING']
+  ]);
+  assert.deepEqual(mounted, ['A', 'C']);
+ } finally {
+  cleanup();
+ }
+});
+
+for (const origin of ['Monitor GOTO', 'participant navigation', 'browser reload']) {
+ test(`the Unit journal handles Pause and Resume after ${origin}`, async () => {
+  const {controller, open, finish, gatedB, gatedC, journal, mounted, cleanup} =
+   await unitJournalFixture({restoreRunningPlayer: origin === 'browser reload'});
+  try {
+   finish(gatedC);
+   if (origin === 'browser reload') open(3, true);
+   else {
+    open(1, true);
+    await settle();
+    if (origin === 'Monitor GOTO') await controller.executeGotoCommand(['3'], '103');
+    else await controller.setUnitNavigationRequest('3');
+   }
+   await settle();
+   assert.equal(mounted.at(-1), 'C');
+   journal.length = 0;
+   await controller.pause();
+   await controller.resume();
+   await settle();
+   const loadingRows = () => journal.filter(row => row[1] === 'PLAYER');
+   const loadingC = ['C', 'PLAYER', 'LOADING'];
+   assert.deepEqual(loadingRows(), origin === 'participant navigation' ? [loadingC, loadingC] : [loadingC]);
+   assert.deepEqual(mounted.slice(-2), ['C', 'C']);
+
+   if (origin === 'participant navigation') {
+    journal.length = 0;
+    finish(gatedB);
+    await controller.setUnitNavigationRequest('2');
+    await settle();
+    assert.deepEqual(loadingRows(), [loadingC, ['B', 'PLAYER', 'LOADING']]);
+   }
+  } finally {
+   cleanup();
+  }
+ });
+}
+
+test('two same-Unit GO TO requests use distinct reloads and retire the first entry', async () => {
+ const f = await nativeExpiryFixture([], {remainingMilliseconds:3000});
+ const navigations = [];
+ Object.assign(f.controller, {
+  booklet:{config:{}}, currentUnitSequenceId:f.unit.sequenceId,
+  state$:new BehaviorSubject('RUNNING'),
+  units:{[f.unit.sequenceId]:f.unit},
+  unitAliasMap:{[f.unit.alias]:f.unit.sequenceId},
+  updateSingleLock:()=>{},
+  clearCodeLock:()=>{},
+  router:{
+   url:'/native-test/1/u/2',
+   parseUrl:()=>({queryParams:{reload:String(navigations.at(-1)?.queryParams.reload)}}),
+   navigate:(_target,options)=>{navigations.push(options);return Promise.resolve(true);}
+  }
+ });
+ const beginning=Date.now();
+ await f.controller.executeGotoCommand(['id',f.unit.alias], '101');
+ const first=navigations[0];
+ assert.equal(first.info.ownsGoto(),true);
+ await f.controller.executeGotoCommand(['id',f.unit.alias], '102');
+ const second=navigations[1];
+ assert.ok(first.queryParams.reload>=beginning);
+ assert.notEqual(first.queryParams.reload,second.queryParams.reload);
+ assert.equal(first.info.ownsGoto(),false);
+ assert.equal(second.info.ownsGoto(),true);
+});
+
+test('native Resume requests timed Unit entry even when its old countdown is still active', async () => {
+ const deadline = '2026-11-25T12:00:18.000Z';
+ const f = await nativeExpiryFixture([{status:'expired', remainingMilliseconds:0, expiresAt:deadline}],
+  {remainingMilliseconds:3000,nextClock:{expiresAt:deadline,remainingMilliseconds:2455,displayCeilingSeconds:2}});
+ f.advance(500);
+ const priorDisplay = f.controller.visibleTimer.data.displayedSeconds;
+ const navigations = [];
+ Object.assign(f.controller, {
+  state$: new BehaviorSubject('RUNNING'),
+  setUnitNavigationRequest: async (...args) => {navigations.push(args);return true;},
+  testlets: {timed: {id:'timed'}}, getPlayer: () => 'owned player', updateNavigationState: () => {},
+ });
+ assert.equal(await f.controller.resume(),true);
+ const [[target, force, entry]] = navigations;
+ assert.equal(target,'2');
+ assert.equal(force,true);
+ assert.equal(entry.unitSequenceId,2);
+ assert.equal(entry.refreshTimer(),true);
+ const host = new f.NativeUnitHost();
+ let ready = 0;
+ Object.assign(host,{tcs:f.controller,mds:{http:{isCurrent:true}},refreshTimer:entry.refreshTimer,prepareIframe:()=>{ready++;}});
+ f.unit.parent.locked = {by:'code'};
+ await host.runUnit();
+ assert.equal(f.entries.length,1);
+ assert.equal(ready,0);
+ f.unit.parent.locked = null;
+ await host.runUnit();
+ assert.equal(ready,1);
+ assert.deepEqual(f.entries,[{alias:f.unit.alias,gotoCommandId:undefined,pausedDisplay:undefined},
+  {alias:f.unit.alias,gotoCommandId:undefined,
+   pausedDisplay:{startedAt:f.clock.startedAt,expiresAt:f.clock.expiresAt,displayedSeconds:priorDisplay}}]);
+ assert.equal(f.controller.visibleTimer.data.displayedSeconds,2);
+ await host.runUnit();
+ assert.equal(f.entries.length,2);
+ f.advance(3000);
+ assert.deepEqual(f.expirations,[2955]);
+ assert.deepEqual(f.events,[[0,'STARTED'],[500,'STARTED'],[2955,'ENDED']]);
+});
+
+test('re-entering a running timer with the same deadline retains the existing ticker', async () => {
+ const f = await nativeExpiryFixture([{status:'expired',remainingMilliseconds:0}],
+  {remainingMilliseconds:3000,nextClock:{remainingMilliseconds:2500}});
+ f.advance(500);
+ const ticker = f.controller.timerIntervalSubscription;
+ assert.equal(await f.controller.startTimer({id:'timed'},f.unit,false,()=>true),true);
+ assert.equal(f.controller.timerIntervalSubscription,ticker);
+ assert.equal(f.entries.length,2);
+ f.advance(3000);
+ assert.deepEqual(f.expirations,[3000]);
+ assert.deepEqual(f.events,[[0,'STARTED'],[3000,'ENDED']]);
+});
+
+for (const pending of ['timer reply', 'timer error', 'player preparation']) {
+ test(`a newer Pause retires a pending Resume ${pending} before navigation completes`, async () => {
+  let prepare, readyToPrepare, finishPause;
+  const prepared = new Promise(resolve => {prepare = resolve;});
+  const preparing = new Promise(resolve => {readyToPrepare = resolve;});
+  const pausedNavigation = new Promise(resolve => {finishPause = resolve;});
+  const f = await nativeExpiryFixture([], {remainingMilliseconds: 3000,
+   prepareNativePlayerHtml: () => {readyToPrepare(); return prepared;}});
+  const reply = new Subject();
+  let resumeEntry;
+  Object.assign(f.controller, {
+   state$: new BehaviorSubject('RUNNING'),
+   setUnitNavigationRequest: async (target, _force, entry) => {
+    if (target === 'pause') return pausedNavigation;
+    resumeEntry = entry;
+    return true;
+   },
+   testlets: {timed: {id:'timed'}},
+   getPlayer: () => 'owned player',
+   updateNavigationState: () => {}
+  });
+  f.controller.bs.timer = () => reply;
+  await f.controller.resume();
+  const host = new f.NativeUnitHost();
+  let mounted = 0;
+  Object.assign(host, {tcs:f.controller, mds:{http:{isCurrent:true}}, refreshTimer:resumeEntry.refreshTimer,
+   prepareIframe: () => {mounted++;}});
+  const entering = host.runUnit();
+  if (pending === 'player preparation') {
+   reply.next(f.clock);
+   await preparing;
+  }
+  const pausing = f.controller.pause();
+  assert.equal(f.controller.state$.getValue(), 'PAUSED');
+  assert.equal(f.controller.currentTimerId, '');
+  if (pending === 'timer error') reply.error(Error('late owned timer error'));
+  else if (pending === 'timer reply') reply.next({...f.clock, expiresAt:'2026-11-25T12:00:18.000Z'});
+  prepare('owned player');
+  await entering;
+  assert.equal(f.controller.currentTimerId, '');
+  assert.equal(f.controller.timerIntervalSubscription, null);
+  assert.equal(host.mds.appError, undefined);
+  assert.equal(mounted, 0);
+  finishPause(true);
+  await pausing;
+ });
+}
+
+for (const [action, event] of [['cancel', 'CANCELLED'], ['interrupt', 'INTERRUPTED']]) {
+ test(`a current ${action} reply retires its own timer`, async () => {
+  const f = await nativeExpiryFixture([], {remainingMilliseconds: 3000});
+  f.controller.bs.timer = (_id, alias, requestedAction) => {
+   assert.equal(alias, f.unit.alias);
+   assert.equal(requestedAction, action);
+   return of({...f.clock, status:action === 'cancel' ? 'cancelled' : 'paused', expiresAt:null});
+  };
+  assert.equal(await f.controller.prepareTimedBlockExit(action)(),true);
+  assert.equal(f.controller.currentTimerId, '');
+  assert.equal(f.controller.timerIntervalSubscription, null);
+  assert.deepEqual(f.events, [[0,'STARTED'],[0,event]]);
+ });
+
+ test(`a delayed ${action} reply cannot retire a replacement clock for the same timed block`, async () => {
+  const f = await nativeExpiryFixture([], {remainingMilliseconds: 3000});
+  const reply = new Subject();
+  const reopened = {...f.clock, startedAt:'2026-11-25T12:00:10.000Z', expiresAt:'2026-11-25T12:00:13.000Z'};
+  const requests = [];
+  f.controller.bs.timer = (_id, alias, requestedAction) => {
+   requests.push([alias, requestedAction]);
+   return requestedAction === action ? reply : of(reopened);
+  };
+  const leaving = f.controller.prepareTimedBlockExit(action)();
+  // A Monitor jump can reopen the same timed block while the old reply is held.
+  f.controller.interruptTimer();
+  assert.equal(await f.controller.startTimer({id:'timed'}, f.unit, false, () => true), true);
+  const replacementTicker = f.controller.timerIntervalSubscription;
+  const eventsBeforeReply = f.events.slice();
+
+  reply.next({...f.clock, status:action === 'cancel' ? 'cancelled' : 'paused', expiresAt:null});
+  assert.equal(await leaving,false);
+
+  assert.deepEqual(requests, [[f.unit.alias,action],[f.unit.alias,'enter']]);
+  assert.equal(f.controller.currentTimerId, 'timed');
+  assert.equal(f.controller.timerIntervalSubscription, replacementTicker);
+  assert.equal(f.controller.visibleTimer.expiresAt, reopened.expiresAt);
+  assert.deepEqual(f.events, eventsBeforeReply);
+ });
+}
+
+async function nativeLeaveFixture({leave = 'confirm', enforceTime = true, lock, enforceLock = true} = {}) {
+ const f = await nativeExpiryFixture([], {
+  remainingMilliseconds:3000, exitPhase:'phase-a', nextClock:{exitPhase:'phase-b'}, pauseTarget:'#pause'
+ });
+ const {controller, unit, clock, NativeTimerBackend} = f;
+ const dialog = new Subject(), reply = new Subject();
+ const requests = [], dialogs = [], notices = [], writes = [];
+ const enterBackend = controller.bs;
+ const backend = new NativeTimerBackend();
+ backend.backendUrl = '/';
+ backend.http = {patch:(path, body) => {
+  if (body.action === 'enter') return enterBackend.timer('42', body.unitAlias, body.action, body);
+  requests.push({path, body:JSON.parse(JSON.stringify(body))});
+  return reply;
+ }};
+ backend.lockTest = (id, _timestamp, reason) => {
+  writes.push(['lockTest',id,reason]);
+  return of(true);
+ };
+ Object.assign(unit.parent, {
+  id:'timed', locked:null, restrictions:{timeMax:{leave}, lockAfterLeaving:lock}
+ });
+ Object.assign(controller, {
+  nativeTestId:'42', testId:'42', bs:backend, booklet:{config:{lock_test_on_termination:'ON'}},
+  state$:new BehaviorSubject('RUNNING'),
+  testMode:{forceTimeRestrictions:enforceTime, forceNaviRestrictions:enforceLock, saveResponses:true},
+  testlets:{timed:unit.parent},
+  units:{[unit.sequenceId]:unit, 3:{sequenceId:3, parent:{id:'untimed'}}},
+  checkCompleteness:() => [],
+  messageService:{showConfirmDialog:data => {dialogs.push(data);return dialog;}},
+  ms:{showSnackbar:text => notices.push(text)},
+  activateUnitLeaveLock:id => writes.push(['lockUnit',id]),
+  closeAllBuffers:async (reason, stage) => {writes.push(['buffers',reason,stage]);},
+  cts:{getCustomText:key => key, restoreDefault:() => writes.push(['restoreDefault'])},
+  router:{
+   getCurrentNavigation:() => null,
+   parseUrl:url => ({root:{children:{primary:{segments:url.split('/').slice(1).map(path => ({path}))}}}}),
+   navigate:async (path, options) => {writes.push(['navigate',path,options]);return true;}
+  }
+ });
+ const navigate = (endsTest = false) =>
+  firstValueFrom(controller.canDeactivateUnit(endsTest ? '/native-start' : '/native-test/42/u/3'));
+ const replace = async () => {
+  const ticker = controller.timerIntervalSubscription;
+  assert.equal(await controller.startTimer(unit.parent, unit, false, () => true, '101'), true);
+  assert.equal(f.entries.at(-1).gotoCommandId,'101');
+  assert.equal(controller.currentTimerId,clock.testletKey);
+  assert.equal(controller.visibleTimer.startedAt,clock.startedAt);
+  assert.equal(controller.visibleTimer.expiresAt,clock.expiresAt);
+  assert.equal(controller.visibleTimer.exitPhase,'phase-b');
+  assert.notEqual(controller.timerIntervalSubscription,ticker);
+ };
+ const accepted = action => reply.next({...clock, status:action === 'cancel' ? 'cancelled' : 'paused', expiresAt:null});
+ const superseded = () => reply.next({...clock, exitPhase:'phase-b', exitSuperseded:true});
+ return {...f, dialog, requests, dialogs, notices, writes, navigate, replace, accepted, superseded};
+}
+
+const timerExitRequest = (action, phase = 'phase-a') => ({
+ path:'/test/42/timer', body:{unitAlias:'owned-unit', action, expectedExitPhase:phase}
+});
+
+for (const endsTest of [false,true]) {
+ const target = endsTest ? 'test end' : 'internal navigation';
+
+ test(`native timer exit confirmation for ${target} cannot dispatch against the replacement phase`, async () => {
+  const f = await nativeLeaveFixture();
+  const pending = f.navigate(endsTest);
+  assert.equal(f.dialogs.length,1);
+  assert.deepEqual(f.requests,[]);
+  await f.replace();
+  const ticker = f.controller.timerIntervalSubscription;
+  f.dialog.next(false);
+  // The held server reply accepts B if the old dialog is allowed to send B.
+  if (f.requests.length) f.accepted('cancel');
+  const allowed = await pending;
+  assert.deepEqual({
+   requests:f.requests, allowed, phase:f.controller.visibleTimer?.exitPhase,
+   events:f.events, state:f.controller.state$.getValue(), writes:f.writes
+  }, {requests:[], allowed:false, phase:'phase-b', events:[[0,'STARTED'],[0,'STARTED']], state:'RUNNING', writes:[]});
+  assert.equal(f.controller.timerIntervalSubscription,ticker);
+ });
+
+ test(`native timer exit confirmation for ${target} stays denied after a delayed superseded reply`, async () => {
+  const f = await nativeLeaveFixture();
+  const pending = f.navigate(endsTest);
+  f.dialog.next(false);
+  assert.deepEqual(f.requests,[timerExitRequest('cancel')]);
+  const ticker = f.controller.timerIntervalSubscription;
+  f.advance(100);
+  f.superseded();
+  const allowed = await pending;
+  assert.deepEqual({allowed, state:f.controller.state$.getValue(), writes:f.writes, events:f.events},
+   {allowed:false, state:'RUNNING', writes:[], events:[[0,'STARTED']]});
+  assert.equal(f.controller.timerIntervalSubscription,ticker);
+  assert.deepEqual(f.notices,[]);
+ });
+
+ test(`native timer exit confirmation for ${target} succeeds for the same phase across a ticker step`, async () => {
+  const f = await nativeLeaveFixture();
+  const pending = f.navigate(endsTest);
+  assert.deepEqual(f.dialogs,[{
+   title:endsTest ? 'Sicher, dass du den Test beenden möchtest?' : 'booklet_warningLeaveTimerBlockTitle',
+   content:'booklet_warningLeaveTimerBlockTextPrompt', confirmText:'Hier bleiben', cancelText:'Trotzdem weiter'
+  }]);
+  const visible = f.controller.visibleTimer;
+  f.advance(100);
+  assert.notEqual(f.controller.visibleTimer,visible);
+  f.dialog.next(false);
+  assert.deepEqual(f.requests,[timerExitRequest('cancel')]);
+  f.accepted('cancel');
+  assert.equal(await pending,true);
+  assert.equal(f.controller.currentTimerId,'');
+  assert.deepEqual(f.events,[[0,'STARTED'],[100,'CANCELLED']]);
+  assert.equal(f.controller.state$.getValue(),endsTest ? 'TERMINATED' : 'RUNNING');
+  assert.deepEqual(f.writes,endsTest ? [
+   ['buffers','setUnitNavigationRequest(#pause NEXT',undefined],
+   ['buffers','terminateTest:BOOKLETLOCKEDbyTESTEE','saved'],
+   ['lockTest','42','BOOKLETLOCKEDbyTESTEE'],
+   ['navigate',['/r/starter'],{state:{force:true}}],
+   ['restoreDefault']
+  ] : []);
+ });
+}
+
+test('native timer exit confirmation cannot allow test end if a replacement wins before the accepted reply', async () => {
+ const f = await nativeLeaveFixture();
+ const pending = f.navigate(true);
+ f.dialog.next(false);
+ assert.deepEqual(f.requests,[timerExitRequest('cancel')]);
+ await f.replace();
+ const ticker = f.controller.timerIntervalSubscription;
+ f.accepted('cancel');
+ const allowed = await pending;
+ assert.deepEqual({allowed,state:f.controller.state$.getValue(),writes:f.writes,events:f.events},
+  {allowed:false,state:'RUNNING',writes:[],events:[[0,'STARTED'],[0,'STARTED']]});
+ assert.equal(f.controller.timerIntervalSubscription,ticker);
+});
+
+test('native timer exit confirmation leaves the timer alone when the participant stays', async () => {
+ const f = await nativeLeaveFixture();
+ const pending = f.navigate(true);
+ f.dialog.next(true);
+ assert.equal(await pending,false);
+ assert.deepEqual(f.requests,[]);
+ assert.deepEqual(f.writes,[]);
+ assert.equal(f.controller.visibleTimer.exitPhase,'phase-a');
+});
+
+const previewTimerNotice = 'Im normalen Testablauf wird beim Verlassen des zeitbegrenzten Blocks eine Warnung angezeigt.';
+for (const [action, leave, enforceTime] of [['cancel','allowed',true],['interrupt','confirm',false]]) {
+ const lock = {scope:'unit', confirm:true};
+
+ for (const outcome of ['superseded','accepted after replacement']) {
+  test(`native timer exit ${action} with ${outcome} denies navigation before the leave-lock check`, async () => {
+   const f = await nativeLeaveFixture({leave,enforceTime,lock});
+   const pending = f.navigate();
+   assert.deepEqual(f.requests,[timerExitRequest(action)]);
+   if (outcome === 'accepted after replacement') await f.replace();
+   const ticker = f.controller.timerIntervalSubscription;
+   if (outcome === 'superseded') f.superseded();
+   else f.accepted(action);
+   await settle();
+   // Let an incorrectly opened lock dialog complete so the regression reports its side effects.
+   if (f.dialogs.length) f.dialog.next(false);
+   const allowed = await pending;
+   assert.deepEqual({allowed,dialogs:f.dialogs,notices:f.notices,writes:f.writes},
+    {allowed:false,dialogs:[],notices:[],writes:[]});
+   assert.equal(f.controller.timerIntervalSubscription,ticker);
+   assert.equal(f.controller.visibleTimer.exitPhase,outcome === 'superseded' ? 'phase-a' : 'phase-b');
+  });
+ }
+
+ test(`native timer exit ${action} preserves the subsequent leave-lock confirmation`, async () => {
+  const f = await nativeLeaveFixture({leave,enforceTime,lock,enforceLock:enforceTime});
+  const pending = f.navigate();
+  assert.deepEqual(f.requests,[timerExitRequest(action)]);
+  assert.deepEqual(f.dialogs,[]);
+  f.accepted(action);
+  await settle();
+  assert.deepEqual(f.dialogs,[{
+   title:'booklet_warningLeaveTitle-unit', content:'booklet_warningLeaveTextPrompt-unit',
+   confirmText:'Hier bleiben', cancelText:'Trotzdem weiter'
+  }]);
+  assert.deepEqual(f.notices,enforceTime ? [] : [previewTimerNotice]);
+  assert.deepEqual(f.writes,[]);
+  f.dialog.next(false);
+  assert.equal(await pending,true);
+  assert.deepEqual(f.writes,enforceTime ? [['lockUnit',f.unit.sequenceId]] : []);
+  assert.deepEqual(f.notices,enforceTime ? [] : [previewTimerNotice,'unit würde im Testmodus nun gesperrt werden.']);
+  assert.deepEqual(f.events,[[0,'STARTED'],[0,enforceTime ? 'CANCELLED' : 'INTERRUPTED']]);
+ });
+}

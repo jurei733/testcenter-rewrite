@@ -44,6 +44,7 @@ test('Source79 retains all Source75 controls and proves fresh dependent material
   assert.equal(fresh.rows.length, 5); assert.equal(new Set(fresh.rows.map(row => row.personId)).size, 3);
   assert.deepEqual(packetSet(first.rows), packetSet(fresh.rows)); assert.deepEqual(packetSet(repeated.rows), packetSet(fresh.rows));
   assert.equal(repeated.personBearerRetained, true); assert.equal(study.studyAccessSet.claims.test, undefined);
+  assert.equal(study.studyAccessSet.claims.studyMonitor, undefined);
   assert.equal(study.peerRows[0].personLabel, peerName); assert.equal(study.peerRows[0].testState.status, 'pending');
 });
 
@@ -53,7 +54,7 @@ for (const kind of kinds) test(`${kind}: actual native monitor materialization a
   const schema = 'owned_monitor_sessions_' + randomUUID().replaceAll('-', '');
   const url = kind === 'postgres' ? new URL(process.env.FIRST_SLICE_POSTGRES_URL) : null;
   url?.searchParams.set('options', '-c search_path=' + schema);
-  let storage, repository, services, pool, control, server, monitor, study, owner, firstRows, firstId, identity, baseScope;
+  let storage, repository, services, pool, control, server, monitor, study, owner, firstRows, firstId, identity, baseScope, nativeWorkspace;
   const open = async () => {
     storage = kind === 'memory' ? storage ?? {repository: createInMemoryFirstSliceRepository(), shutdown: async () => {}}
       : kind === 'file' ? await createFileFirstSliceStorage(file) : kind === 'sqlite' ? createSqliteFirstSliceStorage(file) : await createPostgresFirstSliceStorage(url.toString());
@@ -73,7 +74,7 @@ for (const kind of kinds) test(`${kind}: actual native monitor materialization a
     baseScope = {tenantId: tenant.tenantId, workspaceId: workspace.workspaceId};
     const scope = {tenantKey: tenant.tenantKey, workspaceKey: workspace.workspaceKey};
     const upload = (fileName, sourceDocument, mediaType = 'application/xml') => services.contentIntake.uploadWorkspaceFile({...scope, fileName, sourceDocument, mediaType});
-    await upload('player.html', '<html><script type="application/ld+json">' + JSON.stringify({id: 'owned-monitor-player', version: '1.2.3', specVersion: '6.0', metadataVersion: '2.0', type: 'player', name: [{lang: 'en', value: 'Owned monitor Player'}]}) + '</script><main>Owned</main></html>', 'text/html');
+    await upload('player.html', '<html><script type="application/ld+json">' + JSON.stringify({$schema:'https://raw.githubusercontent.com/verona-interfaces/metadata/master/verona-module-metadata.json',id: 'owned-monitor-player', version: '1.2.3', specVersion: '6.0', metadataVersion: '2.0', type: 'player', name: [{lang: 'en', value: 'Owned monitor Player'}]}) + '</script><main>Owned</main></html>', 'text/html');
     await upload('unit.xml', xml('Unit', '<Metadata><Id>' + unitName + '</Id><Label>Owned Unit</Label></Metadata><Definition player="owned-monitor-player@1.2.3">Owned definition</Definition>'));
     await upload('booklet.xml', xml('Booklet', '<Metadata><Id>ORACLE.POW.BOOK</Id><Label>  Current Booklet Ω\n  </Label></Metadata><Units><Unit id="' + unitName + '" label="Owned Unit"/></Units>'));
     const importRoster = (mode, groupLabel) => services.workspaceAdminRead.importParticipantRoster({...scope, rosterText: document(mode, groupLabel)});
@@ -109,6 +110,13 @@ for (const kind of kinds) test(`${kind}: actual native monitor materialization a
     });
     await t.test('study login materializes only its workspace and returns group claims without inventing own Test claims', async () => {
       study = await services.originalSession.login({name: studyName, password});
+      nativeWorkspace = await repository.getOrCreateOriginalWorkspaceNumber(baseScope);
+      const claim = {id: nativeWorkspace, type: 'studyMonitor', label: workspace.displayName, flags: []};
+      assert.equal(study.claims.studyMonitor, undefined);
+      const restored = await services.originalSession.read({token: study.token});
+      assert.deepEqual(restored.claims.studyMonitor, [claim]);
+      assert.deepEqual(restored.access.studyMonitor, [nativeWorkspace]);
+      assert.equal(monitor.claims.studyMonitor, undefined);
       assert.equal(study.claims.test, undefined); assert.ok(study.claims.testGroupMonitor.some(row => row.id === peerGroup));
       const rows = await list(study.token, peerGroup); assert.equal(rows.length, 1); assert.equal(rows[0].personLabel, peerName);
       assert.equal(rows[0].testState.status, 'pending');
@@ -145,6 +153,37 @@ for (const kind of kinds) test(`${kind}: actual native monitor materialization a
       assert.equal(after.mode, 'run-trial'); assert.equal(after.groupLabel, 'Changed Ω group'); assert.deepEqual(after.testState, before.testState); assert.deepEqual(after.unitState, before.unitState);
       await importRoster();
     });
+    await t.test('study aggregate publication requires the same current permission after the inventory read', {timeout: 10000}, async () => {
+      const readScope = {workspacePathSegment: nativeWorkspace, groups: group};
+      const expected = await services.originalGroupResults.list({...scope, groups: [group]});
+      assert.equal(expected.length, 1);
+      const readWithBoundary = async (access, change, verify) => {
+        const entered = Promise.withResolvers();
+        const release = Promise.withResolvers();
+        const delayed = {...repository, async getOriginalGroupResultInventory(tenantId, workspaceId) {
+          const inventory = await repository.getOriginalGroupResultInventory(tenantId, workspaceId);
+          entered.resolve();
+          await release.promise;
+          return inventory;
+        }};
+        const reader = createFirstSliceServices({repository: delayed}).originalMonitor;
+        const pending = reader.studyResults({...readScope, token: access.token});
+        const verified = verify(pending);
+        try {
+          await Promise.race([entered.promise, pending.then(() => {
+            throw new Error('The study aggregate bypassed the held inventory boundary.');
+          })]);
+          await change();
+        } finally {
+          release.resolve();
+          await verified;
+        }
+      };
+      await readWithBoundary(study, () => {}, pending => pending.then(rows => assert.deepEqual(rows, expected)));
+      await readWithBoundary(study, () => services.originalSession.logout({token: study.token}),
+        pending => assert.rejects(pending, rejected(401)));
+      study = await services.originalSession.login({name: studyName, password});
+    });
     if (kind === 'sqlite' || kind === 'postgres') await t.test('production HTTP protects native monitor snapshots with real challenge login, current roles and group scope', async () => {
       const env = {FIRST_SLICE_STORE: kind, FIRST_SLICE_SQLITE_FILE: file, FIRST_SLICE_BOOTSTRAP_DEMO: 'false', FIRST_SLICE_OPERATOR_AUTH_REQUIRED: 'true', FIRST_SLICE_XML_SCHEMA_PROFILE: 'original-19', REQUIRE_LOGIN_PASSWORD: 'false',
         FIRST_SLICE_PROOF_OF_WORK_SCOPES: 'participant,second_code', FIRST_SLICE_PROOF_OF_WORK_SECRET: 'owned-monitor-sessions-http-secret-not-production', FIRST_SLICE_PROOF_OF_WORK_PREVIOUS_SECRET: '', FIRST_SLICE_PROOF_OF_WORK_MAX_NUMBER: '12', FIRST_SLICE_PROOF_OF_WORK_TTL_MS: '60000', ...(url ? {FIRST_SLICE_POSTGRES_URL: url.toString()} : {})};
@@ -157,7 +196,8 @@ for (const kind of kinds) test(`${kind}: actual native monitor materialization a
         const response = await fetch(base + path, {method, headers: {...headers, ...(token ? {AuthToken: token} : {}), ...(body === undefined ? {} : {'content-type': 'application/json'})}, ...(body === undefined ? {} : {body: JSON.stringify(body)}), signal: AbortSignal.timeout(15000)});
         const text = await response.text(); assert.equal(response.status, status, method + ' ' + path + ': ' + text);
         assert.equal(response.headers.get('cache-control'), 'private, no-store');
-        assert.equal(response.headers.get('content-type')?.split(';')[0], path.startsWith('/session') && status >= 400 ? 'text/html' : 'application/json');
+        assert.equal(response.headers.get('content-type')?.split(';')[0],
+          status >= 400 && status !== 405 && (path.startsWith('/session') || path.includes('/studyresults')) ? 'text/html' : 'application/json');
         return {value: text ? (response.headers.get('content-type')?.includes('application/json') ? JSON.parse(text) : text) : null, headers: response.headers, text};
       };
       const path = '/monitor/group/' + encodeURIComponent(group) + '/test-sessions';
@@ -186,6 +226,24 @@ for (const kind of kinds) test(`${kind}: actual native monitor materialization a
       assert.deepEqual((await request('GET', '/monitor/test-sessions', {token: access.token})).value, []);
       const studyRows = (await request('GET', '/monitor/test-sessions', {token: study.token})).value;
       assert.equal(studyRows.length, 6); assert.deepEqual(new Set(studyRows.map(row => row.groupName)), new Set([group, peerGroup]));
+      const studyPath = '/workspace/' + nativeWorkspace + '/studyresults';
+      const expectedStudy = await services.originalGroupResults.list(scope);
+      assert.equal(expectedStudy.length, 1);
+      const aggregate = await request('GET', studyPath, {token: study.token});
+      assert.deepEqual(aggregate.value, expectedStudy);
+      assert.deepEqual((await request('GET', studyPath + '?groups=' + group, {token: study.token})).value, expectedStudy);
+      assert.deepEqual((await request('GET', studyPath + '?groups=' + peerGroup, {token: study.token})).value, []);
+      const foreign = await services.platform.createWorkspace({...scope, workspaceKey: 'foreign', displayName: 'Foreign test workspace'});
+      const foreignNumber = await repository.getOrCreateOriginalWorkspaceNumber({tenantId: foreign.tenantId, workspaceId: foreign.workspaceId});
+      await request('GET', '/workspace/' + foreignNumber + '/studyresults', {token: study.token, status: 404});
+      for (const token of [access.token, owner.token, study.groupToken]) await request('GET', studyPath, {token, status: 403});
+      await request('GET', studyPath, {status: 401});
+      const studyHead = await request('HEAD', studyPath, {token: study.token});
+      assert.equal(studyHead.text, '');
+      const studyPost = await request('POST', studyPath, {token: study.token, status: 405});
+      assert.equal(studyPost.headers.get('allow'), 'GET');
+      await services.originalSession.logout({token: study.token});
+      await request('GET', studyPath, {token: study.token, status: 401});
       assert.equal((await request('GET', '/session', {token: owner.token})).value.token, owner.token);
       await closeServer();
     });

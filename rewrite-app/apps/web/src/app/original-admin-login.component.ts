@@ -58,7 +58,7 @@ import { OriginalLoginNoticeComponent } from "./original-login-notice.component"
         </mat-card>
       </form>
       <div class="button-box">
-        <a routerLink="/participant" matButton="tonal" data-cy="login-testtaker-form">Testtakerbereich</a>
+        <a routerLink="/native-start" matButton="tonal" data-cy="login-testtaker-form">Testtakerbereich</a>
       </div>
     </div>
   `,

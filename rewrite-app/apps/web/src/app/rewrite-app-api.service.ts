@@ -1,9 +1,10 @@
 import { Injectable } from "@angular/core";
 
-import type { ApiErrorResponse } from "@testcenter-rewrite-app/contracts";
+import { productionApiRoutes, type ApiErrorResponse } from "@testcenter-rewrite-app/contracts";
 
 export type ApiErrorLike = ApiErrorResponse & {
   statusCode?: number;
+  response?: { errorId: string | null; testMode: string | null; statusText: string };
 };
 
 export type ApiDownload = {
@@ -30,8 +31,12 @@ export class RewriteAppApiService {
     };
 
     if (body !== undefined && method !== "GET" && method !== "HEAD") {
-      headers["Content-Type"] = "application/json";
-      init.body = JSON.stringify(body);
+      if (body instanceof FormData) {
+        init.body = body;
+      } else {
+        headers["Content-Type"] = "application/json";
+        init.body = JSON.stringify(body);
+      }
     }
 
     const response = await fetch(path, init);
@@ -45,7 +50,15 @@ export class RewriteAppApiService {
     }
 
     if (!response.ok) {
-      throw this.normalizeApiError(response.status, payload);
+      const error = this.responseError(path, response, payload);
+      if (path === productionApiRoutes.admin.currentSession && error.error === "admin_session_invalid") {
+        error.response = {
+          errorId: response.headers.get("x-request-id"),
+          testMode: null,
+          statusText: response.statusText
+        };
+      }
+      throw error;
     }
 
     return {
@@ -70,7 +83,7 @@ export class RewriteAppApiService {
       const payload = contentType.includes("application/json")
         ? await response.json()
         : await response.text();
-      throw this.normalizeApiError(response.status, payload);
+      throw this.responseError(path, response, payload);
     }
 
     return {
@@ -82,8 +95,68 @@ export class RewriteAppApiService {
     };
   }
 
+  uploadMultipart<T>(
+    path: string,
+    body: FormData,
+    extraHeaders: Record<string, string>,
+    {signal, onProgress}: {signal: AbortSignal; onProgress: (percent: number) => void}
+  ): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      const canceled = () => new Error("Hochladen abgebrochen.");
+      if (signal.aborted) {
+        reject(canceled());
+        return;
+      }
+      const request = new XMLHttpRequest();
+      request.open("POST", path);
+      request.setRequestHeader("Accept", "application/json");
+      for (const [name, value] of Object.entries(extraHeaders)) {
+        request.setRequestHeader(name, value);
+      }
+      request.upload.addEventListener("progress", event => {
+        if (event.lengthComputable && event.total > 0) {
+          onProgress(Math.floor(event.loaded * 100 / event.total));
+        }
+      });
+      request.upload.addEventListener("load", () => onProgress(100), { once: true });
+      request.addEventListener("load", () => {
+        try {
+          const contentType = request.getResponseHeader("Content-Type") ?? "";
+          const payload: unknown = contentType.includes("application/json")
+            ? JSON.parse(request.responseText)
+            : request.responseText;
+          if (request.status < 200 || request.status >= 300) {
+            reject(this.normalizeApiError(request.status, payload));
+          } else {
+            resolve(payload as T);
+          }
+        } catch (error) {
+          reject(error);
+        }
+      }, { once: true });
+      request.addEventListener("error", () => reject(new Error("Hochladen fehlgeschlagen.")), { once: true });
+      const abort = () => request.abort();
+      request.addEventListener("abort", () => reject(canceled()), { once: true });
+      request.addEventListener("loadend", () => signal.removeEventListener("abort", abort), { once: true });
+      signal.addEventListener("abort", abort, { once: true });
+      request.send(body);
+    });
+  }
+
   isApiError(value: unknown): value is ApiErrorLike {
     return value != null && typeof value === "object" && "error" in value;
+  }
+
+  private responseError(path: string, response: Response, payload: unknown): ApiErrorLike {
+    const error = this.normalizeApiError(response.status, payload);
+    if (path.startsWith("/workspace/")) {
+      error.response = {
+        errorId: response.headers.get("error-id"),
+        testMode: response.headers.get("test-mode"),
+        statusText: response.statusText
+      };
+    }
+    return error;
   }
 
   private normalizeApiError(statusCode: number, payload: unknown): ApiErrorLike {

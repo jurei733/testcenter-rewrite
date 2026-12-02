@@ -16,7 +16,7 @@
 
 <div class="companion error" [class.hidden]="problemText === ''">
   <img [src]="companionImageSrc" alt="Helper character" class="companion-image">
-  <div class="companion-speech-bubble">
+  <div class="companion-speech-bubble" role="alert">
     <p class="bubble-title" [attr.data-cy]="'login-code-problem'">
       {{ 'Ups, falscher Code!' | customtext:'login_codeInputErrorHeading' | async }}
     </p>

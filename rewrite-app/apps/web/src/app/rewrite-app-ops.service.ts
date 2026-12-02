@@ -31,6 +31,7 @@ import {
   formatMonitorDateCustomText,
   mergeMonitorCustomTextScopes,
   productionApiRoutes,
+  resolveOperatorAccessMode,
   resolveRoutePath
 } from "@testcenter-rewrite-app/contracts";
 import type {
@@ -39,6 +40,8 @@ import type {
 } from "@testcenter-rewrite-app/domain";
 
 import { RewriteAppShellFeedbackService } from "./rewrite-app-shell-feedback.service";
+import { rememberOriginalStarterRole } from "./native-participant/original-participant-bookmark";
+import type { ApiErrorLike } from "./rewrite-app-api.service";
 import { ApplicationSettingsService } from "./application-settings.service";
 import { RewriteAppShellPersistenceService } from "./rewrite-app-shell-persistence.service";
 import { RewriteAppShellRequestService } from "./rewrite-app-shell-request.service";
@@ -164,12 +167,15 @@ export class RewriteAppOpsService {
 
     this.applyAdminAuthPayload(payload);
     this.uiState.setAdminSessionToken(payload.sessionToken);
+    this.uiState.publishOriginalAccountRights();
     this.opsState.adminPassword = "";
     this.feedback.rememberActivity(
       "Admin Signed In",
       `${payload.adminUser.username} has ${payload.roleAssignments.length} role assignment(s).`
     );
     this.persistence.persistShellState();
+    const mode = resolveOperatorAccessMode(payload.roleAssignments);
+    if (mode === "admin" || mode === "admin_read_only") rememberOriginalStarterRole("admin");
   }
 
   private readAdminAccessWindowNotice(error: unknown): string | null {
@@ -218,24 +224,46 @@ export class RewriteAppOpsService {
     return Number.isFinite(timestamp) ? new Date(timestamp).toLocaleString() : value;
   }
 
-  async refreshAdminSession(): Promise<void> {
-    if (!this.hasAdminSession()) {
+  async refreshAdminSession({
+    publishOriginalRights = false,
+    includeOriginalWorkspaceChoices = false,
+    onAdminSessionRejected
+  }: {
+    publishOriginalRights?: boolean;
+    includeOriginalWorkspaceChoices?: boolean;
+    onAdminSessionRejected?: (error: ApiErrorLike) => void;
+  } = {}): Promise<GetAdminCurrentSessionResponse | undefined> {
+    const token = this.opsState.adminSessionToken.trim();
+    if (!token) {
       return;
     }
     const payload = await this.requestState.request<GetAdminCurrentSessionResponse>(
       "Admin Current Session",
       "GET",
-      productionApiRoutes.admin.currentSession,
+      productionApiRoutes.admin.currentSession +
+        (includeOriginalWorkspaceChoices ? "?view=original-workspace-starter" : ""),
       undefined,
-      { headers: this.createAdminHeaders() }
+      { headers: { authorization: `Bearer ${token}` }, quiet: publishOriginalRights, onAdminSessionRejected }
     );
 
-    this.applyAdminAuthPayload(payload);
-    this.feedback.rememberActivity(
-      "Admin Session Refreshed",
-      `${payload.adminUser.username} is authenticated.`
-    );
+    if (token !== this.opsState.adminSessionToken.trim()) {
+      return;
+    }
+    this.applyAdminAuthPayload({
+      adminUser: payload.adminUser,
+      adminSession: payload.adminSession,
+      roleAssignments: payload.roleAssignments
+    });
+    if (publishOriginalRights) {
+      this.uiState.publishOriginalAccountRights();
+    } else {
+      this.feedback.rememberActivity(
+        "Admin Session Refreshed",
+        `${payload.adminUser.username} is authenticated.`
+      );
+    }
     this.persistence.persistShellState();
+    return payload;
   }
 
   async refreshAdminSessions(): Promise<void> {

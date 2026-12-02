@@ -1,10 +1,10 @@
 import type {OriginalTestResultState, OperationalLoginMigrationCandidate, TestRun, ParticipantSession} from '@testcenter-rewrite-app/domain';
 import type {OriginalMonitorActor} from './original-monitor-session.js';
 import {originalMonitorGroupSelection} from './original-monitor-session.js';
-import {assertOriginalMonitorActor, type OriginalMonitorData, type OriginalMonitorPerson, type OriginalMonitorCollections} from './original-monitor-store.js';
+import {assertOriginalMonitorActor, readOriginalMonitorCollectionMembership, type OriginalMonitorData, type OriginalMonitorPerson, type OriginalMonitorCollections} from './original-monitor-store.js';
 import {selectOriginalPersonNumber} from './original-person-number.js';
 import type {OriginalTestNumberRecord} from './original-test-number.js';
-import {prepareOriginalTestLock} from './original-test-lock.js';
+import {prepareOriginalMonitorTestLock} from './original-test-lock.js';
 import {FirstSliceError} from './first-slice-error.js';
 import {OriginalPhpObject, OriginalPhpNumber} from './original-test-log-json.js';
 
@@ -40,12 +40,12 @@ export function prepareOriginalMonitorSelectedLock(data: OriginalMonitorData, ca
     target.person.contentReleaseId !== target.scope.contentReleaseId || typeof target.person.originalLoginKey !== 'string' || typeof target.person.originalNameSuffix !== 'string') throw missing();
   const entries = data.entries.filter(entry => entry.tenantId === actor.tenantId && entry.workspaceId === actor.workspaceId &&
     entry.loginKey === target.person.originalLoginKey && entry.originalLoginIdentity === true);
-  const operational = data.operationalLogins.some(login => login.loginKey === target.person.originalLoginKey) ?
+  const operational = actor.mode === 'monitor-group' && data.operationalLogins.some(login => login.loginKey === target.person.originalLoginKey) ?
     candidates.filter(candidate => candidate.loginKey === target.person.originalLoginKey) : [];
   if (entries.length + operational.length > 1) throw new FirstSliceError(409, 'original_monitor_target_ambiguous', 'The current native Login is ambiguous.');
   const currentGroup = entries[0]?.groupKey ?? operational[0]?.groupKey;
   if (currentGroup !== groupKey) throw new FirstSliceError(400, 'original_monitor_test_group_mismatch', `Test \`${testNumber}\` not found in group \`${groupKey}\``);
-  const effect = {...prepareOriginalTestLock(timestamp, target.resultState), locked};
+  const effect = {...prepareOriginalMonitorTestLock(timestamp, target.resultState), locked};
   return {effect, result: {scope: {...target.scope}, actorPersonNumber} satisfies OriginalMonitorLockResult};
 }
 
@@ -60,18 +60,16 @@ export type OriginalMonitorLockCollections = Omit<OriginalMonitorCollections,'te
 export function changeOriginalMonitorLockCollection(state: OriginalMonitorLockCollections, actor: OriginalMonitorActor, groupKey: string,
   testNumber: string, locked: boolean, timestamp: string): OriginalMonitorLockResult {
   const key = actor.tenantId + '::' + actor.workspaceId;
-  const data: OriginalMonitorData = {scope: actor,
-    tenantActive: values(state.tenants).some(row => row.tenantId === actor.tenantId && row.status === 'active'),
-    workspaceActive: values(state.workspacesByScope).some(row => row.tenantId === actor.tenantId && row.workspaceId === actor.workspaceId && row.status === 'active'),
-    people: values(state.participantSessions), bindings: values(state.originalLoginBindings), operationalLogins: get(state.originalOperationalLogins,key) ?? [],
-    entries: values(state.participantRosterEntries), personNumbers: values(state.originalPersonNumbers), runs: [], units: [], testNumbers: []};
+  const candidates = get(state.operationalLoginMigrationCandidates, key) ?? [];
+  const data: OriginalMonitorData = {...readOriginalMonitorCollectionMembership(state, actor, {groupKey, candidates}),
+    personNumbers: values(state.originalPersonNumbers), runs: [], units: [], testNumbers: []};
   assertOriginalMonitorActor(data,actor); originalMonitorGroupSelection(actor,groupKey);
   const runId = get(state.originalTestRunsByNumber,testNumber), mapping = runId ? get(state.originalTestNumbers,runId) : undefined;
   const run = mapping && mapping.tenantId === actor.tenantId && mapping.workspaceId === actor.workspaceId ? get(state.testRuns,mapping.testRunId) : undefined;
   const person = run ? get(state.participantSessions,run.participantSessionId) : undefined;
   const target = run && mapping && person && (['testRunId','participantSessionId','tenantId','workspaceId','contentReleaseId'] as const).every(key => run[key] === mapping[key]) ?
     {scope:mapping,person,resultState:run.originalResultState} : null;
-  const prepared = prepareOriginalMonitorSelectedLock(data,get(state.operationalLoginMigrationCandidates,key)??[],actor,groupKey,testNumber,target,locked,timestamp);
+  const prepared = prepareOriginalMonitorSelectedLock(data,candidates,actor,groupKey,testNumber,target,locked,timestamp);
   const after = {...run!,...prepared.effect};
   if(state.testRuns instanceof Map)state.testRuns.set(runId!,after);else Object.defineProperty(state.testRuns,runId!,{value:after,writable:true,configurable:true,enumerable:true});
   return prepared.result;

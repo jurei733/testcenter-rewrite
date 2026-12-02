@@ -127,6 +127,77 @@ for (const kind of kinds) test(`${kind}: Original archive distinguishes omitted 
       }
       assert.deepEqual((await report([' beta ', 'beta'])).manifest.groupKeys, ['beta']);
     });
+    await t.test('delivery checks the rendered workspace and withholds the archive if access no longer holds', async () => {
+      const steps = [];
+      const { workspaceAdminRead: results } = createFirstSliceServices({
+        repository,
+        now() {
+          steps.push('archive timestamp');
+          return timestamp;
+        }
+      });
+      const denied = new Error('The current workspace grant is absent.');
+      for (const allowed of [true, false]) {
+        steps.length = 0;
+        const exportResult = results.exportOriginalResultArchive({
+          ...scope,
+          groupKeys: ['alpha'],
+          async verifyCurrentAccess(target) {
+            assert.deepEqual(steps, ['archive timestamp']);
+            assert.deepEqual(target, { tenantId: workspace.tenantId, workspaceId: workspace.workspaceId });
+            steps.push('verify current access');
+            if (!allowed) throw denied;
+          }
+        });
+        if (allowed) {
+          assert.deepEqual(readArchive(await exportResult).manifest.groupKeys, ['alpha']);
+        } else {
+          await assert.rejects(exportResult, error => error === denied);
+        }
+        assert.deepEqual(steps, ['archive timestamp', 'verify current access']);
+      }
+    });
+    await t.test('canonical detail and CSV verify the exact workspace after reading response sources', async () => {
+      const expectedReads = ['listParticipantSessionsByWorkspace', 'listParticipantRosterEntriesByWorkspace',
+        'listTestRunsByWorkspace', 'listOriginalUnitsByWorkspace'];
+      const finishedReads = new Set();
+      const readRepository = new Proxy(repository, { get(target, key) {
+        const method = Reflect.get(target, key);
+        if (expectedReads.includes(key)) {
+          return async (...args) => {
+            const value = await method.apply(target, args);
+            finishedReads.add(key);
+            return value;
+          };
+        }
+        return typeof method === 'function' ? method.bind(target) : method;
+      } });
+      const { workspaceAdminRead: results } = createFirstSliceServices({ repository: readRepository, now: () => timestamp });
+      const denied = new Error('The current workspace grant is absent.');
+      for (const method of ['listDetailedResponses', 'exportResponseCsv']) {
+        for (const allowed of [true, false]) {
+          finishedReads.clear();
+          let verifications = 0;
+          const pending = results[method]({
+            ...scope, groupKey: 'alpha',
+            async verifyCurrentAccess(target) {
+              verifications++;
+              assert.deepEqual(finishedReads, new Set(expectedReads));
+              assert.deepEqual(target, { tenantId: workspace.tenantId, workspaceId: workspace.workspaceId });
+              if (!allowed) throw denied;
+            }
+          });
+          if (allowed) {
+            const result = await pending;
+            if (typeof result === 'string') assert.match(result, /Exact alpha Ω/);
+            else assert.deepEqual(result.map(row => row.response), ['Exact alpha Ω\n"; ']);
+          } else {
+            await assert.rejects(pending, error => error === denied);
+          }
+          assert.equal(verifications, 1);
+        }
+      }
+    });
     await t.test('unfiltered selection is workspace-scoped and survives durable reopen', async () => {
       const before = await report();
       if (kind !== 'memory') { await storage.shutdown(); await open(); }
@@ -137,11 +208,80 @@ for (const kind of kinds) test(`${kind}: Original archive distinguishes omitted 
       const empty = readArchive(await services().workspaceAdminRead.exportOriginalResultArchive({ ...scope, workspaceKey: emptyWorkspace.workspaceKey }));
       assert.deepEqual(empty.manifest.groupKeys, []); assert.deepEqual(empty.manifest.counts, { responses: 0, logs: 0, reviews: 0 });
     });
-    await t.test('all-groups default is not truncated to the explicit selection cap', async () => {
+    await t.test('all-groups default and selected archive snapshots use their respective group limits', async () => {
+      await repository.getOrCreateOriginalParticipantGroup({ ...workspace, groupKey: 'extra-0', groupLabel: 'Extra 0', createdAt: timestamp });
+      await repository.bindOriginalLoginGroup({ ...workspace, loginKey: 'extra-0', groupKey: 'extra-0',
+        groupSnapshotKey: 'extra-0', authenticatedAt: timestamp });
       for (let i = 0; i < 101; i++) await repository.saveParticipantSession({ ...workspace, participantSessionId: randomUUID(), loginKey: 'extra-' + i,
-        groupKey: 'extra-' + i, executionMode: 'run-hot-return', status: 'signed_in', createdAt: timestamp });
+        groupKey: 'extra-' + i, executionMode: 'run-hot-return', status: 'signed_in', createdAt: timestamp,
+        ...(i === 0 ? { originalLoginKey: 'extra-0', originalNameSuffix: '' } : {}) });
       const all = await report(); assert.equal(all.manifest.groupKeys.length, 103); assert.equal(all.rows.responses.length, 2);
       await assert.rejects(() => report(all.manifest.groupKeys), error => error.errorCode === 'result_archive_group_limit_exceeded');
+      const groupKeys = all.manifest.groupKeys.filter(key => key !== 'beta');
+      const servicesForSelection = services();
+      const selection = { ...scope, groupKeys, completeSelection: true };
+      const selected = readArchive(await servicesForSelection.workspaceAdminRead.exportOriginalResultArchive(selection));
+      assert.deepEqual(selected.manifest.groupKeys, groupKeys);
+      for (const name of reportNames) assert.deepEqual(selected.rows[name].map(row => row.groupname), ['alpha']);
+      const csv = await servicesForSelection.workspaceReview.exportReviewCsv(selection);
+      assert.match(csv, /Review alpha Ω/);
+      assert.doesNotMatch(csv, /Review beta Ω/);
+    });
+    if (kind === 'memory') await t.test('selected CSVs deliver 50,000 rows or fail as a whole', async () => {
+      const { participantSessionId } = (await repository.listParticipantSessionsByWorkspace(workspace.tenantId, workspace.workspaceId))
+        .find(person => person.groupKey === 'alpha');
+      const [run] = await repository.listTestRunsByParticipantSessionId(participantSessionId);
+      const [log] = (await repository.listParticipantTestLogsByWorkspace(workspace.tenantId, workspace.workspaceId))
+        .filter(item => item.participantSessionId === participantSessionId);
+      const [review] = (await repository.listWorkspaceReviewsByWorkspace(workspace.tenantId, workspace.workspaceId))
+        .filter(item => item.participantSessionId === participantSessionId);
+      let rowCount = 50_000;
+      const fixtures = {
+        listTestRunsByWorkspace: () => [{
+          ...run, unitResponses: Object.fromEntries(Array.from({length: rowCount}, (_, index) => ['unit-' + index, 'Answer']))
+        }],
+        listParticipantTestLogsByWorkspace: () =>
+          Array.from({length: rowCount}, (_, index) => ({ ...log, participantTestLogId: String(index) })),
+        listWorkspaceReviewsByWorkspace: () =>
+          Array.from({length: rowCount}, (_, index) => ({ ...review, reviewId: String(index) }))
+      };
+      const readRepository = { ...repository, ...fixtures };
+      const { workspaceAdminRead, workspaceReview } = createFirstSliceServices({ repository: readRepository });
+      const selection = { ...scope, groupKeys: ['alpha'], completeSelection: true };
+      const exports = [
+        () => workspaceAdminRead.exportResponseCsv(selection),
+        () => workspaceAdminRead.exportLogCsv(selection),
+        () => workspaceReview.exportReviewCsv(selection)
+      ];
+      for (const download of exports) {
+        const csv = await download();
+        assert.equal(csv.trimEnd().split(/\r?\n/).length, 50_001);
+      }
+      rowCount++;
+      for (const download of exports) {
+        await assert.rejects(download, error => error.statusCode === 413 && error.errorCode === 'result_export_too_large');
+      }
+    });
+    await t.test('legacy log chronology retains exact stored clocks that round to the same number', async () => {
+      const people = await repository.listParticipantSessionsByWorkspace(workspace.tenantId, workspace.workspaceId);
+      const exactClocks = [['alpha', '9007199254740993'], ['beta', '9007199254740992']];
+      for (const [groupKey, originalClientTimestamp] of exactClocks) {
+        const { participantSessionId } = people.find(person => person.groupKey === groupKey);
+        const [{ testRunId }] = await repository.listTestRunsByParticipantSessionId(participantSessionId);
+        await repository.saveParticipantTestLogs([{
+          ...workspace, participantSessionId, testRunId, participantTestLogId: randomUUID(),
+          unitKey: null, originalUnitId: null, logKey: 'EXACT_CLOCK', logContent: '',
+          timestamp: Number(originalClientTimestamp), originalClientTimestamp, recordedAt: timestamp
+        }]);
+      }
+      if (kind !== 'memory') { await storage.shutdown(); await open(); }
+      const archive = await report(['alpha', 'beta']);
+      const clocks = archive.rows.logs.filter(row => row.logentry === 'EXACT_CLOCK');
+      assert.deepEqual(clocks.map(row => [row.groupname, row.timestamp]), exactClocks.toReversed());
+      const csvClocks = archive.entries.get('logs.csv').split('\n').filter(row => row.endsWith(';"EXACT_CLOCK"'));
+      assert.equal(csvClocks.length, 2);
+      assert.ok(csvClocks[0].endsWith(';"9007199254740992";"EXACT_CLOCK"'));
+      assert.ok(csvClocks[1].endsWith(';"9007199254740993";"EXACT_CLOCK"'));
     });
     await t.test('saved state-only Units export empty response arrays instead of opaque packets', async () => {
       const session=(await repository.listParticipantSessionsByWorkspace(workspace.tenantId,workspace.workspaceId)).find(row=>row.loginKey==='alpha');
@@ -277,11 +417,13 @@ test('protected HTTP exports retain unanswered Units for read-only users after c
    child.once('exit',()=>reject(Error('Owned result API exited before startup.')));
   }),20000,()=>{throw Error('Owned result API startup timed out.');});
   const base='http://127.0.0.1:'+port;let rootToken='';
-  const request=async(path,{method='GET',body,token=rootToken,status=200}={})=>{
+  const request=async(path,{method='GET',body,token=rootToken,status=200,cacheControl}={})=>{
    const response=await fetch(base+path,{method,headers:{...(token?{authorization:'Bearer '+token}:{}),
     ...(body===undefined?{}:{'content-type':'application/json'})},...(body===undefined?{}:{body:JSON.stringify(body)}),signal:AbortSignal.timeout(15000)});
    const value=(response.headers.get('content-type')??'').includes('application/json')?await response.json():Buffer.from(await response.arrayBuffer());
-   assert.equal(response.status,status,method+' '+path+': '+(Buffer.isBuffer(value)?'binary':JSON.stringify(value)));return value;
+   assert.equal(response.status,status,method+' '+path+': '+(Buffer.isBuffer(value)?'binary':JSON.stringify(value)));
+   if (cacheControl !== undefined) assert.equal(response.headers.get('cache-control'), cacheControl);
+   return value;
   };
   rootToken=(await request('/api/v1/admin/auth/sign-in',{method:'POST',body:{username:'demo-admin',password:'demo-admin-password'}})).sessionToken;
   const scope='/api/v1/tenants/demo-tenant/workspaces/demo-workspace',archive=scope+'/exports/original-results.zip';
@@ -308,6 +450,17 @@ test('protected HTTP exports retain unanswered Units for read-only users after c
    return result.rows.responses;
   };
   const rows=await check();
+  const all=readArchive({body:await request(archive,{token:ro})});
+  assert.deepEqual(all.rows.responses,rows);
+  assert.equal(all.manifest.counts.reviews,1);
+  for(const query of ['?groupKey','?groupKey=&groupKey=%20%09','?groupKey=absent']){
+   const empty=readArchive({body:await request(archive+query,{token:ro})});
+   assert.deepEqual(empty.manifest.counts,{responses:0,logs:0,reviews:0},query);
+   assert.deepEqual(empty.rows,{responses:[],logs:[],reviews:[]},query);
+  }
+  const mixed=readArchive({body:await request(selected+'&groupKey=%20&groupKey=group%3Astudent-demo',{token:ro})});
+  assert.deepEqual(mixed.manifest.groupKeys,['group:student-demo']);
+  assert.deepEqual(mixed.rows,all.rows);
   await request(archive,{token:'',status:401});
   await request(scope+'/reviews/'+created.item.review.reviewId,{method:'DELETE',token:ro,status:403});
   assert.deepEqual(await check(),rows);
@@ -315,7 +468,24 @@ test('protected HTTP exports retain unanswered Units for read-only users after c
   assert.deepEqual(await check(),rows);
   assert.deepEqual(readArchive({body:await request(archive+'?groupKey=absent',{token:ro})}).rows.responses,[]);
   await request('/api/v1/tenants/demo-tenant/workspaces',{method:'POST',status:201,body:{workspaceKey:'owned-result-foreign',displayName:'Foreign'}});
-  await request('/api/v1/tenants/demo-tenant/workspaces/owned-result-foreign/exports/original-results.zip',{token:ro,status:403});
+  const foreignScope='/api/v1/tenants/demo-tenant/workspaces/owned-result-foreign';
+  await request(foreignScope+'/exports/original-results.zip',{token:ro,status:403});
+
+  const detailPath='/responses/detailed', csvPath='/exports/responses.csv';
+  const filters='?testRunId='+encodeURIComponent(runId)+'&unitKey=unit-intro&limit=1';
+  const privateRead={token:ro,cacheControl:'private, no-store'};
+  const detail=await request(scope+detailPath+filters,privateRead);
+  assert.equal(detail.items.length,1);
+  assert.equal(detail.items[0].response,before.unitResponses['unit-intro']);
+  assert.match((await request(scope+csvPath+filters,privateRead)).toString('utf8'), /"unit-intro","\{.*presentationProgress/);
+  for (const path of [detailPath,csvPath]) {
+   assert.equal((await request(scope+path,{token:'',status:401})).error,'admin_session_missing');
+   assert.equal((await request(foreignScope+path,{token:ro,status:403})).error,'admin_role_required');
+  }
+  await request('/api/v1/admin/auth/sign-out',{method:'POST',token:ro});
+  for (const path of [detailPath,csvPath]) {
+   assert.equal((await request(scope+path,{token:ro,status:401})).error,'admin_session_invalid');
+  }
  }finally{
   if(child.exitCode===null && child.signalCode===null)child.kill('SIGTERM');
   await raceWithSmokeDeadline(closed,10000,()=>{child.kill('SIGKILL');throw Error('Owned result API shutdown timed out.');});

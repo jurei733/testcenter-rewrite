@@ -1,5 +1,14 @@
+import {commitOriginalStudyMonitorRegistration} from '@testcenter-rewrite-app/application';
+import {readOriginalStudyMonitorCollections,retainOriginalStudyMonitorMembership,originalStudyMonitorCollectionFiles,recordOriginalStudyMonitorLegacyDeletion} from '@testcenter-rewrite-app/application';
+import {readOriginalPhysicalTesttakers} from '@testcenter-rewrite-app/application';
+import {originalAttachmentHistoryProjector} from '@testcenter-rewrite-app/application';
+import {refreshOriginalWorkspaceContentCollection,readOriginalSystemCheckModeCollection,readOriginalSystemCheckDirectoryCollection,projectOriginalWorkspaceFile,type OriginalWorkspaceContentType} from '@testcenter-rewrite-app/application';
+import {deleteOriginalSystemCheckReportEventsFromCollections,transactOriginalSystemCheckCollections} from '@testcenter-rewrite-app/application';
+import {originalApplicationAssetScope} from '@testcenter-rewrite-app/application';
+import {prepareOriginalApplicationAssets,type OriginalApplicationAssetIdentity} from '@testcenter-rewrite-app/application';
 import {deleteWorkspaceCollections,workspaceDeletionScopeExists} from '@testcenter-rewrite-app/application';
-import {guardOriginalWorkspaceWriteCollections} from '@testcenter-rewrite-app/application';
+import {guardOriginalWorkspaceWriteCollections,originalWorkspaceFileMutationActive,originalWorkspaceFileMutationLifetimeMs,
+  type OriginalWorkspaceFileMutation} from '@testcenter-rewrite-app/application';
 import {readOriginalWorkspaceReportCollections} from '@testcenter-rewrite-app/application';
 import {readOriginalWorkspaceAdministrationCollection} from '@testcenter-rewrite-app/application';
 import {prepareOriginalTestDeletionInput,deleteOriginalSelectedTestsFromCollections} from '@testcenter-rewrite-app/application';
@@ -14,15 +23,14 @@ import type {OriginalCommandDelivery} from '@testcenter-rewrite-app/application'
 import {prepareOriginalOperationalLogins,projectOriginalOperationalModes} from '@testcenter-rewrite-app/application';
 import {lockOriginalTestCollection,appendOriginalTestLogCollection} from '@testcenter-rewrite-app/application';
 import type {OriginalNativeUnit} from '@testcenter-rewrite-app/domain';
-import {originalUnitParentMatches,readOriginalUnitCollection,mutateOriginalUnitCollection,invalidateOriginalUnitCollection} from '@testcenter-rewrite-app/application';
+import {readOriginalUnitAttachmentCollection,mutateOriginalUnitCollection,mutateOriginalAttachmentCollection,invalidateOriginalUnitCollection} from '@testcenter-rewrite-app/application';
 import {preserveOriginalTestState} from '@testcenter-rewrite-app/application';
 import {assertOriginalAdminNameAvailable,prepareOriginalAdminNumber,mutateOriginalAdminCollections,type OriginalAdminNumber} from '@testcenter-rewrite-app/application';
 import {prepareOriginalWorkspaceNumber,selectOwnedOriginalTestNumber,type OriginalWorkspaceNumberRecord} from '@testcenter-rewrite-app/application';
 import {prepareOriginalTestNumber, assertOriginalTestCreationCandidate, type OriginalTestNumberRecord} from '@testcenter-rewrite-app/application';
 import {guardResultArtifactCollections, activityResultParent, attachmentResultParent} from '@testcenter-rewrite-app/application';
 import {prepareOriginalGroupDeletionInput, deleteOriginalGroupsFromCollections} from '@testcenter-rewrite-app/application';
-import {projectOriginalGroupResultInventory} from '@testcenter-rewrite-app/application';
-import {projectOriginalResultTest} from '@testcenter-rewrite-app/application';
+import {deleteGroupResultsFromCollections, readOriginalGroupResultCollections} from '@testcenter-rewrite-app/application';
 import {projectOriginalSessionTest} from '@testcenter-rewrite-app/application';
 import {
   originalParticipantGroupKeysEqual,
@@ -56,6 +64,8 @@ import {
   prepareParticipantRunCommandApplication,
   matchesParticipantRunCommandScope,
   type ParticipantPresence,
+  prepareSourcePackageImportMutation,
+  sourcePackageImportActivityIds,
   type FirstSliceRepository,
   type ParticipantAccessCredential
 } from "@testcenter-rewrite-app/application";
@@ -90,6 +100,8 @@ import type {
 
 type InMemoryFirstSliceState = {
   applicationSettings: ApplicationSettings | null;
+  originalApplicationAssets: Map<string,OriginalApplicationAssetIdentity>;
+  originalApplicationAssetCounter:number;
   applicationAssets: Map<string, ApplicationAsset>;
   attachmentFiles: Map<string, AttachmentFile>;
   adminUsers: Map<string, AdminUser>;
@@ -134,6 +146,8 @@ type InMemoryFirstSliceState = {
   originalTestRunsByNumber: Map<string,string>;
   originalWorkspaceNumbers: Map<string,OriginalWorkspaceNumberRecord>;
   originalWorkspaceNumberCounter: string;
+  originalWorkspaceContentTypes: Map<string,OriginalWorkspaceContentType>;
+  originalWorkspaceFileMutations: Map<string,OriginalWorkspaceFileMutation>;
   originalAdminNumbers: Map<string,OriginalAdminNumber>;
   originalAdminNumberCounter: string;
   originalNativeCommands: Map<string,OriginalCommandDelivery>;
@@ -146,6 +160,8 @@ type InMemoryFirstSliceState = {
 
 const createInitialState = (): InMemoryFirstSliceState => ({
   applicationSettings: null,
+  originalApplicationAssets: new Map(),
+  originalApplicationAssetCounter:0,
   applicationAssets: new Map(),
   attachmentFiles: new Map(),
   adminUsers: new Map(),
@@ -185,6 +201,8 @@ const createInitialState = (): InMemoryFirstSliceState => ({
   originalAdminNumbers: new Map(),
   originalAdminNumberCounter: '0',
   originalWorkspaceNumbers: new Map(),
+  originalWorkspaceContentTypes: new Map(),
+  originalWorkspaceFileMutations: new Map(),
   originalWorkspaceNumberCounter: "0",
   originalNativeCommands: new Map(),
   originalNativeCommandCounter: '0',
@@ -209,8 +227,10 @@ export const createInMemoryFirstSliceRepository = (): FirstSliceRepository => {
   const state = createInitialState();
 
   const reserveSourcePackageWithActivity = async (input: Parameters<FirstSliceRepository['reserveSourcePackageAssembly']>[0],
-    requiredEventType: 'source_package_assembled' | 'source_package_created'): Promise<boolean> => {
+    requiredEventType: 'source_package_assembled' | 'source_package_created',
+    authority?: Parameters<FirstSliceRepository['reserveWorkspaceFileUpload']>[0]['authority']): Promise<boolean> => {
     const { assembledSourcePackage, assemblyActivityEvent } = input;
+    guardOriginalWorkspaceWriteCollections(state, state.adminSessionsByToken, {...assembledSourcePackage, authority});
     const sourcePackages = Array.from(state.sourcePackages.values()).filter(
       candidate =>
         candidate.tenantId === assembledSourcePackage.tenantId &&
@@ -247,8 +267,71 @@ export const createInMemoryFirstSliceRepository = (): FirstSliceRepository => {
       assemblyActivityEvent.activityEventId,
       assemblyActivityEvent
     );
-    return true;
+    refreshOriginalWorkspaceContentCollection(state,assembledSourcePackage,projectOriginalWorkspaceFile);
+      return true;
   };
+
+  function getOrCreateOriginalSessionToken(state: ReturnType<typeof createInitialState>, input: Parameters<FirstSliceRepository['getOrCreateOriginalSessionToken']>[0]) {
+    const candidate = prepareOriginalSessionToken(input);
+    if (!Array.from(state.workspacesByScope.values()).some(workspace => workspace.tenantId === candidate.tenantId && workspace.workspaceId === candidate.workspaceId)) return null;
+    const subjects = candidate.kind === 'login' ? Array.from(state.originalLoginBindings.values()) : Array.from(state.originalParticipantGroups.values());
+    if (!subjects.some(subject => subject.tenantId === candidate.tenantId && subject.workspaceId === candidate.workspaceId &&
+      ('loginKey' in subject ? subject.loginKey : subject.groupKey) === candidate.subjectKey)) return null;
+    const selected = selectOriginalSessionToken(candidate, Array.from(state.originalSessionTokens.values()));
+    state.originalSessionTokens.set(originalSessionTokenKey(selected), selected);
+    return structuredClone(selected);
+  }
+
+  function getOrCreateOriginalParticipantGroup(state: ReturnType<typeof createInitialState>, input: Parameters<FirstSliceRepository['getOrCreateOriginalParticipantGroup']>[0]) {
+    const candidate = prepareOriginalParticipantGroup(input);
+    if (!Array.from(state.workspacesByScope.values()).some(workspace => workspace.tenantId === candidate.tenantId && workspace.workspaceId === candidate.workspaceId)) return null;
+    const existing = Array.from(state.originalParticipantGroups.values()).find(group => group.tenantId === candidate.tenantId && group.workspaceId === candidate.workspaceId && originalParticipantGroupKeysEqual(group.groupKey, candidate.groupKey));
+    if (existing) return structuredClone(existing);
+    state.originalParticipantGroups.set(JSON.stringify([candidate.tenantId, candidate.workspaceId, candidate.groupKey]), candidate);
+    return structuredClone(candidate);
+  }
+
+  function bindOriginalLoginGroup(state: ReturnType<typeof createInitialState>, input: Parameters<FirstSliceRepository['bindOriginalLoginGroup']>[0]) {
+    const validated = prepareOriginalLoginBinding(input);
+    if (!Array.from(state.workspacesByScope.values()).some(workspace => workspace.tenantId === input.tenantId && workspace.workspaceId === input.workspaceId) ||
+        !Array.from(state.originalParticipantGroups.values()).some(group => group.tenantId === input.tenantId && group.workspaceId === input.workspaceId && group.groupKey === input.groupSnapshotKey)) return null;
+    const previous = state.originalLoginBindings.get(JSON.stringify([input.tenantId, input.workspaceId, validated.loginKey]));
+    const binding = prepareOriginalLoginBinding(input, previous);
+    state.originalLoginBindings.set(JSON.stringify([binding.tenantId, binding.workspaceId, binding.loginKey]), binding);
+    for (const [id, session] of state.participantSessions) if (session.tenantId === binding.tenantId && session.workspaceId === binding.workspaceId && session.originalLoginKey === binding.loginKey) {
+      state.participantSessions.set(id, {...session, groupKey: binding.groupKey});
+    }
+    return structuredClone(binding);
+  }
+
+  function ensureOriginalPersonCredential(state: ReturnType<typeof createInitialState>, input: Parameters<FirstSliceRepository['ensureOriginalPersonCredential']>[0]) {
+    if(!originalPersonCredentialMatches(input,state.participantSessions.get(input.participantSessionId)))return false;
+    if(!state.participantAccessCredentials.get(input.participantSessionId)?.tokenHash)state.participantAccessCredentials.set(input.participantSessionId,{participantSessionId:input.participantSessionId,tokenHash:input.tokenHash,updatedAt:input.updatedAt});
+    return true;
+  }
+
+  function resolveOriginalParticipantSession(state: ReturnType<typeof createInitialState>, candidate: Parameters<FirstSliceRepository['resolveOriginalParticipantSession']>[0], validate?: Parameters<FirstSliceRepository['resolveOriginalParticipantSession']>[1]) {
+    if(!Array.from(state.workspacesByScope.values()).some(workspace=>workspace.tenantId===candidate.tenantId && workspace.workspaceId===candidate.workspaceId))return null;
+    const binding=Array.from(state.originalLoginBindings.values()).find(binding=>binding.tenantId===candidate.tenantId && binding.workspaceId===candidate.workspaceId && binding.loginKey===candidate.originalLoginKey);
+    const storedPeople=Array.from(state.participantSessions.values()),result=resolveOriginalPerson(candidate,binding,storedPeople,validate);
+    const people=projectOriginalPersonSessions(result.participantSession,storedPeople),runs=projectOriginalPersonRuns(result.participantSession,Array.from(state.testRuns.values()),people);
+    const numbered=result.created?prepareOriginalPersonNumber(result.participantSession,state.originalPersonNumberCounter):undefined;
+    if(numbered){state.originalPersonNumbers.set(result.participantSession.participantSessionId,numbered.record);state.originalPersonNumberCounter=numbered.counter;}
+    for(const person of people)state.participantSessions.set(person.participantSessionId,person);
+    for(const run of runs)state.testRuns.set(run.testRunId,run);
+    return structuredClone(result);
+  }
+
+  function getOrCreateOriginalPersonTest(state: ReturnType<typeof createInitialState>, candidate: Parameters<FirstSliceRepository['getOrCreateOriginalPersonTest']>[0], consumeExistingSequence?: Parameters<FirstSliceRepository['getOrCreateOriginalPersonTest']>[1]) {
+    consumeExistingSequence ??= true;
+    const parent=state.participantSessions.get(candidate.participantSessionId)??null;
+    const prepared=prepareOriginalPersonTestCreation(candidate,parent,Array.from(state.testRuns.values()).map(projectOriginalPersonTestIdentity),state.contentReleases.get(candidate.contentReleaseId));
+    const numbered=prepareOriginalTestNumber({...prepared.testRun,consumeSequence:prepared.created || consumeExistingSequence},prepared.testRun,prepared.participantSession??parent,state.originalTestNumbers.get(prepared.testRun.testRunId),state.originalTestNumberCounter);
+    if(prepared.fresh)state.testRuns.set(prepared.fresh.testRunId,prepared.fresh);
+    if(prepared.participantSession)state.participantSessions.set(prepared.participantSession.participantSessionId,prepared.participantSession);
+    if(numbered.changed){state.originalTestNumbers.set(prepared.testRun.testRunId,numbered.record);state.originalTestRunsByNumber.set(numbered.record.testNumber,prepared.testRun.testRunId);state.originalTestNumberCounter=numbered.counter;}
+    return{testRun:prepared.testRun,created:prepared.created,originalTestNumber:numbered.record.testNumber};
+  }
 
   return {
     async getApplicationSettings() {
@@ -258,12 +341,14 @@ export const createInMemoryFirstSliceRepository = (): FirstSliceRepository => {
       validateApplicationAssetReferences(settings.assetAssignments,Array.from(state.applicationAssets.values()));
       state.applicationSettings = { ...settings };
     },
-    async mutateApplicationSettings(transform) {
+    async mutateApplicationSettings(transform, originalAssets) {
       {
-        const effect=transform(structuredClone(state.applicationSettings));
+        const native=originalAssets?prepareOriginalApplicationAssets(Array.from(state.applicationAssets.values()),Array.from(state.originalApplicationAssets.values()),state.originalApplicationAssetCounter):undefined;
+        const effect=transform(structuredClone(state.applicationSettings),native?.catalog);
         validateApplicationAssetReferences(effect.settings.assetAssignments,Array.from(state.applicationAssets.values()));
         const settings=structuredClone(effect.settings),audit=structuredClone(effect.auditEvent);
         if(state.adminAuditEvents.has(audit.adminAuditEventId))throw Error("Duplicate application settings audit event.");
+        if(native){state.originalApplicationAssets=new Map(native.identities.map(row=>[row.applicationAssetId,row]));state.originalApplicationAssetCounter=native.counter;}
         state.applicationSettings=settings;state.adminAuditEvents.set(audit.adminAuditEventId,audit);
         return structuredClone(effect.settings);
       }
@@ -281,15 +366,26 @@ export const createInMemoryFirstSliceRepository = (): FirstSliceRepository => {
         ) ?? null
       );
     },
+    async getOriginalApplicationAssets(context) {
+      const prepared=prepareOriginalApplicationAssets(Array.from(state.applicationAssets.values()),Array.from(state.originalApplicationAssets.values()),state.originalApplicationAssetCounter);
+      state.originalApplicationAssets=new Map(prepared.identities.map(row=>[row.applicationAssetId,row]));state.originalApplicationAssetCounter=prepared.counter;
+      return structuredClone({assets:prepared.catalog,settings:state.applicationSettings,scopedAssignments:originalApplicationAssetScope(context,context?Array.from(state.participantRosterEntries.values()).find(row=>row.tenantId===context.tenantId&&row.workspaceId===context.workspaceId&&row.loginKey===context.loginKey):null,context?state.operationalLoginMigrationCandidates.get(context.tenantId+'::'+context.workspaceId):[],context?state.originalOperationalLogins.get(context.tenantId+'::'+context.workspaceId):[])});
+    },
+    async getOriginalApplicationAssetByStoredName(storedName){
+      const identity=Array.from(state.originalApplicationAssets.values()).find(row=>row.storedName===storedName);
+      return identity?structuredClone(state.applicationAssets.get(identity.applicationAssetId)??null):null;
+    },
     async saveApplicationAsset(applicationAsset, replaceByOriginalName=false) {
       const existing=replaceByOriginalName?Array.from(state.applicationAssets.values()).find(asset=>asset.originalName===applicationAsset.originalName):null;
       if(existing)applicationAsset={...applicationAsset,applicationAssetId:existing.applicationAssetId,createdAt:existing.createdAt};
+      const original=prepareOriginalApplicationAssets([...Array.from(state.applicationAssets.values()).filter(row=>row.applicationAssetId!==applicationAsset.applicationAssetId),applicationAsset],Array.from(state.originalApplicationAssets.values()),state.originalApplicationAssetCounter,applicationAsset.applicationAssetId);
+      state.originalApplicationAssets=new Map(original.identities.map(row=>[row.applicationAssetId,row]));state.originalApplicationAssetCounter=original.counter;
 
       state.applicationAssets.set(
         applicationAsset.applicationAssetId,
         applicationAsset
       );
-      return { applicationAsset, replaced: Boolean(existing) };
+      return { applicationAsset, replaced: Boolean(existing), originalAsset: original.catalog.find(row=>row.applicationAssetId===applicationAsset.applicationAssetId)! };
     },
     async mutateApplicationAssetDeletion(input) {
       const scopes=Array.from(state.workspacesByScope.values()).map(workspace=>({...workspace,
@@ -307,14 +403,14 @@ export const createInMemoryFirstSliceRepository = (): FirstSliceRepository => {
       if(!effect)return null;
       if(effect.settings)state.applicationSettings=effect.settings;
       for(const row of effect.roster){const previous=state.participantRosterEntries.get(row.participantRosterEntryId)!;
-        state.participantRosterEntries.set(row.participantRosterEntryId,{...previous,assetAssignments:row.assetAssignments});}
+        state.participantRosterEntries.set(row.participantRosterEntryId,{...previous,assetAssignments:row.assetAssignments,...(row.originalAssetAssignmentLayers?{originalAssetAssignmentLayers:row.originalAssetAssignmentLayers}:{})});}
       for(const group of effect.operational)state.operationalLoginMigrationCandidates.set(group.tenantId+"::"+group.workspaceId,group.candidates);
-      state.applicationAssets.delete(effect.asset.applicationAssetId);
+      state.applicationAssets.delete(effect.asset.applicationAssetId);state.originalApplicationAssets.delete(effect.asset.applicationAssetId);
       state.adminAuditEvents.set(effect.auditEvent.adminAuditEventId,effect.auditEvent);
       return effect.asset;
     },
     async deleteApplicationAsset(applicationAssetId) {
-      return state.applicationAssets.delete(applicationAssetId);
+      const removed=state.applicationAssets.delete(applicationAssetId);if(removed)state.originalApplicationAssets.delete(applicationAssetId);return removed;
     },
     async listAttachmentFilesByWorkspace(tenantId, workspaceId) {
       return Array.from(state.attachmentFiles.values()).filter(
@@ -472,6 +568,7 @@ export const createInMemoryFirstSliceRepository = (): FirstSliceRepository => {
         scope.workspace
       );
       state.workspacesByKey.set(scope.workspace.workspaceKey, scope.workspace);
+      if(!state.originalWorkspaceContentTypes.has(scope.workspace.workspaceId))state.originalWorkspaceContentTypes.set(scope.workspace.workspaceId,'mixed');
     },
     async deleteWorkspaceAggregate(input) {
       const counts=deleteWorkspaceCollections(state,input);
@@ -486,12 +583,32 @@ export const createInMemoryFirstSliceRepository = (): FirstSliceRepository => {
           (eventTypes === undefined || eventTypes.includes(activityEvent.eventType))
       );
     },
+    async saveSystemCheckReportImport(activityEvent, findExisting) {
+      const events = Array.from(state.workspaceActivityEvents.values()).filter(event =>
+        event.tenantId === activityEvent.tenantId && event.workspaceId === activityEvent.workspaceId &&
+        event.eventType === "system_check_report_saved"
+      );
+      const existing = findExisting(events);
+      if (!existing) {
+        if (state.workspaceActivityEvents.has(activityEvent.activityEventId)) throw new Error("System-check report activity identity collision.");
+        state.workspaceActivityEvents.set(activityEvent.activityEventId, activityEvent);
+      }
+      return existing;
+    },
     async saveWorkspaceActivityEvent(activityEvent) {
       guardResultArtifactCollections(state, activityResultParent(activityEvent));
       state.workspaceActivityEvents.set(
         activityEvent.activityEventId,
         activityEvent
       );
+      if(['source_package_created','source_package_replaced'].includes(activityEvent.eventType))refreshOriginalWorkspaceContentCollection(state,activityEvent,projectOriginalWorkspaceFile);
+    },
+    async readOriginalSystemCheckMode(){return readOriginalSystemCheckModeCollection(state);},
+    async readOriginalSystemCheckDirectory(){return readOriginalSystemCheckDirectoryCollection(state);},
+    async transactOriginalSystemCheck(selector,transform){return transactOriginalSystemCheckCollections(state,selector,transform);},
+    async deleteOriginalSystemCheckReportEvents({authority,activityEventIds}) {
+      guardOriginalWorkspaceWriteCollections(state,state.adminSessionsByToken,{...authority,authority});
+      return deleteOriginalSystemCheckReportEventsFromCollections(state.workspaceActivityEvents,{...authority,activityEventIds});
     },
     async deleteWorkspaceActivityEventsByIds(activityEventIds) {
       let deletedCount = 0;
@@ -514,6 +631,63 @@ export const createInMemoryFirstSliceRepository = (): FirstSliceRepository => {
     },
     async saveSourcePackage(sourcePackage) {
       state.sourcePackages.set(sourcePackage.sourcePackageId, sourcePackage);
+      refreshOriginalWorkspaceContentCollection(state,sourcePackage,projectOriginalWorkspaceFile);
+    },
+    async mutateSourcePackageImport(mutation) {
+      const { source, job } = mutation.attempt;
+      const scoped = (value: { tenantId: string; workspaceId: string }) =>
+        value.tenantId === source.tenantId && value.workspaceId === source.workspaceId;
+      const current = state.sourcePackages.get(source.sourcePackageId) ?? null;
+      if (!current || !scoped(current) || !Array.from(state.workspacesByScope.values()).some(scoped)) {
+        return false;
+      }
+      const jobs = Array.from(state.importJobs.values()).filter(candidate =>
+        scoped(candidate) && candidate.sourcePackageId === source.sourcePackageId);
+      const events = Array.from(state.workspaceActivityEvents.values()).filter(scoped);
+      const importActivityIds = sourcePackageImportActivityIds(source.sourcePackageId, events);
+      const expectedDependency = mutation.kind === "complete" ? mutation.reservedDependencySource : undefined;
+      const currentDependency = expectedDependency ? state.sourcePackages.get(expectedDependency.sourcePackageId) ?? null : null;
+      const prepared = prepareSourcePackageImportMutation(mutation, current, jobs, importActivityIds, currentDependency);
+      if (!prepared) return false;
+
+      const occupiedJob = state.importJobs.get(job.importJobId);
+      if (occupiedJob && !jobs.includes(occupiedJob)) return false;
+      const removeReservations = () => {
+        for (const id of prepared.removeReservationIds) state.importJobs.delete(id);
+      };
+      if (mutation.kind === "cancel") {
+        removeReservations();
+        return true;
+      }
+      if (mutation.kind === "reserve") {
+        removeReservations();
+        state.importJobs.set(job.importJobId, job);
+        return true;
+      }
+
+      const { updatedSource, dependencySnapshot, expectedDependencyRevision, importJob, contentRelease, activityEvents } = mutation;
+      if (dependencySnapshot && !expectedDependency && (state.sourcePackages.get(dependencySnapshot.sourcePackageId) ||
+          createWorkspaceSourcePackageReferenceRevision({
+            sourcePackages: Array.from(state.sourcePackages.values()).filter(scoped), activityEvents: events
+          }) !== expectedDependencyRevision) ||
+          contentRelease && state.contentReleases.get(contentRelease.contentReleaseId) ||
+          activityEvents.some(event => state.workspaceActivityEvents.get(event.activityEventId))) {
+        return false;
+      }
+      removeReservations();
+      state.sourcePackages.set(source.sourcePackageId, updatedSource);
+      if (dependencySnapshot) {
+        state.sourcePackages.set(dependencySnapshot.sourcePackageId, dependencySnapshot);
+      }
+      state.importJobs.set(job.importJobId, importJob);
+      if (contentRelease) {
+        state.contentReleases.set(contentRelease.contentReleaseId, contentRelease);
+      }
+      for (const event of activityEvents) {
+        state.workspaceActivityEvents.set(event.activityEventId, event);
+      }
+      refreshOriginalWorkspaceContentCollection(state, updatedSource, projectOriginalWorkspaceFile);
+      return true;
     },
     reserveSourcePackageAssembly: input => reserveSourcePackageWithActivity(input, 'source_package_assembled'),
     async publishWorkspaceFiles(input) {
@@ -537,11 +711,23 @@ export const createInMemoryFirstSliceRepository = (): FirstSliceRepository => {
       for(const event of input.activityEvents)state.workspaceActivityEvents.set(event.activityEventId,structuredClone(event));
       return true;
     },
+    async acquireOriginalWorkspaceFileMutation({authority,id}) {
+      const key=authority.workspaceId;
+      guardOriginalWorkspaceWriteCollections(state,state.adminSessionsByToken,{...authority,authority});
+      const at=Date.parse(authority.now());
+      if(originalWorkspaceFileMutationActive(state.originalWorkspaceFileMutations.get(key),at))return false;
+      state.originalWorkspaceFileMutations.set(key,{id,expiresAt:at+originalWorkspaceFileMutationLifetimeMs});
+      return true;
+    },
+    async releaseOriginalWorkspaceFileMutation({workspaceId,id}) {
+      if(state.originalWorkspaceFileMutations.get(workspaceId)?.id===id)state.originalWorkspaceFileMutations.delete(workspaceId);
+    },
     reserveWorkspaceFileUpload: input => reserveSourcePackageWithActivity({assembledSourcePackage:input.sourcePackage,
       assemblyActivityEvent:input.createdActivityEvent,
-      expectedWorkspaceSourcePackageReferenceRevision:input.expectedWorkspaceSourcePackageReferenceRevision}, 'source_package_created'),
+      expectedWorkspaceSourcePackageReferenceRevision:input.expectedWorkspaceSourcePackageReferenceRevision}, 'source_package_created', input.authority),
     async reserveSourcePackageReplacement(input) {
       const { replacementSourcePackage, replacementActivityEvent } = input;
+      guardOriginalWorkspaceWriteCollections(state, state.adminSessionsByToken, {...replacementSourcePackage, authority: input.authority});
       const sourcePackages = Array.from(state.sourcePackages.values()).filter(
         candidate =>
           candidate.tenantId === replacementSourcePackage.tenantId &&
@@ -584,9 +770,11 @@ export const createInMemoryFirstSliceRepository = (): FirstSliceRepository => {
         replacementActivityEvent.activityEventId,
         replacementActivityEvent
       );
+      refreshOriginalWorkspaceContentCollection(state,replacementSourcePackage,projectOriginalWorkspaceFile);
       return true;
     },
     async deleteSourcePackageAggregate(input) {
+      guardOriginalWorkspaceWriteCollections(state, state.adminSessionsByToken, input);
       const sourcePackage = state.sourcePackages.get(input.sourcePackageId);
       if (
         !sourcePackage ||
@@ -654,6 +842,22 @@ export const createInMemoryFirstSliceRepository = (): FirstSliceRepository => {
         state.importJobs.delete(importJobId);
       }
       state.sourcePackages.delete(input.sourcePackageId);
+      const activity = sourcePackage.fileName.startsWith('Testtakers/') ? (() => {
+        const scopedEntries = [...state.participantRosterEntries.values()].filter(entry =>
+          entry.tenantId === input.tenantId && entry.workspaceId === input.workspaceId);
+        const legacy = recordOriginalStudyMonitorLegacyDeletion(sourcePackage, originalStudyMonitorCollectionFiles(state, input),
+          input.deletionActivityEvent, scopedEntries);
+        const retained = new Map(legacy.retained.map(row => [row.loginKey, row.membership]));
+        for (const entry of scopedEntries) {
+          const membership = retained.get(entry.loginKey);
+          if (membership === undefined) continue;
+          const updated = {...entry, originalStudyMonitorMembership: membership};
+          state.participantRosterEntries.set(entry.participantRosterEntryId, updated);
+        }
+        return legacy.event;
+      })() : input.deletionActivityEvent;
+      if (activity) state.workspaceActivityEvents.set(activity.activityEventId, activity);
+      refreshOriginalWorkspaceContentCollection(state,input,projectOriginalWorkspaceFile);
       return true;
     },
     async getImportJobById(importJobId) {
@@ -731,14 +935,7 @@ export const createInMemoryFirstSliceRepository = (): FirstSliceRepository => {
       );
     },
     async getOrCreateOriginalSessionToken(input) {
-      const candidate = prepareOriginalSessionToken(input);
-      if (!Array.from(state.workspacesByScope.values()).some(workspace => workspace.tenantId === candidate.tenantId && workspace.workspaceId === candidate.workspaceId)) return null;
-      const subjects = candidate.kind === 'login' ? Array.from(state.originalLoginBindings.values()) : Array.from(state.originalParticipantGroups.values());
-      if (!subjects.some(subject => subject.tenantId === candidate.tenantId && subject.workspaceId === candidate.workspaceId &&
-        ('loginKey' in subject ? subject.loginKey : subject.groupKey) === candidate.subjectKey)) return null;
-      const selected = selectOriginalSessionToken(candidate, Array.from(state.originalSessionTokens.values()));
-      state.originalSessionTokens.set(originalSessionTokenKey(selected), selected);
-      return structuredClone(selected);
+      return getOrCreateOriginalSessionToken(state, input);
     },
     async findOriginalSessionTokenByHash(tokenHash) {
       if (!/^[a-f0-9]{64}$/.test(tokenHash)) return null;
@@ -753,50 +950,60 @@ export const createInMemoryFirstSliceRepository = (): FirstSliceRepository => {
       return person ? structuredClone(person) : null;
     },
     async getOrCreateOriginalParticipantGroup(input) {
-      const candidate = prepareOriginalParticipantGroup(input);
-      if (!Array.from(state.workspacesByScope.values()).some(workspace => workspace.tenantId === candidate.tenantId && workspace.workspaceId === candidate.workspaceId)) return null;
-      const existing = Array.from(state.originalParticipantGroups.values()).find(group => group.tenantId === candidate.tenantId && group.workspaceId === candidate.workspaceId && originalParticipantGroupKeysEqual(group.groupKey, candidate.groupKey));
-      if (existing) return structuredClone(existing);
-      state.originalParticipantGroups.set(JSON.stringify([candidate.tenantId, candidate.workspaceId, candidate.groupKey]), candidate);
-      return structuredClone(candidate);
+      return getOrCreateOriginalParticipantGroup(state, input);
     },
     async listOriginalParticipantGroupsByWorkspace(tenantId, workspaceId) {
       return structuredClone(Array.from(state.originalParticipantGroups.values()).filter(group => group.tenantId === tenantId && group.workspaceId === workspaceId));
     },
     async bindOriginalLoginGroup(input) {
-      const validated = prepareOriginalLoginBinding(input);
-      if (!Array.from(state.workspacesByScope.values()).some(workspace => workspace.tenantId === input.tenantId && workspace.workspaceId === input.workspaceId) ||
-          !Array.from(state.originalParticipantGroups.values()).some(group => group.tenantId === input.tenantId && group.workspaceId === input.workspaceId && group.groupKey === input.groupSnapshotKey)) return null;
-      const previous = state.originalLoginBindings.get(JSON.stringify([input.tenantId, input.workspaceId, validated.loginKey]));
-      const binding = prepareOriginalLoginBinding(input, previous);
-      state.originalLoginBindings.set(JSON.stringify([binding.tenantId, binding.workspaceId, binding.loginKey]), binding);
-      for (const [id, session] of state.participantSessions) if (session.tenantId === binding.tenantId && session.workspaceId === binding.workspaceId && session.originalLoginKey === binding.loginKey) {
-        state.participantSessions.set(id, {...session, groupKey: binding.groupKey});
-      }
-      return structuredClone(binding);
+      return bindOriginalLoginGroup(state, input);
     },
     async listOriginalLoginBindingsByWorkspace(tenantId, workspaceId) {
       return structuredClone(Array.from(state.originalLoginBindings.values()).filter(binding => binding.tenantId === tenantId && binding.workspaceId === workspaceId));
     },
+    async materializeOriginalStudyMonitor(actor, registration) {
+      const scope = actor.tenantId + '::' + actor.workspaceId;
+      const files = originalStudyMonitorCollectionFiles(state, actor);
+      const context = {
+        files, members: readOriginalStudyMonitorCollections(state, actor, files),
+        logins: state.originalOperationalLogins.get(scope) ?? [],
+        candidates: state.operationalLoginMigrationCandidates.get(scope) ?? []
+      };
+      const next = {...state,
+        originalParticipantGroups: new Map(state.originalParticipantGroups),
+        originalLoginBindings: new Map(state.originalLoginBindings),
+        originalSessionTokens: new Map(state.originalSessionTokens),
+        participantSessions: new Map(state.participantSessions),
+        participantAccessCredentials: new Map(state.participantAccessCredentials),
+        testRuns: new Map(state.testRuns),
+        originalPersonNumbers: new Map(state.originalPersonNumbers),
+        originalTestNumbers: new Map(state.originalTestNumbers),
+        originalTestRunsByNumber: new Map(state.originalTestRunsByNumber)
+      };
+      const result = commitOriginalStudyMonitorRegistration(context, {
+        binding: loginKey => next.originalLoginBindings.get(JSON.stringify([actor.tenantId, actor.workspaceId, loginKey])) ?? null,
+        activeContentReleaseId: () => Array.from(next.contentReleases.values()).find(release =>
+          release.tenantId === actor.tenantId && release.workspaceId === actor.workspaceId && release.status === 'active')?.contentReleaseId,
+        getOrCreateOriginalSessionToken: input => getOrCreateOriginalSessionToken(next, input),
+        getOrCreateOriginalParticipantGroup: input => getOrCreateOriginalParticipantGroup(next, input),
+        bindOriginalLoginGroup: input => bindOriginalLoginGroup(next, input),
+        ensureOriginalPersonCredential: input => ensureOriginalPersonCredential(next, input),
+        resolveOriginalParticipantSession: (candidate, validate) => resolveOriginalParticipantSession(next, candidate, validate),
+        getOrCreateOriginalPersonTest: (candidate, consumeExistingSequence) => getOrCreateOriginalPersonTest(next, candidate, consumeExistingSequence)
+      }, registration);
+      if (result?.written) Object.assign(state, next);
+      return result?.access ?? null;
+    },
+    async readOriginalStudyMonitorMembers(actor) {return readOriginalStudyMonitorCollections(state, actor);},
     async readOriginalMonitorSessions(actor,groupKey){return readOriginalMonitorCollections(state,actor,groupKey);},
     async changeOriginalMonitorTestLock(actor,groupKey,testNumber,locked,timestamp){return changeOriginalMonitorLockCollection(state,actor,groupKey,testNumber,locked,timestamp);},
-    async ensureOriginalPersonCredential(input){
-      if(!originalPersonCredentialMatches(input,state.participantSessions.get(input.participantSessionId)))return false;
-      if(!state.participantAccessCredentials.get(input.participantSessionId)?.tokenHash)state.participantAccessCredentials.set(input.participantSessionId,{participantSessionId:input.participantSessionId,tokenHash:input.tokenHash,updatedAt:input.updatedAt});
-      return true;
+    async ensureOriginalPersonCredential(input) {
+      return ensureOriginalPersonCredential(state, input);
     },
     async listOriginalPersonTestIdentities(scope){return Array.from(state.testRuns.values()).filter(run=>run.participantSessionId===scope.participantSessionId&&run.tenantId===scope.tenantId&&run.workspaceId===scope.workspaceId).map(projectOriginalPersonTestIdentity);},
     async getOriginalPersonNumber(input){return selectOriginalPersonNumber(input,state.originalPersonNumbers.get(input.participantSessionId),state.participantSessions.get(input.participantSessionId));},
     async resolveOriginalParticipantSession(candidate,validate) {
-      if(!Array.from(state.workspacesByScope.values()).some(workspace=>workspace.tenantId===candidate.tenantId && workspace.workspaceId===candidate.workspaceId))return null;
-      const binding=Array.from(state.originalLoginBindings.values()).find(binding=>binding.tenantId===candidate.tenantId && binding.workspaceId===candidate.workspaceId && binding.loginKey===candidate.originalLoginKey);
-      const storedPeople=Array.from(state.participantSessions.values()),result=resolveOriginalPerson(candidate,binding,storedPeople,validate);
-      const people=projectOriginalPersonSessions(result.participantSession,storedPeople),runs=projectOriginalPersonRuns(result.participantSession,Array.from(state.testRuns.values()),people);
-      const numbered=result.created?prepareOriginalPersonNumber(result.participantSession,state.originalPersonNumberCounter):undefined;
-      if(numbered){state.originalPersonNumbers.set(result.participantSession.participantSessionId,numbered.record);state.originalPersonNumberCounter=numbered.counter;}
-      for(const person of people)state.participantSessions.set(person.participantSessionId,person);
-      for(const run of runs)state.testRuns.set(run.testRunId,run);
-      return structuredClone(result);
+      return resolveOriginalParticipantSession(state, candidate, validate);
     },
     async updateParticipantSessionValidity(input) {
       const person = state.participantSessions.get(input.participantSessionId);
@@ -832,25 +1039,36 @@ export const createInMemoryFirstSliceRepository = (): FirstSliceRepository => {
       tenantId,
       workspaceId,
       candidates,
-      nativeLogins = []
+      nativeLogins = [],
+      expectedPhysicalRosterRevision,
+      preserveExistingNativeLogins
     ) {
       const privateLogins = prepareOriginalOperationalLogins(candidates, nativeLogins);
+      if (expectedPhysicalRosterRevision !== undefined) {
+        const scoped = (row: {tenantId: string; workspaceId: string}) =>
+          row.tenantId === tenantId && row.workspaceId === workspaceId;
+        const {revision} = readOriginalPhysicalTesttakers({
+          sourcePackages: Array.from(state.sourcePackages.values()).filter(scoped),
+          activityEvents: Array.from(state.workspaceActivityEvents.values()).filter(scoped)
+        });
+        if (revision !== expectedPhysicalRosterRevision) return false;
+      }
+      const scopeKey = `${tenantId}::${workspaceId}`;
+      if (preserveExistingNativeLogins && state.originalOperationalLogins.get(scopeKey)?.length) return true;
       if(privateLogins.length && !Array.from(state.workspacesByScope.values()).some(w=>w.tenantId===tenantId&&w.workspaceId===workspaceId))throw new Error('Native operational workspace no longer exists.');
-      for (const candidate of candidates) validateApplicationAssetReferences(candidate.assetAssignments,Array.from(state.applicationAssets.values()));
+      for (const candidate of candidates) validateApplicationAssetReferences(candidate.assetAssignments,Array.from(state.applicationAssets.values()),candidate.originalAssetAssignmentLayers);
       const modes=projectOriginalOperationalModes({tenantId,workspaceId},privateLogins,Array.from(state.participantSessions.values()),Array.from(state.testRuns.values()));
-      state.operationalLoginMigrationCandidates.set(
-        `${tenantId}::${workspaceId}`,
-        candidates
-      );
+      state.operationalLoginMigrationCandidates.set(scopeKey, candidates);
       for(const person of modes.participantSessions)state.participantSessions.set(person.participantSessionId,person);
       for(const run of modes.testRuns)state.testRuns.set(run.testRunId,run);
-      state.originalOperationalLogins.set(`${tenantId}::${workspaceId}`, privateLogins);
+      state.originalOperationalLogins.set(scopeKey, privateLogins);
+      return true;
     },
     async reserveOriginalCommandNumber(){const next=nextOriginalCommandNumber(state.originalNativeCommandCounter);state.originalNativeCommandCounter=next;return next;},
     async findOriginalCommandTarget(actor,testNumber){return findOriginalCommandTargetCollection(state,actor,testNumber);},
     async appendOriginalCommand(actor,command,targets){appendOriginalCommandCollection(state,actor,command,targets);},
     async listOriginalCommands(scope,lastCommandId){return listOriginalCommandsCollection(state,scope,lastCommandId);},
-    async acknowledgeOriginalCommand(scope,commandNumber){return acknowledgeOriginalCommandCollection(state,scope,commandNumber);},
+    async acknowledgeOriginalCommand(scope,commandNumber,nativeStateProtocol,timerTransition){return acknowledgeOriginalCommandCollection(state,scope,commandNumber,nativeStateProtocol,timerTransition);},
     async touchOriginalCommandPolling(scope,timestamp){return touchOriginalCommandPollingCollection(state,scope,timestamp);},
     async listOriginalOperationalLoginsByWorkspace(tenantId, workspaceId) {
       return structuredClone(state.originalOperationalLogins.get(`${tenantId}::${workspaceId}`) ?? []);
@@ -863,7 +1081,11 @@ export const createInMemoryFirstSliceRepository = (): FirstSliceRepository => {
       );
     },
     async saveParticipantRosterEntry(participantRosterEntry, passwordHash) {
-      validateApplicationAssetReferences(participantRosterEntry.assetAssignments,Array.from(state.applicationAssets.values()));
+      validateApplicationAssetReferences(participantRosterEntry.assetAssignments,Array.from(state.applicationAssets.values()),participantRosterEntry.originalAssetAssignmentLayers);
+      const previous = state.participantRosterEntries.get(participantRosterEntry.participantRosterEntryId);
+      participantRosterEntry = retainOriginalStudyMonitorMembership(participantRosterEntry, previous,
+          participantRosterEntry.originalStudyMonitorMembership === 'physical' && previous?.originalLoginIdentity &&
+          previous.originalStudyMonitorMembership === undefined ? originalStudyMonitorCollectionFiles(state, previous) : undefined);
       const modes=projectOriginalLoginMode(participantRosterEntry,Array.from(state.participantSessions.values()),Array.from(state.testRuns.values()));
       for(const person of modes.participantSessions)state.participantSessions.set(person.participantSessionId,person);
       for(const run of modes.testRuns)state.testRuns.set(run.testRunId,run);
@@ -945,31 +1167,36 @@ export const createInMemoryFirstSliceRepository = (): FirstSliceRepository => {
       guardOriginalWorkspaceWriteCollections(state,state.adminSessionsByToken,input);
       return deleteOriginalSelectedTestsFromCollections(state,input);
     },
+    async deleteGroupResultsAggregate(input) {
+      if (![...state.workspacesByScope.values()].some(workspace => workspace.tenantId === input.tenantId &&
+        workspace.workspaceId === input.workspaceId)) return null;
+      return deleteGroupResultsFromCollections(state, input);
+    },
     async deleteOriginalGroupResults(raw) {
       const input = prepareOriginalGroupDeletionInput(raw);
       if (![...state.workspacesByScope.values()].some(row => row.tenantId === input.tenantId && row.workspaceId === input.workspaceId)) return null;
       guardOriginalWorkspaceWriteCollections(state,state.adminSessionsByToken,input);
       return deleteOriginalGroupsFromCollections(state, input);
     },
-    async listOriginalUnitsByWorkspace(tenantId,workspaceId){return structuredClone(Array.from(state.originalNativeUnits.values()).filter(unit=>unit.tenantId===tenantId&&unit.workspaceId===workspaceId));},
-    async getOriginalUnit(input){return readOriginalUnitCollection(state,input);},
+    async listOriginalUnitsByWorkspace(tenantId, workspaceId, testRunIds, options) {
+      const selected = testRunIds && new Set(testRunIds);
+      const units = [...state.originalNativeUnits.values()].filter(unit =>
+        unit.tenantId === tenantId && unit.workspaceId === workspaceId && (!selected || selected.has(unit.testRunId)));
+      if (!options?.includeLegacyAttachmentParts || !units.length) return structuredClone(units);
+      const project = originalAttachmentHistoryProjector({tenantId, workspaceId},
+        [...state.attachmentFiles.values()],
+        [...state.originalTestNumbers.values()]);
+      return structuredClone(units.map(project));
+    },
+    async getOriginalUnit(input, testNumber){return readOriginalUnitAttachmentCollection(state,input,testNumber);},
     async mutateOriginalUnit(input,transform){return mutateOriginalUnitCollection(state,input,transform);},
+    async mutateOriginalAttachment(input){mutateOriginalAttachmentCollection(state,input);},
     async listOriginalReviews(scope){return readOriginalReviewCollection(state,scope);},
     async mutateOriginalReview(scope,operation){return mutateOriginalReviewCollection(state,scope,operation);},
     async listOriginalReviewsByPerson(scope){return readOriginalReviewPersonCollection(state,scope);},
     async getOriginalTestAdministrationInventory(tenantId,workspaceId){return readOriginalTestAdministrationCollections(state,{tenantId,workspaceId});},
     async getOriginalGroupResultInventory(tenantId, workspaceId) {
-      const scoped = (row: {tenantId:string;workspaceId:string}) => row.tenantId === tenantId && row.workspaceId === workspaceId;
-      const nativeByRun=new Map<string,OriginalNativeUnit[]>();
-      for(const unit of Array.from(state.originalNativeUnits.values()))if(scoped(unit)){const rows=nativeByRun.get(unit.testRunId)??[];rows.push(unit);nativeByRun.set(unit.testRunId,rows);}
-      return projectOriginalGroupResultInventory({
-        people: Array.from(state.participantSessions.values()).filter(scoped),
-        bindings: Array.from(state.originalLoginBindings.values()).filter(scoped),
-        groups: Array.from(state.originalParticipantGroups.values()).filter(scoped),
-        runs: Array.from(state.testRuns.values()).filter(scoped).map(run => projectOriginalResultTest(run,Object.keys(run.unitResponses),(nativeByRun.get(run.testRunId)??[]).filter(unit=>originalUnitParentMatches(run,unit)).map(unit=>unit.unitName))),
-        reviews: Array.from(state.workspaceReviews.values()).filter(scoped),
-        events: Array.from(state.workspaceActivityEvents.values()).filter(scoped)
-      });
+      return readOriginalGroupResultCollections(state, {tenantId, workspaceId});
     },
     async listOriginalSessionTestFlags(participantSessionId) {
       return Array.from(state.testRuns.values()).filter(run => run.participantSessionId === participantSessionId).map(projectOriginalSessionTest);
@@ -993,14 +1220,8 @@ export const createInMemoryFirstSliceRepository = (): FirstSliceRepository => {
         testRun => testRun.tenantId === tenantId && testRun.workspaceId === workspaceId
       );
     },
-    async getOrCreateOriginalPersonTest(candidate){
-      const parent=state.participantSessions.get(candidate.participantSessionId)??null;
-      const prepared=prepareOriginalPersonTestCreation(candidate,parent,Array.from(state.testRuns.values()).map(projectOriginalPersonTestIdentity),state.contentReleases.get(candidate.contentReleaseId));
-      const numbered=prepareOriginalTestNumber({...prepared.testRun,consumeSequence:true},prepared.testRun,prepared.participantSession??parent,state.originalTestNumbers.get(prepared.testRun.testRunId),state.originalTestNumberCounter);
-      if(prepared.fresh)state.testRuns.set(prepared.fresh.testRunId,prepared.fresh);
-      if(prepared.participantSession)state.participantSessions.set(prepared.participantSession.participantSessionId,prepared.participantSession);
-      if(numbered.changed){state.originalTestNumbers.set(prepared.testRun.testRunId,numbered.record);state.originalTestRunsByNumber.set(numbered.record.testNumber,prepared.testRun.testRunId);state.originalTestNumberCounter=numbered.counter;}
-      return{testRun:prepared.testRun,created:prepared.created,originalTestNumber:numbered.record.testNumber};
+    async getOrCreateOriginalPersonTest(candidate,consumeExistingSequence) {
+      return getOrCreateOriginalPersonTest(state, candidate, consumeExistingSequence);
     },
     async getOrCreateTestRunForAssignment(candidate, initialize, allocateOriginalNumber) {
       if (allocateOriginalNumber) {assertOriginalTestCreationCandidate(candidate); if (initialize) throw new TypeError('Native creation cannot activate a controller.');}
@@ -1058,14 +1279,17 @@ export const createInMemoryFirstSliceRepository = (): FirstSliceRepository => {
       return command;
     },
     async mutateParticipantRun(input, transform) {
+      if (input.requiredAccessTokenHash !== undefined &&
+        state.participantAccessCredentials.get(input.participantSessionId)?.tokenHash !== input.requiredAccessTokenHash) return null;
       const testRun = state.testRuns.get(input.testRunId);
       const participantSession = state.participantSessions.get(input.participantSessionId);
       const prepared = prepareParticipantRunMutation(input, testRun && participantSession ? { testRun, participantSession,
         progressDelivery: input.deliveryId ? state.participantProgressDeliveries.get(JSON.stringify([input.testRunId, input.deliveryId])) ?? null : null,
+        precedingProgressDelivery: input.precedingDeliveryId ? state.participantProgressDeliveries.get(JSON.stringify([input.testRunId, input.precedingDeliveryId])) ?? null : null,
         testRuns: Array.from(state.testRuns.values()).filter(run => run.participantSessionId === input.participantSessionId) } : null, transform);
       if (prepared?.effect) {
         const effect = prepared.effect;
-        if(effect.originalTestState!==undefined&&(effect.testLogs.some(row=>state.participantTestLogs.has(row.participantTestLogId))||effect.activityEvents.some(row=>state.workspaceActivityEvents.has(row.activityEventId))||new Set(effect.testLogs.map(row=>row.participantTestLogId)).size!==effect.testLogs.length||new Set(effect.activityEvents.map(row=>row.activityEventId)).size!==effect.activityEvents.length))throw Error('Run mutation artifact identity already exists.');
+        if((effect.originalTestState!==undefined||effect.progressDelivery?.nativeStateWriteResult!==undefined)&&(effect.testLogs.some(row=>state.participantTestLogs.has(row.participantTestLogId))||effect.activityEvents.some(row=>state.workspaceActivityEvents.has(row.activityEventId))||new Set(effect.testLogs.map(row=>row.participantTestLogId)).size!==effect.testLogs.length||new Set(effect.activityEvents.map(row=>row.activityEventId)).size!==effect.activityEvents.length))throw Error('Run mutation artifact identity already exists.');
         const command = effect.commandInput ? appendParticipantRunCommand(effect.commandInput, effect.testRun, {
           existing: state.participantRunCommands.get(JSON.stringify([input.testRunId, effect.commandInput.commandId])) ?? null,
           lastSequence: Array.from(state.participantRunCommands.values()).reduce((max, entry) => entry.testRunId === input.testRunId ? Math.max(max, entry.sequence) : max, 0)

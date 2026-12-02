@@ -6,9 +6,19 @@ import {FirstSliceError} from './first-slice-error.js';
 import {originalCommandInteger,originalCommandFloatString} from './original-command-codec.js';
 import {OriginalPhpNumber,OriginalPhpObject} from './original-test-log-json.js';
 import {originalOpaqueWorkspaceRole} from './original-workspace-role.js';
+import type {OriginalWorkspaceWriteAuthority} from './original-workspace-write.js';
+import {originalWorkspaceFileMutationBlocked} from './original-workspace-write.js';
+import {randomUUID} from 'node:crypto';
 
 export type OriginalWorkspaceAdministrationScope={tenantId:string;workspaceId:string;tenantKey:string;workspaceKey:string};
-export type OriginalWorkspaceAdministrationPort={resolve(input:{token:string;workspacePathSegment:string;write:boolean}):Promise<OriginalWorkspaceAdministrationScope>;delete(input:{token:string;workspacePathSegment:string;kind:'groups'|'tests';body:unknown}):Promise<void>};
+type WorkspaceLocator={token:string;workspacePathSegment:string};
+export type OriginalWorkspaceAdministrationPort={
+  context(input:{token:string;tenantKey:string;workspaceKey:string}):Promise<{workspaceId:string;role:'RO'|'RW'}>;
+  resolve(input:WorkspaceLocator&{write:boolean}):Promise<OriginalWorkspaceAdministrationScope>;
+  authorizeWrite(input:WorkspaceLocator):Promise<OriginalWorkspaceAdministrationScope&{authority:OriginalWorkspaceWriteAuthority}>;
+  acquireFileMutation(input:OriginalWorkspaceAdministrationScope&{token:string}):Promise<{id:string;release:()=>Promise<void>}>;
+  delete(input:WorkspaceLocator&{kind:'groups'|'tests';body:unknown}):Promise<void>;
+};
 type Collection<T>=Map<string,T>|Record<string,T>;
 const values=<T>(rows:Collection<T>):T[]=>rows instanceof Map?[...rows.values()]:Object.values(rows);
 const internal=()=>new FirstSliceError(500,'original_workspace_request_invalid','Internal error.');
@@ -33,7 +43,26 @@ export function originalExplicitWorkspaceAccess(roles:Array<Pick<AdminRoleAssign
   return selected.some(r=>r.accessMode==='read_only')?'RO':null;
 }
 export function createOriginalWorkspaceAdministrationPort(input:{repository:FirstSliceRepository;now:()=>string;admin:(token:string)=>ReturnType<AdminAuthPort['getCurrentSession']>}):OriginalWorkspaceAdministrationPort {
-  const port:OriginalWorkspaceAdministrationPort={async resolve(request){
+  const port:OriginalWorkspaceAdministrationPort={async context(request){
+    // Bridge the shell's canonical scope to its persisted native identity. Never
+    // infer this association from labels, list order, or a JavaScript Number.
+    const actor=await input.admin(request.token);
+    const tenant=await input.repository.getTenantByKey(request.tenantKey);
+    const workspace=await input.repository.getWorkspaceByScope(request.tenantKey,request.workspaceKey);
+    const scope=tenant?.status==='active'&&workspace?.status==='active'&&workspace.tenantId===tenant.tenantId
+      ?{tenantId:tenant.tenantId,workspaceId:workspace.workspaceId,tenantKey:request.tenantKey,workspaceKey:request.workspaceKey}:null;
+    const role=scope?originalExplicitWorkspaceAccess(actor.roleAssignments,actor.adminUser.adminUserId,scope):null;
+    if(!scope||!role)throw new FirstSliceError(404,'original_workspace_not_found','Workspace not found.');
+    const workspaceId=await input.repository.getOrCreateOriginalWorkspaceNumber(scope);
+    // Allocation may wait for a durable writer. Recheck current authority and
+    // active parents after that wait; this reply is a locator, never a grant.
+    const current=await port.resolve({token:request.token,workspacePathSegment:workspaceId,write:false});
+    if(current.tenantId!==scope.tenantId||current.workspaceId!==scope.workspaceId)throw internal();
+    const refreshed=await input.admin(request.token);
+    const currentRole=originalExplicitWorkspaceAccess(refreshed.roleAssignments,refreshed.adminUser.adminUserId,current);
+    if(!currentRole)throw new FirstSliceError(404,'original_workspace_not_found','Workspace not found.');
+    return {workspaceId,role:currentRole};
+  },async resolve(request){
     let actor:Awaited<ReturnType<AdminAuthPort['getCurrentSession']>>;
     try{actor=await input.admin(request.token);}catch(error){
       if(error instanceof FirstSliceError&&error.statusCode===401)throw new FirstSliceError(403,'original_admin_token_invalid','Invalid admin token.');
@@ -49,10 +78,21 @@ export function createOriginalWorkspaceAdministrationPort(input:{repository:Firs
     if(!scope||!role)throw new FirstSliceError(404,'original_workspace_not_found','Workspace `'+reference+'` not found.');
     if(request.write&&role!=='RW')throw new FirstSliceError(403,'original_workspace_read_only','Access Denied: Role `RW` on workspace `ws_'+reference+'`, needed. Only `RO` provided.');
     return scope;
+  },async authorizeWrite(request){
+    const scope=await port.resolve({...request,write:true});
+    return {...scope,authority:{token:request.token,tenantId:scope.tenantId,workspaceId:scope.workspaceId,now:input.now}};
+  },async acquireFileMutation(request){
+    const {tenantId,workspaceId,token}=request;
+    const id=randomUUID();
+    const authority={tenantId,workspaceId,token,now:input.now};
+    if(!await input.repository.acquireOriginalWorkspaceFileMutation({authority,id})){
+      throw originalWorkspaceFileMutationBlocked();
+    }
+    return {id,release:()=>input.repository.releaseOriginalWorkspaceFileMutation({tenantId,workspaceId,id})};
   },async delete(request){
-    const scope=await port.resolve({...request,write:true}),authority={token:request.token,tenantId:scope.tenantId,workspaceId:scope.workspaceId,now:input.now};
-    const result=request.kind==='groups'?await input.repository.deleteOriginalGroupResults({...scope,groups:prepareOriginalNativeGroupSelection(request.body),authority})
-      :await input.repository.deleteOriginalSelectedTests({...scope,personSessions:prepareOriginalNativeTestSelection(request.body),authority});
+    const scope=await port.authorizeWrite(request);
+    const result=request.kind==='groups'?await input.repository.deleteOriginalGroupResults({...scope,groups:prepareOriginalNativeGroupSelection(request.body)})
+      :await input.repository.deleteOriginalSelectedTests({...scope,personSessions:prepareOriginalNativeTestSelection(request.body)});
     if(!result)throw new FirstSliceError(404,'original_workspace_not_found','Workspace not found.');
   }};
   return port;
@@ -82,4 +122,11 @@ export function prepareOriginalNativeGroupSelection(body:unknown):string[] {
   const selected=Array.isArray(groups)?groups:groups instanceof OriginalPhpObject?[...groups.fields.values()]:groups&&typeof groups==='object'?Object.values(groups):null;
   if(!selected||selected.some(value=>typeof value!=='string'))throw internal();
   return selected as string[];
+}
+export function prepareOriginalSystemCheckReportSelection(body:unknown):string[] {
+  const checkIds=field(body,'checkIds')??[];
+  if(!Array.isArray(checkIds))throw internal();
+  // A PHP loose comparison can make a Boolean select every report. Count
+  // only explicit check IDs as selections for this destructive operation.
+  return checkIds.filter((value):value is string=>typeof value==='string');
 }

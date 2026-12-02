@@ -13,12 +13,15 @@ assert.equal(reference.originalCommit, "eedae41840cbe90e5547c0211da818bdf620f5aa
 for (const file of reference.files) assert.equal(createHash("sha256").update(file.source).digest("hex"), file.sha256);
 const catalogFixture = JSON.parse(readFileSync(new URL(reference.catalogFixture, fixtureRoot), "utf8"));
 const catalog = JSON.parse(catalogFixture.files.find(file => file.path.endsWith("custom-texts.json")).source);
-function members(suffix, className, names) {
-  const file = reference.files.find(file => file.path.endsWith(suffix));
-  const ast = ts.createSourceFile(suffix, file.source, ts.ScriptTarget.Latest, true);
+function classMembers(filename, source, className, names) {
+  const ast = ts.createSourceFile(filename, source, ts.ScriptTarget.Latest, true);
   const declaration = ast.statements.find(node => ts.isClassDeclaration(node) && node.name?.text === className);
   assert.ok(declaration);
   return declaration.members.filter(node => names.includes(node.name?.getText(ast)) || names.includes("constructor") && ts.isConstructorDeclaration(node)).map(node => node.getText(ast)).join("\n");
+}
+function members(suffix, className, names) {
+  const file = reference.files.find(file => file.path.endsWith(suffix));
+  return classMembers(suffix, file.source, className, names);
 }
 const actualSource = `export class ReferenceService { ${members("customtext.service.ts", "CustomtextService", ["customTexts", "addCustomTexts", "addCustomTextsFromDefs", "addCustomText", "getCustomText$", "getCustomText"])} }
 export class ReferencePipe { ${members("customtext.pipe.ts", "CustomtextPipe", ["constructor", "transform"])} }
@@ -109,6 +112,56 @@ for (const key of [...Object.keys(systemDefaults), "login_pagesNaviPrompt"]) for
   assert.equal(view.customText(key, "Template fallback"), expected);
 });
 
+test("native Systemcheck gives current Testtakers texts priority over global and below check texts", async () => {
+  const key = "syscheck_questionsintro";
+  const texts = value => ({ [key]: value });
+  const global = texts("Global");
+  const binding = { authenticated: true, token: "current" };
+  for (const [roster, check] of [
+    [texts("Gruppe Ω"), {}],
+    [texts("Gruppe Ω"), texts("Systemcheck")],
+    [texts("Gruppe Ω"), texts("")],
+    [texts(""), {}]
+  ]) {
+    const service = new exports.ReferenceService();
+    new exports.ReferenceConfig(service).setCustomTexts(global);
+    service.addCustomTexts(roster);
+    service.addCustomTexts(check);
+    const view = Object.assign(new systemExports.ActualSystemCheck(), {
+      nativeBinding: binding,
+      native: { current: actor => actor === binding, session: { access: () => ({ token: binding.token, customTexts: roster }) } },
+      applicationSettings: { settings: () => ({ customTexts: global }) },
+      systemCheck: { customTexts: check }
+    });
+    const expected = await firstValueFrom(new exports.ReferencePipe(service).transform("Template fallback", key));
+    assert.equal(view.customText(key, "Template fallback"), expected);
+  }
+});
+
+test("native Systemcheck reads refreshed current texts and ignores other or retired sessions", () => {
+  const key = "syscheck_intro";
+  const binding = { authenticated: true, token: "current" };
+  let current = true;
+  let access = { token: binding.token, customTexts: { [key]: "Original actor" } };
+  const view = Object.assign(new systemExports.ActualSystemCheck(), {
+    nativeBinding: binding,
+    native: { current: () => current, session: { access: () => access } },
+    applicationSettings: { settings: () => ({ customTexts: { [key]: "Global" } }) },
+    systemCheck: { customTexts: {} }
+  });
+  assert.equal(view.customText(key, "Template fallback"), "Original actor");
+  access = { ...access, customTexts: { [key]: "Refreshed current actor" } };
+  assert.equal(view.customText(key, "Template fallback"), "Refreshed current actor");
+  current = false;
+  assert.equal(view.customText(key, "Template fallback"), "Global");
+  current = true;
+  access = { ...access, token: "replacement" };
+  assert.equal(view.customText(key, "Template fallback"), "Global");
+  access = { token: "", customTexts: { [key]: "Anonymous custom text" } };
+  view.nativeBinding = { ...binding, authenticated: false, token: "" };
+  assert.equal(view.customText(key, "Template fallback"), "Global");
+});
+
 const templateFallbacks = {};
 for (const file of reference.files.filter(file => file.path.endsWith(".html"))) {
   for (const [, expression, key] of file.source.matchAll(/((?:'(?:\\.|[^'\\])*'\s*(?:\+\s*)?)+)\|\s*customtext\s*:\s*'([^']+)'/g)) {
@@ -152,6 +205,43 @@ export class ActualParticipant {
 new Function("exports", "of", "UnitNavigationTarget", "MaxTimerEvent", ts.transpileModule(directSource, {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS }
 }).outputText)(directExports, of, { ERROR: "error" }, { STEP: "step" });
+
+test("native rest-time warnings follow the displayed tick and preserve the saved balance", async () => {
+  const nativeRoot = new URL("../apps/web/src/app/native-participant/test-controller/", import.meta.url);
+  const readMembers = (file, className, names) =>
+    classMembers(file, readFileSync(new URL(file, nativeRoot), "utf8"), className, names);
+  const { TimerData, NativeController } = await import(moduleUrl(`
+const MaxTimerEvent = { STEP: "STEP" };
+export class TimerData {
+  ${readMembers("classes/test-controller.classes.ts", "TimerData",
+    ["timeLeftSeconds", "id", "type", "constructor", "displayedSeconds", "timeLeftString"])}
+}
+export class NativeController {
+  ${readMembers("components/test-controller/test-controller.component.ts", "TestControllerComponent", ["handleTimer"])}
+}`));
+  const notices = [], writes = [];
+  const controller = Object.assign(new NativeController(), {
+    tcs: {
+      timers: {}, timerWarningPoints: [1, 0], shouldShowConfirmationUI: () => true,
+      addToTestStateBuffer: (key, payload) => writes.push([key, JSON.parse(payload)])
+    },
+    cts: { getCustomText: () => "Noch %s Minuten" },
+    snackBar: { open: text => notices.push(text) }
+  });
+  const tick = async (seconds, visible, expectedNotices, displayBalance) => {
+    await controller.handleTimer(new TimerData(seconds / 60, "block", "STEP", displayBalance));
+    assert.equal(controller.timerValue.timeLeftString, visible);
+    assert.equal(controller.tcs.timers.block, seconds / 60);
+    assert.deepEqual(notices, expectedNotices);
+  };
+  await tick(62, "1:01", []);
+  await tick(61, "1:00", ["Noch 1 Minuten"]);
+  // The stored clock can still have 62 seconds when the paused display was 1:00.
+  await tick(62, "0:59", ["Noch 1 Minuten"], 60);
+  await tick(60, "0:59", ["Noch 1 Minuten"]);
+  await tick(1, "0:00", ["Noch 1 Minuten", "Noch 0 Minuten"]);
+  assert.deepEqual(writes, [["TESTLETS_TIMELEFT", { block: 1 }]]);
+});
 
 function directFixture(item, keys) {
   const scopes = item.scopes.map(scope => Object.hasOwn(scope, "value") ? Object.fromEntries(keys.map(key => [key, scope.value])) : {});
@@ -221,9 +311,13 @@ function findWarning(node) {
 findWarning(playerMember);
 assert.ok(warningExpression);
 const actualTimerWarning = new Function("activeWarning", `return ${warningExpression};`);
-const participantTemplate = readFileSync(new URL("../apps/web/src/app/participant-view.component.ts", import.meta.url), "utf8");
-const fullscreenExpression = participantTemplate.match(/id="participantRouteFullscreenPromptTitle">\s*{{\s*(.*?)\s*}}/)[1];
-const actualFullscreenText = new Function("view", `return ${fullscreenExpression};`);
+const nativeController = new URL("../apps/web/src/app/native-participant/test-controller/components/test-controller/test-controller.component", import.meta.url);
+const controllerTemplate = readFileSync(new URL(nativeController.href + ".html"), "utf8");
+assert.match(controllerTemplate, /\{\{\s*fullscreenPromptText\$\s*\|\s*async\s*\}\}/u);
+const controllerSource = ts.createSourceFile("controller.ts", readFileSync(new URL(nativeController.href + ".ts"), "utf8"), ts.ScriptTarget.Latest, true);
+const controller = controllerSource.statements.find(node => ts.isClassDeclaration(node) && node.name?.text === "TestControllerComponent");
+const fullscreenField = controller.members.find(node => ts.isPropertyDeclaration(node) && node.name?.getText(controllerSource) === "fullscreenPromptText$");
+const actualFullscreenText = new Function(`return ${fullscreenField.initializer.getText(controllerSource)};`);
 for (const text of [undefined, "", " \t ", "  Own text  ", "%s / %s", "%%s", "0"]) {
   test(`actual timer warning keeps raw text and replaces only the first token: ${JSON.stringify(text)}`, async () => {
     const item = { scopes: [text === undefined ? {} : { value: text }] };
@@ -238,14 +332,14 @@ for (const text of [undefined, "", " \t ", "  Own text  ", "%s / %s", "%%s", "0"
   });
   test(`actual fullscreen prompt matches Original direct service read: ${JSON.stringify(text)}`, async () => {
     const item = { scopes: [text === undefined ? {} : { value: text }] };
-    const { actual, service } = directFixture(item, ["booklet_requestFullscreen"]);
+    const { service } = directFixture(item, ["booklet_requestFullscreen"]);
     let expected;
     const original = Object.assign(new directExports.OriginalComponent(), {
       cts: service, mainDataService: { isFullScreen: false },
       messageService: { showConfirmDialog: value => { expected = value.content; return of(false); } }
     });
     await original.requestFullScreen();
-    assert.equal(actualFullscreenText(actual), expected);
+    assert.equal(await firstValueFrom(actualFullscreenText.call({ cts: service })), expected);
   });
 }
 
@@ -293,14 +387,23 @@ const filterTemplate = reference.files.find(file => file.path.endsWith("add-filt
 assert.ok(filterTemplate.includes("('' | customtext : 'gm_col_' + target | async) || (target | customtext : 'gm_filter_target_' + target | async)"));
 assert.ok(filterTemplate.includes("type | customtext : 'gm_filter_type_' + type | async"));
 assert.ok(filterTemplate.includes("'Nicht' | customtext : 'gm_filter_not' | async"));
-const runtimeTemplate = readFileSync(new URL("../apps/web/src/app/runtime-view.component.ts", import.meta.url), "utf8");
-const negationExpression = runtimeTemplate.match(/{{\s*(view\.monitorText\("gm_filter_not"[^}]+)\s*}}/)[1].trim();
-const actualNegationToggle = new Function("view", `return ${negationExpression};`);
+const nativeMonitorRoot = new URL("../apps/web/src/app/native-monitor/", import.meta.url);
+const nativeFilterTemplate = readFileSync(new URL("group-monitor/components/add-filter-dialog/add-filter-dialog.component.html", nativeMonitorRoot), "utf8");
+const negationExpression = nativeFilterTemplate.match(/\{\{\s*(customtext\([^}]*'gm_filter_not'[^}]+)\s*\}\}/u)[1].trim();
+const actualNegationToggle = new Function("customtext", `return ${negationExpression};`);
+const nativePipeFile = "shared/pipes/customtext/customtext.pipe.ts";
+const { NativeMonitorText } = await import(moduleUrl(`
+export class NativeMonitorText {
+  constructor(private cts) {}
+  ${classMembers(nativePipeFile, readFileSync(new URL(nativePipeFile, nativeMonitorRoot), "utf8"), "CustomtextPipe", ["transform"])}
+}
+`));
 for (const item of cases) test(`actual negation toggle keeps its distinct Original template fallback: ${item.name}`, async () => {
   const scopes = item.scopes.map(scope => Object.hasOwn(scope, "value") ? { gm_filter_not: scope.value } : {});
-  const { service, actual } = monitorFixture(Object.assign({}, ...scopes), scopes);
+  const { service } = monitorFixture(Object.assign({}, ...scopes), scopes);
   const expected = await firstValueFrom(new exports.ReferencePipe(service).transform("Nicht", "gm_filter_not"));
-  assert.equal(actualNegationToggle(actual), expected);
+  const nativePipe = new NativeMonitorText(service);
+  assert.equal(actualNegationToggle(nativePipe.transform.bind(nativePipe)), expected);
 });
 const dropdownCases = [
   ["defaults", {}],

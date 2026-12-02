@@ -26,3 +26,47 @@ test('unowned canonical errors retain their existing capture and console path',t
 test('cyclic foreign rejection wrappers are not treated as owned errors',()=>{
  const a={},b={rejection:a};a.rejection=b;assert.equal(dispatchOwnedError(a),false);
 });
+
+test('native run diagnostics keep the original stack and retire with the owner', () => {
+  const appErrors = {};
+  new Function('exports', compile('native-participant/app.interfaces.ts'))(appErrors);
+  const { AppError } = appErrors;
+  const runtimePath = new URL('../apps/web/src/app/native-participant/native-run-runtime.service.ts', import.meta.url);
+  const source = ts.createSourceFile(runtimePath.pathname, readFileSync(runtimePath, 'utf8'), ts.ScriptTarget.ES2022, true);
+  function findReport(node) {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === 'report') {
+      return node.initializer;
+    }
+    return ts.forEachChild(node, findReport);
+  }
+  const reportDeclaration = findReport(source);
+  assert.ok(reportDeclaration && ts.isArrowFunction(reportDeclaration));
+  const { outputText } = ts.transpileModule(`exports.report = ${reportDeclaration.getText(source)};`, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS }
+  });
+  const data = { appError: null };
+  const MainDataService = Symbol('run data');
+  let notifications = 0;
+  const ctx = {
+    current: true,
+    injector: { get(token) { assert.equal(token, MainDataService); return data; } },
+    notify() { notifications++; }
+  };
+  const fixture = {};
+  new Function('exports', 'ctx', 'AppError', 'MainDataService', outputText)(fixture, ctx, AppError, MainDataService);
+
+  const runtimeError = new TypeError('Synthetic run failure');
+  fixture.report(runtimeError);
+  assert.equal(data.appError.stack, runtimeError.stack);
+  assert.equal(data.appError.details, runtimeError.stack);
+
+  const authored = new AppError({ label: 'Synthetic load failure', description: 'Test details', details: 'Owned diagnostic' });
+  fixture.report(authored);
+  assert.equal(data.appError, authored);
+  assert.equal(data.appError.details, 'Owned diagnostic');
+
+  ctx.current = false;
+  fixture.report(new Error('Retired diagnostic'));
+  assert.equal(data.appError, authored);
+  assert.equal(notifications, 2);
+});

@@ -1,5 +1,7 @@
+if(typeof importScripts==='function')importScripts('./native-save-runtime/runtime.js');
+if(globalThis.TestcenterNativeSave)globalThis.TestcenterNativeSave.installWorker(self);
 const CACHE_PREFIX = "testcenter-rewrite-app-shell-";
-const CACHE_NAME = `${CACHE_PREFIX}v2`;
+const CACHE_NAME = `${CACHE_PREFIX}v4`;
 const APP_SHELL_URL = new URL("./", self.registration.scope).href;
 const PARTICIPANT_SAVE_DATABASE = "testcenter-participant-save-outbox-v1";
 const PARTICIPANT_SAVE_STORE = "pending-saves";
@@ -12,7 +14,13 @@ const PARTICIPANT_SAVE_CLEAR_RUN_MESSAGE =
   "testcenter-participant-save-outbox-clear-run-v1";
 
 const isCacheableResponse = response =>
-  response && response.ok && response.type !== "opaque";
+  response && response.ok && response.type !== "opaque" &&
+  !/\bno-store\b/i.test(response.headers.get("cache-control") ?? "") &&
+  !(response.headers.get("vary") ?? "").split(",").some(field => field.trim() === "*");
+
+const isAppShellResponse = response =>
+  isCacheableResponse(response) &&
+  /^text\/html(?:;|$)/i.test(response.headers.get("content-type") ?? "");
 
 const discoverShellAssets = html => {
   const assetUrls = new Set([APP_SHELL_URL]);
@@ -33,28 +41,45 @@ const discoverShellAssets = html => {
 
 const cacheShellFromNetwork = async () => {
   const shellResponse = await fetch(APP_SHELL_URL, { cache: "reload" });
-  if (!isCacheableResponse(shellResponse)) {
+  if (!isAppShellResponse(shellResponse)) {
     throw new Error(`Application shell returned ${shellResponse.status}.`);
   }
 
   const shellHtml = await shellResponse.clone().text();
   const cache = await caches.open(CACHE_NAME);
-  await cache.put(APP_SHELL_URL, shellResponse);
-
-  await Promise.all(
+  const assets = await Promise.all(
     discoverShellAssets(shellHtml)
       .filter(assetUrl => assetUrl !== APP_SHELL_URL)
       .map(async assetUrl => {
         const assetResponse = await fetch(assetUrl, { cache: "reload" });
-        if (isCacheableResponse(assetResponse)) {
-          await cache.put(assetUrl, assetResponse);
+        if (!isCacheableResponse(assetResponse)) {
+          throw new Error(`Application shell asset ${assetUrl} returned ${assetResponse.status}.`);
         }
+        return [assetUrl, assetResponse];
       })
   );
+  // Keep the previous shell usable until the new document's entry assets are cached.
+  await Promise.all(assets.map(([url, response]) => cache.put(url, response)));
+  await cache.put(APP_SHELL_URL, shellResponse);
+};
+
+let shellRefresh = Promise.resolve();
+const refreshShellAfterNavigation = response => {
+  if (!isAppShellResponse(response)) return;
+  const navigationHtml = response.clone().text();
+  shellRefresh = Promise.all([shellRefresh, navigationHtml]).then(async ([, html]) => {
+    const cache = await caches.open(CACHE_NAME);
+    const cachedShell = await cache.match(APP_SHELL_URL);
+    if (cachedShell && html === await cachedShell.text()) return;
+    // Routes can have different headers or content. Only the canonical document
+    // and its own assets are published as the shared offline fallback.
+    await cacheShellFromNetwork();
+  }).catch(() => {});
+  return shellRefresh;
 };
 
 self.addEventListener("install", event => {
-  event.waitUntil(cacheShellFromNetwork());
+  event.waitUntil(cacheShellFromNetwork().then(() => self.skipWaiting()));
 });
 
 self.addEventListener("activate", event => {
@@ -325,18 +350,14 @@ self.addEventListener("sync", event => {
   }
 });
 
-const serveNavigation = async request => {
-  try {
-    const response = await fetch(request);
-    if (isCacheableResponse(response)) {
-      const cache = await caches.open(CACHE_NAME);
-      await cache.put(APP_SHELL_URL, response.clone());
-    }
-    return response;
-  } catch {
-    const cachedShell = await caches.match(APP_SHELL_URL);
+const serveNavigation = event => {
+  const network = fetch(event.request);
+  // Refresh independently of the network response returned to the browser.
+  event.waitUntil(network.then(refreshShellAfterNavigation).catch(() => {}));
+  return network.catch(async () => {
+    const cachedShell = await (await caches.open(CACHE_NAME)).match(APP_SHELL_URL);
     return cachedShell ?? Response.error();
-  }
+  });
 };
 
 const serveStaticAsset = async request => {
@@ -360,8 +381,11 @@ self.addEventListener("fetch", event => {
 
   if (
     request.method !== "GET" ||
+    (request.mode === "navigate" && request.destination !== "document") ||
     requestUrl.origin !== self.location.origin ||
     !requestUrl.pathname.startsWith(appPath) ||
+    // A Unit document needs its own network response and Permissions-Policy.
+    /^check\/[^/]+\/[^/]+\/u$/.test(requestUrl.pathname.slice(appPath.length)) ||
     requestUrl.pathname.endsWith("/service-worker.js")
   ) {
     return;
@@ -369,7 +393,7 @@ self.addEventListener("fetch", event => {
 
   event.respondWith(
     request.mode === "navigate"
-      ? serveNavigation(request)
+      ? serveNavigation(event)
       : serveStaticAsset(request)
   );
 });

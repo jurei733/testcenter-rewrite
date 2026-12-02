@@ -1,14 +1,45 @@
 import { ChangeDetectorRef,Component, inject, type OnInit } from '@angular/core';
-import { DatePipe } from '@angular/common';
-import { AppError } from '../../../app.interfaces';
+import type { AppError } from '../../../app.interfaces';
 import { TestControllerService } from '../../../test-controller';
 import { MainDataService } from '../../services/maindata/maindata.service';
 import { MAT_DIALOG_DATA, MatDialogActions, MatDialogContent, MatDialogTitle } from '@angular/material/dialog';
-import { Subscription } from 'rxjs';
+import { distinctUntilChanged, Subscription } from 'rxjs';
 import { MatExpansionPanel, MatExpansionPanelHeader, MatExpansionPanelTitle } from '@angular/material/expansion';
 import UAParser from 'ua-parser-js';
 import { MatButton } from '@angular/material/button';
 import {NativeMonitorIconComponent as MatIcon} from '../../../../native-monitor/native-monitor-icon.component';
+import {originalErrorTimestamp} from '../../../../original-error-timestamp';
+import {copyBugReportText, downloadBugReportText} from '../../../../bug-report-file';
+import {VeronaAPIService} from '../../../test-controller/services/verona-api.service';
+import {buildNativeRunBugReport, nativeRunReportUrl, redactRunDiagnostic} from '../../../native-run-bug-report';
+
+const previousErrorLimit = 5;
+type DialogError = Pick<AppError, 'type' | 'testMode' | 'label' | 'description' | 'errorId' | 'details' | 'stack'>;
+type PreviousError = Pick<DialogError, 'label' | 'description' | 'errorId' | 'details'>;
+export interface TerminalRuntimeErrorNotice {
+  message: string;
+  error: Pick<DialogError, 'type' | 'label' | 'description'>;
+  timestamp: string;
+  booklet: string;
+  mode: string;
+}
+export interface TerminalRuntimeErrorHandoff {
+  runtimeErrorNotice: TerminalRuntimeErrorNotice | undefined;
+  runtimeErrorOwner: AbortSignal;
+  retireRunDialog: (() => void) | undefined;
+}
+type TerminalErrorDialogData = {notice: TerminalRuntimeErrorNotice; reload: () => void};
+
+function rememberError(history: PreviousError[], error: DialogError | null): void {
+  if (!error) return;
+  history.push({
+    label: error.label,
+    description: error.description.slice(0, 512),
+    errorId: error.errorId,
+    details: error.details?.slice(0, 1024)
+  });
+  if (history.length > previousErrorLimit) history.shift();
+}
 
 @Component({
   selector: 'app-error',
@@ -17,7 +48,6 @@ import {NativeMonitorIconComponent as MatIcon} from '../../../../native-monitor/
     MatExpansionPanel,
     MatExpansionPanelHeader,
     MatExpansionPanelTitle,
-    DatePipe,
     MatButton,
     MatIcon,
     MatDialogContent,
@@ -66,20 +96,20 @@ import {NativeMonitorIconComponent as MatIcon} from '../../../../native-monitor/
         @if (error?.errorId) {
           <p><b>Error-Id:</b> {{error?.errorId}}</p>
         }
-        <p><b>Zeitpunkt:</b> {{timestamp | date:'medium'}}</p>
+        <p><b>Zeitpunkt:</b> {{timestamp}}</p>
         <p><b>Url: </b>{{url}}</p>
         <p><b>Browser: </b>{{browser?.browser?.name}} {{browser?.browser?.version}}</p>
         <p><b>Betriebssystem: </b>{{browser?.os?.name}} {{browser?.os?.version}}</p>
         <p><b>Gerät: </b>{{browser?.device?.type}} {{browser?.device?.vendor}} {{browser?.device?.model}}</p>
-        <p><b>Booklet: </b>{{ tcs.booklet?.metadata?.label || tcs.booklet?.metadata?.id || '' }}</p>
+        <p><b>Booklet: </b>{{bookletName}}</p>
         <p><b>Login: </b>{{loginName}}</p>
-        <p><b>Mode: </b>{{ tcs.testMode.modeLabel }}</p>
+        <p><b>Mode: </b>{{modeLabel}}</p>
         <p>{{error?.details}}</p>
 
         @if (errorBuffer.length) {
           <p><b>Weitere Fehler:</b></p>
           <div>
-            @for (err of errorBuffer; track err.label) {
+            @for (err of errorBuffer; track $index) {
               <p><b>{{err.label}}: </b>{{err.description}}</p>
               @if (err.errorId) {
                 <p><b>Error-Id:</b> {{err.errorId}}</p>
@@ -87,6 +117,21 @@ import {NativeMonitorIconComponent as MatIcon} from '../../../../native-monitor/
               <p>{{err.details}}</p>
             }
           </div>
+        }
+        @if (error && !terminal) {
+          <button mat-button type="button" aria-controls="native-run-bug-report"
+            [attr.aria-expanded]="!!reportText" (click)="toggleReport()">
+            {{reportText ? 'Fehlerbericht ausblenden' : 'Fehlerbericht anzeigen'}}
+          </button>
+          <section id="native-run-bug-report" aria-labelledby="native-run-bug-report-title" [hidden]="!reportText">
+            @if (reportText) {
+              <h3 id="native-run-bug-report-title">Bereinigter Fehlerbericht</h3>
+              <pre tabindex="0" aria-labelledby="native-run-bug-report-title">{{reportText}}</pre>
+              <button mat-button type="button" (click)="copyReport()">Kopieren</button>
+              <button mat-button type="button" (click)="downloadReport()">Herunterladen</button>
+              <p role="status">{{reportStatus}}</p>
+            }
+          </section>
         }
       </mat-expansion-panel>
     </mat-dialog-content>
@@ -107,22 +152,44 @@ import {NativeMonitorIconComponent as MatIcon} from '../../../../native-monitor/
     .mat-expansion-panel {
       margin-bottom: 10px;
     }
+    pre {
+      max-height: 14rem;
+      overflow: auto;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
   `
 })
 export class ErrorDialogComponent implements OnInit {
   private readonly detector=inject(ChangeDetectorRef);
-  errorMessage = inject<string>(MAT_DIALOG_DATA);
+  private readonly data = inject<string | TerminalErrorDialogData | null>(MAT_DIALOG_DATA);
+  protected readonly terminal = typeof this.data === 'object' && this.data !== null ? this.data : undefined;
+  private readonly tcs = this.terminal ? undefined : inject(TestControllerService);
+  private readonly mainDataService = this.terminal ? undefined : inject(MainDataService);
+  private readonly lease = this.terminal || this.mainDataService?.appError?.type === 'verona_player_runtime_error' ?
+    undefined : inject(VeronaAPIService).channel.ownedLease();
+  readonly errorMessage = typeof this.data === 'string' ? this.data : this.terminal?.notice.message ?? '';
   private appErrorSubscription: Subscription | null = null;
+  private readonly displayedPlayerErrors = new Set<string>();
+  private diagnosticError: DialogError | null = null;
+  private diagnosticHistory: PreviousError[] = [];
+  private receivedAt = 0;
+  private reportId = '';
+  protected reportText = '';
+  protected reportStatus = '';
 
-  error: AppError | null = null;
-  errorBuffer: AppError[] = [];
+  error: DialogError | null = null;
+  errorBuffer: PreviousError[] = [];
   loginName: string = '??';
-  timestamp: number = -1;
+  timestamp = originalErrorTimestamp(-1);
   url: string = '';
   browser: UAParser.IResult | null = null;
 
-  constructor(public tcs: TestControllerService, public mainDataService: MainDataService) {
-    const authData = this.mainDataService.getAuthData();
+  get bookletName(): string {return this.terminal?.notice.booklet ?? (this.tcs?.booklet?.metadata?.label || this.tcs?.booklet?.metadata?.id || '');}
+  get modeLabel(): string {return this.terminal?.notice.mode ?? this.tcs?.testMode.modeLabel ?? '';}
+
+  constructor() {
+    const authData = this.mainDataService?.getAuthData();
     if (authData) {
       this.loginName = authData.displayName;
     }
@@ -130,26 +197,129 @@ export class ErrorDialogComponent implements OnInit {
 
   ngOnInit(): void {
     this.browser = new UAParser().getResult();
-    this.appErrorSubscription = this.mainDataService.appError$
+    if (this.terminal) {
+      this.error = this.terminal.notice.error;
+      this.timestamp = this.terminal.notice.timestamp;
+      this.loginName = '';
+      return;
+    }
+    this.mainDataService!.ownerScope.addEventListener('abort', this.clearReport, {once: true});
+    this.lease?.signal.addEventListener('abort', this.clearReport, {once: true});
+    this.appErrorSubscription = this.mainDataService!.appError$
+      .pipe(distinctUntilChanged())
       .subscribe(err => {
-        if (this.error) {
-          this.errorBuffer.push(this.error);
+        if (!err || !this.reportIsOwned) {
+          this.clearReport();
+          this.detector.markForCheck();
+          return;
         }
-        this.error = err;
-
-        this.url = window.location.href;
-        this.timestamp = Date.now();
+        rememberError(this.diagnosticHistory, this.diagnosticError);
+        const errorId = redactRunDiagnostic(err.errorId, 128).replace(/\s+/g, ' ').trim();
+        const stack = redactRunDiagnostic(err.stack, 8192);
+        this.diagnosticError = {
+          type: err.type,
+          testMode: err.testMode,
+          label: redactRunDiagnostic(err.label, 256).replace(/\s+/g, ' ').trim(),
+          description: redactRunDiagnostic(err.description, 4096),
+          errorId,
+          details: err.details === err.stack ? stack : redactRunDiagnostic(err.details, 4096),
+          stack
+        };
+        this.receivedAt = Date.now();
+        this.reportId = errorId || (globalThis.crypto?.randomUUID?.() ?? String(this.receivedAt));
+        this.url = nativeRunReportUrl();
+        // Source presents each stack and error ID once. The support report
+        // still needs the latest notification and its preceding diagnostics.
+        const playerErrorKey = (err.stack ?? '') + (err.errorId ?? '');
+        if (err.type !== 'verona_player_runtime_error' || !this.displayedPlayerErrors.has(playerErrorKey)) {
+          if (err.type === 'verona_player_runtime_error') this.displayedPlayerErrors.add(playerErrorKey);
+          rememberError(this.errorBuffer, this.error);
+          this.error = this.diagnosticError;
+          this.timestamp = originalErrorTimestamp(this.receivedAt);
+        }
+        if (this.reportText) this.openReport();
         this.detector.markForCheck();
       });
   }
 
+  private get reportIsOwned(): boolean {
+    return !!this.mainDataService?.http.isCurrent && !this.lease?.signal.aborted;
+  }
+
+  terminalNotice(): TerminalRuntimeErrorNotice | undefined {
+    if (!this.reportIsOwned || this.error?.type !== 'verona_player_runtime_error') return undefined;
+    // The handoff keeps the visible, redacted notice. Run diagnostics, login,
+    // URL, and support report never leave their live Run context.
+    const {type, label, description} = this.error;
+    return {message:this.errorMessage, error:{type,label,description}, timestamp:this.timestamp,
+      booklet:redactRunDiagnostic(this.bookletName,256), mode:redactRunDiagnostic(this.modeLabel,128)};
+  }
+
+  private openReport(): void {
+    if (!this.reportIsOwned || !this.diagnosticError) return;
+    this.reportText = buildNativeRunBugReport(this.diagnosticError, this.reportId, this.receivedAt, this.url,
+      this.diagnosticHistory.map(err => `${err.label}: ${err.description}`));
+    this.reportStatus = '';
+  }
+
+  protected toggleReport(): void {
+    if (this.reportText) {
+      this.reportText = '';
+      this.reportStatus = '';
+    } else {
+      this.openReport();
+    }
+  }
+
+  protected async copyReport(): Promise<void> {
+    const text = this.reportText;
+    if (!this.reportIsOwned || !text) return;
+    let status = 'Fehlerbericht kopiert.';
+    try {
+      await copyBugReportText(text);
+    } catch {
+      status = 'Der Fehlerbericht konnte nicht kopiert werden. Bitte herunterladen.';
+    }
+    if (this.reportIsOwned && this.reportText === text) {
+      this.reportStatus = status;
+      this.detector.markForCheck();
+    }
+  }
+
+  protected downloadReport(): void {
+    if (!this.reportIsOwned || !this.reportText) return;
+    downloadBugReportText(this.reportText);
+    this.reportStatus = 'Fehlerbericht heruntergeladen.';
+  }
+
+  private readonly clearReport = () => {
+    this.error = null;
+    this.errorBuffer = [];
+    this.displayedPlayerErrors.clear();
+    this.diagnosticError = null;
+    this.diagnosticHistory = [];
+    this.reportText = '';
+    this.reportStatus = '';
+    this.reportId = '';
+    this.receivedAt = 0;
+    this.url = '';
+  };
+
   protected onClose() {
+    if (this.terminal) {
+      this.terminal.reload();
+      return;
+    }
     const resetAuthData = this.error?.type === 'session';
-    this.mainDataService.reloadPage(resetAuthData);
+    this.mainDataService!.reloadPage(resetAuthData);
   }
 
   ngOnDestroy(): void {
+    this.mainDataService?.ownerScope.removeEventListener('abort', this.clearReport);
+    this.lease?.signal.removeEventListener('abort', this.clearReport);
     this.appErrorSubscription?.unsubscribe();
-    this.error=null;this.errorBuffer=[];this.loginName='';this.url='';this.browser=null;
+    this.clearReport();
+    this.loginName = '';
+    this.browser = null;
   }
 }

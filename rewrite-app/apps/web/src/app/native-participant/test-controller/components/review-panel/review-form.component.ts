@@ -1,6 +1,7 @@
 import {
-  Component, EventEmitter, Output, ViewChild
+  Component, DestroyRef, EventEmitter, Output, ViewChild, inject
 } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import {
   FormControl, FormGroup, FormGroupDirective, ReactiveFormsModule, Validators
 } from '@angular/forms';
@@ -11,7 +12,9 @@ import { MatFormField, MatInput, MatLabel } from '@angular/material/input';
 import { MatRadioButton, MatRadioGroup } from '@angular/material/radio';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { MatTooltip } from '@angular/material/tooltip';
+import { EMPTY, finalize, switchMap } from 'rxjs';
 import { MainDataService } from '../../../shared/services/maindata/maindata.service';
+import { MessageService } from '../../../shared/services/message.service';
 import { AppError } from '../../../app.interfaces';
 import { TestControllerService } from '../../services/test-controller.service';
 import { BackendService } from '../../services/backend.service';
@@ -39,6 +42,8 @@ export class ReviewFormComponent {
   @Output() delete = new EventEmitter<void>();
   @Output() close = new EventEmitter<void>();
   @ViewChild(FormGroupDirective) private formDir!: FormGroupDirective;
+  private readonly destroyRef = inject(DestroyRef);
+  private deletingReview = false;
 
   reviewForm: FormGroup;
   isEditMode = false;
@@ -58,7 +63,8 @@ export class ReviewFormComponent {
   };
 
   constructor(private tcs: TestControllerService, private mainDataService: MainDataService,
-              private backendService: BackendService, private snackBar: MatSnackBar) {
+              private backendService: BackendService, private snackBar: MatSnackBar,
+              private messageService: MessageService) {
     const authData = this.mainDataService.getAuthData();
     if (!authData) {
       throw new AppError({ description: '', label: 'Nicht Angemeldet!' }); // TODO necessary?!
@@ -172,20 +178,32 @@ export class ReviewFormComponent {
     return selectedCategories.trim();
   }
 
-  protected deleteReview() {
-    this.backendService.deleteReview(
-      this.tcs.testId,
-      this.reviewForm.value.target !== 'booklet' ? (this.unitAlias || null) : null,
-      this.editedReview!.id
-    ).subscribe(
-      () => {
-        this.snackBar.open('Kommentar gelöscht', '', {
-          duration: 5000,
-          panelClass: ['snackbar-comment-deleted']
-        });
-        this.newReview();
-        this.delete.emit();
-      }
-    );
+  protected deleteReview(): void {
+    const review = this.editedReview;
+    if (!review || this.deletingReview) return;
+    const { testId, currentUnit } = this.tcs;
+    const unitAlias = isUnitReview(review) ? this.unitAlias || null : null;
+    const ownsEditor = () => this.mainDataService.http.isCurrent && this.tcs.testMode.canReview &&
+      this.editedReview === review && this.tcs.testId === testId && this.tcs.currentUnit === currentUnit;
+    this.deletingReview = true;
+    this.messageService.showConfirmDialog({
+      title: 'Kommentar löschen?',
+      content: 'Diesen Kommentar endgültig löschen?',
+      cancelText: 'Kommentar behalten',
+      confirmText: 'Kommentar löschen'
+    }).pipe(
+      switchMap(accepted => accepted === true && ownsEditor() ?
+        this.backendService.deleteReview(testId, unitAlias, review.id) : EMPTY),
+      takeUntilDestroyed(this.destroyRef),
+      finalize(() => { this.deletingReview = false; })
+    ).subscribe(() => {
+      if (!ownsEditor()) return;
+      this.snackBar.open('Kommentar gelöscht', '', {
+        duration: 5000,
+        panelClass: ['snackbar-comment-deleted']
+      });
+      this.newReview();
+      this.delete.emit();
+    });
   }
 }

@@ -1,5 +1,179 @@
 # Testcenter Rewrite App
 
+Native application images are managed through `/assets` and
+`/asset-assignments`; writes require a Root administrator. Assignment responses
+use `private, no-store`. Generated public image URLs support HEAD, ETag and HTTP
+date validators, and single/multipart byte ranges. Their immutable one-year
+cache policy follows the Original file server. Replacing an image produces a
+new URL and retires the previous URL; the numeric asset ID remains stable.
+The existing response security headers also apply to these public images.
+`npm run test:application-assets` replays pinned actual Source HTTP captures
+against the stores. Two rejected-MIME error strings still have status/write
+effect coverage only; the public-image replay does not prove full UI parity.
+
+Native participant and monitor views apply validated per-login `ViewSettings.theme`
+over the global audience theme. Reload restores the verified actor's theme;
+credential retirement restores the global fallback immediately. Native code
+entry uses the Original form/illustration layout, theme-specific built-in
+illustrations, actor-bound image assignments and the logo action to leave code
+entry. Logout dialogs use the matching Original overlay theme and button order;
+monitor confirmations retain the Original adult behavior.
+`npm run smoke:ui:native-assets:built` includes the global/login theme matrix
+at 390/1280px with reload, real code login and logout. The pinned Source
+reference also records `sys-check-login`. Its native session and backend wire
+endpoints are implemented. Native Starter choices and the actor-owned
+`/app/check/:workspaceId/:checkName/:step` flow are wired for welcome, network,
+opaque Verona Player, questionnaire and report steps.
+Screenshots and functional theme checks alone do not establish
+full visual parity. Use `UI_SMOKE_BROWSER_CHANNEL=chrome` or `chromium`
+explicitly for complete local native qualification, and verify the reported
+browser version in every suite.
+
+Validated Original-19 `sys-check-login` XML creates a fresh native person with
+workspace-scoped `sysCheck` claims. Native `GET`/`HEAD`
+`/workspace/:workspaceId/sys-check/:checkName` and `/unit-and-player` read current
+physical XML/resources. Configuration retains the Original text, lexical boolean,
+packet-size and exact PHP integer behavior. `PUT` on `/report` returns an empty
+201 response and stores report evidence in the workspace activity inventory.
+The native person receives no administrator or participant-Test authority.
+
+Report saves recheck current credentials, private XML provenance, role, active
+parents, access windows and the physical report configuration inside the store's
+writer. Logout, role/config replacement or expiry during upload cannot retain an
+earlier permission. Anonymous saves require the exact case-insensitive key and
+remain disabled while dedicated system-check account mode is active. The existing
+`canSave` and workspace fences also apply to native people; the pinned Source
+monitor/no-save-key write weaknesses are retained as counter-evidence. These
+controls are included in `npm run test:participant-auth` and the mandatory
+PostgreSQL runner. Native UI checks run with
+`npm run smoke:ui:native-system-check:built`, also required by the existing native
+browser cohort. They exercise real protected login, multiple-check selection,
+single-check login/restore shortcuts, native time and speed requests, the opaque
+Player response, all questionnaire control types, report persistence, delayed
+configuration cancellation, logout and actual person expiry. Native requests and
+dialogs remain owned by their route and person scope; no canonical administrator
+credential is used. `/system/time` and the Source download `&uid=` cache-buster
+are accepted without widening the existing packet limits.
+
+The native network controller replays seven actual Source frontend cases with
+real report persistence and TCP connection faults: absent packet definitions,
+scalar-zero definitions, invalid/small downloads, broken download/upload
+connections and zero-byte uploads. Empty-sequence averages retain Source's
+`0/s` reports and ratings. Failed sequences retain measured/default durations
+and all report fields. Scalar-zero definitions retain the Source program-error
+boundary in an owned reload dialog. Source chart packet labels use raw strings;
+empty plots and native grid colors follow that same reference. The existing
+64MiB allocation bound,15-round budget,45s/10s request timeouts, no-cookie and
+no-redirect transport, and cancellation scope are retained.
+
+Native `GET`/`HEAD` `/sys-check-mode` and `/sys-checks` now expose the persisted
+installation mode and public physical-check directory. Empty directories return
+204. SQLite migration83 and PostgreSQL migration77 backfill the mode from current
+physical Testtakers files; Memory/File retain the corresponding workspace state.
+A valid roster containing `sys-check-login` selects `sysCheck`, other valid
+rosters select `test`, and no valid roster selects `mixed`. Imported Login rows
+alone do not set the global mode. Upload/replacement/deletion update the physical
+catalog and mode in the same storage mutation; SQL fault controls verify rollback.
+The captured Original reference includes61 actual HTTP requests and13 lifecycle
+states. Valid roster-only files no longer fail a synthetic Test runtime import;
+their operational Logins remain usable, and deleted physical Logins cannot
+resurrect through retained ordinary roster rows. Uploading a separate physical
+Testtakers file adds its Logins and monitor profiles to those of the other
+current files in the workspace. Uploading a replacement under the same filename
+replaces only that file's contributions. Operational credential registration
+is checked against the current revision of the physical Testtakers files.
+
+Native anonymous selection at `/app/r/check-starter` now preserves the Source
+empty/one/many states, including an explicit click when only one check exists.
+Report UI uses the public installation mode cached at application startup,
+independently from actor authentication. An external roster upload does not
+change that same-document cache; a reload picks up the new mode. Public mode
+uses the Source key/title dialog, retaining raw form values such as `  A`;
+authenticated reports still receive the server-enforced Login title. Private
+mode omits key/title, including for anonymous requests, whose real missing-key
+error is shown without saving a report. Wrong keys retain the Source error
+dialog. The existing dedicated-account save gate remains separate.
+
+The same application also refreshes that shared mode after each settled upload
+HTTP result, including rejection and a response arriving after its old file view
+retires. Failed local file reads and the separate deletion POST do not trigger
+this upload boundary. Late older reads cannot overwrite a newer result or open
+an obsolete failure. Failed refreshes retain the last validated flag and expose
+the Source error dialog; browser-history navigation dismisses that dialog, as
+the actual Source reference does. A reload fetches a fresh mode.
+
+The native browser suite includes80 cases per browser, including9 anonymous
+selection/mode/error cases,11 actual administrative-upload/isolation/error cases
+and24 public-header lifecycle cases plus18 cold-offline/error/recovery cases,
+with10 real persisted reports. The additional cases establish administrator
+credentials through the real UI, retain them through same-document navigation,
+and prove that native reads/saves omit that bearer and inherit no operator
+permission. Real mode-endpoint TCP failures match the Source dialog's collapsed
+visible text and exercise reload recovery. Fresh1280x850 selection
+views in the captured Primar theme are exact full-frame matches for all three
+directory states in Chrome156 and Chromium147, with independent PNG decoding,
+self comparisons and actual white repaint controls. This proves that specific
+desktop cohort; it does not complete a broad visual acceptance row.
+
+The public wizard now loads independently while the initial mode request is
+pending or failed, matching an actual Source capture with no successful mode
+response. An unknown flag keeps the private report default: an anonymous save
+omits key/title and receives the real missing-key400 without persisting a report.
+Browser-history navigation also retires a pending lazy error presentation before
+its actual module arrives; a genuinely new failure after navigation still opens
+its error dialog. Both prior mismatches have preserved failing reproductions.
+Public selection now retains the document's last public title: blank on a fresh
+entry, `Anmelden` after login, and `Systemcheck` after the wizard. Full reload
+resets it. The public Starter's retirement clears only its own title revision;
+private group/workspace/Booklet titles retain their existing access owners.
+The pinned Source login corpus also distinguishes the first code-entry header
+(`Anmelden`) from its blank full-reload restoration. The native participant gate
+now checks that pair through real login, reload and subsequent code entry.
+
+The new Source capture contains36 selection scenes over all three themes,
+1280x850 and390x850, with explicit Chrome156/Chromium147, self comparisons and
+108 actual white frames. The integrated header cohort exercises fresh/login/
+wizard/reload transitions with one configured check. Independent full-frame
+pixel comparisons qualify that cohort separately from functional CI checks.
+Routed native entries and the canonical shell make their error presenter available
+before displaying the UI. A document-wide code reference lets public mode errors
+use that loaded presenter without a new script request after connectivity is lost;
+it stores no actor data or view-owned callback. Earlier fallback imports retain
+the history/revision guard. Error presentation runs outside reactive dependency
+tracking, so dialog internals cannot trigger another presentation of the same
+failure. Original mode also retains the Source layout without an extra offline
+banner. Anonymous details use the Source default `Nur Ansicht (Demo)` and its
+existing exact timestamp formatter; closing and reloading enters a fresh native
+login document, matching Source's root-page action.
+
+The pinned cold Source reference contains24 collapsed/expanded scenes over both
+browsers, all themes and both widths, with real offline transitions,72 white
+frames, and successful root-login recovery. Source itself opens three program
+error dialogs after its uncached icon/font resources fail. These captures retain
+that counter-evidence; full cold-dialog pixel parity remains unproven. The native
+gate requires a usable error without further JavaScript, anonymous metadata,
+Escape retention, zero reports and a real new login document. Environment-specific
+metadata is compared only with a matching Source browser/platform.
+
+Generic-info/private/admin header and account-panel navigation, remaining expanded
+error details, cold failure before any routed shell arrives and late report/dialog/actor
+retirement boundaries remain open.
+Historical schema-valid
+but rejected roster-only file recovery, directory lexical/large-ID boundaries,
+additional network timeout/maximum-packet boundaries, empty/many selection in
+other theme/viewport combinations and the remaining welcome/network/Unit/
+questionnaire/report/dialog theme/mobile layouts also need qualification. Initial exploratory Source dialog
+captures contain opening animations and are not visual references. The complete
+49-functional/8-visual Original-parity goal remains open.
+
+The native background-browser gate includes14 actual IndexedDB controls. Its
+GeoGebra check compares the current unsealed local draft with the exact current
+IndexedDB bytes: another Player notification may coalesce a staged delivery ID
+before sealing. Actor, Test, Unit, original queue time and final construction
+must still match, and capture/page closure must finish within five seconds.
+After closure, delivery must match the immutable sealed bytes with no open actor
+pages or manual worker wake. Observing the draft never seals or sends it.
+
 The Original workspace now exposes the implemented **Dateien** and
 **Systemcheck Berichte** tabs. Reports show complete counts and OS/browser
 versions, select multiple Checks, download their complete CSV, and confirm
@@ -8,9 +182,9 @@ confirmation; the protected API rejects deletion with 403 and preserves the
 report table/selection for export. Requests,
 confirmations and downloads belong to the exact signed-in workspace; changing
 tabs drops report selection. `?tab=syscheck` restores the report tab on reload.
-The two other Original tabs, results/answers and individual test deletion, are
-still missing. The current two-tab surface is not complete four-tab or visual
-parity. Run `npm run smoke:ui:original-system-check-reports` for the real protected
+The **Ergebnisse/Antworten** and **Tests löschen** tabs provide result downloads
+and protected group or individual test deletion. All four tabs are implemented;
+full functional and visual Original parity remains open. Run `npm run smoke:ui:original-system-check-reports` for the real protected
 SQLite/browser journey, or `npm run test:system-check-reports` for fresh-core
 all-store export/statistics tests. See `docs/ORIGINAL-UI-PARITY.md` for scope.
 
@@ -45,19 +219,15 @@ For a short German walkthrough with the local demo credentials, participant
 link, restart behavior, and verification commands, see
 [`docs/LOCAL-TRYOUT.md`](./docs/LOCAL-TRYOUT.md).
 
-The Start page offers a reversible, browser-local interface choice. Direct
-links can use `?ui=original` or `?ui=rewrite`; both use the same application,
-permissions and stored sessions. The optional Original 19 layout is still a
-preview: participant login, starter, grouped Player navigation, full-height
-content, toolbar, modal task/comment side panels and public/authorized
-Systemcheck selection, welcome cards, step navigation, automatic network test
-with the source's two charts/restart action, questionnaire, and full-height Unit
-surface with numbered Material page navigation are adapted,
-as is the report card with the source's three lists and send/cancel actions,
-while the remaining full-page comparisons stay open in
+The web app uses the Original 19-style interface. Open `/app/` for the
+participant entry, `/app/ops` for administrator sign-in, and
+`/app/r/check-starter` for public Systemcheck selection. Existing bookmarks
+are routed to the corresponding retained pages with their usual permission
+checks. The `ui` query parameter has no effect on presentation. The status of
+the remaining full-page comparisons is tracked in
 [`docs/ORIGINAL-UI-PARITY.md`](./docs/ORIGINAL-UI-PARITY.md).
 
-When a configured proof-of-work scope requires HTTPS, both interfaces explain
+When a configured proof-of-work scope requires HTTPS, the sign-in form explains
 and disable that login in an insecure browser context. The shared protection
 service rejects before any challenge or credential request, including direct
 submits. Original name entry advances locally to the blocked password step.
@@ -171,7 +341,7 @@ complete-flow, publication CI or full Original-UI acceptance.
 
 Run-bound browser addresses are synchronized through Angular Router, not native
 history replacement. Prevented Back/Forward keeps the exact selected Run and
-current draft; explicit interface selection survives reload. Reload actions wait
+current draft. Reload actions wait
 for URL synchronization rather than reopening a stale assignment. These shared
 safeguards are covered by the mandatory variant browser gate and actual facade
 regressions, not a claim of complete Original-UI identity.
@@ -292,18 +462,17 @@ The optional signed-out administrator entry now also adapts the actual Original
 states passed in each production/development build, with the same authorized
 operator service and return-route logic. Real browser gates cover password
 errors, scheduled/expired access, proof-of-work, pending duplicate submits,
-failed post-login asset reads and lazy-renderer fallback. Native administrator
-entry and first-deployment setup remain available via the interface selection
-or `?ui=rewrite`. This is not an Original-rendered signed-in administration
-console or a completed full UI comparison; screenshot raster differences and
-the remaining matrix rows are still recorded in the acceptance document.
+failed post-login asset reads and the visible error when a lazy renderer cannot
+load. The deployment commands below provision the first administrator from a
+secret file. Screenshot differences and the remaining acceptance checks are
+recorded in the acceptance document.
 
 The optional participant starter now has source-rendered verification of its
 fixed-width cards, typography, completed/Review actions, viewport scrolling and
 account control. All 48 equal-fixture states passed in production/development;
 the mandatory quick-CI gate additionally verifies keyboard scrolling, pending
 duplicate rejection, exact answer resumption and participant-bound Review
-export. Rewrite remains a separate responsive choice. Pixel differences,
+export. Pixel differences,
 additional starter states and full publication acceptance remain explicit open
 requirements, not completed 100% parity.
 
@@ -511,9 +680,11 @@ the source password. The
 migration preview includes original view, column, auto-next, and filter settings
 and flags missing profile definitions. Mixed rosters import their participant
 rows and show the candidates in a dedicated Runtime card. Operational-only
-rosters are accepted as an explicit account-migration input: they make zero
-participant changes, retain only password-redacted candidates, and record the
-classification in workspace activity. The candidates persist as a workspace
+rosters make zero participant-row changes and record their classification in
+workspace activity. Validated Original-19 XML also retains private salted native
+credentials; JSON migration candidates cannot establish those native identities
+or reactivate an older participant role. Public candidate responses remain
+password-redacted. The candidates persist as a workspace
 read model in memory, file, SQLite, and PostgreSQL stores; Angular reloads them
 with the saved roster during runtime refresh, including in a different browser
 or device. A later roster import replaces that handoff, while raw roster drafts
@@ -602,7 +773,7 @@ For a durable one-command local app start, run:
 npm run start:local
 ```
 
-That builds the API and Angular shell, migrates `./.data/local.sqlite`, starts the API with SQLite persistence and protected operator routes, then serves the app at `http://127.0.0.1:4310/app`. The root opens a compact start surface for Participant, System Check, and operator sign-in; protected Workspace, Content, Runtime, and Diagnostics surfaces are no longer presented as the signed-out landing page. In protected mode, a direct administration or monitoring link is routed through the focused operator sign-in without issuing an unauthorized API request, then resumes the requested route after successful authentication. Open-auth development deployments retain direct route access.
+That builds the API and Angular shell, migrates `./.data/local.sqlite`, starts the API with SQLite persistence and serves the Original-style participant entry at `http://127.0.0.1:4310/app/`. The administration entry is `/app/ops`. Protected workspace and monitoring pages enforce their native access checks.
 The local start also fills `APP_BUILD_SHA` from Git and `APP_BUILD_TIMESTAMP` from the current UTC time when they are not already set, so `/manifest`, `/metrics`, and the startup banner identify the running build.
 
 `start:local` also enables the local demo bootstrap. On a clean local database it creates:
@@ -610,7 +781,7 @@ The local start also fills `APP_BUILD_SHA` from Git and `APP_BUILD_TIMESTAMP` fr
 - platform admin: `demo-admin` / `demo-admin-password`
 - tenant/workspace: `demo-tenant` / `demo-workspace`
 - active demo content release with a three-unit, Verona API 6-backed demo booklet
-- participant entry URL: `http://127.0.0.1:4310/participant?tenantKey=demo-tenant&workspaceKey=demo-workspace&loginKey=student-demo&groupKey=group%3Astudent-demo&bookletKey=booklet%3Ademo`
+- API participant fixture `student-demo`. For the browser flow, follow the Original Testtakers sign-in in [Local tryout](./docs/LOCAL-TRYOUT.md).
 
 The demo Player uses the same sandboxed handshake, autosave, Unit navigation,
 and reload restoration path as imported production Verona packages. It does not
@@ -861,6 +1032,50 @@ owned by this deployment or its trusted ingress:
 ```bash
 npm run start:compose:postgres:production
 ```
+
+Set `FIRST_SLICE_PUBLIC_NATIVE_API_BASE_URL` when the public API address differs
+from the address seen by the API process. Include the externally routed path,
+for example `https://test.example.org/lab/api`. Both legacy `system/config`
+routes advertise this address as `baseUrl` without a trailing slash. Configure
+the corresponding route in the ingress. If the setting is empty, each route
+derives its address from the direct request. Forwarded headers do not set this
+metadata. Use a canonical hostname and unescaped mount path that the ingress
+serves. Runtime preflight and startup reject malformed hostnames, ambiguous
+mount paths, embedded credentials, queries and fragments.
+
+See [Systemcheck camera and microphone](docs/system-check-media.md) for the
+optional Verona mode on a dedicated HTTPS media site.
+
+A signed-in Root can use `PATCH /system/config/app` and
+`PATCH /system/config/custom-texts`, also under the `/api` prefix. Send the
+native `AuthToken` header and a JSON object. Success is HTTP 200 with an empty
+body. Omitted fields keep their current values. A nonempty valid patch writes
+one settings update and one audit event together.
+
+The app route accepts `appTitle`, `themeName`, `legalNoticeHtml`,
+`privacyNotice`, `accessibilityNotice`, `globalWarningText`,
+`globalWarningExpiredDay` and `globalWarningExpiredHour`. A warning day may
+be a calendar date (`YYYY-MM-DD`), a zone-less local midnight
+(`YYYY-MM-DDT00:00:00`), or the UTC ISO timestamp sent by the Original
+datepicker. Rewrite resolves dates and hours in
+`FIRST_SLICE_PARTICIPANT_TIME_ZONE`. A day without a prior or supplied hour
+starts at local midnight. An empty or null day clears expiration. An hour
+by itself needs a stored day.
+
+For four-digit years, the public config projects the configured calendar day
+as local midnight and provides the hour separately. Sending that pair back
+unchanged preserves the exact stored expiration. Original browsers apply the
+hour in their own local time zone, so they can display the same date and hour
+and expire the warning at different instants.
+
+The custom-text route merges string overrides and uses the existing key and
+size validation. Empty strings are stored as overrides. The Original database
+also accepts arbitrary app keys, JSON-stringifies structured values, stores
+null text values, and stores the warning day and hour independently. Rewrite
+rejects unsupported app keys and non-string text values atomically, validates
+themes and representable expiration times, and applies the existing public
+notice HTML sanitizer and custom-text key filtering. Native settings writes
+share the same request size limit as Rewrite settings writes.
 
 For the first clean deployment, inject the initial platform-administrator
 password from a secret-manager-owned file rather than an environment value,
@@ -1241,7 +1456,7 @@ all selected records. Lists remain paged. `npm run test:system-check-reports`
 builds the core and runs the focused store/HTTP regression suite.
 
 - destructive Angular actions no longer depend on browser-native `confirm` or `prompt` UI. Workspace/content/result/system-check exact-value gates and ordinary monitor/admin confirmations share a labelled in-app alert dialog with safe initial focus, focus trapping/restoration, Escape cancellation, preserved multiline/custom monitor copy, and a disabled destructive action until the exact workspace/group/file value is entered. Participant review deletion reuses the Player confirmation surface. Production SQLite/Chromium gates prove wrong-text rejection, cancellation without a request, focus restoration, exact acceptance, and the representative content, monitor, system-check, review, and admin paths
-- every Angular feature route (Start, Workspace, Content, Runtime, Participant, System Check, and Ops) is emitted as an independent production chunk. The root shell now hydrates only shared browser/session state; feature refresh, monitor streaming, and Workspace/Content/Runtime/Ops services are resolved on demand instead of forming one shared eager feature chunk. Global error capture and confirmation state remain immediately available, while their standalone dialog surfaces load only on first use. The current production initial bundle is 448.35 kB raw and 114.33 kB estimated transfer, down from the 563.85-kB eager-feature baseline, with tightened 450-kB warning and 470-kB error budgets guarding regressions. Direct links and guarded navigation still load each complete flow. Browser smoke executes the booklet-requested fullscreen enter/exit path, verifies the configured header, and crosses the lazy start, workspace, content, runtime, participant, system-check, and admin surfaces
+- every Angular feature route (Start, Workspace, Content, Runtime, Participant, System Check, and Ops) is emitted as an independent production chunk. The root shell now hydrates only shared browser/session state; feature refresh, monitor streaming, and Workspace/Content/Runtime/Ops services are resolved on demand instead of forming one shared eager feature chunk. Global error capture and confirmation state remain immediately available, while their standalone dialog surfaces load only on first use. The current production initial bundle is 437.47 kB raw and 120.34 kB estimated transfer, down from the 563.85-kB eager-feature baseline, with tightened 450-kB warning and 470-kB error budgets guarding regressions. Direct links and guarded navigation still load each complete flow. Browser smoke executes the booklet-requested fullscreen enter/exit path, verifies the configured header, and crosses the lazy start, workspace, content, runtime, participant, system-check, and admin surfaces
 - the production Angular shell now ships an installable same-origin web manifest and a scope-limited Service Worker. After one successful online visit, `/app/participant` can be opened or reloaded with the network disabled from versioned cached HTML, hashed bundles, lazy Participant chunks, styles, manifest, and icon; an accessible banner makes clear that sign-in and content loading still require connectivity. API routes, Participant current-state, Player definitions, and resources are never cached. Pending Player responses are instead copied into a bounded IndexedDB queue only after a failed save or when the Participant view closes; the Service Worker delivers them through the normal idempotent API immediately or with Background Sync, then the next Participant load reconciles and clears the local draft. Authored response-buffer timings therefore remain intact while closing the app no longer strands the newest response in page-only storage. The server keeps HTML and the Service Worker revalidating while serving content-hashed JavaScript/CSS as immutable, and dedicated Chromium smoke coverage proves both an offline navigation response and closed-view response delivery
 - the pinned current Original Testcenter 18.0 supported-browser policy at upstream commit `90ec5884` now parses the current user agent, accepts explicitly supported and newer versions, and warns for outdated or unknown browser families in a dismissible, accessible global banner. Its exact generated Chrome 150/151, Edge 150/151, Firefox 140/152/153, iOS Safari 26.3/26.4, and Safari 26.3/26.4 list is contract-gated. The warning uses the original `%s` browser/version placeholders and switches to imported per-login custom text after participant sign-in; unit tests and an outdated-Chrome browser smoke gate the policy, dismissal, reload, and custom copy
 - byte-preserving XML intake recognizes UTF-8, UTF-16, UTF-32, ISO-8859, Windows, CJK, and other legacy declarations across direct uploads, Data URLs, loose dependency assembly, and ZIP entries. XML-standard `ISO-10646-UCS-2` and `ISO-10646-UCS-4` aliases map onto the signature-aware UTF-16/32 decoders instead of being rejected as unknown; generic aliases accept either byte order only when the BOM or leading XML signature agrees. A production `iconv-lite` fallback extends Node's narrower WHATWG decoder set with allowlisted `ISO-8859-16`/Latin-10 and DOS `CP437`/`CP775`/`CP850`/`CP852`/`CP858` IANA aliases without admitting transport codecs such as base64, hex, or UTF-7 as XML encodings. Supported multibyte encodings are decoded strictly: incomplete UTF-8, UTF-16, UTF-32, Shift_JIS, and other WHATWG sequences fail with `source_document_xml_encoding_invalid_bytes` instead of entering normalization as replacement characters. Data-URL charset metadata remains authoritative when an XML declaration is absent. Original-corpus API gates preserve representative Romanian, German, Baltic, Czech, Cyrillic, Japanese, simplified/traditional Chinese, Korean, and Euro labels through the complete release projection across memory, file, and SQLite alongside a big-endian UCS-2 Booklet, a little-endian UCS-4 Booklet, a UCS-4 IMS manifest inside ZIP, and malformed multibyte rejection
@@ -1409,7 +1624,7 @@ The `smoke:ui:participant-short-link` variant opens the Original-compatible `/#/
 
 The `smoke:ui:participant-auto-start` variant covers the complementary Original login rule: a normal workspace-scoped sign-in with exactly one available Booklet immediately creates the run and opens its first Unit, while a code-free legacy short-link remains on the Starter. The `smoke:ui:participant-code` gate additionally proves that a successful second-code challenge continues that pending login into its only code-scoped Booklet, both from the normal form and from the Original `/#/<Login>` shorthand. The production `smoke:ui:proof-of-work` variant enables all three proof scopes and proves in Chromium that administrator credentials, participant passwords, and second codes each obtain and solve their own signed Worker challenge before those flows succeed.
 
-The `smoke:ui:content` variant is a fast browser slice that stops after admin/workspace bootstrap, original loose multi-file upload, automatic transitive workspace-dependency capture, explicit fallback assembly, source-package import, release activation, and the content prompt read model; it also verifies direct unit `Definition` prompt extraction. The `smoke:ui:system-check` variant executes both original system-check definitions, gates the anonymous report-save dialog plus success redirect, migrates several original-format JSON reports through Angular, verifies resumable duplicate detection across a multi-check batch, and downloads legacy-compatible CSV plus JSON. The `smoke:ui:system-check-access` variant continues through operational-login migration and proves that creating the first dedicated system-check account atomically replaces the public anonymous Start action with protected account entry, including password rotation, single-check auto-selection, required-field validation, a real report save with the forced login title, success redirect, and route isolation. The `smoke:ui:json-roster` variant continues through CSV/XML/original Testcenter `Login`/JSON roster import, saved roster export, and generated participant entry links. The `smoke:ui:participant-entry` variant continues through participant-route action gating, automatic single-Booklet sign-in, start/resume, session re-entry, direct `Definition` prompt display, completion, and local leave/reset. The `smoke:ui:participant-code` variant stops after verifying the original password-first `<Booklet codes>` challenge, invalid-code guidance, code-scoped session creation, and non-persistence of the code in browser storage. The `smoke:ui:activation-roster-warnings` variant continues to the staged-release roster compatibility warning drill-down before stopping. The `smoke:ui:review-readiness` variant continues through participant start, detailed response filtering, review creation/filtering, and the runtime review-readiness checklist. The `smoke:ui:monitor-review` variant continues through the study-monitor review queue and verifies the focused response/review handoff into Runtime. The `smoke:ui:monitor-detail-review` variant verifies booklet-detail and group-detail response/review handoffs into Runtime. The `smoke:ui:participant-detail-review` variant verifies the participant-matrix drill-down and participant-detail response/review handoff into Runtime. The `smoke:ui:monitor-bulk` variant verifies exact-id selection, confirmation, bulk pause/resume responses, and live run-state reconciliation. The `smoke:ui:delete-group-results` variant verifies result-group selection, the three selected-group CSV downloads, workspace-key-confirmed aggregate deletion, and its post-delete read-model/activity effects. The `smoke:ui:admin-session-bulk` variant verifies exact active-session selection, signed-in-session exclusion, labelled in-app confirmation, server-side delegation/audit enforcement, revocation of two live delegated bearer sessions, and automatic token/session cleanup plus reload in a second browser whose exact session was revoked. The `smoke:ui:admin-password-reset-confirmation` variant verifies the shared confirmation's safe initial focus and Escape cancellation before explicitly approving the reset, then proves old-password invalidation and the mandatory next-login change. The `smoke:ui:admin-password-change` variant covers the global account identity/role/scope panel and operator-shell sign-out plus the mandatory post-reset change and voluntary self-service path, including current-password rejection, double entry, complete session revocation, old-password invalidation, and renewed sign-in. The `smoke:ui:admin-password-bulk` variant generates a distinct 24-character password for each selected account, applies every reset through the existing delegation boundary, verifies old/new sign-in behavior, and validates the one-time CSV handoff plus in-memory cleanup. The `smoke:ui:admin-role-bulk` variant reuses the bounded exact account selection to assign one scoped role to two accounts through independent delegation checks and audit events, retaining only failures for retry. The `smoke:ui:admin-status-bulk` variant disables two delegated accounts through Angular, proves their live bearer tokens are rejected, and confirms that both session IDs are formally visible as revoked. The `smoke:ui:admin-delete` variant drives the shared confirmation across the preceding account mutations, permanently deletes two delegated accounts through Angular, verifies their directory and session removal, and requires retained deletion audits with exact role/session counts. The full SQLite variants build the Angular frontend, boot the built API process on SQLite, and drive a real browser through:
+The `smoke:ui:content` variant is a fast browser slice that stops after admin/workspace bootstrap, original loose multi-file upload, automatic transitive workspace-dependency capture, explicit fallback assembly, source-package import, release activation, and the content prompt read model; it also verifies direct unit `Definition` prompt extraction. The `smoke:ui:system-check` variant executes both original system-check definitions, gates the anonymous report-save dialog plus success redirect, migrates several original-format JSON reports through Angular, verifies resumable duplicate detection across a multi-check batch, and downloads legacy-compatible CSV plus JSON. The optional `smoke:ui:system-check-access` gate uses a private XML roster, native sign-in and numeric workspace routes. It verifies invalid credentials, scoped Systemcheck claims, denied foreign and anonymous writes, required fields, a report saved under the login name, and sign-out. The required Systemcheck CI gate separately covers single-claim auto-start and retirement of expired or revoked sessions. The `smoke:ui:json-roster` variant continues through CSV/XML/original Testcenter `Login`/JSON roster import, saved roster export, and generated participant entry links. The `smoke:ui:participant-entry` variant continues through participant-route action gating, automatic single-Booklet sign-in, start/resume, session re-entry, direct `Definition` prompt display, completion, and local leave/reset. The `smoke:ui:participant-code` variant stops after verifying the original password-first `<Booklet codes>` challenge, invalid-code guidance, code-scoped session creation, and non-persistence of the code in browser storage. The `smoke:ui:activation-roster-warnings` variant continues to the staged-release roster compatibility warning drill-down before stopping. The `smoke:ui:review-readiness` variant continues through participant start, detailed response filtering, review creation/filtering, and the runtime review-readiness checklist. The `smoke:ui:monitor-review` variant continues through the study-monitor review queue and verifies the focused response/review handoff into Runtime. The `smoke:ui:monitor-detail-review` variant verifies booklet-detail and group-detail response/review handoffs into Runtime. The `smoke:ui:participant-detail-review` variant verifies the participant-matrix drill-down and participant-detail response/review handoff into Runtime. The `smoke:ui:monitor-bulk` variant verifies exact-id selection, confirmation, bulk pause/resume responses, and live run-state reconciliation. The `smoke:ui:delete-group-results` variant verifies result-group selection, the three selected-group CSV downloads, workspace-key-confirmed aggregate deletion, and its post-delete read-model/activity effects. The `smoke:ui:admin-session-bulk` variant verifies exact active-session selection, signed-in-session exclusion, labelled in-app confirmation, server-side delegation/audit enforcement, revocation of two live delegated bearer sessions, and automatic token/session cleanup plus reload in a second browser whose exact session was revoked. The `smoke:ui:admin-password-reset-confirmation` variant verifies the shared confirmation's safe initial focus and Escape cancellation before explicitly approving the reset, then proves old-password invalidation and the mandatory next-login change. The `smoke:ui:admin-password-change` variant covers the global account identity/role/scope panel and operator-shell sign-out plus the mandatory post-reset change and voluntary self-service path, including current-password rejection, double entry, complete session revocation, old-password invalidation, and renewed sign-in. The `smoke:ui:admin-password-bulk` variant generates a distinct 24-character password for each selected account, applies every reset through the existing delegation boundary, verifies old/new sign-in behavior, and validates the one-time CSV handoff plus in-memory cleanup. The `smoke:ui:admin-role-bulk` variant reuses the bounded exact account selection to assign one scoped role to two accounts through independent delegation checks and audit events, retaining only failures for retry. The `smoke:ui:admin-status-bulk` variant disables two delegated accounts through Angular, proves their live bearer tokens are rejected, and confirms that both session IDs are formally visible as revoked. The `smoke:ui:admin-delete` variant drives the shared confirmation across the preceding account mutations, permanently deletes two delegated accounts through Angular, verifies their directory and session removal, and requires retained deletion audits with exact role/session counts. The full SQLite variants build the Angular frontend, boot the built API process on SQLite, and drive a real browser through:
 
 - admin bootstrap, current-session, sign-out, sign-in, mandatory and current-password-verified voluntary self-service password changes, protected tenant/workspace directory reads, protected admin-user and audit read models plus their filters, admin-user creation, individual and bounded unique-password batch resets, scoped role assignment/revocation, bounded best-effort session revocation, status deactivation with cascading live-session revocation, and confirmed permanent account deletion with retained audit evidence
 - workspace bootstrap and workspace overview export

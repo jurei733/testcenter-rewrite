@@ -2,13 +2,13 @@
 :host { flex: 1; display: flex; flex-direction: column; height: 95%; margin-bottom: 14px; min-width: 0;
   font-family: 'Nunito Sans', sans-serif; color: var(--mat-sys-on-surface); }
 .mat-mdc-form-field { display: block; }
-.mat-mdc-card { width: 400px; border: 3px solid var(--mat-sys-secondary);
+.mat-mdc-card { width: 100%; border: 3px solid var(--mat-sys-secondary);
   --mat-card-elevated-container-color: var(--mat-sys-surface); }
 mat-card-title { padding-bottom: 20px; }
 mat-card-actions { padding: 16px; }
 .login-wrapper { display: flex; justify-content: space-around; align-items: center;
   flex-direction: column; flex-grow: 1; width: 98%; }
-.login-wrapper form { margin: auto; }
+.login-wrapper form { width: min(400px, calc(100% - 16px)); margin: auto; }
 .button-box { align-self: end; display: flex; gap: 9px; }
 .button-box a { border: 1px solid var(--secondary); }
 :host, .login-wrapper, form, mat-card-header, mat-card-title, mat-card-content,
@@ -25,3 +25,8 @@ button:hover, a:hover { transform: none; }
 .alert-warning { color: goldenrod; }
 .mat-icon { display: inline-block; width: 24px; height: 24px; fill: currentColor;
   margin-right: .2em; overflow: visible !important; }
+
+@media (max-width: 424px) {
+  .alert .mat-icon,
+  :host ::ng-deep app-original-login-notice .mat-icon { flex-shrink: 0; }
+}

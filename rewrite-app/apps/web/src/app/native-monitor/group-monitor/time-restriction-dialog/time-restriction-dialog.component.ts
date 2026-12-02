@@ -1,3 +1,5 @@
+import {AsyncPipe} from '@angular/common';
+import type { Observable } from 'rxjs';
 import {ReactiveFormsModule} from '@angular/forms';
 import {MatDialogTitle,MatDialogContent,MatDialogActions,MatDialogClose} from '@angular/material/dialog';
 import {MatInput} from '@angular/material/input';
@@ -10,6 +12,7 @@ export interface TimeRestrictionDialogData {
   title: string;
   content: string;
   remainingTime: number;
+  inheritedTimerNotice$?: Observable<string | null>;
   confirmbuttonlabel: string;
   showcancel: boolean;
   cancelbuttonlabel: string;
@@ -19,7 +22,7 @@ export interface TimeRestrictionDialogData {
   selector: 'time-restriction-dialog',
   templateUrl: './time-restriction-dialog.component.html',
   standalone: true,
-  imports: [ReactiveFormsModule,MatDialogTitle,MatDialogContent,MatDialogActions,MatDialogClose,MatInput,MatButton]
+  imports: [AsyncPipe,ReactiveFormsModule,MatDialogTitle,MatDialogContent,MatDialogActions,MatDialogClose,MatInput,MatButton]
 })
 export class TimeRestrictionDialogComponent implements OnInit {
   private readonly dialogRef = inject(MatDialogRef<TimeRestrictionDialogComponent>);

@@ -57,3 +57,54 @@
     }
   }
 }
+
+@media (max-width: 720px) {
+  :host(.unit-lock-code) tc-code-text-field-form {
+    width: 100%;
+    min-width: 0;
+    padding: 0;
+    overflow-wrap: anywhere;
+  }
+
+  :host(.unit-lock-code) .companion {
+    width: auto;
+    height: auto;
+    align-items: center;
+    gap: 12px;
+    margin-top: 12px;
+
+    .companion-image {
+      flex: none;
+      align-self: center;
+      width: 48px;
+      height: auto;
+    }
+
+    .companion-speech-bubble {
+      position: static;
+      width: auto;
+      min-width: 0;
+      min-height: 0;
+      padding: 8px;
+      overflow-wrap: anywhere;
+
+      p {
+        margin: 0;
+      }
+
+      svg {
+        display: none;
+      }
+    }
+  }
+}
+
+@media (max-width: 720px) and (max-height: 700px) {
+  :host(.unit-lock-code) .companion {
+    margin-top: 8px;
+
+    .companion-image {
+      display: none;
+    }
+  }
+}

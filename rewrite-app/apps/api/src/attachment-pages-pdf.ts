@@ -1,4 +1,7 @@
-import { PDFDocument, PDFHexString, PDFName, type PDFRef, StandardFonts, rgb } from "pdf-lib";
+import {
+  PDFDocument, PDFHexString, PDFName, type PDFPage, type PDFRef, StandardFonts,
+  degrees, drawText as drawPdfText, rgb
+} from "pdf-lib";
 import QRCode from "qrcode";
 
 import type { WorkspaceAttachment } from "@testcenter-rewrite-app/domain";
@@ -7,21 +10,124 @@ const DEFAULT_LABEL_TEMPLATE = "%TESTTAKER% | %BOOKLET% | %UNIT% | %VAR%";
 const A4_WIDTH = 595.28;
 const A4_HEIGHT = 841.89;
 const PAGE_MARGIN = 56.69;
+const POINTS_PER_MILLIMETER = 72 / 25.4;
 // TCPDF's serialized A4 width and default cell metrics, independently checked
 // against unmodified Source AttachmentTemplate output (TCPDF 6.10.0).
 const ORIGINAL_PAGE_WIDTH = 595.276;
 const ORIGINAL_CELL_MARGIN = 28.35;
 const ORIGINAL_CELL_PADDING = 2.835;
-const ORIGINAL_LINE_HEIGHT = 15;
+// TCPDF rounds the 15-point cell height to six decimals in millimeters.
+const ORIGINAL_LINE_HEIGHT = 5.291667 * POINTS_PER_MILLIMETER;
 const ORIGINAL_BASELINE_FROM_TOP = 40.086;
 const ORIGINAL_LINES_PER_PAGE = 50;
+const ORIGINAL_LABEL_SIZE = 12;
+const ORIGINAL_LABEL_FONT = PDFName.of("Helvetica");
+const SOFT_HYPHEN = "\u00ad";
+const NO_BREAK_SPACE = "\u00a0";
+const UNICODE_SPACE = /[\p{White_Space}\p{Z}]/u;
+const ORIGINAL_WRAP_SPACE = /(?!\u00a0)[\p{White_Space}\p{Z}]/u;
+const ORIGINAL_HELVETICA_DEFAULT_WIDTH = 513;
+const ORIGINAL_HELVETICA_UNMAPPED_BYTE_WIDTH = 500;
+// WinAnsi bytes 0x80–0x9F. Unassigned bytes retain their control code.
+const WIN_ANSI_HIGH_BYTES = "€\x81‚ƒ„…†‡ˆ‰Š‹Œ\x8dŽ\x8f\x90‘’“”•–—˜™š›œ\x9džŸ";
+// TCPDF 6.10's built-in Helvetica positioning differs from AFM widths
+// for these printable WinAnsi characters. Units are thousandths of an em.
+const ORIGINAL_CHARACTER_WIDTHS: Readonly<Record<string, number>> = {
+  "]": 277, "¡": 278, "«": 448, "°": 606, "²": 350, "³": 350, "¹": 350, "»": 448,
+  "¼": 869, "½": 869, "¾": 879, "¿": 556, "Þ": 666, "æ": 896,
+  "ì": 251, "í": 251, "î": 251, "ï": 251, "þ": 555,
+  "€": 655, "Ÿ": 667, "ƒ": 278, "‹": 250, "›": 250, "œ": 938, "’": 221
+};
 
-const originalBookmarkTitle = (label: string): string => label
-  .replace(/<br\s?\/>|<\/(?:blockquote|dd|dl|div|dt|h[1-6]|hr|li|ol|p|pre|ul|tcpdf|table|tr|td)>/gi, "\n")
-  .replaceAll("\r", "")
-  .replace(/\n+/g, "\n")
-  .replace(/<!--[\s\S]*?-->|<\?[\s\S]*?\?>|<\/?[A-Za-z][^>]*>/g, "")
-  .trim();
+// TCPDF passes authored Latin-1 bytes through and maps other characters to
+// their WinAnsi byte where available. Use a byte string before building the
+// PDF hex string so that control bytes cannot become PDF syntax.
+const encodeOriginalLine = (line: string): string => {
+  let encoded = "";
+  for (const character of line) {
+    if (character === SOFT_HYPHEN || character === "\ufffd") continue;
+    if (character === NO_BREAK_SPACE) {
+      encoded += " ";
+    } else if (character.codePointAt(0)! <= 0xff) {
+      encoded += character;
+    } else {
+      const index = WIN_ANSI_HIGH_BYTES.indexOf(character);
+      encoded += index < 0 ? "?" : String.fromCharCode(0x80 + index);
+    }
+  }
+  return encoded;
+};
+
+// TCPDF omits U+200B when serializing UTF-16 metadata strings.
+const originalMetadataText = (text: string): string => text.replaceAll("\u200b", "");
+
+// Bookmark labels pass through PHP strip_tags, including its handling of quoted
+// angles, incomplete tags and spaced comparisons. The printed label is literal.
+const stripBookmarkMarkup = (text: string): string => {
+  const asciiSpace = /[\x09-\x0d ]/;
+  let mode: "text" | "tag" | "comment" | "declaration" | "instruction" | "xml" = "text";
+  let quote = "";
+  let nested = 0;
+  let parentheses = 0;
+  let result = "";
+  for (let i = 0; i < text.length; i += 1) {
+    const char = text[i]!;
+    const next = text[i + 1] ?? "";
+    const previous = text[i - 1] ?? "";
+    if (mode === "text") {
+      if (char === "<" && !asciiSpace.test(next)) {
+        if (text.startsWith("<!--", i)) {
+          mode = "comment";
+          i += 3;
+        } else if (next === "?") {
+          mode = i > 0 && text.slice(i + 2, i + 5).toLowerCase() === "xml" ? "xml" : "instruction";
+          parentheses = 0;
+        } else {
+          mode = next === "!" && text.slice(i + 2, i + 9).toLowerCase() !== "doctype" ? "declaration" : "tag";
+        }
+      } else if (char !== "\0") {
+        result += char;
+      }
+      continue;
+    }
+    if (mode === "comment") {
+      if (char === ">" && text.slice(i - 2, i) === "--") mode = "text";
+      continue;
+    }
+    const tag = mode === "tag" || mode === "xml";
+    if ((char === '"' || char === "'") && (tag || previous !== "\\")) {
+      if (!quote || quote === char) quote = quote ? "" : char;
+    } else if (char === ">" && nested > 0) {
+      nested -= 1;
+    } else if (!quote) {
+      if (tag && char === "<" && !asciiSpace.test(next)) nested += 1;
+      if (mode === "instruction") {
+        if (char === "(") parentheses += 1;
+        if (char === ")") parentheses -= 1;
+        if (char === ">" && previous === "?" && parentheses === 0) mode = "text";
+      } else if (char === ">" && (mode !== "xml" || previous !== "-")) {
+        mode = "text";
+      }
+    }
+  }
+  return result;
+};
+
+const originalBookmarkTitle = (label: string): string => {
+  const text = stripBookmarkMarkup(label
+    .replace(/<br[\x09-\x0d ]?\/>|<\/(?:blockquote|dd|dl|div|dt|h[1-6]|hr|li|ol|p|pre|ul|tcpdf|table|tr|td)>/gi, "\n")
+    .replaceAll("\r", "")
+    .replace(/\n+/g, "\n"));
+  // The non-breaking-space exception applies to the start of each trim match.
+  let start = 0;
+  if (ORIGINAL_WRAP_SPACE.test(text[0] ?? "")) {
+    while (UNICODE_SPACE.test(text[start] ?? "")) start += 1;
+  }
+  let end = text.length;
+  while (end > start && UNICODE_SPACE.test(text[end - 1]!)) end -= 1;
+  while (end < text.length && text[end] === NO_BREAK_SPACE) end += 1;
+  return originalMetadataText(text.slice(start, end));
+};
 
 const toPdfSafeText = (value: string): string =>
   value
@@ -54,46 +160,60 @@ const applyAttachmentLabelTemplate = (
 
 const wrapOriginalPdfText = (
   text: string,
-  measureCharacter: (value: string) => number
+  measureCharacter: (value: string) => number,
+  measureEncodedLine: (value: string) => number
 ): string[] => {
   // Source preserves authored spaces/newlines and does not apply AFM kerning
   // or the Rewrite's four-line ellipsis. Its empty MultiCell prints a space.
-  const value = text.replaceAll("\r", "") || " ";
+  const characters = Array.from(text.replaceAll("\r", "") || " ");
+  const slice = (start: number, end?: number): string => characters.slice(start, end).join("");
   const pageWidth = ORIGINAL_PAGE_WIDTH - ORIGINAL_CELL_MARGIN * 2;
   const maxWidth = pageWidth - ORIGINAL_CELL_PADDING * 2;
   const lines: string[] = [];
   let start = 0;
   let separator = -1;
   let width = 0;
-  for (let index = 0; index < value.length; index += 1) {
-    const character = value[index]!;
+  for (let index = 0; index < characters.length; index += 1) {
+    const character = characters[index]!;
     if (character === "\n") {
-      lines.push(value.slice(start, index));
+      lines.push(slice(start, index));
       start = index + 1;
       separator = -1;
       width = 0;
       continue;
     }
-    const hyphen = character === "-" && /[A-Za-z]/.test(value[index - 1] ?? "")
-      && /[A-Za-z]/.test(value[index + 1] ?? "");
-    if (character === " " || hyphen) separator = index;
+    const hyphen = character === "-" && /\p{L}/u.test(characters[index - 1] ?? "")
+      && /\p{L}/u.test(characters[index + 1] ?? "");
     width += measureCharacter(character);
-    if (width <= maxWidth || index === start) continue;
+    const softHyphen = character === SOFT_HYPHEN;
+    const hyphenatedWidth = softHyphen && characters[index - 1] !== "-" ? width + measureCharacter("-") : width;
+    if (ORIGINAL_WRAP_SPACE.test(character) || hyphen || (softHyphen && hyphenatedWidth <= maxWidth)) {
+      separator = index;
+    }
+    if ((width <= maxWidth && !(softHyphen && hyphenatedWidth >= maxWidth)) || index === start) continue;
 
-    const nextWord = separator < start ? "" : value.slice(separator + 1).split(/\s/, 1)[0]!;
-    const nextWordWidth = Array.from(nextWord).reduce((sum, part) => sum + measureCharacter(part), 0);
+    let nextWordWidth = 0;
+    if (separator >= start) {
+      let wordStart = separator;
+      while (wordStart < characters.length && ORIGINAL_WRAP_SPACE.test(characters[wordStart]!)) wordStart += 1;
+      let wordEnd = wordStart;
+      while (wordEnd < characters.length && !ORIGINAL_WRAP_SPACE.test(characters[wordEnd]!)) wordEnd += 1;
+      nextWordWidth = measureEncodedLine(slice(wordStart, wordEnd));
+    }
     if (separator >= start && nextWordWidth <= pageWidth) {
-      lines.push(value.slice(start, separator + (value[separator] === "-" ? 1 : 0)));
+      const breakAtHyphen = characters[separator] === "-" || characters[separator] === SOFT_HYPHEN;
+      const ending = breakAtHyphen && characters[separator - 1] !== "-" ? "-" : "";
+      lines.push(slice(start, separator) + ending);
       start = separator + 1;
     } else {
-      lines.push(value.slice(start, index));
+      lines.push(slice(start, index));
       start = index;
     }
     index = start - 1;
     separator = -1;
     width = 0;
   }
-  if (start < value.length) lines.push(value.slice(start));
+  if (start < characters.length) lines.push(slice(start));
   return lines;
 };
 
@@ -142,6 +262,32 @@ const wrapPdfText = (
   return truncatedLines;
 };
 
+const drawOriginalAttachmentQr = (page: PDFPage, attachmentId: string): void => {
+  const { modules } = QRCode.create(attachmentId, { errorCorrectionLevel: "L" });
+  const left = 20 * POINTS_PER_MILLIMETER;
+  const top = page.getHeight() - left;
+  const moduleSize = 40 * POINTS_PER_MILLIMETER / modules.size;
+  const dimension = moduleSize.toFixed(6);
+  const operators = ["q", "0 0 0 rg"];
+
+  // TCPDF fills each dark module at its PDF coordinates and leaves the
+  // light modules transparent, including where the label crosses the QR.
+  for (let row = 0; row < modules.size; row++) {
+    const y = (top - row * moduleSize).toFixed(6);
+    for (let column = 0; column < modules.size; column++) {
+      if (modules.get(row, column)) {
+        const x = (left + column * moduleSize).toFixed(6);
+        operators.push(`${x} ${y} ${dimension} -${dimension} re f`);
+      }
+    }
+  }
+
+  operators.push("Q");
+  const context = page.doc.context;
+  const qr = context.flateStream(operators.join("\n") + "\n");
+  page.node.addContentStream(context.register(qr));
+};
+
 export const createAttachmentPagesPdf = async (input: {
   attachments: WorkspaceAttachment[];
   labelTemplate?: string | null;
@@ -155,48 +301,55 @@ export const createAttachmentPagesPdf = async (input: {
   const originalLayout = input.layout === "original";
   pdf.setCreator(originalLayout ? "IQB-Testcenter" : "IQB Testcenter Rewrite");
   pdf.setProducer("IQB Testcenter Rewrite");
-  pdf.setTitle(
-    input.attachments.length === 1
-      ? applyAttachmentLabelTemplate(
-          input.attachments[0]!,
-          input.labelTemplate,
-          originalLayout
-        )
-      : originalLayout
-        ? [...new Set(input.attachments.map(attachment => attachment.groupLabel ?? attachment.groupKey))].join(", ")
-        : `Attachment QR pages - ${input.attachments.length} requests`
-  );
+  const documentTitle = input.attachments.length === 1
+    ? applyAttachmentLabelTemplate(input.attachments[0]!, input.labelTemplate, originalLayout)
+    : originalLayout
+      ? [...new Set(input.attachments.map(attachment => attachment.groupLabel ?? attachment.groupKey))].join(", ")
+      : `Attachment QR pages - ${input.attachments.length} requests`;
+  pdf.setTitle(originalLayout ? originalMetadataText(documentTitle) : documentTitle);
   pdf.setSubject("Printable QR handoff pages for participant attachments");
   const regularFont = await pdf.embedFont(StandardFonts.Helvetica);
   const boldFont = await pdf.embedFont(StandardFonts.HelveticaBold);
+  const originalCharacters = new Set(regularFont.getCharacterSet());
+  const byteWidths: number[] = [];
+  const measureOriginalByte = (byte: number): number => {
+    const cached = byteWidths[byte];
+    if (cached !== undefined) return cached;
+    const character = WIN_ANSI_HIGH_BYTES[byte - 0x80] ?? String.fromCharCode(byte);
+    const units = ORIGINAL_CHARACTER_WIDTHS[character] ?? (originalCharacters.has(character.charCodeAt(0))
+      ? regularFont.widthOfTextAtSize(character, 1000) : ORIGINAL_HELVETICA_UNMAPPED_BYTE_WIDTH);
+    const width = units * ORIGINAL_LABEL_SIZE / 1000;
+    byteWidths[byte] = width;
+    return width;
+  };
+  // TCPDF wraps Unicode before converting the line to Helvetica's WinAnsi
+  // encoding. Characters outside the legacy width table use its default width.
+  const measureOriginalWrapCharacter = (character: string): number => {
+    if (character === SOFT_HYPHEN) return 0;
+    const code = character.codePointAt(0)!;
+    return code <= 0xff ? measureOriginalByte(code)
+      : ORIGINAL_HELVETICA_DEFAULT_WIDTH * ORIGINAL_LABEL_SIZE / 1000;
+  };
+  const measureOriginalLine = (line: string): number => {
+    let width = 0;
+    for (let index = 0; index < line.length; index += 1) width += measureOriginalByte(line.charCodeAt(index));
+    return width;
+  };
   const bookmarks: Array<{ title: string; page: PDFRef; height: number }> = [];
 
   for (const [index, attachment] of input.attachments.entries()) {
-    const mm = 72 / 25.4;
     let page = pdf.addPage([originalLayout ? ORIGINAL_PAGE_WIDTH : A4_WIDTH, A4_HEIGHT]);
     const authoredLabel = applyAttachmentLabelTemplate(attachment, input.labelTemplate, originalLayout);
     if (originalLayout) bookmarks.push({
       title: originalBookmarkTitle(authoredLabel), page: page.ref, height: page.getHeight()
     });
-    const label = originalLayout
-      ? authoredLabel.replaceAll("\r", "").split("\n").map(toPdfSafeText).join("\n")
-      : toPdfSafeText(authoredLabel);
     // Unmodified Source AttachmentTemplate uses TCPDF's regular Helvetica 12.
-    const labelSize = originalLayout ? 12 : 16;
-    const labelFont = originalLayout ? regularFont : boldFont;
-    const characterWidths = new Map<string, number>();
-    const measureOriginalCharacter = (character: string): number => {
-      const cached = characterWidths.get(character);
-      if (cached !== undefined) return cached;
-      const width = regularFont.widthOfTextAtSize(character, labelSize);
-      characterWidths.set(character, width);
-      return width;
-    };
-    const measureLine = (value: string): number => originalLayout
-      ? Array.from(value).reduce((width, character) => width + measureOriginalCharacter(character), 0)
-      : labelFont.widthOfTextAtSize(value, labelSize);
-    const labelLines = originalLayout ? wrapOriginalPdfText(label, measureOriginalCharacter)
-      : wrapPdfText(label, A4_WIDTH - PAGE_MARGIN * 2, measureLine);
+    const labelSize = 16;
+    const measureRewriteLine = (value: string): number => boldFont.widthOfTextAtSize(value, labelSize);
+    const labelLines = originalLayout
+      ? wrapOriginalPdfText(authoredLabel, measureOriginalWrapCharacter,
+        line => measureOriginalLine(encodeOriginalLine(line))).map(encodeOriginalLine)
+      : wrapPdfText(toPdfSafeText(authoredLabel), A4_WIDTH - PAGE_MARGIN * 2, measureRewriteLine);
 
     if (!originalLayout) page.drawText("Attachment capture page", {
       x: PAGE_MARGIN,
@@ -206,36 +359,49 @@ export const createAttachmentPagesPdf = async (input: {
       color: rgb(0.28, 0.34, 0.44)
     });
     labelLines.forEach((line, lineIndex) => {
-      if (originalLayout && lineIndex > 0 && lineIndex % ORIGINAL_LINES_PER_PAGE === 0) {
-        page = pdf.addPage([ORIGINAL_PAGE_WIDTH, A4_HEIGHT]);
+      if (originalLayout) {
+        if (lineIndex > 0 && lineIndex % ORIGINAL_LINES_PER_PAGE === 0) {
+          page = pdf.addPage([ORIGINAL_PAGE_WIDTH, A4_HEIGHT]);
+        }
+        if (!line) return;
+        const x = (page.getWidth() - measureOriginalLine(line)) / 2;
+        const y = A4_HEIGHT - ORIGINAL_BASELINE_FROM_TOP - (lineIndex % ORIGINAL_LINES_PER_PAGE) * ORIGINAL_LINE_HEIGHT;
+        const encoded = PDFHexString.of(Buffer.from(line, "latin1").toString("hex"));
+        page.node.setFontDictionary(ORIGINAL_LABEL_FONT, regularFont.ref);
+        page.pushOperators(...drawPdfText(encoded, {
+          // TCPDF serializes glyph origins to six decimals.
+          x: Number(x.toFixed(6)),
+          y: Number(y.toFixed(6)),
+          size: ORIGINAL_LABEL_SIZE, font: ORIGINAL_LABEL_FONT, color: rgb(0, 0, 0),
+          rotate: degrees(0), xSkew: degrees(0), ySkew: degrees(0)
+        }));
+        return;
       }
-      if (originalLayout && !line) return;
-      const lineWidth = measureLine(line);
       page.drawText(line, {
-        x: (page.getWidth() - lineWidth) / 2,
-        y: originalLayout
-          ? A4_HEIGHT - ORIGINAL_BASELINE_FROM_TOP - (lineIndex % ORIGINAL_LINES_PER_PAGE) * ORIGINAL_LINE_HEIGHT
-          : A4_HEIGHT - PAGE_MARGIN - 38 - lineIndex * 22,
+        x: (page.getWidth() - measureRewriteLine(line)) / 2,
+        y: A4_HEIGHT - PAGE_MARGIN - 38 - lineIndex * 22,
         size: labelSize,
-        font: labelFont,
-        color: originalLayout ? rgb(0, 0, 0) : rgb(0.06, 0.09, 0.15)
+        font: boldFont,
+        color: rgb(0.06, 0.09, 0.15)
       });
     });
 
+    if (originalLayout) {
+      drawOriginalAttachmentQr(page, attachment.attachmentId);
+      continue;
+    }
+
     const qrPng = await QRCode.toBuffer(attachment.attachmentId, {
       errorCorrectionLevel: "L",
-      margin: originalLayout ? 0 : 2,
+      margin: 2,
       type: "png",
       width: 640
     });
     const qrImage = await pdf.embedPng(qrPng);
-    // Current Original AttachmentTemplate: A4, QRCODE,L, 20/20/40/40 mm.
-    // PDF coordinates start at the bottom; retain the Rewrite layout by default.
-    const qrSize = originalLayout ? 40 * mm : 226.77;
-    const qrX = originalLayout ? 20 * mm : (A4_WIDTH - qrSize) / 2;
-    const qrY = originalLayout ? A4_HEIGHT - 60 * mm
-      : A4_HEIGHT - PAGE_MARGIN - 38 - labelLines.length * 22 - qrSize - 40;
-    if (!originalLayout) page.drawRectangle({
+    const qrSize = 226.77;
+    const qrX = (A4_WIDTH - qrSize) / 2;
+    const qrY = A4_HEIGHT - PAGE_MARGIN - 38 - labelLines.length * 22 - qrSize - 40;
+    page.drawRectangle({
       x: qrX - 8,
       y: qrY - 8,
       width: qrSize + 16,
@@ -250,10 +416,6 @@ export const createAttachmentPagesPdf = async (input: {
       width: qrSize,
       height: qrSize
     });
-
-    // Source prints the authored label and QR, without the Rewrite handoff
-    // caption, repeated attachment code or page footer.
-    if (originalLayout) continue;
 
     const codeSize = 7.5;
     const codeLabelY = qrY - 52;

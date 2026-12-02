@@ -4,6 +4,12 @@
   flex-direction: column;
   justify-content: space-between;
   align-items: center;
+  color: var(--mat-sys-on-surface);
+}
+
+.intro .flex-column {
+  display: flex;
+  flex-direction: column;
 }
 
 .intro {
@@ -33,6 +39,12 @@
   gap: 24px;
 }
 
+:host(.participant-chooser) {
+  .intro, .cards {
+    max-width: calc(100% - 32px);
+  }
+}
+
 :host ::ng-deep .mat-expansion-panel-body {
   display: flex;
   flex-direction: column;
@@ -40,6 +52,8 @@
 }
 
 .scroll-button {
+  // The Source uses a plain browser button, even inside the themed Starter.
+  all: revert;
   position: sticky;
   bottom: 24px;
   right: 24px;
@@ -61,4 +75,12 @@
   display: flex;
   gap: 9px;
   padding: 20px;
+
+  .mat-tonal-button {
+    border: 1px solid var(--mat-sys-outline-variant);
+
+    &:hover {
+      transform: none;
+    }
+  }
 }

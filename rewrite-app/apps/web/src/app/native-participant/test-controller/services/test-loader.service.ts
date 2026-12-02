@@ -28,7 +28,7 @@ import {
   isLoadingFileLoaded,
   type LoadedFile, type LoadingProgress, type LoadingQueueEntry,
   type TestData, type TestStateKey,
-  type UnitData, UnitNavigationTarget,
+  type UnitData,
   type Booklet, type Unit, isUnit, TestletLockTypes, type Testlet, type BookletStateOption, type BookletState
 } from '../interfaces/test-controller.interfaces';
 import { EnvironmentData } from '../classes/test-controller.classes';
@@ -65,11 +65,18 @@ export class TestLoaderService extends BookletParserService<Unit, Testlet, Bookl
 
     this.tcs.state$.next('LOADING');
 
-    const testData = await this.bs.getTestData(this.tcs.testId).toPromise();
+    let testData = await this.bs.getTestData(this.tcs.testId, true).toPromise();
     if (!testData) {
       return Promise.reject(); // error is already thrown
     }
 
+    // Complete actor-bound recovery before any Unit response is read or a Player
+    // can accept input, including first-start external-definition shortcuts.
+    const mode=new TestMode(testData.mode);
+    if(await this.bs.prepareJournals(mode.saveResponses)){
+      testData=await this.bs.getTestData(this.tcs.testId).toPromise();
+      if(!testData)return Promise.reject();
+    }
     this.tcs.workspaceId = testData.workspaceId;
     this.tcs.testMode = new TestMode(testData.mode);
     this.presetBookletStates = testData.presetBookletStates;
@@ -83,11 +90,13 @@ export class TestLoaderService extends BookletParserService<Unit, Testlet, Bookl
         .filter(x => !Number.isNaN(x));
 
     await this.loadUnits(testData);
-    this.prepareUnitContentLoadingQueueOrder(testData.laststate.CURRENT_UNIT_ID || '1');
+    const gotoPending=testData.gotoPending && Object.hasOwn(this.tcs.unitAliasMap,testData.gotoPending.unitAlias)
+      ? testData.gotoPending : undefined;
+    this.prepareUnitContentLoadingQueueOrder(gotoPending?.unitAlias || testData.laststate.CURRENT_UNIT_ID || '1');
     await this.loadResources(testData);
     this.updateVariablesInUnitsWithoutCodingScheme(testData);
     console.log({ loaded: (Date.now() - ts) });
-    return this.resumeTest(testData.laststate);
+    return this.resumeTest(testData.laststate, testData.resumePending, gotoPending);
   }
 
   reset(): void {
@@ -107,24 +116,22 @@ export class TestLoaderService extends BookletParserService<Unit, Testlet, Bookl
     this.loadingQueue = [];
   }
 
-  private async resumeTest(lastState: { [k in TestStateKey]?: string }): Promise<boolean> {
+  private async resumeTest(lastState: { [k in TestStateKey]?: string }, resumePending = false,
+    gotoPending?: TestData['gotoPending']): Promise<boolean> {
     if (!this.tcs.booklet) {
       throw new AppError({ description: '', label: 'Booklet not loaded yet.', type: 'script' });
     }
 
     this.restoreLastState(lastState);
 
-    const currentUnitId = lastState.CURRENT_UNIT_ID;
+    const currentUnitId = gotoPending?.unitAlias ?? lastState.CURRENT_UNIT_ID;
     const resumeTargetUnitSequenceId = currentUnitId ? this.tcs.unitAliasMap[currentUnitId] : 1;
 
-    if (
-      (lastState.CONTROLLER === 'TERMINATED_PAUSED') ||
-      (lastState.CONTROLLER === 'PAUSED')
-    ) {
-      this.tcs.state$.next('PAUSED');
-      return this.tcs.setUnitNavigationRequest(UnitNavigationTarget.PAUSE);
+    const recoverResume = lastState.CONTROLLER === 'PAUSED' && resumePending;
+    if (lastState.CONTROLLER === 'TERMINATED_PAUSED' || lastState.CONTROLLER === 'PAUSED' && !recoverResume && !gotoPending) {
+      return this.tcs.restorePausedTest(resumeTargetUnitSequenceId);
     }
-    this.tcs.state$.next('RUNNING');
+    if (!gotoPending) this.tcs.state$.next('RUNNING');
     // Wait for the starting unit's own block resources (definition/scheme) here, BEFORE
     // navigating - not just its unit/player data (already awaited above, via loadUnits()).
     try {
@@ -134,10 +141,14 @@ export class TestLoaderService extends BookletParserService<Unit, Testlet, Bookl
       throw new AppError({
         label: `Unit konnte nicht geladen werden. ${info || ''}`,
         description: info || String(err),
-        type: 'network'
+        type: 'network',
+        stackedBackdrop: err instanceof AppError && err.stackedBackdrop
       });
     }
-    return this.tcs.setUnitNavigationRequest(resumeTargetUnitSequenceId.toString());
+    if (gotoPending) {
+      return this.tcs.executeGotoCommand(['id',gotoPending.unitAlias,gotoPending.minutes?.toString() ?? '']);
+    }
+    return this.tcs.setUnitNavigationRequest(resumeTargetUnitSequenceId.toString(), recoverResume);
   }
 
   private restoreLastState(lastState: { [k in TestStateKey]?: string }): void {
@@ -300,8 +311,9 @@ export class TestLoaderService extends BookletParserService<Unit, Testlet, Bookl
         this.tcs.units[queueEntry.sequenceId].loadingProgress[queueEntry.type] = progress$[i].asObservable();
       });
 
+    const lazy = this.tcs.booklet?.config.loading_mode === 'LAZY' && !testData.laststate.BOOKLET_STATES;
     return new Promise<void>(resolve => {
-      if (this.tcs.booklet?.config.loading_mode === 'LAZY' && !testData.laststate.BOOKLET_STATES) {
+      if (lazy) {
         resolve();
       }
 
@@ -310,7 +322,17 @@ export class TestLoaderService extends BookletParserService<Unit, Testlet, Bookl
           concatMap((queueEntry, queueIndex) => {
             const resourceLoading$ =
               this.bs.getResource(testData.workspaceId, queueEntry.file)
-                .pipe(shareReplay());
+                .pipe(
+                  tap({error: error => {
+                    if (!lazy || queueEntry.type !== 'definition' || !(error instanceof AppError)) return;
+                    const unit = this.tcs.currentUnit ??
+                      this.tcs.units[this.tcs.unitAliasMap[testData.laststate.CURRENT_UNIT_ID || '1']];
+                    if (unit && this.tcs.getUnitBlockIds(unit.sequenceId).includes(queueEntry.sequenceId)) {
+                      error.stackedBackdrop = true;
+                    }
+                  }}),
+                  shareReplay()
+                );
 
             resourceLoading$
               .pipe(
@@ -398,7 +420,7 @@ export class TestLoaderService extends BookletParserService<Unit, Testlet, Bookl
     registerChildren(booklet.units);
     this.tcs.booklet = booklet;
     this.registerTrackedVariables();
-    this.cts.addCustomTexts(booklet.customTexts);
+    this.cts.setBookletTexts(booklet.customTexts);
   }
 
   registerTrackedVariables(): void {

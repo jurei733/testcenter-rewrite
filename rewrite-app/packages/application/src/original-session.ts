@@ -7,8 +7,9 @@ import {FirstSliceError} from './first-slice-error.js';
 import {isOriginalOperationalLogin,type OriginalOperationalDefinition} from './original-operational-login.js';
 import {originalPersonAlwaysNew} from './original-person-identity.js';
 import {hashOriginalSessionToken} from './original-session-token.js';
+import {isOriginalAttachmentGroup} from './original-attachment.js';
 
-import type {OriginalAccessSet, OriginalTestAccess} from '@testcenter-rewrite-app/contracts/original-session';
+import type {OriginalAccessSet, OriginalStudyMonitorAccess, OriginalTestAccess, OriginalTestGroupMonitorAccess} from '@testcenter-rewrite-app/contracts/original-session';
 export type {OriginalAccessSet} from '@testcenter-rewrite-app/contracts/original-session';
 export type OriginalSessionTest = Pick<TestRun, 'testRunId' | 'participantSessionId' | 'tenantId' | 'workspaceId' |
   'contentReleaseId' | 'bookletKey' | 'bookletAssignmentKey' | 'locked'> & {lastOpenedAt?: string | null};
@@ -32,17 +33,34 @@ export type OriginalSessionPort = {
   requireLogin(input: {token: string}): Promise<void>;
 };
 
+export type CompleteOriginalStudyMonitorLogin = (entry: OriginalOperationalDefinition, groups: OriginalTestGroupMonitorAccess[]) => OriginalAccessSet;
+
 /** Participant-native AccessSet boundary. No release activation, Test creation,
  * password replay, guessed ownership, or private session IDs enter its reads. */
 export function createOriginalSessionPort(input: {
   auth: OriginalAuthenticationPort; repository: FirstSliceRepository;
-  registerDependants: (person:ParticipantSession)=>Promise<void>;
+  registerDependants: (person: ParticipantSession, completeStudyLogin: CompleteOriginalStudyMonitorLogin) => Promise<OriginalAccessSet | undefined>;
   assignments: (entry: ParticipantRosterEntry, code: string) => ParticipantBookletAssignment[];
   operational: (scope:{tenantId:string;workspaceId:string},loginKey:string)=>Promise<OriginalOperationalDefinition|null>;
   monitorAssignments: (entry:OriginalOperationalDefinition)=>Promise<ParticipantBookletAssignment[]>;
-  monitorGroups: (entry:OriginalOperationalDefinition)=>Promise<import('@testcenter-rewrite-app/contracts/original-session').OriginalTestGroupMonitorAccess[]>;
+  monitorGroups: (entry:OriginalOperationalDefinition,person:ParticipantSession)=>Promise<OriginalTestGroupMonitorAccess[]>;
+  studyWorkspace: (entry: OriginalOperationalDefinition) => Promise<OriginalStudyMonitorAccess>;
+  systemChecks: (entry:OriginalOperationalDefinition)=>Promise<import('@testcenter-rewrite-app/contracts/original-session').OriginalSystemCheckAccess[]>;
   bookletLabels: (scope: {tenantId: string; workspaceId: string}) => Promise<Map<string, string>>;
 }): OriginalSessionPort {
+  const accessSet = (state: OriginalAuthenticationState, login: Extract<OriginalAuthenticationState, {kind: 'login'}>['login'],
+    groupLabel: string, suffix = ''): OriginalAccessSet => ({
+    token: state.token, displayName: `${groupLabel}/${login.loginKey}${suffix ? '/' + suffix : ''}`,
+    loginName: login.loginKey, groupLabel, id: null, pwSetByAdmin: null, customTexts: structuredClone(login.customTexts ?? {}),
+    flags: state.kind === 'login' && state.codeRequired ? ['codeRequired'] : [], claims: {}, groupToken: state.groupToken,
+    viewSettings: Object.keys(login.viewSettings ?? {}).length ? structuredClone(login.viewSettings!) : [], access: {}
+  });
+  const addMonitorGroups = (result: OriginalAccessSet, groups: OriginalTestGroupMonitorAccess[]) => {
+    if (groups.length) {
+      result.claims.testGroupMonitor = groups;
+      result.access.testGroupMonitor = groups.map(group => group.id);
+    }
+  };
   const format = async (state: OriginalAuthenticationState, immediate: boolean): Promise<OriginalAccessSet> => {
     const person = state.kind === 'person' ? state.participantSession : null;
     const operational=person?await input.operational(person,person.originalLoginKey!):null;
@@ -68,11 +86,19 @@ export function createOriginalSessionPort(input: {
       suffix = !immediate || originalPersonAlwaysNew({...person,executionMode:login.executionMode,originalOperationalMode:'originalOperationalMode' in login?login.originalOperationalMode:undefined})
         ? person.originalNameSuffix : state.kind === 'person' && state.requestedCode && state.requestedCode !== '0' ? state.requestedCode : '';
     }
-    const result: OriginalAccessSet = {token: state.token, displayName: `${groupLabel}/${login.loginKey}${suffix ? '/' + suffix : ''}`,
-      loginName: login.loginKey, groupLabel, id: null, pwSetByAdmin: null, customTexts: structuredClone(login.customTexts ?? {}),
-      flags: state.kind === 'login' && state.codeRequired ? ['codeRequired'] : [], claims: {}, groupToken: state.groupToken,
-      viewSettings: Object.keys(login.viewSettings ?? {}).length ? structuredClone(login.viewSettings!) : [], access: {}};
+    const result = accessSet(state, login, groupLabel, suffix);
     if (state.kind === 'login') return result;
+    if (isOriginalOperationalLogin(entry!) && entry!.originalOperationalMode === 'sys-check-login') {
+      const checks = await input.systemChecks(entry!);
+      if (checks.length) { result.claims.sysCheck = checks; result.access.sysCheck = checks.map(check => check.id); }
+      return result;
+    }
+    // The Original adds the workspace in GET /session, when the Starter refreshes.
+    if (!immediate && isOriginalOperationalLogin(entry!) && entry!.originalOperationalMode === 'monitor-study') {
+      const workspace = await input.studyWorkspace(entry!);
+      result.claims.studyMonitor = [workspace];
+      result.access.studyMonitor = [workspace.id];
+    }
     const assignments = isOriginalOperationalLogin(entry!) ? await input.monitorAssignments(entry!) : input.assignments(entry!, state.requestedCode);
     if (assignments.length) {
       const [labels, runs] = await Promise.all([input.bookletLabels(person!), input.repository.listOriginalSessionTestFlags(person!.participantSessionId)]);
@@ -94,8 +120,11 @@ export function createOriginalSessionPort(input: {
       result.claims.test = claims; result.access.test = claims.map(claim => claim.id);
     }
     if (isOriginalOperationalLogin(entry!)) {
-      const groups=await input.monitorGroups(entry!);
-      if(groups.length){result.claims.testGroupMonitor=groups;result.access.testGroupMonitor=groups.map(group=>group.id);}
+      addMonitorGroups(result, await input.monitorGroups(entry!, person!));
+      if (entry!.originalOperationalMode === 'monitor-group' && isOriginalAttachmentGroup(entry!.groupKey)) {
+        result.claims.attachmentManager = [{id: entry!.groupKey, type: 'attachmentManager', label: entry!.groupLabel ?? '', flags: []}];
+        result.access.attachmentManager = [entry!.groupKey];
+      }
     }
     if (entry!.executionMode === 'run-review') { result.claims.review = []; result.access.review = []; }
     return result;
@@ -105,8 +134,15 @@ export function createOriginalSessionPort(input: {
       const state=await input.auth.login(request);
       // Source registers dependants only while constructing a successful Login
       // AccessSet. Credential checks, person-code entry and GET stay independent.
-      if(state.kind==='person')await input.registerDependants(state.participantSession);
-      return format(state,true);
+      if (state.kind === 'person') {
+        const completedStudyLogin = await input.registerDependants(state.participantSession, (entry, groups) => {
+          const result = accessSet(state, entry, entry.groupLabel ?? '');
+          addMonitorGroups(result, groups);
+          return result;
+        });
+        if (completedStudyLogin) return completedStudyLogin;
+      }
+      return format(state, true);
     },
     person: async request => format(await input.auth.person(request), true),
     read: async request => format(await input.auth.read(request), false),

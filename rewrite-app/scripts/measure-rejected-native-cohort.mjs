@@ -7,6 +7,7 @@ import {fileURLToPath} from 'node:url';
 import {bootstrapCohortContext} from './ci-browser-cohort-route.mjs';
 import {canonicalNativeInventory} from './ci-browser-inventory-preflight.mjs';
 import {cohortDigest,loadCohortCertificates,readCohortBindings} from './ci-browser-cohort-certificates.mjs';
+import {MAX_APT_MIRROR_PROFILE_BYTES,publicRejectedMirrorProfile} from './ci-apt-mirrors.mjs';
 import {nativeContext,validateManifest} from './ci-browser-system.mjs';
 import {validateRuntimeMaterial} from './ci-browser-material-contract.mjs';
 import {isSupervisedSmokeChild,reportSmokePhase,runSupervisedSmoke} from './supervised-smoke.mjs';
@@ -21,7 +22,9 @@ export function validateRejectedNativeInputs(context,before,mismatch,records,bin
  assert.equal(cohortDigest(before),mismatch.actual,'Rejected inventory evidence changed');
  assert.notEqual(mismatch.expected,mismatch.actual,'A matching producer needs no rejection measurement');
  assert.equal(context.lockSha256,bindings.lockSha256,'Rejected checkout lock changed');
- assert.ok(records.length>0&&records.every(record=>record.id!==context.imageVersion),'Known cohorts require their existing certificate, not replacement measurement');
+ const alreadyQualified=records.some(({nativeOracle})=>nativeOracle.context.imageVersion===context.imageVersion&&
+  cohortDigest(nativeOracle.beforeInventory)===mismatch.actual);
+ assert.ok(records.length>0&&!alreadyQualified,'An already qualified image and inventory require their existing certificate');
  return Object.freeze({measurementOnly:true,productionAdmission:false,newCertificatePrepared:false,
   context,beforeInventorySha256:mismatch.actual,producerBeforeInventorySha256:mismatch.expected});
 }
@@ -50,21 +53,7 @@ export function successfulTapSummary(text){
  return result;
 }
 
-/** Retain public Ubuntu mirror identities without ever copying credentials,
- * arbitrary source options, comments or an apt-config/proxy dump. */
-export function publicRejectedMirrorProfile(source){
- assert.equal(typeof source,'string');assert.ok(Buffer.byteLength(source)<=16384);
- const rows=source.split(/\r?\n/).filter(line=>line.trim()&&!line.trimStart().startsWith('#')).map(line=>{
-  const [transport,...options]=line.trim().split(/\s+/);let uri;
-  try{
-   const parsed=new URL(transport),publicHost=parsed.hostname==='archive.ubuntu.com'||parsed.hostname==='security.ubuntu.com'||parsed.hostname==='ports.ubuntu.com'||parsed.hostname.endsWith('.archive.ubuntu.com');
-   if(publicHost&&['http:','https:'].includes(parsed.protocol)&&!parsed.username&&!parsed.password&&!parsed.port&&!parsed.search&&!parsed.hash&&/^\/ubuntu\/?$/.test(parsed.pathname))uri=transport;
-  }catch{}
-  return{...(uri?{uri}:{redactedTransport:true,transportSha256:cohortDigest(transport)}),
-   options:options.map(option=>/^(priority|weight):[0-9]{1,5}$/.test(option)?{value:option}:{redacted:true,sha256:cohortDigest(option)})};
- });
- return{sourceSha256:cohortDigest(source),bytes:Buffer.byteLength(source),rows,changesMade:false};
-}
+export {publicRejectedMirrorProfile};
 
 const regular=async(path,max)=>{const info=await lstat(path);assert.ok(info.isFile()&&!info.isSymbolicLink()&&info.size<=max,'Unsafe rejection evidence');return readFile(path);};
 async function prepare(root,env){
@@ -124,7 +113,7 @@ async function measure(root,env){
   await step('locked-chromium','npx',['--no-install','playwright','install','chromium']);
   assert.equal(canonicalNativeInventory(),before,'Rejected native inventory changed before its actual APT oracle');
   stage='native-apt-profile';reportSmokePhase(stage);
-  const mirrors=await regular('/etc/apt/apt-mirrors.txt',16384);
+  const mirrors=await regular('/etc/apt/apt-mirrors.txt',MAX_APT_MIRROR_PROFILE_BYTES);
   await writeFile(join(directory,'apt-mirror-profile.json'),JSON.stringify(publicRejectedMirrorProfile(mirrors.toString('utf8')))+'\n',{flag:'wx'});
   const system=join(directory,'native-browser-system');
   await step('native-oracle',process.execPath,['scripts/ci-browser-system.mjs','pack'],300,{...env,CI_BROWSER_SYSTEM_DIR:system,CI_BROWSER_SYSTEM_FORMAT:'3'});

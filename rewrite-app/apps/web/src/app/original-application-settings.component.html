@@ -3,7 +3,7 @@
     <p>Einstellungen werden geladen.</p>
     @if (!controller.busy) { <button matButton (click)="controller.connect(sessionToken)">Erneut laden</button> }
   } @else {
-    <mat-tab-group>
+    <mat-tab-group #settingsTabs (selectedIndexChange)="dismissGeneralSaveToast()">
       <mat-tab>
         <ng-template mat-tab-label><h3>Allgemein</h3></ng-template>
         <div class="form-grid">
@@ -33,7 +33,7 @@
             </mat-accordion>
           </div>
         </div>
-        <form #configForm="ngForm" class="form-grid" (ngSubmit)="controller.saveGeneral()">
+        <form #configForm="ngForm" class="form-grid" (ngSubmit)="saveGeneral(settingsTabs)">
           <h4> Warnung auf der Startseite </h4>
           <div>
             <mat-form-field appearance="fill"><mat-label>Text</mat-label>
