@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {mkdtemp, readFile, writeFile} from 'node:fs/promises';
+import {mkdtemp, readFile, symlink, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {brotliDecompressSync} from 'node:zlib';
@@ -22,6 +22,9 @@ await new Promise((done, reject) => {
   });
 });
 const indexSha256 = sha256(await readFile(join(devOutput, 'browser/index.html')));
+// Load the built API and its dependencies from the workspace while serving this isolated frontend.
+await symlink(resolve('apps'), join(root, 'apps'), 'dir');
+await symlink(resolve('node_modules'), join(root, 'node_modules'), 'dir');
 process.env.UI_SMOKE_FRONTEND_ROOT = root;
 
 const corpusRoot = resolve('test-fixtures/original-testcenter');
