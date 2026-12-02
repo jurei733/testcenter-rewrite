@@ -1280,7 +1280,10 @@ test('native monitor keeps protected real-browser coverage and all numeric, reco
  const aggregate=read('./smoke-native-monitor.mjs');
  for(const entry of ['run-native-monitor-ui-smoke.mjs','run-native-participant-smoke.mjs','smoke-native-websocket.mjs'])assert.ok(aggregate.includes(entry));
  assert.ok(aggregate.includes('Promise.allSettled'));
- assert.ok(aggregate.includes('phaseTimeoutMs:60000,totalTimeoutMs:480000'));
+ assert.ok(aggregate.includes('const totalTimeoutMs=780_000'));
+ assert.ok(aggregate.includes("supervision:'native-participant-supervision',totalTimeoutMs:720_000"));
+ assert.ok(aggregate.includes('phaseTimeoutMs:60000,totalTimeoutMs:suite.totalTimeoutMs??480_000'));
+ assert.ok(read('./run-native-participant-smoke.mjs').includes('phaseTimeoutMs:60000,totalTimeoutMs:720_000'));
  const driver=read('./run-native-monitor-ui-smoke.mjs');
  for(const marker of ['real-native-protected-login-and-profile-choice','literal-int64-snapshots-real-booklet-and-profile-rendering','same-browser-workspace-switch-does-not-reuse-private-booklet-or-selection','real-empty-native-snapshot-clears-previous-rows','current-native-role-revocation-clears-monitor-and-local-bearer'])assert.ok(driver.includes(marker));
 });

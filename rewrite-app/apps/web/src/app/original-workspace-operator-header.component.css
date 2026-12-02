@@ -25,6 +25,21 @@ mat-toolbar.mat-toolbar-single-row {
   }
 }
 
+@media (min-width: 1000px) {
+  #originalWorkspaceFileHeader {
+    /* A zero-width middle track keeps the midpoint exact before translation. */
+    grid-template-columns: minmax(0, 1fr) 0 minmax(0, 1fr);
+  }
+
+  #originalWorkspaceFileHeader .center {
+    justify-self: start;
+    width: max-content;
+    /* Leave space on both sides for the widest logo, padding, and gap. */
+    max-width: calc(50vw - 64px);
+    transform: translateX(-50%);
+  }
+}
+
 .side { display: flex; align-items: center; }
 .center h1 {
   margin: 0;

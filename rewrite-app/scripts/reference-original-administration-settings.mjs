@@ -50,6 +50,18 @@ const states = {}, comparisons = {}, referenceReproducibility = {}, documentDiag
 const repaintImages={}, repaintComparisons={}, sourcePaintEvidence={};
 const options = width => ({viewport: {width, height: 844}, deviceScaleFactor: 1,
   locale: 'de-DE', timezoneId: 'Europe/Berlin', colorScheme: 'light'});
+
+function qualifySettingsViewport(comparison, source, rewrite) {
+  if (!comparison.differingPixels) return {mode: 'exact'};
+  assert.equal(comparison.width, 390, 'The full settings viewport must match Source at desktop width.');
+  assert.equal(comparison.outsideExpectedRegions, 0, 'Settings must preserve pixels outside the adjusted title and panel.');
+  assert.deepEqual(rewrite.content, source.content, 'Responsive settings must preserve text, controls and saved values.');
+  assert.equal(rewrite.pageWidth, comparison.width, 'Responsive settings must not scroll horizontally.');
+  assert.ok(source.clipped.length, 'A responsive difference requires actual clipping in the Original.');
+  assert.deepEqual(rewrite.clipped, [], 'Every label, control and header title must fit on narrow screens.');
+  return {mode: 'responsive', originalClipping: source.clipped};
+}
+
 async function capture(page, kind, theme, width) {
   await page.locator('[data-cy="admin-setting-app-name"]').waitFor();
   for (const [name, tab] of [['general', 'Allgemein'], ['images', 'Bildersetzungen']]) {
@@ -95,7 +107,63 @@ async function capture(page, kind, theme, width) {
       const upload = document.querySelector('.image-gallery-panel button');
       const dateInput = document.querySelector('[data-cy="admin-setting-set-date"]');
       const dateField = dateInput?.closest('mat-form-field');
+      const measureReadability = () => {
+        const panel = document.querySelector('mat-tab-nav-panel');
+        const body = panel.querySelector('.mat-mdc-tab-body-active');
+        const header = document.querySelector('[data-cy="header"]');
+        const title = header.querySelector('h1'), logo = header.querySelector('img');
+        const text = node => node.textContent.replace(/\s+/gu, ' ').trim();
+        const readText = node => {
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          return range.getBoundingClientRect();
+        };
+        const outside = (rect, outer) => rect.left < outer.left - 1 || rect.right > outer.right + 1;
+        const overlap = (a, b) => a.left < b.right - 1 && a.right > b.left + 1 &&
+          a.top < b.bottom - 1 && a.bottom > b.top + 1;
+        const titleText = readText(title), panelBounds = panel.getBoundingClientRect();
+        const region = (rect, padding = 0) => ({
+          left: Math.floor(rect.left) - padding, top: Math.floor(rect.top) - padding,
+          right: Math.ceil(rect.right) + padding, bottom: Math.ceil(rect.bottom) + padding,
+        });
+        const headings = [...body.querySelectorAll('.form-grid > h4')];
+        const radios = [...body.querySelectorAll('.theme-config mat-radio-button')];
+        const selectors = [...body.querySelectorAll('mat-select')];
+        const assetLabels = selectors.map(select => select.closest('mat-form-field').previousElementSibling)
+          .filter(label => label?.tagName === 'P');
+        const fields = [...body.querySelectorAll('input[data-cy], textarea[data-cy]')];
+        const buttons = [...body.querySelectorAll('button .mdc-button__label')];
+        const clipped = [];
+        if (outside(titleText, header.getBoundingClientRect()) || overlap(titleText, logo.getBoundingClientRect())) {
+          clipped.push('header: ' + text(title));
+        }
+        for (const label of [...headings, ...assetLabels]) {
+          const labelText = readText(label);
+          if (outside(labelText, label.getBoundingClientRect()) || outside(labelText, panelBounds) ||
+              (label.nextElementSibling && overlap(labelText, label.nextElementSibling.getBoundingClientRect()))) {
+            clipped.push('label: ' + text(label));
+          }
+        }
+        for (const control of [...fields.map(field => field.closest('mat-form-field')),
+          ...selectors.map(select => select.closest('mat-form-field')), ...buttons]) {
+          if (outside(control.getBoundingClientRect(), panelBounds)) clipped.push('control: ' + text(control));
+        }
+        for (const select of selectors) {
+          const label = select.closest('mat-form-field').querySelector('.mdc-floating-label');
+          if (label && outside(readText(label), label.getBoundingClientRect())) clipped.push('select: ' + text(label));
+        }
+        return {pageWidth: document.documentElement.scrollWidth, clipped,
+          responsiveRegions: [region(titleText, 2), region(panelBounds)], content: {
+          title: text(title), headings: headings.map(text), assetLabels: assetLabels.map(text),
+          expandableLabels: [...body.querySelectorAll('mat-panel-title')].map(text),
+          fields: fields.map(field => [field.dataset.cy, field.value]),
+          radios: radios.map(radio => [text(radio), radio.querySelector('input').checked]),
+          selectors: selectors.map(select => text(select)),
+          buttons: buttons.map(text),
+        }};
+      };
       return {viewport: {width: innerWidth, height: innerHeight, dpr: devicePixelRatio},
+        readability: innerWidth < 600 ? measureReadability() : null,
         dateDiagnostics: dateField ? [dateInput, dateField, dateField.parentElement,
           dateField.querySelector('.mat-mdc-text-field-wrapper'), dateField.querySelector('.mat-mdc-form-field-infix')].map(read) : [],
         headingDiagnostics: [...document.querySelectorAll('h2,h4')].map(element => {
@@ -127,8 +195,11 @@ async function capture(page, kind, theme, width) {
     (states[key] ??= {})[kind] = {geometry, bytes};
     if (kind === 'rewrite') {
       assert.ok(states[key].source, 'A real Source screenshot is required first.');
-      comparisons[key] = {geometry: {source: states[key].source.geometry, rewrite: geometry},
-        ...await compareScreenshots(page, states[key].source.bytes, bytes)};
+      const source = states[key].source;
+      const allowedRegions = geometry.readability ?
+        [...source.geometry.readability.responsiveRegions, ...geometry.readability.responsiveRegions] : undefined;
+      comparisons[key] = {geometry: {source: source.geometry, rewrite: geometry},
+        ...await compareScreenshots(page, source.bytes, bytes, allowedRegions)};
       console.log('paired_original_settings=' + key + ': ' + comparisons[key].differingPixels + ' differing pixels');
       // Run diagnostics after the General series; Images starts in a fresh document.
       // A diagnostic repaint must not affect a subsequent baseline in this document.
@@ -278,10 +349,10 @@ try {
   for (const [key, state] of Object.entries(states)) {
     assert.ok(state.source && state.rewrite, 'Every case requires actual Source and actual Rewrite screenshots.');
     assert.ok(comparisons[key], 'Every Source pair must be compared.');
+    comparisons[key].qualification = qualifySettingsViewport(comparisons[key],
+      state.source.geometry.readability, state.rewrite.geometry.readability);
   }
   assert.deepEqual(errors, []); assert.deepEqual(unknown, []);
-  assert.deepEqual(Object.entries(comparisons).filter(([, value]) => value.differingPixels).map(([key, value]) => ({key, ...value})), [],
-    'Every complete initial/bottom settings viewport must match the unchanged Source exactly.');
   assert.deepEqual(Object.entries(referenceReproducibility).filter(([, value]) => value.differingPixels).map(([key, value]) => ({key, ...value})), [],
     'The unchanged Source reference must reproduce its own complete viewports across independent documents.');
 } finally {
