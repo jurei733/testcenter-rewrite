@@ -84,7 +84,12 @@ if (!isSupervisedSmokeChild(import.meta.url)) {
     });
     const port = await raceWithSmokeDeadline(new Promise((done, reject) => {server.once('message', message => done(message.port)); server.once('error', reject); server.once('exit', () => reject(Error('Owned Systemcheck API exited.')));}), 20000, () => {throw Error('Owned Systemcheck API startup timed out.');});
     const base = 'http://127.0.0.1:' + port, flow = '/app/check/' + setup.workspaceNumber + '/R101.FLOW/w';
-    browser = await chromium.launch({headless: process.env.CI === 'true', channel: process.env.UI_SMOKE_BROWSER_CHANNEL || 'chrome'});
+    const ci = process.env.CI === 'true';
+    const headful = ['1', 'true', 'yes', 'on'].includes((process.env.UI_SMOKE_HEADFUL ?? '').toLowerCase());
+    browser = await chromium.launch({
+      headless: ci && !headful,
+      channel: process.env.UI_SMOKE_BROWSER_CHANNEL || (ci ? undefined : 'chrome')
+    });
     page = await browser.newPage({viewport: {width: 1280, height: 850}}); page.setDefaultTimeout(20000);
     await page.addInitScript(() => window.addEventListener('message', ({data}) => {
       if (data?.type === 'vopStartCommand') window.ownedSystemCheckPlayerConfig = data.playerConfig;

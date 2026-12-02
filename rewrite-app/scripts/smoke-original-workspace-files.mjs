@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
-import {mkdtemp,mkdir,readFile,readdir} from 'node:fs/promises';
+import {mkdtemp,mkdir,readFile,readdir,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -8,20 +8,16 @@ import {chromium} from 'playwright';
 import {raceWithSmokeDeadline} from './smoke-deadline.mjs';
 import {waitForMaterialDialog} from './material-dialog-ready.mjs';
 import {checkOriginalAccountKeyboardFocus} from './original-account-keyboard-focus.mjs';
-const scratch=await mkdtemp(join(tmpdir(),'owned-original-files-'));
-const artifacts=process.env.UI_SMOKE_ARTIFACT_DIR?resolve(process.env.UI_SMOKE_ARTIFACT_DIR,'original-workspace-files'):scratch;
-await mkdir(artifacts,{recursive:true});console.log('owned_artifacts='+artifacts);
+import {stopNativeSmokeServer} from './native-monitor-smoke-io.mjs';
+import {createSmokeRouteFailureGate} from './smoke-route-failure-gate.mjs';
+
+const options=process.argv.slice(2);
+if(options.length>1||options.length===1&&options[0]!=='--postgres')throw Error('Usage: smoke-original-workspace-files.mjs [--postgres]');
+const postgresUrl=options.length?process.env.FIRST_SLICE_POSTGRES_URL:undefined;
+if(options.length&&!postgresUrl)throw Error('FIRST_SLICE_POSTGRES_URL is required for native Workspace Files in PostgreSQL mode.');
+
 const frontendRoot=resolve(process.env.UI_SMOKE_FRONTEND_ROOT||'.');
-const module=pathToFileURL(resolve('apps/api/dist/apps/api/src/index.js')).href;
-const server=spawn(process.execPath,['--input-type=module','-e',`
- import{createProductionApiServer}from ${JSON.stringify(module)};
- const server=await createProductionApiServer();server.listen(0,'127.0.0.1',()=>process.send({port:server.address().port}));
- process.once('SIGTERM',()=>server.close(()=>process.exit(0)));
-`],{cwd:frontendRoot,stdio:['ignore','ignore','inherit','ipc'],env:{...process.env,FIRST_SLICE_STORE:'sqlite',
- FIRST_SLICE_SQLITE_FILE:join(scratch,'owned.sqlite'),FIRST_SLICE_BOOTSTRAP_DEMO:'true',FIRST_SLICE_OPERATOR_AUTH_REQUIRED:'true',
- FIRST_SLICE_PROOF_OF_WORK_SCOPES:'',FIRST_SLICE_XML_SCHEMA_PROFILE:'original-19',FIRST_SLICE_XML_SCHEMA_DOWNLOAD:'false',
- FIRST_SLICE_XML_SCHEMA_CACHE:resolve(process.env.FIRST_SLICE_XML_SCHEMA_CACHE||'.data/original-xml-schemas')}});
-const closed=new Promise(done=>server.once('close',done));let browser,base,token,page;
+let browser,base,token,page;
 const api=async(path,body,method=body===undefined?'GET':'POST',status=200,credential=token)=>{
  const response=await fetch(base+path,{method,headers:{...(credential?{authorization:'Bearer '+credential}:{}),
   ...(body===undefined?{}:{'content-type':'application/json'})},...(body===undefined?{}:{body:JSON.stringify(body)})});
@@ -36,16 +32,37 @@ const unitSource=xml('Unit','unit-xml','17.6','<Metadata><Id>NATIVE.UNIT</Id><La
 const utf16=Buffer.concat([Buffer.from([255,254]),Buffer.from('<?xml version="1.0" encoding="UTF-16"?>'+unitSource,'utf16le')]);
 const booklet=xml('Booklet','testcenter-booklet-xml','18.0','<Metadata><Id>NATIVE.BOOK</Id><Label>Testheft Ω</Label></Metadata><Units><Unit id="NATIVE.UNIT" label="Aufgabe"/></Units>');
 const check=xml('SysCheck','testcenter-syscheck-xml','18.0','<Metadata><Id>NATIVE.CHECK</Id><Label>Systemcheck Ω</Label></Metadata><Config unit="NATIVE.UNIT" skipnetwork="true"/>');
-async function signIn(context,key,username='demo-admin',password='demo-admin-password',waitFiles=true) {
+const filesReady=page=>page.locator('#originalWorkspaceFiles[aria-busy="false"]');
+const nativeFile=(workspace,type,name)=>workspace+'/file/'+encodeURIComponent(type)+'/'+encodeURIComponent(name);
+const responseFor=(page,method,path)=>{
+ const pending=page.waitForResponse(response=>response.request().method()===method && new URL(response.url()).pathname===path);
+ void pending.catch(()=>{});
+ return pending;
+};
+const workspaceCard=(page,label)=>page.locator('[data-cy="workspace-card-'+label+'"] button');
+async function createOperator(key,username,accessMode) {
+ const initialPassword='Owned-files-password-9!',password='Changed-files-password-9!';
+ await api('/api/v1/admin/users',{username,password:initialPassword,roleAssignments:[{
+  role:'workspace_admin',tenantKey:'demo-tenant',workspaceKey:key,accessMode}]},'POST',201);
+ const first=(await api('/api/v1/admin/auth/sign-in',{username,password:initialPassword})).sessionToken;
+ await api('/api/v1/admin/auth/password',{password},'POST',200,first);
+ return {username,password};
+}
+async function signIn(context,label,{username,password},waitFiles=true) {
  const page=await context.newPage();await page.goto(base+'/app/ops?ui=original',{waitUntil:'domcontentloaded'});
- await page.locator('#adminUsername').fill(username);await page.locator('#adminPassword').fill(password);await page.locator('#adminSignInButton').click();
+ await page.locator('#adminUsername').fill(username);await page.locator('#adminPassword').fill(password);
+ const signed=responseFor(page,'POST','/api/v1/admin/auth/sign-in');
+ await page.locator('#adminSignInButton').click();
+ const reply=await signed;assert.equal(reply.status(),200);
+ const browserToken=(await reply.json()).sessionToken;
  await page.waitForURL(url=>url.pathname==='/app/operator-start');
- const workspaceSession=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/v1/admin/auth/current-session');
- await page.goto(base+'/app/workspace?ui=original',{waitUntil:'domcontentloaded'});
- assert.equal((await workspaceSession).status(),200);
- await page.locator('#tenantKey').fill('demo-tenant');await page.locator('#tenantKey').dispatchEvent('change');
- await page.locator('#workspaceKey').fill(key);await page.locator('#workspaceKey').dispatchEvent('change');
- await page.locator('[data-view-nav="content"]').click();if(waitFiles)await page.locator('#originalWorkspaceFiles[aria-busy="false"]').waitFor();return page;
+ const card=workspaceCard(page,label);await card.waitFor();
+ await card.click();
+ if(!waitFiles)return {page,browserToken};
+ await filesReady(page).waitFor();
+ const route=/^\/app\/admin\/([1-9][0-9]*)\/files$/u.exec(new URL(page.url()).pathname);
+ assert.ok(route,'The actual Starter card must open the native numeric workspace');
+ return {page,browserToken,number:route[1],workspace:'/workspace/'+route[1]};
 }
 async function checkStarterAccountMenu(page, trigger, menu) {
   for (const key of ['Enter', 'Space']) {
@@ -78,15 +95,20 @@ async function checkStarterAccountMenu(page, trigger, menu) {
     }
   }
 }
-async function upload(page,scope,files,status=201) {
- const responses=files.map(file=>page.waitForResponse(response=>response.url()===base+scope+'/files' &&
-  response.request().method()==='POST' && response.request().postDataJSON()?.fileName===file.name));
+async function upload(page,{workspace,browserToken},files,status=201) {
+ const pending=responseFor(page,'POST',workspace+'/file');
  await page.locator('[data-cy="upload-file-select"]').setInputFiles(files.map(file=>({name:file.name,mimeType:file.type,buffer:file.bytes})));
- const values=[];for(const pending of responses){const response=await pending,body=await response.json();assert.equal(response.status(),status,JSON.stringify(body));values.push(body);}
- await page.locator('#originalWorkspaceFiles[aria-busy="false"]').waitFor();await page.locator('[data-cy="close-upload-report"]').waitFor();
- assert.equal(await page.locator('[data-cy="upload-report"] .subheading-2').count(),files.length);return values;
+ const response=await pending,report=await response.json();
+ assert.equal(response.status(),status,JSON.stringify(report));
+ assert.equal(await response.request().headerValue('AuthToken'),browserToken);
+ assert.match(await response.request().headerValue('content-type'),/^multipart\/form-data; boundary=/u);
+ assert.deepEqual(Object.keys(report).sort(),files.map(file=>file.name).sort());
+ await filesReady(page).waitFor();await page.locator('[data-cy="close-upload-report"]').waitFor();
+ assert.equal(await page.locator('[data-cy="upload-report"] .subheading-2').count(),files.length);
+ return report;
 }
-try {
+
+async function checkNativeWorkspaceFiles(server, artifacts) {
  const port=await raceWithSmokeDeadline(new Promise((done,reject)=>{server.once('message',message=>done(message.port));server.once('error',reject);
   server.once('exit',()=>reject(Error('Owned native-files API exited before readiness.')));}),20000,()=>{throw Error('Owned native-files API did not start.');});
  base='http://127.0.0.1:'+port;token=(await api('/api/v1/admin/auth/sign-in',{username:'demo-admin',password:'demo-admin-password'})).sessionToken;
@@ -106,24 +128,28 @@ try {
  } finally {await unauthenticated.close();}
  for(const theme of ['Primar','Sekundar','Erwachsene'])for(const width of [1280,390]) {
   const key='native-files-'+theme.toLowerCase()+'-'+width,scope='/api/v1/tenants/demo-tenant/workspaces/'+key;
+  const label='Eigener Arbeitsbereich '+width;
   await api('/api/v1/admin/original-interface/application-settings',{themeName:theme},'PATCH');
-  await api('/api/v1/tenants/demo-tenant/workspaces',{workspaceKey:key,displayName:'Eigener Arbeitsbereich '+width},'POST',201);
+  await api('/api/v1/tenants/demo-tenant/workspaces',{workspaceKey:key,displayName:label},'POST',201);
+  const writer=await createOperator(key,'writer-'+key,'read_write');
   const context=await browser.newContext({viewport:{width,height:844},locale:'de-DE',timezoneId:'Europe/Berlin'}),errors=[];
   try {
-   page=await signIn(context,key);page.on('pageerror',error=>errors.push(String(error)));
+   const writable=await signIn(context,label,writer);
+   page=writable.page;page.on('pageerror',error=>errors.push(String(error)));
    await page.getByText('Dieser Arbeitsbereich enthält noch keine Dateien!',{exact:true}).waitFor();assert.equal(await page.locator('[data-cy="delete-files"]').isDisabled(),true);
    const roster=xml('Testtakers','testcenter-testtaker-xml','18.0',`<Metadata/><Group id="${key}" label="Eigene Gruppe"><Login name="${key}-participant" pw="private-participant-password"><Booklet>NATIVE.BOOK</Booklet></Login></Group>`);
    const initial=[{name:'player.html',type:'text/html',bytes:Buffer.from(player)},{name:'shared.xml',type:'application/xml',bytes:utf16},
     {name:'shared.xml',type:'application/xml',bytes:Buffer.from(booklet)},{name:'check.xml',type:'application/xml',bytes:Buffer.from(check)},
     {name:'people.xml',type:'application/xml',bytes:Buffer.from(roster)},{name:'empty.bin',type:'application/octet-stream',bytes:Buffer.alloc(0)}];
-   const uploads=[];for(const file of initial){uploads.push(...await upload(page,scope,[file]));await page.locator('[data-cy="close-upload-report"]').click();}
-   assert.ok(uploads.every(value=>value.sourcePackage.status==='accepted'),JSON.stringify(uploads.map(value=>({fileName:value.sourcePackage.fileName,status:value.sourcePackage.status,diagnostics:value.importJob?.diagnostics}))));
-   assert.equal(uploads[2].importJob.status,'completed');assert.ok(JSON.stringify(uploads[2].stagedContentRelease.runtimeSnapshot).includes('private-unit-bytes'));
-   assert.equal(uploads[2].stagedContentRelease.runtimeSnapshot.playerEntries.find(value=>value.playerKey==='native-files-player@6.0.4')?.html,player);
-   assert.equal(uploads[4].importJob.status,'completed');assert.ok(uploads[4].participantRosterImport);
-   // These are native uploads with the real Original XSD validator. No
-   // operator activation is needed before a protected participant can run.
-   assert.equal(uploads[2].workspaceAvailability?.status,'available');
+   for(const file of initial){
+    const uploaded=await upload(page,writable,[file]);
+    assert.equal(Object.values(uploaded).flatMap(info=>info.error??[]).length,0);
+    await page.locator('[data-cy="close-upload-report"]').click();
+   }
+   // Native upload activates the original content and roster without a staged release action.
+   const initialCatalog=await api(scope+'/files');
+   assert.deepEqual(initialCatalog.items.map(item=>item.fileName).sort(),
+    ['Booklet/shared.xml','Resource/empty.bin','Resource/player.html','SysCheck/check.xml','Testtakers/people.xml','Unit/shared.xml']);
    const identity=await api('/api/v1/participant/auth/sign-in',{tenantKey:'demo-tenant',workspaceKey:key,
     loginKey:key+'-participant',password:'private-participant-password'},'POST',200,'');
    const participantToken=identity.sessionToken,sessionId=identity.participantSession.participantSessionId;
@@ -131,6 +157,8 @@ try {
    const currentPath='/api/v1/participant/sessions/'+sessionId+'/current-state?includeBookletAssets=true';
    const original=(await api(currentPath,undefined,'GET',200,participantToken)).currentRunState;
    assert.equal(original.currentUnit.unitDefinition,'private-unit-bytes');
+   const activePlayer=original.bookletAssets.players.find(entry=>entry.playerKey==='native-files-player@6.0.4');
+   assert.equal(activePlayer?.html,player);
    assert.equal(original.testRun.testRunId,entered.testRun.testRunId);
    await api(currentPath,undefined,'GET',401,'');
    await api('/api/v1/participant/test-runs/'+entered.testRun.testRunId+'/save-progress',{
@@ -153,28 +181,39 @@ try {
    await page.locator('mat-row.selected-row').filter({has:page.locator('[data-cy="files-checkbox-NATIVE.UNIT"]')}).waitFor();
    assert.ok((await unitRow.getAttribute('class')).includes('selected-row'));
    assert.ok(await page.locator('mat-row.isDependency').filter({hasText:'shared.xml'}).count());
-   const catalog=await api(scope+'/files');
-   for(const [index,bytes]of [[1,utf16],[5,Buffer.alloc(0)]]) {
-    const identifier=catalog.items.find(value=>value.sourcePackageId===uploads[index].sourcePackage.sourcePackageId).metadata.identifier;
+   for(const [index,type,bytes] of [[1,'Unit',utf16],[5,'Resource',Buffer.alloc(0)]]) {
+    const file=initial[index], identifier=index===1?'NATIVE.UNIT':'EMPTY.BIN';
     const row=page.locator('mat-row').filter({has:page.locator(`[data-cy="files-checkbox-${identifier}"]`)});
-    const received=page.waitForEvent('download');await row.locator('button').click();const download=await received;
-    assert.equal(download.suggestedFilename(),initial[index].name);const saved=join(artifacts,key+'-'+index+'.bin');await download.saveAs(saved);assert.deepEqual(await readFile(saved),bytes);
+    const response=responseFor(page,'GET',nativeFile(writable.workspace,type,file.name));
+    const received=page.waitForEvent('download');await row.locator('button').click();
+    const [download,reply]=await Promise.all([received,response]);
+    assert.equal(reply.status(),200);assert.equal(await reply.request().headerValue('AuthToken'),writable.browserToken);
+    assert.equal(download.suggestedFilename(),file.name);const saved=join(artifacts,key+'-'+index+'.bin');
+    await download.saveAs(saved);assert.deepEqual(await readFile(saved),bytes);
    }
    assert.equal(await page.evaluate(()=>globalThis.OWNED_FILES_SCRIPT_EXECUTED),undefined);
    const before=await api(scope+'/files');
-   const failed=await upload(page,scope,[{name:'invalid.xml',type:'application/xml',bytes:Buffer.from('<SysCheck/>')}],400);
-   assert.equal(failed[0].error,'workspace_file_validation_failed');assert.ok(await page.locator('[data-cy="upload-report"] .subheading-2.error').count());
+   const failed=await upload(page,writable,[{name:'invalid.xml',type:'application/xml',bytes:Buffer.from('<SysCheck/>')}],207);
+   assert.ok(Object.values(failed).flatMap(info=>info.error??[]).length);
+   assert.ok(await page.locator('[data-cy="upload-report"] .subheading-2.error').count());
    await page.locator('[data-cy="close-upload-report"]').press('Enter');
    await page.locator('[data-cy="upload-files"]:focus').waitFor();
    assert.deepEqual(await api(scope+'/files'),before);
    const changed=Buffer.concat([Buffer.from([255,254]),Buffer.from('<?xml version="1.0" encoding="UTF-16"?>'+unitSource.replace('private-unit-bytes','new-private-unit-bytes'),'utf16le')]);
-   const overwritten=await upload(page,scope,[{name:'shared.xml',type:'application/xml',bytes:changed}]);assert.equal(overwritten[0].replacedSourcePackageId,uploads[1].sourcePackage.sourcePackageId);
+   const overwritten=await upload(page,writable,[{name:'shared.xml',type:'application/xml',bytes:changed}]);
+   assert.equal(Object.values(overwritten).flatMap(info=>info.error??[]).length,0);
+   const findNamed=(catalog,name)=>catalog.items.find(item=>item.fileName===name)?.sourcePackageId;
+   const afterOverwrite=await api(scope+'/files');
+   const replacedUnit=findNamed(initialCatalog,'Unit/shared.xml'),currentUnit=findNamed(afterOverwrite,'Unit/shared.xml');
+   assert.ok(replacedUnit && currentUnit && replacedUnit!==currentUnit);
+   assert.equal(findNamed(afterOverwrite,'Booklet/shared.xml'),findNamed(initialCatalog,'Booklet/shared.xml'));
    const updated=(await api(currentPath,undefined,'GET',200,participantToken)).currentRunState;
    assert.equal(updated.currentUnit.unitDefinition,'new-private-unit-bytes');
    assert.equal(updated.testRun.testRunId,saved.testRun.testRunId);
    assert.deepEqual(updated.testRun.unitResponses,saved.testRun.unitResponses);
    await page.locator('[data-cy="close-upload-report"]').click();assert.equal((await api(scope+'/files')).totalCount,6);
-   const unused=await upload(page,scope,[{name:'unused.txt',type:'text/plain',bytes:Buffer.from('unused')}]);await page.locator('[data-cy="close-upload-report"]').click();
+   await upload(page,writable,[{name:'unused.txt',type:'text/plain',bytes:Buffer.from('unused')}]);
+   await page.locator('[data-cy="close-upload-report"]').click();
    await page.locator('[data-cy="files-checkbox-NATIVE.UNIT"] input').check();await page.locator('[data-cy="files-checkbox-UNUSED.TXT"] input').check();
    const deleteFiles=page.locator('[data-cy="delete-files"]');
    await deleteFiles.and(page.locator(':enabled')).press('Enter');
@@ -188,23 +227,24 @@ try {
    await dialog.waitFor({state:'detached'});
    assert.ok(await deleteFiles.evaluate(button=>button===document.activeElement));
    assert.equal(await page.locator('#originalWorkspaceFiles input:checked').count(),2);
-   const deleted=page.waitForResponse(response=>response.url()===base+scope+'/source-package-deletions' && response.request().method()==='POST');
+   const deleted=responseFor(page,'DELETE',writable.workspace+'/files');
    await page.locator('[data-cy="delete-files"]').click();await page.locator('mat-dialog-container [data-cy="dialog-confirm"]').click();
-   const deletion=await deleted;assert.equal(deletion.status(),200);const report=(await deletion.json()).report;
-   assert.deepEqual(report.deleted.map(value=>value.sourcePackageId),[unused[0].sourcePackage.sourcePackageId]);assert.equal(report.wasUsed.length,1);
-   assert.equal(report.wasUsed[0].sourcePackageId,overwritten[0].sourcePackage.sourcePackageId);
-   await page.locator('#originalWorkspaceFiles[aria-busy="false"]').waitFor();assert.equal((await api(scope+'/files')).totalCount,6);
+   const deletion=await deleted;assert.equal(deletion.status(),207);
+   assert.equal(await deletion.request().headerValue('AuthToken'),writable.browserToken);
+   assert.deepEqual(deletion.request().postDataJSON().f.sort(),['Resource/unused.txt','Unit/shared.xml']);
+   const report=await deletion.json();
+   assert.deepEqual(report.deleted,['Resource/unused.txt']);assert.deepEqual(report.was_used,['Unit/shared.xml']);
+   assert.deepEqual(report.not_allowed,[]);
+   await filesReady(page).waitFor();assert.equal((await api(scope+'/files')).totalCount,6);
    await page.screenshot({path:join(artifacts,key+'.png'),fullPage:true});assert.deepEqual(errors,[]);console.log('native_workspace_files='+theme+'-'+width+':passed');
-  }catch(error){await page?.screenshot({path:join(artifacts,key+'-failure.png'),fullPage:true});throw error;}
+  }catch(error){await page?.screenshot({path:join(artifacts,key+'-failure.png'),fullPage:true}).catch(()=>{});throw error;}
   finally{await context.close();}
-  const username='reader-'+key,password='Changed-files-password-9!';
-  await api('/api/v1/admin/users',{username,password:'Owned-files-password-9!',roleAssignments:[{
-    role:'workspace_admin',tenantKey:'demo-tenant',workspaceKey:key,accessMode:'read_only'}]},'POST',201);
-  const firstSession=(await api('/api/v1/admin/auth/sign-in',{username,password:'Owned-files-password-9!'})).sessionToken;
-  await api('/api/v1/admin/auth/password',{password},'POST',200,firstSession);
+  const username='reader-'+key;
+  const readOperator=await createOperator(key,username,'read_only');
   const readContext=await browser.newContext({viewport:{width,height:844},locale:'de-DE',timezoneId:'Europe/Berlin'});
+  const routeFailures=createSmokeRouteFailureGate();
   let releaseDownload;try {
-    const readPage=await signIn(readContext,key,username,password);
+    const readable=await signIn(readContext,label,readOperator),readPage=readable.page;
     assert.equal(await readPage.locator('[data-cy="upload-files"]').isDisabled(),true);
     assert.equal(await readPage.locator('[data-cy="upload-file-select"]').isDisabled(),true);
     const accountTrigger=readPage.locator('[data-cy="account-button"]');
@@ -226,8 +266,8 @@ try {
       assert.equal(await readPage.locator('[data-cy="upload-files"]').isDisabled(),true);
       await accountTrigger.click();await account.waitFor();
       const restoredDetails=await account.locator('dd').allTextContents();
-      assert.equal(restoredDetails.length,3);
-      assert.deepEqual(restoredDetails.slice(0,2),[username,'']);
+      assert.equal(restoredDetails.length,4);
+      assert.deepEqual(restoredDetails.slice(0,-1),[username,'','Verwaltung von Testinhalten']);
       await account.getByRole('button',{name:'Nutzerinformationen schließen'}).click();
       await account.waitFor({state:'detached'});
       const workspaceRefresh=readPage.waitForResponse(response=>{
@@ -266,10 +306,12 @@ try {
       assert.equal(await readPage.evaluate(()=>window.scrollY),0);
       await readPage.setViewportSize({width,height:844});
       await readPage.locator('[data-cy=change-password]').press('Enter');
-      await readPage.locator('#ownAdminPasswordChangeDialog').waitFor();
-      await readPage.locator('#ownAdminPasswordCancelButton').click();
-      await readPage.locator('#ownAdminPasswordChangeDialog').waitFor({state:'detached'});
+      const passwordDialog=readPage.getByRole('dialog',{name:'Kennwort ändern für Benutzer: '+username});
+      await passwordDialog.waitFor();
+      await passwordDialog.getByRole('button',{name:'Abbrechen',exact:true}).click();
+      await passwordDialog.waitFor({state:'detached'});
       const nativeNumber=originalWorkspaceChoices[0].workspaceNumber;
+      assert.equal(nativeNumber,readable.number);
       assert.match(nativeNumber,/^[1-9][0-9]*$/);
       await card.press('Enter');
       await readPage.locator('#originalWorkspaceFiles[aria-busy="false"]').waitFor();
@@ -288,7 +330,8 @@ try {
       console.log('native_workspace_files_account_restored_session=passed');
       const deniedRequests=[];
       const observeDenied=request=>{
-        if(new URL(request.url()).pathname.startsWith('/api/v1/tenants/'))deniedRequests.push(request.url());
+        const path=new URL(request.url()).pathname;
+        if(path.startsWith('/api/v1/tenants/') || path.startsWith('/workspace/9223372036854775808/'))deniedRequests.push(path);
       };
       readPage.on('request',observeDenied);
       await readPage.goto(base+'/app/admin/9223372036854775808/files?ui=original');
@@ -313,41 +356,54 @@ try {
     await readPage.locator('[data-cy="files-checkAll-Unit"] input').check();
     assert.equal(await readPage.locator('[data-cy="delete-files"]').isDisabled(),true);
     const readRow=readPage.locator('mat-row').filter({has:readPage.locator('[data-cy="files-checkbox-NATIVE.UNIT"]')});
+    const path=nativeFile(readable.workspace,'Unit','shared.xml');
+    const downloadReply=responseFor(readPage,'GET',path);
     const received=readPage.waitForEvent('download');await readRow.locator('button').click();const downloaded=await received;
+    const reply=await downloadReply;assert.equal(reply.status(),200);
+    assert.equal(await reply.request().headerValue('AuthToken'),readable.browserToken);
     const saved=join(artifacts,key+'-readonly.bin');await downloaded.saveAs(saved);
     const expected=Buffer.concat([Buffer.from([255,254]),Buffer.from('<?xml version="1.0" encoding="UTF-16"?>'+unitSource.replace('private-unit-bytes','new-private-unit-bytes'),'utf16le')]);
     assert.deepEqual(await readFile(saved),expected);
+    const deniedWrite=await readContext.request.delete(base+readable.workspace+'/files',{
+      headers:{AuthToken:readable.browserToken},data:{f:['Unit/shared.xml']}});
+    assert.equal(deniedWrite.status(),403);await deniedWrite.dispose();
+    console.log('native_workspace_files_readonly_wire='+theme+'-'+width+':passed');
     if(theme==='Primar' && width===1280) {
-      await readPage.goto(base+'/app/content?ui=original');
-      await readPage.locator('#originalWorkspaceFiles[aria-busy="false"]').waitFor();
-      const currentUnit=(await api(scope+'/files')).items.find(value=>value.metadata.identifier==='NATIVE.UNIT');
-      const route=base+scope+'/files/'+currentUnit.sourcePackageId+'/download';
-      let requestStarted;const started=new Promise(done=>{requestStarted=done;});
-      const held=new Promise(done=>{releaseDownload=done;});let afterLogoutDownloads=0;
+      const started=Promise.withResolvers();
+      const held=Promise.withResolvers();releaseDownload=held.resolve;
+      let afterLogoutDownloads=0;
       readPage.on('download',()=>afterLogoutDownloads++);
-      await readContext.route(route,async request=>{requestStarted();await held;await request.continue();});
+      await readContext.route(base+path,routeFailures.wrap('held native file download',async route=>{
+        assert.equal(await route.request().headerValue('AuthToken'),readable.browserToken);
+        started.resolve();
+        await held.promise;
+        await route.continue();
+      }));
       await readRow.locator('button').click();
-      await raceWithSmokeDeadline(started,10000,()=>{throw Error('Owned held download did not start.');});
+      await raceWithSmokeDeadline(started.promise,10000,()=>{throw Error('Owned held download did not start.');});
       await accountTrigger.click();
       await account.locator('#globalAdminSignOutButton.mat-tonal-button').click();
       await readPage.locator('#originalParticipantLogoutConfirmButton').click();
       await readPage.locator('#originalWorkspaceFiles').waitFor({state:'detached'});
-      const rejected=readPage.waitForResponse(response=>response.url()===route);
-      releaseDownload();const rejectedResponse=await rejected;assert.equal(rejectedResponse.status(),401);
+      const rejected=responseFor(readPage,'GET',path);
+      releaseDownload();const rejectedResponse=await rejected;
+      assert.equal(rejectedResponse.status(),403);
+      assert.equal(await rejectedResponse.text(),'Invalid admin token.');
       await readPage.waitForLoadState('domcontentloaded');assert.equal(afterLogoutDownloads,0);
       console.log('native_workspace_files_held_download_logout=passed');
     }
     if(theme==='Primar' && width===390) {
-      const openContent=async query=>readPage.goto(base+'/app/content?ui=original&'+query,{waitUntil:'domcontentloaded'});
+      const openTab=tab=>readPage.goto(base+'/app/admin/'+readable.number+'/'+tab,{waitUntil:'domcontentloaded'});
       const selectedTab=name=>readPage.getByRole('tab',{name,selected:true,exact:true});
-      await openContent('tab=unknown');
-      await selectedTab('Dateien').waitFor();
-      await readPage.locator('#originalWorkspaceFiles[aria-busy="false"]').waitFor();
-      await openContent('tab=results&tab=tests');
+      await openTab('unknown?tab=results');
+      await filesReady(readPage).waitFor();
+      assert.equal(await readPage.getByRole('tab',{selected:true}).count(),0,'The Original wildcard renders Files without selecting a tab');
+      await openTab('results?tab=tests');
       await selectedTab('Ergebnisse/Antworten').waitFor();
       await readPage.locator('#originalWorkspaceResults[aria-busy="false"]').waitFor();
       const testsTab=readPage.getByRole('tab',{name:'Tests löschen',exact:true});
       await testsTab.press('Enter');
+      await readPage.waitForURL(url=>url.pathname==='/app/admin/'+readable.number+'/tests');
       await selectedTab('Tests löschen').waitFor();
       await readPage.locator('#originalWorkspaceTests[aria-busy="false"]').waitFor();
       await readPage.goBack();
@@ -356,35 +412,82 @@ try {
       console.log('native_workspace_files_direct_tabs_and_history=passed');
     }
     console.log('native_workspace_files_readonly='+theme+'-'+width+':passed');
-  }finally{releaseDownload?.();await readContext.close();}
+  }catch(error){throw routeFailures.failure(error);}
+  finally{
+    releaseDownload?.();routeFailures.beginCleanup();
+    try {await routeFailures.settle();routeFailures.assertHealthy();}
+    finally {await readContext.close();}
+  }
  }
- // Fail the actual lazy component request, then recover through the user's
- // explicit Reload action. Missing feature code must never reveal old rows or
- // leave mutation controls from the generic content console mounted.
+ // The native route's cold component must fail closed if its exact bundle is
+ // unavailable. A fresh document and the genuine Starter card retry the route.
  const browserRoot=join(frontendRoot,'dist/apps/web/browser'),candidates=[];
  for(const name of await readdir(browserRoot))if(name.endsWith('.js')){
    const text=await readFile(join(browserRoot,name),'utf8');
-   if(text.includes('app-original-workspace-files') && text.includes('originalWorkspaceFileFrame'))candidates.push(name);
+   if(text.includes('app-original-numeric-workspace'))candidates.push(name);
  }
- assert.equal(candidates.length,1,'The native file feature must have one identifiable lazy component bundle.');
- const missingKey='native-files-missing-chunk',missingScope='/api/v1/tenants/demo-tenant/workspaces/'+missingKey;
- await api('/api/v1/tenants/demo-tenant/workspaces',{workspaceKey:missingKey,displayName:'Owned missing file bundle'},'POST',201);
+ assert.equal(candidates.length,1,'Expected the native numeric workspace route bundle.');
+ const missingKey='native-files-missing-chunk',missingLabel='Owned missing file bundle';
+ await api('/api/v1/tenants/demo-tenant/workspaces',{workspaceKey:missingKey,displayName:missingLabel},'POST',201);
+ const missingOperator=await createOperator(missingKey,'writer-'+missingKey,'read_write');
  const missingContext=await browser.newContext({viewport:{width:1280,height:844},serviceWorkers:'block'});
  try {
-   let blocked=0,writes=0;const route=base+'/app/'+candidates[0];
-   await missingContext.route(route,request=>{blocked++;return request.abort('failed');});
-   missingContext.on('request',request=>{if(request.url()===base+missingScope+'/files' && request.method()==='POST')writes++;});
-   const missingPage=await signIn(missingContext,missingKey,'demo-admin','demo-admin-password',false);
-   await missingPage.getByText('Die Dateiverwaltung konnte nicht geladen werden.',{exact:true}).waitFor();
-   assert.ok(blocked);assert.equal(await missingPage.locator('#originalWorkspaceFiles').count(),0);
-   assert.equal(await missingPage.locator('#createSourcePackageButton').count(),0);assert.equal(writes,0);
+   const blocked=Promise.withResolvers(), route=base+'/app/'+candidates[0], mutations=[];
+   await missingContext.route(route,async request=>{await request.abort('failed');blocked.resolve();});
+   missingContext.on('request',request=>{
+     if(new URL(request.url()).pathname.startsWith('/workspace/')&&['POST','DELETE'].includes(request.method()))mutations.push(request.method());
+   });
+   const {page:missingPage}=await signIn(missingContext,missingLabel,missingOperator,false);
+   await raceWithSmokeDeadline(blocked.promise,10000,()=>{throw Error('The native workspace bundle request did not occur.');});
+   await missingPage.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
+   assert.equal(await missingPage.locator('#originalWorkspaceFiles').count(),0);
+   assert.equal(await missingPage.locator('[data-cy="upload-files"]').count(),0);
+   assert.equal(await missingPage.locator('#createSourcePackageButton').count(),0);
+   assert.deepEqual(mutations,[]);
    await missingContext.unroute(route);
-   await missingPage.getByRole('button',{name:'Erneut laden',exact:true}).click();
-   await missingPage.locator('#originalWorkspaceFiles[aria-busy="false"]').waitFor();
+   await missingPage.goto(base+'/app/operator-start',{waitUntil:'domcontentloaded'});
+   await workspaceCard(missingPage,missingLabel).click();await filesReady(missingPage).waitFor();
    await missingPage.getByText('Dieser Arbeitsbereich enthält noch keine Dateien!',{exact:true}).waitFor();
-   assert.equal(writes,0);console.log('native_workspace_files_missing_bundle_recovery=passed');
+   assert.deepEqual(mutations,[]);
+   console.log('native_workspace_files_missing_bundle_recovery=passed');
  }finally{await missingContext.close();}
-}finally{
- await browser?.close();if(server.exitCode===null && server.signalCode===null)server.kill('SIGTERM');
- await raceWithSmokeDeadline(closed,10000,()=>{server.kill('SIGKILL');throw Error('Owned native-files API shutdown timed out.');});console.log('owned_native_files_api_stopped=true');
+}
+
+async function runNativeWorkspaceFiles(scopedPostgresUrl) {
+ const scratch=await mkdtemp(join(tmpdir(),'owned-original-files-'));
+ let server;
+ try {
+  const artifacts=process.env.UI_SMOKE_ARTIFACT_DIR?resolve(process.env.UI_SMOKE_ARTIFACT_DIR,'original-workspace-files'):await mkdtemp(join(tmpdir(),'original-workspace-files-results-'));
+  await mkdir(artifacts,{recursive:true});console.log('owned_artifacts='+artifacts);
+  const module=pathToFileURL(resolve('apps/api/dist/apps/api/src/index.js')).href;
+  const ownership=new URL('./native-monitor-smoke-io.mjs',import.meta.url).href;
+  const storageEnvironment=scopedPostgresUrl
+   ?{FIRST_SLICE_STORE:'postgres',FIRST_SLICE_POSTGRES_URL:scopedPostgresUrl}
+   :{FIRST_SLICE_STORE:'sqlite',FIRST_SLICE_SQLITE_FILE:join(scratch,'owned.sqlite')};
+  server=spawn(process.execPath,['--input-type=module','-e',`
+   import{createProductionApiServer}from ${JSON.stringify(module)};
+   import{bindNativeSmokeServerOwner}from ${JSON.stringify(ownership)};
+   const server=await createProductionApiServer();bindNativeSmokeServerOwner(server);
+   server.listen(0,'127.0.0.1',()=>process.send({port:server.address().port}));
+  `],{cwd:frontendRoot,stdio:['ignore','ignore','inherit','ipc'],env:{...process.env,...storageEnvironment,
+   FIRST_SLICE_BOOTSTRAP_DEMO:'true',FIRST_SLICE_OPERATOR_AUTH_REQUIRED:'true',
+   FIRST_SLICE_PROOF_OF_WORK_SCOPES:'',FIRST_SLICE_XML_SCHEMA_PROFILE:'original-19',FIRST_SLICE_XML_SCHEMA_DOWNLOAD:'false',
+   FIRST_SLICE_XML_SCHEMA_CACHE:resolve(process.env.FIRST_SLICE_XML_SCHEMA_CACHE||'.data/original-xml-schemas')}});
+  await checkNativeWorkspaceFiles(server, artifacts);
+ } finally {
+  try {await browser?.close();}
+  finally {
+   try {
+    if(server){await stopNativeSmokeServer(server);console.log('owned_native_files_api_stopped=true');}
+   } finally {await rm(scratch,{recursive:true,force:true});}
+  }
+ }
+}
+
+if(postgresUrl){
+ const {withPostgresTestScope}=await import('./postgres-test-scope.mjs');
+ await withPostgresTestScope(postgresUrl,runNativeWorkspaceFiles);
+ console.log('native_workspace_files_postgres_scope=cleaned');
+}else{
+ await runNativeWorkspaceFiles();
 }

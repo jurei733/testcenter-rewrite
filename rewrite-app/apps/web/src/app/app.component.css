@@ -1,9 +1,4 @@
-.is-participant-page {
-  max-width: 980px;
-  padding-top: 22px;
-}
-
-/* Header geometry from the pinned Original; participant actions remain shared. */
+/* Header geometry for the Original administrator sign-in. */
 .participant-topbar.original-participant-topbar {
   display: flex;
   align-items: center;
@@ -20,6 +15,8 @@
 }
 
 .original-participant-topbar .application-brand {
+  display: flex;
+  align-items: center;
   width: 100%;
   justify-content: space-between;
   flex-direction: row-reverse;
@@ -32,9 +29,6 @@
   transform: translate(-50%, -50%);
 }
 
-.original-participant-topbar .eyebrow {
-  display: none;
-}
 
 .participant-topbar.original-participant-topbar h1 {
   margin: 0;
@@ -50,118 +44,12 @@
   .participant-topbar.original-participant-topbar { min-height: 56px; }
 }
 
-.participant-topbar {
-  display: flex;
-  justify-content: space-between;
-  gap: 18px;
-  align-items: center;
-  margin-bottom: 18px;
-  padding: 18px 20px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-xl);
-  background: linear-gradient(135deg, rgba(255, 252, 246, 0.94), rgba(215, 235, 231, 0.7));
-  box-shadow: var(--shadow);
-}
-
-.application-brand {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  min-width: 0;
-}
-
-.operator-brand {
-  justify-content: space-between;
-  margin-bottom: 18px;
-}
-
-.application-logo {
-  display: block;
-  width: auto;
-  max-width: 148px;
-  height: 58px;
-  object-fit: contain;
-  flex: 0 0 auto;
-}
-
-.application-logo-button {
-  display: inline-flex;
-}
-
-.application-logo-button, .participant-standalone-logo {
-  padding: 0;
-  border: 0;
-  background: transparent;
-  cursor: pointer;
-}
-
-.application-logo-button:focus-visible {
-  outline: 3px solid currentColor;
-  outline-offset: 4px;
-}
-
-.participant-topbar h1 {
-  margin: 10px 0 0;
-  font-size: clamp(30px, 7vw, 52px);
-}
-
-.participant-topbar > span {
-  display: inline-flex;
-  align-items: center;
-  min-height: 38px;
-  padding: 8px 12px;
-  border-radius: 999px;
-  background: var(--secondary);
-  color: white;
-  font-family: "Avenir Next", "Segoe UI", sans-serif;
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
-.participant-standalone-logo {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  z-index: 2;
-  display: block;
-  height: 48px;
-}
-
-.participant-standalone-logo .application-logo {
-  height: 100%;
-}
 
 .participant-stage {
   display: grid;
   gap: 18px;
 }
 
-.application-footer {
-  display: flex;
-  justify-content: space-between;
-  gap: 18px;
-  align-items: center;
-  margin-top: 24px;
-  padding: 16px 4px 4px;
-  border-top: 1px solid var(--line);
-  color: var(--muted);
-  font-family: "Avenir Next", "Segoe UI", sans-serif;
-  font-size: 13px;
-}
-
-.application-footer a {
-  color: var(--secondary);
-  font-weight: 700;
-}
-
-.application-footer nav {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 8px 16px;
-}
 
 .application-warning-banner {
   display: grid;
@@ -229,69 +117,6 @@
   margin: 0;
 }
 
-.required-password-card label {
-  display: grid;
-  gap: 8px;
-  font-weight: 700;
-}
-
-.required-password-error {
-  color: var(--danger, #9c2e20);
-  font-weight: 700;
-}
-
-.operator-account-menu {
-  position: relative;
-  margin-left: auto;
-}
-
-.operator-account-menu > summary {
-  cursor: pointer;
-  list-style: none;
-}
-
-.operator-account-menu > summary::-webkit-details-marker {
-  display: none;
-}
-
-.operator-account-menu[open] > summary {
-  background: var(--ink);
-  color: white;
-}
-
-.account-security-link {
-  cursor: pointer;
-  font: inherit;
-}
-
-@media (max-width: 720px) {
-  .participant-topbar {
-    display: grid;
-    align-items: start;
-  }
-
-  .application-brand {
-    align-items: flex-start;
-  }
-
-  .application-logo {
-    max-width: 96px;
-    height: 46px;
-  }
-
-  .offline-shell-banner {
-    display: grid;
-  }
-
-  .application-warning-banner {
-    grid-template-columns: 1fr;
-  }
-
-  .application-footer {
-    align-items: flex-start;
-    flex-direction: column;
-  }
-}
 
 .page.original-operator-starter-page {
   display: flex;
@@ -309,4 +134,10 @@
   flex: 1;
   flex-direction: column;
   min-height: 0;
+}
+
+.password-change-error { color:var(--mat-sys-error); margin:12px 24px; }
+
+@media (max-width: 720px) {
+  .offline-shell-banner, .application-warning-banner { display:grid; grid-template-columns:1fr; }
 }

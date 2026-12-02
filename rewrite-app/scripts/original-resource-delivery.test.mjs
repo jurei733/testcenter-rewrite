@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {readFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
+import {inflateRawSync} from 'node:zlib';
 import {FirstSliceError} from '@testcenter-rewrite-app/application';
 import {originalResourceDelivery} from '../apps/api/dist/apps/api/src/original-resource-delivery.js';
+import {applyParticipantResourceCompatibility} from '../apps/api/dist/apps/api/src/participant-resource-compatibility.js';
 import {handleOriginalTestHttp} from '../apps/api/dist/apps/api/src/original-test-http.js';
 
 const root=new URL('../test-fixtures/original-testcenter/native-geogebra/',import.meta.url);
@@ -28,6 +30,44 @@ test('unknown asset bytes or unrelated paths never activate the compatibility ad
   for(const [name,bytes] of [[path,Buffer.concat([source,Buffer.from('\n/* different release */')])],['Resource/other.js',source],
     ['Resource/GeoGebra/GeoGebra/HTML5/5.0/web3d/89EAAC7096ECFDF6F8E851E8D8B0340A.cache.js',Buffer.from('unknown GWT code')]]){
     assert.deepEqual(originalResourceDelivery(name,bytes,'script'),{bytes});
+  }
+});
+
+test('pinned IB document and script use the same narrow adapter while the native downloads and nonmatching files retain their bytes', async () => {
+  const fixture = new URL('../test-fixtures/original-testcenter/resources/IB_SAMPLE_2025.itcr.zip.base64', import.meta.url);
+  const archive = Buffer.from(await readFile(fixture, 'utf8'), 'base64');
+  assert.equal(createHash('sha256').update(archive).digest('hex'), 'e1d27bb1f475ab01b6a7a134ba4279206951adb2a20480bb9cf9c6e10f091e13');
+  const files = new Map();
+  for (let offset = 0; archive.readUInt32LE(offset) === 0x04034b50;) {
+    const compressedSize = archive.readUInt32LE(offset + 18);
+    const nameSize = archive.readUInt16LE(offset + 26);
+    const start = offset + 30 + nameSize + archive.readUInt16LE(offset + 28);
+    assert.equal(archive.readUInt16LE(offset + 6) & 8, 0, 'Pinned ZIP local headers must identify byte ranges.');
+    const name = archive.subarray(offset + 30, offset + 30 + nameSize).toString();
+    files.set(name, { method: archive.readUInt16LE(offset + 8), compressed: archive.subarray(start, start + compressedSize) });
+    offset = start + compressedSize;
+  }
+  for (const [member, mediaType, destination] of [
+    ['runtimes/ib-runtime.9.9.0.html', 'text/html', 'iframe'],
+    ['runtimes/9.9.0/main.220e1b93.js', 'text/javascript', 'script']
+  ]) {
+    const pinned = files.get(member);
+    assert.equal(pinned.method, 8);
+    const raw = inflateRawSync(pinned.compressed);
+    const nativePath = 'Resource/IB_SAMPLE_2025/' + member;
+    const canonical = applyParticipantResourceCompatibility(mediaType, raw);
+    assert.notDeepEqual(canonical, raw);
+    assert.deepEqual(originalResourceDelivery(nativePath, raw, destination), {
+      bytes: canonical, varyByDestination: true, adapter: 'ib-opaque-parent-origin-v1'
+    });
+    for (const direct of [undefined, 'empty', 'document']) {
+      assert.deepEqual(originalResourceDelivery(nativePath, raw, direct), { bytes: raw, varyByDestination: true });
+    }
+    const otherBytes = Buffer.concat([raw, Buffer.from('\n')]);
+    assert.equal(applyParticipantResourceCompatibility(mediaType, otherBytes), otherBytes);
+    assert.equal(applyParticipantResourceCompatibility('text/plain', raw), raw);
+    assert.deepEqual(originalResourceDelivery(nativePath, otherBytes, destination), { bytes: otherBytes });
+    assert.deepEqual(originalResourceDelivery('Resource/other/' + member, raw, destination), { bytes: raw });
   }
 });
 

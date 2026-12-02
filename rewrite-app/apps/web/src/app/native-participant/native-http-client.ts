@@ -40,6 +40,8 @@ export class NativeHttpClient {
  private journalPreparation?:Promise<void>;
  private testJournal?:NativeTestJournal;
  private testStateBase?:NativeTestStateBase;
+ private connectionPage?:string;
+ private shouldNotifyConnectionLoss?:()=>boolean;
  private testJournalPreparation?:Promise<boolean>;
  private testJournalReferences=1;
  private releasedTestJournal=false;
@@ -49,13 +51,33 @@ export class NativeHttpClient {
   this.unitJournal?.close();this.unitJournal=undefined;
   if(!this.releasedTestJournal){this.releasedTestJournal=true;this.releaseTestJournal();}
   if(this.ownerScope.aborted){this.testJournal?.close();this.testJournal=undefined;}
-  this.unitRecoveryPending.complete();this.unitStorageUnsecured.complete();this.credential=undefined;this.lifetime.abort();
+  this.unitRecoveryPending.complete();this.unitStorageUnsecured.complete();this.credential=undefined;this.connectionPage=undefined;this.shouldNotifyConnectionLoss=undefined;this.lifetime.abort();
   for(const request of this.unitRequests.values())request.unsubscribe();this.unitRequests.clear();
   for(const waiters of this.unitWaiters.values())for(const subscriber of waiters)subscriber.complete();this.unitWaiters.clear();
  };
- private readonly pageHide=(event:PageTransitionEvent)=>{if(!event.persisted)this.retire();};
+ private readonly pageHide=(event:PageTransitionEvent)=>{
+  if(event.persisted)return;
+  // The participant document owns departure and retirement in this order.
+  try{if(this.shouldNotifyConnectionLoss?.())this.notifyConnectionLost();}
+  finally{this.retire();}
+ };
  constructor(){void this.foregroundUnits?.catch(()=>{});this.ownerScope.addEventListener('abort',this.retire,{once:true});window.addEventListener?.('pagehide',this.pageHide);window.addEventListener?.('online',this.onOnline);window.addEventListener?.('beforeunload',this.beforeUnload);}
  ngOnDestroy(){this.ownerScope.removeEventListener('abort',this.retire);window.removeEventListener?.('pagehide',this.pageHide);window.removeEventListener?.('online',this.onOnline);window.removeEventListener?.('beforeunload',this.beforeUnload);this.retire();}
+ onConnectionLoss(eligible:()=>boolean):()=>void{
+  this.shouldNotifyConnectionLoss=eligible;
+  return ()=>{if(this.shouldNotifyConnectionLoss===eligible)this.shouldNotifyConnectionLoss=undefined;};
+ }
+ private notifyConnectionLost():void{
+  const token=this.credential,pageId=this.connectionPage;
+  if(!this.isCurrent||!token||!pageId)return;
+  this.connectionPage=undefined;
+  // Capture the current scope synchronously. Page retirement aborts ordinary
+  // native requests, so this one small keepalive intentionally has no signal.
+  void fetch(new URL(`/test/${this.runTestId}/connection-lost`,location.origin),{
+   method:'POST',keepalive:true,cache:'no-store',credentials:'omit',redirect:'error',
+   headers:{AuthToken:token,'X-Native-Connection-Page':pageId}
+  }).catch(()=>{});
+ }
  ownError<T>(error:T):T {
   if(this.receiveError&&error&&typeof error==='object')ownAsyncError(error,()=>this.receiveError?.(error));
   return error;
@@ -188,6 +210,7 @@ export class NativeHttpClient {
    const operation=AbortSignal.any([signal,abort.signal,AbortSignal.timeout(20000)]);
    // All retries send the same captured bytes and timestamp, never later edits.
    const unitRead=method==='GET'?options.nativeUnitRead:undefined;
+   const connectionPage=options.nativeConnectionPage===true&&method==='GET'&&url.pathname===`/test/${this.runTestId}`;
    const readSnapshot=unitRead?this.unitJournal?.snapshot(unitRead.alias)??[]:[];
    const payload=options.nativePayload??(body===undefined?undefined:JSON.stringify(body));
    const testWrite=method==='PATCH'&&url.pathname===`/test/${this.runTestId}/state`||method==='PUT'&&url.pathname===`/test/${this.runTestId}/log`;
@@ -205,8 +228,12 @@ export class NativeHttpClient {
     for(let attempt=0;;attempt++){
      try{
       operation.throwIfAborted();
+      // Only the first bootstrap request can claim the page. A late retry
+      // after a newer view starts is an ordinary read and cannot reclaim it.
+      const requestConnectionPage=connectionPage&&attempt===0;
       const response=await fetch(url,{method,cache:'no-store',credentials:'omit',redirect:'error',signal:operation,headers:{AuthToken:token,...(payload===undefined?{}:{'Content-Type':'application/json'}),...(deliveryId?{'X-Native-Delivery-Id':deliveryId}:{}),
-       ...(unitRead?{'X-Native-Unit-Protocol':'1'}:{}),...(options.nativeStateProtocol||commandBase?{'X-Native-State-Protocol':'1'}:{}),...(stateBaseHeader?{'X-Native-State-Base':stateBaseHeader}:{})},...(payload===undefined?{}:{body:payload})});
+       ...(unitRead?{'X-Native-Unit-Protocol':'1'}:{}),...(options.nativeStateProtocol||commandBase?{'X-Native-State-Protocol':'1'}:{}),...(stateBaseHeader?{'X-Native-State-Base':stateBaseHeader}:{}),
+       ...(requestConnectionPage?{'X-Native-Connection-Page':'1'}:{})},...(payload===undefined?{}:{body:payload})});
       let text:string;
       if(response.ok&&response.body&&options.observe==='events'&&options.reportProgress){
        const reader=response.body.getReader(),decoder=new TextDecoder(),chunks:string[]=[];
@@ -235,6 +262,10 @@ export class NativeHttpClient {
        if(typeof alias==='string'){this.preferredUnitAlias=alias;this.background?.preferUnit(this.runTestId,alias);}
       }
       if(commandBase)this.testJournal?.useCommandBase(parseNativeTestStateBase(response.headers.get('x-native-state-base')));
+      if(requestConnectionPage){
+       const receipt=response.headers.get('x-native-connection-page');
+       this.connectionPage=receipt&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(receipt)?receipt:undefined;
+      }
       options.nativeAccepted?.(response.headers);
       const result=new HttpResponse({body:value,status:response.status,headers:new HttpHeaders(headers),url:url.href});
       subscriber.next(options.observe==='events'||options.observe==='response'?result:value);subscriber.complete();this.notify();return;

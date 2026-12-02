@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {monitorVisualRuntimeMaterial} from './native-monitor-visual-runtime.mjs';
+import {narrowLoginPaintRegions,readLoginFooterVersion} from './native-login-footer-paint.mjs';
 
 import {createRequire} from 'node:module';
 import {spawn,execFileSync} from 'node:child_process';
@@ -164,7 +165,10 @@ const settings=(await native('GET',productionApiRoutes.system.getApplicationSett
    if(loginState==='password-server-error'){await page.getByRole('dialog').waitFor();assert.ok((await page.locator('body').innerText()).includes(nativeErrorInput.errorId),'The actual HTTP Error-ID must be rendered by both real error dialogs');await page.keyboard.press('Escape');await page.mouse.click(2,2);assert.equal(await page.getByRole('dialog').count(),1);}
    await page.mouse.move(1,1);
    await page.waitForFunction(()=>document.getAnimations().every(a=>!Number.isFinite(a.effect?.getTiming().iterations)||a.playState==='finished'),{},{timeout:2000});
-   if (verifyResponsiveLayout) narrowLoginLayouts[side] = await readNarrowLoginLayout(page);
+   if (verifyResponsiveLayout) {
+    narrowLoginLayouts[side] = await readNarrowLoginLayout(page);
+    narrowLoginLayouts[side].footerVersion = await readLoginFooterVersion(page);
+   }
    await writeFile(join(out,screen+'-'+side+'-scene.json'),JSON.stringify({scene,authenticated:loginState==='account',entryState:await page.evaluate(()=>{const field=document.querySelector('.login-section form input'),eye=document.querySelector('.mat-mdc-form-field-icon-suffix button');return {focusedInput:document.activeElement===field,inputType:field?.type,inputValueLength:field?.value.length,autofocus:field?.hasAttribute('autofocus'),visibilityPressed:eye?.getAttribute('aria-pressed')??null};}),text:await page.locator('body').innerText()},null,2));
    const inspectLayout=()=>page.evaluate(()=>{
     const box=e=>{const b=e?.getBoundingClientRect();return b?{x:b.x,y:b.y,width:b.width,height:b.height}:null;};
@@ -180,7 +184,10 @@ const settings=(await native('GET',productionApiRoutes.system.getApplicationSett
     const path=join(out,screen+'-'+side+'-'+phase+'.png');let capture;try{capture=await captureStableViewport(page,measure,path);}catch(error){captureFailures.push({side,screen,phase,error:String(error),geometry:await measure(),animations:await page.evaluate(()=>document.getAnimations().filter(a=>a.effect?.target?.matches('.connection-status')).map(a=>({state:a.playState,currentTime:a.currentTime})))});continue;}captures[side][phase]=capture.bytes;
 
     await writeFile(join(out,screen+'-'+side+'-'+phase+'.json'),JSON.stringify({geometry:capture.geometry,diagnostics:(await inspectLayout()).diagnostics,paint:capture.paintDiagnostics,animationSpec,phase},null,2));console.log('captured='+screen+'-'+side+'-'+phase);
-    if(side==='rewrite'&&captures.source[phase])comparisons[screen][phase]=await compareScreenshots(page,captures.source[phase],capture.bytes);
+    if(side==='rewrite'&&captures.source[phase]) {
+     const regions = verifyResponsiveLayout ? narrowLoginPaintRegions(narrowLoginLayouts.source,narrowLoginLayouts.rewrite,width) : undefined;
+     comparisons[screen][phase]=await compareScreenshots(page,captures.source[phase],capture.bytes,regions);
+    }
    }
    if(loginState==='account'){
     await page.locator('[data-cy=logout-button]').click();
@@ -246,15 +253,15 @@ const settings=(await native('GET',productionApiRoutes.system.getApplicationSett
      'The narrow welcome text must fit without horizontal clipping or scrolling');
    assert.equal(rewrite.headerBottom, source.headerBottom, 'The header must keep its original position');
    assert.equal(rewrite.footerTop, source.footerTop, 'The footer must keep its original position');
-   assert.ok(Object.values(comparisons.mobile).every(({bounds}) => !bounds ||
-     (bounds.top >= rewrite.headerBottom && bounds.bottom <= rewrite.footerTop)),
-     'The narrow layout may change only the region between the header and footer');
+   assert.ok(rewrite.footerVersion.visible, 'The entire version label must fit in the footer');
+   assert.ok(Object.values(comparisons.mobile).every(({outsideExpectedRegions}) => outsideExpectedRegions === 0),
+     'Narrow paint must match outside the responsive login and corrected short version');
  }
  const frames=Object.values(comparisons).flatMap(Object.values);
  await writeFile(join(out,'result.json'),JSON.stringify({
    success:true,
    exactParity:frames.every(frame=>frame.differingPixels===0),
-   mobileAcceptance:selfControl||loginState==='account'?'exact-viewport':'readable-stacked-login-with-exact-shell',
+   mobileAcceptance:selfControl||loginState==='account'?'exact-viewport':'readable-stacked-login-and-complete-version-with-exact-surrounding-paint',
    browser:browser.version(), scene, nativeErrorInput, launchArgs:[],
    diagnosticOnly:process.env.GITHUB_ACTIONS!=='true', nativeLinuxMeasurement:process.env.GITHUB_ACTIONS==='true',
    candidate:{head:process.env.GITHUB_SHA,sourceHashes,dirty,

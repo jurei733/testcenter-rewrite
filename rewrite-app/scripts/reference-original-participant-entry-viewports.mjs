@@ -10,6 +10,36 @@ import {originalBrowserSource, verifyOriginalBuild} from './original-browser-ref
 import {raceWithSmokeDeadline} from './smoke-deadline.mjs';
 import {captureStableViewport} from './stable-viewport-capture.mjs';
 import {compareScreenshots} from './exact-rgba-comparison.mjs';
+import {narrowLoginPaintRegions,readLoginFooterVersion} from './native-login-footer-paint.mjs';
+
+const readNarrowEntryLayout = page => page.evaluate(() => {
+  const header = document.querySelector('[data-cy="header"], tc-header mat-toolbar').getBoundingClientRect();
+  const footer = document.querySelector('footer').getBoundingClientRect();
+  const welcome = document.querySelector('.welcome-section');
+  const form = document.querySelector('.login-section form').getBoundingClientRect();
+  const input = document.querySelector('.login-section form input');
+  const field = input.getBoundingClientRect();
+  const hit = document.elementFromPoint(field.left + field.width / 2, field.top + field.height / 2);
+  const panel = welcome.getBoundingClientRect();
+  const paragraphs = [...welcome.querySelectorAll('p')];
+  const fragments = paragraphs.flatMap(paragraph => {
+    const text = document.createRange();
+    text.selectNodeContents(paragraph);
+    return [...text.getClientRects()];
+  });
+  const outlet = document.querySelector('.native-login-outlet');
+  return {
+    headerBottom: header.bottom, footerTop: footer.top,
+    formBeforeWelcome: form.bottom <= panel.top,
+    fieldTop: field.top, fieldWidth: field.width,
+    fieldVisible: field.left >= 0 && field.right <= innerWidth && field.top >= header.bottom && field.bottom <= footer.top,
+    fieldHit: hit?.closest('mat-form-field') === input.closest('mat-form-field'),
+    welcomeText: paragraphs.map(paragraph => paragraph.textContent.trim()),
+    textFragments: fragments.length,
+    clippedFragments: fragments.filter(rect => rect.left < panel.left - .5 || rect.right > panel.right + .5).length,
+    horizontalOverflow: document.documentElement.scrollWidth > innerWidth || !!outlet && outlet.scrollWidth > outlet.clientWidth
+  };
+});
 
 // Complete native viewports. Source is unchanged, with owned UI DTOs; the
 // candidate uses its real protected API. This is no Source backend auth proof.
@@ -43,7 +73,7 @@ const apiServer = spawn(process.execPath,['--input-type=module','-e',
     FIRST_SLICE_OPERATOR_AUTH_REQUIRED:'true',FIRST_SLICE_PROOF_OF_WORK_SCOPES:''}
 });
 const apiClosed = new Promise(done=>apiServer.once('close',done));
-const comparisons = {}, referenceReproducibility = {}, diagnostics = [], faultControls = [], errors = [], unknown = [], sourceWrites = [], candidateWrites = [];
+const comparisons = {}, referenceReproducibility = {}, narrowLayout = {}, diagnostics = [], faultControls = [], errors = [], unknown = [], sourceWrites = [], candidateWrites = [];
 let browser;
 try {
   const port = await raceWithSmokeDeadline(new Promise((done,reject)=>{
@@ -86,11 +116,12 @@ try {
           await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(body)});
         });
         else page.on('request',request=>{
-          if(request.method()==='POST'&&new URL(request.url()).pathname==='/api/v1/participant/auth/sign-in')
+          if(request.method()==='PUT'&&new URL(request.url()).pathname==='/session/login')
             candidateWrites.push({key,path:new URL(request.url()).pathname,body:request.postDataJSON()});
         });
-        await page.goto(source?sourceBase+'/#/r/login':base+'/app/participant?ui=original&tenantKey=demo-tenant&workspaceKey=demo-workspace',{waitUntil:'networkidle'});
-        const name = page.locator(source?'input[formcontrolname=name]':'#originalLoginName');
+        await page.goto(source?sourceBase+'/#/r/login':base+'/app/native-start/login',{waitUntil:'networkidle'});
+        const login = source ? page : page.locator('app-native-participant-entry');
+        const name = login.locator(source ? 'input[formcontrolname=name]' : 'input[name=name]');
         await name.waitFor();
         assert.equal(await name.inputValue(),'');
         assert.equal(await page.getByRole('button',{name:'Weiter',exact:true}).isDisabled(),true);
@@ -128,14 +159,26 @@ try {
           }));
           diagnostics.push({key,phase,kind,geometry:result.geometry,controls,paint:result.paintDiagnostics});
           const id=key+'-'+phase;
+          if(screen!=='desktop' && kind!=='source-repeat') {
+            narrowLayout[id] ??= {};
+            narrowLayout[id][kind] = {...await readNarrowEntryLayout(page), footerVersion:await readLoginFooterVersion(page)};
+          }
           if(kind==='source') captures[phase]=result.bytes;
-          else if(kind==='rewrite') comparisons[id]=await compareScreenshots(page,captures[phase],result.bytes);
+          else if(kind==='rewrite') {
+            const layout = narrowLayout[id];
+            const regions = layout ? narrowLoginPaintRegions(layout.source,layout.rewrite,width) : undefined;
+            comparisons[id]=await compareScreenshots(page,captures[phase],result.bytes,regions);
+          }
           else referenceReproducibility[id]=await compareScreenshots(page,captures[phase],result.bytes);
         };
         await capture('initial');
-        if(kind==='rewrite' && screen==='desktop') {
+        if(kind==='rewrite' && (screen==='desktop' || screen==='mobile')) {
           const initial=await readFile(join(artifacts,key+'-initial-rewrite.png'));
-          for(const [fault,selector,css] of [
+          const layout = narrowLayout[key+'-initial'];
+          const regions = layout ? narrowLoginPaintRegions(layout.source,layout.rewrite,width) : undefined;
+          for(const [fault,selector,css] of layout ? [
+            ['footer-link','#applicationPrivacyNoticeLink','transform:translateX(1px)!important']
+          ] : [
             ['footer','#originalApplicationFooter','transform:translateY(-1px)!important'],
             ['welcome','.welcome-section','background:#ffd0ab!important'],
             ['submit','.login-submit','transform:translateX(1px)!important']
@@ -145,8 +188,9 @@ try {
             let mutated;
             try {
               const result=await captureStableViewport(page,measure,join(artifacts,key+'-fault-'+fault+'.png'));
-              mutated=await compareScreenshots(page,initial,result.bytes);
+              mutated=await compareScreenshots(page,initial,result.bytes,regions);
               assert.ok(mutated.differingPixels>0,'A real '+fault+' paint defect must fail the complete viewport comparison.');
+              if(regions) assert.ok(mutated.outsideExpectedRegions>0,'A footer link shift must fail outside the login and version text regions.');
             } finally {await style.evaluate(element=>element.remove());}
             const restored=await captureStableViewport(page,measure,join(artifacts,key+'-restored-'+fault+'.png'));
             const recovery=await compareScreenshots(page,initial,restored.bytes);
@@ -158,21 +202,29 @@ try {
         assert.equal(await page.evaluate(()=>document.activeElement.closest('a')?.getAttribute('aria-label')),
           'Gehe zur Startseite');
         await capture('logo-focus');
-        await page.keyboard.press('Tab');await page.keyboard.press('Tab');
+        await page.keyboard.press('Tab');
+        // The narrow native layout places the input before the welcome section.
+        if (source || width >= 900) await page.keyboard.press('Tab');
         assert.equal(await name.evaluate(element=>element===document.activeElement),true);
         await page.locator('.mat-mdc-tooltip-surface').waitFor({state:'detached'});
         await capture('name-focus');
         const missing='owned-missing-'+key.toLowerCase();
-        const password=page.locator(source?'input[formcontrolname=pw]':'#originalLoginPassword');
-        const submitName=async()=>{
+        const passwordSelector = source ? 'input[formcontrolname=pw]' : 'input[name=password]';
+        const password = login.locator(passwordSelector);
+        const submitName=async({keyboard=false}={})=>{
           const previous=await name.evaluateHandle(element=>element.closest('form'));
-          await name.fill(missing);await page.getByRole('button',{name:'Weiter',exact:true}).click();
+          const next = page.getByRole('button',{name:'Weiter',exact:true});
+          await name.fill(missing);
+          if(keyboard) {
+            await next.click({trial:true});
+            await name.press('Enter');
+          } else await next.click();
           await password.waitFor();
           assert.equal(await previous.evaluate(element=>element.isConnected),false,
             'Name and password steps must use independent native forms, as the Original does.');
           await previous.dispose();
         };
-        await submitName();await capture('password');
+        await submitName({keyboard:kind==='rewrite' && screen!=='desktop'});await capture('password');
         await capture('password-submit-hover',{hover:'form > button'});
         await password.evaluate(input=>input.dispatchEvent(new KeyboardEvent('keyup',{key:'A',modifierCapsLock:true,bubbles:true})));
         await page.getByText('Feststelltaste ist aktiviert!',{exact:true}).waitFor();
@@ -181,7 +233,7 @@ try {
         await page.getByText('Feststelltaste ist aktiviert!',{exact:true}).waitFor({state:'detached'});
         await page.locator('mat-form-field button').click();
         await page.waitForFunction(selector=>document.querySelector(selector)?.getAttribute('type')==='text',
-          source?'input[formcontrolname=pw]':'#originalLoginPassword');
+          passwordSelector);
         await capture('visibility');
         await capture('visibility-hover',{hover:'mat-form-field button'});
         const previousPasswordForm=await password.evaluateHandle(element=>element.closest('form'));
@@ -199,22 +251,42 @@ try {
     }
   }
   assert.equal(Object.keys(comparisons).length,120);assert.equal(Object.keys(referenceReproducibility).length,120);
-  assert.equal(faultControls.length,9);
+  assert.equal(faultControls.length,12);
   assert.deepEqual(errors,[]);assert.deepEqual(unknown,[]);
   assert.equal(sourceWrites.length,72);assert.equal(candidateWrites.length,36);
   for(const key of new Set(candidateWrites.map(entry=>entry.key))) {
     const loginKey='owned-missing-'+key.toLowerCase();
-    assert.deepEqual(candidateWrites.filter(entry=>entry.key===key).map(entry=>({loginKey:entry.body.loginKey,password:entry.body.password??''})),
-      [{loginKey,password:''},{loginKey,password:''},{loginKey,password:'owned-invalid-password'}]);
-    for(const kind of ['source','source-repeat']) assert.deepEqual(sourceWrites.filter(entry=>entry.key===key&&entry.kind===kind).map(entry=>entry.body),
-      [{name:loginKey,password:''},{name:loginKey,password:''},{name:loginKey,password:'owned-invalid-password'}]);
+    const expected = [{name:loginKey,password:''},{name:loginKey,password:''},{name:loginKey,password:'owned-invalid-password'}];
+    assert.deepEqual(candidateWrites.filter(entry=>entry.key===key).map(entry=>entry.body), expected);
+    for(const kind of ['source','source-repeat']) assert.deepEqual(sourceWrites.filter(entry=>entry.key===key&&entry.kind===kind).map(entry=>entry.body), expected);
   }
   assert.deepEqual(Object.entries(referenceReproducibility).filter(([,value])=>value.differingPixels),[],'Source must reproduce each complete entry viewport.');
-  assert.deepEqual(Object.entries(comparisons).filter(([,value])=>value.differingPixels),[],'Every complete entry viewport must match Source.');
+  assert.equal(Object.keys(narrowLayout).length,90);
+  const unexpectedPaint = [];
+  for(const [id,pixels] of Object.entries(comparisons)) {
+    const layout = narrowLayout[id];
+    if(!layout) {
+      if(pixels.differingPixels) unexpectedPaint.push({id, reason:'desktop', pixels});
+      continue;
+    }
+    const {source,rewrite} = layout;
+    assert.deepEqual(rewrite.welcomeText,source.welcomeText,`${id}: the welcome text must remain intact.`);
+    assert.ok(rewrite.textFragments>0 && rewrite.clippedFragments===0 && source.clippedFragments>0 && !rewrite.horizontalOverflow,
+      `${id}: narrow welcome text must fit without clipping or horizontal scrolling.`);
+    assert.ok(rewrite.formBeforeWelcome && rewrite.fieldVisible && rewrite.fieldHit &&
+      rewrite.fieldWidth>=source.fieldWidth && rewrite.fieldTop<=source.fieldTop,
+      `${id}: the first credential field must remain reachable ahead of the welcome panel.`);
+    assert.ok(rewrite.footerVersion.visible,`${id}: the entire version label must fit in the footer.`);
+    if(rewrite.headerBottom!==source.headerBottom || rewrite.footerTop!==source.footerTop ||
+      pixels.outsideExpectedRegions!==0) {
+      unexpectedPaint.push({id, reason:'narrow header or footer', pixels});
+    }
+  }
+  assert.deepEqual(unexpectedPaint,[], 'Desktop and narrow paint outside the responsive login and corrected short version must match Original exactly.');
 } finally {
   await writeFile(join(artifacts,'entry-viewports.json'),JSON.stringify({source:originalBrowserSource,manifest,
-    scope:'Unchanged Source frontend with owned UI DTOs; real protected candidate API. No Source backend authentication proof.',
-    comparisons,referenceReproducibility,diagnostics,faultControls,errors,unknown,sourceWrites,candidateWrites},null,2));
+    scope:'Unchanged Source frontend with owned UI DTOs; native candidate entry and real native session API. No Source backend authentication proof.',
+    comparisons,referenceReproducibility,narrowLayout,diagnostics,faultControls,errors,unknown,sourceWrites,candidateWrites},null,2));
   await browser?.close();apiServer.kill('SIGTERM');
   await raceWithSmokeDeadline(apiClosed,10_000,()=>{apiServer.kill('SIGKILL');throw Error('Owned API shutdown timed out.');});
   await rm(scratch,{recursive:true,force:true});

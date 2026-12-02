@@ -342,7 +342,7 @@ try {
 
         const cache = await page.evaluate(async path => {
           const response = await fetch(path);
-          const shell = await caches.open('testcenter-rewrite-app-shell-v3');
+          const shell = await caches.open('testcenter-rewrite-app-shell-v4');
           let protectedPutRejected = false;
           try { await shell.put(path, response); } catch (error) { protectedPutRejected = error instanceof TypeError; }
           const items = await shell.keys();
@@ -354,7 +354,7 @@ try {
         }, checkPath + '/u');
         assert.deepEqual(cache, {protectedPutRejected: true, unitIsCached: false, shellPolicy: defaultPolicy});
         await page.evaluate(async policy => {
-          const legacyCache = await caches.open('testcenter-rewrite-app-shell-v2');
+          const legacyCache = await caches.open('testcenter-rewrite-app-shell-v3');
           await legacyCache.put('/app/', new Response('<!doctype html><title>Synthetic legacy shell</title>', {
             headers: {'content-type': 'text/html', 'permissions-policy': policy}
           }));

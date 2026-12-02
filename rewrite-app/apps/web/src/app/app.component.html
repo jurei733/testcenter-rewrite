@@ -1,37 +1,24 @@
-<div
-  class="page"
+<div class="page"
   [class.is-busy]="app.activeRequestLabel() !== null"
-  [class.is-native-monitor-page]="isNativeMonitorView"
   [class.original-operator-starter-page]="isOriginalOperatorStarter"
-  [class.is-participant-page]="isParticipantView || isOriginalAdminLogin"
->
+  [class.is-participant-page]="isOriginalAdminLogin">
   <span hidden>{{ app.renderVersion() }}</span>
   @defer (when confirmation.dialog() !== null) {
-    <app-confirmation-dialog></app-confirmation-dialog>
+    <app-confirmation-dialog />
   }
   @defer (when bugReports.isOpen()) {
-    <app-bug-report-dialog></app-bug-report-dialog>
+    <app-bug-report-dialog />
   }
   @if (applicationSettings.activeWarningText(); as warningText) {
-    <section
-      id="globalApplicationWarning"
-      class="application-warning-banner"
-      role="alert"
-      aria-live="assertive"
-    >
-      <strong>Service notice</strong>
+    <section id="globalApplicationWarning" class="application-warning-banner" role="alert" aria-live="assertive">
+      <strong>Hinweis</strong>
       <span>{{ warningText }}</span>
     </section>
   }
   @if (isOffline()) {
-    <section
-      id="appOfflineShellNotice"
-      class="offline-shell-banner"
-      role="status"
-      aria-live="polite"
-    >
-      <strong>Offline mode</strong>
-      <span>The application shell is available, but signing in, loading test content, and saving require a connection.</span>
+    <section id="appOfflineShellNotice" class="offline-shell-banner" role="status" aria-live="polite">
+      <strong>Keine Verbindung</strong>
+      <span>Für die Anmeldung, das Laden von Aufgaben und das Speichern ist eine Verbindung erforderlich.</span>
     </section>
   }
   @if (requiresOriginalWorkspacePasswordFlow && isOriginalOperatorStarter) {
@@ -47,341 +34,29 @@
         </article>
       </section>
     }
-  } @else if (!requiresOriginalWorkspacePasswordFlow && (app.requiresAdminPasswordChange || ownAdminPasswordDialogOpen)) {
-    @defer (when true) {
-      <app-admin-password-dialogs [host]="this" />
-    } @placeholder {
-      <section class="required-password-backdrop" role="dialog" aria-modal="true" aria-label="Password change">
-        <article class="required-password-card"><p>Loading password form…</p></article>
-      </section>
-    } @error {
-      <section class="required-password-backdrop" role="alertdialog" aria-modal="true" aria-label="Password form unavailable">
-        <article class="required-password-card"><p>The password form could not be loaded. Please try again.</p>
-          <button type="button" (click)="app.requiresAdminPasswordChange ? signOutRequiredAdmin() : closeOwnAdminPasswordDialog()">Close</button>
-        </article>
-      </section>
-    }
   }
-  <ng-template #participantLogo let-standalone="standalone">
-    @defer (when interfaceMode.mode() === 'original') {
-      @if (interfaceMode.mode() === 'original') {
-        <app-original-application-logo />
+  @if (isOriginalAdminLogin) {
+    <header id="participantApplicationHeader" class="participant-topbar original-participant-topbar">
+      <div class="application-brand">
+        @defer (when true) { <app-original-application-logo /> }
+        <div><h1>Anmelden</h1></div>
+      </div>
+    </header>
+  }
+  <main class="home-stage" [class.participant-stage]="isOriginalAdminLogin">
+    @defer (when isOriginalOperatorStarter || isOriginalWorkspaceFiles) {
+      @if (isOriginalOperatorStarter || isOriginalWorkspaceFiles) {
+        <app-original-workspace-operator-header
+          [headerId]="isOriginalOperatorStarter ? 'originalOperatorStarterHeader' : 'originalWorkspaceFileHeader'"
+          [title]="isOriginalOperatorStarter ? 'Übersicht' : originalWorkspaceHeader.title()" />
       }
-    } @error {
-      <ng-container [ngTemplateOutlet]="rewriteParticipantLogo" />
     }
-    @if (interfaceMode.mode() === 'rewrite') {
-      <ng-container [ngTemplateOutlet]="rewriteParticipantLogo" />
+    @if (ownAdminPasswordError && isOriginalOperatorStarter) {
+      <p class="password-change-error" role="alert">{{ ownAdminPasswordError }}</p>
     }
-    <ng-template #rewriteParticipantLogo>
-      <button [id]="standalone ? 'participantStandaloneLogo' : 'participantApplicationLogoButton'"
-        [class]="standalone ? 'participant-standalone-logo' : 'application-logo-button'"
-        type="button" aria-label="Return to test selection" (click)="leaveParticipantSession()">
-        <img id="applicationLogo" class="application-logo"
-          [src]="applicationSettings.assetUrl('logo', applicationSettings.settings().mainLogo)"
-          [alt]="applicationSettings.settings().appTitle + ' logo'" />
-      </button>
-    </ng-template>
-  </ng-template>
-  <ng-template #entryHeader>
-    @if (!isParticipantHeaderHidden) {
-      <header
-        id="participantApplicationHeader"
-        class="participant-topbar"
-        [class.original-participant-topbar]="interfaceMode.mode() === 'original'"
-      >
-        @defer (when interfaceMode.mode() === 'original' && activeRouteView === 'participant' && !!app.runtime.participantSessionId && !app.runtime.testRunId) {
-          @if (interfaceMode.mode() === 'original' && activeRouteView === 'participant' && !!app.runtime.participantSessionId && !app.runtime.testRunId) {
-            <app-original-participant-account />
-          }
-        }
-        <div class="application-brand">
-          <ng-container [ngTemplateOutlet]="participantLogo" [ngTemplateOutletContext]="{standalone: false}" />
-          <div>
-            <span class="eyebrow">{{ applicationSettings.settings().appTitle }}</span>
-            @if (participantPageTitle) {
-              <h1>{{ participantPageTitle }}</h1>
-            }
-          </div>
-        </div>
-        @if (interfaceMode.mode() === 'rewrite') {
-          <span id="readinessBadge">{{ app.ops.readinessBadge }}</span>
-        }
-      </header>
-    } @else {
-      <ng-container [ngTemplateOutlet]="participantLogo" [ngTemplateOutletContext]="{standalone: true}" />
-    }
-  </ng-template>
-  @if (isParticipantView) {
-    <ng-container [ngTemplateOutlet]="entryHeader"></ng-container>
-    @if (app.activeRequestLabel() || app.errorMessage()) {
-      <section
-        class="status-banner"
-        [class.is-error]="!!app.errorMessage()"
-      >
-        <strong>{{ app.errorMessage() ? "Last Error" : "Working" }}</strong>
-        @if (app.activeRequestLabel() && !app.errorMessage()) {
-          <span>
-            {{ app.activeRequestLabel() }} is in progress.
-          </span>
-        }
-        @if (app.errorMessage()) {
-          <span>{{ app.errorMessage() }}</span>
-        }
-        @if (app.errorMessage()) {
-          <button
-            class="ghost"
-            type="button"
-            data-open-bug-report
-            (click)="openErrorReport()"
-          >Fehlerbericht</button>
-        }
-      </section>
-    }
-    <main class="participant-stage">
-      <router-outlet></router-outlet>
-    </main>
-  } @else {
-    @if (isOriginalAdminLogin) {
-      <ng-container [ngTemplateOutlet]="entryHeader"></ng-container>
-    }
-    @if (!isOriginalAdminLogin && !isOriginalNativeOperator) {
-      <section class="hero" [class.is-home-hero]="isFocusedEntryView">
-        <div class="hero-panel">
-          <div class="application-brand operator-brand">
-            <img
-              id="applicationLogo"
-              class="application-logo"
-              [src]="applicationSettings.assetUrl('logo', applicationSettings.settings().mainLogo)"
-              [alt]="applicationSettings.settings().appTitle + ' logo'"
-            />
-            <span class="eyebrow">{{ applicationSettings.settings().appTitle }}</span>
-          </div>
-          <span class="eyebrow">{{ operatorHeroEyebrow }}</span>
-          <h1>{{ operatorHeroTitle }}</h1>
-          <p class="lead">{{ operatorHeroDetail }}</p>
-          @if (isHomeView && app.localDemoBootstrapEnabled && !app.isMonitorOnlySession) {
-            <section
-              id="localDemoStartupCard"
-              class="local-demo-startup"
-            >
-              <div>
-                <span class="eyebrow">Local Demo Startup</span>
-                <h2 id="localDemoStartupStatus">{{ app.localDemoStartupHeadline }}</h2>
-                <p>{{ app.localDemoScopeLabel }}</p>
-              </div>
-              <dl>
-                <div>
-                  <dt>Admin</dt>
-                  <dd id="localDemoAdminCredential">{{ app.localDemoAdminCredential }}</dd>
-                </div>
-                <div>
-                  <dt>Participant</dt>
-                  <dd id="localDemoParticipantCredential">{{ app.localDemoParticipantCredential }}</dd>
-                </div>
-                <div>
-                  <dt>Runtime</dt>
-                  <dd id="localDemoRuntimeDetail">{{ app.localDemoRuntimeDetail }}</dd>
-                </div>
-                <div>
-                  <dt>Build</dt>
-                  <dd id="localDemoBuildDetail">{{ app.localDemoBuildDetail }}</dd>
-                </div>
-              </dl>
-              <div class="actions hero-actions">
-                <a class="button-link primary" [href]="app.localDemoParticipantLink">Start Demo Participant</a>
-                <a
-                  class="button-link ghost"
-                  routerLink="/ops"
-                  [queryParams]="{ demoAdmin: 'sign-in' }"
-                >
-                  Sign In Demo Admin
-                </a>
-              </div>
-            </section>
-          }
-        </div>
-        @if (!isFocusedEntryView) {
-          <div class="hero-panel status-grid">
-            <div class="status-pill">
-              <strong>Storage</strong>
-              <span>{{ app.ops.storageKind }}</span>
-            </div>
-            <div class="status-pill">
-              <strong>Schema</strong>
-              <span>{{ app.ops.storageSchemaVersion }}</span>
-            </div>
-            <div class="status-pill">
-              <strong>Auth</strong>
-              <span id="authModeBadge">{{ app.ops.operatorAuthMode }}</span>
-            </div>
-            <div class="status-pill">
-              <strong>Port</strong>
-              <span id="runtimePortBadge">{{ app.ops.runtimePort }}</span>
-            </div>
-            <div class="status-pill">
-              <strong>Routes</strong>
-              <span id="routeCountBadge">{{ app.ops.routeCount }}</span>
-            </div>
-            <div class="status-pill">
-              <strong>Build</strong>
-              <span id="buildRefBadge">{{ app.ops.buildRef }}</span>
-            </div>
-            <div class="status-pill">
-              <strong>Shells</strong>
-              <span>{{ app.views.length }}</span>
-            </div>
-            <div class="status-pill">
-              <strong>View</strong>
-              <span id="activeViewBadge">{{ activeRouteView }}</span>
-            </div>
-            <div class="status-pill">
-              <strong>Readiness</strong>
-              <span id="readinessBadge">{{ app.ops.readinessBadge }}</span>
-            </div>
-            <div class="status-pill action-pill">
-              <strong>Raw Debug</strong>
-              <button
-                id="rawDebugToggle"
-                class="ghost"
-                type="button"
-                [attr.aria-pressed]="app.showRawDebug"
-                (click)="app.toggleRawDebug()"
-              >
-                {{ app.showRawDebug ? "Hide" : "Show" }}
-              </button>
-            </div>
-          </div>
-        }
-      </section>
-    }
-    @if (!isOriginalAdminLogin && !isOriginalNativeOperator && (app.activeRequestLabel() || app.errorMessage())) {
-      <section
-        class="status-banner"
-        [class.is-error]="!!app.errorMessage()"
-      >
-        <strong>{{ app.errorMessage() ? "Last Error" : "Working" }}</strong>
-        @if (app.activeRequestLabel() && !app.errorMessage()) {
-          <span>
-            {{ app.activeRequestLabel() }} is in progress.
-          </span>
-        }
-        @if (app.errorMessage()) {
-          <span>{{ app.errorMessage() }}</span>
-        }
-        @if (app.errorMessage()) {
-          <button
-            class="ghost"
-            type="button"
-            data-open-bug-report
-            (click)="openErrorReport()"
-          >Fehlerbericht</button>
-        }
-      </section>
-    }
-    @if (!isOriginalAdminLogin && !isOriginalNativeOperator) {
-      <nav class="view-nav" aria-label="Application Views">
-        @for (view of app.views; track view) {
-          <a
-            [routerLink]="view.link"
-            routerLinkActive="is-active"
-            class="nav-link"
-            [attr.data-view-nav]="view.id"
-          >
-            {{ view.label }}
-          </a>
-        }
-        @if (interfaceMode.mode() === 'original' && app.hasAdminSession) {
-          <a class="nav-link" routerLink="/operator-start" [queryParams]="{ui:'original'}"
-             data-cy="goto-original-operator-start">Arbeitsbereiche auswählen</a>
-        }
-        @if (app.hasAdminSession) {
-          <details
-            id="operatorAccountMenu"
-            class="operator-account-menu"
-          >
-            <summary
-              id="operatorAccountSummary"
-              class="nav-link"
-              aria-label="Open operator account information"
-            >Account · {{ app.operatorAccountUsername }}</summary>
-            @defer (when true) { <app-operator-account-panel /> }
-          </details>
-        }
-        @if (app.hasAdminSession) {
-          <button
-            id="ownAdminPasswordOpenButton"
-            class="nav-link account-security-link"
-            type="button"
-            [disabled]="app.activeRequestLabel() !== null"
-            (click)="openOwnAdminPasswordDialog()"
-          >Change password</button>
-        }
-        @if (app.hasAdminSession) {
-          <button
-            id="globalAdminSignOutButton"
-            class="nav-link"
-            type="button"
-            [disabled]="app.activeRequestLabel() !== null"
-            (click)="signOutAdmin()"
-          >Sign out</button>
-        }
-      </nav>
-    }
-    @if (isFocusedEntryView || isOriginalNativeOperator) {
-      <main class="home-stage" [class.participant-stage]="isOriginalAdminLogin">
-        @defer (when isOriginalOperatorStarter || isOriginalWorkspaceFiles) {
-          @if (isOriginalOperatorStarter || isOriginalWorkspaceFiles) {
-            <app-original-workspace-operator-header
-              [headerId]="isOriginalOperatorStarter ? 'originalOperatorStarterHeader' : 'originalWorkspaceFileHeader'"
-              [title]="isOriginalOperatorStarter ? 'Übersicht' : originalWorkspaceHeader.title()" />
-          }
-        }
-        <router-outlet></router-outlet>
-      </main>
-    } @else {
-      <section class="workspace app-layout">
-        <div class="stack">
-          @defer (when true) {
-            <app-live-context [sections]="app.liveContextSections"></app-live-context>
-          }
-          <router-outlet></router-outlet>
-        </div>
-        <div class="stack">
-          <article class="card result">
-            <header>
-              <span>{{ app.showRawDebug ? "Last Raw Response" : "Last Result" }}</span>
-              <span id="responseMeta">{{ app.responseMeta() }}</span>
-            </header>
-            @if (app.showRawDebug) {
-              <pre id="lastResponse">{{ app.lastResponse() }}</pre>
-            } @else {
-              <p class="response-preview" id="lastResponsePreview">{{ app.lastResponsePreview }}</p>
-            }
-          </article>
-          <article class="card view-grid">
-            @defer (when true) {
-              <app-summary-cards [cards]="app.feedback.summaryCards"></app-summary-cards>
-              <app-activity-feed [items]="app.feedback.activityFeed"></app-activity-feed>
-            }
-          </article>
-        </div>
-      </section>
-    }
-  }
-
-  @if (interfaceMode.mode() === 'original' && (isParticipantView || isOriginalAdminLogin || isOriginalNativeOperator)) {
-    @if (isOriginalAdminLogin || (activeRouteView === 'participant' && !app.runtime.participantSessionId)) {
-      @defer (when true) { <app-original-footer [noticePrefix]="isOriginalAdminLogin ? '/native-info' : ''" /> }
-    }
-  } @else {
-    <footer class="application-footer">
-      <span>{{ applicationSettings.settings().appTitle }}</span>
-      <nav aria-label="Public information">
-        <a id="applicationLegalNoticeLink" routerLink="/legal-notice">Legal notice</a>
-        <a id="applicationPrivacyNoticeLink" routerLink="/privacy">Privacy</a>
-        <a id="applicationAccessibilityNoticeLink" routerLink="/accessibility">Accessibility</a>
-      </nav>
-    </footer>
+    <router-outlet />
+  </main>
+  @if (isOriginalAdminLogin) {
+    @defer (when true) { <app-original-footer noticePrefix="/native-info" /> }
   }
 </div>

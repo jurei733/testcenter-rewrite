@@ -25,6 +25,7 @@ export function originalTestRouteLabel(method:string,pathname:string):string|nul
  if(originalResourceLogPath(pathname))return method+' /file/:groupToken/ws_:workspace/:resourcePath';
  let path=pathname;try{path=decodeURIComponent(pathname);}catch{}
  if(/^\/test\/[^/]+\/timer$/.test(path))return method+' /test/:testId/timer';
+ if(/^\/test\/[^/]+\/connection-lost$/.test(path))return method+' /test/:testId/connection-lost';
  if(/^\/test\/[^/]+\/unit\/[^/]+\/alias\/[^/]+$/.test(path))return method+' /test/:testId/unit/:unitName/alias/:alias';
  const unitWrite=/^\/test\/[^/]+\/unit\/[^/]+\/(state|response|log)$/.exec(path);if(unitWrite)return method+' /test/:testId/unit/:unitName/'+unitWrite[1];
  if(/^\/test\/[^/]+\/unit\/[^/]+$/.test(path))return method+' /test/:testId/unit/:unitName';
@@ -35,12 +36,13 @@ export async function handleOriginalTestHttp(input:{request:IncomingMessage;path
  let pathname:string;try{pathname=decodeURIComponent(input.pathname);}catch{if(!/^\/(?:test|file)(?:\/|$)/.test(input.pathname))return false;input.header('cache-control','private, no-store');input.send(400,'Invalid path.');return true;}
  const read=/^\/test\/([^/]+)$/.exec(pathname),state=/^\/test\/([^/]+)\/state$/.exec(pathname),log=/^\/test\/([^/]+)\/log$/.exec(pathname),lock=/^\/test\/([^/]+)\/lock$/.exec(pathname),file=/^\/file\/([^/]+)\/ws_([^/]+)\/(.*)$/.exec(pathname);
  const timer=/^\/test\/([^/]+)\/timer$/.exec(pathname);
+ const connectionLost=/^\/test\/([^/]+)\/connection-lost$/.exec(pathname);
  const commands=/^\/test\/([^/]+)\/commands$/.exec(pathname),executed=/^\/test\/([^/]+)\/command\/([^/]+)\/executed$/.exec(pathname),producer=pathname==='/monitor/command';
  const nativeCommand=Boolean(commands||executed||producer);
  const unitRead=/^\/test\/([^/]+)\/unit\/([^/]+)(?:\/alias\/([^/]+))?$/.exec(pathname),unitWrite=/^\/test\/([^/]+)\/unit\/([^/]+)\/(state|response|log)$/.exec(pathname);
  const nativeUnitState=unitWrite?.[3]==='state',nativeWriteErrors=Boolean(log||lock||nativeCommand||nativeUnitState);
- if(pathname!=='/test'&&!read&&!state&&!log&&!lock&&!file&&!unitRead&&!unitWrite&&!nativeCommand&&!timer)return false;
- input.header('cache-control','private, no-store');const method=file||read||unitRead||commands?'GET':state||lock||executed||timer||unitWrite?.[3]==='state'?'PATCH':'PUT';
+ if(pathname!=='/test'&&!read&&!state&&!log&&!lock&&!file&&!unitRead&&!unitWrite&&!nativeCommand&&!timer&&!connectionLost)return false;
+ input.header('cache-control','private, no-store');const method=connectionLost?'POST':file||read||unitRead||commands?'GET':state||lock||executed||timer||unitWrite?.[3]==='state'?'PATCH':'PUT';
  if(input.request.method!==method){input.header('allow',method);if(nativeWriteErrors)sendNativeTestError(input,405,'Method not allowed. Must be one of: '+method);else input.send(405,'Method not allowed');return true;}
  try{
   if(file){const groupToken=file[1]!,workspaceNumber=file[2]!,path=file[3]!;
@@ -50,6 +52,10 @@ export async function handleOriginalTestHttp(input:{request:IncomingMessage;path
    if(delivery.adapter)input.header('X-Testcenter-Resource-Adapter',delivery.adapter);
    input.header('cache-control','private');input.header('x-source','backend');input.binary(delivery.bytes,result.contentType);return true;}
   const token=input.request.headers.authtoken;if(typeof token!=='string'||!token)throw new FirstSliceError(401,'original_token_missing','Auth Header not sufficient: '+(nativeWriteErrors?(typeof token==='string'?'empty':'missing'):'missing or empty'));
+  if(connectionLost){
+   await input.services.originalCommand.pageConnectionLost({token,testNumber:connectionLost[1]!,pageId:input.request.headers['x-native-connection-page']});
+   input.raw(200,'','text/html; charset=UTF-8');return true;
+  }
   if(producer)await input.services.originalCommand.requireMonitor({token});else await input.services.originalTest.requirePerson({token});
   if(commands||executed)await input.services.originalCommand.requireOwner({token,testNumber:(commands??executed)![1]!});
   if(executed){const result=await input.services.originalCommand.acknowledge({token,testNumber:executed[1]!,commandNumber:executed[2]!,nativeStateProtocol:input.request.headers['x-native-state-protocol']});
@@ -59,8 +65,9 @@ export async function handleOriginalTestHttp(input:{request:IncomingMessage;path
   if(timer)await input.services.originalTest.requireOwner({token,testNumber:timer[1]!});
   if(unitRead){const result=await input.services.originalUnit.read({token,testNumber:unitRead[1]!,unitName:unitRead[2]!,nativeUnitProtocol:input.request.headers['x-native-unit-protocol'],...(unitRead[3]===undefined?{}:{alias:unitRead[3]})});input.raw(200,formatOriginalUnitReadJson(result),'application/json');return true;}
   if(read){const testNumber=read[1]!;
-   const result=await input.services.originalTest.read({token,testNumber,nativeStateProtocol:input.request.headers['x-native-state-protocol']});
+   const result=await input.services.originalTest.read({token,testNumber,nativeStateProtocol:input.request.headers['x-native-state-protocol'],nativeConnectionPage:input.request.headers['x-native-connection-page']});
    if(result.nativeStateBase)input.header('X-Native-State-Base',JSON.stringify(result.nativeStateBase));
+   if(result.nativeConnectionPage)input.header('X-Native-Connection-Page',result.nativeConnectionPage);
    if(result.nativeResumePending)input.header('X-Native-Resume-Pending','1');
    if(result.nativeGotoPending)input.header('X-Native-Goto-Pending',encodeURIComponent(JSON.stringify(result.nativeGotoPending)));
    input.raw(200,formatOriginalTestReadJson(result),'application/json');return true;}

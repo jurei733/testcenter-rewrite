@@ -24,13 +24,32 @@ export class NativeMonitorSessionService {
  private restoreRejection?:OriginalStarterSessionRejection;
  private readonly finishTargets=new Map<string,string[]>();
  private loginController:AbortController|null=null;
+ private restoringToken:string|null=null;
  private accessController=new AbortController();
+ private readonly unprotectedPersonOnHttp=signal(false);
+ readonly insecureContextMessage='Die Anmeldung ist nur über eine verschlüsselte Verbindung (HTTPS) möglich. Bitte wenden Sie sich an den Betreiber dieses Servers.';
+ get passwordTransportUnavailable():boolean{return globalThis.isSecureContext!==true;}
+ get personTransportUnavailable():boolean{return this.passwordTransportUnavailable&&!this.unprotectedPersonOnHttp();}
  get accessSignal():AbortSignal{return this.accessController.signal;}
  private renewAccessScope(){this.accessController.abort();this.accessController=new AbortController();}
  readonly problem=signal('');
- constructor(){try{const token=localStorage.getItem(key);if(token)void this.restore(token,localStorage.getItem(purposeKey)==='participant'?'participant':'monitor');}catch{}}
+ constructor(){
+  if(this.passwordTransportUnavailable)void this.loadPublicTransportPolicy();
+  try{const token=localStorage.getItem(key);if(token)void this.restore(token,localStorage.getItem(purposeKey)==='participant'?'participant':'monitor');}catch{}
+ }
+ private async loadPublicTransportPolicy(){
+  try{
+   const response=await fetch('/system/config',{credentials:'omit',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(20000)});
+   if(!response.ok)return;
+   const config:unknown=await response.json();
+   const scopes=config&&typeof config==='object'&&'bruteForceProtection' in config?config.bruteForceProtection:null;
+   if(Array.isArray(scopes)&&scopes.every(scope=>scope==='admin'||scope==='login'||scope==='person')){
+    this.unprotectedPersonOnHttp.set(!scopes.includes('person'));
+   }
+  }catch{ /* Unavailable config leaves the protected transport closed. */ }
+ }
  private async restore(token:string,purpose:NativeSessionPurpose){
-  const revision=this.revision;this.restoring.set(true);
+  const revision=this.revision;this.restoringToken=token;this.restoring.set(true);
   try{const access=await this.json<OriginalAccessSet>('GET','/session',undefined,token);if(revision===this.revision)this.set(access,purpose);}
   catch(error){
    if(revision!==this.revision)return;
@@ -39,7 +58,7 @@ export class NativeMonitorSessionService {
     this.restoreRejection=new OriginalStarterSessionRejection(error.response?.errorId??null);
    }
   }
-  finally{if(revision===this.revision)this.restoring.set(false);}
+  finally{if(revision===this.revision){this.restoringToken=null;this.restoring.set(false);}}
  }
  takeRestoreRejection():OriginalStarterSessionRejection|undefined{
   const rejection=this.restoreRejection;
@@ -60,15 +79,17 @@ export class NativeMonitorSessionService {
  }
  private async authenticate(request:CredentialRequest,purpose:NativeSessionPurpose,owner?:AbortSignal):Promise<OriginalAccessSet>{
   owner?.throwIfAborted();
+  if(request.kind==='person'?this.personTransportUnavailable:request.password&&this.passwordTransportUnavailable){
+   throw new Error(this.insecureContextMessage);
+  }
   try{sessionStorage.removeItem(systemCheckDraftStorageKey);}catch{}
   this.loginController?.abort();
   const attempt=new AbortController();this.loginController=attempt;
-  this.renewAccessScope();const revision=++this.revision;this.restoring.set(false);this.busy.set(true);this.problem.set('');
+  this.renewAccessScope();const revision=++this.revision;this.restoringToken=null;this.restoring.set(false);this.busy.set(true);this.problem.set('');
   const cancel=()=>{attempt.abort();if(revision===this.revision){this.revision++;this.busy.set(false);}};
   owner?.addEventListener('abort',cancel,{once:true});
   const current=()=>{attempt.signal.throwIfAborted();if(revision!==this.revision)throw new Error('Die Anmeldung wurde abgebrochen.');};
   try{
-   if(request.kind==='login'&&request.password&&!globalThis.isSecureContext)throw new Error('Die Anmeldung ist nur über eine verschlüsselte Verbindung (HTTPS) möglich.');
    const token=request.kind==='person'?request.token:'';
    // A credential write may commit before cancellation. Keep reading its finite
    // response so a retired owner can revoke the orphan credential it created.
@@ -78,6 +99,7 @@ export class NativeMonitorSessionService {
    catch(error){
     current();
     if(!(error instanceof NativeMonitorHttpError)||error.status!==400||!error.message.includes('Brute Force protection active'))throw error;
+    if(this.passwordTransportUnavailable)throw new Error(this.insecureContextMessage);
     const challenge=await credentialJson<OriginalWorkChallenge&{maxnumber?:number}>('POST',request.kind==='login'?'/session/challenge':'/session/person/challenge',request.kind==='login'?{loginType:'login',name:request.name,password:request.password??''}:{code:request.code});
     current();const {solveChallengeWorkers}=await import('altcha-lib');current();
     const workers:Worker[]=[];let abortWork:()=>void=()=>{},failWork:(error:Error)=>void=()=>{},workTimer:ReturnType<typeof setTimeout>|undefined;
@@ -110,7 +132,11 @@ export class NativeMonitorSessionService {
   // Any changed field still takes the normal grant replacement/retirement path.
   if(revision===this.revision&&scope===this.accessSignal&&this.access()===previous&&JSON.stringify(access)!==JSON.stringify(previous))this.set(access,purpose,true);
  }
- async logout(){const token=this.access()?.token;this.clear();if(token)await this.text('DELETE','/session',undefined,token);}
+ async logout(){
+  const token=this.access()?.token;
+  this.clear(token??this.restoringToken);
+  if(token)await this.text('DELETE','/session',undefined,token);
+ }
  pendingFinishTargets(group:string):string[]{return this.access()?[...(this.finishTargets.get(group)??[])]:[];}
  rememberFinishTargets(group:string,ids:string[]){
   const token=this.access()?.token;if(!token)return;
@@ -135,7 +161,11 @@ export class NativeMonitorSessionService {
   if(!sameParticipant)this.renewAccessScope();this.purpose.set(purpose);this.access.set(access);try{if(purpose==='participant')localStorage.setItem(purposeKey,purpose);else localStorage.removeItem(purposeKey);localStorage.setItem(key,access.token);}catch{}
   for(const group of this.finishTargets.keys())if(!access.claims.testGroupMonitor?.some(claim=>claim.id===group))this.rememberFinishTargets(group,[]);
  }
- clear(){this.restoreRejection=undefined;this.finishTargets.clear();try{sessionStorage.removeItem(finishKey);sessionStorage.removeItem(systemCheckDraftStorageKey);}catch{}this.loginController?.abort();this.loginController=null;this.renewAccessScope();this.revision++;this.restoring.set(false);this.busy.set(false);this.access.set(null);this.purpose.set('monitor');try{localStorage.removeItem(key);localStorage.removeItem(purposeKey);}catch{}}
+ clear(expectedStoredToken?:string|null){this.restoringToken=null;this.restoreRejection=undefined;this.finishTargets.clear();try{sessionStorage.removeItem(finishKey);sessionStorage.removeItem(systemCheckDraftStorageKey);}catch{}this.loginController?.abort();this.loginController=null;this.renewAccessScope();this.revision++;this.restoring.set(false);this.busy.set(false);this.access.set(null);this.purpose.set('monitor');try{
+  if(expectedStoredToken===undefined||localStorage.getItem(key)===expectedStoredToken){
+   localStorage.removeItem(key);localStorage.removeItem(purposeKey);
+  }
+ }catch{}}
  async exportReviews(owner:AbortSignal):Promise<string>{
   owner.throwIfAborted();
   const access=this.access(),scope=this.accessSignal;

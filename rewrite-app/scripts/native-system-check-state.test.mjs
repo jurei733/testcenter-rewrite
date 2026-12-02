@@ -174,12 +174,14 @@ test('native directory keeps exact int64 identity, ordered duplicates and arbitr
 const rootCore=await import('@angular/core');
 const rootSource=await readFile(new URL('../apps/web/src/app/bootstrap-root.component.ts',import.meta.url),'utf8');
 const rootCode=ts.transpileModule(rootSource,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,experimentalDecorators:true}}).outputText;
-function rootFixture(t){
+function rootFixture(t,pathname='/app/r/check-starter',online=true){
  const previousWindow=globalThis.window,previousNavigator=Object.getOwnPropertyDescriptor(globalThis,'navigator');
- globalThis.window=new EventTarget();Object.defineProperty(globalThis,'navigator',{configurable:true,value:{onLine:true}});
- const effects=[],opens=[],closed=[],fallback=deferred();let problem=null,presenter;
- const bindings={settings:{loaded:()=>true},mode:{mode:()=> 'original'},errors:{presenter:()=>presenter},installation:{problem:()=>problem},router:{url:'/r/check-starter',events:{pipe:()=>({subscribe(){}})}},injector:{}};
- const exports={};new Function('exports','require',rootCode)(exports,spec=>{
+ globalThis.window=new EventTarget();Object.defineProperty(globalThis,'navigator',{configurable:true,value:{onLine:online}});
+ const effects=[],opens=[],closed=[],fallback=deferred();let problem=null,presenter,refreshes=0;
+ const bindings={settings:{loaded:()=>true},mode:{mode:()=> 'original'},errors:{presenter:()=>presenter},
+  installation:{problem:()=>problem,refresh:async()=>{refreshes++;return false;}},
+  router:{url:pathname.slice('/app'.length),events:{pipe:()=>({subscribe(){}})}},injector:{}};
+ const exports={};new Function('exports','require','location',rootCode)(exports,spec=>{
   if(spec==='@angular/core')return {...rootCore,Component:()=>value=>value,Injector:'injector',inject:key=>bindings[key],effect:callback=>{effects.push(callback);callback();}};
   if(spec==='@angular/router')return {Router:'router',RouterOutlet:class{},NavigationEnd:class{}};
   if(spec==='@angular/core/rxjs-interop')return {takeUntilDestroyed:()=>{}};
@@ -189,11 +191,15 @@ function rootFixture(t){
   if(spec.endsWith('native-error-presenter.service'))return {NativeErrorPresenterService:'errors'};
   if(spec.endsWith('native-system-check-installation-error'))return fallback.promise;
   throw Error('Unexpected Root dependency '+spec);
- });
+ },{pathname});
  const component=new exports.BootstrapRootComponent();
  const open=(_injector,error,owner)=>{opens.push({error,owner});return()=>closed.push(error);};
  t.after(()=>{component.ngOnDestroy();if(previousWindow===undefined)delete globalThis.window;else globalThis.window=previousWindow;if(previousNavigator)Object.defineProperty(globalThis,'navigator',previousNavigator);else delete globalThis.navigator;});
- return {component,opens,closed,open,fallback,problem(value){problem=value;effects[0]();},register(value=open){presenter=value;effects[0]();},navigate(){window.dispatchEvent(new Event('popstate'));}};
+ return {component,opens,closed,open,fallback,problem(value){problem=value;effects[0]();},register(value=open){presenter=value;effects[0]();},
+  navigate(){window.dispatchEvent(new Event('popstate'));},
+  goOnline(){navigator.onLine=true;window.dispatchEvent(new Event('online'));effects[0]();},
+  goOffline(){navigator.onLine=false;window.dispatchEvent(new Event('offline'));effects[0]();},
+  get refreshes(){return refreshes;}};
 }
 const settleRoot=()=>new Promise(done=>setImmediate(done));
 test('a routed presenter arriving after the early fallback must not reopen the same visible failure',async t=>{
@@ -214,6 +220,25 @@ test('a destroyed document cannot display a pending fallback or a subsequently r
 test('a genuinely new mode failure replaces the old dialog once under the same document owner',t=>{
  const f=rootFixture(t),first=Error('first failure'),second=Error('second failure');f.register();f.problem(first);f.problem(second);
  assert.equal(f.opens.length,2);assert.deepEqual(f.closed,[first]);assert.equal(f.opens[0].owner,f.opens[1].owner);assert.equal(f.opens[1].error,second);
+});
+test('an offline participant entry defers the mode error and refreshes it when it reconnects',t=>{
+ const f=rootFixture(t,'/app/native-start/login',false);
+ f.register();f.problem(new TypeError('Network unavailable'));
+ assert.equal(f.opens.length,0);
+ f.goOnline();assert.equal(f.refreshes,1);assert.equal(f.opens.length,0);
+ const fresh=Error('New public mode failure');f.problem(fresh);
+ assert.equal(f.opens[0].error,fresh);
+});
+test('the offline Systemcheck entry retains its own network-error dialog',t=>{
+ const f=rootFixture(t,'/app/r/check-starter',false),failure=new TypeError('Network unavailable');
+ f.register();f.problem(failure);
+ assert.equal(f.opens[0].error,failure);
+});
+test('switching an open participant entry offline closes its existing redundant dialog',t=>{
+ const f=rootFixture(t,'/app/native-start/login'),failure=new TypeError('Network unavailable');
+ f.register();f.problem(failure);assert.equal(f.opens[0].error,failure);
+ f.goOffline();assert.deepEqual(f.closed,[failure]);
+ f.goOnline();assert.equal(f.opens.length,1);assert.equal(f.refreshes,1);
 });
 
 test('startup never sends the public mode request until independent error code is available',async()=>{

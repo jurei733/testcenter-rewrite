@@ -10,8 +10,9 @@ import { parseJsonDocument, readStringValue } from "./rewrite-app-shell.readers"
   standalone: true,
   imports: [MatButton, RouterLink],
   template: `
-    <footer id="originalApplicationFooter">
-      <div class="version-label">Version {{ version }}</div>
+    @let displayedVersion = version;
+    <footer id="originalApplicationFooter" [class.compact-short-version]="compactShortVersion() && displayedVersion === 'Rewrite'">
+      <div class="version-label">Version {{ displayedVersion }}</div>
       <nav aria-label="Öffentliche Informationen" class="all-buttons">
         <a matButton id="applicationAccessibilityNoticeLink" [routerLink]="noticePrefix() + '/accessibility'">Barrierefreiheit</a>
         <a matButton id="applicationPrivacyNoticeLink" [routerLink]="noticePrefix() + '/privacy'">Datenschutz</a>
@@ -27,6 +28,18 @@ import { parseJsonDocument, readStringValue } from "./rewrite-app-shell.readers"
     /* Keep the compact row when the version and links fit side by side. */
     .all-buttons { display: flex; flex-direction: row; justify-content: space-around;
       align-items: center; height: 24px; }
+
+    @media (390px <= width <= 600px) {
+      footer.compact-short-version {
+        height: 24px;
+        flex-wrap: nowrap;
+      }
+
+      footer.compact-short-version .version-label {
+        align-self: center;
+        min-block-size: 100%;
+      }
+    }
 
     @media (width < 390px) {
       footer {
@@ -57,6 +70,7 @@ import { parseJsonDocument, readStringValue } from "./rewrite-app-shell.readers"
 export class OriginalFooterComponent {
   readonly app = inject(AppShellFacade);
   readonly noticePrefix = input<'' | '/native-info'>('');
+  readonly compactShortVersion = input(false);
 
   get version(): string {
     const build = readStringValue(parseJsonDocument(this.app.ops.runtimeHealthView),

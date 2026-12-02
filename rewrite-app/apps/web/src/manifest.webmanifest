@@ -2,7 +2,7 @@
   "name": "Testcenter Rewrite",
   "short_name": "Testcenter",
   "description": "Testcenter participant and administration application",
-  "start_url": "/app/participant",
+  "start_url": "/app/native-start/dispatch",
   "scope": "/app/",
   "display": "standalone",
   "background_color": "#f5f1e8",

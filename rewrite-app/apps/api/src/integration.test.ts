@@ -2559,6 +2559,76 @@ test("participant proof of work cannot be bypassed by omitting a roster password
   }
 });
 
+test("canonical second-code proof permits participant sign-in and direct launch", async () => {
+  const isolated = await createIsolatedServer({
+    FIRST_SLICE_STORE: "memory",
+    FIRST_SLICE_BOOTSTRAP_DEMO: "true",
+    FIRST_SLICE_OPERATOR_AUTH_REQUIRED: "true",
+    REQUIRE_LOGIN_PASSWORD: "false",
+    FIRST_SLICE_PROOF_OF_WORK_SCOPES: "second_code",
+    FIRST_SLICE_PROOF_OF_WORK_SECRET: "owned-canonical-second-code-proof-test-secret",
+    FIRST_SLICE_PROOF_OF_WORK_MAX_NUMBER: "64",
+    FIRST_SLICE_PROOF_OF_WORK_TTL_MS: "30000"
+  });
+  const credentials = {
+    tenantKey: "demo-tenant", workspaceKey: "demo-workspace",
+    loginKey: "owned-second-code", groupKey: "group:owned-second-code", participantCode: "OwnedCode"
+  };
+  const bookletKey = "booklet:demo";
+  const post = <T>(path: string, body: unknown, headers?: Record<string, string>) =>
+    requestJsonAt<T>(isolated.baseUrl, path, { method: "POST", body, headers });
+
+  try {
+    const admin = await post<{ sessionToken: string }>(productionApiRoutes.admin.signIn, {
+      username: "demo-admin", password: "demo-admin-password"
+    });
+    assert.equal(admin.status, 200);
+    const rosterText = `<Testtakers>
+      <Group id="${credentials.groupKey}">
+        <Login name="${credentials.loginKey}" mode="run-hot-return">
+          <Booklet codes="${credentials.participantCode}">${bookletKey}</Booklet>
+        </Login>
+      </Group>
+    </Testtakers>`;
+    const roster = await post<{ importedCount: number }>(
+      `/api/v1/tenants/${credentials.tenantKey}/workspaces/${credentials.workspaceKey}/participant-roster`,
+      { rosterText },
+      { authorization: `Bearer ${admin.body.sessionToken}` }
+    );
+    assert.equal(roster.status, 201);
+    assert.equal(roster.body.importedCount, 1);
+
+    const createProof = async () => {
+      const challenge = await post<CreateProofOfWorkChallengeResponse>(
+        productionApiRoutes.system.createProofOfWorkChallenge, { scope: "second_code", credentials }
+      );
+      assert.equal(challenge.status, 200);
+      return { second_code: solveProofOfWork(challenge.body) };
+    };
+
+    const missing = await post<{ error: string }>(productionApiRoutes.participant.signIn, credentials);
+    assert.equal(missing.status, 400);
+    assert.equal(missing.body.error, "proof_of_work_required");
+    const signedIn = await post<ParticipantSignInResponse>(productionApiRoutes.participant.signIn, {
+      ...credentials, proofOfWork: await createProof()
+    });
+    assert.equal(signedIn.status, 200);
+    assert.equal(signedIn.body.participantSession.loginKey, credentials.loginKey);
+    assert.equal(signedIn.body.participantSession.participantCode, credentials.participantCode);
+    assert.deepEqual(signedIn.body.booklets.map(booklet => booklet.bookletKey), [bookletKey]);
+
+    const launched = await post<ParticipantLaunchResponse>(productionApiRoutes.participant.launch, {
+      ...credentials, bookletKey, proofOfWork: await createProof()
+    });
+    assert.equal(launched.status, 200);
+    assert.equal(launched.body.participantSession.participantSessionId, signedIn.body.participantSession.participantSessionId);
+    assert.equal(launched.body.testRun.bookletKey, bookletKey);
+    assert.equal(launched.body.testRun.status, "running");
+  } finally {
+    await closeServer(isolated.server);
+  }
+});
+
 test("disabled proof-of-work mode preserves direct authentication contracts", async () => {
   const isolated = await createIsolatedServer({
     FIRST_SLICE_STORE: "memory",
@@ -50388,7 +50458,7 @@ test("frontend shell exposes multi-view navigation and diagnostics entrypoints",
     scope: string;
     display: string;
   };
-  assert.equal(webManifest.start_url, "/app/participant");
+  assert.equal(webManifest.start_url, "/app/native-start/dispatch");
   assert.equal(webManifest.scope, "/app/");
   assert.equal(webManifest.display, "standalone");
 });

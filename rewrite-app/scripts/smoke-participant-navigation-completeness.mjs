@@ -1,179 +1,199 @@
-import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { access, mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
-import { chromium } from "playwright";
+import assert from 'node:assert/strict';
+import {writeFile} from 'node:fs/promises';
+import {join} from 'node:path';
+import {nativeBrowserReply, nativeFixtureXml as xml, launchOwnedNativeParticipant,
+  withOwnedNativeParticipantBrowser} from './native-participant-browser-fixture.mjs';
+import {createSmokeRouteFailureGate} from './smoke-route-failure-gate.mjs';
+import {raceWithSmokeDeadline} from './smoke-deadline.mjs';
 
-// Own content and protected SQLite. Keep an older browser current-state read
-// pending while a native Player input completes its answer, then navigate using
-// the native host button. Every save and policy decision uses the real API.
-const root = resolve(process.env.UI_SMOKE_FRONTEND_ROOT || ".");
-await access(join(root, "dist/apps/web/browser/index.html"));
-const artifacts = await mkdtemp(join(tmpdir(), "testcenter-navigation-completeness-"));
-console.log(`owned_artifacts=${artifacts}`);
-const { localDemoSourcePackage } = await import(pathToFileURL(join(root, "apps/api/dist/apps/api/src/local-demo-bootstrap.js")));
-const entry = pathToFileURL(join(root, "apps/api/dist/apps/api/src/index.js")).href;
-const server = spawn(process.execPath, ["--input-type=module", "-e", `
-  import { createProductionApiServer } from ${JSON.stringify(entry)};
-  const server = await createProductionApiServer();
-  server.listen(0, '127.0.0.1', () => process.send({port:server.address().port}));
-  process.once('SIGTERM',()=>server.close(()=>process.exit(0)));
-`], { cwd: root, env: { ...process.env, FIRST_SLICE_STORE: "sqlite",
-  FIRST_SLICE_SQLITE_FILE: join(artifacts, "store.sqlite"), FIRST_SLICE_BOOTSTRAP_DEMO: "true",
-  FIRST_SLICE_OPERATOR_AUTH_REQUIRED: "true", FIRST_SLICE_PROOF_OF_WORK_SCOPES: "",
-  FIRST_SLICE_XML_SCHEMA_PROFILE: "legacy-compatibility", REQUIRE_LOGIN_PASSWORD: "false" },
-  stdio: ["ignore", "ignore", "inherit", "ipc"] });
-let browser, activePage;
-let releaseRead = () => {};
-try {
-  const port = await new Promise((done, reject) => {
-    const timer = setTimeout(() => reject(Error("Owned navigation API startup timed out")), 20_000);
-    server.once("message", ({port}) => { clearTimeout(timer); done(port); });
-    server.once("error", error => { clearTimeout(timer); reject(error); });
-  });
-  const base = `http://127.0.0.1:${port}`;
-  let token;
-  const api = async (path, body, method = body === undefined ? "GET" : "POST") => {
-    const response = await fetch(base + path, { method,
-      headers: { ...(token ? {authorization:`Bearer ${token}`} : {}),
-        ...(body === undefined ? {} : {"content-type":"application/json"}) },
-      ...(body === undefined ? {} : {body:JSON.stringify(body)}) });
-    assert.ok(response.ok, `${method} ${path}: ${response.status}`);
-    return response.status === 204 ? null : response.json();
-  };
-  assert.equal((await fetch(base + "/api/v1/admin/users")).status, 401);
-  token = (await api("/api/v1/admin/auth/sign-in", {username:"demo-admin", password:"demo-admin-password"})).sessionToken;
-  const workspace = "/api/v1/tenants/demo-tenant/workspaces/owned-navigation";
-  await api("/api/v1/tenants/demo-tenant/workspaces", {workspaceKey:"owned-navigation", displayName:"Own navigation"});
-  const content = JSON.parse(localDemoSourcePackage.sourceDocument);
-  content.bookletEntries[0].config = {
-    ...content.bookletEntries[0].config, force_presentation_complete:"ALWAYS", force_response_complete:"ALWAYS",
-    navbar_unit_label:"INDEX", navbar_unit_controls_hidden:"FALSE", navbar_page_label:"HIDDEN",
-    unit_responses_buffer_time:"60000", unit_state_buffer_time:"60000"
-  };
-  const source = await api(workspace + "/source-packages", {fileName:"own-navigation.json", mediaType:"application/json", sourceDocument:JSON.stringify(content)});
-  const imported = await api(workspace + "/import-jobs", {sourcePackageId:source.sourcePackage.sourcePackageId});
-  await api(workspace + `/content-releases/${imported.stagedContentRelease.contentReleaseId}/activate`, {activatedByActorId:"own-navigation"});
-  await api(workspace + "/participant-roster", {rosterText:["loginKey,groupKey,bookletKey,executionMode",
-    ...["original-1280","original-390","rewrite-1280","rewrite-390","foreign"].map(key=>`${key},own-group,booklet:demo,run-hot-return`)].join("\n")});
-  const foreignIdentity = await api("/api/v1/participant/auth/sign-in", {tenantKey:"demo-tenant",workspaceKey:"owned-navigation",loginKey:"foreign"});
-  token = foreignIdentity.sessionToken;
-  const foreign = await api(`/api/v1/participant/sessions/${foreignIdentity.participantSession.participantSessionId}/resume`, {bookletKey:"booklet:demo"});
-  const foreignPath = `/api/v1/participant/sessions/${foreignIdentity.participantSession.participantSessionId}/current-state?testRunId=${foreign.testRun.testRunId}`;
-  const foreignState = await api(foreignPath);
-  const foreignBefore = JSON.stringify({session:foreignState.currentRunState.participantSession, run:foreignState.currentRunState.testRun});
-  browser = await chromium.launch({headless:true});
-  const errors = [];
-  for (const mode of ["original","rewrite"]) for (const width of [1280,390]) {
-    const context = await browser.newContext({viewport:{width,height:width===1280?720:844}});
-    await context.addInitScript(()=>{
-      globalThis.ownNavigationInputs=[];
-      addEventListener("input",event=>{
-        if(event.target?.id==="demoPlayerAnswer") globalThis.ownNavigationInputs.push({kind:"input",trusted:event.isTrusted});
-      },true);
-      addEventListener("click",event=>{
-        const button=event.target?.closest?.("button");
-        if(["originalUnitNavigation-forward","originalUnitNavigation-backward","participantRouteNextUnitButton","participantRoutePreviousUnitButton"].includes(button?.id))
-          globalThis.ownNavigationInputs.push({kind:button.id,trusted:event.isTrusted});
-      },true);
-    });
-    const page = await context.newPage(); activePage = page;
-    page.on("pageerror", error=>errors.push(String(error)));
-    await page.goto(base + `/app/participant?ui=${mode}&tenantKey=demo-tenant&workspaceKey=owned-navigation`);
-    await (mode==="original" ? page.getByLabel("Anmeldename",{exact:true}) : page.locator("#participantLoginKey")).fill(`${mode}-${width}`);
-    const signedIn = page.waitForResponse(response=>response.url().endsWith("/participant/auth/sign-in") && response.request().method()==="POST");
-    await (mode==="original" ? page.getByRole("button",{name:"Weiter",exact:true}) : page.locator("#participantRouteSignInButton")).click();
-    const identity = await (await signedIn).json(); token = identity.sessionToken;
-    const sessionId = identity.participantSession.participantSessionId;
-    assert.notEqual(sessionId, foreignIdentity.participantSession.participantSessionId);
-    const own = await api(`/api/v1/participant/sessions/${sessionId}/resume`, {bookletKey:"booklet:demo"});
-    const runId = own.testRun.testRunId;
-    const currentPath = `/api/v1/participant/sessions/${sessionId}/current-state?testRunId=${runId}`;
-    const savePath = `/api/v1/participant/test-runs/${runId}/save-progress`;
-    const denied = await fetch(base+savePath, {method:"POST",headers:{authorization:`Bearer ${token}`,"content-type":"application/json"},
-      body:JSON.stringify({status:"running", currentUnitKey:"unit-practice"})});
-    assert.equal(denied.status,409);
-    assert.equal((await denied.json()).error,"booklet_navigation_denied");
-    assert.equal((await fetch(base+foreignPath,{headers:{authorization:`Bearer ${token}`}})).status,401);
-    await page.goto(base+`/app/participant?ui=${mode}&participantSessionId=${sessionId}&testRunId=${runId}`);
-    const frame = page.frameLocator("#participantVeronaPlayerFrame");
-    await frame.locator("#demoPlayerAnswer").waitFor();
-    const ownPackets={};
-    let currentReadGate=null;
-    // Retain the handler until its held requests have completed. Removing an
-    // active Playwright route can otherwise race its already-handled request.
-    const holdRead = async route=>{const gate=currentReadGate; if(gate) await gate; await route.continue();};
-    await page.route(base+currentPath,holdRead);
-    for (const [target,button] of [["unit-practice",mode==="original"?"#originalUnitNavigation-forward":"#participantRouteNextUnitButton"],
-      ["unit-intro",mode==="original"?"#originalUnitNavigation-backward":"#participantRoutePreviousUnitButton"]]) {
-      let finishRead;
-      const readGate = new Promise(done=>{finishRead=done;});
-      currentReadGate=readGate;
-      releaseRead=finishRead;
-      const unitKey=(await page.locator("#participantRouteUnitKey").textContent()).trim();
-      const before=await api(currentPath);
-      const direction=target==="unit-practice"?"forward":"backward";
-      assert.ok(before.currentRunState.navigation[`${direction}DeniedReasons`].length>0);
-      const answer=`Own ${mode} ${width} ${unitKey}\n ä🙂 whitespace  `;
-      await frame.locator("#demoPlayerAnswer").fill(answer);
-      const packet=await page.waitForFunction(({runId,unitKey,answer})=>{
-        const outbox=JSON.parse(localStorage.getItem("testcenter-rewrite:participant-save-outbox:v1") || "{}");
-        const entry=outbox.entries?.find(entry=>entry.testRunId===runId && entry.unitKey===unitKey);
-        const response=JSON.parse(entry?.response || "{}");
-        return response.unitState?.presentationProgress==="complete" && response.unitState?.responseProgress==="complete" &&
-          response.unitState.dataParts.answer===answer ? entry.response : false;
-      },{runId,unitKey,answer});
-      const exactResponse=await packet.jsonValue();
-      ownPackets[unitKey]=exactResponse;
-      assert.equal(await frame.locator("#demoPlayerAnswer").evaluate(()=>globalThis.ownNavigationInputs.at(-1)?.trusted),true);
-      const navigation=page.waitForResponse(response=>response.url()===base+savePath && response.request().method()==="POST" &&
-        response.request().postDataJSON()?.currentUnitKey===target,{timeout:15_000})
-        .then(response=>({response}),error=>({error}));
-      console.log(`native_navigation_attempt=${mode}:${width}:${direction}:completed-own-packet`);
-      await page.screenshot({path:join(artifacts,`${mode}-${width}-${direction}-before.png`)});
-      await page.locator(button).click();
-      assert.equal(await page.evaluate(button=>globalThis.ownNavigationInputs.findLast(event=>event.kind===button.slice(1))?.trusted,button),true);
-      const result=await navigation;
-      if(result.error) throw result.error;
-      assert.equal(result.response.status(),200);
-      currentReadGate=null;
-      finishRead();
-      await page.locator("#participantRouteUnitKey").filter({hasText:target}).waitFor({timeout:15_000,state:"attached"});
-      await frame.locator("#demoPlayerTitle").filter({hasText:target==="unit-practice"?"Practice response persistence":"Welcome to the interactive demo"}).waitFor({timeout:15_000});
-      const after=await api(currentPath);
-      assert.equal(after.currentRunState.testRun.testRunId,runId);
-      assert.equal(after.currentRunState.participantSession.participantSessionId,sessionId);
-      const saved=after.currentRunState.testRun.unitResponses[unitKey];
-      assert.equal(saved,exactResponse);
-      assert.equal(JSON.parse(saved).unitState.dataParts.answer,answer);
-      console.log(`native_navigation=${mode}:${width}:${direction}:same-session-run:exact-answer`);
-    }
-    await page.reload();
-    await frame.locator("#demoPlayerAnswerStatus").filter({hasText:"Answer captured"}).waitFor({timeout:15_000});
-    assert.equal(await frame.locator("#demoPlayerAnswer").inputValue(),`Own ${mode} ${width} unit-intro\n ä🙂 whitespace  `);
-    const restored=await api(currentPath);
-    assert.equal(restored.currentRunState.testRun.testRunId,runId);
-    for(const [unitKey,response] of Object.entries(ownPackets)) assert.equal(restored.currentRunState.testRun.unitResponses[unitKey],response);
-    await page.unrouteAll({behavior:"wait"});
-    await context.close();
-  }
-  token=foreignIdentity.sessionToken;
-  const foreignAfter = await api(foreignPath);
-  assert.equal(JSON.stringify({session:foreignAfter.currentRunState.participantSession,run:foreignAfter.currentRunState.testRun}),foreignBefore);
-  assert.deepEqual(errors,[]);
-  console.log("native_navigation_completeness=8:passed; foreign_session_run=unchanged");
-} catch (error) {
-  if (activePage && !activePage.isClosed()) await activePage.screenshot({path:join(artifacts,"failure.png"),fullPage:true});
-  throw error;
-} finally {
-  releaseRead();
-  if(activePage && !activePage.isClosed()) await activePage.unrouteAll({behavior:"wait"});
-  await browser?.close();
-  if(server.exitCode===null) {
-    const exited = new Promise(done=>server.once("exit",done));
-    server.kill("SIGTERM");
-    await exited;
-  }
+const booklet = 'OWNED.NAVIGATION';
+const originalUnit = 'OWNED.NAVIGATION.UNIT';
+const first = 'owned-first', second = 'owned-second';
+const actor = width => width === 1280 ? 'owned-navigation-desktop' : 'owned-navigation-mobile';
+const controlActor = 'owned-navigation-control';
+const field = page => page.frameLocator('iframe.unitHost').locator('textarea:not([disabled])');
+const position = (page, id, index) => page.waitForURL(new RegExp(`/native-test/${id}/u/${index}(?:\\?|$)`));
+const unit = (id, alias) => `/test/${id}/unit/${originalUnit}/alias/${alias}`;
+const answerAt = (width, alias) => `Eigene Antwort ${width} ${alias}\n ä🙂 trailing  `;
+
+async function seed({services, password}) {
+  const tenantKey = 'owned-navigation', workspaceKey = 'own';
+  await services.platform.createTenant({tenantKey, displayName: 'Owned navigation'});
+  await services.platform.createWorkspace({tenantKey, workspaceKey, displayName: 'Owned navigation'});
+  const upload = (fileName, sourceDocument, mediaType = 'application/xml') =>
+    services.contentIntake.uploadWorkspaceFile({tenantKey, workspaceKey, fileName, sourceDocument, mediaType});
+  await upload('owned-navigation-player.html', `<!doctype html><html>
+<script type="application/ld+json">{"$schema":"https://raw.githubusercontent.com/verona-interfaces/metadata/master/verona-module-metadata.json","id":"owned-navigation-player","version":"1.2.3","specVersion":"6.0","metadataVersion":"2.0","type":"player","name":[{"lang":"de","value":"Owned navigation player"}]}</script>
+<body><label>Eigene Antwort <textarea disabled></textarea></label><script>
+const answer = document.querySelector('textarea');
+let sessionId;
+function report() {
+  const progress = answer.value ? 'complete' : 'none';
+  parent.postMessage({type:'vopStateChangedNotification', sessionId,
+    unitState:{dataParts:{answer:answer.value}, presentationProgress:progress, responseProgress:progress}}, '*');
 }
+addEventListener('message', event => {
+  if (event.source !== parent || event.data?.type !== 'vopStartCommand') return;
+  sessionId = event.data.sessionId;
+  answer.value = event.data.unitState?.dataParts?.answer || '';
+  answer.disabled = false;
+  if (!answer.value) report();
+});
+answer.addEventListener('input', event => {answer.dataset.trusted = String(event.isTrusted); report();});
+parent.postMessage({type:'vopReadyNotification', metadata:{specVersion:'6.0'}}, '*');
+</script></body></html>`, 'text/html');
+  await upload('own-unit.xml', xml('Unit', 'unit-xml/17.6',
+    `<Metadata><Id>${originalUnit}</Id><Label>Owned navigation unit</Label></Metadata><Definition player="owned-navigation-player@1.2.3">Owned</Definition>`));
+  const config = {force_presentation_complete:'ALWAYS', force_response_complete:'ALWAYS',
+    navbar_unit_label:'INDEX', navbar_unit_controls_hidden:'FALSE', navbar_page_label:'HIDDEN',
+    unit_responses_buffer_time:'60000', unit_state_buffer_time:'60000'};
+  await upload('own-booklet.xml', xml('Booklet', 'testcenter-booklet-xml/18.0',
+    `<Metadata><Id>${booklet}</Id><Label>Owned navigation</Label></Metadata><BookletConfig>${Object.entries(config)
+      .map(([key, value]) => `<Config key="${key}">${value}</Config>`).join('')}</BookletConfig><Units><Unit id="${originalUnit}" alias="${first}" label="Erste Aufgabe"/><Unit id="${originalUnit}" alias="${second}" label="Zweite Aufgabe"/></Units>`));
+  await services.workspaceAdminRead.importParticipantRoster({tenantKey, workspaceKey, rosterText:
+    xml('Testtakers', 'testcenter-testtaker-xml/18.0', `<Metadata/><Group id="OWNED.NAVIGATION.GROUP" label="Owned navigation">${[actor(1280), actor(390), controlActor]
+      .map(name => `<Login name="${name}" pw="${password}" mode="run-hot-return"><Booklet>${booklet}</Booklet></Login>`).join('')}</Group>`)});
+}
+
+await withOwnedNativeParticipantBrowser({scenario: 'native-navigation-completeness', seed, async run({browser, base, password, output, read}) {
+  const cases = [], errors = [];
+  let passed = false;
+  const open = async width => {
+    const page = await browser.newPage({viewport:{width,height:width===1280?720:844}, locale:'de-DE'});
+    page.setDefaultTimeout(18_000);
+    page.on('pageerror', error => errors.push(error.message));
+    return page;
+  };
+  const control = await open(1280);
+  try {
+    const other = await launchOwnedNativeParticipant(control, base, controlActor, password, booklet);
+    await position(control, other.id, 1);
+    await field(control).waitFor();
+    await control.context().close();
+    const otherBefore = await read(unit(other.id, first), other.token);
+    for (const width of [1280,390]) {
+      const page = await open(width);
+      const routeGate = createSmokeRouteFailureGate();
+      let releaseHeld;
+      try {
+        await page.addInitScript(() => {
+          window.trustedUnitNavigation = [];
+          addEventListener('click', event => {
+            const key = event.target?.closest('[data-cy]')?.getAttribute('data-cy');
+            if (key === 'unit-navigation-forward' || key === 'unit-navigation-backward') window.trustedUnitNavigation.push({key, trusted:event.isTrusted});
+          }, true);
+        });
+        const own = await launchOwnedNativeParticipant(page, base, actor(width), password, booklet);
+        assert.notEqual(own.id, other.id);
+        await position(page, own.id, 1);
+        await field(page).waitFor();
+        const observed = {width, test:own.id, directions:[]};
+        for (const [direction, source, target] of [['forward',first,2],['backward',second,1]]) {
+          const button = page.locator(`[data-cy=unit-navigation-${direction}]`);
+          const player = page.frameLocator('iframe.unitHost');
+          await button.click();
+          const denied = page.getByRole('dialog');
+          await denied.getByText('Aufgabe darf nicht verlassen werden', {exact:true}).waitFor();
+          const notices = await denied.innerText();
+          assert.match(notices, /Audio-Dateien vollständig abgespielt/u);
+          assert.match(notices, /alle Teilaufgaben bearbeitet/u);
+          await denied.getByRole('button').click();
+          await denied.waitFor({state:'hidden'});
+          assert.equal(await field(page).inputValue(), '');
+
+          const answer = answerAt(width, source);
+          const responsePath = `/test/${own.id}/unit/${source}/response`;
+          const progressPath = `/test/${own.id}/unit/${source}/state`;
+          const sent = Promise.withResolvers();
+          const sentProgress = Promise.withResolvers();
+          const release = Promise.withResolvers();
+          releaseHeld = release.resolve;
+          await page.route(base + responsePath, routeGate.wrap('owned response before persistence', async route => {
+            sent.resolve(route.request());
+            await release.promise;
+            await route.continue();
+          }));
+          await page.route(base + progressPath, routeGate.wrap('owned completion progress before persistence', async route => {
+            const progress = route.request().postDataJSON().newState;
+            if (progress.some(row => row.content === 'complete')) {
+              sentProgress.resolve(progress);
+              await release.promise;
+            }
+            await route.continue();
+          }));
+          await field(page).fill(answer);
+          assert.equal(await player.locator('textarea').getAttribute('data-trusted'), 'true');
+          const journal = await page.waitForFunction(({id, source, answer}) => {
+            for (const key of Object.keys(localStorage)) {
+              if (!key.startsWith('testcenter-native-unit-journal:v1:')) continue;
+              const doc = JSON.parse(localStorage.getItem(key));
+              if (doc.testId !== id) continue;
+              const row = doc.entries.find(entry => entry.unitAlias === source && entry.kind === 'response' && entry.phase === 'staged' && JSON.parse(entry.payload).dataParts.answer === answer);
+              if (row) return {id:row.id, payload:JSON.parse(row.payload)};
+            }
+            return false;
+          }, {id:own.id, source, answer}).then(handle => handle.jsonValue());
+          const delivered = nativeBrowserReply(page, 'PUT', responsePath);
+          const deliveredProgress = nativeBrowserReply(page, 'PATCH', progressPath);
+          await button.click();
+          const [outgoing, progress] = await raceWithSmokeDeadline(Promise.all([sent.promise, sentProgress.promise]), 15_000,
+            () => {throw Error('Owned draft and progress were never queued during navigation');});
+          const beforeDelivery = await read(unit(own.id, source), own.token);
+          assert.equal(beforeDelivery.dataParts?.answer || '', '');
+          assert.notEqual(beforeDelivery.state?.PRESENTATION_PROGRESS, 'complete');
+          assert.notEqual(beforeDelivery.state?.RESPONSE_PROGRESS, 'complete');
+          assert.deepEqual(progress.filter(row => row.content === 'complete').map(row => row.key).sort(),
+            ['PRESENTATION_PROGRESS', 'RESPONSE_PROGRESS']);
+          await position(page, own.id, target);
+          await field(page).waitFor();
+          assert.equal(await denied.count(), 0);
+          const trusted = await page.evaluate(key => window.trustedUnitNavigation.findLast(event => event.key === key)?.trusted,
+            'unit-navigation-' + direction);
+          assert.equal(trusted, true);
+          assert.equal(await outgoing.headerValue('x-native-delivery-id'), journal.id);
+          const transmitted = outgoing.postDataJSON();
+          assert.deepEqual(transmitted.dataParts, journal.payload.dataParts);
+          assert.equal(transmitted.responseType, journal.payload.responseType);
+          assert.equal(transmitted.originalUnitId, originalUnit);
+          release.resolve();
+          releaseHeld = undefined;
+          const [accepted, acceptedProgress] = await Promise.all([delivered, deliveredProgress]);
+          assert.equal(accepted.status(), 201);
+          assert.equal(acceptedProgress.status(), 200);
+          await page.unroute(base + responsePath);
+          await page.unroute(base + progressPath);
+          const stored = await read(unit(own.id, source), own.token);
+          assert.deepEqual([stored.dataParts.answer, stored.state.PRESENTATION_PROGRESS, stored.state.RESPONSE_PROGRESS],
+            [answer, 'complete', 'complete']);
+          observed.directions.push({direction, incompleteBlocked:true, responseAndProgressPendingOnTransition:true, trusted,
+            responseStatus:accepted.status(), progressStatus:acceptedProgress.status()});
+          console.log(`native_navigation=${width}:${direction}:incomplete-blocked:pending-owned-answer-accepted`);
+        }
+        await page.reload();
+        await position(page, own.id, 1);
+        await field(page).waitFor();
+        assert.equal(await field(page).inputValue(), answerAt(width, first));
+        for (const alias of [first,second]) assert.equal((await read(unit(own.id, alias), own.token)).dataParts.answer, answerAt(width, alias));
+        observed.reloadedSameTestWithBothAnswers = true;
+        await page.screenshot({path:join(output, `restored-${width}.png`)});
+        cases.push(observed);
+      } catch (error) {
+        await page.screenshot({path:join(output, `failed-${width}.png`)}).catch(() => {});
+        throw routeGate.failure(error);
+      } finally {
+        releaseHeld?.();
+        routeGate.beginCleanup();
+        await page.unrouteAll({behavior:'wait'});
+        await routeGate.settle();
+        await page.context().close();
+        routeGate.assertHealthy();
+      }
+    }
+    assert.deepEqual(await read(unit(other.id, first), other.token),otherBefore);
+    assert.deepEqual(errors,[]);
+    passed = true;
+  } finally {
+    if (!control.isClosed()) await control.context().close();
+    await writeFile(join(output,'result.json'),JSON.stringify({passed,browserVersion:browser.version(),cases,errors},null,2)+'\n');
+  }
+}});

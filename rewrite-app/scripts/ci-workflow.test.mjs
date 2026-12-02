@@ -442,6 +442,10 @@ test("all 29 browser scenarios run once across fast and extended shards, with co
 test("the early browser set is bounded and retains real authentication, isolation, Start restoration and Systemcheck", () => {
   assert.deepEqual(workflow.jobs.quick.strategy.matrix.include.map(item=>item.check).sort(),
     ["bug-report","native-monitor","original-login","original-login-protected","original-admin-login","proof-of-work","system-check","participant-variant","ib-player"].sort());
+  assert.deepEqual(workflow.jobs.quick.strategy.matrix.include
+    .filter(item => item.check === "ib-player")
+    .flatMap(item => expand(item.command).split("&&").map(leaf => leaf.trim())),
+    ["node ./scripts/smoke-ib-player.mjs"]);
   assert.equal(qualificationRows.length,20);
   assert.equal(workflow.jobs["quick-extended"].strategy.matrix.include.length,19);
   assert.deepEqual(workflow.jobs["quick-extended-long"].strategy.matrix.include.map(row=>row.check),["json-roster"]);
@@ -617,6 +621,11 @@ test('global early eligibility uses the complete accepted 60-row observation wit
  assert.ok(unchanged.jobs['native-login-visual']);delete unchanged.jobs['native-login-visual'];
  assert.deepEqual(unchanged.jobs.quick.strategy.matrix.include.filter(row=>row.check==='native-monitor'),[{check:'native-monitor',group:'entry',command:'npm run smoke:ui:native-monitor:built'}]);
  unchanged.jobs.quick.strategy.matrix.include=unchanged.jobs.quick.strategy.matrix.include.filter(row=>row.check!=='native-monitor');
+ const nativeProof=unchanged.jobs.quick.strategy.matrix.include.find(row=>row.check==='proof-of-work');
+ assert.deepEqual(nativeProof,{check:'proof-of-work',group:'entry',command:'npm run smoke:ui:original-session:built'});
+ assert.deepEqual(unchanged.jobs.quick.strategy.matrix.include.find(row=>row.check==='original-admin-login'),
+  {check:'original-admin-login',group:'entry',command:'npm run smoke:ui:original-admin-login:built'});
+ nativeProof.command='npm run smoke:ui:proof-of-work:built && npm run smoke:ui:original-session:built';
  for(const id of['verify-long-ui','verify-memory-sqlite','quick-extended'])unchanged.jobs[id].strategy.matrix.include=[];
  unchanged.jobs.acceptance.needs=unchanged.jobs.acceptance.needs.filter(id=>!['quick-extended-long','native-monitor-visual','native-login-visual'].includes(id));
  for(const id of ['verify-long-ui','verify-memory-sqlite']){
@@ -694,6 +703,77 @@ function extendsExplicitTestFiles(previous, current) {
   const before = files(previous), after = files(current);
   return Boolean(before && after && before.every(path => after.includes(path)));
 }
+const nativeBrowserReplacements = new Map([
+  ["UI_SMOKE_STOP_AFTER_STEP=study-monitor-participant-detail-review-response FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-participant-detail-review.sqlite node ./scripts/smoke-ui.mjs",
+    ["node ./scripts/smoke-native-monitor-detail-review.mjs --participant-detail"]],
+  ["FIRST_SLICE_OPERATOR_AUTH_REQUIRED=true FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-auth.sqlite node ./scripts/smoke-ui.mjs",
+    ["node ./scripts/smoke-native-operator-auth.mjs"]],
+  ["UI_SMOKE_STOP_AFTER_STEP=run-detail-select-review FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-run-detail-review.sqlite node ./scripts/smoke-ui.mjs",
+    ["node ./scripts/smoke-native-monitor-detail-review.mjs --run-detail"]],
+  ["UI_SMOKE_STOP_AFTER_STEP=study-monitor-unit-detail-review-response FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-unit-detail-review.sqlite node ./scripts/smoke-ui.mjs",
+    ["node ./scripts/smoke-native-monitor-detail-review.mjs --unit-detail"]],
+  ["UI_SMOKE_STOP_AFTER_STEP=study-monitor-review-queue-review-response FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-monitor-review.sqlite node ./scripts/smoke-ui.mjs",
+    ["node ./scripts/smoke-native-monitor-detail-review.mjs --workspace-reports"]],
+  ["UI_SMOKE_STOP_AFTER_STEP=study-monitor-group-detail-review-response FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-monitor-detail-review.sqlite node ./scripts/smoke-ui.mjs",
+    ["node ./scripts/smoke-native-monitor-detail-review.mjs"]],
+  ["UI_SMOKE_STOP_AFTER_STEP=attachment-manager FIRST_SLICE_OPERATOR_AUTH_REQUIRED=true FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-attachments.sqlite node ./scripts/smoke-ui.mjs",
+    ["node ./scripts/smoke-native-attachment-manager.mjs"]],
+  ["UI_SMOKE_STOP_AFTER_STEP=workspace-delete UI_SMOKE_SKIP_OFFLINE_APP_SHELL=true FIRST_SLICE_OPERATOR_AUTH_REQUIRED=true FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-workspace-delete.sqlite node ./scripts/smoke-ui.mjs",
+    ["node ./scripts/smoke-native-workspace-delete.mjs"]],
+  ["UI_SMOKE_STOP_AFTER_STEP=generate-entry-links FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-json-roster.sqlite node ./scripts/smoke-ui.mjs",
+    ["node ./scripts/smoke-native-json-roster.mjs"]],
+  ["UI_SMOKE_STOP_AFTER_STEP=admin-workspace-access-matrix UI_SMOKE_SKIP_OFFLINE_APP_SHELL=true FIRST_SLICE_OPERATOR_AUTH_REQUIRED=true FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-admin-workspace-access.sqlite node ./scripts/smoke-ui.mjs",
+    ["node ./scripts/smoke-native-admin-workspace-access.mjs"]],
+  ["UI_SMOKE_STOP_AFTER_STEP=delete-group-results FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-delete-group-results.sqlite node ./scripts/smoke-ui.mjs",
+    ["node ./scripts/smoke-native-group-result-deletion.mjs"]],
+  ["UI_SMOKE_STOP_AFTER_STEP=open-blocking-run-in-runtime FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-activation-blocking-runtime.sqlite node ./scripts/smoke-ui.mjs",
+    ["node ./scripts/smoke-native-activation-blocking-runtime.mjs"]],
+  ["UI_SMOKE_STOP_AFTER_STEP=activation-roster-warning-cards FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-activation-roster-warnings.sqlite node ./scripts/smoke-ui.mjs",
+    ["node ./scripts/smoke-native-activation-roster.mjs"]],
+  ["UI_SMOKE_STOP_AFTER_STEP=open-run-select-sync FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-open-run-sync.sqlite node ./scripts/smoke-ui.mjs",
+    ["node ./scripts/smoke-native-open-run-sync.mjs"]],
+  ["node ./scripts/smoke-participant-monitor-live.mjs",
+    ["node ./scripts/smoke-native-participant-monitor-live.mjs"]],
+  ["UI_SMOKE_STOP_AFTER_STEP=monitor-bulk-pause-resume FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-monitor-bulk.sqlite node ./scripts/smoke-ui.mjs",
+    ["node ./scripts/smoke-native-monitor-bulk.mjs"]],
+  ["UI_SMOKE_STOP_AFTER_STEP=group-monitor-auto-next-block FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-monitor-auto-next.sqlite node ./scripts/smoke-ui.mjs",
+    ["node ./scripts/smoke-native-monitor-auto-next.mjs"]],
+  ["UI_SMOKE_STOP_AFTER_STEP=group-monitor-booklet-error-copy FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-monitor-booklet-errors.sqlite node ./scripts/smoke-ui.mjs",
+    ["node ./scripts/smoke-native-monitor-booklet-errors.mjs"]],
+  ["UI_SMOKE_STOP_AFTER_STEP=group-monitor-finish-all FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-monitor-finish-all.sqlite node ./scripts/smoke-ui.mjs",
+    ["node ./scripts/smoke-native-monitor-finish-all.mjs"]],
+  ["UI_SMOKE_SKIP_OFFLINE_APP_SHELL=true UI_SMOKE_SKIP_WORKSPACE_RENAME=true UI_SMOKE_STOP_AFTER_STEP=content-prompt-read-model FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-content.sqlite node ./scripts/smoke-ui.mjs",
+    ["node ./scripts/smoke-native-content.mjs"]],
+  ["UI_SMOKE_STOP_AFTER_STEP=participant-entry-review-comments FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-participant-review.sqlite node ./scripts/smoke-ui.mjs",
+    ["node ./scripts/run-native-participant-review-smoke.mjs"]],
+  ["UI_SMOKE_STOP_AFTER_STEP=participant-entry-completed-session-reentry FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-participant-entry.sqlite node ./scripts/smoke-ui.mjs",
+    ["node ./scripts/smoke-native-participant-entry.mjs"]],
+  ["FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-ib-player.sqlite UI_SMOKE_INTERFACE=rewrite node ./scripts/smoke-ib-player.mjs",
+    ["node ./scripts/smoke-ib-player.mjs"]],
+  ["FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-ib-player-original.sqlite UI_SMOKE_INTERFACE=original node ./scripts/smoke-ib-player.mjs",
+    ["node ./scripts/smoke-ib-player.mjs"]],
+  ["node ./scripts/smoke-original-participant-login.mjs",
+    ['node ./scripts/smoke-original-participant-login.mjs --unprotected']],
+  ["FIRST_SLICE_PROOF_OF_WORK_SCOPES=participant,second_code FIRST_SLICE_PROOF_OF_WORK_SECRET=owned-original-login-challenge-secret-not-production FIRST_SLICE_PROOF_OF_WORK_MAX_NUMBER=128 node scripts/smoke-original-participant-login.mjs",
+    ['node ./scripts/smoke-original-participant-login.mjs --protected']],
+  ["FIRST_SLICE_PROOF_OF_WORK_SCOPES=second_code FIRST_SLICE_PROOF_OF_WORK_SECRET=owned-original-login-challenge-secret-not-production FIRST_SLICE_PROOF_OF_WORK_MAX_NUMBER=128 node scripts/smoke-original-participant-login.mjs",
+    ['node ./scripts/smoke-original-participant-login.mjs --protected']],
+  ['UI_SMOKE_STOP_AFTER_STEP=offline-app-shell FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-offline-shell.sqlite node ./scripts/smoke-ui.mjs',
+    ['node ./scripts/smoke-native-offline-shell.mjs']],
+  ['UI_SMOKE_SKIP_OFFLINE_APP_SHELL=true UI_SMOKE_STOP_AFTER_STEP=central-bug-report FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-bug-report.sqlite node ./scripts/smoke-ui.mjs',
+    ['node scripts/smoke-native-run-bug-report.mjs']],
+  ['UI_SMOKE_STOP_AFTER_STEP=system-check-report FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-system-check.sqlite node ./scripts/smoke-ui.mjs',
+    ['node scripts/smoke-native-system-check.mjs']],
+  ["UI_SMOKE_STOP_AFTER_STEP=workspace-rename UI_SMOKE_SKIP_OFFLINE_APP_SHELL=true FIRST_SLICE_OPERATOR_AUTH_REQUIRED=true FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-workspace-rename.sqlite node ./scripts/smoke-ui.mjs",
+    ["node ./scripts/smoke-native-workspace-rename.mjs"]],
+  ["UI_SMOKE_STOP_AFTER_STEP=admin-user-bulk-delete FIRST_SLICE_OPERATOR_AUTH_REQUIRED=true FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-admin-delete.sqlite node ./scripts/smoke-ui.mjs",
+    ["node ./scripts/smoke-native-admin-bulk-delete.mjs"]],
+  ["UI_SMOKE_STOP_AFTER_STEP=filter-reviews FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-review-readiness.sqlite node ./scripts/smoke-ui.mjs",
+    ["node --test --test-name-pattern='^(local demo bootstrap seeds a directly usable app state|participant runtime uses saved roster defaults for group and booklet)$' ./apps/api/dist/apps/api/src/integration.test.js",
+      "node ./scripts/smoke-native-review-readiness.mjs"]],
+  ["UI_SMOKE_STOP_AFTER_STEP=participant-entry-second-code FIRST_SLICE_PROOF_OF_WORK_SCOPES='admin,participant,second_code' FIRST_SLICE_PROOF_OF_WORK_SECRET='ui-smoke-proof-of-work-secret-1234567890' FIRST_SLICE_PROOF_OF_WORK_MAX_NUMBER=128 FIRST_SLICE_PROOF_OF_WORK_TTL_MS=120000 FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-proof-of-work.sqlite node ./scripts/smoke-ui.mjs",
+    ['UI_SMOKE_ADMIN_PROOF_OF_WORK=true node scripts/smoke-original-admin-login.mjs', 'node ./scripts/smoke-original-session.mjs']]
+]);
 for (const item of [...baseline.commands, ...baseline.additional]) test(`the complete prior ${item.check} qualification is retained`, () => {
   for (const leaf of item.leaves) {
     // Removing the first build leaves an environment-only prelude in the old
@@ -707,7 +787,8 @@ for (const item of [...baseline.commands, ...baseline.additional]) test(`the com
     // its output so type checking cannot overwrite a production browser input.
     const isolatedDevelopmentBuild = leaf === 'ng build rewrite-app-web --configuration development' &&
       leaves.includes(leaf + ' --output-path dist/typecheck-development');
-    assert.ok(leaves.includes(leaf) || retainedPrelude || attachedPrelude || expandedFiles || isolatedDevelopmentBuild, `Lost qualification: ${leaf}`);
+    const nativeBrowserGate = nativeBrowserReplacements.get(leaf)?.every(replacement => leaves.includes(replacement));
+    assert.ok(leaves.includes(leaf) || retainedPrelude || attachedPrelude || expandedFiles || isolatedDevelopmentBuild || nativeBrowserGate, `Lost qualification: ${leaf}`);
   }
 });
 test('local type checking emits no frontend and CI retains the full isolated development build', () => {
@@ -948,11 +1029,14 @@ test("fast feedback is independent of the long matrix and full acceptance reject
   for (const id of Object.keys(workflow.jobs).filter(id => !["acceptance", "fast-feedback"].includes(id))) assert.ok(gate.needs.includes(id), id);
   assert.match(gate.steps[0].run, /result\.result !== "success"/);
 });
-test("Ops qualification is split into independent browser jobs without dropping its authenticated full flow", () => {
+test("Ops qualification keeps independent browser jobs and the scoped native authentication gate", () => {
   for (const name of ["original-xml-schema", "original-workspace-files", "deletion-confirmation", "delete-group-results", "admin-workspace-access", "admin-delete", "workspace-rename", "workspace-delete"]) {
     assert.equal(matrix.find(item => item.check === "ui-" + name)?.command, `npm run smoke:ui:${name}:built`);
   }
   assert.equal(matrix.find(item => item.check === "ui-ops").command, "npm run smoke:ui:operator-auth:built");
+  assert.equal(scripts["smoke:ui:operator-auth:built"], "node ./scripts/smoke-native-operator-auth.mjs");
+  assert.equal(scripts["smoke:ui:operator-auth:built"], scripts["smoke:ui:operator-auth:native:built"]);
+  assert.equal(scripts["smoke:ui:operator-auth"], "npm run build && npm run smoke:ui:operator-auth:built");
 });
 test('native Systemcheck reports retain their real browser journey in required workspace qualification',()=>{
  assert.equal(scripts['smoke:ui:original-workspace-files:built'],

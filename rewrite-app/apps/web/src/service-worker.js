@@ -1,7 +1,7 @@
 if(typeof importScripts==='function')importScripts('./native-save-runtime/runtime.js');
 if(globalThis.TestcenterNativeSave)globalThis.TestcenterNativeSave.installWorker(self);
 const CACHE_PREFIX = "testcenter-rewrite-app-shell-";
-const CACHE_NAME = `${CACHE_PREFIX}v3`;
+const CACHE_NAME = `${CACHE_PREFIX}v4`;
 const APP_SHELL_URL = new URL("./", self.registration.scope).href;
 const PARTICIPANT_SAVE_DATABASE = "testcenter-participant-save-outbox-v1";
 const PARTICIPANT_SAVE_STORE = "pending-saves";

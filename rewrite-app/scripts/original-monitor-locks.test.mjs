@@ -231,5 +231,101 @@ for(const kind of process.env.FIRST_SLICE_STORE==='postgres'?['postgres']:['memo
    assert.equal((await run()).locked,false);
    await new Promise((done,reject)=>server.close(error=>error?reject(error):done()));server=undefined;
   });
+  await t.test('scoped numeric monitor locks preserve a known blank Booklet while rejecting unknown metadata and owner writes', async () => {
+   const legacyName = 'owned-lock-legacy';
+   await services.workspaceAdminRead.importParticipantRoster({...scope,
+    rosterText: roster().replace('</Group>', loginXml(legacyName, 'run-hot-return') + '</Group>')});
+   const currentMonitor = await login(monitorName);
+   const legacyOwner = await login(legacyName);
+   const previousNumber = await services.originalTest.create({token: legacyOwner.token, bookletName: 'ORACLE.POW.BOOK'});
+   const previous = await repository.findOriginalTestNumber({...legacyOwner.participantSession, testNumber: previousNumber});
+   const legacy = {...await repository.getTestRunById(previous.testRunId), testRunId: 'legacy-test-' + randomUUID()};
+   // Pre-guard rows used by this fixture have no durable Test-state packet.
+   delete legacy.originalTestState;
+   await repository.deleteTestRunsByIds([previous.testRunId]);
+   await repository.saveTestRun(legacy);
+   const testNumber = await repository.getOrCreateOriginalTestNumber(legacy);
+   const request = {token: legacyOwner.token, testNumber};
+   await services.originalTest.read(request);
+   const unitName = 'ORACLE.POW.UNIT';
+   await services.originalUnit.patchState({...request, unitName, body: {
+    newState: [{key: 'PRESENTATION_PROGRESS', content: 'some', timeStamp: 109}]
+   }});
+   await services.originalUnit.putResponse({...request, unitName, body: {
+    timeStamp: 110, dataParts: {private: 'private legacy answer'}, responseType: 'owned'
+   }});
+   const mapping = await repository.findOriginalTestNumber({...legacyOwner.participantSession, testNumber});
+   const readRun = () => repository.getTestRunById(mapping.testRunId);
+   const readLogs = async () => (await repository.listParticipantTestLogsByWorkspace(ids.tenantId, ids.workspaceId))
+    .filter(log => log.testRunId === mapping.testRunId);
+   const initial = await readRun();
+   const unitBefore = await repository.getOriginalUnit({...mapping, unitName});
+   assert.equal(unitBefore.parts.find(part => part.id === 'private').content, 'private legacy answer');
+   assert.equal(initial.originalTestState, undefined, 'The fixture changes historical metadata before native Test-state ownership exists');
+   assert.equal(initial.originalResultState.nativeWriteGuard, undefined);
+   assert.ok(initial.originalResultState.lastOpenedAt);
+   const logBefore = await readLogs();
+   const setEvidence = originalResultState => repository.saveTestRun({...initial, originalResultState});
+   const setLocked = (locked, token = currentMonitor.token, scopeGroup = group, selected = Number(testNumber)) =>
+    change([selected], locked, token, scopeGroup);
+   const unknown = error => error.statusCode === 409 && error.errorCode === 'original_test_history_unknown';
+   const {bookletName, ...withoutName} = initial.originalResultState;
+   assert.equal(bookletName, 'ORACLE.POW.BOOK');
+   const blank = {...withoutName, bookletName: ''};
+   const malformed = [
+    undefined, withoutName, {...blank, bookletName: null}, {...blank, bookletName: '   '},
+    {...blank, bookletLabel: null}, {...blank, lastOpenedAt: undefined},
+    {...blank, lastOpenedAt: 'unknown'}, {...blank, lastTestModifiedAt: undefined},
+    {...blank, lastTestModifiedAt: 'unknown'}, {...blank, hasTestState: 'unknown'}
+   ];
+   for (const result of malformed) {
+    await setEvidence(result);
+    const before = await readRun();
+    await assert.rejects(setLocked(true), unknown);
+    assert.deepEqual(await readRun(), before);
+    assert.deepEqual(await readLogs(), logBefore);
+   }
+   await setEvidence({...blank, nativeWriteGuard: {version: 1, revision: 1, controlEpoch: 0, fields: {CONTROLLER: 1}}});
+   const before = await readRun();
+   assert.equal(before.originalResultState.bookletName, '');
+   const row = () => list(currentMonitor.token, group).then(rows => rows.find(item => String(item.testId) === testNumber));
+   assert.equal(Object.hasOwn(await row(), 'bookletName'), false);
+   assert.equal((await row()).testState.status, 'running');
+   const foreignMapping = await repository.findOriginalTestNumber({...foreign.participantSession, testNumber: foreignId});
+   const foreignRun = await repository.getTestRunById(foreignMapping.testRunId);
+   await assert.rejects(setLocked(true, currentMonitor.token, otherGroup), denied(403));
+   await assert.rejects(setLocked(true, legacyOwner.token), denied(403));
+   await assert.rejects(setLocked(true, currentMonitor.token, group, Number(foreignId)), denied(400));
+   await assert.rejects(services.originalTest.patchLock({...request, body: {timeStamp: 120, message: 'owner lock'}}), unknown);
+   assert.deepEqual(await readRun(), before);
+   assert.deepEqual(await readLogs(), logBefore);
+
+   const assertLockState = (after, locked, increments) => {
+    const {updatedAt} = after;
+    assert.equal(Math.floor(Date.parse(updatedAt) / 1000), time / 1000);
+    assert.deepEqual(after, {...before, locked, updatedAt, originalResultState: {
+     ...before.originalResultState, lastTestModifiedAt: updatedAt,
+     nativeWriteGuard: {...before.originalResultState.nativeWriteGuard, revision: 1 + increments, controlEpoch: increments}
+    }});
+   };
+   time += 5_000;
+   await setLocked(true);
+   assertLockState(await readRun(), true, 1);
+   assert.equal((await row()).testState.status, 'locked');
+   const actorNumber = await repository.getOriginalPersonNumber(currentMonitor.participantSession);
+   const lockedLogs = await readLogs();
+   const originalLogIds = new Set(logBefore.map(log => log.participantTestLogId));
+   assert.deepEqual(lockedLogs.filter(log => originalLogIds.has(log.participantTestLogId)), logBefore);
+   assert.equal(lockedLogs.length, logBefore.length + 1);
+   const lockLog = lockedLogs.find(log => !originalLogIds.has(log.participantTestLogId));
+   assert.equal(formatOriginalTestLogEntry(lockLog), 'locked by monitor : ' + actorNumber);
+   assert.equal(lockLog.originalTimestamp, 0);
+   time += 5_000;
+   await setLocked(false);
+   assertLockState(await readRun(), false, 2);
+   assert.deepEqual(await readLogs(), lockedLogs);
+   assert.deepEqual(await repository.getOriginalUnit({...mapping, unitName}), unitBefore);
+   assert.deepEqual(await repository.getTestRunById(foreignMapping.testRunId), foreignRun);
+  });
  }finally{if(server)await new Promise(done=>server.close(done));if(control){if(kind==='sqlite')control.close();else await control.end();}await storage?.shutdown();if(pool){await pool.query(`DROP SCHEMA "${schema}" CASCADE`);await pool.end();}await rm(directory,{recursive:true,force:true});}
 });

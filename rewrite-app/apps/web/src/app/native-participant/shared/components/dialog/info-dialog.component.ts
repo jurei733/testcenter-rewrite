@@ -20,7 +20,7 @@ import { NgTemplateOutlet } from '@angular/common';
   template: `
     <div class="header-line">
       <h2 mat-dialog-title>{{ data.title  }}</h2>
-      <button matIconButton mat-dialog-close data-cy="close-deny-navigation-message">
+      <button matIconButton mat-dialog-close aria-label="Schließen" data-cy="close-deny-navigation-message">
         <mat-icon svgIcon="close"></mat-icon>
       </button>
     </div>
@@ -45,6 +45,18 @@ import { NgTemplateOutlet } from '@angular/common';
       color: var(--mat-sys-primary);
       border: 1px solid var(--mat-sys-primary);
       border-radius: 12px;
+      font: 24px Arial;
+    }
+    @media (max-width: 600px) {
+      .header-line h2 {
+        flex: 1 1 auto;
+        min-width: 0;
+        white-space: normal;
+        overflow-wrap: anywhere;
+      }
+      .header-line .mdc-icon-button {
+        flex: none;
+      }
     }
     /*Fit hover indicator to actual dimensions */
     :host ::ng-deep .header-line .mdc-icon-button .mat-mdc-button-persistent-ripple {

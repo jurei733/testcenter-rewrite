@@ -20,7 +20,8 @@ import {NativeMonitorIconComponent} from './native-monitor-icon.component';
   imports: [DatePipe, NgTemplateOutlet, MatButton, MatFabButton, MatIconButton, MatSidenavModule,
     MatSort, MatSortHeader, MatTableModule, NativeMonitorIconComponent, RouterLink],
   styles: `
-    :host { color: var(--mat-sys-on-surface-variant); }
+    /* Keep the absolute table below the toolbar and group label. */
+    :host { position: relative; flex: 1; min-height: 0; color: var(--mat-sys-on-surface-variant); }
     .corner-menu {position: absolute; right: 0; top: 0; z-index: 10000; border-bottom-left-radius: 10px; background: white; display: flex}
     /* Keep the centered 48px touch target inside the viewport. */
     .mobile .adminbackground > .corner-menu {padding-right: 4px}

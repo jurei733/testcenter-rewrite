@@ -1,15 +1,13 @@
-import { CommonModule } from "@angular/common";
 import {
   ChangeDetectorRef,
-  Component,
+  Directive,
   DestroyRef,
   ElementRef,
   ViewChild,
   inject
 } from "@angular/core";
 import type { AfterViewInit, OnDestroy } from "@angular/core";
-import { FormsModule } from "@angular/forms";
-import { ActivatedRoute, RouterLink } from "@angular/router";
+import { ActivatedRoute } from "@angular/router";
 import QrScanner from "qr-scanner";
 
 import type { WorkspaceAttachment } from "@testcenter-rewrite-app/domain";
@@ -31,156 +29,8 @@ type AttachmentScope = {
   workspaceKey: string;
 };
 
-@Component({
-  selector: "app-attachment-capture",
-  standalone: true,
-  imports: [CommonModule, FormsModule, RouterLink],
-  styles: [`
-    :host { display: block; }
-    .capture-card { overflow: hidden; }
-    .section-heading { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 1rem; }
-    .section-heading h2 { margin: .4rem 0 0; }
-    .status-pill { display: inline-block; padding: .4rem .7rem; vertical-align: middle; }
-    .capture-intro { max-width: 70ch; color: var(--muted); }
-    .capture-grid { display: grid; grid-template-columns: minmax(18rem, .75fr) minmax(0, 1.25fr); gap: 1rem; }
-    .camera-shell.has-preview { display: none; }
-    .camera-shell { position: relative; width: min(100%, calc(70vh * 210 / 297)); aspect-ratio: 210 / 297; overflow: hidden; border-radius: var(--radius-lg); background: #101519; color: #fff; }
-    .camera-shell video { position: absolute; top: 0; left: 0; display: block; max-width: none; transition: opacity .15s ease; }
-    .camera-shell:not(.is-active) video { opacity: 0; }
-    .camera-placeholder { position: absolute; inset: 0; display: grid; place-items: center; padding: 2rem; text-align: center; }
-    .camera-shell.is-active .camera-placeholder { display: none; }
-    .scan-frame { position: absolute; left: calc(18 / 210 * 100%); top: calc(18 / 297 * 100%); width: calc(44 / 210 * 100%); height: calc(44 / 297 * 100%); border: 3px solid rgba(255, 255, 255, .9); box-sizing: border-box; border-radius: 3px; box-shadow: 0 0 0 999px rgba(0, 0, 0, .22); pointer-events: none; }
-    .capture-controls { display: grid; gap: .9rem; align-content: start; order: -1; }
-    .capture-panel { padding: 1rem; border: 1px solid var(--line); border-radius: var(--radius-lg); background: rgba(255, 255, 255, .62); }
-    .capture-panel h2, .capture-panel h3 { margin-top: 0; }
-    .capture-code { overflow-wrap: anywhere; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .78rem; }
-    .capture-preview { display: block; width: 100%; max-height: 62vh; object-fit: contain; border-radius: var(--radius-md); border: 1px solid var(--line); background: #eef0f2; }
-    .capture-status { min-height: 1.5rem; }
-    .capture-status.is-error { color: #8b2419; }
-    .scope-line { display: flex; flex-wrap: wrap; gap: .5rem; color: var(--muted); font-size: .9rem; }
-    .scope-line span { overflow-wrap: anywhere; }
-    input[type="file"] { width: 100%; }
-    @media (max-width: 820px) {
-      .capture-grid { grid-template-columns: 1fr; }
-      .capture-controls { order: 0; }
-    }
-  `],
-  template: `
-    <article id="attachmentCaptureCard" class="card capture-card">
-      <div class="section-heading">
-        <div>
-          <span class="eyebrow">Attachments</span>
-          <h2>{{ customText('am_capture_image', 'Capture a printed page') }}</h2>
-        </div>
-        <span class="status-pill">Review before uploading</span>
-      </div>
-      <p class="capture-intro">
-        {{ customText('am_capture_image_instructions', 'Align the printed page with the camera preview and its QR code with the highlighted box. Check the image, participant, booklet, unit and variable before uploading.') }}
-      </p>
-      <p class="scope-line" *ngIf="!nativeAttachment">
-        <span><strong>Tenant:</strong> {{ tenantKey || 'not selected' }}</span>
-        <span><strong>Workspace:</strong> {{ workspaceKey || 'not selected' }}</span>
-      </p>
-
-      <section class="capture-panel" *ngIf="!hasSessionScope">
-        <h3>Operator session and workspace required</h3>
-        <p>Sign in as an administrator or monitor, select the workspace, then reopen camera capture.</p>
-        <div class="actions">
-          <a class="button-link primary" routerLink="/ops">Open operator sign-in</a>
-          <a class="button-link secondary" routerLink="/runtime">Open runtime scope</a>
-        </div>
-      </section>
-
-      <ng-container *ngIf="hasSessionScope">
-        <div class="capture-grid">
-          <section>
-            <div class="camera-shell" [class.is-active]="cameraActive" [class.has-preview]="capturePreviewUrl != null">
-              <video #cameraVideo id="attachmentCaptureVideo" playsinline muted
-                [style.width.%]="cameraGeometry?.videoWidthPercent || 100"
-                [style.height.%]="cameraGeometry?.videoHeightPercent || 100"
-                (loadedmetadata)="onCameraMetadataLoaded()"></video>
-              <div class="camera-placeholder">
-                <p>{{ cameraMessage || 'Start the rear camera or use the QR-image and manual-code fallbacks.' }}</p>
-              </div>
-              <div class="scan-frame" *ngIf="cameraActive" [style.left.%]="cameraGeometry?.scanLeftPercent" aria-hidden="true"></div>
-            </div>
-            <img id="attachmentCapturePreview" class="capture-preview" *ngIf="capturePreviewUrl" [src]="capturePreviewUrl" alt="Captured attachment page ready to review" />
-            <canvas #captureCanvas hidden></canvas>
-            <div class="actions" *ngIf="!capturePreviewUrl">
-              <button id="startAttachmentCameraButton" class="primary" type="button" [disabled]="busy || cameraActive || cameraStarting || cameraSwitching" (click)="startCamera()">Start camera</button>
-              <button id="stopAttachmentCameraButton" class="ghost" type="button" [disabled]="!cameraActive && !cameraStarting" (click)="stopCamera()">Stop camera</button>
-              <button id="toggleAttachmentFlashButton" class="ghost" type="button" [disabled]="!cameraActive || !hasFlash || flashChanging" [attr.aria-pressed]="flashOn" (click)="toggleFlash()">{{ customText('gm_flash_checkbox', flashOn ? 'Turn flash off' : 'Turn flash on') }}</button>
-            </div>
-            <label *ngIf="!capturePreviewUrl && cameras.length > 1">
-              {{ customText('am_available_cameras', 'Camera') }}
-              <select id="attachmentCameraSelect" [(ngModel)]="selectedCameraId"
-                [disabled]="busy || cameraStarting || cameraSwitching" (change)="selectCamera()">
-                <option *ngIf="!selectedCameraIsListed" [value]="selectedCameraId">{{ selectedCameraId ? 'Selected camera' : 'Default camera (rear preferred)' }}</option>
-                <option *ngFor="let camera of cameras" [value]="camera.id">{{ camera.label || camera.id }}</option>
-              </select>
-            </label>
-            <p *ngIf="cameraActive" id="attachmentActiveCameraLabel" class="scope-line">Active camera: {{ selectedCameraLabel }}</p>
-          </section>
-
-          <section class="capture-controls">
-            <div class="capture-panel" *ngIf="!capturePreviewUrl">
-              <h3>Select a page</h3>
-              <label>
-                Scan a saved QR image
-                <input id="attachmentQrImageInput" type="file" accept="image/png,image/jpeg,image/webp" [disabled]="busy" (change)="scanQrImage($event)" />
-              </label>
-              <label>
-                Or enter the printed attachment code
-                <input id="attachmentCaptureCode" type="text" autocomplete="off" [(ngModel)]="attachmentCode" (keyup.enter)="resolveCode()" />
-              </label>
-              <div class="actions">
-                <button id="resolveAttachmentCodeButton" class="secondary" type="button" [disabled]="busy || !attachmentCode.trim()" (click)="resolveCode()">Resolve code</button>
-              </div>
-            </div>
-
-            <div id="attachmentCaptureTarget" class="capture-panel" *ngIf="attachment as target">
-              <h3>Page belongs to</h3>
-              <p><strong>{{ target.personLabel }}</strong></p>
-              <p *ngIf="target.groupKey || target.loginKey">{{ target.groupKey }} / {{ target.loginKey }}</p>
-              <p>{{ target.testLabel }}</p>
-              <p>{{ target.unitLabel }} · {{ target.variableId }}</p>
-              <p class="capture-code">{{ target.attachmentId }}</p>
-              <span class="status-pill">{{ target.dataType }}</span>
-            </div>
-
-            <div class="capture-panel" *ngIf="attachment && canCaptureTarget && !capturePreviewUrl">
-              <h3>Capture page</h3>
-              <div class="actions">
-                <button id="captureAttachmentFrameButton" class="secondary" type="button" [disabled]="busy || !cameraActive" (click)="capturePage()">Capture camera frame</button>
-              </div>
-              <label>
-                Or take/select a photo
-                <input id="attachmentCaptureFileInput" type="file" accept="image/png,image/jpeg" capture="environment" [disabled]="busy" (change)="selectCaptureFile($event)" />
-              </label>
-            </div>
-
-            <div class="capture-panel" *ngIf="attachment && canCaptureTarget && captureBlob">
-              <h3>Confirm upload</h3>
-              <div class="actions">
-                <button id="uploadCapturedAttachmentButton" class="primary" type="button" [disabled]="busy || !canWrite" (click)="uploadCapture()">{{ busy ? 'Uploading…' : 'Upload attachment' }}</button>
-                <button id="retakeAttachmentCaptureButton" class="ghost" type="button" [disabled]="busy" (click)="resetTarget()">New capture</button>
-              </div>
-              <p *ngIf="!canWrite">This operator session does not have write access. The server will not accept an upload.</p>
-            </div>
-          </section>
-        </div>
-
-        <p id="attachmentCaptureUploadStatus" class="capture-status" *ngIf="uploadNotice" role="status" aria-live="polite">{{ uploadNotice }}</p>
-        <p id="attachmentCaptureStatus" class="capture-status" [class.is-error]="statusIsError" role="status" aria-live="polite">{{ status }}</p>
-        <div class="actions">
-          <button id="resetAttachmentCaptureButton" class="ghost" type="button" *ngIf="!capturePreviewUrl || !attachment || !canCaptureTarget" [disabled]="busy" (click)="resetTarget()">Scan another page</button>
-          <a id="backToAttachmentManager" class="button-link secondary" [routerLink]="nativeAttachment ? '../attachment-overview' : '/runtime'">{{ customText('am_goto_attachment_overview', 'Back to Attachment Manager') }}</a>
-        </div>
-      </ng-container>
-    </article>
-  `
-})
-export class AttachmentCaptureComponent
+@Directive()
+export abstract class AttachmentCaptureComponent
   implements AfterViewInit, OnDestroy
 {
   @ViewChild("cameraVideo")

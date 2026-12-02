@@ -31,8 +31,6 @@ const policySource=ts.transpileModule(await readFile(new URL("../apps/web/src/ap
 const planParticipantStarterExit=new Function("bookletStarterExitDeniedReasons","parseVeronaUnitResponse",`${policySource}\nreturn planParticipantStarterExit;`)(bookletStarterExitDeniedReasons,parseVeronaUnitResponse);
 // Only module transport is supplied; the actual shipped policy is executed.
 const Facade=new Function("exitPolicy",`${facadeSource.replace('import("./participant-exit-policy")','Promise.resolve(exitPolicy)')}\nreturn ParticipantViewFacade;`)({planParticipantStarterExit,participantStarterExitPreparationRoute});
-const parentSource=await executableClass("participant-view.component.ts","ParticipantViewComponent",["resolveOriginalConfirmation"]);
-const Parent=new Function(`${parentSource}\nreturn ParticipantViewComponent;`)();
 const launcherSource=await executableClass("original-participant-confirmation-dialog.component.ts","OriginalParticipantConfirmationLauncherComponent");
 const signal=initial=>{let value=initial;const result=()=>value;result.set=next=>{value=next;};return result;};
 function facadeFixture({saving=true,force=true,timer=null,lock=null,customTexts={},progress={presentation:"complete",response:"complete"},required=false,unlocked=false,forceNavigation=true,status="running",silent=false}={}) {
@@ -49,51 +47,51 @@ function facadeFixture({saving=true,force=true,timer=null,lock=null,customTexts=
   facade.leaveLockConfirmationText=()=>"Rewrite lock message";
   facade.returnToStarterInternal=async(...args)=>returns.push(args);
   facade.prepareStarterExitTimer=async route=>{preparations.push(route);facade.player.testletTimer={...timer,status:timer?.leave==="allowed"?"cancelled":"paused"};return true;};
-  const parent=new Parent();parent.view=facade;
-  return{facade,parent,returns,preparations,replaceRun(){state={...state,testRun:{testRunId:"run-b"}};},replaceUnit(){state={...state,currentUnit:{unitKey:"new-unit"}};},replaceStatus(){state={...state,testRun:{...state.testRun,status:"paused"}};}};
+  const resolveCurrent=(request,confirmed)=>{
+    assert.equal(facade.confirmationDialog(),request);
+    facade.resolveConfirmation(confirmed);
+  };
+  return{facade,resolveCurrent,returns,preparations,replaceRun(){state={...state,testRun:{testRunId:"run-b"}};},replaceUnit(){state={...state,currentUnit:{unitKey:"new-unit"}};},replaceStatus(){state={...state,testRun:{...state.testRun,status:"paused"}};}};
 }
-// Angular may render after all awaited preparation microtasks have completed.
-// Execute the actual shipped consumer at that legal boundary, instead of making
-// every signal assignment synchronously visible in this class-level harness.
-const toastConsumerSource=await executableClass("participant-view.component.ts","ParticipantViewComponent",[
-  "consumedNavigationToast","consumedNavigationToasts","presentOriginalNavigationToast"]);
-function toastConsumer(facade) {
-  let render;const shown=[];
-  const Consumer=new Function("effect",`${toastConsumerSource}\nreturn ParticipantViewComponent;`)(callback=>{render=callback;return{};});
-  const component=new Consumer();component.view=facade;
-  component.interfaceMode={mode:()=>"original"};component.originalToasts={show:text=>shown.push(text)};
-  return{shown,render:()=>render()};
+function queuedNotices(facade) {
+  const batches = [];
+  for (let notice = facade.originalNavigationToast(); notice; notice = notice.previous) {
+    batches.unshift([notice.text, ...notice.additionalTexts]);
+  }
+  return batches.flat();
 }
-for(const timerStatus of ["running","paused"])for(const splitRender of [false,true])test(`${timerStatus} timer: starter notice events survive ${splitRender?"separate":"coalesced"} UI renders without duplication`,async()=>{
-  const f=facadeFixture({saving:false,force:false,forceNavigation:false,required:true,
-    progress:completenessCases.both,timer:{leave:"allowed",status:timerStatus},lock:{scope:"unit",confirm:false}});
-  const consumer=toastConsumer(f.facade),set=f.facade.originalNavigationToast.set;
-  f.facade.originalNavigationToast.set=value=>{set(value);if(splitRender)consumer.render();};
-  await f.facade.returnToStarterWithConfirmation();consumer.render();consumer.render();
-  assert.deepEqual(consumer.shown,[
+for (const timerStatus of ["running", "paused"]) test(`${timerStatus} timer preserves all queued exit notices`, async () => {
+  const f = facadeFixture({saving:false, force:false, forceNavigation:false, required:true,
+    progress:completenessCases.both, timer:{leave:"allowed",status:timerStatus}, lock:{scope:"unit",confirm:false}});
+  await f.facade.returnToStarterWithConfirmation();
+  assert.deepEqual(queuedNotices(f.facade), [
     "Im Testmodus dürfte hier nicht weiter geblättert\n      werden: Es wurde nicht alles gesehen oder abgespielt. Es wurde nicht alles bearbeitet.",
     "unit würde im Testmodus nun gesperrt werden."
   ]);
-  assert.deepEqual(f.returns,[[false,false]]);
+  assert.deepEqual(f.returns, [[false,false]]);
 });
-test("a lock confirmation appends its notice after already consumed completeness and timer events",async()=>{
-  const f=facadeFixture({saving:false,force:false,forceNavigation:false,required:true,
-    progress:completenessCases.both,timer:{leave:"confirm",status:"running"},lock:{scope:"testlet",confirm:true}});
-  const consumer=toastConsumer(f.facade),pending=f.facade.returnToStarterWithConfirmation();
-  await Promise.resolve();await Promise.resolve();consumer.render();
-  assert.equal(consumer.shown.length,2);f.parent.resolveOriginalConfirmation(f.facade.confirmationDialog(),true);
-  await pending;consumer.render();consumer.render();
-  assert.equal(consumer.shown.length,3);assert.equal(consumer.shown[2],"testlet würde im Testmodus nun gesperrt werden.");
-  assert.deepEqual(f.returns,[[false,true]]);
-  f.facade.clearNavigationAdvisory();consumer.render();assert.equal(consumer.shown.length,3);
+test("confirmation appends the lock notice to already queued exit notices", async () => {
+  const f = facadeFixture({saving:false, force:false, forceNavigation:false, required:true,
+    progress:completenessCases.both, timer:{leave:"confirm",status:"running"}, lock:{scope:"testlet",confirm:true}});
+  const pending = f.facade.returnToStarterWithConfirmation();
+  await Promise.resolve();
+  await Promise.resolve();
+  const before = queuedNotices(f.facade);
+  assert.equal(before.length, 2);
+  f.resolveCurrent(f.facade.confirmationDialog(), true);
+  await pending;
+  assert.deepEqual(queuedNotices(f.facade), [...before, "testlet würde im Testmodus nun gesperrt werden."]);
+  assert.deepEqual(f.returns, [[false,true]]);
+  f.facade.clearNavigationAdvisory();
+  assert.deepEqual(queuedNotices(f.facade), []);
 });
 test("saved logo exit asks once, cancellation preserves the Run, and confirmation returns once",async()=>{
   const f=facadeFixture();const cancelled=f.facade.returnToStarterWithConfirmation();await Promise.resolve();
   const first=f.facade.confirmationDialog();assert.equal(first.title,"Return to test selection?");
   assert.deepEqual(first.original,{title:"Sicher, dass du den Test beenden möchtest?",message:"",cancelLabel:"Abbrechen",confirmLabel:"Bestätigen",confirmMeansContinue:true});
-  f.parent.resolveOriginalConfirmation(first,false);await cancelled;assert.deepEqual(f.returns,[]);
+  f.resolveCurrent(first,false);await cancelled;assert.deepEqual(f.returns,[]);
   const confirmed=f.facade.returnToStarterWithConfirmation();await Promise.resolve();const second=f.facade.confirmationDialog();
-  f.parent.resolveOriginalConfirmation(second,true);f.parent.resolveOriginalConfirmation(second,true);
+  f.resolveCurrent(second,true);f.facade.resolveConfirmation(true);
   await confirmed;assert.deepEqual(f.returns,[[false,false]]);
 });
 function pendingResumeExitFixture() {
@@ -110,7 +108,7 @@ test("a logo click after Resume retains intent until its exact authorized curren
   assert.equal(f.refreshes,1);assert.equal(f.facade.confirmationDialog(),null);
   f.release();await new Promise(done=>setImmediate(done));
   const request=f.facade.confirmationDialog();assert.equal(request.title,"Return to test selection?");
-  assert.deepEqual(f.returns,[]);f.parent.resolveOriginalConfirmation(request,true);await pending;
+  assert.deepEqual(f.returns,[]);f.resolveCurrent(request,true);await pending;
   assert.deepEqual(f.returns,[[false,false]]);
 });
 for(const changed of ["run","session","lifecycle","unit","status"])test(`pending Resume exit cannot act after ${changed} replacement`,async()=>{
@@ -146,7 +144,7 @@ for(const scope of ["unit","testlet"])test(`Source ${scope} leave warning shares
   const request=f.facade.confirmationDialog();
   assert.equal(request.original.message,resolveParticipantCustomText({},`booklet_warningLeaveTextPrompt-${scope}`));
   assert.equal(request.original.confirmMeansContinue,false);
-  f.parent.resolveOriginalConfirmation(request,true);await pending;assert.deepEqual(f.returns,[[false,true]]);
+  f.resolveCurrent(request,true);await pending;assert.deepEqual(f.returns,[[false,true]]);
 });
 test("forced timed exit uses scoped Original copy and short-circuits the later lock check",async()=>{
   const f=facadeFixture({timer:{leave:"confirm",displayLabel:"Own block"},lock:{scope:"unit",confirm:true},
@@ -154,12 +152,12 @@ test("forced timed exit uses scoped Original copy and short-circuits the later l
   const pending=f.facade.returnToStarterWithConfirmation();await Promise.resolve();const request=f.facade.confirmationDialog();
   assert.deepEqual(request.original,{title:"Sicher, dass du den Test beenden möchtest?",message:"Own timer warning Ω",
     cancelLabel:"Trotzdem weiter",confirmLabel:"Hier bleiben",confirmMeansContinue:false});
-  f.parent.resolveOriginalConfirmation(request,true);await pending;assert.deepEqual(f.returns,[[true,false]]);assert.deepEqual(f.preparations,[]);
+  f.resolveCurrent(request,true);await pending;assert.deepEqual(f.returns,[[true,false]]);assert.deepEqual(f.preparations,[]);
 });
 test("non-saving timed confirmation keeps its scoped Source title",async()=>{
   const f=facadeFixture({saving:false,timer:{leave:"confirm"},customTexts:{booklet_warningLeaveTimerBlockTitle:"Own title"}});
   const pending=f.facade.returnToStarterWithConfirmation();await Promise.resolve();const request=f.facade.confirmationDialog();
-  assert.equal(request.original.title,"Own title");f.parent.resolveOriginalConfirmation(request,false);
+  assert.equal(request.original.title,"Own title");f.resolveCurrent(request,false);
   await pending;assert.deepEqual(f.returns,[]);
 });
 for(const value of ["", "  Authored\ntext  "]) for(const kind of ["timer", "unit", "testlet"]) test(`actual Starter exit preserves direct ${kind} dialog value ${JSON.stringify(value)}`,async()=>{
@@ -169,13 +167,13 @@ for(const value of ["", "  Authored\ntext  "]) for(const kind of ["timer", "unit
   const pending=f.facade.returnToStarterWithConfirmation();await Promise.resolve();const request=f.facade.confirmationDialog();
   assert.equal(request.title,value);assert.equal(request.message,value);
   assert.equal(request.original.title,value);assert.equal(request.original.message,value);
-  f.parent.resolveOriginalConfirmation(request,false);await pending;assert.deepEqual(f.returns,[]);
+  f.resolveCurrent(request,false);await pending;assert.deepEqual(f.returns,[]);
 });
 test("actual Starter completeness dialog retains explicitly empty direct title and reason",async()=>{
   const f=facadeFixture({required:true,progress:{presentation:"complete",response:"none"},customTexts:{booklet_msgNavigationDeniedTitle:"",booklet_msgNavigationDeniedText_responsesIncomplete:""}});
   const pending=f.facade.returnToStarterWithConfirmation();await Promise.resolve();const request=f.facade.confirmationDialog();
   assert.equal(request.kind,"information");assert.equal(request.original.title,"");assert.equal(request.original.message,"");
-  f.parent.resolveOriginalConfirmation(request,false);await pending;assert.deepEqual(f.returns,[]);
+  f.resolveCurrent(request,false);await pending;assert.deepEqual(f.returns,[]);
 });
 test("enforced forbidden timer reports every attempt and cannot ask or return",async()=>{
   const f=facadeFixture({timer:{leave:"forbidden",displayLabel:"Own block"}});
@@ -194,13 +192,13 @@ for(const leave of ["confirm","forbidden"])test(`unenforced non-saving ${leave} 
 for(const changed of ["run","lifecycle","unit","status"])test(`late ${changed} change cannot return a different live Run`,async()=>{
   const f=facadeFixture(),pending=f.facade.returnToStarterWithConfirmation();await Promise.resolve();const request=f.facade.confirmationDialog();
   if(changed==="run")f.replaceRun();else if(changed==="unit")f.replaceUnit();else if(changed==="status")f.replaceStatus();else f.facade.viewLifecycleSequence++;
-  f.parent.resolveOriginalConfirmation(request,true);await pending;assert.deepEqual(f.returns,[]);
+  f.resolveCurrent(request,true);await pending;assert.deepEqual(f.returns,[]);
 });
-test("a replaced confirmation cancels its old promise and rejects old overlay results",async()=>{
+test("a replacement cancels the previous confirmation and resolves only the current action",async()=>{
   const f=facadeFixture(),first=f.facade.returnToStarterWithConfirmation();await Promise.resolve();const old=f.facade.confirmationDialog();
   const second=f.facade.returnToStarterWithConfirmation();await Promise.resolve();const live=f.facade.confirmationDialog();
-  f.parent.resolveOriginalConfirmation(old,true);assert.equal(f.facade.confirmationDialog(),live);
-  await first;assert.deepEqual(f.returns,[]);f.parent.resolveOriginalConfirmation(live,true);await second;
+  assert.notEqual(old,live);
+  await first;assert.deepEqual(f.returns,[]);f.resolveCurrent(live,true);await second;
   assert.deepEqual(f.returns,[[false,false]]);
 });
 for(const [name,progress] of Object.entries(completenessCases)) for(const leave of ["none","confirm","forbidden"]) test(`${name}/${leave}: local incomplete report opens only scoped information before timer/lock`,async()=>{
@@ -212,19 +210,19 @@ for(const [name,progress] of Object.entries(completenessCases)) for(const leave 
   assert.equal(f.facade.originalNavigationToast(),null);
   // Even a malformed/obsolete positive overlay result cannot turn information
   // into an approved exit. The production method always returns after it.
-  f.parent.resolveOriginalConfirmation(request,true);await pending;assert.deepEqual(f.returns,[]);
+  f.resolveCurrent(request,true);await pending;assert.deepEqual(f.returns,[]);
 });
 test("a locally complete report does not repeat an obsolete completeness denial",async()=>{
   const f=facadeFixture({required:true});const pending=f.facade.returnToStarterWithConfirmation();await Promise.resolve();
   const request=f.facade.confirmationDialog();assert.equal(request.kind,undefined);
-  f.parent.resolveOriginalConfirmation(request,true);await pending;assert.deepEqual(f.returns,[[false,false]]);
+  f.resolveCurrent(request,true);await pending;assert.deepEqual(f.returns,[[false,false]]);
 });
 for(const forceNavigation of [false,true])test(`${forceNavigation?"monitor override":"advisory mode"}: incomplete report can exit without information`,async()=>{
   const f=facadeFixture({required:true,progress:completenessCases.both,forceNavigation,unlocked:forceNavigation});
   const pending=f.facade.returnToStarterWithConfirmation();await Promise.resolve();const request=f.facade.confirmationDialog();
   assert.equal(request.kind,undefined);
   if(!forceNavigation)assert.match(f.facade.originalNavigationToast().text,/Es wurde nicht alles gesehen oder abgespielt\. Es wurde nicht alles bearbeitet\./);
-  f.parent.resolveOriginalConfirmation(request,true);await pending;assert.deepEqual(f.returns,[[false,false]]);
+  f.resolveCurrent(request,true);await pending;assert.deepEqual(f.returns,[[false,false]]);
 });
 for(const changed of ["run","lifecycle","unit","status"])test(`lazy policy boundary: changed ${changed} cannot open or return an obsolete Run`,async()=>{
   const f=facadeFixture();const pending=f.facade.returnToStarterWithConfirmation();
@@ -236,16 +234,16 @@ test("missing structured presentation is incomplete, while absent response progr
   f.facade.runtime.currentUnitResponse=serializeVeronaUnitResponse({unitState:{responseProgress:"complete"}});
   let pending=f.facade.returnToStarterWithConfirmation();await Promise.resolve();let request=f.facade.confirmationDialog();
   assert.equal(request.kind,"information");assert.equal(request.message,resolveParticipantCustomText({},"booklet_msgNavigationDeniedText_presentationIncomplete"));
-  f.parent.resolveOriginalConfirmation(request,false);await pending;
+  f.resolveCurrent(request,false);await pending;
   f.facade.runtime.currentUnitResponse=serializeVeronaUnitResponse({unitState:{presentationProgress:"complete"}});
   pending=f.facade.returnToStarterWithConfirmation();await Promise.resolve();request=f.facade.confirmationDialog();
-  assert.equal(request.kind,undefined);f.parent.resolveOriginalConfirmation(request,false);await pending;
+  assert.equal(request.kind,undefined);f.resolveCurrent(request,false);await pending;
 });
 test("a fresh unreported Player denies required presentation without fabricating a response reason",async()=>{
   const f=facadeFixture({required:true});f.facade.runtime.currentUnitResponse="";
   const pending=f.facade.returnToStarterWithConfirmation();await Promise.resolve();const request=f.facade.confirmationDialog();
   assert.equal(request.kind,"information");assert.equal(request.message,resolveParticipantCustomText({},"booklet_msgNavigationDeniedText_presentationIncomplete"));
-  f.parent.resolveOriginalConfirmation(request,false);await pending;
+  f.resolveCurrent(request,false);await pending;
 });
 const internalSource=await executableClass("participant-view.facade.ts","ParticipantViewFacade",["returnToStarterInternal","presentParticipantStarter","readCurrentRunState","isParticipantStarter"]);
 const discarded=[];
@@ -343,11 +341,11 @@ for(const scope of ["unit","testlet"]) for(const saving of [false,true]) test(`$
   assert.equal(f.facade.originalNavigationToast().text,"Im normalen Testablauf wird beim Verlassen des zeitbegrenzten Blocks eine Warnung angezeigt.");
   assert.deepEqual(f.facade.originalNavigationToast().additionalTexts,[]);
   const request=f.facade.confirmationDialog();assert.ok(request);
-  f.parent.resolveOriginalConfirmation(request,false);await pending;assert.deepEqual(f.returns,[]);
+  f.resolveCurrent(request,false);await pending;assert.deepEqual(f.returns,[]);
   pending=f.facade.returnToStarterWithConfirmation();await Promise.resolve();
   assert.equal(f.preparations.length,1);
   assert.match(f.facade.originalNavigationToast().text,/Im Testmodus dürfte/);
-  f.parent.resolveOriginalConfirmation(f.facade.confirmationDialog(),true);await pending;
+  f.resolveCurrent(f.facade.confirmationDialog(),true);await pending;
   assert.equal(f.facade.originalNavigationToast().text,`${scope} würde im Testmodus nun gesperrt werden.`);
   assert.deepEqual(f.returns,[[false,true]]);
 });
@@ -393,9 +391,9 @@ test(`paused ${leave}/${saving}/${silent}: status exit skips incomplete unit, ti
   if(saving&&silent) {
     let request=f.facade.confirmationDialog();assert.equal(request.original.title,"Sicher, dass du den Test beenden möchtest?");
     assert.equal(request.original.message,"");assert.equal(request.original.confirmMeansContinue,true);
-    f.parent.resolveOriginalConfirmation(request,false);await pending;assert.deepEqual(f.returns,[]);
+    f.resolveCurrent(request,false);await pending;assert.deepEqual(f.returns,[]);
     pending=f.facade.returnToStarterWithConfirmation();await Promise.resolve();request=f.facade.confirmationDialog();
-    f.parent.resolveOriginalConfirmation(request,true);
+    f.resolveCurrent(request,true);
   }
   await pending;assert.deepEqual(f.returns,[[false,false]]);assert.deepEqual(f.preparations,[]);assert.equal(f.facade.originalNavigationToast(),null);
 });

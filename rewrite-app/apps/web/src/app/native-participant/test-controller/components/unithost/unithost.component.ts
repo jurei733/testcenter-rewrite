@@ -1,6 +1,6 @@
 import type {NativePlayerLease} from '../../../native-player-channel';
 import {parseVeronaIncomingNotification, resolveVeronaNavigationRequest} from '@testcenter-rewrite-app/contracts';
-import { prepareNativePlayerHtml } from '../../../native-player-html';
+import { prepareNativePlayerDocument, type PreparedNativePlayerDocument } from '../../../native-player-html';
 import {NATIVE_FILE_SERVER_URL} from '../../../native-tokens';
 import { merge, Subscription } from 'rxjs';
 import {
@@ -124,7 +124,7 @@ export class UnithostComponent implements OnInit, OnDestroy {
       if(this.apiService.channel.beginReady(lease))await this.handleReadyNotification(msgData,lease);
       break;
     case 'vopStateChangedNotification':
-      this.handleStateChangedNotification(msgData as VopStateChangedNotification);
+      this.handleStateChangedNotification(msgData as VopStateChangedNotification, lease);
       break;
     case 'vopUnitNavigationRequestedNotification':
       this.handleUnitNavigationRequestedNotification(msgData);
@@ -155,7 +155,7 @@ export class UnithostComponent implements OnInit, OnDestroy {
         type: 'verona_player_runtime_error'
       });
     }
-    const match=/^([0-9]{1,3})(?:\.[0-9]+){1,2}(?:-[a-z0-9.-]+)?$/i.exec(playerApiVersion);
+    const match=/^([0-9]{1,3})(?:(?:\.[0-9]+){1,2}(?:-[a-z0-9.-]+)?)?$/i.exec(playerApiVersion);
     const playerApiVersionMajor = match ? Number(match[1]) : NaN;
 
     if (
@@ -201,12 +201,12 @@ export class UnithostComponent implements OnInit, OnDestroy {
       unitDefinition: this.tcs.currentUnit.definition,
       unitDefinitionType: this.tcs.currentUnit.unitDefinitionType,
       unitState,
-      playerConfig: this.getPlayerConfig(navigation)
+      playerConfig: this.getPlayerConfig(navigation, lease)
     };
     this.apiService.postMessageTarget.postMessage(msg, '*');
   }
 
-  private handleStateChangedNotification(msg: VopStateChangedNotification): void {
+  private handleStateChangedNotification(msg: VopStateChangedNotification, lease: NativePlayerLease): void {
     const unit = this.tcs.getUnit(this.tcs.unitAliasMap[msg.sessionId]);
     const playerState = msg.playerState;
 
@@ -224,6 +224,11 @@ export class UnithostComponent implements OnInit, OnDestroy {
         { key: 'CURRENT_PAGE_ID', timeStamp: Date.now(), content: String(this.pageService.currentPageIndex) },
         { key: 'PAGE_COUNT', timeStamp: Date.now(), content: this.pageService.pages.length.toString() }
       ]);
+
+      if (unit === this.tcs.currentUnit && lease === this.playerLease && lease.restoresAuthoredPageIds) {
+        const page = this.simplePageId(playerState.currentPage);
+        if (page) this.tcs.simplePlayerPages.set(unit, page);
+      }
     }
 
     if (msg.unitState) {
@@ -462,11 +467,11 @@ export class UnithostComponent implements OnInit, OnDestroy {
       return;
     }
     if(!ownsEntry())return;
-    const playerHtml = await prepareNativePlayerHtml(this.tcs.getPlayer(unit.playerFileName));
+    const player = await prepareNativePlayerDocument(this.tcs.getPlayer(unit.playerFileName));
     if(!ownsEntry())return;
     this.ownsGoto = undefined;
     this.refreshTimer = undefined;
-    this.prepareIframe(playerHtml);
+    this.prepareIframe(player);
     // A restored RUNNING state already represents this Player in the journal.
     if (this.playerLease && this.replayLoadingOnMount && unit.state.PLAYER !== 'RUNNING') {
       this.tcs.currentUnitCanReplayLoading = true;
@@ -474,7 +479,7 @@ export class UnithostComponent implements OnInit, OnDestroy {
     this.tcs.updateNavigationState();
   }
 
-  private prepareIframe(playerHtml: string): void {
+  private prepareIframe(player: PreparedNativePlayerDocument): void {
     if (!this.tcs.currentUnit) {
       return;
     }
@@ -493,11 +498,17 @@ export class UnithostComponent implements OnInit, OnDestroy {
     this.iFrameItemplayer.setAttribute('title',this.tcs.currentUnit.label);
     this.iFrameHostElement.nativeElement.appendChild(this.iFrameItemplayer);
     const unit=this.tcs.currentUnit;
-    this.playerLease=this.apiService.channel.bind(this.iFrameItemplayer,unit.alias,()=>!this.destroyed&&this.tcs.currentUnit===unit);
-    this.iFrameItemplayer.setAttribute('srcdoc', playerHtml);
+    this.playerLease = this.apiService.channel.bind(this.iFrameItemplayer, unit.alias,
+      () => !this.destroyed && this.tcs.currentUnit === unit, player.restoresAuthoredPageIds);
+    this.iFrameItemplayer.setAttribute('srcdoc', player.html);
   }
 
-  private getPlayerConfig(navigationState: NavigationState): VeronaPlayerConfig {
+  private simplePageId(value: string | number | null | undefined): string | undefined {
+    const page = String(value ?? '');
+    return /^[1-9]\d*$/u.test(page) && Number.isSafeInteger(Number(page)) ? page : undefined;
+  }
+
+  private getPlayerConfig(navigationState: NavigationState, lease = this.playerLease): VeronaPlayerConfig {
     if (!this.tcs.currentUnit) throw new Error('Unit not loaded');
     if (!this.tcs.booklet) throw new Error('Booklet not loaded');
     const groupToken = this.mds.getAuthData()?.groupToken;
@@ -519,11 +530,14 @@ export class UnithostComponent implements OnInit, OnDestroy {
       ).href,
       sharedParameters: this.tcs.sharedParameters
     };
-    if (
-      this.tcs.currentUnit.state.CURRENT_PAGE_ID &&
-      (this.tcs.booklet.config.restore_current_page_on_return === 'ON')
-    ) {
-      playerConfig.startPage = this.tcs.currentUnit.state.CURRENT_PAGE_ID;
+    if (this.tcs.booklet.config.restore_current_page_on_return === 'ON') {
+      const { CURRENT_PAGE_NR: reportedPage, CURRENT_PAGE_ID: pageIndex } = this.tcs.currentUnit.state;
+      let startPage = pageIndex;
+      if (lease === this.playerLease && lease?.restoresAuthoredPageIds) {
+        const indexOnlyPage = pageIndex && /^\d+$/u.test(pageIndex) ? this.simplePageId(Number(pageIndex) + 1) : undefined;
+        startPage = this.tcs.simplePlayerPages.get(this.tcs.currentUnit) ?? this.simplePageId(reportedPage) ?? indexOnlyPage;
+      }
+      if (startPage) playerConfig.startPage = startPage;
     }
     return playerConfig;
   }

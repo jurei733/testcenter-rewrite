@@ -4,7 +4,8 @@
 }
 @if (view === 'results') {
 <app-original-toast-container />
-<div class="results-view" [class.long-group-labels]="hasLongGroupLabel" [class.mixed-results]="controller.includesCanonical">
+<div class="results-view" [class.long-group-labels]="hasLongGroupLabel" [class.mixed-results]="controller.includesCanonical"
+     [class.populated-results]="controller.rows.length > 0">
 <div id="originalWorkspaceResults" class="columnhost flex-column" [attr.aria-busy]="controller.busy">
   <div class="flex-row">
     <button

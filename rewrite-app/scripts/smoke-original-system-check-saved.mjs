@@ -31,8 +31,8 @@ const baseUrl = `http://127.0.0.1:${port}`;
 const server = spawn(process.execPath, [resolve("apps/api/dist/apps/api/src/index.js")], {
   cwd: frontendRoot,
   env: { ...process.env, PORT: String(port), FIRST_SLICE_STORE: "sqlite",
-    FIRST_SLICE_SQLITE_FILE: join(scratch, "store.sqlite"), FIRST_SLICE_BOOTSTRAP_DEMO: "true",
-    FIRST_SLICE_OPERATOR_AUTH_REQUIRED: "true", REQUIRE_LOGIN_PASSWORD: "false" },
+    FIRST_SLICE_SQLITE_FILE: join(scratch, "store.sqlite"), FIRST_SLICE_BOOTSTRAP_DEMO: "false",
+    FIRST_SLICE_OPERATOR_AUTH_REQUIRED: "true", FIRST_SLICE_XML_SCHEMA_PROFILE: "original-19", REQUIRE_LOGIN_PASSWORD: "false" },
   stdio: ["ignore", "ignore", "inherit"]
 });
 let browser;
@@ -52,17 +52,23 @@ try {
     assert.ok(response.ok, `${method} ${path}: ${response.status}`);
     return response.json();
   };
-  token = (await api("/api/v1/admin/auth/sign-in", { username: "demo-admin", password: "demo-admin-password" })).sessionToken;
+  const credentials = { username: "owned-ack-admin", password: "owned-ack-admin-password" };
+  await api("/api/v1/admin/auth/bootstrap", { ...credentials, displayName: "Owned acknowledgement admin" });
+  token = (await api("/api/v1/admin/auth/sign-in", credentials)).sessionToken;
   assert.ok(token);
   await api("/api/v1/platform/tenants", { tenantKey: "ack-tenant", displayName: "Owned acknowledgement gate" });
   await api("/api/v1/tenants/ack-tenant/workspaces", { workspaceKey: "ack-workspace", displayName: "Owned acknowledgement gate" });
   const workspace = "/api/v1/tenants/ack-tenant/workspaces/ack-workspace";
-  const source = await api(`${workspace}/source-packages`, {
+  await api(`${workspace}/files`, {
     fileName: "Acknowledgement.xml", mediaType: "application/xml",
     sourceDocument: '<SysCheck xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://w3id.org/iqb/spec/testcenter-syscheck-xml/18.0"><Metadata><Id>ACK.SAMPLE</Id><Label>Systemcheck acknowledgement</Label></Metadata><Config skipnetwork="true" savekey="ack-save"><Q id="feedback" type="string" prompt="Feedback" required="true"/></Config></SysCheck>'
   });
-  const imported = await api(`${workspace}/import-jobs`, { sourcePackageId: source.sourcePackage.sourcePackageId });
-  assert.equal(imported.importJob.status, "completed");
+  const directory = await api("/sys-checks");
+  assert.equal(directory.length, 1);
+  assert.equal(directory[0].name, "ACK.SAMPLE");
+  const number = String(directory[0].workspaceId);
+  const welcome = `/app/check/${number}/ACK.SAMPLE/w`;
+  const reportPath = `/workspace/${number}/sys-check/ACK.SAMPLE/report`;
   const headful = ["1", "true", "yes", "on"].includes(String(process.env.UI_SMOKE_HEADFUL || "").toLowerCase());
   browser = await chromium.launch({ headless: process.env.CI === "true" && !headful });
   assertOriginalVisualBrowser(browser, welcomeReference);
@@ -93,12 +99,17 @@ try {
     const errors = [];
     page.on("pageerror", error => errors.push(String(error)));
     page.on("console", message => { if (message.type() === "error" && /NG\d{4}/u.test(message.text())) errors.push(message.text()); });
-    await page.goto(`${baseUrl}/app/system-check?ui=original&tenantKey=ack-tenant&workspaceKey=ack-workspace&checkId=ACK.SAMPLE`, { waitUntil: "networkidle" });
+    await page.goto(`${baseUrl}/app/system-check`);
+    await page.waitForURL(url => url.pathname === "/app/r/check-starter");
+    await page.getByRole("button", { name: "Systemcheck acknowledgement", exact: true }).click();
+    await page.waitForURL(url => url.pathname === welcome);
+    await page.reload();
     await page.locator("#originalSystemCheckWelcome").waitFor();
     await page.locator("#syscheck-next-step:enabled").waitFor();
     await page.evaluate(() => document.fonts.ready);
-    assert.equal(await page.evaluate(() => getComputedStyle(document.body).overflow), "hidden",
-      "A fresh Original Systemcheck must load its window/route styles without visiting login first.");
+    assert.equal(await page.locator("app-native-system-check-entry main").evaluate(element => getComputedStyle(element).overflowY), "auto",
+      "A fresh Original Systemcheck must load its scrollable content outlet without visiting login first.");
+    assert.equal(await page.evaluate(() => document.documentElement.scrollHeight > innerHeight), false);
     assert.equal(await page.locator(".system-check-navigation").count(), 0,
       "Original navigation is owned by its header and report controls.");
     // Values verified against the unmodified 19.0 frontend, not a screenshot
@@ -110,11 +121,12 @@ try {
         const button = element.querySelector("#syscheck-previous-step");
         const icon = button.querySelector("svg");
         const cards = [...element.querySelectorAll("mat-card")];
-        const title = document.querySelector("#participantApplicationHeader h1");
+        const toolbarElement = document.querySelector("app-native-system-check-entry [data-cy=header]");
+        const title = toolbarElement.querySelector("h1");
         const titleStyle = getComputedStyle(title);
         const titleBounds = title.getBoundingClientRect();
-        const toolbar = document.querySelector("#participantApplicationHeader").getBoundingClientRect();
-        const logo = document.querySelector("#participantApplicationHeader img").getBoundingClientRect();
+        const toolbar = toolbarElement.getBoundingClientRect();
+        const logo = toolbarElement.querySelector("img").getBoundingClientRect();
         return { width: header.getBoundingClientRect().width,
           color: getComputedStyle(header).color,
           backgrounds: cards.map(card => getComputedStyle(card).backgroundColor),
@@ -141,9 +153,12 @@ try {
     await page.locator("#saveSystemCheckReportButton").click();
     await page.locator("#systemCheckSaveReportKey").fill("ack-save");
     await page.locator("#systemCheckSaveReportId").fill(`Owned ${theme} acknowledgement`);
-    const posted = page.waitForResponse(response => response.request().method() === "POST" && new URL(response.url()).pathname.endsWith("/system-checks/ACK.SAMPLE/reports"));
+    const submission = page.waitForResponse(response => response.request().method() === "PUT" && new URL(response.url()).pathname === reportPath);
     await page.locator("#systemCheckSaveReportConfirmButton").click();
-    assert.equal((await posted).status(), 201);
+    const saved = await submission;
+    assert.equal(saved.status(), 201);
+    assert.equal(await saved.request().headerValue("authtoken"), null);
+    assert.equal(await saved.request().headerValue("authorization"), null);
     const dialog = page.locator(".original-system-check-saved-dialog");
     await dialog.waitFor();
     await dialog.evaluate(element => Promise.all(element.getAnimations({ subtree: true }).map(animation => animation.finished.catch(() => undefined))));
@@ -166,7 +181,8 @@ try {
     await capture(`${theme}-mobile`);
     if (closeAction === "escape") await page.keyboard.press("Escape");
     else await page.locator(closeAction === "cancel" ? "#globalConfirmationCancelButton" : "#globalConfirmationConfirmButton").click();
-    await page.waitForURL(url => url.pathname === "/app/home");
+    await page.waitForURL(url => url.pathname === "/app/native-start");
+    await page.getByRole("textbox", { name: "Anmeldename", exact: true }).waitFor();
     assert.deepEqual(errors, []);
     await context.close();
     process.stdout.write(`original_acknowledgement=${theme}/${closeAction}:passed\n`);

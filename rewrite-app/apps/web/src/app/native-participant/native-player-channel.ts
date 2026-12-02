@@ -4,6 +4,7 @@ export interface NativePlayerLease {
  readonly frame:HTMLIFrameElement;
  readonly current:()=>boolean;
  readonly signal:AbortSignal;
+ readonly restoresAuthoredPageIds:boolean;
  state:'waiting'|'preparing'|'active'|'retired';
 }
 const types=new Set(['vopReadyNotification','vopStateChangedNotification','vopUnitNavigationRequestedNotification','vopWindowFocusChangedNotification','vopRuntimeErrorNotification']);
@@ -12,12 +13,16 @@ export class NativePlayerChannel {
  private lease:NativePlayerLease|undefined;
  private readonly lifetimes=new WeakMap<NativePlayerLease,AbortController>();
  private readonly holds=new WeakMap<NativePlayerLease,{previous:boolean;tokens:Set<symbol>}>();
+ private runHolds=0;
+ private releaseRunFrame?:()=>void;
  private readonly retire=()=>this.clear();
  constructor(private readonly scope:AbortSignal,private readonly current:()=>boolean){scope.addEventListener('abort',this.retire,{once:true});}
- bind(frame:HTMLIFrameElement,alias:string,current:()=>boolean):NativePlayerLease{
-  this.clear();const lifetime=new AbortController();const lease:NativePlayerLease={nonce:crypto.randomUUID(),alias,frame,current,signal:lifetime.signal,state:'waiting'};this.lifetimes.set(lease,lifetime);
+ bind(frame:HTMLIFrameElement,alias:string,current:()=>boolean,restoresAuthoredPageIds=false):NativePlayerLease{
+  this.clear();const lifetime=new AbortController();const lease:NativePlayerLease={nonce:crypto.randomUUID(),alias,frame,current,signal:lifetime.signal,restoresAuthoredPageIds,state:'waiting'};this.lifetimes.set(lease,lifetime);
   if(this.scope.aborted||!this.current()){lease.state='retired';frame.remove();lifetime.abort();return lease;}
-  this.lease=lease;return lease;
+  this.lease=lease;
+  if(this.runHolds)this.releaseRunFrame=this.hold();
+  return lease;
  }
  isCurrent(lease:NativePlayerLease):boolean{return this.lease===lease&&lease.state!=='retired'&&!this.scope.aborted&&this.current()&&lease.current()&&lease.frame.isConnected&&!!lease.frame.contentWindow;}
  ownedLease():NativePlayerLease|undefined{return this.lease&&this.isCurrent(this.lease)?this.lease:undefined;}
@@ -49,6 +54,20 @@ export class NativePlayerChannel {
   state.tokens.add(token);this.holds.set(lease,state);lease.frame.inert=true;
   return()=>{if(!state.tokens.delete(token)||state.tokens.size)return;if(this.isCurrent(lease))lease.frame.inert=state.previous;this.holds.delete(lease);};
  }
- clear(expected?:NativePlayerLease):void{if(expected&&this.lease!==expected)return;const lease=this.lease;this.lease=undefined;if(lease){lease.state='retired';lease.frame.remove();this.lifetimes.get(lease)?.abort();this.lifetimes.delete(lease);}}
+ holdRun():()=>void{
+  if(this.runHolds++===0)this.releaseRunFrame=this.hold();
+  let released=false;
+  return ()=>{
+   if(released)return;
+   released=true;
+   if(--this.runHolds===0){this.releaseRunFrame?.();this.releaseRunFrame=undefined;}
+  };
+ }
+ clear(expected?:NativePlayerLease):void{
+  if(expected&&this.lease!==expected)return;
+  this.releaseRunFrame?.();this.releaseRunFrame=undefined;
+  const lease=this.lease;this.lease=undefined;
+  if(lease){lease.state='retired';lease.frame.remove();this.lifetimes.get(lease)?.abort();this.lifetimes.delete(lease);}
+ }
  destroy():void{this.scope.removeEventListener('abort',this.retire);this.clear();}
 }

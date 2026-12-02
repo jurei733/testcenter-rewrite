@@ -16,6 +16,108 @@ test("the independent macOS Review toast capture qualifies all shared states", a
   assert.equal(Object.keys(states).length, 18);
   assert.equal(createHash("sha256").update(JSON.stringify(states)).digest("hex"), mac.referenceStatesSha256);
 });
+test("the macOS paused-exit profile binds all Source cases without changing exit behavior", async () => {
+  const name = "original-paused-exit";
+  const mac = await read("original-macos-arm64-paused-exit");
+  const base = await read(name);
+  assert.deepEqual(mac.source, source);
+  assert.deepEqual([mac.platform, mac.architecture, mac.nodeVersion, mac.browserVersion, mac.browserPackage, mac.browserMode],
+    ["darwin", "arm64", "22.23.4", "147.0.7727.15", "1.59.1", "headless"]);
+  assert.deepEqual(Object.keys(mac.provenance.capturedSourceSha256), ["lane-1", "lane-2", "lane-3", "lane-4", "locked"]);
+  for (const sha of [mac.provenance.sourceBuildManifestSha256, ...Object.values(mac.provenance.capturedSourceSha256)]) {
+    assert.match(sha, /^[a-f0-9]{64}$/);
+  }
+  const { cases } = overlayOriginalVisuals(base, profile.fixtures[name]);
+  assert.equal(Object.keys(cases).length, 44);
+  assert.equal(Object.keys(cases).length, mac.referenceCaseCount);
+  assert.deepEqual(Object.keys(cases), Object.keys(base.cases));
+  for (const [key, tested] of Object.entries(cases)) {
+    assert.deepEqual(tested.left, base.cases[key].left);
+    assert.equal(tested.confirmation?.title, base.cases[key].confirmation?.title);
+    assert.equal(tested.confirmation?.content, base.cases[key].confirmation?.content);
+  }
+  assert.equal(createHash("sha256").update(JSON.stringify(cases)).digest("hex"), mac.referenceCasesSha256);
+});
+test("the macOS Player exit profile binds all pinned Source visual measurements", async () => {
+  const name = "original-player-exit";
+  const mac = await read("original-macos-arm64-player-exit");
+  assert.deepEqual(mac.source, source);
+  assert.deepEqual([mac.platform, mac.architecture, mac.nodeVersion, mac.browserVersion, mac.browserPackage, mac.browserMode],
+    ["darwin", "arm64", "22.23.4", "147.0.7727.15", "1.59.1", "headless"]);
+  for (const sha of [mac.provenance.sourceBuildManifestSha256, mac.provenance.capturedSourceSha256]) {
+    assert.match(sha, /^[a-f0-9]{64}$/);
+  }
+  const { measurements } = overlayOriginalVisuals(await read(name), profile.fixtures[name]);
+  assert.equal(Object.keys(measurements).length, 36);
+  assert.equal(Object.keys(measurements).length, mac.referenceMeasurementsCount);
+  assert.equal(createHash("sha256").update(JSON.stringify(measurements)).digest("hex"), mac.referenceMeasurementsSha256);
+});
+test("the macOS exit-completeness profile preserves the measured Source dialog and close button", async () => {
+  const name = "original-exit-completeness";
+  const mac = await read("original-macos-arm64-exit-completeness");
+  assert.deepEqual(mac.source, source);
+  assert.deepEqual([mac.platform, mac.architecture, mac.nodeVersion, mac.browserVersion, mac.browserPackage, mac.browserMode],
+    ["darwin", "arm64", "22.23.4", "147.0.7727.15", "1.59.1", "headless"]);
+  for (const sha of [mac.provenance.sourceBuildManifestSha256, ...Object.values(mac.provenance.capturedSourceSha256)]) {
+    assert.match(sha, /^[a-f0-9]{64}$/);
+  }
+  const linux = overlayOriginalVisuals(await read(name), profile.fixtures[name]);
+  const { information, closeButtonPixelSha256 } = overlayOriginalVisuals(linux, mac.visualOverrides);
+  assert.equal(Object.keys(information).length, 19);
+  assert.equal(Object.keys(information).length, mac.referenceCaseCount);
+  const mobile = Object.keys(mac.visualOverrides.information);
+  assert.equal(mobile.length, 9);
+  assert.deepEqual(mobile.sort(), Object.keys(information).filter(key => key.includes("-mobile-")).sort());
+  for (const key of mobile) assert.ok(information[key].buttons[0].box.x >= 390);
+  assert.ok(Object.keys(mac.visualOverrides.closeButtonPixelSha256).every(key => mobile.includes(key)));
+  assert.equal(createHash("sha256").update(JSON.stringify(information)).digest("hex"), mac.referenceInformationSha256);
+  assert.equal(createHash("sha256").update(JSON.stringify(closeButtonPixelSha256)).digest("hex"), mac.referenceCloseButtonPixelsSha256);
+});
+test("the macOS Player version error profile qualifies only the six measured mobile expansion widths", async () => {
+  const name = "original-player-version-error";
+  const mac = await read("original-macos-arm64-player-version-error");
+  assert.deepEqual(mac.source, source);
+  assert.deepEqual([mac.platform, mac.architecture, mac.nodeVersion, mac.browserVersion, mac.browserPackage, mac.browserMode],
+    ["darwin", "arm64", "22.23.4", "147.0.7727.15", "1.59.1", "headless"]);
+  const linux = overlayOriginalVisuals(await read(name), profile.fixtures[name]);
+  const {cases} = overlayOriginalVisuals(linux, mac.visualOverrides);
+  const mobile = Object.keys(linux.cases).filter(key => key.includes("-mobile-"));
+  assert.equal(mobile.length, 6);
+  assert.deepEqual(mac.visualOverrides.cases, Object.fromEntries(mobile.map(key =>
+    [key, {collapsedDialog:{expansion:{width:310}}}])));
+  assert.equal(Object.keys(cases).length, 12);
+  assert.equal(Object.keys(cases).length, mac.referenceCaseCount);
+  assert.equal(createHash("sha256").update(JSON.stringify(cases)).digest("hex"), mac.referenceCasesSha256);
+});
+test("the macOS runtime error contract binds all 28 independently measured Source cases", async () => {
+  const name = "original-runtime-error-contract";
+  const mac = await read("original-macos-arm64-runtime-error-contract");
+  assert.deepEqual(mac.source, source);
+  assert.deepEqual([mac.platform, mac.architecture, mac.nodeVersion, mac.browserVersion, mac.browserPackage, mac.browserMode],
+    ["darwin", "arm64", "22.23.4", "147.0.7727.15", "1.59.1", "headless"]);
+  const {cases} = overlayOriginalVisuals(await read(name), profile.fixtures[name]);
+  assert.equal(Object.keys(cases).length, 28);
+  assert.equal(Object.keys(cases).length, mac.referenceCaseCount);
+  assert.equal(createHash("sha256").update(JSON.stringify(cases)).digest("hex"), mac.referenceCasesSha256);
+  assert.match(mac.provenance.sourceBuildManifestSha256, /^[a-f0-9]{64}$/);
+  assert.match(mac.provenance.capturedSourceSha256, /^[a-f0-9]{64}$/);
+});
+test("the macOS Player runtime error profile qualifies only the three mobile expansion widths", async () => {
+  const name = "original-runtime-error";
+  const mac = await read("original-macos-arm64-runtime-error");
+  assert.deepEqual(mac.source, source);
+  assert.deepEqual([mac.platform, mac.architecture, mac.nodeVersion, mac.browserVersion, mac.browserPackage, mac.browserMode],
+    ["darwin", "arm64", "22.23.4", "147.0.7727.15", "1.59.1", "headless"]);
+  const linux = overlayOriginalVisuals(await read(name), profile.fixtures[name]);
+  const {cases} = overlayOriginalVisuals(linux, mac.visualOverrides);
+  const mobile = Object.keys(linux.cases).filter(key => key.includes("-mobile-"));
+  assert.equal(mobile.length, 3);
+  assert.deepEqual(mac.visualOverrides.cases, Object.fromEntries(mobile.map(key =>
+    [key, {collapsedDialog:{expansion:{width:310}}}])));
+  assert.equal(Object.keys(cases).length, 6);
+  assert.equal(Object.keys(cases).length, mac.referenceCaseCount);
+  assert.equal(createHash("sha256").update(JSON.stringify(cases)).digest("hex"), mac.referenceCasesSha256);
+});
 test("the macOS headless Systemcheck capture qualifies only the small-toolbar logo", async () => {
   const base = await read("original-system-check-welcome");
   const mac = await read("original-macos-arm64-system-check-welcome");

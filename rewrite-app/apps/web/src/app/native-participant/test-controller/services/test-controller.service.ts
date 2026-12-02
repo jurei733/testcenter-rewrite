@@ -83,6 +83,7 @@ interface PausedTimerDisplay {
   providedIn: 'root'
 })
 export class TestControllerService {
+  readonly simplePlayerPages = new WeakMap<Unit, string>();
   private readonly nativeHttp=inject(NativeHttpClient);
   private readonly nativeTestId=inject(NATIVE_RUN_TEST_ID);
   private readonly pausedTimerKey=`testcenter:native-paused-timer:${this.nativeTestId}`;
@@ -1477,10 +1478,9 @@ export class TestControllerService {
             content: ''
           })
         );
-        if (isLeaveConfirmed) {
-          await this.terminateConfirmedLeave();
-        }
-        return isLeaveConfirmed;
+        if (isLeaveConfirmed !== true) return false;
+        await this.terminateConfirmedLeave();
+        return true;
       }
     }
     return true;

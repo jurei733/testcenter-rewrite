@@ -59,6 +59,18 @@ export const gateAttachmentManager: CanActivateFn = route => {
  });
 };
 
+export const resolveLegacyAttachmentCapture: CanActivateFn = route => {
+ const session=inject(NativeMonitorSessionService),router=inject(Router);
+ return afterNativeSessionRestore(session,()=>{
+  const access=session.access();
+  const groups=new Set(access?.claims.attachmentManager?.map(claim=>claim.id));
+  const [group]=groups;
+  if(!access||access.flags.includes('codeRequired')||groups.size!==1||!group)return router.parseUrl('/native-start/dispatch');
+  const code=route.queryParamMap.get('code');
+  return router.createUrlTree(['/attachment-manager',group,'capture-image'],{queryParams:code===null?{}:{code}});
+ });
+};
+
 export const gateLegacyGroupMonitorBookmark:CanActivateFn=route=>{
  const router=inject(Router);
  if(route.firstChild&&!router.lastSuccessfulNavigation()){

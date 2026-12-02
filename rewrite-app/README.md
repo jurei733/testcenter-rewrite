@@ -219,19 +219,15 @@ For a short German walkthrough with the local demo credentials, participant
 link, restart behavior, and verification commands, see
 [`docs/LOCAL-TRYOUT.md`](./docs/LOCAL-TRYOUT.md).
 
-The Start page offers a reversible, browser-local interface choice. Direct
-links can use `?ui=original` or `?ui=rewrite`; both use the same application,
-permissions and stored sessions. The optional Original 19 layout is still a
-preview: participant login, starter, grouped Player navigation, full-height
-content, toolbar, modal task/comment side panels and public/authorized
-Systemcheck selection, welcome cards, step navigation, automatic network test
-with the source's two charts/restart action, questionnaire, and full-height Unit
-surface with numbered Material page navigation are adapted,
-as is the report card with the source's three lists and send/cancel actions,
-while the remaining full-page comparisons stay open in
+The web app uses the Original 19-style interface. Open `/app/` for the
+participant entry, `/app/ops` for administrator sign-in, and
+`/app/r/check-starter` for public Systemcheck selection. Existing bookmarks
+are routed to the corresponding retained pages with their usual permission
+checks. The `ui` query parameter has no effect on presentation. The status of
+the remaining full-page comparisons is tracked in
 [`docs/ORIGINAL-UI-PARITY.md`](./docs/ORIGINAL-UI-PARITY.md).
 
-When a configured proof-of-work scope requires HTTPS, both interfaces explain
+When a configured proof-of-work scope requires HTTPS, the sign-in form explains
 and disable that login in an insecure browser context. The shared protection
 service rejects before any challenge or credential request, including direct
 submits. Original name entry advances locally to the blocked password step.
@@ -345,7 +341,7 @@ complete-flow, publication CI or full Original-UI acceptance.
 
 Run-bound browser addresses are synchronized through Angular Router, not native
 history replacement. Prevented Back/Forward keeps the exact selected Run and
-current draft; explicit interface selection survives reload. Reload actions wait
+current draft. Reload actions wait
 for URL synchronization rather than reopening a stale assignment. These shared
 safeguards are covered by the mandatory variant browser gate and actual facade
 regressions, not a claim of complete Original-UI identity.
@@ -466,18 +462,17 @@ The optional signed-out administrator entry now also adapts the actual Original
 states passed in each production/development build, with the same authorized
 operator service and return-route logic. Real browser gates cover password
 errors, scheduled/expired access, proof-of-work, pending duplicate submits,
-failed post-login asset reads and lazy-renderer fallback. Native administrator
-entry and first-deployment setup remain available via the interface selection
-or `?ui=rewrite`. This is not an Original-rendered signed-in administration
-console or a completed full UI comparison; screenshot raster differences and
-the remaining matrix rows are still recorded in the acceptance document.
+failed post-login asset reads and the visible error when a lazy renderer cannot
+load. The deployment commands below provision the first administrator from a
+secret file. Screenshot differences and the remaining acceptance checks are
+recorded in the acceptance document.
 
 The optional participant starter now has source-rendered verification of its
 fixed-width cards, typography, completed/Review actions, viewport scrolling and
 account control. All 48 equal-fixture states passed in production/development;
 the mandatory quick-CI gate additionally verifies keyboard scrolling, pending
 duplicate rejection, exact answer resumption and participant-bound Review
-export. Rewrite remains a separate responsive choice. Pixel differences,
+export. Pixel differences,
 additional starter states and full publication acceptance remain explicit open
 requirements, not completed 100% parity.
 
@@ -778,7 +773,7 @@ For a durable one-command local app start, run:
 npm run start:local
 ```
 
-That builds the API and Angular shell, migrates `./.data/local.sqlite`, starts the API with SQLite persistence and protected operator routes, then serves the app at `http://127.0.0.1:4310/app`. The root opens a compact start surface for Participant, System Check, and operator sign-in; protected Workspace, Content, Runtime, and Diagnostics surfaces are no longer presented as the signed-out landing page. In protected mode, a direct administration or monitoring link is routed through the focused operator sign-in without issuing an unauthorized API request, then resumes the requested route after successful authentication. Open-auth development deployments retain direct route access.
+That builds the API and Angular shell, migrates `./.data/local.sqlite`, starts the API with SQLite persistence and serves the Original-style participant entry at `http://127.0.0.1:4310/app/`. The administration entry is `/app/ops`. Protected workspace and monitoring pages enforce their native access checks.
 The local start also fills `APP_BUILD_SHA` from Git and `APP_BUILD_TIMESTAMP` from the current UTC time when they are not already set, so `/manifest`, `/metrics`, and the startup banner identify the running build.
 
 `start:local` also enables the local demo bootstrap. On a clean local database it creates:
@@ -786,7 +781,7 @@ The local start also fills `APP_BUILD_SHA` from Git and `APP_BUILD_TIMESTAMP` fr
 - platform admin: `demo-admin` / `demo-admin-password`
 - tenant/workspace: `demo-tenant` / `demo-workspace`
 - active demo content release with a three-unit, Verona API 6-backed demo booklet
-- participant entry URL: `http://127.0.0.1:4310/participant?tenantKey=demo-tenant&workspaceKey=demo-workspace&loginKey=student-demo&groupKey=group%3Astudent-demo&bookletKey=booklet%3Ademo`
+- API participant fixture `student-demo`. For the browser flow, follow the Original Testtakers sign-in in [Local tryout](./docs/LOCAL-TRYOUT.md).
 
 The demo Player uses the same sandboxed handshake, autosave, Unit navigation,
 and reload restoration path as imported production Verona packages. It does not
@@ -1629,7 +1624,7 @@ The `smoke:ui:participant-short-link` variant opens the Original-compatible `/#/
 
 The `smoke:ui:participant-auto-start` variant covers the complementary Original login rule: a normal workspace-scoped sign-in with exactly one available Booklet immediately creates the run and opens its first Unit, while a code-free legacy short-link remains on the Starter. The `smoke:ui:participant-code` gate additionally proves that a successful second-code challenge continues that pending login into its only code-scoped Booklet, both from the normal form and from the Original `/#/<Login>` shorthand. The production `smoke:ui:proof-of-work` variant enables all three proof scopes and proves in Chromium that administrator credentials, participant passwords, and second codes each obtain and solve their own signed Worker challenge before those flows succeed.
 
-The `smoke:ui:content` variant is a fast browser slice that stops after admin/workspace bootstrap, original loose multi-file upload, automatic transitive workspace-dependency capture, explicit fallback assembly, source-package import, release activation, and the content prompt read model; it also verifies direct unit `Definition` prompt extraction. The `smoke:ui:system-check` variant executes both original system-check definitions, gates the anonymous report-save dialog plus success redirect, migrates several original-format JSON reports through Angular, verifies resumable duplicate detection across a multi-check batch, and downloads legacy-compatible CSV plus JSON. The `smoke:ui:system-check-access` variant continues through operational-login migration and proves that creating the first dedicated system-check account atomically replaces the public anonymous Start action with protected account entry, including password rotation, single-check auto-selection, required-field validation, a real report save with the forced login title, success redirect, and route isolation. The `smoke:ui:json-roster` variant continues through CSV/XML/original Testcenter `Login`/JSON roster import, saved roster export, and generated participant entry links. The `smoke:ui:participant-entry` variant continues through participant-route action gating, automatic single-Booklet sign-in, start/resume, session re-entry, direct `Definition` prompt display, completion, and local leave/reset. The `smoke:ui:participant-code` variant stops after verifying the original password-first `<Booklet codes>` challenge, invalid-code guidance, code-scoped session creation, and non-persistence of the code in browser storage. The `smoke:ui:activation-roster-warnings` variant continues to the staged-release roster compatibility warning drill-down before stopping. The `smoke:ui:review-readiness` variant continues through participant start, detailed response filtering, review creation/filtering, and the runtime review-readiness checklist. The `smoke:ui:monitor-review` variant continues through the study-monitor review queue and verifies the focused response/review handoff into Runtime. The `smoke:ui:monitor-detail-review` variant verifies booklet-detail and group-detail response/review handoffs into Runtime. The `smoke:ui:participant-detail-review` variant verifies the participant-matrix drill-down and participant-detail response/review handoff into Runtime. The `smoke:ui:monitor-bulk` variant verifies exact-id selection, confirmation, bulk pause/resume responses, and live run-state reconciliation. The `smoke:ui:delete-group-results` variant verifies result-group selection, the three selected-group CSV downloads, workspace-key-confirmed aggregate deletion, and its post-delete read-model/activity effects. The `smoke:ui:admin-session-bulk` variant verifies exact active-session selection, signed-in-session exclusion, labelled in-app confirmation, server-side delegation/audit enforcement, revocation of two live delegated bearer sessions, and automatic token/session cleanup plus reload in a second browser whose exact session was revoked. The `smoke:ui:admin-password-reset-confirmation` variant verifies the shared confirmation's safe initial focus and Escape cancellation before explicitly approving the reset, then proves old-password invalidation and the mandatory next-login change. The `smoke:ui:admin-password-change` variant covers the global account identity/role/scope panel and operator-shell sign-out plus the mandatory post-reset change and voluntary self-service path, including current-password rejection, double entry, complete session revocation, old-password invalidation, and renewed sign-in. The `smoke:ui:admin-password-bulk` variant generates a distinct 24-character password for each selected account, applies every reset through the existing delegation boundary, verifies old/new sign-in behavior, and validates the one-time CSV handoff plus in-memory cleanup. The `smoke:ui:admin-role-bulk` variant reuses the bounded exact account selection to assign one scoped role to two accounts through independent delegation checks and audit events, retaining only failures for retry. The `smoke:ui:admin-status-bulk` variant disables two delegated accounts through Angular, proves their live bearer tokens are rejected, and confirms that both session IDs are formally visible as revoked. The `smoke:ui:admin-delete` variant drives the shared confirmation across the preceding account mutations, permanently deletes two delegated accounts through Angular, verifies their directory and session removal, and requires retained deletion audits with exact role/session counts. The full SQLite variants build the Angular frontend, boot the built API process on SQLite, and drive a real browser through:
+The `smoke:ui:content` variant is a fast browser slice that stops after admin/workspace bootstrap, original loose multi-file upload, automatic transitive workspace-dependency capture, explicit fallback assembly, source-package import, release activation, and the content prompt read model; it also verifies direct unit `Definition` prompt extraction. The `smoke:ui:system-check` variant executes both original system-check definitions, gates the anonymous report-save dialog plus success redirect, migrates several original-format JSON reports through Angular, verifies resumable duplicate detection across a multi-check batch, and downloads legacy-compatible CSV plus JSON. The optional `smoke:ui:system-check-access` gate uses a private XML roster, native sign-in and numeric workspace routes. It verifies invalid credentials, scoped Systemcheck claims, denied foreign and anonymous writes, required fields, a report saved under the login name, and sign-out. The required Systemcheck CI gate separately covers single-claim auto-start and retirement of expired or revoked sessions. The `smoke:ui:json-roster` variant continues through CSV/XML/original Testcenter `Login`/JSON roster import, saved roster export, and generated participant entry links. The `smoke:ui:participant-entry` variant continues through participant-route action gating, automatic single-Booklet sign-in, start/resume, session re-entry, direct `Definition` prompt display, completion, and local leave/reset. The `smoke:ui:participant-code` variant stops after verifying the original password-first `<Booklet codes>` challenge, invalid-code guidance, code-scoped session creation, and non-persistence of the code in browser storage. The `smoke:ui:activation-roster-warnings` variant continues to the staged-release roster compatibility warning drill-down before stopping. The `smoke:ui:review-readiness` variant continues through participant start, detailed response filtering, review creation/filtering, and the runtime review-readiness checklist. The `smoke:ui:monitor-review` variant continues through the study-monitor review queue and verifies the focused response/review handoff into Runtime. The `smoke:ui:monitor-detail-review` variant verifies booklet-detail and group-detail response/review handoffs into Runtime. The `smoke:ui:participant-detail-review` variant verifies the participant-matrix drill-down and participant-detail response/review handoff into Runtime. The `smoke:ui:monitor-bulk` variant verifies exact-id selection, confirmation, bulk pause/resume responses, and live run-state reconciliation. The `smoke:ui:delete-group-results` variant verifies result-group selection, the three selected-group CSV downloads, workspace-key-confirmed aggregate deletion, and its post-delete read-model/activity effects. The `smoke:ui:admin-session-bulk` variant verifies exact active-session selection, signed-in-session exclusion, labelled in-app confirmation, server-side delegation/audit enforcement, revocation of two live delegated bearer sessions, and automatic token/session cleanup plus reload in a second browser whose exact session was revoked. The `smoke:ui:admin-password-reset-confirmation` variant verifies the shared confirmation's safe initial focus and Escape cancellation before explicitly approving the reset, then proves old-password invalidation and the mandatory next-login change. The `smoke:ui:admin-password-change` variant covers the global account identity/role/scope panel and operator-shell sign-out plus the mandatory post-reset change and voluntary self-service path, including current-password rejection, double entry, complete session revocation, old-password invalidation, and renewed sign-in. The `smoke:ui:admin-password-bulk` variant generates a distinct 24-character password for each selected account, applies every reset through the existing delegation boundary, verifies old/new sign-in behavior, and validates the one-time CSV handoff plus in-memory cleanup. The `smoke:ui:admin-role-bulk` variant reuses the bounded exact account selection to assign one scoped role to two accounts through independent delegation checks and audit events, retaining only failures for retry. The `smoke:ui:admin-status-bulk` variant disables two delegated accounts through Angular, proves their live bearer tokens are rejected, and confirms that both session IDs are formally visible as revoked. The `smoke:ui:admin-delete` variant drives the shared confirmation across the preceding account mutations, permanently deletes two delegated accounts through Angular, verifies their directory and session removal, and requires retained deletion audits with exact role/session counts. The full SQLite variants build the Angular frontend, boot the built API process on SQLite, and drive a real browser through:
 
 - admin bootstrap, current-session, sign-out, sign-in, mandatory and current-password-verified voluntary self-service password changes, protected tenant/workspace directory reads, protected admin-user and audit read models plus their filters, admin-user creation, individual and bounded unique-password batch resets, scoped role assignment/revocation, bounded best-effort session revocation, status deactivation with cascading live-session revocation, and confirmed permanent account deletion with retained audit evidence
 - workspace bootstrap and workspace overview export

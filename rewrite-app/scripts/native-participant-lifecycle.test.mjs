@@ -12,7 +12,7 @@ const require=createRequire(resolve(app,'package.json')),ts=require('typescript'
 await import(pathToFileURL(require.resolve('@angular/compiler')).href);
 const {signal}=await import(pathToFileURL(require.resolve('@angular/core')).href);
 const http=await import(pathToFileURL(require.resolve('@angular/common/http')).href);
-class MaterialDialog{}class MaterialSnack{}class OwnedEnvironment{}class OwnedDocument{}
+class MaterialDialog{}class CdkDialog{}class MaterialSnack{}class OwnedEnvironment{}class OwnedDocument{}
 const bindings=new Map(),cache=new Map();class Session{}class Settings{}class Tcs{}class HttpError extends Error{constructor(status,body){super(body);this.status=status;this.body=body;}}
 const navigationTypes={Router:class{},NavigationEnd:class{constructor(id){this.id=id;}},NavigationCancel:class{constructor(id){this.id=id;}},NavigationError:class{constructor(id){this.id=id;}}};
 let publishSettings;
@@ -22,7 +22,7 @@ function load(file){
  const source=file.endsWith('/native-owned-router.ts')&&process.env.NATIVE_PARTICIPANT_ROUTER_SOURCE_FILE?readFileSync(process.env.NATIVE_PARTICIPANT_ROUTER_SOURCE_FILE,'utf8'):readFileSync(file,'utf8');
  const code=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,experimentalDecorators:true}}).outputText;
  new Function('exports','require',code)(exports,spec=>{
-  if(spec==='@angular/core')return angular;if(spec==='@angular/common')return {DOCUMENT:OwnedDocument};if(spec==='@angular/material/dialog')return {MatDialog:MaterialDialog};if(spec==='@angular/material/snack-bar')return {MatSnackBar:MaterialSnack};if(spec==='@angular/common/http')return http;if(spec==='@angular/router')return navigationTypes;if(spec.startsWith('@angular/'))return new Proxy({}, {get:()=>class{}});if(spec==='rxjs')return rx;if(spec==='rxjs/operators')return ops;
+  if(spec==='@angular/core')return angular;if(spec==='@angular/common')return {DOCUMENT:OwnedDocument};if(spec==='@angular/cdk/dialog')return {Dialog:CdkDialog};if(spec==='@angular/material/dialog')return {MatDialog:MaterialDialog};if(spec==='@angular/material/snack-bar')return {MatSnackBar:MaterialSnack};if(spec==='@angular/common/http')return http;if(spec==='@angular/router')return navigationTypes;if(spec.startsWith('@angular/'))return new Proxy({}, {get:()=>class{}});if(spec==='rxjs')return rx;if(spec==='rxjs/operators')return ops;
   if(spec.endsWith('application-settings.service'))return{ApplicationSettingsService:Settings};
   if(spec.endsWith('native-session.service'))return{NativeMonitorSessionService:Session,NativeMonitorHttpError:HttpError};
   if(spec.endsWith('test-controller.service'))return{TestControllerService:Tcs};
@@ -37,6 +37,110 @@ function load(file){
 }
 const tokens=load('native-tokens.ts'),{NativeHttpClient}=load('native-http-client.ts'),{CommandService}=load('test-controller/services/command.service.ts');
 
+const memberFrom = (path, className) => {
+  const file = resolve(root, path);
+  const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true);
+  const controller = source.statements.find(node => ts.isClassDeclaration(node) && node.name.text === className);
+  return name => controller.members.find(node => node.name?.getText() === name);
+};
+
+test('native pagehide preserves only the current saving Test polling disconnect notification', () => {
+  const controller = memberFrom('test-controller/components/test-controller/test-controller.component.ts', 'TestControllerComponent');
+  const httpClient = memberFrom('native-http-client.ts', 'NativeHttpClient');
+  assert.match(controller('ngOnInit').getText(), /this\.nativeHttp\.onConnectionLoss\(this\.canReportConnectionLoss\)/u);
+  assert.match(controller('ngOnDestroy').getText(), /this\.unregisterConnectionLoss\?\.\(\)/u);
+  const invoke = node => new Function('event', ts.transpileModule(
+    'const listener = ' + node.initializer.getText() + ';', {compilerOptions: {target: ts.ScriptTarget.ES2022}}
+  ).outputText + '\nreturn listener(event);');
+  const eligible = invoke(controller('canReportConnectionLoss'));
+  const hide = invoke(httpClient('pageHide'));
+  const events = [];
+  const owned = '9007199254740993';
+  let connection = 'polling';
+  const current = {
+    nativeHttp: {isCurrent: true}, ownedTestId: owned,
+    tcs: {testId: owned, testMode: {saveResponses: true}},
+    cmd: {connectionStatus$: {getValue: () => connection}}
+  };
+  const client = {
+    shouldNotifyConnectionLoss: () => eligible.call(current),
+    notifyConnectionLost: () => events.push('notify'),
+    retire: () => events.push('retire')
+  };
+  hide.call(client, {persisted: true});
+  assert.deepEqual(events, []);
+  current.nativeHttp.isCurrent = false;
+  hide.call(client, {persisted: false});
+  current.nativeHttp.isCurrent = true;
+  current.tcs.testId = '9007199254740992';
+  hide.call(client, {persisted: false});
+  current.tcs.testId = owned;
+  current.tcs.testMode.saveResponses = false;
+  hide.call(client, {persisted: false});
+  current.tcs.testMode.saveResponses = true;
+  connection = 'ws-online';
+  hide.call(client, {persisted: false});
+  assert.deepEqual(events, ['retire', 'retire', 'retire', 'retire']);
+  events.length = 0;
+  connection = 'polling';
+  hide.call(client, {persisted: false});
+  assert.deepEqual(events, ['notify', 'retire']);
+});
+
+test('only the current verified Simple Player receives its authored page when restoration is enabled', () => {
+  const fromHost = memberFrom('test-controller/components/unithost/unithost.component.ts', 'UnithostComponent');
+  const methods = ['simplePageId', 'getPlayerConfig', 'handleStateChangedNotification'].map(name => fromHost(name).getText());
+  const code = ts.transpileModule('class Host { ' + methods.join('\n') + ' }',
+    { compilerOptions: {target: ts.ScriptTarget.ES2022} }).outputText;
+  const Host = new Function('window', 'isVeronaNavigationTarget', code +
+    '\nreturn Host;')({location: {origin: 'http://127.0.0.1'}}, () => true);
+  const simple = {restoresAuthoredPageIds: true};
+  const ordinary = {restoresAuthoredPageIds: false};
+  const stale = {restoresAuthoredPageIds: true};
+  const unit = {sequenceId: 1, state: {}};
+  const other = {sequenceId: 2, state: {}};
+  const simplePlayerPages = new WeakMap();
+  const host = Object.assign(new Host(), {
+    playerLease: simple,
+    tcs: {currentUnit: unit, unitAliasMap: {owned: 1, other: 2}, getUnit: index => index === 1 ? unit : other,
+      simplePlayerPages, AddToUnitStateBuffer: () => {}, booklet: {config: {restore_current_page_on_return: 'ON'}}},
+    mds: {getAuthData: () => ({groupToken: 'owned'})}, bs: {backendUrl: '/'},
+    pageService: {updateValidPages: () => {}, currentPageIndex: 1, pages: [{id: '1'}, {id: '2'}]}
+  });
+  const startPage = (state, requested = host.playerLease) => {
+    unit.state = state;
+    return host.getPlayerConfig({targets: {}}, requested).startPage;
+  };
+  assert.equal(startPage({CURRENT_PAGE_NR: '2', CURRENT_PAGE_ID: '0'}), '2');
+  assert.equal(startPage({CURRENT_PAGE_ID: '1'}), '2');
+  assert.equal(startPage({CURRENT_PAGE_ID: '0'}), '1');
+  assert.equal(startPage({CURRENT_PAGE_ID: '-1'}), undefined);
+  assert.equal(startPage({CURRENT_PAGE_NR: 'undefined', CURRENT_PAGE_ID: '-1'}), undefined);
+  assert.equal(startPage({CURRENT_PAGE_NR: 'null', CURRENT_PAGE_ID: '-1'}), undefined);
+  assert.equal(startPage({}), undefined);
+  host.handleStateChangedNotification({sessionId: 'owned', playerState: {currentPage: '3'}}, stale);
+  host.handleStateChangedNotification({sessionId: 'other', playerState: {currentPage: '3'}}, simple);
+  assert.equal(simplePlayerPages.has(unit), false);
+  assert.equal(simplePlayerPages.has(other), false);
+  host.tcs.AddToUnitStateBuffer = () => { throw new Error('page capture failed'); };
+  assert.throws(() => host.handleStateChangedNotification({sessionId: 'owned', playerState: {currentPage: '3'}}, simple),
+    /page capture failed/);
+  assert.equal(simplePlayerPages.has(unit), false);
+  host.tcs.AddToUnitStateBuffer = () => {};
+  host.handleStateChangedNotification({sessionId: 'owned', playerState: {currentPage: '3'}}, simple);
+  assert.equal(startPage({CURRENT_PAGE_NR: '2', CURRENT_PAGE_ID: '0'}), '3');
+  assert.equal(startPage({CURRENT_PAGE_NR: '2', CURRENT_PAGE_ID: '0'}, stale), '0');
+  host.playerLease = ordinary;
+  host.handleStateChangedNotification({sessionId: 'owned', playerState: {currentPage: '4'}}, ordinary);
+  assert.equal(simplePlayerPages.get(unit), '3');
+  assert.equal(startPage({CURRENT_PAGE_NR: 'page-2', CURRENT_PAGE_ID: '1'}), '1');
+  assert.equal(startPage({CURRENT_PAGE_ID: '-1'}), '-1');
+  host.tcs.booklet.config.restore_current_page_on_return = 'OFF';
+  assert.equal(startPage({CURRENT_PAGE_ID: '1'}), undefined);
+  host.playerLease = simple;
+  assert.equal(startPage({CURRENT_PAGE_NR: '2', CURRENT_PAGE_ID: '1'}), undefined);
+});
+
 test('only the exact Lottie 1.2.2 release resolves the download URL inside the opaque Player',async()=>{
  const {prepareNativePlayerHtml}=load('native-player-html.ts');
  const fixture=resolve(app,'test-fixtures/original-testcenter/players/iqb-player-lottie-1.2.2.html.br.base64');
@@ -49,6 +153,93 @@ test('only the exact Lottie 1.2.2 release resolves the download URL inside the o
  assert.equal(await prepareNativePlayerHtml(alternate),alternate);
  const other='<p>Another Player</p>';
  assert.equal(await prepareNativePlayerHtml(other),other);
+});
+test('only the exact EVA 1.0.0 release announces its declared Verona API version', async () => {
+  const {prepareNativePlayerHtml} = load('native-player-html.ts');
+  const fixture = resolve(app, 'test-fixtures/original-testcenter/players/verona-player-eva-1.0.0.html.br.base64');
+  const published = brotliDecompressSync(Buffer.from(readFileSync(fixture, 'utf8'), 'base64')).toString('utf8');
+  const previous = 'apiVersion:this.playerMetadata.get("version")';
+  const replacement = 'apiVersion:this.playerMetadata.get("api-version")';
+  assert.equal(published.split(previous).length, 2);
+  assert.equal(await prepareNativePlayerHtml(published), published.replace(previous, replacement));
+  const alternate = published + '<!-- local edition -->';
+  assert.equal(await prepareNativePlayerHtml(alternate), alternate);
+});
+test('only the exact Simple 1.0.1 release restores native stored answers and the authored page', async () => {
+  const {prepareNativePlayerDocument, prepareNativePlayerHtml} = load('native-player-html.ts');
+  const filename = resolve(app, 'test-fixtures/original-testcenter/players/verona-simple-player-1.0.1.html.br.base64');
+  const published = brotliDecompressSync(Buffer.from(readFileSync(filename, 'utf8'), 'base64')).toString('utf8');
+  const {html: prepared, restoresAuthoredPageIds} = await prepareNativePlayerDocument(published);
+  assert.equal(restoresAuthoredPageIds, true);
+  const legacy = await prepareNativePlayerHtml(published);
+  assert.ok(legacy.includes('Pages.goto(playerState.currentPage || 1);'));
+  assert.notEqual(prepared, published);
+  const marker = 'selectDataPartFromUnitState = ';
+  const start = prepared.indexOf(marker) + marker.length;
+  const end = prepared.indexOf('_setUnitData =', start);
+  assert.ok(start >= marker.length && end > start);
+  const selectPart = new Function('return (' + prepared.slice(start, end).trim() + ');')();
+  const answers = {text: 'owned answer'};
+  assert.deepEqual(selectPart({dataParts: {all: JSON.stringify({answers})}}, 'answers'), answers);
+  assert.deepEqual(selectPart({dataParts: {all: {answers}}}, 'answers'), answers);
+  assert.deepEqual(selectPart({dataParts: {all: 'invalid'}}, 'answers'), {});
+  const page = prepared.split(/\r?\n/u).find(line => line.includes('this._setPlayerState(data["playerState"]'));
+  assert.ok(page);
+  const readPage = new Function('data', page);
+  const pageValues = [];
+  const receiver = {_setPlayerState: value => pageValues.push(value.currentPage)};
+  readPage.call(receiver, {playerConfig: {startPage: '2'}});
+  readPage.call(receiver, {playerConfig: {startPage: '2'}, playerState: {currentPage: '3'}});
+  readPage.call(receiver, {});
+  assert.deepEqual(pageValues, ['2', '3', undefined]);
+  const nonPinned = published + '<!-- local edition -->';
+  assert.equal(await prepareNativePlayerHtml(nonPinned), nonPinned);
+  assert.deepEqual(await prepareNativePlayerDocument(nonPinned), {html: nonPinned, restoresAuthoredPageIds: false});
+});
+
+test('only the exact native Simple 2.1.0 release receives structured Verona 3 answers', async () => {
+  const {prepareNativePlayerDocument, prepareNativePlayerHtml} = load('native-player-html.ts');
+  const filename = resolve(app, 'test-fixtures/original-testcenter/players/verona-simple-player-2.1.0.html.br.base64');
+  const published = brotliDecompressSync(Buffer.from(readFileSync(filename, 'utf8'), 'base64')).toString('utf8');
+  const {html, restoresAuthoredPageIds} = await prepareNativePlayerDocument(published);
+  assert.equal(restoresAuthoredPageIds, true);
+  assert.equal(await prepareNativePlayerHtml(published), published);
+  const marker = 'selectDataPartFromUnitState = ';
+  const start = html.indexOf(marker) + marker.length;
+  const end = html.indexOf('elementIsRequired =', start);
+  assert.ok(start >= marker.length && end > start);
+  const selectPart = new Function('return (' + html.slice(start, end).trim() + ');')();
+  const answers = {text: 'owned answer'};
+  assert.deepEqual(selectPart({dataParts: {all: JSON.stringify({answers})}}, 'answers'), answers);
+  assert.deepEqual(selectPart({dataParts: {all: {answers}}}, 'answers'), answers);
+  assert.deepEqual(selectPart({dataParts: {all: 'invalid'}}, 'answers'), {});
+});
+
+test('only the exact native Simple releases fall back when a saved authored page is missing', async () => {
+  const {prepareNativePlayerDocument, prepareNativePlayerHtml} = load('native-player-html.ts');
+  for (const version of ['1.0.1', '2.1.0', '4.0.0', '5.2.0']) {
+    const filename = resolve(app, 'test-fixtures/original-testcenter/players/verona-simple-player-' + version + '.html.br.base64');
+    const html = brotliDecompressSync(Buffer.from(readFileSync(filename, 'utf8'), 'base64')).toString('utf8');
+    const prepared = await prepareNativePlayerDocument(html);
+    assert.equal(prepared.restoresAuthoredPageIds, true);
+    const start = prepared.html.indexOf('const restoredPage = Number(');
+    const goto = 'Pages.goto(pageExists ? restoredPage : 1);';
+    const end = prepared.html.indexOf(goto, start);
+    assert.ok(start >= 0 && end > start, version);
+    const restore = new Function('Pages', 'document', 'playerState', 'playerConfig', prepared.html.slice(start, end + goto.length));
+    const pages = [];
+    const document = {querySelector: selector => ['fieldset:nth-of-type(1)', 'fieldset:nth-of-type(2)'].includes(selector)};
+    const player = {pageCount: 3, goto: page => pages.push(page)};
+    for (const savedPage of ['2', '3', '4', '0', undefined]) {
+      restore(player, document, {currentPage: savedPage}, {startPage: savedPage});
+    }
+    assert.deepEqual(pages, [2, 1, 1, 1, 1], version);
+    if (version !== '1.0.1') {
+      assert.equal(await prepareNativePlayerHtml(html), html);
+    }
+    const altered = html + '<!-- local edition -->';
+    assert.deepEqual(await prepareNativePlayerDocument(altered), {html: altered, restoresAuthoredPageIds: false});
+  }
 });
 test('destroying the actual owned injector retires only its Router adapter and preserves global navigation',async()=>{
  const core=await import(pathToFileURL(require.resolve('@angular/core')).href),{nativeOwnedRouter}=load('native-owned-router.ts');
@@ -386,6 +577,34 @@ test('the actual Source Unit host starts only its own ready frame with opaque se
  assert.equal(data.playerConfig.directDownloadUrl,browserOrigin+'/file/cap-A/ws_9223372036854775807/Resource');
  f.host.ngOnDestroy();f.api.ngOnDestroy();
 });
+test('the native Unit host accepts a major-only Verona Ready from its own frame', async t => {
+ const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+ Object.defineProperty(globalThis, 'window', {configurable:true, value:{location:{origin:'https://owned.invalid'}}});
+ t.after(() => {
+  if (previousWindow) Object.defineProperty(globalThis, 'window', previousWindow);
+  else delete globalThis.window;
+ });
+ const f = unitHost();
+ t.after(() => {f.host.ngOnDestroy();f.api.ngOnDestroy();});
+ const ready = {...f.event, data:{type:'vopReadyNotification', apiVersion:'4'}};
+ const started = f.host.handleIncomingMessage(ready);
+ f.resolve({targets:{}});
+ await started;
+ assert.equal(f.mds.appError,undefined);
+ assert.equal(f.sent.length,1);
+ assert.equal(f.sent[0].data.type,'vopStartCommand');
+ assert.equal(f.sent[0].data.sessionId,f.lease.nonce);
+ for (const apiVersion of ['1','7','4bad','4-beta','4.1.2.3']) {
+  const invalid = unitHost();
+  try {
+   const pending = invalid.host.handleIncomingMessage({...invalid.event, data:{...ready.data, apiVersion}});
+   invalid.resolve({targets:{}});
+   await pending;
+   assert.equal(invalid.mds.appError?.label,'Unpassende Verona-Version',apiVersion);
+   assert.deepEqual(invalid.sent,[]);
+  } finally {invalid.host.ngOnDestroy();invalid.api.ngOnDestroy();}
+ }
+});
 for(const failure of [false,true])test('the actual Unit host drops late '+(failure?'failed':'successful')+' ready work after unit replacement',async()=>{
  const f=unitHost(),pending=f.host.handleIncomingMessage(f.event);f.tcs.currentUnit={...f.unit,alias:'UNIT_B',sequenceId:2,definition:'B secret'};const nextFrame={contentWindow:{postMessage(){}},isConnected:true,remove(){this.isConnected=false;}};f.api.channel.bind(nextFrame,'UNIT_B',()=>true);
  if(failure)f.reject(Error('A private failure'));else f.resolve({targets:{}});await pending;assert.deepEqual(f.sent,[]);assert.equal(f.mds.appError,undefined);f.host.ngOnDestroy();assert.equal(nextFrame.isConnected,true,'old view destruction cannot detach B');f.api.ngOnDestroy();
@@ -452,13 +671,14 @@ test('native participant header physically clears its title at retirement and ig
 const {NativeOwnedDialog,NativeOwnedSnackBar}=load('native-owned-overlays.ts');
 function overlayUi(){
  const dialogs=[],snacks=[],nodes=new Map();
- const parentDialog={open(component,config){const closed=new rx.Subject(),element={removed:false,remove(){this.removed=true;}},ref={config,element,closes:0,detects:0,afterClosed:()=>closed,close(value){this.closes++;closed.next(value);closed.complete();},componentRef:{location:{nativeElement:element},changeDetectorRef:{detectChanges(){ref.detects++;}}}};dialogs.push(ref);return ref;}};
+ const parentDialog={open(component,config){const closed=new rx.Subject(),element={removed:false,remove(){this.removed=true;}},ref={id:dialogs.length,config,element,closes:0,disposes:0,detects:0,afterClosed:()=>closed,close(value){this.closes++;closed.next(value);closed.complete();},componentRef:{location:{nativeElement:element},changeDetectorRef:{detectChanges(){ref.detects++;}}}};dialogs.push(ref);return ref;}};
+ const cdkDialog={getDialogById(id){const ref=dialogs[id];return ref&&{overlayRef:{dispose(){ref.disposes++;ref.element.remove();ref.close();}}};}};
  const parentSnack={open(message,action,config){const dismissed=new rx.Subject(),panel=config.panelClass.at(-1),element={removed:false,remove(){this.removed=true;nodes.delete(panel);}},ref={message,config,element,dismisses:0,afterDismissed:()=>dismissed,dismiss(){this.dismisses++;dismissed.next();dismissed.complete();}};snacks.push(ref);nodes.set(panel,element);return ref;},dismiss(){throw Error('Unowned global dismissal');}};
- return{dialogs,snacks,parentDialog,parentSnack,document:{querySelectorAll(selector){return nodes.has(selector.slice(1))?[nodes.get(selector.slice(1))]:[];}}};
+ return{dialogs,snacks,parentDialog,cdkDialog,parentSnack,document:{querySelectorAll(selector){return nodes.has(selector.slice(1))?[nodes.get(selector.slice(1))]:[];}}};
 }
 function overlays(ui=overlayUi()){
  const f=playerChannel(),client={ownError:error=>error,accessSignal:f.owner.signal,get isCurrent(){return !f.owner.signal.aborted;}},injector={owned:true};
- for(const[key,value]of[[NativeHttpClient,client],[VeronaAPIService,{channel:f.channel}],[MaterialDialog,ui.parentDialog],[MaterialSnack,ui.parentSnack],[OwnedEnvironment,injector],[OwnedDocument,ui.document]])bindings.set(key,value);
+ for(const[key,value]of[[NativeHttpClient,client],[VeronaAPIService,{channel:f.channel}],[MaterialDialog,ui.parentDialog],[CdkDialog,ui.cdkDialog],[MaterialSnack,ui.parentSnack],[OwnedEnvironment,injector],[OwnedDocument,ui.document]])bindings.set(key,value);
  return{...f,ui,client,injector,dialog:new NativeOwnedDialog(),snack:new NativeOwnedSnackBar()};
 }
 test('native dialog Stay releases only its own hold and preserves the navigation hold',()=>{
@@ -469,6 +689,29 @@ test('unit replacement cancels and physically removes only its owned dialog with
  const f=overlays(),values=[];f.dialog.open(class{}).afterClosed().subscribe(v=>values.push(v));const ref=f.ui.dialogs[0],next={isConnected:true,inert:false,contentWindow:{postMessage(){}},remove(){this.isConnected=false;}};
  f.channel.bind(next,'UNIT_B',()=>true);assert.equal(ref.closes,1);assert.equal(ref.element.removed,true);assert.equal(f.frame.isConnected,false);assert.equal(next.inert,false);assert.deepEqual(values,[]);
  f.dialog.open(class{}).afterClosed().subscribe(v=>values.push(v));assert.equal(next.inert,true);f.ui.dialogs[1].close(true);assert.deepEqual(values,[true]);assert.equal(next.inert,false);f.dialog.ngOnDestroy();
+});
+test('a Run-owned error keeps replacement Players inert and disappears when its owner retires',()=>{
+ const f=overlays(),values=[];
+ f.dialog.open(class{}, {}, 'run').afterClosed().subscribe(value=>values.push(value));
+ const ref=f.ui.dialogs[0],next={isConnected:true,inert:false,contentWindow:{postMessage(){}},remove(){this.isConnected=false;}};
+ assert.equal(f.frame.inert,true);
+ f.channel.bind(next,'UNIT_A',()=>true);
+ assert.equal(ref.closes,0);assert.equal(f.frame.isConnected,false);assert.equal(next.inert,true);
+ f.owner.abort();
+ assert.equal(ref.closes,1);assert.equal(ref.element.removed,true);assert.equal(next.isConnected,false);
+ assert.deepEqual(values,[]);f.dialog.ngOnDestroy();
+});
+test('transferring a Run error disposes only its owned overlay immediately and only once',()=>{
+ const f=overlays(),values=[];
+ const notice=f.dialog.open(class{}, {}, 'run');
+ notice.afterClosed().subscribe(value=>values.push(value));
+ f.dialog.open(class{});
+ const [old,other]=f.ui.dialogs;
+ notice.retire();
+ assert.equal(old.disposes,1);assert.equal(old.element.removed,true);assert.deepEqual(values,[]);
+ assert.equal(other.disposes,0);assert.equal(other.element.removed,false);assert.equal(f.frame.inert,true);
+ notice.retire();f.dialog.ngOnDestroy();
+ assert.equal(old.disposes,1);assert.equal(other.closes,1);
 });
 test('actor retirement cannot close or release a replacement dialog and drops late opens',()=>{
  const ui=overlayUi(),a=overlays(ui),values=[];a.dialog.open(class{}).afterClosed().subscribe(v=>values.push(v));const b=overlays(ui);b.dialog.open(class{});a.owner.abort();assert.equal(ui.dialogs[0].element.removed,true);assert.equal(ui.dialogs[0].closes,1);assert.equal(ui.dialogs[1].element.removed,false);assert.equal(ui.dialogs[1].closes,0);assert.equal(b.frame.inert,true);assert.deepEqual(values,[]);

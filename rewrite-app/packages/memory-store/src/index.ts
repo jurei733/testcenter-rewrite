@@ -1279,6 +1279,8 @@ export const createInMemoryFirstSliceRepository = (): FirstSliceRepository => {
       return command;
     },
     async mutateParticipantRun(input, transform) {
+      if (input.requiredAccessTokenHash !== undefined &&
+        state.participantAccessCredentials.get(input.participantSessionId)?.tokenHash !== input.requiredAccessTokenHash) return null;
       const testRun = state.testRuns.get(input.testRunId);
       const participantSession = state.participantSessions.get(input.participantSessionId);
       const prepared = prepareParticipantRunMutation(input, testRun && participantSession ? { testRun, participantSession,

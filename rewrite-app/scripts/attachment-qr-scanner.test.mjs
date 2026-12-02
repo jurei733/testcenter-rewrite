@@ -439,7 +439,7 @@ test("hiding during pending video play cancels that start without a camera error
 // Execute the actual component methods with only Angular injection/metadata
 // and browser-resource boundaries supplied by this harness.
 const componentHost = dataModule(`
-  export const Component = () => target => target, ViewChild = () => () => {}, viewChild = () => () => undefined;
+  export const Component = () => target => target, Directive = Component, ViewChild = () => () => {}, viewChild = () => () => undefined;
   export const afterNextRender = callback => queueMicrotask(callback);
   export const inject = token => globalThis.__attachmentCaptureHost[token.name];
   export const effect = callback => callback(), toSignal = value => () => value;

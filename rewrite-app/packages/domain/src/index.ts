@@ -1245,6 +1245,8 @@ export type OriginalTestResultState = {
   lastTestModifiedAt?: string | null;
   hasTestState?: boolean;
   nativeWriteGuard?: OriginalNativeWriteGuard;
+  /** Current authenticated participant page receipt, consumed on HTTP departure. */
+  nativeConnectionPageHash?: string;
   /** Native controller clock metadata, independent of the Original's saved-state snapshots. */
   nativeTestletTimers?: Record<string, OriginalNativeTestletTimer>;
   nativeTimerControl?: {

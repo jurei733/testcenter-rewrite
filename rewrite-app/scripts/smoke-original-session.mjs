@@ -4,18 +4,19 @@ import {spawn} from 'node:child_process';
 import {access, mkdtemp, mkdir, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
+import {setTimeout as delay} from 'node:timers/promises';
 import {pathToFileURL} from 'node:url';
 import {chromium} from 'playwright';
 import {createServerRequestFailureGate} from './server-request-failure-gate.mjs';
 
-// Real browser WebCrypto + Source's five-field native client protocol. This
-// qualifies the transport, not production UI adoption or paired-page visuals.
+// Real browser WebCrypto, Source's five-field protocol, and the production
+// participant entry into the same server-owned Test.
 const root = resolve(process.env.UI_SMOKE_FRONTEND_ROOT || '.');
 await access(join(root, 'dist/apps/web/browser/index.html'));
 const scratch = await mkdtemp(join(tmpdir(), 'owned-native-session-browser-'));
 const artifacts = process.env.UI_SMOKE_ARTIFACT_DIR ? resolve(process.env.UI_SMOKE_ARTIFACT_DIR, 'native-session') : join(scratch, 'public');
 await mkdir(artifacts, {recursive: true});
-const gate = createServerRequestFailureGate(), checks = [], expectedServerFailures = [];
+const gate = createServerRequestFailureGate(), checks = [], expectedServerFailures = [], browserErrors = [];
 const module = pathToFileURL(resolve('apps/api/dist/apps/api/src/index.js')).href;
 const server = spawn(process.execPath, ['--input-type=module', '-e', `
  import {createProductionApiServer} from ${JSON.stringify(module)};
@@ -61,7 +62,20 @@ try {
     id: 'owned-native-browser-player', version: '6.0.4', specVersion: '6.0', metadataVersion: '2.0', type: 'player',
     name: [{lang: 'de', value: 'Owned native browser Player'}], description: [{lang: 'de', value: 'Owned fixture'}]};
   const playerFileName = 'owned-native-browser-player-6.0.html';
-  await upload(playerFileName, '<html><script type="application/ld+json">' + JSON.stringify(metadata) + '</script><main>Owned fixture</main><script>addEventListener("message",event=>{if(event.data?.type==="vopStartCommand")document.querySelector("main").dataset.started="true";});parent.postMessage({type:"vopReadyNotification",metadata:{specVersion:"6.0"}},"*");</script></html>', 'text/html');
+  await upload(playerFileName, `<html><script type="application/ld+json">${JSON.stringify(metadata)}</script>
+    <main>Owned fixture</main><label>Owned answer <input disabled></label><script>
+    const answer=document.querySelector('input'); let sessionId;
+    addEventListener('message',event=>{
+      if(event.data?.type!=='vopStartCommand')return;
+      sessionId=event.data.sessionId;
+      answer.value=event.data.unitState?.dataParts?.owned||'';
+      answer.disabled=false;
+      document.querySelector('main').dataset.started='true';
+    });
+    answer.addEventListener('input',()=>parent.postMessage({type:'vopStateChangedNotification',sessionId,
+      unitState:{dataParts:{owned:answer.value},presentationProgress:'complete',responseProgress:'some'}},'*'));
+    parent.postMessage({type:'vopReadyNotification',metadata:{specVersion:'6.0'}},'*');
+    </script></html>`, 'text/html');
   await upload('unit.xml', '<Unit xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://w3id.org/iqb/spec/unit-xml/17.6"><Metadata><Id>OWNED.UNIT</Id><Label>Owned unit</Label></Metadata><Definition player="owned-native-browser-player@6.0.4">Owned definition</Definition></Unit>');
   await upload('booklet.xml', '<Booklet xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://w3id.org/iqb/spec/testcenter-booklet-xml/18.0"><Metadata><Id>OWNED.BROWSER</Id><Label>Owned native Booklet</Label></Metadata><Units><Unit id="OWNED.UNIT" label="Owned unit"/></Units></Booklet>');
   setPhase('owned-roster-fixture');
@@ -71,8 +85,10 @@ try {
   setPhase('browser-launch');
   browser = await chromium.launch({channel: process.env.UI_SMOKE_BROWSER_CHANNEL?.trim() || undefined, headless: process.env.CI === 'true' && process.env.UI_SMOKE_HEADFUL !== 'true'});
   page = await browser.newPage({viewport: {width: 1280, height: 720}, locale: 'de-DE'});
+  page.on('pageerror', error => browserErrors.push(error.name));
   setPhase('owned-document-load');
-  await page.goto(base + '/app/participant?ui=original', {waitUntil: 'domcontentloaded'});
+  const entryUrl = base + '/app/native-start';
+  await page.goto(entryUrl, {waitUntil: 'domcontentloaded'});
   const request = async (method, path, body, token, status = 200) => {
     setPhase('native-http:' + method + ' ' + path);
     const result = await page.evaluate(async ({method, path, body, token}) => {
@@ -95,8 +111,8 @@ try {
     }, challenge);
   };
   const passwordlessCases = [];
-  for (const [actor, entry, coded] of [['native-passwordless-code', '/app/native-start?ui=original', true],
-    ['native-passwordless-no-code', '/app/native-start?ui=original', false], ['native-passwordless-monitor', '/app/group-monitor?ui=original', false]]) {
+  for (const [actor, entry, coded] of [['native-passwordless-code', '/app/native-start', true],
+    ['native-passwordless-no-code', '/app/native-start', false], ['native-passwordless-monitor', '/app/group-monitor', false]]) {
     setPhase('passwordless-name-step-' + actor);
     await page.evaluate(() => localStorage.clear()); await page.goto(base + entry, {waitUntil: 'domcontentloaded'});
     const observed = [], observe = request => {const path = new URL(request.url()).pathname; if (path.startsWith('/session')) observed.push(request.method() + ' ' + path);};
@@ -119,7 +135,7 @@ try {
   await writeFile(join(artifacts, 'passwordless-name-steps.json'), JSON.stringify(passwordlessCases, null, 2));
   setPhase('passwordless-test-start-fallback');
   await page.evaluate(() => localStorage.clear());
-  await page.goto(base + '/app/native-start?ui=original');
+  await page.goto(entryUrl);
   const testStarts = [];
   const isTestStart = request => request.method() === 'PUT' && new URL(request.url()).pathname === '/test';
   const observeTestStart = request => {if (isTestStart(request)) testStarts.push(request.postDataJSON());};
@@ -147,7 +163,7 @@ try {
     await page.unroute('**/test', rejectFirstTestStart);
     page.off('request', observeTestStart);
   }
-  await page.evaluate(() => localStorage.clear()); await page.goto(base + '/app/participant?ui=original', {waitUntil: 'domcontentloaded'});
+  await page.evaluate(() => localStorage.clear()); await page.goto(entryUrl, {waitUntil: 'domcontentloaded'});
   await request('PUT', '/session/login', {name: 'native-browser', password}, undefined, 400);
   await request('GET', '/session', undefined, undefined, 401);
   mark('configured-protection-refuses-direct-secrets');
@@ -237,31 +253,88 @@ try {
   await request('GET', '/session', undefined, person.token, 403);
   mark('reload-preserves-first-person-spelling-and-empty-205-logout-keeps-login-capability');
   setPhase('actual-ui-entry-for-native-created-test');
-  await page.goto(base + '/app/participant?ui=original&tenantKey=' + tenantKey + '&workspaceKey=' + workspaceKey, {waitUntil: 'domcontentloaded'});
-  await page.locator('#originalLoginName').fill('native-browser');
+  await page.goto(base + '/app/#/r/login', {waitUntil: 'domcontentloaded'});
+  await page.waitForURL(entryUrl + '/login');
+  await page.getByRole('textbox', {name: 'Anmeldename', exact: true}).fill('native-browser');
   await page.getByRole('button', {name: 'Weiter', exact: true}).click();
   setPhase('actual-ui-password');
-  await page.locator('#originalLoginPassword').fill(password);
-  await page.getByRole('button', {name: 'Anmelden', exact: true}).click();
+  await page.getByLabel('Kennwort', {exact: true}).fill(password);
+  const [solvedPassword] = await Promise.all([
+    page.waitForResponse(response => response.request().method() === 'PUT' &&
+      new URL(response.url()).pathname === '/session' && response.ok()),
+    page.waitForResponse(response => response.request().method() === 'POST' &&
+      new URL(response.url()).pathname === '/session/challenge' && response.ok()),
+    page.getByRole('button', {name: 'Anmelden', exact: true}).click()
+  ]);
+  const loginAccess = await solvedPassword.json();
+  assert.equal(loginAccess.loginName, 'native-browser');
+  assert.deepEqual(loginAccess.flags, ['codeRequired']);
   setPhase('actual-ui-second-code');
-  await page.locator('#participantCode').fill('Shared');
-  const authenticated = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/participant/auth/sign-in' && response.ok());
-  await page.locator('#participantRouteSignInButton').click();
-  const identity = await (await authenticated).json();
+  const codeForm = page.locator('tc-code-text-field-form');
+  const codeInput = codeForm.getByRole('textbox', {name: 'Code', exact: true});
+  const submitCode = codeForm.locator('[data-cy="continue"]');
+  await codeInput.fill('Wrong');
+  await Promise.all([
+    page.waitForResponse(response => response.request().method() === 'PUT' &&
+      new URL(response.url()).pathname === '/session' && response.status() === 400),
+    submitCode.click()
+  ]);
+  await page.getByText('Ups, falscher Code!', {exact: true}).waitFor();
+  assert.equal(new URL(page.url()).pathname, '/app/native-start');
+  mark('protected-code-rejection-leaves-original-link-actor-at-code-entry');
+  await codeInput.fill('Shared');
+  const nativeTestPath = '/test/' + createdTest.rawText;
+  const [authenticated, selectedResponse, unitResponse] = await Promise.all([
+    page.waitForResponse(response => response.request().method() === 'PUT' &&
+      new URL(response.url()).pathname === '/session' && response.ok()),
+    page.waitForResponse(response => response.request().method() === 'PUT' &&
+      new URL(response.url()).pathname === '/test' && response.status() === 201),
+    page.waitForResponse(response => response.request().method() === 'GET' &&
+      new URL(response.url()).pathname.startsWith(nativeTestPath + '/unit/OWNED.UNIT/alias/') && response.ok()),
+    page.waitForResponse(response => response.request().method() === 'POST' &&
+      new URL(response.url()).pathname === '/session/person/challenge' && response.ok()),
+    submitCode.click()
+  ]);
+  const access = await authenticated.json();
+  const actorToken = access.token;
+  assert.equal(access.loginName, 'native-browser');
+  assert.notEqual(actorToken, loginAccess.token);
+  assert.deepEqual(access.access.test, ['OWNED.BROWSER']);
+  assert.equal(await selectedResponse.text(), createdTest.rawText);
+  assert.equal((await selectedResponse.request().allHeaders()).authtoken, actorToken);
   setPhase('actual-ui-single-booklet-auto-entry');
-  await page.frameLocator('iframe').locator('main[data-started="true"]').waitFor();
+  await page.waitForURL(new RegExp('/app/native-test/' + createdTest.rawText + '/u/[1-9][0-9]*$'));
+  const player = page.frameLocator('iframe');
+  await player.locator('main[data-started="true"]').waitFor();
+  assert.equal(await page.evaluate(() => JSON.stringify(localStorage).includes('Shared')), false);
+  assert.equal((await unitResponse.request().allHeaders()).authtoken, actorToken);
+  const activeUnitRead = new URL(unitResponse.url()).pathname;
+  const activeAlias = decodeURIComponent(activeUnitRead.split('/').at(-1));
   setPhase('actual-ui-native-created-controller-readback');
-  const currentResponse = await fetch(base + '/api/v1/participant/sessions/' + identity.participantSession.participantSessionId + '/current-state', {headers: {authorization: 'Bearer ' + identity.sessionToken}});
-  assert.equal(currentResponse.status, 200);
-  const current = (await currentResponse.json()).currentRunState.testRun;
-  assert.equal(current.status, 'running'); assert.equal(current.currentUnitKey, 'OWNED.UNIT'); assert.equal(current.controllerEntry.active, true);
-  assert.equal(current.originalResultState.bookletName, 'owned.browser'); assert.ok(current.originalResultState.lastOpenedAt);
-  assert.equal((await request('PUT', '/test', {bookletName: 'OWNED.BROWSER'}, identity.sessionToken, 201)).rawText, createdTest.rawText);
-  assert.equal((await request('GET', '/session', undefined, identity.sessionToken)).value.claims.test[0].flags.running, true);
+  const answer = 'Owned native response Ω';
+  await player.getByRole('textbox', {name: 'Owned answer'}).fill(answer);
+  const readController = async () => {
+    const {value: test} = await request('GET', nativeTestPath, undefined, actorToken);
+    const {value: unit} = await request('GET', activeUnitRead, undefined, actorToken);
+    assert.equal(test.firstStart, false);
+    assert.equal(test.mode, 'run-hot-return');
+    return {controller: test.laststate.CONTROLLER, unitAlias: test.laststate.CURRENT_UNIT_ID,
+      timers: test.laststate.TESTLETS_TIMELEFT, answers: unit.dataParts};
+  };
+  const deadline = Date.now() + 15_000;
+  let current = await readController();
+  while (Date.now() < deadline &&
+    (current.controller !== 'RUNNING' || current.unitAlias !== activeAlias || current.answers.owned !== answer)) {
+    await delay(250);
+    current = await readController();
+  }
+  assert.deepEqual([current.controller, current.unitAlias, current.answers.owned], ['RUNNING', activeAlias, answer]);
+  assert.equal((await request('PUT', '/test', {bookletName: 'OWNED.BROWSER'}, actorToken, 201)).rawText, createdTest.rawText);
+  assert.equal((await request('GET', '/session', undefined, actorToken)).value.claims.test[0].flags.running, true);
   mark('actual-protected-original-ui-enters-the-same-native-created-test-and-starts-its-controller');
   setPhase('browser-native-test-lock');
-  const foreignLock=await page.evaluate(async({id,token})=>{const response=await fetch('/test/'+id+'/lock',{method:'PATCH',headers:{AuthToken:token,'content-type':'application/json'},body:'{'});return{status:response.status,text:await response.text()};},{id:peerTest.rawText,token:identity.sessionToken});
-  assert.equal(foreignLock.status,403);assert.equal(foreignLock.text.includes(identity.sessionToken),false);
+  const foreignLock=await page.evaluate(async({id,token})=>{const response=await fetch('/test/'+id+'/lock',{method:'PATCH',headers:{AuthToken:token,'content-type':'application/json'},body:'{'});return{status:response.status,text:await response.text()};},{id:peerTest.rawText,token:actorToken});
+  assert.equal(foreignLock.status,403);assert.equal(foreignLock.text.includes(actorToken),false);
   const nativeLock=await request('PATCH','/test/000'+peerTest.rawText+'/lock',{timeStamp:0,message:'browserNativeLock Ω'},peerPerson.token);
   assert.equal(nativeLock.empty,true);assert.equal(nativeLock.contentType,'text/html; charset=UTF-8');
   await request('GET','/test/'+peerTest.rawText,undefined,peerPerson.token,423);
@@ -287,7 +360,7 @@ try {
   assert.notEqual(monitorTest.rawText,createdTest.rawText);
   const monitorOpened=(await request('GET','/test/'+monitorTest.rawText,undefined,monitor.token)).value;
   assert.equal(monitorOpened.mode,'monitor-group');assert.equal(monitorOpened.firstStart,true);
-  await request('GET','/test/'+monitorTest.rawText,undefined,identity.sessionToken,403);
+  await request('GET','/test/'+monitorTest.rawText,undefined,actorToken,403);
   await request('POST','/session/person/challenge',{code:'Shared'},monitor.token,403);
   const originalMonitorToken=monitor.token,monitorAgain=(await request('PUT','/session',await solve((await request('POST','/session/challenge',{loginType:'login',name:'native-monitor',password})).value))).value;
   assert.notEqual(monitorAgain.token,originalMonitorToken);assert.equal(monitorAgain.groupToken,monitor.groupToken);
@@ -304,31 +377,63 @@ try {
       return{status:response.status,reason:response.statusText,text,value,contentType:response.headers.get('content-type'),cache:response.headers.get('cache-control')};
     },{method,path,body,token});console.log('native_command_http_status='+result.status+'; expected='+status);assert.equal(result.status,status,'Native browser command HTTP status');assert.equal(result.cache,'private, no-store');return result;
   };
-  await commandRequest('PUT','/monitor/command','{',identity.sessionToken,403);
-  await commandRequest('GET','/test/'+peerTest.rawText+'/commands',undefined,identity.sessionToken,403);
-  const issued=1793158810,targets=[Number(createdTest.rawText),Number(peerTest.rawText),Number(createdTest.rawText)];
-  const delivered=await commandRequest('PUT','/monitor/command',{keyword:'owned.browser.command',arguments:['Ω/x',0,false,true,null,42,1.5],timestamp:issued,testIds:targets},monitorAgain.token,201);assert.equal(delivered.text,'');
-  const commands=(await commandRequest('GET','/test/'+createdTest.rawText+'/commands',undefined,identity.sessionToken)).value;
-  const peerCommands=(await commandRequest('GET','/test/'+peerTest.rawText+'/commands',undefined,peerPerson.token)).value;
-  assert.equal(commands.length,1);assert.deepEqual(peerCommands,commands);assert.deepEqual(commands[0].arguments,['Ω/x','0','','1','','42','1.5']);assert.equal(commands[0].timestamp,issued);assert.deepEqual(Object.keys(commands[0]),['id','keyword','arguments','timestamp']);
-  assert.deepEqual((await commandRequest('GET','/test/'+createdTest.rawText+'/commands?lastCommandId='+commands[0].id,undefined,identity.sessionToken)).value,commands);
-  mark('browser-native-command-producer-keeps-shared-id-typed-arguments-clock-and-locked-recipient');
-  setPhase('browser-native-command-acknowledgement');
-  const commandId=commands[0].id,commandPath='/test/'+createdTest.rawText+'/command/'+commandId+'/executed';
-  const ack=await commandRequest('PATCH',commandPath,'{',identity.sessionToken),repeated=await commandRequest('PATCH',commandPath,undefined,identity.sessionToken);
-  assert.equal(ack.text,'');assert.equal(ack.reason,'OK');assert.equal(repeated.text,'');assert.equal(repeated.reason,'OK, was already marked as executed');
-  assert.deepEqual((await commandRequest('GET','/test/'+createdTest.rawText+'/commands',undefined,identity.sessionToken)).value,[]);
-  assert.deepEqual((await commandRequest('GET','/test/'+peerTest.rawText+'/commands',undefined,peerPerson.token)).value,commands);
-  await commandRequest('PATCH','/test/'+createdTest.rawText+'/command/'+commandId+'/executed',undefined,peerPerson.token,403);
-  await commandRequest('PATCH','/test/'+peerTest.rawText+'/command/'+commandId+'/executed',undefined,peerPerson.token);
-  const untouchedResponse=await fetch(base+'/api/v1/participant/sessions/'+identity.participantSession.participantSessionId+'/current-state',{headers:{authorization:'Bearer '+identity.sessionToken}});assert.equal(untouchedResponse.status,200);
-  const untouched=(await untouchedResponse.json()).currentRunState.testRun;
-  assert.equal(untouched.status,current.status);assert.equal(untouched.currentUnitKey,current.currentUnitKey);assert.deepEqual(untouched.unitResponses,current.unitResponses);assert.deepEqual(untouched.controllerEntry,current.controllerEntry);assert.deepEqual(untouched.testletTimers,current.testletTimers);
-  await page.frameLocator('iframe').locator('main[data-started="true"]').waitFor();
+  await commandRequest('PUT','/monitor/command','{',actorToken,403);
+  await commandRequest('GET','/test/'+peerTest.rawText+'/commands',undefined,actorToken,403);
+  const issued = 1793158810;
+  const targets = [Number(createdTest.rawText), Number(peerTest.rawText), Number(createdTest.rawText)];
+  const commandAckUrl = new RegExp(nativeTestPath + '/command/[1-9][0-9]*/executed$');
+  // Hold the real controller's acknowledgement until both recipients have
+  // been read. The response and command handling still come from production.
+  const permitAck = Promise.withResolvers();
+  const postponeAck = async route => {
+    await permitAck.promise;
+    await route.continue();
+  };
+  await page.route(commandAckUrl, postponeAck);
+  try {
+    const delivered = await commandRequest('PUT', '/monitor/command',
+      {keyword: 'debug', arguments: ['off', 'Ω/x', 0, false, true, null, 42, 1.5], timestamp: issued, testIds: targets},
+      monitorAgain.token, 201);
+    assert.equal(delivered.text, '');
+    const commands = (await commandRequest('GET', nativeTestPath + '/commands', undefined, actorToken)).value;
+    const peerCommands = (await commandRequest('GET', '/test/' + peerTest.rawText + '/commands', undefined, peerPerson.token)).value;
+    assert.equal(commands.length, 1);
+    assert.deepEqual(peerCommands, commands);
+    const [command] = commands;
+    assert.equal(command.keyword, 'debug');
+    assert.deepEqual(command.arguments, ['off', 'Ω/x', '0', '', '1', '', '42', '1.5']);
+    assert.equal(command.timestamp, issued);
+    assert.deepEqual(Object.keys(command), ['id','keyword','arguments','timestamp']);
+    assert.deepEqual((await commandRequest('GET', nativeTestPath + '/commands?lastCommandId=' + command.id, undefined, actorToken)).value, commands);
+    mark('browser-native-command-producer-keeps-shared-id-typed-arguments-clock-and-locked-recipient');
+
+    setPhase('browser-native-command-acknowledgement');
+    const commandSuffix = '/command/' + command.id + '/executed';
+    const commandPath = nativeTestPath + commandSuffix;
+    const browserAck = page.waitForResponse(response => response.request().method() === 'PATCH' &&
+      new URL(response.url()).pathname === commandPath);
+    permitAck.resolve();
+    const ack = await browserAck;
+    assert.equal((await ack.request().allHeaders()).authtoken, actorToken);
+    assert.equal(ack.status(), 200);
+    assert.equal(ack.statusText(), 'OK');
+    assert.equal(await ack.text(), '');
+    const repeated = await commandRequest('PATCH', commandPath, undefined, actorToken);
+    assert.equal(repeated.text, '');
+    assert.equal(repeated.reason, 'OK, was already marked as executed');
+    assert.deepEqual((await commandRequest('GET', nativeTestPath + '/commands', undefined, actorToken)).value, []);
+    assert.deepEqual((await commandRequest('GET', '/test/' + peerTest.rawText + '/commands', undefined, peerPerson.token)).value, commands);
+    await commandRequest('PATCH', commandPath, undefined, peerPerson.token, 403);
+    const peerAck = await commandRequest('PATCH', '/test/' + peerTest.rawText + commandSuffix, '{', peerPerson.token);
+    assert.equal(peerAck.reason, 'OK');
+  } finally {
+    permitAck.resolve();
+    await page.unroute(commandAckUrl, postponeAck);
+  }
+  assert.deepEqual(await readController(), current);
+  assert.equal(await player.getByRole('textbox', {name: 'Owned answer'}).inputValue(), answer);
   mark('browser-native-command-ack-is-scoped-idempotent-and-preserves-controller-with-exact-source-reason');
-
-
-
+  assert.deepEqual(browserErrors, []);
 } catch (error) {
   await page?.screenshot({path: join(artifacts, 'failure.png'), fullPage: true}).catch(() => {});
   // Retain a useful bounded failure location without serializing Playwright's
@@ -343,6 +448,6 @@ try {
   await page?.close(); await browser?.close(); server.kill('SIGTERM');
   await closed; gate.assertHealthy(expectedServerFailures);
   console.log('unexpected_server_failures=0; exact_expected_source_failures='+expectedServerFailures.length);
-  await writeFile(join(artifacts, 'native-session-protocol.json'), JSON.stringify({checks, expectedServerFailures}, null, 2));
+  await writeFile(join(artifacts, 'native-session-protocol.json'), JSON.stringify({checks, expectedServerFailures, browserErrors}, null, 2));
   console.log('owned_api=shutdown');
 }

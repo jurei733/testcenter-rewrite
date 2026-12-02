@@ -1,40 +1,51 @@
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { spawn } from "node:child_process";
-import { access, mkdtemp, readdir, readFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "playwright";
+import { bindNativeSmokeServerOwner, stopNativeSmokeServer } from "./native-monitor-smoke-io.mjs";
+import { runWorkspaceDeletion, signInNativeAdmin } from "./original-workspace-deletion-smoke.mjs";
 import { runOriginalAdminDeletionSmoke } from "./original-admin-deletion-smoke.mjs";
 
 // Real API, owned disposable database, no private interactive-session writes.
 const frontendRoot = resolve(process.env.UI_SMOKE_FRONTEND_ROOT || ".");
 await access(join(frontendRoot, "dist/apps/web/browser/index.html"));
 const root = await mkdtemp(join(tmpdir(), "testcenter-deletion-confirmation-"));
-process.stdout.write(`owned_artifacts=${root}\n`);
+const artifacts = process.env.UI_SMOKE_ARTIFACT_DIR ? resolve(process.env.UI_SMOKE_ARTIFACT_DIR, "deletion-confirmation") : root;
+await mkdir(artifacts, { recursive: true });
+console.log(`owned_artifacts=${artifacts}`);
 const serverModule = pathToFileURL(resolve("apps/api/dist/apps/api/src/index.js")).href;
+const ownerModule = new URL("./native-monitor-smoke-io.mjs", import.meta.url).href;
 const server = spawn(process.execPath, ["--input-type=module", "-e", `
   import { createProductionApiServer } from ${JSON.stringify(serverModule)};
+  import { bindNativeSmokeServerOwner } from ${JSON.stringify(ownerModule)};
   const server = await createProductionApiServer();
+  bindNativeSmokeServerOwner(server);
   server.listen(0, "127.0.0.1", () => process.send({ port: server.address().port }));
-  process.once("SIGTERM", () => server.close(() => process.exit(0)));
 `], {
   cwd: frontendRoot,
   env: { ...process.env, PORT: "4310", FIRST_SLICE_STORE: "sqlite",
     FIRST_SLICE_SQLITE_FILE: join(root, "store.sqlite"), FIRST_SLICE_BOOTSTRAP_DEMO: "true",
-    FIRST_SLICE_OPERATOR_AUTH_REQUIRED: "true" },
+    FIRST_SLICE_OPERATOR_AUTH_REQUIRED: "true", FIRST_SLICE_PROOF_OF_WORK_SCOPES: "" },
   stdio: ["ignore", "ignore", "inherit", "ipc"]
 });
 let browser, token, baseUrl, nativeIndex;
 const password = "demo-admin-password", wrongPassword = "owned-wrong-confirmation-password";
-const api = async (path, body, method = body === undefined ? "GET" : "POST") => {
+const results = [];
+const api = async (path, body, method = body === undefined ? "GET" : "POST", session = token) => {
   const response = await fetch(`${baseUrl}${path}`, { method,
     headers: { ...(body === undefined ? {} : { "content-type": "application/json" }),
-      ...(token ? { authorization: `Bearer ${token}` } : {}) },
+      ...(session ? { authorization: `Bearer ${session}` } : {}) }, signal: AbortSignal.timeout(15000),
     ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
   assert.ok(response.ok, `${method} ${path}: ${response.status}`);
+  return response.json();
+};
+const nativeDirectory = async path => {
+  const response = await fetch(baseUrl + path, { headers: { AuthToken: token }, signal: AbortSignal.timeout(15000) });
+  assert.equal(response.status, 200);
   return response.json();
 };
 try {
@@ -52,10 +63,9 @@ try {
   assert.equal((await fetch(`${baseUrl}/readyz`)).status, 200);
   token = (await api("/api/v1/admin/auth/sign-in", { username: "demo-admin", password })).sessionToken;
   nativeIndex = new DatabaseSync(join(root, "store.sqlite"), {readOnly:true});
+  nativeIndex.exec("PRAGMA busy_timeout=5000");
   const nativeAdminId = async id => {
-    const response = await fetch(baseUrl + '/users', {headers:{AuthToken:token}});
-    assert.equal(response.status,200);
-    await response.arrayBuffer();
+    await nativeDirectory("/users");
     // Read this disposable database's actual native index; labels and UUID
     // casts cannot establish a native account identity.
     const statement = nativeIndex.prepare('SELECT admin_number FROM original_admin_numbers WHERE admin_user_id=?');
@@ -66,178 +76,103 @@ try {
   const headful = ["1", "true", "yes", "on"].includes(String(process.env.UI_SMOKE_HEADFUL || "").toLowerCase());
   browser = await chromium.launch({ headless: process.env.CI === "true" && !headful,
     ...process.env.UI_SMOKE_BROWSER_CHANNEL?{channel:process.env.UI_SMOKE_BROWSER_CHANNEL}:{} });
-  for (const ui of ["rewrite", "original"]) {
-    for (const [screen, width, height] of [["desktop", 1280, 720], ["mobile", 390, 844]]) {
-      const fixture = `${ui}-${screen}`;
-      const workspaceKey = `delete-${fixture}`;
-      const workspacePath = `/api/v1/tenants/demo-tenant/workspaces/${workspaceKey}`;
-      await api("/api/v1/tenants/demo-tenant/workspaces", { workspaceKey, displayName: `Owned ${fixture}` });
-      await api(`${workspacePath}/source-packages`, { fileName: "owned-delete-fixture.txt", mediaType: "text/plain", sourceDocument: "Retain until successful step-up" });
-      const users = [];
-      for (const number of [1, 2]) users.push(await api("/api/v1/admin/users", {
-        username: `delete.${fixture}.${number}`, password: "owned-victim-password",
-        roleAssignments: [{ role: "workspace_admin", tenantKey: "demo-tenant", workspaceKey }]
+  for (const [screen, width, height] of [["desktop", 1280, 720], ["mobile", 390, 844]]) {
+    const workspaceKey = `delete-original-${screen}`;
+    const workspaceLabel = `Owned ${screen} deletion workspace`;
+    const workspacePath = `/api/v1/tenants/demo-tenant/workspaces/${workspaceKey}`;
+    const { workspace } = await api("/api/v1/tenants/demo-tenant/workspaces", { workspaceKey, displayName: workspaceLabel });
+    const nativeWorkspaces = await nativeDirectory("/workspaces");
+    const matches = nativeWorkspaces.filter(row => row.name === workspaceLabel);
+    assert.equal(matches.length, 1);
+    const workspaceId = String(matches[0].id);
+    assert.match(workspaceId, /^[1-9][0-9]*$/u);
+    await api(`${workspacePath}/source-packages`, {
+      fileName: "owned-delete-fixture.txt", mediaType: "text/plain", sourceDocument: "Retain until successful step-up"
+    });
+    const sources = await api(`${workspacePath}/source-packages`);
+    assert.equal(sources.items.length, 1);
+    const role = { role: "workspace_admin", tenantKey: "demo-tenant", workspaceKey };
+    const users = [];
+    for (const number of [1, 2]) users.push(await api("/api/v1/admin/users", {
+      username: `delete.original.${screen}.${number}`, password: "owned-victim-password", roleAssignments: [role]
+    }));
+    const readerUsername = `delete.original.${screen}.reader`;
+    const readerInitialPassword = "Owned-deletion-reader-initial-9!";
+    const readerPassword = "Owned-deletion-reader-changed-9!";
+    const reader = await api("/api/v1/admin/users", {
+      username: readerUsername, password: readerInitialPassword, roleAssignments: [{ ...role, accessMode: "read_only" }]
+    });
+    assert.ok(reader.roleAssignments.some(assignment => assignment.workspaceId === workspace.workspaceId && assignment.accessMode === "read_only"));
+    const first = await api("/api/v1/admin/auth/sign-in", { username: readerUsername, password: readerInitialPassword });
+    await api("/api/v1/admin/auth/password", { password: readerPassword }, "POST", first.sessionToken);
+
+    const context = await browser.newContext({ viewport: { width, height } });
+    const page = await context.newPage();
+    const errors = [], deletions = [];
+    page.on("pageerror", error => errors.push(String(error)));
+    page.on("console", message => {
+      if (message.type() === "error" && /TypeError|ReferenceError|SyntaxError|NG\d{4}/u.test(message.text())) errors.push(message.text());
+    });
+    page.on("response", response => { if (response.request().method() === "DELETE") deletions.push(response); });
+    try {
+      const browserToken = await signInNativeAdmin(page, baseUrl, "demo-admin", password);
+      await page.locator('[data-cy="goto-superadmin-settings"]').click();
+      const nativeUserIds = [];
+      for (const user of users) nativeUserIds.push(await nativeAdminId(user.adminUser.adminUserId));
+      await runOriginalAdminDeletionSmoke({ page, users, nativeUserIds, api, password, wrongPassword, screen, deletions });
+      const userRequests = deletions.map(response => ({
+        path: new URL(response.url()).pathname, status: response.status(), ids: response.request().postDataJSON().u
       }));
-      const context = await browser.newContext({ viewport: { width, height } });
-      const page = await context.newPage(); const errors = [], deletions = [];
-      page.on("pageerror", error => errors.push(String(error)));
-      page.on("console", message => {
-        if (message.type() === "error" && /TypeError|ReferenceError|SyntaxError|NG\d{4}/u.test(message.text())) errors.push(message.text());
-      });
-      page.on("response", response => { if (response.request().method() === "DELETE") deletions.push(response); });
-      await page.goto(`${baseUrl}/app/ops?ui=${ui}`, { waitUntil: "networkidle" });
-      await page.locator("#adminUsername").fill("demo-admin");
-      await page.locator("#adminPassword").fill(password);
-      await page.locator("#adminSignInButton").click();
-      const backdrop = page.locator("#globalConfirmationBackdrop");
-      const secretInput = page.locator("#globalConfirmationPasswordInput");
-      const submit = page.locator("#globalConfirmationConfirmButton");
-      if (ui === "original") {
-        await page.locator('[data-cy="goto-superadmin-settings"]').click();
-        const nativeUserIds=[];
-        for(const user of users)nativeUserIds.push(await nativeAdminId(user.adminUser.adminUserId));
-        await runOriginalAdminDeletionSmoke({page,users,nativeUserIds,api,password,wrongPassword,screen,deletions});
-        await page.goto(`${baseUrl}/app/workspace?ui=original`,{waitUntil:'domcontentloaded'});
-      } else {
-      await page.locator("#adminSignOutButton").waitFor();
-      await page.locator("#adminUsersButton").click();
-      const directory = page.locator("app-record-collection").filter({ has: page.getByRole("heading", { name: "Admin Users", exact: true }) });
-      for (const user of users) {
-        await directory.locator(".record-card").filter({ has: page.getByRole("heading", { name: user.adminUser.username, exact: true }) })
-          .getByRole("button", { name: "Add To Batch", exact: true }).click();
-      }
-      await page.locator("#adminBatchDeleteButton").click();
-      await page.waitForFunction(() => document.activeElement?.id === "globalConfirmationPasswordInput");
-      const surface = ui === "original" ? page.locator(".original-password-confirmation-dialog .mat-mdc-dialog-surface")
-        : page.locator("#globalConfirmationDialog");
-      assert.equal(await surface.evaluate(element => getComputedStyle(element).backgroundColor),
-        "rgb(255, 255, 255)", "The password dialog must have an opaque readable surface above its dimmed backdrop.");
-      assert.equal(await secretInput.getAttribute("type"), "password");
-      assert.equal(await submit.isDisabled(), true);
-      if (ui === "original") {
-        await page.getByRole("heading", { name: "Löschen von Administrator:innen", exact: true }).waitFor();
-        await page.getByText("Sollen 2 Administrator:innen gelöscht werden?", { exact: true }).waitFor();
-        await secretInput.fill("123456"); assert.equal(await submit.isDisabled(), true);
-        await secretInput.fill(password); assert.equal(await submit.isEnabled(), true);
-        await secretInput.focus(); await page.keyboard.press("Shift+Tab");
-        await page.waitForFunction(() => document.activeElement?.id === "globalConfirmationCancelButton");
-        await page.keyboard.press("Tab");
-        await page.waitForFunction(() => document.activeElement?.id === "globalConfirmationPasswordInput");
-      }
-      await secretInput.fill(wrongPassword);
-      await page.keyboard.press("Escape");
-      await backdrop.waitFor({ state: "detached" });
-      assert.equal(deletions.length, 0, "Cancel never issues a DELETE.");
-      await page.waitForFunction(() => document.activeElement?.id === "adminBatchDeleteButton");
-      if (ui === "original") {
-        await page.locator("#adminBatchDeleteButton").click(); await secretInput.waitFor(); await secretInput.fill(password);
-        await page.locator(".cdk-overlay-backdrop").click({ position: { x: 1, y: 1 } });
-        await backdrop.waitFor({ state: "detached" });
-        await page.waitForFunction(() => document.activeElement?.id === "adminBatchDeleteButton");
-        assert.equal(deletions.length, 0, "Idle Original backdrop closes without deleting or failing teardown.");
-      }
-      await page.locator("#adminBatchDeleteButton").click();
-      await secretInput.waitFor(); assert.equal(await secretInput.inputValue(), "");
-      await secretInput.fill(wrongPassword); await submit.click();
-      await page.locator("#globalConfirmationPasswordError").filter({ hasText: ui === "original"
-        ? "Falsches Kennwort." : "Incorrect current administrator password" }).waitFor();
-      if (ui === "original") await page.waitForFunction(() => document.activeElement?.id === "globalConfirmationConfirmButton");
-      assert.equal(deletions.length, 2); assert.ok(deletions.every(response => response.status() === 403));
-      const retained = await api("/api/v1/admin/users?limit=100");
-      assert.ok(users.every(user => retained.items.some(item => item.adminUser.adminUserId === user.adminUser.adminUserId)));
-      await secretInput.fill(password);
-      await page.locator("#globalConfirmationPasswordError").waitFor({ state: "detached" });
-      await page.screenshot({ path: join(root, `${fixture}-admin-confirmation.png`) });
-      let readFaults = 0;
-      const directoryReadPattern = "**/api/v1/admin/users**";
-      if (fixture === "rewrite-mobile") await page.route(directoryReadPattern, async route => {
-        if (route.request().method() === "GET" && readFaults === 0 && deletions.length >= 4) {
-          readFaults++;
-          await route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: "owned_directory_read_failure", message: "Owned refresh fault" }) });
-        } else await route.continue();
-      });
-      let release, started;
-      const held = new Promise(done => { started = done; }), pending = new Promise(done => { release = done; });
-      const deletePattern = "**/api/v1/admin/users/*";
-      if (screen === "desktop") {
-        let heldOnce = false;
-        await page.route(deletePattern, async route => {
-          if (route.request().method() === "DELETE" && !heldOnce) {
-            heldOnce = true;
-            const response = await route.fetch(); started(); await pending;
-            await route.fulfill({ response });
-          } else await route.continue();
+      for (const response of deletions) assert.equal(await response.request().headerValue("AuthToken"), browserToken);
+
+      const readerContext = await browser.newContext({ viewport: { width, height } });
+      try {
+        const readerPage = await readerContext.newPage();
+        const readerToken = await signInNativeAdmin(readerPage, baseUrl, readerUsername, readerPassword);
+        assert.equal(await readerPage.locator('[data-cy="goto-superadmin-settings"]').count(), 0);
+        await readerPage.locator(`[data-cy="workspace-card-${workspaceLabel}"] button`).click();
+        await readerPage.locator('#originalWorkspaceFiles[aria-busy="false"]').waitFor();
+        assert.equal(new URL(readerPage.url()).pathname, `/app/admin/${workspaceId}/files`);
+        await readerPage.getByRole("heading", { name: `Verwaltung "${workspaceLabel}" (RO)` }).waitFor();
+        const denied = await fetch(`${baseUrl}/workspaces`, {
+          method: "DELETE", headers: { AuthToken: readerToken, "Content-Type": "application/json" },
+          body: JSON.stringify({ ws: [workspaceId], p: readerPassword }), signal: AbortSignal.timeout(15000)
         });
-      }
-      await submit.click();
-      if (screen === "desktop") {
-        await Promise.race([held, delay(10_000).then(() => { throw Error("Pending real DELETE was not observed."); })]);
-        try {
-          // The HTTP effect may reach its held reply before Angular's next
-          // zoneless render. Observe the actual busy surface before probing it.
-          await page.waitForFunction(() =>
-            document.querySelector("#globalConfirmationPasswordInput")?.readOnly === true &&
-            document.querySelector("#globalConfirmationConfirmButton")?.disabled === true &&
-            document.querySelector("#globalConfirmationCancelButton")?.disabled === true
-          );
-          assert.equal(await secretInput.isEditable(), false);
-          assert.equal(await submit.isDisabled(), true);
-          assert.equal(await page.locator("#globalConfirmationCancelButton").isDisabled(), true);
-          await secretInput.focus(); await page.keyboard.press("Enter"); await page.keyboard.press("Escape");
-          if (ui === "original") await page.locator(".cdk-overlay-backdrop").click({ position: { x: 1, y: 1 } });
-          assert.equal(await backdrop.count(), 1, "Pending deletion cannot close or submit twice.");
-        } finally { release(); }
-      }
-      await backdrop.waitFor({ state: "detached" });
-      if (screen === "desktop") await page.unroute(deletePattern);
-      if (fixture === "rewrite-mobile") {
-        assert.equal(readFaults, 1, "Fault-inject the directory read after acknowledged deletions.");
-        await page.unroute(directoryReadPattern);
-      }
-      assert.equal(deletions.length, 4); assert.ok(deletions.slice(2).every(response => response.status() === 200));
-      const removed = await api("/api/v1/admin/users?limit=100");
-      assert.ok(users.every(user => !removed.items.some(item => item.adminUser.adminUserId === user.adminUser.adminUserId)));
-      await page.locator('[data-view-nav="workspace"]').click();
-      }
-      const adminDeleteCount = deletions.length;
-      await page.locator("#tenantKey").fill("demo-tenant"); await page.locator("#tenantKey").dispatchEvent("change");
-      await page.locator("#workspaceKey").fill(workspaceKey); await page.locator("#workspaceKey").dispatchEvent("change");
-      await page.locator("#deleteWorkspaceButton").click();
-      await page.waitForFunction(() => document.activeElement?.id === "globalConfirmationVerificationInput");
-      assert.equal(await secretInput.inputValue(), "");
-      await secretInput.fill(password);
-      const verification = page.locator("#globalConfirmationVerificationInput");
-      await verification.fill(`${workspaceKey}-wrong`); assert.equal(await submit.isDisabled(), true);
-      await verification.fill(workspaceKey); await secretInput.fill(wrongPassword);
-      await submit.click();
-      await page.locator("#globalConfirmationPasswordError").filter({ hasText: "Incorrect current administrator password" }).waitFor();
-      assert.equal(deletions.length, adminDeleteCount + 1); assert.equal(deletions.at(-1).status(), 403);
-      await api(workspacePath); // Still exists; wrong-password rejection did not mutate.
-      await secretInput.fill(password); await page.screenshot({ path: join(root, `${fixture}-workspace-confirmation.png`) });
-      let workspaceReadFaults = 0;
-      const workspaceDirectoryPattern = "**/api/v1/tenants/demo-tenant/workspaces";
-      if (fixture === "original-mobile") await page.route(workspaceDirectoryPattern, async route => {
-        if (route.request().method() === "GET" && workspaceReadFaults === 0 && deletions.length >= adminDeleteCount + 2) {
-          workspaceReadFaults++;
-          await route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: "owned_directory_read_failure", message: "Owned refresh fault" }) });
-        } else await route.continue();
+        assert.equal(denied.status, 403);
+        assert.equal(await denied.text(), "Only SuperAdmins can do that!");
+        assert.deepEqual((await api(`${workspacePath}/source-packages`)).items, sources.items);
+      } finally { await readerContext.close(); }
+
+      await page.locator('[data-cy="goto-superadmin-settings"]').click();
+      const result = await runWorkspaceDeletion({
+        page, workspaceId, workspaceLabel, screen, browserToken, deletions, password, wrongPassword, artifacts,
+        assertWorkspaceRetained: async () => assert.deepEqual((await api(`${workspacePath}/source-packages`)).items, sources.items),
+        assertWorkspaceDeleted: async () => {
+          const deleted = await fetch(baseUrl + workspacePath, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(15000) });
+          assert.equal(deleted.status, 404);
+          assert.equal((await nativeDirectory("/workspaces")).some(item => String(item.id) === workspaceId), false);
+        }
       });
-      await submit.click(); await backdrop.waitFor({ state: "detached" });
-      if (fixture === "original-mobile") {
-        assert.equal(workspaceReadFaults, 1, "Failed workspace refresh must not reopen the completed destructive operation.");
-        await page.unroute(workspaceDirectoryPattern);
-      }
-      assert.equal(deletions.length, adminDeleteCount + 2); assert.equal(deletions.at(-1).status(), 200);
-      assert.equal((await fetch(`${baseUrl}${workspacePath}`, { headers: { authorization: `Bearer ${token}` } })).status, 404);
-      assert.equal(await page.locator("#workspaceKey").inputValue(), "");
+      const directory = await api("/api/v1/admin/users?limit=100");
+      const retainedReader = directory.items.find(item => item.adminUser.adminUserId === reader.adminUser.adminUserId);
+      assert.ok(retainedReader, "Deleting the workspace must retain its former administrator.");
+      assert.ok(retainedReader.roleAssignments.every(assignment => assignment.workspaceId !== workspace.workspaceId));
       const audit = await api("/api/v1/admin/audit-events?limit=100");
+      const workspaceEvents = audit.items.filter(event => event.eventType === "workspace_deleted" && event.details.workspaceId === workspace.workspaceId);
+      assert.equal(workspaceEvents.length, 1);
+      assert.equal(workspaceEvents[0].details.native, true);
+      assert.equal(workspaceEvents[0].details.workspaceNumber, workspaceId);
       assert.equal(JSON.stringify(audit).includes(wrongPassword), false);
       assert.equal(JSON.stringify(audit).includes("confirmationPassword"), false);
       assert.equal(await page.evaluate(secret => Object.keys(localStorage).some(key => localStorage.getItem(key)?.includes(secret)), wrongPassword), false);
       assert.equal(await page.evaluate(() => Object.keys(localStorage).some(key => localStorage.getItem(key)?.includes("confirmationPassword"))), false);
-      assert.deepEqual(errors, []); await context.close();
-      process.stdout.write(`deletion_confirmation=${fixture}:passed\n`);
-    }
+      assert.deepEqual(errors, []);
+      results.push({ screen, workspaceId, readOnlyNativeFilesAndDeletionDenied: true, userRequests, ...result });
+      console.log(`deletion_confirmation=original-${screen}:passed`);
+    } catch (error) {
+      await page.screenshot({ path: join(artifacts, `original-${screen}-failure.png`) }).catch(() => {});
+      throw error;
+    } finally { await context.close(); }
   }
   // A failed lazy Original renderer may not strand the confirmation, issue a
   // DELETE, lose the selection or surface an unhandled chunk-load rejection.
@@ -259,9 +194,7 @@ try {
   fallbackPage.on("response", response => { if (response.request().method() === "DELETE") fallbackDeletes.push(response); });
   let blockedChunks = 0;
   await fallbackPage.route(`**/app/${originalRendererChunk}`, async route => { blockedChunks++; await route.abort("failed"); });
-  await fallbackPage.goto(`${baseUrl}/app/ops?ui=original`, { waitUntil: "networkidle" });
-  await fallbackPage.locator("#adminUsername").fill("demo-admin"); await fallbackPage.locator("#adminPassword").fill(password);
-  await fallbackPage.locator("#adminSignInButton").click();
+  await signInNativeAdmin(fallbackPage, baseUrl, "demo-admin", password);
   await fallbackPage.locator('[data-cy="goto-superadmin-settings"]').click();
   await fallbackPage.locator('#originalSystemAdministration[aria-busy="false"]').waitFor();
   await fallbackPage.locator('[data-admin-id="' + await nativeAdminId(fallbackUser.adminUser.adminUserId) + '"]').click();
@@ -270,7 +203,7 @@ try {
   try { await fallbackPage.locator("#globalConfirmationConfirmButton").filter({ hasText: "Administrator:in löschen" }).waitFor(); }
   catch (error) {
     console.log(JSON.stringify({ originalRendererChunk, blockedChunks, fallbackErrors, currentDialog: await fallbackPage.locator("#globalConfirmationBackdrop").innerText() }));
-    await fallbackPage.screenshot({ path: join(root, "original-renderer-fallback-failure.png") }); throw error;
+    await fallbackPage.screenshot({ path: join(artifacts, "original-renderer-fallback-failure.png") }); throw error;
   }
   assert.ok(blockedChunks > 0); assert.equal(await fallbackPage.locator(".original-password-confirmation-dialog").count(), 0);
   await fallbackPage.locator("#globalConfirmationPasswordInput").fill(password);
@@ -280,9 +213,11 @@ try {
   assert.ok((await api("/api/v1/admin/users?limit=100")).items.some(item => item.adminUser.adminUserId === fallbackUser.adminUser.adminUserId));
   assert.equal(await fallbackPage.locator('[data-cy="delete-user"]').isEnabled(), true);
   await fallbackContext.close(); console.log("deletion_confirmation=original-renderer-chunk-fallback:passed");
+  await writeFile(join(artifacts, "results.json"), JSON.stringify({
+    verified: true, scenarios: results, originalRendererChunkFallback: { blockedChunks, deletions: fallbackDeletes.length }
+  }, null, 2));
 } finally {
   nativeIndex?.close();
-  await browser?.close(); server.kill("SIGTERM");
-  await Promise.race([new Promise(done => server.once("exit", done)), delay(5_000)]);
-  if (server.exitCode === null) server.kill("SIGKILL");
+  await browser?.close();
+  await stopNativeSmokeServer(server);
 }

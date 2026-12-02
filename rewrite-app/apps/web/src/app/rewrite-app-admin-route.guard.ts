@@ -46,34 +46,38 @@ export const requireAdministrativeOperator: CanActivateFn = async (
     return signInRedirect;
   }
   if (operatorAccess.isSystemCheckOnly) {
-    return router.createUrlTree(["/system-check"]);
+    return router.parseUrl("/r/check-starter");
   }
   if (!operatorAccess.isMonitorOnly) {
     return true;
   }
-  return router.createUrlTree(["/runtime"]);
+  return router.parseUrl("/native-start/starter");
 };
 
-export const requireAuthenticatedOperator: CanActivateFn = async (
-  _route,
-  state
-) => {
-  const operatorAccess = inject(RewriteAppOperatorAccessService);
+export const requireOriginalOpsActor: CanActivateFn = async (_route, state) => {
   const router = inject(Router);
-  const signInRedirect = await redirectSignedOutOperator(state.url);
-  if (signInRedirect) {
-    return signInRedirect;
+  const injector = inject(Injector);
+  const uiState = inject(RewriteAppUiStateService);
+  if (isExplicitOriginalAdminLogin(state.url) || !uiState.ops.adminSessionToken.trim()) {
+    return true;
   }
-  return operatorAccess.isSystemCheckOnly
-    ? router.createUrlTree(["/system-check"])
-    : true;
-};
 
-export const rejectSystemCheckOperator: CanActivateFn = () => {
-  const operatorAccess = inject(RewriteAppOperatorAccessService);
-  return operatorAccess.isSystemCheckOnly
-    ? inject(Router).createUrlTree(["/system-check"])
-    : true;
+  const signIn = router.createUrlTree(["/ops"], {
+    queryParams: { ui: "original", legacyLogin: "1" }
+  });
+  try {
+    const { RewriteAppOpsService } = await import("./rewrite-app-ops.service");
+    const session = await injector.get(RewriteAppOpsService).refreshAdminSession({ publishOriginalRights: true });
+    if (!session) return signIn;
+    if (session.roleAssignments.some(assignment => assignment.role === "platform_admin")) return true;
+    const mode = resolveOperatorAccessMode(session.roleAssignments);
+    if (mode === "system_check") return router.parseUrl("/r/check-starter");
+    if (mode === "study_monitor" || mode === "group_monitor") return router.parseUrl("/native-start/starter");
+    if (mode === "admin" || mode === "admin_read_only") return router.parseUrl("/operator-start");
+    return signIn;
+  } catch {
+    return signIn;
+  }
 };
 
 export function redirectToOriginalPasswordStarter(router: Router, interfaceMode: InterfaceModeService): RedirectCommand {

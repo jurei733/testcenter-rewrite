@@ -74,8 +74,10 @@ export class BackendService {
     );
   }
 
-  getTestData(testId: string): Observable<TestData> {
-    return this.http.get<TestData>(`${this.backendUrl}test/${testId}`,{nativeStateProtocol:true,observe:'response'}).pipe(
+  getTestData(testId: string, initialPage = false): Observable<TestData> {
+    return this.http.get<TestData>(`${this.backendUrl}test/${testId}`,{
+      nativeStateProtocol:true,nativeConnectionPage:initialPage,observe:'response'
+    }).pipe(
       map(({body,headers}:HttpResponse<TestData>) => {
         const data=body && headers.get('X-Native-Resume-Pending')==='1' ? {...body,resumePending:true} : body!;
         const pending=headers.get('X-Native-Goto-Pending');
@@ -134,17 +136,6 @@ export class BackendService {
       logEntries,
       originalUnitId
     }).subscribe();
-  }
-
-  notifyDyingTest(testId: string): void {
-    if (navigator.sendBeacon) {
-      navigator.sendBeacon(`${this.backendUrl}test/${testId}/connection-lost`);
-    } else {
-      fetch(`${this.backendUrl}test/${testId}/connection-lost`, {
-        keepalive: true,
-        method: 'POST'
-      });
-    }
   }
 
   updateDataParts(

@@ -79,16 +79,51 @@ const services=createFirstSliceServices({repository:storage.repository,originalX
 const xml=(type,body)=>`<${type} xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://w3id.org/iqb/spec/${type==='Unit'?'unit-xml/17.6':type==='Booklet'?'testcenter-booklet-xml/18.0':'testcenter-testtaker-xml/18.0'}">${body}</${type}>`;
 const tenant=await services.platform.createTenant({tenantKey:'owned-auth',displayName:'Owned auth'}),workspace=await services.platform.createWorkspace({tenantKey:tenant.tenantKey,workspaceKey:'owned',displayName:'Owned auth'}),scope={tenantKey:tenant.tenantKey,workspaceKey:workspace.workspaceKey};
 const upload=(fileName,sourceDocument,mediaType='application/xml')=>services.contentIntake.uploadWorkspaceFile({...scope,fileName,sourceDocument,mediaType});
+const playerDownloadName = 'verona-player-export.txt';
+const playerDownloadContent = 'Verona player export';
 await upload('player.html',`<!doctype html><html><script type="application/ld+json">{"$schema":"https://raw.githubusercontent.com/verona-interfaces/metadata/master/verona-module-metadata.json","id":"owned-player","version":"1.2.3","specVersion":"6.0","metadataVersion":"2.0","type":"player","name":[{"lang":"de","value":"Owned Player"}]}</script><body>
 <label>Owned answer<input id="answer" aria-label="Owned answer" disabled></label>
 <label>Shared key<input id="shared-key" aria-label="Shared key"></label><label>Shared value<input id="shared-value" aria-label="Shared value"></label><button id="share" disabled>Share parameter</button><output id="shared-start"></output>
 <button id="resource" disabled>Load owned resources</button><output id="resource-result"></output><div id="widget"></div>
+<button id="download" type="button" disabled>Download owned export</button>
+<button id="popup" type="button" disabled>Open owned help window</button>
 <script>
-let sessionId,config;const input=document.querySelector('#answer');
-addEventListener('message',event=>{if(event.data?.type==='vopStartCommand'){sessionId=event.data.sessionId;config=event.data.playerConfig;input.value=event.data.unitState?.dataParts?.owned||'';input.disabled=false;document.querySelector('#share').disabled=false;document.querySelector('#resource').disabled=false;document.querySelector('#shared-start').textContent=JSON.stringify(config?.sharedParameters||[]);document.body.dataset.started='true';}});
+let sessionId, config;
+const input = document.querySelector('#answer');
+const downloadButton = document.querySelector('#download');
+const popupButton = document.querySelector('#popup');
+addEventListener('message', event => {
+  const command = event.data;
+  if (command?.type !== 'vopStartCommand') return;
+  sessionId = command.sessionId;
+  config = command.playerConfig;
+  input.value = command.unitState?.dataParts?.owned || '';
+  input.disabled = false;
+  document.querySelector('#share').disabled = false;
+  document.querySelector('#resource').disabled = false;
+  downloadButton.disabled = false;
+  popupButton.disabled = false;
+  document.querySelector('#shared-start').textContent = JSON.stringify(config?.sharedParameters || []);
+  document.body.dataset.started = 'true';
+});
 input.addEventListener('input',()=>parent.postMessage({type:'vopStateChangedNotification',sessionId,unitState:{dataParts:{owned:input.value},presentationProgress:'complete',responseProgress:'some'}},'*'));
 document.querySelector('#share').addEventListener('click',()=>parent.postMessage({type:'vopStateChangedNotification',sessionId,playerState:{validPages:[{id:'owned',label:'Owned'}],currentPage:'owned',sharedParameters:[{key:document.querySelector('#shared-key').value,value:document.querySelector('#shared-value').value}]}},'*'));
 document.querySelector('#resource').addEventListener('click',async()=>{try{const response=await fetch(config.directDownloadUrl+'/owned-data.bin',{credentials:'omit'});if(!response.ok)throw Error('Resource status');document.querySelector('#resource-result').textContent=String([...new Uint8Array(await response.arrayBuffer())]);const frame=document.createElement('iframe');frame.title='Owned nested widget';frame.src=config.directDownloadUrl+'/owned-widget.html';document.querySelector('#widget').replaceChildren(frame);}catch{document.querySelector('#resource-result').textContent='Resource fetch failed';}});
+downloadButton.addEventListener('click', event => {
+  if (!event.isTrusted) return;
+  const file = new File([${JSON.stringify(playerDownloadContent)}], ${JSON.stringify(playerDownloadName)}, {type: 'text/plain'});
+  const url = URL.createObjectURL(file);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = file.name;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+});
+popupButton.addEventListener('click', event => {
+  if (event.isTrusted) window.open('about:blank', 'verona-player-help');
+});
 parent.postMessage({type:'vopReadyNotification',metadata:{specVersion:'6.0'}},'*');
 </script></body></html>`,'text/html');
 const resourceBytes=Buffer.from([0,255,254,128,47,0,195,40]);
@@ -108,7 +143,7 @@ await services.workspaceAdminRead.importParticipantRoster({...scope,rosterText:x
 const starsFixture=!backgroundOnly&&!largeStateOnly&&!geometryOnly?await prepareNativeStarsFixture({services,tenantKey:tenant.tenantKey,app}):undefined;
 if(starsFixture){qualificationFiles.push('scripts/native-stars-recovery-smoke.mjs','scripts/run-native-stars-recovery-smoke.mjs',...starsFixture.fixturePaths);qualificationHashes=await hashQualification();}
 const fullCohort=!(backgroundOnly||starsOnly||capacityOnly||largeStateOnly||starsClosureOnly||geometryOnly);
-const geoGebraFixture=geometryOnly||fullCohort?await prepareNativeGeoGebraFixture({services,tenantKey:tenant.tenantKey,app,password}):undefined;
+const geoGebraFixture=geometryOnly||fullCohort?await prepareNativeGeoGebraFixture({services,repository:storage.repository,tenantKey:tenant.tenantKey,app,password}):undefined;
 if(geoGebraFixture){qualificationFiles.push(...geoGebraFixture.fixturePaths);qualificationHashes=await hashQualification();}
 const seed=await services.originalSession.login({name:'native-seed',password:''});await services.originalTest.create({token:seed.token,bookletName:'OWNED.BROWSER'});await storage.shutdown();
 const {DatabaseSync}=await import('node:sqlite'),db=new DatabaseSync(file);assert.equal(db.prepare('UPDATE original_test_number_counter SET last_number=? WHERE singleton=1').run('9007199254740992').changes,1);assert.equal(db.prepare('UPDATE original_native_command_counter SET last_number=? WHERE singleton=1').run('9007199254740992').changes,1);assert.equal(db.prepare('UPDATE original_native_review_counters SET last_number=?').run('9007199254740992').changes,2);db.close();
@@ -179,6 +214,29 @@ try{
  await player.locator('#resource-result').getByText(String([...resourceBytes]),{exact:true}).waitFor();
  const binaryReply=await binaryLoaded;assert.equal(binaryReply.status(),200);assert.equal(await binaryReply.headerValue('access-control-allow-origin'),'*');assert.equal(await binaryReply.headerValue('access-control-allow-credentials'),null);assert.equal(await binaryReply.headerValue('x-frame-options'),null);assert.equal((await binaryReply.request().allHeaders()).origin,'null');assert.equal((await binaryReply.request().allHeaders()).authtoken,undefined);assert.deepEqual(await binaryReply.body(),resourceBytes);
  await player.frameLocator('iframe[title="Owned nested widget"]').getByText('Owned nested resource Ω',{exact:true}).waitFor();assert.equal(await player.frameLocator('iframe[title="Owned nested widget"]').locator('body').evaluate(()=>{try{void parent.document.body;return true;}catch{return false;}}),false);assert.equal(await page.locator('iframe').getAttribute('sandbox'),'allow-scripts allow-forms allow-modals allow-downloads allow-popups');resourceInputWitness=await observeInputs();mark('opaque-native-player-loads-exact-private-binary-and-embedded-resource-without-parent-origin-access');
+
+ const [download] = await Promise.all([
+   page.waitForEvent('download'),
+   player.getByRole('button', {name: 'Download owned export', exact: true}).click()
+ ]);
+ assert.equal(download.suggestedFilename(), playerDownloadName);
+ assert.deepEqual(await readFile(await download.path()), Buffer.from(playerDownloadContent));
+ mark('opaque-native-player-downloads-the-exact-owned-blob-by-trusted-click');
+
+ const participantUrl = page.url();
+ const [popup] = await Promise.all([
+   page.waitForEvent('popup'),
+   player.getByRole('button', {name: 'Open owned help window', exact: true}).click()
+ ]);
+ try {
+   assert.equal(popup.url(), 'about:blank');
+   assert.equal(await popup.opener(), page);
+ } finally {
+   await popup.close();
+ }
+ await page.bringToFront();
+ assert.equal(page.url(), participantUrl);
+ mark('opaque-native-player-opens-a-user-requested-popup-without-navigating-the-test');
 
  assert.equal(await input.inputValue(),'Owned native UI Ω');await page.screenshot({path:join(out,'participant.png')});
  await page.evaluate(()=>{window.__ownedIframe=document.querySelector('iframe');});

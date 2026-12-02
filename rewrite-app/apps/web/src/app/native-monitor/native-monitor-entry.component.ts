@@ -129,7 +129,7 @@ export class NativeMonitorEntryComponent implements OnDestroy {
    return claim.id===group&&(flags.profile??'')===profile;
   });
  }
- async submit(){if(this.session.busy()||this.name.trim().length<3)return;this.problem.set('');const passwordStep=this.passwordStep();if(passwordStep)this.clearLoginWarning();else this.loginProblemCode.set(0);
+ async submit(){if(this.session.busy()||this.name.trim().length<3||(this.passwordStep()&&this.session.passwordTransportUnavailable))return;this.problem.set('');const passwordStep=this.passwordStep();if(passwordStep)this.clearLoginWarning();else this.loginProblemCode.set(0);
   try{const access=await this.session.login(this.name.trim(),passwordStep?this.password:'',this.view.signal);if(this.view.signal.aborted||this.session.busy()||this.session.access()!==access)return;this.password='';this.passwordStep.set(false);await this.selection();}
   catch(error){if(this.view.signal.aborted||(error instanceof Error&&error.name==='AbortError'))return;if(error instanceof NativeMonitorHttpError){
    this.loginProblemCode.set(error.status);

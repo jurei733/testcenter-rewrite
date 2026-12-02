@@ -25,6 +25,7 @@ import {nativeLoginProblemText} from '../native-login-problem';
 import {resolveNativeLoginWelcomeText} from '../native-login-welcome-text';
 import {NativeLoginFailureService} from '../native-login-failure.service';
 import {OriginalParticipantLogoutDialogComponent} from '../original-participant-logout-dialog.component';
+import {ErrorDialogComponent,type TerminalRuntimeErrorHandoff} from './shared/components/dialog/error-dialog.component';
 import {NativeStarterComponent} from './starter/native-starter.component';
 import {NativeTestStarterService} from './native-test-starter.service';
 import {NativeCodeLoginComponent} from './native-code-login.component';
@@ -54,7 +55,7 @@ function isEmptyStarter(access:OriginalAccessSet|null):boolean {
     }
   }
  `,
- template:`<app-original-overlay-styles /><header><mat-toolbar data-cy="header"><div class="side">@if(!session.busy()&&!explicitLogin&&!showCode){@if(session.access();as access){<app-native-account-menu [access]="access" (logout)="logout()" />}}</div><div class="center">@if(publicHeader.title();as title){<h1>{{title}}</h1>}</div><div class="side logo"><a #starterHome [routerLink]="logoDestination" aria-label="Gehe zur Startseite" (click)="logoClick()"><img [src]="settings.assetUrl('logo',settings.settings().mainLogo)" data-cy="logo" alt="Logo der Anwendung" matTooltip="Zur Startseite" matTooltipClass="original-application-logo-tooltip" /></a></div></mat-toolbar></header>
+ template:`<app-original-overlay-styles /><header><mat-toolbar data-cy="header"><div class="side">@if(!session.busy()&&!explicitLogin&&!showCode){@if(session.access();as access){<app-native-account-menu [access]="access" (logout)="logout()" />}}</div><div class="center">@if(publicHeader.title();as title){<h1>{{title}}</h1>}</div><div class="side logo"><a #starterHome [attr.href]="logoHref" aria-label="Gehe zur Startseite" (click)="logoClick($event)"><img [src]="settings.assetUrl('logo',settings.settings().mainLogo)" data-cy="logo" alt="Logo der Anwendung" matTooltip="Zur Startseite" matTooltipClass="original-application-logo-tooltip" /></a></div></mat-toolbar></header>
  @if(problem()){<p class="native-error" role="alert">{{problem()}}</p>}
  @if(missingRoute!==null){
   <main class="missing-route">
@@ -71,10 +72,10 @@ function isEmptyStarter(access:OriginalAccessSet|null):boolean {
  @else if(explicitLogin||!session.access()){
  @let welcome = loginWelcome;
  <div class="native-login-outlet"><div class="native-login-host"><div class="login-page"><div class="welcome-section"><img [src]="settings.assetUrl('loginIllustration')" alt=""/><div><p class="heading">{{welcome.title}}</p><p>{{welcome.subtitle}}</p></div></div>
- <div class="login-section">@if(!passwordStep()){<form (ngSubmit)="submit()"><h2>Anmeldenamen eingeben</h2><mat-form-field appearance="outline"><mat-label>Anmeldename</mat-label><input matInput name="name" [(ngModel)]="name" required minlength="3" autocomplete="username" autocapitalize="off" /></mat-form-field>@if(loginProblem()){<tc-alert [attr.data-cy]="'login-problem:'+loginProblemCode()" [level]="loginProblemLevel()" [text]="loginProblem()" />}<button matButton="filled" class="login-submit" type="submit" data-cy="login-user" [disabled]="session.busy()||name.trim().length<3">@if(!passwordStep()){<mat-icon svgIcon="chevron_right" />}{{passwordStep()?'Anmelden':'Weiter'}}</button>@if(session.busy()){<p role="status">Sicherheitsprüfung …</p>}</form>}@else{<form (ngSubmit)="submit()"><div class="password-headline"><button matIconButton type="button" (click)="passwordStep.set(false);password=''" aria-label="Zurück"><mat-icon svgIcon="chevron_left" /></button><h2>Kennwort eingeben</h2></div><mat-form-field appearance="outline"><mat-label>Kennwort</mat-label><input matInput name="password" autofocus (keyup)="passwordKeyUp($event)" [(ngModel)]="password" [type]="showPassword?'text':'password'" autocomplete="current-password"/><button mat-icon-button matSuffix type="button" aria-label="Kennwort anzeigen" [attr.aria-pressed]="showPassword" (click)="showPassword=!showPassword"><mat-icon svgIcon="visibility" /></button></mat-form-field>@if(loginProblem()){<tc-alert [attr.data-cy]="'login-problem:'+loginProblemCode()" [level]="loginProblemLevel()" [text]="loginProblem()" />}<button matButton="filled" class="login-submit" type="submit" data-cy="login-user" [disabled]="session.busy()||name.trim().length<3">@if(!passwordStep()){<mat-icon svgIcon="chevron_right" />}{{passwordStep()?'Anmelden':'Weiter'}}</button>@if(session.busy()){<p role="status">Sicherheitsprüfung …</p>}</form>}<app-native-login-browser-notice /><div class="button-section"><button matButton="tonal" type="button" routerLink="/ops" data-cy="login-admin-form">Adminbereich</button></div></div></div></div></div>
- }@else if(showCode){<div class="native-login-outlet"><app-native-code-login [inputType]="codeInputType" [length]="codeLength" [disabled]="session.busy()" [problemText]="codeProblem()" (submitCode)="code($event)" /></div>}
+ <div class="login-section">@if(!passwordStep()){<form (ngSubmit)="submit()"><h2>Anmeldenamen eingeben</h2><mat-form-field appearance="outline"><mat-label>Anmeldename</mat-label><input matInput name="name" [(ngModel)]="name" required minlength="3" autocomplete="username" autocapitalize="off" /></mat-form-field>@if(loginProblem()){<tc-alert [attr.data-cy]="'login-problem:'+loginProblemCode()" [level]="loginProblemLevel()" [text]="loginProblem()" />}<button matButton="filled" class="login-submit" type="submit" data-cy="login-user" [disabled]="session.busy()||name.trim().length<3">@if(!passwordStep()){<mat-icon svgIcon="chevron_right" />}{{passwordStep()?'Anmelden':'Weiter'}}</button>@if(session.busy()){<p role="status">Sicherheitsprüfung …</p>}</form>}@else{<form (ngSubmit)="submit()"><div class="password-headline"><button matIconButton type="button" (click)="passwordStep.set(false);password=''" aria-label="Zurück"><mat-icon svgIcon="chevron_left" /></button><h2>Kennwort eingeben</h2></div><mat-form-field appearance="outline"><mat-label>Kennwort</mat-label><input matInput name="password" autofocus (keyup)="passwordKeyUp($event)" [(ngModel)]="password" [type]="showPassword?'text':'password'" autocomplete="current-password"/><button mat-icon-button matSuffix type="button" aria-label="Kennwort anzeigen" [attr.aria-pressed]="showPassword" (click)="showPassword=!showPassword"><mat-icon svgIcon="visibility" /></button></mat-form-field>@if(loginProblem()){<tc-alert [attr.data-cy]="'login-problem:'+loginProblemCode()" [level]="loginProblemLevel()" [text]="loginProblem()" />}@if(session.passwordTransportUnavailable){<tc-alert data-cy="login-insecure-context" level="error" [text]="session.insecureContextMessage" />}<button matButton="filled" class="login-submit" type="submit" data-cy="login-user" [disabled]="session.busy()||name.trim().length<3||session.passwordTransportUnavailable">@if(!passwordStep()){<mat-icon svgIcon="chevron_right" />}{{passwordStep()?'Anmelden':'Weiter'}}</button>@if(session.busy()){<p role="status">Sicherheitsprüfung …</p>}</form>}<app-native-login-browser-notice /><div class="button-section"><button matButton="tonal" type="button" routerLink="/ops" data-cy="login-admin-form">Adminbereich</button></div></div></div></div></div>
+ }@else if(showCode){<div class="native-login-outlet"><app-native-code-login [inputType]="codeInputType" [length]="codeLength" [disabled]="session.busy()||session.personTransportUnavailable" [problemText]="codeProblem()" [transportProblem]="session.personTransportUnavailable?session.insecureContextMessage:''" (submitCode)="code($event)" /></div>}
  @else if(refreshFailed()){<button matButton="filled" (click)="refreshStarter()">Übersicht erneut laden</button>}
- @else{<div class="native-login-outlet">@for(scope of ownerKeys;track scope){<app-native-starter />}</div>}@if(missingRoute===null&&(explicitLogin||!session.access())){<app-original-footer noticePrefix="/native-info" />}`})
+ @else{<div class="native-login-outlet">@for(scope of ownerKeys;track scope){<app-native-starter />}</div>}@if(missingRoute===null&&(explicitLogin||!session.access())){<app-original-footer noticePrefix="/native-info" [compactShortVersion]="true" />}`})
 export class NativeParticipantEntryComponent {
  readonly publicHeader=inject(NativePublicHeaderService);
  private clearStarterHeader:(()=>void)|undefined;
@@ -93,7 +94,12 @@ export class NativeParticipantEntryComponent {
  readonly explicitLogin=this.route?.data.explicitLogin===true;
  readonly missingRoute=this.route?.data.notFound===true?this.route.queryParamMap.get('path')??'':null;
  private readonly legacyEntry=this.route?.data.legacyEntry;
- readonly logoDestination=this.explicitLogin?'/native-start/login':this.legacyEntry==='starter'?'/native-start/starter':'/native-start';
+ private get logoDestination(): string {
+  if(this.missingRoute!==null)return '/native-start';
+  if(this.explicitLogin||this.showCode)return '/native-start/login';
+  return this.session.access()||this.legacyEntry==='starter'?'/native-start/starter':'/native-start/login';
+ }
+ get logoHref(): string {return new URL(this.logoDestination.slice(1),document.baseURI).pathname;}
  private readonly initialNavigation=this.router.getCurrentNavigation()?.previousNavigation===null;
  private singleActor:string|undefined;
  private readonly view=new AbortController();private logoutCleanup:(()=>void)|undefined;
@@ -128,8 +134,31 @@ export class NativeParticipantEntryComponent {
    });
   });
   this.restoreStarterHomeFocus(this.starterNavigationInfo);
+  this.restoreTerminalRuntimeError(this.starterNavigationInfo);
   if(this.directLoginName)void this.openDirectLogin(this.directLoginName);
   else if(this.missingRoute===null&&!this.explicitLogin&&this.session.access()&&!this.showCode)void this.refreshStarter();
+ }
+ private restoreTerminalRuntimeError(info: unknown): void {
+  if (!info || typeof info !== 'object' || !('runtimeErrorNotice' in info) || !('runtimeErrorOwner' in info)) return;
+  const handoff=info as TerminalRuntimeErrorHandoff;
+  const {runtimeErrorNotice:notice,runtimeErrorOwner:owner,retireRunDialog}=handoff;
+  handoff.runtimeErrorNotice=undefined;
+  handoff.retireRunDialog=undefined;
+  if (!notice) return;
+  afterNextRender(()=>{
+   const current=()=>owner===this.session.accessSignal&&!owner.aborted&&!this.view.signal.aborted;
+   if (!current() || !this.session.access()?.claims.test?.length || this.explicitLogin || this.showCode || this.missingRoute!==null) return;
+   retireRunDialog?.();
+   const ref=this.dialog.open(ErrorDialogComponent,{
+    data:{notice,reload:()=>{if(current())globalThis.location.reload();}},
+    panelClass:'original-participant-error-dialog',disableClose:true,autoFocus:'dialog'
+   });
+   const scope=AbortSignal.any([owner,this.view.signal]);
+   const retire=()=>{ref.componentRef?.location.nativeElement.remove();ref.close();};
+   scope.addEventListener('abort',retire,{once:true});
+   ref.afterClosed().pipe(take(1)).subscribe(()=>scope.removeEventListener('abort',retire));
+   if(!current())retire();
+  });
  }
  private restoreStarterHomeFocus(info: unknown): void {
   if (!info || typeof info !== 'object' || !('starterHomeFocusOwner' in info)) return;
@@ -238,7 +267,7 @@ export class NativeParticipantEntryComponent {
  get ownerKeys(){this.session.access();this.session.busy();return [this.session.accessSignal];}
  get codeInputType():CodeInputType{const s=this.session.access()?.viewSettings;return s&&!Array.isArray(s)?s.codeInput?.type??'text-field':'text-field';}
  get codeLength(){const s=this.session.access()?.viewSettings;return s&&!Array.isArray(s)?s.codeInput?.length:undefined;}
- async submit(){if(this.session.busy()||this.startingTest()||this.name.trim().length<3)return;this.problem.set('');const passwordStep=this.passwordStep();if(passwordStep)this.clearLoginWarning();else this.loginProblemCode.set(0);try{
+ async submit(){if(this.session.busy()||this.startingTest()||this.name.trim().length<3||(this.passwordStep()&&this.session.passwordTransportUnavailable))return;this.problem.set('');const passwordStep=this.passwordStep();if(passwordStep)this.clearLoginWarning();else this.loginProblemCode.set(0);try{
   const access=await this.session.loginParticipant(this.name.trim(),passwordStep?this.password:'',this.view.signal);
   if(this.view.signal.aborted||this.session.access()!==access)return;
   this.bindTexts(access.customTexts);
@@ -255,7 +284,7 @@ export class NativeParticipantEntryComponent {
    this.loginProblem.set('Problem bei der Anmeldung.');this.loginProblemLevel.set('error');this.session.problem.set('');await this.loginFailure.show(error,this.view.signal);return;
   }this.problem.set(error instanceof Error?error.message:'Problem bei der Anmeldung.');}}
  async code(value:string){
-  if(this.session.busy()||this.startingTest())return;
+  if(this.session.busy()||this.startingTest()||this.session.personTransportUnavailable)return;
   this.problem.set('');
   this.codeProblem.set('');
   try{
@@ -274,7 +303,35 @@ export class NativeParticipantEntryComponent {
    this.problem.set(error instanceof Error?error.message:'Problem bei der Anmeldung.');
   }
  }
- logoClick(){if(this.missingRoute!==null||(!this.showCode&&!this.explicitLogin)||!this.session.access()||this.view.signal.aborted)return;const pending=this.session.logout(),scope=this.session.accessSignal;void pending.catch(error=>{if(!this.view.signal.aborted&&scope===this.session.accessSignal&&!this.session.access())this.problem.set(error instanceof Error?error.message:'Abmeldung fehlgeschlagen.');});}
+ logoClick(event:MouseEvent):void {
+  if(event.button!==0||this.missingRoute!==null||this.view.signal.aborted)return;
+  const modified=event.ctrlKey||event.metaKey||event.shiftKey||event.altKey;
+  if(!this.explicitLogin&&!this.showCode&&(this.session.access()||this.session.restoring())){
+   // A live Starter stays owned by the current tab on modified activation.
+   event.preventDefault();
+   if(!modified&&!this.session.restoring())void this.router.navigateByUrl(this.logoDestination);
+   return;
+  }
+  if(!modified)event.preventDefault();
+  const destination = this.logoDestination;
+  const pending = this.session.logout(), scope = this.session.accessSignal;
+  this.name = '';
+  this.password = '';
+  this.showPassword = false;
+  this.passwordStep.set(false);
+  this.clearLoginWarning();
+  this.codeProblem.set('');
+  this.problem.set('');
+  if (event.currentTarget instanceof HTMLAnchorElement) event.currentTarget.blur();
+  // Start the same-document navigation before a later click can take priority.
+  // The pending logout and retired credential requests continue in this document.
+  const navigation = this.router.navigateByUrl(destination, { replaceUrl: true });
+  void Promise.all([pending, navigation]).catch(error => {
+    if (!this.view.signal.aborted && scope === this.session.accessSignal && !this.session.access()) {
+      this.problem.set(error instanceof Error ? error.message : 'Abmeldung fehlgeschlagen.');
+    }
+  });
+ }
  logout(){if(this.logoutCleanup||this.view.signal.aborted)return;const claims=this.session.access()?.claims,isOperator=['superAdmin','workspaceAdmin','testGroupMonitor'].some(key=>!!claims&&Object.hasOwn(claims,key));const scope=this.session.accessSignal,ref=this.dialog.open(OriginalParticipantLogoutDialogComponent,{panelClass:'original-participant-logout-dialog',data:{safeMode:!isOperator&&this.settings.effectiveThemeName()==='Primar'},autoFocus:'dialog'}),subscriptions=new Subscription();
   const retire=()=>{subscriptions.unsubscribe();ref.componentRef?.location.nativeElement.remove();ref.close();if(this.logoutCleanup===retire)this.logoutCleanup=undefined;};this.logoutCleanup=retire;subscriptions.add(fromEvent(scope,'abort').subscribe(retire));
   subscriptions.add(ref.afterClosed().pipe(take(1)).subscribe(result=>{retire();if(result&&!this.view.signal.aborted&&scope===this.session.accessSignal&&!scope.aborted){void this.session.logout().catch(error=>{if(!this.view.signal.aborted&&!this.session.access())this.problem.set(String(error));});}}));

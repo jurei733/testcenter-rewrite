@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "source": {
+    "repository": "iqb-berlin/testcenter",
+    "commit": "eedae41840cbe90e5547c0211da818bdf620f5aa",
+    "frontendLockSha256": "69322fcf80bc8f6431e4725225458c74b4a6e6e6215e2c6b5d64e55b1b43ca29"
+  },
+  "platform": "darwin",
+  "architecture": "arm64",
+  "nodeVersion": "22.23.4",
+  "browserVersion": "147.0.7727.15",
+  "browserMode": "headless",
+  "nodeMajor": 22,
+  "browserPackage": "1.59.1",
+  "referenceCaseCount": 28,
+  "referenceCasesSha256": "581e9c35531be3d90dd1026cb58cb58f8103ee9c7cf83e5adebcb3f474e62268",
+  "provenance": {
+    "method": "Pinned unmodified Original frontend on scoped mock API responses and a synthetic player",
+    "sourceBuildManifestSha256": "e7edf6a423bb8af337e30c8d3fd802685a3d643af804f144dddf66d2a543f1c3",
+    "capturedSourceSha256": "946433cb303b529c2061b76ee82daa61096d53d240a08a20cceabab87d26dcf1"
+  }
+}

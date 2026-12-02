@@ -30,7 +30,7 @@ import {
 import type {
   RecordCollectionAction,
   RecordCollectionItem
-} from "./record-collection.component";
+} from "./record-collection";
 import {
   type ParticipantSessionEntryLinkContext,
   buildParticipantEntryUrl as buildParticipantEntryLinkUrl,

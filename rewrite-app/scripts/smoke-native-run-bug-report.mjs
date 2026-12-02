@@ -36,6 +36,52 @@ const listen = async server => {
 const close = server => server?.listening &&
   new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
 
+async function checkAdminLauncherDownload(browser, origin) {
+  const context = await browser.newContext({locale: 'de-DE', serviceWorkers: 'block'});
+  try {
+    const page = await context.newPage();
+    page.setDefaultTimeout(15000);
+    const submissions = [];
+    page.on('request', request => {
+      if (request.method() === 'POST' && request.url() === origin + productionApiRoutes.system.submitBugReport) {
+        submissions.push(request);
+      }
+    });
+    const [query, fragment] = markers.slice(1, 3);
+    const secret = 'SYNTHETIC_LAUNCHER_TOKEN_F11';
+    const error = 'Synthetic launcher error token=' + secret +
+      ' at https://example.invalid/unit?password=' + markers[4] + '#' + fragment;
+    const config = page.waitForResponse(origin + productionApiRoutes.system.getBugReportConfig);
+    await page.goto(origin + '/app/ops?login=' + query + '#' + fragment);
+    await page.locator('#adminUsername').waitFor();
+    assert.equal(new URL(page.url()).pathname, '/app/ops');
+    assert.equal((await (await config).json()).enabled, false);
+    await page.evaluate(message => setTimeout(() => { throw Error(message); }, 0), error);
+
+    const dialog = page.getByRole('dialog', {name: 'Ein unerwarteter Fehler ist aufgetreten.'});
+    const preview = dialog.locator('pre');
+    await preview.waitFor();
+    const report = await preview.textContent();
+    assert.match(report, /Synthetic launcher error token=\[REDACTED\]/);
+    assert.match(report, /https:\/\/example\.invalid\/unit/);
+    for (const value of [query, fragment, secret, markers[4]]) {
+      assert.ok(!report.includes(value), 'Private launcher data appeared in the report');
+    }
+    assert.equal(await dialog.getByRole('button', {name: 'Senden', exact: true}).count(), 0);
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      dialog.getByRole('button', {name: 'Herunterladen', exact: true}).click()
+    ]);
+    assert.equal(download.suggestedFilename(), 'bug-report.txt');
+    assert.equal(await readFile(await download.path(), 'utf8'), report);
+    await dialog.getByRole('button', {name: 'Schließen', exact: true}).click();
+    await dialog.waitFor({state: 'detached'});
+    assert.deepEqual(submissions, []);
+  } finally {
+    await context.close();
+  }
+}
+
 async function checkReplacementConfirmation(browser) {
   const repository = 'synthetic-owner/f11-smoke';
   const token = 'synthetic-f11-loopback';
@@ -105,7 +151,9 @@ async function checkReplacementConfirmation(browser) {
         const counts = () => ({browser: browserPosts.length, api: apiPosts.length, provider: providerPosts.length});
         const zero = {browser: 0, api: 0, provider: 0};
         const config = page.waitForResponse(origin + productionApiRoutes.system.getBugReportConfig);
-        await page.goto(origin + '/app/home');
+        await page.goto(origin + '/app/ops');
+        await page.locator('#adminUsername').waitFor();
+        assert.equal(new URL(page.url()).pathname, '/app/ops');
         assert.deepEqual(await (await config).json(), {enabled: true, target: repository});
         const dialog = page.getByRole('dialog', {name: 'Ein unerwarteter Fehler ist aufgetreten.'});
         const preview = dialog.locator('pre');
@@ -319,6 +367,7 @@ try {
   const firstError = player.getByRole('button', {name: 'Trigger owned F11 error'});
   const replacementError = player.getByRole('button', {name: 'Trigger replacement F11 error'});
   const dialog = page.getByRole('dialog').filter({hasText: 'Fehler beim Abspielen der Aufgabe'});
+  const details = dialog.getByRole('button', {name: 'Fehlerdetails', exact: true});
   const toggle = dialog.getByRole('button', {name: 'Fehlerbericht anzeigen', exact: true});
   const region = dialog.getByRole('region', {name: 'Bereinigter Fehlerbericht'});
   const preview = region.locator('pre');
@@ -328,6 +377,9 @@ try {
     await dialog.waitFor();
     assert.equal(await page.getByRole('dialog').count(), 1);
     assert.equal(await page.locator('iframe').evaluate(frame => frame.inert), true);
+    await toggle.waitFor({state: 'hidden'});
+    await details.press('Enter');
+    await toggle.waitFor();
     assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
     await toggle.press('Enter');
     await preview.waitFor();
@@ -337,6 +389,7 @@ try {
   };
   await openReport(firstError);
   await preview.filter({hasText: 'marker-8'}).waitFor();
+  assert.match(await dialog.locator('mat-expansion-panel h3 + p').first().textContent(), /marker-1$/);
   const report = await preview.textContent();
   assert.match(report, /^Error ID: [a-f0-9-]{36}$/m);
   assert.match(report, /^Timestamp: \d{4}-\d\d-\d\dT\d\d:\d\d:\d\d.*Z$/m);
@@ -417,12 +470,13 @@ try {
   assert.deepEqual(pageErrors, []);
   assert.deepEqual(submissions, []);
   await context.close();
+  await checkAdminLauncherDownload(browser, origin);
   await checkReplacementConfirmation(browser);
   console.log(JSON.stringify({
     browser: browser.version(), browserChannel: channel || 'chromium', storage: 'sqlite',
     checks: ['native-player-error', 'keyboard-inspection', 'path-and-credential-redaction',
       'five-previous-errors', 'clipboard-and-download-match-preview', 'reload', 'same-actor-run-change',
-      'active-logout-and-new-actor', 'no-submission', 'replacement-confirmation']
+      'active-logout-and-new-actor', 'no-submission', 'admin-launcher-redacted-download', 'replacement-confirmation']
   }));
 } finally {
   await browser?.close();

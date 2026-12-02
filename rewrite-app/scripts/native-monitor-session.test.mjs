@@ -122,6 +122,20 @@ test('late native restoration cannot replace a newer real login',()=>fixture(asy
 test('logout prevents a late restoring request from bringing a native session back',()=>fixture(async values=>{
  const pending=deferred();globalThis.fetch=()=>pending.promise;const session=new NativeMonitorSessionService();await session.logout();pending.resolve(response(access('old')));await settle();assert.equal(session.access(),null);assert.equal(values.has(storageKey),false);
 },'old'));
+test('a stale native owner logs out only itself and keeps the replacement stored by another tab',()=>fixture(async values=>{
+ const requests=[];
+ globalThis.fetch=async(path,options)=>{
+  requests.push({path,method:options.method,token:options.headers.AuthToken});
+  return options.method==='DELETE'?new Response(null,{status:205}):response(access('older-tab'));
+ };
+ const session=new NativeMonitorSessionService();
+ await session.login('owned','password');
+ values.set(storageKey,'newer-tab');
+ await session.logout();
+ assert.equal(session.access(),null);
+ assert.equal(values.get(storageKey),'newer-tab');
+ assert.deepEqual(requests.filter(row=>row.method==='DELETE'),[{path:'/session',method:'DELETE',token:'older-tab'}]);
+}));
 test('current revoked native credentials clear local access; a stale old-token failure cannot clear a replacement',()=>fixture(async values=>{
  let handler=()=>response(access('current'));globalThis.fetch=(path,options)=>handler(path,options);const session=new NativeMonitorSessionService();await session.login('owned','password');
  handler=()=>response('revoked current',403);await assert.rejects(session.text('GET','/monitor/group/owned/test-sessions'),error=>error instanceof NativeMonitorHttpError&&error.status===403&&!error.message.includes('current'));assert.equal(session.access(),null);assert.equal(values.has(storageKey),false);
@@ -131,6 +145,53 @@ test('restored claims must still authorize the monitor and insecure password ent
  globalThis.fetch=async()=>response({token:'old',claims:{},customTexts:{}});const session=new NativeMonitorSessionService();await settle();assert.equal(session.access(),null);assert.equal(values.has(storageKey),false);
  globalThis.isSecureContext=false;let called=false;globalThis.fetch=async()=>{called=true;throw Error('Unexpected request');};await assert.rejects(session.login('owned','password'),/HTTPS/);assert.equal(called,false);assert.equal(session.busy(),false);
 },'old'));
+for(const [policy,permitted] of [
+ [{bruteForceProtection:['person']},false],
+ [{bruteForceProtection:[]},true],
+ [{bruteForceProtection:['unknown']},false],
+ [null,false]
+]){
+ test('native HTTP person transport follows verified public policy '+JSON.stringify(policy),()=>fixture(async()=>{
+  globalThis.isSecureContext=false;
+  const requests=[];
+  const config=deferred();
+  globalThis.fetch=async(path,options)=>{
+   requests.push([options.method??'GET',path]);
+   if(path==='/system/config')return config.promise;
+   if(path==='/session/login')return response({...access('empty-secret'),flags:['codeRequired']});
+   if(path==='/session/person')return response({...access('coded'),flags:[]});
+   throw Error('Unexpected request');
+  };
+  const session=new NativeMonitorSessionService();
+  await session.loginParticipant('owned','');
+  const scope=session.accessSignal;
+  assert.equal(session.personTransportUnavailable,true);
+  await assert.rejects(session.person('owned-synthetic-code'),/HTTPS/);
+  assert.equal(session.accessSignal,scope);
+  config.resolve(policy?response(policy):response('Unavailable',503));
+  await settle();
+  assert.equal(session.personTransportUnavailable,!permitted);
+  if(permitted){
+   assert.equal((await session.person('owned-synthetic-code')).token,'coded');
+  }else{
+   await assert.rejects(session.person('owned-synthetic-code'),/HTTPS/);
+   assert.equal(session.accessSignal,scope);
+  }
+  assert.deepEqual(requests,[['GET','/system/config'],['PUT','/session/login'],...(permitted?[['PUT','/session/person']]:[])]);
+ }));
+}
+test('native HTTP name probe does not begin a protected proof exchange',()=>fixture(async()=>{
+ globalThis.isSecureContext=false;
+ const requests=[];
+ globalThis.fetch=async(path,options)=>{
+  requests.push([options.method??'GET',path]);
+  return path==='/system/config'?response({bruteForceProtection:['login']}):response('Brute Force protection active',400);
+ };
+ const session=new NativeMonitorSessionService();
+ await assert.rejects(session.loginParticipant('owned',''),/HTTPS/);
+ assert.deepEqual(requests,[['GET','/system/config'],['PUT','/session/login']]);
+ assert.equal(session.busy(),false);
+}));
 test('snapshot cancellation is combined with the existing finite HTTP deadline',()=>fixture(async()=>{
  globalThis.fetch=async()=>response(access('current'));const session=new NativeMonitorSessionService();await session.login('owned','password');const controller=new AbortController();let received;
  globalThis.fetch=async(path,options)=>{received=options.signal;return response([]);};await session.text('GET','/monitor/group/owned/test-sessions',undefined,undefined,false,controller.signal);assert.notEqual(received,controller.signal);assert.equal(received.aborted,false);controller.abort();assert.equal(received.aborted,true);

@@ -1,6 +1,7 @@
 import { AsyncPipe } from '@angular/common';
 import { Component, EventEmitter, Input, Output, inject } from '@angular/core';
 import { ApplicationSettingsService } from '../application-settings.service';
+import { AlertComponent } from './shared/components/alert/alert.component';
 import type { CodeInputType } from './app.interfaces';
 import { CodeInputComponent } from './shared/components/code-input/code-input.component';
 import { CustomtextPipe } from './shared/pipes/customtext/customtext.pipe';
@@ -8,9 +9,12 @@ import { CustomtextPipe } from './shared/pipes/customtext/customtext.pipe';
 // Layout from the pinned IQB Testcenter CodeLoginComponent (MIT).
 @Component({
   selector: 'app-native-code-login',
-  imports: [AsyncPipe, CodeInputComponent, CustomtextPipe],
+  imports: [AlertComponent, AsyncPipe, CodeInputComponent, CustomtextPipe],
   template: `
     <div class="form" [class.full-width]="inputType === 'keypad-symbols-alt'">
+      @if (transportProblem) {
+        <tc-alert data-cy="login-insecure-context" level="error" [text]="transportProblem" />
+      }
       <tc-code-input [inputType]="inputType" [length]="length" [problemText]="problemText"
                      [disabled]="disabled" (submitCode)="submitCode.emit($event)">
         @if (inputType !== 'keypad-symbols-alt') {
@@ -33,6 +37,7 @@ export class NativeCodeLoginComponent {
   @Input() inputType: CodeInputType = 'text-field';
   @Input() length: number | undefined;
   @Input() problemText = '';
+  @Input() transportProblem = '';
   @Input() disabled = false;
   @Output() submitCode = new EventEmitter<string>();
 }

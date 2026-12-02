@@ -24,14 +24,22 @@ export async function runNativeParticipantReviewSmoke({browser,base,password,out
    }
    await shownList();
   };
+  const chooseClassification=async()=>{
+   await panel.locator('[data-cy=comment-diag-priority1] input[type=radio]').check();
+   await panel.locator('[data-cy=comment-diag-cat-tech] input[type=checkbox]').check();
+   await panel.locator('[data-cy=comment-diag-cat-content] input[type=checkbox]').check();
+  };
   const listReply=async(path,token)=>{
    const response=await page.request.get(base+path,{headers:{AuthToken:token}});assert.equal(response.status(),200);return response.text();
   };
   try{
    await page.goto(base+'/app/native-start?ui=original');await page.getByRole('textbox',{name:'Anmeldename',exact:true}).fill('native-review-'+mode);await page.locator('[data-cy=login-user]').click();
    await page.getByLabel('Kennwort',{exact:true}).fill(password);
-   const signed=page.waitForResponse(response=>['/session','/session/login'].includes(new URL(response.url()).pathname)&&response.request().method()==='PUT'&&response.status()===200);void signed.catch(()=>{});
-   await page.locator('[data-cy=login-user]').click();const identity=await(await signed).json();assert.ok(identity.token);
+   const challenge=page.waitForResponse(response=>new URL(response.url()).pathname==='/session/challenge'&&response.request().method()==='POST');void challenge.catch(()=>{});
+   const signed=page.waitForResponse(response=>new URL(response.url()).pathname==='/session'&&response.request().method()==='PUT');void signed.catch(()=>{});
+   await page.locator('[data-cy=login-user]').click();
+   const [issued,accepted]=await Promise.all([challenge,signed]);assert.equal(issued.status(),200);assert.equal(accepted.status(),200);
+   const identity=await accepted.json();assert.ok(identity.token);assert.equal(identity.loginName,'native-review-'+mode);
    assert.equal(identity.claims.test.find(claim=>claim.id==='OWNED.BROWSER')?.flags.locked,false,'The isolated Review actor must have an unlocked native assignment');
    if(mode==='trial')assert.equal(await page.locator('[data-cy=review-download]').count(),0);
    await page.locator('[data-cy="booklet-OWNED.BROWSER"]').getByRole('button',{name:'Starten',exact:true}).click();await page.waitForURL(/\/native-test\/[0-9]+(?:\/|$)/);
@@ -61,7 +69,7 @@ export async function runNativeParticipantReviewSmoke({browser,base,password,out
    await page.screenshot({path:join(out,'review-'+mode+'-'+width+'-form.png')});mark(prefix+'-real-actor-enters-the-native-review-form');mark(prefix+'-Source-editor-autosizes-and-restores-its-platform-native-minimum');
    await panel.locator('[data-cy=comment-diag-reviewer]').fill('Owned native reviewer');
    await panel.locator('[data-cy=comment-diag-currentPage] input[type=radio]').check();await panel.locator('input[formControlName=targetLabel]').fill('Owned page Ω');
-   const first='Native '+mode+' comment Ω';await comment.fill(first);
+   const first='Native '+mode+' comment Ω';await comment.fill(first);await chooseClassification();
    const save=page.waitForResponse(response=>new URL(response.url()).pathname===unit+'/review'&&response.request().method()==='PUT');void save.catch(()=>{});
    await panel.locator('[data-cy=comment-diag-submit]').click();const saved=await save;assert.equal(saved.status(),201);assert.equal(saved.request().postDataJSON().pagelabel,'Owned page Ω');await closed();
    if(mode==='review'){
@@ -77,33 +85,48 @@ export async function runNativeParticipantReviewSmoke({browser,base,password,out
      color:'rgb(239, 241, 242)',fontSize:'14px',lineHeight:'20px'});
     mark(prefix+'-saved-comment-notice-uses-the-Original-overlay-theme');
    }
-   const raw=await listReply(unit+'/reviews',identity.token),id=/"id":([0-9]+)/.exec(raw)?.[1];assert.ok(id&&BigInt(id)>9007199254740991n);assert.equal(JSON.parse(raw)[0].pagelabel,'Owned page Ω');
+   const raw=await listReply(unit+'/reviews',identity.token),id=/"id":([0-9]+)/.exec(raw)?.[1];assert.ok(id&&BigInt(id)>9007199254740991n);
+   const firstSaved=JSON.parse(raw)[0];
+   assert.deepEqual([firstSaved.pagelabel,firstSaved.priority,firstSaved.categories,firstSaved.reviewer],['Owned page Ω',1,'tech content','Owned native reviewer']);
+   assert.ok(firstSaved.userAgent.length>0);
    mark(prefix+'-task-comment-persists-on-the-exact-native-int64-review-id');
    await open();await showList();const item=panel.locator('[data-cy=comment-list-unit-comments]').filter({hasText:first});await item.waitFor();await page.evaluate(()=>document.fonts.ready);await page.screenshot({path:join(out,'review-'+mode+'-'+width+'-populated-list.png')});await item.click();await comment.waitFor();
+   assert.equal(await panel.locator('[data-cy=comment-diag-currentBklt] input[type=radio]').isDisabled(),true);
    const edited=first+' edited';await comment.fill(edited);const patch=page.waitForResponse(response=>new URL(response.url()).pathname===unit+'/review/'+id&&response.request().method()==='PATCH');void patch.catch(()=>{});
    await panel.locator('[data-cy=comment-diag-submit]').click();assert.equal((await patch).status(),200);await closed();
-   const updated=await listReply(unit+'/reviews',identity.token);assert.equal(JSON.parse(updated)[0].entry,edited);assert.equal(JSON.parse(updated)[0].originalUnitId,'OWNED.UNIT');
+   const updated=JSON.parse(await listReply(unit+'/reviews',identity.token))[0];
+   assert.deepEqual([updated.entry,updated.originalUnitId,updated.pagelabel,updated.priority,updated.categories],[edited,'OWNED.UNIT','Owned page Ω',1,'tech content']);
    mark(prefix+'-editor-patches-the-unrounded-id-and-keeps-first-unit-provenance');
    await open();await page.locator('[data-cy=unit-navigation-forward]').click();await page.waitForURL(/\/u\/2(?:\?|$)/);await closed();
    await open();await page.waitForFunction(()=>document.querySelector('tc-review-panel [data-cy=comment-diag-comment]')?.value==='');assert.equal(await comment.inputValue(),'');await showList();assert.equal(await panel.locator('[data-cy=comment-list-unit-comments]').count(),0);
    await panel.locator('[data-cy=comment-toolbar-new-comment]').click();await comment.waitFor();
    mark(prefix+'-trusted-unit-change-retires-the-form-and-keeps-the-second-unit-clean');
-   await panel.locator('[data-cy=comment-diag-currentBklt] input[type=radio]').check();const whole='Native '+mode+' booklet Ω';await comment.fill(whole);
+   await panel.locator('[data-cy=comment-diag-currentBklt] input[type=radio]').check();const whole='Native '+mode+' booklet Ω';await comment.fill(whole);await chooseClassification();
    const wholeSaved=page.waitForResponse(response=>new URL(response.url()).pathname===root+'/review'&&response.request().method()==='PUT');void wholeSaved.catch(()=>{});await panel.locator('[data-cy=comment-diag-submit]').click();assert.equal((await wholeSaved).status(),201);await closed();
    const wholeRaw=await listReply(root+'/reviews',identity.token),wholeId=/"id":([0-9]+)/.exec(wholeRaw)?.[1];assert.ok(wholeId&&BigInt(wholeId)>9007199254740991n);
-   const json=await page.request.get(base+'/reviews/export',{headers:{AuthToken:identity.token,Accept:'application/json'}});assert.equal(json.status(),200);const exported=await json.json();assert.ok(exported.some(row=>row.entry===edited&&row.unitname==='OWNED.UNIT'));assert.ok(exported.some(row=>row.entry===whole&&row.unitname===''));
-   const csv=await page.request.get(base+'/reviews/export',{headers:{AuthToken:identity.token,Accept:'text/csv'}});assert.equal(csv.status(),200);assert.ok((await csv.text()).includes(whole));
+   const json=await page.request.get(base+'/reviews/export',{headers:{AuthToken:identity.token,Accept:'application/json'}});assert.equal(json.status(),200);const exported=await json.json();
+   assert.equal(exported.length,2);
+   for(const [entry,unitname] of [[edited,'OWNED.UNIT'],[whole,'']]){
+    const row=exported.find(item=>item.entry===entry&&item.unitname===unitname);assert.ok(row);
+    assert.deepEqual([row.loginname,row.priority,row.category_tech,row.category_content],[identity.loginName,1,true,true]);
+   }
+   const csv=await page.request.get(base+'/reviews/export',{headers:{AuthToken:identity.token,Accept:'text/csv'}});assert.equal(csv.status(),200);
+   const csvText=await csv.text();
+   assert.match(csvText,/^\uFEFF"groupname";"loginname";"code";/u);assert.ok(csvText.includes('"'+identity.loginName+'"'));
+   assert.ok(csvText.includes('"'+whole+'"'));assert.match(csvText,/"category_content"/u);assert.match(csvText,/"category_tech"/u);
    if(mode==='review'){
     await page.goto(base+'/app/native-start?ui=original');const button=page.locator('[data-cy=review-download]');await button.waitFor();
     const download=page.waitForEvent('download');void download.catch(()=>{});await button.click();const result=await download;assert.equal(result.suggestedFilename(),'testcenter-reviews.csv');
-    const {readFile}=await import('node:fs/promises');assert.equal(await readFile(await result.path(),'utf8'),await csv.text());
+    const {readFile}=await import('node:fs/promises');assert.equal(await readFile(await result.path(),'utf8'),csvText);
     mark(prefix+'-Source-Starter-download-delivers-the-actual-protected-csv');
     await page.locator('[data-cy="booklet-OWNED.BROWSER"]').getByRole('button',{name:'Weiter',exact:true}).click();await page.waitForURL(url=>url.pathname.endsWith('/native-test/'+test+'/u/1'));await page.frameLocator('iframe').getByRole('textbox',{name:'Owned answer'}).waitFor();
     // Original run-review does not save Test/Unit navigation state. Resume at
     // its first Unit, then select the second Unit with the actual UI.
     await page.locator('[data-cy=unit-navigation-forward]').click();await page.waitForURL(url=>url.pathname.endsWith('/native-test/'+test+'/u/2'));await page.frameLocator('iframe').getByRole('textbox',{name:'Owned answer'}).waitFor();
    }
-   await open();await showList();await panel.locator('[data-cy=comment-list-booklet-comments]').filter({hasText:whole}).click();await comment.waitFor();await comment.fill(whole+' edited');
+   await open();await showList();await panel.locator('[data-cy=comment-list-booklet-comments]').filter({hasText:whole}).click();await comment.waitFor();
+   assert.equal(await panel.locator('[data-cy=comment-diag-currentUnit] input[type=radio]').isDisabled(),true);
+   await comment.fill(whole+' edited');
    const wholePatch=page.waitForResponse(response=>new URL(response.url()).pathname===root+'/review/'+wholeId&&response.request().method()==='PATCH');void wholePatch.catch(()=>{});await panel.locator('[data-cy=comment-diag-submit]').click();assert.equal((await wholePatch).status(),200);await closed();
    await open();await showList();await panel.locator('[data-cy=comment-list-booklet-comments]').filter({hasText:whole+' edited'}).click();
    const deleteButton=panel.locator('[data-cy=comment-diag-delete]');

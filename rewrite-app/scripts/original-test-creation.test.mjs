@@ -1035,8 +1035,8 @@ for(const kind of kinds)test(`${kind}: real native Test creation is durable, sco
         assert.equal(result.text,expected);assert.match(result.text,/^[1-9][0-9]*$/);assert.equal(result.headers.get('content-type'),'text/html; charset=UTF-8');
         assert.equal((await call('PUT',httpPerson.person.token,JSON.stringify({bookletName:key.toLowerCase()}),201)).text,expected);
         assert.equal((await call('PUT',httpPerson.person.token,JSON.stringify({bookletName:key+'#0'}),201)).text,expected);
-        const nativeRequest=async(method,path,token,body,status=200)=>{
-          const response=await fetch(base+path,{method,headers:{...(token?{AuthToken:token}:{}),...(body===undefined?{}:{'content-type':'application/json'})},...(body===undefined?{}:{body:JSON.stringify(body)}),signal:AbortSignal.timeout(15000)});
+        const nativeRequest=async(method,path,token,body,status=200,extraHeaders={})=>{
+          const response=await fetch(base+path,{method,headers:{...extraHeaders,...(token?{AuthToken:token}:{}),...(body===undefined?{}:{'content-type':'application/json'})},...(body===undefined?{}:{body:JSON.stringify(body)}),signal:AbortSignal.timeout(15000)});
           const bytes=Buffer.from(await response.arrayBuffer());assert.equal(response.status,status,method+' native endpoint status');return{bytes,text:bytes.toString('utf8'),headers:response.headers};
         };
         const timerPerson=await auth('owned-timer-http'),timedTest=await request(timerPerson,'OWNED.ASSIGNED');
@@ -1148,7 +1148,88 @@ for(const kind of kinds)test(`${kind}: real native Test creation is durable, sco
         try{
           const resource=await nativeRequest('GET',file);assert.equal(resource.headers.get('cache-control'),'private');assert.equal(resource.headers.get('x-source'),'backend');assert.equal(resource.headers.get('content-type'),'text/html;charset=UTF-8');assert.equal(Number(resource.headers.get('content-length')),resource.bytes.length);assert.equal(resource.headers.get('access-control-allow-origin'),'*');assert.equal(resource.headers.get('access-control-allow-credentials'),null);assert.equal(resource.headers.get('x-frame-options'),null);assert.equal(resource.headers.get('x-content-type-options'),'nosniff');assert.equal(resource.headers.get('referrer-policy'),'no-referrer');
           const source=await services.originalTest.resource({groupToken,workspaceNumber:String(nativeValue.workspaceId),path:'Resource/player.html'});assert.deepEqual(resource.bytes,Buffer.from(source.bytes));
-          const binary=await nativeRequest('GET',file.replace('player.html','owned.bin'));assert.deepEqual(binary.bytes,Buffer.from([0,255,254,128,47,0,195,40]));assert.equal(binary.headers.get('content-type'),'application/octet-stream');assert.equal(binary.headers.get('content-length'),'8');
+          const binaryPath=file.replace('player.html','owned.bin');
+          const bytes=Buffer.from([0,255,254,128,47,0,195,40]);
+          const binary=await nativeRequest('GET',binaryPath);
+          assert.deepEqual(binary.bytes,bytes);
+          assert.equal(binary.headers.get('content-type'),'application/octet-stream');
+          assert.equal(binary.headers.get('content-length'),'8');
+          assert.equal(binary.headers.get('accept-ranges'),'bytes');
+          const rangeRequest=(method,range,status,headers={})=>
+            nativeRequest(method,binaryPath,undefined,undefined,status,{Range:range,...headers});
+          for(const [range,start,end] of [['bytes=0-1',0,1],['bytes=-2',6,7],['bytes=99-,4-6',4,6]]){
+            const part=await rangeRequest('GET',range,206,{Origin:'null'});
+            assert.deepEqual(part.bytes,bytes.subarray(start,end+1));
+            assert.equal(part.headers.get('content-type'),'application/octet-stream');
+            assert.equal(part.headers.get('content-range'),`bytes ${start}-${end}/8`);
+            assert.equal(part.headers.get('content-length'),String(end-start+1));
+            assert.equal(part.headers.get('cache-control'),'private');
+            assert.equal(part.headers.get('x-source'),'backend');
+            assert.equal(part.headers.get('x-content-type-options'),'nosniff');
+            assert.equal(part.headers.get('access-control-allow-origin'),'*');
+            assert.equal(part.headers.get('access-control-allow-credentials'),null);
+            assert.equal(part.headers.get('access-control-expose-headers'),'accept-ranges, content-range');
+          }
+          const multiple=await rangeRequest('GET','bytes=0-1,4-6',206);
+          const boundaryPattern=/^multipart\/byteranges; boundary=(\d{20})$/;
+          assert.match(multiple.headers.get('content-type'),boundaryPattern);
+          const boundary=boundaryPattern.exec(multiple.headers.get('content-type'))[1];
+          const multipart=Buffer.concat([
+            Buffer.from(`\r\n--${boundary}\r\nContent-Type: application/octet-stream\r\nContent-Range: bytes 0-1/8\r\n\r\n`),
+            bytes.subarray(0,2),
+            Buffer.from(`\r\n--${boundary}\r\nContent-Type: application/octet-stream\r\nContent-Range: bytes 4-6/8\r\n\r\n`),
+            bytes.subarray(4,7),
+            Buffer.from(`\r\n--${boundary}--\r\n`)
+          ]);
+          assert.deepEqual(multiple.bytes,multipart);
+          assert.equal(multiple.headers.get('content-length'),String(multipart.length));
+          assert.equal(multiple.headers.get('content-range'),null);
+          const head=await rangeRequest('HEAD','bytes=0-1',206);
+          assert.equal(head.bytes.length,0);
+          assert.equal(head.headers.get('content-range'),'bytes 0-1/8');
+          assert.equal(head.headers.get('content-length'),'2');
+          const multiHead=await rangeRequest('HEAD','bytes=0-1,4-6',206);
+          assert.equal(multiHead.bytes.length,0);
+          assert.match(multiHead.headers.get('content-type'),boundaryPattern);
+          assert.equal(multiHead.headers.get('content-length'),String(multipart.length));
+          for(const range of ['bad','bytes=0-7,0-7','bytes='+Array(17).fill('0-0').join(',')]){
+            const full=await rangeRequest('GET',range,200);
+            assert.deepEqual(full.bytes,bytes);
+            assert.equal(full.headers.get('content-range'),null);
+          }
+          const conditional=await rangeRequest('GET','bytes=0-1',200,{'If-Range':'"owned-previous"'});
+          assert.deepEqual(conditional.bytes,bytes);
+          assert.equal(conditional.headers.get('content-range'),null);
+          for(const range of ['bytes=xx-yy','bytes=99-']){
+            const unsatisfied=await rangeRequest('GET',range,416);
+            assert.equal(unsatisfied.headers.get('content-range'),'bytes */8');
+            assert.equal(unsatisfied.headers.get('content-type'),'text/html; charset=utf-8');
+            assert.match(unsatisfied.text,/416 Requested Range Not Satisfiable/);
+            assert.equal(unsatisfied.headers.get('content-length'),String(unsatisfied.bytes.length));
+          }
+          const invalidHead=await rangeRequest('HEAD','bytes=99-',416);
+          assert.equal(invalidHead.bytes.length,0);
+          assert.equal(invalidHead.headers.get('content-range'),'bytes */8');
+          const otherWorkspace=await services.platform.createWorkspace({
+            tenantKey:tenant.tenantKey,workspaceKey:'owned-range-other',displayName:'Owned range other'
+          });
+          const otherNumber=await repository.getOrCreateOriginalWorkspaceNumber(otherWorkspace);
+          const foreignPath=binaryPath.replace('/ws_'+nativeValue.workspaceId+'/','/ws_'+otherNumber+'/');
+          const deniedRange=async(method,path)=>{
+            const denied=await nativeRequest(method,path,undefined,undefined,403,{Range:'bytes=0-1'});
+            assert.equal(denied.headers.get('content-range'),null);
+            assert.equal(denied.headers.get('access-control-allow-origin'),null);
+            assert.equal(denied.headers.get('x-frame-options'),'SAMEORIGIN');
+            assert.equal(denied.bytes.includes(bytes.subarray(0,2)),false);
+          };
+          for(const path of [binaryPath.replace(groupToken,httpPerson.person.token),foreignPath]){
+            await deniedRange('GET',path);
+            await deniedRange('HEAD',path);
+          }
+          await repository.saveWorkspace({...scope,workspace:{...workspace,status:'archived'}});
+          try{await deniedRange('GET',binaryPath);}
+          finally{await repository.saveWorkspace({...scope,workspace});}
+          assert.deepEqual((await rangeRequest('GET','bytes=0-1',206)).bytes,bytes.subarray(0,2));
           const encoded=await nativeRequest('GET',file.replace('/file/','/%66ile/'));assert.deepEqual(encoded.bytes,resource.bytes);
           const deniedResource=await nativeRequest('GET',file.replace(groupToken,httpPerson.person.token),undefined,undefined,403);assert.equal(deniedResource.headers.get('access-control-allow-origin'),null);assert.equal(deniedResource.headers.get('x-frame-options'),'SAMEORIGIN');
           const deniedTraversal=await nativeRequest('GET',file.replace('Resource/player.html','Resource/%2e%2e%2fTesttakers/participant-roster.xml'),undefined,undefined,404);assert.equal(deniedTraversal.headers.get('access-control-allow-origin'),null);assert.equal(deniedTraversal.headers.get('x-frame-options'),'SAMEORIGIN');

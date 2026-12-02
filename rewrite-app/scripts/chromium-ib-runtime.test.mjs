@@ -53,6 +53,18 @@ test("native IB selection rejects foreign Sessions, origins and unpinned resourc
   }
 });
 
+test("Original IB selection binds the complete native group and workspace capability", () => {
+  const native = tree();
+  const frame = native.childFrames[0].frame;
+  frame.url = runtimeUrl.replace('/api/v1/participant/sessions/session-a/resources/.access/capability', '/file/owned-group/ws_17/Resource');
+  assert.equal(findAuthorizedIbRuntime(native, pageUrl, { groupToken: 'owned-group', workspaceNumber: '17' }).id, 'runtime');
+  for (const scope of [
+    { groupToken: 'foreign-group', workspaceNumber: '17' },
+    { groupToken: 'owned-group', workspaceNumber: '18' }
+  ]) assert.throws(() => findAuthorizedIbRuntime(native, pageUrl, scope), /selected native group and workspace/u);
+  assert.throws(() => findAuthorizedIbRuntime(native, pageUrl, 'session-a'), /selected participant Session/u);
+});
+
 test("native IB selection rejects ambiguous, unrelated and non-srcdoc frames", () => {
   const duplicate = tree(); duplicate.childFrames.push(duplicate.childFrames[0]);
   assert.throws(() => findAuthorizedIbRuntime(duplicate, pageUrl, "session-a"), /unambiguous/u);
