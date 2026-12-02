@@ -291,6 +291,21 @@ for (const kind of kinds) test(`${kind}: Original result groups use frozen label
         assert.equal(combined.items[0].bookletsStarted, before[0].bookletsStarted + 1);
         assert.equal(combined.items[0].lastChange, seconds(99));
         assert.deepEqual(await read(), before);
+
+        const inventory = await repository.getOriginalGroupResultInventory(ids.tenantId, ids.workspaceId);
+        const opened = inventory.runs.find(run => run.testRunId === first.testRunId);
+        assert.ok(opened?.lastOpenedAt);
+        const incomplete = {...opened};
+        delete incomplete.lastOpenedAt;
+        let runs = [...inventory.runs, {...incomplete, workspaceId: 'foreign-workspace', participantSessionId: 'foreign-person', testRunId: 'foreign-run'}];
+        const withHistory = createFirstSliceServices({repository: new Proxy(repository, {get(target, key) {
+          if (key === 'getOriginalGroupResultInventory') return async () => ({...inventory, runs});
+          const value = Reflect.get(target, key);
+          return typeof value === 'function' ? value.bind(target) : value;
+        }})});
+        assert.deepEqual(await withHistory.workspaceAdminRead.listCompleteGroupResults(scope), combined);
+        runs = inventory.runs.map(run => run.testRunId === opened.testRunId ? incomplete : run);
+        await assert.rejects(withHistory.workspaceAdminRead.listCompleteGroupResults(scope), historyError);
       } finally {
         await repository.saveParticipantSession(canonicalPerson);
       }

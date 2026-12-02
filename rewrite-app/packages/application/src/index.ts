@@ -7911,6 +7911,7 @@ const listGroupResultsForWorkspace = (input: {
   tenantId: string;
   workspaceId: string;
   inventory: OriginalGroupResultInventory;
+  requireCompleteNativeHistory?: boolean;
   participantRosterEntries: ParticipantRosterEntry[];
   testLogs: ParticipantTestLog[];
 }): WorkspaceGroupResultSummary[] => {
@@ -7939,11 +7940,11 @@ const listGroupResultsForWorkspace = (input: {
     );
   }
 
-  // Old runs without an opening marker remain accessible through the legacy
-  // summary. The strict Original endpoint still requires complete history.
+  // The Original-compatible table requires native opening evidence even
+  // when it also shows canonical results. The legacy summary may approximate.
   const started = projectOriginalStartedTests({
     ...inventory, tenantId: input.tenantId, workspaceId: input.workspaceId,
-    runs: inventory.runs.filter(run => run.lastOpenedAt !== undefined)
+    runs: input.requireCompleteNativeHistory ? inventory.runs : inventory.runs.filter(run => run.lastOpenedAt !== undefined)
   });
   const nativeByRun = new Map(Array.from(started, result => [result.run.testRunId, result]));
   const canonicalStarted = inventory.runs.filter(run => {
@@ -8015,7 +8016,7 @@ const listGroupResultsForWorkspace = (input: {
 
 const readGroupResultsForWorkspace = async (
   repository: FirstSliceRepository,
-  scope: {tenantKey: string; workspaceKey: string; tenantId: string; workspaceId: string},
+  scope: {tenantKey: string; workspaceKey: string; tenantId: string; workspaceId: string; requireCompleteNativeHistory?: boolean},
   knownInventory?: OriginalGroupResultInventory
 ): Promise<WorkspaceGroupResultSummary[]> => {
   const [inventory, participantRosterEntries, testLogs] = await Promise.all([
@@ -32612,7 +32613,7 @@ export const createFirstSliceServices = (
         if (!includesCanonical) {
           return {includesCanonical, items: projectOriginalGroupResults({...scope, ...inventory})};
         }
-        const summaries = await readGroupResultsForWorkspace(repository, scope, inventory);
+        const summaries = await readGroupResultsForWorkspace(repository, {...scope, requireCompleteNativeHistory: true}, inventory);
         const items = summaries.map(summary => ({
           groupName: summary.groupKey,
           groupLabel: summary.groupLabel,
