@@ -6,7 +6,7 @@ const matrix = new Map();
 for (const theme of themes) for (const width of [1280,390]) for (const role of roles) {
  for (const view of ['results','tests']) for (const selected of [false,true]) {
   const key = [theme,width,role,view,selected?'selected':'empty-selection'].join('-');
-  matrix.set(key, {width,role,selected,responsive:width===390 && view==='results'});
+  matrix.set(key, {width,role,view,selected,responsive:width===390 && view==='results'});
  }
 }
 
@@ -76,9 +76,32 @@ function assertResponsiveShape({sourceGeometry:source,rewriteGeometry:rewrite}, 
  }
 }
 
+function assertNarrowTestsHeader({sourceGeometry:source,rewriteGeometry:rewrite,mobileTestsHeaderDiagnostic:proof}, {role,selected}, key) {
+ assert.equal(proof?.qualified,true,key);
+ assert.equal(proof.knownTitleImprovement,true,key);
+ assert.equal(proof.offset,8,key);
+ assert.deepEqual(proof.sourceWidgets,[],key);
+ assert.deepEqual(proof.rewriteWidgets,[],key);
+ for (const geometry of [source,rewrite]) {
+  assert.deepEqual(geometry.viewport,{width:390,height:844,dpr:1},key);
+  assert.deepEqual(geometry.scroll,[0,0],key);
+  assert.deepEqual(geometry.heading.map(item=>item.text),['Verwaltung "Eigene Ergebnisse Ω" ('+role+')'],key);
+  assert.equal(geometry.checks.filter(item=>item.checked).length,selected?1:0,key);
+  assert.deepEqual(geometry.buttons.map(({text,disabled})=>({text,disabled})),
+   [{text:'Löschen',disabled:!selected || role==='RO'}],key);
+ }
+ assert.deepEqual(rewrite.checks,source.checks,key);
+ for (const field of ['rows','panels','buttons']) {
+  assert.deepEqual(rewrite[field].map(item=>({...item,y:item.y-proof.offset})),source[field],key);
+ }
+ assert.ok(proof.outsideWidgets.comparedPixels>=390*(844-56),key);
+ assert.equal(proof.outsideWidgets.differingPixels,0,'Pixel difference outside the readable Tests title: '+key);
+ assert.equal(proof.outsideWidgets.bounds,null,key);
+}
+
 /** Callers must compute the comparisons from the actual captures. */
 export function assertWorkspaceResultsScene(row) {
- const {key,comparison,sourceSelfControl,mobileResultsDiagnostic} = row;
+ const {key,comparison,sourceSelfControl,mobileResultsDiagnostic,mobileTestsHeaderDiagnostic} = row;
  const scene = matrix.get(key);
  assert.ok(scene, 'Unexpected Workspace Results scene: '+key);
  for (const proof of [comparison,sourceSelfControl]) {
@@ -93,6 +116,12 @@ export function assertWorkspaceResultsScene(row) {
  assert.equal(sourceSelfControl.bounds,null,key);
  assert.equal(sourceSelfControl.sourcePixelSha256,sourceSelfControl.rewritePixelSha256,key);
  assert.equal(comparison.sourcePixelSha256,sourceSelfControl.sourcePixelSha256,key);
+ if (scene.width===390 && scene.view==='tests') {
+  assert.equal(mobileResultsDiagnostic,undefined,key);
+  assertNarrowTestsHeader(row,scene,key);
+  return 'mobile-tests-header';
+ }
+ assert.equal(mobileTestsHeaderDiagnostic,undefined,key);
  if (!scene.responsive) {
   assert.equal(comparison.differingPixels,0,'Actual Original-to-Rewrite whole viewport: '+key);
   assert.equal(comparison.bounds,null,key);
@@ -110,10 +139,11 @@ export function assertWorkspaceResultsScene(row) {
  return 'responsive-results';
 }
 
-export function verifyWorkspaceResultsMeasurements(row,{comparison,sourceSelfControl,mobileResultsDiagnostic}) {
+export function verifyWorkspaceResultsMeasurements(row,{comparison,sourceSelfControl,mobileResultsDiagnostic,mobileTestsHeaderDiagnostic}) {
  const {key}=row;
  assert.deepEqual(sourceSelfControl,row.sourceSelfControl,key+' actual Source repetition');
  assert.deepEqual(comparison,row.comparison,key+' actual raw viewport comparison');
  assert.deepEqual(mobileResultsDiagnostic,row.mobileResultsDiagnostic,key+' actual scoped comparison');
- return assertWorkspaceResultsScene({...row,comparison,sourceSelfControl,mobileResultsDiagnostic});
+ assert.deepEqual(mobileTestsHeaderDiagnostic,row.mobileTestsHeaderDiagnostic,key+' actual narrow Tests title comparison');
+ return assertWorkspaceResultsScene({...row,comparison,sourceSelfControl,mobileResultsDiagnostic,mobileTestsHeaderDiagnostic});
 }

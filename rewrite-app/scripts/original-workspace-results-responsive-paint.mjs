@@ -1,5 +1,5 @@
-/** Measure only the named Results surfaces. Keep the unaligned viewport comparison separately. */
-export async function inspectResponsiveResultsPaint({source, candidate, sourceLayout, rewriteLayout}) {
+/** Align the known title change and, for Results only, account for its measured widgets. */
+export async function inspectResponsiveResultsPaint({source, candidate, sourceLayout, rewriteLayout, headerOnly=false}) {
  const decode = async input => {
   if (typeof input !== 'string') return input;
   const image = new Image();
@@ -16,23 +16,17 @@ export async function inspectResponsiveResultsPaint({source, candidate, sourceLa
  [source, candidate] = await Promise.all([decode(source), decode(candidate)]);
  const {width, height} = source;
  const valid = image => image.width === width && image.height === height && image.data.length === width * height * 4;
- if (width <= 0 || height <= 0 || !valid(source) || !valid(candidate)) throw Error('Complete equal-sized Results viewports required.');
+ if (width <= 0 || height <= 0 || !valid(source) || !valid(candidate)) throw Error('Complete equal-sized workspace viewports required.');
 
  const inside = (box, x, y) => x >= Math.floor(box.left) && x < Math.ceil(box.right) &&
   y >= Math.floor(box.top) && y < Math.ceil(box.bottom);
  const layouts = [sourceLayout, rewriteLayout];
  const boundsArePresent = box => box && ['left','right','top','bottom'].every(key => Number.isFinite(box[key])) &&
   box.left < box.right && box.top < box.bottom;
- if (!layouts.every(layout => layout && ['header','title','account','logo','toolbar','table'].every(key => boundsArePresent(layout[key])))) {
-  return {qualified:false, reason:'Missing rendered header, Results toolbar or table geometry'};
+ if (!layouts.every(layout => layout && ['header','title','account','logo'].every(key => boundsArePresent(layout[key])))) {
+  return {qualified:false, reason:'Missing rendered workspace header geometry'};
  }
  const [original, rewrite] = layouts;
- if (original.table.left !== rewrite.table.left || original.table.right !== rewrite.table.right ||
-     !layouts.every(layout => layout.table.left >= 0 && layout.table.right <= width &&
-      layout.table.top >= layout.header.bottom && layout.table.bottom <= height &&
-      layout.toolbar.top >= layout.header.bottom && layout.toolbar.bottom <= layout.table.top)) {
-  return {qualified:false, reason:'Results toolbar and table do not occupy the same bounded content slot'};
- }
  const oldHeaderBottom = original.header.bottom;
  const newHeaderBottom = rewrite.header.bottom;
  const offset = newHeaderBottom - oldHeaderBottom;
@@ -81,10 +75,6 @@ export async function inspectResponsiveResultsPaint({source, candidate, sourceLa
   }
   return regions;
  }
- const [sourceActions, rewriteActions] = layouts.map(actionRegions);
- if (!sourceActions || !rewriteActions) {
-  return {qualified:false, reason:'Missing verified Results action bounds, clipping or Material elevation'};
- }
  function scrollbarRegions(layout) {
   const areas = layout.horizontalScrollAreas;
   if (!areas?.panel || !('table' in areas)) return null;
@@ -104,12 +94,25 @@ export async function inspectResponsiveResultsPaint({source, candidate, sourceLa
   }
   return regions;
  }
- const [sourceScrollbars,rewriteScrollbars] = layouts.map(scrollbarRegions);
- if (!sourceScrollbars || !rewriteScrollbars) {
-  return {qualified:false, reason:'Missing verified native horizontal scrollbar geometry'};
+ let sourceWidgets=[],rewriteWidgets=[];
+ if (!headerOnly) {
+  if (!layouts.every(layout => boundsArePresent(layout.table) && boundsArePresent(layout.toolbar) &&
+       layout.table.left >= 0 && layout.table.right <= width && layout.table.top >= layout.header.bottom &&
+       layout.table.bottom <= height && layout.toolbar.top >= layout.header.bottom && layout.toolbar.bottom <= layout.table.top) ||
+      original.table.left !== rewrite.table.left || original.table.right !== rewrite.table.right) {
+   return {qualified:false, reason:'Results toolbar and table do not occupy the same bounded content slot'};
+  }
+  const [sourceActions,rewriteActions] = layouts.map(actionRegions);
+  if (!sourceActions || !rewriteActions) {
+   return {qualified:false, reason:'Missing verified Results action bounds, clipping or Material elevation'};
+  }
+  const [sourceScrollbars,rewriteScrollbars] = layouts.map(scrollbarRegions);
+  if (!sourceScrollbars || !rewriteScrollbars) {
+   return {qualified:false, reason:'Missing verified native horizontal scrollbar geometry'};
+  }
+  sourceWidgets = [...sourceActions,...sourceScrollbars,original.table];
+  rewriteWidgets = [...rewriteActions,...rewriteScrollbars,rewrite.table];
  }
- const sourceWidgets = [...sourceActions,...sourceScrollbars,original.table];
- const rewriteWidgets = [...rewriteActions,...rewriteScrollbars,rewrite.table];
  const exact = {comparedPixels:0, differingPixels:0, bounds:null};
  function compare(x, sourceY, rewriteY, reportY = sourceY) {
   exact.comparedPixels++;

@@ -35,7 +35,7 @@ async function readFrame(side,key,expectedGeometry) {
  return bytes;
 }
 
-let exactComparisons=0,responsiveResultsComparisons=0;
+let exactComparisons=0,responsiveResultsComparisons=0,mobileTestsHeaderComparisons=0;
 const decoder=await chromium.launch({headless:true});
 try {
  const page=await decoder.newPage();
@@ -50,7 +50,7 @@ try {
   ]);
   const sourceSelfControl=await compareScreenshots(page,source,repeat);
   const comparison=await compareScreenshots(page,source,rewrite);
-  let mobileResultsDiagnostic;
+  let mobileResultsDiagnostic,mobileTestsHeaderDiagnostic;
   if (intended==='responsive-results') {
    mobileResultsDiagnostic=await page.evaluate(inspectResponsiveResultsPaint,{
     source:source.toString('base64'),candidate:rewrite.toString('base64'),
@@ -62,14 +62,21 @@ try {
      assert.ok((await readFile(join(root,actor+'-'+label+'.csv'))).length>0,key+' '+label+' real browser CSV');
     }
    }
+  } else if (intended==='mobile-tests-header') {
+   mobileTestsHeaderDiagnostic=await page.evaluate(inspectResponsiveResultsPaint,{
+    source:source.toString('base64'),candidate:rewrite.toString('base64'),headerOnly:true,
+    sourceLayout:sourceGeometry.workspaceHeaderLayout,rewriteLayout:rewriteGeometry.workspaceHeaderLayout,
+   });
   }
-  const verified=verifyWorkspaceResultsMeasurements(row,{comparison,sourceSelfControl,mobileResultsDiagnostic});
+  const verified=verifyWorkspaceResultsMeasurements(row,{comparison,sourceSelfControl,mobileResultsDiagnostic,mobileTestsHeaderDiagnostic});
   if (verified==='exact') exactComparisons++;
-  else responsiveResultsComparisons++;
+  else if (verified==='responsive-results') responsiveResultsComparisons++;
+  else mobileTestsHeaderComparisons++;
  }
 } finally { await decoder.close(); }
-assert.equal(exactComparisons,36);
+assert.equal(exactComparisons,24);
 assert.equal(responsiveResultsComparisons,12);
+assert.equal(mobileTestsHeaderComparisons,12);
 await writeFile(join(output,'workspace-results.json'),JSON.stringify({...functional,visualProof:{manifest:visual.manifest,source:visual.source,provenance:visual.provenance,
- comparisons:visual.results.length,sourceSelfControls:visual.results.length,exactComparisons,responsiveResultsComparisons,
+ comparisons:visual.results.length,sourceSelfControls:visual.results.length,exactComparisons,responsiveResultsComparisons,mobileTestsHeaderComparisons,
  differingPixels:visual.results.reduce((sum,row)=>sum+row.comparison.differingPixels,0),outsideQualifiedRegionsDifferingPixels:0,scope:visual.scope}},null,2));

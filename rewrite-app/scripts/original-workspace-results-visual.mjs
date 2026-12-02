@@ -41,6 +41,8 @@ export async function createOriginalResultsVisualReference({browser,root,sourceR
    };
    const header=document.querySelector('[data-cy="header"]');
    const title=header?.querySelector('h1');
+   const workspaceHeaderLayout={header:bounds(header),title:bounds(title),titleText:title?.textContent.trim(),
+    account:bounds(header?.querySelector('button')),logo:bounds(header?.querySelector('img'))};
    const exportAction=document.querySelector('mat-tab-nav-panel [data-cy="download-responses"]');
    const toolbar=exportAction?.parentElement;
    const panel=exportAction?.closest('mat-tab-nav-panel');
@@ -60,8 +62,8 @@ export async function createOriginalResultsVisualReference({browser,root,sourceR
    const table=document.querySelector('mat-tab-nav-panel mat-table');
    const tableScroll=scrollArea(table?.closest('.results-table-scroll'));
    return {viewport:{width:innerWidth,height:innerHeight,dpr:devicePixelRatio},scroll:[scrollX,scrollY],
-    resultsLayout:exportAction?{header:bounds(header),title:bounds(title),titleText:title?.textContent.trim(),
-     account:bounds(header?.querySelector('button')),logo:bounds(header?.querySelector('img')),toolbar:bounds(toolbar),
+    workspaceHeaderLayout,
+    resultsLayout:exportAction?{...workspaceHeaderLayout,toolbar:bounds(toolbar),
      panelClip,actions,table:tableScroll?.client ?? bounds(table),
      horizontalScrollAreas:{panel:scrollArea(panel),table:tableScroll}}:null,
     heading:[...document.querySelectorAll('mat-toolbar h1')].map(box),tabs:[...document.querySelectorAll('a[mat-tab-link]')].map(box),
@@ -132,7 +134,11 @@ export async function createOriginalResultsVisualReference({browser,root,sourceR
       source:first.bytes.toString('base64'),candidate:candidate.bytes.toString('base64'),
       sourceLayout:first.geometry.resultsLayout,rewriteLayout:candidate.geometry.resultsLayout
      }):undefined;
-     const receipt={key,candidate:manifest.appCommit,sourceCommit:manifest.source.commit,inputSequence:'Fresh document in authenticated context; fonts ready; focus Files; focus target tab; Enter; select row when requested; blur via toolbar center',sourceSelfControl:self,comparison,mobileResultsDiagnostic,sourceGeometry:first.geometry,rewriteGeometry:candidate.geometry};results.push(receipt);
+     const mobileTestsHeaderDiagnostic=width===390 && view==='tests' ? await original.evaluate(inspectResponsiveResultsPaint,{
+      source:first.bytes.toString('base64'),candidate:candidate.bytes.toString('base64'),headerOnly:true,
+      sourceLayout:first.geometry.workspaceHeaderLayout,rewriteLayout:candidate.geometry.workspaceHeaderLayout
+     }):undefined;
+     const receipt={key,candidate:manifest.appCommit,sourceCommit:manifest.source.commit,inputSequence:'Fresh document in authenticated context; fonts ready; focus Files; focus target tab; Enter; select row when requested; blur via toolbar center',sourceSelfControl:self,comparison,mobileResultsDiagnostic,mobileTestsHeaderDiagnostic,sourceGeometry:first.geometry,rewriteGeometry:candidate.geometry};results.push(receipt);
      await writeFile(join(artifacts,key+'.json'),JSON.stringify(receipt,null,2));
      console.log('native_results_visual='+key+':'+assertWorkspaceResultsScene(receipt));
     }

@@ -54,10 +54,43 @@ test('all 48 case identities are required even if a duplicate keeps their count'
  assert.throws(()=>assertWorkspaceResultsMatrix([...rows.slice(0,-1),rows[0]]),/48 owned scenes/);
 });
 
-test('a responsive declaration cannot excuse any desktop or narrow Tests pixel difference',()=>{
- for(const [key,width] of [['Primar-1280-RW-results-selected',1280],['Primar-390-RW-tests-selected',390]]) {
+test('a responsive Results declaration cannot excuse any desktop pixel difference',()=>{
+ for(const [key,width] of [['Primar-1280-RW-results-selected',1280],['Primar-1280-RW-tests-selected',1280]]) {
   assert.throws(()=>assertWorkspaceResultsScene({key,comparison:proof(width,1),sourceSelfControl:proof(width),
    mobileResultsDiagnostic:responsive().mobileResultsDiagnostic}),/whole viewport/);
+ }
+});
+
+function narrowTestsHeader() {
+ const geometry=y=>({
+  viewport:{width:390,height:844,dpr:1},scroll:[0,0],heading:[{text:'Verwaltung "Eigene Ergebnisse Ω" (RO)'}],
+  rows:[{text:'Testheft',y}],panels:[{text:'Gruppe A',y:y-56}],buttons:[{text:'Löschen',disabled:true,y:y+96}],
+  checks:[{checked:true,indeterminate:false,disabled:false}],
+ });
+ return {key:'Primar-390-RO-tests-selected',comparison:proof(390,20),sourceSelfControl:proof(390),
+  sourceGeometry:geometry(174),rewriteGeometry:geometry(182),
+  mobileTestsHeaderDiagnostic:{qualified:true,knownTitleImprovement:true,offset:8,sourceWidgets:[],rewriteWidgets:[],
+   outsideWidgets:{comparedPixels:307320,differingPixels:0,bounds:null}},
+ };
+}
+
+test('narrow Tests accepts a readable title with exact translated geometry and body paint only',()=>{
+ const receipt = narrowTestsHeader();
+ assert.equal(assertWorkspaceResultsScene(receipt),'mobile-tests-header');
+ const actual = structuredClone(receipt);
+ assert.equal(verifyWorkspaceResultsMeasurements(receipt,actual),'mobile-tests-header');
+ actual.mobileTestsHeaderDiagnostic.outsideWidgets.differingPixels=1;
+ assert.throws(()=>verifyWorkspaceResultsMeasurements(receipt,actual),/actual narrow Tests title comparison/);
+ for(const tamper of [
+  row=>{row.mobileResultsDiagnostic=responsive().mobileResultsDiagnostic;},
+  row=>{row.mobileTestsHeaderDiagnostic.sourceWidgets=[box(0,200,390,800)];},
+  row=>{row.mobileTestsHeaderDiagnostic.outsideWidgets.differingPixels=1;},
+  row=>{row.rewriteGeometry.rows[0].y++;},
+  row=>{row.rewriteGeometry.buttons[0].disabled=false;},
+ ]) {
+  const row=narrowTestsHeader();
+  tamper(row);
+  assert.throws(()=>assertWorkspaceResultsScene(row));
  }
 });
 

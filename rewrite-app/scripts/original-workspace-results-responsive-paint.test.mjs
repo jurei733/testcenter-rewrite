@@ -70,6 +70,16 @@ test('one unexpected pixel in an account control, tab, widget margin, or either 
  }
 });
 
+test('the narrow Tests title permits no widget exceptions below the header', async () => {
+ const inputs=pair();
+ inputs.headerOnly=true;
+ const result=await inspectResponsiveResultsPaint(inputs);
+ assert.equal(result.knownTitleImprovement,true);
+ assert.deepEqual(result.sourceWidgets,[]);
+ assert.deepEqual(result.rewriteWidgets,[]);
+ assert.equal(result.outsideWidgets.differingPixels,2);
+});
+
 test('an arbitrary header height, clipped title, or larger table slot cannot authorize alignment', async () => {
  for (const change of [
   layout => {layout.header.bottom = 66;},
