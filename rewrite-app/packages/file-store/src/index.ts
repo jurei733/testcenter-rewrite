@@ -80,7 +80,7 @@ import {
   prepareParticipantRunCommandApplication,
   matchesParticipantRunCommandScope,
   type ParticipantPresence,
-  isOriginalDependencyChoiceRelease, prepareSourcePackageImportMutation,
+  isOriginalDependencyChoiceRelease, prepareSourcePackageImportMutation, reclaimOriginalFileImportReservations,
   sourcePackageImportActivityIds,
   type FirstSliceRepository,
   type ParticipantAccessCredential
@@ -1430,8 +1430,9 @@ const createFileRepository = (
         return existing;
       }, existing => existing === undefined);
     },
-    async saveWorkspaceActivityEvent(activityEvent) {
+    async saveWorkspaceActivityEvent(activityEvent, authority) {
       await mutate(state => {
+        guardOriginalWorkspaceWriteCollections(state, state.adminSessions, {...activityEvent,authority});
         guardResultArtifactCollections(state, activityResultParent(activityEvent));
         state.workspaceActivityEvents[activityEvent.activityEventId] = activityEvent;
         if(['source_package_created','source_package_replaced'].includes(activityEvent.eventType))refreshOriginalWorkspaceContentCollection(state,activityEvent,projectOriginalWorkspaceFile);
@@ -1474,9 +1475,10 @@ const createFileRepository = (
         refreshOriginalWorkspaceContentCollection(state,sourcePackage,projectOriginalWorkspaceFile);
       });
     },
-    async mutateSourcePackageImport(mutation) {
+    async mutateSourcePackageImport(mutation, authority) {
       return mutate(state => {
         const { source, job } = mutation.attempt;
+        guardOriginalWorkspaceWriteCollections(state, state.adminSessions, {...source,authority});
         const scoped = (value: { tenantId: string; workspaceId: string }) =>
           value.tenantId === source.tenantId && value.workspaceId === source.workspaceId;
         const choice = mutation.kind === "complete" ? mutation.originalDependencyChoice : undefined;
@@ -1542,24 +1544,32 @@ const createFileRepository = (
         return true;
       }, changed => changed);
     },
-    reserveSourcePackageAssembly: input => reserveSourcePackageWithActivity(input, 'source_package_assembled'),
-    async publishWorkspaceFiles(input) {
+    reserveSourcePackageAssembly: input => reserveSourcePackageWithActivity(input, 'source_package_assembled',input.authority),
+    async publishWorkspaceFiles(input, authority) {
       const publication=structuredClone(input);
-      return mutate(state=>applyWorkspacePublication(state,publication));
+      return mutate(state=>{
+        guardOriginalWorkspaceWriteCollections(state, state.adminSessions, {...publication.sourcePackage,authority});
+        return applyWorkspacePublication(state,publication);
+      });
     },
     acquireOriginalWorkspaceFileMutation({authority,id}) {
       return mutate(state=>{
         const key=authority.workspaceId;
         guardOriginalWorkspaceWriteCollections(state,state.adminSessions,{...authority,authority});
         const at=Date.parse(authority.now());
-        if(originalWorkspaceFileMutationActive(state.originalWorkspaceFileMutations[key],at))return false;
+        const previous=state.originalWorkspaceFileMutations[key];
+        if(originalWorkspaceFileMutationActive(previous,at))return false;
+        if(previous)for(const job of reclaimOriginalFileImportReservations(Object.values(state.importJobs),authority,previous,at)){
+          state.importJobs[job.importJobId]=job;
+        }
         state.originalWorkspaceFileMutations[key]={id,expiresAt:at+originalWorkspaceFileMutationLifetimeMs};
         return true;
       },Boolean);
     },
-    async releaseOriginalWorkspaceFileMutation({workspaceId,id}) {
+    async releaseOriginalWorkspaceFileMutation({workspaceId,id,now=()=>new Date().toISOString()}) {
       await mutate(state=>{
-        if(state.originalWorkspaceFileMutations[workspaceId]?.id!==id)return false;
+        const current=state.originalWorkspaceFileMutations[workspaceId];
+        if(current?.id!==id || !originalWorkspaceFileMutationActive(current,Date.parse(now())))return false;
         delete state.originalWorkspaceFileMutations[workspaceId];
         return true;
       },Boolean);
@@ -1738,8 +1748,9 @@ const createFileRepository = (
           participantSessions:Object.values(state.participantSessions).filter(scoped),
           testRuns:Object.values(state.testRuns).filter(scoped)});
     },
-    async commitContentReleaseActivation(input) {
+    async commitContentReleaseActivation(input, authority) {
       return mutate(state=>{
+        guardOriginalWorkspaceWriteCollections(state, state.adminSessions, {...input,authority});
         const scoped=(value:{tenantId:string;workspaceId:string})=>value.tenantId===input.tenantId && value.workspaceId===input.workspaceId;
         const prepared=prepareContentReleaseActivation(input,{
           workspaceExists:Object.values(state.workspacesByScope).some(scoped),
@@ -1871,8 +1882,9 @@ const createFileRepository = (
       return mutateOriginalIdentity(['participantSessions', 'testRuns', 'originalPersonNumbers'],
         (state, markChanged) => resolveOriginalParticipantSession(state, candidate, validate, markChanged));
     },
-    async updateParticipantSessionValidity(input) {
+    async updateParticipantSessionValidity(input, authority) {
       await mutate(state => {
+        guardOriginalWorkspaceWriteCollections(state, state.adminSessions, {...input,authority});
         const person = state.participantSessions[input.participantSessionId];
         if (person && person.tenantId === input.tenantId && person.workspaceId === input.workspaceId) state.participantSessions[input.participantSessionId] = {...person, validUntil: input.validUntil};
       });
@@ -1916,10 +1928,12 @@ const createFileRepository = (
       candidates,
       nativeLogins = [],
       expectedPhysicalRosterRevision,
-      preserveExistingNativeLogins
+      preserveExistingNativeLogins,
+      authority
     ) {
       const privateLogins = prepareOriginalOperationalLogins(candidates, nativeLogins);
       return mutate(state => {
+        guardOriginalWorkspaceWriteCollections(state, state.adminSessions, {tenantId,workspaceId,authority});
         if (expectedPhysicalRosterRevision !== undefined) {
           const scoped = (row: {tenantId: string; workspaceId: string}) =>
             row.tenantId === tenantId && row.workspaceId === workspaceId;
@@ -1959,8 +1973,9 @@ const createFileRepository = (
         ] ?? null
       );
     },
-    async saveParticipantRosterEntry(participantRosterEntry, passwordHash) {
+    async saveParticipantRosterEntry(participantRosterEntry, passwordHash, authority) {
       await mutate(state => {
+        guardOriginalWorkspaceWriteCollections(state, state.adminSessions, {...participantRosterEntry,authority});
         validateApplicationAssetReferences(participantRosterEntry.assetAssignments,Object.values(state.applicationAssets),participantRosterEntry.originalAssetAssignmentLayers);
         const previous = (state.participantRosterEntries[participantRosterEntry.participantRosterEntryId]);
         participantRosterEntry = retainOriginalStudyMonitorMembership(participantRosterEntry, previous,

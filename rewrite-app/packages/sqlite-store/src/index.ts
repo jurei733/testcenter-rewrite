@@ -73,7 +73,7 @@ import {
   acknowledgeParticipantRunCommand,
   prepareParticipantRunCommandApplication,
   type ParticipantPresence,
-  isOriginalDependencyChoiceRelease, prepareSourcePackageImportMutation,
+  isOriginalDependencyChoiceRelease, prepareSourcePackageImportMutation, reclaimOriginalFileImportReservations,
   sourcePackageImportActivityIds,
   sourcePackageImportActivityTypes,
   type FirstSliceRepository
@@ -3111,10 +3111,17 @@ export const createSqliteFirstSliceStorage = (
         return rollbackAfterFailure(database, error);
       }
     },
-    async saveWorkspaceActivityEvent(activityEvent) {
-      withResultArtifactParent(database, activityResultParent(activityEvent), () => {
+    async saveWorkspaceActivityEvent(activityEvent, authority) {
+      const parent=activityResultParent(activityEvent);
+      const write=()=>{
         writeWorkspaceActivityEvent(activityEvent);
         if(['source_package_created','source_package_replaced'].includes(activityEvent.eventType))refreshOriginalWorkspaceContentType(database,{source:mapSourcePackage,event:mapWorkspaceActivityEvent},activityEvent.tenantId,activityEvent.workspaceId);
+      };
+      if(!authority){withResultArtifactParent(database,parent,write);return;}
+      withAssetWrite(()=>{
+        guardOriginalWorkspaceWrite(database,{...activityEvent,authority});
+        guardResultArtifactParent(database,parent);
+        write();
       });
     },
     async deleteOriginalSystemCheckReportEvents({authority,activityEventIds}) {
@@ -3198,10 +3205,11 @@ export const createSqliteFirstSliceStorage = (
       refreshOriginalWorkspaceContentType(database, {source:mapSourcePackage,event:mapWorkspaceActivityEvent}, sourcePackage.tenantId, sourcePackage.workspaceId);
       database.exec("COMMIT");}catch(error){rollbackAfterFailure(database,error);}
     },
-    async mutateSourcePackageImport(mutation) {
+    async mutateSourcePackageImport(mutation, authority) {
       const { source, job } = mutation.attempt;
       database.exec("BEGIN IMMEDIATE");
       try {
+        guardOriginalWorkspaceWrite(database,{...source,authority});
         const applied = (() => {
           const sourceScope = [source.tenantId, source.workspaceId, source.sourcePackageId] as const;
           const choice = mutation.kind === "complete" ? mutation.originalDependencyChoice : undefined;
@@ -3289,18 +3297,21 @@ export const createSqliteFirstSliceStorage = (
             { source: mapSourcePackage, event: mapWorkspaceActivityEvent }, source.tenantId, source.workspaceId);
           return true;
         })();
+        if(applied)guardOriginalWorkspaceWrite(database,{...source,authority});
         database.exec(applied ? "COMMIT" : "ROLLBACK");
         return applied;
       } catch (error) {
         return rollbackAfterFailure(database, error);
       }
     },
-    reserveSourcePackageAssembly: input => reserveSourcePackageWithActivity(input, 'source_package_assembled'),
-    async publishWorkspaceFiles(input) {
+    reserveSourcePackageAssembly: input => reserveSourcePackageWithActivity(input, 'source_package_assembled',input.authority),
+    async publishWorkspaceFiles(input, authority) {
       const publication=structuredClone(input);
       database.exec("BEGIN IMMEDIATE");
       try {
+        guardOriginalWorkspaceWrite(database,{...publication.sourcePackage,authority});
         const applied=applyWorkspacePublication(publication);
+        if(applied)guardOriginalWorkspaceWrite(database,{...publication.sourcePackage,authority});
         database.exec(applied?"COMMIT":"ROLLBACK");
         return applied;
       }catch(error){database.exec("ROLLBACK");throw error;}
@@ -3310,16 +3321,30 @@ export const createSqliteFirstSliceStorage = (
       try{
         guardOriginalWorkspaceWrite(database,{...authority,authority});
         const at=Date.parse(authority.now());
+        const previous=database.prepare("SELECT original_file_mutation_id AS id, original_file_mutation_expires_at AS expiry FROM workspaces WHERE tenant_id=? AND workspace_id=?")
+          .get(authority.tenantId,authority.workspaceId);
         const result=database.prepare(`UPDATE workspaces SET original_file_mutation_id=?, original_file_mutation_expires_at=?
           WHERE tenant_id=? AND workspace_id=? AND (original_file_mutation_id IS NULL OR original_file_mutation_expires_at<=?)`)
           .run(id,at+originalWorkspaceFileMutationLifetimeMs,authority.tenantId,authority.workspaceId,at);
+        if(Number(result.changes)===1 && typeof previous?.id==='string'){
+          const {tenantId,workspaceId}=authority;
+          const jobs=database.prepare("SELECT * FROM import_jobs WHERE tenant_id=? AND workspace_id=? AND status='running'")
+            .all(tenantId,workspaceId).map(row=>mapImportJob(row)!);
+          for(const job of reclaimOriginalFileImportReservations(jobs,authority,{id:previous.id,expiresAt:Number(previous.expiry)},at)){
+            database.prepare("UPDATE import_jobs SET status=?, finished_at=?, diagnostics_json=? WHERE import_job_id=? AND tenant_id=? AND workspace_id=?")
+              .run(job.status,job.finishedAt,JSON.stringify(job.diagnostics),job.importJobId,tenantId,workspaceId);
+          }
+        }
         database.exec('COMMIT');
         return Number(result.changes)===1;
       }catch(error){rollbackAfterFailure(database,error);}
     },
-    async releaseOriginalWorkspaceFileMutation({tenantId,workspaceId,id}) {
-      database.prepare(`UPDATE workspaces SET original_file_mutation_id=NULL, original_file_mutation_expires_at=NULL
-        WHERE tenant_id=? AND workspace_id=? AND original_file_mutation_id=?`).run(tenantId,workspaceId,id);
+    async releaseOriginalWorkspaceFileMutation({tenantId,workspaceId,id,now=()=>new Date().toISOString()}) {
+      withAssetWrite(()=>{
+        database.prepare(`UPDATE workspaces SET original_file_mutation_id=NULL, original_file_mutation_expires_at=NULL
+          WHERE tenant_id=? AND workspace_id=? AND original_file_mutation_id=? AND original_file_mutation_expires_at>?`)
+          .run(tenantId,workspaceId,id,Date.parse(now()));
+      });
     },
     reserveWorkspaceFileUpload: input => reserveSourcePackageWithActivity({assembledSourcePackage:input.sourcePackage,
       assemblyActivityEvent:input.createdActivityEvent,
@@ -3659,9 +3684,10 @@ export const createSqliteFirstSliceStorage = (
     async getContentReleaseActivationRevision(tenantId,workspaceId) {
       return createContentReleaseActivationRevision(readActivationState(tenantId,workspaceId));
     },
-    async commitContentReleaseActivation(input) {
+    async commitContentReleaseActivation(input, authority) {
       database.exec("BEGIN IMMEDIATE");
       try{
+        guardOriginalWorkspaceWrite(database,{...input,authority});
         const workspace=database.prepare("SELECT workspace_id FROM workspaces WHERE tenant_id=? AND workspace_id=?").get(input.tenantId,input.workspaceId);
         const occupied=database.prepare("SELECT activity_event_id FROM workspace_activity_events WHERE activity_event_id=?").get(input.activityEvent.activityEventId);
         const prepared=prepareContentReleaseActivation(input,{...readActivationState(input.tenantId,input.workspaceId),workspaceExists:!!workspace,eventIdAvailable:!occupied});
@@ -3669,6 +3695,7 @@ export const createSqliteFirstSliceStorage = (
         for(const release of prepared.contentReleases)database.prepare("UPDATE content_releases SET status=?,activated_at=? WHERE content_release_id=?").run(release.status,release.activatedAt,release.contentReleaseId);
         const event=prepared.activityEvent;
         database.prepare("INSERT INTO workspace_activity_events (activity_event_id,tenant_id,workspace_id,event_type,actor_id,subject_type,subject_id,occurred_at,summary,details_json) VALUES (?,?,?,?,?,?,?,?,?,?)").run(event.activityEventId,event.tenantId,event.workspaceId,event.eventType,event.actorId,event.subjectType,event.subjectId,event.occurredAt,event.summary,JSON.stringify(event.details));
+        guardOriginalWorkspaceWrite(database,{...input,authority});
         database.exec("COMMIT");return true;
       }catch(error){return rollbackAfterFailure(database,error);}
     },
@@ -3787,8 +3814,13 @@ export const createSqliteFirstSliceStorage = (
     async resolveOriginalParticipantSession(candidate,validate) {
       return withAssetWrite(() => resolveOriginalParticipantSession(candidate, validate));
     },
-    async updateParticipantSessionValidity(input) {
-      database.prepare('UPDATE participant_sessions SET valid_until=? WHERE participant_session_id=? AND tenant_id=? AND workspace_id=?').run(input.validUntil, input.participantSessionId, input.tenantId, input.workspaceId);
+    async updateParticipantSessionValidity(input, authority) {
+      const write=()=>database.prepare('UPDATE participant_sessions SET valid_until=? WHERE participant_session_id=? AND tenant_id=? AND workspace_id=?').run(input.validUntil, input.participantSessionId, input.tenantId, input.workspaceId);
+      if(!authority){write();return;}
+      withAssetWrite(()=>{
+        guardOriginalWorkspaceWrite(database,{...input,authority});
+        write();
+      });
     },
     async saveParticipantSession(participantSession) {
       let previous=mapParticipantSession(database.prepare("SELECT * FROM participant_sessions WHERE participant_session_id=?").get(participantSession.participantSessionId));
@@ -3886,10 +3918,12 @@ export const createSqliteFirstSliceStorage = (
       candidates,
       nativeLogins = [],
       expectedPhysicalRosterRevision,
-      preserveExistingNativeLogins = false
+      preserveExistingNativeLogins = false,
+      authority
     ) {
       const privateLogins = prepareOriginalOperationalLogins(candidates, nativeLogins);
       return withAssetWrite(()=>{
+        guardOriginalWorkspaceWrite(database,{tenantId,workspaceId,authority});
         if(privateLogins.length && !database.prepare('SELECT workspace_id FROM workspaces WHERE tenant_id=? AND workspace_id=?').get(tenantId,workspaceId))throw new Error('Native operational workspace no longer exists.');
         if (expectedPhysicalRosterRevision !== undefined &&
             readPhysicalRosterRevision(database, {source:mapSourcePackage,event:mapWorkspaceActivityEvent}, tenantId, workspaceId) !== expectedPhysicalRosterRevision) return false;
@@ -3932,8 +3966,9 @@ export const createSqliteFirstSliceStorage = (
         ? null
         : String(row.password_hash);
     },
-    async saveParticipantRosterEntry(participantRosterEntry, passwordHash) {
+    async saveParticipantRosterEntry(participantRosterEntry, passwordHash, authority) {
       return withAssetWrite(()=>{
+        guardOriginalWorkspaceWrite(database,{...participantRosterEntry,authority});
         validateApplicationAssetReferences(participantRosterEntry.assetAssignments,assetNames(),participantRosterEntry.originalAssetAssignmentLayers);
         if(participantRosterEntry.originalLoginIdentity&&!database.prepare('SELECT workspace_id FROM workspaces WHERE tenant_id=? AND workspace_id=?').get(participantRosterEntry.tenantId,participantRosterEntry.workspaceId))throw new Error('Native roster workspace no longer exists.');
         if (participantRosterEntry.originalStudyMonitorMembership === 'physical') {

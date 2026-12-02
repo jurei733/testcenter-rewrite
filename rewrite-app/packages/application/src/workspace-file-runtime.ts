@@ -1,3 +1,4 @@
+import type { OriginalWorkspaceWriteAuthority } from "./original-workspace-write.js";
 import type {ContentRelease, ContentReleaseRuntimeSnapshot, ImportJob, ImportJobDiagnostic,
   SourcePackage, Workspace, WorkspaceActivityEvent, WorkspaceFileAvailability} from '@testcenter-rewrite-app/domain';
 import type {FirstSliceRepository} from './index.js';
@@ -160,7 +161,7 @@ export function createWorkspaceFileRuntime(deps: {
         previousActiveContentReleaseId: previous?.contentReleaseId ?? null, publicationMode: 'workspace_files', retainedSessions: true
       })]};
   };
-  const ensureAvailable = async (workspace: Workspace): Promise<WorkspaceFileAvailability> => {
+  const ensureAvailable = async (workspace: Workspace, authority?: OriginalWorkspaceWriteAuthority): Promise<WorkspaceFileAvailability> => {
     // Capture the activation revision before compilation, so a later manual
     // activation cannot be silently overwritten by a fresh post-compile read.
     const expectedActivationRevision = await repository.getContentReleaseActivationRevision(workspace.tenantId, workspace.workspaceId);
@@ -182,12 +183,12 @@ export function createWorkspaceFileRuntime(deps: {
         expectedRevision: expectedActivationRevision,
         activityEvent: event('content_release_activated', 'content_release', origin.contentReleaseId, {
           previousActiveContentReleaseId: previous?.contentReleaseId ?? null, publicationMode: 'workspace_files', retainedSessions: true
-        })});
+        })}, authority);
       return result(committed ? 'available' : 'conflict', committed ? origin : null);
     }
     const publication = prepareInitialPublication(workspace,current,releases);
     if (!publication) return result('not_ready');
-    const committed = await repository.publishWorkspaceFiles(publication);
+    const committed = await repository.publishWorkspaceFiles(publication, authority);
     if (committed) return result('available', publication.contentRelease, publication.importJob.importJobId);
     // Another first writer may have committed the same workspace origin.
     const winner = (await repository.listContentReleasesByWorkspace(workspace.tenantId, workspace.workspaceId))

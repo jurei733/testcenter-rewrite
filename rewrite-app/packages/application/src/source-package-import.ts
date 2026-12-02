@@ -1,7 +1,8 @@
+import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { WorkspaceFilePublicationInput } from "./workspace-file-publication.js";
 import type { ContentRelease, ImportJob, SourcePackage, WorkspaceActivityEvent } from "@testcenter-rewrite-app/domain";
-import { originalWorkspaceFileMutationLifetimeMs, type OriginalWorkspaceWriteAuthority } from "./original-workspace-write.js";
+import { originalWorkspaceFileMutationLifetimeMs, type OriginalWorkspaceFileMutation, type OriginalWorkspaceWriteAuthority } from "./original-workspace-write.js";
 
 // Persisted reservations from retry-only runtimes use this diagnostic code.
 export const sourcePackageImportReservationCode = "source_package_retry_in_progress";
@@ -59,6 +60,31 @@ export type SourcePackageImportMutation = {
 const isImportReservation = (job: ImportJob) =>
   job.status === "running" && job.diagnostics.some(diagnostic =>
     diagnostic.code === sourcePackageImportReservationCode);
+
+export function originalImportReservationDetails(fileMutationId: string | undefined) {
+  return fileMutationId ? {
+    nativeFileMutationLeaseDigest: createHash("sha256").update(fileMutationId).digest("hex")
+  } : undefined;
+}
+
+/** Must run in the same authorized write as acquiring the successor lease. */
+export function reclaimOriginalFileImportReservations(
+  jobs: ImportJob[],
+  scope: { tenantId: string; workspaceId: string },
+  expiredLease: OriginalWorkspaceFileMutation,
+  at: number
+): ImportJob[] {
+  if (!expiredLease.id || !Number.isFinite(expiredLease.expiresAt) || expiredLease.expiresAt > at) return [];
+  const digest = originalImportReservationDetails(expiredLease.id)?.nativeFileMutationLeaseDigest;
+  return jobs.filter(job => job.tenantId === scope.tenantId && job.workspaceId === scope.workspaceId &&
+    isImportReservation(job) && job.finishedAt === null && Date.parse(job.createdAt) <= expiredLease.expiresAt &&
+    job.diagnostics.some(diagnostic => diagnostic.code === sourcePackageImportReservationCode &&
+      diagnostic.details?.nativeFileMutationLeaseDigest === digest))
+    .map(job => ({ ...job, status: "failed", finishedAt: new Date(at).toISOString(), diagnostics: [{
+      severity: "error", code: "original_workspace_file_import_interrupted",
+      message: "The workspace file import ended before it could complete."
+    }] }));
+}
 
 /** Run against the current scoped rows in the same mutation that writes the result.
  * An expired roster reservation can be reclaimed. Only its original owner may

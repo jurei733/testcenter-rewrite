@@ -4,7 +4,7 @@ import {originalAttachmentHistoryProjector} from '@testcenter-rewrite-app/applic
 import {readOriginalAttachmentMetadata, readOriginalAttachmentTestNumbers} from './original-attachment-files.js';
 import {readOriginalWorkspaceContentFiles, readOriginalStudyMonitorFiles, readPhysicalRosterRevision,refreshOriginalWorkspaceContentType,readOriginalSystemCheckDirectory} from './original-workspace-content-type.js';
 import {guardOriginalWorkspaceWrite} from './original-workspace-write.js';
-import {originalWorkspaceFileMutationLifetimeMs} from '@testcenter-rewrite-app/application';
+import {originalWorkspaceFileMutationLifetimeMs,type OriginalWorkspaceWriteAuthority} from '@testcenter-rewrite-app/application';
 import {transactOriginalSystemCheck} from './original-system-check.js';
 import {originalApplicationAssetScope} from '@testcenter-rewrite-app/application';
 import {readOriginalAssetAssignmentLayers} from '@testcenter-rewrite-app/application';
@@ -69,7 +69,7 @@ import {
   acknowledgeParticipantRunCommand,
   prepareParticipantRunCommandApplication,
   type ParticipantPresence,
-  isOriginalDependencyChoiceRelease, prepareSourcePackageImportMutation,
+  isOriginalDependencyChoiceRelease, prepareSourcePackageImportMutation, reclaimOriginalFileImportReservations,
   sourcePackageImportActivityIds,
   sourcePackageImportActivityTypes,
   type FirstSliceRepository
@@ -2268,7 +2268,8 @@ const createRepositoryFromPool = (pool: Pool): FirstSliceRepository => {
         ]
       );
       await refreshOriginalWorkspaceContentType(client, {source:mapSourcePackage,event:mapWorkspaceActivityEvent}, assembledSourcePackage.tenantId, assembledSourcePackage.workspaceId);
-        await client.query("COMMIT");
+      await guardOriginalWorkspaceWrite(client, {...assembledSourcePackage, authority});
+      await client.query("COMMIT");
       return true;
     } catch (error) {
       await client.query("ROLLBACK");
@@ -2308,13 +2309,14 @@ const createRepositoryFromPool = (pool: Pool): FirstSliceRepository => {
     );
   };
 
-  const applyWorkspacePublication = async (client:PoolClient,input:WorkspaceFilePublicationInput,root?:SourcePackage):Promise<boolean> => {
+  const applyWorkspacePublication = async (client:PoolClient,input:WorkspaceFilePublicationInput,root?:SourcePackage,authority?:OriginalWorkspaceWriteAuthority):Promise<boolean> => {
     const {sourcePackage:source,importJob:job,contentRelease:release}=input;
     const scope=[source.tenantId,source.workspaceId];
     const workspaceLookup=`SELECT workspace_id FROM workspaces WHERE tenant_id=$1 AND workspace_id=$2`;
     // A guided repair already holds the workspace mutation lock. Keep it
     // compatible with participant event writers taking a foreign-key lock.
     const workspace=(await client.query(root?workspaceLookup:workspaceLookup+' FOR UPDATE',scope)).rows[0];
+    await guardOriginalWorkspaceWrite(client,{...source,authority});
     const sourcePackages=((await client.query(`SELECT * FROM source_packages WHERE tenant_id=$1 AND workspace_id=$2`,scope)).rows).map(row=>mapSourcePackage(row as Row)).filter(Boolean) as SourcePackage[];
     const activityEvents=((await client.query(`SELECT * FROM workspace_activity_events WHERE tenant_id=$1 AND workspace_id=$2`,scope)).rows).map(row=>mapWorkspaceActivityEvent(row as Row)).filter(Boolean) as WorkspaceActivityEvent[];
     const contentReleases=((await client.query(`SELECT * FROM content_releases WHERE tenant_id=$1 AND workspace_id=$2`,scope)).rows).map(row=>mapContentRelease(row as Row)).filter(Boolean) as ContentRelease[];
@@ -2985,14 +2987,16 @@ const createRepositoryFromPool = (pool: Pool): FirstSliceRepository => {
         return existing;
       });
     },
-    async saveWorkspaceActivityEvent(activityEvent) {
+    async saveWorkspaceActivityEvent(activityEvent, authority) {
       await withWorkspaceMutationLock(
         activityEvent.tenantId,
         activityEvent.workspaceId,
         async client => {
+          await guardOriginalWorkspaceWrite(client,{...activityEvent,authority});
           await guardResultArtifactParent(client, activityResultParent(activityEvent));
           await writeWorkspaceActivityEvent(client, activityEvent);
           if(['source_package_created','source_package_replaced'].includes(activityEvent.eventType))await refreshOriginalWorkspaceContentType(client,{source:mapSourcePackage,event:mapWorkspaceActivityEvent},activityEvent.tenantId,activityEvent.workspaceId);
+          await guardOriginalWorkspaceWrite(client,{...activityEvent,authority});
         }
       );
     },
@@ -3072,13 +3076,14 @@ const createRepositoryFromPool = (pool: Pool): FirstSliceRepository => {
         }
       );
     },
-    async mutateSourcePackageImport(mutation) {
+    async mutateSourcePackageImport(mutation, authority) {
       const { source, job } = mutation.attempt;
       return withWorkspaceMutationLock(source.tenantId, source.workspaceId, async client => {
         const sourceScope = [source.tenantId, source.workspaceId, source.sourcePackageId] as const;
         const choice = mutation.kind === "complete" ? mutation.originalDependencyChoice : undefined;
+        authority ??= choice?.authority;
+        await guardOriginalWorkspaceWrite(client,{...source,authority});
         if (choice) {
-          await guardOriginalWorkspaceWrite(client,{...source,authority:choice.authority});
           if (!choice.initialPublication) {
             const active = mapContentRelease((await client.query(`SELECT * FROM content_releases WHERE
             tenant_id = $1 AND workspace_id = $2 AND content_release_id = $3 AND status = 'active'`,
@@ -3141,7 +3146,10 @@ const createRepositoryFromPool = (pool: Pool): FirstSliceRepository => {
           await client.query(`INSERT INTO import_jobs (import_job_id, tenant_id, workspace_id, source_package_id, status, created_at, finished_at, diagnostics_json) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, [importJob.importJobId, importJob.tenantId, importJob.workspaceId, importJob.sourcePackageId,
           importJob.status, importJob.createdAt, importJob.finishedAt, JSON.stringify(importJob.diagnostics)]);
         }
-        if (mutation.kind === "reserve") return true;
+        if (mutation.kind === "reserve") {
+          await guardOriginalWorkspaceWrite(client,{...source,authority});
+          return true;
+        }
 
         const updated = mutation.updatedSource;
         await client.query(`UPDATE source_packages SET file_name = $1, media_type = $2, content_structure_json = $3,
@@ -3158,16 +3166,18 @@ const createRepositoryFromPool = (pool: Pool): FirstSliceRepository => {
         }
         await refreshOriginalWorkspaceContentType(client,
           { source: mapSourcePackage, event: mapWorkspaceActivityEvent }, source.tenantId, source.workspaceId);
+        await guardOriginalWorkspaceWrite(client,{...source,authority});
         return true;
       }, () => false);
     },
-    reserveSourcePackageAssembly: input => reserveSourcePackageWithActivity(input, 'source_package_assembled'),
-    async publishWorkspaceFiles(input) {
+    reserveSourcePackageAssembly: input => reserveSourcePackageWithActivity(input, 'source_package_assembled',input.authority),
+    async publishWorkspaceFiles(input, authority) {
       const publication=structuredClone(input);
       const client=await pool.connect();
       try {
         await client.query("BEGIN");
-        const applied=await applyWorkspacePublication(client,publication);
+        const applied=await applyWorkspacePublication(client,publication,undefined,authority);
+        if(applied)await guardOriginalWorkspaceWrite(client,{...publication.sourcePackage,authority});
         await client.query(applied?"COMMIT":"ROLLBACK");
         return applied;
       }catch(error){await client.query("ROLLBACK");throw error;}finally{client.release();}
@@ -3176,14 +3186,30 @@ const createRepositoryFromPool = (pool: Pool): FirstSliceRepository => {
       return withWorkspaceMutationLock(authority.tenantId,authority.workspaceId,async client=>{
         await guardOriginalWorkspaceWrite(client,{...authority,authority});
         const at=Date.parse(authority.now());
-        return (await client.query(`UPDATE workspaces SET original_file_mutation_id=$1, original_file_mutation_expires_at=$2
+        const {tenantId,workspaceId}=authority;
+        const previous=(await client.query<{id:string|null;expiry:string|null}>(
+          "SELECT original_file_mutation_id AS id, original_file_mutation_expires_at AS expiry FROM workspaces WHERE tenant_id=$1 AND workspace_id=$2",
+          [tenantId,workspaceId])).rows[0];
+        const acquired=(await client.query(`UPDATE workspaces SET original_file_mutation_id=$1, original_file_mutation_expires_at=$2
           WHERE tenant_id=$3 AND workspace_id=$4 AND (original_file_mutation_id IS NULL OR original_file_mutation_expires_at<=$5)`,
-          [id,at+originalWorkspaceFileMutationLifetimeMs,authority.tenantId,authority.workspaceId,at])).rowCount===1;
+          [id,at+originalWorkspaceFileMutationLifetimeMs,tenantId,workspaceId,at])).rowCount===1;
+        if(acquired && previous?.id){
+          const jobs=(await client.query("SELECT * FROM import_jobs WHERE tenant_id=$1 AND workspace_id=$2 AND status='running'",
+            [tenantId,workspaceId])).rows.map(row=>mapImportJob(row)!);
+          for(const job of reclaimOriginalFileImportReservations(jobs,authority,{id:previous.id,expiresAt:Number(previous.expiry)},at)){
+            await client.query("UPDATE import_jobs SET status=$1, finished_at=$2, diagnostics_json=$3 WHERE import_job_id=$4 AND tenant_id=$5 AND workspace_id=$6",
+              [job.status,job.finishedAt,JSON.stringify(job.diagnostics),job.importJobId,tenantId,workspaceId]);
+          }
+        }
+        return acquired;
       });
     },
-    async releaseOriginalWorkspaceFileMutation({tenantId,workspaceId,id}) {
-      await pool.query(`UPDATE workspaces SET original_file_mutation_id=NULL, original_file_mutation_expires_at=NULL
-        WHERE tenant_id=$1 AND workspace_id=$2 AND original_file_mutation_id=$3`,[tenantId,workspaceId,id]);
+    async releaseOriginalWorkspaceFileMutation({tenantId,workspaceId,id,now=()=>new Date().toISOString()}) {
+      await withWorkspaceMutationLock(tenantId,workspaceId,async client=>{
+        await client.query(`UPDATE workspaces SET original_file_mutation_id=NULL, original_file_mutation_expires_at=NULL
+          WHERE tenant_id=$1 AND workspace_id=$2 AND original_file_mutation_id=$3 AND original_file_mutation_expires_at>$4`,
+          [tenantId,workspaceId,id,Date.parse(now())]);
+      },()=>undefined);
     },
     reserveWorkspaceFileUpload: input => reserveSourcePackageWithActivity({assembledSourcePackage:input.sourcePackage,
       assemblyActivityEvent:input.createdActivityEvent,
@@ -3289,6 +3315,7 @@ const createRepositoryFromPool = (pool: Pool): FirstSliceRepository => {
           ]
         );
         await refreshOriginalWorkspaceContentType(client, {source:mapSourcePackage,event:mapWorkspaceActivityEvent}, replacementSourcePackage.tenantId, replacementSourcePackage.workspaceId);
+        await guardOriginalWorkspaceWrite(client, {...replacementSourcePackage, authority:input.authority});
         await client.query("COMMIT");
         return true;
       } catch (error) {
@@ -3439,6 +3466,7 @@ const createRepositoryFromPool = (pool: Pool): FirstSliceRepository => {
             activity.summary, JSON.stringify(activity.details)]);
         }
         await refreshOriginalWorkspaceContentType(client, {source:mapSourcePackage,event:mapWorkspaceActivityEvent}, input.tenantId, input.workspaceId);
+        await guardOriginalWorkspaceWrite(client,input);
         await client.query("COMMIT");
         return deletion.rowCount === 1;
       } catch (error) {
@@ -3512,17 +3540,19 @@ const createRepositoryFromPool = (pool: Pool): FirstSliceRepository => {
     async getContentReleaseActivationRevision(tenantId,workspaceId) {
       return createContentReleaseActivationRevision(await readActivationState(pool,tenantId,workspaceId));
     },
-    async commitContentReleaseActivation(input) {
+    async commitContentReleaseActivation(input, authority) {
       const client=await pool.connect();
       try{
         await client.query("BEGIN");
         const workspace=(await client.query("SELECT workspace_id FROM workspaces WHERE tenant_id=$1 AND workspace_id=$2 FOR UPDATE",[input.tenantId,input.workspaceId])).rows[0];
+        await guardOriginalWorkspaceWrite(client,{...input,authority});
         const occupied=(await client.query("SELECT activity_event_id FROM workspace_activity_events WHERE activity_event_id=$1",[input.activityEvent.activityEventId])).rows[0];
         const prepared=prepareContentReleaseActivation(input,{...await readActivationState(client,input.tenantId,input.workspaceId,true),workspaceExists:!!workspace,eventIdAvailable:!occupied});
         if(!prepared){await client.query("ROLLBACK");return false;}
         for(const release of prepared.contentReleases)await client.query("UPDATE content_releases SET status=$1,activated_at=$2 WHERE content_release_id=$3",[release.status,release.activatedAt,release.contentReleaseId]);
         const event=prepared.activityEvent;
         await client.query("INSERT INTO workspace_activity_events (activity_event_id,tenant_id,workspace_id,event_type,actor_id,subject_type,subject_id,occurred_at,summary,details_json) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",[event.activityEventId,event.tenantId,event.workspaceId,event.eventType,event.actorId,event.subjectType,event.subjectId,event.occurredAt,event.summary,JSON.stringify(event.details)]);
+        await guardOriginalWorkspaceWrite(client,{...input,authority});
         await client.query("COMMIT");return true;
       }catch(error){await client.query("ROLLBACK");throw error;}
       finally{client.release();}
@@ -3647,8 +3677,14 @@ const createRepositoryFromPool = (pool: Pool): FirstSliceRepository => {
     async resolveOriginalParticipantSession(candidate,validate) {
       return withWorkspaceMutationLock(candidate.tenantId, candidate.workspaceId, client => resolveOriginalParticipantSession(client, candidate, validate), () => null);
     },
-    async updateParticipantSessionValidity(input) {
-      await pool.query('UPDATE participant_sessions SET valid_until=$1 WHERE participant_session_id=$2 AND tenant_id=$3 AND workspace_id=$4', [input.validUntil, input.participantSessionId, input.tenantId, input.workspaceId]);
+    async updateParticipantSessionValidity(input, authority) {
+      const write=(db:Pool|PoolClient)=>db.query('UPDATE participant_sessions SET valid_until=$1 WHERE participant_session_id=$2 AND tenant_id=$3 AND workspace_id=$4', [input.validUntil, input.participantSessionId, input.tenantId, input.workspaceId]);
+      if(!authority){await write(pool);return;}
+      await withWorkspaceMutationLock(input.tenantId,input.workspaceId,async client=>{
+        await guardOriginalWorkspaceWrite(client,{...input,authority});
+        await write(client);
+        await guardOriginalWorkspaceWrite(client,{...input,authority});
+      });
     },
     async saveParticipantSession(participantSession) {
       let previous = mapParticipantSession((await pool.query("SELECT * FROM participant_sessions WHERE participant_session_id=$1",[participantSession.participantSessionId])).rows[0]);
@@ -3734,17 +3770,19 @@ const createRepositoryFromPool = (pool: Pool): FirstSliceRepository => {
       candidates,
       nativeLogins = [],
       expectedPhysicalRosterRevision,
-      preserveExistingNativeLogins = false
+      preserveExistingNativeLogins = false,
+      authority
     ) {
       const privateLogins = prepareOriginalOperationalLogins(candidates, nativeLogins);
       return withAssetWrite(async client=>{
-        if (privateLogins.length || expectedPhysicalRosterRevision !== undefined) {
+        if (authority || privateLogins.length || expectedPhysicalRosterRevision !== undefined) {
           const workspace = await client.query('SELECT workspace_id FROM workspaces WHERE tenant_id=$1 AND workspace_id=$2 FOR NO KEY UPDATE',[tenantId,workspaceId]);
           if (!workspace.rowCount) {
             if (expectedPhysicalRosterRevision !== undefined) return false;
             throw new Error('Native operational workspace no longer exists.');
           }
         }
+        await guardOriginalWorkspaceWrite(client,{tenantId,workspaceId,authority});
         if (expectedPhysicalRosterRevision !== undefined &&
             await readPhysicalRosterRevision(client, {source:mapSourcePackage,event:mapWorkspaceActivityEvent}, tenantId, workspaceId) !== expectedPhysicalRosterRevision) return false;
         const assets=await assetNames(client);
@@ -3764,6 +3802,7 @@ const createRepositoryFromPool = (pool: Pool): FirstSliceRepository => {
         await client.query('UPDATE participant_sessions SET execution_mode=NULL,original_operational_mode=$1 WHERE tenant_id=$2 AND workspace_id=$3 AND original_login_key=$4',[login.loginMode,tenantId,workspaceId,login.loginKey]);
         await client.query('UPDATE test_runs SET execution_mode=NULL WHERE participant_session_id IN (SELECT participant_session_id FROM participant_sessions WHERE tenant_id=$1 AND workspace_id=$2 AND original_login_key=$3) AND execution_mode IS NOT NULL',[tenantId,workspaceId,login.loginKey]);
       }
+        await guardOriginalWorkspaceWrite(client,{tenantId,workspaceId,authority});
         return true;
       });
     },
@@ -3780,12 +3819,13 @@ const createRepositoryFromPool = (pool: Pool): FirstSliceRepository => {
       );
       return result.rows[0]?.password_hash ?? null;
     },
-    async saveParticipantRosterEntry(participantRosterEntry, passwordHash) {
+    async saveParticipantRosterEntry(participantRosterEntry, passwordHash, authority) {
       return withAssetWrite(async client=>{
         validateApplicationAssetReferences(participantRosterEntry.assetAssignments,await assetNames(client),participantRosterEntry.originalAssetAssignmentLayers);
         const workspace = await client.query('SELECT workspace_id FROM workspaces WHERE tenant_id=$1 AND workspace_id=$2 FOR NO KEY UPDATE',
           [participantRosterEntry.tenantId, participantRosterEntry.workspaceId]);
         if (!workspace.rowCount) throw new Error('Roster workspace no longer exists.');
+        await guardOriginalWorkspaceWrite(client,{...participantRosterEntry,authority});
         if (participantRosterEntry.originalStudyMonitorMembership === 'physical') {
           const {tenantId, workspaceId, loginKey} = participantRosterEntry;
           const previous = mapParticipantRosterEntry((await client.query('SELECT * FROM participant_roster_entries WHERE tenant_id=$1 AND workspace_id=$2 AND login_key=$3 FOR UPDATE',[tenantId, workspaceId, loginKey])).rows[0]);
@@ -3861,6 +3901,7 @@ const createRepositoryFromPool = (pool: Pool): FirstSliceRepository => {
         if(modes.participantSessions.some((person,index)=>person!==people[index]))await client.query('UPDATE participant_sessions SET execution_mode=$1,original_operational_mode=NULL WHERE tenant_id=$2 AND workspace_id=$3 AND original_login_key=$4 AND execution_mode IS DISTINCT FROM $1',[mode,entry.tenantId,entry.workspaceId,entry.loginKey]);
         if(modes.testRuns.some((run,index)=>run!==runs[index]))await client.query('UPDATE test_runs SET execution_mode=$1 WHERE participant_session_id IN (SELECT participant_session_id FROM participant_sessions WHERE tenant_id=$2 AND workspace_id=$3 AND original_login_key=$4) AND execution_mode IS DISTINCT FROM $1',[mode,entry.tenantId,entry.workspaceId,entry.loginKey]);
       }
+        await guardOriginalWorkspaceWrite(client,{...participantRosterEntry,authority});
       });
     },
     async getParticipantLoginAttempt(tenantId, workspaceId, loginKey) {
