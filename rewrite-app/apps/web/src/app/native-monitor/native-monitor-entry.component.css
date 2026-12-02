@@ -11,6 +11,10 @@ header mat-toolbar.group-monitor-toolbar {
   --monitor-toolbar-height: var(--mat-toolbar-standard-height, 64px);
   position: relative;
 }
+:host:has(.compact-heading) {
+  /* Let the controls fit in the space left by the wrapped toolbar. */
+  --group-monitor-min-height: 0;
+}
 .group-monitor-toolbar .heading-measurement {
   position: absolute;
   inset: 0;

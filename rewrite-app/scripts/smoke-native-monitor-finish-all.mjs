@@ -9,6 +9,7 @@ import {raceWithSmokeDeadline} from './smoke-deadline.mjs';
 
 const tenantKey = 'owned-monitor-finish';
 const owned = {workspaceKey: 'owned', group: 'OWNED.FINISH', monitor: 'owned-finish-monitor',
+  groupLabel: 'Erhebungsgruppe Nord – eigener Prüfsatz mit langem Gruppennamen',
   booklet: 'OWNED.FINISH.BOOK', people: ['finish-visible', 'finish-hidden', 'finish-offline', 'finish-prelocked', 'finish-pending']};
 const foreign = {workspaceKey: 'foreign', group: 'FOREIGN.FINISH', monitor: 'foreign-finish-monitor',
   booklet: 'FOREIGN.FINISH.BOOK', people: ['finish-foreign']};
@@ -33,7 +34,7 @@ async function seed({services, password}) {
     });
     parent.postMessage({type:'vopReadyNotification',metadata:{specVersion:'6.0'}}, '*');
   </script>`;
-  for (const {workspaceKey, group, monitor, booklet, people} of [owned, foreign]) {
+  for (const {workspaceKey, group, groupLabel = 'Eigene Gruppe', monitor, booklet, people} of [owned, foreign]) {
     await services.platform.createWorkspace({tenantKey, workspaceKey, displayName: 'Arbeitsbereich ' + workspaceKey});
     const upload = (fileName, sourceDocument, mediaType = 'application/xml') =>
       services.contentIntake.uploadWorkspaceFile({tenantKey, workspaceKey, fileName, sourceDocument, mediaType});
@@ -52,7 +53,7 @@ async function seed({services, password}) {
     await upload('owned-roster.xml', xml('Testtakers', 'testcenter-testtaker-xml/18.0',
       '<Metadata/><Profiles><GroupMonitor><Profile id="full" label="Vollständig" view="full" groupColumn="show" ' +
       'bookletColumn="show" unitColumn="show"/></GroupMonitor></Profiles>' +
-      '<Group id="' + group + '" label="Eigene Gruppe">' + logins.join('') +
+      '<Group id="' + group + '" label="' + groupLabel + '">' + logins.join('') +
       '<Login name="' + monitor + '" pw="' + password + '" mode="monitor-group"><Profile id="full"/></Login></Group>'));
   }
   for (const [index, kind] of ['offline', 'prelocked', 'pending'].entries()) {
@@ -162,6 +163,43 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-monitor-finish-all', 
       });
       const operator = await monitorLogin(monitor, base, owned, password);
       assert.deepEqual(ids(operator.list.map(row => row.testId)), ownIds);
+      const finish = monitor.locator('[data-cy=GM_end_button]');
+      const dialog = monitor.locator('mat-dialog-container');
+      const cancel = dialog.locator('[data-cy=dialog-cancel]');
+      const finishGeometry = () => finish.evaluate(button => {
+        const bounds = button.getBoundingClientRect();
+        const bottomTarget = document.elementFromPoint(bounds.left + bounds.width / 2, bounds.bottom - 3);
+        return {
+          viewportHeight: document.documentElement.clientHeight,
+          buttonTop: bounds.top,
+          buttonBottom: bounds.bottom,
+          bottomTargetAvailable: button.contains(bottomTarget)
+        };
+      });
+      stage = 'finish action remains visible below a wrapped heading';
+      await monitor.setViewportSize({width: 390, height: 844});
+      await monitor.locator('.group-monitor-toolbar.compact-heading').waitFor();
+      await monitor.getByRole('heading', {name: new RegExp(owned.groupLabel, 'u')}).waitFor();
+      report.narrowFinish = await finishGeometry();
+      assert.ok(report.narrowFinish.buttonBottom <= report.narrowFinish.viewportHeight &&
+        report.narrowFinish.bottomTargetAvailable, 'The wrapped heading must leave all of the finish action visible and reachable');
+      await monitor.screenshot({path: join(output, 'finish-action-narrow.png')});
+      await finish.focus();
+      await monitor.keyboard.press('Enter');
+      await dialog.getByText('Testdurchführung beenden', {exact: true}).waitFor();
+      await monitor.screenshot({path: join(output, 'finish-dialog-narrow.png')});
+      await cancel.click();
+      await dialog.waitFor({state: 'detached'});
+
+      stage = 'finish action remains reachable in a short monitor window';
+      await monitor.setViewportSize({width: 320, height: 568});
+      await finish.scrollIntoViewIfNeeded();
+      report.shortNarrowFinish = await finishGeometry();
+      assert.ok(report.shortNarrowFinish.buttonTop >= 0 &&
+        report.shortNarrowFinish.buttonBottom <= report.shortNarrowFinish.viewportHeight &&
+        report.shortNarrowFinish.bottomTargetAvailable, 'The finish action must be reachable after scrolling the short monitor window');
+      await monitor.setViewportSize({width: 1280, height: 844});
+      stage = 'owned monitor and foreign actor admission';
       const state = id => operator.list.find(row => String(row.testId) === id).testState;
       for (const actor of active) {
         assert.equal(state(actor.id).CONTROLLER, 'RUNNING');
@@ -199,16 +237,14 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-monitor-finish-all', 
       await row(hidden.id).waitFor({state: 'detached'});
       await row(visible.id).getByRole('checkbox').check();
       assert.deepEqual(await checked(), [visible.id]);
-      const finish = monitor.locator('[data-cy=GM_end_button]');
       const confirm = monitor.locator('[data-cy=dialog-confirm]');
-      const dialog = monitor.locator('mat-dialog-container');
       await finish.click();
       await dialog.getByText('Testdurchführung beenden', {exact: true}).waitFor();
       await dialog.getByText('Achtung! Diese Aktion sperrt und beendet sämtliche Tests dieser Sitzung.', {exact: true}).waitFor();
       assert.equal((await confirm.textContent()).trim(), 'Ja, ich möchte die Testdurchführung beenden');
       const writes = () => wire.filter(item => item.path === lockPath || item.path === commandPath);
       await monitor.screenshot({path: join(output, 'finish-confirmation.png')});
-      await dialog.locator('[data-cy=dialog-cancel]').click();
+      await cancel.click();
       await dialog.waitFor({state: 'detached'});
       assert.deepEqual(await checked(), [visible.id]);
       assert.equal(await row(hidden.id).count(), 0);
