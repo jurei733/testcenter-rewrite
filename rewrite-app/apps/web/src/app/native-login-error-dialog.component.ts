@@ -16,6 +16,7 @@ export type NativeErrorDialogData = {
   reload: () => void;
   login?: string;
   message?: string;
+  plainDescription?: boolean;
 };
 
 // Pinned Original shared/error-dialog, outside an active Test.
@@ -37,7 +38,9 @@ export type NativeErrorDialogData = {
     melden Sie es dem zuständigen Systemadministrator.}
   } }
   <mat-expansion-panel><mat-expansion-panel-header><mat-panel-title>Fehlerdetails</mat-panel-title></mat-expansion-panel-header>
-   <h3>Fehlerbericht: {{data.error.label}}</h3><p [innerHTML]="data.error.description"></p>
+   <h3>Fehlerbericht: {{data.error.label}}</h3>
+   @if(data.plainDescription){<p>{{data.error.description}}</p>}
+   @else{<p [innerHTML]="data.error.description"></p>}
    @if(data.error.errorId){<p><b>Error-Id:</b> {{data.error.errorId}}</p>}
    <p><b>Zeitpunkt:</b> {{timestamp}}</p><p><b>Url: </b>{{data.url}}</p>
    <p><b>Browser: </b>{{browser.browser.name}} {{browser.browser.version}}</p>

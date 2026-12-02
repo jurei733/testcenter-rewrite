@@ -67,13 +67,14 @@ export class NativeMonitorEntryComponent implements OnDestroy {
  constructor(){this.assets.activate(this.view.signal);inject(NativeThemeContext).activate(this.view.signal);inject(InterfaceModeService).select('original');
   const detector=inject(ChangeDetectorRef);
   this.backendSubscription.add(this.backend.problem$.subscribe(problem=>this.backendProblem.set(problem)));
-  this.backendSubscription.add(this.backend.snapshotOutage$.subscribe(({error,owner,accessRejected})=>{
+  this.backendSubscription.add(this.backend.requestFailure$.subscribe(({error,owner,accessRejected})=>{
    const access=this.session.access();
    if(owner.aborted)return;
    const view=AbortSignal.any([owner,this.view.signal]);
    if(accessRejected){
     if(!access&&owner===this.session.accessSignal)void this.loginFailure.show(error,view,undefined,{anonymous:true});
-   }else if(access)void this.loginFailure.show(error,view,undefined,{login:access.displayName,returnPath:'group-monitor'});
+   }else if(access)void this.loginFailure.show(error,view,undefined,{login:access.displayName,returnPath:'group-monitor',
+    ...(error instanceof NativeMonitorHttpError&&error.status===410?{plainDescription:true}:{})});
   }));
   effect(()=>{if(!this.session.restoring())this.updatePublicHeader();});
   effect(onCleanup=>{

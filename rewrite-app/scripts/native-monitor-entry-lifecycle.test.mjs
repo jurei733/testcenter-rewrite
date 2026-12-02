@@ -22,17 +22,17 @@ const settle=()=>new Promise(done=>setImmediate(done));
 const access=token=>({token,claims:{testGroupMonitor:[{id:'owned',flags:[]}]}});
 function fixture(){
  viewQueries={};
- const route={firstChild:null},nav=[],events=new rx.Subject(),closed=new rx.Subject(),problem$=new rx.BehaviorSubject(''),snapshotOutage$=new rx.Subject(),presented=[],calls=[];let scope=new AbortController(),closes=0,marks=0,tabTitle='Owned',subtitleClaim;
+ const route={firstChild:null},nav=[],events=new rx.Subject(),closed=new rx.Subject(),problem$=new rx.BehaviorSubject(''),requestFailure$=new rx.Subject(),presented=[],calls=[];let scope=new AbortController(),closes=0,marks=0,tabTitle='Owned',subtitleClaim;
  const settings=core.signal({appTitle:'Owned',customTexts:{}}),loaded=core.signal(true);
  const session={access:core.signal(access('original')),busy:core.signal(false),restoring:core.signal(false),problem:core.signal(''),get accessSignal(){return scope.signal;},login:async()=>session.access(),refresh:async()=>{},logout:()=>{calls.push('logout');replace(null);return Promise.resolve();}};
  const replace=value=>{const old=scope;scope=new AbortController();session.access.set(value);old.abort();};
  bindings=new Map(Object.entries({NativeMonitorSessionService:session,NativeAssetContext:{activate:owner=>owner.throwIfAborted()},NativeThemeContext:{activate:owner=>owner.throwIfAborted()},ApplicationSettingsService:{settings,loaded,claimTabSubtitle(subtitle){
   const active={};subtitleClaim=active;tabTitle=subtitle?settings().appTitle+' | '+subtitle:settings().appTitle;
   return()=>{if(subtitleClaim===active){subtitleClaim=undefined;tabTitle=settings().appTitle;}};
- }},HeaderService:{},BackendService:{problem$,snapshotOutage$},ChangeDetectorRef:{markForCheck(){marks++;}},Router:{events,navigate:async path=>{nav.push(path);return true;}},ActivatedRoute:route,MatDialog:{open:()=>({afterClosed:()=>closed,close:()=>{closes++;}})},InterfaceModeService:{select(){}},MainDataService:{appTitle$:new rx.BehaviorSubject('')},NativeLoginFailureService:{show:async(...args)=>{presented.push(args);}}}));
+ }},HeaderService:{},BackendService:{problem$,requestFailure$},ChangeDetectorRef:{markForCheck(){marks++;}},Router:{events,navigate:async path=>{nav.push(path);return true;}},ActivatedRoute:route,MatDialog:{open:()=>({afterClosed:()=>closed,close:()=>{closes++;}})},InterfaceModeService:{select(){}},MainDataService:{appTitle$:new rx.BehaviorSubject('')},NativeLoginFailureService:{show:async(...args)=>{presented.push(args);}}}));
  bindings.set('NativePublicHeaderService',new NativePublicHeaderService());
  const header=new HeaderService();bindings.set('HeaderService',header);
- const component=new NativeMonitorEntryComponent();component.name='owned';return {component,header,route,session,nav,events,closed,calls,replace,problem$,snapshotOutage$,presented,settings,loaded,viewQueries,get tabTitle(){return tabTitle;},get marks(){return marks;},get closes(){return closes;}};
+ const component=new NativeMonitorEntryComponent();component.name='owned';return {component,header,route,session,nav,events,closed,calls,replace,problem$,requestFailure$,presented,settings,loaded,viewQueries,get tabTitle(){return tabTitle;},get marks(){return marks;},get closes(){return closes;}};
 }
 test('native monitor labels inherit current global text and respect empty login text',()=>{
  const f=fixture();
@@ -93,22 +93,22 @@ test('monitor route changes notify the retained chooser view and stop notifying 
 test('a monitor outage passes the authenticated display name and retires with its view or read',()=>{
  const f=fixture(),error=new Error('Owned outage'),read=new AbortController();
  f.replace({...f.session.access(),displayName:'Owned monitor'});
- f.snapshotOutage$.next({error,owner:read.signal});
+ f.requestFailure$.next({error,owner:read.signal});
  const [[actualError,owner,copy,context]]=f.presented;
  assert.equal(actualError,error);assert.equal(copy,undefined);
  assert.deepEqual(context,{login:'Owned monitor',returnPath:'group-monitor'});
  assert.equal(owner.aborted,false);read.abort();assert.equal(owner.aborted,true);
- f.snapshotOutage$.next({error,owner:new AbortController().signal});
- f.component.ngOnDestroy();assert.equal(f.presented[1][1].aborted,true);assert.equal(f.snapshotOutage$.observed,false);
+ f.requestFailure$.next({error,owner:new AbortController().signal});
+ f.component.ngOnDestroy();assert.equal(f.presented[1][1].aborted,true);assert.equal(f.requestFailure$.observed,false);
 });
 test('a monitor rejection uses only the current anonymous scope and cannot replace new access',()=>{
  const f=fixture(),error=new Error('owned rejection');
  f.replace(null);const owner=f.session.accessSignal;
- f.snapshotOutage$.next({error,owner,accessRejected:true});
+ f.requestFailure$.next({error,owner,accessRejected:true});
  assert.deepEqual(f.presented[0][3],{anonymous:true});
  f.replace(access('replacement'));
  assert.equal(f.presented[0][1].aborted,true);
- f.snapshotOutage$.next({error,owner,accessRejected:true});
+ f.requestFailure$.next({error,owner,accessRejected:true});
  assert.equal(f.presented.length,1);
  f.component.ngOnDestroy();
 });

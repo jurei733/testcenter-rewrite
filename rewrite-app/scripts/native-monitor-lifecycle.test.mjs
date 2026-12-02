@@ -102,7 +102,7 @@ const validMonitorSnapshot='[{"testId":9007199254740993,"personId":7,"groupName"
 test('a malformed JSON snapshot keeps the last signed-int64 rows and waits for explicit reload',async t=>{
  clock(t);const {backend,session}=transport(),rows=[],outages=[];let reads=0;
  session.text=async()=>++reads===1?validMonitorSnapshot:'{"rawOwnedPayload":';
- backend.snapshotOutage$.subscribe(value=>outages.push(value));
+ backend.requestFailure$.subscribe(value=>outages.push(value));
  const sub=backend.observeSessionsMonitor('owned').subscribe(value=>rows.push(value));
  await settle();t.mock.timers.tick(5000);await settle();
  assert.deepEqual(rows.map(snapshot=>snapshot.map(row=>row.testId)),[['9007199254740993']]);
@@ -116,7 +116,7 @@ test('a malformed JSON snapshot keeps the last signed-int64 rows and waits for e
 test('a wrong-shaped snapshot stops row updates while the transport continues until reopening',async t=>{
  clock(t);const {backend,session}=transport(),rows=[],outages=[],bodies=[validMonitorSnapshot,'[{"personId":7}]','[]'];
  session.text=async()=>bodies.shift();
- backend.snapshotOutage$.subscribe(value=>outages.push(value));
+ backend.requestFailure$.subscribe(value=>outages.push(value));
  const sub=backend.observeSessionsMonitor('owned').subscribe(value=>rows.push(value));
  await settle();t.mock.timers.tick(5000);await settle();
  assert.equal(rows.length,1);assert.equal(backend.connectionStatus$.value,'polling-sleep');
@@ -132,7 +132,7 @@ test('a wrong-shaped snapshot stops row updates while the transport continues un
 test('a contentless snapshot leaves valid rows in place without a further poll or a fabricated empty list',async t=>{
  clock(t);const {backend,session}=transport(),rows=[],outages=[];let reads=0;
  session.text=async()=>++reads===1?validMonitorSnapshot:'null';
- backend.snapshotOutage$.subscribe(value=>outages.push(value));
+ backend.requestFailure$.subscribe(value=>outages.push(value));
  const sub=backend.observeSessionsMonitor('owned').subscribe(value=>rows.push(value));
  await settle();t.mock.timers.tick(5000);await settle();
  assert.equal(rows.length,1);assert.equal(backend.connectionStatus$.value,'polling-fetch');
@@ -143,7 +143,7 @@ for(const status of [404,410,500,503,504])test('HTTP '+status+' retains the prev
  clock(t);const {backend,session}=transport(),rows=[],outages=[];let reads=0;
  const error=new NativeMonitorHttpError(status,'Owned snapshot failure');
  session.text=async()=>{if(++reads===2)throw error;return '[]';};
- backend.snapshotOutage$.subscribe(value=>outages.push(value));
+ backend.requestFailure$.subscribe(value=>outages.push(value));
  const sub=backend.observeSessionsMonitor('owned').subscribe(value=>rows.push(value));
  await settle();t.mock.timers.tick(5000);await settle();
  assert.deepEqual(rows,[[]]);
@@ -157,15 +157,33 @@ for(const status of [404,410,500,503,504])test('HTTP '+status+' retains the prev
 test('a rejected monitor grant retires before its HTTP error can display stale private context',async t=>{
  clock(t);const {backend,session,controller}=transport(),outages=[];let reads=0;
  session.text=async()=>{reads++;controller.abort();throw new NativeMonitorHttpError(403,'Owned revoked grant');};
- backend.snapshotOutage$.subscribe(value=>outages.push(value));
+ backend.requestFailure$.subscribe(value=>outages.push(value));
  const sub=backend.observeSessionsMonitor('owned').subscribe();
  await settle();t.mock.timers.tick(15000);await settle();
  assert.equal(sub.closed,true);assert.equal(reads,1);assert.deepEqual(outages,[]);assert.equal(backend.problem$.value,'');
 });
+test('an expired monitor command uses the scoped dialog instead of publishing raw inline text',async()=>{
+ const {backend,session}=transport(),failures=[];
+ const expired=new NativeMonitorHttpError(410,'Testing Period for this login is over since 02/12/2026 20:23');
+ backend.requestFailure$.subscribe(value=>failures.push(value));
+ const request=()=>rx.firstValueFrom(backend.command('pause',[],['1']));
+ session.text=async()=>{throw expired;};
+ await assert.rejects(request(),error=>error===expired);
+ assert.equal(backend.problem$.value,'');
+ assert.equal(failures[0].error,expired);
+ assert.equal(failures[0].owner.aborted,false);
+ const late=deferred();session.text=()=>late.promise;
+ const rejected=assert.rejects(request(),error=>error===expired);
+ backend.cutConnection();
+ assert.equal(failures[0].owner.aborted,true);
+ late.reject(expired);await rejected;
+ assert.equal(failures.length,1);
+ assert.equal(backend.problem$.value,'');
+});
 test('a browser network rejection is presented as a scoped status-zero snapshot failure',async t=>{
  clock(t);const {backend,session}=transport(),outages=[];let reads=0;
  session.text=async()=>{reads++;throw new TypeError('Failed to fetch');};
- backend.snapshotOutage$.subscribe(value=>outages.push(value));
+ backend.requestFailure$.subscribe(value=>outages.push(value));
  const sub=backend.observeSessionsMonitor('owned group').subscribe();
  await settle();t.mock.timers.tick(15000);await settle();
  assert.equal(reads,1);assert.equal(outages.length,1);
