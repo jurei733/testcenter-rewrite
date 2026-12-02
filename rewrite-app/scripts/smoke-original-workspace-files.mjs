@@ -422,12 +422,7 @@ async function checkNativeWorkspaceFiles(server, artifacts) {
  const longTitleKey='native-files-long-title',longTitle='V04 Prüfmaterial mit langem Titel Nachweis 1280';
  await api('/api/v1/tenants/demo-tenant/workspaces',{workspaceKey:longTitleKey,displayName:longTitle},'POST',201);
  const longTitleWriter=await createOperator(longTitleKey,'writer-'+longTitleKey,'read_write');
- for (const [width,height] of [[1280,900],[390,844]]) {
-  const context=await browser.newContext({viewport:{width,height},locale:'de-DE'});
-  try {
-   const {page:titlePage}=await signIn(context,longTitle,longTitleWriter);
-   const toolbar=titlePage.locator('#originalWorkspaceFileHeader');
-   await toolbar.getByRole('heading',{name:`Verwaltung "${longTitle}" (RW)`}).waitFor();
+ const assertTitleLayout=async (toolbar,width)=>{
    const layout=await toolbar.evaluate(async header=>{
     const logo=header.querySelector('img');
     const account=header.querySelector('[data-cy="account-button"]');
@@ -448,8 +443,39 @@ async function checkNativeWorkspaceFiles(server, artifacts) {
    const {lineCount,...reachableLayout}=layout;
    assert.ok(width===1280 ? lineCount===1 : lineCount>1, `Unexpected title line count at ${width}px: ${lineCount}`);
    assert.deepEqual(reachableLayout,{documentWidth:width,fitsBetweenControls:true,accountReachable:true,logoReachable:true});
+ };
+ for (const [width,height] of [[1280,900],[390,844]]) {
+  const context=await browser.newContext({viewport:{width,height},locale:'de-DE'});
+  try {
+   const writable=await signIn(context,longTitle,longTitleWriter);
+   const titlePage=writable.page;
+   const toolbar=titlePage.locator('#originalWorkspaceFileHeader');
+   await toolbar.getByRole('heading',{name:`Verwaltung "${longTitle}" (RW)`}).waitFor();
+   await assertTitleLayout(toolbar,width);
    await titlePage.screenshot({path:join(artifacts,'long-title-'+width+'.png')});
    console.log('native_workspace_files_long_title='+width+':passed');
+   if(width===390){
+    const errors=[];
+    titlePage.on('pageerror',error=>errors.push(String(error)));
+    const initialDocument=await titlePage.evaluate(()=>performance.timeOrigin);
+    await upload(titlePage,writable,[{name:'resize-control.xml',type:'application/xml',bytes:Buffer.from('<SysCheck/>')}],207);
+    const closeReport=titlePage.locator('[data-cy="close-upload-report"]');
+    const errorDialogs=titlePage.locator('#bugReportDialog, .original-native-login-error-dialog');
+    for (const resizedWidth of [1280,390]) {
+     await titlePage.setViewportSize({width:resizedWidth,height});
+     await titlePage.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+     assert.deepEqual(errors,[],`Unexpected page error after resizing the workspace to ${resizedWidth}px`);
+     assert.equal(await errorDialogs.count(),0,`Unexpected error dialog after resizing to ${resizedWidth}px`);
+     assert.equal(await titlePage.evaluate(()=>performance.timeOrigin),initialDocument);
+     assert.equal(await closeReport.isVisible(),true);
+     await assertTitleLayout(toolbar,resizedWidth);
+    }
+    await closeReport.press('Enter');
+    await closeReport.waitFor({state:'hidden'});
+    assert.deepEqual(errors,[]);
+    assert.equal(await errorDialogs.count(),0);
+    console.log('native_workspace_files_long_title_resize_with_report=passed');
+   }
   } finally {await context.close();}
  }
  // The native route's cold component must fail closed if its exact bundle is
