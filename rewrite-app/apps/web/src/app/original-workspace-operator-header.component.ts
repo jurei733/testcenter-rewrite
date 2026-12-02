@@ -39,6 +39,7 @@ export class OriginalWorkspaceOperatorHeaderComponent implements OnDestroy {
   private readonly accountButton = viewChild.required("accountButton", { read: ElementRef<HTMLButtonElement> });
   private readonly logoLink = viewChild.required("logoLink", { read: ElementRef<HTMLAnchorElement> });
   private titleSpaceObserver?: ResizeObserver;
+  private titleSpaceFrame: number | null = null;
   private logout?: MatDialogRef<OriginalParticipantLogoutDialogComponent, boolean>;
 
   constructor() {
@@ -51,10 +52,20 @@ export class OriginalWorkspaceOperatorHeaderComponent implements OnDestroy {
         const { left, width } = toolbar.getBoundingClientRect();
         const center = left + width / 2;
         const available = Math.min(center - account.getBoundingClientRect().right, logo.getBoundingClientRect().left - center);
-        toolbar.style.setProperty("--workspace-toolbar-title-space", `${2 * available}px`);
+        const titleSpace = `${2 * available}px`;
+        if (toolbar.style.getPropertyValue("--workspace-toolbar-title-space") !== titleSpace) {
+          toolbar.style.setProperty("--workspace-toolbar-title-space", titleSpace);
+        }
       };
       updateTitleSpace();
-      this.titleSpaceObserver = new ResizeObserver(updateTitleSpace);
+      this.titleSpaceObserver = new ResizeObserver(() => {
+        // Updating the title can resize the observed toolbar.
+        if (this.titleSpaceFrame !== null) return;
+        this.titleSpaceFrame = requestAnimationFrame(() => {
+          this.titleSpaceFrame = null;
+          updateTitleSpace();
+        });
+      });
       this.titleSpaceObserver.observe(toolbar);
       this.titleSpaceObserver.observe(account);
       this.titleSpaceObserver.observe(logo);
@@ -88,6 +99,7 @@ export class OriginalWorkspaceOperatorHeaderComponent implements OnDestroy {
 
   ngOnDestroy(): void {
     this.titleSpaceObserver?.disconnect();
+    if (this.titleSpaceFrame !== null) cancelAnimationFrame(this.titleSpaceFrame);
     this.logout?.close(false);
   }
 }
