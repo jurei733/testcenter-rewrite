@@ -2311,7 +2311,10 @@ const createRepositoryFromPool = (pool: Pool): FirstSliceRepository => {
   const applyWorkspacePublication = async (client:PoolClient,input:WorkspaceFilePublicationInput,root?:SourcePackage):Promise<boolean> => {
     const {sourcePackage:source,importJob:job,contentRelease:release}=input;
     const scope=[source.tenantId,source.workspaceId];
-    const workspace=(await client.query(`SELECT workspace_id FROM workspaces WHERE tenant_id=$1 AND workspace_id=$2 FOR UPDATE`,scope)).rows[0];
+    const workspaceLookup=`SELECT workspace_id FROM workspaces WHERE tenant_id=$1 AND workspace_id=$2`;
+    // A guided repair already holds the workspace mutation lock. Keep it
+    // compatible with participant event writers taking a foreign-key lock.
+    const workspace=(await client.query(root?workspaceLookup:workspaceLookup+' FOR UPDATE',scope)).rows[0];
     const sourcePackages=((await client.query(`SELECT * FROM source_packages WHERE tenant_id=$1 AND workspace_id=$2`,scope)).rows).map(row=>mapSourcePackage(row as Row)).filter(Boolean) as SourcePackage[];
     const activityEvents=((await client.query(`SELECT * FROM workspace_activity_events WHERE tenant_id=$1 AND workspace_id=$2`,scope)).rows).map(row=>mapWorkspaceActivityEvent(row as Row)).filter(Boolean) as WorkspaceActivityEvent[];
     const contentReleases=((await client.query(`SELECT * FROM content_releases WHERE tenant_id=$1 AND workspace_id=$2`,scope)).rows).map(row=>mapContentRelease(row as Row)).filter(Boolean) as ContentRelease[];
