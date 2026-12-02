@@ -505,3 +505,32 @@ test('discovery only starts for a visible rejected native root and does not dela
   assert.equal(f.calls.filter(call=>call.path.endsWith('/dependency-choices')).length,1);
   discovery.resolve({choices:[]});
 });
+
+test('an accepted dependency mutation remains pending until its owned Files refresh settles',async()=>{
+  const catalog=pending(), entered=pending();
+  const choice=dependencyChoice();
+  let accepted=false;
+  const f=fixture(call=>{
+    if(call.path.endsWith('/dependency-choices')){
+      if(call.method==='GET')return {choices:[choice]};
+      accepted=true;
+      return {};
+    }
+    if(accepted && call.path.endsWith('/files')){
+      entered.resolve();
+      return catalog.promise;
+    }
+    return normal(call,choiceRows());
+  },{...scope(),workspaceNumber:'17',nativeRole:'RW'});
+  await f.controller.connect();
+  const row=f.controller.rows('Booklet').find(row=>row.sourcePackageId==='owned-book');
+  const action=f.controller.captureDependencyChoice(row,choice);
+  let settled=false;
+  const save=action.save(choice,'owned-compatible').then(result=>{settled=true;return result;});
+  await entered.promise;
+  assert.equal(f.controller.loadingFiles,true);
+  assert.equal(settled,false);
+  catalog.resolve(normal({path:'/files'},[file('owned-book','Booklet/owned.xml','Booklet')]));
+  assert.equal(await save,true);
+  assert.equal(f.controller.loadingFiles,false);
+});

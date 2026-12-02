@@ -140,8 +140,8 @@ export class OriginalWorkspaceFilesController {
         };
         await this.transport<ResolveOriginalWorkspaceDependencyChoiceResponse>('POST',path,body,owner.token);
         if(!isCurrent())return false;
-        void this.refresh();
-        return true;
+        await this.refresh();
+        return isCurrent();
       }
     };
   }

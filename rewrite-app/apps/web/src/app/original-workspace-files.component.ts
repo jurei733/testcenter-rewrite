@@ -145,15 +145,20 @@ export class OriginalWorkspaceFilesComponent implements AfterViewInit,OnChanges,
    if(!(trigger instanceof HTMLButtonElement) || this.dependencyDialog || this.tab!=='files')return;
    const action=this.controller.captureDependencyChoice(file,choice);
    if(!action)return;
+   const cell=trigger.closest('mat-cell');
+   const label=trigger.getAttribute('aria-label');
    const dialog=this.dialogs.open(OriginalWorkspaceDependencyChoiceDialogComponent,{
      data:action,autoFocus:'dialog',restoreFocus:false
    });
    this.dependencyDialog=dialog;
    dialog.afterClosed().subscribe(()=>{
      if(this.dependencyDialog===dialog)this.dependencyDialog=null;
-     if(!this.destroyed && this.tab==='files' && action.isCurrent()){
-       (trigger.isConnected?trigger:this.uploadButton?.nativeElement)?.focus();
-     }
+     if(this.destroyed || this.tab!=='files' || !action.isCurrent())return;
+     const choices=cell?.querySelectorAll<HTMLButtonElement>('[data-cy="native-file-dependency-choice"]')??[];
+     const replacement=Array.from(choices).find(button=>button.getAttribute('aria-label')===label);
+     const target=[trigger,replacement,cell?.querySelector<HTMLButtonElement>('.file-report button'),
+       this.uploadButton?.nativeElement].find(button=>button?.isConnected && !button.disabled);
+     target?.focus();
    });
  }
  setResultsRole(role: ''|'RO'|'RW'):void {
