@@ -3,9 +3,10 @@ import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
 import {productionApiRoutes,resolveRoutePath} from '@testcenter-rewrite-app/contracts';
+import {workspaceFileTypes} from '@testcenter-rewrite-app/domain';
 const source=ts.createSourceFile('controller.ts',readFileSync(new URL('../apps/web/src/app/original-workspace-files-controller.ts',import.meta.url),'utf8'),ts.ScriptTarget.Latest,true);
 const code=source.statements.filter(node=>!ts.isImportDeclaration(node)).map(node=>node.getText(source)).join('\n'),exports={};
-new Function('exports','productionApiRoutes','resolveRoutePath',ts.transpileModule(code,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText)(exports,productionApiRoutes,resolveRoutePath);
+new Function('exports','productionApiRoutes','resolveRoutePath','workspaceFileTypes',ts.transpileModule(code,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText)(exports,productionApiRoutes,resolveRoutePath,workspaceFileTypes);
 const Controller=exports.OriginalWorkspaceFilesController;
 const pending=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return {promise,resolve,reject};};
 const file=(id='UNIT',name='Unit/owned.xml',type='Unit',dependencies=[])=>({sourcePackageId:id,fileName:name,fileType:type,
@@ -15,15 +16,48 @@ const overview=(key='a')=>({workspaceOverview:{tenant:{tenantId:'tenant-'+key,te
 const role=(key='a',accessMode='read_write')=>({role:'workspace_admin',tenantId:'tenant-'+key,workspaceId:'workspace-'+key,accessMode});
 const scope=(key='a',token='owned-token',roles=[role(key)])=>({tenantKey:key,workspaceKey:key,token,roles});
 const emptyReport=()=>({requestedCount:0,deleted:[],didNotExist:[],notAllowed:[],wasUsed:[],errors:[]});
-const fixture=(handler,initial=scope(),uploadSettled=()=>{})=>{
+const fixture=(handler,initial=scope(),uploadSettled=()=>{},preferences)=>{
  let current=initial;const calls=[],changes=[];
  const controller=new Controller(async(method,path,body,token,upload)=>{
   const call={method,path,body,token,...upload?{upload}:{}};
   calls.push(call);return handler(call);
- },()=>current,()=>changes.push(true),uploadSettled);
+ },()=>current,()=>changes.push(true),uploadSettled,preferences);
  return {controller,calls,changes,setScope:value=>{current=value;}};
 };
 const normal=(call,rows=[file()])=>call.path.endsWith('/files')?{items:rows,totalCount:rows.length,dependencySizesCalculated:true}:overview();
+test('native file type preferences keep the full catalog, isolate accounts and discard hidden deletion selections',async()=>{
+ const persisted=new Map();
+ const preferences=()=>({getItem:key=>persisted.get(key),setItem:(key,value)=>persisted.set(key,value),removeItem:key=>persisted.delete(key)});
+ const actor={...scope(),workspaceNumber:'17',nativeRole:'RW',adminUserId:'actor-a'};
+ const rows=[file(),file('RESOURCE','Resource/owned.txt','Resource')];
+ const {controller,calls,setScope}=fixture(call=>call.path.endsWith('/workspaces/b')?
+  overview('b'):normal(call,rows),actor,undefined,preferences);
+ await controller.connect();
+ controller.files.forEach(entry=>controller.check(entry,true));
+ const deletingBoth=controller.captureDeletion();
+ controller.setFileTypeFilter('Resource');
+ assert.deepEqual(controller.selected.map(entry=>entry.sourcePackageId),['RESOURCE']);
+ assert.equal(controller.files.length,2);
+ assert.equal(controller.rows('Unit').length,1);
+ assert.equal(await deletingBoth.confirm(),false);
+ assert.equal(calls.some(call=>call.method==='DELETE'),false);
+ controller.checkAll('Unit',true);
+ assert.equal(controller.selected.length,1);
+ assert.deepEqual([...persisted.values()],['Resource']);
+ assert.ok([...persisted.keys()].every(key=>!key.includes(actor.token)));
+ await controller.refresh();
+ assert.equal(controller.fileTypeFilter,'Resource');
+ setScope({...actor,token:'other-token',adminUserId:'actor-b'});
+ await controller.connect();assert.equal(controller.fileTypeFilter,'');
+ setScope({...scope('b'),workspaceNumber:'18',nativeRole:'RW',adminUserId:'actor-a'});
+ await controller.connect();assert.equal(controller.fileTypeFilter,'');
+ assert.equal(controller.overview.workspace.workspaceId,'workspace-b');
+ setScope({...actor,token:'renewed-token'});
+ await controller.connect();assert.equal(controller.fileTypeFilter,'Resource');
+ controller.setFileTypeFilter('bad');assert.equal(controller.fileTypeFilter,'Resource');
+ controller.setFileTypeFilter('');assert.equal(persisted.size,0);
+ await controller.connect();assert.equal(controller.fileTypeFilter,'');
+});
 test('an inactive numeric Files tab retires pending data and can reload only when it becomes active',async()=>{
  const response=pending();
  const f=fixture(call=>call.path.endsWith('/files')&&f.calls.length<=2?response.promise:normal(call),

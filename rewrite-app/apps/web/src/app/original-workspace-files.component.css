@@ -25,6 +25,21 @@
   margin-top: 0.7em;
 }
 
+.file-type-filter {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  margin-bottom: 8px;
+}
+
+.file-type-filter select {
+  min-height: 44px;
+  max-width: 100%;
+  color: inherit;
+  font: inherit;
+}
+
 mat-cell:first-of-type, mat-header-cell:first-of-type, mat-footer-cell:first-of-type {
   padding-left: 0
 }

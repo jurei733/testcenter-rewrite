@@ -39,9 +39,24 @@
       <button mat-raised-button [disabled]="controller.busy"
         (click)="controller.refresh()">Erneut laden</button>
     }
+    @if (workspaceNumber && controller.overview) {
+      <div class="file-type-filter">
+        <label for="workspace-file-type">Dateityp</label>
+        <select #typeFilter id="workspace-file-type" [value]="controller.fileTypeFilter" [disabled]="controller.busy"
+                (change)="controller.setFileTypeFilter(typeFilter.value)">
+          <option value="">Alle Dateitypen</option>
+          @for (type of fileTypes; track type) {
+            <option [value]="type">{{labels[type]}}</option>
+          }
+        </select>
+        @if (controller.fileTypeFilter; as type) {
+          <span role="status">{{controller.rows(type).length}} von {{controller.files.length}} Dateien</span>
+        }
+      </div>
+    }
     <mat-accordion class="example-headers-align" [multi]="true">
       @for (type of fileTypes; track type) {
-        @if (controller.rows(type).length) {
+        @if ((!controller.fileTypeFilter || controller.fileTypeFilter === type) && controller.rows(type).length) {
           <mat-expansion-panel [expanded]="true">
             <mat-expansion-panel-header>
               <mat-panel-title class="table-header">{{labels[type]}}</mat-panel-title>

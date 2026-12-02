@@ -18,7 +18,7 @@ import {MatTable,MatColumnDef,MatHeaderCellDef,MatHeaderCell,MatCellDef,MatCell,
 import {MatTooltip} from '@angular/material/tooltip';
 import {combineLatest} from 'rxjs';
 import {MatSnackBar} from '@angular/material/snack-bar';
-import type {WorkspaceFileType} from '@testcenter-rewrite-app/domain';
+import {workspaceFileTypes,type WorkspaceFileType} from '@testcenter-rewrite-app/domain';
 import {OriginalWorkspaceFilesController,type OriginalWorkspaceFile,type OriginalWorkspaceUploadTransfer} from './original-workspace-files-controller';
 import {RewriteAppShellRequestService} from './rewrite-app-shell-request.service';
 import {RewriteAppApiService,type ApiErrorLike} from './rewrite-app-api.service';
@@ -89,7 +89,8 @@ export class OriginalWorkspaceFilesComponent implements AfterViewInit,OnChanges,
    return path.startsWith('/workspace/') ? this.api.send<T>(method,path,body,{AuthToken:token}).then(result=>result.payload) :
      this.request.request<T>('Dateiverwaltung',method,path,body,{quiet:true,headers:{authorization:'Bearer '+token}});
  },
-   ()=>({token:this.state.ops.adminSessionToken.trim(),tenantKey:this.tenantKey,workspaceKey:this.workspaceKey,roles:this.access.roleAssignments,nativeRole:this.nativeRole,workspaceNumber:this.workspaceNumber}),
+   ()=>({token:this.state.ops.adminSessionToken.trim(),tenantKey:this.tenantKey,workspaceKey:this.workspaceKey,roles:this.access.roleAssignments,
+     nativeRole:this.nativeRole,workspaceNumber:this.workspaceNumber,adminUserId:this.access.adminUserId}),
    ()=>{if(!this.destroyed){this.header.title.set(this.title);this.changed.markForCheck();}},
    ()=>{void this.systemCheckInstallation.refresh();});
  private readonly routeChanges=combineLatest([this.route.paramMap,this.route.queryParamMap]).subscribe(([params,query])=>{
@@ -106,7 +107,7 @@ export class OriginalWorkspaceFilesComponent implements AfterViewInit,OnChanges,
    // On a workspace switch, wait for the verified scope inputs in ngOnChanges.
    if(workspaceNumber===this.workspaceNumber)this.connectFilesTab();
  });
- readonly fileTypes:WorkspaceFileType[]=['Testtakers','Booklet','SysCheck','Unit','Resource','Package'];
+ readonly fileTypes=workspaceFileTypes;
  readonly labels:Record<WorkspaceFileType,string>={Testtakers:'Teilnehmerlisten',Booklet:'Testhefte',SysCheck:'Systemcheck-Definitionen',Unit:'Units',Resource:'Ressourcen',Package:'Pakete'};
  private readonly dateFormat=new Intl.DateTimeFormat('de-DE',{
    day:'2-digit',month:'2-digit',year:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
