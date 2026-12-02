@@ -26,23 +26,42 @@ const forms = moduleUrl(`
   }
 `);
 const ui = moduleUrl(`export const MatButton = {}, MatCardModule = {}, MatFormField = {}, MatLabel = {}, MatInput = {}, RouterLink = {};
+  export class ApplicationSettingsService {}
   export class OpsViewFacade {} export class RewriteAppApiService {} export class OriginalEntrySurfaceStylesComponent {} export class OriginalLoginNoticeComponent {}`);
 const file = new URL("../apps/web/src/app/original-admin-login.component.ts", import.meta.url);
 const code = ts.transpileModule(readFileSync(file,"utf8"), { compilerOptions: {
   target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, experimentalDecorators: true
 } }).outputText.replace('"@angular/core"',JSON.stringify(angular)).replace('"@angular/forms"',JSON.stringify(forms))
-  .replace(/"(?:@angular\/material\/[^"\n]+|@angular\/router|\.\/ops-view.facade|\.\/rewrite-app-api.service|\.\/original-entry-surface-styles.component|\.\/original-login-notice.component)"/gu,JSON.stringify(ui));
+  .replace(/"(?:@angular\/material\/[^"\n]+|@angular\/router|\.\/application-settings\.service|\.\/ops-view.facade|\.\/rewrite-app-api.service|\.\/original-entry-surface-styles.component|\.\/original-login-notice.component)"/gu,JSON.stringify(ui));
 const { OriginalAdminLoginComponent } = await import(moduleUrl(code));
 const deferred = () => { let resolve,reject; const promise = new Promise((a,b)=>{resolve=a;reject=b;});return{promise,resolve,reject}; };
 const withLogin = async action => {
   const previous = globalThis.__originalAdminLoginHost;
   const view = { ops:{adminUsername:"",adminPassword:""},proofOfWorkBusy:false };
-  globalThis.__originalAdminLoginHost = { OpsViewFacade:view, RewriteAppApiService:{isApiError:e=>typeof e?.error==="string"} };
+  const titleCalls = [];
+  globalThis.__originalAdminLoginHost = {
+    OpsViewFacade:view,
+    RewriteAppApiService:{isApiError:e=>typeof e?.error==="string"},
+    ApplicationSettingsService:{
+      claimTabSubtitle(title) {
+        titleCalls.push(["claim",title]);
+        return () => titleCalls.push(["release",title]);
+      }
+    }
+  };
   const component = new OriginalAdminLoginComponent();
   const fill = (name="owned.admin",pw="owned-private-password") => component.form.reset({name,pw});
-  try { await action({component,view,fill}); }
+  try { await action({component,view,fill,titleCalls}); }
   finally { component.ngOnDestroy(); if(previous===undefined)delete globalThis.__originalAdminLoginHost;else globalThis.__originalAdminLoginHost=previous; }
+  return titleCalls;
 };
+
+test("the native admin form claims and releases its tab subtitle",async()=>{
+  const titleCalls = await withLogin(({titleCalls})=>{
+    assert.deepEqual(titleCalls,[["claim","Anmelden"]]);
+  });
+  assert.deepEqual(titleCalls,[["claim","Anmelden"],["release","Anmelden"]]);
+});
 
 test("Original administrator gate requires the actual three-character form and a password",async()=>{
   await withLogin(async({component,fill,view})=>{
