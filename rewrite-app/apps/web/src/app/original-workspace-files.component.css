@@ -86,6 +86,24 @@ mat-cell:first-of-type, mat-header-cell:first-of-type, mat-footer-cell:first-of-
   cursor: pointer
 }
 
+.namecell:has(.dependency-choice-actions) {
+  flex-wrap: wrap;
+  align-content: center;
+}
+
+.dependency-choice-actions {
+  position: relative;
+  z-index: 1001;
+  display: flex;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.dependency-choice-actions button {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .full-file-report {
   display: none;
 }

@@ -23,11 +23,12 @@ import {OriginalWorkspaceFilesController,type OriginalWorkspaceFile,type Origina
 import {RewriteAppShellRequestService} from './rewrite-app-shell-request.service';
 import {RewriteAppApiService,type ApiErrorLike} from './rewrite-app-api.service';
 import {RewriteAppOperatorAccessService} from './rewrite-app-operator-access.service';
-import {redactBugReportText} from '@testcenter-rewrite-app/contracts';
+import {redactBugReportText,type OriginalWorkspaceDependencyChoice} from '@testcenter-rewrite-app/contracts';
 import {nativeRequestError} from './native-participant/native-http-policy';
 import {takeOriginalResultsEntryFromOperatorTab} from './native-participant/original-participant-bookmark';
 import {NativeLoginErrorDialogComponent,type NativeErrorDialogData} from './native-login-error-dialog.component';
 import {OriginalWorkspaceOperatorHeaderState} from './original-workspace-operator-header.component';
+import {OriginalWorkspaceDependencyChoiceDialogComponent} from './original-workspace-dependency-choice-dialog.component';
 import {OriginalWorkspaceFileIconComponent} from './original-workspace-file-icon.component';
 import {OriginalWorkspaceFileNoticeComponent} from './original-workspace-file-notice.component';
 import {OriginalParticipantConfirmationDialogComponent} from './original-participant-confirmation-dialog.component';
@@ -79,6 +80,7 @@ export class OriginalWorkspaceFilesComponent implements AfterViewInit,OnChanges,
  private readonly systemCheckInstallation=inject(NativeSystemCheckInstallationService);
  private destroyed=false;
  private activeFileUpload:Promise<void>|null=null;
+ private dependencyDialog:MatDialogRef<OriginalWorkspaceDependencyChoiceDialogComponent>|null=null;
  private deletion:MatDialogRef<OriginalParticipantConfirmationDialogComponent>|null=null;
  private deletionError:MatDialogRef<NativeLoginErrorDialogComponent>|null=null;
  readonly controller=new OriginalWorkspaceFilesController(<T>(method:string,path:string,body:unknown,token:string,
@@ -98,6 +100,7 @@ export class OriginalWorkspaceFilesComponent implements AfterViewInit,OnChanges,
    if(this.tab===next)return;
    this.tab=next;
    this.resultsRole='';
+   this.dependencyDialog?.close();
    this.deletion?.close(false);
    this.deletionError?.close();
    // On a workspace switch, wait for the verified scope inputs in ngOnChanges.
@@ -128,13 +131,30 @@ export class OriginalWorkspaceFilesComponent implements AfterViewInit,OnChanges,
      this.tabNavigation.updateActiveLink();
    });
  }
- ngOnChanges():void {this.deletion?.close(false);this.deletionError?.close();this.resultsRole='';this.connectFilesTab();}
+ ngOnChanges():void {this.dependencyDialog?.close();this.deletion?.close(false);this.deletionError?.close();this.resultsRole='';this.connectFilesTab();}
  private connectFilesTab():void {
    void this.controller.connect(!this.workspaceNumber || this.tab==='files');
  }
  ngOnDestroy():void {
-   this.destroyed=true;this.routeChanges.unsubscribe();this.deletion?.close(false);this.deletionError?.close();
+   this.destroyed=true;this.routeChanges.unsubscribe();this.dependencyDialog?.close();this.deletion?.close(false);this.deletionError?.close();
    this.controller.destroy();this.header.title.set('Verwaltung');
+ }
+ chooseDependency(file:OriginalWorkspaceFile,choice:OriginalWorkspaceDependencyChoice,event:MouseEvent):void {
+   event.stopPropagation();
+   const trigger=event.currentTarget;
+   if(!(trigger instanceof HTMLButtonElement) || this.dependencyDialog || this.tab!=='files')return;
+   const action=this.controller.captureDependencyChoice(file,choice);
+   if(!action)return;
+   const dialog=this.dialogs.open(OriginalWorkspaceDependencyChoiceDialogComponent,{
+     data:action,autoFocus:'dialog',restoreFocus:false
+   });
+   this.dependencyDialog=dialog;
+   dialog.afterClosed().subscribe(()=>{
+     if(this.dependencyDialog===dialog)this.dependencyDialog=null;
+     if(!this.destroyed && this.tab==='files' && action.isCurrent()){
+       (trigger.isConnected?trigger:this.uploadButton?.nativeElement)?.focus();
+     }
+   });
  }
  setResultsRole(role: ''|'RO'|'RW'):void {
    this.resultsRole=role;

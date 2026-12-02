@@ -374,3 +374,134 @@ for(const availability of ['available','failed','conflict'])test('root ZIP repor
  else assert.equal(f.controller.uploads[0].publicationProblem,undefined);
  assert.equal(f.controller.files.length,1);assert.equal(f.controller.problem,'');
 });
+
+const dependencyChoice=(revision='1')=>({
+  rootSourcePackageId:'owned-book',rootFileName:'Booklet/owned.xml',importJobId:'owned-job',revision,
+  referencingFileName:'Unit/owned.xml',dependencyReference:'owned-player-1.0',
+  candidates:[
+    {sourcePackageId:'owned-compatible',fileName:'Resource/compatible.html',compatible:true},
+    {sourcePackageId:'owned-incompatible',fileName:'Resource/incompatible.html',compatible:false}
+  ]
+});
+const choiceRows=()=>[{...file('owned-book','Booklet/owned.xml','Booklet'),status:'rejected'},file('other-book','Booklet/owned.xml','Booklet')];
+
+test('only an exact native RW catalog row can act on a current compatible dependency choice',async()=>{
+  const native={...scope(),workspaceNumber:'17',nativeRole:'RW'};
+  const choice=dependencyChoice();
+  const updates=[];
+  const f=fixture(call=>{
+    if(call.path==='/workspace/17/dependency-choices'){
+      if(call.method==='GET')return {choices:[choice]};
+      updates.push(call);
+      return {contentReleaseId:'owned-release'};
+    }
+    return normal(call,choiceRows());
+  },native);
+  await f.controller.connect();
+  const files=f.controller.rows('Booklet');
+  const current=files.find(row=>row.sourcePackageId==='owned-book');
+  const other=files.find(row=>row.sourcePackageId==='other-book');
+  assert.deepEqual(f.controller.dependencyChoicesFor(current),[choice]);
+  assert.deepEqual(f.controller.dependencyChoicesFor(other),[]);
+  assert.equal(f.controller.captureDependencyChoice(other,choice),null);
+  const action=f.controller.captureDependencyChoice(current,choice);
+  assert.ok(action);
+  assert.equal(await action.save(choice,'owned-incompatible'),false);
+  assert.equal(await action.save(dependencyChoice('forged'),'owned-compatible'),false);
+  assert.equal(updates.length,0);
+  assert.equal(await action.save(choice,'owned-compatible'),true);
+  assert.equal(updates.length,1);
+  assert.deepEqual(updates[0],{method:'POST',path:'/workspace/17/dependency-choices',token:native.token,
+    body:{rootSourcePackageId:'owned-book',importJobId:'owned-job',revision:'1',selectedSourcePackageId:'owned-compatible'}});
+  f.setScope({...native,nativeRole:'RO'});
+  assert.equal(action.isCurrent(),false);
+  assert.deepEqual(f.controller.dependencyChoicesFor(current),[]);
+  assert.equal(await action.save(choice,'owned-compatible'),false);
+  assert.equal(updates.length,1);
+});
+
+test('a stale dependency write requires an explicit reread and never retries the selection',async()=>{
+  const initial=dependencyChoice(), updated=dependencyChoice('2');
+  let current=initial;
+  let postCount=0;
+  const stale={statusCode:409,error:'original_workspace_dependency_choice_stale'};
+  const f=fixture(call=>{
+    if(call.path==='/workspace/17/dependency-choices'){
+      if(call.method==='GET')return {choices:[current]};
+      if(++postCount===1)throw stale;
+      return {};
+    }
+    return normal(call,choiceRows());
+  },{...scope(),workspaceNumber:'17',nativeRole:'RW'});
+  await f.controller.connect();
+  const row=f.controller.rows('Booklet').find(row=>row.sourcePackageId==='owned-book');
+  const action=f.controller.captureDependencyChoice(row,initial);
+  await assert.rejects(action.save(initial,'owned-compatible'),error=>error===stale);
+  assert.deepEqual(f.controller.dependencyChoicesFor(row),[]);
+  assert.equal(await action.save(initial,'owned-compatible'),false);
+  assert.deepEqual(f.calls.filter(call=>call.path.endsWith('/dependency-choices')).map(call=>call.method),['GET','POST']);
+  current=updated;
+  assert.equal(await action.reread(),updated);
+  assert.equal(await action.save(initial,'owned-compatible'),false);
+  assert.equal(await action.save(updated,'owned-compatible'),true);
+  assert.deepEqual(f.calls.filter(call=>call.method==='POST').map(call=>call.body.revision),['1','2']);
+});
+
+test('old dependency reads and writes cannot update a replacement session or workspace',async()=>{
+  const firstGet=pending();
+  const firstWrite=pending(), writeEntered=pending();
+  const choice=dependencyChoice();
+  let first=true;
+  const native={...scope(),workspaceNumber:'17',nativeRole:'RW'};
+  const f=fixture(call=>{
+    if(call.path==='/workspace/17/dependency-choices' && call.method==='GET'){
+      if(first){first=false;return firstGet.promise;}
+      return {choices:[choice]};
+    }
+    if(call.method==='POST'){writeEntered.resolve();return firstWrite.promise;}
+    if(call.path.endsWith('/files'))return normal(call,choiceRows());
+    return overview(call.path.endsWith('/b')?'b':'a');
+  },native);
+  await f.controller.connect();
+  f.setScope({...scope('b','new-token'),workspaceNumber:'18',nativeRole:'RO'});
+  await f.controller.connect();
+  firstGet.resolve({choices:[choice]});
+  await firstGet.promise;
+  assert.equal(f.controller.canWrite,false);
+  assert.ok(f.controller.files.every(row=>!f.controller.dependencyChoicesFor(row).length));
+  assert.equal(f.calls.filter(call=>call.path==='/workspace/18/dependency-choices').length,0);
+
+  f.setScope(native);
+  await f.controller.connect();
+  const row=f.controller.rows('Booklet').find(row=>row.sourcePackageId==='owned-book');
+  const action=f.controller.captureDependencyChoice(row,choice);
+  const saving=action.save(choice,'owned-compatible');
+  await writeEntered.promise;
+  f.setScope({...native,token:'replacement-token'});
+  await f.controller.connect();
+  const calls=f.calls.length;
+  firstWrite.resolve({});
+  assert.equal(await saving,false);
+  assert.equal(action.isCurrent(),false);
+  assert.equal(await action.reread(),null);
+  assert.equal(f.calls.length,calls);
+  assert.ok(f.controller.files.some(row=>f.controller.dependencyChoicesFor(row).length));
+});
+
+test('discovery only starts for a visible rejected native root and does not delay the ordinary catalog',async()=>{
+  const discovery=pending();
+  let rows=[
+    file('ordinary-book','Booklet/ordinary.xml','Booklet'),
+    {...file('rejected-unit','Unit/rejected.xml','Unit'),status:'rejected'}
+  ];
+  const f=fixture(call=>call.path.endsWith('/dependency-choices')?discovery.promise:normal(call,rows),
+    {...scope(),workspaceNumber:'17',nativeRole:'RW'});
+  await f.controller.connect();
+  assert.ok(f.calls.every(call=>!call.path.endsWith('/dependency-choices')));
+  rows=[...rows,{...file('rejected-syscheck','SysCheck/rejected.xml','SysCheck'),status:'rejected'}];
+  await f.controller.refresh();
+  assert.equal(f.controller.loadingFiles,false);
+  assert.equal(f.controller.files.length,3);
+  assert.equal(f.calls.filter(call=>call.path.endsWith('/dependency-choices')).length,1);
+  discovery.resolve({choices:[]});
+});

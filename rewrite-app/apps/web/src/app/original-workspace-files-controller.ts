@@ -1,6 +1,8 @@
 import {productionApiRoutes, resolveRoutePath, type DeleteSourcePackagesResponse,
   type GetWorkspaceFileCatalogResponse, type GetWorkspaceOverviewResponse,
-  type PublicAdminRoleAssignment, type UploadWorkspaceFileResponse} from '@testcenter-rewrite-app/contracts';
+  type PublicAdminRoleAssignment, type UploadWorkspaceFileResponse,
+  type OriginalWorkspaceDependencyChoice, type OriginalWorkspaceDependencyChoicesResponse,
+  type ResolveOriginalWorkspaceDependencyChoiceRequest, type ResolveOriginalWorkspaceDependencyChoiceResponse} from '@testcenter-rewrite-app/contracts';
 import type {OriginalWorkspaceFileDeletionReport,OriginalWorkspaceUploadReport,WorkspaceCatalogFile,WorkspaceOverview,WorkspaceFileType,WorkspaceArchiveUploadReport,WorkspaceFileValidationReport} from '@testcenter-rewrite-app/domain';
 import type {ApiErrorLike} from './rewrite-app-api.service';
 
@@ -11,6 +13,12 @@ export type OriginalWorkspaceFilesTransport = <T>(method:string,path:string,body
 export type OriginalWorkspaceFile = WorkspaceCatalogFile & {name:string; isChecked:boolean};
 export type OriginalWorkspaceUpload = {name:string; type:string; read:()=>Promise<string>};
 export type OriginalWorkspaceUploadResult = {name:string; status:'queued'|'uploading'|'completed'|'error'; message:string;publicationProblem?:string;archiveEntries?:WorkspaceArchiveUploadReport['entries'];validationReport?:WorkspaceFileValidationReport};
+export type OriginalWorkspaceDependencyChoiceAction = {
+  choice:OriginalWorkspaceDependencyChoice;
+  isCurrent:()=>boolean;
+  reread:()=>Promise<OriginalWorkspaceDependencyChoice|null>;
+  save:(choice:OriginalWorkspaceDependencyChoice,selectedSourcePackageId:string)=>Promise<boolean>;
+};
 type NativeDeletionConflict = (error:ApiErrorLike,path:string,current:()=>boolean)=>void;
 type Owner = {epoch:number; token:string; tenantKey:string; workspaceKey:string;workspaceNumber?:string};
 const sameScope = (a:Owner,b:OriginalWorkspaceFilesScope):boolean =>
@@ -22,6 +30,8 @@ const problemText = (error:unknown,fallback:string):string => {
   const diagnostics=Array.isArray(values)?values.filter(row=>row && row.severity==='error' && typeof row.message==='string').map(row=>row.message as string):[];
   return diagnostics?.length ? diagnostics.join('\n') : typeof record.message==='string' ? record.message : fallback;
 };
+const isRejectedDependencyRoot = (file:OriginalWorkspaceFile):boolean =>
+  file.status==='rejected' && (file.fileType==='Booklet' || file.fileType==='SysCheck');
 const basename = (value:string):string => value.split(/[\\/]/).at(-1) ?? value;
 
 /** Native file administration owns its exact login/workspace across every
@@ -42,6 +52,8 @@ export class OriginalWorkspaceFilesController {
   private uploadAbort:AbortController|null=null;
   private destroyed=false;
   private sort={active:'name',direction:'asc'};
+  private choiceRead=0;
+  private choices:OriginalWorkspaceDependencyChoice[]=[];
   private grouped=new Map<WorkspaceFileType,{source:OriginalWorkspaceFile[];rows:OriginalWorkspaceFile[]}>();
   constructor(private readonly transport:OriginalWorkspaceFilesTransport,
     private readonly current:()=>OriginalWorkspaceFilesScope,private readonly changed:()=>void,
@@ -77,6 +89,61 @@ export class OriginalWorkspaceFilesController {
         role.tenantId===tenant.tenantId && (role.accessMode==='read_write' ||
           (nativeRole==='RW' && role.accessMode===undefined)))
     );
+  }
+  private canChooseDependency(owner:Owner):boolean {
+    return !!owner.workspaceNumber && this.owns(owner) && this.current().nativeRole==='RW' && this.canWrite;
+  }
+  private clearDependencyChoices():void {
+    this.choiceRead++;
+    this.choices=[];
+  }
+  private async readDependencyChoices(owner:Owner):Promise<OriginalWorkspaceDependencyChoice[]> {
+    if(!this.canChooseDependency(owner))return [];
+    const read=++this.choiceRead;
+    const path='/workspace/'+encodeURIComponent(owner.workspaceNumber!)+'/dependency-choices';
+    const result=await this.transport<OriginalWorkspaceDependencyChoicesResponse>('GET',path,undefined,owner.token);
+    if(!this.canChooseDependency(owner) || read!==this.choiceRead)return [];
+    this.choices=Array.isArray(result?.choices)?result.choices:[];
+    this.changed();
+    return this.choices;
+  }
+  dependencyChoicesFor(file:OriginalWorkspaceFile):OriginalWorkspaceDependencyChoice[] {
+    const owner=this.owner;
+    if(!owner || !this.canChooseDependency(owner) || this.busy || !isRejectedDependencyRoot(file))return [];
+    return this.choices.filter(choice=>choice.rootSourcePackageId===file.sourcePackageId && choice.rootFileName===file.fileName);
+  }
+  captureDependencyChoice(file:OriginalWorkspaceFile,choice:OriginalWorkspaceDependencyChoice):OriginalWorkspaceDependencyChoiceAction|null {
+    const owner=this.owner;
+    if(!owner || !this.files.includes(file) || !this.dependencyChoicesFor(file).includes(choice))return null;
+    const path='/workspace/'+encodeURIComponent(owner.workspaceNumber!)+'/dependency-choices';
+    const isCurrent=()=>this.canChooseDependency(owner);
+    const matchesChoice=(item:OriginalWorkspaceDependencyChoice)=>item.rootSourcePackageId===choice.rootSourcePackageId && item.rootFileName===choice.rootFileName &&
+      item.referencingFileName===choice.referencingFileName && item.dependencyReference===choice.dependencyReference;
+    const forgetChoice=()=>{
+      this.choiceRead++;
+      this.choices=this.choices.filter(item=>!matchesChoice(item));
+      this.changed();
+    };
+    return {
+      choice,isCurrent,
+      reread:async()=> {
+        const choices=await this.readDependencyChoices(owner);
+        return choices.find(matchesChoice)??null;
+      },
+      save:async(snapshot,selectedSourcePackageId)=> {
+        if(!isCurrent() || this.busy || !matchesChoice(snapshot) || !this.choices.includes(snapshot) ||
+            !snapshot.candidates.some(candidate=>candidate.sourcePackageId===selectedSourcePackageId && candidate.compatible))return false;
+        forgetChoice();
+        const body:ResolveOriginalWorkspaceDependencyChoiceRequest={
+          rootSourcePackageId:snapshot.rootSourcePackageId,importJobId:snapshot.importJobId,
+          revision:snapshot.revision,selectedSourcePackageId
+        };
+        await this.transport<ResolveOriginalWorkspaceDependencyChoiceResponse>('POST',path,body,owner.token);
+        if(!isCurrent())return false;
+        void this.refresh();
+        return true;
+      }
+    };
   }
   get selected():OriginalWorkspaceFile[] { return this.files.filter(file=>file.isChecked); }
   get loadingFiles():boolean { return this.busy && this.nativeUploadProgress===null; }
@@ -120,6 +187,7 @@ export class OriginalWorkspaceFilesController {
     });
   }
   private async load(owner:Owner):Promise<void> {
+    this.clearDependencyChoices();
     const [response,catalog]=await Promise.all([
       this.request<GetWorkspaceOverviewResponse>(owner,'GET',productionApiRoutes.workspace.getWorkspaceOverview),
       this.request<GetWorkspaceFileCatalogResponse>(owner,'GET',productionApiRoutes.workspace.getWorkspaceFileCatalog)
@@ -131,6 +199,7 @@ export class OriginalWorkspaceFilesController {
     this.dependencySizesCalculated=catalog.dependencySizesCalculated;
     this.files=catalog.items.map(file=>({...file,name:basename(file.fileName),isChecked:false}));
     this.selectedRowId='';this.order();
+    if(this.files.some(isRejectedDependencyRoot))void this.readDependencyChoices(owner).catch(()=>{});
   }
   async connect(loadFiles=true):Promise<void> {
     this.uploadAbort?.abort();
@@ -138,6 +207,7 @@ export class OriginalWorkspaceFilesController {
     const scope=this.current();this.epoch++;
     const owner={epoch:this.epoch,token:scope.token,tenantKey:scope.tenantKey,workspaceKey:scope.workspaceKey,workspaceNumber:scope.workspaceNumber};
     this.owner=loadFiles?owner:null;
+    this.clearDependencyChoices();
     this.grouped.clear();this.files=[];this.dependencySizesCalculated=false;this.overview=null;this.uploads=[];this.nativeUploadProgress=null;this.deletionReport=null;this.problem='';this.notice=null;this.selectedRowId='';
     this.busy=loadFiles && !!owner.token && !!owner.tenantKey && !!owner.workspaceKey;this.changed();
     if(!this.busy)return;
@@ -305,6 +375,7 @@ export class OriginalWorkspaceFilesController {
   }
   destroy():void {
     this.destroyed=true;this.epoch++;this.owner=null;
+    this.clearDependencyChoices();
     this.uploadAbort?.abort();this.uploadAbort=null;
     this.grouped.clear();this.files=[];this.dependencySizesCalculated=false;this.overview=null;this.uploads=[];this.nativeUploadProgress=null;this.deletionReport=null;this.selectedRowId='';this.busy=false;this.problem='';this.notice=null;
     this.changed();

@@ -113,6 +113,16 @@
                       </mat-card-content>
                     </mat-card>
                   </div>
+                  @let choices = controller.dependencyChoicesFor(file);
+                  @if (choices.length) {
+                    <div class="dependency-choice-actions">
+                      @for (choice of choices; track choice.revision) {
+                        <button mat-button data-cy="native-file-dependency-choice"
+                          [attr.aria-label]="'Dateizuordnung klären für '+file.name+' ('+choice.dependencyReference+')'"
+                          (click)="chooseDependency(file,choice,$event)">Dateizuordnung klären</button>
+                      }
+                    </div>
+                  }
                 </mat-cell>
               </ng-container>
               <ng-container matColumnDef="modificationTime">
