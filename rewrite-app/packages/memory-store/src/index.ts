@@ -64,7 +64,7 @@ import {
   prepareParticipantRunCommandApplication,
   matchesParticipantRunCommandScope,
   type ParticipantPresence,
-  prepareSourcePackageImportMutation,
+  isOriginalDependencyChoiceRelease, prepareSourcePackageImportMutation,
   sourcePackageImportActivityIds,
   type FirstSliceRepository,
   type ParticipantAccessCredential
@@ -637,6 +637,12 @@ export const createInMemoryFirstSliceRepository = (): FirstSliceRepository => {
       const { source, job } = mutation.attempt;
       const scoped = (value: { tenantId: string; workspaceId: string }) =>
         value.tenantId === source.tenantId && value.workspaceId === source.workspaceId;
+      const choice = mutation.kind === "complete" ? mutation.originalDependencyChoice : undefined;
+      if (choice) {
+        guardOriginalWorkspaceWriteCollections(state,state.adminSessionsByToken,{...source,authority:choice.authority});
+        if (![...state.contentReleases.values()].some(release =>
+          scoped(release) && isOriginalDependencyChoiceRelease(release,choice))) return false;
+      }
       const current = state.sourcePackages.get(source.sourcePackageId) ?? null;
       if (!current || !scoped(current) || !Array.from(state.workspacesByScope.values()).some(scoped)) {
         return false;

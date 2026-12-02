@@ -1,3 +1,4 @@
+export type * from './original-workspace-dependency-choice.js';
 export type {OriginalGroupResult} from './original-group-results.js';
 export {originalSessionPaths} from './original-session.js';
 export type {OriginalAccessSet, OriginalTestAccess, OriginalWorkChallenge, OriginalWorkSolution} from './original-session.js';

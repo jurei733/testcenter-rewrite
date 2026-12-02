@@ -1,9 +1,10 @@
 import {randomUUID} from 'node:crypto';
 import type {IncomingMessage} from 'node:http';
+import type {ResolveOriginalWorkspaceDependencyChoiceRequest} from '@testcenter-rewrite-app/contracts';
 import {FirstSliceError,originalReportFormat,originalReportQuery,decodeOriginalTestLogJson,encodeOriginalReportJson,formatOriginalTestAdministrationJson,findOriginalWorkspaceFile,projectOriginalWorkspaceFileDigests,readOriginalWorkspaceFileSelection,type FirstSliceServices} from '@testcenter-rewrite-app/application';
 import {deleteOriginalWorkspaceFiles,readOriginalWorkspaceFileDeletion,prepareOriginalSystemCheckReportSelection} from '@testcenter-rewrite-app/application';
 
-const route=/^\/workspace\/([^/]+)\/(files(?:-dependencies)?|results|responses(?:\/detailed)?|report\/([^/]+)|file(?:\/([^/]+)\/([^/]+))?|sys-check\/reports(?:\/overview)?)$/;
+const route=/^\/workspace\/([^/]+)\/(files(?:-dependencies)?|dependency-choices|results|responses(?:\/detailed)?|report\/([^/]+)|file(?:\/([^/]+)\/([^/]+))?|sys-check\/reports(?:\/overview)?)$/;
 const contextRoute=/^\/api\/v1\/tenants\/([^/]+)\/workspaces\/([^/]+)\/original-administration$/;
 export function isOriginalSystemCheckReportDeletion(method:string|undefined,pathname:string):boolean {
   return method==='DELETE'&&route.exec(pathname)?.[2]==='sys-check/reports';
@@ -90,8 +91,10 @@ export async function handleOriginalWorkspaceHttp(input:{request:IncomingMessage
   input.header('cache-control','private, no-store');
   const operation=match[2], download=!!match[4];
   const upload=operation==='file';
+  const dependencyChoices=operation==='dependency-choices';
+  const chooseDependency=dependencyChoices&&input.request.method==='POST';
   const deleteFiles=operation==='files'&&input.request.method==='DELETE';
-  const methods=operation==='files-dependencies'||upload?['POST']
+  const methods=dependencyChoices?['GET','POST']:operation==='files-dependencies'||upload?['POST']
     :download||operation==='results'||operation==='sys-check/reports/overview'||match[3]?['GET']:
       operation==='responses'||operation==='sys-check/reports'?['DELETE']:['GET','DELETE'];
   const readJson=async(decode:(payload:Uint8Array)=>unknown)=>{
@@ -104,7 +107,7 @@ export async function handleOriginalWorkspaceHttp(input:{request:IncomingMessage
     const token=input.request.headers.authtoken;
     if(typeof token!=='string'||!token)throw new FirstSliceError(401,'original_token_missing','Auth Header not sufficient: '+(token===''?'empty':'missing'));
     const administration=input.services.originalWorkspaceAdministration;
-    const access={token,workspacePathSegment:match[1]!,write:upload||input.request.method==='DELETE'};
+    const access={token,workspacePathSegment:match[1]!,write:upload||dependencyChoices||input.request.method==='DELETE'};
     const scope=await administration.resolve(access);
     const confirmCurrentScope=(current:typeof scope)=>{
       if(current.tenantId!==scope.tenantId||current.workspaceId!==scope.workspaceId){
@@ -112,7 +115,13 @@ export async function handleOriginalWorkspaceHttp(input:{request:IncomingMessage
       }
     };
     const confirmScope=async()=>confirmCurrentScope(await administration.resolve(access));
-    if(upload||deleteFiles){
+    if(dependencyChoices&&!chooseDependency){
+      const report=await input.services.contentIntake.getOriginalWorkspaceDependencyChoices(scope);
+      await confirmScope();
+      input.raw(200,JSON.stringify(report),'application/json; charset=UTF-8');
+      return true;
+    }
+    if(upload||deleteFiles||chooseDependency){
       const lock=await administration.acquireFileMutation({...scope,token});
       let status:number,report:unknown;
       try{
@@ -121,7 +130,24 @@ export async function handleOriginalWorkspaceHttp(input:{request:IncomingMessage
           confirmCurrentScope(writable);
           return {...writable,authority:{...writable.authority,fileMutationId:lock.id}};
         };
-        if(upload){
+        if(chooseDependency){
+          const parsed=await input.readBody(decodeJson).catch(error=>{
+            if(!(error instanceof SyntaxError))throw error;
+            throw new FirstSliceError(400,'original_workspace_dependency_choice_invalid','Invalid dependency choice.');
+          });
+          const choice=parsed as Partial<ResolveOriginalWorkspaceDependencyChoiceRequest>|null;
+          if(!choice||typeof choice.rootSourcePackageId!=='string'||typeof choice.importJobId!=='string'||
+             typeof choice.selectedSourcePackageId!=='string'||typeof choice.revision!=='string'||
+             [choice.rootSourcePackageId,choice.importJobId,choice.selectedSourcePackageId].some(id=>!id||id.length>128)||
+             !/^sha256:[a-f0-9]{64}$/.test(choice.revision)){
+            throw new FirstSliceError(400,'original_workspace_dependency_choice_invalid','Invalid dependency choice.');
+          }
+          report=await input.services.contentIntake.resolveOriginalWorkspaceDependencyChoice({
+            ...await writableScope(),rootSourcePackageId:choice.rootSourcePackageId,importJobId:choice.importJobId,
+            selectedSourcePackageId:choice.selectedSourcePackageId,revision:choice.revision
+          });
+          status=200;
+        }else if(upload){
           const contentType=input.request.headers['content-type']??'';
           if(!/^multipart\/form-data(?:;|$)/i.test(contentType)){
             const hasBody=input.request.headers['transfer-encoding']||Number(input.request.headers['content-length']??0)>0;
@@ -144,7 +170,7 @@ export async function handleOriginalWorkspaceHttp(input:{request:IncomingMessage
       }finally{
         await lock.release();
       }
-      input.raw(status,encodeOriginalReportJson(report),'application/json');
+      input.raw(status,chooseDependency?JSON.stringify(report):encodeOriginalReportJson(report),'application/json');
       return true;
     }
     if(download){
@@ -232,6 +258,10 @@ export async function handleOriginalWorkspaceHttp(input:{request:IncomingMessage
     if(!(error instanceof FirstSliceError))throw error;
     input.header('Test-Mode','NO');input.header('Error-ID','error-'+randomUUID());
     const text=error.statusCode>=500?'Internal error.':error.message;
+    if(dependencyChoices){
+      input.raw(error.statusCode,JSON.stringify({error:error.errorCode,message:text}),'application/json; charset=UTF-8');
+      return true;
+    }
     input.raw(error.statusCode,text.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#039;'),'text/html;charset=UTF-8');
   }
   return true;

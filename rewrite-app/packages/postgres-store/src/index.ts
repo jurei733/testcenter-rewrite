@@ -69,7 +69,7 @@ import {
   acknowledgeParticipantRunCommand,
   prepareParticipantRunCommandApplication,
   type ParticipantPresence,
-  prepareSourcePackageImportMutation,
+  isOriginalDependencyChoiceRelease, prepareSourcePackageImportMutation,
   sourcePackageImportActivityIds,
   sourcePackageImportActivityTypes,
   type FirstSliceRepository
@@ -3049,6 +3049,14 @@ const createRepositoryFromPool = (pool: Pool): FirstSliceRepository => {
       const { source, job } = mutation.attempt;
       return withWorkspaceMutationLock(source.tenantId, source.workspaceId, async client => {
         const sourceScope = [source.tenantId, source.workspaceId, source.sourcePackageId] as const;
+        const choice = mutation.kind === "complete" ? mutation.originalDependencyChoice : undefined;
+        if (choice) {
+          await guardOriginalWorkspaceWrite(client,{...source,authority:choice.authority});
+          const active = mapContentRelease((await client.query(`SELECT * FROM content_releases WHERE
+            tenant_id = $1 AND workspace_id = $2 AND content_release_id = $3 AND status = 'active'`,
+            [source.tenantId,source.workspaceId,choice.activeContentReleaseId])).rows[0]);
+          if (!active || !isOriginalDependencyChoiceRelease(active,choice)) return false;
+        }
         const current = mapSourcePackage((await client.query(`SELECT * FROM source_packages WHERE tenant_id = $1 AND workspace_id = $2 AND source_package_id = $3 FOR UPDATE`, [...sourceScope])).rows[0]);
         if (!current) return false;
         const jobs = (await client.query(`SELECT * FROM import_jobs WHERE tenant_id = $1 AND workspace_id = $2 AND source_package_id = $3`, [...sourceScope])).rows

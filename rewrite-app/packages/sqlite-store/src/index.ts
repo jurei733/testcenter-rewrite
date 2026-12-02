@@ -73,7 +73,7 @@ import {
   acknowledgeParticipantRunCommand,
   prepareParticipantRunCommandApplication,
   type ParticipantPresence,
-  prepareSourcePackageImportMutation,
+  isOriginalDependencyChoiceRelease, prepareSourcePackageImportMutation,
   sourcePackageImportActivityIds,
   sourcePackageImportActivityTypes,
   type FirstSliceRepository
@@ -3180,6 +3180,14 @@ export const createSqliteFirstSliceStorage = (
       try {
         const applied = (() => {
           const sourceScope = [source.tenantId, source.workspaceId, source.sourcePackageId] as const;
+          const choice = mutation.kind === "complete" ? mutation.originalDependencyChoice : undefined;
+          if (choice) {
+            guardOriginalWorkspaceWrite(database,{...source,authority:choice.authority});
+            const active = mapContentRelease(database.prepare(`SELECT * FROM content_releases WHERE
+              tenant_id = ? AND workspace_id = ? AND content_release_id = ? AND status = 'active'`)
+              .get(source.tenantId,source.workspaceId,choice.activeContentReleaseId) as Record<string,unknown> | undefined);
+            if (!active || !isOriginalDependencyChoiceRelease(active,choice)) return false;
+          }
           const current = mapSourcePackage(database.prepare(`SELECT * FROM source_packages WHERE tenant_id = ? AND workspace_id = ? AND source_package_id = ?`).get(...sourceScope) as Record<string, unknown> | undefined);
           if (!current) return false;
           const jobs = (database.prepare(`SELECT * FROM import_jobs WHERE tenant_id = ? AND workspace_id = ? AND source_package_id = ?`).all(...sourceScope) as Record<string, unknown>[])

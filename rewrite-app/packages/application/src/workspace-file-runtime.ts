@@ -37,14 +37,17 @@ export function createWorkspaceFileRuntime(deps: {
     message: `Workspace file '${fileName}' has unavailable runtime dependencies and is ignored.`,
     details: {sourcePackageId}
   });
-  const read = async (scope: Scope, requireArchive = false): Promise<Current> => {
-    const [sources, activityEvents] = await Promise.all([
+  const read = async (scope: Scope, requireArchive = false,
+    proposedFiles?: {sources: SourcePackage[]; activityEvents: WorkspaceActivityEvent[]}): Promise<Current> => {
+    const [sources, activityEvents] = proposedFiles
+      ? [proposedFiles.sources, proposedFiles.activityEvents]
+      : await Promise.all([
       repository.listSourcePackagesByWorkspace(scope.tenantId, scope.workspaceId),
       repository.listWorkspaceActivityEventsByWorkspace(scope.tenantId, scope.workspaceId)
     ]);
     const revision = createWorkspaceFilePublicationRevision({sourcePackages: sources, activityEvents});
     const key = JSON.stringify([scope.tenantId, scope.workspaceId]);
-    const cached = cache.get(key);
+    const cached = proposedFiles ? undefined : cache.get(key);
     if (cached?.revision === revision && (!requireArchive || cached.current.compilation?.sourcePackage.sourceDocument)) {
       cache.delete(key); cache.set(key, cached);
       return structuredClone(cached.current);
@@ -98,6 +101,7 @@ export function createWorkspaceFileRuntime(deps: {
         })}};
     }
     const current: Current = {revision, compilation, diagnostics};
+    if (proposedFiles) return current;
     // Never retain the temporary archive across runtime reads. It is needed
     // only once when the durable origin is created, and can be rebuilt then.
     const retained: Current = {...current, compilation: compilation ? {...compilation, sourcePackage: {...compilation.sourcePackage, sourceDocument: null}} : null};

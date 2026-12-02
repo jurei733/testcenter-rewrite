@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import type { ContentRelease, ImportJob, SourcePackage, WorkspaceActivityEvent } from "@testcenter-rewrite-app/domain";
-import { originalWorkspaceFileMutationLifetimeMs } from "./original-workspace-write.js";
+import { originalWorkspaceFileMutationLifetimeMs, type OriginalWorkspaceWriteAuthority } from "./original-workspace-write.js";
 
 // Persisted reservations from retry-only runtimes use this diagnostic code.
 export const sourcePackageImportReservationCode = "source_package_retry_in_progress";
@@ -15,6 +15,12 @@ export const sourcePackageImportActivityIds = (sourcePackageId: string, events: 
     : (event.eventType === "import_job_completed" || event.eventType === "import_job_failed") &&
       (event.details.sourcePackageId === sourcePackageId || event.details.rootSourcePackageId === sourcePackageId))
     .map(event => event.activityEventId).sort();
+
+export const isOriginalDependencyChoiceRelease = (release: ContentRelease,
+  expected: {activeContentReleaseId: string; activeContentReleaseActivatedAt: string | null}) =>
+  release.contentReleaseId === expected.activeContentReleaseId &&
+  release.activatedAt === expected.activeContentReleaseActivatedAt && release.status === "active" &&
+  release.runtimeSnapshot.workspaceFilePublication !== undefined;
 
 export type SourcePackageImportAttempt = {
   mode: "import" | "retry";
@@ -39,6 +45,12 @@ export type SourcePackageImportMutation = {
       importJob: ImportJob;
       contentRelease: ContentRelease | null;
       activityEvents: WorkspaceActivityEvent[];
+      originalDependencyChoice?: {
+        authority: OriginalWorkspaceWriteAuthority;
+        failedImportJobId: string;
+        activeContentReleaseId: string;
+        activeContentReleaseActivatedAt: string | null;
+      };
     }
 );
 
@@ -61,6 +73,7 @@ export const prepareSourcePackageImportMutation = (
   const scoped = (value: { tenantId: string; workspaceId: string }) =>
     value.tenantId === source.tenantId && value.workspaceId === source.workspaceId;
   const currentAttempt = jobs.find(candidate => candidate.importJobId === job.importJobId);
+  const dependencyChoice = mutation.kind === "complete" ? mutation.originalDependencyChoice : undefined;
   if (mutation.kind === "cancel") {
     return currentAttempt && isImportReservation(currentAttempt)
       ? { removeReservationIds: [job.importJobId] } : null;
@@ -96,7 +109,20 @@ export const prepareSourcePackageImportMutation = (
   const newDependency = dependencySnapshot && !reservedDependencySource;
   const assembled = activityEvents.find(event => event.eventType === "source_package_assembled");
   const importStatus = importJob.status === "completed" ? "accepted" : "rejected";
-  const rootUnchanged = dependencySnapshot && !isRetry;
+  const rootUnchanged = dependencySnapshot && !isRetry && !dependencyChoice;
+  if (dependencyChoice) {
+    const failed = jobs.find(candidate => candidate.importJobId === dependencyChoice.failedImportJobId);
+    if (isRetry || source.status !== "rejected" || mutation.requiresReservation ||
+        !dependencyChoice.authority.fileMutationId || !scoped(dependencyChoice.authority) ||
+        !failed || failed.status !== "failed" ||
+        !failed.diagnostics.some(diagnostic => diagnostic.code === "source_document_workspace_dependency_ambiguous" &&
+          diagnostic.details?.rootSourcePackageId === source.sourcePackageId) ||
+        !newDependency || !mutation.expectedDependencyRevision || contentRelease ||
+        importJob.status !== "completed" || assembled?.details.assemblyMode !== "workspace_dependencies" ||
+        imported?.details.previousImportJobId !== failed.importJobId ||
+        imported?.details.originalContentReleaseId !== dependencyChoice.activeContentReleaseId ||
+        !isDeepStrictEqual(updatedSource, {...source, status: "accepted"})) return null;
+  }
   if (!scoped(updatedSource) || !scoped(importJob) ||
       updatedSource.sourcePackageId !== source.sourcePackageId ||
       updatedSource.uploadedAt !== source.uploadedAt ||

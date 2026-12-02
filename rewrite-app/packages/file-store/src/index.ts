@@ -80,7 +80,7 @@ import {
   prepareParticipantRunCommandApplication,
   matchesParticipantRunCommandScope,
   type ParticipantPresence,
-  prepareSourcePackageImportMutation,
+  isOriginalDependencyChoiceRelease, prepareSourcePackageImportMutation,
   sourcePackageImportActivityIds,
   type FirstSliceRepository,
   type ParticipantAccessCredential
@@ -1451,6 +1451,12 @@ const createFileRepository = (
         const { source, job } = mutation.attempt;
         const scoped = (value: { tenantId: string; workspaceId: string }) =>
           value.tenantId === source.tenantId && value.workspaceId === source.workspaceId;
+        const choice = mutation.kind === "complete" ? mutation.originalDependencyChoice : undefined;
+        if (choice) {
+          guardOriginalWorkspaceWriteCollections(state,state.adminSessions,{...source,authority:choice.authority});
+          if (!Object.values(state.contentReleases).some(release =>
+            scoped(release) && isOriginalDependencyChoiceRelease(release,choice))) return false;
+        }
         const current = state.sourcePackages[source.sourcePackageId] ?? null;
         if (!current || !scoped(current) || !Object.values(state.workspacesByScope).some(scoped)) {
           return false;
