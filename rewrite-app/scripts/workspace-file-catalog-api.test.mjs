@@ -451,6 +451,80 @@ for(const kind of kinds)test(kind+': complete protected file catalog preserves b
         assert.deepEqual(await download('Unit',fileName,reader),otherBytes);
       });
     });
+    await t.test('a native Testtakers upload uses the saved choice for the repaired Booklet',async()=>{
+      const workspaceKey='owned-guided-choice';
+      await api('/api/v1/tenants/demo-tenant/workspaces',{workspaceKey,displayName:'Owned guided choice'},'POST',201);
+      const scoped='/api/v1/tenants/demo-tenant/workspaces/'+workspaceKey;
+      const writer=await user('owned-guided-writer','workspace_admin','read_write',workspaceKey);
+      const native=async(method,path,status,body)=>{
+        const headers={AuthToken:writer};
+        if(body!==undefined && !(body instanceof FormData))headers['Content-Type']='application/json';
+        const response=await fetch(base+path,{method,headers,
+          body:body===undefined||body instanceof FormData?body:JSON.stringify(body)});
+        const text=await response.text();
+        assert.equal(response.status,status,method+' '+path+' '+text);
+        return text;
+      };
+      const {workspaceId}=JSON.parse(await native('GET',scoped+'/original-administration',200));
+      const workspace='/workspace/'+workspaceId;
+      const upload=async(rows,status)=>{
+        const form=new FormData();
+        for(const [name,bytes] of rows)form.append('fileforvo[]',new Blob([bytes]),name);
+        return JSON.parse(await native('POST',workspace+'/file',status,form));
+      };
+      const booklet=id=>xml('Booklet',id,'<Units><Unit id="GUIDE.UNIT"/></Units>');
+      await upload([
+        ['chosen.html',player],
+        ['guide-unit.xml',xml('Unit','GUIDE.UNIT','<Definition player="catalog-player-1.2">Owned guide</Definition>')],
+        ['origin.xml',booklet('GUIDE.ORIGIN')]
+      ],201);
+      const releases=await api(scoped+'/content-releases');
+      const origin=releases.items.map(item=>item.contentRelease).find(release=>release.status==='active');
+      assert.ok(origin);
+      const {contentReleaseDetail}=await api(scoped+'/content-releases/'+origin.contentReleaseId);
+      assert.ok(contentReleaseDetail.contentRelease.runtimeSnapshot.workspaceFilePublication);
+      // The loose resolver sees the filename stem, while the Original catalog
+      // uses the declared Player ID. Keep both files through the roster import.
+      const alias=player.replace('"catalog-player"','"unrelated-player"').replace('"1.2.9"','"3.1.0"');
+      await upload([['catalog-player-1.2.html',alias]],201);
+      const repairedBooklet=booklet('GUIDE.REPAIRED');
+      const report=await upload([['repair.xml',repairedBooklet]],207);
+      assert.ok(report['repair.xml'].error.some(message=>message.includes('matches multiple uploaded files')));
+      const guide=workspace+'/dependency-choices';
+      const {choices}=JSON.parse(await native('GET',guide,200));
+      assert.equal(choices.length,1);
+      const {rootSourcePackageId,rootFileName,importJobId,revision,candidates}=choices[0];
+      assert.equal(rootFileName,'Booklet/repair.xml');
+      assert.deepEqual(candidates.map(({fileName,compatible})=>[fileName,compatible]).sort(),[
+        ['Resource/catalog-player-1.2.html',false],['Resource/chosen.html',true]
+      ]);
+      const draft={rootSourcePackageId,importJobId,revision};
+      const choice=fileName=>candidates.find(candidate=>candidate.fileName===fileName).sourcePackageId;
+      await native('POST',guide,409,{...draft,selectedSourcePackageId:choice('Resource/catalog-player-1.2.html')});
+      const repair=JSON.parse(await native('POST',guide,200,{...draft,selectedSourcePackageId:choice('Resource/chosen.html')}));
+      assert.equal(repair.rootSourcePackageId,rootSourcePackageId);
+      assert.equal(repair.contentReleaseId,origin.contentReleaseId);
+      assert.deepEqual(await api(scoped+'/content-releases'),releases);
+      assert.equal(await native('GET',workspace+'/file/Resource/catalog-player-1.2.html',200),alias);
+
+      const password='Owned-guide-password-9!';
+      await upload([['guide-people.xml','<Testtakers xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" '+
+        'xsi:noNamespaceSchemaLocation="https://w3id.org/iqb/spec/testcenter-testtaker-xml/18.0">'+
+        '<Metadata/><Group id="owned-guide" label="Owned guide">'+
+        `<Login name="guide-person" pw="${password}" mode="run-hot-return"><Booklet>GUIDE.REPAIRED</Booklet></Login></Group></Testtakers>`]],201);
+      const rosterActivity=await api(scoped+'/activity-events?eventType=participant_roster_imported');
+      assert.equal(rosterActivity.items.length,1);
+      const {importedCount,importJobId:rosterJobId,sourcePackageId:rosterPackageId}=rosterActivity.items[0].activityEvent.details;
+      assert.equal(importedCount,1);
+      const {importJobDetail}=await api(scoped+'/import-jobs/'+rosterJobId);
+      assert.equal(importJobDetail.importJob.status,'completed');
+      const assemblyEvents=await api(scoped+'/activity-events?eventType=source_package_assembled');
+      const rosterAssembly=assemblyEvents.items.map(item=>item.activityEvent).find(event=>event.subjectId===rosterPackageId);
+      assert.ok(rosterAssembly);
+      assert.deepEqual(rosterAssembly.details.sourcePackages.map(member=>member.fileName).sort(),[
+        'Booklet/repair.xml','Resource/chosen.html','Testtakers/guide-people.xml','Unit/guide-unit.xml'
+      ]);
+    });
     const replacement=await api(scope+'/source-packages/'+created[1].sourcePackageId+'/replacements',{
       fileName:'booklet.xml',mediaType:'application/xml',
       sourceDocument:xml('Booklet','BOOKLET','<Units><Unit id="UNIT"/></Units>','<Label>Geändert Ω</Label>')
