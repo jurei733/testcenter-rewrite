@@ -1,4 +1,5 @@
 import {handleOriginalAssetHttp,originalAssetRouteLabel} from './original-asset-http.js';
+import {MAX_PARTICIPANT_RESOURCE_BYTE_RANGES,originalFileRangeReply,selectOriginalFileRanges} from './original-file-byte-ranges.js';
 import {handleOriginalSystemCheckHttp,originalSystemCheckRouteLabel} from './original-system-check-http.js';
 import { parseSystemCheckMedia, systemCheckMediaPermissionsPolicy } from "./system-check-media.js";
 import { verifySystemCheckMediaIngress } from "./system-check-media-ingress.js";
@@ -1521,8 +1522,6 @@ type ResolvedByteRange = {
   start: number;
   end: number;
 };
-
-const MAX_PARTICIPANT_RESOURCE_BYTE_RANGES = 16;
 
 const resolveByteRanges = (
   rangeHeader: string,
@@ -5163,13 +5162,25 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
         raw: (status, text, contentType) => {response.writeHead(status, {...securityHeaders, "content-type": contentType}); endResponse(response,text);},
         // Only successfully capability-authorized native Resource bytes reach this
         // callback. Opaque Verona players fetch and frame them without cookies.
-        binary:(bytes,contentType)=>{
+        binary: (bytes, contentType) => {
           if (systemCheckMedia) {
             response.setHeader("content-security-policy", systemCheckMediaResourcePolicy);
             response.setHeader("cache-control", "private, no-store");
           }
-          response.writeHead(200,{...participantResourceSecurityHeaders,"access-control-allow-origin":"*","content-type":contentType,"content-length":String(bytes.byteLength)});
-          endResponse(response,Buffer.from(bytes));
+          // Protected Resource responses do not publish representation
+          // validators. A conditional Range therefore returns the full file.
+          const selection = request.headers.range !== undefined && request.headers["if-range"] === undefined
+            ? selectOriginalFileRanges(request.headers.range, bytes.byteLength, MAX_PARTICIPANT_RESOURCE_BYTE_RANGES)
+            : "ignore";
+          const reply = originalFileRangeReply(selection, bytes.byteLength, contentType, method === "HEAD",
+            () => Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength));
+          response.writeHead(reply.status, {
+            ...participantResourceSecurityHeaders,
+            "access-control-allow-origin": "*",
+            "access-control-expose-headers": "accept-ranges, content-range",
+            ...reply.headers
+          });
+          endResponse(response, reply.bytes);
         }
       })) return;
 
