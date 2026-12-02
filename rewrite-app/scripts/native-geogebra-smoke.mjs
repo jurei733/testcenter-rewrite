@@ -196,7 +196,7 @@ export async function runNativeGeoGebraSmoke({browser,base,out,fixture,mark,conf
       throw error;
     }
   };
-  const snapshot=(element,pointOnly=false)=>element.evaluate(onlyPoint=>{
+  const snapshot=(element,pointOnly=false)=>element.evaluate((_node,onlyPoint)=>{
     const api=window.owned_geometry,documentXml=new DOMParser().parseFromString(api.getXML('B'),'application/xml');
     const point=documentXml.querySelector('element[label="B"] > coords');
     const position={x:api.getXcoord('B'),y:api.getYcoord('B'),pointCoordinates:point?.outerHTML};
