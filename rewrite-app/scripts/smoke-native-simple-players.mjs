@@ -129,6 +129,7 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-simple-api-' + major,
             window.ownedSimpleStart.push({trusted: event.isTrusted, configPage: playerConfig?.startPage ?? null,
               legacyPage: playerState?.currentPage ?? null, partKeys: Object.keys(unitState?.dataParts ?? {}),
               allValueType: typeof unitState?.dataParts?.all});
+            if (event.isTrusted) document.documentElement.setAttribute('data-owned-simple-start-observed', '');
           });
           return;
         }
@@ -171,7 +172,7 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-simple-api-' + major,
       const frame = page.frameLocator('iframe.unitHost');
       const answerInput = frame.locator('input[name="' + input + '"]');
       const currentStart = async () => {
-        const starts = await frame.locator('body').evaluate(() => window.ownedSimpleStart);
+        const starts = await frame.locator('html[data-owned-simple-start-observed]').evaluate(() => window.ownedSimpleStart);
         assert.equal(starts.length, 1);
         assert.equal(starts[0].trusted, true);
         return starts[0];
