@@ -190,7 +190,11 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-simple-api-' + major,
             request.postDataJSON().newState.some(entry => entry.key === 'CURRENT_PAGE_NR' && entry.content === '2');
         });
         void paged.catch(() => {});
-        await frame.locator('#next-page').press('Enter');
+        // Verona 5 delegates separate-mode page navigation to the host toolbar.
+        const forward = major === '5' ? page.locator('button[data-cy="page-navigation-forward"]:enabled') :
+          frame.locator('button#next-page:enabled');
+        await forward.waitFor({state: 'visible'});
+        await forward.press('Enter');
         await frame.getByText(pageTwoLegend, {exact: true}).waitFor();
         assert.equal((await paged).status(), 200);
       };
