@@ -56,7 +56,11 @@ for(const kind of kinds)test(kind+': selected Original Systemcheck exports retai
     occurredAt:report.createdAt,summary:'Owned report fixture',details:{report}});
    if(own)reports.push(report);
   }
-  const snapshot=await repository.listWorkspaceActivityEventsByWorkspace(tenant.tenantId,workspace.workspaceId);
+  // The repository does not guarantee row order. Compare complete events by ID.
+  const activitySnapshot=async (workspaceId=workspace.workspaceId)=>(
+   await repository.listWorkspaceActivityEventsByWorkspace(tenant.tenantId,workspaceId)
+  ).toSorted((left,right)=>left.activityEventId.localeCompare(right.activityEventId));
+  const snapshot=await activitySnapshot();
   const selected=()=>services().workspaceAdminRead;
   const json=async query=>JSON.parse(await selected().exportSystemCheckReportsJson({...scope,...query}));
   const selectedTitles=reports.filter(row=>row.checkId!=='CHECK.C').reverse().map(row=>row.title);
@@ -126,10 +130,10 @@ for(const kind of kinds)test(kind+': selected Original Systemcheck exports retai
     await assert.rejects(selected().exportSystemCheckReportsJson({...scope,checkIds}),error=>error.errorCode==='system_check_report_check_ids_invalid');
   });
   await t.test('selection and export leave stored report bytes intact across a persistent reopen',async()=>{
-   assert.deepEqual(await repository.listWorkspaceActivityEventsByWorkspace(tenant.tenantId,workspace.workspaceId),snapshot);
+   assert.deepEqual(await activitySnapshot(),snapshot);
    if(kind!=='memory'){await storage.shutdown();storage=null;await open();}
    assert.deepEqual(await json({checkIds:['CHECK.A','CHECK.B']}),completeSelection);
-   assert.deepEqual(await repository.listWorkspaceActivityEventsByWorkspace(tenant.tenantId,workspace.workspaceId),snapshot);
+   assert.deepEqual(await activitySnapshot(),snapshot);
   });
   await t.test('native deletion protects dormant grants and foreign events, and concurrent requests count each removed report once',async()=>{
    const service=services();
@@ -150,9 +154,9 @@ for(const kind of kinds)test(kind+': selected Original Systemcheck exports retai
    await assert.rejects(repository.deleteOriginalSystemCheckReportEvents({
     authority:revoked,activityEventIds:[ownedReport.activityEventId]
    }),error=>error.statusCode===403);
-   assert.deepEqual(await repository.listWorkspaceActivityEventsByWorkspace(tenantId,workspaceId),snapshot);
+   assert.deepEqual(await activitySnapshot(),snapshot);
    const authority=await authorize();
-   const foreignEvents=await repository.listWorkspaceActivityEventsByWorkspace(tenantId,foreign.workspaceId);
+   const foreignEvents=await activitySnapshot(foreign.workspaceId);
    const foreignReport=foreignEvents.find(row=>row.eventType==='system_check_report_saved');
    const ownMetadata=snapshot.find(row=>row.eventType!=='system_check_report_saved');
    assert.ok(foreignReport&&ownMetadata);
@@ -162,7 +166,7 @@ for(const kind of kinds)test(kind+': selected Original Systemcheck exports retai
    const remove=()=>service.workspaceResults.deleteOriginalSystemCheckReports({...scope,authority,checkIds:['CHECK.A']});
    const results=await Promise.all([remove(),remove()]);
    assert.deepEqual(results.flatMap(row=>row.deleted),Array(501).fill('CHECK.A'));
-   assert.deepEqual(await repository.listWorkspaceActivityEventsByWorkspace(tenantId,foreign.workspaceId),foreignEvents);
+   assert.deepEqual(await activitySnapshot(foreign.workspaceId),foreignEvents);
    assert.deepEqual((await json({})).map(report=>report.checkId),['CHECK.C','CHECK.B','CHECK.B','CHECK.B']);
   });
  }finally{

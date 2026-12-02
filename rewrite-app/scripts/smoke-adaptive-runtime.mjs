@@ -345,6 +345,7 @@ try {
   const readState = id => {
     const database = new DatabaseSync(sqliteFile, { readOnly: true });
     try {
+      database.exec("PRAGMA busy_timeout=1000");
       const row = database.prepare(
         'SELECT t.original_test_state_json AS state, t.test_run_id AS runId, ' +
         "json_extract(t.original_result_state_json, '$.nativeTestletTimers') AS timers " +
