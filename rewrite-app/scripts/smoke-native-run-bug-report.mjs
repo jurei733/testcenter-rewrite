@@ -82,6 +82,52 @@ async function checkAdminLauncherDownload(browser, origin) {
   }
 }
 
+async function checkPublicLauncherNavigation(browser, origin) {
+  const context = await browser.newContext({viewport: {width: 390, height: 844}});
+  try {
+    const page = await context.newPage();
+    const submitPath = productionApiRoutes.system.submitBugReport;
+    const submissions = [];
+    page.on('request', request => {
+      if (request.method() === 'POST' && new URL(request.url()).pathname === submitPath) submissions.push(request);
+    });
+    const secret = 'SYNTHETIC_PUBLIC_LAUNCHER_TOKEN_F11';
+    const firstError = 'Synthetic public launcher error token=' + secret;
+    const login = page.getByRole('textbox', {name: 'Anmeldename', exact: true});
+    const privacy = url => url.pathname === '/app/native-info/privacy';
+    await page.goto(origin + '/app/native-start/login?token=' + secret);
+    await login.waitFor();
+    const notice = page.getByRole('link', {name: 'Datenschutz', exact: true});
+    await notice.click();
+    await page.waitForURL(privacy);
+    await page.goBack();
+    await login.waitFor();
+    await page.evaluate(message => setTimeout(() => { throw Error(message); }, 0), firstError);
+
+    const dialog = page.getByRole('dialog', {name: 'Ein unerwarteter Fehler ist aufgetreten.'});
+    const preview = dialog.locator('pre');
+    await preview.waitFor();
+    const report = await preview.textContent();
+    assert.match(report, /Synthetic public launcher error token=\[REDACTED\]/);
+    assert.match(report, /^Build: main-[A-Z0-9]{8}$/m);
+    assert.ok(!report.includes(secret));
+    await page.waitForFunction(() => document.activeElement?.id === 'bugReportCloseButton');
+
+    await page.goForward();
+    await page.waitForURL(privacy);
+    await dialog.waitFor({state: 'detached'});
+    const secondError = 'Synthetic error on the privacy notice';
+    await page.evaluate(message => setTimeout(() => { throw Error(message); }, 0), secondError);
+    await preview.waitFor();
+    const nextReport = await preview.textContent();
+    assert.match(nextReport, /Synthetic error on the privacy notice/);
+    assert.doesNotMatch(nextReport, /Synthetic public launcher error/);
+    assert.deepEqual(submissions, []);
+  } finally {
+    await context.close();
+  }
+}
+
 async function checkReplacementConfirmation(browser) {
   const repository = 'synthetic-owner/f11-smoke';
   const token = 'synthetic-f11-loopback';
@@ -389,6 +435,13 @@ try {
   };
   await openReport(firstError);
   await preview.filter({hasText: 'marker-8'}).waitFor();
+  const outsideRun = 'Synthetic unowned window error during a native run';
+  const observedGlobalError = page.waitForEvent('console', event => event.type() === 'error' && event.text().includes(outsideRun));
+  await page.evaluate(message => setTimeout(() => { throw Error(message); }, 0), outsideRun);
+  await observedGlobalError;
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.equal(await page.getByRole('dialog').count(), 1);
+  assert.equal(await preview.evaluate(pre => document.activeElement === pre), true);
   assert.match(await dialog.locator('mat-expansion-panel h3 + p').first().textContent(), /marker-1$/);
   const report = await preview.textContent();
   assert.match(report, /^Error ID: [a-f0-9-]{36}$/m);
@@ -471,12 +524,14 @@ try {
   assert.deepEqual(submissions, []);
   await context.close();
   await checkAdminLauncherDownload(browser, origin);
+  await checkPublicLauncherNavigation(browser, origin);
   await checkReplacementConfirmation(browser);
   console.log(JSON.stringify({
     browser: browser.version(), browserChannel: channel || 'chromium', storage: 'sqlite',
     checks: ['native-player-error', 'keyboard-inspection', 'path-and-credential-redaction',
       'five-previous-errors', 'clipboard-and-download-match-preview', 'reload', 'same-actor-run-change',
-      'active-logout-and-new-actor', 'no-submission', 'admin-launcher-redacted-download', 'replacement-confirmation']
+      'active-logout-and-new-actor', 'no-submission', 'admin-launcher-redacted-download',
+      'public-launcher-navigation', 'native-run-dialog-ownership', 'replacement-confirmation']
   }));
 } finally {
   await browser?.close();

@@ -6,8 +6,6 @@ import { firstValueFrom } from "rxjs";
 import { OriginalRequiredPasswordFlowComponent } from "./original-required-password-flow.component";
 import { ApplicationSettingsService } from "./application-settings.service";
 import { AppShellFacade } from "./app-shell.facade";
-import { BugReportDialogComponent } from "./bug-report-dialog.component";
-import { BugReportService } from "./bug-report.service";
 import { ConfirmationDialogComponent } from "./confirmation-dialog.component";
 import { ConfirmationDialogService } from "./confirmation-dialog.service";
 import { InterfaceModeService } from "./interface-mode.service";
@@ -22,7 +20,7 @@ import { isExplicitOriginalAdminLogin, originalResultsHashDestination, rememberO
 @Component({
   selector: "app-canonical-shell",
   standalone: true,
-  imports: [RouterOutlet, OriginalRequiredPasswordFlowComponent, BugReportDialogComponent, ConfirmationDialogComponent,
+  imports: [RouterOutlet, OriginalRequiredPasswordFlowComponent, ConfirmationDialogComponent,
     OriginalFooterComponent, OriginalApplicationLogoComponent, OriginalWorkspaceOperatorHeaderComponent],
   providers: [OriginalWorkspaceOperatorHeaderState],
   templateUrl: "./app.component.html",
@@ -37,7 +35,6 @@ export class AppComponent implements OnInit, OnDestroy {
   readonly adminSessionOwnerGeneration = inject(RewriteAppUiStateService).adminSessionOwnerGeneration;
   readonly originalWorkspaceHeader = inject(OriginalWorkspaceOperatorHeaderState);
   readonly applicationSettings = inject(ApplicationSettingsService);
-  readonly bugReports = inject(BugReportService);
   readonly confirmation = inject(ConfirmationDialogService);
   readonly isOffline = signal(!navigator.onLine);
   // Retain the model consumed by the unmounted compatibility password component.

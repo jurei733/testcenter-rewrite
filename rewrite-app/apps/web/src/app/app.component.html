@@ -6,9 +6,6 @@
   @defer (when confirmation.dialog() !== null) {
     <app-confirmation-dialog />
   }
-  @defer (when bugReports.isOpen()) {
-    <app-bug-report-dialog />
-  }
   @if (applicationSettings.activeWarningText(); as warningText) {
     <section id="globalApplicationWarning" class="application-warning-banner" role="alert" aria-live="assertive">
       <strong>Hinweis</strong>

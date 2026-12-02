@@ -1,6 +1,7 @@
 import {
   BUG_REPORT_MAX_REPORT_LENGTH, buildBugReportText, redactBugReportText
 } from '@testcenter-rewrite-app/contracts';
+import {frontendBuildReference} from '../frontend-build-reference';
 import type { AppError } from './app.interfaces';
 
 const paths = /(?:https?:\/\/|file:\/\/|(?<![\w<])(?:[a-z]:[\\/]|\/))[^\s<>"'()]+/gi;
@@ -31,8 +32,6 @@ export function buildNativeRunBugReport(
   error: Pick<AppError, 'label' | 'description' | 'stack'>,
   errorId: string, receivedAt: number, url: string, previousErrors: string[]
 ): string {
-  const entry = document.querySelector('script[type="module"][src^="main-"]')?.getAttribute('src');
-  const buildRef = /^(main-[A-Z0-9]{8})\.js$/.exec(entry ?? '')?.[1];
   return buildBugReportText({
     errorId,
     label: error.label,
@@ -40,7 +39,7 @@ export function buildNativeRunBugReport(
     timestamp: new Date(receivedAt).toISOString(),
     url,
     userAgent: navigator.userAgent.slice(0, 512),
-    buildRef,
+    buildRef: frontendBuildReference(),
     stack: error.stack,
     previousErrors
   });

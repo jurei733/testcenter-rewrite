@@ -9,6 +9,7 @@ import {
 
 import { RewriteAppApiService } from "./rewrite-app-api.service";
 import { copyBugReportText, downloadBugReportText } from "./bug-report-file";
+import { frontendBuildReference } from "./frontend-build-reference";
 
 type BugReportStatus =
   | { kind: "idle"; message: "" }
@@ -66,6 +67,12 @@ export class BugReportService {
 
   close(): void {
     this.isOpen.set(false);
+  }
+
+  clearForNavigation(): void {
+    this.close();
+    this.reportText.set("");
+    this.previousErrors.length = 0;
   }
 
   async copy(): Promise<void> {
@@ -148,7 +155,7 @@ export class BugReportService {
         timestamp: new Date().toISOString(),
         url: globalThis.location?.href ?? "unknown",
         userAgent: globalThis.navigator?.userAgent ?? "unknown",
-        buildRef: input.buildRef,
+        buildRef: input.buildRef ?? frontendBuildReference(),
         stack: input.stack,
         previousErrors: this.previousErrors
       })
