@@ -122,6 +122,11 @@ test('only the current verified Simple Player receives its authored page when re
   host.handleStateChangedNotification({sessionId: 'other', playerState: {currentPage: '3'}}, simple);
   assert.equal(simplePlayerPages.has(unit), false);
   assert.equal(simplePlayerPages.has(other), false);
+  host.tcs.AddToUnitStateBuffer = () => { throw new Error('page capture failed'); };
+  assert.throws(() => host.handleStateChangedNotification({sessionId: 'owned', playerState: {currentPage: '3'}}, simple),
+    /page capture failed/);
+  assert.equal(simplePlayerPages.has(unit), false);
+  host.tcs.AddToUnitStateBuffer = () => {};
   host.handleStateChangedNotification({sessionId: 'owned', playerState: {currentPage: '3'}}, simple);
   assert.equal(startPage({CURRENT_PAGE_NR: '2', CURRENT_PAGE_ID: '0'}), '3');
   assert.equal(startPage({CURRENT_PAGE_NR: '2', CURRENT_PAGE_ID: '0'}, stale), '0');
@@ -166,7 +171,8 @@ test('only the exact Simple 1.0.1 release restores native stored answers and the
   const published = brotliDecompressSync(Buffer.from(readFileSync(filename, 'utf8'), 'base64')).toString('utf8');
   const {html: prepared, restoresAuthoredPageIds} = await prepareNativePlayerDocument(published);
   assert.equal(restoresAuthoredPageIds, true);
-  assert.equal(await prepareNativePlayerHtml(published), prepared);
+  const legacy = await prepareNativePlayerHtml(published);
+  assert.ok(legacy.includes('Pages.goto(playerState.currentPage || 1);'));
   assert.notEqual(prepared, published);
   const marker = 'selectDataPartFromUnitState = ';
   const start = prepared.indexOf(marker) + marker.length;
@@ -191,12 +197,28 @@ test('only the exact Simple 1.0.1 release restores native stored answers and the
   assert.deepEqual(await prepareNativePlayerDocument(nonPinned), {html: nonPinned, restoresAuthoredPageIds: false});
 });
 
-test('the official Simple 4 and 5 bytes opt the native lease into authored page IDs', async () => {
-  const {prepareNativePlayerDocument} = load('native-player-html.ts');
-  for (const version of ['4.0.0', '5.2.0']) {
+test('only the exact native Simple releases fall back when a saved authored page is missing', async () => {
+  const {prepareNativePlayerDocument, prepareNativePlayerHtml} = load('native-player-html.ts');
+  for (const version of ['1.0.1', '4.0.0', '5.2.0']) {
     const filename = resolve(app, 'test-fixtures/original-testcenter/players/verona-simple-player-' + version + '.html.br.base64');
     const html = brotliDecompressSync(Buffer.from(readFileSync(filename, 'utf8'), 'base64')).toString('utf8');
-    assert.deepEqual(await prepareNativePlayerDocument(html), {html, restoresAuthoredPageIds: true});
+    const prepared = await prepareNativePlayerDocument(html);
+    assert.equal(prepared.restoresAuthoredPageIds, true);
+    const start = prepared.html.indexOf('const restoredPage = Number(');
+    const goto = 'Pages.goto(pageExists ? restoredPage : 1);';
+    const end = prepared.html.indexOf(goto, start);
+    assert.ok(start >= 0 && end > start, version);
+    const restore = new Function('Pages', 'document', 'playerState', 'playerConfig', prepared.html.slice(start, end + goto.length));
+    const pages = [];
+    const document = {querySelector: selector => ['fieldset:nth-of-type(1)', 'fieldset:nth-of-type(2)'].includes(selector)};
+    const player = {pageCount: 3, goto: page => pages.push(page)};
+    for (const savedPage of ['2', '3', '4', '0', undefined]) {
+      restore(player, document, {currentPage: savedPage}, {startPage: savedPage});
+    }
+    assert.deepEqual(pages, [2, 1, 1, 1, 1], version);
+    if (version !== '1.0.1') {
+      assert.equal(await prepareNativePlayerHtml(html), html);
+    }
     const altered = html + '<!-- local edition -->';
     assert.deepEqual(await prepareNativePlayerDocument(altered), {html: altered, restoresAuthoredPageIds: false});
   }

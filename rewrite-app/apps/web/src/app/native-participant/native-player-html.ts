@@ -4,6 +4,7 @@ const eva100ReadyVersion = 'apiVersion:this.playerMetadata.get("version")';
 const eva100Sha256 = '609f2d1fda73e85b78b950d637e7d82239637627e159d169dc3793147efd8387';
 const simple101LegacyAll = 'const all = dataParts.all || {};';
 const simple101LegacyPage = 'this._setPlayerState(data["playerState"] || {});';
+const simple101StartPage = 'Pages.goto(playerState.currentPage || 1);';
 const simple101Sha256 = '08b1c6baca5e2f6e03964fc31253d4ad61028b34e09cd50310b1f449dc748526';
 const simpleStartPage = 'Pages.goto(playerConfig.startPage || 1);';
 const simple400Sha256 = '3d7023bc70bbaf1996480ba24feecb0fe5394dcf58a325da6b9c3e07cac35f6b';
@@ -12,10 +13,14 @@ const simple520Sha256 = '23177baf0020355e04c52841b61e872c62aed7c536dfa93155783d3
 export type PreparedNativePlayerDocument = {html: string; restoresAuthoredPageIds: boolean};
 
 export async function prepareNativePlayerHtml(html: string): Promise<string> {
-  return (await prepareNativePlayerDocument(html)).html;
+  return (await preparePlayerDocument(html, false)).html;
 }
 
-export async function prepareNativePlayerDocument(html: string): Promise<PreparedNativePlayerDocument> {
+export function prepareNativePlayerDocument(html: string): Promise<PreparedNativePlayerDocument> {
+  return preparePlayerDocument(html, true);
+}
+
+async function preparePlayerDocument(html: string, boundRestoredPage: boolean): Promise<PreparedNativePlayerDocument> {
   const ordinary = {html, restoresAuthoredPageIds: false};
   const knownCode = html.includes(lottie122DownloadBase) || html.includes(eva100ReadyVersion) ||
     html.includes(simple101LegacyPage) || html.includes(simpleStartPage);
@@ -44,7 +49,26 @@ export async function prepareNativePlayerDocument(html: string): Promise<Prepare
       '}'
     ].join('\n            ')).replace(simple101LegacyPage,
       'this._setPlayerState(data["playerState"] || { currentPage: data.playerConfig && data.playerConfig.startPage });');
-    return {html: restored, restoresAuthoredPageIds: true};
+    return {
+      html: boundRestoredPage ? withSimplePageBounds(restored, simple101StartPage, 'playerState.currentPage') : restored,
+      restoresAuthoredPageIds: true
+    };
   }
-  return {html, restoresAuthoredPageIds: sha256 === simple400Sha256 || sha256 === simple520Sha256};
+  if (sha256 === simple400Sha256 || sha256 === simple520Sha256) {
+    return {
+      html: boundRestoredPage ? withSimplePageBounds(html, simpleStartPage, 'playerConfig.startPage') : html,
+      restoresAuthoredPageIds: true
+    };
+  }
+  return ordinary;
+}
+
+function withSimplePageBounds(html: string, startCall: string, savedPage: string): string {
+  // These releases have loaded the Unit and enumerated its fieldsets before restoring.
+  return html.replace(startCall, [
+    'const restoredPage = Number(' + savedPage + ');',
+    'const pageExists = Number.isSafeInteger(restoredPage) && restoredPage > 0 && restoredPage <= Pages.pageCount &&',
+    '  document.querySelector("fieldset:nth-of-type(" + restoredPage + ")");',
+    'Pages.goto(pageExists ? restoredPage : 1);'
+  ].join('\n      '));
 }

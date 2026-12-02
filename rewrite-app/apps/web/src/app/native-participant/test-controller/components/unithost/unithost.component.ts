@@ -213,10 +213,6 @@ export class UnithostComponent implements OnInit, OnDestroy {
     if (playerState) {
       if (unit.sequenceId === this.tcs.currentUnit?.sequenceId) {
         this.pageService.updateValidPages(playerState.validPages || [], playerState.currentPage);
-        if (unit === this.tcs.currentUnit && lease === this.playerLease && lease.restoresAuthoredPageIds) {
-          const page = this.simplePageId(playerState.currentPage);
-          if (page) this.tcs.simplePlayerPages.set(unit, page);
-        }
       }
 
       if (playerState.sharedParameters) {
@@ -228,6 +224,11 @@ export class UnithostComponent implements OnInit, OnDestroy {
         { key: 'CURRENT_PAGE_ID', timeStamp: Date.now(), content: String(this.pageService.currentPageIndex) },
         { key: 'PAGE_COUNT', timeStamp: Date.now(), content: this.pageService.pages.length.toString() }
       ]);
+
+      if (unit === this.tcs.currentUnit && lease === this.playerLease && lease.restoresAuthoredPageIds) {
+        const page = this.simplePageId(playerState.currentPage);
+        if (page) this.tcs.simplePlayerPages.set(unit, page);
+      }
     }
 
     if (msg.unitState) {
