@@ -1,6 +1,7 @@
 @if (!navContext.readonly) {
   <button matIconButton class="nav-button previous-button"
      matTooltip="Zurück"
+     matTooltipClass="original-navigation-tooltip"
      [disabled]="disabled || !navContext.isBackwardAllowed"
      [attr.data-cy]="dataCy + '-backward'"
      (click)="back.emit()">
@@ -27,6 +28,7 @@
 @if (!navContext.readonly) {
   <button matIconButton class="nav-button next-button"
      matTooltip="Weiter"
+     matTooltipClass="original-navigation-tooltip"
      [disabled]="disabled || !navContext.isForwardAllowed"
      [attr.data-cy]="dataCy + '-forward'"
      (click)="forward.emit()">

@@ -22,12 +22,12 @@ import { OriginalSystemCheckReportComponent } from "./original-system-check-repo
       <div class="header" [attr.inert]="confirmationOpen ? '' : null">
         <h2>Systemcheck: {{ view.systemCheck?.displayLabel ?? view.native?.label() }}</h2>
         <button id="syscheck-previous-step" matFab matTooltip="Zurück"
-          matTooltipClass="original-system-check-navigation-tooltip" aria-label="Zurück"
+          matTooltipClass="original-navigation-tooltip" aria-label="Zurück"
           [disabled]="!view.systemCheck || view.stepIndex === 0 || (view.busy && !confirmationOpen) || view.networkBusy" (click)="view.previousStep()">
           <mat-icon svgIcon="keyboard_arrow_left" />
         </button>
         <button id="syscheck-next-step" matFab matTooltip="Weiter"
-          matTooltipClass="original-system-check-navigation-tooltip" aria-label="Weiter"
+          matTooltipClass="original-navigation-tooltip" aria-label="Weiter"
           [disabled]="!view.systemCheck || view.nextButtonDisabled || view.networkBusy" (click)="view.nextStep(unit?.player)">
           <mat-icon svgIcon="keyboard_arrow_right" />
         </button>
