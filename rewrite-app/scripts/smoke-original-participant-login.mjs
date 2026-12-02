@@ -232,6 +232,8 @@ async function visualLogin(browser, fixture, theme, screen, width, height) {
     await nameProbe(page, actor, 400);
     const secret = passwordField(page);
     await secret.waitFor();
+    // Chrome can paint the field before it applies the document's autofocus.
+    await page.waitForFunction(() => document.activeElement?.matches('input[name="password"]'));
     assert.equal(await secret.evaluate(input => input === document.activeElement), true);
     await secret.fill('Owned rejected password');
     await secret.evaluate(input => input.dispatchEvent(new KeyboardEvent('keyup', { key: 'A', modifierCapsLock: true, bubbles: true })));
