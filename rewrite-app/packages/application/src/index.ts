@@ -11646,13 +11646,13 @@ const validateTestcenterXmlSourceDocument = (
     ];
   }
 
-  let parserError: { message: string; level?: string } | undefined;
+  let parserError: { message: string; level?: string; lineNumber?: number } | undefined;
   let document: XmlDocument | null = null;
   try {
     document = new DOMParser({
-      onError(level, message) {
+      onError(level, message, handler: { locator?: { lineNumber?: number } } | undefined) {
         if (!isXmlReplacementCharacterWarning(level, message)) {
-          parserError ??= { level, message };
+          parserError ??= { level, message, lineNumber: handler?.locator?.lineNumber };
         }
       }
     }).parseFromString(sourceDocument, "application/xml");
@@ -11662,15 +11662,20 @@ const validateTestcenterXmlSourceDocument = (
 
   if (parserError || !document?.documentElement) {
     let detail: string | undefined;
+    let location = "";
     if (parserError && context.includeSyntaxDetails) {
       detail = parserError.message.replace(/\s+/g, " ").trim().slice(0, 240);
+      const { lineNumber } = parserError;
+      if (lineNumber !== undefined && Number.isSafeInteger(lineNumber) && lineNumber > 0) {
+        location = ` near line ${lineNumber}`;
+      }
     } else if (parserError && context.profile === "legacy-compatibility") {
       detail = parserError.level ? `${parserError.level}: ${parserError.message}` : parserError.message;
     }
     return [
       createImportDiagnostic(
         "source_document_xml_malformed",
-        `Source package '${sourceFileName}' contained malformed XML${detail ? `: ${detail}` : "."}`
+        `Source package '${sourceFileName}' contained malformed XML${location}${detail ? `: ${detail}` : "."}`
       )
     ];
   }

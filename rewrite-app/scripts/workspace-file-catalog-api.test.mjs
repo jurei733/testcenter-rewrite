@@ -320,12 +320,12 @@ for(const kind of kinds)test(kind+': complete protected file catalog preserves b
         Buffer.from('<Unit><Metadata><Id>BROKEN'),Buffer.from([0xff]),Buffer.from('</Id></Unit>')
       ]);
       const malformed=await send([
-        ['malformed.xml','<Unit><Metadata><Id>BROKEN</Id></Unit>'],
+        ['malformed.xml','<?xml version="1.0"?>\n<Unit>\n  <Metadata>\n</Unit>'],
         ['recoverable.xml','<Unit><Metadata><Id>BROKEN</Id></Metadata><Definition type=legacy/><BaseVariables><Variable type="attachment"/></BaseVariables></Unit>'],
         ['invalid-bytes.xml',malformedWithInvalidByte]
       ],207);
       assert.deepEqual(Object.keys(malformed),['malformed.xml','recoverable.xml','invalid-bytes.xml']);
-      for(const [name,reason] of [['malformed.xml',/Opening and ending tag mismatch: "Metadata" != "Unit"/],
+      for(const [name,reason] of [['malformed.xml',/malformed XML near line 3: Opening and ending tag mismatch: "Metadata" != "Unit"/],
         ['recoverable.xml',/attribute "legacy" missed quot/]]){
         assert.deepEqual(Object.keys(malformed[name]),['error']);
         assert.equal(malformed[name].error.length,1);
@@ -335,7 +335,7 @@ for(const kind of kinds)test(kind+': complete protected file catalog preserves b
       const encodingAndSyntax=malformed['invalid-bytes.xml'].error;
       assert.equal(encodingAndSyntax.length,2);
       assert.match(encodingAndSyntax[0],/invalid byte sequence for XML encoding 'UTF-8'/);
-      assert.match(encodingAndSyntax[1],/Opening and ending tag mismatch: "Metadata" != "Unit"/);
+      assert.match(encodingAndSyntax[1],/malformed XML near line 1: Opening and ending tag mismatch: "Metadata" != "Unit"/);
       assert.deepEqual(await api(scoped+'/files'),beforeMalformed);
       const mixed=await send([
         ['booklet.xml',fixtures[1][1]],['unit.xml',unit],['custom-player.html',player],...good,
