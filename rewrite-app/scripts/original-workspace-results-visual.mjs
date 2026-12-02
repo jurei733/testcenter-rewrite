@@ -6,6 +6,7 @@ import {originalBrowserSource,verifyOriginalBuild,originalWorkspaceResultsRefere
 import {captureStableViewport} from './stable-viewport-capture.mjs';
 import {compareScreenshots} from './exact-rgba-comparison.mjs';
 import {waitForFiniteDocumentAnimations} from './finite-animation-ready.mjs';
+import {inspectResponsiveResultsPaint} from './original-workspace-results-responsive-paint.mjs';
 
 /** The actual pinned Source frontend is the visual oracle. Its read-only owned
  * DTOs are captured from the real candidate API; authorization and writes are
@@ -27,7 +28,16 @@ export async function createOriginalResultsVisualReference({browser,root,sourceR
   await page.mouse.move(0,0);await waitForFiniteDocumentAnimations(page);
   const measure=()=>page.evaluate(()=>{
    const box=node=>{const r=node.getBoundingClientRect(),s=getComputedStyle(node);return {x:r.x,y:r.y,width:r.width,height:r.height,font:s.font,padding:s.padding,opacity:s.opacity,color:s.color,background:s.backgroundColor,text:node.textContent.trim()};};
+   const bounds=node=>node?.getBoundingClientRect().toJSON() ?? null;
+   const header=document.querySelector('[data-cy="header"]');
+   const title=header?.querySelector('h1');
+   const exportAction=document.querySelector('mat-tab-nav-panel [data-cy="download-responses"]');
+   const table=document.querySelector('mat-tab-nav-panel mat-table');
+   const scroller=table?.closest('.results-table-scroll');
    return {viewport:{width:innerWidth,height:innerHeight,dpr:devicePixelRatio},scroll:[scrollX,scrollY],
+    resultsLayout:exportAction?{header:bounds(header),title:bounds(title),titleText:title?.textContent.trim(),
+     account:bounds(header?.querySelector('button')),logo:bounds(header?.querySelector('img')),toolbar:bounds(exportAction.parentElement),
+     table:bounds(scroller?.clientWidth ? scroller : table)}:null,
     heading:[...document.querySelectorAll('mat-toolbar h1')].map(box),tabs:[...document.querySelectorAll('a[mat-tab-link]')].map(box),
     pagination:[...document.querySelectorAll('.mat-mdc-tab-header-pagination-chevron')].map(node=>({...box(node),boxSizing:getComputedStyle(node).boxSizing,border:getComputedStyle(node).border,transform:getComputedStyle(node).transform})),
     notices:[...document.querySelectorAll('.alert .vertical-align-middle')].map(node=>({...box(node),children:[...node.children].map(child=>({...box(child),flexShrink:getComputedStyle(child).flexShrink}))})),
@@ -92,7 +102,11 @@ export async function createOriginalResultsVisualReference({browser,root,sourceR
     if(kind==='source')first=result;
     else{
      const self=await compareScreenshots(original,first.bytes,result.bytes),comparison=await compareScreenshots(original,first.bytes,candidate.bytes);
-     const receipt={key,candidate:manifest.appCommit,sourceCommit:manifest.source.commit,inputSequence:'Fresh document in authenticated context; fonts ready; focus Files; focus target tab; Enter; select row when requested; blur via toolbar center',sourceSelfControl:self,comparison,sourceGeometry:first.geometry,rewriteGeometry:candidate.geometry};results.push(receipt);
+     const mobileResultsDiagnostic=width===390 && view==='results' && groups.length ? await original.evaluate(inspectResponsiveResultsPaint,{
+      source:first.bytes.toString('base64'),candidate:candidate.bytes.toString('base64'),
+      sourceLayout:first.geometry.resultsLayout,rewriteLayout:candidate.geometry.resultsLayout
+     }):undefined;
+     const receipt={key,candidate:manifest.appCommit,sourceCommit:manifest.source.commit,inputSequence:'Fresh document in authenticated context; fonts ready; focus Files; focus target tab; Enter; select row when requested; blur via toolbar center',sourceSelfControl:self,comparison,mobileResultsDiagnostic,sourceGeometry:first.geometry,rewriteGeometry:candidate.geometry};results.push(receipt);
      await writeFile(join(artifacts,key+'.json'),JSON.stringify(receipt,null,2));
      assert.equal(self.differingPixels,0,'Original self-control: '+key);assert.equal(comparison.differingPixels,0,'Actual Original-to-Rewrite whole viewport: '+key);
     }
