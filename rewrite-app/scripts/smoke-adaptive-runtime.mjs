@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { DatabaseSync } from "node:sqlite";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, rm } from "node:fs/promises";
 import { createServer as createNetServer } from "node:net";
@@ -8,10 +9,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { brotliDecompressSync } from "node:zlib";
 
 import { chromium } from "playwright";
-import { createParticipantHttpTestActor } from "./participant-http-test-actor.mjs";
-
-const participantHttpActor = createParticipantHttpTestActor();
-const fetch = participantHttpActor.fetch;
+import { nativeFixtureXml, nativeBrowserReply } from "./native-participant-browser-fixture.mjs";
 
 const store = process.env.FIRST_SLICE_STORE ?? "sqlite";
 const serverEntry = resolve("apps/api/dist/apps/api/src/index.js");
@@ -114,34 +112,21 @@ const pollReady = async url => {
   throw lastError ?? new Error(`Timed out waiting for ${url}`);
 };
 
-const sendJson = async (url, body) => {
-  const response = await fetch(url, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body)
-  });
-  assert.equal(
-    response.ok,
-    true,
-    `${response.status} ${url}: ${await response.clone().text()}`
-  );
+async function sendJson(url, body, { token, status = 201 } = {}) {
+  const response = await fetch(url, { method: "POST", headers: {
+    "content-type": "application/json", ...(token ? { authorization: "Bearer " + token } : {})
+  }, body: JSON.stringify(body) });
+  assert.equal(response.status, status, url + ": " + (response.status === status ? "" : (await response.text()).slice(0, 9000)));
   return response;
-};
-
-const pollJson = async (url, predicate, timeoutMs = 30_000) => {
-  const deadline = Date.now() + timeoutMs;
-  let lastPayload = null;
-  while (Date.now() < deadline) {
-    const response = await fetch(url);
-    assert.equal(response.status, 200);
-    lastPayload = await response.json();
-    if (predicate(lastPayload)) return lastPayload;
-    await delay(250);
-  }
-  throw new Error(
-    `Timed out waiting for predicate on ${url}: ${JSON.stringify(lastPayload)}`
-  );
-};
+}
+async function pollUntil(predicate, description) {
+  const deadline = Date.now() + 15_000;
+  do {
+    if (predicate()) return;
+    await delay(50);
+  } while (Date.now() < deadline);
+  throw Error("Timed out: " + description);
+}
 
 const stopChild = child =>
   new Promise(resolvePromise => {
@@ -176,7 +161,8 @@ const baseUrl = `http://127.0.0.1:${port}`;
 const child = spawn(process.execPath, [serverEntry], {
   stdio: "inherit",
   env: { ...process.env, PORT: String(port), FIRST_SLICE_STORE: store,
-    FIRST_SLICE_XML_SCHEMA_PROFILE: process.env.FIRST_SLICE_XML_SCHEMA_PROFILE || "legacy-compatibility" }
+    FIRST_SLICE_XML_SCHEMA_PROFILE: "original-19", FIRST_SLICE_OPERATOR_AUTH_REQUIRED: "true",
+    FIRST_SLICE_BOOTSTRAP_DEMO: "true", FIRST_SLICE_PROOF_OF_WORK_SCOPES: "", REQUIRE_LOGIN_PASSWORD: "false" }
 });
 let browser;
 
@@ -188,7 +174,6 @@ try {
   });
   console.log(`adaptive_runtime_browser=${browser.version()}`);
   const page = await browser.newPage();
-  participantHttpActor.observePage(page);
   const corpus = JSON.parse(
     await readFile(resolve(fixtureRoot, "corpus.json"), "utf8")
   );
@@ -216,6 +201,13 @@ try {
     '          <LockAfterLeaving confirm="false" scope="testlet" />'
   ].join("\n");
   const restrictedBookletDocument = originalBookletDocument
+    .replace("</BookletConfig>", [
+      '<Config key="toolbar_show_time_left">TRUE</Config>',
+      '<Config key="unit_responses_buffer_time">250</Config>',
+      '<Config key="unit_state_buffer_time">250</Config>',
+      '<Config key="test_state_buffer_time">250</Config>',
+      "</BookletConfig>"
+    ].join("\n"))
     .replace(professionalShow, restrictedProfessional)
     .replace(
       "  </Units>",
@@ -264,10 +256,6 @@ try {
   );
   const sourcePackage = createStoredZipBuffer([
     {
-      fileName: "export/imsmanifest.xml",
-      content: `<manifest xmlns="http://www.imsglobal.org/xsd/imscp_v1p1"><resources><resource identifier="${adaptivePackage.booklet.bookletKey}" href="booklets/CY_Bklt_Adap-1.xml" /><resource identifier="${expiringBookletKey}" href="booklets/Adaptive-Timed-Expiry.xml" /><resource identifier="${adaptivePackage.unit.unitKey}" href="units/Unit2.xml" /><resource identifier="coding-scheme.vocs.json" href="schemes/coding-scheme.vocs.json" /><resource identifier="${adaptivePackage.player.playerKey}" href="players/verona-player-simple-6.0.html" /></resources></manifest>`
-    },
-    {
       fileName: "export/booklets/CY_Bklt_Adap-1.xml",
       content: restrictedBookletDocument
     },
@@ -283,361 +271,203 @@ try {
     }
   ]);
 
-  const suffix = Date.now();
-  const tenantKey = `adaptive-runtime-smoke-${suffix}`;
-  const workspaceKey = `adaptive-runtime-smoke-${suffix}`;
+  const admin = await sendJson(`${baseUrl}/api/v1/admin/auth/sign-in`, {
+    username: "demo-admin", password: "demo-admin-password"
+  }, { status: 200 });
+  const token = (await admin.json()).sessionToken;
+  const tenantKey = "demo-tenant";
+  const workspaceKey = "adaptive-runtime-smoke";
   const loginKey = "adaptive-runtime-participant";
   const bookletKey = adaptivePackage.booklet.bookletKey;
   const expiryScenarios = [
-    { executionMode: "run-hot-return", nextUnit: "finish-unit", locked: true, resumes: true },
-    { executionMode: "run-review", nextUnit: "professional-unit", locked: false, resumes: false }
+    { mode: "run-hot-return", nextUnit: "Finish Unit", locked: true },
+    { mode: "run-review", nextUnit: "Ⓒ Professional Unit", locked: false }
   ];
-  await sendJson(`${baseUrl}/api/v1/platform/tenants`, {
-    tenantKey,
-    displayName: "Adaptive runtime smoke"
-  });
   await sendJson(`${baseUrl}/api/v1/tenants/${tenantKey}/workspaces`, {
-    workspaceKey,
-    displayName: "Adaptive runtime smoke"
-  });
-  const workspaceUrl =
-    `${baseUrl}/api/v1/tenants/${tenantKey}/workspaces/${workspaceKey}`;
-  const sourceResponse = await sendJson(`${workspaceUrl}/source-packages`, {
+    workspaceKey, displayName: "Adaptive runtime smoke"
+  }, { token });
+  const workspaceUrl = `${baseUrl}/api/v1/tenants/${tenantKey}/workspaces/${workspaceKey}`;
+  const upload = await sendJson(workspaceUrl + "/files", {
     fileName: "current-adaptive-runtime-browser-smoke.zip",
     mediaType: "application/zip",
     sourceDocument: `data:application/zip;base64,${sourcePackage.toString("base64")}`
-  });
-  const sourcePayload = await sourceResponse.json();
-  const importResponse = await sendJson(`${workspaceUrl}/import-jobs`, {
-    sourcePackageId: sourcePayload.sourcePackage.sourcePackageId
-  });
-  const importPayload = await importResponse.json();
-  assert.equal(
-    importPayload.importJob.status,
-    "completed",
-    JSON.stringify(importPayload.importJob.diagnostics)
-  );
-  assert.ok(importPayload.stagedContentRelease?.contentReleaseId);
-  await sendJson(
-    `${workspaceUrl}/content-releases/${importPayload.stagedContentRelease.contentReleaseId}/activate`,
-    {}
-  );
-  await sendJson(`${workspaceUrl}/participant-roster`, {
-    rosterText: [
-      {
-        loginKey,
-        groupKey: "group:adaptive-runtime",
-        bookletKey,
-        displayName: "Adaptive Runtime Participant",
-        executionMode: "run-hot-restart"
-      },
-      ...expiryScenarios.map(({ executionMode }) => ({
-        loginKey: `adaptive-${executionMode}`,
-        groupKey: "group:adaptive-runtime",
-        bookletKey: expiringBookletKey,
-        displayName: `Adaptive ${executionMode} Participant`,
-        executionMode
-      }))
-    ]
-  });
-
-  await page.goto(
-    `${baseUrl}/participant?${new URLSearchParams({
-      tenantKey,
-      workspaceKey,
-      loginKey,
-      bookletKey
-    })}`,
-    { waitUntil: "domcontentloaded" }
-  );
-  await page
-    .locator("#participantVeronaPlayerVersion")
-    .filter({ hasText: `API ${adaptivePackage.player.playerApiVersion}` })
-    .waitFor({ timeout: 30_000 });
-  let playerFrame = page.frameLocator("#participantVeronaPlayerFrame");
-  await playerFrame.locator("#var3").waitFor({ timeout: 30_000 });
-  const participantSessionId = await page
-    .locator("#participantRouteSessionId")
-    .inputValue();
-  assert.ok(participantSessionId);
-  const currentStateUrl =
-    `${baseUrl}/api/v1/participant/sessions/${participantSessionId}/current-state`;
-
-  const readVisibleUnitKeys = () =>
-    page.locator("#participantRouteUnitRail [data-unit-key]").evaluateAll(elements =>
-      elements.map(element => element.getAttribute("data-unit-key"))
-    );
-  assert.deepEqual(await readVisibleUnitKeys(), [
-    "decision-unit",
-    "beginner-unit",
-    "finish-unit"
-  ]);
-  assert.equal(await page.locator("#participantRouteTestletUnlockCode").count(), 0);
-  assert.equal(await page.locator("#participantRouteTestletTimer").count(), 0);
-  assert.equal(await page.locator("#participantRouteLeaveLock").count(), 0);
-
-  await playerFrame.locator("#var3").fill("3");
-  await playerFrame.locator("#var3").dispatchEvent("keyup", {
-    key: "3",
-    code: "Digit3"
-  });
-  await playerFrame.locator("#var4").fill("3");
-  await playerFrame.locator("#var4").dispatchEvent("keyup", {
-    key: "3",
-    code: "Digit3"
-  });
-  const routedState = await pollJson(
-    currentStateUrl,
-    payload =>
-      payload?.currentRunState?.testRun?.bookletStates?.level ===
-        "professional" &&
-      payload.currentRunState.bookletUnits?.some(
-        unit => unit.unitKey === "professional-unit"
-      )
-  );
-  const testRunId = routedState.currentRunState.testRun.testRunId;
-  assert.ok(testRunId);
-  await page.waitForFunction(
-    () =>
-      [...document.querySelectorAll("#participantRouteUnitRail [data-unit-key]")]
-        .map(element => element.getAttribute("data-unit-key"))
-        .join(",") === "decision-unit,professional-unit,finish-unit",
-    undefined,
-    { timeout: 30_000 }
-  );
-  await page.locator("#participantRouteTestletUnlockCode").waitFor();
-  assert.equal(await page.locator("#participantRouteTestletTimer").count(), 0);
-  assert.equal(await page.locator("#participantRouteLeaveLock").count(), 0);
-  assert.equal(
-    await page
-      .locator('#participantRouteUnitRail [data-unit-key="professional-unit"]')
-      .isDisabled(),
-    true
-  );
-
-  await page.locator("#participantRouteTestletUnlockCode").fill("route");
-  assert.equal(
-    await page.locator("#participantRouteTestletUnlockCode").inputValue(),
-    "ROUTE"
-  );
-  await page.locator("#participantRouteTestletUnlockButton").click();
-  await page
-    .locator("#participantRouteUnitKey")
-    .filter({ hasText: "professional-unit" })
-    .waitFor({ timeout: 30_000 });
-  await page.locator("#participantRouteTestletTimer").waitFor();
-  await page.locator("#participantRouteLeaveLock").waitFor();
-  const unlockedState = await pollJson(
-    currentStateUrl,
-    payload =>
-      payload?.currentRunState?.testRun?.currentUnitKey ===
-        "professional-unit" &&
-      payload.currentRunState.testRun.testletTimers?.["stage1-professional"]
-        ?.status === "running"
-  );
-  assert.deepEqual(
-    unlockedState.currentRunState.testRun.unlockedTestletKeys,
-    ["stage1-professional"]
-  );
-  assert.deepEqual(
-    unlockedState.currentRunState.testRun.lockedTestletKeys ?? [],
-    []
-  );
-
-  assert.equal(
-    await page.locator("#participantRouteNextUnitButton").isDisabled(),
-    false
-  );
-  await page.locator("#participantRouteNextUnitButton").click();
-  await page.locator("#participantRouteNavigationNotice").waitFor();
-  const afterDeniedState = await pollJson(
-    currentStateUrl,
-    payload =>
-      payload?.currentRunState?.testRun?.currentUnitKey ===
-        "professional-unit"
-  );
-  assert.equal(
-    afterDeniedState.currentRunState.testRun.testletTimers?.[
-      "stage1-professional"
-    ]?.status,
-    "running"
-  );
-  assert.deepEqual(
-    afterDeniedState.currentRunState.testRun.lockedTestletKeys ?? [],
-    []
-  );
-  assert.deepEqual(
-    afterDeniedState.currentRunState.navigation.forwardDeniedReasons,
-    ["response_incomplete"]
-  );
-
-  playerFrame = page.frameLocator("#participantVeronaPlayerFrame");
-  await playerFrame.locator("#var1").fill("complete");
-  await playerFrame.locator("#var1").dispatchEvent("keyup", {
-    key: "e",
-    code: "KeyE"
-  });
-  await pollJson(currentStateUrl, payload => {
-    const response =
-      payload?.currentRunState?.testRun?.unitResponses?.["professional-unit"];
-    if (typeof response !== "string") return false;
-    try {
-      return JSON.parse(response).unitState?.responseProgress === "complete";
-    } catch {
-      return false;
+  }, { token });
+  const archive = (await upload.json()).archiveReport;
+  assert.ok(archive, "The native upload must classify the whole official adaptive package.");
+  assert.equal(archive.rejectedCount, 0, JSON.stringify(archive));
+  assert.equal(archive.importedCount, 5);
+  await sendJson(workspaceUrl + "/participant-roster", { rosterText:
+    nativeFixtureXml("Testtakers", "testcenter-testtaker-xml/18.0",
+      '<Metadata/><Group id="adaptive-runtime" label="Adaptive Runtime">' +
+      '<Login name="' + loginKey + '" mode="run-hot-restart"><Booklet>' + bookletKey + '</Booklet></Login>' +
+      expiryScenarios.map(({ mode }) => '<Login name="adaptive-' + mode + '" mode="' + mode +
+        '"><Booklet>' + expiringBookletKey + '</Booklet></Login>').join("") + '</Group>')
+  }, { token });
+  const start = async (target, user, booklet) => {
+    target.setDefaultTimeout(15_000);
+    await target.goto(baseUrl + "/app");
+    await target.getByRole("textbox", { name: "Anmeldename", exact: true }).fill(user);
+    const signed = nativeBrowserReply(target, "PUT", "/session/login");
+    const opened = nativeBrowserReply(target, "PUT", "/test", 201);
+    await target.locator('[data-cy="login-user"]').click();
+    const response = await signed;
+    assert.equal(response.status(), 200, await response.text());
+    const identity = await response.json();
+    assert.equal(identity.loginName, user);
+    assert.deepEqual(identity.claims.test.map(row => row.id), [booklet.toUpperCase()]);
+    if (identity.claims.review) {
+      await target.locator('[data-cy="booklet-' + booklet.toUpperCase() + '"]').getByRole("button").click();
     }
-  });
-  const allowedNavigation = page.waitForResponse(
-    response =>
-      response.request().method() === "POST" &&
-      response.url().endsWith(
-        `/api/v1/participant/test-runs/${testRunId}/save-progress`
-      ) &&
-      response.status() === 200
-  );
-  await page.locator("#participantRouteNextUnitButton").click();
-  await allowedNavigation;
-  await page
-    .locator("#participantRouteUnitKey")
-    .filter({ hasText: "finish-unit" })
-    .waitFor({ timeout: 30_000 });
-  const finishedRouteState = await pollJson(
-    currentStateUrl,
-    payload =>
-      payload?.currentRunState?.testRun?.currentUnitKey === "finish-unit" &&
-      payload.currentRunState.testRun.testletTimers?.["stage1-professional"]
-        ?.status === "cancelled" &&
-      payload.currentRunState.testRun.lockedTestletKeys?.includes(
-        "stage1-professional"
-      )
-  );
-  assert.equal(
-    finishedRouteState.currentRunState.testRun.testletTimers[
-      "stage1-professional"
-    ].durationSeconds,
-    120
-  );
-  assert.equal(await page.locator("#participantRouteTestletTimer").count(), 0);
-  const lockedProfessionalUnit = page.locator(
-    '#participantRouteUnitRail [data-unit-key="professional-unit"]'
-  );
-  assert.equal(await lockedProfessionalUnit.isDisabled(), true);
+    const id = await (await opened).text();
+    assert.match(id, /^[1-9][0-9]*$/u);
+    return id;
+  };
+  const nav = target => target.locator('[data-cy="unit-navigation-forward"]');
+  const menu = target => target.locator('[data-cy="unit-menu"]');
+  const unitButton = (target, title) => target.locator('[data-cy="unit-menu-unitbutton-' + title + '"]');
+  const player = target => target.frameLocator("iframe.unitHost");
+  const currentTitle = (target, title) => target.locator("iframe.unitHost").and(target.locator('[title="' + title + '"]'));
+  const time = target => target.locator('[data-cy="time-value"]');
+  const timerPath = id => "/test/" + id + "/timer";
+  const clockReply = (target, id, action) => {
+    const pending = target.waitForResponse(response => response.request().method() === "PATCH" &&
+      new URL(response.url()).pathname === timerPath(id) && response.request().postDataJSON().action === action);
+    void pending.catch(() => {});
+    return pending;
+  };
+  const routeByScore = async target => {
+    const frame = player(target);
+    for (const id of ["var3", "var4"]) {
+      await frame.locator("#" + id).fill("3");
+      await frame.locator("#" + id).dispatchEvent("keyup", { key: "3", code: "Digit3" });
+    }
+  };
+  const readState = id => {
+    const database = new DatabaseSync(sqliteFile, { readOnly: true });
+    try {
+      const row = database.prepare(
+        'SELECT t.original_test_state_json AS state, t.test_run_id AS runId, ' +
+        "json_extract(t.original_result_state_json, '$.nativeTestletTimers') AS timers " +
+        'FROM original_test_numbers n JOIN test_runs t ON t.test_run_id=n.test_run_id WHERE n.test_number=?'
+      ).get(id);
+      assert.ok(row, "Native adaptive run must exist.");
+      return { runId: row.runId, state: JSON.parse(row.state), timers: JSON.parse(row.timers ?? "{}") };
+    } finally { database.close(); }
+  };
+  const enterProfessional = async (target, id) => {
+    await nav(target).click();
+    const lock = target.locator("tc-code-input.unit-lock-code");
+    await lock.waitFor();
+    assert.equal(await time(target).count(), 0);
+    assert.equal(Object.keys(readState(id).timers).length, 0);
+    const enter = clockReply(target, id, "enter");
+    await lock.locator("input").fill("route");
+    await lock.getByRole("button", { name: "Weiter", exact: true }).click();
+    const response = await enter;
+    assert.equal(response.status(), 200, await response.text());
+    await player(target).locator("#var1").waitFor();
+    await time(target).waitFor();
+    return response.json();
+  };
 
-  const logsResponse = await fetch(
-    `${workspaceUrl}/test-logs?testRunId=${encodeURIComponent(testRunId)}&limit=100`
-  );
-  assert.equal(logsResponse.status, 200);
-  const logs = await logsResponse.json();
-  const logKeys = new Set(logs.items.map(item => item.testLog.logKey));
-  for (const logKey of [
-    "BOOKLET_STATES",
-    "TESTLETS_CLEARED_CODE",
-    "TESTLETS_TIMELEFT",
-    "TESTLETS_LOCKED_AFTER_LEAVE"
-  ]) {
-    assert.equal(logKeys.has(logKey), true, logKey);
-  }
+  const testNumber = await start(page, loginKey, bookletKey);
+  await currentTitle(page, "Decision Unit").waitFor();
+  await player(page).locator("#var3").waitFor();
+  await menu(page).click();
+  await unitButton(page, "Ⓐ Beginner Unit").waitFor();
+  assert.equal(await unitButton(page, "Ⓒ Professional Unit").count(), 0);
+  assert.equal(await unitButton(page, "Ⓑ Advanced Unit").count(), 0);
+  await menu(page).click();
+  await routeByScore(page);
+  await menu(page).click();
+  await unitButton(page, "Ⓒ Professional Unit").waitFor();
+  assert.equal(await unitButton(page, "Ⓐ Beginner Unit").count(), 0);
+  await menu(page).click();
+  const clock = await enterProfessional(page, testNumber);
+  assert.equal(clock.testletKey, "stage1-professional");
+  assert.equal(Date.parse(clock.expiresAt) - Date.parse(clock.startedAt), 120_000);
+  const partial = page.waitForResponse(response => response.request().method() === "PATCH" &&
+    new URL(response.url()).pathname === "/test/" + testNumber + "/unit/professional-unit/state" &&
+    response.request().postDataJSON().newState.some(row => row.key === "RESPONSE_PROGRESS" && row.content === "some"));
+  void partial.catch(() => {});
+  await player(page).locator("#var2").fill("Partly answered");
+  await player(page).locator("#var2").dispatchEvent("keyup", { key: "d", code: "KeyD" });
+  assert.equal((await partial).status(), 200);
+  await nav(page).click();
+  const denied = page.getByRole("dialog");
+  await denied.waitFor();
+  assert.match(await denied.innerText(), /Es müssen erst alle Teilaufgaben bearbeitet werden./u);
+  assert.equal(readState(testNumber).timers["stage1-professional"].status, "running");
+  await denied.getByRole("button").last().click();
+  const saved = nativeBrowserReply(page, "PUT", path => path.startsWith("/test/" + testNumber + "/unit/") &&
+    path.endsWith("/response"), 201);
+  await player(page).locator("#var1").fill("complete");
+  await player(page).locator("#var1").dispatchEvent("keyup", { key: "e", code: "KeyE" });
+  await saved;
+  await nav(page).click();
+  await currentTitle(page, "Finish Unit").waitFor();
+  await time(page).waitFor({ state: "hidden" });
+  await menu(page).click();
+  assert.equal(await unitButton(page, "Ⓒ Professional Unit").isDisabled(), true);
+  await menu(page).click();
+  await pollUntil(() => {
+    const { state, timers } = readState(testNumber);
+    return state.CURRENT_UNIT_ID === "finish-unit" && timers["stage1-professional"]?.status === "cancelled";
+  }, "Durable native timer cancellation and transition to Finish Unit");
+  const { state: finalState, runId } = readState(testNumber);
+  assert.equal(JSON.parse(finalState.BOOKLET_STATES).level, "professional");
+  assert.ok(JSON.parse(finalState.TESTLETS_CLEARED_CODE).includes("stage1-professional"));
+  assert.ok(JSON.parse(finalState.TESTLETS_LOCKED_AFTER_LEAVE).includes("stage1-professional"));
+  const logs = await fetch(workspaceUrl + "/test-logs?testRunId=" + encodeURIComponent(runId) + "&limit=100",
+    { headers: { authorization: "Bearer " + token } });
+  assert.equal(logs.status, 200);
+  assert.ok((await logs.json()).items.length > 0);
+  console.log("adaptive_native=auto-branch-code-incomplete-leave-lock:passed");
 
-  for (const { executionMode, nextUnit, locked, resumes } of expiryScenarios) {
+  for (const { mode, nextUnit, locked } of expiryScenarios) {
     const context = await browser.newContext();
     try {
       const learner = await context.newPage();
-      participantHttpActor.observePage(learner);
-      await learner.goto(`${baseUrl}/participant?${new URLSearchParams({
-        tenantKey, workspaceKey, loginKey: `adaptive-${executionMode}`, bookletKey: expiringBookletKey
-      })}`, { waitUntil: "domcontentloaded" });
-      const frame = learner.frameLocator("#participantVeronaPlayerFrame");
-      if (executionMode === "run-review") {
-        await learner.locator("#participantRouteAdaptiveState-level").selectOption("professional");
+      const id = await start(learner, "adaptive-" + mode, expiringBookletKey);
+      await player(learner).locator("#var3").waitFor();
+      if (mode === "run-review") {
+        await menu(learner).click();
+        await learner.locator('[data-cy="select-booklet-state:level"]').click();
+        await learner.locator('[data-cy="select-booklet-state:level:professional"]').click();
+        await unitButton(learner, "Ⓒ Professional Unit").waitFor();
+        await menu(learner).click();
       } else {
-        await frame.locator("#var3").fill("3");
-        await frame.locator("#var3").press("End");
+        await routeByScore(learner);
+        await menu(learner).click();
+        await unitButton(learner, "Ⓒ Professional Unit").waitFor();
+        await menu(learner).click();
       }
-      await learner.locator("#participantRouteTestletUnlockCode").waitFor();
-      const sessionId = await learner.locator("#participantRouteSessionId").inputValue();
-      assert.ok(sessionId);
-      const stateUrl = `${baseUrl}/api/v1/participant/sessions/${sessionId}/current-state`;
-      const before = (await pollJson(stateUrl, ({ currentRunState }) =>
-        currentRunState?.testRun?.bookletStates?.level === "professional"
-      )).currentRunState.testRun;
-      assert.equal(before.currentUnitKey, "decision-unit");
-      assert.equal(Object.keys(before.testletTimers ?? {}).length, 0);
-
-      await learner.locator("#participantRouteTestletUnlockCode").fill("route");
-      await learner.locator("#participantRouteTestletUnlockButton").click();
-      const timerKey = "stage1-professional";
-      const running = (await pollJson(stateUrl, ({ currentRunState }) =>
-        currentRunState?.testRun?.testletTimers?.[timerKey]?.status === "running"
-      )).currentRunState.testRun;
-      const start = running.testletTimers[timerKey];
-      assert.equal(running.currentUnitKey, "professional-unit");
-      assert.equal(start.durationSeconds, 12);
-      assert.equal(Date.parse(start.expiresAt) - Date.parse(start.startedAt), 12_000);
-      await frame.locator("#var1").waitFor();
-      const timer = learner.locator("#participantRouteTestletTimer");
-      await timer.waitFor();
-
-      if (resumes) {
-        await participantHttpActor.goto(learner,
-          `${baseUrl}/participant?participantSessionId=${encodeURIComponent(sessionId)}`,
-          { waitUntil: "domcontentloaded" }
-        );
-        await frame.locator("#var1").waitFor();
-        await timer.waitFor();
-        const resumed = (await pollJson(stateUrl, ({ currentRunState }) =>
-          currentRunState?.testRun?.testletTimers?.[timerKey]?.status === "running"
-        )).currentRunState.testRun;
-        assert.equal(resumed.testRunId, running.testRunId);
-        assert.equal(resumed.testletTimers[timerKey].startedAt, start.startedAt);
-        assert.equal(resumed.testletTimers[timerKey].expiresAt, start.expiresAt);
-        assert.equal(resumed.bookletStates.level, "professional");
-      }
-
-      // Observe the actual browser handle expiry before asking the API for the final state.
-      await timer.waitFor({ state: "hidden", timeout: 22_000 });
-      await learner.locator("#participantRouteUnitKey").filter({ hasText: nextUnit }).waitFor();
-      const expiredState = (await pollJson(stateUrl, ({ currentRunState }) =>
-        currentRunState?.testRun?.testletTimers?.[timerKey]?.status === "expired"
-      )).currentRunState;
-      const expired = expiredState.testRun;
-      assert.equal(expired.testRunId, running.testRunId);
-      assert.equal(expired.currentUnitKey, nextUnit);
-      assert.equal(expired.testletTimers[timerKey].remainingSeconds, 0);
-      assert.equal(expired.bookletStates.level, "professional");
-      assert.equal(expiredState.bookletUnits.find(unit => unit.unitKey === "professional-unit")?.isLocked, locked);
-      for (const other of ["stage1-beginner", "stage1-advanced", "optional-block"]) {
-        assert.ok(!Object.hasOwn(expired.testletTimers, other));
-      }
-      const branch = learner.locator('#participantRouteUnitRail [data-unit-key="professional-unit"]');
-      assert.match(await branch.getAttribute("aria-label"), locked ? /, locked$/ : /, available$/);
+      const entered = await enterProfessional(learner, id);
+      assert.equal(Date.parse(entered.expiresAt) - Date.parse(entered.startedAt), 12_000);
+      const expiry = clockReply(learner, id, "expire");
       if (locked) {
-        assert.equal(await branch.isDisabled(), true);
-        const reopen = await fetch(`${baseUrl}/api/v1/participant/test-runs/${expired.testRunId}/save-progress`, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ currentUnitKey: "professional-unit", status: "running" })
-        });
-        assert.equal(reopen.status, 409);
-        const denial = await reopen.json();
-        assert.equal(denial.error, "booklet_navigation_denied");
-        assert.ok(denial.details.deniedReasons.includes("testlet_time_closed"));
-        const audit = await fetch(`${workspaceUrl}/test-logs?testRunId=${encodeURIComponent(expired.testRunId)}&limit=100`);
-        assert.equal(audit.status, 200);
-        const snapshots = (await audit.json()).items.map(item => item.testLog)
-          .filter(log => log.logKey === "TESTLETS_TIMELEFT")
-          .map(log => JSON.parse(log.logContent));
-        assert.ok(snapshots.some(snapshot => snapshot[timerKey] === 0.2), "The log must record the authored 12-second budget in minutes.");
-        assert.ok(snapshots.some(snapshot => snapshot[timerKey] === 0), "The log must record the exhausted budget.");
+        const resume = clockReply(learner, id, "enter");
+        await learner.reload();
+        await currentTitle(learner, "Ⓒ Professional Unit").waitFor();
+        const restored = await (await resume).json();
+        assert.equal(restored.startedAt, entered.startedAt);
+        assert.equal(restored.expiresAt, entered.expiresAt);
+        await time(learner).waitFor();
       }
-      console.log(`adaptive_timer_expiry=${executionMode}:${nextUnit}:${locked ? "locked" : "advisory"}:passed`);
+      assert.equal((await expiry).status(), 200);
+      await time(learner).waitFor({ state: "hidden", timeout: 22_000 });
+      await currentTitle(learner, nextUnit).waitFor();
+      const { timers } = readState(id);
+      assert.equal(timers["stage1-professional"].status, "expired");
+      assert.deepEqual(Object.keys(timers), ["stage1-professional"]);
+      await menu(learner).click();
+      assert.equal(await unitButton(learner, "Ⓒ Professional Unit").isDisabled(), locked);
+      console.log("adaptive_native=" + mode + ":expiry:" + (locked ? "locked" : "advisory") + ":passed");
     } finally {
       await context.close();
     }
   }
-
-  process.stdout.write(
-    `Adaptive runtime browser smoke passed current routing and composed restrictions for store=${store}\n`
-  );
+  process.stdout.write("Adaptive native browser smoke passed current routing and composed restrictions.\n");
 } finally {
   await browser?.close();
   await stopChild(child);
