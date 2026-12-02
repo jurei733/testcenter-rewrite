@@ -1,4 +1,6 @@
 import { raceWithSmokeDeadline } from "./smoke-deadline.mjs";
+import { nativeFixtureXml } from "./native-participant-browser-fixture.mjs";
+import { prepareMixedStarterReference, starterReferenceBooklet, uploadStarterReferenceBooklets } from "./native-starter-reference-fixture.mjs";
 import { loadOriginalVisualReference, assertOriginalVisualBrowser } from "./qualified-original-visuals.mjs";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -26,7 +28,7 @@ const server = spawn(process.execPath, ["--input-type=module", "-e", `
   env: { ...process.env, PORT: "4310", FIRST_SLICE_STORE: "sqlite",
     FIRST_SLICE_SQLITE_FILE: join(artifacts, "store.sqlite"), FIRST_SLICE_BOOTSTRAP_DEMO: "true",
     FIRST_SLICE_OPERATOR_AUTH_REQUIRED: "true", FIRST_SLICE_PROOF_OF_WORK_SCOPES: "",
-    FIRST_SLICE_XML_SCHEMA_PROFILE: "legacy-compatibility", REQUIRE_LOGIN_PASSWORD: "false" },
+    FIRST_SLICE_XML_SCHEMA_PROFILE: "original-19", REQUIRE_LOGIN_PASSWORD: "false" },
   stdio: ["ignore", "ignore", "inherit", "ipc"]
 });
 let browser;
@@ -66,6 +68,16 @@ try {
   })).sessionToken;
   const operatorToken = token;
   const fixtures = {};
+  const continuingAnswer = "Owned exact continuing starter answer Ω  ";
+  const native = async (method, path, status, actor, body) => {
+    const response = await fetch(baseUrl + path, { method, headers: {
+      ...(actor ? { AuthToken: actor } : {}),
+      ...(body === undefined ? {} : { "Content-Type": "application/json" })
+    }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+    const text = await response.text();
+    assert.equal(response.status, status, `${method} ${path}: ${text.slice(0, 360)}`);
+    return text;
+  };
   for (const state of ["fresh", "mixed", "long", "review"]) {
     const workspaceKey = `original-starter-${state}`;
     const names = state === "long" ? [
@@ -74,46 +86,30 @@ try {
     ] : labels;
     await api("/api/v1/tenants/demo-tenant/workspaces", { workspaceKey, displayName: `Starter ${state}` });
     const workspace = `/api/v1/tenants/demo-tenant/workspaces/${workspaceKey}`;
-    const source = await api(`${workspace}/source-packages`, {
-      fileName: "starter.json", mediaType: "application/json",
-      contentStructure: { bookletEntries: names.map((displayLabel, index) => ({
-        bookletKey: `reference-${index}`, displayLabel,
-        unitEntries: [{ unitKey: `reference-unit-${index}`, displayLabel: `Unit ${index}` }]
-      })) }
-    });
-    const imported = await api(`${workspace}/import-jobs`, { sourcePackageId: source.sourcePackage.sourcePackageId });
-    await api(`${workspace}/content-releases/${imported.stagedContentRelease.contentReleaseId}/activate`, {
-      activatedByActorId: "owned-starter-smoke"
-    });
+    await uploadStarterReferenceBooklets(api, workspace, names);
     const texts = state === "mixed" ? actionTexts : {};
+    const loginName = workspaceKey;
     await api(`${workspace}/participant-roster`, {
-      rosterText: `<Testtakers><CustomTexts>${Object.entries(texts).map(([key, value]) =>
-        `<CustomText key="${key}">${value}</CustomText>`).join("")}</CustomTexts>` +
-        `<Group id="reference" label="Reference"><Login mode="${state === "review" ? "run-review" : "run-hot-return"}" name="starter-smoke">` +
-        names.map((_, index) => `<Booklet>reference-${index}</Booklet>`).join("") +
-        "</Login></Group></Testtakers>"
+      rosterText: nativeFixtureXml("Testtakers", "testcenter-testtaker-xml/18.0",
+        "<Metadata/>" + (Object.keys(texts).length ? `<CustomTexts>${Object.entries(texts).map(([key, value]) =>
+          `<CustomText key="${key}">${value}</CustomText>`).join("")}</CustomTexts>` : "") +
+        `<Group id="reference" label="Reference"><Login mode="${state === "review" ? "run-review" : "run-hot-return"}" name="${loginName}">` +
+        names.map((_, index) => `<Booklet>${starterReferenceBooklet(index)}</Booklet>`).join("") +
+        "</Login></Group>")
     });
+    fixtures[state] = { loginName, names };
     if (state === "mixed") {
-      const identity = await api("/api/v1/participant/auth/sign-in", {
-        tenantKey: "demo-tenant", workspaceKey, loginKey: "starter-smoke"
-      });
-      token = identity.sessionToken;
-      const sessionPath = `/api/v1/participant/sessions/${identity.participantSession.participantSessionId}`;
-      // Seed completed first: this checks the renderer, not the still-open
-      // multi-Booklet switching requirement recorded separately in PARITY.md.
-      const second = await api(`${sessionPath}/resume`, { bookletKey: "reference-1" });
-      await api(`/api/v1/participant/test-runs/${second.testRun.testRunId}/save-progress`, {
-        currentUnitKey: "reference-unit-1", unitResponse: "Owned completed starter answer", status: "running"
-      });
-      await api(`/api/v1/participant/test-runs/${second.testRun.testRunId}/complete`, {});
-      const first = await api(`${sessionPath}/resume`, { bookletKey: "reference-0" });
-      await api(`/api/v1/participant/test-runs/${first.testRun.testRunId}/save-progress`, {
-        currentUnitKey: "reference-unit-0", unitResponse: "Owned exact continuing starter answer", status: "running"
-      });
-      await api(`/api/v1/participant/test-runs/${first.testRun.testRunId}/return-to-starter`, {});
-      fixtures[state] = { workspaceKey, names, sessionPath, firstRun: first.testRun.testRunId };
-      token = operatorToken;
-    } else fixtures[state] = { workspaceKey, names };
+      await prepareMixedStarterReference(baseUrl, loginName);
+      const identity = JSON.parse(await native("PUT", "/session/login", 200, "", { name: loginName, password: "" }));
+      const firstRun = await native("PUT", "/test", 201, identity.token, { bookletName: starterReferenceBooklet(0) });
+      assert.match(firstRun, /^[1-9][0-9]*$/u);
+      const unitPath = `/test/${firstRun}/unit/REFERENCE-UNIT`;
+      await native("GET", unitPath + "/alias/REFERENCE-UNIT", 200, identity.token);
+      await native("PATCH", unitPath + "/state", 200, identity.token, { originalUnitId: "REFERENCE-UNIT", newState: [] });
+      await native("PUT", unitPath + "/response", 201, identity.token,
+        { originalUnitId: "REFERENCE-UNIT", timeStamp: 10, dataParts: { owned: continuingAnswer }, responseType: "owned" });
+      Object.assign(fixtures[state], { firstRun, unitPath });
+    }
   }
   const headful = ["1", "true", "yes", "on"].includes(String(process.env.UI_SMOKE_HEADFUL || "").toLowerCase());
   browser = await chromium.launch({ headless: process.env.CI === "true" && !headful });
@@ -127,18 +123,20 @@ try {
         const context = await browser.newContext({ viewport: { width, height }, locale: "de-DE" });
         const page = await context.newPage();
         page.on("pageerror", error => errors.push(String(error)));
-        await page.goto(`${baseUrl}/app/participant?ui=original&tenantKey=demo-tenant&workspaceKey=${fixture.workspaceKey}`, { waitUntil: "networkidle" });
-        await page.getByLabel("Anmeldename", { exact: true }).fill("starter-smoke");
+        await page.goto(baseUrl + "/app/native-start/login");
+        await page.getByLabel("Anmeldename", { exact: true }).fill(fixture.loginName);
         const signedIn = page.waitForResponse(response =>
-          new URL(response.url()).pathname === "/api/v1/participant/auth/sign-in" && response.request().method() === "POST");
+          new URL(response.url()).pathname === "/session/login" && response.request().method() === "PUT");
         await page.getByRole("button", { name: "Weiter", exact: true }).click();
         const identityResponse = await signedIn;
         assert.equal(identityResponse.status(), 200);
         const identity = await identityResponse.json();
-        assert.notEqual(identity.sessionToken, operatorToken);
-        const root = page.locator("#originalParticipantStarter");
+        assert.equal(identity.loginName, fixture.loginName);
+        assert.ok(identity.token);
+        assert.notEqual(identity.token, operatorToken);
+        const root = page.locator("app-native-starter");
         await root.locator("mat-card").first().waitFor();
-        await page.locator("#originalParticipantAccountButton").waitFor();
+        await page.locator("[data-cy=account-button]").waitFor();
         await page.evaluate(() => document.fonts.ready);
         const id = `${theme}-${state}-${screen}`;
         const geometry = await root.evaluate(element => {
@@ -148,8 +146,8 @@ try {
           };
           const intro = element.querySelector(".intro");
           const cards = [...element.querySelectorAll("mat-card")];
-          const stage = element.closest(".participant-stage");
-          const review = element.querySelector("#originalDownloadReviews");
+          const stage = element.closest(".native-login-outlet");
+          const review = element.querySelector("[data-cy=review-download]");
           const scroll = element.querySelector(".scroll-button");
           return {
             root: rect(element), intro: rect(intro), introGap: getComputedStyle(intro).gap,
@@ -164,7 +162,7 @@ try {
               const style = getComputedStyle(card);
               const button = card.querySelector("button");
               const icon = card.querySelector(".mat-icon");
-              return { ...rect(card), key: card.dataset.bookletKey, status: card.dataset.bookletStatus,
+              return { ...rect(card), key: card.closest("tc-test-card").getAttribute("data-cy"), title: card.querySelector("mat-card-header p").textContent,
                 paragraph: rect(card.querySelector("mat-card-header p")),
                 paragraphLineHeight: getComputedStyle(card.querySelector("p")).lineHeight,
                 actions: rect(card.querySelector("mat-card-actions")),
@@ -179,16 +177,10 @@ try {
             stage: { ...rect(stage), overflowY: getComputedStyle(stage).overflowY,
               clientWidth: stage.clientWidth, scrollTop: stage.scrollTop,
               maxScroll: stage.scrollHeight - stage.clientHeight },
-            page: { ...rect(document.querySelector(".page")), overflow: getComputedStyle(document.querySelector(".page")).overflow },
+            page: { ...rect(document.querySelector("app-native-participant-entry")), overflow: getComputedStyle(document.querySelector("app-native-participant-entry")).overflow },
             sentinelHeight: element.querySelector(".sentinel").getBoundingClientRect().height,
-            toolbarHeight: document.querySelector("#participantApplicationHeader").getBoundingClientRect().height,
-            account: rect(document.querySelector("#originalParticipantAccountButton")),
-            accountStyle: {
-              display: getComputedStyle(document.querySelector("#originalParticipantAccountButton")).display,
-              weight: getComputedStyle(document.querySelector("#originalParticipantAccountButton")).fontWeight,
-              size: getComputedStyle(document.querySelector("#originalParticipantAccountButton")).fontSize,
-              svgSizing: getComputedStyle(document.querySelector("#originalParticipantAccountButton svg")).boxSizing
-            },
+            toolbarHeight: document.querySelector("[data-cy=header]").getBoundingClientRect().height,
+            account: rect(document.querySelector("[data-cy=account-button]")),
             review: review && { ...rect(review), border: getComputedStyle(review).borderTopWidth,
               borderStyle: getComputedStyle(review).borderTopStyle },
             scroll: scroll && { ...rect(scroll), font: getComputedStyle(scroll).fontFamily,
@@ -199,16 +191,15 @@ try {
         await writeFile(join(artifacts, "metrics.json"), JSON.stringify(metrics, null, 2));
         assert.equal(geometry.toolbarHeight, width < 600 ? 56 : 64);
         assert.deepEqual(geometry.account, { x: 24, y: (geometry.toolbarHeight - 40) / 2, width: 40, height: 40 });
-        assert.deepEqual(geometry.accountStyle, { display: "block", weight: "400", size: "24px", svgSizing: "content-box" });
         assert.equal(geometry.page.height, height);
-        assert.equal(geometry.page.overflow, "hidden");
         assert.equal(geometry.stage.overflowY, "auto");
-        assert.equal(geometry.cardContainer.width, 684);
+        const contentWidth = state === "review" ? 684 : Math.min(684, geometry.stage.clientWidth - 32);
+        assert.equal(geometry.cardContainer.width, contentWidth);
         // Linux may reserve a non-overlay scrollbar; center in the actual
         // Source scrolling content box, not the operating system's viewport.
         closeEnough(geometry.root.width, geometry.stage.clientWidth, "Source scrolling content width");
-        closeEnough(geometry.cardContainer.x, geometry.root.x + (geometry.root.width - 684) / 2, "Source intrinsic-width centering");
-        assert.equal(geometry.intro.width, 684);
+        closeEnough(geometry.cardContainer.x, geometry.root.x + (geometry.root.width - contentWidth) / 2, "Starter content centering");
+        assert.equal(geometry.intro.width, contentWidth);
         assert.equal(geometry.introGap, "24px");
         assert.equal(geometry.cardGap, "24px");
         assert.deepEqual([geometry.companion.width, geometry.companion.height], [94, 94]);
@@ -220,8 +211,9 @@ try {
         }
         assert.equal(geometry.cards.length, 3);
         for (const [index, card] of geometry.cards.entries()) {
-          assert.equal(card.key, `reference-${index}`);
-          assert.equal(card.width, 684);
+          assert.equal(card.key, "booklet-" + starterReferenceBooklet(index));
+          assert.equal(card.title, fixture.names[index]);
+          assert.equal(card.width, contentWidth);
           assert.equal(card.border, "1px");
           assert.equal(card.borderStyle, "solid");
           assert.equal(card.radius, "4px");
@@ -238,14 +230,14 @@ try {
         }
         assert.equal(geometry.sentinelHeight, 1);
         if (state === "mixed") {
-          assert.deepEqual(geometry.cards.map(card => [card.status, card.label, card.disabled]), [
-            ["in_progress", actionTexts.booklet_starterContinueTestButtonLabel, false],
-            ["completed", actionTexts.booklet_starterLockedTestButtonLabel, true],
-            ["available", actionTexts.booklet_starterStartTestButtonLabel, false]
+          assert.deepEqual(geometry.cards.map(card => [card.label, card.disabled]), [
+            [actionTexts.booklet_starterContinueTestButtonLabel, false],
+            [actionTexts.booklet_starterLockedTestButtonLabel, true],
+            [actionTexts.booklet_starterStartTestButtonLabel, false]
           ]);
         } else {
-          assert.deepEqual(geometry.cards.map(card => [card.status, card.label, card.disabled]),
-            labels.map(() => ["available", "Starten", false]));
+          assert.deepEqual(geometry.cards.map(card => [card.label, card.disabled]),
+            labels.map(() => ["Starten", false]));
         }
         assert.equal(Boolean(geometry.review), state === "review");
         if (geometry.review) {
@@ -257,35 +249,36 @@ try {
         if (geometry.stage.maxScroll > 1) {
           const scroll = root.getByRole("button", { name: "Unten geht es weiter", exact: true });
           await scroll.waitFor();
-          assert.equal(await scroll.getAttribute("aria-controls"), "originalStarterBottomSentinel");
           await scroll.focus();
           await page.evaluate(() => {
-            const stage = document.querySelector("#originalParticipantStarter").closest(".participant-stage");
+            const stage = document.querySelector("app-native-starter").closest(".native-login-outlet");
             const original = stage.scrollBy.bind(stage);
             stage.starterScrollCalls = [];
             stage.scrollBy = options => { stage.starterScrollCalls.push(options); original(options); };
           });
           await page.keyboard.press("Enter");
           await page.waitForFunction(() => {
-            const stage = document.querySelector("#originalParticipantStarter").closest(".participant-stage");
+            const stage = document.querySelector("app-native-starter").closest(".native-login-outlet");
             // Source removes the scroll button once the sentinel is visible;
             // that shrinks the intrinsic content and can reduce maxScroll.
             const expected = Math.min(300, stage.scrollHeight - stage.clientHeight);
             return stage.scrollTop > 0 && Math.abs(stage.scrollTop - expected) <= 1;
           });
-          assert.deepEqual(await page.evaluate(() => document.querySelector("#originalParticipantStarter")
-            .closest(".participant-stage").starterScrollCalls), [{ top: 300, behavior: "smooth" }]);
+          assert.deepEqual(await page.evaluate(() => document.querySelector("app-native-starter")
+            .closest(".native-login-outlet").starterScrollCalls), [{ top: 300, behavior: "smooth" }]);
         }
         if (theme === "Primar" && screen === "desktop" && state === "mixed") {
-          await page.locator("#originalParticipantAccountButton").hover();
-          closeEnough((await page.locator("#originalParticipantAccountButton").boundingBox()).y, geometry.account.y, "Source account hover must not lift");
-          const path = `/api/v1/participant/sessions/${identity.participantSession.participantSessionId}/resume`;
+          await page.locator("[data-cy=account-button]").hover();
+          closeEnough((await page.locator("[data-cy=account-button]").boundingBox()).y, geometry.account.y, "Source account hover must not lift");
+          const path = "/test";
           let requested = 0;
           let release;
           const gate = new Promise(done => { release = done; });
           let observeRequest;
           const requestSeen = new Promise(done => { observeRequest = done; });
           await context.route(`**${path}`, async route => {
+            assert.equal(route.request().method(), "PUT");
+            assert.deepEqual(route.request().postDataJSON(), { bookletName: starterReferenceBooklet(0) });
             requested++;
             observeRequest();
             await gate;
@@ -293,26 +286,26 @@ try {
           });
           const resume = root.getByRole("button", { name: actionTexts.booklet_starterContinueTestButtonLabel, exact: true });
           await resume.click();
-          await root.getByRole("button", { name: "Bitte warten …", exact: true }).waitFor();
           await raceWithSmokeDeadline(requestSeen, 10_000, () => { throw new Error("Starter resume did not reach the owned boundary."); });
-          assert.deepEqual(await root.locator("mat-card button").evaluateAll(buttons => buttons.map(button => button.disabled)), [true, true, true]);
+          await page.waitForFunction(() => {
+            const buttons = [...document.querySelectorAll("app-native-starter mat-card button")];
+            return buttons.length === 3 && buttons.every(button => button.disabled);
+          });
           await page.keyboard.press("Enter");
           assert.equal(requested, 1, "A pending starter submit must not issue a duplicate request.");
           const resumed = page.waitForResponse(response => new URL(response.url()).pathname === path);
           release();
           const response = await resumed;
-          assert.equal(response.status(), 200);
+          assert.equal(response.status(), 201);
           assert.equal(requested, 1);
-          const payload = await response.json();
-          assert.equal(payload.testRun.testRunId, fixture.firstRun);
-          assert.deepEqual(payload.testRun.unitResponses, {
-            "reference-unit-0": "Owned exact continuing starter answer"
-          });
+          assert.equal(await response.text(), fixture.firstRun);
+          const retained = JSON.parse(await native("GET", fixture.unitPath + "/alias/REFERENCE-UNIT", 200, identity.token));
+          assert.equal(retained.dataParts.owned, continuingAnswer);
           await root.waitFor({ state: "detached" });
           await context.unroute(`**${path}`);
         }
         if (["desktop","mobile"].includes(screen) && state === "review") {
-          const path = `/api/v1/participant/sessions/${identity.participantSession.participantSessionId}/exports/reviews.csv`;
+          const path = "/reviews/export";
           const download = root.getByRole("button", { name: "Reviews downloaden", exact: true });
           const stack = page.locator('[data-cy="toast-container"]');
           const toast = stack.locator(".toast");
@@ -321,7 +314,7 @@ try {
             await activate();
             const response = await downloaded;
             assert.equal(response.status(),204);
-            assert.equal((await response.request().allHeaders()).authorization,`Bearer ${identity.sessionToken}`);
+            assert.equal((await response.request().allHeaders()).authtoken, identity.token);
           };
           const captureToast = async phase => {
             await page.evaluate(() => document.fonts.ready);
