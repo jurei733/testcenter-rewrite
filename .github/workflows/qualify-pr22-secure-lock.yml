@@ -1,0 +1,72 @@
+name: Qualify PR 22 native browser lock (security fix)
+on:
+  push:
+    branches: [codex/qualify-pr22-runner-inventory-20261202]
+
+permissions:
+  contents: read
+
+jobs:
+  qualify:
+    name: Native lock evidence (${{ matrix.replica }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        replica: [first, second, third, fourth, fifth, sixth, seventh, eighth, ninth, tenth, eleventh, twelfth]
+    defaults:
+      run:
+        shell: bash
+        working-directory: rewrite-app
+    env:
+      CI: "true"
+      QUALIFIER_EXPECTED_LOCK_SHA256: d424bd22f35c7b60688bd50733ecf098d1c6e73cbebe47055b4b99484913d0e8
+      QUALIFIER_BASE_COMMIT: 613a57ccff14d4226e0ddb494ecd3bb21ab6d098
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Bind qualification to the exact application parent and lock
+        run: |
+          test "$(git rev-parse HEAD^)" = "$QUALIFIER_BASE_COMMIT"
+          printf '%s  package-lock.json\n' "$QUALIFIER_EXPECTED_LOCK_SHA256" | sha256sum --check
+      - uses: ./.github/actions/rewrite-runtime
+      - name: Capture the independent initial package inventory
+        run: node scripts/qualify-pr22-secure-lock.mjs before
+      - name: Exercise the actual owned Node permission correction
+        run: >-
+          node --input-type=module -e 'import {exerciseOwnedRejectedNode}
+          from "./scripts/measure-rejected-native-cohort.mjs";
+          console.log(JSON.stringify(await exerciseOwnedRejectedNode(process.cwd())));'
+          > "$RUNNER_TEMP/secure-native-lock-evidence/node-mode.json"
+      - name: Run the full native policy suite
+        run: npm run test:ci-policy > "$RUNNER_TEMP/secure-native-lock-evidence/policy.tap" 2>&1
+      - name: Run the native Debian archive controls
+        run: node --test scripts/ci-browser-system-linux.test.mjs > "$RUNNER_TEMP/secure-native-lock-evidence/native-debian.tap" 2>&1
+      - name: Audit the complete locked graph
+        run: npm audit --package-lock-only --include=dev --include=optional --audit-level=high --json > "$RUNNER_TEMP/secure-native-lock-evidence/audit.json"
+      - name: Require complete native controls and zero vulnerabilities
+        run: node scripts/qualify-pr22-secure-lock.mjs controls
+      - name: Download the locked Chromium
+        run: timeout --signal=TERM --kill-after=15s 5m npx --no-install playwright install chromium
+      - name: Authenticate native APT and measure the actual runtime material
+        env:
+          CI_BROWSER_SYSTEM_DIR: ${{ runner.temp }}/native-browser-system
+          CI_BROWSER_SYSTEM_FORMAT: "3"
+        run: timeout --signal=TERM --kill-after=15s 5m node scripts/ci-browser-system.mjs pack
+      - name: Verify the unchanged Source family, native inputs and actual PNGs
+        run: timeout --signal=TERM --kill-after=15s 2m node scripts/qualify-pr22-secure-lock.mjs verify
+      - name: Retain native measurements and original failure evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: secure-native-lock-${{ matrix.replica }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/secure-native-lock-evidence/
+            ${{ runner.temp }}/native-browser-system/manifest.json
+            ${{ runner.temp }}/native-browser-system/*.deb
+            ${{ runner.temp }}/browser-material-*/
+          if-no-files-found: warn
+          retention-days: 7
