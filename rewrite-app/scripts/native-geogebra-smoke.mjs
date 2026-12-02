@@ -196,13 +196,14 @@ export async function runNativeGeoGebraSmoke({browser,base,out,fixture,mark,conf
       throw error;
     }
   };
-  const snapshot=element=>element.evaluate(()=>{
+  const snapshot=(element,pointOnly=false)=>element.evaluate(onlyPoint=>{
     const api=window.owned_geometry,documentXml=new DOMParser().parseFromString(api.getXML('B'),'application/xml');
     const point=documentXml.querySelector('element[label="B"] > coords');
-    return{objects:api.getAllObjectNames(),x:api.getXcoord('B'),y:api.getYcoord('B'),display:api.getValueString('B'),
-      pointCoordinates:point?.outerHTML,xml:api.getXML(),view:api.getViewProperties(1),
+    const position={x:api.getXcoord('B'),y:api.getYcoord('B'),pointCoordinates:point?.outerHTML};
+    if(onlyPoint)return position;
+    return{...position,objects:api.getAllObjectNames(),display:api.getValueString('B'),xml:api.getXML(),view:api.getViewProperties(1),
       canvases:[...document.querySelectorAll('canvas')].map(canvas=>{const b=canvas.getBoundingClientRect();return{x:b.x,y:b.y,width:b.width,height:b.height,css:canvas.className};})};
-  });
+  },pointOnly);
   const ready=async()=>{
     const element=page.frameLocator('iframe').locator('#owned_geometry');await element.waitFor();
     await wait(()=>element.evaluate(()=>typeof window.owned_geometry?.getXcoord==='function'&&window.owned_geometry.getAllObjectNames().includes('B')),'actual GeoGebra initialization');
@@ -213,7 +214,7 @@ export async function runNativeGeoGebraSmoke({browser,base,out,fixture,mark,conf
     await element.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
     return element;
   };
-  const drag=async(element,before,{deltaX=-40,deltaY=20}={})=>{
+  const drag=async(element,before,{deltaX=-40,deltaY=20,steps=8,pointOnly=false}={})=>{
     // This is a real foreground pointer interaction; background rAF throttling
     // must not turn its rendered drag steps into seconds-long idle waits.
     await page.bringToFront();assert.equal(await page.evaluate(()=>document.visibilityState),'visible');
@@ -228,11 +229,15 @@ export async function runNativeGeoGebraSmoke({browser,base,out,fixture,mark,conf
     // trusted pointer step a rendered frame in both supported browser builds.
     const rendered=()=>element.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
     await rendered();
-    for(let step=1;step<=8;step++){await page.mouse.move(x+deltaX*step/8,y+deltaY*step/8);await rendered();}
+    for(let step=1;step<=steps;step++){await page.mouse.move(x+deltaX*step/steps,y+deltaY*step/steps);await rendered();}
     await page.mouse.up();await rendered();
-    return wait(async()=>{const value=await snapshot(element);return value.x!==before.x||value.y!==before.y?value:false;},'trusted drag changes the real GeoGebra point');
+    return wait(async()=>{
+      const value=await snapshot(element,pointOnly);
+      return typeof value.pointCoordinates==='string'&&value.pointCoordinates!==before.pointCoordinates&&
+        (value.x!==before.x||value.y!==before.y)?value:false;
+    },'trusted drag changes the real GeoGebra point');
   };
-  let testId;
+  let testId,pendingGesture;
   try {
     await configure('native-geogebra-administration',0);
     if(fixture.rootArchive)await runNativeWorkspaceZipSmoke({browser,base,out,fixture,mark});
@@ -304,7 +309,13 @@ export async function runNativeGeoGebraSmoke({browser,base,out,fixture,mark,conf
     const previousWindow=await waitForGestureSave(largePath,synchronizedPoint.pointCoordinates);
     const previousWindowAcknowledgedAt=Date.now();
     await configure('native-geogebra-large-pending',0,'stars-offline',undefined,{testIds:[testId]});
-    const gestureAt=Date.now(),pendingPoint=await drag(largeRestoredElement,synchronizedPoint);
+    const gestureAt=Date.now();
+    pendingGesture={previousWindowAcknowledgedAt,gestureAt};
+    // Two rendered moves are sufficient to cross the drag threshold and
+    // settle the actual point. Additional intermediate image serializations
+    // can consume the production five-second window on a hosted runner.
+    const pendingPoint=await drag(largeRestoredElement,synchronizedPoint,{steps:2,pointOnly:true});
+    pendingGesture.dragFinishedAt=Date.now();
     const readStagedConstruction=async()=>{
       const documents=await page.evaluate(()=>Object.keys(localStorage).filter(key=>key.startsWith('testcenter-native-unit-journal:v1:')).map(key=>({key,...JSON.parse(localStorage.getItem(key))})));
       for(const document of documents)for(const entry of document.entries){
@@ -312,6 +323,7 @@ export async function runNativeGeoGebraSmoke({browser,base,out,fixture,mark,conf
       }
     };
     const firstStaged=await wait(readStagedConstruction,'the exact real large construction is captured in its production local journal');
+    pendingGesture.stagedAt=Date.now();
     assert.ok(Buffer.byteLength(firstStaged.entry.payload)>1024*1024);
     // Another real Player notification may replace this staged ID before the
     // asynchronous mirror is observed. Require exact current bytes, identity,
@@ -323,6 +335,7 @@ export async function runNativeGeoGebraSmoke({browser,base,out,fixture,mark,conf
       const current=await readCurrentNativeUnitMirror(page,{bucket:live.key,actor:live.actor,testId,id,unitAlias,originalUnitId,queuedAt});
       return current&&emittedPoint(JSON.parse(current.entry.payload).dataParts)===pendingPoint.pointCoordinates?current:false;
     },'production IndexedDB mirror of the actual current large draft');
+    pendingGesture.mirroredAt=Date.now();
     const pendingBytes=Buffer.byteLength(pending.entry.payload);assert.ok(pendingBytes>1024*1024);
     const captureElapsedMs=Date.now()-gestureAt;assert.ok(captureElapsedMs<5000,'Close the durable draft before the Source response window expires');
     mark('native-real-large-GeoGebra-draft-enters-production-IndexedDB-before-the-five-second-response-window');
@@ -413,6 +426,6 @@ export async function runNativeGeoGebraSmoke({browser,base,out,fixture,mark,conf
   } catch(error) {
     await page.screenshot({path:join(out,'native-geogebra-failure.png')}).catch(()=>{});
     const closureEvents=serverMessages.filter(message=>[message.nativeHeld,message.nativeHeldCancelled,message.nativeReleased].some(key=>key==='native-geogebra-large-closed:'+testId));
-    await writeFile(join(out,'native-geogebra-failure.json'),JSON.stringify({error:String(error),testId,errors,resources,closureEvents,body:await page.locator('body').innerText().catch(()=>''),frames:page.frames().map(frame=>({url:frame.url()})),responses:responseReceipts.filter(row=>row.phase.startsWith('native-geogebra'))},null,2));throw error;
+    await writeFile(join(out,'native-geogebra-failure.json'),JSON.stringify({error:String(error),testId,pendingGesture,errors,resources,closureEvents,body:await page.locator('body').innerText().catch(()=>''),frames:page.frames().map(frame=>({url:frame.url()})),responses:responseReceipts.filter(row=>row.phase.startsWith('native-geogebra'))},null,2));throw error;
   } finally {await context.close();}
 }
