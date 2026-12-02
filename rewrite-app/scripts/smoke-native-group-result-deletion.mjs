@@ -256,6 +256,8 @@ try{
  const context=await browser.newContext({viewport:{width:1280,height:844},locale:'de-DE'});
  const ro=await browser.newContext({viewport:{width:390,height:844},locale:'de-DE'});
  const reader=(await openResults(ro,'owned-group-reader')).view;
+ await groupRow(reader,retainedLabel).getByText(retainedLabel,{exact:true}).hover();
+ await reader.locator('mat-tooltip-component').filter({hasText:retained}).waitFor();
  await selectGroup(reader);
  assert.equal(await reader.locator('[data-cy="delete-files"]').isDisabled(),true);
  assert.equal(await reader.locator('[data-cy="download-responses"]').isEnabled(),true);

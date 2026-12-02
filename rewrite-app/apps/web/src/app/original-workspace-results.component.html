@@ -94,12 +94,12 @@
       <mat-header-cell *matHeaderCellDef mat-sort-header class="table-header">Login-Gruppe</mat-header-cell>
       <mat-cell *matCellDef="let element" [attr.role]="'rowheader'">
         @if (controller.includesCanonical) {
-        <button #groupDetailsTrigger type="button" class="result-group-details" [matTooltip]="element.groupName"
+        <button #groupDetailsTrigger type="button" class="result-group-details" [matTooltip]="element.groupName" matTooltipPosition="after"
           aria-haspopup="dialog"
           [attr.aria-controls]="controller.details?.group === element ? 'workspace-result-details' : null"
           (click)="openGroupDetails(element, groupDetailsTrigger)">{{element.displayLabel}}</button>
         } @else {
-        <span [matTooltip]="element.groupName">{{element.groupLabel}}</span>
+        <span [matTooltip]="element.groupName" matTooltipPosition="after">{{element.groupLabel}}</span>
         }
       </mat-cell>
     </ng-container>

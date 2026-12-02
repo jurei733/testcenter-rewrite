@@ -37,7 +37,7 @@ qualificationFiles.push('apps/api/src/original-test-http.ts','apps/api/dist/apps
 qualificationFiles.push('scripts/native-stars-closure-smoke.mjs','scripts/run-native-stars-closure-smoke.mjs');
 qualificationFiles.push('scripts/native-geogebra-smoke.mjs','scripts/run-native-geogebra-smoke.mjs','scripts/original-resource-package.test.mjs');
 qualificationFiles.push('scripts/native-worker-restart-smoke.mjs','scripts/run-native-worker-restart-smoke.mjs');
-qualificationFiles.push('scripts/native-resource-upload-smoke.mjs');
+qualificationFiles.push('scripts/native-resource-upload-smoke.mjs','scripts/native-workspace-zip-browser.mjs');
 qualificationFiles.push('scripts/run-native-workspace-zip-smoke.mjs','scripts/native-workspace-zip-smoke.mjs','scripts/workspace-zip-fixture.mjs','scripts/original-workspace-archive.test.mjs','packages/application/src/original-workspace-archive.ts','packages/application/dist/packages/application/src/original-workspace-archive.js');
 qualificationFiles.push(...await collect('test-fixtures/original-testcenter/source-workspace-results/native-workspace-zip-http'));
 qualificationFiles.push(...await collect('test-fixtures/original-testcenter/source-workspace-results/native-workspace-zip-reports-http'));

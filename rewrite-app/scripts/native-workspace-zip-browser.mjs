@@ -29,6 +29,21 @@ export async function openNativeZipWorkspace({browser, base, out, fixture, crede
   assert.ok(matched, 'The Starter opens the native numeric workspace.');
   const number = matched[1];
   const path = '/workspace/'+number+'/file';
+  // Read the same response as the UI before Chromium can evict it from DevTools after a large upload.
+  await page.evaluate(uploadPath => {
+    const responses = [];
+    window.__ownedWorkspaceUploadResponses = responses;
+    const open = XMLHttpRequest.prototype.open;
+    XMLHttpRequest.prototype.open = function(method, url, ...parameters) {
+      const result = open.call(this, method, url, ...parameters);
+      if (method === 'POST' && new URL(url, location.href).pathname === uploadPath) {
+        this.addEventListener('load', () => {
+          responses.push({status:this.status, text:this.responseText});
+        }, {once:true});
+      }
+      return result;
+    };
+  }, path);
   const catalogPath = '/api/v1/tenants/'+fixture.scope.tenantKey+'/workspaces/'+fixture.scope.workspaceKey+'/files';
   const catalog = async () => {
     const reply = await context.request.get(base+catalogPath,{headers:{Authorization:'Bearer '+token}});
@@ -49,7 +64,9 @@ export async function openNativeZipWorkspace({browser, base, out, fixture, crede
     wire.push({method:'POST',path,name,status,elapsedMs:Date.now()-started,archiveBytes:bytes.length,archiveSha256:hash(bytes)});
     await filesReady(page).waitFor();
     await page.locator('[data-cy=close-upload-report]').waitFor();
-    return status>=400 ? reply.text() : reply.json();
+    const response = await page.evaluate(() => window.__ownedWorkspaceUploadResponses.shift());
+    assert.equal(response?.status, status, 'The browser must receive the upload response.');
+    return status>=400 ? response.text : JSON.parse(response.text);
   });
   return {context,page,number,token,catalog,upload};
 }
