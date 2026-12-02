@@ -5867,7 +5867,9 @@ const MAX_APPLICATION_CUSTOM_TEXT_BYTES = 250_000;
 const MAX_APPLICATION_CUSTOM_TEXT_VALUE_BYTES = 10_000;
 
 const normalizeApplicationCustomTexts = (
-  value: unknown
+  value: unknown,
+  previous?: Record<string, string>,
+  allowReset = false
 ): Record<string, string> => {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     throw new FirstSliceError(
@@ -5884,14 +5886,14 @@ const normalizeApplicationCustomTexts = (
       `Application custom texts must not contain more than ${MAX_APPLICATION_CUSTOM_TEXT_COUNT} keys.`
     );
   }
-  const customTexts: Array<[string, string]> = [];
+  const customTexts = new Map(Object.entries(previous ?? {}));
   let totalBytes = 0;
   for (const [rawKey, rawValue] of entries) {
     const key = rawKey.trim();
     if (
       !/^[A-Za-z_][A-Za-z0-9_.-]*$/.test(key) ||
       key.length > 120 ||
-      typeof rawValue !== "string"
+      (typeof rawValue !== "string" && !(allowReset && rawValue === null))
     ) {
       throw new FirstSliceError(
         400,
@@ -5899,8 +5901,12 @@ const normalizeApplicationCustomTexts = (
         `Application custom text key '${rawKey || "missing"}' or its value is invalid.`
       );
     }
-    const text = rawValue;
-    const valueBytes = Buffer.byteLength(text, "utf8");
+    if (rawValue === null) {
+      // The native reset selects the default by removing the saved override.
+      customTexts.delete(key);
+      continue;
+    }
+    const valueBytes = Buffer.byteLength(rawValue, "utf8");
     totalBytes += Buffer.byteLength(key, "utf8") + valueBytes;
     if (
       valueBytes > MAX_APPLICATION_CUSTOM_TEXT_VALUE_BYTES ||
@@ -5912,9 +5918,10 @@ const normalizeApplicationCustomTexts = (
         "Application custom texts exceed the supported size limit."
       );
     }
-    customTexts.push([key, text]);
+    customTexts.set(key, rawValue);
   }
-  return Object.fromEntries(customTexts);
+  const result = Object.fromEntries(customTexts);
+  return previous ? normalizeApplicationCustomTexts(result) : result;
 };
 
 const normalizeGlobalWarningText = (value: unknown): string | null => {
@@ -28090,7 +28097,11 @@ export const createFirstSliceServices = (
         customTexts:
           input.customTexts === undefined
             ? previousSettings.customTexts
-            : normalizeApplicationCustomTexts(originalPatch ? {...previousSettings.customTexts,...normalizeApplicationCustomTexts(input.customTexts)} : input.customTexts),
+            : normalizeApplicationCustomTexts(
+                input.customTexts,
+                originalPatch ? previousSettings.customTexts : undefined,
+                mode === "native-patch"
+              ),
         assetAssignments: input.assetAssignments === undefined ? previousSettings.assetAssignments :
           Object.fromEntries(Object.entries(input.assetAssignments).map(([slot,originalName]) => {
             if ((!(applicationAssetSlotNames as readonly string[]).includes(slot) && (previousSettings.assetAssignments as Record<string,string>)[slot] !== originalName) || typeof originalName !== "string" || !originalName) {

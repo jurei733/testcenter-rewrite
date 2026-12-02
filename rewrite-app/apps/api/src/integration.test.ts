@@ -1246,7 +1246,8 @@ test("native Root system config patches are scoped, authorized and atomic", asyn
       [paths[0], {globalWarningText: "Should not persist", globalWarningExpiredDay: "2050-06-14T00:00:00.000"}],
       [paths[0], {globalWarningText: "Should not persist", globalWarningExpiredDay: "2050-03-27T00:00:00", globalWarningExpiredHour: "02"}],
       [paths[0], {globalWarningText: "Should not persist", globalWarningExpiredDay: "2050-06-14T00:00:00", globalWarningExpiredHour: "24"}],
-      [paths[1], {login_subtitle: "Should not persist", gm_headline: null}]
+      [paths[1], {login_subtitle: "Should not persist", gm_headline: true}],
+      [paths[1], {"bad key": null, gm_headline: "Should not persist"}]
     ] as const) {
       const previous = await settings();
       const response = await send(path, "PATCH", root.token, payload);
@@ -1320,6 +1321,28 @@ test("native Root system config patches are scoped, authorized and atomic", asyn
       assert.equal((await settings()).globalWarningExpiresAt, "2050-06-13T22:00:00.000Z");
     }
     assert.equal(await audit(), 15);
+
+    const resetTexts = {gm_headline: null, login_subtitle: "Updated together"};
+    for (const [token, expected] of [[undefined, 401], [nonRoot.token, 403], [previousLogin.token, 403]] as const) {
+      const response = await send(paths[1], "PATCH", token, resetTexts);
+      assert.equal(response.status, expected);
+      await response.text();
+    }
+    assert.equal(await audit(), 15);
+    await expectEmptySuccess(send("/api" + paths[1], "PATCH", root.token, resetTexts));
+    const survivingTexts = {login_subtitle: "Updated together", owned_extra: "Novel key"};
+    assert.deepEqual((await nativeSettings()).customTexts, survivingTexts);
+    assert.deepEqual((await settings()).customTexts, survivingTexts);
+    assert.equal(await audit(), 16);
+
+    const versionedPatch = await requestJsonAt(baseUrl, productionApiRoutes.admin.patchOriginalApplicationSettings, {
+      method: "PATCH",
+      headers: {authorization: `Bearer ${root.token}`},
+      body: {customTexts: {owned_extra: null}}
+    });
+    assert.equal(versionedPatch.status, 400);
+    assert.deepEqual((await nativeSettings()).customTexts, survivingTexts);
+    assert.equal(await audit(), 16);
   } finally {
     await closeServer(isolated.server);
   }
