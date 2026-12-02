@@ -47,13 +47,46 @@ export async function inspectResponsiveResultsPaint({source, candidate, sourceLa
   return {qualified:false, reason:'Workspace header height does not match the known mobile title improvement', offset};
  }
 
- function widgetRegions(layout) {
-  // Keep the Material action shadows with the toolbar. The table scrollport clips its descendants.
-  return [{left:layout.table.left, right:layout.table.right, top:layout.toolbar.top - 3, bottom:layout.toolbar.bottom + 3},
-   layout.table];
+ const expectedActions = ['download-responses','download-logs','download-comments-newFormat','download-comments','delete-files'];
+ function actionElevation(shadow) {
+  if (shadow === 'none') return {horizontal:0, above:0, below:0};
+  if (typeof shadow !== 'string') return null;
+  const lengths = shadow.replace(/rgba?\([^)]*\)/g,'').split(',')
+   .map(layer => layer.trim().replace(/\s+/g,' ')).join(',');
+  if (lengths === '0px 0px 0px 0px,0px 0px 0px 0px,0px 0px 0px 0px') return {horizontal:0, above:0, below:0};
+  // Angular Material M3 level-one raised button. The ambient layer extends 3px sideways and 2px/4px vertically.
+  if (lengths === '0px 2px 1px -1px,0px 1px 1px 0px,0px 1px 3px 0px') return {horizontal:3, above:2, below:4};
+  return null;
  }
- const sourceWidgets = widgetRegions(original);
- const rewriteWidgets = widgetRegions(rewrite);
+ function actionRegions(layout) {
+  const clip = layout.panelClip;
+  const overflowClips = value => ['auto','scroll','hidden','clip'].includes(value);
+  if (!boundsArePresent(clip) || !overflowClips(clip.overflowX) || !overflowClips(clip.overflowY) ||
+      !Array.isArray(layout.actions) || layout.actions.length !== expectedActions.length) return null;
+  const regions = [];
+  for (const [index, control] of layout.actions.entries()) {
+   const {box, content} = control;
+   const elevation = actionElevation(control.shadow);
+   if (control.action !== expectedActions[index] || !boundsArePresent(box) || !elevation ||
+       box.top < layout.toolbar.top || box.bottom > layout.toolbar.bottom ||
+       !Array.isArray(content) || !content.every(boundsArePresent)) return null;
+   // The Original label can wrap above the raised button. Include its measured text and icon separately.
+   const raised = {left:box.left-elevation.horizontal, right:box.right+elevation.horizontal,
+    top:box.top-elevation.above, bottom:box.bottom+elevation.below};
+   for (const paint of [raised,...content]) {
+    const visible = {left:Math.max(paint.left,clip.left), right:Math.min(paint.right,clip.right),
+     top:Math.max(paint.top,clip.top), bottom:Math.min(paint.bottom,clip.bottom)};
+    if (boundsArePresent(visible)) regions.push(visible);
+   }
+  }
+  return regions;
+ }
+ const [sourceActions, rewriteActions] = layouts.map(actionRegions);
+ if (!sourceActions || !rewriteActions) {
+  return {qualified:false, reason:'Missing verified Results action bounds, clipping or Material elevation'};
+ }
+ const sourceWidgets = [...sourceActions,original.table];
+ const rewriteWidgets = [...rewriteActions,rewrite.table];
  const exact = {comparedPixels:0, differingPixels:0, bounds:null};
  function compare(x, sourceY, rewriteY, reportY = sourceY) {
   exact.comparedPixels++;
