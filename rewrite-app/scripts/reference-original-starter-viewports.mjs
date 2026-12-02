@@ -9,6 +9,7 @@ import {chromium} from 'playwright';
 import {originalBrowserSource,verifyOriginalBuild} from './original-browser-reference.mjs';
 import {raceWithSmokeDeadline} from './smoke-deadline.mjs';
 import {captureStableViewport} from './stable-viewport-capture.mjs';
+import {prepareMixedStarterReference, starterReferenceBooklet, uploadStarterReferenceBooklets} from './native-starter-reference-fixture.mjs';
 import {compareScreenshots} from './exact-rgba-comparison.mjs';
 
 // Unchanged Source frontend with owned UI DTOs; real protected candidate API.
@@ -67,31 +68,15 @@ try {
     const workspaceKey='paired-starter-'+state,names=state==='long'?longLabels:labels;
     await api('/api/v1/tenants/demo-tenant/workspaces',{workspaceKey,displayName:'Owned starter '+state});
     const workspace='/api/v1/tenants/demo-tenant/workspaces/'+workspaceKey;
-    const source=await api(workspace+'/source-packages',{fileName:'starter.json',mediaType:'application/json',
-      contentStructure:{bookletEntries:names.map((displayLabel,index)=>({bookletKey:'reference-'+index,displayLabel,
-        unitEntries:[{unitKey:'reference-unit-'+index,displayLabel:'Unit '+index}]}))}});
-    const imported=await api(workspace+'/import-jobs',{sourcePackageId:source.sourcePackage.sourcePackageId});
-    await api(workspace+'/content-releases/'+imported.stagedContentRelease.contentReleaseId+'/activate',{activatedByActorId:'owned-paired-starter'});
+    const loginName=workspaceKey;
+    await uploadStarterReferenceBooklets(api,workspace,names);
     const texts=state==='mixed'?actionTexts:{};
     await api(workspace+'/participant-roster',{rosterText:'<Testtakers xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://w3id.org/iqb/spec/testcenter-testtaker-xml/18.0"><Metadata/>'+
       (Object.keys(texts).length?'<CustomTexts>'+Object.entries(texts).map(([key,value])=>'<CustomText key="'+key+'">'+value+'</CustomText>').join('')+'</CustomTexts>':'')+
-      '<Group id="reference" label="Reference"><Login mode="'+(state==='review'?'run-review':'run-hot-return')+'" name="paired-starter">'+
-      names.map((_,index)=>'<Booklet>reference-'+index+'</Booklet>').join('')+'</Login></Group></Testtakers>'});
-    if(state==='mixed') {
-      const identity=await api('/api/v1/participant/auth/sign-in',{tenantKey:'demo-tenant',workspaceKey,loginKey:'paired-starter'});
-      token=identity.sessionToken;
-      const sessionPath='/api/v1/participant/sessions/'+identity.participantSession.participantSessionId;
-      const second=await api(sessionPath+'/resume',{bookletKey:'reference-1'});
-      await api('/api/v1/participant/test-runs/'+second.testRun.testRunId+'/save-progress',
-        {currentUnitKey:'reference-unit-1',unitResponse:'Owned completed starter answer',status:'running'});
-      await api('/api/v1/participant/test-runs/'+second.testRun.testRunId+'/complete',{});
-      const first=await api(sessionPath+'/resume',{bookletKey:'reference-0'});
-      await api('/api/v1/participant/test-runs/'+first.testRun.testRunId+'/save-progress',
-        {currentUnitKey:'reference-unit-0',unitResponse:'Owned exact continuing starter answer',status:'running'});
-      await api('/api/v1/participant/test-runs/'+first.testRun.testRunId+'/return-to-starter',{});
-      token=operatorToken;
-    }
-    fixtures[state]={workspaceKey,names};
+      '<Group id="reference" label="Reference"><Login mode="'+(state==='review'?'run-review':'run-hot-return')+'" name="'+loginName+'">'+
+      names.map((_,index)=>'<Booklet>'+starterReferenceBooklet(index)+'</Booklet>').join('')+'</Login></Group></Testtakers>'});
+    if(state==='mixed')await prepareMixedStarterReference(base,loginName);
+    fixtures[state]={loginName,names};
   }
   browser=await chromium.launch({headless:false});
   for(const theme of ['Primar','Sekundar','Erwachsene']) {
@@ -104,7 +89,7 @@ try {
         const context=await browser.newContext({viewport:{width,height},deviceScaleFactor:1,locale:'de-DE',timezoneId:'Europe/Berlin',serviceWorkers:'block'});
         const page=await context.newPage();await page.bringToFront();
         page.on('pageerror',error=>errors.push({key,kind,error:String(error)}));
-        const auth={token:'owned-source-starter',displayName:'paired-starter',loginName:'paired-starter',groupLabel:'Reference',flags:[],
+        const auth={token:'owned-source-starter',displayName:'Reference/'+fixture.loginName,loginName:fixture.loginName,groupLabel:'Reference',flags:[],
           customTexts:state==='mixed'?actionTexts:{},viewSettings:{theme},claims:{test:fixture.names.map((label,index)=>({
             id:'reference-'+index,label,workspaceId:'1',description:'',type:'test',flags:state==='mixed'?{running:index===0,locked:index===1}:{}})),
             ...(state==='review'?{review:[]}:{})}};
@@ -118,25 +103,31 @@ try {
           else if(path==='/api/assets')body=[];
           else if(path==='/api/session'&&request.method()==='GET')body=auth;
           else if(path==='/api/session/login'&&request.method()==='PUT'){
-            assert.deepEqual(request.postDataJSON(),{name:'paired-starter',password:''});sourceWrites.push({key,kind,path});body=auth;
+            assert.deepEqual(request.postDataJSON(),{name:fixture.loginName,password:''});sourceWrites.push({key,kind,path});body=auth;
           }else{unknown.push({key,kind,path,method:request.method()});return route.fulfill({status:404,body:'{}'});}
           await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(body)});
         });
         else page.on('request',request=>{
           const path=new URL(request.url()).pathname;
-          if(request.method()!=='GET'&&path.startsWith('/api/'))candidateWrites.push({key,path,method:request.method()});
+          if(request.method()!=='GET'&&(path.startsWith('/api/')||path.startsWith('/session')))candidateWrites.push({key,path,method:request.method()});
         });
-        await page.goto(source?sourceBase+'/#/r/login':base+'/app/participant?ui=original&tenantKey=demo-tenant&workspaceKey='+fixture.workspaceKey,{waitUntil:'networkidle'});
-        await page.locator(source?'input[formcontrolname=name]':'#originalLoginName').fill('paired-starter');
-        const signedIn=page.waitForResponse(response=>new URL(response.url()).pathname===(source?'/api/session/login':'/api/v1/participant/auth/sign-in'));
-        await page.getByRole('button',{name:'Weiter',exact:true}).click();const response=await signedIn;assert.equal(response.status(),200);
-        if(!source)assert.notEqual((await response.json()).sessionToken,operatorToken);
-        const starter=page.locator(source?'tc-starter':'#originalParticipantStarter');
+        await page.goto(source?sourceBase+'/#/r/login':base+'/app/native-start/login',{waitUntil:'networkidle'});
+        await page.locator(source?'input[formcontrolname=name]':'input[name=name]').fill(fixture.loginName);
+        const signedIn=page.waitForResponse(response=>response.request().method()==='PUT'&&
+          new URL(response.url()).pathname===(source?'/api/session/login':'/session/login'));
+        await page.getByRole('button',{name:'Weiter',exact:true}).click();const response=await signedIn;
+        assert.equal(response.status(),200,response.ok()?undefined:(await response.text()).slice(0,360));
+        if(!source){
+          const access=await response.json();
+          assert.equal(access.loginName,fixture.loginName);
+          assert.ok(access.token);assert.notEqual(access.token,operatorToken);
+        }
+        const starter=page.locator(source?'tc-starter':'app-native-starter');
         await starter.locator('mat-card').nth(2).waitFor();
         assert.deepEqual(await starter.locator('mat-card-header p').allTextContents(),fixture.names);
         assert.deepEqual(await starter.locator('mat-card button').evaluateAll(buttons=>buttons.map(button=>button.disabled)),
           state==='mixed'?[false,true,false]:[false,false,false]);
-        const review=starter.locator(source?'[data-cy="review-download"]':'#originalDownloadReviews');
+        const review=starter.locator('[data-cy="review-download"]');
         assert.equal(await review.count(),state==='review'?1:0);
         const measure=()=>page.evaluate(()=>({viewport:[innerWidth,innerHeight],dpr:devicePixelRatio,windowScroll:[scrollX,scrollY],documentFocused:document.hasFocus(),
           active:[document.activeElement.tagName,document.activeElement.id],hover:[...document.querySelectorAll(':hover')].map(element=>[element.tagName,element.id]),
@@ -158,7 +149,7 @@ try {
           }));
           await page.waitForFunction(({selector,visible})=>
             !!document.querySelector(selector+' .scroll-button')===visible,
-            {selector:source?'tc-starter':'#originalParticipantStarter',visible:!sentinelIntersecting});
+            {selector:source?'tc-starter':'app-native-starter',visible:!sentinelIntersecting});
           if(phase==='review-hover') {
             await review.hover();
             assert.equal(await review.evaluate(element=>getComputedStyle(element).transform),'none',
@@ -177,8 +168,8 @@ try {
           else referenceReproducibility[key+'-'+phase]=await compareScreenshots(page,captures[phase],result.bytes);
           if(kind==='rewrite'&&state==='fresh'&&screen==='desktop') {
             for(const[fault,selector,css]of[
-              ['card-border','#originalParticipantStarter mat-card:first-child','border-color:#ef0011!important'],
-              ['intro-position','#originalParticipantStarter .intro','transform:translateY(1px)!important']
+              ['card-border','app-native-starter [data-cy="booklet-REFERENCE-0"] mat-card','border-color:#ef0011!important'],
+              ['intro-position','app-native-starter .intro','transform:translateY(1px)!important']
             ]) {
               assert.equal(await page.locator(selector).count(),1);
               const style=await page.addStyleTag({content:selector+'{'+css+'}'});let mutation;
@@ -201,7 +192,7 @@ try {
   assert.equal(Object.keys(comparisons).length,60);assert.equal(Object.keys(referenceReproducibility).length,60);
   assert.equal(faultControls.length,6);
   assert.equal(sourceWrites.length,96);assert.equal(candidateWrites.length,48);
-  assert.ok(candidateWrites.every(request=>request.path==='/api/v1/participant/auth/sign-in'&&request.method==='POST'));
+  assert.ok(candidateWrites.every(request=>request.path==='/session/login'&&request.method==='PUT'));
   assert.deepEqual(errors,[]);assert.deepEqual(unknown,[]);
   assert.deepEqual(Object.entries(referenceReproducibility).filter(([,v])=>v.differingPixels),[],'Source must reproduce every complete starter viewport.');
   assert.deepEqual(Object.entries(comparisons).filter(([,v])=>v.differingPixels),[],'Every complete starter viewport must match Source.');
