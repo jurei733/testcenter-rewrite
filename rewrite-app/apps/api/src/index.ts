@@ -59,6 +59,8 @@ import {
   type AdminSignOutResponse,
   type ChangeAdminPasswordRequest,
   type ChangeAdminPasswordResponse,
+  delegatedAdminWorkspaceView,
+  type DelegatedAdminReadScope,
   type AdminAuditEventListQuery,
   type ApiErrorResponse,
   type ActivateContentReleaseRequest,
@@ -1645,6 +1647,24 @@ const sendError = (
   sendJson<ApiErrorResponse>(response, statusCode, { error, message, details });
 };
 
+const parseDelegatedAdminReadScope = (
+  url: URL,
+  targetKey?: "adminUserId" | "subjectAdminUserId"
+): DelegatedAdminReadScope | undefined => {
+  const query = url.searchParams;
+  if (!query.getAll("view").includes(delegatedAdminWorkspaceView)) return undefined;
+  const exact = (key: string) => {
+    const values = query.getAll(key);
+    return values.length === 1 && values[0] === values[0]?.trim() ? values[0] : undefined;
+  };
+  const tenantKey = exact("tenantKey");
+  const workspaceKey = exact("workspaceKey");
+  if (!tenantKey || !workspaceKey || query.getAll("view").length !== 1 || (targetKey && !exact(targetKey))) {
+    throw new FirstSliceError(400, "delegated_admin_scope_invalid", "An exact workspace scope and the requested account are required.");
+  }
+  return { tenantKey, workspaceKey };
+};
+
 const parseAdminUserListQuery = (
   url: URL,
   response: ServerResponse
@@ -1729,6 +1749,7 @@ const parseAdminUserListQuery = (
   }
 
   return {
+    delegatedWorkspace: parseDelegatedAdminReadScope(url),
     username,
     status: status as AdminUserStatus | undefined,
     accessStatus: accessStatus as AdminUserAccessStatus | undefined,
@@ -1779,6 +1800,7 @@ const parseAdminSessionListQuery = (
   }
 
   return {
+    delegatedWorkspace: parseDelegatedAdminReadScope(url, "adminUserId"),
     adminUserId: url.searchParams.get("adminUserId")?.trim() || undefined,
     status: status as AdminSessionStatus | undefined,
     limit
@@ -1816,6 +1838,7 @@ const parseAdminAuditEventListQuery = (
   }
 
   return {
+    delegatedWorkspace: parseDelegatedAdminReadScope(url, "subjectAdminUserId"),
     eventType: eventType as AdminAuditEventType | undefined,
     actorAdminUserId:
       url.searchParams.get("actorAdminUserId")?.trim() || undefined,
@@ -5540,7 +5563,7 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
         const { adminUser, adminSession, roleAssignments, delegatedWorkspaceChoices } =
           await services.adminAuth.getCurrentSession({
             sessionToken,
-            includeDelegatedWorkspaces: view === "original-delegated-administration" ||
+            includeDelegatedWorkspaces: view === delegatedAdminWorkspaceView ||
               showOriginalStarter && url.searchParams.get("delegatedWorkspaces") === "1"
           });
         const originalWorkspaceChoices = showOriginalStarter

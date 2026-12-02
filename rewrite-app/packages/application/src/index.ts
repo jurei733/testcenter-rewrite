@@ -1,4 +1,5 @@
-import type { DelegatedAdminWorkspaceChoice } from "@testcenter-rewrite-app/contracts";
+import { scopedDelegatedAdminAuditEvent, type DelegatedAdminWorkspace } from "./delegated-admin-audit.js";
+import type { DelegatedAdminReadScope, DelegatedAdminWorkspaceChoice } from "@testcenter-rewrite-app/contracts";
 import type {OriginalWorkspaceDependencyChoice,OriginalWorkspaceDependencyChoicesResponse,ResolveOriginalWorkspaceDependencyChoiceRequest,ResolveOriginalWorkspaceDependencyChoiceResponse} from '@testcenter-rewrite-app/contracts';
 import {selectOriginalPhysicalWorkspaceFiles,readOriginalPhysicalLoginMode,readOriginalPhysicalTesttakers} from './original-workspace-content-type.js';
 export * from './original-workspace-content-type.js';
@@ -1296,6 +1297,7 @@ export type AdminAuthPort = {
   }>;
   listAdminSessions(input: {
     sessionToken: string;
+    delegatedWorkspace?: DelegatedAdminReadScope;
     adminUserId?: string;
     status?: AdminSessionStatus;
     limit?: number;
@@ -1330,6 +1332,7 @@ export type AdminAuthPort = {
 export type AdminDirectoryPort = {
   listAdminUsers(input: {
     sessionToken: string;
+    delegatedWorkspace?: DelegatedAdminReadScope;
     username?: string;
     status?: AdminUserStatus;
     accessStatus?: AdminUserAccessStatus;
@@ -1410,6 +1413,7 @@ export type AdminDirectoryPort = {
   }): Promise<{ adminUser: AdminUser; roleAssignments: AdminRoleAssignment[] }>;
   listAdminAuditEvents(input: {
     sessionToken: string;
+    delegatedWorkspace?: DelegatedAdminReadScope;
     eventType?: AdminAuditEventType;
     actorAdminUserId?: string;
     subjectAdminUserId?: string;
@@ -6174,6 +6178,58 @@ const requireAdminDelegationScope = (
       }
     );
   }
+};
+
+const delegatedWorkspaceAdminRoles: readonly AdminRole[] = ["study_monitor", "group_monitor", "system_check", "workspace_admin"];
+
+const rolesDelegatableInWorkspace = (
+  actorRoles: AdminRoleAssignment[],
+  scope: { tenantId: string; workspaceId: string }
+): AdminRole[] => delegatedWorkspaceAdminRoles.filter(role => canDelegateAdminRoleScope(actorRoles, { ...scope, role }));
+
+const delegatedAdminReadDenied = () => new FirstSliceError(
+  403, "admin_delegation_scope_required", "The admin session cannot read the requested delegated scope."
+);
+
+type DelegatedAdminRead = DelegatedAdminWorkspace & { actorAdminUserId: string };
+
+const hasExclusiveDelegatedTarget = (
+  scope: DelegatedAdminRead,
+  adminUserId: string,
+  roles: AdminRoleAssignment[]
+): boolean => adminUserId !== scope.actorAdminUserId && roles.length > 0 && roles.every(role =>
+  role.tenantId === scope.tenantId && role.workspaceId === scope.workspaceId &&
+  scope.roles.some(allowed => allowed === role.role)
+);
+
+const requireDelegatedAdminRead = async (
+  repository: FirstSliceRepository,
+  session: Awaited<ReturnType<typeof requireActiveAdminSession>>,
+  selection: DelegatedAdminReadScope,
+  targetAdminUserId?: string
+): Promise<DelegatedAdminRead> => {
+  const { adminUser, roleAssignments } = session;
+  if (adminUser.passwordChangeRequired || !hasAdminManagementRole(roleAssignments) ||
+      roleAssignments.some(role => role.role === "platform_admin")) throw delegatedAdminReadDenied();
+  const tenant = await repository.getTenantByKey(selection.tenantKey);
+  const workspace = await repository.getWorkspaceByScope(selection.tenantKey, selection.workspaceKey);
+  if (tenant?.status !== "active" || workspace?.status !== "active" || tenant.tenantId !== workspace.tenantId) {
+    throw delegatedAdminReadDenied();
+  }
+  const roles = rolesDelegatableInWorkspace(roleAssignments, workspace);
+  if (!roles.length) throw delegatedAdminReadDenied();
+  const scope = { tenantId: workspace.tenantId, workspaceId: workspace.workspaceId, roles, actorAdminUserId: adminUser.adminUserId };
+  if (targetAdminUserId !== undefined) {
+    const target = await repository.getAdminUserById(targetAdminUserId);
+    if (!target || !hasExclusiveDelegatedTarget(scope, targetAdminUserId,
+      await listAdminRoleAssignmentsForUser(repository, targetAdminUserId))) throw delegatedAdminReadDenied();
+  }
+  return scope;
+};
+
+const requireDelegatedAdminReadTarget = (id: string | undefined): string => {
+  if (!id) throw new FirstSliceError(400, "delegated_admin_scope_invalid", "An exact target account is required.");
+  return id;
 };
 
 const canManageAdminUser = (
@@ -29933,7 +29989,6 @@ export const createFirstSliceServices = (
           return { ...session, delegatedWorkspaceChoices: [] };
         }
 
-        const workspaceRoles: AdminRole[] = ["study_monitor", "group_monitor", "system_check", "workspace_admin"];
         const tenantIds = new Set(roleAssignments.filter(assignment =>
           assignment.role === "tenant_admin" ||
           (assignment.role === "workspace_admin" && (assignment.accessMode ?? "read_write") === "read_write")
@@ -29944,9 +29999,7 @@ export const createFirstSliceServices = (
         const scoped = await Promise.all(tenants.map(async tenant => {
           const workspaces = await repository.listWorkspacesByTenantId(tenant.tenantId);
           return workspaces.filter(workspace => workspace.status === "active").flatMap(workspace => {
-            const roles = workspaceRoles.filter(role => canDelegateAdminRoleScope(roleAssignments, {
-              role, tenantId: tenant.tenantId, workspaceId: workspace.workspaceId
-            }));
+            const roles = rolesDelegatableInWorkspace(roleAssignments, workspace);
             return roles.length ? [{
               tenantId: tenant.tenantId,
               tenantKey: tenant.tenantKey,
@@ -29963,13 +30016,18 @@ export const createFirstSliceServices = (
         const currentSession = await requireActiveAdminSession(
           repository,
           input.sessionToken,
-          now()
+          now(),
+          { enforceAccessWindow: !!input.delegatedWorkspace }
         );
         requireAdminManagementRole(currentSession.roleAssignments);
 
         const nowIso = now();
         const limit = Math.max(1, Math.min(input.limit ?? 100, 500));
         const adminUserIdFilter = input.adminUserId?.trim() || undefined;
+        if (input.delegatedWorkspace) {
+          await requireDelegatedAdminRead(repository, currentSession, input.delegatedWorkspace,
+            requireDelegatedAdminReadTarget(adminUserIdFilter));
+        }
         const sessions = (await repository.listAdminSessions()).sort(
           (left, right) =>
             right.createdAt.localeCompare(left.createdAt) ||
@@ -30019,6 +30077,10 @@ export const createFirstSliceServices = (
           }
         }
 
+        if (input.delegatedWorkspace) {
+          await requireDelegatedAdminRead(repository, await requireActiveAdminSession(repository, input.sessionToken, now(),
+            { enforceAccessWindow: true }), input.delegatedWorkspace, adminUserIdFilter);
+        }
         return items;
       },
       async revokeAdminSession(input) {
@@ -30250,9 +30312,13 @@ export const createFirstSliceServices = (
         const currentSession = await requireActiveAdminSession(
           repository,
           input.sessionToken,
-          now()
+          now(),
+          { enforceAccessWindow: !!input.delegatedWorkspace }
         );
         requireAdminManagementRole(currentSession.roleAssignments);
+        if (input.delegatedWorkspace) {
+          await requireDelegatedAdminRead(repository, currentSession, input.delegatedWorkspace);
+        }
         const usernameFilter = input.username?.trim().toLowerCase() || undefined;
         const accessStatusTimestamp = now();
         const limit = Math.max(1, Math.min(input.limit ?? 100, 500));
@@ -30292,6 +30358,8 @@ export const createFirstSliceServices = (
           }))
         );
 
+        const delegated = input.delegatedWorkspace && await requireDelegatedAdminRead(repository,
+          await requireActiveAdminSession(repository, input.sessionToken, now(), { enforceAccessWindow: true }), input.delegatedWorkspace);
         return directoryItems
           .filter(item => {
             const accessStatus = resolveAdminUserAccessStatus(
@@ -30299,12 +30367,9 @@ export const createFirstSliceServices = (
               accessStatusTimestamp
             );
             return (
-              (item.adminUser.adminUserId ===
-                currentSession.adminUser.adminUserId ||
-                canManageAdminUser(
-                  currentSession.roleAssignments,
-                  item.roleAssignments
-                )) &&
+              (delegated ? hasExclusiveDelegatedTarget(delegated, item.adminUser.adminUserId, item.roleAssignments)
+                : item.adminUser.adminUserId === currentSession.adminUser.adminUserId ||
+                  canManageAdminUser(currentSession.roleAssignments, item.roleAssignments)) &&
               (!usernameFilter || item.adminUser.username.includes(usernameFilter)) &&
               (!input.status || item.adminUser.status === input.status) &&
               (!input.accessStatus || accessStatus === input.accessStatus) &&
@@ -30886,10 +30951,27 @@ export const createFirstSliceServices = (
         const currentSession = await requireActiveAdminSession(
           repository,
           input.sessionToken,
-          now()
+          now(),
+          { enforceAccessWindow: !!input.delegatedWorkspace }
         );
         requireAdminManagementRole(currentSession.roleAssignments);
         const limit = Math.max(1, Math.min(input.limit ?? 100, 500));
+
+        const compareEvents = (left: AdminAuditEvent, right: AdminAuditEvent) =>
+          right.occurredAt.localeCompare(left.occurredAt) || right.adminAuditEventId.localeCompare(left.adminAuditEventId);
+        if (input.delegatedWorkspace) {
+          const subject = requireDelegatedAdminReadTarget(input.subjectAdminUserId);
+          await requireDelegatedAdminRead(repository, currentSession, input.delegatedWorkspace, subject);
+          const stored = await repository.listAdminAuditEvents();
+          const scope = await requireDelegatedAdminRead(repository,
+            await requireActiveAdminSession(repository, input.sessionToken, now(), { enforceAccessWindow: true }), input.delegatedWorkspace, subject);
+          return stored.flatMap(event => {
+            if ((input.eventType && event.eventType !== input.eventType) ||
+                (input.actorAdminUserId && event.actorAdminUserId !== input.actorAdminUserId)) return [];
+            const scoped = scopedDelegatedAdminAuditEvent(event, scope, subject);
+            return scoped ? [scoped] : [];
+          }).sort(compareEvents).slice(0, limit);
+        }
 
         const visibleAdminUserIds = new Set<string>([
           currentSession.adminUser.adminUserId
@@ -30932,11 +31014,7 @@ export const createFirstSliceServices = (
               (!input.subjectAdminUserId ||
                 auditEvent.subjectAdminUserId === input.subjectAdminUserId)
           )
-          .sort(
-            (left, right) =>
-              right.occurredAt.localeCompare(left.occurredAt) ||
-              right.adminAuditEventId.localeCompare(left.adminAuditEventId)
-          )
+          .sort(compareEvents)
           .slice(0, limit);
       }
     },

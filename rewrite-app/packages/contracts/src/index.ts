@@ -577,7 +577,11 @@ export type ImportSystemCheckReportRequest = {
   report: unknown;
 };
 
+export const delegatedAdminWorkspaceView = "original-delegated-administration";
+export type DelegatedAdminReadScope = { tenantKey: string; workspaceKey: string };
+
 export type AdminUserListQuery = {
+  delegatedWorkspace?: DelegatedAdminReadScope;
   username?: string;
   status?: AdminUserStatus;
   accessStatus?: AdminUserAccessStatus;
@@ -591,12 +595,14 @@ export type AdminUserListQuery = {
 export type AdminUserAccessStatus = "available" | "scheduled" | "expired";
 
 export type AdminSessionListQuery = {
+  delegatedWorkspace?: DelegatedAdminReadScope;
   adminUserId?: string;
   status?: AdminSessionStatus;
   limit?: number;
 };
 
 export type AdminAuditEventListQuery = {
+  delegatedWorkspace?: DelegatedAdminReadScope;
   eventType?: AdminAuditEventType;
   actorAdminUserId?: string;
   subjectAdminUserId?: string;

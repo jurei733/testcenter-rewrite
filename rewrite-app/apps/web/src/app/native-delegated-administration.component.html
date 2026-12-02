@@ -6,6 +6,7 @@
     <section class="directory" aria-labelledby="delegatedWorkspace" [attr.aria-busy]="busy()">
       <nav aria-label="Arbeitsbereich">
         <a matButton routerLink="/operator-start">Zur Übersicht</a>
+        <a matButton [routerLink]="['/operator-start/accounts', owner.workspace.workspaceId, 'activity']">Aktivität und Exporte</a>
         <button matButton="tonal" type="button" [disabled]="busy()" (click)="refresh()">Konten neu laden</button>
       </nav>
       <h2 id="delegatedWorkspace">{{ owner.workspace.label }}</h2>

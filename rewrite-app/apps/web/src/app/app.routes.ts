@@ -19,6 +19,13 @@ import { resolveDelegatedWorkspace } from "./native-delegated-administration-rou
 
 const operatorRoutes: Routes = [
   {
+    path: "operator-start/accounts/:workspaceId/activity",
+    canActivate: [requireOriginalWorkspaceSession],
+    loadComponent: () => import("./native-delegated-activity.component")
+      .then(module => module.NativeDelegatedActivityComponent),
+    resolve: { delegation: resolveDelegatedWorkspace }
+  },
+  {
     path: "operator-start/accounts/:workspaceId",
     canActivate: [requireOriginalWorkspaceSession],
     loadComponent: () => import("./native-delegated-administration.component")

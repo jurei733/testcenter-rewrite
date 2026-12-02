@@ -1,0 +1,59 @@
+.activity-page {
+  width: min(100%, 65rem);
+  box-sizing: border-box;
+  margin-inline: auto;
+  padding: clamp(0.75rem, 3vw, 2rem);
+  overflow-wrap: anywhere;
+}
+
+section + section {
+  margin-block-start: 1.5rem;
+}
+
+nav,
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.5rem;
+}
+
+.account-field {
+  display: grid;
+  gap: 0.25rem;
+  max-width: 100%;
+  min-width: 0;
+}
+
+select {
+  max-width: 100%;
+  min-height: 2.5rem;
+  padding-inline: 0.5rem;
+  font: inherit;
+}
+
+button {
+  max-width: 100%;
+  white-space: normal;
+}
+
+.event-list {
+  padding-inline-start: 1.25rem;
+}
+
+.event-list li {
+  padding-block: 0.35rem;
+}
+
+.event-list time {
+  margin-inline-end: 0.6em;
+  white-space: nowrap;
+}
+
+.problem {
+  color: var(--mat-sys-error);
+}
+
+.download-status:empty {
+  margin: 0;
+}

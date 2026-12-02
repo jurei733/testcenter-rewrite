@@ -71,10 +71,12 @@ export class RewriteAppApiService {
 
   async download(
     path: string,
-    extraHeaders: Record<string, string> = {}
+    extraHeaders: Record<string, string> = {},
+    signal?: AbortSignal
   ): Promise<ApiDownload> {
     const response = await fetch(path, {
       method: "GET",
+      signal,
       headers: {
         Accept: "*/*",
         ...extraHeaders

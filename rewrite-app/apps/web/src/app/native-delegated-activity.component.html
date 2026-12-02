@@ -1,0 +1,67 @@
+<app-original-overlay-styles />
+<app-original-workspace-operator-header headerId="delegatedActivityHeader" title="Aktivität und Exporte" />
+
+@if (active(); as scope) {
+  <main class="activity-page" aria-labelledby="activity-workspace">
+    <nav aria-label="Arbeitsbereich">
+      <a matButton [routerLink]="['/operator-start/accounts', scope.workspace.workspaceId]">Zu den Konten</a>
+      <button matButton type="button" [disabled]="loading() || downloading()" (click)="refresh()">Neu laden</button>
+    </nav>
+    <h2 id="activity-workspace">{{ scope.workspace.label }}</h2>
+    @if (problem()) { <p class="problem" role="alert">{{ problem() }}</p> }
+    <p class="download-status" role="status">{{ downloadStatus() }}</p>
+
+    <section aria-labelledby="workspace-activity" [attr.aria-busy]="loading()">
+      <h3 id="workspace-activity">Arbeitsbereichsaktivität</h3>
+      <button matButton="tonal" type="button" [disabled]="loading() || downloading()" (click)="downloadWorkspace()">
+        Arbeitsbereichsaktivität als CSV
+      </button>
+      <ul class="event-list">
+        @for (item of activity(); track item.activityEvent.activityEventId) {
+          <li>
+            <time [attr.datetime]="item.activityEvent.occurredAt">{{ readableTime(item.activityEvent.occurredAt) }}</time>
+            <span>{{ item.activityEvent.summary }}</span>
+          </li>
+        } @empty {
+          @if (!loading()) { <li>Keine Einträge.</li> }
+        }
+      </ul>
+    </section>
+
+    <section aria-labelledby="account-audit" [attr.aria-busy]="loading() || auditLoading()">
+      <h3 id="account-audit">Kontoprotokoll</h3>
+      <div class="actions">
+        <div class="account-field">
+          <label for="activity-account">Konto</label>
+          <select id="activity-account" #account [value]="selection()?.id ?? ''"
+            [disabled]="loading() || !targets().length" (change)="select(account.value)">
+            <option value="">Konto auswählen</option>
+            @for (target of targets(); track target.id) { <option [value]="target.id">{{ target.label }}</option> }
+          </select>
+        </div>
+        <button matButton type="button" [disabled]="loading() || downloading()" (click)="downloadDirectory()">
+          Konten als CSV
+        </button>
+        <button matButton="tonal" type="button" [disabled]="!selection() || auditLoading() || downloading()" (click)="downloadAudit()">
+          Kontoprotokoll als CSV
+        </button>
+        <button matButton type="button" [disabled]="!selection() || downloading()" (click)="downloadSessions()">
+          Kontositzungen als CSV
+        </button>
+      </div>
+      @if (selection()) {
+        <p>Das Protokoll enthält diesem Arbeitsbereich zugeordnete Konten- und Rollenereignisse. Sitzungen gehören zum gesamten Konto.</p>
+        <ul class="event-list">
+          @for (event of audit(); track event.adminAuditEventId) {
+            <li>
+              <time [attr.datetime]="event.occurredAt">{{ readableTime(event.occurredAt) }}</time>
+              <span>{{ event.summary }}</span>
+            </li>
+          } @empty {
+            @if (!auditLoading()) { <li>Keine Einträge für dieses Konto.</li> }
+          }
+        </ul>
+      }
+    </section>
+  </main>
+}
