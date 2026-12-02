@@ -69,15 +69,6 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-current-booklet-label
       const errors = [];
       page.setDefaultTimeout(20_000);
       page.on('pageerror', error => errors.push(String(error)));
-      await page.addInitScript(() => {
-        if (window === window.top) return;
-        window.ownedPlayerStarted = false;
-        window.addEventListener('message', event => {
-          if (event.source === window.parent && event.data?.type === 'vopStartCommand') {
-            window.ownedPlayerStarted = true;
-          }
-        }, true);
-      });
       try {
         const actor = await launchOwnedNativeParticipant(page, base, loginFor(item.number), source.roster.password, bookletFor(item.number).toUpperCase());
         const test = '/test/' + actor.id;
@@ -86,11 +77,12 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-current-booklet-label
         const choice = player.locator('[data-cy="TestController-radio1-Aufg1"]');
         const playerReady = async position => {
           const currentFrame = `iframe.unitHost[title="Aufgabe${position}"]`;
-          await page.frameLocator(currentFrame).locator('[data-cy="TestController-radio1-Aufg1"]').waitFor();
-          const element = await page.locator(currentFrame).elementHandle();
-          const frame = await element.contentFrame();
-          assert.ok(frame, 'The Source Player must have an active frame.');
-          await frame.waitForFunction(() => window.ownedPlayerStarted, undefined, {timeout: 15_000});
+          // The pinned Player creates this control from the received Unit
+          // definition. The separate page label is projected from its page state.
+          const answer = page.frameLocator(currentFrame).locator('[data-cy="TestController-radio1-Aufg1"]');
+          await answer.waitFor();
+          assert.equal(await answer.isEnabled(), true);
+          await page.locator('[data-cy=page-navigation-label]').filter({hasText: 'Teilaufgabe 1/2'}).waitFor();
         };
         const readUnit = selected => read(test + '/unit/' + unit + '/alias/' + selected, actor.token);
         await page.waitForURL(url => url.pathname === urlFor(1));
