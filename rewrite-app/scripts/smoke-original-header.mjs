@@ -286,7 +286,7 @@ try {
     await cancelled.getByRole("button", { name: "Weiter", exact: true }).click();
     assert.equal(await issued.promise, 200);
     await logoLink(cancelled).click();
-    await entryName(cancelled).waitFor();
+    await cancelled.waitForFunction(() => document.querySelector('input[name="name"]')?.value === "");
     assert.equal(await entryName(cancelled).inputValue(), "");
     const retired = cancelled.waitForResponse(response => response.request().method() === "DELETE" &&
       new URL(response.url()).pathname === "/session");
