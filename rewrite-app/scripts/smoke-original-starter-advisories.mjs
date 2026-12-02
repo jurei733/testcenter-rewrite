@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { launchOwnedNativeParticipant, nativeBrowserReply, nativeFixtureXml as xml,
+import { nativeBrowserReply, nativeFixtureXml as xml,
   withOwnedNativeParticipantBrowser } from "./native-participant-browser-fixture.mjs";
 
 const reference = JSON.parse(await readFile(new URL("./fixtures/original-starter-advisories.json", import.meta.url), "utf8"));
@@ -72,6 +72,32 @@ async function seed({ services, password }) {
     `<Metadata/><Group id="OWNED.ADVISORY" label="Exit Group">${logins.join("")}</Group>`));
 }
 
+async function openAdvisoryBooklet(page, base, mode, name, password, booklet) {
+  const opened = nativeBrowserReply(page, "PUT", "/test");
+  await page.goto(base + "/app/");
+  await page.getByRole("textbox", { name: "Anmeldename", exact: true }).fill(name);
+  const submit = page.locator('[data-cy="login-user"]');
+  await submit.click();
+  await page.getByLabel("Kennwort", { exact: true }).fill(password);
+  const challenge = nativeBrowserReply(page, "POST", "/session/challenge", 200);
+  const authenticated = nativeBrowserReply(page, "PUT", "/session", 200);
+  await submit.click();
+  await challenge;
+  const { token, loginName, claims } = await (await authenticated).json();
+  assert.equal(loginName, name);
+  assert.deepEqual(claims.test.map(claim => claim.id), [booklet]);
+  if (mode === "run-review") {
+    await page.locator(`[data-cy="booklet-${booklet}"]`).getByRole("button").click();
+  }
+  const response = await opened;
+  assert.equal(response.status(), 201);
+  assert.equal(await response.request().headerValue("authtoken"), token);
+  assert.deepEqual(response.request().postDataJSON(), { bookletName: booklet });
+  const id = (await response.text()).trim();
+  assert.match(id, /^[1-9][0-9]*$/u);
+  return { id, token };
+}
+
 await withOwnedNativeParticipantBrowser({ scenario, seed, async run({ browser, base, password, output, read }) {
   const states = {};
   const errors = [];
@@ -100,7 +126,7 @@ await withOwnedNativeParticipantBrowser({ scenario, seed, async run({ browser, b
         });
       });
       try {
-        const { id, token } = await launchOwnedNativeParticipant(page, base, key, password, booklet);
+        const { id, token } = await openAdvisoryBooklet(page, base, mode, key, password, booklet);
         const runningUrl = new URL(`/app/native-test/${id}/u/1`, base).href;
         await page.waitForURL(runningUrl);
         const input = page.frameLocator("iframe.unitHost").getByRole("textbox", { name: "Eigene Antwort" });
