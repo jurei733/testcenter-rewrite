@@ -9,12 +9,14 @@ import {launchOwnedNativeParticipant, nativeBrowserReply, nativeFixtureXml as xm
 
 const release = new Map([
   ['--api-2', {api: '2.1.0', major: '2', part: 'all', responseType: '', resourceName: 'verona-simple-player-1.0'}],
+  ['--api-3', {api: '3.0.0', major: '3', part: 'all', responseType: 'iqb-simple-player@1.0.0'}],
   ['--api-4', {api: '4.0', major: '4', part: 'answers', responseType: 'iqb-simple-player@2.0.0'}],
   ['--api-5', {api: '5.2', major: '5', part: 'answers', responseType: 'iqb-standard@1.0'}]
 ]).get(process.argv[2]);
-assert.ok(release && process.argv.length === 3, 'Expected one of --api-2, --api-4 or --api-5.');
+assert.ok(release && process.argv.length === 3, 'Expected one of --api-2, --api-3, --api-4 or --api-5.');
 const {api, major, part, responseType} = release;
-const legacy = major === '2';
+const legacyUnitNavigation = major === '2';
+const legacyParts = part === 'all';
 const fixturePath = file => new URL('../test-fixtures/original-testcenter/' + file, import.meta.url);
 const corpus = JSON.parse(await readFile(fixturePath('corpus.json'), 'utf8'));
 const fixture = corpus.veronaSimplePlayerPackages.find(asset => asset.playerApiVersion === api);
@@ -66,7 +68,7 @@ async function seed({services, password}) {
     }
     return result;
   };
-  await upload(playerFile, player.toString('utf8'), legacy ? 'application/octet-stream' : 'text/html');
+  await upload(playerFile, player.toString('utf8'), release.resourceName ? 'application/octet-stream' : 'text/html');
   await upload(firstFile, unitXml(first, firstLegend, firstDefinition));
   await upload('Unit2.xml', unitXml(second, secondLegend, fieldset(secondLegend, 'second-' + major)));
   const published = await upload('Booklet.xml', xml('Booklet', 'testcenter-booklet-xml/18.0',
@@ -105,7 +107,7 @@ async function replaceFirstUnit(base, password) {
 
 function answerFrom(parts) {
   const data = JSON.parse(parts[part] ?? 'null');
-  if (legacy) return data?.answers?.[input];
+  if (legacyParts) return data?.answers?.[input];
   if (major === '4') return data?.[input];
   return data?.find(item => item.id === input)?.value;
 }
@@ -221,7 +223,7 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-simple-api-' + major,
       assert.equal(before.nativeClocks.partClocks[part], packet.timeStamp);
       proof.saved = {status: saved.status(), responseType, part, partClock: packet.timeStamp, answer: answerFrom(before.dataParts)};
 
-      if (legacy) {
+      if (legacyParts) {
         await nextPage();
         const stored = await readUnit();
         assert.equal(stored.state.CURRENT_PAGE_NR, '2');
@@ -232,16 +234,16 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-simple-api-' + major,
       await awaitUnit(2, secondLegend);
       const departed = await readUnit();
       proof.pageBeforeReturn = {id: departed.state.CURRENT_PAGE_NR, index: departed.state.CURRENT_PAGE_ID};
-      assert.equal(proof.pageBeforeReturn.id, legacy ? '2' : '1');
+      assert.equal(proof.pageBeforeReturn.id, legacyParts ? '2' : '1');
       await frame.locator('#prev-unit').click();
       await awaitUnit(1, firstLegend);
       proof.starts.returned = await currentStart();
       proof.navigation = await page.evaluate(() => window.ownedSimpleMessages.filter(message =>
         message.type === 'vopUnitNavigationRequestedNotification'));
       assert.deepEqual(proof.navigation.map(({target, trusted}) => [target, trusted]),
-        [[legacy ? '#next' : 'next', true], [legacy ? '#previous' : 'previous', true]]);
+        [[legacyUnitNavigation ? '#next' : 'next', true], [legacyUnitNavigation ? '#previous' : 'previous', true]]);
       const observeRestored = async () => ({answer: await answerInput.inputValue(),
-        ...(legacy ? {pageTwoVisible: await frame.getByText(pageTwoLegend, {exact: true}).isVisible()} : {})});
+        ...(legacyParts ? {pageTwoVisible: await frame.getByText(pageTwoLegend, {exact: true}).isVisible()} : {})});
       proof.returned = await observeRestored();
       await page.reload();
       await awaitUnit(1, firstLegend);
@@ -250,7 +252,7 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-simple-api-' + major,
       const after = await readUnit();
       proof.storedAfterReload = {answer: answerFrom(after.dataParts), responseType: after.unitResponseType,
         partClock: after.nativeClocks.partClocks[part], pageNumber: after.state.CURRENT_PAGE_NR};
-      const expected = {answer, ...(legacy ? {pageTwoVisible: true} : {})};
+      const expected = {answer, ...(legacyParts ? {pageTwoVisible: true} : {})};
       assert.deepEqual([proof.returned, proof.reloaded], [expected, expected]);
       assert.deepEqual(after.dataParts, before.dataParts);
       assert.equal(after.unitResponseType, responseType);
@@ -258,7 +260,7 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-simple-api-' + major,
       assert.deepEqual(errors, []);
       await page.screenshot({path: join(output, 'restored-simple.png')});
 
-      if (!legacy) await nextPage();
+      if (!legacyParts) await nextPage();
       const beforeReplacement = await readUnit();
       assert.equal(beforeReplacement.state.CURRENT_PAGE_NR, '2');
       assert.equal(beforeReplacement.state.PAGE_COUNT, '2');
