@@ -85,8 +85,31 @@ export async function inspectResponsiveResultsPaint({source, candidate, sourceLa
  if (!sourceActions || !rewriteActions) {
   return {qualified:false, reason:'Missing verified Results action bounds, clipping or Material elevation'};
  }
- const sourceWidgets = [...sourceActions,original.table];
- const rewriteWidgets = [...rewriteActions,rewrite.table];
+ function scrollbarRegions(layout) {
+  const areas = layout.horizontalScrollAreas;
+  if (!areas?.panel || !('table' in areas)) return null;
+  const regions = [];
+  for (const [area, slot] of [[areas.panel,layout.panelClip],[areas.table,layout.table]]) {
+   if (area === null) continue;
+   if (!area) return null;
+   const {client,innerBottom,overflowX,scrollWidth} = area;
+   if (!boundsArePresent(client) || !['left','right','top','bottom'].every(key => client[key] === slot[key]) ||
+       !Number.isFinite(innerBottom) || innerBottom < client.bottom || innerBottom > height ||
+       !Number.isInteger(scrollWidth) || scrollWidth < client.right-client.left) return null;
+   // Classic scrollbars take their own space between the client edge and the
+   // inner border. Overlay scrollbars leave no separate strip in this capture.
+   if (innerBottom === client.bottom) continue;
+   if (!['auto','scroll'].includes(overflowX) || scrollWidth <= client.right-client.left) return null;
+   regions.push({left:client.left,right:client.right,top:client.bottom,bottom:innerBottom});
+  }
+  return regions;
+ }
+ const [sourceScrollbars,rewriteScrollbars] = layouts.map(scrollbarRegions);
+ if (!sourceScrollbars || !rewriteScrollbars) {
+  return {qualified:false, reason:'Missing verified native horizontal scrollbar geometry'};
+ }
+ const sourceWidgets = [...sourceActions,...sourceScrollbars,original.table];
+ const rewriteWidgets = [...rewriteActions,...rewriteScrollbars,rewrite.table];
  const exact = {comparedPixels:0, differingPixels:0, bounds:null};
  function compare(x, sourceY, rewriteY, reportY = sourceY) {
   exact.comparedPixels++;

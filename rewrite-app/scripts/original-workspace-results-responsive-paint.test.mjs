@@ -9,6 +9,8 @@ const materialShadow = 'rgba(0, 0, 0, 0.2) 0px 2px 1px -1px, rgba(0, 0, 0, 0.14)
 const actionNames = ['download-responses','download-logs','download-comments-newFormat','download-comments','delete-files'];
 const actionSet = top => actionNames.map((action,index) => ({action,box:box(3+index*4,top,6+index*4,top+4),shadow:'none',content:[]}));
 const panel = (left,top,right) => ({...box(left,top,right,height),overflowX:'auto',overflowY:'auto'});
+const scrollArea = (client,innerBottom=client.bottom,scrollWidth=client.right-client.left) =>
+ ({client,innerBottom,scrollWidth,overflowX:'auto'});
 function frame() {
  return {width, height, data:Buffer.alloc(width * height * 4, 255)};
 }
@@ -28,7 +30,7 @@ function pair() {
  ink(candidate, 4, 48);
  ink(source, 4, 73);
  ink(candidate, 6, 82);
- return {
+ const inputs = {
   source, candidate,
   sourceLayout: {
    header:box(0,0,width,56), title:box(-1,15,13,39), titleText:'Workspace results',
@@ -41,6 +43,11 @@ function pair() {
    panelClip:panel(0,70,width), actions:actionSet(73),
   },
  };
+ for (const layout of [inputs.sourceLayout,inputs.rewriteLayout]) {
+  layout.horizontalScrollAreas={panel:scrollArea(layout.panelClip),table:null};
+ }
+ inputs.rewriteLayout.horizontalScrollAreas.table=scrollArea(inputs.rewriteLayout.table,85,20);
+ return inputs;
 }
 
 test('known taller workspace title aligns the protected paint and retains the measured widget rectangles', async () => {
@@ -89,6 +96,8 @@ function clippedActions() {
  const {source, candidate, sourceLayout, rewriteLayout} = inputs;
  sourceLayout.panelClip = panel(0,62,10);
  rewriteLayout.panelClip = panel(2,69,11);
+ sourceLayout.horizontalScrollAreas.panel=scrollArea(sourceLayout.panelClip);
+ rewriteLayout.horizontalScrollAreas.panel=scrollArea(rewriteLayout.panelClip);
  sourceLayout.actions.forEach(control => {control.box=box(15,65,18,69);});
  rewriteLayout.actions.forEach(control => {control.box=box(15,73,18,77);});
  Object.assign(sourceLayout.actions[3], {box:box(8,65,13,69), shadow:materialShadow, content:[box(8,63,11,66)]});
@@ -121,4 +130,41 @@ test('unknown elevation or a non-clipping panel cannot qualify action paint', as
  const unverifiedClip = clippedActions();
  unverifiedClip.sourceLayout.panelClip.overflowX = 'visible';
  assert.equal((await inspectResponsiveResultsPaint(unverifiedClip)).qualified, false);
+});
+
+function classicScrollbars() {
+ const inputs=pair();
+ const {source,sourceLayout,candidate,rewriteLayout}=inputs;
+ sourceLayout.panelClip={...sourceLayout.panelClip,bottom:85};
+ sourceLayout.horizontalScrollAreas.panel=scrollArea(sourceLayout.panelClip,95,20);
+ rewriteLayout.horizontalScrollAreas.table=scrollArea(rewriteLayout.table,90,20);
+ ink(source,1,86);
+ ink(candidate,6,89);
+ return inputs;
+}
+
+test('classic horizontal scrollbar paint is limited to the measured panel and table rails', async () => {
+ const result=await inspectResponsiveResultsPaint(classicScrollbars());
+ assert.equal(result.qualified,true);
+ assert.equal(result.outsideWidgets.differingPixels,0);
+ assert.ok(result.sourceWidgets.some(rect=>rect.top===85 && rect.bottom===95));
+ assert.ok(result.rewriteWidgets.some(rect=>rect.top===85 && rect.bottom===90));
+ for (const [side,x,y] of [['source',1,84],['candidate',2,89],['candidate',6,90]]) {
+  const inputs=classicScrollbars();
+  ink(inputs[side],x,y);
+  assert.equal((await inspectResponsiveResultsPaint(inputs)).outsideWidgets.differingPixels,1);
+ }
+});
+
+test('a scrollbar rail must belong to a measured clipping box with real horizontal overflow', async () => {
+ for (const tamper of [
+  inputs=>{inputs.sourceLayout.horizontalScrollAreas.panel.scrollWidth=width;},
+  inputs=>{inputs.rewriteLayout.horizontalScrollAreas.table.overflowX='hidden';},
+  inputs=>{inputs.sourceLayout.horizontalScrollAreas.panel.client={...inputs.sourceLayout.panelClip,bottom:84};},
+  inputs=>{delete inputs.rewriteLayout.horizontalScrollAreas.table;},
+ ]) {
+  const inputs=classicScrollbars();
+  tamper(inputs);
+  assert.equal((await inspectResponsiveResultsPaint(inputs)).qualified,false);
+ }
 });

@@ -30,6 +30,15 @@ export async function createOriginalResultsVisualReference({browser,root,sourceR
   const measure=()=>page.evaluate(()=>{
    const box=node=>{const r=node.getBoundingClientRect(),s=getComputedStyle(node);return {x:r.x,y:r.y,width:r.width,height:r.height,font:s.font,padding:s.padding,opacity:s.opacity,color:s.color,background:s.backgroundColor,text:node.textContent.trim()};};
    const bounds=node=>node?.getBoundingClientRect().toJSON() ?? null;
+   const scrollArea=node=>{
+    if(!node?.clientWidth)return null;
+    const r=node.getBoundingClientRect(),s=getComputedStyle(node);
+    const left=r.left+node.clientLeft,top=r.top+node.clientTop;
+    const client={x:left,y:top,left,top,right:left+node.clientWidth,bottom:top+node.clientHeight,
+     width:node.clientWidth,height:node.clientHeight};
+    return {client,innerBottom:r.bottom-parseFloat(s.borderBottomWidth),
+     scrollWidth:node.scrollWidth,overflowX:s.overflowX};
+   };
    const header=document.querySelector('[data-cy="header"]');
    const title=header?.querySelector('h1');
    const exportAction=document.querySelector('mat-tab-nav-panel [data-cy="download-responses"]');
@@ -49,11 +58,12 @@ export async function createOriginalResultsVisualReference({browser,root,sourceR
     return {action:button.dataset.cy,box:bounds(button),shadow:getComputedStyle(button).boxShadow,content};
    }):[];
    const table=document.querySelector('mat-tab-nav-panel mat-table');
-   const scroller=table?.closest('.results-table-scroll');
+   const tableScroll=scrollArea(table?.closest('.results-table-scroll'));
    return {viewport:{width:innerWidth,height:innerHeight,dpr:devicePixelRatio},scroll:[scrollX,scrollY],
     resultsLayout:exportAction?{header:bounds(header),title:bounds(title),titleText:title?.textContent.trim(),
      account:bounds(header?.querySelector('button')),logo:bounds(header?.querySelector('img')),toolbar:bounds(toolbar),
-     panelClip,actions,table:bounds(scroller?.clientWidth ? scroller : table)}:null,
+     panelClip,actions,table:tableScroll?.client ?? bounds(table),
+     horizontalScrollAreas:{panel:scrollArea(panel),table:tableScroll}}:null,
     heading:[...document.querySelectorAll('mat-toolbar h1')].map(box),tabs:[...document.querySelectorAll('a[mat-tab-link]')].map(box),
     pagination:[...document.querySelectorAll('.mat-mdc-tab-header-pagination-chevron')].map(node=>({...box(node),boxSizing:getComputedStyle(node).boxSizing,border:getComputedStyle(node).border,transform:getComputedStyle(node).transform})),
     notices:[...document.querySelectorAll('.alert .vertical-align-middle')].map(node=>({...box(node),children:[...node.children].map(child=>({...box(child),flexShrink:getComputedStyle(child).flexShrink}))})),
