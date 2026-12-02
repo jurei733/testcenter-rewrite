@@ -91,7 +91,8 @@ try {
   if (useMacHeadless) assert.equal(macHeadless.referenceCommit, originalBrowserSource.commit);
   let browserChallenges = 0;
   for (const theme of ["Primar", "Sekundar", "Erwachsene"]) {
-    await api("/api/v1/admin/application-settings", { themeName: theme }, "PATCH");
+    const { applicationSettings } = await api("/api/v1/admin/application-settings", { themeName: theme }, "PATCH");
+    const loginTitle = `${applicationSettings.appTitle} | Anmelden`;
     for (const mode of ["original", "rewrite"]) {
       for (const [screen, width, height] of [["desktop", 1280, 720], ["mobile", 390, 844]]) {
         const context = await browser.newContext({ viewport: { width, height }, serviceWorkers: "block" });
@@ -174,6 +175,7 @@ try {
       });
       await page.goto(`${baseUrl}/app/ops?ui=original&returnUrl=%2Fworkspace`, { waitUntil: "networkidle" });
       const root = page.locator("#originalAdminLogin"); await root.waitFor();
+      assert.equal(await page.title(), loginTitle, "The native admin login claims its browser tab title.");
       await page.getByText("Version Rewrite (963c8ab1d37f)", { exact: true }).waitFor();
       await page.evaluate(() => document.fonts.ready);
       const geometry = await root.evaluate(element => {
@@ -230,6 +232,7 @@ try {
       assert.equal(signIns.length, 1); assert.equal(signIns[0].status(), 401);
       assert.equal(await name.inputValue(), ""); assert.equal(await pw.inputValue(), "");
       assert.equal(await submit.isDisabled(), true);
+      assert.equal(await page.title(), loginTitle, "Invalid credentials leave the admin login title active.");
       await page.bringToFront();
       await page.screenshot({ path: join(artifacts, `${theme}-${screen}-wrong.png`) });
       await name.fill("demo-admin"); await pw.fill(password);
@@ -248,6 +251,7 @@ try {
       assert.equal(signIns.length, 2);
       const identity = await signIns[1].json(); assert.equal(identity.adminUser.username, "demo-admin"); assert.ok(identity.sessionToken);
       await page.locator("#originalAdminLogin").waitFor({ state: "detached" });
+      assert.equal(await page.title(), applicationSettings.appTitle, "The operator starter no longer carries the admin login subtitle.");
       assert.equal(await page.evaluate(secret => Object.keys(localStorage).some(key => localStorage.getItem(key)?.includes(secret)), password), false);
       assert.deepEqual(errors, []); await context.close();
       process.stdout.write(`original_admin_login=${theme}/${screen}:passed\n`);
