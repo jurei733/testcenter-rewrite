@@ -1,0 +1,275 @@
+import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked } from "@angular/core";
+import { toSignal } from "@angular/core/rxjs-interop";
+import { MatButton } from "@angular/material/button";
+import { MatFormField, MatLabel } from "@angular/material/form-field";
+import { MatInput } from "@angular/material/input";
+import { ActivatedRoute, Router, RouterLink } from "@angular/router";
+import { map } from "rxjs";
+import {
+  productionApiRoutes, resolveRoutePath, type AdminRoleAssignmentRequest,
+  type AdminSessionDirectoryItem, type AdminUserDirectoryItem, type CreateAdminUserRequest,
+  type ListAdminSessionsResponse, type ListAdminUsersResponse, type PublicAdminRoleAssignment
+} from "@testcenter-rewrite-app/contracts";
+import type { AdminRole } from "@testcenter-rewrite-app/domain";
+
+import { ConfirmationDialogService, type ConfirmationDialogRequest } from "./confirmation-dialog.service";
+import type { DelegatedWorkspaceScope } from "./native-delegated-administration-route";
+import { OriginalOverlayStylesComponent } from "./original-overlay-styles.component";
+import { OriginalWorkspaceOperatorHeaderComponent } from "./original-workspace-operator-header.component";
+import { RewriteAppApiService } from "./rewrite-app-api.service";
+import { RewriteAppShellRequestService } from "./rewrite-app-shell-request.service";
+import { RewriteAppUiStateService } from "./rewrite-app-ui-state.service";
+
+type AccountScope = DelegatedWorkspaceScope & { lifetime: AbortController };
+type AccountSelection = { item: AdminUserDirectoryItem; lifetime: AbortController };
+
+@Component({
+  selector: "app-native-delegated-administration",
+  imports: [MatButton, MatFormField, MatLabel, MatInput, RouterLink, OriginalOverlayStylesComponent,
+    OriginalWorkspaceOperatorHeaderComponent],
+  templateUrl: "./native-delegated-administration.component.html",
+  styleUrls: ["./original-login-theme.scss", "./native-delegated-administration.component.css"],
+  changeDetection: ChangeDetectionStrategy.OnPush
+})
+export class NativeDelegatedAdministrationComponent {
+  private readonly route = inject(ActivatedRoute);
+  private readonly router = inject(Router);
+  private readonly state = inject(RewriteAppUiStateService);
+  private readonly api = inject(RewriteAppApiService);
+  private readonly requests = inject(RewriteAppShellRequestService);
+  private readonly confirmation = inject(ConfirmationDialogService);
+  private readonly admin = productionApiRoutes.admin;
+  private readonly resolved = toSignal(this.route.data.pipe(map(data => data["delegation"] as DelegatedWorkspaceScope)));
+  private readonly owner = signal<AccountScope | null>(null);
+  readonly active = computed(() => {
+    const current = this.owner();
+    return current && this.owns(current) ? current : null;
+  });
+  readonly users = signal<AdminUserDirectoryItem[]>([]);
+  readonly selection = signal<AccountSelection | null>(null);
+  readonly sessions = signal<AdminSessionDirectoryItem[]>([]);
+  readonly busy = signal(false);
+  readonly sessionsLoading = signal(false);
+  readonly message = signal("");
+  readonly problem = signal("");
+  readonly creating = signal(false);
+  readonly newRole = signal<AdminRole>("system_check");
+  readonly addedRole = signal<AdminRole>("system_check");
+  private readonly sessionTime = new Intl.DateTimeFormat("de-DE", { dateStyle: "short", timeStyle: "medium" });
+  readonly roleLabels: Partial<Record<PublicAdminRoleAssignment["role"], string>> = {
+    study_monitor: "Studienmonitor",
+    group_monitor: "Gruppenmonitor",
+    system_check: "Systemcheck",
+    workspace_admin: "Arbeitsbereichsverwaltung"
+  };
+
+  constructor() {
+    effect(onCleanup => {
+      const resolved = this.resolved();
+      const generation = this.state.adminSessionOwnerGeneration();
+      if (!resolved || generation !== resolved.generation || resolved.token !== this.state.ops.adminSessionToken.trim()) return;
+      const scope = { ...resolved, lifetime: new AbortController() };
+      onCleanup(() => scope.lifetime.abort());
+      untracked(() => {
+        this.owner.set(scope);
+        this.users.set([]);
+        this.clearSelection();
+        this.creating.set(false);
+        this.newRole.set("system_check");
+        this.message.set("");
+        this.problem.set("");
+        this.busy.set(false);
+        this.refresh();
+      });
+    });
+  }
+
+  sessionDate(value: string): string {
+    return this.sessionTime.format(new Date(value));
+  }
+
+  private owns(scope: AccountScope): boolean {
+    const resolved = this.resolved();
+    return !scope.lifetime.signal.aborted && resolved?.workspace === scope.workspace &&
+      scope.generation === this.state.adminSessionOwnerGeneration() &&
+      scope.token === this.state.ops.adminSessionToken.trim();
+  }
+
+  private async request<T>(scope: AccountScope, method: string, url: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+    if (!this.owns(scope)) throw new DOMException("Scope ended", "AbortError");
+    const lifetime = signal ? AbortSignal.any([scope.lifetime.signal, signal]) : scope.lifetime.signal;
+    return this.requests.request<T>("Delegated workspace administration", method, url, body, {
+      quiet: true,
+      headers: { authorization: `Bearer ${scope.token}` },
+      signal: lifetime,
+      onAdminSessionRejected: () => { void this.router.navigateByUrl("/ops?ui=original", { replaceUrl: true }); }
+    });
+  }
+
+  private fail(error: unknown): void {
+    this.problem.set(this.api.isApiError(error) && error.statusCode === 403
+      ? "Die Aktion ist für dieses Konto oder diesen Arbeitsbereich nicht erlaubt."
+      : "Die Aktion konnte nicht abgeschlossen werden. Bitte laden Sie die Konten erneut.");
+  }
+
+  private clearSelection(): void {
+    this.selection()?.lifetime.abort();
+    this.selection.set(null);
+    this.sessions.set([]);
+    this.sessionsLoading.set(false);
+    this.addedRole.set("system_check");
+  }
+
+  private includesRole(scope: AccountScope, role: PublicAdminRoleAssignment): boolean {
+    return role.tenantId === scope.workspace.tenantId && role.workspaceId === scope.workspace.workspaceId &&
+      scope.workspace.roles.some(allowed => allowed === role.role);
+  }
+
+  private async loadUsers(scope: AccountScope): Promise<void> {
+    const query = new URLSearchParams({ tenantKey: scope.workspace.tenantKey, workspaceKey: scope.workspace.workspaceKey });
+    const data = await this.request<ListAdminUsersResponse>(scope, "GET", this.admin.listUsers + "?" + query);
+    if (!this.owns(scope)) return;
+    this.clearSelection();
+    this.users.set(data.items.filter(item => item.adminUser.adminUserId !== scope.adminUserId &&
+      item.roleAssignments.length > 0 && item.roleAssignments.every(role => this.includesRole(scope, role))));
+  }
+
+  private async perform(task: (scope: AccountScope) => Promise<void>): Promise<void> {
+    const scope = this.active();
+    if (!scope || this.busy()) return;
+    this.busy.set(true);
+    this.message.set("");
+    this.problem.set("");
+    try {
+      await task(scope);
+    } catch (error) {
+      if (this.owns(scope)) this.fail(error);
+    } finally {
+      if (this.owns(scope)) this.busy.set(false);
+    }
+  }
+
+  refresh(): void {
+    void this.perform(scope => this.loadUsers(scope));
+  }
+
+  select(item: AdminUserDirectoryItem): void {
+    const scope = this.active();
+    if (!scope || this.busy() || !this.users().includes(item)) return;
+    this.clearSelection();
+    this.problem.set("");
+    this.message.set("");
+    const selection = { item, lifetime: new AbortController() };
+    this.selection.set(selection);
+    void this.loadSessions(scope, selection);
+  }
+
+  private ownsSelection(scope: AccountScope, selected: AccountSelection): boolean {
+    return this.owns(scope) && selected === this.selection() && !selected.lifetime.signal.aborted;
+  }
+
+  private async loadSessions(scope: AccountScope, selected: AccountSelection): Promise<void> {
+    if (!this.ownsSelection(scope, selected)) return;
+    this.sessionsLoading.set(true);
+    try {
+      const id = selected.item.adminUser.adminUserId;
+      const query = new URLSearchParams({ adminUserId: id });
+      const reply = await this.request<ListAdminSessionsResponse>(scope, "GET", this.admin.listSessions + "?" + query,
+        undefined, selected.lifetime.signal);
+      if (this.ownsSelection(scope, selected)) this.sessions.set(reply.items.filter(item => item.adminUser.adminUserId === id));
+    } catch (error) {
+      if (this.ownsSelection(scope, selected)) this.fail(error);
+    } finally {
+      if (this.ownsSelection(scope, selected)) this.sessionsLoading.set(false);
+    }
+  }
+
+  private roleRequest(scope: AccountScope, role: AdminRole, groupKey: string, accessMode: string): AdminRoleAssignmentRequest | undefined {
+    if (!scope.workspace.roles.includes(role) || role === "group_monitor" && !groupKey.trim()) return;
+    return { role, tenantKey: scope.workspace.tenantKey, workspaceKey: scope.workspace.workspaceKey,
+      ...(role === "group_monitor" ? { groupKey: groupKey.trim() } : {}),
+      ...(role === "workspace_admin" ? { accessMode: accessMode === "read_write" ? "read_write" : "read_only" } : {}) };
+  }
+
+  create(event: SubmitEvent, usernameField: HTMLInputElement, passwordField: HTMLInputElement, groupKey: string, accessMode: string): void {
+    event.preventDefault();
+    const username = usernameField.value.trim();
+    const password = passwordField.value;
+    if (!username || !password || this.busy()) return;
+    passwordField.value = "";
+    void this.perform(async scope => {
+      const role = this.roleRequest(scope, this.newRole(), groupKey, accessMode);
+      if (!role) return;
+      const request: CreateAdminUserRequest = { username, password, roleAssignments: [role] };
+      await this.request(scope, "POST", this.admin.createUser, request);
+      if (!this.owns(scope)) return;
+      await this.loadUsers(scope);
+      if (!this.owns(scope)) return;
+      this.creating.set(false);
+      this.message.set("Konto angelegt.");
+    });
+  }
+
+  private async confirm(scope: AccountScope, request: ConfirmationDialogRequest): Promise<boolean> {
+    const pending = this.confirmation.confirm({ ...request, cancelLabel: "Abbrechen", presentation: "original-delegated-administration" });
+    const id = this.confirmation.dialog()?.requestId;
+    const cancel = () => {
+      if (this.confirmation.dialog()?.requestId === id) this.confirmation.resolve(false);
+    };
+    scope.lifetime.signal.addEventListener("abort", cancel, { once: true });
+    try {
+      return await pending && this.owns(scope);
+    } finally {
+      scope.lifetime.signal.removeEventListener("abort", cancel);
+    }
+  }
+
+  assign(selected: AccountSelection, event: SubmitEvent, groupKey: string, accessMode: string): void {
+    event.preventDefault();
+    const choice = this.addedRole();
+    void this.perform(async scope => {
+      const role = this.roleRequest(scope, choice, groupKey, accessMode);
+      if (!role || !this.ownsSelection(scope, selected)) return;
+      const user = selected.item.adminUser;
+      const confirmed = await this.confirm(scope, { title: "Rolle zuweisen",
+        message: `${user.username}\n${scope.workspace.label}\n${this.roleLabels[choice]}`,
+        confirmLabel: "Zuweisen", tone: "primary" });
+      if (!confirmed || !this.ownsSelection(scope, selected)) return;
+      await this.request(scope, "POST", resolveRoutePath(this.admin.assignRole, { adminUserId: user.adminUserId }),
+        role, selected.lifetime.signal);
+      if (!this.ownsSelection(scope, selected)) return;
+      await this.loadUsers(scope);
+      if (this.owns(scope)) this.message.set("Rolle zugewiesen.");
+    });
+  }
+
+  revokeRole(selected: AccountSelection, role: PublicAdminRoleAssignment): void {
+    void this.perform(async scope => {
+      if (!this.ownsSelection(scope, selected) || !selected.item.roleAssignments.includes(role) || !this.includesRole(scope, role)) return;
+      const user = selected.item.adminUser;
+      const confirmed = await this.confirm(scope, { title: "Rolle entziehen",
+        message: `${user.username}\n${scope.workspace.label}\n${this.roleLabels[role.role]}`, confirmLabel: "Entziehen" });
+      if (!confirmed || !this.ownsSelection(scope, selected)) return;
+      await this.request(scope, "DELETE", resolveRoutePath(this.admin.revokeRole,
+        { adminUserId: user.adminUserId, roleAssignmentId: role.roleAssignmentId }), {}, selected.lifetime.signal);
+      if (!this.ownsSelection(scope, selected)) return;
+      await this.loadUsers(scope);
+      if (this.owns(scope)) this.message.set("Rolle entzogen.");
+    });
+  }
+
+  revokeSession(selected: AccountSelection, item: AdminSessionDirectoryItem): void {
+    void this.perform(async scope => {
+      if (!this.ownsSelection(scope, selected) || !this.sessions().includes(item) || item.status !== "active") return;
+      const confirmed = await this.confirm(scope, { title: "Sitzung widerrufen",
+        message: `${selected.item.adminUser.username}\nSitzung vom ${this.sessionDate(item.adminSession.createdAt)}`,
+        confirmLabel: "Widerrufen" });
+      if (!confirmed || !this.ownsSelection(scope, selected)) return;
+      await this.request(scope, "DELETE", resolveRoutePath(this.admin.revokeSession,
+        { adminSessionId: item.adminSession.adminSessionId }), undefined, selected.lifetime.signal);
+      if (!this.ownsSelection(scope, selected)) return;
+      await this.loadSessions(scope, selected);
+      if (this.ownsSelection(scope, selected)) this.message.set("Sitzung widerrufen.");
+    });
+  }
+}

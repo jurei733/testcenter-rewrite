@@ -21,7 +21,7 @@ export type ConfirmationDialogRequest = {
   showCancel?: boolean;
   tone?: ConfirmationDialogTone;
   verification?: ConfirmationDialogVerification;
-  presentation?: "original-system-check-saved";
+  presentation?: "original-system-check-saved" | "original-delegated-administration";
   // Only closures and dialog-local inputs retain the confirmation secret.
   // null means success; a message keeps the dialog open for a safe retry.
   passwordSubmit?: (password: string) => Promise<string | null>;
@@ -37,7 +37,7 @@ export type ActiveConfirmationDialog = {
   showCancel: boolean;
   tone: ConfirmationDialogTone;
   verification: ConfirmationDialogVerification | null;
-  presentation?: "original-system-check-saved";
+  presentation?: "original-system-check-saved" | "original-delegated-administration";
   passwordSubmit?: (password: string) => Promise<string | null>;
   originalPasswordDialog?: OriginalPasswordDialogCopy;
 };

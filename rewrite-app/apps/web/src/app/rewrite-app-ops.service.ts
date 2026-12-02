@@ -227,26 +227,33 @@ export class RewriteAppOpsService {
   async refreshAdminSession({
     publishOriginalRights = false,
     includeOriginalWorkspaceChoices = false,
+    includeDelegatedWorkspaceChoices = false,
     onAdminSessionRejected
   }: {
     publishOriginalRights?: boolean;
     includeOriginalWorkspaceChoices?: boolean;
+    includeDelegatedWorkspaceChoices?: boolean;
     onAdminSessionRejected?: (error: ApiErrorLike) => void;
   } = {}): Promise<GetAdminCurrentSessionResponse | undefined> {
     const token = this.opsState.adminSessionToken.trim();
+    const generation = this.uiState.adminSessionOwnerGeneration();
     if (!token) {
       return;
     }
+    const view = includeOriginalWorkspaceChoices ? "original-workspace-starter"
+      : includeDelegatedWorkspaceChoices ? "original-delegated-administration" : null;
+    const includeDelegation = includeOriginalWorkspaceChoices && includeDelegatedWorkspaceChoices;
     const payload = await this.requestState.request<GetAdminCurrentSessionResponse>(
       "Admin Current Session",
       "GET",
       productionApiRoutes.admin.currentSession +
-        (includeOriginalWorkspaceChoices ? "?view=original-workspace-starter" : ""),
+        (view ? "?view=" + view + (includeDelegation ? "&delegatedWorkspaces=1" : "") : ""),
       undefined,
       { headers: { authorization: `Bearer ${token}` }, quiet: publishOriginalRights, onAdminSessionRejected }
     );
 
-    if (token !== this.opsState.adminSessionToken.trim()) {
+    if (token !== this.opsState.adminSessionToken.trim() ||
+        generation !== this.uiState.adminSessionOwnerGeneration()) {
       return;
     }
     this.applyAdminAuthPayload({

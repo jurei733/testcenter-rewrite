@@ -19,7 +19,8 @@ export class RewriteAppApiService {
     method: string,
     path: string,
     body?: unknown,
-    extraHeaders: Record<string, string> = {}
+    extraHeaders: Record<string, string> = {},
+    signal?: AbortSignal
   ): Promise<{ statusCode: number; payload: T }> {
     const headers: Record<string, string> = {
       Accept: "application/json",
@@ -27,7 +28,8 @@ export class RewriteAppApiService {
     };
     const init: RequestInit = {
       method,
-      headers
+      headers,
+      signal
     };
 
     if (body !== undefined && method !== "GET" && method !== "HEAD") {

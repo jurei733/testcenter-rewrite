@@ -5535,16 +5535,23 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
           return;
         }
 
-        const { adminUser, adminSession, roleAssignments } =
-          await services.adminAuth.getCurrentSession({ sessionToken });
-        const originalWorkspaceChoices = url.searchParams.get("view") === "original-workspace-starter"
+        const view = url.searchParams.get("view");
+        const showOriginalStarter = view === "original-workspace-starter";
+        const { adminUser, adminSession, roleAssignments, delegatedWorkspaceChoices } =
+          await services.adminAuth.getCurrentSession({
+            sessionToken,
+            includeDelegatedWorkspaces: view === "original-delegated-administration" ||
+              showOriginalStarter && url.searchParams.get("delegatedWorkspaces") === "1"
+          });
+        const originalWorkspaceChoices = showOriginalStarter
           ? await services.originalAdminSession.workspaceChoices({token:sessionToken})
           : undefined;
         sendJson<GetAdminCurrentSessionResponse>(response, 200, {
           adminUser: toPublicAdminUser(adminUser),
           adminSession: toPublicAdminSession(adminSession),
           roleAssignments,
-          ...(originalWorkspaceChoices === undefined ? {} : {originalWorkspaceChoices})
+          ...(originalWorkspaceChoices === undefined ? {} : {originalWorkspaceChoices}),
+          ...(delegatedWorkspaceChoices === undefined ? {} : {delegatedWorkspaceChoices})
         });
         return;
       }

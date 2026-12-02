@@ -1139,11 +1139,21 @@ export type OriginalOperatorWorkspaceChoice = {
   mode: string;
 };
 
+export type DelegatedAdminWorkspaceChoice = {
+  tenantId: string;
+  tenantKey: string;
+  workspaceId: string;
+  workspaceKey: string;
+  label: string;
+  roles: AdminRole[];
+};
+
 export type GetAdminCurrentSessionResponse = {
   adminUser: PublicAdminUser;
   adminSession: PublicAdminSession;
   roleAssignments: PublicAdminRoleAssignment[];
   originalWorkspaceChoices?: OriginalOperatorWorkspaceChoice[];
+  delegatedWorkspaceChoices?: DelegatedAdminWorkspaceChoice[];
 };
 
 export type AdminSignOutResponse = {

@@ -61,7 +61,7 @@ export class AppComponent implements OnInit, OnDestroy {
     }
     const path = event.urlAfterRedirects.split(/[?#]/, 1)[0] ?? "";
     rememberOriginalOperatorTab(window, this.app.ops.adminSessionToken.trim() !== "" &&
-      /^\/(?:operator-start|ops|admin(?:\/.*)?|superadmin(?:\/.*)?)$/.test(path));
+      /^\/(?:operator-start(?:\/accounts\/[^/]+)?|ops|admin(?:\/.*)?|superadmin(?:\/.*)?)$/.test(path));
     queueMicrotask(() => this.routeVersion.update(version => version + 1));
   });
   private readonly enforceOriginalWorkspacePasswordFlow = effect(onCleanup => {

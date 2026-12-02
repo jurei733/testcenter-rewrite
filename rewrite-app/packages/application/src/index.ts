@@ -1,3 +1,4 @@
+import type { DelegatedAdminWorkspaceChoice } from "@testcenter-rewrite-app/contracts";
 import type {OriginalWorkspaceDependencyChoice,OriginalWorkspaceDependencyChoicesResponse,ResolveOriginalWorkspaceDependencyChoiceRequest,ResolveOriginalWorkspaceDependencyChoiceResponse} from '@testcenter-rewrite-app/contracts';
 import {selectOriginalPhysicalWorkspaceFiles,readOriginalPhysicalLoginMode,readOriginalPhysicalTesttakers} from './original-workspace-content-type.js';
 export * from './original-workspace-content-type.js';
@@ -1278,10 +1279,12 @@ export type AdminAuthPort = {
   }>;
   getCurrentSession(input: {
     sessionToken: string;
+    includeDelegatedWorkspaces?: boolean;
   }): Promise<{
     adminUser: AdminUser;
     adminSession: AdminSession;
     roleAssignments: AdminRoleAssignment[];
+    delegatedWorkspaceChoices?: DelegatedAdminWorkspaceChoice[];
   }>;
   changeOwnPassword(input: {
     sessionToken: string;
@@ -29917,9 +29920,44 @@ export const createFirstSliceServices = (
         };
       },
       async getCurrentSession(input) {
-        return requireActiveAdminSession(repository, input.sessionToken, now(), {
-          allowPasswordChangeRequired: true
+        const session = await requireActiveAdminSession(repository, input.sessionToken, now(), {
+          allowPasswordChangeRequired: true,
+          enforceAccessWindow: input.includeDelegatedWorkspaces
         });
+        if (!input.includeDelegatedWorkspaces) return session;
+        const { adminUser, roleAssignments } = session;
+        if (
+          adminUser.passwordChangeRequired || !hasAdminManagementRole(roleAssignments) ||
+          roleAssignments.some(assignment => assignment.role === "platform_admin")
+        ) {
+          return { ...session, delegatedWorkspaceChoices: [] };
+        }
+
+        const workspaceRoles: AdminRole[] = ["study_monitor", "group_monitor", "system_check", "workspace_admin"];
+        const tenantIds = new Set(roleAssignments.filter(assignment =>
+          assignment.role === "tenant_admin" ||
+          (assignment.role === "workspace_admin" && (assignment.accessMode ?? "read_write") === "read_write")
+        ).map(assignment => assignment.tenantId));
+        const tenants = (await repository.listTenants()).filter(tenant =>
+          tenant.status === "active" && tenantIds.has(tenant.tenantId)
+        );
+        const scoped = await Promise.all(tenants.map(async tenant => {
+          const workspaces = await repository.listWorkspacesByTenantId(tenant.tenantId);
+          return workspaces.filter(workspace => workspace.status === "active").flatMap(workspace => {
+            const roles = workspaceRoles.filter(role => canDelegateAdminRoleScope(roleAssignments, {
+              role, tenantId: tenant.tenantId, workspaceId: workspace.workspaceId
+            }));
+            return roles.length ? [{
+              tenantId: tenant.tenantId,
+              tenantKey: tenant.tenantKey,
+              workspaceId: workspace.workspaceId,
+              workspaceKey: workspace.workspaceKey,
+              label: workspace.displayName,
+              roles
+            }] : [];
+          });
+        }));
+        return { ...session, delegatedWorkspaceChoices: scoped.flat() };
       },
       async listAdminSessions(input) {
         const currentSession = await requireActiveAdminSession(

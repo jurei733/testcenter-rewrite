@@ -15,7 +15,16 @@ import {
 import { matchOriginalNumericWorkspace, resolveOriginalNumericWorkspace } from "./original-workspace-browser-route";
 import { gateAttachmentManager, gateAttachmentOverview, gateLegacyGroupMonitorBookmark, gateStudyMonitor, resolveLegacyAttachmentCapture } from "./native-monitor/native-session-route.guard";
 
+import { resolveDelegatedWorkspace } from "./native-delegated-administration-route";
+
 const operatorRoutes: Routes = [
+  {
+    path: "operator-start/accounts/:workspaceId",
+    canActivate: [requireOriginalWorkspaceSession],
+    loadComponent: () => import("./native-delegated-administration.component")
+      .then(module => module.NativeDelegatedAdministrationComponent),
+    resolve: { delegation: resolveDelegatedWorkspace }
+  },
   {
     path: "operator-start",
     loadComponent: () =>

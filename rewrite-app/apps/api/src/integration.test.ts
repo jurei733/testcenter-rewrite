@@ -29,6 +29,7 @@ import {
   type CreateAdminUserResponse,
   type CreateSourcePackageResponse,
   type GetApplicationSettingsResponse,
+  type GetAdminCurrentSessionResponse,
   type GetRuntimeConfigResponse,
   type GetRuntimeDiagnosticsResponse,
   type GetSystemTimeResponse,
@@ -7287,9 +7288,25 @@ test("workspace aggregate deletion runs on the configured integration store", as
 });
 
 test("operator API enforces authenticated and scoped admin bearer roles", async () => {
+  const expiredWindow = "2000-01-01T00:00:00.000Z";
+  let markWindowSaved!: () => void;
+  let resumeWindowUpdate!: () => void;
+  const windowSaved = new Promise<void>(resolve => { markWindowSaved = resolve; });
+  const finishWindowUpdate = new Promise<void>(resolve => { resumeWindowUpdate = resolve; });
   const isolated = await createIsolatedServer({
     FIRST_SLICE_STORE: "memory",
     FIRST_SLICE_OPERATOR_AUTH_REQUIRED: "true"
+  }, {
+    decorateRepository: repository => ({
+      ...repository,
+      async saveAdminUser(user) {
+        await repository.saveAdminUser(user);
+        if (user.username === "tenant.required.admin" && user.validTo === expiredWindow) {
+          markWindowSaved();
+          await finishWindowUpdate;
+        }
+      }
+    })
   });
 
   try {
@@ -8666,10 +8683,7 @@ test("operator API enforces authenticated and scoped admin bearer roles", async 
     assert.equal(rejectedOverviewByStudyMonitor.status, 403);
     assert.equal(rejectedOverviewByStudyMonitor.body.error, "admin_role_required");
 
-    const tenantAdmin = await requestJsonAt<{
-      adminUser: { username: string };
-      roleAssignments: Array<{ role: string }>;
-    }>(isolated.baseUrl, "/api/v1/admin/users", {
+    const tenantAdmin = await requestJsonAt<CreateAdminUserResponse>(isolated.baseUrl, "/api/v1/admin/users", {
       method: "POST",
       headers: adminHeaders,
       body: {
@@ -8834,6 +8848,24 @@ test("operator API enforces authenticated and scoped admin bearer roles", async 
         }
       }
     );
+    const delegatedView = "/api/v1/admin/auth/current-session?view=original-delegated-administration";
+    const tenantDelegation = await requestJsonAt<GetAdminCurrentSessionResponse>(
+      isolated.baseUrl, delegatedView, { headers: tenantAdminHeaders }
+    );
+    assert.equal(tenantDelegation.status, 200);
+    assert.deepEqual(
+      tenantDelegation.body.delegatedWorkspaceChoices?.map(choice => choice.workspaceKey).sort(),
+      tenantAdminWorkspaceList.body.items.map(workspace => workspace.workspaceKey).sort()
+    );
+    assert.ok(tenantDelegation.body.delegatedWorkspaceChoices?.every(choice =>
+      choice.tenantKey === "auth-required-tenant" && choice.roles.includes("workspace_admin")));
+    const rootDelegation = await requestJsonAt<GetAdminCurrentSessionResponse>(
+      isolated.baseUrl, delegatedView, { headers: adminHeaders }
+    );
+    assert.equal(rootDelegation.status, 200);
+    assert.deepEqual(rootDelegation.body.delegatedWorkspaceChoices, []);
+    const unauthenticatedDelegation = await requestJsonAt(isolated.baseUrl, delegatedView);
+    assert.equal(unauthenticatedDelegation.status, 401);
     const rejectedCrossTenantDelegation = await requestJsonAt<{
       error: string;
     }>(isolated.baseUrl, "/api/v1/admin/users", {
@@ -9231,6 +9263,32 @@ test("operator API enforces authenticated and scoped admin bearer roles", async 
       "other-admin-workspace"
     );
     assert.ok(workspaceDeletionAudit.body.items[0]?.actorAdminUserId);
+
+    const expireTenantAdmin = requestJsonAt(
+      isolated.baseUrl, `/api/v1/admin/users/${tenantAdmin.body.adminUser.adminUserId}`,
+      { method: "PATCH", headers: adminHeaders, body: { validTo: expiredWindow } }
+    );
+    try {
+      await Promise.race([windowSaved, expireTenantAdmin.then(() => assert.fail("Expected a persisted access window"))]);
+      const currentSession = "/api/v1/admin/auth/current-session";
+      const legacyView = await requestJsonAt<GetAdminCurrentSessionResponse>(
+        isolated.baseUrl, currentSession, { headers: tenantAdminHeaders }
+      );
+      assert.equal(legacyView.status, 200);
+      assert.equal(legacyView.body.delegatedWorkspaceChoices, undefined);
+      for (const path of [delegatedView, currentSession + "?view=original-workspace-starter&delegatedWorkspaces=1"]) {
+        const denied = await requestJsonAt<ApiErrorResponse>(isolated.baseUrl, path, { headers: tenantAdminHeaders });
+        assert.equal(denied.status, 401);
+        assert.equal(denied.body.error, "admin_session_invalid");
+      }
+    } finally {
+      resumeWindowUpdate();
+      assert.equal((await expireTenantAdmin).status, 200);
+    }
+    const deniedAfterRevocation = await requestJsonAt<ApiErrorResponse>(
+      isolated.baseUrl, "/api/v1/admin/users", { headers: tenantAdminHeaders }
+    );
+    assert.equal(deniedAfterRevocation.status, 401);
   } finally {
     await closeServer(isolated.server);
   }

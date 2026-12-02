@@ -44,6 +44,14 @@
         Systemverwaltung
       </button>
     }
+    @if (delegationChoices().length && !shell.app.requiresAdminPasswordChange) {
+      <button matButton="tonal" [matMenuTriggerFor]="delegationMenu" data-cy="goto-delegated-accounts">Konten verwalten</button>
+      <mat-menu #delegationMenu="matMenu" aria-label="Arbeitsbereich für die Kontenverwaltung wählen">
+        @for (workspace of delegationChoices(); track workspace.workspaceId) {
+          <a mat-menu-item [routerLink]="['/operator-start', 'accounts', workspace.workspaceId]">{{ workspace.label }}</a>
+        }
+      </mat-menu>
+    }
     <button matButton="tonal" data-cy="change-password" (click)="shell.openOwnAdminPasswordDialog()">
       Kennwort ändern
     </button>

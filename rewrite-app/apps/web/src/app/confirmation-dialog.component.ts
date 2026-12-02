@@ -48,7 +48,9 @@ import { OriginalPasswordConfirmationLauncherComponent } from "./original-passwo
         aria-labelledby="globalConfirmationTitle"
         aria-describedby="globalConfirmationMessage"
       >
-        <span class="eyebrow">Confirm action</span>
+        @if (dialog.presentation !== "original-delegated-administration") {
+          <span class="eyebrow">Confirm action</span>
+        }
         <h2 id="globalConfirmationTitle">{{ dialog.title }}</h2>
         <p id="globalConfirmationMessage">{{ dialog.message }}</p>
         <label

@@ -1,0 +1,116 @@
+<app-original-overlay-styles />
+<app-original-workspace-operator-header headerId="delegatedAdministrationHeader" title="Konten verwalten" />
+
+@if (active(); as scope) {
+  @for (owner of [scope]; track owner) {
+    <section class="directory" aria-labelledby="delegatedWorkspace" [attr.aria-busy]="busy()">
+      <nav aria-label="Arbeitsbereich">
+        <a matButton routerLink="/operator-start">Zur Übersicht</a>
+        <button matButton="tonal" type="button" [disabled]="busy()" (click)="refresh()">Konten neu laden</button>
+      </nav>
+      <h2 id="delegatedWorkspace">{{ owner.workspace.label }}</h2>
+      @if (message()) { <p role="status">{{ message() }}</p> }
+      @if (problem()) { <p class="problem" role="alert">{{ problem() }}</p> }
+      <div class="columns">
+        <section aria-labelledby="delegatedUsers">
+          <h3 id="delegatedUsers">Konten</h3>
+          <button matButton="tonal" type="button" [disabled]="busy()" (click)="creating.set(!creating())"
+            [attr.aria-expanded]="creating()">Konto hinzufügen</button>
+          @if (creating()) {
+            <form (submit)="create($event, username, password, createGroup.value, createAccess.value)" aria-label="Konto hinzufügen">
+              <mat-form-field appearance="outline">
+                <mat-label>Anmeldename</mat-label>
+                <input matInput #username required autocomplete="off">
+              </mat-form-field>
+              <mat-form-field appearance="outline">
+                <mat-label>Erstes Kennwort</mat-label>
+                <input matInput #password type="password" required autocomplete="new-password">
+              </mat-form-field>
+              <div class="field">
+                <label for="delegatedNewRole">Rolle</label>
+                <select #role id="delegatedNewRole" (change)="newRole.set($any(role.value))">
+                  @for (option of owner.workspace.roles; track option) {
+                    <option [value]="option" [selected]="newRole() === option">{{ roleLabels[option] }}</option>
+                  }
+                </select>
+              </div>
+              <div class="field" [hidden]="newRole() !== 'group_monitor'">
+                <label for="delegatedNewGroup">Gruppenkennung</label>
+                <input #createGroup id="delegatedNewGroup" [required]="newRole() === 'group_monitor'">
+              </div>
+              <div class="field" [hidden]="newRole() !== 'workspace_admin'">
+                <label for="delegatedNewAccess">Zugriff</label>
+                <select #createAccess id="delegatedNewAccess">
+                  <option value="read_only">Nur Lesen</option>
+                  <option value="read_write">Lesen und Schreiben</option>
+                </select>
+              </div>
+              <button matButton="filled" type="submit" [disabled]="busy()">Konto anlegen</button>
+            </form>
+          }
+          <ul class="accounts">
+            @for (item of users(); track item.adminUser.adminUserId) {
+              <li><button matButton type="button" [disabled]="busy()"
+                [attr.aria-pressed]="selection()?.item === item" (click)="select(item)">{{ item.adminUser.username }}</button></li>
+            } @empty {
+              @if (!busy()) { <li>Keine verwaltbaren Konten in diesem Arbeitsbereich.</li> }
+            }
+          </ul>
+        </section>
+
+        @if (selection(); as selected) {
+          <section aria-labelledby="delegatedAccount">
+            <h3 id="delegatedAccount">{{ selected.item.adminUser.username }}</h3>
+            <h4>Rollen</h4>
+            <ul>
+              @for (role of selected.item.roleAssignments; track role.roleAssignmentId) {
+                <li class="row"><span>{{ roleLabels[role.role] }} @if (role.groupKey) { ({{ role.groupKey }}) }
+                  @if (role.role === "workspace_admin") { ({{ role.accessMode === "read_write" ? "RW" : "RO" }}) }</span>
+                  <button matButton type="button" [disabled]="busy()" (click)="revokeRole(selected, role)">Entziehen</button>
+                </li>
+              }
+            </ul>
+            <form (submit)="assign(selected, $event, assignGroup.value, assignAccess.value)" aria-label="Rolle zuweisen">
+              <div class="field">
+                <label for="delegatedAssignedRole">Weitere Rolle</label>
+                <select #assignedRole id="delegatedAssignedRole" (change)="addedRole.set($any(assignedRole.value))">
+                  @for (option of owner.workspace.roles; track option) {
+                    <option [value]="option" [selected]="addedRole() === option">{{ roleLabels[option] }}</option>
+                  }
+                </select>
+              </div>
+              <div class="field" [hidden]="addedRole() !== 'group_monitor'">
+                <label for="delegatedAssignedGroup">Gruppenkennung</label>
+                <input #assignGroup id="delegatedAssignedGroup" [required]="addedRole() === 'group_monitor'">
+              </div>
+              <div class="field" [hidden]="addedRole() !== 'workspace_admin'">
+                <label for="delegatedAssignedAccess">Zugriff</label>
+                <select #assignAccess id="delegatedAssignedAccess">
+                  <option value="read_only">Nur Lesen</option>
+                  <option value="read_write">Lesen und Schreiben</option>
+                </select>
+              </div>
+              <button matButton="tonal" type="submit" [disabled]="busy()">Rolle zuweisen</button>
+            </form>
+            <h4>Sitzungen</h4>
+            <ul [attr.aria-busy]="sessionsLoading()">
+              @for (item of sessions(); track item.adminSession.adminSessionId) {
+                <li class="row">
+                  <span>{{ item.status === "active" ? "Aktiv" : item.status === "revoked" ? "Widerrufen" : "Abgelaufen" }}
+                    <time [attr.datetime]="item.adminSession.createdAt">{{ sessionDate(item.adminSession.createdAt) }}</time>
+                  </span>
+                  @if (item.status === "active") {
+                    <button matButton type="button" [disabled]="busy() || sessionsLoading()"
+                      (click)="revokeSession(selected, item)">Widerrufen</button>
+                  }
+                </li>
+              } @empty {
+                @if (!sessionsLoading()) { <li>Keine Sitzungen vorhanden.</li> }
+              }
+            </ul>
+          </section>
+        }
+      </div>
+    </section>
+  }
+}
