@@ -41,10 +41,10 @@ test('optional package/browser cache segments are bounded at every actual owner 
  const driver=read('./reference-original-starter-asset-viewports.mjs');
  assert.ok(driver.includes('waitForStarterScrollReadiness(page,'));
  assert.ok(driver.indexOf('imageFacts.push')<driver.indexOf('scrollReady=await waitForStarterScrollReadiness'));
- const consoleDriver=read('./smoke-participant-console-loading.mjs');
- assert.ok(consoleDriver.includes('loadingRoutes.route("**/current-state?*"'));
- assert.ok(consoleDriver.includes('"loading-release-current-view-routes",()=>loadingRoutes.drain()'));
- assert.ok(!consoleDriver.includes('loadingPage.unrouteAll('));
+ const consoleDriver=read('./smoke-native-console-ci.mjs');
+ assert.ok(consoleDriver.includes('await loadingRoutes.route(routePattern,'));
+ assert.ok(consoleDriver.includes('await loadingRoutes.drain();'));
+ assert.ok(!consoleDriver.includes('.unrouteAll('));
 });
 test('manual service feedback retains full selected suites, a fresh core build and the full security gate',()=>{
  const focused=parse(read('../../.github/workflows/rewrite-service-focus.yml'));
@@ -764,6 +764,20 @@ const nativeBrowserReplacements = new Map([
     ["node ./scripts/smoke-native-monitor-bulk.mjs"]],
   ["UI_SMOKE_STOP_AFTER_STEP=group-monitor-auto-next-block FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-monitor-auto-next.sqlite node ./scripts/smoke-ui.mjs",
     ["node ./scripts/smoke-native-monitor-auto-next.mjs"]],
+  ['node ./scripts/smoke-participant-controller-timer-interruption.mjs',
+    ['node ./scripts/smoke-native-timed-lock-exit.mjs']],
+  ['node ./scripts/smoke-participant-debug.mjs',
+    ['node ./scripts/smoke-native-console-ci.mjs debug']],
+  ['node ./scripts/smoke-participant-console-loading.mjs',
+    ['node ./scripts/smoke-native-console-ci.mjs loading']],
+  ['node ./scripts/smoke-participant-console-context-compat.mjs',
+    ['node ./scripts/smoke-native-open-run-sync.mjs']],
+  ['node ./scripts/smoke-participant-native-route.mjs',
+    ['node ./scripts/run-native-background-locked-smoke.mjs']],
+  ['node ./scripts/smoke-participant-native-tabs.mjs',
+    ['node ./scripts/smoke-native-console-ci.mjs tabs']],
+  ['node ./scripts/smoke-original-review.mjs',
+    ['node ./scripts/run-native-participant-review-smoke.mjs']],
   ["UI_SMOKE_STOP_AFTER_STEP=group-monitor-booklet-error-copy FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-monitor-booklet-errors.sqlite node ./scripts/smoke-ui.mjs",
     ["node ./scripts/smoke-native-monitor-booklet-errors.mjs"]],
   ["UI_SMOKE_STOP_AFTER_STEP=group-monitor-finish-all FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-monitor-finish-all.sqlite node ./scripts/smoke-ui.mjs",
@@ -927,7 +941,8 @@ test("isolated console shards retain each of the eight prior checks without a lo
   const prior=baseline.commands.find(item=>item.check==="ui-participant-console").leaves;
   const actual=shards.flatMap(item=>expand(item.command).split("&&").map(value=>value.trim()));
   assert.equal(actual.length,8);assert.equal(new Set(actual).size,8);
-  assert.deepEqual([...actual].sort(),[...prior].sort());
+  const required = prior.flatMap(leaf => nativeBrowserReplacements.get(leaf) ?? [leaf]);
+  assert.deepEqual([...actual].sort(),[...required].sort());
   for(const item of shards){assert.equal(item.playwright,true);assert.ok(item.command.split("&&").length<=2);}
   assert.ok(workflow.jobs.acceptance.needs.includes("verify-memory-sqlite"));
   const timer=workflow.jobs["verify-memory-sqlite"].steps.find(step=>step.name==="Retain failed controller timer diagnostics");
@@ -984,9 +999,9 @@ test("the full PostgreSQL UI retains failure-only navigation evidence and its ex
   assert.equal(evidence.with.path.trim(), "${{ runner.temp }}/rewrite-postgres-ui.log\n${{ runner.temp }}/rewrite-postgres-ui-failure/");
 });
 test("the required loading leaf has independent fatal phase and total deadlines", () => {
-  const source = read('./smoke-participant-console-loading.mjs');
-  assert.equal(scripts['smoke:ui:participant-console-loading:built'], 'node ./scripts/smoke-participant-console-loading.mjs');
-  assert.ok(source.includes('if (!isSupervisedSmokeChild(import.meta.url))'));
+  const source = read('./smoke-native-console-ci.mjs');
+  assert.equal(scripts['smoke:ui:participant-console-loading:built'], 'node ./scripts/smoke-native-console-ci.mjs loading');
+  assert.ok(source.includes("scenario === 'loading' && !isSupervisedSmokeChild(import.meta.url)"));
   assert.ok(source.includes('process.exitCode = await runSupervisedSmoke('));
   assert.ok(source.includes('phaseTimeoutMs: 60_000, totalTimeoutMs: 480_000'));
   assert.ok(scripts['test:ci-policy'].split(/\s+/).includes('scripts/supervised-smoke.test.mjs'));
