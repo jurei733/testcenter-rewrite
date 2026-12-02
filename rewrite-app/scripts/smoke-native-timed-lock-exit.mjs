@@ -58,6 +58,7 @@ async function seed({services, password}) {
   const published = await upload('booklet.xml', xml('Booklet', 'testcenter-booklet-xml/18.0',
     '<Metadata><Id>' + booklet + '</Id><Label>Eigene Zeitgruppe</Label></Metadata>' +
     '<BookletConfig><Config key="lock_test_on_termination">OFF</Config>' +
+    '<Config key="toolbar_show_time_left">TRUE</Config>' +
     '<Config key="unit_responses_buffer_time">250</Config><Config key="unit_state_buffer_time">250</Config></BookletConfig>' +
     '<Units><Testlet id="' + block + '" label="Eigene Zeitgruppe"><Restrictions>' +
     '<TimeMax minutes="10" leave="confirm"/><LockAfterLeaving scope="unit" confirm="true"/>' +
