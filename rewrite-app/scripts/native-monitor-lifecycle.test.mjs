@@ -555,6 +555,10 @@ test('timed Goto refreshes only the current checked identities and sees an expir
  assert.deepEqual(f.writes,[]);
  f.backend.getSessionsMonitor=()=>rx.of([{...response,personId:'changed-owner'}]);
  await assert.rejects(rx.firstValueFrom(f.manager.refreshTimedGotoTargets(selection,[target])));
+ f.backend.getSessionsMonitor=()=>assert.fail('an incompatible selection must not start a timed Goto read');
+ const hidden={...target,bookletStates:{route:'no'},
+  booklet:{units:{restrictions:{},children:[{...outer,restrictions:{show:{if:'route',is:'yes'}}}]}}};
+ assert.deepEqual(await rx.firstValueFrom(f.manager.refreshTimedGotoTargets(selection,[hidden])),[hidden]);
  f.manager.disconnect();
 });
 test('Goto reports the actual destinations and does not dispatch a hidden adaptive block',()=>{
