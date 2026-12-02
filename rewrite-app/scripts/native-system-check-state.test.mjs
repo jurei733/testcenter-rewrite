@@ -179,13 +179,16 @@ function rootFixture(t,pathname='/app/r/check-starter',online=true){
  globalThis.window=new EventTarget();Object.defineProperty(globalThis,'navigator',{configurable:true,value:{onLine:online}});
  const effects=[],opens=[],closed=[],fallback=deferred();let problem=null,presenter,refreshes=0;
  const bindings={settings:{loaded:()=>true},mode:{mode:()=> 'original'},errors:{presenter:()=>presenter},
+  bugReports:{isOpen:()=>false,clearForNavigation(){}},
   installation:{problem:()=>problem,refresh:async()=>{refreshes++;return false;}},
   router:{url:pathname.slice('/app'.length),events:{pipe:()=>({subscribe(){}})}},injector:{}};
  const exports={};new Function('exports','require','location',rootCode)(exports,spec=>{
   if(spec==='@angular/core')return {...rootCore,Component:()=>value=>value,Injector:'injector',inject:key=>bindings[key],effect:callback=>{effects.push(callback);callback();}};
-  if(spec==='@angular/router')return {Router:'router',RouterOutlet:class{},NavigationEnd:class{}};
+  if(spec==='@angular/router')return {Router:'router',RouterOutlet:class{},NavigationEnd:class{},NavigationStart:class{}};
   if(spec==='@angular/core/rxjs-interop')return {takeUntilDestroyed:()=>{}};
   if(spec.endsWith('application-settings.service'))return {ApplicationSettingsService:'settings'};
+  if(spec.endsWith('bug-report-dialog.component'))return {BugReportDialogComponent:class{}};
+  if(spec.endsWith('bug-report.service'))return {BugReportService:'bugReports'};
   if(spec.endsWith('interface-mode.service'))return {InterfaceModeService:'mode'};
   if(spec.endsWith('native-system-check-installation.service'))return {NativeSystemCheckInstallationService:'installation'};
   if(spec.endsWith('native-error-presenter.service'))return {NativeErrorPresenterService:'errors'};
