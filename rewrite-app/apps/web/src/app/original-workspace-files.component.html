@@ -42,11 +42,11 @@
     @if (workspaceNumber && controller.overview) {
       <div class="file-type-filter">
         <label for="workspace-file-type">Dateityp</label>
-        <select #typeFilter id="workspace-file-type" [value]="controller.fileTypeFilter" [disabled]="controller.busy"
+        <select #typeFilter id="workspace-file-type" [disabled]="controller.busy"
                 (change)="controller.setFileTypeFilter(typeFilter.value)">
-          <option value="">Alle Dateitypen</option>
+          <option value="" [selected]="!controller.fileTypeFilter">Alle Dateitypen</option>
           @for (type of fileTypes; track type) {
-            <option [value]="type">{{labels[type]}}</option>
+            <option [value]="type" [selected]="controller.fileTypeFilter === type">{{labels[type]}}</option>
           }
         </select>
         @if (controller.fileTypeFilter; as type) {

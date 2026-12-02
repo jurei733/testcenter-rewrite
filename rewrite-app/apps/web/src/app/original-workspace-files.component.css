@@ -30,12 +30,15 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 0 8px;
+  max-inline-size: calc(100vw - 60px);
   margin-bottom: 8px;
 }
 
 .file-type-filter select {
+  width: auto;
   min-height: 44px;
   max-width: 100%;
+  padding: 8px 12px;
   color: inherit;
   font: inherit;
 }

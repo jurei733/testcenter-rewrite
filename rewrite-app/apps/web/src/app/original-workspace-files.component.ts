@@ -199,7 +199,10 @@ export class OriginalWorkspaceFilesComponent implements AfterViewInit,OnChanges,
  information(file:OriginalWorkspaceFile):string[] {
    return (file.validationDiagnostics??[]).filter(row=>row.severity==='info').map(row=>row.message);
  }
- invalid(type?:WorkspaceFileType):number {return this.controller.files.filter(file=>(!type || file.fileType===type) && this.errors(file).length).length;}
+ invalid(type?:WorkspaceFileType):number {
+   return this.controller.files.filter(file=>(!type || file.fileType===type) &&
+     (file.status==='rejected' || this.errors(file).length)).length;
+ }
  get participants():number {return this.controller.files.reduce((sum,file)=>sum+(file.metadata.participantCount??0),0);}
  sort(value:Sort):void {this.controller.setSort(value.active,value.direction);}
  selectRow(event:Event,file:OriginalWorkspaceFile):void {
