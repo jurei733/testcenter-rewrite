@@ -7,6 +7,7 @@ import {captureStableViewport} from './stable-viewport-capture.mjs';
 import {compareScreenshots} from './exact-rgba-comparison.mjs';
 import {waitForFiniteDocumentAnimations} from './finite-animation-ready.mjs';
 import {inspectResponsiveResultsPaint} from './original-workspace-results-responsive-paint.mjs';
+import {assertWorkspaceResultsScene} from './original-workspace-results-acceptance.mjs';
 
 /** The actual pinned Source frontend is the visual oracle. Its read-only owned
  * DTOs are captured from the real candidate API; authorization and writes are
@@ -123,11 +124,11 @@ export async function createOriginalResultsVisualReference({browser,root,sourceR
      }):undefined;
      const receipt={key,candidate:manifest.appCommit,sourceCommit:manifest.source.commit,inputSequence:'Fresh document in authenticated context; fonts ready; focus Files; focus target tab; Enter; select row when requested; blur via toolbar center',sourceSelfControl:self,comparison,mobileResultsDiagnostic,sourceGeometry:first.geometry,rewriteGeometry:candidate.geometry};results.push(receipt);
      await writeFile(join(artifacts,key+'.json'),JSON.stringify(receipt,null,2));
-     assert.equal(self.differingPixels,0,'Original self-control: '+key);assert.equal(comparison.differingPixels,0,'Actual Original-to-Rewrite whole viewport: '+key);
+     console.log('native_results_visual='+key+':'+assertWorkspaceResultsScene(receipt));
     }
     await original.close();
    }
-   assert.deepEqual(unknown,[]);assert.deepEqual(errors,[]);console.log('native_results_visual='+key+':exact');
+   assert.deepEqual(unknown,[]);assert.deepEqual(errors,[]);
   }catch(error){
    if(!candidatePage.isClosed())await candidatePage.screenshot({path:join(artifacts,'failure-rewrite-'+key+'.png'),fullPage:true});throw error;
   }finally{await context?.close();await candidatePage.close();await page.bringToFront();}
