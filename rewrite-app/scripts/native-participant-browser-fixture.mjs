@@ -45,27 +45,39 @@ export async function launchOwnedNativeParticipant(page, base, user, password, b
   return {id, token: identity.token};
 }
 
-export async function withOwnedNativeParticipantBrowser({scenario, seed, run, nativeWebSocket = false}) {
+export async function withOwnedNativeParticipantBrowser(options) {
+  if (!options.postgresUrl) return runOwnedNativeParticipantBrowser(options);
+  const {withPostgresTestScope} = await import('./postgres-test-scope.mjs');
+  return withPostgresTestScope(options.postgresUrl, postgresUrl =>
+    runOwnedNativeParticipantBrowser({...options, postgresUrl}));
+}
+
+async function runOwnedNativeParticipantBrowser({scenario, seed, run, nativeWebSocket = false, postgresUrl}) {
   const app = resolve(process.env.UI_SMOKE_FRONTEND_ROOT || '.');
   await access(join(app, 'dist/apps/web/browser/index.html'));
   const require = createRequire(join(app, 'package.json'));
   const {chromium} = require('playwright');
   const {createFirstSliceServices, prepareOriginalXmlSchemaValidator} =
     await import(pathToFileURL(require.resolve('@testcenter-rewrite-app/application')).href);
-  const {createSqliteFirstSliceStorage} =
-    await import(pathToFileURL(require.resolve('@testcenter-rewrite-app/sqlite-store')).href);
   const scratch = await mkdtemp(join(tmpdir(), 'owned-' + scenario + '-'));
   const output = process.env.UI_SMOKE_ARTIFACT_DIR ? resolve(process.env.UI_SMOKE_ARTIFACT_DIR, scenario)
     : await mkdtemp(join(tmpdir(), scenario + '-evidence-'));
   await mkdir(output, {recursive: true});
   const sqliteFile = join(scratch, 'owned.sqlite');
+  const storeEnvironment = postgresUrl
+    ? {FIRST_SLICE_STORE: 'postgres', FIRST_SLICE_POSTGRES_URL: postgresUrl}
+    : {FIRST_SLICE_STORE: 'sqlite', FIRST_SLICE_SQLITE_FILE: sqliteFile};
   const schemaCache = resolve(process.env.FIRST_SLICE_XML_SCHEMA_CACHE || '.data/original-xml-schemas');
   const password = 'Owned native ' + randomBytes(18).toString('hex');
   const gate = createServerRequestFailureGate();
   let server, browser;
   try {
     const validator = await prepareOriginalXmlSchemaValidator(schemaCache, false);
-    const storage = createSqliteFirstSliceStorage(sqliteFile);
+    const storageModule = postgresUrl ? '@testcenter-rewrite-app/postgres-store' : '@testcenter-rewrite-app/sqlite-store';
+    const storageFactory = await import(pathToFileURL(require.resolve(storageModule)).href);
+    const storage = postgresUrl
+      ? await storageFactory.createPostgresFirstSliceStorage(postgresUrl)
+      : storageFactory.createSqliteFirstSliceStorage(sqliteFile);
     try {
       const services = createFirstSliceServices({repository: storage.repository,
         originalXmlSchemaValidator: validator, xmlSchemaProfile: 'original-19'});
@@ -81,7 +93,7 @@ export async function withOwnedNativeParticipantBrowser({scenario, seed, run, na
       bindNativeSmokeServerOwner(server);
       server.listen(0, '127.0.0.1', () => process.send(server.address().port));
     `];
-    server = spawn(process.execPath, argumentsForServer, {cwd: app, env: {...process.env, FIRST_SLICE_STORE: 'sqlite', FIRST_SLICE_SQLITE_FILE: sqliteFile,
+    server = spawn(process.execPath, argumentsForServer, {cwd: app, env: {...process.env, ...storeEnvironment,
       FIRST_SLICE_BOOTSTRAP_DEMO: 'false', FIRST_SLICE_OPERATOR_AUTH_REQUIRED: 'true', REQUIRE_LOGIN_PASSWORD: 'false',
       FIRST_SLICE_XML_SCHEMA_PROFILE: 'original-19', FIRST_SLICE_XML_SCHEMA_CACHE: schemaCache, FIRST_SLICE_XML_SCHEMA_DOWNLOAD: 'false',
       FIRST_SLICE_PROOF_OF_WORK_SCOPES: 'participant', FIRST_SLICE_PROOF_OF_WORK_SECRET: randomBytes(32).toString('hex'),
@@ -103,7 +115,9 @@ export async function withOwnedNativeParticipantBrowser({scenario, seed, run, na
     };
     browser = await chromium.launch({channel: process.env.UI_SMOKE_BROWSER_CHANNEL?.trim() || undefined,
       headless: process.env.CI === 'true' && process.env.UI_SMOKE_HEADFUL !== 'true'});
-    await run({browser, base, password, output, read, sqliteFile, ...(nativeWebSocket ? {server} : {})});
+    await run({browser, base, password, output, read, storageKind: storeEnvironment.FIRST_SLICE_STORE,
+      ...(postgresUrl ? {} : {sqliteFile}),
+      ...(nativeWebSocket ? {server} : {})});
     gate.assertHealthy();
   } finally {
     try {

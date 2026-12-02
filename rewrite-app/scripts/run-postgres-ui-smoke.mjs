@@ -1,4 +1,7 @@
 import { spawn } from "node:child_process";
+import { cp, mkdir, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 
 const connectionString = process.env.FIRST_SLICE_POSTGRES_URL;
 
@@ -30,17 +33,22 @@ const run = (label, args, env) =>
       env
     });
 
-    for (const signal of ["SIGINT", "SIGTERM"]) {
-      process.once(signal, () => {
-        child.kill(signal);
-      });
-    }
+    const interrupt = () => child.kill("SIGINT");
+    const terminate = () => child.kill("SIGTERM");
+    process.once("SIGINT", interrupt);
+    process.once("SIGTERM", terminate);
 
+    const cleanup = () => {
+      process.removeListener("SIGINT", interrupt);
+      process.removeListener("SIGTERM", terminate);
+    };
     child.once("error", error => {
+      cleanup();
       reject(new Error(`${label} failed to start: ${error.message}`));
     });
 
     child.once("exit", code => {
+      cleanup();
       if (code === 0) {
         resolvePromise(undefined);
         return;
@@ -78,19 +86,43 @@ const smokeEnv = {
   FIRST_SLICE_OPERATOR_AUTH_REQUIRED:
     process.env.FIRST_SLICE_OPERATOR_AUTH_REQUIRED ?? "true"
 };
+const journeys = [
+  ["operator-auth", "./scripts/smoke-native-operator-auth.mjs"],
+  ["workspace-files", "./scripts/smoke-original-workspace-files.mjs"],
+  ["participant-monitor-review", "./scripts/smoke-native-review-readiness.mjs"]
+];
 
 process.stdout.write(
   `Running Postgres UI smoke against ${redactConnectionString(connectionString)}\n`
 );
 
+const outputDirectory = process.env.UI_SMOKE_ARTIFACT_DIR;
+const failureDirectory = process.env.UI_SMOKE_FAILURE_ARTIFACT_DIR;
+const scratch = outputDirectory ? undefined : await mkdtemp(join(tmpdir(), "owned-postgres-ui-"));
+const artifacts = resolve(outputDirectory || scratch);
 try {
-  await run("Migrating Postgres schema for UI smoke", [
-    "./scripts/storage-admin.mjs",
-    "migrate"
-  ], smokeEnv);
-  await run("Running protected Postgres UI smoke", [
-    "./scripts/smoke-ui.mjs"
-  ], smokeEnv);
+  for (const [journey, script] of journeys) {
+    const output = join(artifacts, journey);
+    await mkdir(output, {recursive: true});
+    try {
+      await run(`Running protected Postgres UI smoke: ${journey}`, [script, "--postgres"],
+        {...smokeEnv, UI_SMOKE_ARTIFACT_DIR: output});
+    } catch (error) {
+      const destination = failureDirectory && resolve(failureDirectory, journey);
+      if (destination && destination !== output) {
+        try {
+          await mkdir(failureDirectory, {recursive: true});
+          await cp(output, destination, {recursive: true});
+        } catch (artifactError) {
+          process.stderr.write(`Could not retain ${journey} diagnostics: ${artifactError.message}\n`);
+        }
+      }
+      throw error;
+    }
+  }
 } catch (error) {
-  fail(error.message);
+  process.stderr.write(`${error.message}\n`);
+  process.exitCode = 1;
+} finally {
+  if (scratch) await rm(scratch, {recursive: true, force: true});
 }

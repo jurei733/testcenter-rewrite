@@ -6,6 +6,14 @@ import {readNativeSmokeResponse} from './native-monitor-smoke-io.mjs';
 import {launchOwnedNativeParticipant, nativeBrowserReply, nativeFixtureXml as xml,
   withOwnedNativeParticipantBrowser} from './native-participant-browser-fixture.mjs';
 
+const options = process.argv.slice(2);
+const usePostgres = options[0] === '--postgres';
+if (options.length && (options.length !== 1 || !usePostgres)) {
+  throw Error('Usage: smoke-native-review-readiness.mjs [--postgres]');
+}
+const postgresUrl = usePostgres ? process.env.FIRST_SLICE_POSTGRES_URL : undefined;
+if (usePostgres && !postgresUrl) throw Error('FIRST_SLICE_POSTGRES_URL is required in PostgreSQL mode.');
+
 const group = 'OWNED.READINESS';
 const otherGroup = 'OTHER.READINESS';
 const booklet = 'READINESS.BOOKLET';
@@ -156,8 +164,8 @@ async function saveReview(actor, entry, read) {
   return {entry, categories, priority, originalUnitId, reviewer};
 }
 
-await withOwnedNativeParticipantBrowser({scenario: 'native-review-readiness', seed,
-  async run({browser, base, output, password, read}) {
+await withOwnedNativeParticipantBrowser({scenario: 'native-review-readiness', seed, postgresUrl,
+  async run({browser, base, output, password, read, storageKind}) {
     const errors = [];
     let activePage, stage, scope, paused, review, failure;
     const page = async () => {
@@ -271,7 +279,7 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-review-readiness', se
       throw error;
     } finally {
       await writeFile(join(output, 'result.json'), JSON.stringify({passed: stage === 'passed',
-        browser: browser.version(), stage, scope, paused, review, failure, errors}, null, 2) + '\n');
+        browser: browser.version(), storageKind, stage, scope, paused, review, failure, errors}, null, 2) + '\n');
     }
   }
 });
