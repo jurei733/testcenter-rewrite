@@ -32,19 +32,31 @@ const booklet = 'BOOKLET.OFFICIAL.VERONA-' + major;
 const first = 'UNIT.OFFICIAL.VERONA-' + major + '.1';
 const second = 'UNIT.OFFICIAL.VERONA-' + major + '.2';
 const user = 'student-official-simple-' + major;
+const writer = 'owned-simple-player-writer';
+const workspaceLabel = 'Official Simple Player';
+const firstFile = 'Unit1.xml';
 const input = 'answer-' + major;
 const answer = 'Restored by the Verona ' + major + ' host';
 const firstLegend = 'Official Verona ' + major + ' first unit';
 const secondLegend = 'Official Verona ' + major + ' second unit';
-const pageTwoLegend = 'Official Verona 2 restored page';
+const pageTwoLegend = 'Official Verona ' + major + ' restored page';
 const fieldset = (title, name) => '<fieldset><legend>' + title + '</legend><label>Protocol answer ' +
   '<input name="' + name + '" /></label></fieldset>';
-const firstDefinition = fieldset(firstLegend, input) + (legacy ? '<fieldset><legend>' +
-  pageTwoLegend + '</legend><p>Legacy player state is restored.</p></fieldset>' : '');
+const shortenedDefinition = fieldset(firstLegend, input);
+const firstDefinition = shortenedDefinition + '<fieldset><legend>' + pageTwoLegend + '</legend>' +
+  '<p>Authored page that can be removed by a later upload.</p></fieldset>';
+const unitXml = (name, title, definition) => xml('Unit', 'unit-xml/17.6',
+  '<Metadata><Id>' + name + '</Id><Label>' + title + '</Label></Metadata>' +
+  '<Definition player="' + fixture.playerKey + '" type="' + fixture.unitDefinitionType + '"><![CDATA[' +
+  definition + ']]></Definition>');
 
 async function seed({services, password}) {
-  await services.platform.createTenant({tenantKey: scope.tenantKey, displayName: 'Official Simple Player'});
-  await services.platform.createWorkspace({...scope, displayName: 'Official Simple Player'});
+  await services.platform.createTenant({tenantKey: scope.tenantKey, displayName: workspaceLabel});
+  await services.platform.createWorkspace({...scope, displayName: workspaceLabel});
+  const {adminUser} = await services.adminAuth.bootstrapAdminUser({username: writer, password});
+  const {adminSession} = await services.adminAuth.signIn({username: writer, password});
+  await services.adminDirectory.assignAdminRole({...scope, sessionToken: adminSession.token, adminUserId: adminUser.adminUserId,
+    role: 'workspace_admin', accessMode: 'read_write'});
   const upload = async (fileName, sourceDocument, mediaType = 'application/xml') => {
     const result = await services.contentIntake.uploadWorkspaceFile({...scope, fileName, sourceDocument, mediaType});
     assert.equal(result.sourcePackage.status, 'accepted', JSON.stringify(result.importJob?.diagnostics));
@@ -55,11 +67,7 @@ async function seed({services, password}) {
     return result;
   };
   await upload(playerFile, player.toString('utf8'), legacy ? 'application/octet-stream' : 'text/html');
-  const unitXml = (name, title, definition) => xml('Unit', 'unit-xml/17.6',
-    '<Metadata><Id>' + name + '</Id><Label>' + title + '</Label></Metadata>' +
-    '<Definition player="' + fixture.playerKey + '" type="' + fixture.unitDefinitionType + '"><![CDATA[' +
-    definition + ']]></Definition>');
-  await upload('Unit1.xml', unitXml(first, firstLegend, firstDefinition));
+  await upload(firstFile, unitXml(first, firstLegend, firstDefinition));
   await upload('Unit2.xml', unitXml(second, secondLegend, fieldset(secondLegend, 'second-' + major)));
   const published = await upload('Booklet.xml', xml('Booklet', 'testcenter-booklet-xml/18.0',
     '<Metadata><Id>' + booklet + '</Id><Label>Official Verona ' + major + ' Player</Label></Metadata>' +
@@ -71,6 +79,28 @@ async function seed({services, password}) {
     'testcenter-testtaker-xml/18.0', '<Metadata/><Group id="OFFICIAL.SIMPLE" label="Official Simple Player">' +
     '<Login name="' + user + '" pw="' + password + '" mode="run-hot-return"><Booklet>' +
     booklet + '</Booklet></Login></Group>')});
+}
+
+async function replaceFirstUnit(base, password) {
+  const login = await readNativeSmokeResponse(base + '/session/admin', {method: 'PUT',
+    headers: {'Content-Type': 'application/json'}, body: JSON.stringify({name: writer, password})});
+  assert.equal(login.status, 200);
+  const identity = JSON.parse(login.text);
+  assert.equal(identity.loginName, writer);
+  assert.equal(identity.claims.workspaceAdmin.length, 1);
+  const [workspace] = identity.claims.workspaceAdmin;
+  assert.equal(workspace.label, workspaceLabel);
+  assert.equal(workspace.flags.mode, 'RW');
+  assert.match(String(workspace.id), /^[1-9][0-9]*$/u);
+  const body = new FormData();
+  body.append('fileforvo[]', new Blob([unitXml(first, firstLegend, shortenedDefinition)],
+    {type: 'application/xml'}), firstFile);
+  const replacement = await readNativeSmokeResponse(base + '/workspace/' + workspace.id + '/file',
+    {method: 'POST', headers: {AuthToken: identity.token}, body});
+  assert.equal(replacement.status, 201, replacement.text);
+  const report = JSON.parse(replacement.text);
+  assert.ok(Object.hasOwn(report, firstFile));
+  return replacement.status;
 }
 
 function answerFrom(parts) {
@@ -125,13 +155,13 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-simple-api-' + major,
       proof.playerMediaType = await served.headerValue('content-type');
       const testPath = '/test/' + actor.id;
       const unitPath = testPath + '/unit/' + first;
-      const readUnit = async () => {
+      const readUnit = async (definition = firstDefinition) => {
         const reply = await readNativeSmokeResponse(base + unitPath + '/alias/' + first, {headers: {
           AuthToken: actor.token, 'X-Native-Unit-Protocol': '1'
         }});
         assert.equal(reply.status, 200);
         const state = JSON.parse(reply.text);
-        assert.equal(state.definition, firstDefinition);
+        assert.equal(state.definition, definition);
         assert.equal(state.definitionType, definitionType);
         assert.equal(state.nativeClocks.version, 1);
         return state;
@@ -152,6 +182,17 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-simple-api-' + major,
         const ready = await event.jsonValue();
         assert.equal(ready.version, api);
         return ready;
+      };
+      const nextPage = async () => {
+        const paged = page.waitForResponse(response => {
+          const request = response.request();
+          return request.method() === 'PATCH' && new URL(response.url()).pathname === unitPath + '/state' &&
+            request.postDataJSON().newState.some(entry => entry.key === 'CURRENT_PAGE_NR' && entry.content === '2');
+        });
+        void paged.catch(() => {});
+        await frame.locator('#next-page').press('Enter');
+        await frame.getByText(pageTwoLegend, {exact: true}).waitFor();
+        assert.equal((await paged).status(), 200);
       };
       proof.ready = await awaitUnit(1, firstLegend);
       proof.starts = {initial: await currentStart()};
@@ -177,15 +218,7 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-simple-api-' + major,
       proof.saved = {status: saved.status(), responseType, part, partClock: packet.timeStamp, answer: answerFrom(before.dataParts)};
 
       if (legacy) {
-        const paged = page.waitForResponse(response => {
-          const request = response.request();
-          return request.method() === 'PATCH' && new URL(response.url()).pathname === unitPath + '/state' &&
-            request.postDataJSON().newState.some(entry => entry.key === 'CURRENT_PAGE_NR' && entry.content === '2');
-        });
-        void paged.catch(() => {});
-        await frame.locator('#next-page').press('Enter');
-        await frame.getByText(pageTwoLegend, {exact: true}).waitFor();
-        assert.equal((await paged).status(), 200);
+        await nextPage();
         const stored = await readUnit();
         assert.equal(stored.state.CURRENT_PAGE_NR, '2');
         proof.pageTwo = {number: stored.state.CURRENT_PAGE_NR, index: stored.state.CURRENT_PAGE_ID};
@@ -220,7 +253,37 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-simple-api-' + major,
       assert.equal(after.nativeClocks.partClocks[part], packet.timeStamp);
       assert.deepEqual(errors, []);
       await page.screenshot({path: join(output, 'restored-simple.png')});
-      console.log('PASS official native Simple Player Verona ' + api + ' save, Unit navigation and reload');
+
+      if (!legacy) await nextPage();
+      const beforeReplacement = await readUnit();
+      assert.equal(beforeReplacement.state.CURRENT_PAGE_NR, '2');
+      assert.equal(beforeReplacement.state.PAGE_COUNT, '2');
+      proof.stalePage = {savedPage: beforeReplacement.state.CURRENT_PAGE_NR,
+        oldDefinitionSha256: sha256(beforeReplacement.definition), uploadStatus: await replaceFirstUnit(base, password)};
+      const replacement = await readUnit(shortenedDefinition);
+      assert.equal(replacement.state.CURRENT_PAGE_NR, '2');
+      assert.deepEqual(replacement.dataParts, before.dataParts);
+      assert.equal(replacement.unitResponseType, responseType);
+      assert.equal(replacement.nativeClocks.partClocks[part], packet.timeStamp);
+      proof.stalePage.newDefinitionSha256 = sha256(replacement.definition);
+      await page.reload();
+      await awaitUnit(1, firstLegend);
+      proof.stalePage.start = await currentStart();
+      assert.equal(proof.stalePage.start.configPage, '2');
+      await frame.getByText(firstLegend, {exact: true}).waitFor();
+      assert.equal(await frame.getByText(pageTwoLegend, {exact: true}).count(), 0);
+      assert.equal(await answerInput.inputValue(), answer);
+      const restored = await readUnit(shortenedDefinition);
+      assert.deepEqual(restored.dataParts, before.dataParts);
+      assert.equal(restored.unitResponseType, responseType);
+      assert.equal(restored.nativeClocks.partClocks[part], packet.timeStamp);
+      assert.deepEqual(errors, []);
+      proof.stalePage.openedPage = '1';
+      proof.stalePage.answer = answerFrom(restored.dataParts);
+      proof.stalePage.responseType = restored.unitResponseType;
+      proof.stalePage.partClock = restored.nativeClocks.partClocks[part];
+      await page.screenshot({path: join(output, 'shortened-simple.png')});
+      console.log('PASS official native Simple Player Verona ' + api + ' save, Unit navigation, reload and replaced Unit');
     } catch (error) {
       failure = {message: String(error), dialog: await page.locator('mat-dialog-container').allTextContents()};
       await page.screenshot({path: join(output, 'failed-simple.png')}).catch(() => {});
