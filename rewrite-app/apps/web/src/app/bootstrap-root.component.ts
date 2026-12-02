@@ -9,15 +9,14 @@ import {NativeSystemCheckInstallationService} from './native-system-check/native
 import {NativeErrorPresenterService,type NativeErrorPresenter} from './native-error-presenter.service';
 
 @Component({selector:'app-root',standalone:true,imports:[RouterOutlet,BugReportDialogComponent],
- template:`@if(nativeView()&&settings.activeWarningText();as warning){<section class="application-warning-banner" role="alert" aria-live="assertive"><strong>Service notice</strong><span>{{warning}}</span></section>}
- @if(participantEntryView()&&!online()){<section class="offline-shell-banner" role="status" aria-live="polite"><strong>Offline</strong><span>Die Oberfläche ist verfügbar. Für Anmeldung, Testinhalte und Speichern ist eine Internetverbindung erforderlich.</span></section>}
+ template:`@if(participantEntryView()&&!online()){<section class="offline-shell-banner" role="status" aria-live="polite"><strong>Offline</strong><span>Die Oberfläche ist verfügbar. Für Anmeldung, Testinhalte und Speichern ist eine Internetverbindung erforderlich.</span></section>}
  <router-outlet />
  @if (!nativeTestView()) {
   @defer (when bugReports.isOpen()) { <app-bug-report-dialog /> }
  }`,
- styles:`:host{display:contents}.application-warning-banner,.offline-shell-banner{display:flex;gap:12px;align-items:center;padding:12px 24px;background:#fff4cf;color:#292a2c}`})
+ styles:`:host{display:contents}.offline-shell-banner{display:flex;gap:12px;align-items:center;padding:12px 24px;background:#fff4cf;color:#292a2c}`})
 export class BootstrapRootComponent {
- readonly settings=inject(ApplicationSettingsService);readonly nativeView=signal(false);readonly online=signal(navigator.onLine);
+ readonly settings=inject(ApplicationSettingsService);readonly online=signal(navigator.onLine);
  readonly bugReports=inject(BugReportService);
  readonly nativeTestView=signal(this.isNativeTestPath(location.pathname.replace(/^\/app(?=\/|$)/, '')));
  readonly participantEntryView=signal(this.isParticipantEntryPath(location.pathname.replace(/^\/app(?=\/|$)/, '')));
@@ -69,7 +68,6 @@ export class BootstrapRootComponent {
    const url=this.router.url.split('?',1)[0];
    const native=['/native-start','/native-test','/native-info','/group-monitor','/study-monitor','/attachment-manager','/check','/r/check-starter']
     .some(path=>url===path||url.startsWith(path+'/'));
-   this.nativeView.set(native);
    this.nativeTestView.set(this.isNativeTestPath(url));
    this.participantEntryView.set(this.isParticipantEntryPath(url));
    if(native&&!this.settings.loaded()&&!this.loadingNativeSettings){
