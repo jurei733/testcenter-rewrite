@@ -12684,6 +12684,9 @@ const validateTestcenterXmlSourceDocument = (
     const supportsValuePositionLabels = unitSchemaSupports(15, 1, 6);
     const supportsVariableAlias = unitSchemaSupports(15, 3);
     const supportsJsonVariableTypes = unitSchemaSupports(15, 5);
+    const unitNotesMetadata = schemaVersion !== null && unitSchemaSupports(17, 6)
+      ? ["UnitCommentsRef", "UnitRichNotesRef"]
+      : [];
     const validateAttributes = (
       element: XmlElement,
       allowedAttributeNames: readonly string[],
@@ -12855,6 +12858,13 @@ const validateTestcenterXmlSourceDocument = (
     if (supportsVariablesRef) {
       allowedUnitChildren.add("VariablesRef");
     }
+    for (const childName of unitNotesMetadata) {
+      allowedUnitChildren.add(childName);
+      for (const child of xmlChildrenNamed(root, childName)) {
+        validateAttributes(child, [], childName);
+        validateSimpleContent(child, childName);
+      }
+    }
     for (const child of xmlChildElements(root)) {
       const childName = xmlElementLocalName(child);
       if (!allowedUnitChildren.has(childName)) {
@@ -12876,7 +12886,8 @@ const validateTestcenterXmlSourceDocument = (
       "Dependencies",
       "VariablesRef",
       "BaseVariables",
-      "DerivedVariables"
+      "DerivedVariables",
+      ...unitNotesMetadata
     ]) {
       if (xmlChildrenNamed(root, childName).length > 1) {
         diagnostics.push(

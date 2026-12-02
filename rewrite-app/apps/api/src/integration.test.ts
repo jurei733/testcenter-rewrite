@@ -1414,6 +1414,8 @@ test("Original 19 strict VariablesRef keeps adaptive Booklet and Testtakers usab
   const playerFileName = `${playerName}.html`;
   const player = readFileSync(resolve(originalTestcenterCorpusRoot, "players", playerFileName));
   const variables = '<BaseVariables><Variable id="score" type="number"/></BaseVariables>';
+  const commentsReference = "<UnitCommentsRef>owned-comments.json</UnitCommentsRef>";
+  const notesReference = "<UnitRichNotesRef>owned-notes.json</UnitRichNotesRef>";
   const buildPackage = (version: string, scope: string, mode: "external" | "inline" | "undefined") => {
     const prefix = `STRICT.VARIABLES.${scope.toUpperCase()}.${version.replace(".", "")}.${mode.toUpperCase()}`;
     const login = prefix.toLowerCase().replaceAll(".", "-");
@@ -1428,6 +1430,7 @@ test("Original 19 strict VariablesRef keeps adaptive Booklet and Testtakers usab
     const unit = xml("Unit", `unit-xml/${version}`,
       `<Metadata><Id>${prefix}.UNIT</Id><Label>Adaptive Unit</Label></Metadata>` +
       `<DefinitionRef player="${playerName}">definition.voud</DefinitionRef>` +
+      (version === "17.6" ? commentsReference + notesReference : "") +
       (mode === "external" ? "<VariablesRef>variables.xml</VariablesRef>" : variables));
     const roster = xml("Testtakers", "testcenter-testtaker-xml/17.4",
       `<Metadata/><Group id="${prefix}.GROUP" label="Group"><Login name="${login}" mode="run-hot-return">` +
@@ -1440,7 +1443,7 @@ test("Original 19 strict VariablesRef keeps adaptive Booklet and Testtakers usab
       { fileName: playerFileName, content: player }
     ];
     if (mode === "external") entries.push({ fileName: "variables.xml", content: `<Variables>${variables}</Variables>` });
-    return { prefix, login, booklet, entries };
+    return { prefix, login, booklet, unit, entries };
   };
 
   try {
@@ -1488,6 +1491,21 @@ test("Original 19 strict VariablesRef keeps adaptive Booklet and Testtakers usab
         });
         assert.equal(unavailableLogin.status, 400);
         await unavailableLogin.text();
+      }
+      if (version === "17.6") {
+        for (const [invalid, expectedSchema] of [
+          [file.unit.replace("unit-xml/17.6", "unit-xml/17.4"), "17.4"],
+          [file.unit.replace(commentsReference, "<UnitCommentsRef><Unexpected/></UnitCommentsRef>"), "17.6"],
+          [file.unit.replace("<UnitRichNotesRef>", '<UnitRichNotesRef unexpected="owned-marker">'), "17.6"],
+          [file.unit.replace(notesReference, notesReference + notesReference), "17.6"]
+        ] as const) {
+          const result = await upload(file.entries.map(entry =>
+            entry.fileName === "Unit.xml" ? { ...entry, content: invalid } : entry
+          ));
+          const diagnostics = Object.entries(result).find(([name]) => name.endsWith("/Unit.xml"))?.[1].error;
+          assert.equal(diagnostics?.length, 1);
+          assert.ok(diagnostics[0]?.includes(`does not conform to its pinned ${expectedSchema} XSD`));
+        }
       }
       const result = await upload(file.entries);
       assert.deepEqual(Object.values(result).flatMap(item => item.error ?? []), ["Invalid root-tag: `Variables`"]);
