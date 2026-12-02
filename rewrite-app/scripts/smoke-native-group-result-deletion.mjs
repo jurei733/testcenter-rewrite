@@ -259,6 +259,7 @@ try{
  await groupRow(reader,retainedLabel).getByText(retainedLabel,{exact:true}).hover();
  await reader.locator('mat-tooltip-component').filter({hasText:retained}).waitFor();
  await selectGroup(reader);
+ await reader.locator('[data-cy="download-responses"]:enabled').waitFor();
  assert.equal(await reader.locator('[data-cy="delete-files"]').isDisabled(),true);
  assert.equal(await reader.locator('[data-cy="download-responses"]').isEnabled(),true);
  await ro.close();

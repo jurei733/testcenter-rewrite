@@ -39,8 +39,10 @@ test('optional package/browser cache segments are bounded at every actual owner 
  }
  assert.ok(scripts['test:browser-capture:built'].split(/\s+/).includes('scripts/starter-scroll-ready.test.mjs'));
  const driver=read('./reference-original-starter-asset-viewports.mjs');
- assert.ok(driver.includes('waitForStarterScrollReadiness(page,'));
- assert.ok(driver.indexOf('imageFacts.push')<driver.indexOf('scrollReady=await waitForStarterScrollReadiness'));
+ assert.ok(driver.includes('settlePairedStarterScroll(page,'));
+ assert.ok(driver.indexOf('imageFacts.push')<driver.indexOf('scrollReady=await settlePairedStarterScroll'));
+ const starterReference=read('./native-starter-reference-fixture.mjs');
+ assert.ok(starterReference.includes('return waitForStarterScrollReadiness(page, selector)'));
  const consoleDriver=read('./smoke-native-console-ci.mjs');
  assert.ok(consoleDriver.includes('await loadingRoutes.route(routePattern,'));
  assert.ok(consoleDriver.includes('await loadingRoutes.drain();'));
