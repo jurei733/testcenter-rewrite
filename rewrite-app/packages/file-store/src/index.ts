@@ -2073,6 +2073,7 @@ const createFileRepository = (
       return mutate(state => {
         if (!Object.values(state.workspacesByScope).some(workspace => workspace.tenantId === input.tenantId &&
           workspace.workspaceId === input.workspaceId)) return null;
+        guardOriginalWorkspaceWriteCollections(state,state.adminSessions,input);
         return deleteGroupResultsFromCollections(state, input);
       }, result => result !== null);
     },

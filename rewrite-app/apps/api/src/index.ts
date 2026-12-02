@@ -46,7 +46,9 @@ import {
   type FirstSliceRepository,
   type FirstSliceServices,
   firstSliceUseCases,
-  canStreamParticipantRun
+  canStreamParticipantRun,
+  parseOriginalWorkspaceNumber,
+  type OriginalWorkspaceWriteAuthority
 } from "@testcenter-rewrite-app/application";
 import {
   BUG_REPORT_MAX_REPORT_LENGTH,
@@ -7897,11 +7899,32 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
           return;
         }
         const body = await readRequestJsonBody<DeleteGroupResultsBulkRequest>();
+        if (!body || typeof body !== "object" || Array.isArray(body)) {
+          sendError(response, 400, "invalid_group_results_request", "A group selection is required.");
+          return;
+        }
+        let authority: OriginalWorkspaceWriteAuthority | undefined;
+        if (body.originalWorkspaceId !== undefined) {
+          const nativeId = body.originalWorkspaceId;
+          if (typeof nativeId !== "string" || !/^[1-9][0-9]{0,18}$/.test(nativeId) || parseOriginalWorkspaceNumber(nativeId) !== nativeId) {
+            sendError(response, 400, "invalid_workspace_scope", "The original workspace ID is invalid.");
+            return;
+          }
+          const token = requireBearerToken(request, response);
+          if (!token) return;
+          const writable = await services.originalWorkspaceAdministration.authorizeWrite({token, workspacePathSegment: nativeId});
+          if (writable.tenantKey !== tenantKey || writable.workspaceKey !== workspaceKey) {
+            sendError(response, 404, "original_workspace_not_found", "Workspace not found.");
+            return;
+          }
+          authority = writable.authority;
+        }
         const deletion = await services.workspaceResults.deleteGroupResultsBulk({
           tenantKey,
           workspaceKey,
           groupKeys: body.groupKeys,
-          confirmation: body.confirmation
+          confirmation: body.confirmation,
+          ...(authority ? {authority} : {})
         });
         sendJson<DeleteGroupResultsBulkResponse>(response, 200, { deletion });
         return;

@@ -3954,6 +3954,9 @@ const createRepositoryFromPool = (pool: Pool): FirstSliceRepository => {
         const attachmentFileIds = (await readOriginalAttachmentMetadata(client, input, selection.deletedTestRunIds))
           .filter(file => runIds.has(attachmentTestRunId(file.attachmentId) ?? ''))
           .map(file => file.attachmentFileId);
+        // The native capability is checked after the workspace and child waits,
+        // with actor and grant rows held until the aggregate commits.
+        await guardOriginalWorkspaceWrite(client,input);
         const descendants = 'tenant_id=$1 AND workspace_id=$2 AND test_run_id=ANY($3::text[])';
         const runScope = [...scope, selection.deletedTestRunIds];
         const deletedTestRunCount = (await client.query('DELETE FROM test_runs WHERE ' + descendants, runScope)).rowCount ?? 0;

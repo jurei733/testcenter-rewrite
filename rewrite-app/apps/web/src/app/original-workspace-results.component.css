@@ -18,6 +18,13 @@ button:hover { transform:none; }
 }
 
 .mixed-results .flex-row { flex-wrap: wrap; }
+.mixed-results-workspace-key {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 8px;
+  font: inherit;
+}
 
 .result-group-details {
   background: transparent;

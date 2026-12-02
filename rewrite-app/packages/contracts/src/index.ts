@@ -1455,6 +1455,8 @@ export type DeleteGroupResultsResponse = {
 export type DeleteGroupResultsBulkRequest = {
   groupKeys: string[];
   confirmation: string;
+  /** The native Results view binds this aggregate request to its persisted workspace. */
+  originalWorkspaceId?: string;
 };
 
 export type DeleteGroupResultsBulkResponse = {

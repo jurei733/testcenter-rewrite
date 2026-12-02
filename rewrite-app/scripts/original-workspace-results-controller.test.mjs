@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
-import {MAX_SELECTED_RESULT_GROUPS} from '@testcenter-rewrite-app/contracts/original-group-results';
+import {MAX_DELETED_RESULT_GROUPS, MAX_SELECTED_RESULT_GROUPS} from '@testcenter-rewrite-app/contracts/original-group-results';
 function load(name,bindings={}){
  const source=ts.createSourceFile(name,readFileSync(new URL('../apps/web/src/app/'+name,import.meta.url),'utf8'),ts.ScriptTarget.Latest,true);
  const text=source.statements.filter(s=>!ts.isImportDeclaration(s)).map(s=>s.getText(source)).join('\n'),exports={};
@@ -10,7 +10,7 @@ function load(name,bindings={}){
 }
 const {originalAdministrationId}=load('original-administration-wire.ts');
 const {readOriginalGroupResultRows}=load('original-group-result-rows.ts');
-const {OriginalWorkspaceResultsController:Controller}=load('original-workspace-results-controller.ts',{originalAdministrationId,readOriginalGroupResultRows,MAX_SELECTED_RESULT_GROUPS});
+const {OriginalWorkspaceResultsController:Controller}=load('original-workspace-results-controller.ts',{originalAdministrationId,readOriginalGroupResultRows,MAX_DELETED_RESULT_GROUPS,MAX_SELECTED_RESULT_GROUPS});
 const {createOriginalWorkspaceResultsTransport}=load('original-workspace-results-http.ts');
 const source=JSON.parse(readFileSync(new URL('../test-fixtures/original-testcenter/source-workspace-results/native-test-administration-http/observations.json',import.meta.url)));
 const sessions=source.rows.find(row=>row.label==='exact-group-and-numeric-test-order').value;
@@ -179,7 +179,7 @@ test('combined Results keep one selection and export only exact selected group k
  await f.c.connect();
  assert.equal(await f.c.download('archive'),null);
  f.c.check(f.c.rows[0],true);f.c.check(f.c.rows[1],true);
- assert.equal(f.c.captureDeletion(),null);
+ assert.equal(f.c.captureDeletion()?.workspaceKey,'same Ω');
  for(const [type,file] of [['response','responses.csv'],['log','logs.csv'],['review','reviews.csv'],['archive','original-results.zip']]){
   const download=await f.c.download(type);
   assert.equal(download.blob.size,10);
@@ -193,6 +193,58 @@ test('combined Results keep one selection and export only exact selected group k
  f.c.checkAll(false);
  assert.equal(await f.c.download('response'),null);
  assert.equal(f.calls.filter(call=>call.csv).length,4);
+});
+test('combined deletion requires the typed workspace key and sends a single native-bound aggregate',async()=>{
+ let deleted=false;
+ const f=fixture(call=>{
+  if(call.method==='DELETE'){
+   deleted=true;
+   return {deletion:{tenantKey:'tenant/a',workspaceKey:'same Ω',groupKeys:['A','B'],deletedTestRunCount:2}};
+  }
+  return resultView(deleted?[row('Control')]:[row('A'),row('B'),row('Control')],true);
+ });
+ await f.c.connect();f.c.check(f.c.rows[1],true);f.c.check(f.c.rows[0],true);
+ const captured=f.c.captureDeletion();
+ assert.equal(captured.workspaceKey,'same Ω');assert.deepEqual(captured.groups,['B','A']);
+ assert.equal(await captured.confirm('same Ω '),'stale');
+ assert.ok(!f.calls.some(call=>call.method==='DELETE'));
+ assert.equal(await captured.confirm('same Ω'),'deleted');
+ assert.equal(await captured.confirm('same Ω'),'stale');
+ const deletion=f.calls.filter(call=>call.method==='DELETE');
+ assert.equal(deletion.length,1);
+ assert.equal(deletion[0].path,'/api/v1/tenants/tenant%2Fa/workspaces/same%20%CE%A9/results/groups');
+ assert.deepEqual(deletion[0].body,{groupKeys:['B','A'],confirmation:'same Ω',originalWorkspaceId:'9007199254740993'});
+ assert.match(f.c.notice,/2 Testläufe.*Teilnehmenden-Zugänge bleiben bestehen/u);
+ assert.deepEqual(f.c.rows.map(row=>row.groupName),['Control']);
+});
+test('combined deletion refuses a changed selection, RO, oversized batches or non-exact IDs',async()=>{
+ const rows=[...Array.from({length:MAX_DELETED_RESULT_GROUPS+1},(_,i)=>row('group-'+i)),row(' group-0 ')];
+ const f=fixture(()=>resultView(rows,true));await f.c.connect();
+ f.c.check(f.c.rows[0],true);const stale=f.c.captureDeletion();
+ f.c.check(f.c.rows[1],true);assert.equal(await stale.confirm('same Ω'),'stale');
+ f.c.checkAll(true);assert.equal(f.c.captureDeletion(),null);assert.match(f.c.deletionProblem,/höchstens 100/);
+ f.c.checkAll(false);f.c.check(f.c.rows.at(-1),true);assert.equal(f.c.captureDeletion(),null);
+ for(const row of f.c.rows.slice(0,MAX_DELETED_RESULT_GROUPS)) f.c.check(row,true);
+ f.c.check(f.c.rows.at(-1),false);assert.equal(f.c.captureDeletion()?.count,100);
+ assert.ok(!f.calls.some(call=>call.method==='DELETE'));
+ const readOnly=fixture(()=>resultView([row('A')],true),'results','RO');
+ await readOnly.c.connect();readOnly.c.checkAll(true);assert.equal(readOnly.c.captureDeletion(),null);
+});
+test('combined DELETE transport accepts only the exact path and reads the JSON acknowledgement',async()=>{
+ const request=[];
+ const transport=createOriginalWorkspaceResultsTransport(async(path,options)=>{
+  request.push({path,options});return Response.json({deletion:{deletedTestRunCount:1}});
+ });
+ const path='/api/v1/tenants/t/workspaces/w/results/groups';
+ const body={groupKeys:['A'],confirmation:'w',originalWorkspaceId:'7'};
+ const signal=new AbortController().signal;
+ assert.deepEqual(await transport('DELETE',path,body,'owned',signal),{deletion:{deletedTestRunCount:1}});
+ assert.equal(request[0].options.headers.Authorization,'Bearer owned');
+ assert.equal(request[0].options.headers.AuthToken,undefined);
+ assert.equal(request[0].options.body,JSON.stringify(body));
+ await assert.rejects(transport('DELETE',path+'/A',body,'owned',signal));
+ await assert.rejects(transport('DELETE',path+'?group=A',body,'owned',signal));
+ assert.equal(request.length,1);
 });
 test('combined Results distinguish repeated labels without changing group identities or native labels',async()=>{
  const rows=[{...row('A'),groupLabel:'Gemeinsam'},{...row('B'),groupLabel:'Gemeinsam'},row('C')];

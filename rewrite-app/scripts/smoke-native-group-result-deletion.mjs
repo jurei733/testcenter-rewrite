@@ -185,6 +185,97 @@ async function assertNativeGroupRemoved(snapshot,cohort){
  }
 }
 
+async function verifyMixedDeletion(view,signedToken,retainedNativeRun){
+ const workspace=workspacePath(target),path=workspace+'/results/groups';
+ const members=[{loginKey:'owned-mixed-target',groupKey:retained},{loginKey:'owned-mixed-survivor',groupKey:selected}];
+ const json=async(path,options)=>(await request(path,options)).json();
+ await request(workspace+'/participant-roster',{method:'POST',status:201,body:{rosterText:members.map(member=>
+  ({...member,bookletKey:'OWNED.DELETE.A',password}))}});
+ for(const member of members){
+  const access=await json('/api/v1/participant/auth/sign-in',{method:'POST',body:{...target,loginKey:member.loginKey,password}});
+  const token=access.sessionToken,id=access.participantSession.participantSessionId;
+  const {testRun}=await json(`/api/v1/participant/sessions/${id}/resume`,{token,method:'POST',body:{bookletKey:'OWNED.DELETE.A'}});
+  member.runId=testRun.testRunId;
+  const unitKey=testRun.currentUnitKey;
+  await request(`/api/v1/participant/test-runs/${member.runId}/save-progress`,{token,method:'POST',body:{
+   status:'running',currentUnitKey:unitKey,responseUnitKey:unitKey,unitResponse:'Owned mixed '+member.loginKey}});
+ }
+ const targetBefore=await snapshotGroup(target,retained);
+ const survivor=await snapshotGroup(target,selected);
+ assert.equal(targetBefore.testRunIds.length,2);
+ assert.ok(targetBefore.testRunIds.includes(members[0].runId));
+ assert.ok(!targetBefore.testRunIds.includes(members[1].runId));
+ const audit=async()=>(await json(workspace+'/activity-events?eventType=group_results_deleted')).items;
+ const auditsBefore=(await audit()).length;
+ const body={groupKeys:[retained],confirmation:target.workspaceKey,originalWorkspaceId:target.number};
+ for(const entry of [{token:readerToken,status:403,body},{token:foreignToken,status:403,body},
+  {token:signedToken,status:400,body:{...body,confirmation:target.workspaceKey+' '}},
+  {token:signedToken,status:400,body:{...body,groupKeys:[' '+retained]}},
+  {token:signedToken,status:404,body:{...body,originalWorkspaceId:otherWorkspaces[0].number}}]){
+  await request(path,{method:'DELETE',...entry});
+ }
+ assert.deepEqual(await snapshotGroup(target,retained),targetBefore);
+ assert.equal((await audit()).length,auditsBefore);
+ await view.reload({waitUntil:'domcontentloaded'});
+ await view.locator('#originalWorkspaceResults[aria-busy="false"]').waitFor();
+ await view.locator('[data-cy="download-results-archive"]').waitFor();
+ const readerContext=await browser.newContext({viewport:{width:390,height:844},locale:'de-DE'});
+ try{
+  const {view:readOnly}=await openResults(readerContext,'owned-group-reader');
+  await groupRow(readOnly,retainedLabel).locator('input[type="checkbox"]').check();
+  assert.equal(await readOnly.locator('[data-cy="delete-files"]').isDisabled(),true);
+  await readOnly.locator('[data-cy="download-results-archive"]:enabled').waitFor();
+ }finally{await readerContext.close();}
+ const deletions=[];
+ view.on('request',req=>{if(req.method()==='DELETE'&&new URL(req.url()).pathname===path)deletions.push(req);});
+ const trigger=view.locator('[data-cy="delete-files"]'),dialog=view.getByRole('dialog');
+ const checkbox=groupRow(view,retainedLabel).locator('input[type="checkbox"]');
+ const key=dialog.getByRole('textbox',{name:'Arbeitsbereichsschlüssel',exact:true});
+ const confirm=dialog.getByRole('button',{name:'Gruppenergebnisse löschen',exact:true});
+ const open=async()=>{
+  await trigger.and(view.locator(':enabled')).press('Enter');
+  await waitForMaterialDialog(view);
+  await dialog.getByRole('heading',{name:'Löschen von Gruppenergebnissen',exact:true}).waitFor();
+  await view.waitForFunction(()=>document.activeElement?.id==='mixed-results-workspace-key');
+  assert.equal(await confirm.isDisabled(),true);
+ };
+ await checkbox.check();await open();
+ await key.fill(target.workspaceKey+' ');assert.equal(await confirm.isDisabled(),true);
+ await view.screenshot({path:join(artifacts,'mixed-confirmation.png')});
+ await view.keyboard.press('Escape');await dialog.waitFor({state:'detached'});
+ assert.ok(await trigger.evaluate(node=>document.activeElement===node));
+ assert.equal(await checkbox.isChecked(),true);
+ assert.equal(deletions.length,0);
+ await open();await key.fill(target.workspaceKey);
+ await view.goBack();await dialog.waitFor({state:'detached'});
+ assert.equal(deletions.length,0);
+ await view.goForward();await view.locator('#originalWorkspaceResults[aria-busy="false"]').waitFor();
+ assert.equal(await checkbox.isChecked(),false);
+ await checkbox.check();await open();await key.fill(target.workspaceKey);
+ const deleted=view.waitForResponse(item=>item.request().method()==='DELETE'&&new URL(item.url()).pathname===path);
+ await confirm.press('Enter');
+ const reply=await deleted;assert.equal(reply.status(),200);
+ const {deletion}=await reply.json();
+ assert.deepEqual([...deletion.deletedTestRunIds].sort(),[...targetBefore.testRunIds].sort());
+ assert.equal(deletions.length,1);
+ assert.equal(await deletions[0].headerValue('Authorization'),'Bearer '+signedToken);
+ assert.equal(await deletions[0].headerValue('AuthToken'),null);
+ assert.deepEqual(deletions[0].postDataJSON(),body);
+ await view.getByText('2 Testläufe wurden mit den zugehörigen Ergebnisdaten gelöscht. Login-Gruppen und Teilnehmenden-Zugänge bleiben bestehen.',{exact:true}).waitFor();
+ await groupRow(view,retainedLabel).waitFor({state:'detached'});
+ const shellCounts=storedGroupCounts(target,targetBefore);
+ assert.deepEqual(shellCounts,{groups:1,logins:1,people:2,tests:0,testNumbers:0,nativeUnits:0,reviews:0,logs:0});
+ await request('/test/'+retainedNativeRun.testNumbers[0],{token:retainedNativeRun.token,native:true,status:403});
+ const activities=await audit();assert.equal(activities.length,auditsBefore+1);
+ assert.deepEqual(activities[0].activityEvent.details.groupKeys,[retained]);
+ await assertResultGroupRetained(readJson,survivor,snapshotOptions);
+ await view.reload({waitUntil:'domcontentloaded'});
+ await view.locator('#originalWorkspaceResults[aria-busy="false"]').waitFor();
+ assert.equal(await groupRow(view,retainedLabel).count(),0);
+ return {path,status:reply.status(),requests:deletions.length,exactAuditCount:1,shellCounts,deletedRunCount:deletion.deletedTestRunCount,
+  staleDialogDispatched:false,wrongKeyDispatched:false,readOnlyLocked:true,survivorRetained:true};
+}
+
 function storedGroupCounts(scope,snapshot){
  const database=new DatabaseSync(file,{readOnly:true});
  try{
@@ -282,7 +373,7 @@ try{
 
  const path=nativePath(target)+'/responses';
  const deletions=[];
- page.on('request',req=>{if(req.method()==='DELETE')deletions.push(req);});
+ page.on('request',req=>{if(req.method()==='DELETE'&&new URL(req.url()).pathname===path)deletions.push(req);});
  const trigger=page.locator('[data-cy="delete-files"]');
  const dialog=page.getByRole('dialog');
  const open=async()=>{
@@ -345,11 +436,13 @@ try{
  assert.deepEqual(errors,[]);
  await page.screenshot({path:join(artifacts,'after-reload.png')});
  mark('exact-retained-results-and-credentials-after-reload');
+ const mixedDelete=await verifyMixedDeletion(page,signed.token,seeded[0].preserved);
+ mark('mixed-versioned-aggregate-confirmation-and-scope');
  await writeFile(join(artifacts,'results.json'),JSON.stringify({verified:true,markers,exportEvidence,
   workspaceNumber:target.number,deletedGroup:selected,deletedRuns:selectedSnapshot.testRunIds,
   deletedStoreCounts:storedBefore,deletedResponseRows:selectedSnapshot.summary.responseCount,
   preservedGroups:retainedSnapshots.map(snapshot=>({scope:snapshot.workspaceUrl,group:snapshot.groupKey,runs:snapshot.testRunIds})),
-  nativeDelete:{path,status:200,bodyBytes:0,requests:deletions.length},fullOriginalParityProven:false},null,2));
+  nativeDelete:{path,status:200,bodyBytes:0,requests:deletions.length},mixedDelete,fullOriginalParityProven:false},null,2));
 }catch(error){
  await page?.screenshot({path:join(failureArtifacts,'failure.png')}).catch(()=>{});
  await writeFile(join(failureArtifacts,'failure.json'),JSON.stringify({error:String(error),markers,url:page?.url(),pageErrors:errors},null,2)).catch(()=>{});

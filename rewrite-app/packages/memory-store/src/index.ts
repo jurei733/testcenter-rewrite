@@ -1180,6 +1180,7 @@ export const createInMemoryFirstSliceRepository = (): FirstSliceRepository => {
     async deleteGroupResultsAggregate(input) {
       if (![...state.workspacesByScope.values()].some(workspace => workspace.tenantId === input.tenantId &&
         workspace.workspaceId === input.workspaceId)) return null;
+      guardOriginalWorkspaceWriteCollections(state,state.adminSessionsByToken,input);
       return deleteGroupResultsFromCollections(state, input);
     },
     async deleteOriginalGroupResults(raw) {

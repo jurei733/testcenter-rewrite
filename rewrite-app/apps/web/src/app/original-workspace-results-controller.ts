@@ -1,4 +1,4 @@
-import {MAX_SELECTED_RESULT_GROUPS, type OriginalGroupResult} from '@testcenter-rewrite-app/contracts/original-group-results';
+import {MAX_DELETED_RESULT_GROUPS, MAX_SELECTED_RESULT_GROUPS, type OriginalGroupResult} from '@testcenter-rewrite-app/contracts/original-group-results';
 import type {OriginalAdminTestSession} from '@testcenter-rewrite-app/contracts/original-test-administration';
 import type {WorkspaceDetailedResponse} from '@testcenter-rewrite-app/domain';
 import type {OriginalWorkspaceResultsMethod, OriginalWorkspaceResultsTransport} from './original-workspace-results-http';
@@ -106,6 +106,12 @@ export class OriginalWorkspaceResultsController {
  get selectedGroups():OriginalResultRow[]{return [...this.groupSelection];}
  get selectedTests():OriginalTestRow[]{return this.groups.flatMap(group=>group.rows.filter(row=>row.checked));}
  get selectedCount():number{return this.owner?.view==='results'?this.selectedGroups.length:this.selectedTests.length;}
+ get deletionProblem():string{
+  if(!this.includesCanonical||!this.canWrite)return '';
+  if(this.groupSelection.size>MAX_DELETED_RESULT_GROUPS)return `Es können höchstens ${MAX_DELETED_RESULT_GROUPS} Gruppen auf einmal gelöscht werden.`;
+  if(this.selectedGroups.some(row=>!exactGroupKey(row.groupName)))return 'Die Gruppen-IDs sind nicht eindeutig. Wählen Sie andere Gruppen aus.';
+  return '';
+ }
  check(row:OriginalResultRow|OriginalTestRow,checked:boolean):void{
   if(this.busy||!this.owner||!this.owns(this.owner)||![...this.rows,...this.groups.flatMap(g=>g.rows)].includes(row))return;
   if(this.owner.view==='results')this.setGroupChecked(row as OriginalResultRow,checked);
@@ -191,20 +197,35 @@ export class OriginalWorkspaceResultsController {
   }catch(e){if(this.owns(o))this.problem=problem(e);return null;}
   finally{if(this.owns(o))this.changed();}
  }
- captureDeletion():{count:number;groups:string[];current:()=>boolean;confirm:()=>Promise<DeletionOutcome>}|null{
-  const o=this.owner;if(!o||!this.canWrite||this.busy||!this.selectedCount||this.includesCanonical)return null;
-  const revision=this.selection,groups=this.selectedGroups.map(row=>row.groupName),tests=this.selectedTests.map(row=>({
+ captureDeletion():{count:number;groups:string[];workspaceKey?:string;current:()=>boolean;confirm:(confirmation?:string)=>Promise<DeletionOutcome>}|null{
+  const o=this.owner;if(!o||!this.canWrite||this.busy||!this.selectedCount||this.deletionProblem)return null;
+  const revision=this.selection,nativeId=this.nativeId,mixed=this.includesCanonical;
+  const groups=this.selectedGroups.map(row=>row.groupName),tests=this.selectedTests.map(row=>({
    loginName:row.loginName,code:row.code,nameSuffix:row.nameSuffix,bookletName:row.bookletName}));
-  let consumed=false;const current=()=>this.owns(o)&&this.selection===revision&&!consumed;
-  return {count:o.view==='results'?groups.length:tests.length,groups,current,confirm:async()=>{
-   if(!current()||this.busy||!this.canWrite)return 'stale';
+  let consumed=false;const current=()=>this.owns(o)&&this.selection===revision&&this.nativeId===nativeId&&!consumed;
+  return {count:o.view==='results'?groups.length:tests.length,groups:[...groups],...(mixed?{workspaceKey:o.workspaceKey}:{}),current,confirm:async confirmation=>{
+   if(!current()||this.busy||!this.canWrite||mixed&&confirmation!==o.workspaceKey)return 'stale';
    consumed=true;this.busy=true;this.problem='';this.notice='';this.changed();
    try{
-    await this.request(o,'DELETE','/workspace/'+this.nativeId+'/responses'+(o.view==='tests'?'/detailed':''),o.view==='results'?{groups}:{personSessions:tests});
+    if(mixed){
+     const response=await this.request(o,'DELETE',workspacePath(o)+'/results/groups',{groupKeys:groups,confirmation,originalWorkspaceId:nativeId});
+     const result=object(response)?response['deletion']:null;
+     const returnedGroups=object(result)?result['groupKeys']:null;
+     if(!object(result)||result['tenantKey']!==o.tenantKey||result['workspaceKey']!==o.workspaceKey||
+        !Array.isArray(returnedGroups)||returnedGroups.length!==groups.length||!groups.every(key=>returnedGroups.includes(key))||
+        typeof result['deletedTestRunCount']!=='number'||!Number.isSafeInteger(result['deletedTestRunCount'])||result['deletedTestRunCount']<0){
+      throw Error('Die Rückmeldung zum Löschvorgang konnte nicht geprüft werden.');
+     }
+     const count=result['deletedTestRunCount'];
+     this.notice=(count===0?'Für die Auswahl waren keine Testläufe zu löschen.':
+      `${count} ${count===1?'Testlauf wurde':'Testläufe wurden'} mit den zugehörigen Ergebnisdaten gelöscht.`)+' Login-Gruppen und Teilnehmenden-Zugänge bleiben bestehen.';
+    }else{
+     await this.request(o,'DELETE','/workspace/'+nativeId+'/responses'+(o.view==='tests'?'/detailed':''),o.view==='results'?{groups}:{personSessions:tests});
+     this.notice=o.view==='results'?'Löschen erfolgreich.':`${tests.length} Test-Session(s) erfolgreich gelöscht`;
+    }
     // Source leaves the disabled Tests list mounted while it reloads. Keeping
     // the panels in the DOM lets the browser retain and clamp their scroll position.
     if(o.view==='results')this.clear();
-    this.notice=o.view==='results'?'Löschen erfolgreich.':`${tests.length} Test-Session(s) erfolgreich gelöscht`;
     try{
      await this.load(o);
     }catch{
@@ -216,7 +237,10 @@ export class OriginalWorkspaceResultsController {
     return this.owns(o)?'deleted':'stale';
    }catch(e){
     if(!this.owns(o))return 'stale';
-    if(o.view==='results')this.problem=problem(e);
+    if(o.view==='results'){
+     if(mixed)this.clear();
+     this.problem=problem(e);
+    }
     return 'failed';
    }
    finally{if(this.owns(o)){this.busy=false;this.changed();}}

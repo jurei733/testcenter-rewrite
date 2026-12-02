@@ -2,6 +2,7 @@ import type {WorkspaceActivityEvent} from '@testcenter-rewrite-app/domain';
 import {attachmentTestRunId, type OriginalGroupDeletionCollections} from './original-group-deletion.js';
 import {readOriginalGroupResultCollections, type OriginalGroupResultInventory} from './original-group-results.js';
 import {FirstSliceError} from './first-slice-error.js';
+import type {OriginalWorkspaceWriteAuthority} from './original-workspace-write.js';
 
 export type GroupResultsDeletionScope = {
   tenantId: string;
@@ -21,6 +22,7 @@ export type GroupResultsDeletion = {
 
 export type GroupResultsDeletionInput = GroupResultsDeletionScope & {
   expected: GroupResultsDeletionSelection;
+  authority?: OriginalWorkspaceWriteAuthority;
   buildActivity: (deletion: GroupResultsDeletion) => WorkspaceActivityEvent;
 };
 

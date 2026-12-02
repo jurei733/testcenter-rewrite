@@ -100,7 +100,7 @@ export type {OriginalGroupResultInventory} from './original-group-results.js';
 export {projectOriginalResultTest} from './original-group-results.js';
 export type {OriginalResultNativeUnit, OriginalResultTest} from './original-group-results.js';
 import {createOriginalGroupResultsPort, projectOriginalGroupResults, projectOriginalStartedTests, type OriginalGroupResultInventory} from './original-group-results.js';
-import {MAX_SELECTED_RESULT_GROUPS, type WorkspaceResultGroupsView} from '@testcenter-rewrite-app/contracts/original-group-results';
+import {MAX_DELETED_RESULT_GROUPS, MAX_SELECTED_RESULT_GROUPS, type WorkspaceResultGroupsView} from '@testcenter-rewrite-app/contracts/original-group-results';
 export {prepareOriginalTestSelection,prepareOriginalTestDeletionInput,selectOriginalTestDeletion,deleteOriginalSelectedTestsFromCollections} from './original-test-deletion.js';
 export type {OriginalTestSelection,OriginalTestDeletionInput,OriginalTestDeletionResult} from './original-test-deletion.js';
 import {compareOriginalResponseReportRows,createOriginalWorkspaceReportPort,isOriginalReportLog,prepareOriginalWorkspaceReviewRows,type PreparedOriginalWorkspaceReviews} from './original-workspace-reports.js';
@@ -928,6 +928,7 @@ export type WorkspaceResultsPort = {
     workspaceKey: string;
     groupKeys: string[];
     confirmation: string;
+    authority?: OriginalWorkspaceWriteAuthority;
   }): Promise<WorkspaceGroupResultsDeletion>;
   deleteSystemCheckReports(input: {
     tenantKey: string;
@@ -27705,20 +27706,28 @@ export const createFirstSliceServices = (
     workspaceKey: string;
     groupKeys: string[];
     legacySingleGroupActivity?: boolean;
+    authority?: OriginalWorkspaceWriteAuthority;
   }): Promise<WorkspaceGroupResultsDeletion> => {
     const workspace = await requireWorkspace(
       repository,
       input.tenantKey,
       input.workspaceKey
     );
-    const groupKeys = Array.from(
-      new Set(input.groupKeys.map(groupKey => normalizeGroupKey(groupKey)))
-    ).sort();
-    if (groupKeys.length === 0 || groupKeys.length > 100) {
+    if (input.authority && (workspace.tenantId !== input.authority.tenantId || workspace.workspaceId !== input.authority.workspaceId)) {
+      throw new FirstSliceError(404, "original_workspace_not_found", "Workspace not found.");
+    }
+    const groupKeys = Array.from(new Set(input.groupKeys.map(groupKey => {
+      const normalized = normalizeGroupKey(groupKey);
+      if (input.authority && normalized !== groupKey) {
+        throw new FirstSliceError(400, "group_result_group_keys_invalid", "Group keys must match the selected IDs exactly.");
+      }
+      return normalized;
+    }))).sort();
+    if (groupKeys.length === 0 || groupKeys.length > MAX_DELETED_RESULT_GROUPS) {
       throw new FirstSliceError(
         400,
         "group_result_group_keys_invalid",
-        "Between 1 and 100 distinct group keys are required."
+        `Between 1 and ${MAX_DELETED_RESULT_GROUPS} distinct group keys are required.`
       );
     }
 
@@ -27729,6 +27738,7 @@ export const createFirstSliceServices = (
     const legacyGroupKey = groupKeys[0];
     const deletion = await repository.deleteGroupResultsAggregate({
       ...scope, expected: selected,
+      ...(input.authority ? {authority: input.authority} : {}),
       buildActivity: result => buildWorkspaceActivity({
         tenantId: workspace.tenantId,
         workspaceId: workspace.workspaceId,
@@ -33109,7 +33119,8 @@ export const createFirstSliceServices = (
         return deleteWorkspaceGroupResults({
           tenantKey: input.tenantKey,
           workspaceKey: input.workspaceKey,
-          groupKeys: input.groupKeys
+          groupKeys: input.groupKeys,
+          ...(input.authority ? {authority: input.authority} : {})
         });
       },
       async deleteOriginalSystemCheckReports({authority,checkIds,...scope}) {

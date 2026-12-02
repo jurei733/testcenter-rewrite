@@ -55,19 +55,21 @@
       data-cy="download-results-archive">
       <mat-icon originalWorkspaceFileIcon name="download" />Ergebnisarchiv (ZIP)
     </button>
-    } @else {
+    }
     <button
       mat-raised-button
       (click)="deleteData()"
-      [disabled]="controller.busy || !controller.selectedCount || (!controller.canWrite)"
+      [disabled]="controller.busy || !controller.selectedCount || !controller.canWrite || !!controller.deletionProblem"
       matTooltip="Löschen Ergebnisdaten aus der Datenbank für markierte Gruppen"
       matTooltipPosition="below"
       data-cy="delete-files"
     >
       <mat-icon originalWorkspaceFileIcon name="delete" />Löschen
     </button>
-    }
   </div>
+  @if (controller.deletionProblem; as deletionProblem) {
+    <p role="status">{{deletionProblem}}</p>
+  }
 
   <mat-progress-bar mode="indeterminate" *ngIf="!resultDataSource"></mat-progress-bar>
 
@@ -141,6 +143,22 @@
   </mat-table>
   </div>
 </div>
+
+<ng-template #mixedDeletionDialog let-data>
+  <h2 mat-dialog-title id="mixed-results-deletion-title">Löschen von Gruppenergebnissen</h2>
+  <mat-dialog-content>
+    <p>Alle Testläufe und zugehörigen Antworten, Protokolle, Kommentare und Anhänge der Auswahl werden dauerhaft gelöscht ({{data.selection}}). Login-Gruppen und Teilnehmenden-Zugänge bleiben bestehen.</p>
+    <p>Geben Sie zur Bestätigung den Arbeitsbereichsschlüssel <code>{{data.workspaceKey}}</code> ein.</p>
+    <label for="mixed-results-workspace-key">Arbeitsbereichsschlüssel</label>
+    <input #keyInput id="mixed-results-workspace-key" class="mixed-results-workspace-key" type="text"
+      autocomplete="off" autocapitalize="off" spellcheck="false" (input)="typedMixedWorkspaceKey = keyInput.value" />
+  </mat-dialog-content>
+  <mat-dialog-actions align="start">
+    <button mat-button mat-dialog-close type="button">Abbrechen</button>
+    <button mat-stroked-button type="button" [disabled]="typedMixedWorkspaceKey !== data.workspaceKey"
+      [mat-dialog-close]="typedMixedWorkspaceKey">Gruppenergebnisse löschen</button>
+  </mat-dialog-actions>
+</ng-template>
 
 <ng-template #resultDetails>
   @if (controller.details; as details) {

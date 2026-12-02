@@ -4100,6 +4100,7 @@ export const createSqliteFirstSliceStorage = (
         }
         const selection = requireCurrentGroupResultsDeletion(input,
           readOriginalGroupResultInventory(database, input.tenantId, input.workspaceId));
+        guardOriginalWorkspaceWrite(database,input);
         const runIds = new Set(selection.deletedTestRunIds);
         const attachmentFileIds = readOriginalAttachmentMetadata(database, input, selection.deletedTestRunIds)
           .filter(file => runIds.has(attachmentTestRunId(file.attachmentId) ?? ''))
