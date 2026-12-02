@@ -32,6 +32,24 @@ form {
   margin-block: 12px;
 }
 
+.account-actions {
+  margin-block: 12px;
+}
+
+.account-actions summary {
+  cursor: pointer;
+  margin-block-end: 8px;
+}
+
+.account-actions form h4,
+.account-actions form p {
+  margin: 0;
+}
+
+.account-actions mat-form-field {
+  width: min(100%, 320px);
+}
+
 .field[hidden] {
   display: none;
 }

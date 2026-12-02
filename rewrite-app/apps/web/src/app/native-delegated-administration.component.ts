@@ -6,12 +6,15 @@ import { MatInput } from "@angular/material/input";
 import { ActivatedRoute, Router, RouterLink } from "@angular/router";
 import { map } from "rxjs";
 import {
-  productionApiRoutes, resolveRoutePath, type AdminRoleAssignmentRequest,
+  getAdminPasswordPolicyViolation, productionApiRoutes, resolveRoutePath, type AdminRoleAssignmentRequest,
   type AdminSessionDirectoryItem, type AdminUserDirectoryItem, type CreateAdminUserRequest,
-  type ListAdminSessionsResponse, type ListAdminUsersResponse, type PublicAdminRoleAssignment
+  type DeleteAdminUserRequest, type DeleteAdminUserResponse, type ListAdminSessionsResponse, type ListAdminUsersResponse,
+  type PublicAdminRoleAssignment, type ResetAdminUserPasswordRequest, type ResetAdminUserPasswordResponse,
+  type UpdateAdminUserRequest, type UpdateAdminUserResponse
 } from "@testcenter-rewrite-app/contracts";
 import type { AdminRole } from "@testcenter-rewrite-app/domain";
 
+import { AppShellFacade } from "./app-shell.facade";
 import { ConfirmationDialogService, type ConfirmationDialogRequest } from "./confirmation-dialog.service";
 import type { DelegatedWorkspaceScope } from "./native-delegated-administration-route";
 import { OriginalOverlayStylesComponent } from "./original-overlay-styles.component";
@@ -35,6 +38,7 @@ export class NativeDelegatedAdministrationComponent {
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
   private readonly state = inject(RewriteAppUiStateService);
+  private readonly shell = inject(AppShellFacade);
   private readonly api = inject(RewriteAppApiService);
   private readonly requests = inject(RewriteAppShellRequestService);
   private readonly confirmation = inject(ConfirmationDialogService);
@@ -86,6 +90,20 @@ export class NativeDelegatedAdministrationComponent {
 
   sessionDate(value: string): string {
     return this.sessionTime.format(new Date(value));
+  }
+
+  localDateTime(value: string | null): string {
+    if (!value) return "";
+    const time = new Date(value);
+    const local = time.getTime() - time.getTimezoneOffset() * 60_000;
+    return Number.isFinite(local) ? new Date(local).toISOString().slice(0, 16) : "";
+  }
+
+  private editedDateTime(value: string, previous: string | null): string | null | undefined {
+    if (value === this.localDateTime(previous)) return previous;
+    if (!value) return null;
+    const time = Date.parse(value);
+    return Number.isFinite(time) ? new Date(time).toISOString() : undefined;
   }
 
   private owns(scope: AccountScope): boolean {
@@ -156,9 +174,13 @@ export class NativeDelegatedAdministrationComponent {
   select(item: AdminUserDirectoryItem): void {
     const scope = this.active();
     if (!scope || this.busy() || !this.users().includes(item)) return;
-    this.clearSelection();
     this.problem.set("");
     this.message.set("");
+    this.selectAccount(scope, item);
+  }
+
+  private selectAccount(scope: AccountScope, item: AdminUserDirectoryItem): void {
+    this.clearSelection();
     const selection = { item, lifetime: new AbortController() };
     this.selection.set(selection);
     void this.loadSessions(scope, selection);
@@ -222,6 +244,118 @@ export class NativeDelegatedAdministrationComponent {
     } finally {
       scope.lifetime.signal.removeEventListener("abort", cancel);
     }
+  }
+
+  private reconcileAccount(scope: AccountScope, selected: AccountSelection, item: AdminUserDirectoryItem, message: string): void {
+    if (!this.ownsSelection(scope, selected) || item.adminUser.adminUserId !== selected.item.adminUser.adminUserId) return;
+    if (item.roleAssignments.length && item.roleAssignments.every(role => this.includesRole(scope, role))) {
+      this.users.update(items => items.map(candidate => candidate === selected.item ? item : candidate));
+      this.selectAccount(scope, item);
+    } else {
+      this.users.update(items => items.filter(candidate => candidate !== selected.item));
+      this.clearSelection();
+    }
+    this.message.set(message);
+  }
+
+  private async updateAccount(scope: AccountScope, selected: AccountSelection, body: UpdateAdminUserRequest,
+    confirmation: ConfirmationDialogRequest, message: string): Promise<void> {
+    if (!this.ownsSelection(scope, selected) || !await this.confirm(scope, confirmation) ||
+        !this.ownsSelection(scope, selected)) return;
+    const path = resolveRoutePath(this.admin.updateUser, { adminUserId: selected.item.adminUser.adminUserId });
+    const item = await this.request<UpdateAdminUserResponse>(scope, "PATCH", path, body, selected.lifetime.signal);
+    this.reconcileAccount(scope, selected, item, message);
+  }
+
+  changeStatus(selected: AccountSelection): void {
+    const user = selected.item.adminUser;
+    const disable = user.status === "active";
+    const title = disable ? "Konto sperren" : "Konto aktivieren";
+    void this.perform(scope => this.updateAccount(scope, selected, { status: disable ? "disabled" : "active" }, {
+      title, message: `${user.username}\n${scope.workspace.label}${disable ? "\nAktive Sitzungen werden widerrufen." : ""}`,
+      confirmLabel: disable ? "Sperren" : "Aktivieren", tone: disable ? "danger" : "primary"
+    }, disable ? "Konto gesperrt." : "Konto aktiviert."));
+  }
+
+  updateAccessWindow(selected: AccountSelection, event: SubmitEvent, start: string, end: string, minutes: string): void {
+    event.preventDefault();
+    const user = selected.item.adminUser;
+    const from = this.editedDateTime(start, user.validFrom);
+    const to = this.editedDateTime(end, user.validTo);
+    if (from === undefined || to === undefined) {
+      this.problem.set("Geben Sie ein gültiges Datum und eine gültige Uhrzeit ein.");
+      return;
+    }
+    if (from && to && Date.parse(from) > Date.parse(to)) {
+      this.problem.set("Der Beginn muss vor oder am Ende des Zugangsfensters liegen.");
+      return;
+    }
+    void this.perform(scope => this.updateAccount(scope, selected, { validFrom: from, validTo: to,
+      validForMinutes: minutes ? Number(minutes) : null }, {
+      title: "Zugangsfenster ändern",
+      message: `${user.username}\n${scope.workspace.label}\nAktive Sitzungen können enden oder gekürzt werden.`,
+      confirmLabel: "Ändern", tone: "primary"
+    }, "Zugangsfenster gespeichert."));
+  }
+
+  resetPassword(selected: AccountSelection, event: SubmitEvent, passwordField: HTMLInputElement,
+    confirmationField: HTMLInputElement): void {
+    event.preventDefault();
+    const password = passwordField.value;
+    if (getAdminPasswordPolicyViolation(password, this.shell.effectiveAdminPasswordPolicy)) {
+      this.problem.set("Das neue Kennwort erfüllt die Kennwortvorgaben nicht.");
+      return;
+    }
+    if (password !== confirmationField.value) {
+      this.problem.set("Die Eingaben für das neue Kennwort stimmen nicht überein.");
+      return;
+    }
+    passwordField.value = "";
+    confirmationField.value = "";
+    void this.perform(async scope => {
+      if (!this.ownsSelection(scope, selected)) return;
+      const { username, adminUserId } = selected.item.adminUser;
+      const confirmed = await this.confirm(scope, { title: "Kennwort zurücksetzen",
+        message: `${username}\n${scope.workspace.label}\nBeim nächsten Anmelden muss das Kennwort geändert werden.`,
+        confirmLabel: "Zurücksetzen" });
+      if (!confirmed || !this.ownsSelection(scope, selected)) return;
+      const request: ResetAdminUserPasswordRequest = { password };
+      const path = resolveRoutePath(this.admin.resetPassword, { adminUserId });
+      const item = await this.request<ResetAdminUserPasswordResponse>(scope, "POST", path, request, selected.lifetime.signal);
+      this.reconcileAccount(scope, selected, item, "Kennwort zurückgesetzt.");
+    });
+  }
+
+  deleteAccount(selected: AccountSelection): void {
+    void this.perform(async scope => {
+      if (!this.ownsSelection(scope, selected)) return;
+      const { username, adminUserId } = selected.item.adminUser;
+      const title = "Konto endgültig löschen";
+      const message = `${username} im Arbeitsbereich „${scope.workspace.label}“. Zugehörige Rollen und Sitzungen werden ebenfalls gelöscht.`;
+      const confirmLabel = "Konto löschen";
+      let deleted = false;
+      await this.confirm(scope, { title, message, confirmLabel, originalPasswordDialog: { title, message, confirmLabel },
+        passwordSubmit: async confirmationPassword => {
+          if (!this.ownsSelection(scope, selected)) return null;
+          const request: DeleteAdminUserRequest = { confirmationPassword };
+          const path = resolveRoutePath(this.admin.deleteUser, { adminUserId });
+          try {
+            const result = await this.request<DeleteAdminUserResponse>(scope, "DELETE", path, request, selected.lifetime.signal);
+            deleted = result.adminUserId === adminUserId;
+          } catch (error) {
+            if (!this.ownsSelection(scope, selected)) return null;
+            if (this.api.isApiError(error) && error.error === "admin_password_confirmation_invalid") {
+              return "Incorrect current administrator password. Please try again.";
+            }
+            this.fail(error);
+          }
+          return null;
+        } });
+      if (!deleted || !this.ownsSelection(scope, selected)) return;
+      this.users.update(items => items.filter(candidate => candidate !== selected.item));
+      this.clearSelection();
+      this.message.set("Konto endgültig gelöscht.");
+    });
   }
 
   assign(selected: AccountSelection, event: SubmitEvent, groupKey: string, accessMode: string): void {

@@ -58,9 +58,48 @@
           </ul>
         </section>
 
-        @if (selection(); as selected) {
+        @if (selection(); as activeSelection) {
+          @for (selected of [activeSelection]; track selected) {
           <section aria-labelledby="delegatedAccount">
             <h3 id="delegatedAccount">{{ selected.item.adminUser.username }}</h3>
+            <p>Kontostatus: {{ selected.item.adminUser.status === "active" ? "Aktiv" : "Gesperrt" }}</p>
+            <details class="account-actions">
+              <summary>Konto verwalten</summary>
+              <button matButton="tonal" type="button" [disabled]="busy()" (click)="changeStatus(selected)">
+                {{ selected.item.adminUser.status === "active" ? "Konto sperren" : "Konto aktivieren" }}
+              </button>
+              <form aria-label="Kennwort zurücksetzen" (submit)="resetPassword(selected, $event, newPassword, repeatPassword)">
+                <h4>Kennwort zurücksetzen</h4>
+                <mat-form-field appearance="outline">
+                  <mat-label>Neues Kennwort</mat-label>
+                  <input matInput #newPassword type="password" required autocomplete="new-password">
+                </mat-form-field>
+                <mat-form-field appearance="outline">
+                  <mat-label>Neues Kennwort wiederholen</mat-label>
+                  <input matInput #repeatPassword type="password" required autocomplete="new-password">
+                </mat-form-field>
+                <button matButton="tonal" type="submit" [disabled]="busy()">Kennwort zurücksetzen</button>
+              </form>
+              <form aria-label="Zugangsfenster" (submit)="updateAccessWindow(selected, $event, start.value, end.value, minutes.value)">
+                <h4>Zugangsfenster</h4>
+                <p>Datum und Uhrzeit gelten in der lokalen Zeitzone. Leere Felder lassen die jeweilige Grenze offen.</p>
+                <div class="field">
+                  <label for="delegatedAccessStart">Gültig ab</label>
+                  <input #start id="delegatedAccessStart" type="datetime-local" [value]="localDateTime(selected.item.adminUser.validFrom)">
+                </div>
+                <div class="field">
+                  <label for="delegatedAccessEnd">Gültig bis</label>
+                  <input #end id="delegatedAccessEnd" type="datetime-local" [value]="localDateTime(selected.item.adminUser.validTo)">
+                </div>
+                <div class="field">
+                  <label for="delegatedAccessMinutes">Minuten ab der ersten Anmeldung</label>
+                  <input #minutes id="delegatedAccessMinutes" type="number" min="1" max="5256000" step="1"
+                    [value]="selected.item.adminUser.validForMinutes ?? ''">
+                </div>
+                <button matButton="tonal" type="submit" [disabled]="busy()">Zugangsfenster speichern</button>
+              </form>
+              <button matButton type="button" [disabled]="busy()" (click)="deleteAccount(selected)">Konto endgültig löschen</button>
+            </details>
             <h4>Rollen</h4>
             <ul>
               @for (role of selected.item.roleAssignments; track role.roleAssignmentId) {
@@ -109,6 +148,7 @@
               }
             </ul>
           </section>
+          }
         }
       </div>
     </section>
