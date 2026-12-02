@@ -2,7 +2,7 @@ import type {ContentRelease, ContentReleaseRuntimeSnapshot, ImportJob, ImportJob
   SourcePackage, Workspace, WorkspaceActivityEvent, WorkspaceFileAvailability} from '@testcenter-rewrite-app/domain';
 import type {FirstSliceRepository} from './index.js';
 import {buildWorkspaceFileCatalog, selectCurrentWorkspaceFiles, type WorkspaceCatalogInput} from './workspace-file-catalog.js';
-import {createWorkspaceFilePublicationRevision} from './workspace-file-publication.js';
+import {createWorkspaceFilePublicationRevision,type WorkspaceFilePublicationInput} from './workspace-file-publication.js';
 import {FirstSliceError} from './first-slice-error.js';
 import {createContentReleaseActivationRevision} from './content-release-activation.js';
 
@@ -128,6 +128,38 @@ export function createWorkspaceFileRuntime(deps: {
       ...(current.compilation?.runtimeSnapshot ?? {bookletEntries: []}), workspaceFilePublication: origin
     }};
   };
+  const buildPublicationEvent = (workspace:Scope, stamp:string) =>
+    (eventType: WorkspaceActivityEvent['eventType'], subjectType: WorkspaceActivityEvent['subjectType'],
+      subjectId: string, details: WorkspaceActivityEvent['details']): WorkspaceActivityEvent => ({
+      activityEventId: deps.id(), tenantId: workspace.tenantId, workspaceId: workspace.workspaceId,
+      eventType, subjectType, subjectId, actorId: null, occurredAt: stamp, summary: 'Workspace files made available.', details
+    });
+  const prepareInitialPublication = (workspace:Scope, current:Current,
+    activeReleases:ContentRelease[]): (WorkspaceFilePublicationInput & {contentRelease:ContentRelease}) | null => {
+    const compiled = current.compilation;
+    if (!compiled?.runtimeSnapshot) return null;
+    const previous = activeReleases.find(release => release.status === 'active') ?? null;
+    const stamp = deps.now();
+    const event = buildPublicationEvent(workspace,stamp);
+    const source = compiled.sourcePackage;
+    const job: ImportJob = {importJobId: deps.id(), tenantId: workspace.tenantId, workspaceId: workspace.workspaceId,
+      sourcePackageId: source.sourcePackageId, status: 'completed', createdAt: stamp, finishedAt: stamp, diagnostics: current.diagnostics};
+    const release: ContentRelease = {contentReleaseId: deps.id(), tenantId: workspace.tenantId, workspaceId: workspace.workspaceId,
+      importJobId: job.importJobId, releaseLabel: 'Live workspace files', createdAt: stamp, activatedAt: stamp, status: 'active',
+      runtimeSnapshot: {...compiled.runtimeSnapshot, workspaceFilePublication: {revision: current.revision, sourcePackageId: source.sourcePackageId}}};
+    return {sourcePackage: {...source, status: 'accepted'}, importJob: job,
+      contentRelease: release, expectedWorkspaceFileRevision: current.revision, expectedActiveContentReleaseId: previous?.contentReleaseId ?? null,
+      expectedActiveContentReleaseRevision: createContentReleaseActivationRevision({
+        contentReleases: activeReleases.filter(value => value.status === 'active'), participantSessions: [], testRuns: []
+      }),
+      activityEvents: [event('source_package_assembled', 'source_package', source.sourcePackageId, {
+        assemblyMode: 'workspace_files', workspaceFileRevision: current.revision, sourcePackages: compiled.members,
+        importJobId: job.importJobId, contentReleaseId: release.contentReleaseId
+      }), event('import_job_completed', 'import_job', job.importJobId, {sourcePackageId: source.sourcePackageId, contentReleaseId: release.contentReleaseId}),
+      event('content_release_activated', 'content_release', release.contentReleaseId, {
+        previousActiveContentReleaseId: previous?.contentReleaseId ?? null, publicationMode: 'workspace_files', retainedSessions: true
+      })]};
+  };
   const ensureAvailable = async (workspace: Workspace): Promise<WorkspaceFileAvailability> => {
     // Capture the activation revision before compilation, so a later manual
     // activation cannot be silently overwritten by a fresh post-compile read.
@@ -141,14 +173,10 @@ export function createWorkspaceFileRuntime(deps: {
     if (current.diagnostics.some(value => value.severity === 'error')) return result('failed');
     if (origin?.status === 'active') return result('available', origin);
     if (!current.compilation?.runtimeSnapshot) return result('not_ready');
-    const previous = releases.find(release => release.status === 'active') ?? null;
-    const stamp = deps.now();
-    const event = (eventType: WorkspaceActivityEvent['eventType'], subjectType: WorkspaceActivityEvent['subjectType'],
-      subjectId: string, details: WorkspaceActivityEvent['details']): WorkspaceActivityEvent => ({
-      activityEventId: deps.id(), tenantId: workspace.tenantId, workspaceId: workspace.workspaceId,
-      eventType, subjectType, subjectId, actorId: null, occurredAt: stamp, summary: 'Workspace files made available.', details
-    });
     if (origin) {
+      const previous = releases.find(release => release.status === 'active') ?? null;
+      const stamp = deps.now();
+      const event = buildPublicationEvent(workspace,stamp);
       const committed = await repository.commitContentReleaseActivation({tenantId: workspace.tenantId,
         workspaceId: workspace.workspaceId, contentReleaseId: origin.contentReleaseId, activatedAt: stamp,
         expectedRevision: expectedActivationRevision,
@@ -157,30 +185,14 @@ export function createWorkspaceFileRuntime(deps: {
         })});
       return result(committed ? 'available' : 'conflict', committed ? origin : null);
     }
-    const compiled = current.compilation;
-    const source = compiled.sourcePackage;
-    const job: ImportJob = {importJobId: deps.id(), tenantId: workspace.tenantId, workspaceId: workspace.workspaceId,
-      sourcePackageId: source.sourcePackageId, status: 'completed', createdAt: stamp, finishedAt: stamp, diagnostics: current.diagnostics};
-    const release: ContentRelease = {contentReleaseId: deps.id(), tenantId: workspace.tenantId, workspaceId: workspace.workspaceId,
-      importJobId: job.importJobId, releaseLabel: 'Live workspace files', createdAt: stamp, activatedAt: stamp, status: 'active',
-      runtimeSnapshot: {...compiled.runtimeSnapshot!, workspaceFilePublication: {revision: current.revision, sourcePackageId: source.sourcePackageId}}};
-    const committed = await repository.publishWorkspaceFiles({sourcePackage: {...source, status: 'accepted'}, importJob: job,
-      contentRelease: release, expectedWorkspaceFileRevision: current.revision, expectedActiveContentReleaseId: previous?.contentReleaseId ?? null,
-      expectedActiveContentReleaseRevision: createContentReleaseActivationRevision({
-        contentReleases: releases.filter(value => value.status === 'active'), participantSessions: [], testRuns: []
-      }),
-      activityEvents: [event('source_package_assembled', 'source_package', source.sourcePackageId, {
-        assemblyMode: 'workspace_files', workspaceFileRevision: current.revision, sourcePackages: compiled.members,
-        importJobId: job.importJobId, contentReleaseId: release.contentReleaseId
-      }), event('import_job_completed', 'import_job', job.importJobId, {sourcePackageId: source.sourcePackageId, contentReleaseId: release.contentReleaseId}),
-      event('content_release_activated', 'content_release', release.contentReleaseId, {
-        previousActiveContentReleaseId: previous?.contentReleaseId ?? null, publicationMode: 'workspace_files', retainedSessions: true
-      })]});
-    if (committed) return result('available', release, job.importJobId);
+    const publication = prepareInitialPublication(workspace,current,releases);
+    if (!publication) return result('not_ready');
+    const committed = await repository.publishWorkspaceFiles(publication);
+    if (committed) return result('available', publication.contentRelease, publication.importJob.importJobId);
     // Another first writer may have committed the same workspace origin.
     const winner = (await repository.listContentReleasesByWorkspace(workspace.tenantId, workspace.workspaceId))
       .find(value => value.status === 'active' && value.runtimeSnapshot.workspaceFilePublication);
     return result(winner ? 'available' : 'conflict', winner ?? null);
   };
-  return {read, projectRelease, ensureAvailable};
+  return {read, projectRelease, prepareInitialPublication, ensureAvailable};
 }

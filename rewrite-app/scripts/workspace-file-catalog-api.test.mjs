@@ -228,6 +228,67 @@ for(const kind of kinds)test(kind+': complete protected file catalog preserves b
       assert.deepEqual(await api(scope+'/source-packages?limit=500'),before);
       assert.deepEqual(await api(scope+'/activity-events?limit=500'),activity);
     });
+    await t.test('a native dependency choice repairs its persisted Booklet and creates the first native release',async()=>{
+      const workspaceKey='owned-guided-first';
+      const target='/api/v1/tenants/demo-tenant/workspaces/'+workspaceKey;
+      await api('/api/v1/tenants/demo-tenant/workspaces',{workspaceKey,displayName:'Owned dependency choice'},'POST',201);
+      const writer=await user('owned-guided-first-writer','workspace_admin','read_write',workspaceKey);
+      const reader=await user('owned-guided-first-reader','workspace_admin','read_only',workspaceKey);
+      const context=await fetch(base+target+'/original-administration',{headers:{AuthToken:writer}});
+      assert.equal(context.status,200);
+      const {workspaceId}=await context.json();
+      const native='/workspace/'+workspaceId;
+      const request=async(endpoint,expected,{method='GET',actor=writer,body}={})=>{
+        const reply=await fetch(base+native+endpoint,{method,headers:{
+          ...(actor?{AuthToken:actor}:{}),...(body instanceof FormData||body===undefined?{}:{'content-type':'application/json'})
+        },...(body===undefined?{}:{body:body instanceof FormData?body:JSON.stringify(body)})});
+        const text=await reply.text();
+        assert.equal(reply.status,expected,method+' '+endpoint+' '+text);
+        return JSON.parse(text);
+      };
+      const upload=async(files,status)=>{
+        const form=new FormData();
+        for(const [name,source] of files)form.append('fileforvo[]',new Blob([source],{type:name.endsWith('.html')?'text/html':'application/xml'}),name);
+        return request('/file',status,{method:'POST',body:form});
+      };
+      const playerFile=(id,version)=>'<html><head><script type="application/ld+json">'+JSON.stringify({
+        $schema:'https://raw.githubusercontent.com/verona-interfaces/metadata/master/verona-module-metadata.json',
+        id,version,type:'player',specVersion:'6.0',name:[{lang:'de',value:'Owned'}]
+      })+'</script></head></html>';
+      const authoredBooklet=xml('Booklet','GUIDED.BOOKLET','<Units><Unit id="GUIDED.UNIT" alias="owned" label="Owned"/></Units>','<Label>Owned</Label>');
+      await upload([
+        ['valid-player.html',playerFile('guided-player','1.2.9')],
+        ['guided-player-1.2.html',playerFile('different-player','3.1.0')],
+        ['unit.xml',xml('Unit','GUIDED.UNIT','<Definition player="guided-player-1.2">Owned</Definition>','<Label>Owned</Label>')]
+      ],201);
+      const failed=await upload([['guided-booklet.xml',authoredBooklet]],207);
+      assert.ok(failed['guided-booklet.xml'].error.length);
+      const choicePath='/dependency-choices', listPath=target+'/content-releases';
+      assert.deepEqual((await api(listPath)).items,[]);
+      assert.equal((await request(choicePath,403,{actor:reader})).error,'original_workspace_read_only');
+      const {choices}=await request(choicePath,200);
+      assert.equal(choices.length,1);
+      const [choice]=choices;
+      const candidate=choice.candidates.find(row=>row.compatible);
+      const alias=choice.candidates.find(row=>!row.compatible);
+      assert.equal(candidate.fileName,'Resource/valid-player.html');
+      assert.equal(alias.fileName,'Resource/guided-player-1.2.html');
+      const selection={rootSourcePackageId:choice.rootSourcePackageId,importJobId:choice.importJobId,revision:choice.revision};
+      assert.equal((await request(choicePath,409,{method:'POST',body:{...selection,selectedSourcePackageId:alias.sourcePackageId}})).error,
+        'original_workspace_dependency_choice_incompatible');
+      const requestBody={...selection,selectedSourcePackageId:candidate.sourcePackageId};
+      const committed=await request(choicePath,200,{method:'POST',body:requestBody});
+      const [release]=(await api(listPath)).items;
+      assert.equal(release.contentRelease.contentReleaseId,committed.contentReleaseId);
+      assert.equal(release.contentRelease.status,'active');
+      assert.equal(release.contentRelease.releaseLabel,'Live workspace files');
+      const root=(await api(target+'/files')).items.find(file=>file.sourcePackageId===choice.rootSourcePackageId);
+      assert.equal(root.status,'accepted');
+      assert.equal((await api(target+'/import-jobs/'+choice.importJobId)).importJobDetail.importJob.status,'failed');
+      assert.deepEqual(await request(choicePath,200),{choices:[]});
+      assert.equal((await request(choicePath,409,{method:'POST',body:requestBody})).error,'original_workspace_dependency_choice_stale');
+      assert.deepEqual((await api(listPath)).items,[release]);
+    });
     await t.test('native mixed deletion preserves dependencies and reports Original paths',async()=>{
       const workspaceKey='owned-file-deletion';
       await api('/api/v1/tenants/demo-tenant/workspaces',{workspaceKey,displayName:'Owned deletion'},'POST',201);

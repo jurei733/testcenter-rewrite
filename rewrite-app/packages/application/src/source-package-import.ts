@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
+import type { WorkspaceFilePublicationInput } from "./workspace-file-publication.js";
 import type { ContentRelease, ImportJob, SourcePackage, WorkspaceActivityEvent } from "@testcenter-rewrite-app/domain";
 import { originalWorkspaceFileMutationLifetimeMs, type OriginalWorkspaceWriteAuthority } from "./original-workspace-write.js";
 
@@ -50,6 +51,7 @@ export type SourcePackageImportMutation = {
         failedImportJobId: string;
         activeContentReleaseId: string;
         activeContentReleaseActivatedAt: string | null;
+        initialPublication?: WorkspaceFilePublicationInput & {contentRelease: ContentRelease};
       };
     }
 );
@@ -112,6 +114,17 @@ export const prepareSourcePackageImportMutation = (
   const rootUnchanged = dependencySnapshot && !isRetry && !dependencyChoice;
   if (dependencyChoice) {
     const failed = jobs.find(candidate => candidate.importJobId === dependencyChoice.failedImportJobId);
+    const publication = dependencyChoice.initialPublication;
+    if (publication && (!scoped(publication.sourcePackage) ||
+        publication.expectedActiveContentReleaseId !== null ||
+        publication.contentRelease.contentReleaseId !== dependencyChoice.activeContentReleaseId ||
+        publication.contentRelease.activatedAt !== dependencyChoice.activeContentReleaseActivatedAt ||
+        publication.sourcePackage.sourcePackageId === dependencySnapshot?.sourcePackageId ||
+        publication.sourcePackage.sourcePackageId === updatedSource.sourcePackageId ||
+        publication.importJob.importJobId === importJob.importJobId ||
+        publication.activityEvents.some(event => activityEvents.some(other => other.activityEventId === event.activityEventId)))) {
+      return null;
+    }
     if (isRetry || source.status !== "rejected" || mutation.requiresReservation ||
         !dependencyChoice.authority.fileMutationId || !scoped(dependencyChoice.authority) ||
         !failed || failed.status !== "failed" ||

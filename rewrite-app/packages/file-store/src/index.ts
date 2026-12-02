@@ -66,7 +66,7 @@ import {
   projectOriginalPersonSessions,
   createContentReleaseActivationRevision,
   prepareContentReleaseActivation,
-  prepareWorkspaceFilePublication,
+  type WorkspaceFilePublicationInput, prepareWorkspaceFilePublication,
   prepareApplicationAssetDeletion,
   validateApplicationAssetReferences,
   createWorkspaceSourcePackageReferenceRevision,
@@ -1052,6 +1052,34 @@ const createFileRepository = (
     });
   };
 
+  const applyWorkspacePublication = (state:PersistedFirstSliceState,input:WorkspaceFilePublicationInput,root?:SourcePackage):boolean => {
+    const source=input.sourcePackage,job=input.importJob,release=input.contentRelease;
+    const scoped=(value:{tenantId:string;workspaceId:string})=>value.tenantId===source.tenantId && value.workspaceId===source.workspaceId;
+    const superseded=prepareWorkspaceFilePublication(input,{
+      workspaceExists:Object.values(state.workspacesByScope).some(scoped),
+      identitiesAvailable:!state.sourcePackages[source.sourcePackageId] && !state.importJobs[job.importJobId] &&
+        (!release || !state.contentReleases[release.contentReleaseId]) &&
+        input.activityEvents.every(event=>!state.workspaceActivityEvents[event.activityEventId]),
+      sourcePackages:Object.values(state.sourcePackages).filter(scoped).map(file=>file.sourcePackageId===root?.sourcePackageId?root:file),
+      activityEvents:Object.values(state.workspaceActivityEvents).filter(scoped),
+      contentReleases:Object.values(state.contentReleases).filter(scoped)
+    });
+    if(!superseded)return false;
+    dirtySourcePackageIds.add(source.sourcePackageId);
+    state.sourcePackages[source.sourcePackageId]=structuredClone(source);
+    state.importJobs[job.importJobId]=structuredClone(job);
+    for(const value of superseded){
+      dirtyContentReleaseIds.add(value.contentReleaseId);
+      state.contentReleases[value.contentReleaseId]=structuredClone(value);
+    }
+    if(release){
+      dirtyContentReleaseIds.add(release.contentReleaseId);
+      state.contentReleases[release.contentReleaseId]=structuredClone(release);
+    }
+    for(const event of input.activityEvents)state.workspaceActivityEvents[event.activityEventId]=structuredClone(event);
+    return true;
+  };
+
   return {
     async getApplicationSettings() {
       const state = await getState();
@@ -1454,7 +1482,7 @@ const createFileRepository = (
         const choice = mutation.kind === "complete" ? mutation.originalDependencyChoice : undefined;
         if (choice) {
           guardOriginalWorkspaceWriteCollections(state,state.adminSessions,{...source,authority:choice.authority});
-          if (!Object.values(state.contentReleases).some(release =>
+          if (!choice.initialPublication && !Object.values(state.contentReleases).some(release =>
             scoped(release) && isOriginalDependencyChoiceRelease(release,choice))) return false;
         }
         const current = state.sourcePackages[source.sourcePackageId] ?? null;
@@ -1494,6 +1522,7 @@ const createFileRepository = (
             activityEvents.some(event => state.workspaceActivityEvents[event.activityEventId])) {
           return false;
         }
+        if (choice?.initialPublication && !applyWorkspacePublication(state,choice.initialPublication,updatedSource)) return false;
         removeReservations();
         dirtySourcePackageIds.add(source.sourcePackageId);
         state.sourcePackages[source.sourcePackageId] = updatedSource;
@@ -1515,34 +1544,8 @@ const createFileRepository = (
     },
     reserveSourcePackageAssembly: input => reserveSourcePackageWithActivity(input, 'source_package_assembled'),
     async publishWorkspaceFiles(input) {
-      input=structuredClone(input);
-      return mutate(state=>{
-        const source=input.sourcePackage,job=input.importJob,release=input.contentRelease;
-        const scoped=(value:{tenantId:string;workspaceId:string})=>value.tenantId===source.tenantId && value.workspaceId===source.workspaceId;
-        const superseded=prepareWorkspaceFilePublication(input,{
-          workspaceExists:Object.values(state.workspacesByScope).some(scoped),
-          identitiesAvailable:!state.sourcePackages[source.sourcePackageId] && !state.importJobs[job.importJobId] &&
-            (!release || !state.contentReleases[release.contentReleaseId]) &&
-            input.activityEvents.every(event=>!state.workspaceActivityEvents[event.activityEventId]),
-          sourcePackages:Object.values(state.sourcePackages).filter(scoped),
-          activityEvents:Object.values(state.workspaceActivityEvents).filter(scoped),
-          contentReleases:Object.values(state.contentReleases).filter(scoped)
-        });
-        if(!superseded)return false;
-        dirtySourcePackageIds.add(source.sourcePackageId);
-        state.sourcePackages[source.sourcePackageId]=structuredClone(source);
-        state.importJobs[job.importJobId]=structuredClone(job);
-        for(const value of superseded){
-          dirtyContentReleaseIds.add(value.contentReleaseId);
-          state.contentReleases[value.contentReleaseId]=structuredClone(value);
-        }
-        if(release){
-          dirtyContentReleaseIds.add(release.contentReleaseId);
-          state.contentReleases[release.contentReleaseId]=structuredClone(release);
-        }
-        for(const event of input.activityEvents)state.workspaceActivityEvents[event.activityEventId]=structuredClone(event);
-        return true;
-      });
+      const publication=structuredClone(input);
+      return mutate(state=>applyWorkspacePublication(state,publication));
     },
     acquireOriginalWorkspaceFileMutation({authority,id}) {
       return mutate(state=>{

@@ -50,7 +50,7 @@ import {
   projectOriginalPersonSessions,
   createContentReleaseActivationRevision,
   prepareContentReleaseActivation,
-  prepareWorkspaceFilePublication,
+  type WorkspaceFilePublicationInput, prepareWorkspaceFilePublication,
   prepareApplicationAssetDeletion,
   validateApplicationAssetReferences,
   createWorkspaceSourcePackageReferenceRevision,
@@ -332,6 +332,27 @@ export const createInMemoryFirstSliceRepository = (): FirstSliceRepository => {
     if(numbered.changed){state.originalTestNumbers.set(prepared.testRun.testRunId,numbered.record);state.originalTestRunsByNumber.set(numbered.record.testNumber,prepared.testRun.testRunId);state.originalTestNumberCounter=numbered.counter;}
     return{testRun:prepared.testRun,created:prepared.created,originalTestNumber:numbered.record.testNumber};
   }
+
+  const applyWorkspacePublication = (state:InMemoryFirstSliceState,input:WorkspaceFilePublicationInput,root?:SourcePackage):boolean => {
+    const source=input.sourcePackage,job=input.importJob,release=input.contentRelease;
+    const scoped=(value:{tenantId:string;workspaceId:string})=>value.tenantId===source.tenantId && value.workspaceId===source.workspaceId;
+    const superseded=prepareWorkspaceFilePublication(input,{
+      workspaceExists:Array.from(state.workspacesByScope.values()).some(scoped),
+      identitiesAvailable:!state.sourcePackages.has(source.sourcePackageId) && !state.importJobs.has(job.importJobId) &&
+        (!release || !state.contentReleases.has(release.contentReleaseId)) &&
+        input.activityEvents.every(event=>!state.workspaceActivityEvents.has(event.activityEventId)),
+      sourcePackages:[...state.sourcePackages.values()].filter(scoped).map(file=>file.sourcePackageId===root?.sourcePackageId?root:file),
+      activityEvents:Array.from(state.workspaceActivityEvents.values()).filter(scoped),
+      contentReleases:Array.from(state.contentReleases.values()).filter(scoped)
+    });
+    if(!superseded)return false;
+    state.sourcePackages.set(source.sourcePackageId,structuredClone(source));
+    state.importJobs.set(job.importJobId,structuredClone(job));
+    for(const value of superseded)state.contentReleases.set(value.contentReleaseId,structuredClone(value));
+    if(release)state.contentReleases.set(release.contentReleaseId,structuredClone(release));
+    for(const event of input.activityEvents)state.workspaceActivityEvents.set(event.activityEventId,structuredClone(event));
+    return true;
+  };
 
   return {
     async getApplicationSettings() {
@@ -640,7 +661,7 @@ export const createInMemoryFirstSliceRepository = (): FirstSliceRepository => {
       const choice = mutation.kind === "complete" ? mutation.originalDependencyChoice : undefined;
       if (choice) {
         guardOriginalWorkspaceWriteCollections(state,state.adminSessionsByToken,{...source,authority:choice.authority});
-        if (![...state.contentReleases.values()].some(release =>
+        if (!choice.initialPublication && ![...state.contentReleases.values()].some(release =>
           scoped(release) && isOriginalDependencyChoiceRelease(release,choice))) return false;
       }
       const current = state.sourcePackages.get(source.sourcePackageId) ?? null;
@@ -680,6 +701,7 @@ export const createInMemoryFirstSliceRepository = (): FirstSliceRepository => {
           activityEvents.some(event => state.workspaceActivityEvents.get(event.activityEventId))) {
         return false;
       }
+      if (choice?.initialPublication && !applyWorkspacePublication(state,choice.initialPublication,updatedSource)) return false;
       removeReservations();
       state.sourcePackages.set(source.sourcePackageId, updatedSource);
       if (dependencySnapshot) {
@@ -697,25 +719,7 @@ export const createInMemoryFirstSliceRepository = (): FirstSliceRepository => {
     },
     reserveSourcePackageAssembly: input => reserveSourcePackageWithActivity(input, 'source_package_assembled'),
     async publishWorkspaceFiles(input) {
-      input=structuredClone(input);
-      const source=input.sourcePackage,job=input.importJob,release=input.contentRelease;
-      const scoped=(value:{tenantId:string;workspaceId:string})=>value.tenantId===source.tenantId && value.workspaceId===source.workspaceId;
-      const superseded=prepareWorkspaceFilePublication(input,{
-        workspaceExists:Array.from(state.workspacesByScope.values()).some(scoped),
-        identitiesAvailable:!state.sourcePackages.has(source.sourcePackageId) && !state.importJobs.has(job.importJobId) &&
-          (!release || !state.contentReleases.has(release.contentReleaseId)) &&
-          input.activityEvents.every(event=>!state.workspaceActivityEvents.has(event.activityEventId)),
-        sourcePackages:Array.from(state.sourcePackages.values()).filter(scoped),
-        activityEvents:Array.from(state.workspaceActivityEvents.values()).filter(scoped),
-        contentReleases:Array.from(state.contentReleases.values()).filter(scoped)
-      });
-      if(!superseded)return false;
-      state.sourcePackages.set(source.sourcePackageId,structuredClone(source));
-      state.importJobs.set(job.importJobId,structuredClone(job));
-      for(const value of superseded)state.contentReleases.set(value.contentReleaseId,structuredClone(value));
-      if(release)state.contentReleases.set(release.contentReleaseId,structuredClone(release));
-      for(const event of input.activityEvents)state.workspaceActivityEvents.set(event.activityEventId,structuredClone(event));
-      return true;
+      return applyWorkspacePublication(state,structuredClone(input));
     },
     async acquireOriginalWorkspaceFileMutation({authority,id}) {
       const key=authority.workspaceId;

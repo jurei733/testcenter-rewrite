@@ -154,6 +154,7 @@ export {prepareOriginalOperationalLogins,projectOriginalOperationalModes} from '
 export type {OriginalOperationalLogin} from './original-operational-login.js';
 export type {OriginalAuthenticationPort, OriginalAuthenticationState} from './original-authentication.js';
 import type {WorkspaceFilePublicationInput} from "./workspace-file-publication.js";
+export type {WorkspaceFilePublicationInput} from "./workspace-file-publication.js";
 import {
   sourcePackageImportActivityIds, sourcePackageImportActivityTypes, sourcePackageImportReservationCode,
   type SourcePackageImportAttempt, type SourcePackageImportMutation
@@ -28434,9 +28435,12 @@ export const createFirstSliceServices = (
     const activeRelease = releases.find(row => row.status === 'active');
     const originalRelease = activeRelease?.runtimeSnapshot.workspaceFilePublication ? activeRelease : null;
     const sourceRevision = createWorkspaceSourcePackageReferenceRevision({sourcePackages: sources, activityEvents: events});
-    const choices: Array<{view:OriginalWorkspaceDependencyChoice;root:SourcePackage;members:SourcePackage[];referencingId:string}> = [];
+    const choices: Array<{view:OriginalWorkspaceDependencyChoice;root:SourcePackage;members:SourcePackage[];
+      referencingId:string;proposed:Awaited<ReturnType<typeof workspaceFiles.read>>}> = [];
     const state = {scope,sources,events,sourceRevision,originalRelease,choices};
-    if (!originalRelease) return state;
+    if (!originalRelease && (activeRelease || releases.some(release => release.runtimeSnapshot.workspaceFilePublication))) {
+      return state;
+    }
     const origins = new Set<string>();
     const latestImport = new Map<string, WorkspaceActivityEvent>();
     for (const event of events) {
@@ -28515,7 +28519,7 @@ export const createFirstSliceServices = (
         ])).digest('hex'),
         referencingFileName: referencingFile.fileName,dependencyReference: reference,candidates
       };
-      choices.push({view,root,members:resolved.sourcePackages,referencingId});
+      choices.push({view,root,members:resolved.sourcePackages,referencingId,proposed});
     }
     return state;
   };
@@ -28526,9 +28530,10 @@ export const createFirstSliceServices = (
     if (!choice || choice.view.importJobId !== input.importJobId || choice.view.revision !== input.revision) {
       throw originalDependencyChoiceStale();
     }
-    const {originalRelease} = state;
+    const initialPublication = !state.originalRelease ? workspaceFiles.prepareInitialPublication(state.scope,choice.proposed,[]) : null;
+    const originalRelease = state.originalRelease ?? initialPublication?.contentRelease;
     if (!originalRelease) throw new FirstSliceError(409, 'original_workspace_dependency_choice_publication_unavailable',
-      'The native workspace publication is not active.');
+      'The corrected workspace cannot be made available to participants.');
     if (!choice.view.candidates.some(candidate => candidate.compatible && candidate.sourcePackageId === input.selectedSourcePackageId)) {
       throw originalDependencyChoiceIncompatible();
     }
@@ -28561,7 +28566,8 @@ export const createFirstSliceServices = (
       requiresReservation:false,updatedSource:root,dependencySnapshot:assembled.sourcePackage,
       expectedDependencyRevision:state.sourceRevision,importJob,contentRelease:null,activityEvents:[assembly,completed],
       originalDependencyChoice:{authority:input.authority,failedImportJobId:input.importJobId,
-        activeContentReleaseId:originalReleaseId,activeContentReleaseActivatedAt:originalRelease.activatedAt}});
+        activeContentReleaseId:originalReleaseId,activeContentReleaseActivatedAt:originalRelease.activatedAt,
+        ...(initialPublication ? {initialPublication} : {})}});
     if (!committed) throw originalDependencyChoiceStale();
     return {rootSourcePackageId:root.sourcePackageId, sourcePackageId:assembled.sourcePackage.sourcePackageId,
       importJobId:importJob.importJobId,contentReleaseId:originalReleaseId};

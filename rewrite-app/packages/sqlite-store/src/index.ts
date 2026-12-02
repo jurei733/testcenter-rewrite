@@ -60,7 +60,7 @@ import {
   withOriginalTestRunMode,
   createContentReleaseActivationRevision,
   prepareContentReleaseActivation,
-  prepareWorkspaceFilePublication,
+  type WorkspaceFilePublicationInput, prepareWorkspaceFilePublication,
   prepareApplicationAssetDeletion,
   validateApplicationAssetReferences,
   createWorkspaceSourcePackageReferenceRevision,
@@ -2383,6 +2383,30 @@ export const createSqliteFirstSliceStorage = (
       );
   };
 
+  const applyWorkspacePublication = (input:WorkspaceFilePublicationInput,root?:SourcePackage):boolean => {
+    const {sourcePackage:source,importJob:job,contentRelease:release}=input;
+    const scope=[source.tenantId,source.workspaceId];
+    const workspace=database.prepare(`SELECT workspace_id FROM workspaces WHERE tenant_id=? AND workspace_id=?`).get(...scope);
+    const sourcePackages=(database.prepare(`SELECT * FROM source_packages WHERE tenant_id=? AND workspace_id=?`).all(...scope)).map(row=>mapSourcePackage(row as Record<string,unknown>)).filter(Boolean) as SourcePackage[];
+    const activityEvents=(database.prepare(`SELECT * FROM workspace_activity_events WHERE tenant_id=? AND workspace_id=?`).all(...scope)).map(row=>mapWorkspaceActivityEvent(row as Record<string,unknown>)).filter(Boolean) as WorkspaceActivityEvent[];
+    const contentReleases=(database.prepare(`SELECT * FROM content_releases WHERE tenant_id=? AND workspace_id=?`).all(...scope)).map(row=>mapContentRelease(row as Record<string,unknown>)).filter(Boolean) as ContentRelease[];
+    const occupiedSource=database.prepare(`SELECT source_package_id FROM source_packages WHERE source_package_id=?`).get(...[source.sourcePackageId]);
+    const occupiedJob=database.prepare(`SELECT import_job_id FROM import_jobs WHERE import_job_id=?`).get(...[job.importJobId]);
+    const occupiedRelease=release ? database.prepare(`SELECT content_release_id FROM content_releases WHERE content_release_id=?`).get(...[release.contentReleaseId]) : null;
+    let occupiedEvent=false;
+    for(const event of input.activityEvents)if(database.prepare(`SELECT activity_event_id FROM workspace_activity_events WHERE activity_event_id=?`).get(...[event.activityEventId]))occupiedEvent=true;
+    const superseded=prepareWorkspaceFilePublication(input,{workspaceExists:!!workspace,
+      identitiesAvailable:!occupiedSource && !occupiedJob && !occupiedRelease && !occupiedEvent,
+      sourcePackages:sourcePackages.map(file=>file.sourcePackageId===root?.sourcePackageId?root:file),activityEvents,contentReleases});
+    if(!superseded)return false;
+    database.prepare(`INSERT INTO source_packages (source_package_id,tenant_id,workspace_id,file_name,media_type,content_structure_json,source_document_text,status,uploaded_at) VALUES (?,?,?,?,?,?,?,?,?)`).run(...[source.sourcePackageId,source.tenantId,source.workspaceId,source.fileName,source.mediaType,source.contentStructure?JSON.stringify(source.contentStructure):null,source.sourceDocument,source.status,source.uploadedAt]);
+    database.prepare(`INSERT INTO import_jobs (import_job_id,tenant_id,workspace_id,source_package_id,status,created_at,finished_at,diagnostics_json) VALUES (?,?,?,?,?,?,?,?)`).run(...[job.importJobId,job.tenantId,job.workspaceId,job.sourcePackageId,job.status,job.createdAt,job.finishedAt,JSON.stringify(job.diagnostics)]);
+    for(const previous of superseded){database.prepare(`UPDATE content_releases SET status='superseded' WHERE content_release_id=?`).run(...[previous.contentReleaseId]);}
+    if(release){database.prepare(`INSERT INTO content_releases (content_release_id,tenant_id,workspace_id,import_job_id,release_label,runtime_snapshot_json,status,created_at,activated_at) VALUES (?,?,?,?,?,?,?,?,?)`).run(...[release.contentReleaseId,release.tenantId,release.workspaceId,release.importJobId,release.releaseLabel,JSON.stringify(release.runtimeSnapshot),release.status,release.createdAt,release.activatedAt]);}
+    for(const event of input.activityEvents){database.prepare(`INSERT INTO workspace_activity_events (activity_event_id,tenant_id,workspace_id,event_type,actor_id,subject_type,subject_id,occurred_at,summary,details_json) VALUES (?,?,?,?,?,?,?,?,?,?)`).run(...[event.activityEventId,event.tenantId,event.workspaceId,event.eventType,event.actorId,event.subjectType,event.subjectId,event.occurredAt,event.summary,JSON.stringify(event.details)]);}
+    return true;
+  };
+
   const repository: FirstSliceRepository = {
     ...createOriginalCommandRepository(database),
     ...createOriginalMonitorRepository(database, {source: mapSourcePackage, event: mapWorkspaceActivityEvent}),
@@ -3183,10 +3207,12 @@ export const createSqliteFirstSliceStorage = (
           const choice = mutation.kind === "complete" ? mutation.originalDependencyChoice : undefined;
           if (choice) {
             guardOriginalWorkspaceWrite(database,{...source,authority:choice.authority});
-            const active = mapContentRelease(database.prepare(`SELECT * FROM content_releases WHERE
+            if (!choice.initialPublication) {
+              const active = mapContentRelease(database.prepare(`SELECT * FROM content_releases WHERE
               tenant_id = ? AND workspace_id = ? AND content_release_id = ? AND status = 'active'`)
               .get(source.tenantId,source.workspaceId,choice.activeContentReleaseId) as Record<string,unknown> | undefined);
-            if (!active || !isOriginalDependencyChoiceRelease(active,choice)) return false;
+              if (!active || !isOriginalDependencyChoiceRelease(active,choice)) return false;
+            }
           }
           const current = mapSourcePackage(database.prepare(`SELECT * FROM source_packages WHERE tenant_id = ? AND workspace_id = ? AND source_package_id = ?`).get(...sourceScope) as Record<string, unknown> | undefined);
           if (!current) return false;
@@ -3221,6 +3247,7 @@ export const createSqliteFirstSliceStorage = (
               .map(row => mapWorkspaceActivityEvent(row)!);
             if (createWorkspaceSourcePackageReferenceRevision({ sourcePackages, activityEvents }) !==
                 mutation.expectedDependencyRevision) return false;
+            if (choice?.initialPublication && !applyWorkspacePublication(choice.initialPublication,mutation.updatedSource)) return false;
             const snapshot = mutation.dependencySnapshot;
             database.prepare(`INSERT INTO source_packages (source_package_id, tenant_id, workspace_id, file_name, media_type, content_structure_json, source_document_text, status, uploaded_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(snapshot.sourcePackageId, snapshot.tenantId, snapshot.workspaceId, snapshot.fileName, snapshot.mediaType,
               snapshot.contentStructure ? JSON.stringify(snapshot.contentStructure) : null,
@@ -3270,31 +3297,12 @@ export const createSqliteFirstSliceStorage = (
     },
     reserveSourcePackageAssembly: input => reserveSourcePackageWithActivity(input, 'source_package_assembled'),
     async publishWorkspaceFiles(input) {
-      input=structuredClone(input);
-      const source=input.sourcePackage,job=input.importJob,release=input.contentRelease;
+      const publication=structuredClone(input);
       database.exec("BEGIN IMMEDIATE");
       try {
-        const scope=[source.tenantId,source.workspaceId];
-        const workspace=database.prepare(`SELECT workspace_id FROM workspaces WHERE tenant_id=? AND workspace_id=?`).get(...scope);
-        const sourcePackages=(database.prepare(`SELECT * FROM source_packages WHERE tenant_id=? AND workspace_id=?`).all(...scope)).map(row=>mapSourcePackage(row as Record<string,unknown>)).filter(Boolean) as SourcePackage[];
-        const activityEvents=(database.prepare(`SELECT * FROM workspace_activity_events WHERE tenant_id=? AND workspace_id=?`).all(...scope)).map(row=>mapWorkspaceActivityEvent(row as Record<string,unknown>)).filter(Boolean) as WorkspaceActivityEvent[];
-        const contentReleases=(database.prepare(`SELECT * FROM content_releases WHERE tenant_id=? AND workspace_id=?`).all(...scope)).map(row=>mapContentRelease(row as Record<string,unknown>)).filter(Boolean) as ContentRelease[];
-        const occupiedSource=database.prepare(`SELECT source_package_id FROM source_packages WHERE source_package_id=?`).get(...[source.sourcePackageId]);
-        const occupiedJob=database.prepare(`SELECT import_job_id FROM import_jobs WHERE import_job_id=?`).get(...[job.importJobId]);
-        const occupiedRelease=release ? database.prepare(`SELECT content_release_id FROM content_releases WHERE content_release_id=?`).get(...[release.contentReleaseId]) : null;
-        let occupiedEvent=false;
-        for(const event of input.activityEvents)if(database.prepare(`SELECT activity_event_id FROM workspace_activity_events WHERE activity_event_id=?`).get(...[event.activityEventId]))occupiedEvent=true;
-        const superseded=prepareWorkspaceFilePublication(input,{workspaceExists:!!workspace,
-          identitiesAvailable:!occupiedSource && !occupiedJob && !occupiedRelease && !occupiedEvent,
-          sourcePackages,activityEvents,contentReleases});
-        if(!superseded){database.exec("ROLLBACK");return false;}
-        database.prepare(`INSERT INTO source_packages (source_package_id,tenant_id,workspace_id,file_name,media_type,content_structure_json,source_document_text,status,uploaded_at) VALUES (?,?,?,?,?,?,?,?,?)`).run(...[source.sourcePackageId,source.tenantId,source.workspaceId,source.fileName,source.mediaType,source.contentStructure?JSON.stringify(source.contentStructure):null,source.sourceDocument,source.status,source.uploadedAt]);
-        database.prepare(`INSERT INTO import_jobs (import_job_id,tenant_id,workspace_id,source_package_id,status,created_at,finished_at,diagnostics_json) VALUES (?,?,?,?,?,?,?,?)`).run(...[job.importJobId,job.tenantId,job.workspaceId,job.sourcePackageId,job.status,job.createdAt,job.finishedAt,JSON.stringify(job.diagnostics)]);
-        for(const previous of superseded){database.prepare(`UPDATE content_releases SET status='superseded' WHERE content_release_id=?`).run(...[previous.contentReleaseId]);}
-        if(release){database.prepare(`INSERT INTO content_releases (content_release_id,tenant_id,workspace_id,import_job_id,release_label,runtime_snapshot_json,status,created_at,activated_at) VALUES (?,?,?,?,?,?,?,?,?)`).run(...[release.contentReleaseId,release.tenantId,release.workspaceId,release.importJobId,release.releaseLabel,JSON.stringify(release.runtimeSnapshot),release.status,release.createdAt,release.activatedAt]);}
-        for(const event of input.activityEvents){database.prepare(`INSERT INTO workspace_activity_events (activity_event_id,tenant_id,workspace_id,event_type,actor_id,subject_type,subject_id,occurred_at,summary,details_json) VALUES (?,?,?,?,?,?,?,?,?,?)`).run(...[event.activityEventId,event.tenantId,event.workspaceId,event.eventType,event.actorId,event.subjectType,event.subjectId,event.occurredAt,event.summary,JSON.stringify(event.details)]);}
-        database.exec("COMMIT");
-        return true;
+        const applied=applyWorkspacePublication(publication);
+        database.exec(applied?"COMMIT":"ROLLBACK");
+        return applied;
       }catch(error){database.exec("ROLLBACK");throw error;}
     },
     async acquireOriginalWorkspaceFileMutation({authority,id}) {
