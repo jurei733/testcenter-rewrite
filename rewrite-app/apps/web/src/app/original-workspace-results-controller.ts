@@ -12,7 +12,7 @@ export type OriginalTestRow=OriginalAdminTestSession&{checked:boolean};
 type Owner=OriginalResultsScope&{epoch:number;abort:AbortController};
 type DeletionOutcome='deleted'|'failed'|'stale';
 type ReportType='response'|'log'|'review'|'archive';
-type AnswerRow=Pick<WorkspaceDetailedResponse,'loginKey'|'bookletKey'|'unitKey'|'response'>;
+type AnswerRow=Pick<WorkspaceDetailedResponse,'loginKey'|'participantSessionId'|'testRunId'|'bookletKey'|'unitKey'|'response'>;
 const csvNames={response:'responses',log:'logs',review:'reviews'};
 const object=(v:unknown):v is Record<string,unknown>=>v!==null&&typeof v==='object'&&!Array.isArray(v);
 const problem=(e:unknown)=>e instanceof Error?e.message:'Die Ergebnisverwaltung konnte nicht geladen werden.';
@@ -145,10 +145,13 @@ export class OriginalWorkspaceResultsController {
    if(!object(data)||!Array.isArray(data['items']))throw Error('Ungültige Antwortdaten.');
    details.items=data['items'].map(item=>{
     if(!object(item)||item['groupKey']!==row.groupName||typeof item['loginKey']!=='string'||
+     typeof item['participantSessionId']!=='string'||!item['participantSessionId'].trim()||
+     typeof item['testRunId']!=='string'||!item['testRunId'].trim()||
      typeof item['bookletKey']!=='string'||typeof item['unitKey']!=='string'||typeof item['response']!=='string'){
      throw Error('Ungültige Antwortdaten.');
     }
-    return {loginKey:item['loginKey'],bookletKey:item['bookletKey'],unitKey:item['unitKey'],response:item['response']};
+    return {loginKey:item['loginKey'],participantSessionId:item['participantSessionId'],testRunId:item['testRunId'],
+     bookletKey:item['bookletKey'],unitKey:item['unitKey'],response:item['response']};
    });
   }catch(error){details.problem=problem(error);}
   finally{if(this.owns(o)&&this.details===details)this.changed();}

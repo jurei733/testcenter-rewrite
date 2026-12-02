@@ -151,11 +151,39 @@
       } @else if (details.items; as items) {
         @if (items.length) {
           <div class="result-details-scroll" role="region" aria-labelledby="workspace-result-details-title" tabindex="0">
-            <table>
-              <thead><tr><th scope="col">Login</th><th scope="col">Testheft</th><th scope="col">Aufgabe</th><th scope="col">Antwort</th></tr></thead>
-              <tbody>
+            <table role="table">
+              <thead role="rowgroup">
+                <tr role="row">
+                  <th scope="col" role="columnheader">Login</th>
+                  <th scope="col" role="columnheader">Testheft</th>
+                  <th scope="col" role="columnheader">Aufgabe</th>
+                  <th scope="col" role="columnheader">Antwort</th>
+                </tr>
+              </thead>
+              <tbody role="rowgroup">
                 @for (item of items; track $index) {
-                  <tr><td>{{item.loginKey}}</td><td>{{item.bookletKey}}</td><td>{{item.unitKey}}</td><td>{{item.response}}</td></tr>
+                  <tr role="row">
+                    <td role="cell">
+                      <span class="result-answer-mobile-label" aria-hidden="true">Login</span>
+                      <span>{{item.loginKey}}</span>
+                      <dl class="result-answer-identity">
+                        <dt>Sitzung</dt><dd>{{item.participantSessionId}}</dd>
+                        <dt>Testlauf</dt><dd>{{item.testRunId}}</dd>
+                      </dl>
+                    </td>
+                    <td role="cell">
+                      <span class="result-answer-mobile-label" aria-hidden="true">Testheft</span>
+                      <span>{{item.bookletKey}}</span>
+                    </td>
+                    <td role="cell">
+                      <span class="result-answer-mobile-label" aria-hidden="true">Aufgabe</span>
+                      <span>{{item.unitKey}}</span>
+                    </td>
+                    <td role="cell">
+                      <span class="result-answer-mobile-label" aria-hidden="true">Antwort</span>
+                      <span>{{item.response}}</span>
+                    </td>
+                  </tr>
                 }
               </tbody>
             </table>

@@ -240,16 +240,30 @@ test('combined Results never send a selection that the server would trim to a di
 });
 test('combined answer details use the inspected group and ignore a previously opened group',async()=>{
  const pending=held();
- const answer=(groupKey,response)=>({groupKey,loginKey:'participant',bookletKey:'B1',unitKey:'U1',response});
+ const answer=(groupKey,response,participantSessionId,testRunId)=>
+  ({groupKey,loginKey:'participant',bookletKey:'B1',unitKey:'U1',response,participantSessionId,testRunId});
+ const current=[answer('B','current','session-1','run-1'),answer('B','current','session-2','run-2')];
  const f=fixture(call=>call.path.includes('/responses/detailed?')?
-  call.path.endsWith('groupKey=A')?pending.promise:{items:[answer('B','current')]}:resultView([row(),row('B')],true));
+  call.path.endsWith('groupKey=A')?pending.promise:{items:current}:resultView([row(),row('B')],true));
  await f.c.connect();f.c.check(f.c.rows[0],true);
  const first=f.c.openDetails(f.c.rows[0]);
  await f.c.openDetails(f.c.rows[1]);
- pending.resolve({items:[answer('A','old')]});await first;
+ pending.resolve({items:[answer('A','old','session-old','run-old')]});await first;
  assert.equal(f.c.details.group.groupName,'B');
- assert.deepEqual(f.c.details.items,[{loginKey:'participant',bookletKey:'B1',unitKey:'U1',response:'current'}]);
+ assert.deepEqual(f.c.details.items,current.map(({groupKey,...item})=>item));
  assert.deepEqual(f.c.selectedGroups.map(row=>row.groupName),['A']);
+});
+test('combined answer details reject rows without both identifiers',async()=>{
+ const invalid=[{participantSessionId:'session'},{participantSessionId:' ',testRunId:'run'}];
+ const f=fixture(call=>call.path.includes('/responses/detailed?')?
+  {items:[{groupKey:'A',loginKey:'participant',bookletKey:'B1',unitKey:'U1',response:'current',...invalid.shift()}]}:
+  resultView([row()],true));
+ await f.c.connect();
+ for(let attempt=0;attempt<2;attempt++){
+  await f.c.openDetails(f.c.rows[0]);
+  assert.equal(f.c.details.items,null);
+  assert.match(f.c.details.problem,/Ungültige Antwortdaten/);
+ }
 });
 test('closing details while answers are pending does not reopen them',async()=>{
  const pending=held();
