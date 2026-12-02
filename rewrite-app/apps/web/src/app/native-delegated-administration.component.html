@@ -3,7 +3,7 @@
 
 @if (active(); as scope) {
   @for (owner of [scope]; track owner) {
-    <section class="directory" aria-labelledby="delegatedWorkspace" [attr.aria-busy]="busy()">
+    <section class="directory" aria-labelledby="delegatedWorkspace" [attr.aria-busy]="singleBusy()">
       <nav aria-label="Arbeitsbereich">
         <a matButton routerLink="/operator-start">Zur Übersicht</a>
         <a matButton [routerLink]="['/operator-start/accounts', owner.workspace.workspaceId, 'activity']">Aktivität und Exporte</a>
@@ -12,6 +12,8 @@
       <h2 id="delegatedWorkspace">{{ owner.workspace.label }}</h2>
       @if (message()) { <p role="status">{{ message() }}</p> }
       @if (problem()) { <p class="problem" role="alert">{{ problem() }}</p> }
+      <app-native-delegated-administration-batch [scope]="owner" [users]="users()" [roleLabels]="roleLabels"
+        [blocked]="singleBusy()" (running)="batchBusy.set($event)" (acknowledged)="acknowledgeBatch($event)" />
       <div class="columns">
         <section aria-labelledby="delegatedUsers">
           <h3 id="delegatedUsers">Konten</h3>

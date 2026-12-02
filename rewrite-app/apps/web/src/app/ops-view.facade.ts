@@ -44,6 +44,7 @@ import type { SummaryCard } from "./rewrite-app-shell.types";
 import { buildParticipantEntryUrl } from "./participant-session-links";
 import { ApplicationSettingsService } from "./application-settings.service";
 import { ApplicationAssetAdminService } from "./application-asset-admin.service";
+import { generateAdminPassword } from "./generated-admin-password";
 import { ConfirmationDialogService } from "./confirmation-dialog.service";
 import {
   parseJsonDocument,
@@ -136,19 +137,8 @@ const localDemoAccess = {
   )
 } as const;
 
-const generatedPasswordAlphabet =
-  "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 const platformRoleConfirmationErrorMessage =
   "The current administrator password is incorrect. Try again.";
-
-const generateAdminPassword = (): string => {
-  const randomBytes = new Uint8Array(20);
-  globalThis.crypto.getRandomValues(randomBytes);
-  return `A7-a${Array.from(
-    randomBytes,
-    value => generatedPasswordAlphabet[value & 63]
-  ).join("")}`;
-};
 
 @Injectable({ providedIn: "root" })
 export class OpsViewFacade {

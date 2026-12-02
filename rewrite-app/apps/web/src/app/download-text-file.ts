@@ -2,18 +2,22 @@ export function downloadTextFile(input: {
   filename: string;
   mediaType: string;
   text: string;
+  signal?: AbortSignal;
 }): void {
   const blob = new Blob([input.text], { type: input.mediaType });
   downloadBlobFile({
     filename: input.filename,
-    blob
+    blob,
+    signal: input.signal
   });
 }
 
 export function downloadBlobFile(input: {
   filename: string;
   blob: Blob;
+  signal?: AbortSignal;
 }): void {
+  if (input.signal?.aborted) return;
   const url = URL.createObjectURL(input.blob);
   const link = document.createElement("a");
   link.href = url;
@@ -21,14 +25,18 @@ export function downloadBlobFile(input: {
   link.rel = "noopener";
   link.style.display = "none";
   document.body.appendChild(link);
-  link.click();
   // Keep both the anchor and its object URL alive while the browser processes
   // the synthetic navigation. Under load Chromium can defer the blob download
   // beyond the current task, so immediate removal still cancels it.
-  setTimeout(() => {
+  const cleanup = () => {
     link.remove();
     URL.revokeObjectURL(url);
-  }, 60_000);
+    clearTimeout(timer);
+    input.signal?.removeEventListener("abort", cleanup);
+  };
+  const timer = setTimeout(cleanup, 60_000);
+  input.signal?.addEventListener("abort", cleanup, { once: true });
+  link.click();
 }
 
 export function downloadDataUrlFile(input: {

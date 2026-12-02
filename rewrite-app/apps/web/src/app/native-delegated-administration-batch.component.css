@@ -1,0 +1,44 @@
+:host {
+  display: block;
+  margin-block: 16px;
+}
+
+summary {
+  cursor: pointer;
+  margin-block-end: 8px;
+}
+
+fieldset {
+  border: 1px solid var(--mat-sys-outline-variant);
+  margin-inline: 0;
+  min-inline-size: 0;
+}
+
+.batch-selection {
+  list-style: none;
+  padding-inline-start: 0;
+  max-block-size: 18rem;
+  overflow: auto;
+}
+
+.batch-selection label {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding-block: 4px;
+}
+
+.batch-session {
+  display: grid;
+  overflow-wrap: anywhere;
+}
+
+form, .batch-field {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+}
+
+.batch-field[hidden] {
+  display: none;
+}

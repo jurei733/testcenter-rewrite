@@ -16,6 +16,7 @@ import type { AdminRole } from "@testcenter-rewrite-app/domain";
 
 import { AppShellFacade } from "./app-shell.facade";
 import { ConfirmationDialogService, type ConfirmationDialogRequest } from "./confirmation-dialog.service";
+import { NativeDelegatedAdministrationBatchComponent, type DelegatedBatchChanges } from "./native-delegated-administration-batch.component";
 import type { DelegatedWorkspaceScope } from "./native-delegated-administration-route";
 import { OriginalOverlayStylesComponent } from "./original-overlay-styles.component";
 import { OriginalWorkspaceOperatorHeaderComponent } from "./original-workspace-operator-header.component";
@@ -28,7 +29,7 @@ type AccountSelection = { item: AdminUserDirectoryItem; lifetime: AbortControlle
 
 @Component({
   selector: "app-native-delegated-administration",
-  imports: [MatButton, MatFormField, MatLabel, MatInput, RouterLink, OriginalOverlayStylesComponent,
+  imports: [MatButton, MatFormField, MatLabel, MatInput, RouterLink, NativeDelegatedAdministrationBatchComponent, OriginalOverlayStylesComponent,
     OriginalWorkspaceOperatorHeaderComponent],
   templateUrl: "./native-delegated-administration.component.html",
   styleUrls: ["./original-login-theme.scss", "./native-delegated-administration.component.css"],
@@ -52,7 +53,9 @@ export class NativeDelegatedAdministrationComponent {
   readonly users = signal<AdminUserDirectoryItem[]>([]);
   readonly selection = signal<AccountSelection | null>(null);
   readonly sessions = signal<AdminSessionDirectoryItem[]>([]);
-  readonly busy = signal(false);
+  readonly singleBusy = signal(false);
+  readonly batchBusy = signal(false);
+  readonly busy = computed(() => this.singleBusy() || this.batchBusy());
   readonly sessionsLoading = signal(false);
   readonly message = signal("");
   readonly problem = signal("");
@@ -82,7 +85,8 @@ export class NativeDelegatedAdministrationComponent {
         this.newRole.set("system_check");
         this.message.set("");
         this.problem.set("");
-        this.busy.set(false);
+        this.singleBusy.set(false);
+        this.batchBusy.set(false);
         this.refresh();
       });
     });
@@ -143,19 +147,38 @@ export class NativeDelegatedAdministrationComponent {
       scope.workspace.roles.some(allowed => allowed === role.role);
   }
 
+  private manageable(scope: AccountScope, item: AdminUserDirectoryItem): boolean {
+    return item.adminUser.adminUserId !== scope.adminUserId && item.roleAssignments.length > 0 &&
+      item.roleAssignments.every(role => this.includesRole(scope, role));
+  }
+
   private async loadUsers(scope: AccountScope): Promise<void> {
     const query = new URLSearchParams({ tenantKey: scope.workspace.tenantKey, workspaceKey: scope.workspace.workspaceKey });
     const data = await this.request<ListAdminUsersResponse>(scope, "GET", this.admin.listUsers + "?" + query);
     if (!this.owns(scope)) return;
     this.clearSelection();
-    this.users.set(data.items.filter(item => item.adminUser.adminUserId !== scope.adminUserId &&
-      item.roleAssignments.length > 0 && item.roleAssignments.every(role => this.includesRole(scope, role))));
+    this.users.set(data.items.filter(item => this.manageable(scope, item)));
+  }
+
+  acknowledgeBatch(changes: DelegatedBatchChanges): void {
+    const scope = this.active();
+    if (!scope) return;
+    const updated = new Map(changes.updated.map(item => [item.adminUser.adminUserId, item]));
+    const removed = new Set(changes.removed);
+    this.users.update(items => items.filter(item => !removed.has(item.adminUser.adminUserId))
+      .map(item => updated.get(item.adminUser.adminUserId) ?? item).filter(item => this.manageable(scope, item)));
+    const previous = this.selection();
+    if (!previous) return;
+    const next = this.users().find(item => item.adminUser.adminUserId === previous.item.adminUser.adminUserId);
+    if (!next) this.clearSelection();
+    else if (next !== previous.item) this.selectAccount(scope, next);
+    else if (changes.revoked.length) void this.loadSessions(scope, previous);
   }
 
   private async perform(task: (scope: AccountScope) => Promise<void>): Promise<void> {
     const scope = this.active();
     if (!scope || this.busy()) return;
-    this.busy.set(true);
+    this.singleBusy.set(true);
     this.message.set("");
     this.problem.set("");
     try {
@@ -163,7 +186,7 @@ export class NativeDelegatedAdministrationComponent {
     } catch (error) {
       if (this.owns(scope)) this.fail(error);
     } finally {
-      if (this.owns(scope)) this.busy.set(false);
+      if (this.owns(scope)) this.singleBusy.set(false);
     }
   }
 
@@ -248,7 +271,7 @@ export class NativeDelegatedAdministrationComponent {
 
   private reconcileAccount(scope: AccountScope, selected: AccountSelection, item: AdminUserDirectoryItem, message: string): void {
     if (!this.ownsSelection(scope, selected) || item.adminUser.adminUserId !== selected.item.adminUser.adminUserId) return;
-    if (item.roleAssignments.length && item.roleAssignments.every(role => this.includesRole(scope, role))) {
+    if (this.manageable(scope, item)) {
       this.users.update(items => items.map(candidate => candidate === selected.item ? item : candidate));
       this.selectAccount(scope, item);
     } else {
