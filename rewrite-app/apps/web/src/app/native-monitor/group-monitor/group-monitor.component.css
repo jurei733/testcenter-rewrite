@@ -150,6 +150,29 @@
   background-color: var(--mat-sys-secondary);
 }
 
+@media (max-width: 420px) {
+  .corner-menu:has(input[type="text"]) {
+    align-self: stretch;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
+  .corner-menu input[type="text"] {
+    order: 1;
+    flex: 0 0 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    margin: 0.5em 0 0;
+  }
+}
+
+@media (max-width: 360px) {
+  .drawer-button-open {
+    left: auto;
+    right: 4px;
+  }
+}
+
 .emph {
   color: #b2ff59;
   font-style: italic;
