@@ -1509,21 +1509,13 @@ export class TestControllerService {
   }
 
   private addSharedParameter(key: string, value: string): boolean {
-    let hasChanged = false;
     const existingParam = this.sharedParameters.find(p => p.key === key);
-
     if (existingParam) {
+      if (existingParam.value === value) return false;
       existingParam.value = value;
-      hasChanged = existingParam.value !== value;
     } else {
-      const newParameter: SharedParameter = {
-        key: key,
-        value: value
-      };
-      this.sharedParameters.push(newParameter);
-      hasChanged = true;
+      this.sharedParameters.push({key, value});
     }
-
-    return hasChanged;
+    return true;
   }
 }
