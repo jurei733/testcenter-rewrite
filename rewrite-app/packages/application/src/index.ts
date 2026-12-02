@@ -1,5 +1,5 @@
 import { scopedDelegatedAdminAuditEvent, type DelegatedAdminWorkspace } from "./delegated-admin-audit.js";
-import type { DelegatedAdminReadScope, DelegatedAdminWorkspaceChoice } from "@testcenter-rewrite-app/contracts";
+import type { DelegatedAdminReadScope, DelegatedAdminTenantChoice, DelegatedAdminWorkspaceChoice } from "@testcenter-rewrite-app/contracts";
 import type {OriginalWorkspaceDependencyChoice,OriginalWorkspaceDependencyChoicesResponse,ResolveOriginalWorkspaceDependencyChoiceRequest,ResolveOriginalWorkspaceDependencyChoiceResponse} from '@testcenter-rewrite-app/contracts';
 import {selectOriginalPhysicalWorkspaceFiles,readOriginalPhysicalLoginMode,readOriginalPhysicalTesttakers} from './original-workspace-content-type.js';
 export * from './original-workspace-content-type.js';
@@ -1281,11 +1281,13 @@ export type AdminAuthPort = {
   getCurrentSession(input: {
     sessionToken: string;
     includeDelegatedWorkspaces?: boolean;
+    includeDelegatedTenants?: boolean;
   }): Promise<{
     adminUser: AdminUser;
     adminSession: AdminSession;
     roleAssignments: AdminRoleAssignment[];
     delegatedWorkspaceChoices?: DelegatedAdminWorkspaceChoice[];
+    delegatedTenantChoices?: DelegatedAdminTenantChoice[];
   }>;
   changeOwnPassword(input: {
     sessionToken: string;
@@ -29976,26 +29978,41 @@ export const createFirstSliceServices = (
         };
       },
       async getCurrentSession(input) {
+        const { includeDelegatedWorkspaces, includeDelegatedTenants } = input;
         const session = await requireActiveAdminSession(repository, input.sessionToken, now(), {
           allowPasswordChangeRequired: true,
-          enforceAccessWindow: input.includeDelegatedWorkspaces
+          enforceAccessWindow: includeDelegatedWorkspaces || includeDelegatedTenants
         });
-        if (!input.includeDelegatedWorkspaces) return session;
+        if (!includeDelegatedWorkspaces && !includeDelegatedTenants) return session;
         const { adminUser, roleAssignments } = session;
         if (
           adminUser.passwordChangeRequired || !hasAdminManagementRole(roleAssignments) ||
           roleAssignments.some(assignment => assignment.role === "platform_admin")
         ) {
-          return { ...session, delegatedWorkspaceChoices: [] };
+          return {
+            ...session,
+            ...(includeDelegatedWorkspaces ? { delegatedWorkspaceChoices: [] } : {}),
+            ...(includeDelegatedTenants ? { delegatedTenantChoices: [] } : {})
+          };
         }
 
         const tenantIds = new Set(roleAssignments.filter(assignment =>
           assignment.role === "tenant_admin" ||
-          (assignment.role === "workspace_admin" && (assignment.accessMode ?? "read_write") === "read_write")
+          (includeDelegatedWorkspaces && assignment.role === "workspace_admin" &&
+            (assignment.accessMode ?? "read_write") === "read_write")
         ).map(assignment => assignment.tenantId));
         const tenants = (await repository.listTenants()).filter(tenant =>
           tenant.status === "active" && tenantIds.has(tenant.tenantId)
         );
+        const delegatedTenantChoices = includeDelegatedTenants ? tenants
+          .filter(tenant => canDelegateAdminRoleScope(roleAssignments, {
+            role: "tenant_admin", tenantId: tenant.tenantId, workspaceId: null
+          }))
+          .map(tenant => ({ tenantId: tenant.tenantId, tenantKey: tenant.tenantKey, label: tenant.displayName })) : undefined;
+        const result = delegatedTenantChoices === undefined ? session : { ...session, delegatedTenantChoices };
+        if (!includeDelegatedWorkspaces) return result;
+
+        const workspaceRoles: AdminRole[] = ["study_monitor", "group_monitor", "system_check", "workspace_admin"];
         const scoped = await Promise.all(tenants.map(async tenant => {
           const workspaces = await repository.listWorkspacesByTenantId(tenant.tenantId);
           return workspaces.filter(workspace => workspace.status === "active").flatMap(workspace => {
@@ -30010,7 +30027,7 @@ export const createFirstSliceServices = (
             }] : [];
           });
         }));
-        return { ...session, delegatedWorkspaceChoices: scoped.flat() };
+        return { ...result, delegatedWorkspaceChoices: scoped.flat() };
       },
       async listAdminSessions(input) {
         const currentSession = await requireActiveAdminSession(

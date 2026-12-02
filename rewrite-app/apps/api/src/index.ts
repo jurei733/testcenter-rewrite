@@ -5560,11 +5560,14 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
 
         const view = url.searchParams.get("view");
         const showOriginalStarter = view === "original-workspace-starter";
-        const { adminUser, adminSession, roleAssignments, delegatedWorkspaceChoices } =
+        const showDelegatedAdministration = view === delegatedAdminWorkspaceView;
+        const { adminUser, adminSession, roleAssignments, delegatedWorkspaceChoices, delegatedTenantChoices } =
           await services.adminAuth.getCurrentSession({
             sessionToken,
-            includeDelegatedWorkspaces: view === delegatedAdminWorkspaceView ||
-              showOriginalStarter && url.searchParams.get("delegatedWorkspaces") === "1"
+            includeDelegatedWorkspaces: showDelegatedAdministration ||
+              showOriginalStarter && url.searchParams.get("delegatedWorkspaces") === "1",
+            includeDelegatedTenants: (showOriginalStarter || showDelegatedAdministration || view === "original-tenant-administration") &&
+              url.searchParams.get("delegatedTenants") === "1"
           });
         const originalWorkspaceChoices = showOriginalStarter
           ? await services.originalAdminSession.workspaceChoices({token:sessionToken})
@@ -5574,7 +5577,8 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
           adminSession: toPublicAdminSession(adminSession),
           roleAssignments,
           ...(originalWorkspaceChoices === undefined ? {} : {originalWorkspaceChoices}),
-          ...(delegatedWorkspaceChoices === undefined ? {} : {delegatedWorkspaceChoices})
+          ...(delegatedWorkspaceChoices === undefined ? {} : {delegatedWorkspaceChoices}),
+          ...(delegatedTenantChoices === undefined ? {} : {delegatedTenantChoices})
         });
         return;
       }

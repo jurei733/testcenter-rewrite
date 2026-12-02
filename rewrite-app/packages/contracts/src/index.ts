@@ -1154,12 +1154,19 @@ export type DelegatedAdminWorkspaceChoice = {
   roles: AdminRole[];
 };
 
+export type DelegatedAdminTenantChoice = {
+  tenantId: string;
+  tenantKey: string;
+  label: string;
+};
+
 export type GetAdminCurrentSessionResponse = {
   adminUser: PublicAdminUser;
   adminSession: PublicAdminSession;
   roleAssignments: PublicAdminRoleAssignment[];
   originalWorkspaceChoices?: OriginalOperatorWorkspaceChoice[];
   delegatedWorkspaceChoices?: DelegatedAdminWorkspaceChoice[];
+  delegatedTenantChoices?: DelegatedAdminTenantChoice[];
 };
 
 export type AdminSignOutResponse = {

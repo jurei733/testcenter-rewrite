@@ -16,6 +16,7 @@ import { matchOriginalNumericWorkspace, resolveOriginalNumericWorkspace } from "
 import { gateAttachmentManager, gateAttachmentOverview, gateLegacyGroupMonitorBookmark, gateStudyMonitor, resolveLegacyAttachmentCapture } from "./native-monitor/native-session-route.guard";
 
 import { resolveDelegatedWorkspace } from "./native-delegated-administration-route";
+import { resolveDelegatedTenant } from "./native-tenant-administration-route";
 
 const operatorRoutes: Routes = [
   {
@@ -24,6 +25,13 @@ const operatorRoutes: Routes = [
     loadComponent: () => import("./native-delegated-activity.component")
       .then(module => module.NativeDelegatedActivityComponent),
     resolve: { delegation: resolveDelegatedWorkspace }
+  },
+  {
+    path: "operator-start/tenant-accounts/:tenantId",
+    canActivate: [requireAdministrativeOperator, requireOriginalWorkspaceSession],
+    loadComponent: () => import("./native-tenant-administration.component")
+      .then(module => module.NativeTenantAdministrationComponent),
+    resolve: { delegation: resolveDelegatedTenant }
   },
   {
     path: "operator-start/accounts/:workspaceId",

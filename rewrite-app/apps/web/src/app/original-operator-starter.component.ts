@@ -5,7 +5,7 @@ import {
 import { MatButton } from "@angular/material/button";
 import { MatMenu, MatMenuItem, MatMenuTrigger } from "@angular/material/menu";
 import { Router, RouterLink } from "@angular/router";
-import type { DelegatedAdminWorkspaceChoice, OriginalOperatorWorkspaceChoice } from "@testcenter-rewrite-app/contracts";
+import type { DelegatedAdminTenantChoice, DelegatedAdminWorkspaceChoice, OriginalOperatorWorkspaceChoice } from "@testcenter-rewrite-app/contracts";
 
 import { AppComponent } from "./app.component";
 import { ApplicationSettingsService } from "./application-settings.service";
@@ -33,6 +33,7 @@ export class OriginalOperatorStarterComponent implements AfterViewInit, OnDestro
   readonly settings = inject(ApplicationSettingsService);
   readonly choices = signal<OriginalOperatorWorkspaceChoice[]>([]);
   readonly delegationChoices = signal<DelegatedAdminWorkspaceChoice[]>([]);
+  readonly tenantDelegationChoices = signal<DelegatedAdminTenantChoice[]>([]);
   readonly loading = signal(true);
   readonly failed = signal(false);
   readonly showScrollButton = signal(false);
@@ -58,6 +59,7 @@ export class OriginalOperatorStarterComponent implements AfterViewInit, OnDestro
       if (!signedIn || !token) {
         this.identity = undefined;
         this.delegationChoices.set([]);
+        this.tenantDelegationChoices.set([]);
         if (!this.shell.app.originalOperatorSigningOut()) {
           void this.router.navigateByUrl("/ops?ui=original", { replaceUrl: true });
         }
@@ -69,6 +71,7 @@ export class OriginalOperatorStarterComponent implements AfterViewInit, OnDestro
       if (passwordChangeRequired) {
         this.choices.set([]);
         this.delegationChoices.set([]);
+        this.tenantDelegationChoices.set([]);
         this.failed.set(false);
         this.loading.set(false);
         return;
@@ -95,18 +98,21 @@ export class OriginalOperatorStarterComponent implements AfterViewInit, OnDestro
     if (!identity) return;
     this.choices.set([]);
     this.delegationChoices.set([]);
+    this.tenantDelegationChoices.set([]);
     this.loading.set(true);
     this.failed.set(false);
     try {
       const session = await this.ops.refreshAdminSession({
         publishOriginalRights: true,
         includeOriginalWorkspaceChoices: true,
-        includeDelegatedWorkspaceChoices: true
+        includeDelegatedWorkspaceChoices: true,
+        includeDelegatedTenantChoices: true
       });
       if (this.identity !== identity || this.state.ops.adminSessionToken !== identity.token ||
           this.state.adminSessionOwnerGeneration() !== identity.generation) return;
       this.choices.set(session?.originalWorkspaceChoices ?? []);
       this.delegationChoices.set(session?.delegatedWorkspaceChoices ?? []);
+      this.tenantDelegationChoices.set(session?.delegatedTenantChoices ?? []);
     } catch {
       if (this.identity === identity) this.failed.set(true);
     } finally {
