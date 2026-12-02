@@ -536,7 +536,15 @@ test('broad verification dispatches recorded long jobs first without changing co
     assert.ok(duration(historicalOrder, count) <= duration(recorded.previousMatrix, count) - 300);
   }
 });
-test('the early long tier preserves exact workloads and browser mode behind every technical/security prerequisite', () => {
+const normalizeFullUiBrowser = steps => steps
+  .filter(step => step.name !== 'Run full UI in the qualified visible browser')
+  .map(step => {
+    if (step.name !== 'Run ${{ matrix.check }}') return step;
+    const {if: fullUiGuard, ...defaultStep} = step;
+    assert.equal(fullUiGuard, "matrix.check != 'ui-full'");
+    return defaultStep;
+  });
+test('the early long tier preserves exact workloads behind every technical/security prerequisite', () => {
   const early = workflow.jobs['verify-long-ui'], later = workflow.jobs['verify-memory-sqlite'];
   const receipt = JSON.parse(read('./fixtures/ci-long-ui-timings.json'));
   assert.equal(receipt.status, 'completed'); assert.equal(receipt.conclusion, 'success');
@@ -564,7 +572,7 @@ test('the early long tier preserves exact workloads and browser mode behind ever
     assert.deepEqual(early[key], later[key], key + ' must preserve the prior execution context');
   const excluded = ['Retain failed console loading evidence','Retain failed console debug evidence',
     'Retain scoped native tab failure evidence','Retain failed controller timer diagnostics'];
-  assert.deepEqual(early.steps, later.steps.filter(step => !excluded.includes(step.name)));
+  assert.deepEqual(normalizeFullUiBrowser(early.steps), later.steps.filter(step => !excluded.includes(step.name)));
   assert.ok(early.strategy.matrix.include.every(item => item.playwright === true));
   for (const check of ['ui-participant-console','ui-console-debug','ui-participant-native-routes','ui-controller-timer'])
     assert.ok(later.strategy.matrix.include.some(item => item.check === check),
@@ -629,6 +637,7 @@ test('global early eligibility uses the complete accepted 60-row observation wit
   {check:'original-admin-login',group:'entry',command:'npm run smoke:ui:original-admin-login:built'});
  nativeProof.command='npm run smoke:ui:proof-of-work:built && npm run smoke:ui:original-session:built';
  for(const id of['verify-long-ui','verify-memory-sqlite','quick-extended'])unchanged.jobs[id].strategy.matrix.include=[];
+ unchanged.jobs['verify-long-ui'].steps=normalizeFullUiBrowser(unchanged.jobs['verify-long-ui'].steps);
  unchanged.jobs.acceptance.needs=unchanged.jobs.acceptance.needs.filter(id=>!['quick-extended-long','native-monitor-visual','native-login-visual'].includes(id));
  for(const id of ['verify-long-ui','verify-memory-sqlite']){
   const runtime=unchanged.jobs[id].steps.find(step=>step.uses==='./.github/actions/rewrite-runtime');
@@ -817,10 +826,17 @@ const nativeBrowserReplacements = new Map([
     ['UI_SMOKE_ADMIN_PROOF_OF_WORK=true node scripts/smoke-original-admin-login.mjs', 'node ./scripts/smoke-original-session.mjs']]
 ]);
 test('the full SQLite browser gate runs the native journeys on the production build', () => {
-  const row = workflow.jobs['verify-long-ui'].strategy.matrix.include.find(item => item.check === 'ui-full');
+  const job = workflow.jobs['verify-long-ui'];
+  const row = job.strategy.matrix.include.find(item => item.check === 'ui-full');
   assert.equal(row.playwright, true);
   assert.equal(row.command, 'npm run smoke:ui:built');
   assert.deepEqual(expand(row.command).split(' && '), fullNativeBrowserCoverage);
+  const defaultRun = job.steps.find(step => step.name === 'Run ${{ matrix.check }}');
+  const visibleRun = job.steps.find(step => step.name === 'Run full UI in the qualified visible browser');
+  assert.equal(defaultRun.if, "matrix.check != 'ui-full'");
+  assert.equal(visibleRun.if, "matrix.check == 'ui-full'");
+  assert.deepEqual(visibleRun.env, {...defaultRun.env, CI_BROWSER_COMMAND: '${{ matrix.command }}', UI_SMOKE_HEADFUL: 'true'});
+  assert.equal(visibleRun.run, 'xvfb-run --auto-servernum bash --noprofile --norc -e -o pipefail -c "$CI_BROWSER_COMMAND"');
 });
 for (const item of [...baseline.commands, ...baseline.additional]) test(`the complete prior ${item.check} qualification is retained`, () => {
   for (const leaf of item.leaves) {
