@@ -94,16 +94,16 @@
             <input #assetFileInput id="originalSettingsAssetFile" type="file" (change)="uploadAsset($event)" hidden />
             <div class="asset-container">
               @if (controller.assets.length) {
-                <mat-grid-list cols="5" rowHeight="280px" gutterSize="12px">
+                <div class="asset-grid">
                   @for (asset of controller.assets; track asset.applicationAssetId) {
-                    <mat-grid-tile><mat-card class="asset-card" [attr.data-asset-id]="asset.applicationAssetId">
+                    <mat-card class="asset-card" [attr.data-asset-id]="asset.applicationAssetId">
                       <mat-card-header><mat-card-title>{{ asset.originalName }}</mat-card-title></mat-card-header>
                       <img mat-card-image [src]="applicationSettings.applicationAssetUrl(asset.originalName,asset.applicationAssetId+':'+asset.updatedAt)" [alt]="asset.originalName" />
                       <mat-card-actions><button matButton type="button" [disabled]="controller.busy"
                         (click)="controller.deleteAsset(asset.applicationAssetId)">Bild entfernen</button></mat-card-actions>
-                    </mat-card></mat-grid-tile>
+                    </mat-card>
                   }
-                </mat-grid-list>
+                </div>
               } @else { <p class="empty">Keine Bilder vorhanden</p> }
             </div>
           </div>

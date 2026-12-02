@@ -95,8 +95,25 @@ export async function runOriginalApplicationSettingsSmoke(page,api,{artifacts}){
  const originalAsset=(await api('/api/v1/admin/application-assets')).items.find(asset=>asset.originalName===filename);
  const legacy=await api('/api/v1/admin/application-assets?applicationAssetId='+encodeURIComponent(originalAsset.applicationAssetId),undefined,'DELETE',409);
  assert.equal(legacy.error,'application_asset_in_use');
+ const removeImage=card.getByRole('button',{name:'Bild entfernen',exact:true});
+ for (const width of [320,390]) {
+  await page.setViewportSize({width,height:844});
+  await removeImage.scrollIntoViewIfNeeded();
+  const fits=await removeImage.evaluate(button=>{
+   const card=button.closest('mat-card');
+   const cardBounds=card.getBoundingClientRect();
+   const title=card.querySelector('mat-card-title');
+   const bounds=button.getBoundingClientRect();
+   const hit=document.elementFromPoint(bounds.left+bounds.width/2,bounds.top+bounds.height/2);
+   return bounds.height>=44 && bounds.left>=cardBounds.left && bounds.right<=cardBounds.right &&
+    title.scrollWidth<=title.clientWidth && title.getBoundingClientRect().bottom<=bounds.top &&
+    button.contains(hit);
+  });
+  assert.equal(fits,true,'The file name and its remove button must fit the image card at '+width+'px.');
+ }
  const deletion=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/v1/admin/application-assets'&&response.request().method()==='DELETE');
- await card.getByRole('button',{name:'Bild entfernen',exact:true}).click();assert.equal((await deletion).status(),200);await card.waitFor({state:'detached'});await root.waitFor();
+ await removeImage.press('Enter');assert.equal((await deletion).status(),200);await card.waitFor({state:'detached'});await root.waitFor();
+ await page.setViewportSize({width:1280,height:844});
  settings=(await api('/api/v1/system/application-settings')).applicationSettings;assert.equal(settings.assetAssignments.loginIllustration,undefined);assert.equal(settings.globalWarningText,'Owned future warning');
  await root.locator('#originalSettingsAssetFile').setInputFiles({name:filename,mimeType:'image/png',buffer:bytes});await card.waitFor();await root.waitFor();
  const reuploaded=(await api('/api/v1/admin/application-assets')).items.find(asset=>asset.originalName===filename);assert.notEqual(reuploaded.applicationAssetId,originalAsset.applicationAssetId);
