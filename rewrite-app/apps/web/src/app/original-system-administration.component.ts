@@ -112,7 +112,7 @@ export class OriginalSystemAdministrationComponent implements OnChanges, OnDestr
     if (notice==="Arbeitsbereich hinzugefügt" || notice==="Arbeitsbereich geändert" || notice==="Arbeitsbereich gelöscht" ||
       (notice==="Zugriffsrechte geändert" && this.section==="workspaces")) {
       this.snackBar.open(notice==="Arbeitsbereich gelöscht"?"Arbeitsbereich(e) gelöscht":notice,
-        "",{duration:notice==="Arbeitsbereich gelöscht"?3000:1000});
+        "",{duration:notice==="Arbeitsbereich gelöscht"?3000:1000,panelClass:"original-workspace-report-snackbar"});
     } else if (notice!=="Administrator:in hinzugefügt") {
       this.toasts.show(notice==="Superadmin-Status geändert"?"Status geändert":notice);
     }
