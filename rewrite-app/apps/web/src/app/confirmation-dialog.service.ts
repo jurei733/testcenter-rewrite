@@ -13,6 +13,7 @@ export type OriginalPasswordDialogCopy = {
   title: string;
   message: string;
   confirmLabel: string;
+  wrapMessage?: boolean;
 };
 
 export type ConfirmationDialogRequest = {

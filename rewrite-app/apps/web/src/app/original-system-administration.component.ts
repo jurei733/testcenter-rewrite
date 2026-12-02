@@ -224,7 +224,7 @@ export class OriginalSystemAdministrationComponent implements OnChanges, OnDestr
       :`Soll der Superadmin-Status von "${user!.name}" geändert werden?`;
     const pending=this.confirmation.confirm({title,message,confirmLabel,cancelLabel:"Abbrechen",
       originalPasswordDialog:{title:kind==="superadmin"?`Superadmin-Status ${this.directory.isSuperadmin(user!)?'entziehen':'setzen'}`:title,
-        message:kind==="superadmin"?"":message,confirmLabel},passwordSubmit:async password=>{
+        message:kind==="superadmin"?"":message,confirmLabel,wrapMessage:kind==="delete-workspace"},passwordSubmit:async password=>{
         if(this.destroyed || this.connectedToken!==token || this.sessionToken.trim()!==token)return "The administrator session changed. Cancel and review the operation again.";
         const result=kind==="delete-workspace"?await this.directory.deleteWorkspace(workspace!.id,password)
           :kind==="delete-user"?await this.directory.deleteUser(user!.id,password)

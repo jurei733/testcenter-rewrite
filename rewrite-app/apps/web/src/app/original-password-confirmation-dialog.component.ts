@@ -19,7 +19,7 @@ import { PasswordConfirmationDialogComponent } from "./password-confirmation-dia
         [formGroup]="form" (ngSubmit)="submit()" (keydown)="handleKeydown($event)" [attr.aria-busy]="busy()">
         <h1 mat-dialog-title id="globalConfirmationTitle">{{ copy.title }}</h1>
         <mat-dialog-content id="globalConfirmationMessage">
-          @if (copy.message) { <p>{{ copy.message }}</p> }
+          @if (copy.message) { <p [class.wrap-message]="copy.wrapMessage">{{ copy.message }}</p> }
           <div><p>Bitte geben Sie zur Sicherheit Ihr eigenes Kennwort noch einmal ein.</p></div>
           <p>
             <mat-form-field>
@@ -50,6 +50,7 @@ import { PasswordConfirmationDialogComponent } from "./password-confirmation-dia
   `,
   styles: `
     :host { display: block; min-width: 0; }
+    .wrap-message { overflow-wrap: anywhere; }
     .alert { margin-bottom: 2px; }
     .vertical-align-middle { display: inline-flex; vertical-align: middle; align-items: center; }
     .alert-error { color: #821324; }
