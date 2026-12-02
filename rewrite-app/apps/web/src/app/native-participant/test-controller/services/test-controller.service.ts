@@ -316,18 +316,19 @@ export class TestControllerService {
     this.subscriptions.testStateBuffer = this.owned(() => this.testStateBuffer$
       .pipe(
         bufferWhen(closingSignal.factory),
-        map(TestStateUtil.sort),
+        map(buffer => ({patches:TestStateUtil.sort(buffer), periodicTimerCheckpoint:buffer.length > 0 &&
+          buffer.every(patch => patch.periodicTimerCheckpoint === true)})),
         withLatestFrom(closingSignal.closingId$)
       )
-      .subscribe(([buffer, closingId]) => {
+      .subscribe(([{patches, periodicTimerCheckpoint}, closingId]) => {
         this.reportBufferEvent({ type: 'testState', event: 'closed', id: closingId });
         if (!this.testMode.saveResponses) {
           this.reportBufferEvent({ type: 'testState', event: 'saved', id: closingId });
         } else {
           this.owned(() => forkJoin(
-            buffer
+            patches
               .filter(patch => !!patch.testId)
-              .map(patch => this.bs.patchTestState(patch))
+              .map(patch => this.bs.patchTestState(patch, periodicTimerCheckpoint))
           ).subscribe({
             complete: () => { this.reportBufferEvent({ type: 'testState', event: 'saved', id: closingId }); }
           }));
@@ -335,7 +336,7 @@ export class TestControllerService {
       }));
   }
 
-  addToTestStateBuffer(key: TestStateKey, content: string): void {
+  addToTestStateBuffer(key: TestStateKey, content: string, periodicTimerCheckpoint = false): void {
     if (this.testState[key] === content) return;
     const state=[{ key, content, timeStamp: Date.now() }];
     if(this.testMode.saveResponses)this.nativeHttp.captureTestState(state);
@@ -343,7 +344,8 @@ export class TestControllerService {
     this.testStateBuffer$.next(<TestStateUpdate>{
       testId: this.testId,
       unitAlias: '',
-      state
+      state,
+      periodicTimerCheckpoint: periodicTimerCheckpoint && key === 'TESTLETS_TIMELEFT'
     });
   }
 

@@ -135,7 +135,7 @@ export interface StateUpdate<StateType extends string> {
   unitAlias: string;
 }
 
-export type TestStateUpdate = StateUpdate<TestStateKey>;
+export type TestStateUpdate = StateUpdate<TestStateKey> & {periodicTimerCheckpoint?: boolean};
 export type UnitStateUpdate = StateUpdate<UnitStateKey>;
 
 export enum MaxTimerEvent {

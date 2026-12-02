@@ -260,6 +260,24 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-monitor-finish-all', 
       const gate = Promise.withResolvers();
       const received = Promise.withResolvers();
       void received.promise.catch(() => {});
+      const statePath = '/test/' + hidden.id + '/state';
+      const checkpointArrived = Promise.withResolvers();
+      const releaseCheckpoint = Promise.withResolvers();
+      const releaseTerminate = Promise.withResolvers();
+      const isPeriodicCheckpoint = request => {
+        if (request.method() !== 'PATCH' || new URL(request.url()).pathname !== statePath) return false;
+        const updates = request.postDataJSON();
+        return updates.length > 0 && updates.every(update => update.key === 'TESTLETS_TIMELEFT');
+      };
+      let heldCheckpoint;
+      const checkpointHandler = async route => {
+        if (!heldCheckpoint && isPeriodicCheckpoint(route.request())) {
+          heldCheckpoint = route.request();
+          checkpointArrived.resolve(heldCheckpoint);
+          await releaseCheckpoint.promise;
+        }
+        await route.continue();
+      };
       let gateReleased = false;
       const handler = async route => {
         try {
@@ -274,6 +292,17 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-monitor-finish-all', 
         }
       };
       try {
+        stage = 'hold an actual timer checkpoint from the active filtered participant';
+        await hidden.tab.route(base + statePath, checkpointHandler);
+        const checkpoint = await raceWithSmokeDeadline(checkpointArrived.promise, 20_000, () => {
+          throw Error('The active participant did not emit a periodic timer checkpoint');
+        });
+        const checkpointReply = hidden.tab.waitForResponse(reply => reply.request() === checkpoint);
+        void checkpointReply.catch(() => {});
+        await monitor.route(base + commandPath, async route => {
+          if (route.request().method() === 'PUT') await releaseTerminate.promise;
+          await route.continue();
+        });
         await finish.click();
         await confirm.waitFor();
         await monitor.route(pattern, handler);
@@ -296,12 +325,21 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-monitor-finish-all', 
         gateReleased = true;
         gate.resolve();
 
-        stage = 'lock then terminate and acknowledge exact started recipients';
+        stage = 'lock, discard a stale timer checkpoint, then terminate the exact connected recipients';
         const locked = await lock;
         assert.equal(locked.status(), 200);
         assert.equal(await locked.request().headerValue('authtoken'), operator.token);
         const expectedLock = ids([visible.id, hidden.id, fixture.offline]);
         assert.deepEqual(ids(locked.request().postDataJSON().testIds), expectedLock);
+        releaseCheckpoint.resolve();
+        const timerState = await checkpointReply;
+        assert.equal(timerState.status(), 200);
+        const checkpointResult = JSON.parse((await timerState.headerValue('x-native-state-result')) ?? 'null');
+        assert.equal(checkpointResult?.currentSuperseded ?? checkpointResult?.superseded, true);
+        const commandsBeforeRelease = persisted(sqliteFile).commands;
+        assert.deepEqual(commandsBeforeRelease, []);
+        report.periodicCheckpoint = {testId: hidden.id, superseded: true, commandsBeforeRelease: commandsBeforeRelease.length};
+        releaseTerminate.resolve();
         const dispatched = await terminate;
         assert.equal(dispatched.status(), 201);
         assert.equal(await dispatched.request().headerValue('authtoken'), operator.token);
@@ -326,6 +364,9 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-monitor-finish-all', 
       } finally {
         gateReleased = true;
         gate.resolve();
+        releaseCheckpoint.resolve();
+        releaseTerminate.resolve();
+        await hidden.tab.unroute(base + statePath, checkpointHandler);
         await monitor.unrouteAll({behavior: 'ignoreErrors'});
       }
 
@@ -339,6 +380,7 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-monitor-finish-all', 
         const card = actor.tab.locator('[data-cy="booklet-' + owned.booklet + '"]').getByRole('button');
         await card.getByText('Fertig', {exact: true}).waitFor();
         assert.equal(await card.isDisabled(), true);
+        assert.equal(await actor.tab.getByText('Testzustand geändert', {exact: true}).count(), 0);
         assert.equal(await actor.tab.locator('iframe.unitHost').count(), 0);
         await read('/test/' + actor.id, actor.token, 423);
       }

@@ -115,13 +115,13 @@ export class NativeHttpClient {
    for(const row of state)if(row&&typeof row==='object'&&'key'in row&&row.key==='CURRENT_UNIT_ID'&&'content'in row&&typeof row.content==='string'){this.preferredUnitAlias=row.content;this.background?.preferUnit(this.runTestId,row.content);}
   }catch(error){throw this.ownError(error);}
  }
- testWrite<T>(kind:'state'|'log',testId:string,body:unknown[]):Observable<T>{
+ testWrite<T>(kind:'state'|'log',testId:string,body:unknown[],periodicTimerCheckpoint=false):Observable<T>{
   if(testId!==this.runTestId||!this.isCurrent)return new Observable(subscriber=>subscriber.error(this.ownError(Error('Native request outside its authenticated scope.'))));
   if(!this.testJournal)return this.request(kind==='state'?'PATCH':'PUT',`/test/${testId}/${kind}`,body);
-  try{const journal=this.testJournal;return this.sendTestDelivery(journal,journal.freeze(kind,body));}
+  try{const journal=this.testJournal;return this.sendTestDelivery(journal,journal.freeze(kind,body),periodicTimerCheckpoint);}
   catch(error){return new Observable(subscriber=>subscriber.error(this.ownError(error)));}
  }
- private sendTestDelivery<T>(journal:NativeTestJournal,entry:NativeTestDelivery,recovering=false):Observable<T>{
+ private sendTestDelivery<T>(journal:NativeTestJournal,entry:NativeTestDelivery,ignoreSupersededState=false):Observable<T>{
   return this.request(entry.kind==='state'?'PATCH':'PUT',`/test/${this.runTestId}/${entry.kind}`,undefined,
    {nativePayload:entry.payload,nativeDeliveryId:entry.id,nativeStateBase:entry.base,nativeAccepted:(headers:Headers)=>{
     let superseded=false;
@@ -132,7 +132,9 @@ export class NativeHttpClient {
      superseded=result.currentSuperseded??result.superseded;
     }
     journal.acknowledge(entry);
-    if(superseded&&!recovering)throw new NativeStateSupersededError();
+    // A standalone periodic checkpoint may cross a monitor lock. The server
+    // rejects the stale bytes, then the current page can receive Terminate.
+    if(superseded&&!ignoreSupersededState)throw new NativeStateSupersededError();
    }});
  }
  private async recoverUnitJournal():Promise<void>{
