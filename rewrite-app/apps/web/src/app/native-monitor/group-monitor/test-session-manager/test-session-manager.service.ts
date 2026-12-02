@@ -27,7 +27,7 @@ import { BookletUtil } from '../booklet/booklet.util';
 import { GROUP_MONITOR_CONFIG } from '../group-monitor.config';
 import type { TestSessionByDataTestId } from './test-session-manager.interfaces';
 
-type GotoDestination = {testId: string; alias: string; reopenLimit: number | null; restoresAuthoredTime: boolean};
+type GotoDestination = {testId: string; alias: string; timed: boolean; reopenLimit: number | null; restoresAuthoredTime: boolean};
 
 export class GotoTimeLimitChangedError extends Error {
   constructor(readonly maxMinutes: number) {
@@ -331,6 +331,32 @@ export class TestSessionManager {
     return TestSessionManager.reopenLimit(TestSessionManager.gotoDestinations(targets, selection));
   }
 
+  refreshTimedGotoTargets(selection: Selected, targets: TestSession[]): Observable<TestSession[]> {
+    if (!TestSessionManager.gotoDestinations(targets, selection).some(destination => destination.timed)) return of(targets);
+    const group = this.groupName;
+    const revision = this.connectionRevision;
+    const scope = this.bs.accessSignal;
+    const current = () => !!group && group === this.groupName && revision === this.connectionRevision &&
+      scope === this.bs.accessSignal && !scope.aborted;
+    return defer(() => current() ? this.bs.getSessionsMonitor(group).pipe(
+      take(1),
+      filter(current),
+      map(rows => {
+        const fresh = new Map(rows.map(row => [row.testId, row]));
+        return targets.map(target => {
+          const row = fresh.get(target.data.testId);
+          if (!row || row.personId !== target.data.personId || row.groupName !== target.data.groupName ||
+            row.bookletName !== target.data.bookletName) {
+            throw new Error('Die ausgewählten Tests sind nicht mehr verfügbar.');
+          }
+          return TestSessionUtil.analyzeTestSession(row, target.booklet);
+        });
+      }),
+      takeUntil(this.disconnected$),
+      takeUntil(fromEvent(scope, 'abort'))
+    ) : EMPTY);
+  }
+
   hasGotoInheritedReopens(selection: Selected, targets: TestSession[]): boolean {
     return TestSessionManager.gotoDestinations(targets, selection)
       .some(destination => destination.restoresAuthoredTime);
@@ -593,7 +619,7 @@ export class TestSessionManager {
       const restoresAuthoredTime = effectiveTimer !== destination.parent &&
         typeof effectiveRemaining === 'number' && effectiveRemaining <= 0;
       destinations.push({
-        testId: session.data.testId, alias: destination.unit.alias, reopenLimit, restoresAuthoredTime
+        testId: session.data.testId, alias: destination.unit.alias, timed: effectiveTimer !== null, reopenLimit, restoresAuthoredTime
       });
     }
     return destinations;

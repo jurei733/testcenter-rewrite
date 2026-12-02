@@ -24,7 +24,7 @@ import {
 import { MatDialog, type MatDialogRef } from '@angular/material/dialog';
 import { MatSlideToggleChange } from '@angular/material/slide-toggle';
 import { MatCheckboxChange } from '@angular/material/checkbox';
-import { catchError, delay, distinctUntilChanged, filter, finalize, map, switchMap, take, takeUntil, tap } from 'rxjs/operators';
+import { catchError, delay, distinctUntilChanged, filter, finalize, map, skip, startWith, switchMap, take, takeUntil, tap } from 'rxjs/operators';
 import type { KeyValue } from '@angular/common';
 import {
   CustomtextService, type ConnectionStatus,
@@ -104,6 +104,7 @@ export class GroupMonitorComponent implements OnInit, OnDestroy {
   get isClosing(): boolean { return this.closingState(); }
   set isClosing(value: boolean) { this.closingState.set(value); }
   private finishPending = false;
+  private gotoPending = false;
   checkedSessionCount = 0;
 
   quickFilter: string = '';
@@ -331,6 +332,7 @@ export class GroupMonitorComponent implements OnInit, OnDestroy {
   }
 
   testCommandGoto(): void {
+    if (this.gotoPending) return;
     if (!this.currentlySelected?.element?.blockId) {
       this.appendMessage({
         level: 'warning',
@@ -342,42 +344,51 @@ export class GroupMonitorComponent implements OnInit, OnDestroy {
 
     const selection = this.currentlySelected;
     const targets = this.tsm.checked;
-    const ids = targets.map(session => session.data.testId);
+    const identities = (sessions: TestSession[]) => JSON.stringify(sessions.map(({data}) =>
+      [data.testId, data.personId, data.groupName, data.bookletName]));
+    const selected = identities(targets);
     const scope = this.bs.accessSignal;
     if (scope.aborted) return;
     const current = () => this.currentlySelected === selection && scope === this.bs.accessSignal && !scope.aborted &&
-      JSON.stringify(this.tsm.checked.map(session => session.data.testId)) === JSON.stringify(ids);
-    const reopenLimit = this.tsm.getGotoReopenLimit(selection, targets);
-    this.subscriptions.push((reopenLimit !== null ?
-      this.observeDialog(this.dialog.open(
-        TimeRestrictionDialogComponent, {
+      identities(this.tsm.checked) === selected;
+    this.gotoPending = true;
+    this.subscriptions.push(this.tsm.refreshTimedGotoTargets(selection, targets).pipe(
+      filter(current),
+      switchMap(freshTargets => {
+        const reopenLimit = this.tsm.getGotoReopenLimit(selection, freshTargets);
+        if (reopenLimit === null) return this.tsm.testCommandGoto(selection, undefined, freshTargets);
+
+        const inheritedNotice = (rows: TestSession[]) => current() && this.tsm.hasGotoInheritedReopens(selection, rows)
+          ? this.cts.getCustomText('gm_control_goto_inherited_timer_notice') : null;
+        const dialog = this.dialog.open(TimeRestrictionDialogComponent, {
           width: 'auto',
           panelClass: 'original-native-monitor-time-dialog',
           data: <TimeRestrictionDialogData>{
-            title:
-                this.cts.getCustomText('gm_control_goto_unlock_blocks_confirm_headline'),
-            content:
-                this.cts.getCustomText('gm_control_goto_unlock_blocks_confirm_text'),
+            title: this.cts.getCustomText('gm_control_goto_unlock_blocks_confirm_headline'),
+            content: this.cts.getCustomText('gm_control_goto_unlock_blocks_confirm_text'),
             confirmbuttonlabel: 'OK',
             showcancel: true,
             remainingTime: reopenLimit,
             inheritedTimerNotice$: this.tsm.sessions$.pipe(
-              map(() => current() && this.tsm.hasGotoInheritedReopens(selection, this.tsm.checked) ?
-                this.cts.getCustomText('gm_control_goto_inherited_timer_notice') : null),
+              skip(1),
+              map(() => inheritedNotice(this.tsm.checked)),
+              startWith(inheritedNotice(freshTargets)),
               distinctUntilChanged()
             )
           }
-        }
-      )) :
-      of(true)
-    ).pipe(
-      take(1),
-      filter((confirmed?: number | boolean) => !!confirmed && current()),
-      switchMap(confirmed => this.tsm.testCommandGoto(
-        selection, typeof confirmed === 'number' ? confirmed : undefined, this.tsm.checked
-      )),
+        });
+        return this.observeDialog(dialog).pipe(
+          take(1),
+          filter((minutes): minutes is number => typeof minutes === 'number' && minutes > 0 && current()),
+          switchMap(minutes => this.tsm.refreshTimedGotoTargets(selection, this.tsm.checked).pipe(
+            filter(current),
+            switchMap(confirmedTargets => this.tsm.testCommandGoto(selection, minutes, confirmedTargets))
+          ))
+        );
+      }),
       takeUntil(this.routeChanged$),
-      takeUntil(fromEvent(scope, 'abort'))
+      takeUntil(fromEvent(scope, 'abort')),
+      finalize(() => { this.gotoPending = false; })
     ).subscribe({
       next: () => { if (current()) this.selectNextBlock(); },
       error: (error: unknown) => {

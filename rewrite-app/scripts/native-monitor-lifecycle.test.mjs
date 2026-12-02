@@ -72,7 +72,7 @@ function componentFixture(enableAutoCheckAll=true){
  const params=new rx.Subject(),profiles=new Map(),connected=[],filtersAtConnect=[],navigated=[],confirmations=new rx.Subject(),gotoDialog=new rx.Subject(),gotos=[];let finishes=0,dialogRenders=0,gotoCloses=0,finishCloses=0,gotoData;
  const controller=new AbortController();const backend={accessSignal:controller.signal,connectionStatus$:new rx.BehaviorSubject('initial'),getProfile(id){const stream=new rx.Subject();profiles.set(id,stream);return stream;}};
  const empty=()=>({allChecked:false,numberOfSessions:0,differentBooklets:0,differentBookletSpecies:0,pausedSessions:0,lockedSessions:0,bookletStateLabels:{}});
- const tsm={checked:[],getGotoReopenLimit:()=>10,testCommandGoto(selection,time,targets){gotos.push({selection,time,targets});return rx.of(true);},sessions$:new rx.BehaviorSubject([]),sessionsStats$:new rx.BehaviorSubject(empty()),checkedStats$:new rx.BehaviorSubject(empty()),commandResponses$:new rx.Subject(),checkingOptions:{enableAutoCheckAll},filterOptions:{},connect(group){connected.push(group);filtersAtConnect.push(Object.keys(this.filterOptions).filter(key=>this.filterOptions[key].selected));},disconnect(){},resetFilters(){this.filterOptions={quick:{selected:false,filter:{value:''}}};},refreshFilters(){},commandFinishEverything(){finishes++;return rx.of({commandType:'terminate',testIds:['1']});}};
+ const tsm={checked:[],refreshTimedGotoTargets:(_selection,targets)=>rx.of(targets),getGotoReopenLimit:()=>10,hasGotoInheritedReopens:()=>false,testCommandGoto(selection,time,targets){gotos.push({selection,time,targets});return rx.of(true);},sessions$:new rx.BehaviorSubject([]),sessionsStats$:new rx.BehaviorSubject(empty()),checkedStats$:new rx.BehaviorSubject(empty()),commandResponses$:new rx.Subject(),checkingOptions:{enableAutoCheckAll},filterOptions:{},connect(group){connected.push(group);filtersAtConnect.push(Object.keys(this.filterOptions).filter(key=>this.filterOptions[key].selected));},disconnect(){},resetFilters(){this.filterOptions={quick:{selected:false,filter:{value:''}}};},refreshFilters(){},commandFinishEverything(){finishes++;return rx.of({commandType:'terminate',testIds:['1']});}};
  const filterDialog=new rx.Subject(),filterOpen=[];let filterCloses=0;const filterOverlay={open:(component,config)=>{filterOpen.push(config);return {afterClosed:()=>filterDialog,close:()=>{filterCloses++;}};}};
  const cts={getCustomText:()=>null};bindings.set(shared.CustomtextService,cts);
  bindings.set(token('MatDialog'),{open:()=>({afterClosed:()=>confirmations,close:()=>{finishCloses++;}})});const messages=new MessageService();
@@ -374,6 +374,35 @@ test('Goto retains the confirmed numeric identities and uses their latest adapti
  assert.equal(f.gotos.length,1);assert.equal(f.gotos[0].targets,f.tsm.checked);assert.equal(f.gotos[0].selection,selection);
  assert.equal(f.gotos[0].time,7);assert.equal(f.gotos[0].targets[0].data.testId,'9007199254740993');f.component.ngOnDestroy();
 });
+test('Goto waits for fresh timed targets, suppresses duplicate clicks and sends nothing on a failed or superseded read',()=>{
+ for(const outcome of ['error','retired-selection','ready']){
+  const f=componentFixture(),pending=new rx.Subject();
+  f.params.next({'group-name':'A'});
+  const {row}=selectGoto(f);
+  let requests=0;
+  f.tsm.refreshTimedGotoTargets=()=>++requests===1?pending:rx.of(f.tsm.checked);
+  f.component.testCommandGoto();f.component.testCommandGoto();
+  assert.equal(requests,1);
+  assert.equal(f.gotoData,undefined);
+  if(outcome==='error') pending.error(new Error('Snapshot not available'));
+  else {
+   if(outcome==='retired-selection')f.tsm.checked=[{...row,data:{...row.data,personId:'another-person'}}];
+   pending.next([row]);
+   pending.complete();
+  }
+  if(outcome==='ready'){
+   assert.equal(f.gotoData.remainingTime,10);
+   assert.deepEqual(f.gotos,[]);
+   f.gotoDialog.next(1);
+   assert.equal(requests,2);
+   assert.equal(f.gotos[0].time,1);
+  }else{
+   assert.equal(f.gotoData,undefined);
+   assert.deepEqual(f.gotos,[]);
+  }
+  f.component.ngOnDestroy();
+ }
+});
 test('Goto inherited expiry compiles and follows the owned selection with German and English copy',()=>{
  const template='../apps/web/src/app/native-monitor/group-monitor/time-restriction-dialog/time-restriction-dialog.component.html';
  const parsed=parseTemplate(readFileSync(new URL(template,import.meta.url),'utf8'),template);
@@ -507,6 +536,26 @@ test('the actual Goto producer uses captured targets and cannot start after its 
  const a=row('9007199254740993'),b=row('9007199254740994'),selection={element:block};
  f.manager._checked={other:b};f.manager.testCommandGoto(selection,7,[a]).subscribe();assert.deepEqual(f.writes[0],{type:'goto',args:['id','owned-target','| closed timeblock reopened - new remaining time 7'],ids:['9007199254740993']});
  f.writes.length=0;const pending=f.manager.testCommandGoto(selection,7,[a]);f.manager.connect('B');pending.subscribe();assert.deepEqual(f.writes,[]);f.manager.disconnect();
+});
+test('timed Goto refreshes only the current checked identities and sees an expired nested clock',async()=>{
+ const f=managerFixture();f.manager.connect('A');
+ const inner={id:'INNER',restrictions:{timeMax:{minutes:2}},children:[{id:'UNIT',alias:'owned-target',label:'Owned'}]};
+ const outer={id:'OUTER',blockId:'2',restrictions:{},children:[inner]};
+ const selection={element:outer};
+ const data={testId:'9007199254740993',personId:'owner',groupName:'A',bookletName:'BOOK',timestamp:1,testState:{CONTROLLER:'RUNNING'}};
+ const target={data,booklet:{units:{restrictions:{},children:[outer]}},timeLeft:{INNER:0.1}};
+ const other={...data,testId:'9007199254740994',personId:'another-owner'};
+ const response={...data,testState:{CONTROLLER:'RUNNING',TESTLETS_TIMELEFT:'{"INNER":0}'}};
+ let group;
+ f.backend.getSessionsMonitor=value=>{group=value;return rx.of([other,response]);};
+ const fresh=await rx.firstValueFrom(f.manager.refreshTimedGotoTargets(selection,[target]));
+ assert.equal(group,'A');
+ assert.deepEqual(fresh.map(row=>row.data.testId),[data.testId]);
+ assert.equal(f.manager.getGotoReopenLimit(selection,fresh),2);
+ assert.deepEqual(f.writes,[]);
+ f.backend.getSessionsMonitor=()=>rx.of([{...response,personId:'changed-owner'}]);
+ await assert.rejects(rx.firstValueFrom(f.manager.refreshTimedGotoTargets(selection,[target])));
+ f.manager.disconnect();
 });
 test('Goto reports the actual destinations and does not dispatch a hidden adaptive block',()=>{
  const f=managerFixture(),responses=[];f.manager.connect('A');f.manager.commandResponses$.subscribe(value=>responses.push(value));
