@@ -237,6 +237,7 @@ try {
   assert.equal(response.status(), 200);
   assert.equal((await response.request().allHeaders()).authtoken, actorAccess.token);
   assert.notEqual(await page.evaluate(() => performance.timeOrigin), beforeReload);
+  await page.waitForURL(url => url.pathname === receipt.path);
   assert.equal(new URL(page.url()).pathname, receipt.path);
   const reentered = await response.json();
   assert.equal(reentered.dataParts.variables, saved.dataParts.variables);
