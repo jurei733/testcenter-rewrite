@@ -9,7 +9,7 @@ import {chromium} from 'playwright';
 import {originalBrowserSource,verifyOriginalBuild} from './original-browser-reference.mjs';
 import {raceWithSmokeDeadline} from './smoke-deadline.mjs';
 import {captureStableViewport} from './stable-viewport-capture.mjs';
-import {measureStarterHorizontalLayout, prepareMixedStarterReference, qualifyStarterViewport, settlePairedStarterScroll,
+import {compareStarterViewport, measureStarterHorizontalLayout, prepareMixedStarterReference, settlePairedStarterScroll,
   starterReferenceBooklet, uploadStarterReferenceBooklets} from './native-starter-reference-fixture.mjs';
 import {compareScreenshots} from './exact-rgba-comparison.mjs';
 
@@ -157,9 +157,8 @@ try {
           diagnostics.push({key,phase,kind,readiness:{sentinelIntersecting,reviewHovered},geometry:result.geometry,paint:result.paintDiagnostics});
           if(kind==='source')captures[phase]={bytes:result.bytes,layout:await measureStarterHorizontalLayout(starter)};
           else if(kind==='rewrite'){
-            const comparison=await compareScreenshots(page,captures[phase].bytes,result.bytes);
-            const qualification=qualifyStarterViewport(comparison,captures[phase].layout,await measureStarterHorizontalLayout(starter));
-            comparisons[key+'-'+phase]={...comparison,qualification};
+            comparisons[key+'-'+phase]=await compareStarterViewport(page,captures[phase].bytes,result.bytes,
+              captures[phase].layout,await measureStarterHorizontalLayout(starter));
           }else referenceReproducibility[key+'-'+phase]=await compareScreenshots(page,captures[phase].bytes,result.bytes);
           if(kind==='rewrite'&&state==='fresh'&&screen==='desktop') {
             for(const[fault,selector,css]of[
