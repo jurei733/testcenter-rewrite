@@ -7,7 +7,7 @@ import {MatDrawerContainer,MatDrawer,MatDrawerContent} from '@angular/material/s
 import {MatSlideToggle} from '@angular/material/slide-toggle';
 import {MatCheckbox} from '@angular/material/checkbox';
 import {MatSort,MatSortHeader} from '@angular/material/sort';
-import {MatTooltip} from '@angular/material/tooltip';
+import {MAT_TOOLTIP_DEFAULT_OPTIONS, MatTooltip} from '@angular/material/tooltip';
 import {MatCard,MatCardContent} from '@angular/material/card';
 import {CdkTrapFocus} from '@angular/cdk/a11y';
 import {CustomtextPipe,AlertComponent} from '../shared/shared.module';
@@ -62,6 +62,13 @@ import { MessageService } from '../shared/services/message.service';
     './group-monitor.component.css'
   ],
   standalone: true,
+  viewProviders: [{
+    provide: MAT_TOOLTIP_DEFAULT_OPTIONS,
+    useFactory: () => ({
+      ...inject(MAT_TOOLTIP_DEFAULT_OPTIONS, {skipSelf: true}),
+      tooltipClass: 'gm-tooltip'
+    })
+  }],
   imports: [FormsModule, MatIcon, MatButton, MatIconButton, MatMenu, MatMenuItem, MatMenuTrigger, MatDrawerContainer, MatDrawer, MatDrawerContent, MatSlideToggle, MatCheckbox, MatSort, MatSortHeader, MatTooltip, MatCard, MatCardContent, CdkTrapFocus, AlertComponent, TestSessionComponent]
 })
 export class GroupMonitorComponent implements OnInit, OnDestroy {
