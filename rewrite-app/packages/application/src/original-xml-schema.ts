@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { readFile, mkdir, writeFile, rename, unlink, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { ParseOption, XmlDocument, XsdValidator } from "libxml2-wasm";
+import { ParseOption, XmlDocument, XmlValidateError, XsdValidator } from "libxml2-wasm";
 
 export type OriginalXmlRoot = "Booklet" | "Unit" | "Testtakers" | "SysCheck";
 export type XmlSchemaProfile = "original-19" | "legacy-compatibility";
@@ -120,13 +120,18 @@ export const prepareOriginalXmlSchemaValidator = async (
       const options = { option: ParseOption.XML_PARSE_NONET | ParseOption.XML_PARSE_NO_XXE, encoding: "utf-8" };
       schemaDocument = XmlDocument.fromBuffer(cached.get(`${root}/${inspected.schema.version}`)!, options);
       validator = XsdValidator.fromDoc(schemaDocument);
-      document = XmlDocument.fromString(source, options);
+      document = XmlDocument.fromString(source, { ...options, option: options.option | ParseOption.XML_PARSE_BIG_LINES });
       validator.validate(document);
       return null;
-    } catch {
-      // Native diagnostics can contain roster passwords / authored responses.
-      // Never return raw parser text, document lines, cache paths or exceptions.
-      return problem("testcenter_xml_xsd_invalid", `Original Testcenter ${root} does not conform to its pinned ${inspected.schema.version} XSD.`);
+    } catch (error) {
+      // Only report a numeric location from validation of the uploaded document.
+      // Native diagnostic text and paths can contain roster secrets or authored responses.
+      const line = document && error instanceof XmlValidateError
+        ? error.details.find(({ level, line }) =>
+            level >= 2 && Number.isSafeInteger(line) && line > 0 && line <= source.length)?.line
+        : undefined;
+      const location = line === undefined ? "" : ` (line ${line})`;
+      return problem("testcenter_xml_xsd_invalid", `Original Testcenter ${root} does not conform to its pinned ${inspected.schema.version} XSD${location}.`);
     } finally {
       document?.dispose(); validator?.dispose(); schemaDocument?.dispose();
     }
