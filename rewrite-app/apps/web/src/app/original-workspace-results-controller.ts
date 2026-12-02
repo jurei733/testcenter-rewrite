@@ -12,7 +12,7 @@ export type OriginalTestRow=OriginalAdminTestSession&{checked:boolean};
 type Owner=OriginalResultsScope&{epoch:number;abort:AbortController};
 type DeletionOutcome='deleted'|'failed'|'stale';
 type ReportType='response'|'log'|'review'|'archive';
-type AnswerRow=Pick<WorkspaceDetailedResponse,'loginKey'|'participantSessionId'|'testRunId'|'bookletKey'|'unitKey'|'response'>;
+export type AnswerRow=Pick<WorkspaceDetailedResponse,'loginKey'|'participantSessionId'|'testRunId'|'bookletKey'|'unitKey'|'response'>;
 const csvNames={response:'responses',log:'logs',review:'reviews'};
 const object=(v:unknown):v is Record<string,unknown>=>v!==null&&typeof v==='object'&&!Array.isArray(v);
 const problem=(e:unknown)=>e instanceof Error?e.message:'Die Ergebnisverwaltung konnte nicht geladen werden.';

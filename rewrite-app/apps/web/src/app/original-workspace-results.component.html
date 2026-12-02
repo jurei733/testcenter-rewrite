@@ -168,6 +168,23 @@
         <p role="alert">{{details.problem}}</p>
       } @else if (details.items; as items) {
         @if (items.length) {
+          @let visibleItems = visibleAnswers(items);
+          <details class="result-answer-display">
+            <summary>Anzeige eingrenzen</summary>
+            <form (submit)="applyAnswerDisplay($event, answerFilter, answerLimit)">
+              <label>Login, Testheft oder Aufgabe
+                <input #answerFilter type="search" />
+              </label>
+              <label>Sichtbare Antworten
+                <input #answerLimit type="number" min="1" max="500" step="1" placeholder="Alle geladenen" />
+              </label>
+              <button mat-stroked-button type="submit">Anwenden</button>
+            </form>
+          </details>
+          <p class="result-answer-count" role="status">@if (visibleItems.length !== items.length) {
+            {{visibleItems.length}} von {{items.length}} geladenen Antworten sichtbar.
+          }</p>
+          @if (visibleItems.length) {
           <div class="result-details-scroll" role="region" aria-labelledby="workspace-result-details-title" tabindex="0">
             <table role="table">
               <thead role="rowgroup">
@@ -179,7 +196,7 @@
                 </tr>
               </thead>
               <tbody role="rowgroup">
-                @for (item of items; track $index) {
+                @for (item of visibleItems; track $index) {
                   <tr role="row">
                     <td role="cell">
                       <span class="result-answer-mobile-label" aria-hidden="true">Login</span>
@@ -206,6 +223,9 @@
               </tbody>
             </table>
           </div>
+          } @else {
+            <p>Keine geladene Antwort entspricht dem Filter.</p>
+          }
           @if (items.length === 500) {
             <p>Die Ansicht zeigt bis zu 500 Antworten. Markieren Sie die Gruppe für den CSV-Download.</p>
           }

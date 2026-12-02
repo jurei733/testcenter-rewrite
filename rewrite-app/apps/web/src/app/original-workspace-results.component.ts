@@ -1,5 +1,5 @@
 import {CommonModule} from '@angular/common';
-import {ChangeDetectorRef,Component,EventEmitter,Input,Output,TemplateRef,ViewChild,inject,type OnChanges,type OnDestroy} from '@angular/core';
+import {ChangeDetectorRef,Component,EventEmitter,Input,Output,TemplateRef,ViewChild,inject,signal,type OnChanges,type OnDestroy} from '@angular/core';
 import {MatButton} from '@angular/material/button';
 import {MatCheckbox} from '@angular/material/checkbox';
 import {MatDialog,MatDialogActions,MatDialogClose,MatDialogContent,MatDialogTitle,type MatDialogRef} from '@angular/material/dialog';
@@ -14,7 +14,7 @@ import {OriginalWorkspaceFileIconComponent} from './original-workspace-file-icon
 import {OriginalWorkspaceFileNoticeComponent} from './original-workspace-file-notice.component';
 import {OriginalToastContainerComponent} from './original-toast-container.component';
 import {OriginalToastService} from './original-toast.service';
-import {OriginalWorkspaceResultsController,type OriginalResultsView,type OriginalResultRow,type OriginalTestRow} from './original-workspace-results-controller';
+import {OriginalWorkspaceResultsController,type AnswerRow,type OriginalResultsView,type OriginalResultRow,type OriginalTestRow} from './original-workspace-results-controller';
 import {createOriginalWorkspaceResultsTransport} from './original-workspace-results-http';
 import {RewriteAppUiStateService} from './rewrite-app-ui-state.service';
 import {downloadBlobFile} from './download-text-file';
@@ -41,6 +41,7 @@ export class OriginalWorkspaceResultsComponent implements OnChanges,OnDestroy {
  private readonly toasts=inject(OriginalToastService);
  private destroyed=false;
  private detailsDialog:MatDialogRef<unknown>|null=null;
+ private readonly answerDisplay=signal({query:'',limit:null as number|null});
  @ViewChild('resultDetails') private resultDetails?:TemplateRef<unknown>;
  @ViewChild('mixedDeletionDialog') private mixedDeletionDialog?:TemplateRef<unknown>;
  private deletion:MatDialogRef<unknown, boolean|string>|null=null;
@@ -71,6 +72,7 @@ export class OriginalWorkspaceResultsComponent implements OnChanges,OnDestroy {
  }
  openGroupDetails(row:OriginalResultRow,trigger:HTMLButtonElement):void{
   if(this.detailsDialog||!this.resultDetails)return;
+  this.answerDisplay.set({query:'',limit:null});
   void this.controller.openDetails(row);
   const details=this.controller.details;
   if(details?.group!==row)return;
@@ -85,6 +87,20 @@ export class OriginalWorkspaceResultsComponent implements OnChanges,OnDestroy {
    this.controller.closeDetails();
    if(trigger.isConnected)trigger.focus();
   });
+ }
+ applyAnswerDisplay(event:SubmitEvent,filter:HTMLInputElement,limit:HTMLInputElement):void{
+  event.preventDefault();
+  if(!limit.validity.valid)return;
+  this.answerDisplay.set({
+   query:filter.value.trim().toLowerCase(),
+   limit:limit.value===''?null:limit.valueAsNumber
+  });
+ }
+ visibleAnswers(items:readonly AnswerRow[]):readonly AnswerRow[]{
+  const {query,limit}=this.answerDisplay();
+  const matches=query?items.filter(({loginKey,bookletKey,unitKey})=>
+   [loginKey,bookletKey,unitKey].some(value=>value.toLowerCase().includes(query))):items;
+  return limit===null?matches:matches.slice(0,limit);
  }
  setTableSorting(sort:Sort):void{
   this.controller.setTestSort(sort.active,sort.direction);
