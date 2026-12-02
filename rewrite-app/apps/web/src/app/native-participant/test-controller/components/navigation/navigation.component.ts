@@ -18,6 +18,7 @@ import { type NavControlContext } from '../../interfaces/test-controller.interfa
 })
 export class NavigationComponent implements OnChanges {
   @Input() navContext!: NavControlContext;
+  @Input() disabled = false;
   @Output() back: EventEmitter<void> = new EventEmitter<void>();
   @Output() forward: EventEmitter<void> = new EventEmitter<void>();
   @Input() dataCy?: string;

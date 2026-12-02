@@ -275,6 +275,25 @@ await withOwnedNativeParticipantBrowser({scenario:'native-participant-monitor-li
       assert.equal((await selected()).unitName, units[1]);
       mark('owned-monitor-resume-restores-the-right-unit-page-and-durable-partial-answer');
 
+      await applyCommand('GM_pause_button','pause','PAUSED');
+      await participant.getByText(pausedText,{exact:true}).waitFor();
+      assert.equal((await participant.reload({waitUntil:'domcontentloaded'})).status(),200);
+      await participant.getByText(pausedText,{exact:true}).waitFor();
+      assert.equal(await participant.locator('iframe.unitHost').count(),0);
+      const unitForward = participant.locator('[data-cy=unit-navigation-forward]');
+      await unitForward.waitFor();
+      const navigationButtons = participant.locator('tc-navigation-control button, [data-cy=separate-unit-forward-button], [data-cy=separate-unit-backward-button]');
+      assert.ok(await navigationButtons.evaluateAll(buttons => buttons.every(button => button.disabled)));
+      mark('hard-reload-of-paused-participant-disables-navigation');
+
+      await applyCommand('GM_forward_button','resume','RUNNING');
+      await actor.player.locator('body[data-started=true]').waitFor();
+      assert.equal(await participant.locator('[data-cy=unit-navigation-backward]').isEnabled(),true);
+      assert.equal(await input.inputValue(),answer);
+      await focusParticipant();
+      await state('connection_websocket').waitFor();
+      mark('monitor-resume-after-reload-enables-participant-navigation');
+
       lastPage = monitor;
       const offsetClock = minutes => monitor.evaluate(offset => {
         window.ownedMonitorDateNow ??= Date.now;
@@ -303,7 +322,8 @@ await withOwnedNativeParticipantBrowser({scenario:'native-participant-monitor-li
       await dialog.locator('[data-cy=dialog-cancel]').click();
       await dialog.waitFor({state:'detached'});
       assert.equal(requests.filter(row => row.path === lockPath).length,0);
-      assert.deepEqual(commandRows(sqliteFile),[[actor.id,'pause',1],[actor.id,'resume',1]]);
+      const pauseResumeCommands = ['pause','resume','pause','resume'].map(keyword => [actor.id,keyword,1]);
+      assert.deepEqual(commandRows(sqliteFile),pauseResumeCommands);
       const locked = nativeBrowserReply(monitor,'POST',lockPath);
       const issued = nativeBrowserReply(monitor,'PUT','/monitor/command');
       const ack = nativeBrowserReply(participant,'PATCH',commandPath,200);
@@ -331,7 +351,7 @@ await withOwnedNativeParticipantBrowser({scenario:'native-participant-monitor-li
       assert.deepEqual(final.find(row => row.personLabel === pendingParticipant).testState,waiting.testState);
       assert.equal((await read('/test/' + peer.id,peer.token)).laststate.CONTROLLER,'RUNNING');
       await peer.player.getByRole('textbox',{name:'Eigene Antwort',exact:true}).waitFor();
-      assert.deepEqual(commandRows(sqliteFile),[[actor.id,'pause',1],[actor.id,'resume',1],[actor.id,'terminate',1]]);
+      assert.deepEqual(commandRows(sqliteFile),[...pauseResumeCommands,[actor.id,'terminate',1]]);
       mark('native-finish-cancel-is-inert-and-confirmation-locks-only-the-eligible-owned-test');
       assert.deepEqual(errors,[]);
       await writeFile(join(output,'result.json'), JSON.stringify({success:true,browser:browser.version(),
