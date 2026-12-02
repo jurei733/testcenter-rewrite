@@ -129,6 +129,22 @@ try{
  check('native-pause-delivery-preserves-both-int64-recipients');
  await page.getByText('Owned feedback: Owned Pause / 2',{exact:true}).waitFor();check('configured-native-command-feedback-uses-live-key-and-replacements');
  await native('PATCH','/test/'+firstId+'/state',people[0].token,[{key:'CONTROLLER',content:'PAUSED',timeStamp:200}]);await page.locator('tc-test-session.paused').first().waitFor({timeout:15000});check('actual-owner-native-state-write-reaches-polled-monitor');
+ const pausedIcon=page.locator('tc-test-session[data-test-id="'+firstId+'"] .super-state mat-icon');
+ const activeBeforeTooltip=await page.evaluateHandle(()=>document.activeElement);
+ await pausedIcon.hover();
+ const pausedTooltip=page.locator('.cdk-overlay-container .mat-mdc-tooltip-surface').filter({hasText:/^Test pausiert$/u});
+ await pausedTooltip.waitFor();
+ const tooltipStyle=await pausedTooltip.evaluate(surface=>{
+  const {backgroundColor,color,fontSize,lineHeight}=getComputedStyle(surface);
+  return {backgroundColor,color,fontSize,lineHeight};
+ });
+ assert.deepEqual(tooltipStyle,{backgroundColor:'rgb(46, 49, 50)',color:'rgb(239, 241, 242)',fontSize:'12px',lineHeight:'16px'});
+ assert.equal(await activeBeforeTooltip.evaluate(element=>document.activeElement===element),true);
+ await activeBeforeTooltip.dispose();
+ assert.deepEqual(await page.locator('tc-test-session').evaluateAll(rows=>rows.map(row=>row.getAttribute('data-test-id')).sort()),[firstId,secondId]);
+ await page.mouse.move(0,0);
+ await pausedTooltip.waitFor({state:'hidden'});
+ check('native-monitor-status-tooltip-uses-readable-material-surface');
  const resumed=page.waitForResponse(r=>new URL(r.url()).pathname==='/monitor/command'&&r.request().method()==='PUT');await page.locator('[data-cy=GM_forward_button]').click();assert.equal((await resumed).status(),201);assert.equal((await native('GET','/test/'+firstId+'/commands',people[0].token)).at(-1).keyword,'resume');check('native-resume-delivery');
  await native('PATCH','/test/'+firstId+'/lock',people[0].token,{timeStamp:250,message:'Owned browser lock'});await page.locator('tc-test-session.locked').first().waitFor({timeout:15000});const unlocked=page.waitForResponse(r=>new URL(r.url()).pathname.endsWith('/tests/unlock'));await page.locator('[data-cy=GM_lock_button]').click();assert.equal((await unlocked).status(),200);await page.locator('tc-test-session.locked').waitFor({state:'detached',timeout:15000});check('native-selected-unlock-without-canonical-session');
  await page.locator('[data-cy=GM_search_button]').click();const quick=page.locator('input[type=text]').last();await quick.fill('alpha');await page.waitForFunction(()=>document.querySelectorAll('tc-test-session').length===1);assert.equal(await page.locator('tc-test-session').getAttribute('data-test-id'),firstId);await quick.fill('');await page.waitForFunction(()=>document.querySelectorAll('tc-test-session').length===2);check('original-quick-filter-preserves-numeric-identity');
