@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {nativeFixtureXml} from './native-participant-browser-fixture.mjs';
+import {waitForStarterScrollReadiness} from './starter-scroll-ready.mjs';
 
 const xmlText = value => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 export const starterReferenceBooklet = index => 'REFERENCE-' + index;
@@ -62,6 +63,29 @@ export function measureStarterHorizontalLayout(starter) {
       measures,
     };
   });
+}
+
+export async function settlePairedStarterScroll(page, selector) {
+  try {
+    return await waitForStarterScrollReadiness(page, selector, {timeout: 3000});
+  } catch (error) {
+    const sample = error.starterScrollEvidence?.observation?.last;
+    const viewport = page.viewportSize();
+    if (error.name !== 'TimeoutError' || !sample?.sentinelPresent || !viewport) throw error;
+    // The Original sometimes retains its initial pre-claims intersection. A
+    // reversible viewport change asks its real observer to sample both states.
+    const height = sample.sentinelIntersecting
+      ? Math.max(50, Math.min(viewport.height - 32, Math.floor(sample.box.top) - 16))
+      : Math.max(viewport.height + 32, Math.ceil(sample.box.bottom) + 16);
+    if (height === viewport.height || height > 4096) throw error;
+    try {
+      await page.setViewportSize({...viewport,height});
+      await waitForStarterScrollReadiness(page, selector);
+    } finally {
+      await page.setViewportSize(viewport);
+    }
+    return waitForStarterScrollReadiness(page, selector);
+  }
 }
 
 export function qualifyStarterViewport(comparison, source, rewrite) {

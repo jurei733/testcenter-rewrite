@@ -9,7 +9,7 @@ import {chromium} from 'playwright';
 import {originalBrowserSource,verifyOriginalBuild} from './original-browser-reference.mjs';
 import {raceWithSmokeDeadline} from './smoke-deadline.mjs';
 import {captureStableViewport} from './stable-viewport-capture.mjs';
-import {measureStarterHorizontalLayout, prepareMixedStarterReference, qualifyStarterViewport,
+import {measureStarterHorizontalLayout, prepareMixedStarterReference, qualifyStarterViewport, settlePairedStarterScroll,
   starterReferenceBooklet, uploadStarterReferenceBooklets} from './native-starter-reference-fixture.mjs';
 import {compareScreenshots} from './exact-rgba-comparison.mjs';
 
@@ -141,16 +141,7 @@ try {
           if(phase==='initial')await page.mouse.move(0,0);
           await page.evaluate(()=>document.fonts.ready);
           await page.waitForFunction(()=>[...document.images].every(image=>image.complete&&image.naturalWidth>0));
-          // The Original first observes its sentinel before asynchronous claims
-          // render. Await its actual visibility-driven UI update, not just the
-          // card layout: a stale initial callback can outlive three PNG frames.
-          const sentinelIntersecting=await starter.locator('.sentinel').evaluate(element=>new Promise(done=>{
-            const observer=new IntersectionObserver(([entry])=>{observer.disconnect();done(entry.isIntersecting);});
-            observer.observe(element);
-          }));
-          await page.waitForFunction(({selector,visible})=>
-            !!document.querySelector(selector+' .scroll-button')===visible,
-            {selector:source?'tc-starter':'app-native-starter',visible:!sentinelIntersecting});
+          const {sentinelIntersecting}=await settlePairedStarterScroll(page,source?'tc-starter':'app-native-starter');
           if(phase==='review-hover') {
             await review.hover();
             assert.equal(await review.evaluate(element=>getComputedStyle(element).transform),'none',

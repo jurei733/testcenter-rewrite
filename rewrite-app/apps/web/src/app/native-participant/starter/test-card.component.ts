@@ -72,6 +72,15 @@ import { CustomtextPipe } from '../shared/pipes/customtext/customtext.pipe';
     mat-card-header {
       padding: 0;
     }
+    @media (max-width: 715px) {
+      .flex-column {
+        min-width: 0;
+      }
+      mat-card-header p {
+        min-width: 0;
+        overflow-wrap: anywhere;
+      }
+    }
     :host ::ng-deep mat-card button .mat-icon {
       vertical-align: bottom;
     }

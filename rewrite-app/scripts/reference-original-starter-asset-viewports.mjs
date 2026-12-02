@@ -9,10 +9,9 @@ import {chromium} from 'playwright';
 import {originalBrowserSource,verifyOriginalBuild} from './original-browser-reference.mjs';
 import {raceWithSmokeDeadline} from './smoke-deadline.mjs';
 import {captureStableViewport} from './stable-viewport-capture.mjs';
-import {measureStarterHorizontalLayout, prepareMixedStarterReference, qualifyStarterViewport,
+import {measureStarterHorizontalLayout, prepareMixedStarterReference, qualifyStarterViewport, settlePairedStarterScroll,
   starterReferenceBooklet, uploadStarterReferenceBooklets} from './native-starter-reference-fixture.mjs';
 import {compareScreenshots} from './exact-rgba-comparison.mjs';
-import {waitForStarterScrollReadiness} from './starter-scroll-ready.mjs';
 
 // Unchanged Source frontend with owned UI DTOs; real protected candidate API.
 // These images are not evidence of Source backend authentication.
@@ -212,7 +211,7 @@ try {
           }
           imageFacts.push({key,kind,expected,images});
           let scrollReady;
-          try{scrollReady=await waitForStarterScrollReadiness(page,source?'tc-starter':'app-native-starter');}
+          try{scrollReady=await settlePairedStarterScroll(page,source?'tc-starter':'app-native-starter');}
           catch(error){
             await writeFile(join(artifacts,key+'-'+kind+'-scroll-readiness-failure.json'),JSON.stringify({key,kind,evidence:error.starterScrollEvidence??null},null,2)).catch(()=>{});
             throw error;
