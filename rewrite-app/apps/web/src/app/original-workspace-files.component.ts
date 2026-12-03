@@ -1,4 +1,5 @@
-import {ChangeDetectorRef,Component,ElementRef,Injector,Input,ViewChild,afterNextRender,inject,type AfterViewInit,type OnChanges,type OnDestroy} from '@angular/core';
+import {ChangeDetectorRef,Component,ElementRef,Injector,Input,TemplateRef,ViewChild,afterNextRender,inject,type AfterViewInit,type OnChanges,type OnDestroy} from '@angular/core';
+import {NgTemplateOutlet} from '@angular/common';
 import {HttpErrorResponse,HttpHeaders} from '@angular/common/http';
 import {MatButton} from '@angular/material/button';
 import {Router,RouterLink,RouterLinkActive,ActivatedRoute} from '@angular/router';
@@ -9,7 +10,7 @@ import {OriginalOverlayStylesComponent} from './original-overlay-styles.componen
 import {OriginalWorkspaceFileSurfaceStylesComponent} from './original-workspace-file-surface-styles.component';
 import {MatCard,MatCardHeader,MatCardTitle,MatCardSubtitle,MatCardContent,MatCardActions} from '@angular/material/card';
 import {MatCheckbox} from '@angular/material/checkbox';
-import {MatDialog,type MatDialogRef} from '@angular/material/dialog';
+import {MatDialog,MatDialogActions,MatDialogClose,MatDialogContent,MatDialogTitle,type MatDialogRef} from '@angular/material/dialog';
 import {MatAccordion,MatExpansionPanel,MatExpansionPanelHeader,MatExpansionPanelTitle,MatExpansionPanelDescription} from '@angular/material/expansion';
 import {MatProgressBar} from '@angular/material/progress-bar';
 import {MatProgressSpinner} from '@angular/material/progress-spinner';
@@ -39,7 +40,8 @@ import {NativeSystemCheckInstallationService} from './native-system-check/native
  imports:[RouterLink,RouterLinkActive,MatTabNav,MatTabLink,MatTabNavPanel,OriginalSystemCheckReportsComponent,OriginalWorkspaceResultsComponent,OriginalOverlayStylesComponent,OriginalWorkspaceFileSurfaceStylesComponent,MatButton,MatCard,MatCardHeader,MatCardTitle,MatCardSubtitle,MatCardContent,MatCardActions,
    MatCheckbox,MatAccordion,MatExpansionPanel,MatExpansionPanelHeader,MatExpansionPanelTitle,MatExpansionPanelDescription,
    MatProgressBar,MatProgressSpinner,MatSort,MatSortHeader,MatTable,MatColumnDef,MatHeaderCellDef,MatHeaderCell,MatCellDef,MatCell,
-   MatHeaderRowDef,MatHeaderRow,MatRowDef,MatRow,MatTooltip,OriginalWorkspaceFileIconComponent,OriginalWorkspaceFileNoticeComponent],
+   MatHeaderRowDef,MatHeaderRow,MatRowDef,MatRow,MatTooltip,OriginalWorkspaceFileIconComponent,OriginalWorkspaceFileNoticeComponent,
+   NgTemplateOutlet,MatDialogActions,MatDialogClose,MatDialogContent,MatDialogTitle],
  templateUrl:'./original-workspace-files.component.html',styleUrls:['./original-login-theme.scss','./original-workspace-files.component.css']})
 export class OriginalWorkspaceFilesComponent implements AfterViewInit,OnChanges,OnDestroy {
  @Input({required:true}) sessionToken='';
@@ -69,6 +71,7 @@ export class OriginalWorkspaceFilesComponent implements AfterViewInit,OnChanges,
  // view still follows the normalized query parameter, including the default.
  readonly tabRouteMatch={paths:'exact',queryParams:'ignored',matrixParams:'ignored',fragment:'ignored'} as const;
  @ViewChild(MatTabNav) private tabNavigation!:MatTabNav;
+ @ViewChild('fileDiagnosticsDialog') private fileDiagnosticsDialog!:TemplateRef<unknown>;
  @ViewChild('uploadButton',{read:ElementRef}) private uploadButton?:ElementRef<HTMLButtonElement>;
  private readonly resultsOpenedFromOperatorTab=takeOriginalResultsEntryFromOperatorTab();
  // Original uses Material's default spacing when Results is the document's first view.
@@ -80,6 +83,7 @@ export class OriginalWorkspaceFilesComponent implements AfterViewInit,OnChanges,
  private readonly systemCheckInstallation=inject(NativeSystemCheckInstallationService);
  private destroyed=false;
  private activeFileUpload:Promise<void>|null=null;
+ private diagnosticsDialog:MatDialogRef<unknown>|null=null;
  private dependencyDialog:MatDialogRef<OriginalWorkspaceDependencyChoiceDialogComponent>|null=null;
  private deletion:MatDialogRef<OriginalParticipantConfirmationDialogComponent>|null=null;
  private deletionError:MatDialogRef<NativeLoginErrorDialogComponent>|null=null;
@@ -101,6 +105,7 @@ export class OriginalWorkspaceFilesComponent implements AfterViewInit,OnChanges,
    if(this.tab===next)return;
    this.tab=next;
    this.resultsRole='';
+   this.diagnosticsDialog?.close();
    this.dependencyDialog?.close();
    this.deletion?.close(false);
    this.deletionError?.close();
@@ -132,13 +137,23 @@ export class OriginalWorkspaceFilesComponent implements AfterViewInit,OnChanges,
      this.tabNavigation.updateActiveLink();
    });
  }
- ngOnChanges():void {this.dependencyDialog?.close();this.deletion?.close(false);this.deletionError?.close();this.resultsRole='';this.connectFilesTab();}
+ ngOnChanges():void {this.diagnosticsDialog?.close();this.dependencyDialog?.close();this.deletion?.close(false);this.deletionError?.close();this.resultsRole='';this.connectFilesTab();}
  private connectFilesTab():void {
    void this.controller.connect(!this.workspaceNumber || this.tab==='files');
  }
  ngOnDestroy():void {
-   this.destroyed=true;this.routeChanges.unsubscribe();this.dependencyDialog?.close();this.deletion?.close(false);this.deletionError?.close();
+   this.destroyed=true;this.routeChanges.unsubscribe();this.diagnosticsDialog?.close();this.dependencyDialog?.close();this.deletion?.close(false);this.deletionError?.close();
    this.controller.destroy();this.header.title.set('Verwaltung');
+ }
+ showFileDiagnostics(file:OriginalWorkspaceFile,unused:boolean):void {
+   if (this.diagnosticsDialog || this.tab!=='files' || !this.controller.files.includes(file)) return;
+   const dialog=this.dialogs.open(this.fileDiagnosticsDialog,{
+     data:{file,unused},autoFocus:'first-heading'
+   });
+   this.diagnosticsDialog=dialog;
+   dialog.afterClosed().subscribe(()=>{
+     if (this.diagnosticsDialog===dialog) this.diagnosticsDialog=null;
+   });
  }
  chooseDependency(file:OriginalWorkspaceFile,choice:OriginalWorkspaceDependencyChoice,event:MouseEvent):void {
    event.stopPropagation();

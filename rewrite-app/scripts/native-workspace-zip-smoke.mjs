@@ -37,7 +37,7 @@ export async function runNativeWorkspaceZipSmoke({browser, base, out, fixture, m
     for (const entry of fixture.rootArchive.entries) {
       const file = published.items.find(file=>file.fileName.endsWith('/'+entry[0].split('/').at(-1))); assert.ok(file);
       const row = page.locator('mat-row').filter({has:page.getByText(entry[0].split('/').at(-1),{exact:true})});
-      const pending = page.waitForEvent('download'); await row.locator('button').click(); const download = await pending;
+      const pending = page.waitForEvent('download'); await row.getByRole('button',{name:entry[0].split('/').at(-1),exact:true}).click(); const download = await pending;
       assert.equal(download.suggestedFilename(),entry[0].split('/').at(-1));
       const bytes = await readFile(await download.path()); assert.equal(hash(bytes),hash(entry[1]));
       await download.delete();
