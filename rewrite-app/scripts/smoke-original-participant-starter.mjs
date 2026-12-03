@@ -2,6 +2,7 @@ import { raceWithSmokeDeadline } from "./smoke-deadline.mjs";
 import { nativeFixtureXml } from "./native-participant-browser-fixture.mjs";
 import { prepareMixedStarterReference, starterReferenceBooklet, uploadStarterReferenceBooklets } from "./native-starter-reference-fixture.mjs";
 import { loadOriginalVisualReference, assertOriginalVisualBrowser } from "./qualified-original-visuals.mjs";
+import { waitForStarterScrollReadiness } from "./starter-scroll-ready.mjs";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { access, mkdtemp, readFile, writeFile } from "node:fs/promises";
@@ -139,6 +140,7 @@ try {
         await page.locator("[data-cy=account-button]").waitFor();
         await page.evaluate(() => document.fonts.ready);
         const id = `${theme}-${state}-${screen}`;
+        const scrollReadiness = await waitForStarterScrollReadiness(page, "app-native-starter");
         const geometry = await root.evaluate(element => {
           const rect = node => {
             const box = node.getBoundingClientRect();
@@ -165,7 +167,7 @@ try {
               return { ...rect(card), key: card.closest("tc-test-card").getAttribute("data-cy"), title: card.querySelector("mat-card-header p").textContent,
                 paragraph: rect(card.querySelector("mat-card-header p")),
                 paragraphLineHeight: getComputedStyle(card.querySelector("p")).lineHeight,
-                actions: rect(card.querySelector("mat-card-actions")),
+                actions: rect(card.querySelector("mat-card-actions")), actionButton: rect(button),
                 label: button.innerText.trim(), disabled: button.disabled,
                 buttonOpacity: getComputedStyle(button).opacity,
                 icon: rect(icon), iconOverflow: getComputedStyle(icon).overflow,
@@ -247,7 +249,7 @@ try {
           assert.equal(geometry.review.height, 40);
         }
         await page.screenshot({ path: join(artifacts, `${id}.png`), animations: "disabled" });
-        if (geometry.stage.maxScroll > 1) {
+        if (!scrollReadiness.sentinelIntersecting) {
           const scroll = root.getByRole("button", { name: "Unten geht es weiter", exact: true });
           await scroll.waitFor();
           await scroll.focus();
@@ -267,6 +269,15 @@ try {
           });
           assert.deepEqual(await page.evaluate(() => document.querySelector("app-native-starter")
             .closest(".native-login-outlet").starterScrollCalls), [{ top: 300, behavior: "smooth" }]);
+        } else if (geometry.stage.maxScroll > 1) {
+          // Padding after a visible sentinel can still add to the scroll range.
+          const stage = geometry.stage;
+          for (const card of geometry.cards.filter(card => !card.disabled)) {
+            const button = card.actionButton;
+            assert.ok(button.x >= stage.x && button.x + button.width <= stage.x + stage.clientWidth &&
+              button.y >= stage.y && button.y + button.height <= stage.y + stage.height,
+            `${id}: ${card.key} must be fully in view when the scroll hint is hidden`);
+          }
         }
         if (theme === "Primar" && screen === "desktop" && state === "mixed") {
           await page.locator("[data-cy=account-button]").hover();
