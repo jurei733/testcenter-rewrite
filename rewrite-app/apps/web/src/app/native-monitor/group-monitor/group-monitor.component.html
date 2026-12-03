@@ -35,7 +35,7 @@
             type="button"
             mat-menu-item
             class="filter-menu-edit"
-            (click)="$event.stopPropagation(); editFilter(fo.key)"
+            (click)="$event.stopPropagation(); editFilter(fo.key, $event)"
           >
             <mat-icon svgIcon="edit" class="filter-menu-edit-icon" aria-hidden="true"></mat-icon>
             <span class="filter-menu-edit-label">Filter „{{ filterLabel }}“ bearbeiten</span>
@@ -45,7 +45,7 @@
     }
   }
   <hr>
-    <button mat-menu-item (click)="addFilter()" data-cy="GM_add_filter_button">
+    <button mat-menu-item (click)="addFilter($event)" data-cy="GM_add_filter_button">
       <mat-icon svgIcon="add"></mat-icon>
       <span>{{customtext(('Eigenen Filter hinzufügen'),('gm_add_custom_filter'))}}</span>
     </button>
@@ -258,6 +258,7 @@
             <mat-icon svgIcon="search"></mat-icon>
           </button>
           <button
+            #settingsControl
             class="settings-button"
             data-cy="GM_setting_button"
             mat-icon-button

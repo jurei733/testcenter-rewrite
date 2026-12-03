@@ -124,6 +124,7 @@ export class GroupMonitorComponent implements OnInit, OnDestroy {
 
   @ViewChild('adminbackground') mainElem!: ElementRef;
   @ViewChild('sidenav', { static: true }) sidenav!: MatSidenav;
+  @ViewChild('settingsControl', { read: ElementRef }) private settingsControl?: ElementRef<HTMLButtonElement>;
 
   constructor(
     public dialog: MatDialog,
@@ -464,12 +465,12 @@ export class GroupMonitorComponent implements OnInit, OnDestroy {
     }
   }
 
-  addFilter(): void {
-    this.openFilterDialog();
+  addFilter(event?: MouseEvent): void {
+    this.openFilterDialog(event?.currentTarget);
   }
 
-  editFilter(key: string): void {
-    this.openFilterDialog(this.tsm.filterOptions[key]);
+  editFilter(key: string, event?: MouseEvent): void {
+    this.openFilterDialog(event?.currentTarget, this.tsm.filterOptions[key]);
   }
 
   private observeDialog<T, R>(dialog: MatDialogRef<T, R>): Observable<R | undefined> {
@@ -483,23 +484,48 @@ export class GroupMonitorComponent implements OnInit, OnDestroy {
     return dialog;
   }
 
-  private openFilterDialog(filterEntry: TestSessionFilterListEntry | undefined = undefined) {
+  private openFilterDialog(trigger: EventTarget | null | undefined, filterEntry?: TestSessionFilterListEntry): void {
     const scope = this.bs.accessSignal;
     if (scope.aborted) return;
+    const opener = trigger && trigger instanceof HTMLButtonElement ? trigger : undefined;
     const data = filterEntry ? filterEntry.filter : {};
-    const dialogRef = this.initializeDialog(this.addFilterDialog.open(AddFilterDialogComponent, { width: 'auto', data, viewContainerRef: this.filterDialogView, panelClass: 'original-native-monitor-filter-dialog' }));
+    const dialogRef = this.initializeDialog(this.addFilterDialog.open(AddFilterDialogComponent, {
+      width: 'auto',
+      data,
+      viewContainerRef: this.filterDialogView,
+      panelClass: 'original-native-monitor-filter-dialog',
+      // Route and access cancellation own dismissal before any focus return.
+      closeOnNavigation: false,
+      restoreFocus: false
+    }));
 
     this.subscriptions.push(dialogRef.afterClosed().pipe(
       take(1), takeUntil(this.routeChanged$), takeUntil(fromEvent(scope, 'abort')),
       finalize(() => dialogRef.close())
-    ).subscribe((newFilter: TestSessionFilter) => {
-      if (!newFilter) return;
-      this.tsm.filterOptions[newFilter.id] = {
-        selected: true,
-        filter: newFilter,
-        source: filterEntry?.source || 'custom'
-      };
-      this.tsm.refreshFilters();
+    ).subscribe((newFilter: TestSessionFilter | false | undefined) => {
+      if (newFilter) {
+        this.tsm.filterOptions[newFilter.id] = {
+          selected: true,
+          filter: newFilter,
+          source: filterEntry?.source || 'custom'
+        };
+        this.tsm.refreshFilters();
+      }
+
+      // The menu may have removed the dialog's opener. Restore focus only
+      // while this view owns the dialog and no other UI has taken focus.
+      const settings = this.settingsControl?.nativeElement;
+      const owner = settings?.ownerDocument ?? opener?.ownerDocument;
+      const active = owner?.activeElement;
+      if (owner && scope === this.bs.accessSignal && !scope.aborted &&
+          !this.addFilterDialog.openDialogs.some(dialog => dialog !== dialogRef) &&
+          (!active || active === owner.body || active === owner.documentElement)) {
+        const target = [opener, settings].find(control =>
+          control?.isConnected && !control.disabled && control.getClientRects().length > 0 &&
+          owner.defaultView?.getComputedStyle(control).visibility === 'visible'
+        );
+        target?.focus({ preventScroll: true });
+      }
     }));
   }
 
