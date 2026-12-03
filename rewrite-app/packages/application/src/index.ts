@@ -32042,7 +32042,8 @@ export const createFirstSliceServices = (
         const [sourcePackages, activityEvents] = await Promise.all([
           repository.listSourcePackagesByWorkspace(workspace.tenantId, workspace.workspaceId),
           repository.listWorkspaceActivityEventsByWorkspace(workspace.tenantId, workspace.workspaceId, [
-            'source_package_created', 'source_package_replaced', 'source_package_assembled'
+            'source_package_created', 'source_package_replaced', 'source_package_assembled',
+            'import_job_failed', 'import_job_completed'
           ])
         ]);
         // Assemblies and replaced immutable revisions stay available through

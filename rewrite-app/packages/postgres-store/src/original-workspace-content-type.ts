@@ -15,7 +15,8 @@ export async function readOriginalStudyMonitorFiles(db: PoolClient, map: Content
   sourcePackages: (await db.query(`SELECT source_package_id,tenant_id,workspace_id,file_name,media_type,
    NULL AS content_structure_json,NULL AS source_document_text,status,uploaded_at FROM source_packages WHERE tenant_id=$1 AND workspace_id=$2`,[tenantId,workspaceId])).rows.map(map.source).filter(present),
   activityEvents: (await db.query(`SELECT * FROM workspace_activity_events WHERE tenant_id=$1 AND workspace_id=$2
-   AND event_type IN ('source_package_created','source_package_replaced','source_package_assembled','source_package_deleted')`,[tenantId,workspaceId])).rows.map(map.event).filter(present)
+   AND event_type IN ('source_package_created','source_package_replaced','source_package_assembled','source_package_deleted',
+     'import_job_failed','import_job_completed')`,[tenantId,workspaceId])).rows.map(map.event).filter(present)
  };
  const physical = originalPhysicalSourceIds(catalog.activityEvents);
  const current = selectOriginalPhysicalWorkspaceFiles(catalog);

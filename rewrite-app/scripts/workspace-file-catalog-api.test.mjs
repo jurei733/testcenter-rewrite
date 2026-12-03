@@ -306,6 +306,22 @@ for(const kind of kinds)test(kind+': complete protected file catalog preserves b
       assert.deepEqual(await api(target+'/files',undefined,'GET',200,reader),accepted);
       assert.deepEqual(await (await request('/files',200)).json(),before);
       assert.equal(await (await request(path,200)).text(),original);
+
+      // The canonical compatibility route can reproduce the revision history
+      // left by native uploads before they had the dependency preflight.
+      const originalId=accepted.items.find(file=>file.fileName==='Testtakers/'+name).sourcePackageId;
+      const rejected=await api(target+'/files/'+originalId+'/replacements',
+        {mediaType:'application/xml',sourceDocument:invalid},'POST',201,writer);
+      assert.equal(rejected.replacementSourcePackage.status,'rejected');
+      assert.equal(rejected.importJob.status,'failed');
+      const history=target+'/source-packages/'+rejected.replacementSourcePackage.sourcePackageId;
+      const deletion={confirmation:'Testtakers/'+name};
+      await api(history,deletion,'DELETE',403,reader);
+      await api(history,deletion,'DELETE',200,writer);
+      await api(history,undefined,'GET',404,reader);
+      assert.deepEqual(await api(target+'/files',undefined,'GET',200,reader),accepted);
+      assert.deepEqual(await (await request('/files',200)).json(),before);
+      assert.equal(await (await request(path,200)).text(),original);
       await upload([[name,correction]],201);
       assert.equal(await (await request(path,200)).text(),correction);
       const monitorOnly=roster('owned-monitor',null);

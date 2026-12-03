@@ -24,16 +24,28 @@ export function normalizeWorkspacePlayerResourceId(reference: string): string | 
 export function selectCurrentWorkspaceFiles<T extends Pick<SourcePackage,'sourcePackageId'|'status'>>(sourcePackages: T[], activityEvents: Pick<WorkspaceActivityEvent,'eventType'|'subjectId'|'details'>[]): T[] {
   const byId = new Map(sourcePackages.map(source => [source.sourcePackageId, source]));
   const generated = new Set<string>(), replaced = new Set<string>();
+  const failedImports = new Set<string>(), completedImports = new Set<string>();
   for (const event of activityEvents) {
     if (event.eventType === 'source_package_assembled') generated.add(event.subjectId);
+    const outcomes = event.eventType === 'import_job_failed' ? failedImports
+      : event.eventType === 'import_job_completed' ? completedImports : undefined;
+    if (!outcomes) continue;
+    const sourceId = typeof event.details.rootSourcePackageId === 'string'
+      ? event.details.rootSourcePackageId : event.details.sourcePackageId;
+    if (typeof sourceId === 'string') outcomes.add(sourceId);
+  }
+  for (const event of activityEvents) {
     if (event.eventType !== 'source_package_replaced') continue;
-    const replacement = typeof event.details.replacementSourcePackageId === 'string'
-      ? byId.get(event.details.replacementSourcePackageId) : undefined;
-    // A physical file replacement and its accepted row commit atomically.
-    // Once that row is deleted its predecessor must not become live again,
-    // including the interval before the later deletion activity is recorded.
+    const replacementId = event.details.replacementSourcePackageId;
+    const replacement = typeof replacementId === 'string' ? byId.get(replacementId) : undefined;
+    // A deleted physical replacement must not resurrect its predecessor.
+    // A failed attempt leaves it current unless that replacement also completed an import.
+    const rejectedBeforePublication = typeof replacementId === 'string' &&
+      failedImports.has(replacementId) && !completedImports.has(replacementId);
     if (replacement && replacement.status !== 'rejected' ||
-        !replacement && event.details.replacementMode === 'workspace_file') replaced.add(event.subjectId);
+        !replacement && event.details.replacementMode === 'workspace_file' && !rejectedBeforePublication) {
+      replaced.add(event.subjectId);
+    }
   }
   return sourcePackages.filter(source => !generated.has(source.sourcePackageId) && !replaced.has(source.sourcePackageId));
 }
