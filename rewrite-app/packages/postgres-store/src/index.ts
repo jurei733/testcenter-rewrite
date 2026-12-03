@@ -2,7 +2,7 @@ import {commitOriginalStudyMonitorRegistrationAsync, recordOriginalStudyMonitorL
 import type {OriginalNativeUnit} from '@testcenter-rewrite-app/domain';
 import {originalAttachmentHistoryProjector} from '@testcenter-rewrite-app/application';
 import {readOriginalAttachmentMetadata, readOriginalAttachmentTestNumbers} from './original-attachment-files.js';
-import {readOriginalWorkspaceContentFiles, readOriginalStudyMonitorFiles, readPhysicalRosterRevision,refreshOriginalWorkspaceContentType,readOriginalSystemCheckDirectory} from './original-workspace-content-type.js';
+import {readOriginalWorkspaceContentFiles, readOriginalStudyMonitorFiles, readPhysicalRosterRevision,refreshOriginalWorkspaceContentType,repairOriginalWorkspaceContentTypes,readOriginalSystemCheckDirectory} from './original-workspace-content-type.js';
 import {guardOriginalWorkspaceWrite} from './original-workspace-write.js';
 import {originalWorkspaceFileMutationLifetimeMs,type OriginalWorkspaceWriteAuthority} from '@testcenter-rewrite-app/application';
 import {transactOriginalSystemCheck} from './original-system-check.js';
@@ -110,7 +110,7 @@ type Row = QueryResultRow & Record<string, unknown>;
 type PostgresMigration = {
   version: number;
   name: string;
-  sql: string;
+  sql: string | ((client: PoolClient) => Promise<void>);
 };
 
 const mapOriginalSessionToken = (row: Record<string, unknown>): OriginalSessionToken => ({
@@ -1802,6 +1802,8 @@ CREATE INDEX participant_access_credentials_token_hash ON participant_access_cre
 
 ,{version:80,name:'original_study_monitor_membership',sql:`
  ALTER TABLE participant_roster_entries ADD COLUMN original_study_monitor_membership_json TEXT;`}
+ ,{version:81,name:'repair_original_workspace_content_type_after_failed_replacement',
+  sql:client=>repairOriginalWorkspaceContentTypes(client,{source:mapSourcePackage,event:mapWorkspaceActivityEvent})}
 
 ];
 
@@ -1826,7 +1828,8 @@ const applyMigrations = async (pool: Pool): Promise<void> => {
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
-      await client.query(migration.sql);
+      if (typeof migration.sql === "string") await client.query(migration.sql);
+      else await migration.sql(client);
         if(migration.version===77){
           const rows=(await client.query("SELECT tenant_id,workspace_id FROM workspaces ORDER BY workspace_id FOR UPDATE")).rows;
           for(const row of rows)await refreshOriginalWorkspaceContentType(client,{source:mapSourcePackage,event:mapWorkspaceActivityEvent},String(row.tenant_id),String(row.workspace_id));

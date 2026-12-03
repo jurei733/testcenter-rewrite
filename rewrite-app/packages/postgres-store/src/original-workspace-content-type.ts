@@ -1,5 +1,5 @@
 import type {Pool,PoolClient} from 'pg';
-import {originalPhysicalSourceIds,selectOriginalPhysicalWorkspaceFiles,readOriginalPhysicalTesttakers,deriveOriginalWorkspaceContentType,projectOriginalWorkspaceFile,type OriginalSystemCheckDirectorySnapshot} from '@testcenter-rewrite-app/application';
+import {originalPhysicalSourceIds,selectOriginalPhysicalWorkspaceFiles,readOriginalPhysicalTesttakers,deriveOriginalWorkspaceContentType,repairedOriginalWorkspaceContentType,projectOriginalWorkspaceFile,type OriginalSystemCheckDirectorySnapshot} from '@testcenter-rewrite-app/application';
 import type {SourcePackage,WorkspaceActivityEvent} from '@testcenter-rewrite-app/domain';
 type Row=Record<string,unknown>;
 export type ContentMappers={source:(row:Row|undefined)=>SourcePackage|null;event:(row:Row|undefined)=>WorkspaceActivityEvent|null};
@@ -40,6 +40,27 @@ export async function readPhysicalRosterRevision(db:PoolClient,map:ContentMapper
 export async function refreshOriginalWorkspaceContentType(db:PoolClient,map:ContentMappers,tenantId:string,workspaceId:string):Promise<void>{
  const type=deriveOriginalWorkspaceContentType(await readOriginalWorkspaceContentFiles(db,map,tenantId,workspaceId),projectOriginalWorkspaceFile);
  await db.query('UPDATE workspaces SET original_content_type=$1 WHERE tenant_id=$2 AND workspace_id=$3',[type,tenantId,workspaceId]);
+}
+export async function repairOriginalWorkspaceContentTypes(db:PoolClient,map:ContentMappers):Promise<void>{
+ const candidates=(await db.query<{tenant_id:string;workspace_id:string;original_content_type:string}>(`
+  SELECT w.tenant_id,w.workspace_id,w.original_content_type FROM workspaces AS w
+  WHERE EXISTS (
+   SELECT 1 FROM source_packages AS prior
+   JOIN workspace_activity_events AS replacement ON replacement.tenant_id=prior.tenant_id
+    AND replacement.workspace_id=prior.workspace_id AND replacement.subject_id=prior.source_package_id
+   WHERE prior.tenant_id=w.tenant_id AND prior.workspace_id=w.workspace_id AND prior.status='accepted'
+    AND prior.file_name LIKE 'Testtakers/%' AND replacement.event_type='source_package_replaced'
+  ) AND EXISTS (
+   SELECT 1 FROM workspace_activity_events AS failed
+   WHERE failed.tenant_id=w.tenant_id AND failed.workspace_id=w.workspace_id AND failed.event_type='import_job_failed'
+  )
+  ORDER BY w.workspace_id FOR UPDATE`)).rows;
+ for(const {tenant_id:tenantId,workspace_id:workspaceId,original_content_type:cachedType} of candidates){
+  const files=await readOriginalWorkspaceContentFiles(db,map,tenantId,workspaceId);
+  const type=repairedOriginalWorkspaceContentType(files,cachedType,projectOriginalWorkspaceFile);
+  if(type!==null)await db.query('UPDATE workspaces SET original_content_type=$1 WHERE tenant_id=$2 AND workspace_id=$3',
+   [type,tenantId,workspaceId]);
+ }
 }
 export async function readOriginalSystemCheckDirectory(pool:Pool,map:ContentMappers):Promise<OriginalSystemCheckDirectorySnapshot>{
  const db=await pool.connect();

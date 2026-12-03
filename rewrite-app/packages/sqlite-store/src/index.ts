@@ -2,7 +2,7 @@ import {commitOriginalStudyMonitorRegistration, recordOriginalStudyMonitorLegacy
 import type {OriginalNativeUnit} from '@testcenter-rewrite-app/domain';
 import {originalAttachmentHistoryProjector} from '@testcenter-rewrite-app/application';
 import {readOriginalAttachmentMetadata, readOriginalAttachmentTestNumbers} from './original-attachment-files.js';
-import {readOriginalWorkspaceContentFiles, readOriginalStudyMonitorFiles, readPhysicalRosterRevision,refreshOriginalWorkspaceContentType,readOriginalSystemCheckDirectory} from './original-workspace-content-type.js';
+import {readOriginalWorkspaceContentFiles, readOriginalStudyMonitorFiles, readPhysicalRosterRevision,refreshOriginalWorkspaceContentType,repairOriginalWorkspaceContentTypes,readOriginalSystemCheckDirectory} from './original-workspace-content-type.js';
 import {guardOriginalWorkspaceWrite} from './original-workspace-write.js';
 import {originalWorkspaceFileMutationLifetimeMs} from '@testcenter-rewrite-app/application';
 import {transactOriginalSystemCheck} from './original-system-check.js';
@@ -1868,6 +1868,8 @@ CREATE INDEX participant_access_credentials_token_hash ON participant_access_cre
 
 ,{version:85,name:'original_study_monitor_membership',sql:`
  ALTER TABLE participant_roster_entries ADD COLUMN original_study_monitor_membership_json TEXT;`}
+ ,{version:86,name:'repair_original_workspace_content_type_after_failed_replacement',
+  sql:database=>repairOriginalWorkspaceContentTypes(database,{source:mapSourcePackage,event:mapWorkspaceActivityEvent})}
 
 ];
 

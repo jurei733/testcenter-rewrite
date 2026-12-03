@@ -2,7 +2,7 @@ import {commitOriginalStudyMonitorRegistration} from '@testcenter-rewrite-app/ap
 import {readOriginalStudyMonitorCollections,retainOriginalStudyMonitorMembership,originalStudyMonitorCollectionFiles,recordOriginalStudyMonitorLegacyDeletion} from '@testcenter-rewrite-app/application';
 import {readOriginalPhysicalTesttakers} from '@testcenter-rewrite-app/application';
 import {originalAttachmentHistoryProjector} from '@testcenter-rewrite-app/application';
-import {refreshOriginalWorkspaceContentCollection,readOriginalSystemCheckModeCollection,readOriginalSystemCheckDirectoryCollection,projectOriginalWorkspaceFile,type OriginalWorkspaceContentType} from '@testcenter-rewrite-app/application';
+import {refreshOriginalWorkspaceContentCollection,repairedOriginalWorkspaceContentType,readOriginalSystemCheckModeCollection,readOriginalSystemCheckDirectoryCollection,projectOriginalWorkspaceFile,type OriginalWorkspaceContentType} from '@testcenter-rewrite-app/application';
 import {deleteOriginalSystemCheckReportEventsFromCollections,transactOriginalSystemCheckCollections} from '@testcenter-rewrite-app/application';
 import {originalApplicationAssetScope} from '@testcenter-rewrite-app/application';
 import {prepareOriginalApplicationAssets,type OriginalApplicationAssetIdentity} from '@testcenter-rewrite-app/application';
@@ -806,15 +806,39 @@ const createFileRepository = (
         return readStateFromFile(filePath);
       }
     };
-    cachePromise ??= read().then(loaded => {
+    cachePromise ??= read().then(async loaded => {
       externalizedCollections = loaded.externalizedCollections;
       {const entries=Object.values(loaded.state.originalTestNumbers??{});const index=Object.fromEntries(entries.map(row=>[row.testNumber,row.testRunId]));if(Object.keys(index).length!==entries.length)throw Error('Duplicate native Test number.');loaded.state.originalTestRunsByNumber=index;}
 
       validateOriginalPersonNumbers(loaded.state.originalPersonNumbers,loaded.state.originalPersonNumberCounter,loaded.state.participantSessions);
       validateOriginalReviewCollections(loaded.state);
-      if(!Object.hasOwn(loaded.state, 'originalWorkspaceContentTypes'))loaded.state.originalWorkspaceContentTypes={};
-      for(const workspace of Object.values(loaded.state.workspacesByScope))if(!Object.hasOwn(loaded.state.originalWorkspaceContentTypes,workspace.workspaceId))refreshOriginalWorkspaceContentCollection(loaded.state,workspace,projectOriginalWorkspaceFile);
-      return loaded.state;
+      const state=loaded.state;
+      if(!Object.hasOwn(state, 'originalWorkspaceContentTypes'))state.originalWorkspaceContentTypes={};
+      const events=Object.values(state.workspaceActivityEvents);
+      const possibleRepairs=new Set(events.flatMap(event=>event.eventType==='source_package_replaced'&&
+        event.details.replacementMode==='workspace_file'&&typeof event.details.replacementSourcePackageId==='string'&&
+        !Object.hasOwn(state.sourcePackages,event.details.replacementSourcePackageId)?[event.workspaceId]:[]));
+      let repaired=false;
+      for(const workspace of Object.values(state.workspacesByScope)){
+        const {tenantId,workspaceId}=workspace;
+        const cachedType=state.originalWorkspaceContentTypes[workspaceId];
+        if(!Object.hasOwn(state.originalWorkspaceContentTypes,workspaceId)){
+          refreshOriginalWorkspaceContentCollection(state,workspace,projectOriginalWorkspaceFile);
+        }else if(possibleRepairs.has(workspaceId)&&cachedType!==undefined){
+          const scoped=(row:{tenantId:string;workspaceId:string})=>row.tenantId===tenantId&&row.workspaceId===workspaceId;
+          const type=repairedOriginalWorkspaceContentType({sourcePackages:Object.values(state.sourcePackages).filter(scoped),
+            activityEvents:events.filter(scoped)},cachedType,projectOriginalWorkspaceFile);
+          if(type!==null){
+            state.originalWorkspaceContentTypes[workspaceId]=type;
+            repaired=true;
+          }
+        }
+      }
+      if(repaired&&registeredWriterCheck){
+        registeredWriterCheck();
+        await persistState(state);
+      }
+      return state;
     });
     return cachePromise;
   };
