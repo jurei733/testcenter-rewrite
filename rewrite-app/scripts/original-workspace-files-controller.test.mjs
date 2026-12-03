@@ -312,6 +312,22 @@ test('native deletion uses the same numeric workspace and mutation protection as
  assert.deepEqual(f.controller.deletionReport,reports);
  assert.equal(f.controller.notice.message,'1 Dateien erfolgreich gelöscht.');
 });
+test('a same-name rejected revision is downloaded and deleted by its exact source ID',async()=>{
+ const native={...scope(),nativeRole:'RW',workspaceNumber:'17'};
+ const name='Booklet/shared.xml';
+ const rows=[file('PUBLISHED',name,'Booklet'),{...file('DRAFT',name,'Booklet'),status:'rejected'}];
+ const f=fixture(call=>call.method==='POST'?{report:emptyReport()}:normal(call,rows),native);
+ await f.controller.connect();
+ const draft=f.controller.files.find(row=>row.sourcePackageId==='DRAFT');
+ const workspace='/api/v1/tenants/a/workspaces/a';
+ assert.equal(f.controller.captureDownload(draft).path,workspace+'/files/DRAFT/download');
+ f.controller.check(draft,true);
+ assert.equal(await f.controller.captureDeletion().confirm(),true);
+ assert.deepEqual(f.calls.filter(call=>call.method==='DELETE'||call.method==='POST'),[{
+  method:'POST',path:workspace+'/source-package-deletions',
+  body:{items:[{sourcePackageId:'DRAFT',confirmation:name}]},token:native.token
+ }]);
+});
 test('native deletion conflict reports server diagnostics only while the captured workspace owns the request',async()=>{
  const native={...scope(),nativeRole:'RW',workspaceNumber:'17'};
  const conflict={error:'unexpected_error',message:'Workspace blocked by another upload or deletion action.',statusCode:409,

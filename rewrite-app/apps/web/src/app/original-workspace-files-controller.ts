@@ -360,7 +360,7 @@ export class OriginalWorkspaceFilesController {
   captureDeletion():{confirm:(onConflict?:NativeDeletionConflict)=>Promise<boolean>;count:number}|null {
     const owner=this.owner,files=this.selected;
     const selected=files.map(file=>({sourcePackageId:file.sourcePackageId,confirmation:file.fileName}));
-    const nativePaths=owner?.workspaceNumber&&files.every(file=>file.fileType!=='Package')
+    const nativePaths=owner?.workspaceNumber&&files.every(file=>this.hasNativeNamedAddress(file))
       ?files.map(file=>file.fileType+'/'+file.name):null;
     if(!owner || !this.owns(owner) || !this.canWrite || this.busy || !selected.length)return null;
     const nativePath=nativePaths?'/workspace/'+encodeURIComponent(owner.workspaceNumber!)+'/files':null;
@@ -402,12 +402,15 @@ export class OriginalWorkspaceFilesController {
       finally{if(this.owns(owner)){this.busy=false;this.changed();}}
     }};
   }
+  private hasNativeNamedAddress(file:OriginalWorkspaceFile):boolean {
+    // When the catalogue contains several revisions, a row action must use
+    // its source ID. The native name always addresses the published revision.
+    return file.fileType!=='Package' && !this.files.some(candidate =>
+      candidate!==file && candidate.fileType===file.fileType && candidate.name===file.name);
+  }
   captureDownload(file:OriginalWorkspaceFile):{path:string;name:string;headers:Record<string,string>;current:()=>boolean}|null {
     const owner=this.owner;if(!owner || !this.owns(owner) || !this.files.includes(file))return null;
-    // Legacy catalog entries can share a basename within a type. Keep each
-    // listed entry downloadable by its own ID when the native address is ambiguous.
-    if (owner.workspaceNumber && file.fileType !== 'Package' &&
-        !this.files.some(candidate => candidate !== file && candidate.fileType === file.fileType && candidate.name === file.name)) {
+    if (owner.workspaceNumber && this.hasNativeNamedAddress(file)) {
       // The native address resolves the published file when the operator clicks,
       // including a revision published since this tab last loaded the catalog.
       const path='/workspace/'+encodeURIComponent(owner.workspaceNumber)+'/file/'+

@@ -28531,6 +28531,22 @@ export const createFirstSliceServices = (
     }
     return{report:entries.length?report:[] as [],containsErrors:publicationFailed||entries.some(entry=>entry.status==='rejected')};
   };
+  const originalWorkspaceReplacementHistory = (events: WorkspaceActivityEvent[]) => {
+    const history = new Map<string, WorkspaceActivityEvent[]>();
+    for (const event of events) {
+      const replacementId = event.details.replacementSourcePackageId;
+      if (event.eventType !== 'source_package_replaced' || event.details.replacementMode !== 'workspace_file' ||
+          typeof replacementId !== 'string') continue;
+      const revisions = history.get(replacementId) ?? [];
+      revisions.push(event);
+      history.set(replacementId,revisions);
+    }
+    for (const revisions of history.values()) {
+      revisions.sort((left,right) => right.occurredAt.localeCompare(left.occurredAt) ||
+        right.activityEventId.localeCompare(left.activityEventId));
+    }
+    return history;
+  };
   const originalDependencyChoiceStale = () => new FirstSliceError(409, 'original_workspace_dependency_choice_stale',
     'Workspace files or the failed import changed. Reload the dependency choices.');
   const originalDependencyChoiceIncompatible = () => new FirstSliceError(409, 'original_workspace_dependency_choice_incompatible',
@@ -28571,21 +28587,42 @@ export const createFirstSliceServices = (
     const current = selectCurrentWorkspaceFiles(sources, events);
     const usable = current.filter(row => row.status !== 'rejected');
     const projected = usable.map(projectWorkspaceFile);
-    const occupiedNames = new Set(usable.map(file => file.fileName));
     const identity = (file: ReturnType<typeof projectWorkspaceFile>) => {
       const row = workspaceFileReplacementIdentity(file);
       return JSON.stringify([row.fileType,row.identifier]);
     };
-    const occupiedRootIds = new Set(projected.filter(file => file.fileType === 'Booklet' || file.fileType === 'SysCheck').map(identity));
-    for (const root of current) {
-      if (root.status !== 'rejected' || !/^(?:Booklet|SysCheck)\//.test(root.fileName) || !origins.has(root.sourcePackageId) ||
-          occupiedNames.has(root.fileName) || occupiedRootIds.has(identity(projectWorkspaceFile(root)))) continue;
+    const occupants = projected.map(file => ({file,identity:identity(file)}));
+    const history = originalWorkspaceReplacementHistory(events);
+    const roots = current.filter(root => root.status === 'rejected' &&
+      /^(?:Booklet|SysCheck)\//.test(root.fileName) && origins.has(root.sourcePackageId))
+      .map(root => ({root,links:history.get(root.sourcePackageId) ?? []}))
+      .sort((left,right) =>
+        (right.links[0]?.occurredAt ?? right.root.uploadedAt).localeCompare(left.links[0]?.occurredAt ?? left.root.uploadedAt) ||
+        (right.links[0]?.activityEventId ?? right.root.sourcePackageId).localeCompare(left.links[0]?.activityEventId ?? left.root.sourcePackageId));
+    const consideredPredecessors = new Set<string>();
+    for (const {root,links} of roots) {
+      const rootFile = projectWorkspaceFile(root);
+      const rootIdentity = identity(rootFile);
+      const duplicates = occupants.filter(row => row.file.fileName === root.fileName || row.identity === rootIdentity);
+      let predecessorId: string | undefined;
+      if (links.length) {
+        const linkedId = links[0]!.subjectId;
+        const incumbent = duplicates[0];
+        if (links.some(link => link.subjectId !== linkedId) || duplicates.length !== 1 ||
+            incumbent?.file.sourcePackageId !== linkedId || incumbent.file.status !== 'accepted' ||
+            incumbent.file.fileName !== root.fileName || incumbent.identity !== rootIdentity ||
+            !origins.has(linkedId) || consideredPredecessors.has(linkedId)) continue;
+        consideredPredecessors.add(linkedId);
+        predecessorId = linkedId;
+      } else if (duplicates.length) continue;
+      const graphSources = predecessorId ? usable.filter(row => row.sourcePackageId !== predecessorId) : usable;
+      const graphFiles = predecessorId ? projected.filter(file => file.sourcePackageId !== predecessorId) : projected;
       const last = latestImport.get(root.sourcePackageId);
       const failed = last?.eventType === 'import_job_failed' && jobsById.get(last.subjectId);
       if (!failed || failed.status !== 'failed' || failed.sourcePackageId !== root.sourcePackageId ||
           !failed.diagnostics.some(row => row.code === 'source_document_workspace_dependency_ambiguous' &&
             row.details?.rootSourcePackageId === root.sourcePackageId)) continue;
-      const resolution = resolveWorkspaceDependencySourcePackages({rootSourcePackage: root, workspaceSourcePackages: usable,
+      const resolution = resolveWorkspaceDependencySourcePackages({rootSourcePackage: root, workspaceSourcePackages: graphSources,
         originalFileIds: true, xmlSchemaProfile: xmlValidationContext.profile});
       if (resolution.status !== 'blocked' || resolution.diagnostic.code !== 'source_document_workspace_dependency_ambiguous') continue;
       const {details} = resolution.diagnostic;
@@ -28595,7 +28632,7 @@ export const createFirstSliceServices = (
       const advertised = details?.candidateSourcePackages;
       if (typeof resolverRevision !== 'string' || typeof reference !== 'string' || typeof referencingId !== 'string' ||
           !Array.isArray(advertised)) continue;
-      const catalog = buildWorkspaceFileCatalog([...projected, projectWorkspaceFile(root)], {requireDependencies:true});
+      const catalog = buildWorkspaceFileCatalog([...graphFiles, rootFile], {requireDependencies:true});
       const filesById = new Map(catalog.items.map(file => [file.sourcePackageId, file]));
       const nativeRoot = filesById.get(root.sourcePackageId);
       const referencingFile = filesById.get(referencingId);
@@ -28605,13 +28642,13 @@ export const createFirstSliceServices = (
       const advertisedIds = advertised.flatMap(item =>
         item && typeof item === 'object' && 'sourcePackageId' in item && typeof item.sourcePackageId === 'string'
           ? [item.sourcePackageId] : []);
-      const firstPass = usable.filter(candidate => advertisedIds.includes(candidate.sourcePackageId));
+      const firstPass = graphSources.filter(candidate => advertisedIds.includes(candidate.sourcePackageId));
       if (firstPass.length < 2) continue;
       const rooted = firstPass.find(candidate => complete && nativeMembers.has(candidate.sourcePackageId) &&
         referencingFile.dependencies.some(file => file.sourcePackageId === candidate.sourcePackageId) &&
         filesById.get(candidate.sourcePackageId)?.metadata.identifier === reference.replace(/[a-z]/g, letter => letter.toUpperCase()));
       if (!rooted) continue; // This branch requires a complete, uniquely typed Original dependency graph.
-      const resolved = resolveWorkspaceDependencySourcePackages({rootSourcePackage:root,workspaceSourcePackages:usable,
+      const resolved = resolveWorkspaceDependencySourcePackages({rootSourcePackage:root,workspaceSourcePackages:graphSources,
         dependencySourcePackageIds:[rooted.sourcePackageId],dependencySelectionRevision:resolverRevision,
         originalFileIds:true,xmlSchemaProfile:xmlValidationContext.profile});
       if (resolved.status !== 'resolved' || resolved.sourcePackages.length !== nativeMembers.size ||
@@ -28679,7 +28716,7 @@ export const createFirstSliceServices = (
       expectedDependencyRevision:state.sourceRevision,importJob,contentRelease:null,activityEvents:[assembly,completed],
       originalDependencyChoice:{authority:input.authority,failedImportJobId:input.importJobId,
         activeContentReleaseId:originalReleaseId,activeContentReleaseActivatedAt:originalRelease.activatedAt,
-        ...(initialPublication ? {initialPublication} : {})}});
+        ...(initialPublication ? {initialPublication} : {})}},input.authority);
     if (!committed) throw originalDependencyChoiceStale();
     return {rootSourcePackageId:root.sourcePackageId, sourcePackageId:assembled.sourcePackage.sourcePackageId,
       importJobId:importJob.importJobId,contentReleaseId:originalReleaseId};
@@ -32070,10 +32107,10 @@ export const createFirstSliceServices = (
               ...(decoded&&/\.html$/i.test(source.fileName)?{sourceBytes:decoded.bytes}:{}),
               resourceIdentifier: null};
           })
-          // Failed roster replacements can exist in older stores. Their jobs
-          // and bytes remain in history, while the named file stays unambiguous.
-          .filter(file => !(file.fileType === 'Testtakers' && file.status === 'rejected' &&
-            sourceFileEvents.get(file.sourcePackageId) === 'replaced'));
+          // Failed loose revisions are history. The canonical catalogue keeps
+          // rejected roots so an operator can explicitly repair their graph.
+          .filter(file => !(file.status === 'rejected' && sourceFileEvents.get(file.sourcePackageId) === 'replaced' &&
+            (file.fileType === 'Testtakers' || input.original && (file.fileType === 'Booklet' || file.fileType === 'SysCheck'))));
         const catalog=buildWorkspaceFileCatalog(applyWorkspaceArchiveTimestamps(catalogFiles,activityEvents),
           {requireDependencies:input.original?.includeDependencies, includeVeronaModuleType:!!input.original});
         const byId=new Map(currentFiles.map(source=>[source.sourcePackageId,source]));

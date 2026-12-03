@@ -389,6 +389,92 @@ for(const kind of kinds)test(kind+': complete protected file catalog preserves b
       assert.equal((await request(choicePath,409,{method:'POST',body:requestBody})).error,'original_workspace_dependency_choice_stale');
       assert.deepEqual((await api(listPath)).items,[release]);
     });
+    await t.test('guided native replacements target the newest draft and keep name operations on the published file',async()=>{
+      const workspaceKey='owned-guided-replacement';
+      const scope='/api/v1/tenants/demo-tenant/workspaces/'+workspaceKey;
+      await api('/api/v1/tenants/demo-tenant/workspaces',{workspaceKey,displayName:'Owned replacement choices'},'POST',201);
+      const writer=await user('owned-guided-replacement-writer','workspace_admin','read_write',workspaceKey);
+      const reader=await user('owned-guided-replacement-reader','workspace_admin','read_only',workspaceKey);
+      const context=await fetch(base+scope+'/original-administration',{headers:{AuthToken:reader}});
+      assert.equal(context.status,200);
+      const native='/workspace/'+(await context.json()).workspaceId;
+      const request=async(endpoint,status,{actor=writer,method='GET',body}={})=>{
+        const multipart=body instanceof FormData;
+        const response=await fetch(base+native+endpoint,{method,headers:{AuthToken:actor,
+          ...body!==undefined&&!multipart?{'Content-Type':'application/json'}:{}},
+          ...(body===undefined?{}:{body:multipart?body:JSON.stringify(body)})});
+        const text=await response.text();
+        assert.equal(response.status,status,method+' '+endpoint+' '+text);
+        return endpoint.startsWith('/file/')?text:JSON.parse(text);
+      };
+      const upload=async(rows,status)=>{
+        const form=new FormData();
+        for(const [name,bytes] of rows)form.append('fileforvo[]',new Blob([bytes]),name);
+        return request('/file',status,{method:'POST',body:form});
+      };
+      const book=(unit,label)=>xml('Booklet','REPLACE.BOOKLET','<Units><Unit id="'+unit+'"/></Units>','<Label>'+label+'</Label>');
+      const sys=(unit,label)=>xml('SysCheck','REPLACE.SYSCHECK','<Config unit="'+unit+'"/>','<Label>'+label+'</Label>');
+      const oldUnit='REPLACE.PREVIOUS',newUnit='REPLACE.AMBIGUOUS';
+      const existing=book(oldUnit,'Published'), first=book(newUnit,'First draft'), newest=book(newUnit,'Current draft');
+      const publishedSys=sys(oldUnit,'Published SystemCheck'), rejectedSys=sys(newUnit,'Pending SystemCheck');
+      const bookPath='Booklet/replace.xml',sysPath='SysCheck/replace-check.xml';
+      await upload([
+        ['original-player.html',player],
+        ['previous.xml',xml('Unit',oldUnit,'<Definition player="catalog-player@1.2.9">Previous</Definition>')],
+        ['replace.xml',existing],['replace-check.xml',publishedSys]
+      ],201);
+      const releases=await api(scope+'/content-releases');
+      const catalog=async fileName=>(await api(scope+'/files',undefined,'GET',200,reader)).items.filter(row=>row.fileName===fileName);
+      const [old]=await catalog(bookPath);
+      const [oldSys]=await catalog(sysPath);
+      assert.ok(old&&oldSys);
+      await upload([
+        ['ambiguous.xml',xml('Unit',newUnit,'<Definition player="catalog-player-1.2">Ambiguous</Definition>')],
+        ['catalog-player-1.2.html',player.replace('catalog-player','unrelated-player').replace('1.2.9','3.1.0')]
+      ],201);
+      const choicesPath='/dependency-choices';
+      const requestChoice=(choice,candidate,status,actor=writer)=>request(choicesPath,status,{method:'POST',actor,body:{
+        rootSourcePackageId:choice.rootSourcePackageId,importJobId:choice.importJobId,revision:choice.revision,
+        selectedSourcePackageId:choice.candidates.find(row=>row.compatible===candidate).sourcePackageId
+      }});
+      const rows=await upload([['replace.xml',first],['replace-check.xml',rejectedSys]],207);
+      for(const row of Object.values(rows))assert.ok(row.error.some(message=>message.includes('matches multiple uploaded files')));
+      const firstChoices=(await request(choicesPath,200)).choices;
+      assert.deepEqual(firstChoices.map(choice=>choice.rootFileName).sort(),[bookPath,sysPath].sort());
+      const oldChoice=firstChoices.find(choice=>choice.rootFileName===bookPath);
+      const sysChoice=firstChoices.find(choice=>choice.rootFileName===sysPath);
+      const drafts=await upload([['replace.xml',newest]],207);
+      assert.ok(drafts['replace.xml'].error.some(message=>message.includes('matches multiple uploaded files')));
+      const currentChoices=(await request(choicesPath,200)).choices;
+      assert.equal(currentChoices.length,2);
+      const current=currentChoices.find(choice=>choice.rootFileName===bookPath);
+      assert.notEqual(current.rootSourcePackageId,oldChoice.rootSourcePackageId);
+      assert.equal((await requestChoice(oldChoice,true,409)).error,'original_workspace_dependency_choice_stale');
+      assert.equal((await requestChoice(current,false,409)).error,'original_workspace_dependency_choice_incompatible');
+      assert.equal((await requestChoice(current,true,403,reader)).error,'original_workspace_read_only');
+      await request(choicesPath,403,{actor:reader});
+      assert.equal(await request('/file/'+bookPath,200,{actor:reader}),existing);
+      assert.equal(await request('/file/'+sysPath,200,{actor:reader}),publishedSys);
+      assert.deepEqual((await catalog(bookPath)).map(row=>row.status).sort(),['accepted','rejected','rejected']);
+      assert.deepEqual(await api(scope+'/content-releases'),releases);
+      const listing=await request('/files',200,{actor:reader});
+      assert.deepEqual(listing.Booklet.map(row=>[row.name,row.info.label]),[['replace.xml','Published']]);
+      assert.deepEqual(listing.SysCheck.map(row=>[row.name,row.info.label]),[['replace-check.xml','Published SystemCheck']]);
+      const committed=await requestChoice(current,true,200);
+      assert.equal(committed.rootSourcePackageId,current.rootSourcePackageId);
+      assert.equal(await request('/file/'+bookPath,200,{actor:reader}),newest);
+      assert.equal((await catalog(bookPath)).find(row=>row.status==='accepted').sourcePackageId,current.rootSourcePackageId);
+      const oldBytes=await fetch(base+scope+'/files/'+old.sourcePackageId+'/download',{headers:{Authorization:'Bearer '+reader}});
+      assert.equal(oldBytes.status,200);
+      assert.equal(await oldBytes.text(),existing);
+      assert.deepEqual(await api(scope+'/content-releases'),releases);
+      assert.equal((await requestChoice(current,true,409)).error,'original_workspace_dependency_choice_stale');
+      const removal=await request('/files',207,{method:'DELETE',body:{f:[sysPath]}});
+      assert.deepEqual(removal.deleted,[sysPath]);
+      await request('/file/'+sysPath,404,{actor:reader});
+      assert.deepEqual(await catalog(sysPath).then(rows=>rows.map(row=>row.sourcePackageId)),[sysChoice.rootSourcePackageId]);
+      assert.deepEqual((await request(choicesPath,200)).choices,[]);
+    });
     await t.test('native mixed deletion preserves dependencies and reports Original paths',async()=>{
       const workspaceKey='owned-file-deletion';
       await api('/api/v1/tenants/demo-tenant/workspaces',{workspaceKey,displayName:'Owned deletion'},'POST',201);

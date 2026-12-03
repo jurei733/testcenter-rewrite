@@ -162,7 +162,7 @@ export async function handleOriginalWorkspaceHttp(input:{request:IncomingMessage
           const body=await readJson(decodeJson);
           const writable=await writableScope();
           const paths=readOriginalWorkspaceFileDeletion(body);
-          const catalog=await input.services.workspaceAdminRead.getWorkspaceFileCatalog(scope);
+          const catalog=await input.services.workspaceAdminRead.getWorkspaceFileCatalog({...scope,original:{includeDependencies:false}});
           await confirmScope();
           report=await deleteOriginalWorkspaceFiles(writable,catalog,paths,input.services.contentIntake.deleteSourcePackage);
           status=207;
@@ -181,7 +181,7 @@ export async function handleOriginalWorkspaceHttp(input:{request:IncomingMessage
         fileName=decodeURIComponent(match[5]!);
       } catch {throw missing();}
       if(!fileName||fileName==='.'||fileName==='..'||/[/\\\x00-\x1f\x7f]/.test(fileName+fileType))throw missing();
-      const catalog=await input.services.workspaceAdminRead.getWorkspaceFileCatalog(scope);
+      const catalog=await input.services.workspaceAdminRead.getWorkspaceFileCatalog({...scope,original:{includeDependencies:false}});
       const file=findOriginalWorkspaceFile(catalog,fileType,fileName);
       if(!file)throw missing();
       const result=await input.services.workspaceAdminRead.downloadSourcePackage({...scope,sourcePackageId:file.sourcePackageId})
