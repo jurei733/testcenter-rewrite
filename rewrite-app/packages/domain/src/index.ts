@@ -402,6 +402,7 @@ export type ParticipantCodeInputType =
 
 export type ParticipantViewSettings = {
   theme?: string;
+  monitorBookletVisibility?: "visible" | "collapsed" | "hidden";
   codeInput?: {
     type: ParticipantCodeInputType;
     length?: number;
