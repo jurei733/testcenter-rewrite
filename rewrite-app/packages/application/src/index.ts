@@ -7910,7 +7910,7 @@ const listDetailedResponsesForWorkspace = async (
       (filters.loginKey && loginKey !== filters.loginKey) ||
       (filters.groupKey && groupKey !== filters.groupKey) ||
       (groupKeys?.size && !groupKeys.has(groupKey)) ||
-      (filters.bookletKey && run.bookletKey !== filters.bookletKey && rosterEntry?.bookletKey !== filters.bookletKey) ||
+      (filters.bookletKey && run.bookletKey !== filters.bookletKey) ||
       (filters.participantSessionId && run.participantSessionId !== filters.participantSessionId) ||
       (filters.testRunId && run.testRunId !== filters.testRunId) ||
       (filters.status && run.status !== filters.status)

@@ -461,6 +461,34 @@ for (const kind of kinds) test(`${kind}: Original result groups use frozen label
       assert.equal(csv.trimEnd().split('\n').length, 2);
       assert.ok(csv.includes(`"true","${detail.responseLength}"`));
     });
+    await t.test('detailed answers and CSV select the saved Run booklet after roster reassignment', async () => {
+      const workspaceRead = services.workspaceAdminRead;
+      const loginKey = 'canonical-extension', groupKey = 'Canonical.Extension';
+      const filter = {...scope, loginKey, groupKey, unitKey: 'A2', limit: 1};
+      const assign = bookletKey => workspaceRead.importParticipantRoster({
+        ...scope, rosterText: `${loginKey};${groupKey};${bookletKey};Owned assignment`
+      });
+      await assign('ORACLE.BOOK.A');
+      const [previous] = await workspaceRead.listDetailedResponses(filter);
+      assert.equal(previous.bookletKey, 'ORACLE.BOOK.A');
+      assert.equal(previous.participantRosterEntry?.bookletKey, previous.bookletKey);
+      const run = await repository.getTestRunById(previous.testRunId);
+      const selection = {...filter, testRunId: run.testRunId, participantSessionId: run.participantSessionId, status: run.status};
+      const assigned = {...selection, bookletKey: 'ORACLE.BOOK.B'};
+      const emptyCsv = await workspaceRead.exportResponseCsv(assigned);
+      assert.equal(emptyCsv.trimEnd().split('\n').length, 1);
+
+      await assign(assigned.bookletKey);
+
+      assert.deepEqual(await workspaceRead.listDetailedResponses(assigned), []);
+      assert.equal(await workspaceRead.exportResponseCsv(assigned), emptyCsv);
+      const written = {...selection, bookletKey: run.bookletKey};
+      const [retained] = await workspaceRead.listDetailedResponses(written);
+      assert.equal(retained.participantRosterEntry?.bookletKey, 'ORACLE.BOOK.B');
+      assert.deepEqual({...retained, participantRosterEntry: null}, {...previous, participantRosterEntry: null});
+      assert.ok((await workspaceRead.exportResponseCsv(written)).includes('"' + previous.response.replaceAll('"', '""') + '"'));
+      assert.deepEqual(await repository.getTestRunById(run.testRunId), run);
+    });
     await t.test('opened canonical Runs include review-only Units and use the Test clock', async () => {
       const participantSessionId = randomUUID();
       const groupKey = 'Canonical.Opened';
