@@ -2331,10 +2331,14 @@ export const parseOriginalTestcenterOperationalLogins = (
           readXmlChildText(content, "monitorBookletVisibility")
         )
       : undefined;
-    const monitorBookletVisibility =
-      importedVisibility === "collapsed" || importedVisibility === "hidden"
+    const authoredVisibility: ParticipantViewSettings["monitorBookletVisibility"] =
+      importedVisibility === "visible" || importedVisibility === "collapsed" || importedVisibility === "hidden"
         ? importedVisibility
-        : "visible";
+        : undefined;
+    const viewSettings: ParticipantViewSettings = {
+      ...readXmlParticipantViewSettings(content),
+      ...(originalTesttakers && authoredVisibility ? { monitorBookletVisibility: authoredVisibility } : {})
+    };
     const originalAssetAssignmentLayers={group:findNearestXmlAssetAssignments(groupAssetAssignmentRanges,entryOffset),user:readXmlAssetAssignments(content)};
     const assetAssignments={...originalAssetAssignmentLayers.group,...originalAssetAssignmentLayers.user};
 
@@ -2349,8 +2353,8 @@ export const parseOriginalTestcenterOperationalLogins = (
         const profile = monitorProfiles.get(profileId);
         return profile ? [profile] : [];
       }),
-      monitorBookletVisibility,
-      ...(Object.keys(readXmlParticipantViewSettings(content) ?? {}).length ? {viewSettings: readXmlParticipantViewSettings(content)} : {}),
+      monitorBookletVisibility: authoredVisibility ?? "visible",
+      ...(Object.keys(viewSettings).length ? { viewSettings } : {}),
       customTexts: { ...customTexts },
       ...(Object.keys(originalAssetAssignmentLayers.group).length||Object.keys(originalAssetAssignmentLayers.user).length?{originalAssetAssignmentLayers}:{}),
       ...(Object.keys(assetAssignments).length > 0

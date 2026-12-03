@@ -600,6 +600,7 @@ describe("parseParticipantRosterText", () => {
           }
         ],
         monitorBookletVisibility: "collapsed",
+        viewSettings: { monitorBookletVisibility: "collapsed" },
         customTexts: { gm_headline: "Custom monitor" },
         assetAssignments: { logo: "monitor-logo.webp" },
         originalAssetAssignmentLayers: { group: { logo: "operator-logo.png" }, user: { logo: "monitor-logo.webp" } },

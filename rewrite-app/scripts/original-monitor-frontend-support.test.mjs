@@ -17,7 +17,7 @@ const validator=await prepareOriginalXmlSchemaValidator(resolve(process.env.FIRS
 const password='Owned frontend native password',monitorName='owned-frontend-monitor',studyName='owned-frontend-study',personName='owned-frontend-one',group='ORACLE.FRONTEND';
 const xml=(type,body)=>`<${type} xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://w3id.org/iqb/spec/${type==='Unit'?'unit-xml/17.6':type==='Booklet'?'testcenter-booklet-xml/18.0':'testcenter-testtaker-xml/18.0'}">${body}</${type}>`;
 const profile=label=>`<Profile id="007" label=" ${label} Ω " blockColumn="hide" unitColumn="show" groupColumn="show" bookletColumn="hide" view="small" bookletStatesColumns=" A, B " filterPending="yes" filterLocked="no" autoselectNextBlock="no"><Filter field="personLabel" type="substring" value=" A &amp; B " subValue=" X " label=" Raw filter " not="true"/><Filter field="mode" type="equal" value="run-trial" not="1"/></Profile>`;
-const roster=(label='Initial',mode='monitor-group',visibility='')=>xml('Testtakers','<Metadata/><Profiles><GroupMonitor><Profile id="empty"><Filter/></Profile>'+profile(label)+'<Profile id="unassigned" label="Private other profile"/></GroupMonitor></Profiles>'+`<Group id="${group}" label="Owned frontend"><Login name="${monitorName}" pw="${password}" mode="${mode}"><Profile id="empty"/><Profile id="007"/>${visibility?`<ViewSettings><theme>Primar</theme><monitorBookletVisibility>${visibility}</monitorBookletVisibility></ViewSettings>`:''}</Login><Login name="${studyName}" pw="${password}" mode="monitor-study"/><Login name="${personName}" pw="${password}" mode="run-hot-return"><Booklet codes="Shared">ORACLE.POW.BOOK#OWNED:PRESET</Booklet></Login></Group>`);
+const roster=(label='Initial',mode='monitor-group',visibility='')=>xml('Testtakers','<Metadata/><Profiles><GroupMonitor><Profile id="empty"><Filter/></Profile>'+profile(label)+'<Profile id="unassigned" label="Private other profile"/></GroupMonitor></Profiles>'+`<Group id="${group}" label="Owned frontend"><Login name="${monitorName}" pw="${password}" mode="${mode}"><Profile id="empty"/><Profile id="007"/>${visibility?`<ViewSettings><theme>Primar</theme>${visibility==='absent'?'':`<monitorBookletVisibility>${visibility}</monitorBookletVisibility>`}</ViewSettings>`:''}</Login><Login name="${studyName}" pw="${password}" mode="monitor-study"/><Login name="${personName}" pw="${password}" mode="run-hot-return"><Booklet codes="Shared">ORACLE.POW.BOOK#OWNED:PRESET</Booklet></Login></Group>`);
 const denied=status=>error=>error.statusCode===status;
 const receipt=JSON.parse(await readFile(new URL('receipt.json',source),'utf8'));
 
@@ -66,15 +66,22 @@ for(const kind of process.env.FIRST_SLICE_STORE==='postgres'?['postgres']:['memo
   });
   await t.test('stored native monitor booklet visibility reaches new and existing sessions',async()=>{
    assert.deepEqual(monitor.viewSettings,[]);
-   for(const visibility of ['collapsed','hidden','visible']){
+   for(const visibility of ['collapsed','hidden','visible','absent']){
     await importRoster('Initial','monitor-group',visibility);
-    const expected=visibility==='visible'?{theme:'Primar'}:{theme:'Primar',monitorBookletVisibility:visibility};
+    const expected=visibility==='absent'?{theme:'Primar'}:{theme:'Primar',monitorBookletVisibility:visibility};
     const reread=await services.originalSession.read({token:monitor.token});
     assert.deepEqual(reread.viewSettings,expected);
     monitor=await services.originalSession.login({name:monitorName,password});
     assert.deepEqual(monitor.viewSettings,expected);
     assert.deepEqual((await services.originalSession.read({token:study.token})).viewSettings,[]);
    }
+   await importRoster('Initial','monitor-group','collapsed');
+   const candidates=await repository.listOperationalLoginMigrationCandidatesByWorkspace(...ids);
+   const privateLogins=await repository.listOriginalOperationalLoginsByWorkspace(...ids);
+   await repository.replaceOperationalLoginMigrationCandidatesByWorkspace(...ids,candidates.map(candidate=>
+    candidate.loginKey===monitorName?{...candidate,viewSettings:{theme:'Primar'}}:candidate),privateLogins);
+   assert.deepEqual((await services.originalSession.read({token:monitor.token})).viewSettings,
+    {theme:'Primar',monitorBookletVisibility:'collapsed'});
    await importRoster();
   });
   await t.test('profile access requires native monitor role and attachment, and same bearer reads current reimported XML',async()=>{

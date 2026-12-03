@@ -73,9 +73,10 @@ export function selectOriginalOperationalDefinition(scope: {tenantId:string;work
   if((candidate.validFrom&&!validFrom)||(candidate.validTo&&!validTo)||(validFrom&&validTo&&validFrom>validTo))throw new TypeError('Native operational Login validity is invalid.');
   const viewSettings = {...candidate.viewSettings};
   const visibility = candidate.monitorBookletVisibility;
-  // Saved monitor candidates carry the booklet preference separately. The
-  // native Starter already defaults to visible when no preference is present.
-  if (candidate.loginMode !== 'sys-check-login' && (visibility === 'collapsed' || visibility === 'hidden')) {
+  // Older candidates recorded only the normalized preference. Keep its nondefault
+  // values when no explicit native setting was saved.
+  if (viewSettings.monitorBookletVisibility === undefined && candidate.loginMode !== 'sys-check-login' &&
+      (visibility === 'collapsed' || visibility === 'hidden')) {
     viewSettings.monitorBookletVisibility = visibility;
   }
   return {passwordHash:matches[0]!.passwordHash,definition:{...candidate,...scope,originalLoginIdentity:true,
