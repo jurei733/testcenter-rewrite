@@ -193,7 +193,8 @@ try {
         assert.deepEqual(geometry.account, { x: 24, y: (geometry.toolbarHeight - 40) / 2, width: 40, height: 40 });
         assert.equal(geometry.page.height, height);
         assert.equal(geometry.stage.overflowY, "auto");
-        const contentWidth = state === "review" ? 684 : Math.min(684, geometry.stage.clientWidth - 32);
+        // Keep both ordinary and Review booklet cards readable on narrow screens.
+        const contentWidth = Math.min(684, geometry.stage.clientWidth - 32);
         assert.equal(geometry.cardContainer.width, contentWidth);
         // Linux may reserve a non-overlay scrollbar; center in the actual
         // Source scrolling content box, not the operating system's viewport.
