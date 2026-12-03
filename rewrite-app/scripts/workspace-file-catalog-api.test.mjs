@@ -228,6 +228,56 @@ for(const kind of kinds)test(kind+': complete protected file catalog preserves b
       assert.deepEqual(await api(scope+'/source-packages?limit=500'),before);
       assert.deepEqual(await api(scope+'/activity-events?limit=500'),activity);
     });
+    await t.test('a rejected native same-name Testtakers upload keeps the accepted roster available',async()=>{
+      const workspaceKey='owned-roster-replace';
+      const target='/api/v1/tenants/demo-tenant/workspaces/'+workspaceKey;
+      await api('/api/v1/tenants/demo-tenant/workspaces',{workspaceKey,displayName:'Owned roster replacement'},'POST',201);
+      const writer=await user('owned-roster-writer','workspace_admin','read_write',workspaceKey);
+      const reader=await user('owned-roster-reader','workspace_admin','read_only',workspaceKey);
+      const context=await fetch(base+target+'/original-administration',{headers:{AuthToken:reader}});
+      assert.equal(context.status,200);
+      const native='/workspace/'+(await context.json()).workspaceId;
+      const name='owned-roster.xml';
+      const path='/file/Testtakers/'+name;
+      const roster=(login,booklet)=>xml('Testtakers','F29.ROSTER',
+        '<Group id="F29.OWNED.GROUP" label="Owned"><Login name="'+login+'"'+
+        (booklet?'><Booklet>'+booklet+'</Booklet></Login>':' mode="monitor-study"/>')+'</Group>');
+      const request=async(endpoint,expected,actor=reader,options={})=>{
+        const reply=await fetch(base+native+endpoint,{...options,headers:{AuthToken:actor}});
+        assert.equal(reply.status,expected,endpoint);
+        return reply;
+      };
+      const upload=async(files,expected,actor=writer)=>{
+        const body=new FormData();
+        for(const [name,source] of files)body.append('fileforvo[]',new Blob([source],{type:name.endsWith('.html')?'text/html':'application/xml'}),name);
+        const reply=await request('/file',expected,actor,{method:'POST',body});
+        if(expected===403)return reply.text();
+        return reply.json();
+      };
+      const original=roster('retained','F29.OWNED.BOOK');
+      const invalid=roster('wrong','F29.OWNED.MISSING');
+      const correction=roster('corrected','F29.OWNED.BOOK');
+      await upload([
+        ['catalog-player-1.2.html',player],
+        ['owned-unit.xml',xml('Unit','F29.OWNED.UNIT','<Definition player="catalog-player@1.2.9">Owned</Definition>')],
+        ['owned-book.xml',xml('Booklet','F29.OWNED.BOOK','<Units><Unit id="F29.OWNED.UNIT"/></Units>')],
+        [name,original]
+      ],201);
+      const accepted=await api(target+'/files',undefined,'GET',200,reader);
+      const before=await (await request('/files',200)).json();
+      assert.equal(await (await request(path,200)).text(),original);
+      await upload([[name,correction]],403,reader);
+      const report=await upload([[name,invalid]],207);
+      assert.deepEqual(report[name].error,['Booklet `F29.OWNED.MISSING` not found for login `wrong`']);
+      assert.deepEqual(await api(target+'/files',undefined,'GET',200,reader),accepted);
+      assert.deepEqual(await (await request('/files',200)).json(),before);
+      assert.equal(await (await request(path,200)).text(),original);
+      await upload([[name,correction]],201);
+      assert.equal(await (await request(path,200)).text(),correction);
+      const monitorOnly=roster('owned-monitor',null);
+      await upload([[name,monitorOnly]],201);
+      assert.equal(await (await request(path,200)).text(),monitorOnly);
+    });
     await t.test('a native dependency choice repairs its persisted Booklet and creates the first native release',async()=>{
       const workspaceKey='owned-guided-first';
       const target='/api/v1/tenants/demo-tenant/workspaces/'+workspaceKey;

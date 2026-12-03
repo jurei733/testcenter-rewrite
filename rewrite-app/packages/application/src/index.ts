@@ -28825,8 +28825,10 @@ export const createFirstSliceServices = (
       if (conflict) throw new FirstSliceError(409, conflict.code, conflict.message);
       rosterOnlyWorkspaceFile=isRosterOnlyWorkspaceFile(replacementSourcePackage);
       independentWorkspaceFile = newFile.fileType === 'Unit' || newFile.fileType === 'Resource' || rosterOnlyWorkspaceFile;
-      if (newFile.fileType==='Unit') assertWorkspaceFileDependencies(replacementSourcePackage,sourcePackages,activityEvents,
-        replacedSourcePackage.sourcePackageId);
+      if (newFile.fileType==='Unit' || (authority && newFile.fileType==='Testtakers')) {
+        // Validate the native roster against the current Booklets before reserving its replacement.
+        assertWorkspaceFileDependencies(replacementSourcePackage,sourcePackages,activityEvents,replacedSourcePackage.sourcePackageId);
+      }
       // A valid loose file is accepted in the same reservation as its lineage.
       // The generated dependency snapshot's import status is separate from the
       // original physical file. Independent Units/resources need no runtime job.
