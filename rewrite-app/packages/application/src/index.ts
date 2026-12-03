@@ -32058,7 +32058,7 @@ export const createFirstSliceServices = (
           }
         }
         const currentFiles=selectCurrentWorkspaceFiles(sourcePackages,activityEvents);
-        const catalog=buildWorkspaceFileCatalog(applyWorkspaceArchiveTimestamps(currentFiles
+        const catalogFiles=currentFiles
           .map(source => {
             if (sourceFileEvents.has(source.sourcePackageId)) return projectWorkspaceFile(source);
             const decoded = decodePersistedSourceDocument(source);
@@ -32068,7 +32068,13 @@ export const createFirstSliceServices = (
               sourceText: decoded ? readPersistedSourceText(source, decoded) : null,
               ...(decoded&&/\.html$/i.test(source.fileName)?{sourceBytes:decoded.bytes}:{}),
               resourceIdentifier: null};
-          }),activityEvents), {requireDependencies:input.original?.includeDependencies, includeVeronaModuleType:!!input.original});
+          })
+          // Failed roster replacements can exist in older stores. Their jobs
+          // and bytes remain in history, while the named file stays unambiguous.
+          .filter(file => !(file.fileType === 'Testtakers' && file.status === 'rejected' &&
+            sourceFileEvents.get(file.sourcePackageId) === 'replaced'));
+        const catalog=buildWorkspaceFileCatalog(applyWorkspaceArchiveTimestamps(catalogFiles,activityEvents),
+          {requireDependencies:input.original?.includeDependencies, includeVeronaModuleType:!!input.original});
         const byId=new Map(currentFiles.map(source=>[source.sourcePackageId,source]));
         for (const file of catalog.items) {
           const source=byId.get(file.sourcePackageId);

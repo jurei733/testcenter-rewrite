@@ -70,6 +70,40 @@ test('a first-upload reservation rejects a changed workspace without orphan file
   assert.deepEqual(await base.listContentReleasesByWorkspace(tenant.tenantId,workspace.workspaceId),[]);
 });
 
+test('historical rejected roster replacements remain in revision history without shadowing the named file', async () => {
+  const repository = createInMemoryFirstSliceRepository();
+  const stamp = '2026-10-22T12:00:00.000Z';
+  const scope = { tenantKey: 'owned', workspaceKey: 'owned' };
+  const tenant = { tenantId: 'owned-tenant', tenantKey: scope.tenantKey, displayName: 'Owned', status: 'active', createdAt: stamp };
+  const workspace = { workspaceId: 'owned-workspace', tenantId: tenant.tenantId, workspaceKey: scope.workspaceKey,
+    displayName: 'Owned', status: 'active', createdAt: stamp };
+  await repository.saveTenant(tenant);
+  await repository.saveWorkspace({ ...scope, workspace });
+  const accepted = { sourcePackageId: 'owned-roster', workspaceId: workspace.workspaceId, tenantId: tenant.tenantId,
+    fileName: 'Testtakers/owned.xml', status: 'accepted', uploadedAt: stamp, contentStructure: null, mediaType: 'application/xml',
+    sourceDocument: '<Testtakers><Metadata/><Group id="owned"><Login name="kept" mode="monitor"/></Group></Testtakers>' };
+  const failed = { ...accepted, sourcePackageId: 'failed-replacement', status: 'rejected',
+    sourceDocument: '<Testtakers><Metadata/><Group id="owned"><Login name="wrong"><Booklet>MISSING</Booklet></Login></Group></Testtakers>' };
+  const otherRejected = { ...failed, sourcePackageId: 'separate-failed-import', fileName: 'Testtakers/separate.xml' };
+  for (const source of [accepted, failed, otherRejected]) await repository.saveSourcePackage(source);
+  await repository.saveWorkspaceActivityEvent({ activityEventId: 'owned-replacement', tenantId: tenant.tenantId,
+    workspaceId: workspace.workspaceId, eventType: 'source_package_replaced', actorId: null,
+    subjectType: 'source_package', subjectId: accepted.sourcePackageId, occurredAt: stamp, summary: 'Owned roster replacement',
+    details: { replacementMode: 'workspace_file', replacedSourcePackageId: accepted.sourcePackageId,
+      replacementSourcePackageId: failed.sourcePackageId } });
+  const { workspaceAdminRead, contentIntake } = createFirstSliceServices({ repository, xmlSchemaProfile: 'legacy-compatibility' });
+  const fileIds = async input => (await workspaceAdminRead.getWorkspaceFileCatalog(input)).items.map(file => file.sourcePackageId).sort();
+  const visible = [accepted.sourcePackageId, otherRejected.sourcePackageId].sort();
+  assert.deepEqual(await fileIds(scope), visible);
+  assert.deepEqual(await fileIds({ ...scope, original: { includeDependencies: true } }), visible);
+  const detail = await workspaceAdminRead.getSourcePackageDetail({ ...scope, sourcePackageId: failed.sourcePackageId });
+  assert.equal(detail.sourcePackage.status, 'rejected');
+  const download = await workspaceAdminRead.downloadSourcePackage({ ...scope, sourcePackageId: failed.sourcePackageId });
+  assert.equal(Buffer.from(download.dataBase64, 'base64').toString('utf8'), failed.sourceDocument);
+  await contentIntake.deleteSourcePackage({ ...scope, sourcePackageId: accepted.sourcePackageId, confirmation: accepted.fileName });
+  assert.deepEqual(await fileIds(scope), [otherRejected.sourcePackageId]);
+});
+
 const kinds=['memory','file','sqlite',...(process.env.FIRST_SLICE_STORE==='postgres'?['postgres']:[])];
 for(const kind of kinds)test(kind+': complete protected file catalog preserves bytes, metadata, read-only scope and immutable history',async t=>{
   const folder=await mkdtemp(join(tmpdir(),'owned-file-catalog-'));
