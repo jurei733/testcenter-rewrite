@@ -17492,7 +17492,12 @@ const collectLooseSourcePackageDependencyReferences = (
     for (const dependency of dependencies
       ? xmlChildElements(dependencies)
       : []) {
-      if (xmlElementLocalName(dependency).toLowerCase() === "file") {
+      // The Original runtime follows only player files. Canonical assembly
+      // retains the full authored file graph, including editor and coding files.
+      if (
+        xmlElementLocalName(dependency).toLowerCase() === "file" &&
+        (!originalFileIds || !dependency.hasAttribute("for") || dependency.getAttribute("for") === "player")
+      ) {
         addReference(xmlElementText(dependency));
       }
     }

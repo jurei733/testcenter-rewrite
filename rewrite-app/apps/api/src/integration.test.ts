@@ -1416,6 +1416,9 @@ test("Original 19 strict VariablesRef keeps adaptive Booklet and Testtakers usab
   const variables = '<BaseVariables><Variable id="score" type="number"/></BaseVariables>';
   const commentsReference = "<UnitCommentsRef>owned-comments.json</UnitCommentsRef>";
   const notesReference = "<UnitRichNotesRef>owned-notes.json</UnitRichNotesRef>";
+  const nativeUnitDependencies = '<Dependencies><File>default-player.txt</File>' +
+    '<File for="player">explicit-player.txt</File><File for="editor">owned-editor.txt</File>' +
+    '<Service for="player">owned-logical-service</Service></Dependencies>';
   const buildPackage = (version: string, scope: string, mode: "external" | "inline" | "undefined") => {
     const prefix = `STRICT.VARIABLES.${scope.toUpperCase()}.${version.replace(".", "")}.${mode.toUpperCase()}`;
     const login = prefix.toLowerCase().replaceAll(".", "-");
@@ -1427,10 +1430,12 @@ test("Original 19 strict VariablesRef keeps adaptive Booklet and Testtakers usab
       `<Units><Unit id="${prefix}.UNIT" alias="decision" label="Decision"/><Testlet id="advanced-block">` +
       '<Restrictions><Show if="level" is="advanced"/></Restrictions>' +
       `<Unit id="${prefix}.UNIT" alias="advanced" label="Advanced"/></Testlet></Units>`);
+    const usesNativeDependencyRoles = scope === "native" && version === "17.6";
     const unit = xml("Unit", `unit-xml/${version}`,
       `<Metadata><Id>${prefix}.UNIT</Id><Label>Adaptive Unit</Label></Metadata>` +
       `<DefinitionRef player="${playerName}">definition.voud</DefinitionRef>` +
       (version === "17.6" ? commentsReference + notesReference : "") +
+      (usesNativeDependencyRoles ? nativeUnitDependencies : "") +
       (mode === "external" ? "<VariablesRef>variables.xml</VariablesRef>" : variables));
     const roster = xml("Testtakers", "testcenter-testtaker-xml/17.4",
       `<Metadata/><Group id="${prefix}.GROUP" label="Group"><Login name="${login}" mode="run-hot-return">` +
@@ -1443,6 +1448,12 @@ test("Original 19 strict VariablesRef keeps adaptive Booklet and Testtakers usab
       { fileName: playerFileName, content: player }
     ];
     if (mode === "external") entries.push({ fileName: "variables.xml", content: `<Variables>${variables}</Variables>` });
+    if (usesNativeDependencyRoles) {
+      entries.push(
+        { fileName: "default-player.txt", content: "Owned default Player file" },
+        { fileName: "explicit-player.txt", content: "Owned explicit Player file" }
+      );
+    }
     return { prefix, login, booklet, unit, entries };
   };
 
@@ -1497,7 +1508,8 @@ test("Original 19 strict VariablesRef keeps adaptive Booklet and Testtakers usab
           [file.unit.replace("unit-xml/17.6", "unit-xml/17.4"), "17.4"],
           [file.unit.replace(commentsReference, "<UnitCommentsRef><Unexpected/></UnitCommentsRef>"), "17.6"],
           [file.unit.replace("<UnitRichNotesRef>", '<UnitRichNotesRef unexpected="owned-marker">'), "17.6"],
-          [file.unit.replace(notesReference, notesReference + notesReference), "17.6"]
+          [file.unit.replace(notesReference, notesReference + notesReference), "17.6"],
+          [file.unit.replace('for="editor"', 'for="renderer"'), "17.6"]
         ] as const) {
           const result = await upload(file.entries.map(entry =>
             entry.fileName === "Unit.xml" ? { ...entry, content: invalid } : entry
@@ -1505,6 +1517,13 @@ test("Original 19 strict VariablesRef keeps adaptive Booklet and Testtakers usab
           const diagnostics = Object.entries(result).find(([name]) => name.endsWith("/Unit.xml"))?.[1].error;
           assert.equal(diagnostics?.length, 1);
           assert.ok(diagnostics[0]?.includes(`does not conform to its pinned ${expectedSchema} XSD`));
+        }
+        for (const requiredFile of ["default-player.txt", "explicit-player.txt"]) {
+          const missing = await upload(file.entries.map(entry => entry.fileName === "Unit.xml"
+            ? { ...entry, content: file.unit.replace(requiredFile, `missing-${requiredFile}`) }
+            : entry));
+          assert.ok(Object.entries(missing).find(([name, item]) =>
+            name.endsWith("/Unit.xml") && item.error?.includes("Resource `missing-" + requiredFile + "` not found")));
         }
       }
       const result = await upload(file.entries);
