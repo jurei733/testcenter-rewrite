@@ -222,6 +222,29 @@ if (!isSupervisedSmokeChild(import.meta.url)) {
     await page.goto(base + flow.replace(/\/w$/, '/q')); await page.waitForURL(/\/native-start$/);
     await page.goto(base + flow); await page.locator('#syscheck-next-step:not([disabled])').waitFor();
     mark('native-system-check-direct-welcome-and-fresh-child-route-guard');
+    await next('n'); await page.locator('#syscheck-next-step:not([disabled])').waitFor();
+    await next('u');
+    const activePlayerBody = playerFrame.locator('body[data-started="true"]');
+    await activePlayerBody.evaluate(() => parent.postMessage({
+      type: 'vopRuntimeErrorNotification', sessionId,
+      code: 'owned-systemcheck-error', message: 'Owned Systemcheck Player failure'
+    }, '*'));
+    const errorCard = page.locator('#originalSystemCheckUnitError');
+    await errorCard.getByText('Fehler!', {exact: true}).waitFor();
+    const publicMessage = 'Beim Abspielen der Unit ist folgender Laufzeitfehler aufgetreten: Owned Systemcheck Player failure';
+    await errorCard.getByText(publicMessage, {exact: true}).waitFor();
+    const errorIcon = errorCard.locator('mat-icon[data-mat-icon-name="error"]');
+    assert.ok(await errorIcon.isVisible());
+    assert.equal(await errorIcon.getAttribute('aria-hidden'), 'true');
+    assert.equal(await page.locator('#participantVeronaPlayerErrorDetail').textContent(),
+      'owned-systemcheck-error: Owned Systemcheck Player failure');
+    assert.equal(await page.locator('#originalSystemCheckPageNavigation').count(), 0);
+    assert.equal(await page.locator('#originalSystemCheckUnit .verona-player-content').isVisible(), false);
+    await next('q');
+    await page.locator('#syscheck-previous-step').click(); await page.waitForURL(/\/u$/);
+    await activePlayerBody.waitFor();
+    assert.equal(await errorCard.count(), 0);
+    mark('native-system-check-player-error-card-and-recovery');
     let release; const held = new Promise(resolve => {release = resolve;}); let observed;
     const intercepted = new Promise(resolve => {observed = resolve;});
     await page.goto(base + '/app/native-start');
