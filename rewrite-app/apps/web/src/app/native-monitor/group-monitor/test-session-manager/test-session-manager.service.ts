@@ -359,9 +359,10 @@ export class TestSessionManager {
     ) : EMPTY);
   }
 
-  hasGotoInheritedReopens(selection: Selected, targets: TestSession[]): boolean {
+  getGotoInheritedReopenIds(selection: Selected, targets: TestSession[]): string[] {
     return TestSessionManager.gotoDestinations(targets, selection)
-      .some(destination => destination.restoresAuthoredTime);
+      .filter(destination => destination.restoresAuthoredTime)
+      .map(destination => destination.testId);
   }
 
   testCommandGoto(selection: Selected, newTimeLeft: number | undefined, targets: TestSession[] = this.checked): Observable<true> {

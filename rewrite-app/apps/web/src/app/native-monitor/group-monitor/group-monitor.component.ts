@@ -357,14 +357,14 @@ export class GroupMonitorComponent implements OnInit, OnDestroy {
       filter(current),
       switchMap(freshTargets => {
         const reopenLimit = this.tsm.getGotoReopenLimit(selection, freshTargets);
-        const restoresInheritedTime = this.tsm.hasGotoInheritedReopens(selection, freshTargets);
-        if (reopenLimit === null && !restoresInheritedTime) {
+        const initialInheritedReopenIds = new Set(this.tsm.getGotoInheritedReopenIds(selection, freshTargets));
+        if (reopenLimit === null && initialInheritedReopenIds.size === 0) {
           return this.tsm.testCommandGoto(selection, undefined, freshTargets);
         }
 
         const inheritedNoticeKey = reopenLimit === null ? 'gm_control_goto_inherited_timer_confirm_text' :
           'gm_control_goto_inherited_timer_notice';
-        const inheritedNotice = (rows: TestSession[]) => current() && this.tsm.hasGotoInheritedReopens(selection, rows)
+        const inheritedNotice = (rows: TestSession[]) => current() && this.tsm.getGotoInheritedReopenIds(selection, rows).length > 0
           ? this.cts.getCustomText(inheritedNoticeKey) : null;
         const dialog = this.dialog.open(TimeRestrictionDialogComponent, {
           width: 'auto',
@@ -387,12 +387,15 @@ export class GroupMonitorComponent implements OnInit, OnDestroy {
           take(1),
           filter(result => (result === true || typeof result === 'number' && result > 0) && current()),
           switchMap(result => {
-            const inheritedTimeConfirmed = restoresInheritedTime || this.tsm.hasGotoInheritedReopens(selection, this.tsm.checked);
             const minutes = typeof result === 'number' ? result : undefined;
             return this.tsm.refreshTimedGotoTargets(selection, this.tsm.checked).pipe(
               filter(current),
               switchMap(confirmedTargets => {
-                if (!inheritedTimeConfirmed && this.tsm.hasGotoInheritedReopens(selection, confirmedTargets)) {
+                // Live updates can arrive while the dialog closes. Only the
+                // inherited timers disclosed at opening belong to this confirmation.
+                const hasNewInheritedReopen = this.tsm.getGotoInheritedReopenIds(selection, confirmedTargets)
+                  .some(id => !initialInheritedReopenIds.has(id));
+                if (hasNewInheritedReopen) {
                   this.appendMessage({
                     level: 'warning',
                     customtext: 'gm_control_goto_timer_state_changed',

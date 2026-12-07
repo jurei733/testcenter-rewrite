@@ -72,7 +72,7 @@ function componentFixture(enableAutoCheckAll=true){
  const params=new rx.Subject(),profiles=new Map(),connected=[],filtersAtConnect=[],navigated=[],confirmations=new rx.Subject(),gotoDialog=new rx.Subject(),gotos=[];let finishes=0,dialogRenders=0,gotoCloses=0,finishCloses=0,gotoData;
  const controller=new AbortController();const backend={accessSignal:controller.signal,connectionStatus$:new rx.BehaviorSubject('initial'),getProfile(id){const stream=new rx.Subject();profiles.set(id,stream);return stream;}};
  const empty=()=>({allChecked:false,numberOfSessions:0,differentBooklets:0,differentBookletSpecies:0,pausedSessions:0,lockedSessions:0,bookletStateLabels:{}});
- const tsm={checked:[],refreshTimedGotoTargets:(_selection,targets)=>rx.of(targets),getGotoReopenLimit:()=>10,hasGotoInheritedReopens:()=>false,testCommandGoto(selection,time,targets){gotos.push({selection,time,targets});return rx.of(true);},sessions$:new rx.BehaviorSubject([]),sessionsStats$:new rx.BehaviorSubject(empty()),checkedStats$:new rx.BehaviorSubject(empty()),commandResponses$:new rx.Subject(),checkingOptions:{enableAutoCheckAll},filterOptions:{},connect(group){connected.push(group);filtersAtConnect.push(Object.keys(this.filterOptions).filter(key=>this.filterOptions[key].selected));},disconnect(){},resetFilters(){this.filterOptions={quick:{selected:false,filter:{value:''}}};},refreshFilters(){},commandFinishEverything(){finishes++;return rx.of({commandType:'terminate',testIds:['1']});}};
+ const tsm={checked:[],refreshTimedGotoTargets:(_selection,targets)=>rx.of(targets),getGotoReopenLimit:()=>10,getGotoInheritedReopenIds:()=>[],testCommandGoto(selection,time,targets){gotos.push({selection,time,targets});return rx.of(true);},sessions$:new rx.BehaviorSubject([]),sessionsStats$:new rx.BehaviorSubject(empty()),checkedStats$:new rx.BehaviorSubject(empty()),commandResponses$:new rx.Subject(),checkingOptions:{enableAutoCheckAll},filterOptions:{},connect(group){connected.push(group);filtersAtConnect.push(Object.keys(this.filterOptions).filter(key=>this.filterOptions[key].selected));},disconnect(){},resetFilters(){this.filterOptions={quick:{selected:false,filter:{value:''}}};},refreshFilters(){},commandFinishEverything(){finishes++;return rx.of({commandType:'terminate',testIds:['1']});}};
  const filterDialog=new rx.Subject(),filterOpen=[];let filterCloses=0;const filterOverlay={open:(component,config)=>{filterOpen.push(config);return {afterClosed:()=>filterDialog,close:()=>{filterCloses++;}};}};
  const cts={getCustomText:()=>null};bindings.set(shared.CustomtextService,cts);
  bindings.set(token('MatDialog'),{open:()=>({afterClosed:()=>confirmations,close:()=>{finishCloses++;}})});const messages=new MessageService();
@@ -387,7 +387,7 @@ test('Goto requires confirmation before reopening an expired booklet timer with 
   f.tsm.checked = [row];
   f.component.currentlySelected = selection;
   f.tsm.getGotoReopenLimit = manager.getGotoReopenLimit.bind(manager);
-  f.tsm.hasGotoInheritedReopens = manager.hasGotoInheritedReopens.bind(manager);
+  f.tsm.getGotoInheritedReopenIds = manager.getGotoInheritedReopenIds.bind(manager);
   f.component.testCommandGoto();
   assert.equal(f.gotoData.remainingTime,null);
   const notices = [];
@@ -420,7 +420,7 @@ test('Goto will not add an undisclosed inherited reopening found on the confirma
  const {row} = selectGoto(f);
  let reads = 0;
  f.tsm.refreshTimedGotoTargets = () => rx.of(++reads === 1 ? [row] : [{...row,timeLeft:{'[0]':0}}]);
- f.tsm.hasGotoInheritedReopens = (_selection,rows) => rows[0].timeLeft?.['[0]'] === 0;
+ f.tsm.getGotoInheritedReopenIds = (_selection,rows) => rows[0].timeLeft?.['[0]'] === 0 ? [rows[0].data.testId] : [];
  f.component.testCommandGoto();
  f.gotoDialog.next(1);
  assert.equal(reads,2);
@@ -428,6 +428,51 @@ test('Goto will not add an undisclosed inherited reopening found on the confirma
  assert.equal(f.component.messages.at(-1).customtext,'gm_control_goto_timer_state_changed');
  f.component.ngOnDestroy();
 });
+
+for (const hasKnownInheritedExpiry of [false, true]) {
+  const initialNotice = hasKnownInheritedExpiry ? 'with' : 'without';
+  test(`Goto rejects an inherited expiry discovered while a numeric dialog closes (${initialNotice} an existing inherited expiry)`, () => {
+    const f = componentFixture();
+    const {manager} = managerFixture();
+    f.tsm.getGotoReopenLimit = manager.getGotoReopenLimit.bind(manager);
+    f.tsm.getGotoInheritedReopenIds = manager.getGotoInheritedReopenIds.bind(manager);
+    const target = {id: 'TARGET', blockId: 'B1', restrictions: {}, children: [{id: 'UNIT', alias: 'owned-target'}]};
+    const directTarget = {...target, restrictions: {timeMax: {minutes: 10}}};
+    const directBooklet = {units: {id: '[0]', restrictions: {}, children: [directTarget]}};
+    const inheritedBooklet = {units: {id: '[0]', restrictions: {timeMax: {minutes: 2}}, children: [target]}};
+    const row = (testId, booklet, timeLeft) => ({data: {testId, bookletName: 'BOOK'}, booklet, timeLeft});
+    const direct = row('1', directBooklet, {TARGET: 0});
+    const running = row('2', inheritedBooklet, {'[0]': 0.1});
+    const known = row('3', inheritedBooklet, {'[0]': 0});
+    const initialTargets = hasKnownInheritedExpiry ? [direct, running, known] : [direct, running];
+    const expiredTargets = initialTargets.map(session => session === running ? {...session, timeLeft: {'[0]': 0}} : session);
+    const selection = {element: directTarget, originSession: direct};
+    let reads = 0;
+    f.tsm.refreshTimedGotoTargets = () => rx.of(++reads === 1 ? initialTargets : expiredTargets);
+    try {
+      f.params.next({'group-name': 'A'});
+      f.tsm.checked = initialTargets;
+      f.component.currentlySelected = selection;
+      f.component.testCommandGoto();
+      assert.equal(f.gotoData.remainingTime, 10);
+      // The participant's update can arrive after OK and before Material emits afterClosed.
+      f.tsm.checked = expiredTargets;
+      f.tsm.sessions$.next(expiredTargets);
+      f.gotoDialog.next(1);
+      assert.equal(reads, 2);
+      assert.deepEqual(f.gotos, []);
+      assert.equal(f.component.messages.at(-1).customtext, 'gm_control_goto_timer_state_changed');
+
+      f.component.testCommandGoto();
+      f.gotoDialog.next(1);
+      assert.equal(reads, 4);
+      assert.deepEqual(f.gotos, [{selection, time: 1, targets: expiredTargets}]);
+    } finally {
+      f.component.ngOnDestroy();
+    }
+  });
+}
+
 test('Goto waits for fresh timed targets, suppresses duplicate clicks and sends nothing on a failed or superseded read',()=>{
  for(const outcome of ['error','retired-selection','ready']){
   const f=componentFixture(),pending=new rx.Subject();
@@ -488,20 +533,20 @@ test('Goto inherited expiry compiles and follows the owned selection with German
  f.component.currentlySelected=selection;
  f.tsm.checked=[directRow,row('2',inherited,1)];
  f.tsm.getGotoReopenLimit=m.getGotoReopenLimit.bind(m);
- f.tsm.hasGotoInheritedReopens=m.hasGotoInheritedReopens.bind(m);
- assert.equal(m.hasGotoInheritedReopens(selection,[row('2',inherited,0)]),true);
- assert.equal(m.hasGotoInheritedReopens(selection,[row('2',inherited,0,'no')]),false);
+ f.tsm.getGotoInheritedReopenIds=m.getGotoInheritedReopenIds.bind(m);
+ assert.deepEqual(m.getGotoInheritedReopenIds(selection,[row('2',inherited,0)]),['2']);
+ assert.deepEqual(m.getGotoInheritedReopenIds(selection,[row('2',inherited,0,'no')]),[]);
  const overlap=row('2',overlapping,0);
  assert.equal(m.getGotoReopenLimit(selection,[overlap]),3);
- assert.equal(m.hasGotoInheritedReopens(selection,[overlap]),true);
+ assert.deepEqual(m.getGotoInheritedReopenIds(selection,[overlap]),['2']);
  const directWithRoot={
    ...row('2',direct,0),
    booklet:{units:{id:'[0]',restrictions:{timeMax:{minutes:5}},children:[direct]}},
    timeLeft:{DIRECT:0,'[0]':3}
  };
- assert.equal(m.hasGotoInheritedReopens(selection,[directWithRoot]),false);
+ assert.deepEqual(m.getGotoInheritedReopenIds(selection,[directWithRoot]),[]);
  directWithRoot.timeLeft['[0]']=0;
- assert.equal(m.hasGotoInheritedReopens(selection,[directWithRoot]),true);
+ assert.deepEqual(m.getGotoInheritedReopenIds(selection,[directWithRoot]),['2']);
  assert.equal(m.getGotoReopenLimit(selection,[directWithRoot]),7);
  f.component.testCommandGoto();
  const notice=f.gotoData.inheritedTimerNotice$.subscribe(value=>values.push(value));
