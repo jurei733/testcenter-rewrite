@@ -35,9 +35,11 @@ import { NativeMonitorIconComponent } from "./native-monitor/native-monitor-icon
     <mat-card appearance="outlined" *ngIf="view.errorMessage" id="originalSystemCheckUnitError" role="alert">
       <mat-card-header><mat-card-title>Fehler!</mat-card-title></mat-card-header>
       <mat-card-content>
-        <div class="unit-error-message">
-          <mat-icon svgIcon="error" />
-          <span>Beim Abspielen der Unit ist folgender Laufzeitfehler aufgetreten: {{ view.systemCheckErrorMessage }}</span>
+        <div class="unit-error">
+          <div class="unit-error-message">
+            <mat-icon svgIcon="error" />
+            <span>Beim Abspielen der Unit ist folgender Laufzeitfehler aufgetreten: {{ view.systemCheckErrorMessage }}</span>
+          </div>
         </div>
       </mat-card-content>
     </mat-card>
@@ -60,7 +62,8 @@ import { NativeMonitorIconComponent } from "./native-monitor/native-monitor-icon
        do not let the Rewrite's generic capsule button clip its label. */
     :host ::ng-deep .mat-button-toggle-button { border-radius:0; transform:none; }
     mat-card { width:700px; max-width:100%; margin:auto; }
-    .unit-error-message { display:inline-flex; align-items:center; vertical-align:middle; margin-bottom:2px; }
+    .unit-error { margin-bottom:2px; }
+    .unit-error-message { display:inline-flex; align-items:center; vertical-align:middle; }
     .unit-error-message mat-icon { color:#821324; margin-right:.2em; overflow:visible; }
     .unit-error-message span { overflow-wrap:anywhere; }
   `],
