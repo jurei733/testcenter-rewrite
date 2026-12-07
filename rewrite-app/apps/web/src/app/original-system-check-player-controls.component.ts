@@ -37,7 +37,7 @@ import { NativeMonitorIconComponent } from "./native-monitor/native-monitor-icon
       <mat-card-content>
         <div class="unit-error-message">
           <mat-icon svgIcon="error" />
-          <span>Beim Abspielen der Unit ist folgender Laufzeitfehler aufgetreten: {{ view.errorDescription }}</span>
+          <span>Beim Abspielen der Unit ist folgender Laufzeitfehler aufgetreten: {{ view.systemCheckErrorMessage }}</span>
         </div>
       </mat-card-content>
     </mat-card>

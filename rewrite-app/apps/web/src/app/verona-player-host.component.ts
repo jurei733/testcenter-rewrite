@@ -347,7 +347,7 @@ export class VeronaPlayerHostComponent
   loadingPhase: "pending" | "unknown" | "complete" = "pending";
   apiVersionLabel = "Waiting for player";
   errorMessage = "";
-  errorDescription = "";
+  systemCheckErrorMessage = "";
   pages: Array<{ id: string; label: string }> = [];
   currentPageIndex = -1;
 
@@ -718,7 +718,7 @@ export class VeronaPlayerHostComponent
     this.apiVersionLabel = "Waiting for player";
     this.apiVersion = null;
     this.errorMessage = "";
-    this.errorDescription = "";
+    this.systemCheckErrorMessage = "";
     this.controllerErrorLoggedForFrame = false;
     this.pages = [];
     this.currentPageIndex = -1;
@@ -851,16 +851,20 @@ export class VeronaPlayerHostComponent
     if (!apiVersion) {
       this.fail(
         "The player ready notification does not declare a Verona API version.",
-        "Player did not report its Verona version (apiVersion or metadata.specVersion)",
-        "Unbekannte Verona-Version"
+        {
+          description: "Player did not report its Verona version (apiVersion or metadata.specVersion)",
+          title: "Unbekannte Verona-Version"
+        }
       );
       return;
     }
     if (!isSupportedVeronaPlayerApiVersion(apiVersion)) {
       this.fail(
         `Player uses Verona ${apiVersion}; supported major versions are ${SUPPORTED_VERONA_PLAYER_API_MAJOR_MIN}–${SUPPORTED_VERONA_PLAYER_API_MAJOR_MAX}.`,
-        `Player uses Verona ${apiVersion}, but this testcenter only support \n              ${SUPPORTED_VERONA_PLAYER_API_MAJOR_MIN} to ${SUPPORTED_VERONA_PLAYER_API_MAJOR_MAX}`,
-        "Unpassende Verona-Version"
+        {
+          description: `Player uses Verona ${apiVersion}, but this testcenter only support \n              ${SUPPORTED_VERONA_PLAYER_API_MAJOR_MIN} to ${SUPPORTED_VERONA_PLAYER_API_MAJOR_MAX}`,
+          title: "Unpassende Verona-Version"
+        }
       );
       return;
     }
@@ -1088,11 +1092,9 @@ export class VeronaPlayerHostComponent
       messageValue
     );
     this.persistHostLog(entry);
-    this.fail(
-      [code, message].filter(Boolean).join(": ") ||
-        "The player reported a runtime error.",
-      message
-    );
+    const diagnostic = [code, message].filter(Boolean).join(": ") ||
+      "The player reported a runtime error.";
+    this.fail(diagnostic, { description: message, systemCheckMessage: message || diagnostic });
   }
 
   private persistHostLog(
@@ -1267,13 +1269,17 @@ export class VeronaPlayerHostComponent
     }, 500);
   }
 
-  private fail(message: string, description = message, title?: string): void {
+  private fail(message: string, {
+    description = message,
+    title,
+    systemCheckMessage = message
+  }: { description?: string; title?: string; systemCheckMessage?: string } = {}): void {
     this.systemCheckStateRequest?.finish(null);
     this.clearReadyTimeout();
     this.clearScheduledFrames();
     this.status = "error";
     this.errorMessage = message;
-    this.errorDescription = description || message;
+    this.systemCheckErrorMessage = systemCheckMessage;
     if (this.originalSystemCheckUi) this.viewStateChange.emit();
     if (!this.controllerErrorLoggedForFrame) {
       this.controllerErrorLoggedForFrame = true;
