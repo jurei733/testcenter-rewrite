@@ -89,6 +89,9 @@ import { OriginalSystemCheckReportComponent } from "./original-system-check-repo
     .mat-mdc-card-title { margin-bottom: 10px; }
     table, tbody, tr, td { box-sizing: content-box; }
     button.mat-mdc-fab { font: revert; }
+    /* Let the fixed-size SVG form the original inline line box in every step. */
+    button.mat-mdc-fab > mat-icon { height: auto; }
+    button.mat-mdc-fab > mat-icon ::ng-deep svg { height: 24px; }
     button.mat-mdc-fab:hover { transform: none; }
     button.mat-mdc-fab:disabled { opacity: 1; }
   `],
