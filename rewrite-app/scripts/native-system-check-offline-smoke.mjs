@@ -7,6 +7,7 @@ import {systemCheckXml} from './native-system-check-fixture.mjs';
 import {raceWithSmokeDeadline} from './smoke-deadline.mjs';
 import {stopNativeSmokeServer} from './native-monitor-smoke-io.mjs';
 import {waitForFiniteDocumentAnimations} from './finite-animation-ready.mjs';
+import {waitForMaterialDialog} from './material-dialog-ready.mjs';
 
 const fixture=new URL('../test-fixtures/original-testcenter/source-workspace-results/native-syscheck-offline-error/',import.meta.url);
 const manifest=JSON.parse(await readFile(new URL('manifest.json',fixture)));
@@ -99,7 +100,8 @@ export async function runNativeSystemCheckOfflineChecks({browser,out,mark}){
     const scriptsBefore=[...scripts],timeOrigin=await page.evaluate(()=>performance.timeOrigin),before=await page.evaluate(()=>Date.now());
     const {platform,userAgent}=await page.evaluate(()=>({platform:navigator.platform,userAgent:navigator.userAgent}));
     stage=prefix+'-offline';await context.setOffline(true);await configure({nativeModeHold:false});
-    const dialog=page.getByRole('dialog');await dialog.getByRole('heading',{name:'Netzwerkfehler',exact:true}).waitFor({timeout:5000});await waitForFiniteDocumentAnimations(page);
+    const dialog=page.getByRole('dialog');await dialog.getByRole('heading',{name:'Netzwerkfehler',exact:true}).waitFor({timeout:5000});
+    await waitForMaterialDialog(page);
     assert.equal(await page.evaluate(()=>navigator.onLine),false);assert.equal(await page.evaluate(()=>performance.timeOrigin),timeOrigin);
     assert.equal(await page.locator('.offline-shell-banner').count(),reference.offlineBannerCount);
     const presentation=await dialog.evaluate(element=>{
