@@ -13,6 +13,7 @@ import {NATIVE_RUN_TEST_ID} from '../../native-tokens';
 import { PRIMARY_OUTLET, Router } from '@angular/router';
 import { NativeOwnedDialog as MatDialog } from '../../native-owned-overlays';
 import { CodingSchemeFactory } from '@iqb/responses';
+import { originalGotoKeepInheritedTimer } from '@testcenter-rewrite-app/contracts';
 import { TimerData } from '../classes/test-controller.classes';
 import {
   type Booklet,
@@ -805,12 +806,16 @@ export class TestControllerService {
       const targetUnit = this.units[parseInt(gotoTarget, 10)];
       if (!targetUnit) return this.setUnitNavigationRequest(gotoTarget, true);
       const targetTimerId = targetUnit.parent.timerId;
-      if (targetTimerId !== this.currentUnit?.parent.timerId) {
-        this.cancelTimer();
-        const timedTestlet = targetTimerId && this.testlets[targetTimerId];
-        if (timedTestlet) {
-          this.restoreTime(timedTestlet, parseInt(params[2]?.trim().split(' ').pop()??'', 10));
-        }
+      const changesTimer = targetTimerId !== this.currentUnit?.parent.timerId;
+      const minutes = parseFloat(params[2]?.trim().split(' ').pop() ?? '');
+      const keepInheritedTimer = params[3] === originalGotoKeepInheritedTimer;
+      const setsMinutes = Number.isFinite(minutes) && minutes > 0;
+      const timedTestlet = !keepInheritedTimer && (changesTimer || setsMinutes) &&
+        targetTimerId && this.testlets[targetTimerId];
+      const reopensCurrentTimer = !changesTimer && !!timedTestlet && this.timers[timedTestlet.id] <= 0;
+      if (changesTimer) this.cancelTimer();
+      if (timedTestlet && (changesTimer || reopensCurrentTimer)) {
+        this.restoreTime(timedTestlet, minutes);
       }
 
       const ownsGoto = () => this.nativeCurrent && this.timerRefreshId === entryId && this.state$.getValue() === 'RUNNING';
@@ -825,6 +830,7 @@ export class TestControllerService {
         commandId,
         unitSequenceId: targetUnit.sequenceId,
         ownsGoto,
+        refreshTimer: reopensCurrentTimer ? ownsGoto : undefined,
         canEnterGoto,
         acceptGoto: unit => {
           if (!canEnterGoto(unit) || this.currentUnit !== unit) return false;

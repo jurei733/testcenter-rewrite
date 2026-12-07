@@ -4,14 +4,18 @@
   <p>
     {{ dialogData.content }}
   </p>
-  <p>
-    Die maximale Zeit Ihrer aktuellen Auswahl beträgt: {{ dialogData.remainingTime }} Minute(n)
-  </p>
+  @if (dialogData.remainingTime !== null) {
+    <p>
+      Die maximale Zeit Ihrer aktuellen Auswahl beträgt: {{ dialogData.remainingTime }} Minute(n)
+    </p>
+  }
   @if (dialogData.inheritedTimerNotice$ | async; as notice) {
     <p>{{ notice }}</p>
   }
-  <input matInput type="number" id="setTimer" required min="1" [max]="dialogData.remainingTime" [formControl]="setTime">
-  <span> Minute(n)</span>
+  @if (dialogData.remainingTime !== null) {
+    <input matInput type="number" id="setTimer" required min="1" [max]="dialogData.remainingTime" [formControl]="setTime">
+    <span> Minute(n)</span>
+  }
 </mat-dialog-content>
 
 <mat-dialog-actions>

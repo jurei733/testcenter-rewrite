@@ -1829,6 +1829,6 @@ export const resolveRoutePath = (
   return path;
 };
 
-export {isOriginalMonitorProfile, type OriginalMonitorProfile} from './original-monitor.js';
+export {isOriginalMonitorProfile, originalGotoKeepInheritedTimer, type OriginalMonitorProfile} from './original-monitor.js';
 
 export type {OriginalAdminTestSession} from './original-test-administration.js';

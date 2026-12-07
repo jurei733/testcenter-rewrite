@@ -374,6 +374,60 @@ test('Goto retains the confirmed numeric identities and uses their latest adapti
  assert.equal(f.gotos.length,1);assert.equal(f.gotos[0].targets,f.tsm.checked);assert.equal(f.gotos[0].selection,selection);
  assert.equal(f.gotos[0].time,7);assert.equal(f.gotos[0].targets[0].data.testId,'9007199254740993');f.component.ngOnDestroy();
 });
+test('Goto requires confirmation before reopening an expired booklet timer with no local limit', () => {
+ const child = {id:'CHILD',blockId:'B1',restrictions:{},children:[{id:'UNIT',alias:'owned-target'}]};
+ const root = {id:'[0]',restrictions:{timeMax:{minutes:0.2}},children:[child]};
+ const manager = managerFixture().manager;
+ for (const confirm of [false,true]) {
+  const f = componentFixture();
+  f.params.next({'group-name':'A'});
+  f.cts.getCustomText = key => key;
+  const row = {data:{testId:'1',bookletName:'BOOK'},booklet:{units:root},timeLeft:{'[0]':0}};
+  const selection = {element:child,originSession:row};
+  f.tsm.checked = [row];
+  f.component.currentlySelected = selection;
+  f.tsm.getGotoReopenLimit = manager.getGotoReopenLimit.bind(manager);
+  f.tsm.hasGotoInheritedReopens = manager.hasGotoInheritedReopens.bind(manager);
+  f.component.testCommandGoto();
+  assert.equal(f.gotoData.remainingTime,null);
+  const notices = [];
+  const notice = f.gotoData.inheritedTimerNotice$.subscribe(value => notices.push(value));
+  assert.deepEqual(notices,['gm_control_goto_inherited_timer_confirm_text']);
+  assert.deepEqual(f.gotos,[]);
+  f.gotoDialog.next(confirm);
+  assert.deepEqual(f.gotos,confirm ? [{selection,time:undefined,targets:[row]}] : []);
+  notice.unsubscribe();
+  f.component.ngOnDestroy();
+ }
+});
+test('Goto separates confirmed inherited reopening from another recipient whose clock is still running', async () => {
+ const f = managerFixture();
+ f.manager.connect('A');
+ const child = {id:'CHILD',blockId:'B1',restrictions:{},children:[{id:'UNIT',alias:'owned-target'}]};
+ const booklet = {units:{id:'[0]',restrictions:{timeMax:{minutes:0.4}},children:[child]}};
+ const row = (testId,minutes) => ({data:{testId,bookletName:'BOOK'},booklet,timeLeft:{'[0]':minutes}});
+ const targets = [row('1',0),row('2',0.2)];
+ await rx.firstValueFrom(f.manager.testCommandGoto({element:child},undefined,targets));
+ assert.deepEqual(f.writes,[
+  {type:'goto',args:['id','owned-target','| closed timeblock reopened - new remaining time 0.4'],ids:['1']},
+  {type:'goto',args:['id','owned-target','',profileContract.originalGotoKeepInheritedTimer],ids:['2']}
+ ]);
+ f.manager.disconnect();
+});
+test('Goto will not add an undisclosed inherited reopening found on the confirmation reread', () => {
+ const f = componentFixture();
+ f.params.next({'group-name':'A'});
+ const {row} = selectGoto(f);
+ let reads = 0;
+ f.tsm.refreshTimedGotoTargets = () => rx.of(++reads === 1 ? [row] : [{...row,timeLeft:{'[0]':0}}]);
+ f.tsm.hasGotoInheritedReopens = (_selection,rows) => rows[0].timeLeft?.['[0]'] === 0;
+ f.component.testCommandGoto();
+ f.gotoDialog.next(1);
+ assert.equal(reads,2);
+ assert.deepEqual(f.gotos,[]);
+ assert.equal(f.component.messages.at(-1).customtext,'gm_control_goto_timer_state_changed');
+ f.component.ngOnDestroy();
+});
 test('Goto waits for fresh timed targets, suppresses duplicate clicks and sends nothing on a failed or superseded read',()=>{
  for(const outcome of ['error','retired-selection','ready']){
   const f=componentFixture(),pending=new rx.Subject();

@@ -357,10 +357,15 @@ export class GroupMonitorComponent implements OnInit, OnDestroy {
       filter(current),
       switchMap(freshTargets => {
         const reopenLimit = this.tsm.getGotoReopenLimit(selection, freshTargets);
-        if (reopenLimit === null) return this.tsm.testCommandGoto(selection, undefined, freshTargets);
+        const restoresInheritedTime = this.tsm.hasGotoInheritedReopens(selection, freshTargets);
+        if (reopenLimit === null && !restoresInheritedTime) {
+          return this.tsm.testCommandGoto(selection, undefined, freshTargets);
+        }
 
+        const inheritedNoticeKey = reopenLimit === null ? 'gm_control_goto_inherited_timer_confirm_text' :
+          'gm_control_goto_inherited_timer_notice';
         const inheritedNotice = (rows: TestSession[]) => current() && this.tsm.hasGotoInheritedReopens(selection, rows)
-          ? this.cts.getCustomText('gm_control_goto_inherited_timer_notice') : null;
+          ? this.cts.getCustomText(inheritedNoticeKey) : null;
         const dialog = this.dialog.open(TimeRestrictionDialogComponent, {
           width: 'auto',
           panelClass: 'original-native-monitor-time-dialog',
@@ -380,11 +385,25 @@ export class GroupMonitorComponent implements OnInit, OnDestroy {
         });
         return this.observeDialog(dialog).pipe(
           take(1),
-          filter((minutes): minutes is number => typeof minutes === 'number' && minutes > 0 && current()),
-          switchMap(minutes => this.tsm.refreshTimedGotoTargets(selection, this.tsm.checked).pipe(
-            filter(current),
-            switchMap(confirmedTargets => this.tsm.testCommandGoto(selection, minutes, confirmedTargets))
-          ))
+          filter(result => (result === true || typeof result === 'number' && result > 0) && current()),
+          switchMap(result => {
+            const inheritedTimeConfirmed = restoresInheritedTime || this.tsm.hasGotoInheritedReopens(selection, this.tsm.checked);
+            const minutes = typeof result === 'number' ? result : undefined;
+            return this.tsm.refreshTimedGotoTargets(selection, this.tsm.checked).pipe(
+              filter(current),
+              switchMap(confirmedTargets => {
+                if (!inheritedTimeConfirmed && this.tsm.hasGotoInheritedReopens(selection, confirmedTargets)) {
+                  this.appendMessage({
+                    level: 'warning',
+                    customtext: 'gm_control_goto_timer_state_changed',
+                    text: 'Ein übergeordneter Zeitblock ist abgelaufen. Starten Sie den Sprung erneut.'
+                  });
+                  return EMPTY;
+                }
+                return this.tsm.testCommandGoto(selection, minutes, confirmedTargets);
+              })
+            );
+          })
         );
       }),
       takeUntil(this.routeChanged$),

@@ -17,6 +17,7 @@ import {
   tap
 } from 'rxjs/operators';
 import {NativeHttpClient as HttpClient} from '../../native-http-client';
+import {originalGotoKeepInheritedTimer} from '@testcenter-rewrite-app/contracts';
 import { AppError } from '../../app.interfaces';
 import {
   type Command, type CommandKeyword, commandKeywords, isKnownCommand, type TcPublicApi, type TestControllerState
@@ -59,7 +60,10 @@ export class CommandService extends WebsocketBackendService<Command[]> implement
   }
 
   static commandToString(command: Command): string {
-    return [command.keyword, ...command.arguments].join(' ');
+    const args = command.arguments;
+    const internalTimerPolicy = command.keyword.toLowerCase() === 'goto' && args.length === 4 &&
+      args[0] === 'id' && args[3] === originalGotoKeepInheritedTimer;
+    return [command.keyword, ...(internalTimerPolicy ? args.slice(0, 3) : args)].join(' ');
   }
 
   private static testStartedOrStopped(testStatus: TestControllerState): TestStartedOrStopped {
