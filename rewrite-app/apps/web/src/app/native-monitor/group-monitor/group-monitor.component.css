@@ -183,6 +183,13 @@
   color: #821123
 }
 
+#message-panel .goto-timer-warning {
+  /* Keep the retry text clear of the fixed drawer toggle on narrow and wide layouts. */
+  display: block;
+  max-inline-size: min(296px, calc(100vw - 68px));
+  overflow-wrap: anywhere;
+}
+
 #message-panel alert:first-of-type {
   background: #b2ff59;
   animation: fade 7s reverse forwards;

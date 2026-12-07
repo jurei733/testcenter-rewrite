@@ -199,6 +199,7 @@
       <div id="message-panel" class="toolbar-section">
         @for (m of messages; track m) {
           <tc-alert
+            [class.goto-timer-warning]="m.customtext === 'gm_control_goto_timer_state_changed'"
             [text]="m.text"
             [level]="m.level"
             [customtext]="m.customtext"
