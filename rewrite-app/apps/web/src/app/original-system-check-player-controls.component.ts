@@ -62,7 +62,7 @@ import { NativeMonitorIconComponent } from "./native-monitor/native-monitor-icon
        do not let the Rewrite's generic capsule button clip its label. */
     :host ::ng-deep .mat-button-toggle-button { border-radius:0; transform:none; }
     mat-card { width:700px; max-width:100%; margin:auto; }
-    .unit-error { margin-bottom:2px; }
+    .unit-error { padding-bottom:2px; }
     .unit-error-message { display:inline-flex; align-items:center; vertical-align:middle; }
     .unit-error-message mat-icon { color:#821324; margin-right:.2em; overflow:visible; }
     .unit-error-message span { overflow-wrap:anywhere; }
