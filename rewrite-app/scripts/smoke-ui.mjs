@@ -2996,8 +2996,11 @@ try {
       type: "vopRuntimeErrorNotification", sessionId: window.__systemCheckPlayerSessionId,
       code: "system-check-fixture", message: "Synthetic Systemcheck player failure"
     }, "*"));
-    await page.locator("#originalSystemCheckUnitError").getByText("Fehler!", { exact: true }).waitFor();
-    assert.match(await page.locator("#originalSystemCheckUnitError").innerText(), /Beim Abspielen der Unit ist folgender Laufzeitfehler aufgetreten:.*Synthetic Systemcheck player failure/);
+    const unitError = page.locator("#originalSystemCheckUnitError");
+    await unitError.getByText("Fehler!", { exact: true }).waitFor();
+    await unitError.getByText("Beim Abspielen der Unit ist folgender Laufzeitfehler aufgetreten: Synthetic Systemcheck player failure", { exact: true }).waitFor();
+    assert.ok(await unitError.locator('mat-icon[data-mat-icon-name="error"]').isVisible());
+    assert.match(await page.locator("#participantVeronaPlayerErrorDetail").textContent(), /system-check-fixture: Synthetic Systemcheck player failure/);
     assert.equal(await page.locator("#originalSystemCheckUnitTitle").count(), 0);
     assert.equal(await page.locator("#originalSystemCheckPageNavigation").count(), 0);
     assert.equal(await originalUnit.locator(".verona-player-content").isVisible(), false);

@@ -347,6 +347,7 @@ export class VeronaPlayerHostComponent
   loadingPhase: "pending" | "unknown" | "complete" = "pending";
   apiVersionLabel = "Waiting for player";
   errorMessage = "";
+  errorDescription = "";
   pages: Array<{ id: string; label: string }> = [];
   currentPageIndex = -1;
 
@@ -717,6 +718,7 @@ export class VeronaPlayerHostComponent
     this.apiVersionLabel = "Waiting for player";
     this.apiVersion = null;
     this.errorMessage = "";
+    this.errorDescription = "";
     this.controllerErrorLoggedForFrame = false;
     this.pages = [];
     this.currentPageIndex = -1;
@@ -1271,6 +1273,7 @@ export class VeronaPlayerHostComponent
     this.clearScheduledFrames();
     this.status = "error";
     this.errorMessage = message;
+    this.errorDescription = description || message;
     if (this.originalSystemCheckUi) this.viewStateChange.emit();
     if (!this.controllerErrorLoggedForFrame) {
       this.controllerErrorLoggedForFrame = true;
