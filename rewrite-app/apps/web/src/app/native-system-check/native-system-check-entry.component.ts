@@ -18,6 +18,15 @@ import { NativePublicHeaderService } from '../native-public-header.service';
   providers: [NativeSystemCheckContext,NativeLoginFailureService],
   imports: [MatToolbar, MatTooltip, RouterLink, SystemCheckViewComponent, OriginalOverlayStylesComponent],
   styleUrls: ['../native-monitor/native-monitor-entry.component.css', '../original-login-theme.scss'],
+  styles: [`
+    @media (max-width: 360px) {
+      header mat-toolbar[data-cy="header"] { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; }
+      header mat-toolbar > .side:first-child { display: none; }
+      header mat-toolbar > .center { position: static; transform: none; min-width: 0; text-align: center; }
+      header mat-toolbar > .center h1 { white-space: normal; overflow-wrap: anywhere; }
+      header mat-toolbar > .logo img { display: block; max-inline-size: 40vw; object-fit: contain; }
+    }
+  `],
   template: `<app-original-overlay-styles />
     <header><mat-toolbar data-cy="header"><div class="side"></div>
       <div class="center"><h1>Systemcheck</h1></div>
