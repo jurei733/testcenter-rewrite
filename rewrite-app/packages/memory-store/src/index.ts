@@ -556,8 +556,15 @@ export const createInMemoryFirstSliceRepository = (): FirstSliceRepository => {
     async getAdminSessionByToken(token) {
       return state.adminSessionsByToken.get(token) ?? null;
     },
-    async saveAdminSession(adminSession) {
+    async saveAdminSession(adminSession, earlierLoginAttempt) {
       state.adminSessionsByToken.set(adminSession.token, adminSession);
+      if (earlierLoginAttempt) {
+        const current = state.adminLoginAttempts.get(earlierLoginAttempt.username);
+        if (current && current.failedAttempts === earlierLoginAttempt.failedAttempts &&
+            current.expiresAt === earlierLoginAttempt.expiresAt && current.updatedAt === earlierLoginAttempt.updatedAt) {
+          state.adminLoginAttempts.delete(earlierLoginAttempt.username);
+        }
+      }
     },
     async getTenantByKey(tenantKey) {
       return state.tenants.get(tenantKey) ?? null;

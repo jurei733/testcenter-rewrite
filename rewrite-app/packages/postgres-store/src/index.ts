@@ -2807,9 +2807,14 @@ const createRepositoryFromPool = (pool: Pool): FirstSliceRepository => {
         mapAdminSession
       );
     },
-    async saveAdminSession(adminSession) {
+    async saveAdminSession(adminSession, earlierLoginAttempt) {
+      const clearEarlierAttempt = earlierLoginAttempt ?
+        `WITH cleared_attempt AS (
+           DELETE FROM admin_login_attempts
+           WHERE username = $7 AND failed_attempts = $8 AND expires_at = $9 AND updated_at = $10
+         ) ` : "";
       await pool.query(
-        `INSERT INTO admin_sessions (
+        `${clearEarlierAttempt}INSERT INTO admin_sessions (
           admin_session_id, admin_user_id, session_token, created_at, expires_at, revoked_at
         ) VALUES ($1, $2, $3, $4, $5, $6)
         ON CONFLICT(admin_session_id) DO UPDATE SET
@@ -2824,7 +2829,9 @@ const createRepositoryFromPool = (pool: Pool): FirstSliceRepository => {
           adminSession.token,
           adminSession.createdAt,
           adminSession.expiresAt,
-          adminSession.revokedAt
+          adminSession.revokedAt,
+          ...(earlierLoginAttempt ? [earlierLoginAttempt.username, earlierLoginAttempt.failedAttempts,
+            earlierLoginAttempt.expiresAt, earlierLoginAttempt.updatedAt] : [])
         ]
       );
     },

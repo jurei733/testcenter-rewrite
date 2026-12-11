@@ -2881,9 +2881,10 @@ export const createSqliteFirstSliceStorage = (
         .get(token) as Record<string, unknown> | undefined;
       return mapAdminSession(row);
     },
-    async saveAdminSession(adminSession) {
-      database
-        .prepare(
+    async saveAdminSession(adminSession, earlierLoginAttempt) {
+      if (earlierLoginAttempt) database.exec("BEGIN IMMEDIATE");
+      try {
+        database.prepare(
           `INSERT INTO admin_sessions (
             admin_session_id, admin_user_id, session_token, created_at, expires_at, revoked_at
           ) VALUES (?, ?, ?, ?, ?, ?)
@@ -2893,8 +2894,7 @@ export const createSqliteFirstSliceStorage = (
             created_at = excluded.created_at,
             expires_at = excluded.expires_at,
             revoked_at = excluded.revoked_at`
-        )
-        .run(
+        ).run(
           adminSession.adminSessionId,
           adminSession.adminUserId,
           adminSession.token,
@@ -2902,6 +2902,18 @@ export const createSqliteFirstSliceStorage = (
           adminSession.expiresAt,
           adminSession.revokedAt
         );
+        if (earlierLoginAttempt) {
+          database.prepare(
+            `DELETE FROM admin_login_attempts
+             WHERE username = ? AND failed_attempts = ? AND expires_at = ? AND updated_at = ?`
+          ).run(earlierLoginAttempt.username, earlierLoginAttempt.failedAttempts,
+                earlierLoginAttempt.expiresAt, earlierLoginAttempt.updatedAt);
+          database.exec("COMMIT");
+        }
+      } catch (error) {
+        if (earlierLoginAttempt) rollbackAfterFailure(database, error);
+        throw error;
+      }
     },
     async getTenantByKey(tenantKey) {
       const row = database

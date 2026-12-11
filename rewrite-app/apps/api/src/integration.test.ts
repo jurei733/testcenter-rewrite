@@ -57,7 +57,7 @@ import {
 import { participantCommandExecutionRoute } from "@testcenter-rewrite-app/contracts/participant-run-command";
 import { createInMemoryFirstSliceRepository } from "@testcenter-rewrite-app/memory-store";
 import { createFileFirstSliceRepository } from "@testcenter-rewrite-app/file-store";
-import { createSqliteFirstSliceRepository } from "@testcenter-rewrite-app/sqlite-store";
+import { createSqliteFirstSliceRepository, createSqliteFirstSliceStorage } from "@testcenter-rewrite-app/sqlite-store";
 import { createPostgresFirstSliceStorage } from "@testcenter-rewrite-app/postgres-store";
 import { createFirstSliceServices, type FirstSliceRepository } from "@testcenter-rewrite-app/application";
 import type { MonitorRunCommandResult, ParticipantSession, TestRun } from "@testcenter-rewrite-app/domain";
@@ -5493,6 +5493,107 @@ testLoginSink(
     );
   }
 );
+
+test("successful canonical admin sign-in clears only the earlier failures for that account", async () => {
+  const credentials = { username: "reset.admin", password: "correct-admin-secret" };
+  const alternateSpelling = { ...credentials, username: " RESET.ADMIN " };
+  const other = { username: "other.admin", password: "other-admin-secret" };
+  const wrongPassword = "incorrect-admin-secret";
+  const timestamp = "2026-12-11T12:00:00.000Z";
+  const check = async (repository: FirstSliceRepository) => {
+    let newerFailurePending = false;
+    const services = createFirstSliceServices({
+      now: () => timestamp,
+      adminLoginMaxFailures: 2,
+      adminLoginFailureWindowMs: 60_000,
+      repository: {
+        ...repository,
+        async saveAdminSession(session, earlierLoginAttempt) {
+          if (newerFailurePending) {
+            newerFailurePending = false;
+            assert.ok(earlierLoginAttempt);
+            assert.equal(earlierLoginAttempt.username, credentials.username);
+            await repository.recordAdminLoginFailure({
+              username: credentials.username,
+              attemptedAt: earlierLoginAttempt.updatedAt,
+              expiresAt: earlierLoginAttempt.expiresAt
+            });
+          }
+          await repository.saveAdminSession(session, earlierLoginAttempt);
+        }
+      }
+    });
+    const { adminAuth, adminDirectory } = services;
+    await adminAuth.bootstrapAdminUser(credentials);
+    const first = await adminAuth.signIn(credentials);
+    await adminDirectory.createAdminUser({ ...other, sessionToken: first.adminSession.token });
+    const fail = (username: string) => assert.rejects(
+      adminAuth.signIn({ username, password: wrongPassword }),
+      { errorCode: "admin_credentials_invalid" }
+    );
+    await fail(other.username);
+    const otherAttempt = await repository.getAdminLoginAttempt(other.username);
+    assert.equal(otherAttempt?.failedAttempts, 1);
+
+    for (let cycle = 0; cycle < 3; cycle += 1) {
+      await fail(credentials.username);
+      assert.equal((await repository.getAdminLoginAttempt(credentials.username))?.failedAttempts, 1);
+      const signedIn = await adminAuth.signIn(alternateSpelling);
+      assert.equal(signedIn.adminUser.adminUserId, first.adminUser.adminUserId);
+      assert.equal(await repository.getAdminLoginAttempt(credentials.username), null);
+      assert.deepEqual(await repository.getAdminLoginAttempt(other.username), otherAttempt);
+    }
+    assert.equal((await repository.getAdminSessionByToken(first.adminSession.token))?.revokedAt, null);
+
+    await fail(other.username);
+    await assert.rejects(adminAuth.signIn(other), { errorCode: "admin_login_rate_limited" });
+
+    await fail(credentials.username);
+    const previousAttempt = await repository.getAdminLoginAttempt(credentials.username);
+    assert.ok(previousAttempt);
+    if (kind === "sqlite" || kind === "postgres") {
+      const conflictingSession = { ...first.adminSession, adminSessionId: randomUUID() };
+      await assert.rejects(repository.saveAdminSession(conflictingSession, previousAttempt));
+      assert.deepEqual(await repository.getAdminLoginAttempt(credentials.username), previousAttempt);
+      assert.deepEqual(await repository.getAdminSessionByToken(first.adminSession.token), first.adminSession);
+    }
+    newerFailurePending = true;
+    await adminAuth.signIn(credentials);
+    assert.equal(newerFailurePending, false);
+    const currentAttempt = await repository.getAdminLoginAttempt(credentials.username);
+    assert.equal(currentAttempt?.failedAttempts, 2);
+    assert.equal(currentAttempt?.updatedAt, previousAttempt.updatedAt);
+    assert.equal(currentAttempt?.expiresAt, previousAttempt.expiresAt);
+    await assert.rejects(adminAuth.signIn(alternateSpelling), { errorCode: "admin_login_rate_limited" });
+    assert.deepEqual(await repository.getAdminLoginAttempt(credentials.username), currentAttempt);
+  };
+
+  const kind = process.env.FIRST_SLICE_STORE;
+  if (kind === "postgres") {
+    assert.ok(process.env.FIRST_SLICE_POSTGRES_URL, "PostgreSQL login-sink tests require an owned test database.");
+    const script = pathToFileURL(resolve("scripts", "postgres-test-scope.mjs")).href;
+    const { withPostgresTestScope } = await import(script);
+    await withPostgresTestScope(process.env.FIRST_SLICE_POSTGRES_URL, async (url: string) => {
+      const store = await createPostgresFirstSliceStorage(url);
+      try {
+        await check(store.repository);
+      } finally {
+        await store.shutdown();
+      }
+    });
+  } else {
+    const directory = mkdtempSync(join(tmpdir(), "canonical-admin-login-reset-"));
+    const sqlite = kind === "sqlite" ? createSqliteFirstSliceStorage(join(directory, "store.sqlite")) : undefined;
+    try {
+      await check(sqlite?.repository ?? (kind === "file"
+        ? createFileFirstSliceRepository(join(directory, "store.json"))
+        : createInMemoryFirstSliceRepository()));
+    } finally {
+      await sqlite?.shutdown();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  }
+});
 
 test("platform application settings are public, durable, validated, and audited", async () => {
   const defaultSettings = await requestJson<{

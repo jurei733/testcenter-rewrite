@@ -1381,9 +1381,16 @@ const createFileRepository = (
         ) ?? null
       );
     },
-    async saveAdminSession(adminSession) {
+    async saveAdminSession(adminSession, earlierLoginAttempt) {
       await mutate(state => {
         state.adminSessions[adminSession.adminSessionId] = adminSession;
+        if (earlierLoginAttempt) {
+          const current = state.adminLoginAttempts[earlierLoginAttempt.username];
+          if (current && current.failedAttempts === earlierLoginAttempt.failedAttempts &&
+              current.expiresAt === earlierLoginAttempt.expiresAt && current.updatedAt === earlierLoginAttempt.updatedAt) {
+            delete state.adminLoginAttempts[earlierLoginAttempt.username];
+          }
+        }
       });
     },
     async getTenantByKey(tenantKey) {

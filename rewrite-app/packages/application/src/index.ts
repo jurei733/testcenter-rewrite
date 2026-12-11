@@ -1680,7 +1680,7 @@ export type FirstSliceRepository = import('./original-system-check.js').Original
   saveAdminAuditEvent(auditEvent: AdminAuditEvent): Promise<void>;
   listAdminSessions(): Promise<AdminSession[]>;
   getAdminSessionByToken(token: string): Promise<AdminSession | null>;
-  saveAdminSession(adminSession: AdminSession): Promise<void>;
+  saveAdminSession(adminSession: AdminSession, earlierLoginAttempt?: AdminLoginAttempt): Promise<void>;
   getTenantByKey(tenantKey: string): Promise<Tenant | null>;
   listTenants(): Promise<Tenant[]>;
   saveTenant(tenant: Tenant): Promise<void>;
@@ -30023,7 +30023,9 @@ export const createFirstSliceServices = (
           revokedAt: null
         };
 
-        await repository.saveAdminSession(adminSession);
+        // Clear only the failures observed before authentication, in the same
+        // write as the session. A concurrent failure must remain in the sink.
+        await repository.saveAdminSession(adminSession, loginAttempt ?? undefined);
         const roleAssignments = await listAdminRoleAssignmentsForUser(
           repository,
           signedInAdminUser.adminUserId
