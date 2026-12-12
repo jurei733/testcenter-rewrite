@@ -247,10 +247,20 @@ async function verifyMixedDeletion(view,signedToken,retainedNativeRun){
  assert.equal(await checkbox.isChecked(),true);
  assert.equal(deletions.length,0);
  await open();await key.fill(target.workspaceKey);
- await view.goBack();await dialog.waitFor({state:'detached'});
+ const appWorkspacePath=`/app/admin/${target.number}`;
+ const resultsView=view.locator('#originalWorkspaceResults');
+ await view.goBack();
+ await view.waitForURL(url=>url.pathname===appWorkspacePath+'/files');
+ // The dialog can close on popstate before Angular destroys the Results view.
+ await view.locator('#originalWorkspaceFiles[aria-busy="false"]').waitFor();
+ await resultsView.waitFor({state:'detached'});
+ await dialog.waitFor({state:'detached'});
  assert.equal(deletions.length,0);
- await view.goForward();await view.locator('#originalWorkspaceResults[aria-busy="false"]').waitFor();
+ await view.goForward();
+ await view.waitForURL(url=>url.pathname===appWorkspacePath+'/results');
+ await view.locator('#originalWorkspaceResults[aria-busy="false"]').waitFor();
  assert.equal(await checkbox.isChecked(),false);
+ assert.equal(deletions.length,0);
  await checkbox.check();await open();await key.fill(target.workspaceKey);
  const deleted=view.waitForResponse(item=>item.request().method()==='DELETE'&&new URL(item.url()).pathname===path);
  await confirm.press('Enter');
