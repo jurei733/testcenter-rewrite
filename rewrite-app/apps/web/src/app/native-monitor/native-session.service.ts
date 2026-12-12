@@ -17,6 +17,8 @@ const participantBinding=(access:OriginalAccessSet)=>JSON.stringify({token:acces
 @Injectable({providedIn:'root'})
 export class NativeMonitorSessionService {
  readonly access=signal<OriginalAccessSet|null>(null);
+ // Original 19.2 added loginMode to the native access set and split monitor identity columns.
+ get hasSplitMonitorIdentity(): boolean { return this.access()?.loginMode !== undefined; }
  readonly purpose=signal<NativeSessionPurpose>('monitor');
  readonly busy=signal(false);
  readonly restoring=signal(false);

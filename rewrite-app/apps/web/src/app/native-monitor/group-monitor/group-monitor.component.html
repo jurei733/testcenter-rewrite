@@ -230,11 +230,13 @@
     <mat-drawer-content>
       <div #adminbackground class="adminbackground" (scroll)="updateScrollHint()">
 
-        <div class="monitor-header">
+        <div [class.monitor-header]="nativeSession.hasSplitMonitorIdentity">
+          @if (nativeSession.hasSplitMonitorIdentity) {
           @let searchLabel = customtext('Teilnehmende suchen', 'gm_search_testtaker');
           <input class="participant-search" role="searchbox" type="text"
             [attr.aria-label]="searchLabel" [placeholder]="searchLabel"
             [(ngModel)]="quickFilter" (ngModelChange)="quickFilterOnUpdateModel()">
+          }
           <div class="corner-menu">
           @if (connectionStatus(); as connectionStatus) {
             <div
@@ -250,6 +252,30 @@
               {{connectionStatus === 'ws-offline' ? 'Reconn.' : ''}}
               {{connectionStatus === 'ws-online' ? 'Live' : ''}}
             </div>
+          }
+          @if (!nativeSession.hasSplitMonitorIdentity) {
+          @if (quickFilterBoxOpen) {
+            <input
+              type="text"
+              placeholder="Teilnehmer suchen"
+              [(ngModel)]="quickFilter"
+              (ngModelChange)="quickFilterOnUpdateModel()"
+              (focusout)="quickFilterBoxOpen = !!quickFilter"
+              [cdkTrapFocusAutoCapture]="quickFilterBoxOpen"
+              [cdkTrapFocus]="quickFilterBoxOpen"
+              >
+          }
+
+          <button
+            class="search-button"
+            data-cy="GM_search_button"
+            mat-icon-button
+            (click)="quickFilterBoxOpen = !quickFilterBoxOpen"
+            matTooltip="{{customtext(('Suche Teilnehmer'),('gm_search_testtaker'))}}"
+            matTooltipPosition="above"
+            >
+            <mat-icon svgIcon="search"></mat-icon>
+          </button>
           }
           <button
             #settingsControl
@@ -304,10 +330,12 @@
                   </td>
                 }
                 <td mat-sort-header="personLabel">
-                  {{customtext('Login','gm_col_personLabel')}}
+                  {{personColumnLabel}}
                 </td>
-                <td>{{customtext('Code','gm_col_code')}}</td>
-                <td>{{customtext('Suffix','gm_col_nameSuffix')}}</td>
+                @if (nativeSession.hasSplitMonitorIdentity) {
+                  <td>{{customtext('Code','gm_col_code')}}</td>
+                  <td>{{customtext('Suffix','gm_col_nameSuffix')}}</td>
+                }
                 @if (displayOptions.bookletColumn === 'show') {
                   <td mat-sort-header="bookletName">
                     {{customtext(('Testheft'),('gm_col_bookletLabel'))}}
@@ -342,6 +370,7 @@
               <tc-test-session [attr.data-test-id]="session.data.testId"
                 [class]="session.state"
                 [testSession]="session"
+                [splitIdentity]="nativeSession.hasSplitMonitorIdentity"
                 [displayOptions]="displayOptions"
                 [marked]="CurrentlyMarked"
                 (markedElement$)="markElement($event)"

@@ -1,3 +1,4 @@
+import {NativeMonitorSessionService} from '../../../native-session.service';
 import {NativeMonitorEntriesView} from '../../../native-monitor-entries.pipe';
 import {FormsModule} from '@angular/forms';
 import {MatDialogTitle,MatDialogContent,MatDialogActions,MatDialogClose} from '@angular/material/dialog';
@@ -40,6 +41,7 @@ import { TestSessionManager } from '../../test-session-manager/test-session-mana
   imports: [FormsModule, MatDialogTitle, MatDialogContent, MatDialogActions, MatDialogClose, MatFormField, MatLabel, MatInput, MatSelect, MatOption, MatSlideToggle, MatAutocomplete, MatAutocompleteTrigger, MatIcon, MatButton, AlertComponent]
 })
 export class AddFilterDialogComponent implements OnInit {
+  private readonly splitIdentity = inject(NativeMonitorSessionService).hasSplitMonitorIdentity;
   readonly entries = new NativeMonitorEntriesView().transform;
   private readonly nativeText = new CustomtextPipe(inject(CustomtextService));
   readonly customtext = this.nativeText.transform.bind(this.nativeText);
@@ -58,7 +60,7 @@ export class AddFilterDialogComponent implements OnInit {
   filter: TestSessionFilter = {
     id: '',
     label: '',
-    target: 'loginName',
+    target: this.splitIdentity ? 'loginName' : 'personLabel',
     value: '',
     not: false,
     type: 'equal'
@@ -66,7 +68,10 @@ export class AddFilterDialogComponent implements OnInit {
 
   readonly targets = {
     basic: testSessionFilterTargetLists.basic,
-    all: testSessionFilterTargets
+    all: this.splitIdentity ? testSessionFilterTargets : [
+      'bookletLabel', 'personLabel', ...testSessionFilterTargets.filter(target =>
+        !['bookletLabel', 'personLabel', 'loginName', 'code'].includes(target))
+    ] as readonly TestSessionFilterTarget[]
   };
 
   readonly filterTypes = {
@@ -135,6 +140,7 @@ export class AddFilterDialogComponent implements OnInit {
   }
 
   targetLabel(target: TestSessionFilterTarget): string {
+    if (!this.splitIdentity && target === 'personLabel') return this.cts.getCustomText('gm_col_personLabel', 'Teilnehmer')!;
     return this.cts.getCustomText('gm_filter_target_' + target) || this.cts.getCustomText('gm_col_' + target) || target;
   }
 
@@ -198,7 +204,8 @@ export class AddFilterDialogComponent implements OnInit {
       .join(' ');
   }
 
-  protected readonly isAdvancedTestSessionFilterTarget = isAdvancedTestSessionFilterTarget;
+  protected readonly isAdvancedTestSessionFilterTarget = (target: TestSessionFilterTarget) =>
+    (this.splitIdentity || target !== 'personLabel') && isAdvancedTestSessionFilterTarget(target);
   protected readonly isAdvancedTestSessionFilterType = isAdvancedTestSessionFilterType;
 
   // eslint-disable-next-line class-methods-use-this

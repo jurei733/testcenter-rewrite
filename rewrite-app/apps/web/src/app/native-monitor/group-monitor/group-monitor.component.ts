@@ -1,5 +1,6 @@
 import {NativeMonitorEntriesView} from '../native-monitor-entries.pipe';
 import {CdkTrapFocus} from '@angular/cdk/a11y';
+import {NativeMonitorSessionService} from '../native-session.service';
 import {FormsModule} from '@angular/forms';
 import {NativeMonitorIconComponent as MatIcon} from '../native-monitor-icon.component';
 import {MatButton,MatIconButton} from '@angular/material/button';
@@ -77,6 +78,7 @@ export class GroupMonitorComponent implements OnInit, OnDestroy {
   private readonly nativeText = new CustomtextPipe(inject(CustomtextService));
   readonly customtext = this.nativeText.transform.bind(this.nativeText);
   readonly connectionStatus = signal<ConnectionStatus>('initial');
+  readonly nativeSession = inject(NativeMonitorSessionService);
   readonly sessionRows = signal<TestSession[]>([]);
   readonly checkedStats = signal<TestSessionSetStat | null>(null);
   readonly sessionsStats = signal<TestSessionSetStat | null>(null);
@@ -108,6 +110,7 @@ export class GroupMonitorComponent implements OnInit, OnDestroy {
   checkedSessionCount = 0;
 
   quickFilter: string = '';
+  quickFilterBoxOpen = false;
 
   private readonly messageState = signal<UIMessage[]>([]);
   get messages(): UIMessage[] { return this.messageState(); }
@@ -124,6 +127,10 @@ export class GroupMonitorComponent implements OnInit, OnDestroy {
   @ViewChild('adminbackground') mainElem!: ElementRef;
   @ViewChild('sidenav', { static: true }) sidenav!: MatSidenav;
   @ViewChild('settingsControl', { read: ElementRef }) private settingsControl?: ElementRef<HTMLButtonElement>;
+
+  get personColumnLabel(): string {
+    return this.cts.getCustomText('gm_col_personLabel', this.nativeSession.hasSplitMonitorIdentity ? 'Login' : 'Teilnehmer')!;
+  }
 
   constructor(
     public dialog: MatDialog,
@@ -151,6 +158,7 @@ export class GroupMonitorComponent implements OnInit, OnDestroy {
         this.currentlySelected = null;
         this.CurrentlyMarked = null;
         this.quickFilter = '';
+        this.quickFilterBoxOpen = false;
         this.messageState.set([]);
         this.bookletStates = {};
         this.groupLabel = this.mds.getAccessObject('testGroupMonitor', params['group-name']).label;

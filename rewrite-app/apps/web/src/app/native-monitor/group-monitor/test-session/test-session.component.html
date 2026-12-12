@@ -29,16 +29,18 @@
 
 <td class="user" (contextmenu)="deselectForce($event)">
   <div class="vertical-align-middle">
-    <h1>{{testSession.data.loginName ?? testSession.data.personLabel}}</h1>
+    <h1>{{splitIdentity ? (testSession.data.loginName ?? testSession.data.personLabel) : testSession.data.personLabel}}</h1>
   </div>
 </td>
 
-<td (contextmenu)="deselectForce($event)">
-  <div class="vertical-align-middle">{{testSession.data.code}}</div>
-</td>
-<td (contextmenu)="deselectForce($event)">
-  <div class="vertical-align-middle">{{testSession.data.nameSuffix}}</div>
-</td>
+@if (splitIdentity) {
+  <td (contextmenu)="deselectForce($event)">
+    <div class="vertical-align-middle">{{testSession.data.code}}</div>
+  </td>
+  <td (contextmenu)="deselectForce($event)">
+    <div class="vertical-align-middle">{{testSession.data.nameSuffix}}</div>
+  </td>
+}
 
 @if (displayOptions.bookletColumn === 'show') {
   <td

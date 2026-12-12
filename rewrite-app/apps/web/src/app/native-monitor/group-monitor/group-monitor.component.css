@@ -44,7 +44,13 @@
 
 .corner-menu {
   display: flex;
+  justify-content: flex-end;
+}
+.monitor-header .corner-menu {
   margin-inline-start: auto;
+}
+.corner-menu input[type="text"] {
+  margin: 1em;
 }
 
 .connection-status {

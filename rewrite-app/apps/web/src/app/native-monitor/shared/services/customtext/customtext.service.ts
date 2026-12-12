@@ -9,14 +9,14 @@ export class CustomtextService {
   private readonly session = inject(NativeMonitorSessionService);
   private readonly settings = inject(ApplicationSettingsService);
 
-  getCustomText(key: string): string | null {
+  getCustomText(key: string, defaultValue?: string): string | null {
     const loginTexts = this.session.access()?.customTexts;
     if (loginTexts && Object.hasOwn(loginTexts, key)) return loginTexts[key];
 
     const globalTexts = this.settings.settings().customTexts;
     if (Object.hasOwn(globalTexts, key)) return globalTexts[key];
 
-    return Object.hasOwn(nativeMonitorDefaultTexts, key) ? nativeMonitorDefaultTexts[key] : null;
+    return defaultValue ?? (Object.hasOwn(nativeMonitorDefaultTexts, key) ? nativeMonitorDefaultTexts[key] : null);
   }
 
   getCustomText$(key: string) {

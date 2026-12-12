@@ -1,3 +1,4 @@
+import {useOriginal19Protocol} from './original-19-browser-protocol.mjs';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {createServer} from 'node:http';
@@ -88,6 +89,7 @@ try {
       for(const kind of ['source','rewrite','source-repeat']) {
         const source=kind!=='rewrite';
         const context=await browser.newContext({viewport:{width,height},deviceScaleFactor:1,locale:'de-DE',timezoneId:'Europe/Berlin',serviceWorkers:'block'});
+        if (!source) await useOriginal19Protocol(context,base);
         const page=await context.newPage();await page.bringToFront();
         page.on('pageerror',error=>errors.push({key,kind,error:String(error)}));
         const auth={token:'owned-source-starter',displayName:'Reference/'+fixture.loginName,loginName:fixture.loginName,groupLabel:'Reference',flags:[],
