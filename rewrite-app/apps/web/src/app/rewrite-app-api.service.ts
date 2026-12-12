@@ -4,7 +4,7 @@ import { productionApiRoutes, type ApiErrorResponse } from "@testcenter-rewrite-
 
 export type ApiErrorLike = ApiErrorResponse & {
   statusCode?: number;
-  response?: { errorId: string | null; testMode: string | null; statusText: string };
+  response?: { url?: string; errorId: string | null; testMode: string | null; statusText: string };
 };
 
 export type ApiDownload = {
@@ -153,8 +153,9 @@ export class RewriteAppApiService {
 
   private responseError(path: string, response: Response, payload: unknown): ApiErrorLike {
     const error = this.normalizeApiError(response.status, payload);
-    if (path.startsWith("/workspace/")) {
+    if (path.startsWith("/workspace/") || path === productionApiRoutes.system.getApplicationSettings) {
       error.response = {
+        url: response.url,
         errorId: response.headers.get("error-id"),
         testMode: response.headers.get("test-mode"),
         statusText: response.statusText

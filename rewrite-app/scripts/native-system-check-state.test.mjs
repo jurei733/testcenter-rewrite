@@ -174,11 +174,11 @@ test('native directory keeps exact int64 identity, ordered duplicates and arbitr
 const rootCore=await import('@angular/core');
 const rootSource=await readFile(new URL('../apps/web/src/app/bootstrap-root.component.ts',import.meta.url),'utf8');
 const rootCode=ts.transpileModule(rootSource,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,experimentalDecorators:true}}).outputText;
-function rootFixture(t,pathname='/app/r/check-starter',online=true){
+function rootFixture(t,pathname='/app/r/check-starter',online=true,settings={loaded:()=>true}){
  const previousWindow=globalThis.window,previousNavigator=Object.getOwnPropertyDescriptor(globalThis,'navigator');
  globalThis.window=new EventTarget();Object.defineProperty(globalThis,'navigator',{configurable:true,value:{onLine:online}});
  const effects=[],opens=[],closed=[],fallback=deferred();let problem=null,presenter,refreshes=0;
- const bindings={settings:{loaded:()=>true},mode:{mode:()=> 'original'},errors:{presenter:()=>presenter},
+ const bindings={settings,mode:{mode:()=> 'original'},errors:{presenter:()=>presenter},
   bugReports:{isOpen:()=>false,clearForNavigation(){}},
   installation:{problem:()=>problem,refresh:async()=>{refreshes++;return false;}},
   router:{url:pathname.slice('/app'.length),events:{pipe:()=>({subscribe(){}})}},injector:{}};
@@ -186,6 +186,7 @@ function rootFixture(t,pathname='/app/r/check-starter',online=true){
   if(spec==='@angular/core')return {...rootCore,Component:()=>value=>value,Injector:'injector',inject:key=>bindings[key],effect:callback=>{effects.push(callback);callback();}};
   if(spec==='@angular/router')return {Router:'router',RouterOutlet:class{},NavigationEnd:class{},NavigationStart:class{}};
   if(spec==='@angular/core/rxjs-interop')return {takeUntilDestroyed:()=>{}};
+  if(spec.endsWith('native-http-error'))return {NativeMonitorHttpError:class extends Error{constructor(status,message,response){super(message);this.status=status;this.response=response;}}};
   if(spec.endsWith('application-settings.service'))return {ApplicationSettingsService:'settings'};
   if(spec.endsWith('bug-report-dialog.component'))return {BugReportDialogComponent:class{}};
   if(spec.endsWith('bug-report.service'))return {BugReportService:'bugReports'};
@@ -205,6 +206,13 @@ function rootFixture(t,pathname='/app/r/check-starter',online=true){
   get refreshes(){return refreshes;}};
 }
 const settleRoot=()=>new Promise(done=>setImmediate(done));
+test('public settings HTTP failure opens the startup dialog with the response status and error ID',async t=>{
+ const response={url:'https://example.test/api/v1/system/application-settings',errorId:'owned-config',statusText:'Server Error'};
+ const f=rootFixture(t,'/app/',true,{loaded:()=>false,load:async()=>{throw {statusCode:500,message:'Owned failure',response};}});
+ await settleRoot();f.register();
+ assert.equal(f.opens.length,1);assert.equal(f.opens[0].error.status,500);
+ assert.equal(f.opens[0].error.response.errorId,'owned-config');assert.equal(f.opens[0].error.message,'Owned failure');
+});
 test('a routed presenter arriving after the early fallback must not reopen the same visible failure',async t=>{
  const f=rootFixture(t),error=Error('same public mode failure');f.problem(error);f.fallback.resolve({openNativeSystemCheckInstallationError:f.open});await settleRoot();assert.equal(f.opens.length,1);
  f.register();await settleRoot();assert.equal(f.opens.length,1);assert.equal(f.closed.length,0);
