@@ -173,6 +173,7 @@ function observed(page, method, path) {
 
 async function nativeRequest(method, path, status, token, body) {
   const response = await readNativeSmokeResponse(base + path, {method, headers: {
+    'X-Testcenter-Client-Version': '19.2+',
     ...(token ? {AuthToken: token} : {}),
     ...(body === undefined ? {} : {'Content-Type': 'application/json'})
   }, ...(body === undefined ? {} : {body: JSON.stringify(body)})});
