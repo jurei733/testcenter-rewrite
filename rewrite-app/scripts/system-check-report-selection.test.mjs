@@ -84,7 +84,8 @@ for(const kind of kinds)test(kind+': selected Original Systemcheck exports retai
   await t.test('native exports keep all exact selections and never render a foreign report',async()=>{
    const exportNative=(checkIds,format='json')=>selected().exportOriginalSystemCheckReports({...scope,checkIds,format});
    const rows=JSON.parse(await exportNative(['CHECK.B','CHECK.A','CHECK.B']));
-   assert.deepEqual(rows.map(row=>row.title),selectedTitles);
+   // Native reports follow IQB's ascending file order. The canonical API remains newest first.
+   assert.deepEqual(rows.map(row=>row.title),selectedTitles.toReversed());
    assert.ok(rows.every(row=>row.keyPhrase===''&&row.fileData.length===3));
    assert.equal(await exportNative(['check.a']),'');
    assert.equal(await exportNative([],'csv'),'');

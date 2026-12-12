@@ -27631,7 +27631,6 @@ export const createFirstSliceServices = (
     checkIds?: string[];
     limit?: number;
     originalCheckIds?: string[] | null;
-    tieBreakByActivityEventId?: boolean;
   }): Promise<Array<{
     activityEventId: string;
     report: SystemCheckReport;
@@ -27670,6 +27669,7 @@ export const createFirstSliceServices = (
         }
         return [{
           activityEventId: event.activityEventId,
+          dated: Boolean(String((stored as SystemCheckReport).createdAt ?? "").trim()),
           report,
           nativeSections: native ? event.details.nativeSections as OriginalSystemCheckSections | undefined : undefined,
           nativeImportDocument: event.details.nativeImportDocument as OriginalSystemCheckImportDocument | undefined
@@ -27681,9 +27681,12 @@ export const createFirstSliceServices = (
             selectedCheckIds === null || selectedCheckIds.has(record.report.checkId.toUpperCase())
       )
       .sort((left, right) => {
-        const newestFirst = right.report.createdAt.localeCompare(left.report.createdAt);
-        if (newestFirst !== 0 || !input.tieBreakByActivityEventId) return newestFirst;
-        // Native overview labels and export order share this persisted tie-breaker.
+        if (!native) return right.report.createdAt.localeCompare(left.report.createdAt);
+        // IQB 19.2 reads its time-prefixed report files in ascending order.
+        // Keep undated legacy rows last and break ties independently of storage order.
+        if (left.dated !== right.dated) return left.dated ? -1 : 1;
+        const byTime = left.report.createdAt.localeCompare(right.report.createdAt);
+        if (byTime !== 0) return byTime;
         if (left.activityEventId === right.activityEventId) return 0;
         return left.activityEventId < right.activityEventId ? -1 : 1;
       });
@@ -33212,13 +33215,13 @@ export const createFirstSliceServices = (
       },
       async exportOriginalSystemCheckReports({checkIds,format,...scope}) {
         const records = await readSystemCheckReportRecords({
-          ...scope, originalCheckIds: checkIds, tieBreakByActivityEventId: true
+          ...scope, originalCheckIds: checkIds
         });
         return formatOriginalSystemCheckReports(records, format, legacySystemCheckFileData);
       },
       async listOriginalSystemCheckReportOverview(scope) {
         const records = await readSystemCheckReportRecords({
-          ...scope, originalCheckIds: null, tieBreakByActivityEventId: true
+          ...scope, originalCheckIds: null
         });
         return summarizeOriginalSystemCheckReports(records);
       },

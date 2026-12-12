@@ -178,7 +178,7 @@ for(const kind of kinds)test(kind+': actual protected native Systemcheck HTTP, p
     return response.text();
    }
   });
-  await t.test('F44: native overview and selected exports agree across storage and request orders at equal times',async()=>{
+  await t.test('F44: native overview and selected exports agree across timestamps, equal times and reversed reads',async()=>{
    const orderedScope={...scope,workspaceKey:'f44-order'};
    const {tenantId,workspaceId}=await services.platform.createWorkspace({...orderedScope,displayName:'F44 order'});
    const number=await repository.getOrCreateOriginalWorkspaceNumber({tenantId,workspaceId});
@@ -217,6 +217,10 @@ for(const kind of kinds)test(kind+': actual protected native Systemcheck HTTP, p
    };
    await saved('01-archive','F44.ARCHIVE','Zweites Archivlabel','Zweiter Archivbericht',{originalFileName:'00-second.json'});
    await saved('00-archive','F44.ARCHIVE','Erstes Archivlabel','Erster Archivbericht',{originalFileName:'99-first.json'});
+   // Later native files sort after earlier ones, even with a smaller event ID.
+   await saved('00-later','F44.CONTROL','Neues Label','Folgebericht',{
+    createdAt:'2020-02-17T11:01:33.000Z',originalFileName:'later.json',questionnaire:[entry('Folgespalte','Folgewert')]
+   });
    await saved('activity-A-control','F44.CONTROL','Kontrolllabel','Kontrollbericht',{
     createdAt:at,originalFileName:'control.json',questionnaire:[entry('Kontrollspalte','Kontrollwert')]
    });
@@ -234,14 +238,17 @@ for(const kind of kinds)test(kind+': actual protected native Systemcheck HTTP, p
    const control={headers:['Kontrollspalte'],reports:[
     ['Kontrollbericht','F44.CONTROL','Kontrolllabel','','1581937291','2020-02-17 12:01:31','control.json','Kontrollwert']
    ]};
-   const selections=[['einzeln',[mixed]],['mehrere',[mixed,archive]],['alle',[control,mixed,archive]]];
+   const later={headers:['Folgespalte'],reports:[
+    ['Folgebericht','F44.CONTROL','Neues Label','','1581937293','2020-02-17 12:01:33','later.json','Folgewert']
+   ]};
+   const selections=[['einzeln',[mixed]],['mehrere',[mixed,archive]],['alle',[control,mixed,later,archive]]];
    const orderGroups=(await http('GET',prefix+'/sys-check/reports/overview',{token:admin.token})).value;
    const observations=[];
    try {
     for (const reversed of [false,true]) {
      reverseReportRead=reversed;
      for (const [selection,groups] of reversed?selections.toReversed():selections) {
-      const checkIds=groups.map(group=>group.reports[0][1]);
+      const checkIds=[...new Set(groups.map(group=>group.reports[0][1]))];
       if (reversed) checkIds.reverse();
       const query=new URLSearchParams({dataIds:checkIds.join(','),useNewVersion:'false'});
       const url=reportPath+'?'+query;
@@ -260,7 +267,7 @@ for(const kind of kinds)test(kind+': actual protected native Systemcheck HTTP, p
    } finally { reverseReportRead=false; }
 
    assert.deepEqual(orderGroups.map(({id,label,count})=>[id,label,count]),[
-    ['F44.CONTROL','Kontrolllabel',1],['F44.MIXED','Aktueller Check',2],['F44.ARCHIVE','Erstes Archivlabel',2]
+    ['F44.CONTROL','Kontrolllabel',2],['F44.MIXED','Aktueller Check',2],['F44.ARCHIVE','Erstes Archivlabel',2]
    ]);
    const csvLine=cells=>cells.map(value=>value===undefined?'':'"'+value.replaceAll('"','""')+'"').join(';');
    for (const {selection,groups,checkIds,csv,json,reversed} of observations) {
