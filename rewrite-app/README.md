@@ -359,7 +359,9 @@ in the new Start command, then reads both visible controls before and after the
 next score update. As observed on Testcenter 19.0 and 19.2, this Player leaves
 the checkbox unchecked and the text field empty. Its fresh task reports zero
 interactions. The test requires the stored replacement scores to match a trusted
-notification from the rebound Player.
+notification from the rebound Player. A second page reload checks that the
+complete replacement scores are read back, delivered in the new Start command
+and accompanied by the same blank controls as in IQB 19.2 on PHP 8.3.37.
 An additional genuine runtime reload proves completed browser
 HTML and Script responses, exact HTTP status/content types and no frame-blocking
 headers, all bound to one new load of the authorized frame. A fresh native binding
