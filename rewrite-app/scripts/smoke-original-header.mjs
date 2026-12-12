@@ -1,3 +1,4 @@
+import { waitForFiniteDocumentAnimations } from './finite-animation-ready.mjs';
 import { raceWithSmokeDeadline } from "./smoke-deadline.mjs";
 import { loadOriginalVisualReference, assertOriginalVisualBrowser } from "./qualified-original-visuals.mjs";
 import assert from "node:assert/strict";
@@ -132,17 +133,14 @@ try {
       await page.bringToFront();
       await logo.hover();
       const tooltip = page.locator('.mat-mdc-tooltip-surface');
-      metrics[`${theme}-${screen}`]=await tooltip.evaluate(async element=>{
-        const panel = element.closest(".mat-mdc-tooltip") ?? element;
-        const animations = panel.getAnimations({ subtree: true })
-          .filter(animation => animation.effect?.getComputedTiming().iterations !== Infinity);
-        await Promise.all(animations.map(animation => animation.finished));
-        if (!element.isConnected) throw new Error("The focused logo tooltip closed before measurement.");
+      await tooltip.waitFor();
+      await waitForFiniteDocumentAnimations(page);
+      await page.screenshot({path:join(artifacts,`${theme}-${screen}-tooltip.png`),fullPage:true,animations:"disabled"});
+      metrics[`${theme}-${screen}`]=await tooltip.evaluate(element=>{
         const b=element.getBoundingClientRect(),st=getComputedStyle(element);
         return {text:element.textContent.trim(),x:b.x,y:b.y,width:b.width,height:b.height,color:st.color,background:st.backgroundColor,font:st.font,lineHeight:st.lineHeight,padding:st.padding,borderRadius:st.borderRadius};
       });
       assert.deepEqual(metrics[`${theme}-${screen}`], reference.measurements[`${theme}-${screen}`]);
-      await page.screenshot({path:join(artifacts,`${theme}-${screen}-tooltip.png`),fullPage:true});
       await page.mouse.move(0,height/2);await tooltip.waitFor({state:"hidden"});
       await name.fill(`owned-header-${theme}-${screen}`);
       await page.getByRole('button',{name:'Weiter',exact:true}).click();await entryPassword(page).waitFor();
