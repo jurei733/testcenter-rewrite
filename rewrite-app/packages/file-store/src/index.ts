@@ -2,7 +2,7 @@ import {commitOriginalStudyMonitorRegistration} from '@testcenter-rewrite-app/ap
 import {readOriginalStudyMonitorCollections,retainOriginalStudyMonitorMembership,originalStudyMonitorCollectionFiles,recordOriginalStudyMonitorLegacyDeletion} from '@testcenter-rewrite-app/application';
 import {readOriginalPhysicalTesttakers} from '@testcenter-rewrite-app/application';
 import {originalAttachmentHistoryProjector} from '@testcenter-rewrite-app/application';
-import {refreshOriginalWorkspaceContentCollection,readOriginalSystemCheckModeCollection,readOriginalSystemCheckDirectoryCollection,projectOriginalWorkspaceFile,type OriginalWorkspaceContentType} from '@testcenter-rewrite-app/application';
+import {refreshOriginalWorkspaceContentCollection,repairedOriginalWorkspaceContentType,readOriginalSystemCheckModeCollection,readOriginalSystemCheckDirectoryCollection,projectOriginalWorkspaceFile,type OriginalWorkspaceContentType} from '@testcenter-rewrite-app/application';
 import {deleteOriginalSystemCheckReportEventsFromCollections,transactOriginalSystemCheckCollections} from '@testcenter-rewrite-app/application';
 import {originalApplicationAssetScope} from '@testcenter-rewrite-app/application';
 import {prepareOriginalApplicationAssets,type OriginalApplicationAssetIdentity} from '@testcenter-rewrite-app/application';
@@ -66,7 +66,7 @@ import {
   projectOriginalPersonSessions,
   createContentReleaseActivationRevision,
   prepareContentReleaseActivation,
-  prepareWorkspaceFilePublication,
+  type WorkspaceFilePublicationInput, prepareWorkspaceFilePublication,
   prepareApplicationAssetDeletion,
   validateApplicationAssetReferences,
   createWorkspaceSourcePackageReferenceRevision,
@@ -80,7 +80,7 @@ import {
   prepareParticipantRunCommandApplication,
   matchesParticipantRunCommandScope,
   type ParticipantPresence,
-  prepareSourcePackageImportMutation,
+  isOriginalDependencyChoiceRelease, prepareSourcePackageImportMutation, reclaimOriginalFileImportReservations,
   sourcePackageImportActivityIds,
   type FirstSliceRepository,
   type ParticipantAccessCredential
@@ -806,15 +806,39 @@ const createFileRepository = (
         return readStateFromFile(filePath);
       }
     };
-    cachePromise ??= read().then(loaded => {
+    cachePromise ??= read().then(async loaded => {
       externalizedCollections = loaded.externalizedCollections;
       {const entries=Object.values(loaded.state.originalTestNumbers??{});const index=Object.fromEntries(entries.map(row=>[row.testNumber,row.testRunId]));if(Object.keys(index).length!==entries.length)throw Error('Duplicate native Test number.');loaded.state.originalTestRunsByNumber=index;}
 
       validateOriginalPersonNumbers(loaded.state.originalPersonNumbers,loaded.state.originalPersonNumberCounter,loaded.state.participantSessions);
       validateOriginalReviewCollections(loaded.state);
-      if(!Object.hasOwn(loaded.state, 'originalWorkspaceContentTypes'))loaded.state.originalWorkspaceContentTypes={};
-      for(const workspace of Object.values(loaded.state.workspacesByScope))if(!Object.hasOwn(loaded.state.originalWorkspaceContentTypes,workspace.workspaceId))refreshOriginalWorkspaceContentCollection(loaded.state,workspace,projectOriginalWorkspaceFile);
-      return loaded.state;
+      const state=loaded.state;
+      if(!Object.hasOwn(state, 'originalWorkspaceContentTypes'))state.originalWorkspaceContentTypes={};
+      const events=Object.values(state.workspaceActivityEvents);
+      const possibleRepairs=new Set(events.flatMap(event=>event.eventType==='source_package_replaced'&&
+        event.details.replacementMode==='workspace_file'&&typeof event.details.replacementSourcePackageId==='string'&&
+        !Object.hasOwn(state.sourcePackages,event.details.replacementSourcePackageId)?[event.workspaceId]:[]));
+      let repaired=false;
+      for(const workspace of Object.values(state.workspacesByScope)){
+        const {tenantId,workspaceId}=workspace;
+        const cachedType=state.originalWorkspaceContentTypes[workspaceId];
+        if(!Object.hasOwn(state.originalWorkspaceContentTypes,workspaceId)){
+          refreshOriginalWorkspaceContentCollection(state,workspace,projectOriginalWorkspaceFile);
+        }else if(possibleRepairs.has(workspaceId)&&cachedType!==undefined){
+          const scoped=(row:{tenantId:string;workspaceId:string})=>row.tenantId===tenantId&&row.workspaceId===workspaceId;
+          const type=repairedOriginalWorkspaceContentType({sourcePackages:Object.values(state.sourcePackages).filter(scoped),
+            activityEvents:events.filter(scoped)},cachedType,projectOriginalWorkspaceFile);
+          if(type!==null){
+            state.originalWorkspaceContentTypes[workspaceId]=type;
+            repaired=true;
+          }
+        }
+      }
+      if(repaired&&registeredWriterCheck){
+        registeredWriterCheck();
+        await persistState(state);
+      }
+      return state;
     });
     return cachePromise;
   };
@@ -1050,6 +1074,34 @@ const createFileRepository = (
       refreshOriginalWorkspaceContentCollection(state,assembledSourcePackage,projectOriginalWorkspaceFile);
       return true;
     });
+  };
+
+  const applyWorkspacePublication = (state:PersistedFirstSliceState,input:WorkspaceFilePublicationInput,root?:SourcePackage):boolean => {
+    const source=input.sourcePackage,job=input.importJob,release=input.contentRelease;
+    const scoped=(value:{tenantId:string;workspaceId:string})=>value.tenantId===source.tenantId && value.workspaceId===source.workspaceId;
+    const superseded=prepareWorkspaceFilePublication(input,{
+      workspaceExists:Object.values(state.workspacesByScope).some(scoped),
+      identitiesAvailable:!state.sourcePackages[source.sourcePackageId] && !state.importJobs[job.importJobId] &&
+        (!release || !state.contentReleases[release.contentReleaseId]) &&
+        input.activityEvents.every(event=>!state.workspaceActivityEvents[event.activityEventId]),
+      sourcePackages:Object.values(state.sourcePackages).filter(scoped).map(file=>file.sourcePackageId===root?.sourcePackageId?root:file),
+      activityEvents:Object.values(state.workspaceActivityEvents).filter(scoped),
+      contentReleases:Object.values(state.contentReleases).filter(scoped)
+    });
+    if(!superseded)return false;
+    dirtySourcePackageIds.add(source.sourcePackageId);
+    state.sourcePackages[source.sourcePackageId]=structuredClone(source);
+    state.importJobs[job.importJobId]=structuredClone(job);
+    for(const value of superseded){
+      dirtyContentReleaseIds.add(value.contentReleaseId);
+      state.contentReleases[value.contentReleaseId]=structuredClone(value);
+    }
+    if(release){
+      dirtyContentReleaseIds.add(release.contentReleaseId);
+      state.contentReleases[release.contentReleaseId]=structuredClone(release);
+    }
+    for(const event of input.activityEvents)state.workspaceActivityEvents[event.activityEventId]=structuredClone(event);
+    return true;
   };
 
   return {
@@ -1329,9 +1381,16 @@ const createFileRepository = (
         ) ?? null
       );
     },
-    async saveAdminSession(adminSession) {
+    async saveAdminSession(adminSession, earlierLoginAttempt) {
       await mutate(state => {
         state.adminSessions[adminSession.adminSessionId] = adminSession;
+        if (earlierLoginAttempt) {
+          const current = state.adminLoginAttempts[earlierLoginAttempt.username];
+          if (current && current.failedAttempts === earlierLoginAttempt.failedAttempts &&
+              current.expiresAt === earlierLoginAttempt.expiresAt && current.updatedAt === earlierLoginAttempt.updatedAt) {
+            delete state.adminLoginAttempts[earlierLoginAttempt.username];
+          }
+        }
       });
     },
     async getTenantByKey(tenantKey) {
@@ -1402,8 +1461,9 @@ const createFileRepository = (
         return existing;
       }, existing => existing === undefined);
     },
-    async saveWorkspaceActivityEvent(activityEvent) {
+    async saveWorkspaceActivityEvent(activityEvent, authority) {
       await mutate(state => {
+        guardOriginalWorkspaceWriteCollections(state, state.adminSessions, {...activityEvent,authority});
         guardResultArtifactCollections(state, activityResultParent(activityEvent));
         state.workspaceActivityEvents[activityEvent.activityEventId] = activityEvent;
         if(['source_package_created','source_package_replaced'].includes(activityEvent.eventType))refreshOriginalWorkspaceContentCollection(state,activityEvent,projectOriginalWorkspaceFile);
@@ -1446,11 +1506,18 @@ const createFileRepository = (
         refreshOriginalWorkspaceContentCollection(state,sourcePackage,projectOriginalWorkspaceFile);
       });
     },
-    async mutateSourcePackageImport(mutation) {
+    async mutateSourcePackageImport(mutation, authority) {
       return mutate(state => {
         const { source, job } = mutation.attempt;
+        guardOriginalWorkspaceWriteCollections(state, state.adminSessions, {...source,authority});
         const scoped = (value: { tenantId: string; workspaceId: string }) =>
           value.tenantId === source.tenantId && value.workspaceId === source.workspaceId;
+        const choice = mutation.kind === "complete" ? mutation.originalDependencyChoice : undefined;
+        if (choice) {
+          guardOriginalWorkspaceWriteCollections(state,state.adminSessions,{...source,authority:choice.authority});
+          if (!choice.initialPublication && !Object.values(state.contentReleases).some(release =>
+            scoped(release) && isOriginalDependencyChoiceRelease(release,choice))) return false;
+        }
         const current = state.sourcePackages[source.sourcePackageId] ?? null;
         if (!current || !scoped(current) || !Object.values(state.workspacesByScope).some(scoped)) {
           return false;
@@ -1488,6 +1555,7 @@ const createFileRepository = (
             activityEvents.some(event => state.workspaceActivityEvents[event.activityEventId])) {
           return false;
         }
+        if (choice?.initialPublication && !applyWorkspacePublication(state,choice.initialPublication,updatedSource)) return false;
         removeReservations();
         dirtySourcePackageIds.add(source.sourcePackageId);
         state.sourcePackages[source.sourcePackageId] = updatedSource;
@@ -1507,35 +1575,12 @@ const createFileRepository = (
         return true;
       }, changed => changed);
     },
-    reserveSourcePackageAssembly: input => reserveSourcePackageWithActivity(input, 'source_package_assembled'),
-    async publishWorkspaceFiles(input) {
-      input=structuredClone(input);
+    reserveSourcePackageAssembly: input => reserveSourcePackageWithActivity(input, 'source_package_assembled',input.authority),
+    async publishWorkspaceFiles(input, authority) {
+      const publication=structuredClone(input);
       return mutate(state=>{
-        const source=input.sourcePackage,job=input.importJob,release=input.contentRelease;
-        const scoped=(value:{tenantId:string;workspaceId:string})=>value.tenantId===source.tenantId && value.workspaceId===source.workspaceId;
-        const superseded=prepareWorkspaceFilePublication(input,{
-          workspaceExists:Object.values(state.workspacesByScope).some(scoped),
-          identitiesAvailable:!state.sourcePackages[source.sourcePackageId] && !state.importJobs[job.importJobId] &&
-            (!release || !state.contentReleases[release.contentReleaseId]) &&
-            input.activityEvents.every(event=>!state.workspaceActivityEvents[event.activityEventId]),
-          sourcePackages:Object.values(state.sourcePackages).filter(scoped),
-          activityEvents:Object.values(state.workspaceActivityEvents).filter(scoped),
-          contentReleases:Object.values(state.contentReleases).filter(scoped)
-        });
-        if(!superseded)return false;
-        dirtySourcePackageIds.add(source.sourcePackageId);
-        state.sourcePackages[source.sourcePackageId]=structuredClone(source);
-        state.importJobs[job.importJobId]=structuredClone(job);
-        for(const value of superseded){
-          dirtyContentReleaseIds.add(value.contentReleaseId);
-          state.contentReleases[value.contentReleaseId]=structuredClone(value);
-        }
-        if(release){
-          dirtyContentReleaseIds.add(release.contentReleaseId);
-          state.contentReleases[release.contentReleaseId]=structuredClone(release);
-        }
-        for(const event of input.activityEvents)state.workspaceActivityEvents[event.activityEventId]=structuredClone(event);
-        return true;
+        guardOriginalWorkspaceWriteCollections(state, state.adminSessions, {...publication.sourcePackage,authority});
+        return applyWorkspacePublication(state,publication);
       });
     },
     acquireOriginalWorkspaceFileMutation({authority,id}) {
@@ -1543,14 +1588,19 @@ const createFileRepository = (
         const key=authority.workspaceId;
         guardOriginalWorkspaceWriteCollections(state,state.adminSessions,{...authority,authority});
         const at=Date.parse(authority.now());
-        if(originalWorkspaceFileMutationActive(state.originalWorkspaceFileMutations[key],at))return false;
+        const previous=state.originalWorkspaceFileMutations[key];
+        if(originalWorkspaceFileMutationActive(previous,at))return false;
+        if(previous)for(const job of reclaimOriginalFileImportReservations(Object.values(state.importJobs),authority,previous,at)){
+          state.importJobs[job.importJobId]=job;
+        }
         state.originalWorkspaceFileMutations[key]={id,expiresAt:at+originalWorkspaceFileMutationLifetimeMs};
         return true;
       },Boolean);
     },
-    async releaseOriginalWorkspaceFileMutation({workspaceId,id}) {
+    async releaseOriginalWorkspaceFileMutation({workspaceId,id,now=()=>new Date().toISOString()}) {
       await mutate(state=>{
-        if(state.originalWorkspaceFileMutations[workspaceId]?.id!==id)return false;
+        const current=state.originalWorkspaceFileMutations[workspaceId];
+        if(current?.id!==id || !originalWorkspaceFileMutationActive(current,Date.parse(now())))return false;
         delete state.originalWorkspaceFileMutations[workspaceId];
         return true;
       },Boolean);
@@ -1729,8 +1779,9 @@ const createFileRepository = (
           participantSessions:Object.values(state.participantSessions).filter(scoped),
           testRuns:Object.values(state.testRuns).filter(scoped)});
     },
-    async commitContentReleaseActivation(input) {
+    async commitContentReleaseActivation(input, authority) {
       return mutate(state=>{
+        guardOriginalWorkspaceWriteCollections(state, state.adminSessions, {...input,authority});
         const scoped=(value:{tenantId:string;workspaceId:string})=>value.tenantId===input.tenantId && value.workspaceId===input.workspaceId;
         const prepared=prepareContentReleaseActivation(input,{
           workspaceExists:Object.values(state.workspacesByScope).some(scoped),
@@ -1862,8 +1913,9 @@ const createFileRepository = (
       return mutateOriginalIdentity(['participantSessions', 'testRuns', 'originalPersonNumbers'],
         (state, markChanged) => resolveOriginalParticipantSession(state, candidate, validate, markChanged));
     },
-    async updateParticipantSessionValidity(input) {
+    async updateParticipantSessionValidity(input, authority) {
       await mutate(state => {
+        guardOriginalWorkspaceWriteCollections(state, state.adminSessions, {...input,authority});
         const person = state.participantSessions[input.participantSessionId];
         if (person && person.tenantId === input.tenantId && person.workspaceId === input.workspaceId) state.participantSessions[input.participantSessionId] = {...person, validUntil: input.validUntil};
       });
@@ -1907,10 +1959,12 @@ const createFileRepository = (
       candidates,
       nativeLogins = [],
       expectedPhysicalRosterRevision,
-      preserveExistingNativeLogins
+      preserveExistingNativeLogins,
+      authority
     ) {
       const privateLogins = prepareOriginalOperationalLogins(candidates, nativeLogins);
       return mutate(state => {
+        guardOriginalWorkspaceWriteCollections(state, state.adminSessions, {tenantId,workspaceId,authority});
         if (expectedPhysicalRosterRevision !== undefined) {
           const scoped = (row: {tenantId: string; workspaceId: string}) =>
             row.tenantId === tenantId && row.workspaceId === workspaceId;
@@ -1950,8 +2004,9 @@ const createFileRepository = (
         ] ?? null
       );
     },
-    async saveParticipantRosterEntry(participantRosterEntry, passwordHash) {
+    async saveParticipantRosterEntry(participantRosterEntry, passwordHash, authority) {
       await mutate(state => {
+        guardOriginalWorkspaceWriteCollections(state, state.adminSessions, {...participantRosterEntry,authority});
         validateApplicationAssetReferences(participantRosterEntry.assetAssignments,Object.values(state.applicationAssets),participantRosterEntry.originalAssetAssignmentLayers);
         const previous = (state.participantRosterEntries[participantRosterEntry.participantRosterEntryId]);
         participantRosterEntry = retainOriginalStudyMonitorMembership(participantRosterEntry, previous,
@@ -2064,6 +2119,7 @@ const createFileRepository = (
       return mutate(state => {
         if (!Object.values(state.workspacesByScope).some(workspace => workspace.tenantId === input.tenantId &&
           workspace.workspaceId === input.workspaceId)) return null;
+        guardOriginalWorkspaceWriteCollections(state,state.adminSessions,input);
         return deleteGroupResultsFromCollections(state, input);
       }, result => result !== null);
     },

@@ -367,7 +367,30 @@ try{
  await page.goto(base+'/app/native-start/login',{waitUntil:'domcontentloaded'});
  reader.token=await signIn(page,reader);
  await goOverview(page,reader);
- await select(page,reader);
+ const rowButton=overview(page).locator('tr[mat-row]').filter({has:page.getByText('own-photo',{exact:true})})
+  .getByRole('button',{name:reader.personLabel,exact:true});
+ await rowButton.waitFor();
+ for(let tab=0;tab<24&&!await rowButton.evaluate(node=>document.activeElement===node);tab++){
+  await page.keyboard.press('Tab');
+ }
+ assert.equal(await rowButton.evaluate(node=>document.activeElement===node),true);
+ const tableViewport=overview(page).locator('.adminbackground');
+ const tableBox=await tableViewport.boundingBox();
+ const rowBox=await rowButton.boundingBox();
+ assert.ok(tableBox&&rowBox&&rowBox.x>=tableBox.x);
+ const initialX=await tableViewport.evaluate(node=>node.scrollLeft);
+ const wheelDelta=Math.ceil(rowBox.x-tableBox.x+32);
+ await page.mouse.move(tableBox.x+tableBox.width/2,tableBox.y+Math.min(150,tableBox.height/2));
+ await page.mouse.wheel(wheelDelta,0);
+ await page.waitForFunction(({start,delta})=>document.querySelector('.adminbackground').scrollLeft>=start+delta-2,
+  {start:initialX,delta:wheelDelta});
+ const scrolledX=await tableViewport.evaluate(node=>node.scrollLeft);
+ const clippedLeft=(await rowButton.boundingBox()).x;
+ const viewportInnerLeft=await tableViewport.evaluate(node=>node.getBoundingClientRect().left+node.clientLeft);
+ assert.ok(clippedLeft<viewportInnerLeft);
+ assert.equal(await rowButton.evaluate(node=>document.activeElement===node),true);
+ const documentScroll=await page.evaluate(()=>[scrollX,scrollY]);
+ await page.keyboard.press('Enter');
  await sidebar(page).getByRole('img',{name:'Vorschau des Aufgabenanhangs'}).waitFor();
  await downloadFile(page,plainPhoto,readOnlyName);
  assert.equal(await sidebar(page).getByRole('button',{name:/Anhang löschen/iu}).count(),0);
@@ -375,6 +398,26 @@ try{
  assert.equal(await sidebar(page).getByRole('button',{name:'Seitenvorlage',exact:true}).count(),0);
  await native(remainingPath,reader.token,{status:404});
  await page.screenshot({path:join(artifacts,'read-only-preview-mobile.png')});
+ const closePreview=sidebar(page).getByRole('button',{name:'Seiteleiste',exact:true});
+ await closePreview.focus();
+ await page.keyboard.press('Enter');
+ await page.waitForFunction(()=>{
+  const overview=document.querySelector('app-native-attachment-overview');
+  const drawer=overview?.querySelector('mat-sidenav');
+  const openedRow=overview?.querySelector('tr[aria-selected="true"] button.attachment-person');
+  return openedRow===document.activeElement&&drawer&&!drawer.classList.contains('mat-drawer-animating')&&
+   !drawer.classList.contains('mat-drawer-opened');
+ });
+ const focusedBox=await rowButton.boundingBox();
+ const settledX=await tableViewport.evaluate(node=>node.scrollLeft);
+ assert.ok(focusedBox.x>=tableBox.x+3&&focusedBox.x+focusedBox.width<=tableBox.x+tableBox.width-3,
+  'Restored attachment label and focus outline should be visible inside the table viewport');
+ const expectedX=scrolledX+clippedLeft-(viewportInnerLeft+4);
+ assert.ok(settledX>0&&Math.abs(settledX-expectedX)<=2,
+  'Only the necessary horizontal table distance should be restored');
+ assert.deepEqual(await page.evaluate(()=>[scrollX,scrollY]),documentScroll);
+ await page.screenshot({path:join(artifacts,'read-only-focus-restored-mobile.png')});
+ mark('scrolled-mobile-attachment-restores-visible-keyboard-focus');
  await page.goto(base+captureRoute(reader),{waitUntil:'domcontentloaded'});
  await page.waitForURL(url=>url.pathname==='/app/native-start/dispatch'||url.pathname==='/app/native-start/starter');
  assert.equal(await page.locator('app-native-attachment-capture').count(),0);

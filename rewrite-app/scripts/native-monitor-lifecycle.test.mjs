@@ -72,7 +72,7 @@ function componentFixture(enableAutoCheckAll=true){
  const params=new rx.Subject(),profiles=new Map(),connected=[],filtersAtConnect=[],navigated=[],confirmations=new rx.Subject(),gotoDialog=new rx.Subject(),gotos=[];let finishes=0,dialogRenders=0,gotoCloses=0,finishCloses=0,gotoData;
  const controller=new AbortController();const backend={accessSignal:controller.signal,connectionStatus$:new rx.BehaviorSubject('initial'),getProfile(id){const stream=new rx.Subject();profiles.set(id,stream);return stream;}};
  const empty=()=>({allChecked:false,numberOfSessions:0,differentBooklets:0,differentBookletSpecies:0,pausedSessions:0,lockedSessions:0,bookletStateLabels:{}});
- const tsm={checked:[],getGotoReopenLimit:()=>10,testCommandGoto(selection,time,targets){gotos.push({selection,time,targets});return rx.of(true);},sessions$:new rx.BehaviorSubject([]),sessionsStats$:new rx.BehaviorSubject(empty()),checkedStats$:new rx.BehaviorSubject(empty()),commandResponses$:new rx.Subject(),checkingOptions:{enableAutoCheckAll},filterOptions:{},connect(group){connected.push(group);filtersAtConnect.push(Object.keys(this.filterOptions).filter(key=>this.filterOptions[key].selected));},disconnect(){},resetFilters(){this.filterOptions={quick:{selected:false,filter:{value:''}}};},refreshFilters(){},commandFinishEverything(){finishes++;return rx.of({commandType:'terminate',testIds:['1']});}};
+ const tsm={checked:[],refreshTimedGotoTargets:(_selection,targets)=>rx.of(targets),getGotoReopenLimit:()=>10,getGotoInheritedReopenIds:()=>[],testCommandGoto(selection,time,targets){gotos.push({selection,time,targets});return rx.of(true);},sessions$:new rx.BehaviorSubject([]),sessionsStats$:new rx.BehaviorSubject(empty()),checkedStats$:new rx.BehaviorSubject(empty()),commandResponses$:new rx.Subject(),checkingOptions:{enableAutoCheckAll},filterOptions:{},connect(group){connected.push(group);filtersAtConnect.push(Object.keys(this.filterOptions).filter(key=>this.filterOptions[key].selected));},disconnect(){},resetFilters(){this.filterOptions={quick:{selected:false,filter:{value:''}}};},refreshFilters(){},commandFinishEverything(){finishes++;return rx.of({commandType:'terminate',testIds:['1']});}};
  const filterDialog=new rx.Subject(),filterOpen=[];let filterCloses=0;const filterOverlay={open:(component,config)=>{filterOpen.push(config);return {afterClosed:()=>filterDialog,close:()=>{filterCloses++;}};}};
  const cts={getCustomText:()=>null};bindings.set(shared.CustomtextService,cts);
  bindings.set(token('MatDialog'),{open:()=>({afterClosed:()=>confirmations,close:()=>{finishCloses++;}})});const messages=new MessageService();
@@ -102,7 +102,7 @@ const validMonitorSnapshot='[{"testId":9007199254740993,"personId":7,"groupName"
 test('a malformed JSON snapshot keeps the last signed-int64 rows and waits for explicit reload',async t=>{
  clock(t);const {backend,session}=transport(),rows=[],outages=[];let reads=0;
  session.text=async()=>++reads===1?validMonitorSnapshot:'{"rawOwnedPayload":';
- backend.snapshotOutage$.subscribe(value=>outages.push(value));
+ backend.requestFailure$.subscribe(value=>outages.push(value));
  const sub=backend.observeSessionsMonitor('owned').subscribe(value=>rows.push(value));
  await settle();t.mock.timers.tick(5000);await settle();
  assert.deepEqual(rows.map(snapshot=>snapshot.map(row=>row.testId)),[['9007199254740993']]);
@@ -116,7 +116,7 @@ test('a malformed JSON snapshot keeps the last signed-int64 rows and waits for e
 test('a wrong-shaped snapshot stops row updates while the transport continues until reopening',async t=>{
  clock(t);const {backend,session}=transport(),rows=[],outages=[],bodies=[validMonitorSnapshot,'[{"personId":7}]','[]'];
  session.text=async()=>bodies.shift();
- backend.snapshotOutage$.subscribe(value=>outages.push(value));
+ backend.requestFailure$.subscribe(value=>outages.push(value));
  const sub=backend.observeSessionsMonitor('owned').subscribe(value=>rows.push(value));
  await settle();t.mock.timers.tick(5000);await settle();
  assert.equal(rows.length,1);assert.equal(backend.connectionStatus$.value,'polling-sleep');
@@ -132,7 +132,7 @@ test('a wrong-shaped snapshot stops row updates while the transport continues un
 test('a contentless snapshot leaves valid rows in place without a further poll or a fabricated empty list',async t=>{
  clock(t);const {backend,session}=transport(),rows=[],outages=[];let reads=0;
  session.text=async()=>++reads===1?validMonitorSnapshot:'null';
- backend.snapshotOutage$.subscribe(value=>outages.push(value));
+ backend.requestFailure$.subscribe(value=>outages.push(value));
  const sub=backend.observeSessionsMonitor('owned').subscribe(value=>rows.push(value));
  await settle();t.mock.timers.tick(5000);await settle();
  assert.equal(rows.length,1);assert.equal(backend.connectionStatus$.value,'polling-fetch');
@@ -143,7 +143,7 @@ for(const status of [404,410,500,503,504])test('HTTP '+status+' retains the prev
  clock(t);const {backend,session}=transport(),rows=[],outages=[];let reads=0;
  const error=new NativeMonitorHttpError(status,'Owned snapshot failure');
  session.text=async()=>{if(++reads===2)throw error;return '[]';};
- backend.snapshotOutage$.subscribe(value=>outages.push(value));
+ backend.requestFailure$.subscribe(value=>outages.push(value));
  const sub=backend.observeSessionsMonitor('owned').subscribe(value=>rows.push(value));
  await settle();t.mock.timers.tick(5000);await settle();
  assert.deepEqual(rows,[[]]);
@@ -157,15 +157,33 @@ for(const status of [404,410,500,503,504])test('HTTP '+status+' retains the prev
 test('a rejected monitor grant retires before its HTTP error can display stale private context',async t=>{
  clock(t);const {backend,session,controller}=transport(),outages=[];let reads=0;
  session.text=async()=>{reads++;controller.abort();throw new NativeMonitorHttpError(403,'Owned revoked grant');};
- backend.snapshotOutage$.subscribe(value=>outages.push(value));
+ backend.requestFailure$.subscribe(value=>outages.push(value));
  const sub=backend.observeSessionsMonitor('owned').subscribe();
  await settle();t.mock.timers.tick(15000);await settle();
  assert.equal(sub.closed,true);assert.equal(reads,1);assert.deepEqual(outages,[]);assert.equal(backend.problem$.value,'');
 });
+test('an expired monitor command uses the scoped dialog instead of publishing raw inline text',async()=>{
+ const {backend,session}=transport(),failures=[];
+ const expired=new NativeMonitorHttpError(410,'Testing Period for this login is over since 02/12/2026 20:23');
+ backend.requestFailure$.subscribe(value=>failures.push(value));
+ const request=()=>rx.firstValueFrom(backend.command('pause',[],['1']));
+ session.text=async()=>{throw expired;};
+ await assert.rejects(request(),error=>error===expired);
+ assert.equal(backend.problem$.value,'');
+ assert.equal(failures[0].error,expired);
+ assert.equal(failures[0].owner.aborted,false);
+ const late=deferred();session.text=()=>late.promise;
+ const rejected=assert.rejects(request(),error=>error===expired);
+ backend.cutConnection();
+ assert.equal(failures[0].owner.aborted,true);
+ late.reject(expired);await rejected;
+ assert.equal(failures.length,1);
+ assert.equal(backend.problem$.value,'');
+});
 test('a browser network rejection is presented as a scoped status-zero snapshot failure',async t=>{
  clock(t);const {backend,session}=transport(),outages=[];let reads=0;
  session.text=async()=>{reads++;throw new TypeError('Failed to fetch');};
- backend.snapshotOutage$.subscribe(value=>outages.push(value));
+ backend.requestFailure$.subscribe(value=>outages.push(value));
  const sub=backend.observeSessionsMonitor('owned group').subscribe();
  await settle();t.mock.timers.tick(15000);await settle();
  assert.equal(reads,1);assert.equal(outages.length,1);
@@ -356,6 +374,134 @@ test('Goto retains the confirmed numeric identities and uses their latest adapti
  assert.equal(f.gotos.length,1);assert.equal(f.gotos[0].targets,f.tsm.checked);assert.equal(f.gotos[0].selection,selection);
  assert.equal(f.gotos[0].time,7);assert.equal(f.gotos[0].targets[0].data.testId,'9007199254740993');f.component.ngOnDestroy();
 });
+test('Goto requires confirmation before reopening an expired booklet timer with no local limit', () => {
+ const child = {id:'CHILD',blockId:'B1',restrictions:{},children:[{id:'UNIT',alias:'owned-target'}]};
+ const root = {id:'[0]',restrictions:{timeMax:{minutes:0.2}},children:[child]};
+ const manager = managerFixture().manager;
+ for (const confirm of [false,true]) {
+  const f = componentFixture();
+  f.params.next({'group-name':'A'});
+  f.cts.getCustomText = key => key;
+  const row = {data:{testId:'1',bookletName:'BOOK'},booklet:{units:root},timeLeft:{'[0]':0}};
+  const selection = {element:child,originSession:row};
+  f.tsm.checked = [row];
+  f.component.currentlySelected = selection;
+  f.tsm.getGotoReopenLimit = manager.getGotoReopenLimit.bind(manager);
+  f.tsm.getGotoInheritedReopenIds = manager.getGotoInheritedReopenIds.bind(manager);
+  f.component.testCommandGoto();
+  assert.equal(f.gotoData.remainingTime,null);
+  const notices = [];
+  const notice = f.gotoData.inheritedTimerNotice$.subscribe(value => notices.push(value));
+  assert.deepEqual(notices,['gm_control_goto_inherited_timer_confirm_text']);
+  assert.deepEqual(f.gotos,[]);
+  f.gotoDialog.next(confirm);
+  assert.deepEqual(f.gotos,confirm ? [{selection,time:undefined,targets:[row]}] : []);
+  notice.unsubscribe();
+  f.component.ngOnDestroy();
+ }
+});
+test('Goto separates confirmed inherited reopening from another recipient whose clock is still running', async () => {
+ const f = managerFixture();
+ f.manager.connect('A');
+ const child = {id:'CHILD',blockId:'B1',restrictions:{},children:[{id:'UNIT',alias:'owned-target'}]};
+ const booklet = {units:{id:'[0]',restrictions:{timeMax:{minutes:0.4}},children:[child]}};
+ const row = (testId,minutes) => ({data:{testId,bookletName:'BOOK'},booklet,timeLeft:{'[0]':minutes}});
+ const targets = [row('1',0),row('2',0.2)];
+ await rx.firstValueFrom(f.manager.testCommandGoto({element:child},undefined,targets));
+ assert.deepEqual(f.writes,[
+  {type:'goto',args:['id','owned-target','| closed timeblock reopened - new remaining time 0.4'],ids:['1']},
+  {type:'goto',args:['id','owned-target','',profileContract.originalGotoKeepInheritedTimer],ids:['2']}
+ ]);
+ f.manager.disconnect();
+});
+test('Goto will not add an undisclosed inherited reopening found on the confirmation reread', () => {
+ const f = componentFixture();
+ f.params.next({'group-name':'A'});
+ const {row} = selectGoto(f);
+ let reads = 0;
+ f.tsm.refreshTimedGotoTargets = () => rx.of(++reads === 1 ? [row] : [{...row,timeLeft:{'[0]':0}}]);
+ f.tsm.getGotoInheritedReopenIds = (_selection,rows) => rows[0].timeLeft?.['[0]'] === 0 ? [rows[0].data.testId] : [];
+ f.component.testCommandGoto();
+ f.gotoDialog.next(1);
+ assert.equal(reads,2);
+ assert.deepEqual(f.gotos,[]);
+ assert.equal(f.component.messages.at(-1).customtext,'gm_control_goto_timer_state_changed');
+ f.component.ngOnDestroy();
+});
+
+for (const hasKnownInheritedExpiry of [false, true]) {
+  const initialNotice = hasKnownInheritedExpiry ? 'with' : 'without';
+  test(`Goto rejects an inherited expiry discovered while a numeric dialog closes (${initialNotice} an existing inherited expiry)`, () => {
+    const f = componentFixture();
+    const {manager} = managerFixture();
+    f.tsm.getGotoReopenLimit = manager.getGotoReopenLimit.bind(manager);
+    f.tsm.getGotoInheritedReopenIds = manager.getGotoInheritedReopenIds.bind(manager);
+    const target = {id: 'TARGET', blockId: 'B1', restrictions: {}, children: [{id: 'UNIT', alias: 'owned-target'}]};
+    const directTarget = {...target, restrictions: {timeMax: {minutes: 10}}};
+    const directBooklet = {units: {id: '[0]', restrictions: {}, children: [directTarget]}};
+    const inheritedBooklet = {units: {id: '[0]', restrictions: {timeMax: {minutes: 2}}, children: [target]}};
+    const row = (testId, booklet, timeLeft) => ({data: {testId, bookletName: 'BOOK'}, booklet, timeLeft});
+    const direct = row('1', directBooklet, {TARGET: 0});
+    const running = row('2', inheritedBooklet, {'[0]': 0.1});
+    const known = row('3', inheritedBooklet, {'[0]': 0});
+    const initialTargets = hasKnownInheritedExpiry ? [direct, running, known] : [direct, running];
+    const expiredTargets = initialTargets.map(session => session === running ? {...session, timeLeft: {'[0]': 0}} : session);
+    const selection = {element: directTarget, originSession: direct};
+    let reads = 0;
+    f.tsm.refreshTimedGotoTargets = () => rx.of(++reads === 1 ? initialTargets : expiredTargets);
+    try {
+      f.params.next({'group-name': 'A'});
+      f.tsm.checked = initialTargets;
+      f.component.currentlySelected = selection;
+      f.component.testCommandGoto();
+      assert.equal(f.gotoData.remainingTime, 10);
+      // The participant's update can arrive after OK and before Material emits afterClosed.
+      f.tsm.checked = expiredTargets;
+      f.tsm.sessions$.next(expiredTargets);
+      f.gotoDialog.next(1);
+      assert.equal(reads, 2);
+      assert.deepEqual(f.gotos, []);
+      assert.equal(f.component.messages.at(-1).customtext, 'gm_control_goto_timer_state_changed');
+
+      f.component.testCommandGoto();
+      f.gotoDialog.next(1);
+      assert.equal(reads, 4);
+      assert.deepEqual(f.gotos, [{selection, time: 1, targets: expiredTargets}]);
+    } finally {
+      f.component.ngOnDestroy();
+    }
+  });
+}
+
+test('Goto waits for fresh timed targets, suppresses duplicate clicks and sends nothing on a failed or superseded read',()=>{
+ for(const outcome of ['error','retired-selection','ready']){
+  const f=componentFixture(),pending=new rx.Subject();
+  f.params.next({'group-name':'A'});
+  const {row}=selectGoto(f);
+  let requests=0;
+  f.tsm.refreshTimedGotoTargets=()=>++requests===1?pending:rx.of(f.tsm.checked);
+  f.component.testCommandGoto();f.component.testCommandGoto();
+  assert.equal(requests,1);
+  assert.equal(f.gotoData,undefined);
+  if(outcome==='error') pending.error(new Error('Snapshot not available'));
+  else {
+   if(outcome==='retired-selection')f.tsm.checked=[{...row,data:{...row.data,personId:'another-person'}}];
+   pending.next([row]);
+   pending.complete();
+  }
+  if(outcome==='ready'){
+   assert.equal(f.gotoData.remainingTime,10);
+   assert.deepEqual(f.gotos,[]);
+   f.gotoDialog.next(1);
+   assert.equal(requests,2);
+   assert.equal(f.gotos[0].time,1);
+  }else{
+   assert.equal(f.gotoData,undefined);
+   assert.deepEqual(f.gotos,[]);
+  }
+  f.component.ngOnDestroy();
+ }
+});
 test('Goto inherited expiry compiles and follows the owned selection with German and English copy',()=>{
  const template='../apps/web/src/app/native-monitor/group-monitor/time-restriction-dialog/time-restriction-dialog.component.html';
  const parsed=parseTemplate(readFileSync(new URL(template,import.meta.url),'utf8'),template);
@@ -387,20 +533,20 @@ test('Goto inherited expiry compiles and follows the owned selection with German
  f.component.currentlySelected=selection;
  f.tsm.checked=[directRow,row('2',inherited,1)];
  f.tsm.getGotoReopenLimit=m.getGotoReopenLimit.bind(m);
- f.tsm.hasGotoInheritedReopens=m.hasGotoInheritedReopens.bind(m);
- assert.equal(m.hasGotoInheritedReopens(selection,[row('2',inherited,0)]),true);
- assert.equal(m.hasGotoInheritedReopens(selection,[row('2',inherited,0,'no')]),false);
+ f.tsm.getGotoInheritedReopenIds=m.getGotoInheritedReopenIds.bind(m);
+ assert.deepEqual(m.getGotoInheritedReopenIds(selection,[row('2',inherited,0)]),['2']);
+ assert.deepEqual(m.getGotoInheritedReopenIds(selection,[row('2',inherited,0,'no')]),[]);
  const overlap=row('2',overlapping,0);
  assert.equal(m.getGotoReopenLimit(selection,[overlap]),3);
- assert.equal(m.hasGotoInheritedReopens(selection,[overlap]),true);
+ assert.deepEqual(m.getGotoInheritedReopenIds(selection,[overlap]),['2']);
  const directWithRoot={
    ...row('2',direct,0),
    booklet:{units:{id:'[0]',restrictions:{timeMax:{minutes:5}},children:[direct]}},
    timeLeft:{DIRECT:0,'[0]':3}
  };
- assert.equal(m.hasGotoInheritedReopens(selection,[directWithRoot]),false);
+ assert.deepEqual(m.getGotoInheritedReopenIds(selection,[directWithRoot]),[]);
  directWithRoot.timeLeft['[0]']=0;
- assert.equal(m.hasGotoInheritedReopens(selection,[directWithRoot]),true);
+ assert.deepEqual(m.getGotoInheritedReopenIds(selection,[directWithRoot]),['2']);
  assert.equal(m.getGotoReopenLimit(selection,[directWithRoot]),7);
  f.component.testCommandGoto();
  const notice=f.gotoData.inheritedTimerNotice$.subscribe(value=>values.push(value));
@@ -489,6 +635,30 @@ test('the actual Goto producer uses captured targets and cannot start after its 
  const a=row('9007199254740993'),b=row('9007199254740994'),selection={element:block};
  f.manager._checked={other:b};f.manager.testCommandGoto(selection,7,[a]).subscribe();assert.deepEqual(f.writes[0],{type:'goto',args:['id','owned-target','| closed timeblock reopened - new remaining time 7'],ids:['9007199254740993']});
  f.writes.length=0;const pending=f.manager.testCommandGoto(selection,7,[a]);f.manager.connect('B');pending.subscribe();assert.deepEqual(f.writes,[]);f.manager.disconnect();
+});
+test('timed Goto refreshes only the current checked identities and sees an expired nested clock',async()=>{
+ const f=managerFixture();f.manager.connect('A');
+ const inner={id:'INNER',restrictions:{timeMax:{minutes:2}},children:[{id:'UNIT',alias:'owned-target',label:'Owned'}]};
+ const outer={id:'OUTER',blockId:'2',restrictions:{},children:[inner]};
+ const selection={element:outer};
+ const data={testId:'9007199254740993',personId:'owner',groupName:'A',bookletName:'BOOK',timestamp:1,testState:{CONTROLLER:'RUNNING'}};
+ const target={data,booklet:{units:{restrictions:{},children:[outer]}},timeLeft:{INNER:0.1}};
+ const other={...data,testId:'9007199254740994',personId:'another-owner'};
+ const response={...data,testState:{CONTROLLER:'RUNNING',TESTLETS_TIMELEFT:'{"INNER":0}'}};
+ let group;
+ f.backend.getSessionsMonitor=value=>{group=value;return rx.of([other,response]);};
+ const fresh=await rx.firstValueFrom(f.manager.refreshTimedGotoTargets(selection,[target]));
+ assert.equal(group,'A');
+ assert.deepEqual(fresh.map(row=>row.data.testId),[data.testId]);
+ assert.equal(f.manager.getGotoReopenLimit(selection,fresh),2);
+ assert.deepEqual(f.writes,[]);
+ f.backend.getSessionsMonitor=()=>rx.of([{...response,personId:'changed-owner'}]);
+ await assert.rejects(rx.firstValueFrom(f.manager.refreshTimedGotoTargets(selection,[target])));
+ f.backend.getSessionsMonitor=()=>assert.fail('an incompatible selection must not start a timed Goto read');
+ const hidden={...target,bookletStates:{route:'no'},
+  booklet:{units:{restrictions:{},children:[{...outer,restrictions:{show:{if:'route',is:'yes'}}}]}}};
+ assert.deepEqual(await rx.firstValueFrom(f.manager.refreshTimedGotoTargets(selection,[hidden])),[hidden]);
+ f.manager.disconnect();
 });
 test('Goto reports the actual destinations and does not dispatch a hidden adaptive block',()=>{
  const f=managerFixture(),responses=[];f.manager.connect('A');f.manager.commandResponses$.subscribe(value=>responses.push(value));

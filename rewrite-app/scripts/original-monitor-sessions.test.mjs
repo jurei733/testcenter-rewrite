@@ -185,19 +185,20 @@ for (const kind of kinds) test(`${kind}: actual native monitor materialization a
       study = await services.originalSession.login({name: studyName, password});
     });
     if (kind === 'sqlite' || kind === 'postgres') await t.test('production HTTP protects native monitor snapshots with real challenge login, current roles and group scope', async () => {
-      const env = {FIRST_SLICE_STORE: kind, FIRST_SLICE_SQLITE_FILE: file, FIRST_SLICE_BOOTSTRAP_DEMO: 'false', FIRST_SLICE_OPERATOR_AUTH_REQUIRED: 'true', FIRST_SLICE_XML_SCHEMA_PROFILE: 'original-19', REQUIRE_LOGIN_PASSWORD: 'false',
+      const env = {FIRST_SLICE_STORE: kind, FIRST_SLICE_SQLITE_FILE: file, FIRST_SLICE_BOOTSTRAP_DEMO: 'false', FIRST_SLICE_OPERATOR_AUTH_REQUIRED: 'true', FIRST_SLICE_XML_SCHEMA_PROFILE: 'original-19', FIRST_SLICE_PARTICIPANT_TIME_ZONE:'Europe/Berlin', REQUIRE_LOGIN_PASSWORD: 'false',
         FIRST_SLICE_PROOF_OF_WORK_SCOPES: 'participant,second_code', FIRST_SLICE_PROOF_OF_WORK_SECRET: 'owned-monitor-sessions-http-secret-not-production', FIRST_SLICE_PROOF_OF_WORK_PREVIOUS_SECRET: '', FIRST_SLICE_PROOF_OF_WORK_MAX_NUMBER: '12', FIRST_SLICE_PROOF_OF_WORK_TTL_MS: '60000', ...(url ? {FIRST_SLICE_POSTGRES_URL: url.toString()} : {})};
       const previous = new Map(Object.keys(env).map(key => [key, process.env[key]]));
       try {Object.assign(process.env, env); server = await createProductionApiServer();}
       finally {for (const [key, value] of previous) if (value === undefined) delete process.env[key]; else process.env[key] = value;}
       await new Promise(done => server.listen(0, '127.0.0.1', done));
       const base = 'http://127.0.0.1:' + server.address().port;
-      const request = async (method, path, {token, body, headers = {}, status = 200} = {}) => {
+      const request = async (method, path, {token, body, headers = {}, status = 200, contentType} = {}) => {
         const response = await fetch(base + path, {method, headers: {...headers, ...(token ? {AuthToken: token} : {}), ...(body === undefined ? {} : {'content-type': 'application/json'})}, ...(body === undefined ? {} : {body: JSON.stringify(body)}), signal: AbortSignal.timeout(15000)});
         const text = await response.text(); assert.equal(response.status, status, method + ' ' + path + ': ' + text);
         assert.equal(response.headers.get('cache-control'), 'private, no-store');
-        assert.equal(response.headers.get('content-type')?.split(';')[0],
-          status >= 400 && status !== 405 && (path.startsWith('/session') || path.includes('/studyresults')) ? 'text/html' : 'application/json');
+        const defaultContentType = status === 410 || (status >= 400 && status !== 405 &&
+          (path.startsWith('/session') || path.includes('/studyresults'))) ? 'text/html' : 'application/json';
+        assert.equal(response.headers.get('content-type')?.split(';')[0], contentType ?? defaultContentType);
         return {value: text ? (response.headers.get('content-type')?.includes('application/json') ? JSON.parse(text) : text) : null, headers: response.headers, text};
       };
       const path = '/monitor/group/' + encodeURIComponent(group) + '/test-sessions';
@@ -245,6 +246,59 @@ for (const kind of kinds) test(`${kind}: actual native monitor materialization a
       await services.originalSession.logout({token: study.token});
       await request('GET', studyPath, {token: study.token, status: 401});
       assert.equal((await request('GET', '/session', {token: owner.token})).value.token, owner.token);
+      const monitorPerson = (await repository.listParticipantSessionsByWorkspace(baseScope.tenantId, baseScope.workspaceId))
+        .find(person => person.originalLoginKey === monitorName);
+      assert.ok(monitorPerson);
+      const target = await repository.findOriginalTestNumber({...owner.participantSession, testNumber: firstId});
+      const commandsBefore = await repository.listOriginalCommands(target, null);
+      await repository.updateParticipantSessionValidity({...monitorPerson, validUntil:'2001-01-15T12:34:56.789Z'});
+      try {
+        const snapshotExpired = await request('GET', path, {token: access.token, status: 410});
+        const commandExpired = await request('PUT', '/monitor/command', {token: access.token, status: 410,
+          body:{keyword:'pause',arguments:[],timestamp:Date.now()/1000,testIds:[Number(firstId)]}});
+        for (const reply of [snapshotExpired, commandExpired]) {
+          assert.equal(reply.text, 'Testing Period for this login is over since 15/01/2001 13:34');
+          assert.match(reply.headers.get('error-id'), /^error-/);
+          assert.equal(reply.headers.get('test-mode'), 'NO');
+        }
+        assert.deepEqual(await repository.listOriginalCommands(target, null), commandsBefore);
+      } finally {
+        await repository.updateParticipantSessionValidity(monitorPerson);
+      }
+      const replacementGroup = 'OWNED.MONITOR.ERROR-ID';
+      const removedName = 'owned-http-revoked-monitor';
+      const retainedName = 'owned-http-retained-monitor';
+      const authoredRoster = includeRemoved => xml('Testtakers', '<Metadata/>' +
+        `<Group id="${replacementGroup}" label="Owned monitor replacement">` +
+        loginXml(retainedName, 'monitor-group') +
+        (includeRemoved ? loginXml(removedName, 'monitor-group') : '') + '</Group>');
+      const rosterFile = 'owned-monitor-error-id.xml';
+      const replacementWorkspace = await services.platform.createWorkspace({
+        tenantKey: tenant.tenantKey, workspaceKey: 'owned-monitor-error-id', displayName: 'Owned monitor replacement'
+      });
+      const uploadReplacementRoster = includeRemoved => services.contentIntake.uploadWorkspaceFile({
+        tenantKey: tenant.tenantKey, workspaceKey: replacementWorkspace.workspaceKey, fileName: rosterFile,
+        sourceDocument: authoredRoster(includeRemoved), mediaType: 'application/xml'
+      });
+      await uploadReplacementRoster(true);
+      const removed = await services.originalSession.login({name: removedName, password});
+      const retained = await services.originalSession.login({name: retainedName, password});
+      const replacementPath = '/monitor/group/' + replacementGroup + '/test-sessions';
+      await request('GET', replacementPath, {token: removed.token});
+      assert.ok((await uploadReplacementRoster(false)).replacedSourcePackageId);
+      for (const snapshotPath of [replacementPath, '/monitor/test-sessions']) {
+        const gone = await request('GET', snapshotPath, {
+          token: removed.token, status: 410, contentType: 'application/json'
+        });
+        const requestId = gone.headers.get('x-request-id');
+        assert.match(requestId, /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/);
+        assert.equal(gone.headers.get('error-id'), 'error-' + requestId);
+        assert.equal(gone.headers.get('test-mode'), 'NO');
+        assert.ok(!gone.text.includes(removed.token) && !gone.text.includes(removedName) && !gone.text.includes(password));
+        assert.equal(gone.value, 'The Original login is no longer available.');
+        const peer = await request('GET', snapshotPath, {token: retained.token});
+        assert.equal(peer.headers.get('error-id'), null);
+      }
       await closeServer();
     });
     await t.test('conditional dependent credentials preserve a concurrent human login and reject foreign or missing parents', async () => {

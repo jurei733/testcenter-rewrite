@@ -94,16 +94,16 @@
             <input #assetFileInput id="originalSettingsAssetFile" type="file" (change)="uploadAsset($event)" hidden />
             <div class="asset-container">
               @if (controller.assets.length) {
-                <mat-grid-list cols="5" rowHeight="280px" gutterSize="12px">
+                <div class="asset-grid">
                   @for (asset of controller.assets; track asset.applicationAssetId) {
-                    <mat-grid-tile><mat-card class="asset-card" [attr.data-asset-id]="asset.applicationAssetId">
+                    <mat-card class="asset-card" [attr.data-asset-id]="asset.applicationAssetId">
                       <mat-card-header><mat-card-title>{{ asset.originalName }}</mat-card-title></mat-card-header>
                       <img mat-card-image [src]="applicationSettings.applicationAssetUrl(asset.originalName,asset.applicationAssetId+':'+asset.updatedAt)" [alt]="asset.originalName" />
                       <mat-card-actions><button matButton type="button" [disabled]="controller.busy"
                         (click)="controller.deleteAsset(asset.applicationAssetId)">Bild entfernen</button></mat-card-actions>
-                    </mat-card></mat-grid-tile>
+                    </mat-card>
                   }
-                </mat-grid-list>
+                </div>
               } @else { <p class="empty">Keine Bilder vorhanden</p> }
             </div>
           </div>
@@ -112,16 +112,16 @@
             @for (slot of slots; track slot.key) {
               <div class="asset-slot-row"><p>{{ slot.label }}</p>
                 <mat-form-field appearance="fill"><mat-label>Bild auswählen</mat-label>
-                  <mat-select [attr.data-asset-slot]="slot.key" [attr.aria-label]="slot.label" [disabled]="controller.busy"
-                    [value]="controller.assignments[slot.key] || undefined" (valueChange)="controller.setAssignment(slot.key,$event)"
+                  <mat-select [attr.data-asset-slot]="slot.key" [attr.aria-label]="slot.label" [disabled]="controller.busy || !controller.assignmentsReady"
+                    [value]="controller.assignmentIds[slot.key]" (valueChange)="controller.setAssignment(slot.key,$event)"
                     panelClass="original-administration-settings-overlay">
                     <mat-option [value]="undefined">Keines</mat-option>
-                    @for (asset of controller.assets; track asset.applicationAssetId) { <mat-option [value]="asset.originalName">{{ asset.originalName }}</mat-option> }
+                    @for (asset of controller.assets; track asset.applicationAssetId) { <mat-option [value]="asset.applicationAssetId">{{ asset.originalName }}</mat-option> }
                   </mat-select>
                 </mat-form-field>
               </div>
             }
-            <button matFab extended id="originalSettingsSaveAssignments" type="button" [disabled]="controller.busy"
+            <button matFab extended id="originalSettingsSaveAssignments" type="button" [disabled]="controller.busy || !controller.assignmentsReady"
               (click)="controller.saveAssignments()">Zuordnung speichern</button>
           </div>
         </div>

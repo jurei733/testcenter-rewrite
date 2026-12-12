@@ -70,6 +70,40 @@ test('a first-upload reservation rejects a changed workspace without orphan file
   assert.deepEqual(await base.listContentReleasesByWorkspace(tenant.tenantId,workspace.workspaceId),[]);
 });
 
+test('historical rejected roster replacements remain in revision history without shadowing the named file', async () => {
+  const repository = createInMemoryFirstSliceRepository();
+  const stamp = '2026-10-22T12:00:00.000Z';
+  const scope = { tenantKey: 'owned', workspaceKey: 'owned' };
+  const tenant = { tenantId: 'owned-tenant', tenantKey: scope.tenantKey, displayName: 'Owned', status: 'active', createdAt: stamp };
+  const workspace = { workspaceId: 'owned-workspace', tenantId: tenant.tenantId, workspaceKey: scope.workspaceKey,
+    displayName: 'Owned', status: 'active', createdAt: stamp };
+  await repository.saveTenant(tenant);
+  await repository.saveWorkspace({ ...scope, workspace });
+  const accepted = { sourcePackageId: 'owned-roster', workspaceId: workspace.workspaceId, tenantId: tenant.tenantId,
+    fileName: 'Testtakers/owned.xml', status: 'accepted', uploadedAt: stamp, contentStructure: null, mediaType: 'application/xml',
+    sourceDocument: '<Testtakers><Metadata/><Group id="owned"><Login name="kept" mode="monitor"/></Group></Testtakers>' };
+  const failed = { ...accepted, sourcePackageId: 'failed-replacement', status: 'rejected',
+    sourceDocument: '<Testtakers><Metadata/><Group id="owned"><Login name="wrong"><Booklet>MISSING</Booklet></Login></Group></Testtakers>' };
+  const otherRejected = { ...failed, sourcePackageId: 'separate-failed-import', fileName: 'Testtakers/separate.xml' };
+  for (const source of [accepted, failed, otherRejected]) await repository.saveSourcePackage(source);
+  await repository.saveWorkspaceActivityEvent({ activityEventId: 'owned-replacement', tenantId: tenant.tenantId,
+    workspaceId: workspace.workspaceId, eventType: 'source_package_replaced', actorId: null,
+    subjectType: 'source_package', subjectId: accepted.sourcePackageId, occurredAt: stamp, summary: 'Owned roster replacement',
+    details: { replacementMode: 'workspace_file', replacedSourcePackageId: accepted.sourcePackageId,
+      replacementSourcePackageId: failed.sourcePackageId } });
+  const { workspaceAdminRead, contentIntake } = createFirstSliceServices({ repository, xmlSchemaProfile: 'legacy-compatibility' });
+  const fileIds = async input => (await workspaceAdminRead.getWorkspaceFileCatalog(input)).items.map(file => file.sourcePackageId).sort();
+  const visible = [accepted.sourcePackageId, otherRejected.sourcePackageId].sort();
+  assert.deepEqual(await fileIds(scope), visible);
+  assert.deepEqual(await fileIds({ ...scope, original: { includeDependencies: true } }), visible);
+  const detail = await workspaceAdminRead.getSourcePackageDetail({ ...scope, sourcePackageId: failed.sourcePackageId });
+  assert.equal(detail.sourcePackage.status, 'rejected');
+  const download = await workspaceAdminRead.downloadSourcePackage({ ...scope, sourcePackageId: failed.sourcePackageId });
+  assert.equal(Buffer.from(download.dataBase64, 'base64').toString('utf8'), failed.sourceDocument);
+  await contentIntake.deleteSourcePackage({ ...scope, sourcePackageId: accepted.sourcePackageId, confirmation: accepted.fileName });
+  assert.deepEqual(await fileIds(scope), [otherRejected.sourcePackageId]);
+});
+
 const kinds=['memory','file','sqlite',...(process.env.FIRST_SLICE_STORE==='postgres'?['postgres']:[])];
 for(const kind of kinds)test(kind+': complete protected file catalog preserves bytes, metadata, read-only scope and immutable history',async t=>{
   const folder=await mkdtemp(join(tmpdir(),'owned-file-catalog-'));
@@ -228,6 +262,219 @@ for(const kind of kinds)test(kind+': complete protected file catalog preserves b
       assert.deepEqual(await api(scope+'/source-packages?limit=500'),before);
       assert.deepEqual(await api(scope+'/activity-events?limit=500'),activity);
     });
+    await t.test('a rejected native same-name Testtakers upload keeps the accepted roster available',async()=>{
+      const workspaceKey='owned-roster-replace';
+      const target='/api/v1/tenants/demo-tenant/workspaces/'+workspaceKey;
+      await api('/api/v1/tenants/demo-tenant/workspaces',{workspaceKey,displayName:'Owned roster replacement'},'POST',201);
+      const writer=await user('owned-roster-writer','workspace_admin','read_write',workspaceKey);
+      const reader=await user('owned-roster-reader','workspace_admin','read_only',workspaceKey);
+      const context=await fetch(base+target+'/original-administration',{headers:{AuthToken:reader}});
+      assert.equal(context.status,200);
+      const native='/workspace/'+(await context.json()).workspaceId;
+      const name='owned-roster.xml';
+      const path='/file/Testtakers/'+name;
+      const roster=(login,booklet)=>xml('Testtakers','F29.ROSTER',
+        '<Group id="F29.OWNED.GROUP" label="Owned"><Login name="'+login+'"'+
+        (booklet?'><Booklet>'+booklet+'</Booklet></Login>':' mode="monitor-study"/>')+'</Group>');
+      const request=async(endpoint,expected,actor=reader,options={})=>{
+        const reply=await fetch(base+native+endpoint,{...options,headers:{AuthToken:actor}});
+        assert.equal(reply.status,expected,endpoint);
+        return reply;
+      };
+      const upload=async(files,expected,actor=writer)=>{
+        const body=new FormData();
+        for(const [name,source] of files)body.append('fileforvo[]',new Blob([source],{type:name.endsWith('.html')?'text/html':'application/xml'}),name);
+        const reply=await request('/file',expected,actor,{method:'POST',body});
+        if(expected===403)return reply.text();
+        return reply.json();
+      };
+      const original=roster('retained','F29.OWNED.BOOK');
+      const invalid=roster('wrong','F29.OWNED.MISSING');
+      const correction=roster('corrected','F29.OWNED.BOOK');
+      await upload([
+        ['catalog-player-1.2.html',player],
+        ['owned-unit.xml',xml('Unit','F29.OWNED.UNIT','<Definition player="catalog-player@1.2.9">Owned</Definition>')],
+        ['owned-book.xml',xml('Booklet','F29.OWNED.BOOK','<Units><Unit id="F29.OWNED.UNIT"/></Units>')],
+        [name,original]
+      ],201);
+      const accepted=await api(target+'/files',undefined,'GET',200,reader);
+      const before=await (await request('/files',200)).json();
+      assert.equal(await (await request(path,200)).text(),original);
+      await upload([[name,correction]],403,reader);
+      const report=await upload([[name,invalid]],207);
+      assert.deepEqual(report[name].error,['Booklet `F29.OWNED.MISSING` not found for login `wrong`']);
+      assert.deepEqual(await api(target+'/files',undefined,'GET',200,reader),accepted);
+      assert.deepEqual(await (await request('/files',200)).json(),before);
+      assert.equal(await (await request(path,200)).text(),original);
+
+      // The canonical compatibility route can reproduce the revision history
+      // left by native uploads before they had the dependency preflight.
+      const originalId=accepted.items.find(file=>file.fileName==='Testtakers/'+name).sourcePackageId;
+      const rejected=await api(target+'/files/'+originalId+'/replacements',
+        {mediaType:'application/xml',sourceDocument:invalid},'POST',201,writer);
+      assert.equal(rejected.replacementSourcePackage.status,'rejected');
+      assert.equal(rejected.importJob.status,'failed');
+      const history=target+'/source-packages/'+rejected.replacementSourcePackage.sourcePackageId;
+      const deletion={confirmation:'Testtakers/'+name};
+      await api(history,deletion,'DELETE',403,reader);
+      await api(history,deletion,'DELETE',200,writer);
+      await api(history,undefined,'GET',404,reader);
+      assert.deepEqual(await api(target+'/files',undefined,'GET',200,reader),accepted);
+      assert.deepEqual(await (await request('/files',200)).json(),before);
+      assert.equal(await (await request(path,200)).text(),original);
+      await upload([[name,correction]],201);
+      assert.equal(await (await request(path,200)).text(),correction);
+      const monitorOnly=roster('owned-monitor',null);
+      await upload([[name,monitorOnly]],201);
+      assert.equal(await (await request(path,200)).text(),monitorOnly);
+    });
+    await t.test('a native dependency choice repairs its persisted Booklet and creates the first native release',async()=>{
+      const workspaceKey='owned-guided-first';
+      const target='/api/v1/tenants/demo-tenant/workspaces/'+workspaceKey;
+      await api('/api/v1/tenants/demo-tenant/workspaces',{workspaceKey,displayName:'Owned dependency choice'},'POST',201);
+      const writer=await user('owned-guided-first-writer','workspace_admin','read_write',workspaceKey);
+      const reader=await user('owned-guided-first-reader','workspace_admin','read_only',workspaceKey);
+      const context=await fetch(base+target+'/original-administration',{headers:{AuthToken:writer}});
+      assert.equal(context.status,200);
+      const {workspaceId}=await context.json();
+      const native='/workspace/'+workspaceId;
+      const request=async(endpoint,expected,{method='GET',actor=writer,body}={})=>{
+        const reply=await fetch(base+native+endpoint,{method,headers:{
+          ...(actor?{AuthToken:actor}:{}),...(body instanceof FormData||body===undefined?{}:{'content-type':'application/json'})
+        },...(body===undefined?{}:{body:body instanceof FormData?body:JSON.stringify(body)})});
+        const text=await reply.text();
+        assert.equal(reply.status,expected,method+' '+endpoint+' '+text);
+        return JSON.parse(text);
+      };
+      const upload=async(files,status)=>{
+        const form=new FormData();
+        for(const [name,source] of files)form.append('fileforvo[]',new Blob([source],{type:name.endsWith('.html')?'text/html':'application/xml'}),name);
+        return request('/file',status,{method:'POST',body:form});
+      };
+      const playerFile=(id,version)=>'<html><head><script type="application/ld+json">'+JSON.stringify({
+        $schema:'https://raw.githubusercontent.com/verona-interfaces/metadata/master/verona-module-metadata.json',
+        id,version,type:'player',specVersion:'6.0',name:[{lang:'de',value:'Owned'}]
+      })+'</script></head></html>';
+      const authoredBooklet=xml('Booklet','GUIDED.BOOKLET','<Units><Unit id="GUIDED.UNIT" alias="owned" label="Owned"/></Units>','<Label>Owned</Label>');
+      await upload([
+        ['valid-player.html',playerFile('guided-player','1.2.9')],
+        ['guided-player-1.2.html',playerFile('different-player','3.1.0')],
+        ['unit.xml',xml('Unit','GUIDED.UNIT','<Definition player="guided-player-1.2">Owned</Definition>','<Label>Owned</Label>')]
+      ],201);
+      const failed=await upload([['guided-booklet.xml',authoredBooklet]],207);
+      assert.ok(failed['guided-booklet.xml'].error.length);
+      const choicePath='/dependency-choices', listPath=target+'/content-releases';
+      assert.deepEqual((await api(listPath)).items,[]);
+      assert.equal((await request(choicePath,403,{actor:reader})).error,'original_workspace_read_only');
+      const {choices}=await request(choicePath,200);
+      assert.equal(choices.length,1);
+      const [choice]=choices;
+      const candidate=choice.candidates.find(row=>row.compatible);
+      const alias=choice.candidates.find(row=>!row.compatible);
+      assert.equal(candidate.fileName,'Resource/valid-player.html');
+      assert.equal(alias.fileName,'Resource/guided-player-1.2.html');
+      const selection={rootSourcePackageId:choice.rootSourcePackageId,importJobId:choice.importJobId,revision:choice.revision};
+      assert.equal((await request(choicePath,409,{method:'POST',body:{...selection,selectedSourcePackageId:alias.sourcePackageId}})).error,
+        'original_workspace_dependency_choice_incompatible');
+      const requestBody={...selection,selectedSourcePackageId:candidate.sourcePackageId};
+      const committed=await request(choicePath,200,{method:'POST',body:requestBody});
+      const [release]=(await api(listPath)).items;
+      assert.equal(release.contentRelease.contentReleaseId,committed.contentReleaseId);
+      assert.equal(release.contentRelease.status,'active');
+      assert.equal(release.contentRelease.releaseLabel,'Live workspace files');
+      const root=(await api(target+'/files')).items.find(file=>file.sourcePackageId===choice.rootSourcePackageId);
+      assert.equal(root.status,'accepted');
+      assert.equal((await api(target+'/import-jobs/'+choice.importJobId)).importJobDetail.importJob.status,'failed');
+      assert.deepEqual(await request(choicePath,200),{choices:[]});
+      assert.equal((await request(choicePath,409,{method:'POST',body:requestBody})).error,'original_workspace_dependency_choice_stale');
+      assert.deepEqual((await api(listPath)).items,[release]);
+    });
+    await t.test('guided native replacements target the newest draft and keep name operations on the published file',async()=>{
+      const workspaceKey='owned-guided-replacement';
+      const scope='/api/v1/tenants/demo-tenant/workspaces/'+workspaceKey;
+      await api('/api/v1/tenants/demo-tenant/workspaces',{workspaceKey,displayName:'Owned replacement choices'},'POST',201);
+      const writer=await user('owned-guided-replacement-writer','workspace_admin','read_write',workspaceKey);
+      const reader=await user('owned-guided-replacement-reader','workspace_admin','read_only',workspaceKey);
+      const context=await fetch(base+scope+'/original-administration',{headers:{AuthToken:reader}});
+      assert.equal(context.status,200);
+      const native='/workspace/'+(await context.json()).workspaceId;
+      const request=async(endpoint,status,{actor=writer,method='GET',body}={})=>{
+        const multipart=body instanceof FormData;
+        const response=await fetch(base+native+endpoint,{method,headers:{AuthToken:actor,
+          ...body!==undefined&&!multipart?{'Content-Type':'application/json'}:{}},
+          ...(body===undefined?{}:{body:multipart?body:JSON.stringify(body)})});
+        const text=await response.text();
+        assert.equal(response.status,status,method+' '+endpoint+' '+text);
+        return endpoint.startsWith('/file/')?text:JSON.parse(text);
+      };
+      const upload=async(rows,status)=>{
+        const form=new FormData();
+        for(const [name,bytes] of rows)form.append('fileforvo[]',new Blob([bytes]),name);
+        return request('/file',status,{method:'POST',body:form});
+      };
+      const book=(unit,label)=>xml('Booklet','REPLACE.BOOKLET','<Units><Unit id="'+unit+'"/></Units>','<Label>'+label+'</Label>');
+      const sys=(unit,label)=>xml('SysCheck','REPLACE.SYSCHECK','<Config unit="'+unit+'"/>','<Label>'+label+'</Label>');
+      const oldUnit='REPLACE.PREVIOUS',newUnit='REPLACE.AMBIGUOUS';
+      const existing=book(oldUnit,'Published'), first=book(newUnit,'First draft'), newest=book(newUnit,'Current draft');
+      const publishedSys=sys(oldUnit,'Published SystemCheck'), rejectedSys=sys(newUnit,'Pending SystemCheck');
+      const bookPath='Booklet/replace.xml',sysPath='SysCheck/replace-check.xml';
+      await upload([
+        ['original-player.html',player],
+        ['previous.xml',xml('Unit',oldUnit,'<Definition player="catalog-player@1.2.9">Previous</Definition>')],
+        ['replace.xml',existing],['replace-check.xml',publishedSys]
+      ],201);
+      const releases=await api(scope+'/content-releases');
+      const catalog=async fileName=>(await api(scope+'/files',undefined,'GET',200,reader)).items.filter(row=>row.fileName===fileName);
+      const [old]=await catalog(bookPath);
+      const [oldSys]=await catalog(sysPath);
+      assert.ok(old&&oldSys);
+      await upload([
+        ['ambiguous.xml',xml('Unit',newUnit,'<Definition player="catalog-player-1.2">Ambiguous</Definition>')],
+        ['catalog-player-1.2.html',player.replace('catalog-player','unrelated-player').replace('1.2.9','3.1.0')]
+      ],201);
+      const choicesPath='/dependency-choices';
+      const requestChoice=(choice,candidate,status,actor=writer)=>request(choicesPath,status,{method:'POST',actor,body:{
+        rootSourcePackageId:choice.rootSourcePackageId,importJobId:choice.importJobId,revision:choice.revision,
+        selectedSourcePackageId:choice.candidates.find(row=>row.compatible===candidate).sourcePackageId
+      }});
+      const rows=await upload([['replace.xml',first],['replace-check.xml',rejectedSys]],207);
+      for(const row of Object.values(rows))assert.ok(row.error.some(message=>message.includes('matches multiple uploaded files')));
+      const firstChoices=(await request(choicesPath,200)).choices;
+      assert.deepEqual(firstChoices.map(choice=>choice.rootFileName).sort(),[bookPath,sysPath].sort());
+      const oldChoice=firstChoices.find(choice=>choice.rootFileName===bookPath);
+      const sysChoice=firstChoices.find(choice=>choice.rootFileName===sysPath);
+      const drafts=await upload([['replace.xml',newest]],207);
+      assert.ok(drafts['replace.xml'].error.some(message=>message.includes('matches multiple uploaded files')));
+      const currentChoices=(await request(choicesPath,200)).choices;
+      assert.equal(currentChoices.length,2);
+      const current=currentChoices.find(choice=>choice.rootFileName===bookPath);
+      assert.notEqual(current.rootSourcePackageId,oldChoice.rootSourcePackageId);
+      assert.equal((await requestChoice(oldChoice,true,409)).error,'original_workspace_dependency_choice_stale');
+      assert.equal((await requestChoice(current,false,409)).error,'original_workspace_dependency_choice_incompatible');
+      assert.equal((await requestChoice(current,true,403,reader)).error,'original_workspace_read_only');
+      await request(choicesPath,403,{actor:reader});
+      assert.equal(await request('/file/'+bookPath,200,{actor:reader}),existing);
+      assert.equal(await request('/file/'+sysPath,200,{actor:reader}),publishedSys);
+      assert.deepEqual((await catalog(bookPath)).map(row=>row.status).sort(),['accepted','rejected','rejected']);
+      assert.deepEqual(await api(scope+'/content-releases'),releases);
+      const listing=await request('/files',200,{actor:reader});
+      assert.deepEqual(listing.Booklet.map(row=>[row.name,row.info.label]),[['replace.xml','Published']]);
+      assert.deepEqual(listing.SysCheck.map(row=>[row.name,row.info.label]),[['replace-check.xml','Published SystemCheck']]);
+      const committed=await requestChoice(current,true,200);
+      assert.equal(committed.rootSourcePackageId,current.rootSourcePackageId);
+      assert.equal(await request('/file/'+bookPath,200,{actor:reader}),newest);
+      assert.equal((await catalog(bookPath)).find(row=>row.status==='accepted').sourcePackageId,current.rootSourcePackageId);
+      const oldBytes=await fetch(base+scope+'/files/'+old.sourcePackageId+'/download',{headers:{Authorization:'Bearer '+reader}});
+      assert.equal(oldBytes.status,200);
+      assert.equal(await oldBytes.text(),existing);
+      assert.deepEqual(await api(scope+'/content-releases'),releases);
+      assert.equal((await requestChoice(current,true,409)).error,'original_workspace_dependency_choice_stale');
+      const removal=await request('/files',207,{method:'DELETE',body:{f:[sysPath]}});
+      assert.deepEqual(removal.deleted,[sysPath]);
+      await request('/file/'+sysPath,404,{actor:reader});
+      assert.deepEqual(await catalog(sysPath).then(rows=>rows.map(row=>row.sourcePackageId)),[sysChoice.rootSourcePackageId]);
+      assert.deepEqual((await request(choicesPath,200)).choices,[]);
+    });
     await t.test('native mixed deletion preserves dependencies and reports Original paths',async()=>{
       const workspaceKey='owned-file-deletion';
       await api('/api/v1/tenants/demo-tenant/workspaces',{workspaceKey,displayName:'Owned deletion'},'POST',201);
@@ -320,12 +567,12 @@ for(const kind of kinds)test(kind+': complete protected file catalog preserves b
         Buffer.from('<Unit><Metadata><Id>BROKEN'),Buffer.from([0xff]),Buffer.from('</Id></Unit>')
       ]);
       const malformed=await send([
-        ['malformed.xml','<Unit><Metadata><Id>BROKEN</Id></Unit>'],
+        ['malformed.xml','<?xml version="1.0"?>\n<Unit>\n  <Metadata>\n</Unit>'],
         ['recoverable.xml','<Unit><Metadata><Id>BROKEN</Id></Metadata><Definition type=legacy/><BaseVariables><Variable type="attachment"/></BaseVariables></Unit>'],
         ['invalid-bytes.xml',malformedWithInvalidByte]
       ],207);
       assert.deepEqual(Object.keys(malformed),['malformed.xml','recoverable.xml','invalid-bytes.xml']);
-      for(const [name,reason] of [['malformed.xml',/Opening and ending tag mismatch: "Metadata" != "Unit"/],
+      for(const [name,reason] of [['malformed.xml',/malformed XML near line 3: Opening and ending tag mismatch: "Metadata" != "Unit"/],
         ['recoverable.xml',/attribute "legacy" missed quot/]]){
         assert.deepEqual(Object.keys(malformed[name]),['error']);
         assert.equal(malformed[name].error.length,1);
@@ -335,7 +582,7 @@ for(const kind of kinds)test(kind+': complete protected file catalog preserves b
       const encodingAndSyntax=malformed['invalid-bytes.xml'].error;
       assert.equal(encodingAndSyntax.length,2);
       assert.match(encodingAndSyntax[0],/invalid byte sequence for XML encoding 'UTF-8'/);
-      assert.match(encodingAndSyntax[1],/Opening and ending tag mismatch: "Metadata" != "Unit"/);
+      assert.match(encodingAndSyntax[1],/malformed XML near line 1: Opening and ending tag mismatch: "Metadata" != "Unit"/);
       assert.deepEqual(await api(scoped+'/files'),beforeMalformed);
       const mixed=await send([
         ['booklet.xml',fixtures[1][1]],['unit.xml',unit],['custom-player.html',player],...good,
@@ -450,6 +697,80 @@ for(const kind of kinds)test(kind+': complete protected file catalog preserves b
         assert.deepEqual(await hoverWarnings(),[]);
         assert.deepEqual(await download('Unit',fileName,reader),otherBytes);
       });
+    });
+    await t.test('a native Testtakers upload uses the saved choice for the repaired Booklet',async()=>{
+      const workspaceKey='owned-guided-choice';
+      await api('/api/v1/tenants/demo-tenant/workspaces',{workspaceKey,displayName:'Owned guided choice'},'POST',201);
+      const scoped='/api/v1/tenants/demo-tenant/workspaces/'+workspaceKey;
+      const writer=await user('owned-guided-writer','workspace_admin','read_write',workspaceKey);
+      const native=async(method,path,status,body)=>{
+        const headers={AuthToken:writer};
+        if(body!==undefined && !(body instanceof FormData))headers['Content-Type']='application/json';
+        const response=await fetch(base+path,{method,headers,
+          body:body===undefined||body instanceof FormData?body:JSON.stringify(body)});
+        const text=await response.text();
+        assert.equal(response.status,status,method+' '+path+' '+text);
+        return text;
+      };
+      const {workspaceId}=JSON.parse(await native('GET',scoped+'/original-administration',200));
+      const workspace='/workspace/'+workspaceId;
+      const upload=async(rows,status)=>{
+        const form=new FormData();
+        for(const [name,bytes] of rows)form.append('fileforvo[]',new Blob([bytes]),name);
+        return JSON.parse(await native('POST',workspace+'/file',status,form));
+      };
+      const booklet=id=>xml('Booklet',id,'<Units><Unit id="GUIDE.UNIT"/></Units>');
+      await upload([
+        ['chosen.html',player],
+        ['guide-unit.xml',xml('Unit','GUIDE.UNIT','<Definition player="catalog-player-1.2">Owned guide</Definition>')],
+        ['origin.xml',booklet('GUIDE.ORIGIN')]
+      ],201);
+      const releases=await api(scoped+'/content-releases');
+      const origin=releases.items.map(item=>item.contentRelease).find(release=>release.status==='active');
+      assert.ok(origin);
+      const {contentReleaseDetail}=await api(scoped+'/content-releases/'+origin.contentReleaseId);
+      assert.ok(contentReleaseDetail.contentRelease.runtimeSnapshot.workspaceFilePublication);
+      // The loose resolver sees the filename stem, while the Original catalog
+      // uses the declared Player ID. Keep both files through the roster import.
+      const alias=player.replace('"catalog-player"','"unrelated-player"').replace('"1.2.9"','"3.1.0"');
+      await upload([['catalog-player-1.2.html',alias]],201);
+      const repairedBooklet=booklet('GUIDE.REPAIRED');
+      const report=await upload([['repair.xml',repairedBooklet]],207);
+      assert.ok(report['repair.xml'].error.some(message=>message.includes('matches multiple uploaded files')));
+      const guide=workspace+'/dependency-choices';
+      const {choices}=JSON.parse(await native('GET',guide,200));
+      assert.equal(choices.length,1);
+      const {rootSourcePackageId,rootFileName,importJobId,revision,candidates}=choices[0];
+      assert.equal(rootFileName,'Booklet/repair.xml');
+      assert.deepEqual(candidates.map(({fileName,compatible})=>[fileName,compatible]).sort(),[
+        ['Resource/catalog-player-1.2.html',false],['Resource/chosen.html',true]
+      ]);
+      const draft={rootSourcePackageId,importJobId,revision};
+      const choice=fileName=>candidates.find(candidate=>candidate.fileName===fileName).sourcePackageId;
+      await native('POST',guide,409,{...draft,selectedSourcePackageId:choice('Resource/catalog-player-1.2.html')});
+      const repair=JSON.parse(await native('POST',guide,200,{...draft,selectedSourcePackageId:choice('Resource/chosen.html')}));
+      assert.equal(repair.rootSourcePackageId,rootSourcePackageId);
+      assert.equal(repair.contentReleaseId,origin.contentReleaseId);
+      assert.deepEqual(await api(scoped+'/content-releases'),releases);
+      assert.equal(await native('GET',workspace+'/file/Resource/catalog-player-1.2.html',200),alias);
+
+      const password='Owned-guide-password-9!';
+      await upload([['guide-people.xml','<Testtakers xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" '+
+        'xsi:noNamespaceSchemaLocation="https://w3id.org/iqb/spec/testcenter-testtaker-xml/18.0">'+
+        '<Metadata/><Group id="owned-guide" label="Owned guide">'+
+        `<Login name="guide-person" pw="${password}" mode="run-hot-return"><Booklet>GUIDE.REPAIRED</Booklet></Login></Group></Testtakers>`]],201);
+      const rosterActivity=await api(scoped+'/activity-events?eventType=participant_roster_imported');
+      assert.equal(rosterActivity.items.length,1);
+      const {importedCount,importJobId:rosterJobId,sourcePackageId:rosterPackageId}=rosterActivity.items[0].activityEvent.details;
+      assert.equal(importedCount,1);
+      const {importJobDetail}=await api(scoped+'/import-jobs/'+rosterJobId);
+      assert.equal(importJobDetail.importJob.status,'completed');
+      const assemblyEvents=await api(scoped+'/activity-events?eventType=source_package_assembled');
+      const rosterAssembly=assemblyEvents.items.map(item=>item.activityEvent).find(event=>event.subjectId===rosterPackageId);
+      assert.ok(rosterAssembly);
+      assert.deepEqual(rosterAssembly.details.sourcePackages.map(member=>member.fileName).sort(),[
+        'Booklet/repair.xml','Resource/chosen.html','Testtakers/guide-people.xml','Unit/guide-unit.xml'
+      ]);
     });
     const replacement=await api(scope+'/source-packages/'+created[1].sourcePackageId+'/replacements',{
       fileName:'booklet.xml',mediaType:'application/xml',

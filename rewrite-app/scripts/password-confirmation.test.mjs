@@ -182,17 +182,27 @@ test("workspace focus starts on exact-text input and Tab wraps both directions",
   }, { label: "Workspace", expectedValue: "workspace" });
 });
 
-test("Original password renderer retains Source's seven-character gate and wrong-password retry", async () => {
+test("Original password renderer retains the seven-character gate and manages opening and retry focus", async () => {
   const passwords = [];
   await withDialog(async password => { passwords.push(password); return password === "correct-password"
     ? null : "Incorrect current administrator password. Please try again."; },
     async ({ component, result, render }) => {
+      const password = component.passwordInput.nativeElement;
+      const confirm = component.confirmButton.nativeElement;
+      component.ngAfterViewInit();
+      assert.equal(document.activeElement, password);
       component.passwordValue.set("123456");
       assert.equal(component.canConfirm(), false); await component.submit(); assert.deepEqual(passwords, []);
-      component.passwordValue.set("wrong-password"); component.confirmButton.nativeElement.focus(); await component.submit();
+      component.passwordValue.set("wrong-password");
+      confirm.focus();
+      const submission = component.submit();
+      assert.equal(component.busy(), true);
+      assert.equal(document.activeElement, password);
+      await submission;
       assert.equal(component.originalError, "Falsches Kennwort."); assert.equal(component.busy(), false);
+      assert.equal(document.activeElement, password);
       render();
-      assert.equal(document.activeElement, component.confirmButton.nativeElement);
+      assert.equal(document.activeElement, confirm);
       component.updatePassword({ target: { value: "correct-password" } });
       assert.equal(component.error(), ""); await component.submit();
       assert.equal(await result, true); assert.equal(component.passwordValue(), "");
@@ -260,7 +270,9 @@ test("Original lazy launcher guards Material dismissal while pending and stale c
         afterClosed() { return { subscribe(callback) { closedCallback = callback; return { unsubscribe() { unsubscribed++; } }; } }; } };
     } };
     const launcher = new OriginalPasswordConfirmationLauncherComponent(); await launcher.ngOnInit();
-    assert.equal(config.width, "600px"); assert.equal(config.autoFocus, "#globalConfirmationPasswordInput");
+    assert.equal(config.width, "600px");
+    // The renderer owns focus so Material's opening animation cannot steal retry focus.
+    assert.equal(config.autoFocus, false);
     assert.equal(config.closePredicate(undefined, config, component), true);
     component.busy.set(true); assert.equal(config.closePredicate(undefined, config, component), false);
     const other = confirmation.confirm({ title: "Other", message: "Other", confirmLabel: "Confirm" });

@@ -1,3 +1,6 @@
+import { scopedDelegatedAdminAuditEvent, type DelegatedAdminWorkspace } from "./delegated-admin-audit.js";
+import type { DelegatedAdminReadScope, DelegatedAdminTenantChoice, DelegatedAdminWorkspaceChoice } from "@testcenter-rewrite-app/contracts";
+import type {OriginalWorkspaceDependencyChoice,OriginalWorkspaceDependencyChoicesResponse,ResolveOriginalWorkspaceDependencyChoiceRequest,ResolveOriginalWorkspaceDependencyChoiceResponse} from '@testcenter-rewrite-app/contracts';
 import {selectOriginalPhysicalWorkspaceFiles,readOriginalPhysicalLoginMode,readOriginalPhysicalTesttakers} from './original-workspace-content-type.js';
 export * from './original-workspace-content-type.js';
 import {decodeSourceBase64} from './source-base64.js';
@@ -99,7 +102,7 @@ export type {OriginalGroupResultInventory} from './original-group-results.js';
 export {projectOriginalResultTest} from './original-group-results.js';
 export type {OriginalResultNativeUnit, OriginalResultTest} from './original-group-results.js';
 import {createOriginalGroupResultsPort, projectOriginalGroupResults, projectOriginalStartedTests, type OriginalGroupResultInventory} from './original-group-results.js';
-import {MAX_SELECTED_RESULT_GROUPS, type WorkspaceResultGroupsView} from '@testcenter-rewrite-app/contracts/original-group-results';
+import {MAX_DELETED_RESULT_GROUPS, MAX_SELECTED_RESULT_GROUPS, type WorkspaceResultGroupsView} from '@testcenter-rewrite-app/contracts/original-group-results';
 export {prepareOriginalTestSelection,prepareOriginalTestDeletionInput,selectOriginalTestDeletion,deleteOriginalSelectedTestsFromCollections} from './original-test-deletion.js';
 export type {OriginalTestSelection,OriginalTestDeletionInput,OriginalTestDeletionResult} from './original-test-deletion.js';
 import {compareOriginalResponseReportRows,createOriginalWorkspaceReportPort,isOriginalReportLog,prepareOriginalWorkspaceReviewRows,type PreparedOriginalWorkspaceReviews} from './original-workspace-reports.js';
@@ -153,11 +156,12 @@ export {prepareOriginalOperationalLogins,projectOriginalOperationalModes} from '
 export type {OriginalOperationalLogin} from './original-operational-login.js';
 export type {OriginalAuthenticationPort, OriginalAuthenticationState} from './original-authentication.js';
 import type {WorkspaceFilePublicationInput} from "./workspace-file-publication.js";
+export type {WorkspaceFilePublicationInput} from "./workspace-file-publication.js";
 import {
-  sourcePackageImportActivityIds, sourcePackageImportActivityTypes, sourcePackageImportReservationCode,
+  sourcePackageImportActivityIds, sourcePackageImportActivityTypes, sourcePackageImportReservationCode, originalImportReservationDetails,
   type SourcePackageImportAttempt, type SourcePackageImportMutation
 } from "./source-package-import.js";
-export { prepareSourcePackageImportMutation, sourcePackageImportActivityIds, sourcePackageImportActivityTypes } from "./source-package-import.js";
+export { isOriginalDependencyChoiceRelease, prepareSourcePackageImportMutation, reclaimOriginalFileImportReservations, sourcePackageImportActivityIds, sourcePackageImportActivityTypes } from "./source-package-import.js";
 export {createWorkspaceFilePublicationRevision,prepareWorkspaceFilePublication} from "./workspace-file-publication.js";
 export {createContentReleaseActivationRevision,prepareContentReleaseActivation} from "./content-release-activation.js";
 import type {ContentReleaseActivationCommit} from "./content-release-activation.js";
@@ -168,6 +172,7 @@ import { inspectOriginalHtmlResource } from './original-resource-metadata.js';
 import type { WorkspaceFileCatalog } from '@testcenter-rewrite-app/domain';
 export { FirstSliceError } from "./first-slice-error.js";
 export { prepareApplicationAssetDeletion, validateApplicationAssetReferences, readOriginalAssetAssignmentLayers } from "./application-asset-mutation.js";
+import { resolveApplicationAssetAssignmentIds } from "./application-asset-mutation.js";
 export type { ApplicationAssetDeletionInput, ApplicationAssetDeletionContext, ApplicationAssetAssignmentRow } from "./application-asset-mutation.js";
 import { evaluateAdaptiveStates, buildParticipantDebugSnapshot } from "@testcenter-rewrite-app/contracts/participant-debug-runtime";
 import { evaluateParticipantDebugConditions, parseParticipantDebugConditionElement } from "@testcenter-rewrite-app/contracts/participant-debug-condition";
@@ -504,6 +509,15 @@ export type ContentIntakePort = {
     mediaType: string;
     sourceDocument: string;
   }): Promise<UploadWorkspaceFileResult>;
+  getOriginalWorkspaceDependencyChoices(input: {
+    tenantKey: string;
+    workspaceKey: string;
+  }): Promise<OriginalWorkspaceDependencyChoicesResponse>;
+  resolveOriginalWorkspaceDependencyChoice(input: ResolveOriginalWorkspaceDependencyChoiceRequest & {
+    tenantKey: string;
+    workspaceKey: string;
+    authority: OriginalWorkspaceWriteAuthority;
+  }): Promise<ResolveOriginalWorkspaceDependencyChoiceResponse>;
   uploadOriginalWorkspaceFiles(input: {
     tenantKey: string;
     workspaceKey: string;
@@ -917,6 +931,7 @@ export type WorkspaceResultsPort = {
     workspaceKey: string;
     groupKeys: string[];
     confirmation: string;
+    authority?: OriginalWorkspaceWriteAuthority;
   }): Promise<WorkspaceGroupResultsDeletion>;
   deleteSystemCheckReports(input: {
     tenantKey: string;
@@ -1266,10 +1281,14 @@ export type AdminAuthPort = {
   }>;
   getCurrentSession(input: {
     sessionToken: string;
+    includeDelegatedWorkspaces?: boolean;
+    includeDelegatedTenants?: boolean;
   }): Promise<{
     adminUser: AdminUser;
     adminSession: AdminSession;
     roleAssignments: AdminRoleAssignment[];
+    delegatedWorkspaceChoices?: DelegatedAdminWorkspaceChoice[];
+    delegatedTenantChoices?: DelegatedAdminTenantChoice[];
   }>;
   changeOwnPassword(input: {
     sessionToken: string;
@@ -1281,6 +1300,7 @@ export type AdminAuthPort = {
   }>;
   listAdminSessions(input: {
     sessionToken: string;
+    delegatedWorkspace?: DelegatedAdminReadScope;
     adminUserId?: string;
     status?: AdminSessionStatus;
     limit?: number;
@@ -1315,6 +1335,7 @@ export type AdminAuthPort = {
 export type AdminDirectoryPort = {
   listAdminUsers(input: {
     sessionToken: string;
+    delegatedWorkspace?: DelegatedAdminReadScope;
     username?: string;
     status?: AdminUserStatus;
     accessStatus?: AdminUserAccessStatus;
@@ -1395,6 +1416,7 @@ export type AdminDirectoryPort = {
   }): Promise<{ adminUser: AdminUser; roleAssignments: AdminRoleAssignment[] }>;
   listAdminAuditEvents(input: {
     sessionToken: string;
+    delegatedWorkspace?: DelegatedAdminReadScope;
     eventType?: AdminAuditEventType;
     actorAdminUserId?: string;
     subjectAdminUserId?: string;
@@ -1418,7 +1440,10 @@ export type ApplicationSettingsPort = {
     globalWarningText?: string | null;
     globalWarningExpiresAt?: string | null;
   }): Promise<ApplicationSettings>;
-  patchOriginalApplicationSettings(input: Partial<Omit<Parameters<ApplicationSettingsPort["updateApplicationSettings"]>[0], "sessionToken">> & {sessionToken:string}): Promise<ApplicationSettings>;
+  patchOriginalApplicationSettings(input: Partial<Omit<Parameters<ApplicationSettingsPort["updateApplicationSettings"]>[0], "sessionToken">> & {
+    sessionToken: string;
+    assetAssignmentIds?: ApplicationSettings["assetAssignments"];
+  }): Promise<ApplicationSettings>;
   patchNativeSystemConfig(input: {
     token: string;
     category: "app" | "custom-texts";
@@ -1427,6 +1452,11 @@ export type ApplicationSettingsPort = {
   listApplicationAssets(input: {
     sessionToken: string;
   }): Promise<ApplicationAsset[]>;
+  getOriginalApplicationAssetEditor(input: { sessionToken: string }): Promise<{
+    items: import("./original-application-asset.js").OriginalApplicationAssetSummary[];
+    applicationSettings: ApplicationSettings;
+    assetAssignmentIds: ApplicationSettings["assetAssignments"];
+  }>;
   getApplicationAsset(input: {
     applicationAssetId?: string;
     originalName?: string;
@@ -1659,7 +1689,7 @@ export type FirstSliceRepository = import('./original-system-check.js').Original
   saveAdminAuditEvent(auditEvent: AdminAuditEvent): Promise<void>;
   listAdminSessions(): Promise<AdminSession[]>;
   getAdminSessionByToken(token: string): Promise<AdminSession | null>;
-  saveAdminSession(adminSession: AdminSession): Promise<void>;
+  saveAdminSession(adminSession: AdminSession, earlierLoginAttempt?: AdminLoginAttempt): Promise<void>;
   getTenantByKey(tenantKey: string): Promise<Tenant | null>;
   listTenants(): Promise<Tenant[]>;
   saveTenant(tenant: Tenant): Promise<void>;
@@ -1688,7 +1718,8 @@ export type FirstSliceRepository = import('./original-system-check.js').Original
     eventTypes?: readonly string[]
   ): Promise<WorkspaceActivityEvent[]>;
   saveWorkspaceActivityEvent(
-    activityEvent: WorkspaceActivityEvent
+    activityEvent: WorkspaceActivityEvent,
+    authority?: OriginalWorkspaceWriteAuthority
   ): Promise<void>;
   /** Compare with current reports and append an import in the same write boundary. */
   saveSystemCheckReportImport(
@@ -1706,15 +1737,16 @@ export type FirstSliceRepository = import('./original-system-check.js').Original
     workspaceId: string
   ): Promise<SourcePackage[]>;
   saveSourcePackage(sourcePackage: SourcePackage): Promise<void>;
-  mutateSourcePackageImport(mutation: SourcePackageImportMutation): Promise<boolean>;
+  mutateSourcePackageImport(mutation: SourcePackageImportMutation, authority?: OriginalWorkspaceWriteAuthority): Promise<boolean>;
   reserveSourcePackageAssembly(input: {
     assembledSourcePackage: SourcePackage;
     assemblyActivityEvent: WorkspaceActivityEvent;
     expectedWorkspaceSourcePackageReferenceRevision: string;
+    authority?: OriginalWorkspaceWriteAuthority;
   }): Promise<boolean>;
-  publishWorkspaceFiles(input: WorkspaceFilePublicationInput): Promise<boolean>;
+  publishWorkspaceFiles(input: WorkspaceFilePublicationInput, authority?: OriginalWorkspaceWriteAuthority): Promise<boolean>;
   acquireOriginalWorkspaceFileMutation(input:{authority:OriginalWorkspaceWriteAuthority;id:string}):Promise<boolean>;
-  releaseOriginalWorkspaceFileMutation(input:{tenantId:string;workspaceId:string;id:string}):Promise<void>;
+  releaseOriginalWorkspaceFileMutation(input:{tenantId:string;workspaceId:string;id:string;now?:()=>string}):Promise<void>;
   reserveWorkspaceFileUpload(input: {
     sourcePackage: SourcePackage;
     createdActivityEvent: WorkspaceActivityEvent;
@@ -1751,7 +1783,7 @@ export type FirstSliceRepository = import('./original-system-check.js').Original
   ): Promise<ContentRelease[]>;
   saveContentRelease(contentRelease: ContentRelease): Promise<void>;
   getContentReleaseActivationRevision(tenantId: string, workspaceId: string): Promise<string>;
-  commitContentReleaseActivation(input: ContentReleaseActivationCommit): Promise<boolean>;
+  commitContentReleaseActivation(input: ContentReleaseActivationCommit, authority?: OriginalWorkspaceWriteAuthority): Promise<boolean>;
   getParticipantSessionById(
     participantSessionId: string
   ): Promise<ParticipantSession | null>;
@@ -1761,7 +1793,7 @@ export type FirstSliceRepository = import('./original-system-check.js').Original
   ): Promise<ParticipantSession[]>;
   saveParticipantSession(participantSession: ParticipantSession): Promise<void>;
   /** Refresh imported validity without recreating a concurrently deleted person. */
-  updateParticipantSessionValidity(input: {participantSessionId: string; tenantId: string; workspaceId: string; validUntil: string | null}): Promise<void>;
+  updateParticipantSessionValidity(input: {participantSessionId: string; tenantId: string; workspaceId: string; validUntil: string | null}, authority?: OriginalWorkspaceWriteAuthority): Promise<void>;
   /** Atomic native Login/suffix lookup and creation; validate runs before any durable effect. */
   resolveOriginalParticipantSession(candidate: ParticipantSession, validate?: (person: Readonly<ParticipantSession>) => void): Promise<import('./original-person-identity.js').OriginalPersonResolution | null>;
   ensureOriginalPersonCredential(input:import('./original-person-number.js').OriginalPersonCredentialInput):Promise<boolean>;
@@ -1788,7 +1820,8 @@ export type FirstSliceRepository = import('./original-system-check.js').Original
     candidates: OriginalTestcenterOperationalLoginCandidate[],
     nativeLogins?: import('./original-operational-login.js').OriginalOperationalLogin[],
     expectedPhysicalRosterRevision?: string,
-    preserveExistingNativeLogins?: boolean
+    preserveExistingNativeLogins?: boolean,
+    authority?: OriginalWorkspaceWriteAuthority
   ): Promise<boolean>;
   /** Private native identities; never serialized as public migration candidates. */
   listOriginalOperationalLoginsByWorkspace(tenantId: string, workspaceId: string): Promise<import('./original-operational-login.js').OriginalOperationalLogin[]>;
@@ -1799,7 +1832,8 @@ export type FirstSliceRepository = import('./original-system-check.js').Original
   ): Promise<string | null>;
   saveParticipantRosterEntry(
     participantRosterEntry: ParticipantRosterEntry,
-    passwordHash: string | null
+    passwordHash: string | null,
+    authority?: OriginalWorkspaceWriteAuthority
   ): Promise<void>;
   getParticipantLoginAttempt(
     tenantId: string,
@@ -5855,7 +5889,9 @@ const MAX_APPLICATION_CUSTOM_TEXT_BYTES = 250_000;
 const MAX_APPLICATION_CUSTOM_TEXT_VALUE_BYTES = 10_000;
 
 const normalizeApplicationCustomTexts = (
-  value: unknown
+  value: unknown,
+  previous?: Record<string, string>,
+  allowReset = false
 ): Record<string, string> => {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     throw new FirstSliceError(
@@ -5872,14 +5908,14 @@ const normalizeApplicationCustomTexts = (
       `Application custom texts must not contain more than ${MAX_APPLICATION_CUSTOM_TEXT_COUNT} keys.`
     );
   }
-  const customTexts: Array<[string, string]> = [];
+  const customTexts = new Map(Object.entries(previous ?? {}));
   let totalBytes = 0;
   for (const [rawKey, rawValue] of entries) {
     const key = rawKey.trim();
     if (
       !/^[A-Za-z_][A-Za-z0-9_.-]*$/.test(key) ||
       key.length > 120 ||
-      typeof rawValue !== "string"
+      (typeof rawValue !== "string" && !(allowReset && rawValue === null))
     ) {
       throw new FirstSliceError(
         400,
@@ -5887,8 +5923,12 @@ const normalizeApplicationCustomTexts = (
         `Application custom text key '${rawKey || "missing"}' or its value is invalid.`
       );
     }
-    const text = rawValue;
-    const valueBytes = Buffer.byteLength(text, "utf8");
+    if (rawValue === null) {
+      // The native reset selects the default by removing the saved override.
+      customTexts.delete(key);
+      continue;
+    }
+    const valueBytes = Buffer.byteLength(rawValue, "utf8");
     totalBytes += Buffer.byteLength(key, "utf8") + valueBytes;
     if (
       valueBytes > MAX_APPLICATION_CUSTOM_TEXT_VALUE_BYTES ||
@@ -5900,9 +5940,10 @@ const normalizeApplicationCustomTexts = (
         "Application custom texts exceed the supported size limit."
       );
     }
-    customTexts.push([key, text]);
+    customTexts.set(key, rawValue);
   }
-  return Object.fromEntries(customTexts);
+  const result = Object.fromEntries(customTexts);
+  return previous ? normalizeApplicationCustomTexts(result) : result;
 };
 
 const normalizeGlobalWarningText = (value: unknown): string | null => {
@@ -5937,7 +5978,7 @@ const normalizeGlobalWarningExpiration = (value: unknown): string | null => {
 };
 
 type ApplicationSettingsPatch = Omit<
-  Parameters<ApplicationSettingsPort["patchOriginalApplicationSettings"]>[0], "sessionToken" | "customTexts"
+  Parameters<ApplicationSettingsPort["patchOriginalApplicationSettings"]>[0], "sessionToken" | "customTexts" | "assetAssignmentIds"
 > & { customTexts?: unknown };
 
 const nativeAppConfigTextKeys = [
@@ -6152,6 +6193,58 @@ const requireAdminDelegationScope = (
       }
     );
   }
+};
+
+const delegatedWorkspaceAdminRoles: readonly AdminRole[] = ["study_monitor", "group_monitor", "system_check", "workspace_admin"];
+
+const rolesDelegatableInWorkspace = (
+  actorRoles: AdminRoleAssignment[],
+  scope: { tenantId: string; workspaceId: string }
+): AdminRole[] => delegatedWorkspaceAdminRoles.filter(role => canDelegateAdminRoleScope(actorRoles, { ...scope, role }));
+
+const delegatedAdminReadDenied = () => new FirstSliceError(
+  403, "admin_delegation_scope_required", "The admin session cannot read the requested delegated scope."
+);
+
+type DelegatedAdminRead = DelegatedAdminWorkspace & { actorAdminUserId: string };
+
+const hasExclusiveDelegatedTarget = (
+  scope: DelegatedAdminRead,
+  adminUserId: string,
+  roles: AdminRoleAssignment[]
+): boolean => adminUserId !== scope.actorAdminUserId && roles.length > 0 && roles.every(role =>
+  role.tenantId === scope.tenantId && role.workspaceId === scope.workspaceId &&
+  scope.roles.some(allowed => allowed === role.role)
+);
+
+const requireDelegatedAdminRead = async (
+  repository: FirstSliceRepository,
+  session: Awaited<ReturnType<typeof requireActiveAdminSession>>,
+  selection: DelegatedAdminReadScope,
+  targetAdminUserId?: string
+): Promise<DelegatedAdminRead> => {
+  const { adminUser, roleAssignments } = session;
+  if (adminUser.passwordChangeRequired || !hasAdminManagementRole(roleAssignments) ||
+      roleAssignments.some(role => role.role === "platform_admin")) throw delegatedAdminReadDenied();
+  const tenant = await repository.getTenantByKey(selection.tenantKey);
+  const workspace = await repository.getWorkspaceByScope(selection.tenantKey, selection.workspaceKey);
+  if (tenant?.status !== "active" || workspace?.status !== "active" || tenant.tenantId !== workspace.tenantId) {
+    throw delegatedAdminReadDenied();
+  }
+  const roles = rolesDelegatableInWorkspace(roleAssignments, workspace);
+  if (!roles.length) throw delegatedAdminReadDenied();
+  const scope = { tenantId: workspace.tenantId, workspaceId: workspace.workspaceId, roles, actorAdminUserId: adminUser.adminUserId };
+  if (targetAdminUserId !== undefined) {
+    const target = await repository.getAdminUserById(targetAdminUserId);
+    if (!target || !hasExclusiveDelegatedTarget(scope, targetAdminUserId,
+      await listAdminRoleAssignmentsForUser(repository, targetAdminUserId))) throw delegatedAdminReadDenied();
+  }
+  return scope;
+};
+
+const requireDelegatedAdminReadTarget = (id: string | undefined): string => {
+  if (!id) throw new FirstSliceError(400, "delegated_admin_scope_invalid", "An exact target account is required.");
+  return id;
 };
 
 const canManageAdminUser = (
@@ -7826,7 +7919,7 @@ const listDetailedResponsesForWorkspace = async (
       (filters.loginKey && loginKey !== filters.loginKey) ||
       (filters.groupKey && groupKey !== filters.groupKey) ||
       (groupKeys?.size && !groupKeys.has(groupKey)) ||
-      (filters.bookletKey && run.bookletKey !== filters.bookletKey && rosterEntry?.bookletKey !== filters.bookletKey) ||
+      (filters.bookletKey && run.bookletKey !== filters.bookletKey) ||
       (filters.participantSessionId && run.participantSessionId !== filters.participantSessionId) ||
       (filters.testRunId && run.testRunId !== filters.testRunId) ||
       (filters.status && run.status !== filters.status)
@@ -7900,6 +7993,7 @@ const listGroupResultsForWorkspace = (input: {
   tenantId: string;
   workspaceId: string;
   inventory: OriginalGroupResultInventory;
+  requireCompleteNativeHistory?: boolean;
   participantRosterEntries: ParticipantRosterEntry[];
   testLogs: ParticipantTestLog[];
 }): WorkspaceGroupResultSummary[] => {
@@ -7928,11 +8022,11 @@ const listGroupResultsForWorkspace = (input: {
     );
   }
 
-  // Old runs without an opening marker remain accessible through the legacy
-  // summary. The strict Original endpoint still requires complete history.
+  // The Original-compatible table requires native opening evidence even
+  // when it also shows canonical results. The legacy summary may approximate.
   const started = projectOriginalStartedTests({
     ...inventory, tenantId: input.tenantId, workspaceId: input.workspaceId,
-    runs: inventory.runs.filter(run => run.lastOpenedAt !== undefined)
+    runs: input.requireCompleteNativeHistory ? inventory.runs : inventory.runs.filter(run => run.lastOpenedAt !== undefined)
   });
   const nativeByRun = new Map(Array.from(started, result => [result.run.testRunId, result]));
   const canonicalStarted = inventory.runs.filter(run => {
@@ -8004,7 +8098,7 @@ const listGroupResultsForWorkspace = (input: {
 
 const readGroupResultsForWorkspace = async (
   repository: FirstSliceRepository,
-  scope: {tenantKey: string; workspaceKey: string; tenantId: string; workspaceId: string},
+  scope: {tenantKey: string; workspaceKey: string; tenantId: string; workspaceId: string; requireCompleteNativeHistory?: boolean},
   knownInventory?: OriginalGroupResultInventory
 ): Promise<WorkspaceGroupResultSummary[]> => {
   const [inventory, participantRosterEntries, testLogs] = await Promise.all([
@@ -11646,13 +11740,13 @@ const validateTestcenterXmlSourceDocument = (
     ];
   }
 
-  let parserError: { message: string; level?: string } | undefined;
+  let parserError: { message: string; level?: string; lineNumber?: number } | undefined;
   let document: XmlDocument | null = null;
   try {
     document = new DOMParser({
-      onError(level, message) {
+      onError(level, message, handler: { locator?: { lineNumber?: number } } | undefined) {
         if (!isXmlReplacementCharacterWarning(level, message)) {
-          parserError ??= { level, message };
+          parserError ??= { level, message, lineNumber: handler?.locator?.lineNumber };
         }
       }
     }).parseFromString(sourceDocument, "application/xml");
@@ -11662,15 +11756,20 @@ const validateTestcenterXmlSourceDocument = (
 
   if (parserError || !document?.documentElement) {
     let detail: string | undefined;
+    let location = "";
     if (parserError && context.includeSyntaxDetails) {
       detail = parserError.message.replace(/\s+/g, " ").trim().slice(0, 240);
+      const { lineNumber } = parserError;
+      if (lineNumber !== undefined && Number.isSafeInteger(lineNumber) && lineNumber > 0) {
+        location = ` near line ${lineNumber}`;
+      }
     } else if (parserError && context.profile === "legacy-compatibility") {
       detail = parserError.level ? `${parserError.level}: ${parserError.message}` : parserError.message;
     }
     return [
       createImportDiagnostic(
         "source_document_xml_malformed",
-        `Source package '${sourceFileName}' contained malformed XML${detail ? `: ${detail}` : "."}`
+        `Source package '${sourceFileName}' contained malformed XML${location}${detail ? `: ${detail}` : "."}`
       )
     ];
   }
@@ -12594,6 +12693,9 @@ const validateTestcenterXmlSourceDocument = (
     const supportsValuePositionLabels = unitSchemaSupports(15, 1, 6);
     const supportsVariableAlias = unitSchemaSupports(15, 3);
     const supportsJsonVariableTypes = unitSchemaSupports(15, 5);
+    const unitNotesMetadata = schemaVersion !== null && unitSchemaSupports(17, 6)
+      ? ["UnitCommentsRef", "UnitRichNotesRef"]
+      : [];
     const validateAttributes = (
       element: XmlElement,
       allowedAttributeNames: readonly string[],
@@ -12765,6 +12867,13 @@ const validateTestcenterXmlSourceDocument = (
     if (supportsVariablesRef) {
       allowedUnitChildren.add("VariablesRef");
     }
+    for (const childName of unitNotesMetadata) {
+      allowedUnitChildren.add(childName);
+      for (const child of xmlChildrenNamed(root, childName)) {
+        validateAttributes(child, [], childName);
+        validateSimpleContent(child, childName);
+      }
+    }
     for (const child of xmlChildElements(root)) {
       const childName = xmlElementLocalName(child);
       if (!allowedUnitChildren.has(childName)) {
@@ -12786,7 +12895,8 @@ const validateTestcenterXmlSourceDocument = (
       "Dependencies",
       "VariablesRef",
       "BaseVariables",
-      "DerivedVariables"
+      "DerivedVariables",
+      ...unitNotesMetadata
     ]) {
       if (xmlChildrenNamed(root, childName).length > 1) {
         diagnostics.push(
@@ -17391,7 +17501,12 @@ const collectLooseSourcePackageDependencyReferences = (
     for (const dependency of dependencies
       ? xmlChildElements(dependencies)
       : []) {
-      if (xmlElementLocalName(dependency).toLowerCase() === "file") {
+      // The Original runtime follows only player files. Canonical assembly
+      // retains the full authored file graph, including editor and coding files.
+      if (
+        xmlElementLocalName(dependency).toLowerCase() === "file" &&
+        (!originalFileIds || !dependency.hasAttribute("for") || dependency.getAttribute("for") === "player")
+      ) {
         addReference(xmlElementText(dependency));
       }
     }
@@ -17611,6 +17726,33 @@ const createWorkspaceDependencyAnalysis = (
   };
 };
 
+type OriginalRosterDependencyChoice = {
+  rootSourcePackageId: string;
+  referencingSourcePackageId: string;
+  reference: string;
+  selectedSourcePackageId: string;
+};
+
+function readOriginalRosterDependencyChoices(sources: SourcePackage[], events: WorkspaceActivityEvent[]) {
+  const byId = new Map(sources.filter(source => source.status === 'accepted').map(source => [source.sourcePackageId,source]));
+  const choices = new Map<string,{event:WorkspaceActivityEvent;choice:OriginalRosterDependencyChoice}>();
+  for (const event of events) {
+    const {rootSourcePackageId, originalDependencyChoice} = event.details;
+    if (event.eventType !== 'source_package_assembled' || event.details.assemblyMode !== 'workspace_dependencies' ||
+        typeof rootSourcePackageId !== 'string' || !byId.get(rootSourcePackageId)?.fileName.startsWith('Booklet/') ||
+        !originalDependencyChoice || typeof originalDependencyChoice !== 'object') continue;
+    const edge = originalDependencyChoice as Record<string,unknown>;
+    const {referencingSourcePackageId, reference, selectedSourcePackageId} = edge;
+    if (typeof referencingSourcePackageId !== 'string' || !byId.has(referencingSourcePackageId) || typeof reference !== 'string' ||
+        typeof selectedSourcePackageId !== 'string' || !byId.has(selectedSourcePackageId)) continue;
+    const prior = choices.get(rootSourcePackageId)?.event;
+    if (prior && (prior.occurredAt > event.occurredAt || prior.occurredAt === event.occurredAt &&
+        prior.activityEventId > event.activityEventId)) continue;
+    choices.set(rootSourcePackageId,{event,choice:{rootSourcePackageId,referencingSourcePackageId,reference,selectedSourcePackageId}});
+  }
+  return new Map([...choices].map(([id,row])=>[id,row.choice]));
+}
+
 type WorkspaceDependencySourceResolution =
   | { status: "not_applicable" }
   | { status: "resolved"; sourcePackages: SourcePackage[] }
@@ -17624,6 +17766,7 @@ const resolveWorkspaceDependencySourcePackages = (input: {
   originalFileIds?: boolean;
   xmlSchemaProfile: XmlSchemaProfile;
   analysis?: WorkspaceDependencyAnalysis;
+  originalRosterChoices?: ReadonlyMap<string,OriginalRosterDependencyChoice>;
 }): WorkspaceDependencySourceResolution => {
   const references = input.analysis?.references ?? ((source: SourcePackage, originalFileIds?: boolean) =>
     collectLooseSourcePackageDependencyReferences(source, originalFileIds, input.xmlSchemaProfile));
@@ -17702,7 +17845,8 @@ const resolveWorkspaceDependencySourcePackages = (input: {
   const selected = new Map<string, SourcePackage>([
     [input.rootSourcePackage.sourcePackageId, input.rootSourcePackage]
   ]);
-  const pending = [input.rootSourcePackage];
+  const pending: Array<{source:SourcePackage;choice?:OriginalRosterDependencyChoice}> = [{source:input.rootSourcePackage}];
+  const visited = new Set([JSON.stringify([input.rootSourcePackage.sourcePackageId,null])]);
   const missingReferences = new Set<string>();
   const missingTesttakersBookletReferences = new Set<string>();
   const missingBookletUnitReferences = new Map<
@@ -17710,10 +17854,12 @@ const resolveWorkspaceDependencySourcePackages = (input: {
     TestcenterBookletUnitReference
   >();
   while (pending.length > 0) {
-    const currentSourcePackage = pending.shift();
-    if (!currentSourcePackage) {
+    const step = pending.shift();
+    if (!step) {
       continue;
     }
+    const currentSourcePackage = step.source;
+    const nativeChoice = input.originalRosterChoices?.get(currentSourcePackage.sourcePackageId) ?? step.choice;
     const strictBookletUnitReferences = new Map(
       collectLooseSchemaDeclaredBookletUnitReferences(currentSourcePackage).map(
         reference => [reference.unitId.toLowerCase(), reference]
@@ -17756,7 +17902,14 @@ const resolveWorkspaceDependencySourcePackages = (input: {
             candidate.sourcePackage.sourcePackageId
           )
         );
-        if (explicitlySelectedMatches.length === 1) {
+        const nativeSelected = requestedDependencySourcePackageIds.length === 0 &&
+          nativeChoice?.referencingSourcePackageId === currentSourcePackage.sourcePackageId &&
+          nativeChoice.reference === reference
+          ? matches.find(candidate => candidate.sourcePackage.sourcePackageId === nativeChoice.selectedSourcePackageId)
+          : undefined;
+        if (nativeSelected) {
+          matches = [nativeSelected];
+        } else if (explicitlySelectedMatches.length === 1) {
           matches = explicitlySelectedMatches;
           consumedDependencySourcePackageIds.add(
             matches[0]!.sourcePackage.sourcePackageId
@@ -17817,11 +17970,12 @@ const resolveWorkspaceDependencySourcePackages = (input: {
       if (requestedDependencySourcePackageIdSet.has(dependency.sourcePackageId)) {
         consumedDependencySourcePackageIds.add(dependency.sourcePackageId);
       }
-      if (selected.has(dependency.sourcePackageId)) {
-        continue;
-      }
+      if (!input.originalRosterChoices?.size && selected.has(dependency.sourcePackageId)) continue;
+      const visit = JSON.stringify([dependency.sourcePackageId,nativeChoice?.rootSourcePackageId ?? null]);
+      if (visited.has(visit)) continue;
+      visited.add(visit);
       selected.set(dependency.sourcePackageId, dependency);
-      pending.push(dependency);
+      pending.push({source:dependency,choice:nativeChoice});
     }
   }
 
@@ -25114,16 +25268,17 @@ export const createFirstSliceServices = (
     lastTimestampMs = nextTimestampMs;
     return new Date(nextTimestampMs).toISOString();
   };
+  const compileOriginalWorkspaceFiles = (sources: SourcePackage[], scope: Pick<Workspace, "tenantId" | "workspaceId">,
+    fileName = 'workspace-files.zip') => {
+    const {archive, members} = assembleSourcePackageArchive(sources, true);
+    const sourcePackage: SourcePackage = {sourcePackageId: idGenerator(), ...scope, fileName, mediaType: 'application/zip',
+      contentStructure: null, sourceDocument: 'data:application/zip;base64,' + archive.toString('base64'),
+      status: 'accepted', uploadedAt: now()};
+    return {sourcePackage, ...buildRuntimeSnapshot(sourcePackage, xmlValidationContext),
+      members: members.map(member => ({sourcePackageId: member.sourcePackageId, fileName: member.fileName, sizeBytes: member.bytes.length}))};
+  };
   const workspaceFiles = createWorkspaceFileRuntime({repository, now, id: idGenerator,
-    project: source => projectWorkspaceFile(source),
-    compile: (sources, scope) => {
-      const {archive, members} = assembleSourcePackageArchive(sources, true);
-      const sourcePackage: SourcePackage = {sourcePackageId: idGenerator(), ...scope,
-        fileName: 'workspace-files.zip', mediaType: 'application/zip', contentStructure: null,
-        sourceDocument: 'data:application/zip;base64,' + archive.toString('base64'), status: 'accepted', uploadedAt: now()};
-      return {sourcePackage, ...buildRuntimeSnapshot(sourcePackage, xmlValidationContext),
-        members: members.map(member => ({sourcePackageId: member.sourcePackageId, fileName: member.fileName, sizeBytes: member.bytes.length}))};
-    }});
+    project: source => projectWorkspaceFile(source), compile: compileOriginalWorkspaceFiles});
   const requireRuntimeContentRelease = async (repo: FirstSliceRepository, releaseId: string): Promise<ContentRelease> =>
     workspaceFiles.projectRelease(await requireContentRelease(repo, releaseId));
   const listRuntimeContentReleases = async (tenantId: string, workspaceId: string): Promise<ContentRelease[]> =>
@@ -25250,8 +25405,8 @@ export const createFirstSliceServices = (
       details: input.details ?? {}
   });
 
-  const recordWorkspaceActivity = async (input: Parameters<typeof buildWorkspaceActivity>[0]): Promise<void> => {
-    await repository.saveWorkspaceActivityEvent(buildWorkspaceActivity(input));
+  const recordWorkspaceActivity = async (input: Parameters<typeof buildWorkspaceActivity>[0], authority?: OriginalWorkspaceWriteAuthority): Promise<void> => {
+    await repository.saveWorkspaceActivityEvent(buildWorkspaceActivity(input), authority);
   };
 
   const assertTenantTesttakersIdentitiesAvailable = async (input: {
@@ -26219,6 +26374,7 @@ export const createFirstSliceServices = (
     sourcePackageId?: string;
     importJobId?: string;
     physicalRoster?: {revision: string; siblingDocuments?: ParticipantRosterDocument[]};
+    authority?: OriginalWorkspaceWriteAuthority;
   }) => {
     const workspace = await requireWorkspace(
       repository,
@@ -26465,7 +26621,8 @@ export const createFirstSliceServices = (
 
       await repository.saveParticipantRosterEntry(
         participantRosterEntry,
-        parsedEntry.password ? hashPassword(parsedEntry.password) : null
+        parsedEntry.password ? hashPassword(parsedEntry.password) : null,
+        input.authority
       );
       entriesByLoginKey.set(parsedEntry.loginKey, participantRosterEntry);
       if (existingEntry) {
@@ -26504,7 +26661,7 @@ export const createFirstSliceServices = (
       );
       if (validUntil !== participantSession.validUntil) {
         await repository.updateParticipantSessionValidity({participantSessionId: participantSession.participantSessionId,
-          tenantId: participantSession.tenantId, workspaceId: participantSession.workspaceId, validUntil});
+          tenantId: participantSession.tenantId, workspaceId: participantSession.workspaceId, validUntil}, input.authority);
       }
     }
 
@@ -26518,7 +26675,8 @@ export const createFirstSliceServices = (
       operationalLoginCandidates,
       nativeOperationalLogins,
       input.physicalRoster?.revision,
-      preserveExistingNativeLogins
+      preserveExistingNativeLogins,
+      input.authority
     );
     if (!registered) throw physicalRosterConflict();
 
@@ -26548,7 +26706,7 @@ export const createFirstSliceServices = (
             }
           : {})
       }
-    });
+    }, input.authority);
 
     return {
       importedCount,
@@ -26610,7 +26768,8 @@ export const createFirstSliceServices = (
 
   const startSourcePackageImport = (
     draft: Pick<SourcePackageImportAttempt, "source" | "expectedImportActivityIds">,
-    mode: SourcePackageImportAttempt["mode"]
+    mode: SourcePackageImportAttempt["mode"],
+    authority?: OriginalWorkspaceWriteAuthority
   ): SourcePackageImportAttempt => ({
     ...draft,
     mode,
@@ -26625,7 +26784,8 @@ export const createFirstSliceServices = (
       diagnostics: [createImportDiagnostic(
         sourcePackageImportReservationCode,
         mode === "retry" ? "Import retry in progress." : "Import in progress.",
-        "warning"
+        "warning",
+        originalImportReservationDetails(authority?.fileMutationId)
       )]
     }
   });
@@ -26638,6 +26798,7 @@ export const createFirstSliceServices = (
     dependencySelectionRevision?: string;
   }, options: {
     currentWorkspaceFilesOnly?: boolean;
+    authority?: OriginalWorkspaceWriteAuthority;
     retry?: {
       workspace: Workspace;
       attempt: SourcePackageImportAttempt;
@@ -26690,14 +26851,14 @@ export const createFirstSliceServices = (
         "dependencySourcePackageIds must not contain the root sourcePackageId."
       );
     }
-    const { retry } = options;
+    const { retry, authority } = options;
     const workspace = retry?.workspace ?? await requireWorkspace(
       repository,
       input.tenantKey,
       input.workspaceKey
     );
     const attempt = retry?.attempt ?? startSourcePackageImport(
-      await readSourcePackageImportDraft(workspace, input.sourcePackageId), "import"
+      await readSourcePackageImportDraft(workspace, input.sourcePackageId), "import", authority
     );
     let sourcePackage = retry?.correctedSource ?? attempt.source;
     let dependency: { source: SourcePackage; event: WorkspaceActivityEvent; expectedRevision: string } | undefined;
@@ -26723,11 +26884,15 @@ export const createFirstSliceServices = (
             workspace.workspaceId
           )
         ]);
+      const currentSources = selectCurrentWorkspaceFiles(workspaceSourcePackages, workspaceActivityEvents)
+        .filter(source => !options.currentWorkspaceFilesOnly || source.status !== 'rejected');
+      const originalRosterChoices = options.currentWorkspaceFilesOnly && sourcePackage.fileName.startsWith('Testtakers/')
+        ? readOriginalRosterDependencyChoices(currentSources,workspaceActivityEvents) : undefined;
       const workspaceDependencyResolution =
         resolveWorkspaceDependencySourcePackages({
           rootSourcePackage: sourcePackage,
-          workspaceSourcePackages: selectCurrentWorkspaceFiles(workspaceSourcePackages, workspaceActivityEvents)
-            .filter(source => !options.currentWorkspaceFilesOnly || source.status !== 'rejected'),
+          workspaceSourcePackages: currentSources,
+          originalRosterChoices,
           dependencySourcePackageIds,
           dependencySelectionRevision: input.dependencySelectionRevision,
           originalFileIds: options.currentWorkspaceFilesOnly === true,
@@ -26855,7 +27020,7 @@ export const createFirstSliceServices = (
         importJob: job,
         contentRelease,
         activityEvents
-      });
+      }, authority);
       if (!committed) throw sourcePackageImportConflict(attempt.mode);
       return retry ? root : undefined;
     };
@@ -26909,13 +27074,14 @@ export const createFirstSliceServices = (
       // by roster imports, which write participants before the final outcome.
       if (rosterDocuments.length > 0 || (dependency && !retry)) {
         reservationRequested = true;
-        if (!await repository.mutateSourcePackageImport({ kind: "reserve", attempt, checkedAt: now() })) {
+        if (!await repository.mutateSourcePackageImport({ kind: "reserve", attempt, checkedAt: now() }, authority)) {
           throw sourcePackageImportConflict(attempt.mode);
         }
         if (dependency && !await repository.reserveSourcePackageAssembly({
           assembledSourcePackage: dependency.source,
           assemblyActivityEvent: dependency.event,
-          expectedWorkspaceSourcePackageReferenceRevision: dependency.expectedRevision
+          expectedWorkspaceSourcePackageReferenceRevision: dependency.expectedRevision,
+          authority
         })) {
           throw retry ? sourcePackageImportConflict(attempt.mode) : new FirstSliceError(
             409,
@@ -26949,7 +27115,8 @@ export const createFirstSliceServices = (
               rosterDocuments,
               sourcePackageId: sourcePackage.sourcePackageId,
               importJobId: importJob.importJobId,
-              physicalRoster
+              physicalRoster,
+              authority
             });
           participantRosterImport = {
             sourceFileNames: rosterDocuments.map(
@@ -26961,7 +27128,8 @@ export const createFirstSliceServices = (
               rosterImport.operationalLoginCandidates.length
           };
         } catch (error) {
-          if (!(error instanceof FirstSliceError) || error.errorCode === 'workspace_file_roster_conflict') {
+          if (!(error instanceof FirstSliceError) || error.errorCode === 'workspace_file_roster_conflict' ||
+              error.errorCode === 'original_workspace_file_mutation_blocked') {
             throw error;
           }
           return await failImport([
@@ -27644,20 +27812,28 @@ export const createFirstSliceServices = (
     workspaceKey: string;
     groupKeys: string[];
     legacySingleGroupActivity?: boolean;
+    authority?: OriginalWorkspaceWriteAuthority;
   }): Promise<WorkspaceGroupResultsDeletion> => {
     const workspace = await requireWorkspace(
       repository,
       input.tenantKey,
       input.workspaceKey
     );
-    const groupKeys = Array.from(
-      new Set(input.groupKeys.map(groupKey => normalizeGroupKey(groupKey)))
-    ).sort();
-    if (groupKeys.length === 0 || groupKeys.length > 100) {
+    if (input.authority && (workspace.tenantId !== input.authority.tenantId || workspace.workspaceId !== input.authority.workspaceId)) {
+      throw new FirstSliceError(404, "original_workspace_not_found", "Workspace not found.");
+    }
+    const groupKeys = Array.from(new Set(input.groupKeys.map(groupKey => {
+      const normalized = normalizeGroupKey(groupKey);
+      if (input.authority && normalized !== groupKey) {
+        throw new FirstSliceError(400, "group_result_group_keys_invalid", "Group keys must match the selected IDs exactly.");
+      }
+      return normalized;
+    }))).sort();
+    if (groupKeys.length === 0 || groupKeys.length > MAX_DELETED_RESULT_GROUPS) {
       throw new FirstSliceError(
         400,
         "group_result_group_keys_invalid",
-        "Between 1 and 100 distinct group keys are required."
+        `Between 1 and ${MAX_DELETED_RESULT_GROUPS} distinct group keys are required.`
       );
     }
 
@@ -27668,6 +27844,7 @@ export const createFirstSliceServices = (
     const legacyGroupKey = groupKeys[0];
     const deletion = await repository.deleteGroupResultsAggregate({
       ...scope, expected: selected,
+      ...(input.authority ? {authority: input.authority} : {}),
       buildActivity: result => buildWorkspaceActivity({
         tenantId: workspace.tenantId,
         workspaceId: workspace.workspaceId,
@@ -27968,7 +28145,8 @@ export const createFirstSliceServices = (
   const updateApplicationSettings = async (
     sessionToken: string,
     patchFields: (previous: ApplicationSettings) => ApplicationSettingsPatch,
-    mode: "replace" | "patch" | "native-patch" = "replace"
+    mode: "replace" | "patch" | "native-patch" = "replace",
+    assetAssignmentIds?: ApplicationSettings["assetAssignments"]
   ): Promise<ApplicationSettings> => {
     const currentSession = await requireActiveAdminSession(
       repository,
@@ -27978,9 +28156,18 @@ export const createFirstSliceServices = (
     );
     requireAdminRole(currentSession.roleAssignments, ["platform_admin"]);
     const originalPatch = mode !== "replace";
-    return repository.mutateApplicationSettings(previous => {
+    return repository.mutateApplicationSettings((previous, catalog) => {
       const previousSettings = previous ?? defaultApplicationSettings;
       const input = patchFields(previousSettings);
+      let assignments = input.assetAssignments;
+      if (assetAssignmentIds !== undefined) {
+        if (assignments !== undefined) {
+          throw new FirstSliceError(400, "application_asset_assignment_invalid", "Use asset IDs or names for an assignment update.");
+        }
+        if (!catalog) throw new Error("Missing application asset catalog boundary.");
+        // Resolve IDs while holding the same write boundary as deletion and upload.
+        assignments = resolveApplicationAssetAssignmentIds(assetAssignmentIds, catalog.map(row => row.asset));
+      }
       const updatedSettings: ApplicationSettings = {
         appTitle: originalPatch && input.appTitle === undefined ? previousSettings.appTitle : normalizeApplicationTitle(input.appTitle),
         mainLogo:
@@ -28019,9 +28206,13 @@ export const createFirstSliceServices = (
         customTexts:
           input.customTexts === undefined
             ? previousSettings.customTexts
-            : normalizeApplicationCustomTexts(originalPatch ? {...previousSettings.customTexts,...normalizeApplicationCustomTexts(input.customTexts)} : input.customTexts),
-        assetAssignments: input.assetAssignments === undefined ? previousSettings.assetAssignments :
-          Object.fromEntries(Object.entries(input.assetAssignments).map(([slot,originalName]) => {
+            : normalizeApplicationCustomTexts(
+                input.customTexts,
+                originalPatch ? previousSettings.customTexts : undefined,
+                mode === "native-patch"
+              ),
+        assetAssignments: assignments === undefined ? previousSettings.assetAssignments :
+          Object.fromEntries(Object.entries(assignments).map(([slot,originalName]) => {
             if ((!(applicationAssetSlotNames as readonly string[]).includes(slot) && (previousSettings.assetAssignments as Record<string,string>)[slot] !== originalName) || typeof originalName !== "string" || !originalName) {
               throw new FirstSliceError(400,"application_asset_assignment_invalid",`Application asset assignment '${slot}' is invalid.`);
             }
@@ -28120,7 +28311,7 @@ export const createFirstSliceServices = (
         }
       };
       return {settings:updatedSettings,auditEvent};
-    });
+    }, assetAssignmentIds === undefined ? undefined : true);
   };
 
   // Source loose files are typed by extension/root, never by a caller's MIME
@@ -28141,17 +28332,17 @@ export const createFirstSliceServices = (
     const root=new DOMParser({onError(){}}).parseFromString(file.sourceText,'application/xml').documentElement;
     return Boolean(root&&collectTesttakersBookletReferences(root).length===0);
   };
-  const importRosterOnlyWorkspaceFile = async (source:SourcePackage,scope:{tenantKey:string;workspaceKey:string}):Promise<ParticipantRosterImportSummary> => {
+  const importRosterOnlyWorkspaceFile = async (source:SourcePackage,scope:{tenantKey:string;workspaceKey:string}, authority?: OriginalWorkspaceWriteAuthority):Promise<ParticipantRosterImportSummary> => {
     const workspace=await requireWorkspace(repository,scope.tenantKey,scope.workspaceKey);
     const {documents: rosterDocuments, revision} = await readPhysicalRoster(workspace);
     if (!rosterDocuments.length) {
       if (!await repository.replaceOperationalLoginMigrationCandidatesByWorkspace(
-        workspace.tenantId, workspace.workspaceId, [], [], revision
+        workspace.tenantId, workspace.workspaceId, [], [], revision, false, authority
       )) throw physicalRosterConflict();
       return {sourceFileNames: [], importedCount: 0, updatedCount: 0, operationalLoginCandidateCount: 0};
     }
     const imported = await importParticipantRosterDocumentsForWorkspace({...scope, sourcePackageId: source.sourcePackageId,
-      rosterDocuments, physicalRoster: {revision}});
+      rosterDocuments, physicalRoster: {revision}, authority});
     return{sourceFileNames:rosterDocuments.map(row=>row.sourceFileName),importedCount:imported.importedCount,updatedCount:imported.updatedCount,
       operationalLoginCandidateCount:imported.operationalLoginCandidates.length};
   };
@@ -28343,7 +28534,7 @@ export const createFirstSliceServices = (
       members.push(...expanded);
     }
     const entries=await uploadWorkspaceMembers(workspace,scope,members,input.authority);
-    const availability=entries.some(entry=>entry.status!=='rejected')?await workspaceFiles.ensureAvailable(workspace):null;
+    const availability=entries.some(entry=>entry.status!=='rejected')?await workspaceFiles.ensureAvailable(workspace,input.authority):null;
     const report=Object.fromEntries(entries.map(entry=>{
       const validation=entry.validationReport??{};
       return [entry.entryName,Object.keys(validation).length?validation:[] as []];
@@ -28359,6 +28550,197 @@ export const createFirstSliceServices = (
     }
     return{report:entries.length?report:[] as [],containsErrors:publicationFailed||entries.some(entry=>entry.status==='rejected')};
   };
+  const originalWorkspaceReplacementHistory = (events: WorkspaceActivityEvent[]) => {
+    const history = new Map<string, WorkspaceActivityEvent[]>();
+    for (const event of events) {
+      const replacementId = event.details.replacementSourcePackageId;
+      if (event.eventType !== 'source_package_replaced' || event.details.replacementMode !== 'workspace_file' ||
+          typeof replacementId !== 'string') continue;
+      const revisions = history.get(replacementId) ?? [];
+      revisions.push(event);
+      history.set(replacementId,revisions);
+    }
+    for (const revisions of history.values()) {
+      revisions.sort((left,right) => right.occurredAt.localeCompare(left.occurredAt) ||
+        right.activityEventId.localeCompare(left.activityEventId));
+    }
+    return history;
+  };
+  const originalDependencyChoiceStale = () => new FirstSliceError(409, 'original_workspace_dependency_choice_stale',
+    'Workspace files or the failed import changed. Reload the dependency choices.');
+  const originalDependencyChoiceIncompatible = () => new FirstSliceError(409, 'original_workspace_dependency_choice_incompatible',
+    'This file does not satisfy the referenced Original workspace dependency.');
+  const readOriginalWorkspaceDependencyChoices = async (input: {tenantKey: string; workspaceKey: string}) => {
+    const {tenantId, workspaceId} = await requireWorkspace(repository, input.tenantKey, input.workspaceKey);
+    const scope = {tenantId, workspaceId};
+    const [sources, events, jobs, releases] = await Promise.all([
+      repository.listSourcePackagesByWorkspace(tenantId, workspaceId),
+      repository.listWorkspaceActivityEventsByWorkspace(tenantId, workspaceId),
+      repository.listImportJobsByWorkspace(tenantId, workspaceId),
+      repository.listContentReleasesByWorkspace(tenantId, workspaceId)
+    ]);
+    const activeRelease = releases.find(row => row.status === 'active');
+    const originalRelease = activeRelease?.runtimeSnapshot.workspaceFilePublication ? activeRelease : null;
+    const sourceRevision = createWorkspaceSourcePackageReferenceRevision({sourcePackages: sources, activityEvents: events});
+    const choices: Array<{view:OriginalWorkspaceDependencyChoice;root:SourcePackage;members:SourcePackage[];
+      referencingId:string;proposed:Awaited<ReturnType<typeof workspaceFiles.read>>}> = [];
+    const state = {scope,sources,events,sourceRevision,originalRelease,choices};
+    if (!originalRelease && (activeRelease || releases.some(release => release.runtimeSnapshot.workspaceFilePublication))) {
+      return state;
+    }
+    const origins = new Set<string>();
+    const latestImport = new Map<string, WorkspaceActivityEvent>();
+    for (const event of events) {
+      if (event.eventType === 'source_package_created' && event.details.intakeMode === 'workspace_file') origins.add(event.subjectId);
+      if (event.eventType === 'source_package_replaced' && event.details.replacementMode === 'workspace_file' &&
+          typeof event.details.replacementSourcePackageId === 'string') origins.add(event.details.replacementSourcePackageId);
+      // A canonical assembly job belongs to its generated snapshot. It cannot
+      // resolve a still-rejected physical root in the native files view.
+      const rootId = event.details.sourcePackageId;
+      if ((event.eventType !== 'import_job_completed' && event.eventType !== 'import_job_failed') || typeof rootId !== 'string') continue;
+      const previous = latestImport.get(rootId);
+      if (!previous || previous.occurredAt < event.occurredAt ||
+          previous.occurredAt === event.occurredAt && previous.activityEventId < event.activityEventId) latestImport.set(rootId, event);
+    }
+    const jobsById = new Map(jobs.map(job => [job.importJobId, job]));
+    const current = selectCurrentWorkspaceFiles(sources, events);
+    const usable = current.filter(row => row.status !== 'rejected');
+    const projected = usable.map(projectWorkspaceFile);
+    const identity = (file: ReturnType<typeof projectWorkspaceFile>) => {
+      const row = workspaceFileReplacementIdentity(file);
+      return JSON.stringify([row.fileType,row.identifier]);
+    };
+    const occupants = projected.map(file => ({file,identity:identity(file)}));
+    const history = originalWorkspaceReplacementHistory(events);
+    const roots = current.filter(root => root.status === 'rejected' &&
+      /^(?:Booklet|SysCheck)\//.test(root.fileName) && origins.has(root.sourcePackageId))
+      .map(root => ({root,links:history.get(root.sourcePackageId) ?? []}))
+      .sort((left,right) =>
+        (right.links[0]?.occurredAt ?? right.root.uploadedAt).localeCompare(left.links[0]?.occurredAt ?? left.root.uploadedAt) ||
+        (right.links[0]?.activityEventId ?? right.root.sourcePackageId).localeCompare(left.links[0]?.activityEventId ?? left.root.sourcePackageId));
+    const consideredPredecessors = new Set<string>();
+    for (const {root,links} of roots) {
+      const rootFile = projectWorkspaceFile(root);
+      const rootIdentity = identity(rootFile);
+      const duplicates = occupants.filter(row => row.file.fileName === root.fileName || row.identity === rootIdentity);
+      let predecessorId: string | undefined;
+      if (links.length) {
+        const linkedId = links[0]!.subjectId;
+        const incumbent = duplicates[0];
+        if (links.some(link => link.subjectId !== linkedId) || duplicates.length !== 1 ||
+            incumbent?.file.sourcePackageId !== linkedId || incumbent.file.status !== 'accepted' ||
+            incumbent.file.fileName !== root.fileName || incumbent.identity !== rootIdentity ||
+            !origins.has(linkedId) || consideredPredecessors.has(linkedId)) continue;
+        consideredPredecessors.add(linkedId);
+        predecessorId = linkedId;
+      } else if (duplicates.length) continue;
+      const graphSources = predecessorId ? usable.filter(row => row.sourcePackageId !== predecessorId) : usable;
+      const graphFiles = predecessorId ? projected.filter(file => file.sourcePackageId !== predecessorId) : projected;
+      const last = latestImport.get(root.sourcePackageId);
+      const failed = last?.eventType === 'import_job_failed' && jobsById.get(last.subjectId);
+      if (!failed || failed.status !== 'failed' || failed.sourcePackageId !== root.sourcePackageId ||
+          !failed.diagnostics.some(row => row.code === 'source_document_workspace_dependency_ambiguous' &&
+            row.details?.rootSourcePackageId === root.sourcePackageId)) continue;
+      const resolution = resolveWorkspaceDependencySourcePackages({rootSourcePackage: root, workspaceSourcePackages: graphSources,
+        originalFileIds: true, xmlSchemaProfile: xmlValidationContext.profile});
+      if (resolution.status !== 'blocked' || resolution.diagnostic.code !== 'source_document_workspace_dependency_ambiguous') continue;
+      const {details} = resolution.diagnostic;
+      const resolverRevision = details?.dependencySelectionRevision;
+      const reference = details?.dependencyReference;
+      const referencingId = details?.referencingSourcePackageId;
+      const advertised = details?.candidateSourcePackages;
+      if (typeof resolverRevision !== 'string' || typeof reference !== 'string' || typeof referencingId !== 'string' ||
+          !Array.isArray(advertised)) continue;
+      const catalog = buildWorkspaceFileCatalog([...graphFiles, rootFile], {requireDependencies:true});
+      const filesById = new Map(catalog.items.map(file => [file.sourcePackageId, file]));
+      const nativeRoot = filesById.get(root.sourcePackageId);
+      const referencingFile = filesById.get(referencingId);
+      if (!nativeRoot || !referencingFile) continue;
+      const nativeMembers = new Set([root.sourcePackageId, ...nativeRoot.dependencies.map(file => file.sourcePackageId)]);
+      const complete = [...nativeMembers].every(id => filesById.get(id)?.unresolvedReferences.length === 0);
+      const advertisedIds = advertised.flatMap(item =>
+        item && typeof item === 'object' && 'sourcePackageId' in item && typeof item.sourcePackageId === 'string'
+          ? [item.sourcePackageId] : []);
+      const firstPass = graphSources.filter(candidate => advertisedIds.includes(candidate.sourcePackageId));
+      if (firstPass.length < 2) continue;
+      const rooted = firstPass.find(candidate => complete && nativeMembers.has(candidate.sourcePackageId) &&
+        referencingFile.dependencies.some(file => file.sourcePackageId === candidate.sourcePackageId) &&
+        filesById.get(candidate.sourcePackageId)?.metadata.identifier === reference.replace(/[a-z]/g, letter => letter.toUpperCase()));
+      if (!rooted) continue; // This branch requires a complete, uniquely typed Original dependency graph.
+      const resolved = resolveWorkspaceDependencySourcePackages({rootSourcePackage:root,workspaceSourcePackages:graphSources,
+        dependencySourcePackageIds:[rooted.sourcePackageId],dependencySelectionRevision:resolverRevision,
+        originalFileIds:true,xmlSchemaProfile:xmlValidationContext.profile});
+      if (resolved.status !== 'resolved' || resolved.sourcePackages.length !== nativeMembers.size ||
+          !resolved.sourcePackages.every(member => nativeMembers.has(member.sourcePackageId))) continue;
+      const proposed = await workspaceFiles.read(scope,true,{
+        sources:sources.map(file => file.sourcePackageId === root.sourcePackageId ? {...root,status:'accepted'} : file),
+        activityEvents:events
+      });
+      const members = proposed.compilation?.runtimeSnapshot ? new Set(proposed.compilation.members.map(file => file.sourcePackageId)) : null;
+      if (!members || ![...nativeMembers].every(id => members.has(id)) || proposed.diagnostics.some(row => row.severity === 'error')) continue;
+      const candidates = firstPass.map(candidate => ({sourcePackageId:candidate.sourcePackageId,fileName:candidate.fileName,
+        compatible:candidate.sourcePackageId === rooted.sourcePackageId})).sort((left,right) => left.fileName.localeCompare(right.fileName));
+      const view: OriginalWorkspaceDependencyChoice = {
+        rootSourcePackageId: root.sourcePackageId,rootFileName: root.fileName,importJobId: failed.importJobId,
+        revision: 'sha256:' + createHash('sha256').update(JSON.stringify([
+          sourceRevision, originalRelease?.contentReleaseId, originalRelease?.activatedAt, failed.importJobId, resolverRevision
+        ])).digest('hex'),
+        referencingFileName: referencingFile.fileName,dependencyReference: reference,candidates
+      };
+      choices.push({view,root,members:resolved.sourcePackages,referencingId,proposed});
+    }
+    return state;
+  };
+
+  const resolveOriginalWorkspaceDependencyChoice: ContentIntakePort['resolveOriginalWorkspaceDependencyChoice'] = async input => {
+    const state = await readOriginalWorkspaceDependencyChoices(input);
+    const choice = state.choices.find(row => row.view.rootSourcePackageId === input.rootSourcePackageId);
+    if (!choice || choice.view.importJobId !== input.importJobId || choice.view.revision !== input.revision) {
+      throw originalDependencyChoiceStale();
+    }
+    const initialPublication = !state.originalRelease ? workspaceFiles.prepareInitialPublication(state.scope,choice.proposed,[]) : null;
+    const originalRelease = state.originalRelease ?? initialPublication?.contentRelease;
+    if (!originalRelease) throw new FirstSliceError(409, 'original_workspace_dependency_choice_publication_unavailable',
+      'The corrected workspace cannot be made available to participants.');
+    if (!choice.view.candidates.some(candidate => candidate.compatible && candidate.sourcePackageId === input.selectedSourcePackageId)) {
+      throw originalDependencyChoiceIncompatible();
+    }
+    const originalReleaseId = originalRelease.contentReleaseId;
+    const root = {...choice.root,status:'accepted' as const};
+    const fileName = root.fileName.slice(root.fileName.indexOf('/')+1).replace(/\.xml$/i,'')+'.workspace-dependencies.zip';
+    const assembled = compileOriginalWorkspaceFiles(choice.members,state.scope,fileName);
+    if (!assembled.runtimeSnapshot || assembled.diagnostics.some(row => row.severity === 'error')) throw originalDependencyChoiceIncompatible();
+    const attempt = startSourcePackageImport({
+      source: choice.root,
+      expectedImportActivityIds: sourcePackageImportActivityIds(root.sourcePackageId,state.events)
+    }, 'import');
+    const importJob: ImportJob = {...attempt.job,sourcePackageId:assembled.sourcePackage.sourcePackageId,
+      status:'completed',finishedAt:now(),diagnostics:assembled.diagnostics};
+    const actor = await repository.getAdminSessionByToken(input.authority.token);
+    if (!actor) throw new FirstSliceError(403,'original_admin_token_invalid','Invalid admin token.');
+    const assembly = buildWorkspaceActivity({...state.scope,eventType:'source_package_assembled',subjectType:'source_package',
+      actorId:actor.adminUserId,
+      subjectId:assembled.sourcePackage.sourcePackageId,summary:`Workspace dependencies for '${root.fileName}' resolved into an immutable package.`,
+      details:{assemblyMode:'workspace_dependencies',rootSourcePackageId:root.sourcePackageId,
+        dependencySourcePackageIds:[input.selectedSourcePackageId],sourcePackages:assembled.members,
+        originalDependencyChoice:{referencingSourcePackageId:choice.referencingId,
+          reference:choice.view.dependencyReference,selectedSourcePackageId:input.selectedSourcePackageId}}});
+    const completed = buildWorkspaceActivity({...state.scope,eventType:'import_job_completed',subjectType:'import_job',
+      actorId:actor.adminUserId,
+      subjectId:importJob.importJobId,summary:`Native workspace dependency choice completed for '${root.fileName}'.`,
+      details:{rootSourcePackageId:root.sourcePackageId,sourcePackageId:assembled.sourcePackage.sourcePackageId,
+        previousImportJobId:input.importJobId,originalContentReleaseId:originalReleaseId,contentReleaseId:null}});
+    const committed = await repository.mutateSourcePackageImport({kind:'complete',attempt,checkedAt:now(),
+      requiresReservation:false,updatedSource:root,dependencySnapshot:assembled.sourcePackage,
+      expectedDependencyRevision:state.sourceRevision,importJob,contentRelease:null,activityEvents:[assembly,completed],
+      originalDependencyChoice:{authority:input.authority,failedImportJobId:input.importJobId,
+        activeContentReleaseId:originalReleaseId,activeContentReleaseActivatedAt:originalRelease.activatedAt,
+        ...(initialPublication ? {initialPublication} : {})}},input.authority);
+    if (!committed) throw originalDependencyChoiceStale();
+    return {rootSourcePackageId:root.sourcePackageId, sourcePackageId:assembled.sourcePackage.sourcePackageId,
+      importJobId:importJob.importJobId,contentReleaseId:originalReleaseId};
+  };
+
   const uploadPhysicalWorkspaceFile = async (input: Parameters<ContentIntakePort['uploadWorkspaceFile']>[0], options:WorkspaceUploadOptions={}): Promise<SingleWorkspaceFileUploadResult> => {
     const {archiveOrigin,authority,deferAvailability,includeXmlSyntaxDetails}=options;
     const workspace = await requireWorkspace(repository,input.tenantKey,input.workspaceKey);
@@ -28404,10 +28786,10 @@ export const createFirstSliceServices = (
       expectedWorkspaceSourcePackageReferenceRevision:createWorkspaceSourcePackageReferenceRevision({sourcePackages,activityEvents})})) {
       throw new FirstSliceError(409,'workspace_file_upload_conflict','Workspace files changed during upload. Refresh and retry.');
     }
-    const rosterImport=rosterOnly?await importRosterOnlyWorkspaceFile(sourcePackage,input):null;
+    const rosterImport=rosterOnly?await importRosterOnlyWorkspaceFile(sourcePackage,input,authority):null;
     if (independent) return {sourcePackage,replacedSourcePackageId:null,importJob:null,stagedContentRelease:null,...(rosterImport?{participantRosterImport:rosterImport}:{}), ...(deferAvailability?{}:{workspaceAvailability:await workspaceFiles.ensureAvailable(workspace)})};
     const result = await createImportJobWithRelease({tenantKey:input.tenantKey,workspaceKey:input.workspaceKey,
-      sourcePackageId:sourcePackage.sourcePackageId},{currentWorkspaceFilesOnly:true});
+      sourcePackageId:sourcePackage.sourcePackageId},{currentWorkspaceFilesOnly:true,authority});
     return {...result,sourcePackage:(await repository.getSourcePackageById(sourcePackage.sourcePackageId)) ?? sourcePackage,
       replacedSourcePackageId:null,...(deferAvailability?{}:{workspaceAvailability:await workspaceFiles.ensureAvailable(workspace)})};
   };
@@ -28499,8 +28881,10 @@ export const createFirstSliceServices = (
       if (conflict) throw new FirstSliceError(409, conflict.code, conflict.message);
       rosterOnlyWorkspaceFile=isRosterOnlyWorkspaceFile(replacementSourcePackage);
       independentWorkspaceFile = newFile.fileType === 'Unit' || newFile.fileType === 'Resource' || rosterOnlyWorkspaceFile;
-      if (newFile.fileType==='Unit') assertWorkspaceFileDependencies(replacementSourcePackage,sourcePackages,activityEvents,
-        replacedSourcePackage.sourcePackageId);
+      if (newFile.fileType==='Unit' || (authority && newFile.fileType==='Testtakers')) {
+        // Validate the native roster against the current Booklets before reserving its replacement.
+        assertWorkspaceFileDependencies(replacementSourcePackage,sourcePackages,activityEvents,replacedSourcePackage.sourcePackageId);
+      }
       // A valid loose file is accepted in the same reservation as its lineage.
       // The generated dependency snapshot's import status is separate from the
       // original physical file. Independent Units/resources need no runtime job.
@@ -28554,14 +28938,14 @@ export const createFirstSliceServices = (
         "Source package lineage changed while the replacement was being prepared. Refresh the source packages and retry against the latest version."
       );
     }
-    const rosterImport=rosterOnlyWorkspaceFile?await importRosterOnlyWorkspaceFile(replacementSourcePackage,input):null;
+    const rosterImport=rosterOnlyWorkspaceFile?await importRosterOnlyWorkspaceFile(replacementSourcePackage,input,authority):null;
     if (independentWorkspaceFile) return {replacedSourcePackage, replacementSourcePackage,
       importJob:null, stagedContentRelease:null,...(rosterImport?{participantRosterImport:rosterImport}:{}),...(deferAvailability?{}:{workspaceAvailability:await workspaceFiles.ensureAvailable(workspace)})};
     const result = await createImportJobWithRelease({
       tenantKey: input.tenantKey,
       workspaceKey: input.workspaceKey,
       sourcePackageId: replacementSourcePackage.sourcePackageId
-    }, {currentWorkspaceFilesOnly:workspaceFile});
+    }, {currentWorkspaceFilesOnly:workspaceFile,authority});
     const persistedReplacement =
       (await repository.getSourcePackageById(
         replacementSourcePackage.sourcePackageId
@@ -28577,7 +28961,7 @@ export const createFirstSliceServices = (
         importJobId: result.importJob.importJobId,
         stagedContentReleaseId: result.stagedContentRelease?.contentReleaseId ?? null
       }
-    });
+    }, authority);
 
     return {
       replacedSourcePackage,
@@ -29198,6 +29582,23 @@ export const createFirstSliceServices = (
         requireAdminRole(currentSession.roleAssignments, ["platform_admin"]);
         return repository.listApplicationAssets();
       },
+      async getOriginalApplicationAssetEditor(input) {
+        const currentSession = await requireActiveAdminSession(repository, input.sessionToken, now());
+        requireAdminRole(currentSession.roleAssignments, ["platform_admin"]);
+        const snapshot = await repository.getOriginalApplicationAssets();
+        const applicationSettings = snapshot.settings ?? defaultApplicationSettings;
+        const items = snapshot.assets.map(row => row.asset).sort((a, b) =>
+          a.originalName.localeCompare(b.originalName));
+        const idsByName = new Map(items.map(asset => [asset.originalName, asset.applicationAssetId]));
+        const assetAssignmentIds = Object.fromEntries(Object.entries(applicationSettings.assetAssignments).map(([slot, name]) => {
+          const assetId = idsByName.get(name);
+          if (!assetId) {
+            throw new FirstSliceError(409, "original_asset_assignment_unknown", "A saved application asset no longer exists.");
+          }
+          return [slot, assetId];
+        }));
+        return { items, applicationSettings, assetAssignmentIds };
+      },
       async getApplicationAsset(input) {
         const applicationAssetId = input.applicationAssetId?.trim();
         const originalName = input.originalName;
@@ -29238,7 +29639,8 @@ export const createFirstSliceServices = (
         return applicationAsset;
       },
       updateApplicationSettings: input => updateApplicationSettings(input.sessionToken, () => input),
-      patchOriginalApplicationSettings: input => updateApplicationSettings(input.sessionToken, () => input, "patch"),
+      patchOriginalApplicationSettings: ({sessionToken, assetAssignmentIds, ...patch}) =>
+        updateApplicationSettings(sessionToken, () => patch, "patch", assetAssignmentIds),
       async patchNativeSystemConfig({ token, category, body }) {
         await updateApplicationSettings(token, previous => category === "app"
           ? nativeAppConfigPatch(body, previous, participantAccessTimeZone)
@@ -29658,7 +30060,9 @@ export const createFirstSliceServices = (
           revokedAt: null
         };
 
-        await repository.saveAdminSession(adminSession);
+        // Clear only the failures observed before authentication, in the same
+        // write as the session. A concurrent failure must remain in the sink.
+        await repository.saveAdminSession(adminSession, loginAttempt ?? undefined);
         const roleAssignments = await listAdminRoleAssignmentsForUser(
           repository,
           signedInAdminUser.adminUserId
@@ -29681,21 +30085,73 @@ export const createFirstSliceServices = (
         };
       },
       async getCurrentSession(input) {
-        return requireActiveAdminSession(repository, input.sessionToken, now(), {
-          allowPasswordChangeRequired: true
+        const { includeDelegatedWorkspaces, includeDelegatedTenants } = input;
+        const session = await requireActiveAdminSession(repository, input.sessionToken, now(), {
+          allowPasswordChangeRequired: true,
+          enforceAccessWindow: includeDelegatedWorkspaces || includeDelegatedTenants
         });
+        if (!includeDelegatedWorkspaces && !includeDelegatedTenants) return session;
+        const { adminUser, roleAssignments } = session;
+        if (
+          adminUser.passwordChangeRequired || !hasAdminManagementRole(roleAssignments) ||
+          roleAssignments.some(assignment => assignment.role === "platform_admin")
+        ) {
+          return {
+            ...session,
+            ...(includeDelegatedWorkspaces ? { delegatedWorkspaceChoices: [] } : {}),
+            ...(includeDelegatedTenants ? { delegatedTenantChoices: [] } : {})
+          };
+        }
+
+        const tenantIds = new Set(roleAssignments.filter(assignment =>
+          assignment.role === "tenant_admin" ||
+          (includeDelegatedWorkspaces && assignment.role === "workspace_admin" &&
+            (assignment.accessMode ?? "read_write") === "read_write")
+        ).map(assignment => assignment.tenantId));
+        const tenants = (await repository.listTenants()).filter(tenant =>
+          tenant.status === "active" && tenantIds.has(tenant.tenantId)
+        );
+        const delegatedTenantChoices = includeDelegatedTenants ? tenants
+          .filter(tenant => canDelegateAdminRoleScope(roleAssignments, {
+            role: "tenant_admin", tenantId: tenant.tenantId, workspaceId: null
+          }))
+          .map(tenant => ({ tenantId: tenant.tenantId, tenantKey: tenant.tenantKey, label: tenant.displayName })) : undefined;
+        const result = delegatedTenantChoices === undefined ? session : { ...session, delegatedTenantChoices };
+        if (!includeDelegatedWorkspaces) return result;
+
+        const workspaceRoles: AdminRole[] = ["study_monitor", "group_monitor", "system_check", "workspace_admin"];
+        const scoped = await Promise.all(tenants.map(async tenant => {
+          const workspaces = await repository.listWorkspacesByTenantId(tenant.tenantId);
+          return workspaces.filter(workspace => workspace.status === "active").flatMap(workspace => {
+            const roles = rolesDelegatableInWorkspace(roleAssignments, workspace);
+            return roles.length ? [{
+              tenantId: tenant.tenantId,
+              tenantKey: tenant.tenantKey,
+              workspaceId: workspace.workspaceId,
+              workspaceKey: workspace.workspaceKey,
+              label: workspace.displayName,
+              roles
+            }] : [];
+          });
+        }));
+        return { ...result, delegatedWorkspaceChoices: scoped.flat() };
       },
       async listAdminSessions(input) {
         const currentSession = await requireActiveAdminSession(
           repository,
           input.sessionToken,
-          now()
+          now(),
+          { enforceAccessWindow: !!input.delegatedWorkspace }
         );
         requireAdminManagementRole(currentSession.roleAssignments);
 
         const nowIso = now();
         const limit = Math.max(1, Math.min(input.limit ?? 100, 500));
         const adminUserIdFilter = input.adminUserId?.trim() || undefined;
+        if (input.delegatedWorkspace) {
+          await requireDelegatedAdminRead(repository, currentSession, input.delegatedWorkspace,
+            requireDelegatedAdminReadTarget(adminUserIdFilter));
+        }
         const sessions = (await repository.listAdminSessions()).sort(
           (left, right) =>
             right.createdAt.localeCompare(left.createdAt) ||
@@ -29745,6 +30201,10 @@ export const createFirstSliceServices = (
           }
         }
 
+        if (input.delegatedWorkspace) {
+          await requireDelegatedAdminRead(repository, await requireActiveAdminSession(repository, input.sessionToken, now(),
+            { enforceAccessWindow: true }), input.delegatedWorkspace, adminUserIdFilter);
+        }
         return items;
       },
       async revokeAdminSession(input) {
@@ -29976,9 +30436,13 @@ export const createFirstSliceServices = (
         const currentSession = await requireActiveAdminSession(
           repository,
           input.sessionToken,
-          now()
+          now(),
+          { enforceAccessWindow: !!input.delegatedWorkspace }
         );
         requireAdminManagementRole(currentSession.roleAssignments);
+        if (input.delegatedWorkspace) {
+          await requireDelegatedAdminRead(repository, currentSession, input.delegatedWorkspace);
+        }
         const usernameFilter = input.username?.trim().toLowerCase() || undefined;
         const accessStatusTimestamp = now();
         const limit = Math.max(1, Math.min(input.limit ?? 100, 500));
@@ -30018,6 +30482,8 @@ export const createFirstSliceServices = (
           }))
         );
 
+        const delegated = input.delegatedWorkspace && await requireDelegatedAdminRead(repository,
+          await requireActiveAdminSession(repository, input.sessionToken, now(), { enforceAccessWindow: true }), input.delegatedWorkspace);
         return directoryItems
           .filter(item => {
             const accessStatus = resolveAdminUserAccessStatus(
@@ -30025,12 +30491,9 @@ export const createFirstSliceServices = (
               accessStatusTimestamp
             );
             return (
-              (item.adminUser.adminUserId ===
-                currentSession.adminUser.adminUserId ||
-                canManageAdminUser(
-                  currentSession.roleAssignments,
-                  item.roleAssignments
-                )) &&
+              (delegated ? hasExclusiveDelegatedTarget(delegated, item.adminUser.adminUserId, item.roleAssignments)
+                : item.adminUser.adminUserId === currentSession.adminUser.adminUserId ||
+                  canManageAdminUser(currentSession.roleAssignments, item.roleAssignments)) &&
               (!usernameFilter || item.adminUser.username.includes(usernameFilter)) &&
               (!input.status || item.adminUser.status === input.status) &&
               (!input.accessStatus || accessStatus === input.accessStatus) &&
@@ -30612,10 +31075,27 @@ export const createFirstSliceServices = (
         const currentSession = await requireActiveAdminSession(
           repository,
           input.sessionToken,
-          now()
+          now(),
+          { enforceAccessWindow: !!input.delegatedWorkspace }
         );
         requireAdminManagementRole(currentSession.roleAssignments);
         const limit = Math.max(1, Math.min(input.limit ?? 100, 500));
+
+        const compareEvents = (left: AdminAuditEvent, right: AdminAuditEvent) =>
+          right.occurredAt.localeCompare(left.occurredAt) || right.adminAuditEventId.localeCompare(left.adminAuditEventId);
+        if (input.delegatedWorkspace) {
+          const subject = requireDelegatedAdminReadTarget(input.subjectAdminUserId);
+          await requireDelegatedAdminRead(repository, currentSession, input.delegatedWorkspace, subject);
+          const stored = await repository.listAdminAuditEvents();
+          const scope = await requireDelegatedAdminRead(repository,
+            await requireActiveAdminSession(repository, input.sessionToken, now(), { enforceAccessWindow: true }), input.delegatedWorkspace, subject);
+          return stored.flatMap(event => {
+            if ((input.eventType && event.eventType !== input.eventType) ||
+                (input.actorAdminUserId && event.actorAdminUserId !== input.actorAdminUserId)) return [];
+            const scoped = scopedDelegatedAdminAuditEvent(event, scope, subject);
+            return scoped ? [scoped] : [];
+          }).sort(compareEvents).slice(0, limit);
+        }
 
         const visibleAdminUserIds = new Set<string>([
           currentSession.adminUser.adminUserId
@@ -30658,11 +31138,7 @@ export const createFirstSliceServices = (
               (!input.subjectAdminUserId ||
                 auditEvent.subjectAdminUserId === input.subjectAdminUserId)
           )
-          .sort(
-            (left, right) =>
-              right.occurredAt.localeCompare(left.occurredAt) ||
-              right.adminAuditEventId.localeCompare(left.adminAuditEventId)
-          )
+          .sort(compareEvents)
           .slice(0, limit);
       }
     },
@@ -31642,7 +32118,8 @@ export const createFirstSliceServices = (
         const [sourcePackages, activityEvents] = await Promise.all([
           repository.listSourcePackagesByWorkspace(workspace.tenantId, workspace.workspaceId),
           repository.listWorkspaceActivityEventsByWorkspace(workspace.tenantId, workspace.workspaceId, [
-            'source_package_created', 'source_package_replaced', 'source_package_assembled'
+            'source_package_created', 'source_package_replaced', 'source_package_assembled',
+            'import_job_failed', 'import_job_completed'
           ])
         ]);
         // Assemblies and replaced immutable revisions stay available through
@@ -31658,7 +32135,7 @@ export const createFirstSliceServices = (
           }
         }
         const currentFiles=selectCurrentWorkspaceFiles(sourcePackages,activityEvents);
-        const catalog=buildWorkspaceFileCatalog(applyWorkspaceArchiveTimestamps(currentFiles
+        const catalogFiles=currentFiles
           .map(source => {
             if (sourceFileEvents.has(source.sourcePackageId)) return projectWorkspaceFile(source);
             const decoded = decodePersistedSourceDocument(source);
@@ -31668,7 +32145,13 @@ export const createFirstSliceServices = (
               sourceText: decoded ? readPersistedSourceText(source, decoded) : null,
               ...(decoded&&/\.html$/i.test(source.fileName)?{sourceBytes:decoded.bytes}:{}),
               resourceIdentifier: null};
-          }),activityEvents), {requireDependencies:input.original?.includeDependencies, includeVeronaModuleType:!!input.original});
+          })
+          // Failed loose revisions are history. The canonical catalogue keeps
+          // rejected roots so an operator can explicitly repair their graph.
+          .filter(file => !(file.status === 'rejected' && sourceFileEvents.get(file.sourcePackageId) === 'replaced' &&
+            (file.fileType === 'Testtakers' || input.original && (file.fileType === 'Booklet' || file.fileType === 'SysCheck'))));
+        const catalog=buildWorkspaceFileCatalog(applyWorkspaceArchiveTimestamps(catalogFiles,activityEvents),
+          {requireDependencies:input.original?.includeDependencies, includeVeronaModuleType:!!input.original});
         const byId=new Map(currentFiles.map(source=>[source.sourcePackageId,source]));
         for (const file of catalog.items) {
           const source=byId.get(file.sourcePackageId);
@@ -32398,7 +32881,7 @@ export const createFirstSliceServices = (
         if (!includesCanonical) {
           return {includesCanonical, items: projectOriginalGroupResults({...scope, ...inventory})};
         }
-        const summaries = await readGroupResultsForWorkspace(repository, scope, inventory);
+        const summaries = await readGroupResultsForWorkspace(repository, {...scope, requireCompleteNativeHistory: true}, inventory);
         const items = summaries.map(summary => ({
           groupName: summary.groupKey,
           groupLabel: summary.groupLabel,
@@ -32894,7 +33377,8 @@ export const createFirstSliceServices = (
         return deleteWorkspaceGroupResults({
           tenantKey: input.tenantKey,
           workspaceKey: input.workspaceKey,
-          groupKeys: input.groupKeys
+          groupKeys: input.groupKeys,
+          ...(input.authority ? {authority: input.authority} : {})
         });
       },
       async deleteOriginalSystemCheckReports({authority,checkIds,...scope}) {
@@ -33622,6 +34106,10 @@ export const createFirstSliceServices = (
       replaceSourcePackage: input => replaceSourcePackageInternal(input),
       uploadWorkspaceFile,
       uploadOriginalWorkspaceFiles,
+      async getOriginalWorkspaceDependencyChoices(input) {
+        return {choices:(await readOriginalWorkspaceDependencyChoices(input)).choices.map(row => row.view)};
+      },
+      resolveOriginalWorkspaceDependencyChoice,
       replaceWorkspaceFile: input => replaceSourcePackageInternal({...input, fileName: ''}, true),
       async deleteSourcePackage(input) {
         const workspace = await requireWorkspace(
@@ -33757,7 +34245,7 @@ export const createFirstSliceServices = (
         }
 
         if (!recordsDeletionAtomically) await recordWorkspaceActivity(deletionActivity);
-        if(sourcePackage.fileName.startsWith('Testtakers/')&&selectOriginalPhysicalWorkspaceFiles({sourcePackages,activityEvents}).some(row=>row.sourcePackageId===sourcePackage.sourcePackageId))await importRosterOnlyWorkspaceFile(sourcePackage,input);
+        if(sourcePackage.fileName.startsWith('Testtakers/')&&selectOriginalPhysicalWorkspaceFiles({sourcePackages,activityEvents}).some(row=>row.sourcePackageId===sourcePackage.sourcePackageId))await importRosterOnlyWorkspaceFile(sourcePackage,input,input.authority);
         return deletion;
       },
       async activateContentRelease(input) {

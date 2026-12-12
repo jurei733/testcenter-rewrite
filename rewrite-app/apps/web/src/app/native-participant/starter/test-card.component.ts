@@ -84,6 +84,9 @@ import { CustomtextPipe } from '../shared/pipes/customtext/customtext.pipe';
     :host ::ng-deep mat-card button .mat-icon {
       vertical-align: bottom;
     }
+    mat-card-actions button:hover {
+      transform: none;
+    }
     .done-image {
       position: absolute;
       right: 1px;

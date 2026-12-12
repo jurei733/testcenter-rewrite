@@ -381,7 +381,7 @@ export class TestControllerComponent implements OnInit, OnDestroy {
         this.tcs.timers[timer.id] = timer.timeLeftSeconds / 60;
         if ((timer.timeLeftSeconds % 15) === 0) {
           // attention: TODO store timer as well in localStorage to prevent F5-cheating
-          this.tcs.addToTestStateBuffer('TESTLETS_TIMELEFT', JSON.stringify(this.tcs.timers));
+          this.tcs.addToTestStateBuffer('TESTLETS_TIMELEFT', JSON.stringify(this.tcs.timers), true);
         }
         const displayedMinutes = timer.displayedSeconds / 60;
         if (this.tcs.timerWarningPoints.includes(displayedMinutes) && this.tcs.shouldShowConfirmationUI()) {

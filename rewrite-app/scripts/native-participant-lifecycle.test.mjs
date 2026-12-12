@@ -727,6 +727,26 @@ test('native Source toast stacking keeps independent dismissals and retires with
 });
 
 const {TestControllerService:NativeController}=load('test-controller/services/test-controller.service.ts');
+
+test('native shared parameters persist a changed value and leave unchanged values alone', () => {
+  const writes = [];
+  let configChanges = 0;
+  const controller = Object.assign(Object.create(NativeController.prototype), {
+    sharedParameters: [{key: 'avatar', value: 'blue'}, {key: 'tool', value: 'calculator'}],
+    addToTestStateBuffer(key, value) { writes.push([key, JSON.parse(value)]); },
+    configChanged$: {next() { configChanges++; }}
+  });
+
+  controller.addSharedParameters([{key: 'tool', value: 'calculator'}]);
+  assert.deepEqual(writes, []);
+  assert.equal(configChanges, 0);
+
+  controller.addSharedParameters([{key: 'tool', value: 'dictionary'}]);
+  const expected = [{key: 'avatar', value: 'blue'}, {key: 'tool', value: 'dictionary'}];
+  assert.deepEqual(controller.sharedParameters, expected);
+  assert.deepEqual(writes, [['SHARED_PARAMETERS', expected]]);
+  assert.equal(configChanges, 1);
+});
 function nativeBuffers(){
  bindings.set(tokens.NATIVE_RUN_TEST_ID,'9223372036854775807');
  const f=overlays(),requests={unitData:new rx.Subject(),unitState:new rx.Subject(),testState:new rx.Subject()},calls=[];

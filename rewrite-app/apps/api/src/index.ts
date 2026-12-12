@@ -46,7 +46,9 @@ import {
   type FirstSliceRepository,
   type FirstSliceServices,
   firstSliceUseCases,
-  canStreamParticipantRun
+  canStreamParticipantRun,
+  parseOriginalWorkspaceNumber,
+  type OriginalWorkspaceWriteAuthority
 } from "@testcenter-rewrite-app/application";
 import {
   BUG_REPORT_MAX_REPORT_LENGTH,
@@ -57,6 +59,8 @@ import {
   type AdminSignOutResponse,
   type ChangeAdminPasswordRequest,
   type ChangeAdminPasswordResponse,
+  delegatedAdminWorkspaceView,
+  type DelegatedAdminReadScope,
   type AdminAuditEventListQuery,
   type ApiErrorResponse,
   type ActivateContentReleaseRequest,
@@ -205,6 +209,7 @@ import {
   type UpdateAdminUserResponse,
   type UpdateApplicationSettingsRequest,
   type PatchOriginalApplicationSettingsRequest,
+  type GetOriginalApplicationAssetEditorResponse,
   type UpdateApplicationSettingsResponse,
   type UploadApplicationAssetRequest,
   type UploadApplicationAssetResponse,
@@ -1643,6 +1648,24 @@ const sendError = (
   sendJson<ApiErrorResponse>(response, statusCode, { error, message, details });
 };
 
+const parseDelegatedAdminReadScope = (
+  url: URL,
+  targetKey?: "adminUserId" | "subjectAdminUserId"
+): DelegatedAdminReadScope | undefined => {
+  const query = url.searchParams;
+  if (!query.getAll("view").includes(delegatedAdminWorkspaceView)) return undefined;
+  const exact = (key: string) => {
+    const values = query.getAll(key);
+    return values.length === 1 && values[0] === values[0]?.trim() ? values[0] : undefined;
+  };
+  const tenantKey = exact("tenantKey");
+  const workspaceKey = exact("workspaceKey");
+  if (!tenantKey || !workspaceKey || query.getAll("view").length !== 1 || (targetKey && !exact(targetKey))) {
+    throw new FirstSliceError(400, "delegated_admin_scope_invalid", "An exact workspace scope and the requested account are required.");
+  }
+  return { tenantKey, workspaceKey };
+};
+
 const parseAdminUserListQuery = (
   url: URL,
   response: ServerResponse
@@ -1727,6 +1750,7 @@ const parseAdminUserListQuery = (
   }
 
   return {
+    delegatedWorkspace: parseDelegatedAdminReadScope(url),
     username,
     status: status as AdminUserStatus | undefined,
     accessStatus: accessStatus as AdminUserAccessStatus | undefined,
@@ -1777,6 +1801,7 @@ const parseAdminSessionListQuery = (
   }
 
   return {
+    delegatedWorkspace: parseDelegatedAdminReadScope(url, "adminUserId"),
     adminUserId: url.searchParams.get("adminUserId")?.trim() || undefined,
     status: status as AdminSessionStatus | undefined,
     limit
@@ -1814,6 +1839,7 @@ const parseAdminAuditEventListQuery = (
   }
 
   return {
+    delegatedWorkspace: parseDelegatedAdminReadScope(url, "subjectAdminUserId"),
     eventType: eventType as AdminAuditEventType | undefined,
     actorAdminUserId:
       url.searchParams.get("actorAdminUserId")?.trim() || undefined,
@@ -5143,7 +5169,8 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
         })
       }))return;
       const subscribe=broadcaster?async(target:Parameters<NativeBroadcaster['issue']>[0],credential:string)=>{const ticket=await broadcaster.issue(target,credential);if(ticket&&!response.destroyed&&!response.headersSent)response.setHeader('SubscribeToken',ticket);}:undefined;
-      if (await handleOriginalMonitorHttp({request,pathname,searchParams:url.searchParams,services,subscribe,readBody:(allowEmpty=false,decode)=>readJsonBody<unknown>(request,runtime.config.maxJsonBodyBytes,allowEmpty,decode),header:(name,value)=>response.setHeader(name,value),
+      if (await handleOriginalMonitorHttp({request,requestId,pathname,searchParams:url.searchParams,services,subscribe,readBody:(allowEmpty=false,decode)=>readJsonBody<unknown>(request,runtime.config.maxJsonBodyBytes,allowEmpty,decode),header:(name,value)=>response.setHeader(name,value),
+        timeZone: runtime.config.participantAccessTimeZone,
         raw:(status,text,contentType)=>{response.writeHead(status,{'content-type':contentType});response.end(text);}})) return;
       if(await handleOriginalReviewHttp({request,pathname,services,
         propagateError:error=>error instanceof ClientRequestAbortedError||error instanceof RequestBodyTooLargeError,
@@ -5434,7 +5461,9 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
             globalWarningExpiresAt: body.globalWarningExpiresAt
           };
         const applicationSettings = originalPatch
-          ? await services.applicationSettings.patchOriginalApplicationSettings(fields)
+          ? await services.applicationSettings.patchOriginalApplicationSettings({
+              ...fields, assetAssignmentIds: body.assetAssignmentIds
+            })
           : await services.applicationSettings.updateApplicationSettings({...fields,appTitle:(body as UpdateApplicationSettingsRequest).appTitle});
         sendJson<UpdateApplicationSettingsResponse>(response, 200, {
           applicationSettings
@@ -5451,6 +5480,12 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
           return;
         }
         if (request.method === "GET") {
+          if (url.searchParams.get("includeAssignments") === "true") {
+            response.setHeader("cache-control", "private, no-store");
+            const editor = await services.applicationSettings.getOriginalApplicationAssetEditor({ sessionToken });
+            sendJson<GetOriginalApplicationAssetEditorResponse>(response, 200, editor);
+            return;
+          }
           const items = await services.applicationSettings.listApplicationAssets(
             { sessionToken }
           );
@@ -5532,16 +5567,27 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
           return;
         }
 
-        const { adminUser, adminSession, roleAssignments } =
-          await services.adminAuth.getCurrentSession({ sessionToken });
-        const originalWorkspaceChoices = url.searchParams.get("view") === "original-workspace-starter"
+        const view = url.searchParams.get("view");
+        const showOriginalStarter = view === "original-workspace-starter";
+        const showDelegatedAdministration = view === delegatedAdminWorkspaceView;
+        const { adminUser, adminSession, roleAssignments, delegatedWorkspaceChoices, delegatedTenantChoices } =
+          await services.adminAuth.getCurrentSession({
+            sessionToken,
+            includeDelegatedWorkspaces: showDelegatedAdministration ||
+              showOriginalStarter && url.searchParams.get("delegatedWorkspaces") === "1",
+            includeDelegatedTenants: (showOriginalStarter || showDelegatedAdministration || view === "original-tenant-administration") &&
+              url.searchParams.get("delegatedTenants") === "1"
+          });
+        const originalWorkspaceChoices = showOriginalStarter
           ? await services.originalAdminSession.workspaceChoices({token:sessionToken})
           : undefined;
         sendJson<GetAdminCurrentSessionResponse>(response, 200, {
           adminUser: toPublicAdminUser(adminUser),
           adminSession: toPublicAdminSession(adminSession),
           roleAssignments,
-          ...(originalWorkspaceChoices === undefined ? {} : {originalWorkspaceChoices})
+          ...(originalWorkspaceChoices === undefined ? {} : {originalWorkspaceChoices}),
+          ...(delegatedWorkspaceChoices === undefined ? {} : {delegatedWorkspaceChoices}),
+          ...(delegatedTenantChoices === undefined ? {} : {delegatedTenantChoices})
         });
         return;
       }
@@ -7896,11 +7942,32 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
           return;
         }
         const body = await readRequestJsonBody<DeleteGroupResultsBulkRequest>();
+        if (!body || typeof body !== "object" || Array.isArray(body)) {
+          sendError(response, 400, "invalid_group_results_request", "A group selection is required.");
+          return;
+        }
+        let authority: OriginalWorkspaceWriteAuthority | undefined;
+        if (body.originalWorkspaceId !== undefined) {
+          const nativeId = body.originalWorkspaceId;
+          if (typeof nativeId !== "string" || !/^[1-9][0-9]{0,18}$/.test(nativeId) || parseOriginalWorkspaceNumber(nativeId) !== nativeId) {
+            sendError(response, 400, "invalid_workspace_scope", "The original workspace ID is invalid.");
+            return;
+          }
+          const token = requireBearerToken(request, response);
+          if (!token) return;
+          const writable = await services.originalWorkspaceAdministration.authorizeWrite({token, workspacePathSegment: nativeId});
+          if (writable.tenantKey !== tenantKey || writable.workspaceKey !== workspaceKey) {
+            sendError(response, 404, "original_workspace_not_found", "Workspace not found.");
+            return;
+          }
+          authority = writable.authority;
+        }
         const deletion = await services.workspaceResults.deleteGroupResultsBulk({
           tenantKey,
           workspaceKey,
           groupKeys: body.groupKeys,
-          confirmation: body.confirmation
+          confirmation: body.confirmation,
+          ...(authority ? {authority} : {})
         });
         sendJson<DeleteGroupResultsBulkResponse>(response, 200, { deletion });
         return;

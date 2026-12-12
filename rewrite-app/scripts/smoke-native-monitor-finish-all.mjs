@@ -9,6 +9,7 @@ import {raceWithSmokeDeadline} from './smoke-deadline.mjs';
 
 const tenantKey = 'owned-monitor-finish';
 const owned = {workspaceKey: 'owned', group: 'OWNED.FINISH', monitor: 'owned-finish-monitor',
+  groupLabel: 'Erhebungsgruppe Nord – eigener Prüfsatz mit langem Gruppennamen',
   booklet: 'OWNED.FINISH.BOOK', people: ['finish-visible', 'finish-hidden', 'finish-offline', 'finish-prelocked', 'finish-pending']};
 const foreign = {workspaceKey: 'foreign', group: 'FOREIGN.FINISH', monitor: 'foreign-finish-monitor',
   booklet: 'FOREIGN.FINISH.BOOK', people: ['finish-foreign']};
@@ -33,7 +34,7 @@ async function seed({services, password}) {
     });
     parent.postMessage({type:'vopReadyNotification',metadata:{specVersion:'6.0'}}, '*');
   </script>`;
-  for (const {workspaceKey, group, monitor, booklet, people} of [owned, foreign]) {
+  for (const {workspaceKey, group, groupLabel = 'Eigene Gruppe', monitor, booklet, people} of [owned, foreign]) {
     await services.platform.createWorkspace({tenantKey, workspaceKey, displayName: 'Arbeitsbereich ' + workspaceKey});
     const upload = (fileName, sourceDocument, mediaType = 'application/xml') =>
       services.contentIntake.uploadWorkspaceFile({tenantKey, workspaceKey, fileName, sourceDocument, mediaType});
@@ -52,7 +53,7 @@ async function seed({services, password}) {
     await upload('owned-roster.xml', xml('Testtakers', 'testcenter-testtaker-xml/18.0',
       '<Metadata/><Profiles><GroupMonitor><Profile id="full" label="Vollständig" view="full" groupColumn="show" ' +
       'bookletColumn="show" unitColumn="show"/></GroupMonitor></Profiles>' +
-      '<Group id="' + group + '" label="Eigene Gruppe">' + logins.join('') +
+      '<Group id="' + group + '" label="' + groupLabel + '">' + logins.join('') +
       '<Login name="' + monitor + '" pw="' + password + '" mode="monitor-group"><Profile id="full"/></Login></Group>'));
   }
   for (const [index, kind] of ['offline', 'prelocked', 'pending'].entries()) {
@@ -162,6 +163,43 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-monitor-finish-all', 
       });
       const operator = await monitorLogin(monitor, base, owned, password);
       assert.deepEqual(ids(operator.list.map(row => row.testId)), ownIds);
+      const finish = monitor.locator('[data-cy=GM_end_button]');
+      const dialog = monitor.locator('mat-dialog-container');
+      const cancel = dialog.locator('[data-cy=dialog-cancel]');
+      const finishGeometry = () => finish.evaluate(button => {
+        const bounds = button.getBoundingClientRect();
+        const bottomTarget = document.elementFromPoint(bounds.left + bounds.width / 2, bounds.bottom - 3);
+        return {
+          viewportHeight: document.documentElement.clientHeight,
+          buttonTop: bounds.top,
+          buttonBottom: bounds.bottom,
+          bottomTargetAvailable: button.contains(bottomTarget)
+        };
+      });
+      stage = 'finish action remains visible below a wrapped heading';
+      await monitor.setViewportSize({width: 390, height: 844});
+      await monitor.locator('.group-monitor-toolbar.compact-heading').waitFor();
+      await monitor.getByRole('heading', {name: new RegExp(owned.groupLabel, 'u')}).waitFor();
+      report.narrowFinish = await finishGeometry();
+      assert.ok(report.narrowFinish.buttonBottom <= report.narrowFinish.viewportHeight &&
+        report.narrowFinish.bottomTargetAvailable, 'The wrapped heading must leave all of the finish action visible and reachable');
+      await monitor.screenshot({path: join(output, 'finish-action-narrow.png')});
+      await finish.focus();
+      await monitor.keyboard.press('Enter');
+      await dialog.getByText('Testdurchführung beenden', {exact: true}).waitFor();
+      await monitor.screenshot({path: join(output, 'finish-dialog-narrow.png')});
+      await cancel.click();
+      await dialog.waitFor({state: 'detached'});
+
+      stage = 'finish action remains reachable in a short monitor window';
+      await monitor.setViewportSize({width: 320, height: 568});
+      await finish.scrollIntoViewIfNeeded();
+      report.shortNarrowFinish = await finishGeometry();
+      assert.ok(report.shortNarrowFinish.buttonTop >= 0 &&
+        report.shortNarrowFinish.buttonBottom <= report.shortNarrowFinish.viewportHeight &&
+        report.shortNarrowFinish.bottomTargetAvailable, 'The finish action must be reachable after scrolling the short monitor window');
+      await monitor.setViewportSize({width: 1280, height: 844});
+      stage = 'owned monitor and foreign actor admission';
       const state = id => operator.list.find(row => String(row.testId) === id).testState;
       for (const actor of active) {
         assert.equal(state(actor.id).CONTROLLER, 'RUNNING');
@@ -199,16 +237,14 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-monitor-finish-all', 
       await row(hidden.id).waitFor({state: 'detached'});
       await row(visible.id).getByRole('checkbox').check();
       assert.deepEqual(await checked(), [visible.id]);
-      const finish = monitor.locator('[data-cy=GM_end_button]');
       const confirm = monitor.locator('[data-cy=dialog-confirm]');
-      const dialog = monitor.locator('mat-dialog-container');
       await finish.click();
       await dialog.getByText('Testdurchführung beenden', {exact: true}).waitFor();
       await dialog.getByText('Achtung! Diese Aktion sperrt und beendet sämtliche Tests dieser Sitzung.', {exact: true}).waitFor();
       assert.equal((await confirm.textContent()).trim(), 'Ja, ich möchte die Testdurchführung beenden');
       const writes = () => wire.filter(item => item.path === lockPath || item.path === commandPath);
       await monitor.screenshot({path: join(output, 'finish-confirmation.png')});
-      await dialog.locator('[data-cy=dialog-cancel]').click();
+      await cancel.click();
       await dialog.waitFor({state: 'detached'});
       assert.deepEqual(await checked(), [visible.id]);
       assert.equal(await row(hidden.id).count(), 0);
@@ -224,6 +260,24 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-monitor-finish-all', 
       const gate = Promise.withResolvers();
       const received = Promise.withResolvers();
       void received.promise.catch(() => {});
+      const statePath = '/test/' + hidden.id + '/state';
+      const checkpointArrived = Promise.withResolvers();
+      const releaseCheckpoint = Promise.withResolvers();
+      const releaseTerminate = Promise.withResolvers();
+      const isPeriodicCheckpoint = request => {
+        if (request.method() !== 'PATCH' || new URL(request.url()).pathname !== statePath) return false;
+        const updates = request.postDataJSON();
+        return updates.length > 0 && updates.every(update => update.key === 'TESTLETS_TIMELEFT');
+      };
+      let heldCheckpoint;
+      const checkpointHandler = async route => {
+        if (!heldCheckpoint && isPeriodicCheckpoint(route.request())) {
+          heldCheckpoint = route.request();
+          checkpointArrived.resolve(heldCheckpoint);
+          await releaseCheckpoint.promise;
+        }
+        await route.continue();
+      };
       let gateReleased = false;
       const handler = async route => {
         try {
@@ -238,6 +292,17 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-monitor-finish-all', 
         }
       };
       try {
+        stage = 'hold an actual timer checkpoint from the active filtered participant';
+        await hidden.tab.route(base + statePath, checkpointHandler);
+        const checkpoint = await raceWithSmokeDeadline(checkpointArrived.promise, 20_000, () => {
+          throw Error('The active participant did not emit a periodic timer checkpoint');
+        });
+        const checkpointReply = hidden.tab.waitForResponse(reply => reply.request() === checkpoint);
+        void checkpointReply.catch(() => {});
+        await monitor.route(base + commandPath, async route => {
+          if (route.request().method() === 'PUT') await releaseTerminate.promise;
+          await route.continue();
+        });
         await finish.click();
         await confirm.waitFor();
         await monitor.route(pattern, handler);
@@ -260,12 +325,21 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-monitor-finish-all', 
         gateReleased = true;
         gate.resolve();
 
-        stage = 'lock then terminate and acknowledge exact started recipients';
+        stage = 'lock, discard a stale timer checkpoint, then terminate the exact connected recipients';
         const locked = await lock;
         assert.equal(locked.status(), 200);
         assert.equal(await locked.request().headerValue('authtoken'), operator.token);
         const expectedLock = ids([visible.id, hidden.id, fixture.offline]);
         assert.deepEqual(ids(locked.request().postDataJSON().testIds), expectedLock);
+        releaseCheckpoint.resolve();
+        const timerState = await checkpointReply;
+        assert.equal(timerState.status(), 200);
+        const checkpointResult = JSON.parse((await timerState.headerValue('x-native-state-result')) ?? 'null');
+        assert.equal(checkpointResult?.currentSuperseded ?? checkpointResult?.superseded, true);
+        const commandsBeforeRelease = persisted(sqliteFile).commands;
+        assert.deepEqual(commandsBeforeRelease, []);
+        report.periodicCheckpoint = {testId: hidden.id, superseded: true, commandsBeforeRelease: commandsBeforeRelease.length};
+        releaseTerminate.resolve();
         const dispatched = await terminate;
         assert.equal(dispatched.status(), 201);
         assert.equal(await dispatched.request().headerValue('authtoken'), operator.token);
@@ -290,6 +364,9 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-monitor-finish-all', 
       } finally {
         gateReleased = true;
         gate.resolve();
+        releaseCheckpoint.resolve();
+        releaseTerminate.resolve();
+        await hidden.tab.unroute(base + statePath, checkpointHandler);
         await monitor.unrouteAll({behavior: 'ignoreErrors'});
       }
 
@@ -303,6 +380,7 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-monitor-finish-all', 
         const card = actor.tab.locator('[data-cy="booklet-' + owned.booklet + '"]').getByRole('button');
         await card.getByText('Fertig', {exact: true}).waitFor();
         assert.equal(await card.isDisabled(), true);
+        assert.equal(await actor.tab.getByText('Testzustand geändert', {exact: true}).count(), 0);
         assert.equal(await actor.tab.locator('iframe.unitHost').count(), 0);
         await read('/test/' + actor.id, actor.token, 423);
       }

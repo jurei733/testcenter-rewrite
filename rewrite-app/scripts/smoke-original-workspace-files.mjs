@@ -108,6 +108,40 @@ async function upload(page,{workspace,browserToken},files,status=201) {
  return report;
 }
 
+async function readUnusedFileDiagnostics(page, fileName, input) {
+ const file=page.locator('[data-cy="'+fileName+'"]');
+ const row=page.locator('mat-row').filter({has:file});
+ const trigger=row.getByRole('button',{name:'Dateihinweise zu '+fileName,exact:true});
+ const dialog=page.getByRole('dialog',{name:'Dateihinweise',exact:true});
+ if(input==='keyboard'){
+  await page.mouse.move(0,0);
+  await file.focus();assert.equal(await row.locator('.full-file-report').isVisible(),false);
+  await page.keyboard.press('Tab');
+  await trigger.and(page.locator(':focus-visible')).waitFor();
+  assert.equal(await dialog.count(),0);
+  await page.keyboard.press('Enter');
+ }else{
+  const {width,height}=await trigger.boundingBox();
+  assert.ok(width>=44 && height>=44);
+  await trigger.tap();
+ }
+ await waitForMaterialDialog(page);
+ await dialog.getByText(fileName,{exact:true}).waitFor();
+ await dialog.getByText('Resource is never used.',{exact:true}).waitFor();
+ const fits=await dialog.locator('mat-dialog-content').evaluate(content=>{
+  const bounds=content.getBoundingClientRect();
+  return bounds.left>=0 && bounds.right<=window.innerWidth && content.scrollWidth===content.clientWidth;
+ });
+ assert.equal(fits,true);
+ if(input==='keyboard'){
+  await page.keyboard.press('Escape');
+ }else{
+  await dialog.getByRole('button',{name:'Schließen',exact:true}).tap();
+ }
+ await dialog.waitFor({state:'detached'});
+ if(input==='keyboard')await trigger.and(page.locator(':focus-visible')).waitFor();
+}
+
 async function checkNativeWorkspaceFiles(server, artifacts) {
  const port=await raceWithSmokeDeadline(new Promise((done,reject)=>{server.once('message',message=>done(message.port));server.once('error',reject);
   server.once('exit',()=>reject(Error('Owned native-files API exited before readiness.')));}),20000,()=>{throw Error('Owned native-files API did not start.');});
@@ -175,6 +209,10 @@ async function checkNativeWorkspaceFiles(server, artifacts) {
    const unusedRow=page.locator('mat-row').filter({has:page.locator('[data-cy="empty.bin"]')});
    await unusedRow.locator('mat-icon.report-warning').waitFor();
    assert.equal(await unusedRow.getByText('Resource is never used.',{exact:true}).count(),1);
+   if(theme==='Primar' && width===390){
+    await readUnusedFileDiagnostics(page,'empty.bin','keyboard');
+    console.log('native_workspace_files_keyboard_diagnostics_390=passed');
+   }
    const unitRow=page.locator('mat-row').filter({has:page.locator('[data-cy="files-checkbox-NATIVE.UNIT"]')});
    assert.equal(await unitRow.locator('mat-icon.report-warning').count(),0);
    await unitRow.locator('mat-cell').last().click();
@@ -185,7 +223,7 @@ async function checkNativeWorkspaceFiles(server, artifacts) {
     const file=initial[index], identifier=index===1?'NATIVE.UNIT':'EMPTY.BIN';
     const row=page.locator('mat-row').filter({has:page.locator(`[data-cy="files-checkbox-${identifier}"]`)});
     const response=responseFor(page,'GET',nativeFile(writable.workspace,type,file.name));
-    const received=page.waitForEvent('download');await row.locator('button').click();
+    const received=page.waitForEvent('download');await row.locator('[data-cy='+JSON.stringify(file.name)+']').click();
     const [download,reply]=await Promise.all([received,response]);
     assert.equal(reply.status(),200);assert.equal(await reply.request().headerValue('AuthToken'),writable.browserToken);
     assert.equal(download.suggestedFilename(),file.name);const saved=join(artifacts,key+'-'+index+'.bin');
@@ -239,6 +277,18 @@ async function checkNativeWorkspaceFiles(server, artifacts) {
    await page.screenshot({path:join(artifacts,key+'.png'),fullPage:true});assert.deepEqual(errors,[]);console.log('native_workspace_files='+theme+'-'+width+':passed');
   }catch(error){await page?.screenshot({path:join(artifacts,key+'-failure.png'),fullPage:true}).catch(()=>{});throw error;}
   finally{await context.close();}
+  if(theme==='Primar' && width===390){
+   const touchContext=await browser.newContext({viewport:{width:320,height:740},isMobile:true,hasTouch:true,locale:'de-DE'});
+   try {
+    const {page:touchPage}=await signIn(touchContext,label,writer);
+    await readUnusedFileDiagnostics(touchPage,'empty.bin','touch');
+    const chooser=touchPage.waitForEvent('filechooser');
+    await touchPage.locator('[data-cy="upload-files"]').tap();
+    await (await chooser).setFiles([]);
+    assert.equal(await touchPage.locator('[data-cy="upload-report"]').count(),0);
+    console.log('native_workspace_files_touch_diagnostics_and_upload_320=passed');
+   }finally{await touchContext.close();}
+  }
   const username='reader-'+key;
   const readOperator=await createOperator(key,username,'read_only');
   const readContext=await browser.newContext({viewport:{width,height:844},locale:'de-DE',timezoneId:'Europe/Berlin'});
@@ -356,9 +406,10 @@ async function checkNativeWorkspaceFiles(server, artifacts) {
     await readPage.locator('[data-cy="files-checkAll-Unit"] input').check();
     assert.equal(await readPage.locator('[data-cy="delete-files"]').isDisabled(),true);
     const readRow=readPage.locator('mat-row').filter({has:readPage.locator('[data-cy="files-checkbox-NATIVE.UNIT"]')});
+    const readFileButton=readRow.getByRole('button',{name:'shared.xml',exact:true});
     const path=nativeFile(readable.workspace,'Unit','shared.xml');
     const downloadReply=responseFor(readPage,'GET',path);
-    const received=readPage.waitForEvent('download');await readRow.locator('button').click();const downloaded=await received;
+    const received=readPage.waitForEvent('download');await readFileButton.click();const downloaded=await received;
     const reply=await downloadReply;assert.equal(reply.status(),200);
     assert.equal(await reply.request().headerValue('AuthToken'),readable.browserToken);
     const saved=join(artifacts,key+'-readonly.bin');await downloaded.saveAs(saved);
@@ -379,7 +430,7 @@ async function checkNativeWorkspaceFiles(server, artifacts) {
         await held.promise;
         await route.continue();
       }));
-      await readRow.locator('button').click();
+      await readFileButton.click();
       await raceWithSmokeDeadline(started.promise,10000,()=>{throw Error('Owned held download did not start.');});
       await accountTrigger.click();
       await account.locator('#globalAdminSignOutButton.mat-tonal-button').click();
@@ -418,6 +469,65 @@ async function checkNativeWorkspaceFiles(server, artifacts) {
     try {await routeFailures.settle();routeFailures.assertHealthy();}
     finally {await readContext.close();}
   }
+ }
+ const longTitleKey='native-files-long-title',longTitle='V04 Prüfmaterial mit langem Titel Nachweis 1280';
+ await api('/api/v1/tenants/demo-tenant/workspaces',{workspaceKey:longTitleKey,displayName:longTitle},'POST',201);
+ const longTitleWriter=await createOperator(longTitleKey,'writer-'+longTitleKey,'read_write');
+ const assertTitleLayout=async (toolbar,width)=>{
+   const layout=await toolbar.evaluate(async header=>{
+    const logo=header.querySelector('img');
+    const account=header.querySelector('[data-cy="account-button"]');
+    await Promise.all([document.fonts.ready,logo.decode()]);
+    await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    const range=document.createRange();range.selectNodeContents(header.querySelector('h1'));
+    const lines=[...range.getClientRects()];
+    const pointerReaches=element=>{
+     const {x,y,width,height}=element.getBoundingClientRect();
+     return element.contains(document.elementFromPoint(x+width/2,y+height/2));
+    };
+    const {right:accountRight}=account.getBoundingClientRect();
+    const {left:logoLeft}=logo.getBoundingClientRect();
+    return {documentWidth:document.documentElement.scrollWidth,lineCount:lines.length,
+     fitsBetweenControls:lines.every(line=>line.left>=accountRight && line.right<=logoLeft),
+     accountReachable:pointerReaches(account),logoReachable:pointerReaches(logo)};
+   });
+   const {lineCount,...reachableLayout}=layout;
+   assert.ok(width===1280 ? lineCount===1 : lineCount>1, `Unexpected title line count at ${width}px: ${lineCount}`);
+   assert.deepEqual(reachableLayout,{documentWidth:width,fitsBetweenControls:true,accountReachable:true,logoReachable:true});
+ };
+ for (const [width,height] of [[1280,900],[390,844]]) {
+  const context=await browser.newContext({viewport:{width,height},locale:'de-DE'});
+  try {
+   const writable=await signIn(context,longTitle,longTitleWriter);
+   const titlePage=writable.page;
+   const toolbar=titlePage.locator('#originalWorkspaceFileHeader');
+   await toolbar.getByRole('heading',{name:`Verwaltung "${longTitle}" (RW)`}).waitFor();
+   await assertTitleLayout(toolbar,width);
+   await titlePage.screenshot({path:join(artifacts,'long-title-'+width+'.png')});
+   console.log('native_workspace_files_long_title='+width+':passed');
+   if(width===390){
+    const errors=[];
+    titlePage.on('pageerror',error=>errors.push(String(error)));
+    const initialDocument=await titlePage.evaluate(()=>performance.timeOrigin);
+    await upload(titlePage,writable,[{name:'resize-control.xml',type:'application/xml',bytes:Buffer.from('<SysCheck/>')}],207);
+    const closeReport=titlePage.locator('[data-cy="close-upload-report"]');
+    const errorDialogs=titlePage.locator('#bugReportDialog, .original-native-login-error-dialog');
+    for (const resizedWidth of [1280,390]) {
+     await titlePage.setViewportSize({width:resizedWidth,height});
+     await titlePage.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+     assert.deepEqual(errors,[],`Unexpected page error after resizing the workspace to ${resizedWidth}px`);
+     assert.equal(await errorDialogs.count(),0,`Unexpected error dialog after resizing to ${resizedWidth}px`);
+     assert.equal(await titlePage.evaluate(()=>performance.timeOrigin),initialDocument);
+     assert.equal(await closeReport.isVisible(),true);
+     await assertTitleLayout(toolbar,resizedWidth);
+    }
+    await closeReport.press('Enter');
+    await closeReport.waitFor({state:'hidden'});
+    assert.deepEqual(errors,[]);
+    assert.equal(await errorDialogs.count(),0);
+    console.log('native_workspace_files_long_title_resize_with_report=passed');
+   }
+  } finally {await context.close();}
  }
  // The native route's cold component must fail closed if its exact bundle is
  // unavailable. A fresh document and the genuine Starter card retry the route.

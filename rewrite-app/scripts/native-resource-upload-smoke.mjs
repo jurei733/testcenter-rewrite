@@ -14,7 +14,7 @@ export async function runNativeResourceUploadSmoke({browser,base,out,fixture,mar
   const open=credentials=>openNativeZipWorkspace({browser,base,out,fixture,credentials,contexts,errors,wire});
   const download=async page=>{
     const row=page.locator('mat-row').filter({has:page.getByText('GeoGebra.itcr.zip',{exact:true})});await row.waitFor();
-    const pending=page.waitForEvent('download');await row.locator('button').click();const file=await pending;
+    const pending=page.waitForEvent('download');await row.getByRole('button',{name:'GeoGebra.itcr.zip',exact:true}).click();const file=await pending;
     assert.equal(file.suggestedFilename(),'GeoGebra.itcr.zip');
     const bytes=await readFile(await file.path());assert.equal(bytes.length,fixture.manifest.runtime.bytes);assert.equal(hash(bytes),fixture.manifest.runtime.sha256);
     await file.delete();

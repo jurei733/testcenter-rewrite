@@ -161,3 +161,17 @@ test('a deleted physical replacement cannot resurrect its predecessor before a d
   assert.deepEqual(selectCurrentWorkspaceFiles([old, unrelated], [{...event,
     details: {replacementSourcePackageId: 'never-published'}}]), [old, unrelated]);
 });
+
+
+test('a deleted failed replacement keeps its predecessor unless that replacement later completed', () => {
+  const old = {sourcePackageId: 'old', status: 'accepted' as const};
+  const link = {eventType: 'source_package_replaced' as const, subjectId: 'old',
+    details: {replacementSourcePackageId: 'deleted-target', replacementMode: 'workspace_file', importJobId: 'failed-job'}};
+  const failed = {eventType: 'import_job_failed' as const, subjectId: 'failed-job',
+    details: {sourcePackageId: 'deleted-target'}};
+  const completed = {eventType: 'import_job_completed' as const, subjectId: 'successful-retry-job',
+    details: {sourcePackageId: 'assembled-source', rootSourcePackageId: 'deleted-target'}};
+  assert.deepEqual(selectCurrentWorkspaceFiles([old], [link, failed]), [old]);
+  assert.deepEqual(selectCurrentWorkspaceFiles([old], [completed, link, failed]), []);
+  assert.deepEqual(selectCurrentWorkspaceFiles([old], [link, {...failed, details: {sourcePackageId: 'different-target'}}]), []);
+});

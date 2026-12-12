@@ -95,8 +95,25 @@ export async function runOriginalApplicationSettingsSmoke(page,api,{artifacts}){
  const originalAsset=(await api('/api/v1/admin/application-assets')).items.find(asset=>asset.originalName===filename);
  const legacy=await api('/api/v1/admin/application-assets?applicationAssetId='+encodeURIComponent(originalAsset.applicationAssetId),undefined,'DELETE',409);
  assert.equal(legacy.error,'application_asset_in_use');
+ const removeImage=card.getByRole('button',{name:'Bild entfernen',exact:true});
+ for (const width of [320,390]) {
+  await page.setViewportSize({width,height:844});
+  await removeImage.scrollIntoViewIfNeeded();
+  const fits=await removeImage.evaluate(button=>{
+   const card=button.closest('mat-card');
+   const cardBounds=card.getBoundingClientRect();
+   const title=card.querySelector('mat-card-title');
+   const bounds=button.getBoundingClientRect();
+   const hit=document.elementFromPoint(bounds.left+bounds.width/2,bounds.top+bounds.height/2);
+   return bounds.height>=44 && bounds.left>=cardBounds.left && bounds.right<=cardBounds.right &&
+    title.scrollWidth<=title.clientWidth && title.getBoundingClientRect().bottom<=bounds.top &&
+    button.contains(hit);
+  });
+  assert.equal(fits,true,'The file name and its remove button must fit the image card at '+width+'px.');
+ }
  const deletion=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/v1/admin/application-assets'&&response.request().method()==='DELETE');
- await card.getByRole('button',{name:'Bild entfernen',exact:true}).click();assert.equal((await deletion).status(),200);await card.waitFor({state:'detached'});await root.waitFor();
+ await removeImage.press('Enter');assert.equal((await deletion).status(),200);await card.waitFor({state:'detached'});await root.waitFor();
+ await page.setViewportSize({width:1280,height:844});
  settings=(await api('/api/v1/system/application-settings')).applicationSettings;assert.equal(settings.assetAssignments.loginIllustration,undefined);assert.equal(settings.globalWarningText,'Owned future warning');
  await root.locator('#originalSettingsAssetFile').setInputFiles({name:filename,mimeType:'image/png',buffer:bytes});await card.waitFor();await root.waitFor();
  const reuploaded=(await api('/api/v1/admin/application-assets')).items.find(asset=>asset.originalName===filename);assert.notEqual(reuploaded.applicationAssetId,originalAsset.applicationAssetId);
@@ -105,6 +122,47 @@ export async function runOriginalApplicationSettingsSmoke(page,api,{artifacts}){
  await card.getByRole('button',{name:'Bild entfernen',exact:true}).click();await card.waitFor({state:'detached'});
  assert.equal((await api('/api/v1/admin/application-assets')).items.some(asset=>asset.originalName===filename),false);
  console.log('original_settings=real-image-upload-eight-slots-legacy-guard-native-cascade-and-no-reupload-resurrection:passed');
+
+ const longestName='aa'+'W'.repeat(249)+'.png';
+ const galleryNames=[longestName,...Array.from({length:5},(_,index)=>'owned-gallery-row-'+index+'.png')];
+ const upload=root.locator('#originalSettingsAssetFile');
+ for(const name of galleryNames){
+  await upload.setInputFiles({name,mimeType:'image/png',buffer:bytes});
+  await root.getByText(name,{exact:true}).waitFor();
+  await root.waitFor();
+ }
+ const longCard=root.locator('mat-card').filter({has:page.getByText(longestName,{exact:true})});
+ const longRemove=longCard.getByRole('button',{name:'Bild entfernen',exact:true});
+ const assignment=root.locator('mat-select[data-asset-slot="loginIllustration"]');
+ for(const width of [1101,1280,320,390]){
+  await page.setViewportSize({width,height:844});
+  await longRemove.click({trial:true});
+  const layout=await longCard.evaluate(card=>{
+   const bounds=card.getBoundingClientRect();
+   const title=card.querySelector('mat-card-title').getBoundingClientRect();
+   const remove=card.querySelector('mat-card-actions button').getBoundingClientRect();
+   const gallery=card.closest('.asset-container');
+   const rows=new Set([...gallery.querySelectorAll('mat-card')].map(item=>item.getBoundingClientRect().top));
+   return {rows:rows.size,titleBeforeRemove:title.bottom<=remove.top,removeWithinCard:remove.bottom<=bounds.bottom};
+  });
+  assert.ok(layout.rows>=2,'The gallery should span at least two rows at '+width+'px.');
+  assert.equal(layout.titleBeforeRemove&&layout.removeWithinCard,true,'The longest valid file name and its remove button must stay within the card at '+width+'px.');
+  await assignment.click();
+  await page.getByRole('option',{name:longestName,exact:true}).waitFor();
+  await page.keyboard.press('Escape');
+ }
+ const longestRemoval=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/v1/admin/application-assets'&&response.request().method()==='DELETE');
+ await longRemove.press('Enter');
+ assert.equal((await longestRemoval).status(),200);
+ await longCard.waitFor({state:'detached'});
+ await root.waitFor();
+ const remaining=(await api('/api/v1/admin/application-assets')).items;
+ for(const name of galleryNames.slice(1)){
+  const asset=remaining.find(value=>value.originalName===name);
+  await api('/api/v1/admin/application-assets?applicationAssetId='+encodeURIComponent(asset.applicationAssetId),undefined,'DELETE',200);
+ }
+ await page.setViewportSize({width:1280,height:844});
+ console.log('original_settings=longest-image-name-keeps-removal-and-assignment-reachable-at-four-widths:passed');
  await api('/api/v1/admin/application-settings',before,'PATCH');await page.reload({waitUntil:'domcontentloaded'});await root.waitFor();
  await page.locator('[data-cy="superadmin-tabs:users"]').click();await page.locator('#originalSystemAdministration[aria-busy="false"]').waitFor();
 }

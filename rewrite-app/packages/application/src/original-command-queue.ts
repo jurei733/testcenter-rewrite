@@ -1,4 +1,5 @@
 import type {ParticipantSession,TestRun,OriginalLoginBinding,OriginalNativeTestletTimer,OriginalTestResultState,Tenant,Workspace} from '@testcenter-rewrite-app/domain';
+import {originalGotoKeepInheritedTimer} from '@testcenter-rewrite-app/contracts';
 import type {OriginalOperationalLogin} from './original-operational-login.js';
 import type {OriginalTestNumberRecord} from './original-test-number.js';
 import type {OriginalCommandPacket} from './original-command-codec.js';
@@ -103,7 +104,7 @@ export function prepareOriginalNativeTimerControl(
   if(!before||!['pause','resume','goto','terminate'].includes(keyword)||
     (before.nativeTimerControl&&BigInt(before.nativeTimerControl.commandId)>=BigInt(command.id)))return undefined;
   const now=Date.parse(timestamp),paused=keyword==='pause';
-  const [address,unitAlias,description]=command.arguments;
+  const [address,unitAlias,description,timerPolicy]=command.arguments;
   const reopenMessage=/^\| closed timeblock reopened - new remaining time (\d+)(?:\.\d+)?$/.exec(description??'');
   const minutes=reopenMessage?Number(reopenMessage[1]):0;
   const timerKey=destination?.timerKey;
@@ -114,10 +115,12 @@ export function prepareOriginalNativeTimerControl(
     targetClock?.status==='paused'&&targetClock.remainingSeconds>0;
   let reopen:NonNullable<OriginalTestResultState['nativeTimerControl']>['reopen'];
   if(keyword==='goto'&&address==='id'&&unitAlias&&timerKey&&!hasRemainingTime){
-    if(destination.inheritsTimer&&(description===''||reopenMessage)){
-      // Source restores minutes on the immediate parent. An inherited timer
-      // instead starts with its own authored duration once its balance is zero.
-      reopen={unitAlias,timerKey,minutes:null};
+    if(destination.inheritsTimer){
+      // A native jump without confirmation keeps the inherited balance even
+      // if the deadline passes between the Monitor read and this acknowledgement.
+      if(timerPolicy!==originalGotoKeepInheritedTimer&&(description===''||reopenMessage)){
+        reopen={unitAlias,timerKey,minutes:null};
+      }
     }else if(minutes>0&&Number.isSafeInteger(minutes)){
       reopen={unitAlias,timerKey,minutes};
     }

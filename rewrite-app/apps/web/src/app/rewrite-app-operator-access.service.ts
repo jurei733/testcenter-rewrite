@@ -12,6 +12,7 @@ import { RewriteAppUiStateService } from "./rewrite-app-ui-state.service";
 
 type OperatorSessionView = {
   adminUser?: {
+    adminUserId?: string;
     customTexts?: Record<string, string>;
     displayName?: string;
     passwordChangeRequired?: boolean;
@@ -42,6 +43,10 @@ export class RewriteAppOperatorAccessService {
 
   get roleAssignments(): PublicAdminRoleAssignment[] {
     return this.session?.roleAssignments ?? [];
+  }
+
+  get adminUserId(): string | undefined {
+    return this.session?.adminUser?.adminUserId;
   }
 
   get customTexts(): Record<string, string> {

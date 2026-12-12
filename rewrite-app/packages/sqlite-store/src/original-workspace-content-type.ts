@@ -1,5 +1,5 @@
 import type {DatabaseSync} from 'node:sqlite';
-import {originalPhysicalSourceIds,selectOriginalPhysicalWorkspaceFiles,readOriginalPhysicalTesttakers,deriveOriginalWorkspaceContentType,projectOriginalWorkspaceFile,type OriginalSystemCheckDirectorySnapshot} from '@testcenter-rewrite-app/application';
+import {originalPhysicalSourceIds,selectOriginalPhysicalWorkspaceFiles,readOriginalPhysicalTesttakers,deriveOriginalWorkspaceContentType,repairedOriginalWorkspaceContentType,projectOriginalWorkspaceFile,type OriginalSystemCheckDirectorySnapshot} from '@testcenter-rewrite-app/application';
 import type {SourcePackage,WorkspaceActivityEvent} from '@testcenter-rewrite-app/domain';
 type Row=Record<string,unknown>;
 export type ContentMappers={source:(row:Row|undefined)=>SourcePackage|null;event:(row:Row|undefined)=>WorkspaceActivityEvent|null};
@@ -15,7 +15,8 @@ export function readOriginalStudyMonitorFiles(db: DatabaseSync, map: ContentMapp
   sourcePackages: db.prepare(`SELECT source_package_id,tenant_id,workspace_id,file_name,media_type,
    NULL AS content_structure_json,NULL AS source_document_text,status,uploaded_at FROM source_packages WHERE tenant_id=? AND workspace_id=?`).all(tenantId,workspaceId).map(map.source).filter(present),
   activityEvents: db.prepare(`SELECT * FROM workspace_activity_events WHERE tenant_id=? AND workspace_id=?
-   AND event_type IN ('source_package_created','source_package_replaced','source_package_assembled','source_package_deleted')`).all(tenantId,workspaceId).map(map.event).filter(present)
+   AND event_type IN ('source_package_created','source_package_replaced','source_package_assembled','source_package_deleted',
+     'import_job_failed','import_job_completed')`).all(tenantId,workspaceId).map(map.event).filter(present)
  };
  const physical = originalPhysicalSourceIds(catalog.activityEvents);
  const current = selectOriginalPhysicalWorkspaceFiles(catalog);
@@ -39,6 +40,28 @@ export function readPhysicalRosterRevision(db:DatabaseSync,map:ContentMappers,te
 export function refreshOriginalWorkspaceContentType(db:DatabaseSync,map:ContentMappers,tenantId:string,workspaceId:string):void{
  const type=deriveOriginalWorkspaceContentType(readOriginalWorkspaceContentFiles(db,map,tenantId,workspaceId),projectOriginalWorkspaceFile);
  db.prepare('UPDATE workspaces SET original_content_type=? WHERE tenant_id=? AND workspace_id=?').run(type,tenantId,workspaceId);
+}
+export function repairOriginalWorkspaceContentTypes(db:DatabaseSync,map:ContentMappers):void{
+ const candidates=db.prepare(`
+  SELECT w.tenant_id,w.workspace_id,w.original_content_type FROM workspaces AS w
+  WHERE EXISTS (
+   SELECT 1 FROM source_packages AS prior
+   JOIN workspace_activity_events AS replacement ON replacement.tenant_id=prior.tenant_id
+    AND replacement.workspace_id=prior.workspace_id AND replacement.subject_id=prior.source_package_id
+   WHERE prior.tenant_id=w.tenant_id AND prior.workspace_id=w.workspace_id AND prior.status='accepted'
+    AND prior.file_name LIKE 'Testtakers/%' AND replacement.event_type='source_package_replaced'
+  ) AND EXISTS (
+   SELECT 1 FROM workspace_activity_events AS failed
+   WHERE failed.tenant_id=w.tenant_id AND failed.workspace_id=w.workspace_id AND failed.event_type='import_job_failed'
+  )
+  ORDER BY w.workspace_id`).all();
+ const update=db.prepare('UPDATE workspaces SET original_content_type=? WHERE tenant_id=? AND workspace_id=?');
+ for(const row of candidates){
+  const tenantId=String(row.tenant_id),workspaceId=String(row.workspace_id);
+  const files=readOriginalWorkspaceContentFiles(db,map,tenantId,workspaceId);
+  const type=repairedOriginalWorkspaceContentType(files,String(row.original_content_type),projectOriginalWorkspaceFile);
+  if(type!==null)update.run(type,tenantId,workspaceId);
+ }
 }
 export function readOriginalSystemCheckDirectory(db:DatabaseSync,map:ContentMappers):OriginalSystemCheckDirectorySnapshot{
  db.exec('BEGIN');

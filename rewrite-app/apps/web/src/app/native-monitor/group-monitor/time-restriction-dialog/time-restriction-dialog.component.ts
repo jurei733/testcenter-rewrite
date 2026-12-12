@@ -11,7 +11,7 @@ import { FormControl, Validators } from '@angular/forms';
 export interface TimeRestrictionDialogData {
   title: string;
   content: string;
-  remainingTime: number;
+  remainingTime: number | null;
   inheritedTimerNotice$?: Observable<string | null>;
   confirmbuttonlabel: string;
   showcancel: boolean;
@@ -28,7 +28,8 @@ export class TimeRestrictionDialogComponent implements OnInit {
   private readonly dialogRef = inject(MatDialogRef<TimeRestrictionDialogComponent>);
   readonly dialogData=inject<TimeRestrictionDialogData>(MAT_DIALOG_DATA);
   showcancel: boolean = true;
-  setTime = new FormControl(this.dialogData.remainingTime, [Validators.max(this.dialogData.remainingTime)]);
+  setTime = new FormControl(this.dialogData.remainingTime,
+    this.dialogData.remainingTime === null ? [] : [Validators.max(this.dialogData.remainingTime)]);
 
 
 
@@ -60,6 +61,7 @@ export class TimeRestrictionDialogComponent implements OnInit {
   }
 
   returnValue(): boolean | number {
+    if (this.dialogData.remainingTime === null) return true;
     if (this.setTime.valid) {
       return this.setTime.value!;
     }

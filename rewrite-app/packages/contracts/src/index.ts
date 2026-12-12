@@ -1,3 +1,4 @@
+export type * from './original-workspace-dependency-choice.js';
 export type {OriginalGroupResult} from './original-group-results.js';
 export {originalSessionPaths} from './original-session.js';
 export type {OriginalAccessSet, OriginalTestAccess, OriginalWorkChallenge, OriginalWorkSolution} from './original-session.js';
@@ -576,7 +577,11 @@ export type ImportSystemCheckReportRequest = {
   report: unknown;
 };
 
+export const delegatedAdminWorkspaceView = "original-delegated-administration";
+export type DelegatedAdminReadScope = { tenantKey: string; workspaceKey: string };
+
 export type AdminUserListQuery = {
+  delegatedWorkspace?: DelegatedAdminReadScope;
   username?: string;
   status?: AdminUserStatus;
   accessStatus?: AdminUserAccessStatus;
@@ -590,12 +595,14 @@ export type AdminUserListQuery = {
 export type AdminUserAccessStatus = "available" | "scheduled" | "expired";
 
 export type AdminSessionListQuery = {
+  delegatedWorkspace?: DelegatedAdminReadScope;
   adminUserId?: string;
   status?: AdminSessionStatus;
   limit?: number;
 };
 
 export type AdminAuditEventListQuery = {
+  delegatedWorkspace?: DelegatedAdminReadScope;
   eventType?: AdminAuditEventType;
   actorAdminUserId?: string;
   subjectAdminUserId?: string;
@@ -975,7 +982,10 @@ export type UpdateApplicationSettingsRequest = {
 };
 
 /** Source editors change only supplied fields; custom text keys merge atomically. */
-export type PatchOriginalApplicationSettingsRequest = Partial<UpdateApplicationSettingsRequest>;
+export type PatchOriginalApplicationSettingsRequest = Partial<UpdateApplicationSettingsRequest> & {
+  /** Full set of selected slots by stable asset ID. Send instead of assetAssignments. */
+  assetAssignmentIds?: ApplicationSettings["assetAssignments"];
+};
 
 export type UploadApplicationAssetRequest = {
   originalName: string;
@@ -1138,11 +1148,28 @@ export type OriginalOperatorWorkspaceChoice = {
   mode: string;
 };
 
+export type DelegatedAdminWorkspaceChoice = {
+  tenantId: string;
+  tenantKey: string;
+  workspaceId: string;
+  workspaceKey: string;
+  label: string;
+  roles: AdminRole[];
+};
+
+export type DelegatedAdminTenantChoice = {
+  tenantId: string;
+  tenantKey: string;
+  label: string;
+};
+
 export type GetAdminCurrentSessionResponse = {
   adminUser: PublicAdminUser;
   adminSession: PublicAdminSession;
   roleAssignments: PublicAdminRoleAssignment[];
   originalWorkspaceChoices?: OriginalOperatorWorkspaceChoice[];
+  delegatedWorkspaceChoices?: DelegatedAdminWorkspaceChoice[];
+  delegatedTenantChoices?: DelegatedAdminTenantChoice[];
 };
 
 export type AdminSignOutResponse = {
@@ -1227,6 +1254,11 @@ export type UpdateApplicationSettingsResponse = GetApplicationSettingsResponse;
 export type ListApplicationAssetsResponse = {
   items: ApplicationAssetSummary[];
 };
+
+export type GetOriginalApplicationAssetEditorResponse =
+  ListApplicationAssetsResponse & GetApplicationSettingsResponse & {
+    assetAssignmentIds: ApplicationSettings["assetAssignments"];
+  };
 
 export type UploadApplicationAssetResponse = {
   applicationAsset: ApplicationAssetSummary;
@@ -1454,6 +1486,8 @@ export type DeleteGroupResultsResponse = {
 export type DeleteGroupResultsBulkRequest = {
   groupKeys: string[];
   confirmation: string;
+  /** The native Results view binds this aggregate request to its persisted workspace. */
+  originalWorkspaceId?: string;
 };
 
 export type DeleteGroupResultsBulkResponse = {
@@ -1803,6 +1837,6 @@ export const resolveRoutePath = (
   return path;
 };
 
-export {isOriginalMonitorProfile, type OriginalMonitorProfile} from './original-monitor.js';
+export {isOriginalMonitorProfile, originalGotoKeepInheritedTimer, type OriginalMonitorProfile} from './original-monitor.js';
 
 export type {OriginalAdminTestSession} from './original-test-administration.js';

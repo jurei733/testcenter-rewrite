@@ -35,12 +35,13 @@
 <div class="sidebar-bottom">
   <ng-container *ngIf="tcs.testMode.canChangeStateOptions && (tcs.booklet?.states | keyvalue)?.length">
     <h3>Zustände</h3>
-    <div *ngFor="let state of (tcs.booklet?.states || {}) | keyvalue">
+    <div *ngFor="let state of (tcs.booklet?.states || {}) | keyvalue; first as firstState">
       <mat-form-field>
         <mat-label>{{state.value.label}}</mat-label>
         <mat-select
           [(value)]="state.value.override"
           (selectionChange)="tcs.onStateOptionChanged()"
+          [attr.cdkFocusInitial]="firstState && tcs.testMode.modeId === 'RUN-REVIEW' ? '' : null"
           [attr.data-cy]="'select-booklet-state:' + state.value.id"
         >
           <mat-option

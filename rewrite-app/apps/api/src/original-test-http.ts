@@ -95,11 +95,11 @@ export async function handleOriginalTestHttp(input:{request:IncomingMessage;path
   // Source RequireToken distinguishes a missing header (401) from a retired
   // or unknown supplied bearer (403). Keep the bearer redacted, as on Session.
   if(!(error instanceof FirstSliceError))throw error;
-  const expiredReadMessage = read && error.statusCode === 410 && error.errorCode === 'participant_access_expired'
+  const expiredMessage = (read || producer) && error.statusCode === 410 && error.errorCode === 'participant_access_expired'
     ? formatOriginalAccessWindowMessage(error.errorCode, error.details, input.timeZone)
     : undefined;
   if(error.errorCode==='original_session_invalid')sendNativeTestError(input,403,'Invalid token.');
-  else if(expiredReadMessage)sendNativeTestError(input,error.statusCode,expiredReadMessage);
+  else if(expiredMessage)sendNativeTestError(input,error.statusCode,expiredMessage);
   else if(nativeWriteErrors||error.errorCode==='original_test_locked')sendNativeTestError(input,error.statusCode,error.message);
   else input.raw(error.statusCode,encodeOriginalReportJson(error.message),'application/json');
  }

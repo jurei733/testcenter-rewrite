@@ -1,0 +1,90 @@
+<details class="batch-details" [attr.aria-busy]="busy()">
+  <summary>Stapelaktionen</summary>
+  <fieldset [disabled]="busy() || blocked() || credentialCount() > 0">
+    <legend>Konten auswählen</legend>
+    <span role="status">{{ targets().length }} von {{ limit }} Konten ausgewählt</span>
+    <ul class="batch-selection">
+      @for (user of users(); track user.adminUser.adminUserId) {
+        <li><label><input #checkbox type="checkbox" [checked]="isSelected(user)"
+          [disabled]="targets().length >= limit && !isSelected(user)"
+          (change)="select(user, checkbox.checked)"> {{ user.adminUser.username }}</label></li>
+      } @empty {
+        <li>Keine verwaltbaren Konten.</li>
+      }
+    </ul>
+    @if (targets().length) {
+      <form aria-label="Stapelaktion für ausgewählte Konten" (submit)="submit($event, group.value, access.value)">
+        <label for="delegatedBatchAction">Aktion</label>
+        <select #actionInput id="delegatedBatchAction" (change)="setAction($any(actionInput.value))">
+          @for (option of actions; track option) {
+            <option [value]="option" [selected]="action() === option">{{ actionTitle(option) }}</option>
+          }
+        </select>
+        @if (action() === 'role') {
+          <label for="delegatedBatchRole">Rolle für diese Konten</label>
+          <select #roleInput id="delegatedBatchRole" (change)="role.set($any(roleInput.value))">
+            @for (option of scope().workspace.roles; track option) {
+              <option [value]="option" [selected]="role() === option">{{ roleLabels()[option] }}</option>
+            }
+          </select>
+        }
+        <div class="batch-field" [hidden]="action() !== 'role' || role() !== 'group_monitor'">
+          <label for="delegatedBatchGroup">Gruppenkennung</label>
+          <input #group id="delegatedBatchGroup" [required]="action() === 'role' && role() === 'group_monitor'">
+        </div>
+        <div class="batch-field" [hidden]="action() !== 'role' || role() !== 'workspace_admin'">
+          <label for="delegatedBatchAccess">Zugriff</label>
+          <select #access id="delegatedBatchAccess">
+            <option value="read_only">Nur Lesen</option>
+            <option value="read_write">Lesen und Schreiben</option>
+          </select>
+        </div>
+        @if (action() === 'sessions') {
+          <button matButton="tonal" type="button" (click)="previewSessions()">Aktive Sitzungen anzeigen</button>
+        } @else {
+          <button matButton="tonal" type="submit">Vorschau öffnen</button>
+        }
+      </form>
+    }
+  </fieldset>
+
+  @if (sessionPreview()) {
+    <fieldset [disabled]="busy() || blocked() || credentialCount() > 0">
+      <legend>Aktive Sitzungen auswählen</legend>
+      <span role="status">{{ selectedSessions().length }} von {{ limit }} Sitzungen ausgewählt</span>
+      <ul class="batch-selection">
+        @for (item of visibleSessions(); track item.adminSession.adminSessionId) {
+          <li><label><input #sessionCheck type="checkbox"
+            [checked]="sessionSelection().has(item.adminSession.adminSessionId)"
+            [disabled]="selectedSessions().length >= limit && !sessionSelection().has(item.adminSession.adminSessionId)"
+            (change)="selectSession(item, sessionCheck.checked)">
+            <span class="batch-session">{{ item.adminUser.username }} ({{ sessionDate(item) }})
+              <code>{{ item.adminSession.adminSessionId }}</code>
+            </span></label></li>
+        } @empty {
+          <li>Keine aktiven Sitzungen gefunden.</li>
+        }
+      </ul>
+      <button matButton="tonal" type="button" [disabled]="!selectedSessions().length" (click)="revokeSessions()">Sitzungsvorschau öffnen</button>
+    </fieldset>
+  }
+
+  @if (summary()) { <p role="status">{{ summary() }}</p> }
+  @if (failures().length) {
+    <section aria-label="Ergebnisse mit Fehlern">
+      <ul>
+        @for (failure of failures(); track $index) {
+          <li>{{ failure.name }} ({{ failure.error }})
+            @if (!failure.retry) { <span>Bitte prüfen Sie das Ergebnis vor einer erneuten Auswahl.</span> }
+          </li>
+        }
+      </ul>
+    </section>
+  }
+  @if (credentialCount()) {
+    <p role="status">{{ credentialCount() === 1 ? '1 erzeugtes Kennwort steht einmalig zur Übergabe bereit.'
+      : credentialCount() + ' erzeugte Kennwörter stehen einmalig zur Übergabe bereit.' }}</p>
+    <button matButton="tonal" type="button" [disabled]="busy() || blocked()" (click)="downloadCredentials()">Kennwörter als CSV herunterladen</button>
+    <button matButton type="button" [disabled]="busy() || blocked()" (click)="discardCredentials()">Kennwortliste verwerfen</button>
+  }
+</details>

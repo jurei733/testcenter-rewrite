@@ -1,5 +1,5 @@
 import {CommonModule} from '@angular/common';
-import {ChangeDetectorRef,Component,EventEmitter,Input,Output,TemplateRef,ViewChild,inject,type OnChanges,type OnDestroy} from '@angular/core';
+import {ChangeDetectorRef,Component,EventEmitter,Input,Output,TemplateRef,ViewChild,inject,signal,type OnChanges,type OnDestroy} from '@angular/core';
 import {MatButton} from '@angular/material/button';
 import {MatCheckbox} from '@angular/material/checkbox';
 import {MatDialog,MatDialogActions,MatDialogClose,MatDialogContent,MatDialogTitle,type MatDialogRef} from '@angular/material/dialog';
@@ -14,7 +14,7 @@ import {OriginalWorkspaceFileIconComponent} from './original-workspace-file-icon
 import {OriginalWorkspaceFileNoticeComponent} from './original-workspace-file-notice.component';
 import {OriginalToastContainerComponent} from './original-toast-container.component';
 import {OriginalToastService} from './original-toast.service';
-import {OriginalWorkspaceResultsController,type OriginalResultsView,type OriginalResultRow,type OriginalTestRow} from './original-workspace-results-controller';
+import {OriginalWorkspaceResultsController,type AnswerRow,type OriginalResultsView,type OriginalResultRow,type OriginalTestRow} from './original-workspace-results-controller';
 import {createOriginalWorkspaceResultsTransport} from './original-workspace-results-http';
 import {RewriteAppUiStateService} from './rewrite-app-ui-state.service';
 import {downloadBlobFile} from './download-text-file';
@@ -41,8 +41,11 @@ export class OriginalWorkspaceResultsComponent implements OnChanges,OnDestroy {
  private readonly toasts=inject(OriginalToastService);
  private destroyed=false;
  private detailsDialog:MatDialogRef<unknown>|null=null;
+ private readonly answerDisplay=signal({query:'',limit:null as number|null});
  @ViewChild('resultDetails') private resultDetails?:TemplateRef<unknown>;
- private deletion:MatDialogRef<OriginalParticipantConfirmationDialogComponent>|null=null;
+ @ViewChild('mixedDeletionDialog') private mixedDeletionDialog?:TemplateRef<unknown>;
+ private deletion:MatDialogRef<unknown, boolean|string>|null=null;
+ typedMixedWorkspaceKey='';
  hasLongGroupLabel=false;
  readonly resultDataSource=new MatTableDataSource<OriginalResultRow>([]);
  readonly displayedColumns=['selectCheckbox','groupName','bookletsStarted','numUnitsMin','numUnitsMax','numUnitsAvg','lastChange'];
@@ -69,6 +72,7 @@ export class OriginalWorkspaceResultsComponent implements OnChanges,OnDestroy {
  }
  openGroupDetails(row:OriginalResultRow,trigger:HTMLButtonElement):void{
   if(this.detailsDialog||!this.resultDetails)return;
+  this.answerDisplay.set({query:'',limit:null});
   void this.controller.openDetails(row);
   const details=this.controller.details;
   if(details?.group!==row)return;
@@ -83,6 +87,20 @@ export class OriginalWorkspaceResultsComponent implements OnChanges,OnDestroy {
    this.controller.closeDetails();
    if(trigger.isConnected)trigger.focus();
   });
+ }
+ applyAnswerDisplay(event:SubmitEvent,filter:HTMLInputElement,limit:HTMLInputElement):void{
+  event.preventDefault();
+  if(!limit.validity.valid)return;
+  this.answerDisplay.set({
+   query:filter.value.trim().toLowerCase(),
+   limit:limit.value===''?null:limit.valueAsNumber
+  });
+ }
+ visibleAnswers(items:readonly AnswerRow[]):readonly AnswerRow[]{
+  const {query,limit}=this.answerDisplay();
+  const matches=query?items.filter(({loginKey,bookletKey,unitKey})=>
+   [loginKey,bookletKey,unitKey].some(value=>value.toLowerCase().includes(query))):items;
+  return limit===null?matches:matches.slice(0,limit);
  }
  setTableSorting(sort:Sort):void{
   this.controller.setTestSort(sort.active,sort.direction);
@@ -120,12 +138,22 @@ export class OriginalWorkspaceResultsComponent implements OnChanges,OnDestroy {
   const message=groups?'Es werden alle Antwort- und Logdaten in der Datenbank für diese '+
    (plural?`${captured.count} Gruppen `:`Gruppe "${captured.groups[0]}" `)+'gelöscht. Fortsetzen?':
    `Sie haben ${plural?captured.count:'eine'} Test-Session${plural?'s':''} ausgewählt. Soll${plural?'en':''} diese gelöscht werden?`;
-  this.deletion=this.dialogs.open(OriginalParticipantConfirmationDialogComponent,{panelClass:'original-participant-confirmation-dialog',autoFocus:'dialog',
-   data:{title:groups?'Löschen von Gruppendaten':'Löschen von Test-Sessions',message,confirmLabel:groups?'Gruppendaten löschen':'Löschen',
-    cancelLabel:'Abbrechen',safeMode:false}});
+  const mixed=captured.workspaceKey!==undefined;
+  if(mixed){
+   if(!this.mixedDeletionDialog)return;
+   this.typedMixedWorkspaceKey='';
+   this.deletion=this.dialogs.open(this.mixedDeletionDialog,{panelClass:'original-participant-confirmation-dialog',
+    autoFocus:'#mixed-results-workspace-key',ariaLabelledBy:'mixed-results-deletion-title',
+    data:{workspaceKey:captured.workspaceKey,selection:plural?`${captured.count} ausgewählte Gruppen`:`Gruppe „${captured.groups[0]}“`}});
+  }else{
+   this.deletion=this.dialogs.open(OriginalParticipantConfirmationDialogComponent,{panelClass:'original-participant-confirmation-dialog',autoFocus:'dialog',
+    data:{title:groups?'Löschen von Gruppendaten':'Löschen von Test-Sessions',message,confirmLabel:groups?'Gruppendaten löschen':'Löschen',
+     cancelLabel:'Abbrechen',safeMode:false}});
+  }
   this.deletion.afterClosed().subscribe(async accepted=>{
-   this.deletion=null;if(!accepted||this.destroyed||!captured.current())return;
-   const outcome=await captured.confirm();
+   this.deletion=null;
+   if(this.destroyed||!captured.current()||(mixed?accepted!==captured.workspaceKey:accepted!==true))return;
+   const outcome=await captured.confirm(typeof accepted==='string'?accepted:undefined);
    if(this.destroyed)return;
    const panelClass='original-workspace-report-snackbar';
    if(outcome==='deleted'&&this.controller.notice){

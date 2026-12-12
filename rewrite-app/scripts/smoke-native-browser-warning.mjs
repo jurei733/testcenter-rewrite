@@ -17,6 +17,7 @@ const scratch = await mkdtemp(join(tmpdir(), 'owned-native-browser-warning-'));
 const out = resolve(process.env.UI_SMOKE_ARTIFACT_DIR || scratch, 'native-browser-warning');
 const headful = ['1', 'true', 'yes', 'on'].includes((process.env.UI_SMOKE_HEADFUL ?? '').toLowerCase());
 const password = 'Owned native browser warning password';
+const warningAdmin = 'owned-warning-admin';
 const actors = {participant: 'owned-warning-participant', monitor: 'owned-warning-monitor'};
 const workspaceGroup = 'WARNING.GROUP';
 const checkId = 'WARNING.CHECK';
@@ -42,6 +43,7 @@ async function seed(database) {
   const {repository} = storage;
   const validator = await prepareOriginalXmlSchemaValidator(schemaCache, false);
   const services = createFirstSliceServices({repository, originalXmlSchemaValidator: validator, xmlSchemaProfile: 'original-19'});
+  await services.adminAuth.bootstrapAdminUser({username: warningAdmin, password});
   const tenant = await services.platform.createTenant({tenantKey: 'owned-browser-warning', displayName: 'Owned browser warning'});
   const workspace = await services.platform.createWorkspace({tenantKey: tenant.tenantKey, workspaceKey: 'owned', displayName: 'Owned warning'});
   const scope = {tenantKey: tenant.tenantKey, workspaceKey: workspace.workspaceKey};
@@ -146,6 +148,40 @@ async function probe({name, userAgent, warning, routes, nonblocking = false}) {
   mark(name);
 }
 
+async function proveApplicationWarning() {
+  const credentials = await fetch(base + '/api/v1/admin/auth/sign-in', {method: 'POST',
+    headers: {'content-type': 'application/json'}, body: JSON.stringify({username: warningAdmin, password})});
+  assert.equal(credentials.status, 200);
+  const {sessionToken} = await credentials.json();
+  const text = 'Wartung am Testcenter. <strong>Bitte später erneut anmelden.</strong>';
+  const saved = await fetch(base + '/api/v1/admin/original-interface/application-settings', {method: 'PATCH',
+    headers: {'content-type': 'application/json', authorization: 'Bearer ' + sessionToken},
+    body: JSON.stringify({globalWarningText: text, globalWarningExpiresAt: null})});
+  assert.equal(saved.status, 200);
+  await saved.arrayBuffer();
+
+  const context = await browser.newContext({locale: 'de-DE', viewport: {width: 390, height: 850}, userAgent: chromeUserAgent('152.0.9000.12')});
+  try {
+    const page = await context.newPage();
+    for (const entry of entries) {
+      const browserWarning = await showEntry(page, entry);
+      await proveWarning(browserWarning, outdatedChrome('152.0.9000'));
+      const notice = page.locator(entry.host + ' .login-section mat-card[role="alert"]');
+      await notice.waitFor();
+      assert.equal(await notice.locator('mat-card-content').innerText(), text);
+      assert.equal(await notice.locator('strong').count(), 0);
+      assert.equal(await notice.getByRole('button').count(), 0);
+      assert.equal(await notice.evaluate(card => card.getBoundingClientRect().top >=
+        card.closest('.login-section').querySelector('form').getBoundingClientRect().bottom), true);
+      assert.equal(await page.getByText(text, {exact: true}).count(), 1);
+    }
+    await page.goto(base + '/app/privacy');
+    await page.locator('app-native-public-info-page').waitFor();
+    assert.equal(await page.getByText(text, {exact: true}).count(), 0);
+  } finally { await context.close(); }
+  mark('application-warning-uses-the-login-card-and-stays-plain-text');
+}
+
 await mkdir(out, {recursive: true});
 console.log(`owned_artifacts=${out}`);
 try {
@@ -178,6 +214,7 @@ try {
   await probe({name: 'chrome-at-inclusive-original-minimum', userAgent: chromeUserAgent('153.0.1.1'), warning: null});
   await probe({name: 'historical-warning-is-local-and-does-not-block-real-sign-ins', userAgent: chromeUserAgent('90.0.4430.93'),
     warning: outdatedChrome('90.0.4430'), routes: true, nonblocking: true});
+  await proveApplicationWarning();
   assert.deepEqual(errors, []);
   await writeFile(join(out, 'result.json'), JSON.stringify({verified: true, browser: browser.version(), headful, markers, observations}, null, 2));
 } catch (error) {

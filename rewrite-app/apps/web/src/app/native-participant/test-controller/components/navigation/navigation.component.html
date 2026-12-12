@@ -1,7 +1,8 @@
 @if (!navContext.readonly) {
   <button matIconButton class="nav-button previous-button"
      matTooltip="Zurück"
-     [disabled]="!navContext.isBackwardAllowed"
+     matTooltipClass="original-navigation-tooltip"
+     [disabled]="disabled || !navContext.isBackwardAllowed"
      [attr.data-cy]="dataCy + '-backward'"
      (click)="back.emit()">
     <mat-icon svgIcon="keyboard_arrow_left"></mat-icon>
@@ -27,7 +28,8 @@
 @if (!navContext.readonly) {
   <button matIconButton class="nav-button next-button"
      matTooltip="Weiter"
-     [disabled]="!navContext.isForwardAllowed"
+     matTooltipClass="original-navigation-tooltip"
+     [disabled]="disabled || !navContext.isForwardAllowed"
      [attr.data-cy]="dataCy + '-forward'"
      (click)="forward.emit()">
     <mat-icon svgIcon="keyboard_arrow_right"></mat-icon>

@@ -50,7 +50,7 @@ import {
   projectOriginalPersonSessions,
   createContentReleaseActivationRevision,
   prepareContentReleaseActivation,
-  prepareWorkspaceFilePublication,
+  type WorkspaceFilePublicationInput, prepareWorkspaceFilePublication,
   prepareApplicationAssetDeletion,
   validateApplicationAssetReferences,
   createWorkspaceSourcePackageReferenceRevision,
@@ -64,7 +64,7 @@ import {
   prepareParticipantRunCommandApplication,
   matchesParticipantRunCommandScope,
   type ParticipantPresence,
-  prepareSourcePackageImportMutation,
+  isOriginalDependencyChoiceRelease, prepareSourcePackageImportMutation, reclaimOriginalFileImportReservations,
   sourcePackageImportActivityIds,
   type FirstSliceRepository,
   type ParticipantAccessCredential
@@ -333,6 +333,27 @@ export const createInMemoryFirstSliceRepository = (): FirstSliceRepository => {
     return{testRun:prepared.testRun,created:prepared.created,originalTestNumber:numbered.record.testNumber};
   }
 
+  const applyWorkspacePublication = (state:InMemoryFirstSliceState,input:WorkspaceFilePublicationInput,root?:SourcePackage):boolean => {
+    const source=input.sourcePackage,job=input.importJob,release=input.contentRelease;
+    const scoped=(value:{tenantId:string;workspaceId:string})=>value.tenantId===source.tenantId && value.workspaceId===source.workspaceId;
+    const superseded=prepareWorkspaceFilePublication(input,{
+      workspaceExists:Array.from(state.workspacesByScope.values()).some(scoped),
+      identitiesAvailable:!state.sourcePackages.has(source.sourcePackageId) && !state.importJobs.has(job.importJobId) &&
+        (!release || !state.contentReleases.has(release.contentReleaseId)) &&
+        input.activityEvents.every(event=>!state.workspaceActivityEvents.has(event.activityEventId)),
+      sourcePackages:[...state.sourcePackages.values()].filter(scoped).map(file=>file.sourcePackageId===root?.sourcePackageId?root:file),
+      activityEvents:Array.from(state.workspaceActivityEvents.values()).filter(scoped),
+      contentReleases:Array.from(state.contentReleases.values()).filter(scoped)
+    });
+    if(!superseded)return false;
+    state.sourcePackages.set(source.sourcePackageId,structuredClone(source));
+    state.importJobs.set(job.importJobId,structuredClone(job));
+    for(const value of superseded)state.contentReleases.set(value.contentReleaseId,structuredClone(value));
+    if(release)state.contentReleases.set(release.contentReleaseId,structuredClone(release));
+    for(const event of input.activityEvents)state.workspaceActivityEvents.set(event.activityEventId,structuredClone(event));
+    return true;
+  };
+
   return {
     async getApplicationSettings() {
       return state.applicationSettings;
@@ -535,8 +556,15 @@ export const createInMemoryFirstSliceRepository = (): FirstSliceRepository => {
     async getAdminSessionByToken(token) {
       return state.adminSessionsByToken.get(token) ?? null;
     },
-    async saveAdminSession(adminSession) {
+    async saveAdminSession(adminSession, earlierLoginAttempt) {
       state.adminSessionsByToken.set(adminSession.token, adminSession);
+      if (earlierLoginAttempt) {
+        const current = state.adminLoginAttempts.get(earlierLoginAttempt.username);
+        if (current && current.failedAttempts === earlierLoginAttempt.failedAttempts &&
+            current.expiresAt === earlierLoginAttempt.expiresAt && current.updatedAt === earlierLoginAttempt.updatedAt) {
+          state.adminLoginAttempts.delete(earlierLoginAttempt.username);
+        }
+      }
     },
     async getTenantByKey(tenantKey) {
       return state.tenants.get(tenantKey) ?? null;
@@ -595,7 +623,9 @@ export const createInMemoryFirstSliceRepository = (): FirstSliceRepository => {
       }
       return existing;
     },
-    async saveWorkspaceActivityEvent(activityEvent) {
+    async saveWorkspaceActivityEvent(activityEvent, authority) {
+      guardOriginalWorkspaceWriteCollections(state, state.adminSessionsByToken, {...activityEvent,authority});
+
       guardResultArtifactCollections(state, activityResultParent(activityEvent));
       state.workspaceActivityEvents.set(
         activityEvent.activityEventId,
@@ -633,10 +663,17 @@ export const createInMemoryFirstSliceRepository = (): FirstSliceRepository => {
       state.sourcePackages.set(sourcePackage.sourcePackageId, sourcePackage);
       refreshOriginalWorkspaceContentCollection(state,sourcePackage,projectOriginalWorkspaceFile);
     },
-    async mutateSourcePackageImport(mutation) {
+    async mutateSourcePackageImport(mutation, authority) {
       const { source, job } = mutation.attempt;
+      guardOriginalWorkspaceWriteCollections(state, state.adminSessionsByToken, {...source,authority});
       const scoped = (value: { tenantId: string; workspaceId: string }) =>
         value.tenantId === source.tenantId && value.workspaceId === source.workspaceId;
+      const choice = mutation.kind === "complete" ? mutation.originalDependencyChoice : undefined;
+      if (choice) {
+        guardOriginalWorkspaceWriteCollections(state,state.adminSessionsByToken,{...source,authority:choice.authority});
+        if (!choice.initialPublication && ![...state.contentReleases.values()].some(release =>
+          scoped(release) && isOriginalDependencyChoiceRelease(release,choice))) return false;
+      }
       const current = state.sourcePackages.get(source.sourcePackageId) ?? null;
       if (!current || !scoped(current) || !Array.from(state.workspacesByScope.values()).some(scoped)) {
         return false;
@@ -674,6 +711,7 @@ export const createInMemoryFirstSliceRepository = (): FirstSliceRepository => {
           activityEvents.some(event => state.workspaceActivityEvents.get(event.activityEventId))) {
         return false;
       }
+      if (choice?.initialPublication && !applyWorkspacePublication(state,choice.initialPublication,updatedSource)) return false;
       removeReservations();
       state.sourcePackages.set(source.sourcePackageId, updatedSource);
       if (dependencySnapshot) {
@@ -689,38 +727,26 @@ export const createInMemoryFirstSliceRepository = (): FirstSliceRepository => {
       refreshOriginalWorkspaceContentCollection(state, updatedSource, projectOriginalWorkspaceFile);
       return true;
     },
-    reserveSourcePackageAssembly: input => reserveSourcePackageWithActivity(input, 'source_package_assembled'),
-    async publishWorkspaceFiles(input) {
-      input=structuredClone(input);
-      const source=input.sourcePackage,job=input.importJob,release=input.contentRelease;
-      const scoped=(value:{tenantId:string;workspaceId:string})=>value.tenantId===source.tenantId && value.workspaceId===source.workspaceId;
-      const superseded=prepareWorkspaceFilePublication(input,{
-        workspaceExists:Array.from(state.workspacesByScope.values()).some(scoped),
-        identitiesAvailable:!state.sourcePackages.has(source.sourcePackageId) && !state.importJobs.has(job.importJobId) &&
-          (!release || !state.contentReleases.has(release.contentReleaseId)) &&
-          input.activityEvents.every(event=>!state.workspaceActivityEvents.has(event.activityEventId)),
-        sourcePackages:Array.from(state.sourcePackages.values()).filter(scoped),
-        activityEvents:Array.from(state.workspaceActivityEvents.values()).filter(scoped),
-        contentReleases:Array.from(state.contentReleases.values()).filter(scoped)
-      });
-      if(!superseded)return false;
-      state.sourcePackages.set(source.sourcePackageId,structuredClone(source));
-      state.importJobs.set(job.importJobId,structuredClone(job));
-      for(const value of superseded)state.contentReleases.set(value.contentReleaseId,structuredClone(value));
-      if(release)state.contentReleases.set(release.contentReleaseId,structuredClone(release));
-      for(const event of input.activityEvents)state.workspaceActivityEvents.set(event.activityEventId,structuredClone(event));
-      return true;
+    reserveSourcePackageAssembly: input => reserveSourcePackageWithActivity(input, 'source_package_assembled',input.authority),
+    async publishWorkspaceFiles(input, authority) {
+      guardOriginalWorkspaceWriteCollections(state, state.adminSessionsByToken, {...input.sourcePackage,authority});
+      return applyWorkspacePublication(state,structuredClone(input));
     },
     async acquireOriginalWorkspaceFileMutation({authority,id}) {
       const key=authority.workspaceId;
       guardOriginalWorkspaceWriteCollections(state,state.adminSessionsByToken,{...authority,authority});
       const at=Date.parse(authority.now());
-      if(originalWorkspaceFileMutationActive(state.originalWorkspaceFileMutations.get(key),at))return false;
+      const previous=state.originalWorkspaceFileMutations.get(key);
+      if(originalWorkspaceFileMutationActive(previous,at))return false;
+      if(previous)for(const job of reclaimOriginalFileImportReservations(Array.from(state.importJobs.values()),authority,previous,at)){
+        state.importJobs.set(job.importJobId,job);
+      }
       state.originalWorkspaceFileMutations.set(key,{id,expiresAt:at+originalWorkspaceFileMutationLifetimeMs});
       return true;
     },
-    async releaseOriginalWorkspaceFileMutation({workspaceId,id}) {
-      if(state.originalWorkspaceFileMutations.get(workspaceId)?.id===id)state.originalWorkspaceFileMutations.delete(workspaceId);
+    async releaseOriginalWorkspaceFileMutation({workspaceId,id,now=()=>new Date().toISOString()}) {
+      const current=state.originalWorkspaceFileMutations.get(workspaceId);
+      if(current?.id===id && originalWorkspaceFileMutationActive(current,Date.parse(now())))state.originalWorkspaceFileMutations.delete(workspaceId);
     },
     reserveWorkspaceFileUpload: input => reserveSourcePackageWithActivity({assembledSourcePackage:input.sourcePackage,
       assemblyActivityEvent:input.createdActivityEvent,
@@ -888,8 +914,9 @@ export const createInMemoryFirstSliceRepository = (): FirstSliceRepository => {
           participantSessions:Array.from(state.participantSessions.values()).filter(scoped),
           testRuns:Array.from(state.testRuns.values()).filter(scoped)});
     },
-    async commitContentReleaseActivation(input) {
+    async commitContentReleaseActivation(input, authority) {
 
+        guardOriginalWorkspaceWriteCollections(state, state.adminSessionsByToken, {...input,authority});
         const scoped=(value:{tenantId:string;workspaceId:string})=>value.tenantId===input.tenantId && value.workspaceId===input.workspaceId;
         const prepared=prepareContentReleaseActivation(input,{
           workspaceExists:Array.from(state.workspacesByScope.values()).some(scoped),
@@ -1005,7 +1032,8 @@ export const createInMemoryFirstSliceRepository = (): FirstSliceRepository => {
     async resolveOriginalParticipantSession(candidate,validate) {
       return resolveOriginalParticipantSession(state, candidate, validate);
     },
-    async updateParticipantSessionValidity(input) {
+    async updateParticipantSessionValidity(input, authority) {
+      guardOriginalWorkspaceWriteCollections(state, state.adminSessionsByToken, {...input,authority});
       const person = state.participantSessions.get(input.participantSessionId);
       if (person && person.tenantId === input.tenantId && person.workspaceId === input.workspaceId) state.participantSessions.set(input.participantSessionId, {...person, validUntil: input.validUntil});
     },
@@ -1041,9 +1069,11 @@ export const createInMemoryFirstSliceRepository = (): FirstSliceRepository => {
       candidates,
       nativeLogins = [],
       expectedPhysicalRosterRevision,
-      preserveExistingNativeLogins
+      preserveExistingNativeLogins,
+      authority
     ) {
       const privateLogins = prepareOriginalOperationalLogins(candidates, nativeLogins);
+      guardOriginalWorkspaceWriteCollections(state, state.adminSessionsByToken, {tenantId,workspaceId,authority});
       if (expectedPhysicalRosterRevision !== undefined) {
         const scoped = (row: {tenantId: string; workspaceId: string}) =>
           row.tenantId === tenantId && row.workspaceId === workspaceId;
@@ -1080,7 +1110,8 @@ export const createInMemoryFirstSliceRepository = (): FirstSliceRepository => {
         ) ?? null
       );
     },
-    async saveParticipantRosterEntry(participantRosterEntry, passwordHash) {
+    async saveParticipantRosterEntry(participantRosterEntry, passwordHash, authority) {
+      guardOriginalWorkspaceWriteCollections(state, state.adminSessionsByToken, {...participantRosterEntry,authority});
       validateApplicationAssetReferences(participantRosterEntry.assetAssignments,Array.from(state.applicationAssets.values()),participantRosterEntry.originalAssetAssignmentLayers);
       const previous = state.participantRosterEntries.get(participantRosterEntry.participantRosterEntryId);
       participantRosterEntry = retainOriginalStudyMonitorMembership(participantRosterEntry, previous,
@@ -1170,6 +1201,7 @@ export const createInMemoryFirstSliceRepository = (): FirstSliceRepository => {
     async deleteGroupResultsAggregate(input) {
       if (![...state.workspacesByScope.values()].some(workspace => workspace.tenantId === input.tenantId &&
         workspace.workspaceId === input.workspaceId)) return null;
+      guardOriginalWorkspaceWriteCollections(state,state.adminSessionsByToken,input);
       return deleteGroupResultsFromCollections(state, input);
     },
     async deleteOriginalGroupResults(raw) {

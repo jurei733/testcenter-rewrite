@@ -1,6 +1,8 @@
+import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
+import type { WorkspaceFilePublicationInput } from "./workspace-file-publication.js";
 import type { ContentRelease, ImportJob, SourcePackage, WorkspaceActivityEvent } from "@testcenter-rewrite-app/domain";
-import { originalWorkspaceFileMutationLifetimeMs } from "./original-workspace-write.js";
+import { originalWorkspaceFileMutationLifetimeMs, type OriginalWorkspaceFileMutation, type OriginalWorkspaceWriteAuthority } from "./original-workspace-write.js";
 
 // Persisted reservations from retry-only runtimes use this diagnostic code.
 export const sourcePackageImportReservationCode = "source_package_retry_in_progress";
@@ -15,6 +17,12 @@ export const sourcePackageImportActivityIds = (sourcePackageId: string, events: 
     : (event.eventType === "import_job_completed" || event.eventType === "import_job_failed") &&
       (event.details.sourcePackageId === sourcePackageId || event.details.rootSourcePackageId === sourcePackageId))
     .map(event => event.activityEventId).sort();
+
+export const isOriginalDependencyChoiceRelease = (release: ContentRelease,
+  expected: {activeContentReleaseId: string; activeContentReleaseActivatedAt: string | null}) =>
+  release.contentReleaseId === expected.activeContentReleaseId &&
+  release.activatedAt === expected.activeContentReleaseActivatedAt && release.status === "active" &&
+  release.runtimeSnapshot.workspaceFilePublication !== undefined;
 
 export type SourcePackageImportAttempt = {
   mode: "import" | "retry";
@@ -39,12 +47,44 @@ export type SourcePackageImportMutation = {
       importJob: ImportJob;
       contentRelease: ContentRelease | null;
       activityEvents: WorkspaceActivityEvent[];
+      originalDependencyChoice?: {
+        authority: OriginalWorkspaceWriteAuthority;
+        failedImportJobId: string;
+        activeContentReleaseId: string;
+        activeContentReleaseActivatedAt: string | null;
+        initialPublication?: WorkspaceFilePublicationInput & {contentRelease: ContentRelease};
+      };
     }
 );
 
 const isImportReservation = (job: ImportJob) =>
   job.status === "running" && job.diagnostics.some(diagnostic =>
     diagnostic.code === sourcePackageImportReservationCode);
+
+export function originalImportReservationDetails(fileMutationId: string | undefined) {
+  return fileMutationId ? {
+    nativeFileMutationLeaseDigest: createHash("sha256").update(fileMutationId).digest("hex")
+  } : undefined;
+}
+
+/** Must run in the same authorized write as acquiring the successor lease. */
+export function reclaimOriginalFileImportReservations(
+  jobs: ImportJob[],
+  scope: { tenantId: string; workspaceId: string },
+  expiredLease: OriginalWorkspaceFileMutation,
+  at: number
+): ImportJob[] {
+  if (!expiredLease.id || !Number.isFinite(expiredLease.expiresAt) || expiredLease.expiresAt > at) return [];
+  const digest = originalImportReservationDetails(expiredLease.id)?.nativeFileMutationLeaseDigest;
+  return jobs.filter(job => job.tenantId === scope.tenantId && job.workspaceId === scope.workspaceId &&
+    isImportReservation(job) && job.finishedAt === null && Date.parse(job.createdAt) <= expiredLease.expiresAt &&
+    job.diagnostics.some(diagnostic => diagnostic.code === sourcePackageImportReservationCode &&
+      diagnostic.details?.nativeFileMutationLeaseDigest === digest))
+    .map(job => ({ ...job, status: "failed", finishedAt: new Date(at).toISOString(), diagnostics: [{
+      severity: "error", code: "original_workspace_file_import_interrupted",
+      message: "The workspace file import ended before it could complete."
+    }] }));
+}
 
 /** Run against the current scoped rows in the same mutation that writes the result.
  * An expired roster reservation can be reclaimed. Only its original owner may
@@ -61,6 +101,7 @@ export const prepareSourcePackageImportMutation = (
   const scoped = (value: { tenantId: string; workspaceId: string }) =>
     value.tenantId === source.tenantId && value.workspaceId === source.workspaceId;
   const currentAttempt = jobs.find(candidate => candidate.importJobId === job.importJobId);
+  const dependencyChoice = mutation.kind === "complete" ? mutation.originalDependencyChoice : undefined;
   if (mutation.kind === "cancel") {
     return currentAttempt && isImportReservation(currentAttempt)
       ? { removeReservationIds: [job.importJobId] } : null;
@@ -96,7 +137,31 @@ export const prepareSourcePackageImportMutation = (
   const newDependency = dependencySnapshot && !reservedDependencySource;
   const assembled = activityEvents.find(event => event.eventType === "source_package_assembled");
   const importStatus = importJob.status === "completed" ? "accepted" : "rejected";
-  const rootUnchanged = dependencySnapshot && !isRetry;
+  const rootUnchanged = dependencySnapshot && !isRetry && !dependencyChoice;
+  if (dependencyChoice) {
+    const failed = jobs.find(candidate => candidate.importJobId === dependencyChoice.failedImportJobId);
+    const publication = dependencyChoice.initialPublication;
+    if (publication && (!scoped(publication.sourcePackage) ||
+        publication.expectedActiveContentReleaseId !== null ||
+        publication.contentRelease.contentReleaseId !== dependencyChoice.activeContentReleaseId ||
+        publication.contentRelease.activatedAt !== dependencyChoice.activeContentReleaseActivatedAt ||
+        publication.sourcePackage.sourcePackageId === dependencySnapshot?.sourcePackageId ||
+        publication.sourcePackage.sourcePackageId === updatedSource.sourcePackageId ||
+        publication.importJob.importJobId === importJob.importJobId ||
+        publication.activityEvents.some(event => activityEvents.some(other => other.activityEventId === event.activityEventId)))) {
+      return null;
+    }
+    if (isRetry || source.status !== "rejected" || mutation.requiresReservation ||
+        !dependencyChoice.authority.fileMutationId || !scoped(dependencyChoice.authority) ||
+        !failed || failed.status !== "failed" ||
+        !failed.diagnostics.some(diagnostic => diagnostic.code === "source_document_workspace_dependency_ambiguous" &&
+          diagnostic.details?.rootSourcePackageId === source.sourcePackageId) ||
+        !newDependency || !mutation.expectedDependencyRevision || contentRelease ||
+        importJob.status !== "completed" || assembled?.details.assemblyMode !== "workspace_dependencies" ||
+        imported?.details.previousImportJobId !== failed.importJobId ||
+        imported?.details.originalContentReleaseId !== dependencyChoice.activeContentReleaseId ||
+        !isDeepStrictEqual(updatedSource, {...source, status: "accepted"})) return null;
+  }
   if (!scoped(updatedSource) || !scoped(importJob) ||
       updatedSource.sourcePackageId !== source.sourcePackageId ||
       updatedSource.uploadedAt !== source.uploadedAt ||

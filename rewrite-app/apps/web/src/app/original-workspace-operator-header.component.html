@@ -1,6 +1,6 @@
-<mat-toolbar data-cy="header" [id]="headerId()">
+<mat-toolbar #toolbar data-cy="header" [id]="headerId()">
   <div class="side">
-    <button matIconButton class="account-button" aria-label="Nutzerinformationen"
+    <button #accountButton matIconButton class="account-button" aria-label="Nutzerinformationen"
       data-cy="account-button" [matMenuTriggerFor]="accountMenu" #account="matMenuTrigger"
       (menuOpened)="updateAccountMenuTrigger()" (menuClosed)="updateAccountMenuTrigger()">
       <mat-icon originalWorkspaceFileIcon name="person" />
@@ -22,7 +22,7 @@
     </mat-menu>
   </div>
   <div class="center"><h1>{{title()}}</h1></div>
-  <div class="side logo"><a routerLink="/operator-start" [queryParams]="{ui:'original'}" aria-label="Gehe zur Startseite">
+  <div class="side logo"><a #logoLink routerLink="/operator-start" [queryParams]="{ui:'original'}" aria-label="Gehe zur Startseite">
     <img id="applicationLogo" data-cy="logo" alt="Logo der Anwendung"
       matTooltip="Zur Startseite" [src]="settings.assetUrl('logo',settings.settings().mainLogo)" />
   </a></div>

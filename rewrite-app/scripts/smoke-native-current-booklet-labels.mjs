@@ -5,7 +5,6 @@ import {currentSourceBookletLabelCases as cases, loadCurrentOriginalBookletConfi
   from './current-original-booklet-config-smoke.mjs';
 import {launchOwnedNativeParticipant, nativeBrowserReply, withOwnedNativeParticipantBrowser}
   from './native-participant-browser-fixture.mjs';
-import {raceWithSmokeDeadline} from './smoke-deadline.mjs';
 
 const original = 'eedae41840cbe90e5547c0211da818bdf620f5aa';
 const tenantKey = 'owned-current-labels';
@@ -70,25 +69,24 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-current-booklet-label
       const errors = [];
       page.setDefaultTimeout(20_000);
       page.on('pageerror', error => errors.push(String(error)));
-      await page.addInitScript(() => {
-        if (window === window.top) return;
-        window.ownedPlayerStarted = new Promise(resolve =>
-          document.addEventListener('vopStartCommand', () => resolve(true), {once: true}));
-      });
       try {
         const actor = await launchOwnedNativeParticipant(page, base, loginFor(item.number), source.roster.password, bookletFor(item.number).toUpperCase());
         const test = '/test/' + actor.id;
         const urlFor = position => '/app/native-test/' + actor.id + '/u/' + position;
         const player = page.frameLocator('iframe.unitHost');
         const choice = player.locator('[data-cy="TestController-radio1-Aufg1"]');
-        const playerReady = async () => {
-          await choice.waitFor();
-          await raceWithSmokeDeadline(player.locator('html').evaluate(() => window.ownedPlayerStarted),
-            15_000, () => { throw Error('The Source Player did not receive its native start.'); });
+        const playerReady = async position => {
+          const currentFrame = `iframe.unitHost[title="Aufgabe${position}"]`;
+          // The pinned Player creates this control from the received Unit
+          // definition. The separate page label is projected from its page state.
+          const answer = page.frameLocator(currentFrame).locator('[data-cy="TestController-radio1-Aufg1"]');
+          await answer.waitFor();
+          assert.equal(await answer.isEnabled(), true);
+          await page.locator('[data-cy=page-navigation-label]').filter({hasText: 'Teilaufgabe 1/2'}).waitFor();
         };
         const readUnit = selected => read(test + '/unit/' + unit + '/alias/' + selected, actor.token);
         await page.waitForURL(url => url.pathname === urlFor(1));
-        await playerReady();
+        await playerReady(1);
         const first = await assertLabels(page, item, 1);
         await page.setViewportSize({width: 390, height: 900});
         assert.deepEqual(await assertLabels(page, item, 1), first);
@@ -114,13 +112,13 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-current-booklet-label
 
         await page.locator('[data-cy=unit-navigation-forward]').click();
         await page.waitForURL(url => url.pathname === urlFor(2));
-        await playerReady();
+        await playerReady(2);
         const second = await assertLabels(page, item, 2);
         await page.setViewportSize({width: 1280, height: 900});
         assert.deepEqual(await assertLabels(page, item, 2), second);
         await page.locator('[data-cy=unit-navigation-backward]').click();
         await page.waitForURL(url => url.pathname === urlFor(1));
-        await playerReady();
+        await playerReady(1);
         assert.deepEqual(await assertLabels(page, item, 1), first);
 
         if (verifyReload) {
@@ -142,7 +140,7 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-current-booklet-label
           assert.equal(await restored.request().headerValue('authtoken'), actor.token);
           await page.waitForFunction(previous => performance.timeOrigin !== previous, documentBefore);
           await page.waitForURL(url => url.pathname === urlFor(1));
-          await playerReady();
+          await playerReady(1);
           assert.deepEqual(await assertLabels(page, item, 1), first);
           assert.equal(await choice.isChecked(), true);
           const retained = await readUnit(unit);

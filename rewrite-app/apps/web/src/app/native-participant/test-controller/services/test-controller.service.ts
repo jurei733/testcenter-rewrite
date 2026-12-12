@@ -13,6 +13,7 @@ import {NATIVE_RUN_TEST_ID} from '../../native-tokens';
 import { PRIMARY_OUTLET, Router } from '@angular/router';
 import { NativeOwnedDialog as MatDialog } from '../../native-owned-overlays';
 import { CodingSchemeFactory } from '@iqb/responses';
+import { originalGotoKeepInheritedTimer } from '@testcenter-rewrite-app/contracts';
 import { TimerData } from '../classes/test-controller.classes';
 import {
   type Booklet,
@@ -316,18 +317,19 @@ export class TestControllerService {
     this.subscriptions.testStateBuffer = this.owned(() => this.testStateBuffer$
       .pipe(
         bufferWhen(closingSignal.factory),
-        map(TestStateUtil.sort),
+        map(buffer => ({patches:TestStateUtil.sort(buffer), periodicTimerCheckpoint:buffer.length > 0 &&
+          buffer.every(patch => patch.periodicTimerCheckpoint === true)})),
         withLatestFrom(closingSignal.closingId$)
       )
-      .subscribe(([buffer, closingId]) => {
+      .subscribe(([{patches, periodicTimerCheckpoint}, closingId]) => {
         this.reportBufferEvent({ type: 'testState', event: 'closed', id: closingId });
         if (!this.testMode.saveResponses) {
           this.reportBufferEvent({ type: 'testState', event: 'saved', id: closingId });
         } else {
           this.owned(() => forkJoin(
-            buffer
+            patches
               .filter(patch => !!patch.testId)
-              .map(patch => this.bs.patchTestState(patch))
+              .map(patch => this.bs.patchTestState(patch, periodicTimerCheckpoint))
           ).subscribe({
             complete: () => { this.reportBufferEvent({ type: 'testState', event: 'saved', id: closingId }); }
           }));
@@ -335,7 +337,7 @@ export class TestControllerService {
       }));
   }
 
-  addToTestStateBuffer(key: TestStateKey, content: string): void {
+  addToTestStateBuffer(key: TestStateKey, content: string, periodicTimerCheckpoint = false): void {
     if (this.testState[key] === content) return;
     const state=[{ key, content, timeStamp: Date.now() }];
     if(this.testMode.saveResponses)this.nativeHttp.captureTestState(state);
@@ -343,7 +345,8 @@ export class TestControllerService {
     this.testStateBuffer$.next(<TestStateUpdate>{
       testId: this.testId,
       unitAlias: '',
-      state
+      state,
+      periodicTimerCheckpoint: periodicTimerCheckpoint && key === 'TESTLETS_TIMELEFT'
     });
   }
 
@@ -803,12 +806,16 @@ export class TestControllerService {
       const targetUnit = this.units[parseInt(gotoTarget, 10)];
       if (!targetUnit) return this.setUnitNavigationRequest(gotoTarget, true);
       const targetTimerId = targetUnit.parent.timerId;
-      if (targetTimerId !== this.currentUnit?.parent.timerId) {
-        this.cancelTimer();
-        const timedTestlet = targetTimerId && this.testlets[targetTimerId];
-        if (timedTestlet) {
-          this.restoreTime(timedTestlet, parseInt(params[2]?.trim().split(' ').pop()??'', 10));
-        }
+      const changesTimer = targetTimerId !== this.currentUnit?.parent.timerId;
+      const minutes = parseFloat(params[2]?.trim().split(' ').pop() ?? '');
+      const keepInheritedTimer = params[3] === originalGotoKeepInheritedTimer;
+      const setsMinutes = Number.isFinite(minutes) && minutes > 0;
+      const timedTestlet = !keepInheritedTimer && (changesTimer || setsMinutes) &&
+        targetTimerId && this.testlets[targetTimerId];
+      const reopensCurrentTimer = !changesTimer && !!timedTestlet && this.timers[timedTestlet.id] <= 0;
+      if (changesTimer) this.cancelTimer();
+      if (timedTestlet && (changesTimer || reopensCurrentTimer)) {
+        this.restoreTime(timedTestlet, minutes);
       }
 
       const ownsGoto = () => this.nativeCurrent && this.timerRefreshId === entryId && this.state$.getValue() === 'RUNNING';
@@ -823,6 +830,7 @@ export class TestControllerService {
         commandId,
         unitSequenceId: targetUnit.sequenceId,
         ownsGoto,
+        refreshTimer: reopensCurrentTimer ? ownsGoto : undefined,
         canEnterGoto,
         acceptGoto: unit => {
           if (!canEnterGoto(unit) || this.currentUnit !== unit) return false;
@@ -1509,21 +1517,13 @@ export class TestControllerService {
   }
 
   private addSharedParameter(key: string, value: string): boolean {
-    let hasChanged = false;
     const existingParam = this.sharedParameters.find(p => p.key === key);
-
     if (existingParam) {
+      if (existingParam.value === value) return false;
       existingParam.value = value;
-      hasChanged = existingParam.value !== value;
     } else {
-      const newParameter: SharedParameter = {
-        key: key,
-        value: value
-      };
-      this.sharedParameters.push(newParameter);
-      hasChanged = true;
+      this.sharedParameters.push({key, value});
     }
-
-    return hasChanged;
+    return true;
   }
 }

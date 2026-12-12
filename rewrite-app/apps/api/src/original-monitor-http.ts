@@ -1,6 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import type {IncomingMessage} from 'node:http';
 import {FirstSliceError, encodeOriginalReportJson, decodeOriginalTestLogJson, type FirstSliceServices} from '@testcenter-rewrite-app/application';
+import {formatOriginalAccessWindowMessage} from './original-access-window-error.js';
 
 const profilePath = /^\/monitor\/profile\/([^/]+)$/;
 const bookletPath = /^\/booklet\/([^/]+)$/;
@@ -12,7 +13,7 @@ export function originalMonitorRouteLabel(method: string, pathname: string): str
   if(studyPath.test(pathname))return method+' /workspace/:workspaceId/studyresults';
   return pathname === '/monitor/test-sessions' ? method + ' /monitor/test-sessions' : groupPath.test(pathname) ? method + ' /monitor/group/:groupName/test-sessions' : profilePath.test(pathname) ? method + ' /monitor/profile/:profileId' : bookletPath.test(pathname) ? method + ' /booklet/:bookletName' : null;
 }
-export async function handleOriginalMonitorHttp(input: {request: IncomingMessage; pathname: string; searchParams: URLSearchParams; services: FirstSliceServices;
+export async function handleOriginalMonitorHttp(input: {request: IncomingMessage; requestId: string; pathname: string; searchParams: URLSearchParams; services: FirstSliceServices; timeZone: string;
   readBody: (allowEmpty?:boolean,decode?:(payload:Uint8Array)=>unknown)=>Promise<unknown>;
   subscribe?:(target:{channel:'test-sessions';groupKey?:string},credential:string)=>Promise<void>;
   header: (name: string, value: string) => void; raw: (status: number, text: string, contentType: string) => void}): Promise<boolean> {
@@ -47,10 +48,20 @@ export async function handleOriginalMonitorHttp(input: {request: IncomingMessage
     input.raw(200,snapshot,'application/json');
   } catch (error) {
     if (!(error instanceof FirstSliceError)) throw error;
-    if(study||mutation||profilePath.test(input.pathname)||bookletPath.test(input.pathname)){
+    const expiredMessage = groupPath.test(input.pathname) && error.statusCode === 410 && error.errorCode === 'participant_access_expired'
+      ? formatOriginalAccessWindowMessage(error.errorCode, error.details, input.timeZone)
+      : undefined;
+    if(expiredMessage||study||mutation||profilePath.test(input.pathname)||bookletPath.test(input.pathname)){
       input.header('Error-ID','error-'+randomUUID());input.header('Test-Mode','NO');
-      input.raw(error.statusCode,(error.statusCode>=500?'Internal error.':error.message).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\"/g,'&quot;').replace(/'/g,'&#039;'),'text/html;charset=UTF-8');
-    }else input.raw(error.statusCode, encodeOriginalReportJson(error.message), 'application/json');
+      input.raw(error.statusCode,(expiredMessage??(error.statusCode>=500?'Internal error.':error.message)).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\"/g,'&quot;').replace(/'/g,'&#039;'),'text/html;charset=UTF-8');
+    }else{
+      if(error.statusCode===410&&error.errorCode==='original_login_gone'&&
+        (input.pathname==='/monitor/test-sessions'||groupPath.test(input.pathname))){
+        input.header('Error-ID','error-'+input.requestId);
+        input.header('Test-Mode','NO');
+      }
+      input.raw(error.statusCode, encodeOriginalReportJson(error.message), 'application/json');
+    }
   }
   return true;
 }

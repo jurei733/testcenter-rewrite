@@ -135,7 +135,7 @@ import {NativeMonitorIconComponent} from './native-monitor-icon.component';
         </ng-template>
       </mat-sidenav>
       <mat-sidenav-content>
-        <div class="adminbackground">
+        <div #tableViewport class="adminbackground">
           @if (!canManage()) {<h2 class="read-heading">Aufgabenanhänge</h2>}
           <div class="corner-menu">
             @if (canManage() && !sidebarOpen()) {
@@ -199,6 +199,7 @@ export class NativeAttachmentOverviewComponent {
   private readonly injector = inject(Injector);
   private readonly sidebar = viewChild('sidebar', {read: ElementRef<HTMLElement>});
   private readonly detailHeading = viewChild<ElementRef<HTMLHeadingElement>>('detailHeading');
+  private readonly tableViewport = viewChild<ElementRef<HTMLDivElement>>('tableViewport');
   private returnFocus?: {control: HTMLButtonElement; isCurrent: () => boolean; mobile: boolean};
   private imageRevision = 0;
   private destroyed = false;
@@ -278,6 +279,17 @@ export class NativeAttachmentOverviewComponent {
     const {activeElement, body} = target.control.ownerDocument;
     if (activeElement === body || this.sidebar()?.nativeElement.contains(activeElement)) {
       target.control.focus({preventScroll: true});
+      const viewport = this.tableViewport()?.nativeElement;
+      if (target.mobile && viewport) {
+        const control = target.control.getBoundingClientRect();
+        // Keep the focus outline inside the table viewport without moving the page.
+        const inset = 4;
+        const left = viewport.getBoundingClientRect().left + viewport.clientLeft + inset;
+        const right = left + viewport.clientWidth - 2 * inset;
+        const offset = control.left < left || control.width > right - left
+          ? control.left - left : Math.max(0, control.right - right);
+        if (offset) viewport.scrollBy({left: offset, behavior: 'instant'});
+      }
     }
   }
   move(offset: number) {

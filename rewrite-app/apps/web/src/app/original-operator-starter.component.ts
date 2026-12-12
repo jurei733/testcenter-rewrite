@@ -3,8 +3,9 @@ import {
   type AfterViewInit, type OnDestroy
 } from "@angular/core";
 import { MatButton } from "@angular/material/button";
+import { MatMenu, MatMenuItem, MatMenuTrigger } from "@angular/material/menu";
 import { Router, RouterLink } from "@angular/router";
-import type { OriginalOperatorWorkspaceChoice } from "@testcenter-rewrite-app/contracts";
+import type { DelegatedAdminTenantChoice, DelegatedAdminWorkspaceChoice, OriginalOperatorWorkspaceChoice } from "@testcenter-rewrite-app/contracts";
 
 import { AppComponent } from "./app.component";
 import { ApplicationSettingsService } from "./application-settings.service";
@@ -20,7 +21,7 @@ import { RewriteAppViewStateService } from "./rewrite-app-view-state.service";
 @Component({
   selector: "app-original-operator-starter",
   imports: [
-    MatButton, RouterLink, TestCardComponent, OriginalWorkspaceFileNoticeComponent,
+    MatButton, MatMenu, MatMenuItem, MatMenuTrigger, RouterLink, TestCardComponent, OriginalWorkspaceFileNoticeComponent,
     OriginalOverlayStylesComponent, NativeMonitorIconComponent
   ],
   providers: [AssetService],
@@ -31,6 +32,8 @@ export class OriginalOperatorStarterComponent implements AfterViewInit, OnDestro
   readonly shell = inject(AppComponent);
   readonly settings = inject(ApplicationSettingsService);
   readonly choices = signal<OriginalOperatorWorkspaceChoice[]>([]);
+  readonly delegationChoices = signal<DelegatedAdminWorkspaceChoice[]>([]);
+  readonly tenantDelegationChoices = signal<DelegatedAdminTenantChoice[]>([]);
   readonly loading = signal(true);
   readonly failed = signal(false);
   readonly showScrollButton = signal(false);
@@ -44,24 +47,31 @@ export class OriginalOperatorStarterComponent implements AfterViewInit, OnDestro
   private readonly viewState = inject(RewriteAppViewStateService);
   private readonly router = inject(Router);
   // The password-change flow can update the current session without leaving this route.
-  private identity?: { token: string; passwordChangeRequired: boolean };
+  private identity?: { token: string; generation: number; passwordChangeRequired: boolean };
 
   constructor() {
     effect(() => {
       this.state.renderVersion();
       const token = this.state.ops.adminSessionToken;
+      const generation = this.state.adminSessionOwnerGeneration();
       const signedIn = this.state.adminSessionActive();
       const passwordChangeRequired = this.shell.app.requiresAdminPasswordChange;
       if (!signedIn || !token) {
+        this.identity = undefined;
+        this.delegationChoices.set([]);
+        this.tenantDelegationChoices.set([]);
         if (!this.shell.app.originalOperatorSigningOut()) {
           void this.router.navigateByUrl("/ops?ui=original", { replaceUrl: true });
         }
         return;
       }
-      if (this.identity?.token === token && this.identity.passwordChangeRequired === passwordChangeRequired) return;
-      this.identity = { token, passwordChangeRequired };
+      if (this.identity?.token === token && this.identity.generation === generation &&
+          this.identity.passwordChangeRequired === passwordChangeRequired) return;
+      this.identity = { token, generation, passwordChangeRequired };
       if (passwordChangeRequired) {
         this.choices.set([]);
+        this.delegationChoices.set([]);
+        this.tenantDelegationChoices.set([]);
         this.failed.set(false);
         this.loading.set(false);
         return;
@@ -75,6 +85,7 @@ export class OriginalOperatorStarterComponent implements AfterViewInit, OnDestro
   }
 
   ngOnDestroy(): void {
+    this.identity = undefined;
     this.observer.disconnect();
   }
 
@@ -86,15 +97,22 @@ export class OriginalOperatorStarterComponent implements AfterViewInit, OnDestro
     const identity = this.identity;
     if (!identity) return;
     this.choices.set([]);
+    this.delegationChoices.set([]);
+    this.tenantDelegationChoices.set([]);
     this.loading.set(true);
     this.failed.set(false);
     try {
       const session = await this.ops.refreshAdminSession({
         publishOriginalRights: true,
-        includeOriginalWorkspaceChoices: true
+        includeOriginalWorkspaceChoices: true,
+        includeDelegatedWorkspaceChoices: true,
+        includeDelegatedTenantChoices: true
       });
-      if (this.identity !== identity || this.state.ops.adminSessionToken !== identity.token) return;
+      if (this.identity !== identity || this.state.ops.adminSessionToken !== identity.token ||
+          this.state.adminSessionOwnerGeneration() !== identity.generation) return;
       this.choices.set(session?.originalWorkspaceChoices ?? []);
+      this.delegationChoices.set(session?.delegatedWorkspaceChoices ?? []);
+      this.tenantDelegationChoices.set(session?.delegatedTenantChoices ?? []);
     } catch {
       if (this.identity === identity) this.failed.set(true);
     } finally {

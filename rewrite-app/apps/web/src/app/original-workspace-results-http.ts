@@ -7,7 +7,9 @@ export function createOriginalWorkspaceResultsTransport(fetcher:typeof fetch=glo
   const canonicalDetails=method==='GET'&&/^\/api\/v1\/tenants\/[^/?]+\/workspaces\/[^/?]+\/responses\/detailed\?[^#]+$/.test(path);
   const canonicalExport=method==='POST'&&binary&&body!==undefined&&
    /^\/api\/v1\/tenants\/[^/?]+\/workspaces\/[^/?]+\/exports\/(?:responses\.csv|logs\.csv|reviews\.csv|original-results\.zip)$/.test(path);
-  const canonical=canonicalDetails||canonicalExport;
+  const canonicalDeletion=method==='DELETE'&&!binary&&body!==undefined&&
+   /^\/api\/v1\/tenants\/[^/?]+\/workspaces\/[^/?]+\/results\/groups$/.test(path);
+  const canonical=canonicalDetails||canonicalExport||canonicalDeletion;
   const allowed=method==='GET'&&/^\/api\/v1\/tenants\/[^/?]+\/workspaces\/[^/?]+\/original-administration$/.test(path)||
    method==='GET'&&/^\/workspace\/[1-9]\d*\/(?:results(?:\?view=complete)?|responses\/detailed|report\/(?:response|log|review)\?[^#]*)$/.test(path)||
    method==='DELETE'&&/^\/workspace\/[1-9]\d*\/responses(?:\/detailed)?$/.test(path);
@@ -31,7 +33,7 @@ export function createOriginalWorkspaceResultsTransport(fetcher:typeof fetch=glo
    if(canonicalExport&&response.status===413)throw Error('Die Auswahl überschreitet die zulässige Exportgröße.');
    throw Error(response.status===401||response.status===403?
    'Die Anmeldung oder die Berechtigung ist nicht mehr gültig.':`Die Ergebnisanfrage ist fehlgeschlagen (${response.status}).`);}
-  const value=binary?await response.blob():method==='DELETE'?undefined:await response.json();
+  const value=binary?await response.blob():method==='DELETE'&&!canonicalDeletion?undefined:await response.json();
   signal.throwIfAborted();return value;
  };
 }

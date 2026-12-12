@@ -55,19 +55,21 @@
       data-cy="download-results-archive">
       <mat-icon originalWorkspaceFileIcon name="download" />Ergebnisarchiv (ZIP)
     </button>
-    } @else {
+    }
     <button
       mat-raised-button
       (click)="deleteData()"
-      [disabled]="controller.busy || !controller.selectedCount || (!controller.canWrite)"
+      [disabled]="controller.busy || !controller.selectedCount || !controller.canWrite || !!controller.deletionProblem"
       matTooltip="Löschen Ergebnisdaten aus der Datenbank für markierte Gruppen"
       matTooltipPosition="below"
       data-cy="delete-files"
     >
       <mat-icon originalWorkspaceFileIcon name="delete" />Löschen
     </button>
-    }
   </div>
+  @if (controller.deletionProblem; as deletionProblem) {
+    <p role="status">{{deletionProblem}}</p>
+  }
 
   <mat-progress-bar mode="indeterminate" *ngIf="!resultDataSource"></mat-progress-bar>
 
@@ -142,6 +144,22 @@
   </div>
 </div>
 
+<ng-template #mixedDeletionDialog let-data>
+  <h2 mat-dialog-title id="mixed-results-deletion-title">Löschen von Gruppenergebnissen</h2>
+  <mat-dialog-content>
+    <p>Alle Testläufe und zugehörigen Antworten, Protokolle, Kommentare und Anhänge der Auswahl werden dauerhaft gelöscht ({{data.selection}}). Login-Gruppen und Teilnehmenden-Zugänge bleiben bestehen.</p>
+    <p>Geben Sie zur Bestätigung den Arbeitsbereichsschlüssel <code>{{data.workspaceKey}}</code> ein.</p>
+    <label for="mixed-results-workspace-key">Arbeitsbereichsschlüssel</label>
+    <input #keyInput id="mixed-results-workspace-key" class="mixed-results-workspace-key" type="text"
+      autocomplete="off" autocapitalize="off" spellcheck="false" (input)="typedMixedWorkspaceKey = keyInput.value" />
+  </mat-dialog-content>
+  <mat-dialog-actions align="start">
+    <button mat-button mat-dialog-close type="button">Abbrechen</button>
+    <button mat-stroked-button type="button" [disabled]="typedMixedWorkspaceKey !== data.workspaceKey"
+      [mat-dialog-close]="typedMixedWorkspaceKey">Gruppenergebnisse löschen</button>
+  </mat-dialog-actions>
+</ng-template>
+
 <ng-template #resultDetails>
   @if (controller.details; as details) {
     <h2 mat-dialog-title id="workspace-result-details-title" tabindex="-1">Antworten für {{details.group.displayLabel}}</h2>
@@ -150,18 +168,66 @@
         <p role="alert">{{details.problem}}</p>
       } @else if (details.items; as items) {
         @if (items.length) {
+          @let visibleItems = visibleAnswers(items);
+          <details class="result-answer-display">
+            <summary>Anzeige eingrenzen</summary>
+            <form (submit)="applyAnswerDisplay($event, answerFilter, answerLimit)">
+              <label>Login, Testheft oder Aufgabe
+                <input #answerFilter type="search" />
+              </label>
+              <label>Sichtbare Antworten
+                <input #answerLimit type="number" min="1" max="500" step="1" placeholder="Alle geladenen" />
+              </label>
+              <button mat-stroked-button type="submit">Anwenden</button>
+            </form>
+          </details>
+          <p class="result-answer-count" role="status">@if (visibleItems.length !== items.length) {
+            {{visibleItems.length}} von {{items.length}} geladenen Antworten sichtbar.
+          }</p>
+          @if (visibleItems.length) {
           <div class="result-details-scroll" role="region" aria-labelledby="workspace-result-details-title" tabindex="0">
-            <table>
-              <thead><tr><th scope="col">Login</th><th scope="col">Testheft</th><th scope="col">Aufgabe</th><th scope="col">Antwort</th></tr></thead>
-              <tbody>
-                @for (item of items; track $index) {
-                  <tr><td>{{item.loginKey}}</td><td>{{item.bookletKey}}</td><td>{{item.unitKey}}</td><td>{{item.response}}</td></tr>
+            <table role="table">
+              <thead role="rowgroup">
+                <tr role="row">
+                  <th scope="col" role="columnheader">Login</th>
+                  <th scope="col" role="columnheader">Testheft</th>
+                  <th scope="col" role="columnheader">Aufgabe</th>
+                  <th scope="col" role="columnheader">Antwort</th>
+                </tr>
+              </thead>
+              <tbody role="rowgroup">
+                @for (item of visibleItems; track $index) {
+                  <tr role="row">
+                    <td role="cell">
+                      <span class="result-answer-mobile-label" aria-hidden="true">Login</span>
+                      <span>{{item.loginKey}}</span>
+                      <dl class="result-answer-identity">
+                        <dt>Sitzung</dt><dd>{{item.participantSessionId}}</dd>
+                        <dt>Testlauf</dt><dd>{{item.testRunId}}</dd>
+                      </dl>
+                    </td>
+                    <td role="cell">
+                      <span class="result-answer-mobile-label" aria-hidden="true">Testheft</span>
+                      <span>{{item.bookletKey}}</span>
+                    </td>
+                    <td role="cell">
+                      <span class="result-answer-mobile-label" aria-hidden="true">Aufgabe</span>
+                      <span>{{item.unitKey}}</span>
+                    </td>
+                    <td role="cell">
+                      <span class="result-answer-mobile-label" aria-hidden="true">Antwort</span>
+                      <span>{{item.response}}</span>
+                    </td>
+                  </tr>
                 }
               </tbody>
             </table>
           </div>
+          } @else {
+            <p>Keine geladene Antwort entspricht dem Filter.</p>
+          }
           @if (items.length === 500) {
-            <p>Die Ansicht zeigt bis zu 500 Antworten. Weitere Antworten sind im CSV-Download enthalten.</p>
+            <p>Die Ansicht zeigt bis zu 500 Antworten. Markieren Sie die Gruppe für den CSV-Download.</p>
           }
         } @else {
           <p>Für diese Gruppe wurden keine Antworten gespeichert.</p>

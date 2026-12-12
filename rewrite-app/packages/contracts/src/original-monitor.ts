@@ -1,3 +1,6 @@
+/** Native Monitor jumps can keep an inherited deadline even if it expires before delivery. */
+export const originalGotoKeepInheritedTimer = 'keep-inherited-timer';
+
 /** Literal native profile wire shape. Missing authored attributes stay empty. */
 export type OriginalMonitorProfile = {
   id: string; label: string;

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
-import {parseVeronaIncomingNotification,resolveVeronaNavigationRequest} from '@testcenter-rewrite-app/contracts';
+import {originalGotoKeepInheritedTimer,parseVeronaIncomingNotification,resolveVeronaNavigationRequest} from '@testcenter-rewrite-app/contracts';
 import {BehaviorSubject,ReplaySubject,Subject,interval,timer,lastValueFrom,firstValueFrom,of,Observable,concat,defer,EMPTY,from} from 'rxjs';
 import {map,takeUntil,concatMap,expand,filter,ignoreElements,take,tap,takeWhile,last} from 'rxjs/operators';
 import {TestScheduler} from 'rxjs/testing';
@@ -157,7 +157,7 @@ const nativeTimerSource = `
 export const load = ({firstValueFrom, concat, defer, EMPTY, timer, createTicker, performance, AppError, sessionStorage,
   MaxTimerEvent, concatMap, expand, filter, ignoreElements, take, takeUntil, tap, UnitNavigationTarget, prepareNativePlayerDocument,
   from, of, map, last, lastValueFrom, takeWhile, PRIMARY_OUTLET, BehaviorSubject,
-  parseVeronaIncomingNotification, resolveVeronaNavigationRequest, TestletLockTypes, isTestlet}) => {
+  originalGotoKeepInheritedTimer, parseVeronaIncomingNotification, resolveVeronaNavigationRequest, TestletLockTypes, isTestlet}) => {
  class TimerData {
   ${extractNativeMethods('classes/test-controller.classes.ts', 'TimerData', ['constructor', 'displayedSeconds'])}
  }
@@ -208,7 +208,7 @@ async function nativeExpiryFixture(replies, {remainingMilliseconds=1000, savedDi
   MaxTimerEvent: {STARTED: 'STARTED', STEP: 'STEP', ENDED: 'ENDED', INTERRUPTED: 'INTERRUPTED', CANCELLED: 'CANCELLED'},
   concatMap, expand, filter, ignoreElements, take, takeUntil, tap,
   from, of, map, last, lastValueFrom, takeWhile, PRIMARY_OUTLET:'primary', BehaviorSubject,
-  parseVeronaIncomingNotification, resolveVeronaNavigationRequest,
+  originalGotoKeepInheritedTimer, parseVeronaIncomingNotification, resolveVeronaNavigationRequest,
   UnitNavigationTarget: {PAUSE:pauseTarget, NEXT:'next'},
   prepareNativePlayerDocument: async html => ({html: await prepareNativePlayerHtml(html), restoresAuthoredPageIds: false}),
   TestletLockTypes: ['show', 'time', 'code', 'afterLeave'], isTestlet: value => 'children' in value,
@@ -283,6 +283,19 @@ for (const type of ['CANCELLED','ENDED']) {
    assert.deepEqual(navigation, type === 'ENDED' ? [['next',true]] : []);
 
    controller.finishTimer();
+   controller.currentUnit = intro;
+   const description = 'closed timeblock reopened - new remaining time 0.4';
+   await controller.executeGotoCommand(['id', 'owned-unit', description, originalGotoKeepInheritedTimer], '415');
+   assert.equal(controller.timers.timed, 0);
+   assert.equal(navigation.at(-1)[2].canEnterGoto(unit), false);
+
+   await controller.executeGotoCommand(['id', 'owned-unit', description], '416');
+   assert.equal(controller.timers.timed, 0.4);
+   assert.equal(navigation.at(-1)[2].canEnterGoto(unit), true);
+   assert.equal(navigation.at(-1)[2].refreshTimer(), true);
+
+   controller.timers.timed = 0;
+   controller.updateSingleLock(timed, 'time', true);
    controller.currentUnit = nextUnit;
    await controller.executeGotoCommand(['id', 'owned-unit', 'closed timeblock reopened - new remaining time 2'], '417');
    assert.equal(controller.timers.timed, 2);

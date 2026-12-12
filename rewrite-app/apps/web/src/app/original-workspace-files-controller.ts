@@ -1,20 +1,31 @@
 import {productionApiRoutes, resolveRoutePath, type DeleteSourcePackagesResponse,
   type GetWorkspaceFileCatalogResponse, type GetWorkspaceOverviewResponse,
-  type PublicAdminRoleAssignment, type UploadWorkspaceFileResponse} from '@testcenter-rewrite-app/contracts';
+  type PublicAdminRoleAssignment, type UploadWorkspaceFileResponse,
+  type OriginalWorkspaceDependencyChoice, type OriginalWorkspaceDependencyChoicesResponse,
+  type ResolveOriginalWorkspaceDependencyChoiceRequest, type ResolveOriginalWorkspaceDependencyChoiceResponse} from '@testcenter-rewrite-app/contracts';
 import type {OriginalWorkspaceFileDeletionReport,OriginalWorkspaceUploadReport,WorkspaceCatalogFile,WorkspaceOverview,WorkspaceFileType,WorkspaceArchiveUploadReport,WorkspaceFileValidationReport} from '@testcenter-rewrite-app/domain';
+import {workspaceFileTypes} from '@testcenter-rewrite-app/domain';
 import type {ApiErrorLike} from './rewrite-app-api.service';
 
-export type OriginalWorkspaceFilesScope = {token:string; tenantKey:string; workspaceKey:string; roles:PublicAdminRoleAssignment[];nativeRole?:'RO'|'RW';workspaceNumber?:string};
+export type OriginalWorkspaceFilesScope = {token:string; tenantKey:string; workspaceKey:string; roles:PublicAdminRoleAssignment[];nativeRole?:'RO'|'RW';workspaceNumber?:string;adminUserId?:string};
 export type OriginalWorkspaceUploadTransfer = {signal:AbortSignal;onProgress:(percent:number)=>void};
 export type OriginalWorkspaceFilesTransport = <T>(method:string,path:string,body:unknown,token:string,
   upload?:OriginalWorkspaceUploadTransfer)=>Promise<T>;
 export type OriginalWorkspaceFile = WorkspaceCatalogFile & {name:string; isChecked:boolean};
 export type OriginalWorkspaceUpload = {name:string; type:string; read:()=>Promise<string>};
 export type OriginalWorkspaceUploadResult = {name:string; status:'queued'|'uploading'|'completed'|'error'; message:string;publicationProblem?:string;archiveEntries?:WorkspaceArchiveUploadReport['entries'];validationReport?:WorkspaceFileValidationReport};
+export type OriginalWorkspaceDependencyChoiceAction = {
+  choice:OriginalWorkspaceDependencyChoice;
+  isCurrent:()=>boolean;
+  reread:()=>Promise<OriginalWorkspaceDependencyChoice|null>;
+  save:(choice:OriginalWorkspaceDependencyChoice,selectedSourcePackageId:string)=>Promise<boolean>;
+};
 type NativeDeletionConflict = (error:ApiErrorLike,path:string,current:()=>boolean)=>void;
-type Owner = {epoch:number; token:string; tenantKey:string; workspaceKey:string;workspaceNumber?:string};
+type Owner = Pick<OriginalWorkspaceFilesScope,'token'|'tenantKey'|'workspaceKey'|'workspaceNumber'|'adminUserId'> & {epoch:number};
+type FileTypePreferences = Pick<Storage,'getItem'|'setItem'|'removeItem'>;
 const sameScope = (a:Owner,b:OriginalWorkspaceFilesScope):boolean =>
-  a.token===b.token && a.tenantKey===b.tenantKey && a.workspaceKey===b.workspaceKey && a.workspaceNumber===b.workspaceNumber;
+  a.token===b.token && a.tenantKey===b.tenantKey && a.workspaceKey===b.workspaceKey && a.workspaceNumber===b.workspaceNumber &&
+  a.adminUserId===b.adminUserId;
 const problemText = (error:unknown,fallback:string):string => {
   if (!error || typeof error!=='object')return fallback;
   const record=error as {message?:unknown;details?:{diagnostics?:Array<{severity?:unknown;message?:unknown}>}};
@@ -22,12 +33,16 @@ const problemText = (error:unknown,fallback:string):string => {
   const diagnostics=Array.isArray(values)?values.filter(row=>row && row.severity==='error' && typeof row.message==='string').map(row=>row.message as string):[];
   return diagnostics?.length ? diagnostics.join('\n') : typeof record.message==='string' ? record.message : fallback;
 };
+const isRejectedDependencyRoot = (file:OriginalWorkspaceFile):boolean =>
+  file.status==='rejected' && (file.fileType==='Booklet' || file.fileType==='SysCheck');
 const basename = (value:string):string => value.split(/[\\/]/).at(-1) ?? value;
+const isFileType = (value:string):value is WorkspaceFileType => workspaceFileTypes.some(type=>type===value);
 
 /** Native file administration owns its exact login/workspace across every
- * await. Selection and file bytes never enter persisted shell state. */
+ * await. Only the exact file-type preference is persisted, without selections or file data. */
 export class OriginalWorkspaceFilesController {
   files:OriginalWorkspaceFile[]=[];
+  fileTypeFilter:WorkspaceFileType|''='';
   dependencySizesCalculated=false;
   overview:WorkspaceOverview|null=null;
   busy=false;
@@ -42,10 +57,13 @@ export class OriginalWorkspaceFilesController {
   private uploadAbort:AbortController|null=null;
   private destroyed=false;
   private sort={active:'name',direction:'asc'};
+  private choiceRead=0;
+  private choices:OriginalWorkspaceDependencyChoice[]=[];
   private grouped=new Map<WorkspaceFileType,{source:OriginalWorkspaceFile[];rows:OriginalWorkspaceFile[]}>();
   constructor(private readonly transport:OriginalWorkspaceFilesTransport,
     private readonly current:()=>OriginalWorkspaceFilesScope,private readonly changed:()=>void,
-    private readonly uploadSettled:()=>void=()=>{}) {}
+    private readonly uploadSettled:()=>void=()=>{},
+    private readonly fileTypePreferences:()=>FileTypePreferences=()=>globalThis.localStorage) {}
   private owns(owner:Owner):boolean {
     return !this.destroyed && this.owner===owner && owner.epoch===this.epoch &&
       !!owner.token && sameScope(owner,this.current());
@@ -78,6 +96,61 @@ export class OriginalWorkspaceFilesController {
           (nativeRole==='RW' && role.accessMode===undefined)))
     );
   }
+  private canChooseDependency(owner:Owner):boolean {
+    return !!owner.workspaceNumber && this.owns(owner) && this.current().nativeRole==='RW' && this.canWrite;
+  }
+  private clearDependencyChoices():void {
+    this.choiceRead++;
+    this.choices=[];
+  }
+  private async readDependencyChoices(owner:Owner):Promise<OriginalWorkspaceDependencyChoice[]> {
+    if(!this.canChooseDependency(owner))return [];
+    const read=++this.choiceRead;
+    const path='/workspace/'+encodeURIComponent(owner.workspaceNumber!)+'/dependency-choices';
+    const result=await this.transport<OriginalWorkspaceDependencyChoicesResponse>('GET',path,undefined,owner.token);
+    if(!this.canChooseDependency(owner) || read!==this.choiceRead)return [];
+    this.choices=Array.isArray(result?.choices)?result.choices:[];
+    this.changed();
+    return this.choices;
+  }
+  dependencyChoicesFor(file:OriginalWorkspaceFile):OriginalWorkspaceDependencyChoice[] {
+    const owner=this.owner;
+    if(!owner || !this.canChooseDependency(owner) || this.busy || !isRejectedDependencyRoot(file))return [];
+    return this.choices.filter(choice=>choice.rootSourcePackageId===file.sourcePackageId && choice.rootFileName===file.fileName);
+  }
+  captureDependencyChoice(file:OriginalWorkspaceFile,choice:OriginalWorkspaceDependencyChoice):OriginalWorkspaceDependencyChoiceAction|null {
+    const owner=this.owner;
+    if(!owner || !this.files.includes(file) || !this.dependencyChoicesFor(file).includes(choice))return null;
+    const path='/workspace/'+encodeURIComponent(owner.workspaceNumber!)+'/dependency-choices';
+    const isCurrent=()=>this.canChooseDependency(owner);
+    const matchesChoice=(item:OriginalWorkspaceDependencyChoice)=>item.rootSourcePackageId===choice.rootSourcePackageId && item.rootFileName===choice.rootFileName &&
+      item.referencingFileName===choice.referencingFileName && item.dependencyReference===choice.dependencyReference;
+    const forgetChoice=()=>{
+      this.choiceRead++;
+      this.choices=this.choices.filter(item=>!matchesChoice(item));
+      this.changed();
+    };
+    return {
+      choice,isCurrent,
+      reread:async()=> {
+        const choices=await this.readDependencyChoices(owner);
+        return choices.find(matchesChoice)??null;
+      },
+      save:async(snapshot,selectedSourcePackageId)=> {
+        if(!isCurrent() || this.busy || !matchesChoice(snapshot) || !this.choices.includes(snapshot) ||
+            !snapshot.candidates.some(candidate=>candidate.sourcePackageId===selectedSourcePackageId && candidate.compatible))return false;
+        forgetChoice();
+        const body:ResolveOriginalWorkspaceDependencyChoiceRequest={
+          rootSourcePackageId:snapshot.rootSourcePackageId,importJobId:snapshot.importJobId,
+          revision:snapshot.revision,selectedSourcePackageId
+        };
+        await this.transport<ResolveOriginalWorkspaceDependencyChoiceResponse>('POST',path,body,owner.token);
+        if(!isCurrent())return false;
+        await this.refresh();
+        return isCurrent();
+      }
+    };
+  }
   get selected():OriginalWorkspaceFile[] { return this.files.filter(file=>file.isChecked); }
   get loadingFiles():boolean { return this.busy && this.nativeUploadProgress===null; }
   get canDismissUploadReport(): boolean {
@@ -95,12 +168,47 @@ export class OriginalWorkspaceFilesController {
     const cached=this.grouped.get(type);if(cached?.source===this.files)return cached.rows;
     const rows=this.files.filter(file=>file.fileType===type);this.grouped.set(type,{source:this.files,rows});return rows;
   }
+  private fileTypePreferenceKey(owner:Owner):string|null {
+    if(!owner.workspaceNumber || !owner.adminUserId || !this.overview)return null;
+    const {tenant,workspace}=this.overview;
+    return 'testcenter.workspace-file-type.'+JSON.stringify([owner.adminUserId,tenant.tenantId,workspace.workspaceId]);
+  }
+  private restoreFileTypeFilter(owner:Owner):void {
+    const key=this.fileTypePreferenceKey(owner);
+    if(!key)return;
+    try{
+      const stored=this.fileTypePreferences()?.getItem(key) ?? '';
+      if(isFileType(stored))this.fileTypeFilter=stored;
+    }catch{/* The filter remains usable if browser storage is unavailable. */}
+  }
+  setFileTypeFilter(value:string):void {
+    const owner=this.owner;
+    if(!owner?.workspaceNumber || !this.owns(owner) || !this.overview || this.busy ||
+      this.fileTypeFilter===value || value!=='' && !isFileType(value))return;
+    this.fileTypeFilter=value;
+    if(this.fileTypeFilter){
+      for(const file of this.files){
+        if(file.fileType===this.fileTypeFilter)continue;
+        file.isChecked=false;
+        if(file.sourcePackageId===this.selectedRowId)this.selectedRowId='';
+      }
+    }
+    const key=this.fileTypePreferenceKey(owner);
+    if(key){
+      try{
+        const storage=this.fileTypePreferences();
+        if(value)storage?.setItem(key,value);else storage?.removeItem(key);
+      }catch{/* The in-memory choice still applies on this view. */}
+    }
+    this.changed();
+  }
   checkAll(type:WorkspaceFileType,checked:boolean):void {
-    if(this.loadingFiles || !this.owner || !this.owns(this.owner))return;
+    if(this.loadingFiles || !this.owner || !this.owns(this.owner) || this.fileTypeFilter && this.fileTypeFilter!==type)return;
     this.rows(type).forEach(file=>file.isChecked=checked);this.changed();
   }
   check(file:OriginalWorkspaceFile,checked:boolean):void {
-    if(this.loadingFiles || !this.owner || !this.owns(this.owner) || !this.files.includes(file))return;
+    if(this.loadingFiles || !this.owner || !this.owns(this.owner) || !this.files.includes(file) ||
+      this.fileTypeFilter && this.fileTypeFilter!==file.fileType)return;
     file.isChecked=checked;this.changed();
   }
   selectRow(file:OriginalWorkspaceFile):void {
@@ -119,7 +227,8 @@ export class OriginalWorkspaceFilesController {
       return (left<right?-1:1)*direction;
     });
   }
-  private async load(owner:Owner):Promise<void> {
+  private async load(owner:Owner,restoreTypeFilter=false):Promise<void> {
+    this.clearDependencyChoices();
     const [response,catalog]=await Promise.all([
       this.request<GetWorkspaceOverviewResponse>(owner,'GET',productionApiRoutes.workspace.getWorkspaceOverview),
       this.request<GetWorkspaceFileCatalogResponse>(owner,'GET',productionApiRoutes.workspace.getWorkspaceFileCatalog)
@@ -128,20 +237,24 @@ export class OriginalWorkspaceFilesController {
     if(response.workspaceOverview.tenant.tenantKey!==owner.tenantKey || response.workspaceOverview.workspace.workspaceKey!==owner.workspaceKey ||
       response.workspaceOverview.workspace.tenantId!==response.workspaceOverview.tenant.tenantId)throw Error('Der Arbeitsbereich konnte nicht zugeordnet werden.');
     this.overview=response.workspaceOverview;
+    if(restoreTypeFilter)this.restoreFileTypeFilter(owner);
     this.dependencySizesCalculated=catalog.dependencySizesCalculated;
     this.files=catalog.items.map(file=>({...file,name:basename(file.fileName),isChecked:false}));
     this.selectedRowId='';this.order();
+    if(this.files.some(isRejectedDependencyRoot))void this.readDependencyChoices(owner).catch(()=>{});
   }
   async connect(loadFiles=true):Promise<void> {
     this.uploadAbort?.abort();
     this.uploadAbort=null;
     const scope=this.current();this.epoch++;
-    const owner={epoch:this.epoch,token:scope.token,tenantKey:scope.tenantKey,workspaceKey:scope.workspaceKey,workspaceNumber:scope.workspaceNumber};
+    const owner={epoch:this.epoch,token:scope.token,tenantKey:scope.tenantKey,workspaceKey:scope.workspaceKey,
+      workspaceNumber:scope.workspaceNumber,adminUserId:scope.adminUserId};
     this.owner=loadFiles?owner:null;
-    this.grouped.clear();this.files=[];this.dependencySizesCalculated=false;this.overview=null;this.uploads=[];this.nativeUploadProgress=null;this.deletionReport=null;this.problem='';this.notice=null;this.selectedRowId='';
+    this.clearDependencyChoices();
+    this.grouped.clear();this.files=[];this.fileTypeFilter='';this.dependencySizesCalculated=false;this.overview=null;this.uploads=[];this.nativeUploadProgress=null;this.deletionReport=null;this.problem='';this.notice=null;this.selectedRowId='';
     this.busy=loadFiles && !!owner.token && !!owner.tenantKey && !!owner.workspaceKey;this.changed();
     if(!this.busy)return;
-    try { await this.load(owner); }
+    try { await this.load(owner,true); }
     catch(error) {if(this.owns(owner))this.problem=problemText(error,'Dateien konnten nicht geladen werden.');}
     finally {if(this.owns(owner)){this.busy=false;this.changed();}}
   }
@@ -247,13 +360,14 @@ export class OriginalWorkspaceFilesController {
   captureDeletion():{confirm:(onConflict?:NativeDeletionConflict)=>Promise<boolean>;count:number}|null {
     const owner=this.owner,files=this.selected;
     const selected=files.map(file=>({sourcePackageId:file.sourcePackageId,confirmation:file.fileName}));
-    const nativePaths=owner?.workspaceNumber&&files.every(file=>file.fileType!=='Package')
+    const nativePaths=owner?.workspaceNumber&&files.every(file=>this.hasNativeNamedAddress(file))
       ?files.map(file=>file.fileType+'/'+file.name):null;
     if(!owner || !this.owns(owner) || !this.canWrite || this.busy || !selected.length)return null;
     const nativePath=nativePaths?'/workspace/'+encodeURIComponent(owner.workspaceNumber!)+'/files':null;
     let used=false;
     return {count:selected.length,confirm:async onConflict=>{
-      if(used || !this.owns(owner) || !this.canWrite || this.busy)return false;
+      if(used || !this.owns(owner) || !this.canWrite || this.busy ||
+        this.fileTypeFilter && files.some(file=>file.fileType!==this.fileTypeFilter))return false;
       used=true;this.busy=true;this.problem='';this.notice=null;this.changed();
       try {
         const messages=[];
@@ -288,12 +402,15 @@ export class OriginalWorkspaceFilesController {
       finally{if(this.owns(owner)){this.busy=false;this.changed();}}
     }};
   }
+  private hasNativeNamedAddress(file:OriginalWorkspaceFile):boolean {
+    // When the catalogue contains several revisions, a row action must use
+    // its source ID. The native name always addresses the published revision.
+    return file.fileType!=='Package' && !this.files.some(candidate =>
+      candidate!==file && candidate.fileType===file.fileType && candidate.name===file.name);
+  }
   captureDownload(file:OriginalWorkspaceFile):{path:string;name:string;headers:Record<string,string>;current:()=>boolean}|null {
     const owner=this.owner;if(!owner || !this.owns(owner) || !this.files.includes(file))return null;
-    // Legacy catalog entries can share a basename within a type. Keep each
-    // listed entry downloadable by its own ID when the native address is ambiguous.
-    if (owner.workspaceNumber && file.fileType !== 'Package' &&
-        !this.files.some(candidate => candidate !== file && candidate.fileType === file.fileType && candidate.name === file.name)) {
+    if (owner.workspaceNumber && this.hasNativeNamedAddress(file)) {
       // The native address resolves the published file when the operator clicks,
       // including a revision published since this tab last loaded the catalog.
       const path='/workspace/'+encodeURIComponent(owner.workspaceNumber)+'/file/'+
@@ -305,6 +422,7 @@ export class OriginalWorkspaceFilesController {
   }
   destroy():void {
     this.destroyed=true;this.epoch++;this.owner=null;
+    this.clearDependencyChoices();
     this.uploadAbort?.abort();this.uploadAbort=null;
     this.grouped.clear();this.files=[];this.dependencySizesCalculated=false;this.overview=null;this.uploads=[];this.nativeUploadProgress=null;this.deletionReport=null;this.selectedRowId='';this.busy=false;this.problem='';this.notice=null;
     this.changed();

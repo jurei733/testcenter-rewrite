@@ -29,6 +29,7 @@ import {
   type CreateAdminUserResponse,
   type CreateSourcePackageResponse,
   type GetApplicationSettingsResponse,
+  type GetAdminCurrentSessionResponse,
   type GetRuntimeConfigResponse,
   type GetRuntimeDiagnosticsResponse,
   type GetSystemTimeResponse,
@@ -56,7 +57,7 @@ import {
 import { participantCommandExecutionRoute } from "@testcenter-rewrite-app/contracts/participant-run-command";
 import { createInMemoryFirstSliceRepository } from "@testcenter-rewrite-app/memory-store";
 import { createFileFirstSliceRepository } from "@testcenter-rewrite-app/file-store";
-import { createSqliteFirstSliceRepository } from "@testcenter-rewrite-app/sqlite-store";
+import { createSqliteFirstSliceRepository, createSqliteFirstSliceStorage } from "@testcenter-rewrite-app/sqlite-store";
 import { createPostgresFirstSliceStorage } from "@testcenter-rewrite-app/postgres-store";
 import { createFirstSliceServices, type FirstSliceRepository } from "@testcenter-rewrite-app/application";
 import type { MonitorRunCommandResult, ParticipantSession, TestRun } from "@testcenter-rewrite-app/domain";
@@ -1246,7 +1247,8 @@ test("native Root system config patches are scoped, authorized and atomic", asyn
       [paths[0], {globalWarningText: "Should not persist", globalWarningExpiredDay: "2050-06-14T00:00:00.000"}],
       [paths[0], {globalWarningText: "Should not persist", globalWarningExpiredDay: "2050-03-27T00:00:00", globalWarningExpiredHour: "02"}],
       [paths[0], {globalWarningText: "Should not persist", globalWarningExpiredDay: "2050-06-14T00:00:00", globalWarningExpiredHour: "24"}],
-      [paths[1], {login_subtitle: "Should not persist", gm_headline: null}]
+      [paths[1], {login_subtitle: "Should not persist", gm_headline: true}],
+      [paths[1], {"bad key": null, gm_headline: "Should not persist"}]
     ] as const) {
       const previous = await settings();
       const response = await send(path, "PATCH", root.token, payload);
@@ -1320,6 +1322,28 @@ test("native Root system config patches are scoped, authorized and atomic", asyn
       assert.equal((await settings()).globalWarningExpiresAt, "2050-06-13T22:00:00.000Z");
     }
     assert.equal(await audit(), 15);
+
+    const resetTexts = {gm_headline: null, login_subtitle: "Updated together"};
+    for (const [token, expected] of [[undefined, 401], [nonRoot.token, 403], [previousLogin.token, 403]] as const) {
+      const response = await send(paths[1], "PATCH", token, resetTexts);
+      assert.equal(response.status, expected);
+      await response.text();
+    }
+    assert.equal(await audit(), 15);
+    await expectEmptySuccess(send("/api" + paths[1], "PATCH", root.token, resetTexts));
+    const survivingTexts = {login_subtitle: "Updated together", owned_extra: "Novel key"};
+    assert.deepEqual((await nativeSettings()).customTexts, survivingTexts);
+    assert.deepEqual((await settings()).customTexts, survivingTexts);
+    assert.equal(await audit(), 16);
+
+    const versionedPatch = await requestJsonAt(baseUrl, productionApiRoutes.admin.patchOriginalApplicationSettings, {
+      method: "PATCH",
+      headers: {authorization: `Bearer ${root.token}`},
+      body: {customTexts: {owned_extra: null}}
+    });
+    assert.equal(versionedPatch.status, 400);
+    assert.deepEqual((await nativeSettings()).customTexts, survivingTexts);
+    assert.equal(await audit(), 16);
   } finally {
     await closeServer(isolated.server);
   }
@@ -1390,6 +1414,11 @@ test("Original 19 strict VariablesRef keeps adaptive Booklet and Testtakers usab
   const playerFileName = `${playerName}.html`;
   const player = readFileSync(resolve(originalTestcenterCorpusRoot, "players", playerFileName));
   const variables = '<BaseVariables><Variable id="score" type="number"/></BaseVariables>';
+  const commentsReference = "<UnitCommentsRef>owned-comments.json</UnitCommentsRef>";
+  const notesReference = "<UnitRichNotesRef>owned-notes.json</UnitRichNotesRef>";
+  const nativeUnitDependencies = '<Dependencies><File>default-player.txt</File>' +
+    '<File for="player">explicit-player.txt</File><File for="editor">owned-editor.txt</File>' +
+    '<Service for="player">owned-logical-service</Service></Dependencies>';
   const buildPackage = (version: string, scope: string, mode: "external" | "inline" | "undefined") => {
     const prefix = `STRICT.VARIABLES.${scope.toUpperCase()}.${version.replace(".", "")}.${mode.toUpperCase()}`;
     const login = prefix.toLowerCase().replaceAll(".", "-");
@@ -1401,9 +1430,12 @@ test("Original 19 strict VariablesRef keeps adaptive Booklet and Testtakers usab
       `<Units><Unit id="${prefix}.UNIT" alias="decision" label="Decision"/><Testlet id="advanced-block">` +
       '<Restrictions><Show if="level" is="advanced"/></Restrictions>' +
       `<Unit id="${prefix}.UNIT" alias="advanced" label="Advanced"/></Testlet></Units>`);
+    const usesNativeDependencyRoles = scope === "native" && version === "17.6";
     const unit = xml("Unit", `unit-xml/${version}`,
       `<Metadata><Id>${prefix}.UNIT</Id><Label>Adaptive Unit</Label></Metadata>` +
       `<DefinitionRef player="${playerName}">definition.voud</DefinitionRef>` +
+      (version === "17.6" ? commentsReference + notesReference : "") +
+      (usesNativeDependencyRoles ? nativeUnitDependencies : "") +
       (mode === "external" ? "<VariablesRef>variables.xml</VariablesRef>" : variables));
     const roster = xml("Testtakers", "testcenter-testtaker-xml/17.4",
       `<Metadata/><Group id="${prefix}.GROUP" label="Group"><Login name="${login}" mode="run-hot-return">` +
@@ -1416,7 +1448,13 @@ test("Original 19 strict VariablesRef keeps adaptive Booklet and Testtakers usab
       { fileName: playerFileName, content: player }
     ];
     if (mode === "external") entries.push({ fileName: "variables.xml", content: `<Variables>${variables}</Variables>` });
-    return { prefix, login, booklet, entries };
+    if (usesNativeDependencyRoles) {
+      entries.push(
+        { fileName: "default-player.txt", content: "Owned default Player file" },
+        { fileName: "explicit-player.txt", content: "Owned explicit Player file" }
+      );
+    }
+    return { prefix, login, booklet, unit, entries };
   };
 
   try {
@@ -1464,6 +1502,29 @@ test("Original 19 strict VariablesRef keeps adaptive Booklet and Testtakers usab
         });
         assert.equal(unavailableLogin.status, 400);
         await unavailableLogin.text();
+      }
+      if (version === "17.6") {
+        for (const [invalid, expectedSchema] of [
+          [file.unit.replace("unit-xml/17.6", "unit-xml/17.4"), "17.4"],
+          [file.unit.replace(commentsReference, "<UnitCommentsRef><Unexpected/></UnitCommentsRef>"), "17.6"],
+          [file.unit.replace("<UnitRichNotesRef>", '<UnitRichNotesRef unexpected="owned-marker">'), "17.6"],
+          [file.unit.replace(notesReference, notesReference + notesReference), "17.6"],
+          [file.unit.replace('for="editor"', 'for="renderer"'), "17.6"]
+        ] as const) {
+          const result = await upload(file.entries.map(entry =>
+            entry.fileName === "Unit.xml" ? { ...entry, content: invalid } : entry
+          ));
+          const diagnostics = Object.entries(result).find(([name]) => name.endsWith("/Unit.xml"))?.[1].error;
+          assert.equal(diagnostics?.length, 1);
+          assert.ok(diagnostics[0]?.includes(`does not conform to its pinned ${expectedSchema} XSD`));
+        }
+        for (const requiredFile of ["default-player.txt", "explicit-player.txt"]) {
+          const missing = await upload(file.entries.map(entry => entry.fileName === "Unit.xml"
+            ? { ...entry, content: file.unit.replace(requiredFile, `missing-${requiredFile}`) }
+            : entry));
+          assert.ok(Object.entries(missing).find(([name, item]) =>
+            name.endsWith("/Unit.xml") && item.error?.includes("Resource `missing-" + requiredFile + "` not found")));
+        }
       }
       const result = await upload(file.entries);
       assert.deepEqual(Object.values(result).flatMap(item => item.error ?? []), ["Invalid root-tag: `Variables`"]);
@@ -5433,6 +5494,107 @@ testLoginSink(
   }
 );
 
+test("successful canonical admin sign-in clears only the earlier failures for that account", async () => {
+  const credentials = { username: "reset.admin", password: "correct-admin-secret" };
+  const alternateSpelling = { ...credentials, username: " RESET.ADMIN " };
+  const other = { username: "other.admin", password: "other-admin-secret" };
+  const wrongPassword = "incorrect-admin-secret";
+  const timestamp = "2026-12-11T12:00:00.000Z";
+  const check = async (repository: FirstSliceRepository) => {
+    let newerFailurePending = false;
+    const services = createFirstSliceServices({
+      now: () => timestamp,
+      adminLoginMaxFailures: 2,
+      adminLoginFailureWindowMs: 60_000,
+      repository: {
+        ...repository,
+        async saveAdminSession(session, earlierLoginAttempt) {
+          if (newerFailurePending) {
+            newerFailurePending = false;
+            assert.ok(earlierLoginAttempt);
+            assert.equal(earlierLoginAttempt.username, credentials.username);
+            await repository.recordAdminLoginFailure({
+              username: credentials.username,
+              attemptedAt: earlierLoginAttempt.updatedAt,
+              expiresAt: earlierLoginAttempt.expiresAt
+            });
+          }
+          await repository.saveAdminSession(session, earlierLoginAttempt);
+        }
+      }
+    });
+    const { adminAuth, adminDirectory } = services;
+    await adminAuth.bootstrapAdminUser(credentials);
+    const first = await adminAuth.signIn(credentials);
+    await adminDirectory.createAdminUser({ ...other, sessionToken: first.adminSession.token });
+    const fail = (username: string) => assert.rejects(
+      adminAuth.signIn({ username, password: wrongPassword }),
+      { errorCode: "admin_credentials_invalid" }
+    );
+    await fail(other.username);
+    const otherAttempt = await repository.getAdminLoginAttempt(other.username);
+    assert.equal(otherAttempt?.failedAttempts, 1);
+
+    for (let cycle = 0; cycle < 3; cycle += 1) {
+      await fail(credentials.username);
+      assert.equal((await repository.getAdminLoginAttempt(credentials.username))?.failedAttempts, 1);
+      const signedIn = await adminAuth.signIn(alternateSpelling);
+      assert.equal(signedIn.adminUser.adminUserId, first.adminUser.adminUserId);
+      assert.equal(await repository.getAdminLoginAttempt(credentials.username), null);
+      assert.deepEqual(await repository.getAdminLoginAttempt(other.username), otherAttempt);
+    }
+    assert.equal((await repository.getAdminSessionByToken(first.adminSession.token))?.revokedAt, null);
+
+    await fail(other.username);
+    await assert.rejects(adminAuth.signIn(other), { errorCode: "admin_login_rate_limited" });
+
+    await fail(credentials.username);
+    const previousAttempt = await repository.getAdminLoginAttempt(credentials.username);
+    assert.ok(previousAttempt);
+    if (kind === "sqlite" || kind === "postgres") {
+      const conflictingSession = { ...first.adminSession, adminSessionId: randomUUID() };
+      await assert.rejects(repository.saveAdminSession(conflictingSession, previousAttempt));
+      assert.deepEqual(await repository.getAdminLoginAttempt(credentials.username), previousAttempt);
+      assert.deepEqual(await repository.getAdminSessionByToken(first.adminSession.token), first.adminSession);
+    }
+    newerFailurePending = true;
+    await adminAuth.signIn(credentials);
+    assert.equal(newerFailurePending, false);
+    const currentAttempt = await repository.getAdminLoginAttempt(credentials.username);
+    assert.equal(currentAttempt?.failedAttempts, 2);
+    assert.equal(currentAttempt?.updatedAt, previousAttempt.updatedAt);
+    assert.equal(currentAttempt?.expiresAt, previousAttempt.expiresAt);
+    await assert.rejects(adminAuth.signIn(alternateSpelling), { errorCode: "admin_login_rate_limited" });
+    assert.deepEqual(await repository.getAdminLoginAttempt(credentials.username), currentAttempt);
+  };
+
+  const kind = process.env.FIRST_SLICE_STORE;
+  if (kind === "postgres") {
+    assert.ok(process.env.FIRST_SLICE_POSTGRES_URL, "PostgreSQL login-sink tests require an owned test database.");
+    const script = pathToFileURL(resolve("scripts", "postgres-test-scope.mjs")).href;
+    const { withPostgresTestScope } = await import(script);
+    await withPostgresTestScope(process.env.FIRST_SLICE_POSTGRES_URL, async (url: string) => {
+      const store = await createPostgresFirstSliceStorage(url);
+      try {
+        await check(store.repository);
+      } finally {
+        await store.shutdown();
+      }
+    });
+  } else {
+    const directory = mkdtempSync(join(tmpdir(), "canonical-admin-login-reset-"));
+    const sqlite = kind === "sqlite" ? createSqliteFirstSliceStorage(join(directory, "store.sqlite")) : undefined;
+    try {
+      await check(sqlite?.repository ?? (kind === "file"
+        ? createFileFirstSliceRepository(join(directory, "store.json"))
+        : createInMemoryFirstSliceRepository()));
+    } finally {
+      await sqlite?.shutdown();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  }
+});
+
 test("platform application settings are public, durable, validated, and audited", async () => {
   const defaultSettings = await requestJson<{
     applicationSettings: {
@@ -7264,9 +7426,25 @@ test("workspace aggregate deletion runs on the configured integration store", as
 });
 
 test("operator API enforces authenticated and scoped admin bearer roles", async () => {
+  const expiredWindow = "2000-01-01T00:00:00.000Z";
+  let markWindowSaved!: () => void;
+  let resumeWindowUpdate!: () => void;
+  const windowSaved = new Promise<void>(resolve => { markWindowSaved = resolve; });
+  const finishWindowUpdate = new Promise<void>(resolve => { resumeWindowUpdate = resolve; });
   const isolated = await createIsolatedServer({
     FIRST_SLICE_STORE: "memory",
     FIRST_SLICE_OPERATOR_AUTH_REQUIRED: "true"
+  }, {
+    decorateRepository: repository => ({
+      ...repository,
+      async saveAdminUser(user) {
+        await repository.saveAdminUser(user);
+        if (user.username === "tenant.required.admin" && user.validTo === expiredWindow) {
+          markWindowSaved();
+          await finishWindowUpdate;
+        }
+      }
+    })
   });
 
   try {
@@ -8643,10 +8821,7 @@ test("operator API enforces authenticated and scoped admin bearer roles", async 
     assert.equal(rejectedOverviewByStudyMonitor.status, 403);
     assert.equal(rejectedOverviewByStudyMonitor.body.error, "admin_role_required");
 
-    const tenantAdmin = await requestJsonAt<{
-      adminUser: { username: string };
-      roleAssignments: Array<{ role: string }>;
-    }>(isolated.baseUrl, "/api/v1/admin/users", {
+    const tenantAdmin = await requestJsonAt<CreateAdminUserResponse>(isolated.baseUrl, "/api/v1/admin/users", {
       method: "POST",
       headers: adminHeaders,
       body: {
@@ -8811,6 +8986,24 @@ test("operator API enforces authenticated and scoped admin bearer roles", async 
         }
       }
     );
+    const delegatedView = "/api/v1/admin/auth/current-session?view=original-delegated-administration";
+    const tenantDelegation = await requestJsonAt<GetAdminCurrentSessionResponse>(
+      isolated.baseUrl, delegatedView, { headers: tenantAdminHeaders }
+    );
+    assert.equal(tenantDelegation.status, 200);
+    assert.deepEqual(
+      tenantDelegation.body.delegatedWorkspaceChoices?.map(choice => choice.workspaceKey).sort(),
+      tenantAdminWorkspaceList.body.items.map(workspace => workspace.workspaceKey).sort()
+    );
+    assert.ok(tenantDelegation.body.delegatedWorkspaceChoices?.every(choice =>
+      choice.tenantKey === "auth-required-tenant" && choice.roles.includes("workspace_admin")));
+    const rootDelegation = await requestJsonAt<GetAdminCurrentSessionResponse>(
+      isolated.baseUrl, delegatedView, { headers: adminHeaders }
+    );
+    assert.equal(rootDelegation.status, 200);
+    assert.deepEqual(rootDelegation.body.delegatedWorkspaceChoices, []);
+    const unauthenticatedDelegation = await requestJsonAt(isolated.baseUrl, delegatedView);
+    assert.equal(unauthenticatedDelegation.status, 401);
     const rejectedCrossTenantDelegation = await requestJsonAt<{
       error: string;
     }>(isolated.baseUrl, "/api/v1/admin/users", {
@@ -9208,6 +9401,32 @@ test("operator API enforces authenticated and scoped admin bearer roles", async 
       "other-admin-workspace"
     );
     assert.ok(workspaceDeletionAudit.body.items[0]?.actorAdminUserId);
+
+    const expireTenantAdmin = requestJsonAt(
+      isolated.baseUrl, `/api/v1/admin/users/${tenantAdmin.body.adminUser.adminUserId}`,
+      { method: "PATCH", headers: adminHeaders, body: { validTo: expiredWindow } }
+    );
+    try {
+      await Promise.race([windowSaved, expireTenantAdmin.then(() => assert.fail("Expected a persisted access window"))]);
+      const currentSession = "/api/v1/admin/auth/current-session";
+      const legacyView = await requestJsonAt<GetAdminCurrentSessionResponse>(
+        isolated.baseUrl, currentSession, { headers: tenantAdminHeaders }
+      );
+      assert.equal(legacyView.status, 200);
+      assert.equal(legacyView.body.delegatedWorkspaceChoices, undefined);
+      for (const path of [delegatedView, currentSession + "?view=original-workspace-starter&delegatedWorkspaces=1"]) {
+        const denied = await requestJsonAt<ApiErrorResponse>(isolated.baseUrl, path, { headers: tenantAdminHeaders });
+        assert.equal(denied.status, 401);
+        assert.equal(denied.body.error, "admin_session_invalid");
+      }
+    } finally {
+      resumeWindowUpdate();
+      assert.equal((await expireTenantAdmin).status, 200);
+    }
+    const deniedAfterRevocation = await requestJsonAt<ApiErrorResponse>(
+      isolated.baseUrl, "/api/v1/admin/users", { headers: tenantAdminHeaders }
+    );
+    assert.equal(deniedAfterRevocation.status, 401);
   } finally {
     await closeServer(isolated.server);
   }

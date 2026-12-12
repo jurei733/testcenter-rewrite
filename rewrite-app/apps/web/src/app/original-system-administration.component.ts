@@ -112,7 +112,7 @@ export class OriginalSystemAdministrationComponent implements OnChanges, OnDestr
     if (notice==="Arbeitsbereich hinzugefügt" || notice==="Arbeitsbereich geändert" || notice==="Arbeitsbereich gelöscht" ||
       (notice==="Zugriffsrechte geändert" && this.section==="workspaces")) {
       this.snackBar.open(notice==="Arbeitsbereich gelöscht"?"Arbeitsbereich(e) gelöscht":notice,
-        "",{duration:notice==="Arbeitsbereich gelöscht"?3000:1000});
+        "",{duration:notice==="Arbeitsbereich gelöscht"?3000:1000,panelClass:"original-workspace-report-snackbar"});
     } else if (notice!=="Administrator:in hinzugefügt") {
       this.toasts.show(notice==="Superadmin-Status geändert"?"Status geändert":notice);
     }
@@ -224,7 +224,7 @@ export class OriginalSystemAdministrationComponent implements OnChanges, OnDestr
       :`Soll der Superadmin-Status von "${user!.name}" geändert werden?`;
     const pending=this.confirmation.confirm({title,message,confirmLabel,cancelLabel:"Abbrechen",
       originalPasswordDialog:{title:kind==="superadmin"?`Superadmin-Status ${this.directory.isSuperadmin(user!)?'entziehen':'setzen'}`:title,
-        message:kind==="superadmin"?"":message,confirmLabel},passwordSubmit:async password=>{
+        message:kind==="superadmin"?"":message,confirmLabel,wrapMessage:kind==="delete-workspace"},passwordSubmit:async password=>{
         if(this.destroyed || this.connectedToken!==token || this.sessionToken.trim()!==token)return "The administrator session changed. Cancel and review the operation again.";
         const result=kind==="delete-workspace"?await this.directory.deleteWorkspace(workspace!.id,password)
           :kind==="delete-user"?await this.directory.deleteUser(user!.id,password)

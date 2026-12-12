@@ -7,7 +7,7 @@ import {MatDrawerContainer,MatDrawer,MatDrawerContent} from '@angular/material/s
 import {MatSlideToggle} from '@angular/material/slide-toggle';
 import {MatCheckbox} from '@angular/material/checkbox';
 import {MatSort,MatSortHeader} from '@angular/material/sort';
-import {MatTooltip} from '@angular/material/tooltip';
+import {MAT_TOOLTIP_DEFAULT_OPTIONS, MatTooltip} from '@angular/material/tooltip';
 import {MatCard,MatCardContent} from '@angular/material/card';
 import {CdkTrapFocus} from '@angular/cdk/a11y';
 import {CustomtextPipe,AlertComponent} from '../shared/shared.module';
@@ -24,7 +24,7 @@ import {
 import { MatDialog, type MatDialogRef } from '@angular/material/dialog';
 import { MatSlideToggleChange } from '@angular/material/slide-toggle';
 import { MatCheckboxChange } from '@angular/material/checkbox';
-import { catchError, delay, distinctUntilChanged, filter, finalize, map, switchMap, take, takeUntil, tap } from 'rxjs/operators';
+import { catchError, delay, distinctUntilChanged, filter, finalize, map, skip, startWith, switchMap, take, takeUntil, tap } from 'rxjs/operators';
 import type { KeyValue } from '@angular/common';
 import {
   CustomtextService, type ConnectionStatus,
@@ -62,6 +62,13 @@ import { MessageService } from '../shared/services/message.service';
     './group-monitor.component.css'
   ],
   standalone: true,
+  viewProviders: [{
+    provide: MAT_TOOLTIP_DEFAULT_OPTIONS,
+    useFactory: () => ({
+      ...inject(MAT_TOOLTIP_DEFAULT_OPTIONS, {skipSelf: true}),
+      tooltipClass: 'gm-tooltip'
+    })
+  }],
   imports: [FormsModule, MatIcon, MatButton, MatIconButton, MatMenu, MatMenuItem, MatMenuTrigger, MatDrawerContainer, MatDrawer, MatDrawerContent, MatSlideToggle, MatCheckbox, MatSort, MatSortHeader, MatTooltip, MatCard, MatCardContent, CdkTrapFocus, AlertComponent, TestSessionComponent]
 })
 export class GroupMonitorComponent implements OnInit, OnDestroy {
@@ -97,6 +104,7 @@ export class GroupMonitorComponent implements OnInit, OnDestroy {
   get isClosing(): boolean { return this.closingState(); }
   set isClosing(value: boolean) { this.closingState.set(value); }
   private finishPending = false;
+  private gotoPending = false;
   checkedSessionCount = 0;
 
   quickFilter: string = '';
@@ -116,6 +124,7 @@ export class GroupMonitorComponent implements OnInit, OnDestroy {
 
   @ViewChild('adminbackground') mainElem!: ElementRef;
   @ViewChild('sidenav', { static: true }) sidenav!: MatSidenav;
+  @ViewChild('settingsControl', { read: ElementRef }) private settingsControl?: ElementRef<HTMLButtonElement>;
 
   constructor(
     public dialog: MatDialog,
@@ -324,6 +333,7 @@ export class GroupMonitorComponent implements OnInit, OnDestroy {
   }
 
   testCommandGoto(): void {
+    if (this.gotoPending) return;
     if (!this.currentlySelected?.element?.blockId) {
       this.appendMessage({
         level: 'warning',
@@ -335,42 +345,73 @@ export class GroupMonitorComponent implements OnInit, OnDestroy {
 
     const selection = this.currentlySelected;
     const targets = this.tsm.checked;
-    const ids = targets.map(session => session.data.testId);
+    const identities = (sessions: TestSession[]) => JSON.stringify(sessions.map(({data}) =>
+      [data.testId, data.personId, data.groupName, data.bookletName]));
+    const selected = identities(targets);
     const scope = this.bs.accessSignal;
     if (scope.aborted) return;
     const current = () => this.currentlySelected === selection && scope === this.bs.accessSignal && !scope.aborted &&
-      JSON.stringify(this.tsm.checked.map(session => session.data.testId)) === JSON.stringify(ids);
-    const reopenLimit = this.tsm.getGotoReopenLimit(selection, targets);
-    this.subscriptions.push((reopenLimit !== null ?
-      this.observeDialog(this.dialog.open(
-        TimeRestrictionDialogComponent, {
+      identities(this.tsm.checked) === selected;
+    this.gotoPending = true;
+    this.subscriptions.push(this.tsm.refreshTimedGotoTargets(selection, targets).pipe(
+      filter(current),
+      switchMap(freshTargets => {
+        const reopenLimit = this.tsm.getGotoReopenLimit(selection, freshTargets);
+        const initialInheritedReopenIds = new Set(this.tsm.getGotoInheritedReopenIds(selection, freshTargets));
+        if (reopenLimit === null && initialInheritedReopenIds.size === 0) {
+          return this.tsm.testCommandGoto(selection, undefined, freshTargets);
+        }
+
+        const inheritedNoticeKey = reopenLimit === null ? 'gm_control_goto_inherited_timer_confirm_text' :
+          'gm_control_goto_inherited_timer_notice';
+        const inheritedNotice = (rows: TestSession[]) => current() && this.tsm.getGotoInheritedReopenIds(selection, rows).length > 0
+          ? this.cts.getCustomText(inheritedNoticeKey) : null;
+        const dialog = this.dialog.open(TimeRestrictionDialogComponent, {
           width: 'auto',
           panelClass: 'original-native-monitor-time-dialog',
           data: <TimeRestrictionDialogData>{
-            title:
-                this.cts.getCustomText('gm_control_goto_unlock_blocks_confirm_headline'),
-            content:
-                this.cts.getCustomText('gm_control_goto_unlock_blocks_confirm_text'),
+            title: this.cts.getCustomText('gm_control_goto_unlock_blocks_confirm_headline'),
+            content: this.cts.getCustomText('gm_control_goto_unlock_blocks_confirm_text'),
             confirmbuttonlabel: 'OK',
             showcancel: true,
             remainingTime: reopenLimit,
             inheritedTimerNotice$: this.tsm.sessions$.pipe(
-              map(() => current() && this.tsm.hasGotoInheritedReopens(selection, this.tsm.checked) ?
-                this.cts.getCustomText('gm_control_goto_inherited_timer_notice') : null),
+              skip(1),
+              map(() => inheritedNotice(this.tsm.checked)),
+              startWith(inheritedNotice(freshTargets)),
               distinctUntilChanged()
             )
           }
-        }
-      )) :
-      of(true)
-    ).pipe(
-      take(1),
-      filter((confirmed?: number | boolean) => !!confirmed && current()),
-      switchMap(confirmed => this.tsm.testCommandGoto(
-        selection, typeof confirmed === 'number' ? confirmed : undefined, this.tsm.checked
-      )),
+        });
+        return this.observeDialog(dialog).pipe(
+          take(1),
+          filter(result => (result === true || typeof result === 'number' && result > 0) && current()),
+          switchMap(result => {
+            const minutes = typeof result === 'number' ? result : undefined;
+            return this.tsm.refreshTimedGotoTargets(selection, this.tsm.checked).pipe(
+              filter(current),
+              switchMap(confirmedTargets => {
+                // Live updates can arrive while the dialog closes. Only the
+                // inherited timers disclosed at opening belong to this confirmation.
+                const hasNewInheritedReopen = this.tsm.getGotoInheritedReopenIds(selection, confirmedTargets)
+                  .some(id => !initialInheritedReopenIds.has(id));
+                if (hasNewInheritedReopen) {
+                  this.appendMessage({
+                    level: 'warning',
+                    customtext: 'gm_control_goto_timer_state_changed',
+                    text: 'Ein übergeordneter Zeitblock ist abgelaufen. Starten Sie den Sprung erneut.'
+                  });
+                  return EMPTY;
+                }
+                return this.tsm.testCommandGoto(selection, minutes, confirmedTargets);
+              })
+            );
+          })
+        );
+      }),
       takeUntil(this.routeChanged$),
-      takeUntil(fromEvent(scope, 'abort'))
+      takeUntil(fromEvent(scope, 'abort')),
+      finalize(() => { this.gotoPending = false; })
     ).subscribe({
       next: () => { if (current()) this.selectNextBlock(); },
       error: (error: unknown) => {
@@ -446,12 +487,12 @@ export class GroupMonitorComponent implements OnInit, OnDestroy {
     }
   }
 
-  addFilter(): void {
-    this.openFilterDialog();
+  addFilter(event?: MouseEvent): void {
+    this.openFilterDialog(event?.currentTarget);
   }
 
-  editFilter(key: string): void {
-    this.openFilterDialog(this.tsm.filterOptions[key]);
+  editFilter(key: string, event?: MouseEvent): void {
+    this.openFilterDialog(event?.currentTarget, this.tsm.filterOptions[key]);
   }
 
   private observeDialog<T, R>(dialog: MatDialogRef<T, R>): Observable<R | undefined> {
@@ -465,23 +506,48 @@ export class GroupMonitorComponent implements OnInit, OnDestroy {
     return dialog;
   }
 
-  private openFilterDialog(filterEntry: TestSessionFilterListEntry | undefined = undefined) {
+  private openFilterDialog(trigger: EventTarget | null | undefined, filterEntry?: TestSessionFilterListEntry): void {
     const scope = this.bs.accessSignal;
     if (scope.aborted) return;
+    const opener = trigger && trigger instanceof HTMLButtonElement ? trigger : undefined;
     const data = filterEntry ? filterEntry.filter : {};
-    const dialogRef = this.initializeDialog(this.addFilterDialog.open(AddFilterDialogComponent, { width: 'auto', data, viewContainerRef: this.filterDialogView, panelClass: 'original-native-monitor-filter-dialog' }));
+    const dialogRef = this.initializeDialog(this.addFilterDialog.open(AddFilterDialogComponent, {
+      width: 'auto',
+      data,
+      viewContainerRef: this.filterDialogView,
+      panelClass: 'original-native-monitor-filter-dialog',
+      // Route and access cancellation own dismissal before any focus return.
+      closeOnNavigation: false,
+      restoreFocus: false
+    }));
 
     this.subscriptions.push(dialogRef.afterClosed().pipe(
       take(1), takeUntil(this.routeChanged$), takeUntil(fromEvent(scope, 'abort')),
       finalize(() => dialogRef.close())
-    ).subscribe((newFilter: TestSessionFilter) => {
-      if (!newFilter) return;
-      this.tsm.filterOptions[newFilter.id] = {
-        selected: true,
-        filter: newFilter,
-        source: filterEntry?.source || 'custom'
-      };
-      this.tsm.refreshFilters();
+    ).subscribe((newFilter: TestSessionFilter | false | undefined) => {
+      if (newFilter) {
+        this.tsm.filterOptions[newFilter.id] = {
+          selected: true,
+          filter: newFilter,
+          source: filterEntry?.source || 'custom'
+        };
+        this.tsm.refreshFilters();
+      }
+
+      // The menu may have removed the dialog's opener. Restore focus only
+      // while this view owns the dialog and no other UI has taken focus.
+      const settings = this.settingsControl?.nativeElement;
+      const owner = settings?.ownerDocument ?? opener?.ownerDocument;
+      const active = owner?.activeElement;
+      if (owner && scope === this.bs.accessSignal && !scope.aborted &&
+          !this.addFilterDialog.openDialogs.some(dialog => dialog !== dialogRef) &&
+          (!active || active === owner.body || active === owner.documentElement)) {
+        const target = [opener, settings].find(control =>
+          control?.isConnected && !control.disabled && control.getClientRects().length > 0 &&
+          owner.defaultView?.getComputedStyle(control).visibility === 'visible'
+        );
+        target?.focus({ preventScroll: true });
+      }
     }));
   }
 

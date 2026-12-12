@@ -8,6 +8,7 @@ import {join,resolve} from 'node:path';
 import test from 'node:test';
 import {DatabaseSync} from 'node:sqlite';
 import {Pool} from 'pg';
+import {originalGotoKeepInheritedTimer} from '@testcenter-rewrite-app/contracts';
 import {createFirstSliceServices,decodeOriginalTestLogJson,formatOriginalTestLogEntry} from '@testcenter-rewrite-app/application';
 import {createInMemoryFirstSliceRepository} from '@testcenter-rewrite-app/memory-store';
 import {createFileFirstSliceStorage} from '@testcenter-rewrite-app/file-store';
@@ -679,7 +680,11 @@ for(const kind of kinds)test(`${kind}: real native command producer, queue and A
    now=Date.parse(first.startedAt)+5000;
    await goto('B','| closed timeblock reopened - new remaining time 1');
    assert.equal((await enter('B')).expiresAt,first.expiresAt,'A running inherited clock keeps its deadline');
+   await send({keyword:'goto',arguments:['id','B','| closed timeblock reopened - new remaining time 1',originalGotoKeepInheritedTimer],
+    timestamp:Math.floor(now/1000),testIds:[Number(testNumber)]});
+   const [unconfirmed]=await repository.listOriginalCommands(scope,null);
    now=Date.parse(first.expiresAt)+1;
+   assert.equal((await timed.originalCommand.acknowledge({...read,commandNumber:unconfirmed.id})).reason,'OK');
    assert.equal((await enter('B')).status,'expired','A jump issued while the clock was running cannot reopen it later');
 
    const reopenId=await goto('B','');

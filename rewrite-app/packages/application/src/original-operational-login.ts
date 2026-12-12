@@ -71,11 +71,17 @@ export function selectOriginalOperationalDefinition(scope: {tenantId:string;work
   prepareOriginalOperationalLogins(candidates,matches);
   const validFrom=normalizeBoundary(candidate.validFrom),validTo=normalizeBoundary(candidate.validTo);
   if((candidate.validFrom&&!validFrom)||(candidate.validTo&&!validTo)||(validFrom&&validTo&&validFrom>validTo))throw new TypeError('Native operational Login validity is invalid.');
+  const viewSettings = {...candidate.viewSettings};
+  const visibility = candidate.monitorBookletVisibility;
+  // Older candidates recorded only the normalized preference. Keep its nondefault
+  // values when no explicit native setting was saved.
+  if (viewSettings.monitorBookletVisibility === undefined && candidate.loginMode !== 'sys-check-login' &&
+      (visibility === 'collapsed' || visibility === 'hidden')) {
+    viewSettings.monitorBookletVisibility = visibility;
+  }
   return {passwordHash:matches[0]!.passwordHash,definition:{...candidate,...scope,originalLoginIdentity:true,
     ...(matches[0]!.originalMonitorProfiles === undefined ? {} : {originalMonitorProfiles: copyOriginalMonitorProfiles(matches[0]!.originalMonitorProfiles)}),
-    originalOperationalMode:matches[0]!.loginMode,groupKey:candidate.groupKey,validFrom,validTo,
-    // A missing authored ViewSettings stays absent, rather than inventing UI defaults.
-    viewSettings:candidate.viewSettings??{}}};
+    originalOperationalMode:matches[0]!.loginMode,groupKey:candidate.groupKey,validFrom,validTo,viewSettings}};
 }
 
 /** Project current native operational modes without decoding or editing Test evidence. */

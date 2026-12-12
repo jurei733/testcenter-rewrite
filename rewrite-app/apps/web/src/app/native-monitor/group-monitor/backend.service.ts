@@ -13,8 +13,9 @@ export class BackendService {
  private readonly session=inject(NativeMonitorSessionService);
  readonly connectionStatus$=new BehaviorSubject<ConnectionStatus>('initial');
  readonly problem$=new BehaviorSubject('');
- readonly snapshotOutage$=new Subject<{error:NativeMonitorHttpError|AppError;owner:AbortSignal;accessRejected?:true}>();
+ readonly requestFailure$=new Subject<{error:NativeMonitorHttpError|AppError;owner:AbortSignal;accessRejected?:true}>();
  private readonly connectionClosed=new Subject<void>();
+ private monitorView=new AbortController();
  readonly connectionClosed$=this.connectionClosed.asObservable();
  get cacheIdentity(){return this.session.access();}
  get accessSignal(){return this.session.accessSignal;}
@@ -41,7 +42,7 @@ export class BackendService {
    read:async(signal)=>{
     let subscribeToken:string|null=null;
     const text=await this.session.monitorSnapshot(path,signal,value=>{subscribeToken=value;},(status,owner)=>{
-     this.snapshotOutage$.next({error:new NativeMonitorHttpError(status,''),owner,accessRejected:true});
+     this.requestFailure$.next({error:new NativeMonitorHttpError(status,''),owner,accessRejected:true});
     })
      .catch(error=>{
       if(!(error instanceof TypeError)||signal.aborted)throw error;
@@ -60,7 +61,7 @@ export class BackendService {
      // Original loses the row projection after a type error but keeps the
      // authenticated transport running until the Monitor is reopened.
      projectionFailed=true;
-     this.snapshotOutage$.next({error:new AppError({label:'Programmfehler: TypeError',type:'script',
+     this.requestFailure$.next({error:new AppError({label:'Programmfehler: TypeError',type:'script',
       description:'Die Antwort enthält ungültige Sitzungsdaten.',details:'Erwartet wurde eine Liste gültiger Sitzungen.'}),owner:signal});
      return {data:undefined,subscribeToken};
     }
@@ -72,17 +73,23 @@ export class BackendService {
     // A failed HTTP snapshot waits for the Original's explicit reload.
     // A revoked access is already retired by the request before this runs.
     if(error instanceof NativeMonitorHttpError||error instanceof AppError){
-     this.snapshotOutage$.next({error,owner});return 'wait-for-reload';
+     this.requestFailure$.next({error,owner});return 'wait-for-reload';
     }
     this.problem$.next(error instanceof Error?error.message:'Verbindungsfehler');
    }
    }).pipe(filter(()=>!projectionFailed),takeUntil(this.connectionClosed));
   });
  }
- cutConnection(){this.connectionClosed.next();this.connectionStatus$.next('initial');this.problem$.next('');}
+ cutConnection(){this.monitorView.abort();this.monitorView=new AbortController();this.connectionClosed.next();this.connectionStatus$.next('initial');this.problem$.next('');}
  getBooklet(name:string):Observable<string|BookletError>{return this.request('GET','/booklet/'+encodeURIComponent(nativeMonitorBookletFileId(name))).pipe(catchError(error=>of({error:error.status===404?'missing-file':'general',species:null} as BookletError)));}
  private write(path:string,ids:string[],fields:Record<string,unknown>={},method='POST'):Observable<CommandResponse>{
-  return this.request(method,path,nativeMonitorSelectionBody(ids,fields),true).pipe(map(()=>({commandType:String(fields['keyword']??(path.endsWith('/unlock')?'unlock':'lock')),testIds:ids})),tap(()=>this.problem$.next('')),catchError(error=>{this.problem$.next(error instanceof Error?error.message:'Befehl fehlgeschlagen');throw error;}));
+  const owner=AbortSignal.any([this.monitorView.signal,this.accessSignal]);
+  return this.request(method,path,nativeMonitorSelectionBody(ids,fields),true).pipe(map(()=>({commandType:String(fields['keyword']??(path.endsWith('/unlock')?'unlock':'lock')),testIds:ids})),tap(()=>this.problem$.next('')),catchError(error=>{
+   if(path==='/monitor/command'&&error instanceof NativeMonitorHttpError&&error.status===410){
+    if(!owner.aborted)this.requestFailure$.next({error,owner});
+   }else this.problem$.next(error instanceof Error?error.message:'Befehl fehlgeschlagen');
+   throw error;
+  }));
  }
  command(keyword:string,args:string[],testIds:string[]):Observable<CommandResponse>{return this.write('/monitor/command',testIds,{keyword,arguments:args,timestamp:Date.now()/1000},'PUT');}
  unlock(group:string,ids:string[]){return this.write('/monitor/group/'+encodeURIComponent(group)+'/tests/unlock',ids);}

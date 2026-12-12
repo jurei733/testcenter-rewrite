@@ -6,6 +6,7 @@ import { MatCardModule } from "@angular/material/card";
 import { MatFormField, MatLabel } from "@angular/material/form-field";
 import { MatInput } from "@angular/material/input";
 import { RouterLink } from "@angular/router";
+import { ApplicationSettingsService } from "./application-settings.service";
 import { OpsViewFacade } from "./ops-view.facade";
 import { RewriteAppApiService } from "./rewrite-app-api.service";
 import { OriginalEntrySurfaceStylesComponent } from "./original-entry-surface-styles.component";
@@ -68,6 +69,7 @@ export class OriginalAdminLoginComponent implements OnDestroy {
   private static oldLoginName = "";
   readonly view = inject(OpsViewFacade);
   private readonly api = inject(RewriteAppApiService);
+  private readonly releaseTab = inject(ApplicationSettingsService).claimTabSubtitle("Anmelden");
   @Input({ required: true }) authenticate!: () => Promise<void>;
   readonly form = new FormGroup({
     name: new FormControl(OriginalAdminLoginComponent.oldLoginName, {
@@ -125,6 +127,7 @@ export class OriginalAdminLoginComponent implements OnDestroy {
 
   ngOnDestroy(): void {
     this.destroyed = true;
+    this.releaseTab();
     this.form.controls.pw.setValue("");
     this.view.ops.adminPassword = "";
   }

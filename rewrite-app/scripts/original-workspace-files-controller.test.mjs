@@ -3,9 +3,10 @@ import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
 import {productionApiRoutes,resolveRoutePath} from '@testcenter-rewrite-app/contracts';
+import {workspaceFileTypes} from '@testcenter-rewrite-app/domain';
 const source=ts.createSourceFile('controller.ts',readFileSync(new URL('../apps/web/src/app/original-workspace-files-controller.ts',import.meta.url),'utf8'),ts.ScriptTarget.Latest,true);
 const code=source.statements.filter(node=>!ts.isImportDeclaration(node)).map(node=>node.getText(source)).join('\n'),exports={};
-new Function('exports','productionApiRoutes','resolveRoutePath',ts.transpileModule(code,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText)(exports,productionApiRoutes,resolveRoutePath);
+new Function('exports','productionApiRoutes','resolveRoutePath','workspaceFileTypes',ts.transpileModule(code,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText)(exports,productionApiRoutes,resolveRoutePath,workspaceFileTypes);
 const Controller=exports.OriginalWorkspaceFilesController;
 const pending=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return {promise,resolve,reject};};
 const file=(id='UNIT',name='Unit/owned.xml',type='Unit',dependencies=[])=>({sourcePackageId:id,fileName:name,fileType:type,
@@ -15,15 +16,48 @@ const overview=(key='a')=>({workspaceOverview:{tenant:{tenantId:'tenant-'+key,te
 const role=(key='a',accessMode='read_write')=>({role:'workspace_admin',tenantId:'tenant-'+key,workspaceId:'workspace-'+key,accessMode});
 const scope=(key='a',token='owned-token',roles=[role(key)])=>({tenantKey:key,workspaceKey:key,token,roles});
 const emptyReport=()=>({requestedCount:0,deleted:[],didNotExist:[],notAllowed:[],wasUsed:[],errors:[]});
-const fixture=(handler,initial=scope(),uploadSettled=()=>{})=>{
+const fixture=(handler,initial=scope(),uploadSettled=()=>{},preferences)=>{
  let current=initial;const calls=[],changes=[];
  const controller=new Controller(async(method,path,body,token,upload)=>{
   const call={method,path,body,token,...upload?{upload}:{}};
   calls.push(call);return handler(call);
- },()=>current,()=>changes.push(true),uploadSettled);
+ },()=>current,()=>changes.push(true),uploadSettled,preferences);
  return {controller,calls,changes,setScope:value=>{current=value;}};
 };
 const normal=(call,rows=[file()])=>call.path.endsWith('/files')?{items:rows,totalCount:rows.length,dependencySizesCalculated:true}:overview();
+test('native file type preferences keep the full catalog, isolate accounts and discard hidden deletion selections',async()=>{
+ const persisted=new Map();
+ const preferences=()=>({getItem:key=>persisted.get(key),setItem:(key,value)=>persisted.set(key,value),removeItem:key=>persisted.delete(key)});
+ const actor={...scope(),workspaceNumber:'17',nativeRole:'RW',adminUserId:'actor-a'};
+ const rows=[file(),file('RESOURCE','Resource/owned.txt','Resource')];
+ const {controller,calls,setScope}=fixture(call=>call.path.endsWith('/workspaces/b')?
+  overview('b'):normal(call,rows),actor,undefined,preferences);
+ await controller.connect();
+ controller.files.forEach(entry=>controller.check(entry,true));
+ const deletingBoth=controller.captureDeletion();
+ controller.setFileTypeFilter('Resource');
+ assert.deepEqual(controller.selected.map(entry=>entry.sourcePackageId),['RESOURCE']);
+ assert.equal(controller.files.length,2);
+ assert.equal(controller.rows('Unit').length,1);
+ assert.equal(await deletingBoth.confirm(),false);
+ assert.equal(calls.some(call=>call.method==='DELETE'),false);
+ controller.checkAll('Unit',true);
+ assert.equal(controller.selected.length,1);
+ assert.deepEqual([...persisted.values()],['Resource']);
+ assert.ok([...persisted.keys()].every(key=>!key.includes(actor.token)));
+ await controller.refresh();
+ assert.equal(controller.fileTypeFilter,'Resource');
+ setScope({...actor,token:'other-token',adminUserId:'actor-b'});
+ await controller.connect();assert.equal(controller.fileTypeFilter,'');
+ setScope({...scope('b'),workspaceNumber:'18',nativeRole:'RW',adminUserId:'actor-a'});
+ await controller.connect();assert.equal(controller.fileTypeFilter,'');
+ assert.equal(controller.overview.workspace.workspaceId,'workspace-b');
+ setScope({...actor,token:'renewed-token'});
+ await controller.connect();assert.equal(controller.fileTypeFilter,'Resource');
+ controller.setFileTypeFilter('bad');assert.equal(controller.fileTypeFilter,'Resource');
+ controller.setFileTypeFilter('');assert.equal(persisted.size,0);
+ await controller.connect();assert.equal(controller.fileTypeFilter,'');
+});
 test('an inactive numeric Files tab retires pending data and can reload only when it becomes active',async()=>{
  const response=pending();
  const f=fixture(call=>call.path.endsWith('/files')&&f.calls.length<=2?response.promise:normal(call),
@@ -278,6 +312,22 @@ test('native deletion uses the same numeric workspace and mutation protection as
  assert.deepEqual(f.controller.deletionReport,reports);
  assert.equal(f.controller.notice.message,'1 Dateien erfolgreich gelöscht.');
 });
+test('a same-name rejected revision is downloaded and deleted by its exact source ID',async()=>{
+ const native={...scope(),nativeRole:'RW',workspaceNumber:'17'};
+ const name='Booklet/shared.xml';
+ const rows=[file('PUBLISHED',name,'Booklet'),{...file('DRAFT',name,'Booklet'),status:'rejected'}];
+ const f=fixture(call=>call.method==='POST'?{report:emptyReport()}:normal(call,rows),native);
+ await f.controller.connect();
+ const draft=f.controller.files.find(row=>row.sourcePackageId==='DRAFT');
+ const workspace='/api/v1/tenants/a/workspaces/a';
+ assert.equal(f.controller.captureDownload(draft).path,workspace+'/files/DRAFT/download');
+ f.controller.check(draft,true);
+ assert.equal(await f.controller.captureDeletion().confirm(),true);
+ assert.deepEqual(f.calls.filter(call=>call.method==='DELETE'||call.method==='POST'),[{
+  method:'POST',path:workspace+'/source-package-deletions',
+  body:{items:[{sourcePackageId:'DRAFT',confirmation:name}]},token:native.token
+ }]);
+});
 test('native deletion conflict reports server diagnostics only while the captured workspace owns the request',async()=>{
  const native={...scope(),nativeRole:'RW',workspaceNumber:'17'};
  const conflict={error:'unexpected_error',message:'Workspace blocked by another upload or deletion action.',statusCode:409,
@@ -373,4 +423,164 @@ for(const availability of ['available','failed','conflict'])test('root ZIP repor
  if(availability!=='available'){assert.match(f.controller.uploads[0].message,/Bereitstellung/);assert.match(f.controller.uploads[0].publicationProblem,/Bereitstellung/);}
  else assert.equal(f.controller.uploads[0].publicationProblem,undefined);
  assert.equal(f.controller.files.length,1);assert.equal(f.controller.problem,'');
+});
+
+const dependencyChoice=(revision='1')=>({
+  rootSourcePackageId:'owned-book',rootFileName:'Booklet/owned.xml',importJobId:'owned-job',revision,
+  referencingFileName:'Unit/owned.xml',dependencyReference:'owned-player-1.0',
+  candidates:[
+    {sourcePackageId:'owned-compatible',fileName:'Resource/compatible.html',compatible:true},
+    {sourcePackageId:'owned-incompatible',fileName:'Resource/incompatible.html',compatible:false}
+  ]
+});
+const choiceRows=()=>[{...file('owned-book','Booklet/owned.xml','Booklet'),status:'rejected'},file('other-book','Booklet/owned.xml','Booklet')];
+
+test('only an exact native RW catalog row can act on a current compatible dependency choice',async()=>{
+  const native={...scope(),workspaceNumber:'17',nativeRole:'RW'};
+  const choice=dependencyChoice();
+  const updates=[];
+  const f=fixture(call=>{
+    if(call.path==='/workspace/17/dependency-choices'){
+      if(call.method==='GET')return {choices:[choice]};
+      updates.push(call);
+      return {contentReleaseId:'owned-release'};
+    }
+    return normal(call,choiceRows());
+  },native);
+  await f.controller.connect();
+  const files=f.controller.rows('Booklet');
+  const current=files.find(row=>row.sourcePackageId==='owned-book');
+  const other=files.find(row=>row.sourcePackageId==='other-book');
+  assert.deepEqual(f.controller.dependencyChoicesFor(current),[choice]);
+  assert.deepEqual(f.controller.dependencyChoicesFor(other),[]);
+  assert.equal(f.controller.captureDependencyChoice(other,choice),null);
+  const action=f.controller.captureDependencyChoice(current,choice);
+  assert.ok(action);
+  assert.equal(await action.save(choice,'owned-incompatible'),false);
+  assert.equal(await action.save(dependencyChoice('forged'),'owned-compatible'),false);
+  assert.equal(updates.length,0);
+  assert.equal(await action.save(choice,'owned-compatible'),true);
+  assert.equal(updates.length,1);
+  assert.deepEqual(updates[0],{method:'POST',path:'/workspace/17/dependency-choices',token:native.token,
+    body:{rootSourcePackageId:'owned-book',importJobId:'owned-job',revision:'1',selectedSourcePackageId:'owned-compatible'}});
+  f.setScope({...native,nativeRole:'RO'});
+  assert.equal(action.isCurrent(),false);
+  assert.deepEqual(f.controller.dependencyChoicesFor(current),[]);
+  assert.equal(await action.save(choice,'owned-compatible'),false);
+  assert.equal(updates.length,1);
+});
+
+test('a stale dependency write requires an explicit reread and never retries the selection',async()=>{
+  const initial=dependencyChoice(), updated=dependencyChoice('2');
+  let current=initial;
+  let postCount=0;
+  const stale={statusCode:409,error:'original_workspace_dependency_choice_stale'};
+  const f=fixture(call=>{
+    if(call.path==='/workspace/17/dependency-choices'){
+      if(call.method==='GET')return {choices:[current]};
+      if(++postCount===1)throw stale;
+      return {};
+    }
+    return normal(call,choiceRows());
+  },{...scope(),workspaceNumber:'17',nativeRole:'RW'});
+  await f.controller.connect();
+  const row=f.controller.rows('Booklet').find(row=>row.sourcePackageId==='owned-book');
+  const action=f.controller.captureDependencyChoice(row,initial);
+  await assert.rejects(action.save(initial,'owned-compatible'),error=>error===stale);
+  assert.deepEqual(f.controller.dependencyChoicesFor(row),[]);
+  assert.equal(await action.save(initial,'owned-compatible'),false);
+  assert.deepEqual(f.calls.filter(call=>call.path.endsWith('/dependency-choices')).map(call=>call.method),['GET','POST']);
+  current=updated;
+  assert.equal(await action.reread(),updated);
+  assert.equal(await action.save(initial,'owned-compatible'),false);
+  assert.equal(await action.save(updated,'owned-compatible'),true);
+  assert.deepEqual(f.calls.filter(call=>call.method==='POST').map(call=>call.body.revision),['1','2']);
+});
+
+test('old dependency reads and writes cannot update a replacement session or workspace',async()=>{
+  const firstGet=pending();
+  const firstWrite=pending(), writeEntered=pending();
+  const choice=dependencyChoice();
+  let first=true;
+  const native={...scope(),workspaceNumber:'17',nativeRole:'RW'};
+  const f=fixture(call=>{
+    if(call.path==='/workspace/17/dependency-choices' && call.method==='GET'){
+      if(first){first=false;return firstGet.promise;}
+      return {choices:[choice]};
+    }
+    if(call.method==='POST'){writeEntered.resolve();return firstWrite.promise;}
+    if(call.path.endsWith('/files'))return normal(call,choiceRows());
+    return overview(call.path.endsWith('/b')?'b':'a');
+  },native);
+  await f.controller.connect();
+  f.setScope({...scope('b','new-token'),workspaceNumber:'18',nativeRole:'RO'});
+  await f.controller.connect();
+  firstGet.resolve({choices:[choice]});
+  await firstGet.promise;
+  assert.equal(f.controller.canWrite,false);
+  assert.ok(f.controller.files.every(row=>!f.controller.dependencyChoicesFor(row).length));
+  assert.equal(f.calls.filter(call=>call.path==='/workspace/18/dependency-choices').length,0);
+
+  f.setScope(native);
+  await f.controller.connect();
+  const row=f.controller.rows('Booklet').find(row=>row.sourcePackageId==='owned-book');
+  const action=f.controller.captureDependencyChoice(row,choice);
+  const saving=action.save(choice,'owned-compatible');
+  await writeEntered.promise;
+  f.setScope({...native,token:'replacement-token'});
+  await f.controller.connect();
+  const calls=f.calls.length;
+  firstWrite.resolve({});
+  assert.equal(await saving,false);
+  assert.equal(action.isCurrent(),false);
+  assert.equal(await action.reread(),null);
+  assert.equal(f.calls.length,calls);
+  assert.ok(f.controller.files.some(row=>f.controller.dependencyChoicesFor(row).length));
+});
+
+test('discovery only starts for a visible rejected native root and does not delay the ordinary catalog',async()=>{
+  const discovery=pending();
+  let rows=[
+    file('ordinary-book','Booklet/ordinary.xml','Booklet'),
+    {...file('rejected-unit','Unit/rejected.xml','Unit'),status:'rejected'}
+  ];
+  const f=fixture(call=>call.path.endsWith('/dependency-choices')?discovery.promise:normal(call,rows),
+    {...scope(),workspaceNumber:'17',nativeRole:'RW'});
+  await f.controller.connect();
+  assert.ok(f.calls.every(call=>!call.path.endsWith('/dependency-choices')));
+  rows=[...rows,{...file('rejected-syscheck','SysCheck/rejected.xml','SysCheck'),status:'rejected'}];
+  await f.controller.refresh();
+  assert.equal(f.controller.loadingFiles,false);
+  assert.equal(f.controller.files.length,3);
+  assert.equal(f.calls.filter(call=>call.path.endsWith('/dependency-choices')).length,1);
+  discovery.resolve({choices:[]});
+});
+
+test('an accepted dependency mutation remains pending until its owned Files refresh settles',async()=>{
+  const catalog=pending(), entered=pending();
+  const choice=dependencyChoice();
+  let accepted=false;
+  const f=fixture(call=>{
+    if(call.path.endsWith('/dependency-choices')){
+      if(call.method==='GET')return {choices:[choice]};
+      accepted=true;
+      return {};
+    }
+    if(accepted && call.path.endsWith('/files')){
+      entered.resolve();
+      return catalog.promise;
+    }
+    return normal(call,choiceRows());
+  },{...scope(),workspaceNumber:'17',nativeRole:'RW'});
+  await f.controller.connect();
+  const row=f.controller.rows('Booklet').find(row=>row.sourcePackageId==='owned-book');
+  const action=f.controller.captureDependencyChoice(row,choice);
+  let settled=false;
+  const save=action.save(choice,'owned-compatible').then(result=>{settled=true;return result;});
+  await entered.promise;
+  assert.equal(f.controller.loadingFiles,true);
+  assert.equal(settled,false);
+  catalog.resolve(normal({path:'/files'},[file('owned-book','Booklet/owned.xml','Booklet')]));
+  assert.equal(await save,true);
+  assert.equal(f.controller.loadingFiles,false);
 });

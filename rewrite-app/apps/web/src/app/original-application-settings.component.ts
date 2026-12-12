@@ -8,7 +8,6 @@ import { MatDatepicker, MatDatepickerInput, MatDatepickerToggle } from "@angular
 import { MatDivider } from "@angular/material/divider";
 import { MatAccordion, MatExpansionPanel, MatExpansionPanelHeader, MatExpansionPanelTitle } from "@angular/material/expansion";
 import { MatFormField, MatLabel } from "@angular/material/form-field";
-import { MatGridList, MatGridTile } from "@angular/material/grid-list";
 import { MatInput } from "@angular/material/input";
 import { MatRadioButton, MatRadioGroup } from "@angular/material/radio";
 import { MatSelect, MatOption } from "@angular/material/select";
@@ -27,7 +26,7 @@ import { originalSettingsCustomTextCatalog } from "./original-settings-catalog";
   host:{id:"originalApplicationSettings","[attr.aria-busy]":"controller.busy"},
   imports:[FormsModule,CdkTextareaAutosize,MatButton,MatFabButton,MatIconButton,MatCard,MatCardHeader,MatCardTitle,MatCardImage,MatCardActions,
     MatDatepicker,MatDatepickerInput,MatDatepickerToggle,MatDivider,MatAccordion,MatExpansionPanel,MatExpansionPanelHeader,MatExpansionPanelTitle,
-    MatFormField,MatLabel,MatGridList,MatGridTile,MatInput,MatRadioButton,MatRadioGroup,MatSelect,MatOption,
+    MatFormField,MatLabel,MatInput,MatRadioButton,MatRadioGroup,MatSelect,MatOption,
     MatTabGroup,MatTab,MatTabLabel,MatTooltip,OriginalAdministrationIconComponent],
   providers:[provideNativeDateAdapter(),{provide:MAT_DATE_LOCALE,useValue:"de-DE"}],
   templateUrl:"./original-application-settings.component.html",

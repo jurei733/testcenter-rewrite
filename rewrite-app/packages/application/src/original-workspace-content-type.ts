@@ -37,6 +37,20 @@ export function deriveOriginalWorkspaceContentType(files:Files,project:Project):
  }
  return 'test';
 }
+/** Repair only a cache whose current roster was hidden by a deleted failed replacement. */
+export function repairedOriginalWorkspaceContentType(files:Files,cachedType:string,project:Project):OriginalWorkspaceContentType|null {
+ const currentRosterIds=new Set(selectOriginalPhysicalWorkspaceFiles(files)
+  .filter(source=>source.status==='accepted'&&source.fileName.startsWith('Testtakers/')).map(source=>source.sourcePackageId));
+ const sourceIds=new Set(files.sourcePackages.map(source=>source.sourcePackageId));
+ // The current selection retains this predecessor only when the missing
+ // replacement has a failed import outcome without a completed import.
+ const restored=files.activityEvents.some(event=>event.eventType==='source_package_replaced'&&
+  event.details.replacementMode==='workspace_file'&&currentRosterIds.has(event.subjectId)&&
+  typeof event.details.replacementSourcePackageId==='string'&&!sourceIds.has(event.details.replacementSourcePackageId));
+ if(!restored)return null;
+ const type=deriveOriginalWorkspaceContentType(files,project);
+ return type===cachedType?null:type;
+}
 /** Once native physical Testtakers files own the workspace, a retained import
  * row must not resurrect a Login removed from those files. Legacy explicit
  * roster imports have no physical-file lineage and retain their own adapter. */

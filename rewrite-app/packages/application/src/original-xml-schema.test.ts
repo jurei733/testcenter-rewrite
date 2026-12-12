@@ -73,6 +73,25 @@ test("Original 19 XSD enforces case, namespace, child ordering, booleans and uni
   "testcenter_xml_xsd_invalid");
 });
 
+test("Original 19 XSD reports the input line without echoing rejected content", () => {
+  const version = "17.6";
+  const source = document("Unit", version, [
+    "",
+    "<Metadata><Id>VALID.ID</Id><Label>Valid</Label></Metadata>",
+    '<DefinitionRef player="fixture-player">definition.voud</DefinitionRef>',
+    '<VariablesRef lastChange="rejected-synthetic-marker">variables.xml</VariablesRef>',
+    ""
+  ].join("\n"));
+
+  const padded = source.replace("<VariablesRef", "\n".repeat(65_535) + "<VariablesRef");
+  for (const [invalid, line] of [[source, 4], [padded, 65_539]] as const) {
+    assert.deepEqual(validate("Unit", reference("Unit", version), invalid), {
+      code: "testcenter_xml_xsd_invalid",
+      message: `Original Testcenter Unit does not conform to its pinned 17.6 XSD (line ${line}).`
+    });
+  }
+});
+
 test("Original 19 rejects DOCTYPE before native parsing and never fetches uploaded schema URLs", () => {
   const previousFetch = globalThis.fetch;
   let requests = 0;

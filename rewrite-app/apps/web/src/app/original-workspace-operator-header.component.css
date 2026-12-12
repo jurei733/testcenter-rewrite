@@ -2,9 +2,10 @@
 
 mat-toolbar.mat-toolbar-single-row {
   --workspace-toolbar-height: var(--mat-toolbar-standard-height, 64px);
+  --workspace-toolbar-gap: 8px;
   display: grid;
   grid-template-columns: minmax(max-content, 1fr) minmax(0, max-content) minmax(max-content, 1fr);
-  column-gap: 8px;
+  column-gap: var(--workspace-toolbar-gap);
   align-items: center;
   flex: 0 0 auto;
   height: auto;
@@ -34,8 +35,7 @@ mat-toolbar.mat-toolbar-single-row {
   #originalWorkspaceFileHeader .center {
     justify-self: start;
     width: max-content;
-    /* Leave space on both sides for the widest logo, padding, and gap. */
-    max-width: calc(50vw - 64px);
+    max-width: max(0px, calc(var(--workspace-toolbar-title-space, 50vw - 48px) - 2 * var(--workspace-toolbar-gap)));
     transform: translateX(-50%);
   }
 }

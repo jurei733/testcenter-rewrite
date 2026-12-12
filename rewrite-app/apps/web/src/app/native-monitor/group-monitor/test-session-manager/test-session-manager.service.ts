@@ -3,6 +3,7 @@ import {
   BehaviorSubject, combineLatest, defer, EMPTY, fromEvent, interval, Observable, of, Subject, Subscription, throwError, zip
 } from 'rxjs';
 import type { Sort } from '@angular/material/sort';
+import { originalGotoKeepInheritedTimer } from '@testcenter-rewrite-app/contracts';
 import {
   delay, filter, mergeMap, map, startWith, switchMap, take, takeUntil, tap
 } from 'rxjs/operators';
@@ -27,7 +28,8 @@ import { BookletUtil } from '../booklet/booklet.util';
 import { GROUP_MONITOR_CONFIG } from '../group-monitor.config';
 import type { TestSessionByDataTestId } from './test-session-manager.interfaces';
 
-type GotoDestination = {testId: string; alias: string; reopenLimit: number | null; restoresAuthoredTime: boolean};
+type GotoDestination = {testId: string; alias: string; timed: boolean; reopenLimit: number | null;
+  inheritedMinutes: number | null; restoresAuthoredTime: boolean};
 
 export class GotoTimeLimitChangedError extends Error {
   constructor(readonly maxMinutes: number) {
@@ -331,9 +333,36 @@ export class TestSessionManager {
     return TestSessionManager.reopenLimit(TestSessionManager.gotoDestinations(targets, selection));
   }
 
-  hasGotoInheritedReopens(selection: Selected, targets: TestSession[]): boolean {
+  refreshTimedGotoTargets(selection: Selected, targets: TestSession[]): Observable<TestSession[]> {
+    if (!TestSessionManager.gotoDestinations(targets, selection).some(destination => destination.timed)) return of(targets);
+    const group = this.groupName;
+    const revision = this.connectionRevision;
+    const scope = this.bs.accessSignal;
+    const current = () => !!group && group === this.groupName && revision === this.connectionRevision &&
+      scope === this.bs.accessSignal && !scope.aborted;
+    return defer(() => current() ? this.bs.getSessionsMonitor(group).pipe(
+      take(1),
+      filter(current),
+      map(rows => {
+        const fresh = new Map(rows.map(row => [row.testId, row]));
+        return targets.map(target => {
+          const row = fresh.get(target.data.testId);
+          if (!row || row.personId !== target.data.personId || row.groupName !== target.data.groupName ||
+            row.bookletName !== target.data.bookletName) {
+            throw new Error('Die ausgewählten Tests sind nicht mehr verfügbar.');
+          }
+          return TestSessionUtil.analyzeTestSession(row, target.booklet);
+        });
+      }),
+      takeUntil(this.disconnected$),
+      takeUntil(fromEvent(scope, 'abort'))
+    ) : EMPTY);
+  }
+
+  getGotoInheritedReopenIds(selection: Selected, targets: TestSession[]): string[] {
     return TestSessionManager.gotoDestinations(targets, selection)
-      .some(destination => destination.restoresAuthoredTime);
+      .filter(destination => destination.restoresAuthoredTime)
+      .map(destination => destination.testId);
   }
 
   testCommandGoto(selection: Selected, newTimeLeft: number | undefined, targets: TestSession[] = this.checked): Observable<true> {
@@ -353,18 +382,23 @@ export class TestSessionManager {
         newTimeLeft <= 0 || newTimeLeft > reopenLimit)) {
         return throwError(() => new GotoTimeLimitChangedError(reopenLimit));
       }
-      const batches = new Map<string, {alias: string; description: string; ids: string[]}>();
+      const batches = new Map<string, {args: string[]; ids: string[]}>();
       for (const destination of destinations) {
-        const description = destination.reopenLimit === null ? '' :
-          `| closed timeblock reopened - new remaining time ${newTimeLeft}`;
-        const key = JSON.stringify([destination.alias, description]);
+        const enteredMinutes = destination.reopenLimit === null ? undefined : newTimeLeft;
+        const minutes = enteredMinutes ?? (destination.restoresAuthoredTime ? destination.inheritedMinutes : null);
+        const description = minutes == null ? '' : `| closed timeblock reopened - new remaining time ${minutes}`;
+        const args = ['id', destination.alias, description];
+        if (destination.inheritedMinutes !== null && !destination.restoresAuthoredTime) {
+          args.push(originalGotoKeepInheritedTimer);
+        }
+        const key = JSON.stringify(args);
         const batch = batches.get(key);
         if (batch) batch.ids.push(destination.testId);
-        else batches.set(key, {alias: destination.alias, description, ids: [destination.testId]});
+        else batches.set(key, {args, ids: [destination.testId]});
       }
       return zip([...batches.values()].map(destination => this.bs.command(
         'goto',
-        ['id', destination.alias, destination.description],
+        destination.args,
         destination.ids
       ))).pipe(
         takeUntil(this.disconnected$),
@@ -590,10 +624,12 @@ export class TestSessionManager {
       // The server's clock starts at the authored root. Keep the existing dialog limit for commands.
       const effectiveTimer = root.restrictions?.timeMax?.minutes ? root : timer;
       const effectiveRemaining = effectiveTimer ? session.timeLeft?.[effectiveTimer.id] : undefined;
-      const restoresAuthoredTime = effectiveTimer !== destination.parent &&
+      const inheritedMinutes = effectiveTimer !== destination.parent ? effectiveTimer?.restrictions.timeMax?.minutes ?? null : null;
+      const restoresAuthoredTime = inheritedMinutes !== null &&
         typeof effectiveRemaining === 'number' && effectiveRemaining <= 0;
       destinations.push({
-        testId: session.data.testId, alias: destination.unit.alias, reopenLimit, restoresAuthoredTime
+        testId: session.data.testId, alias: destination.unit.alias, timed: effectiveTimer !== null, reopenLimit,
+        inheritedMinutes, restoresAuthoredTime
       });
     }
     return destinations;

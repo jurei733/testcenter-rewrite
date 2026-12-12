@@ -22,12 +22,12 @@ import { OriginalSystemCheckReportComponent } from "./original-system-check-repo
       <div class="header" [attr.inert]="confirmationOpen ? '' : null">
         <h2>Systemcheck: {{ view.systemCheck?.displayLabel ?? view.native?.label() }}</h2>
         <button id="syscheck-previous-step" matFab matTooltip="Zurück"
-          matTooltipClass="original-system-check-navigation-tooltip" aria-label="Zurück"
+          matTooltipClass="original-navigation-tooltip" aria-label="Zurück"
           [disabled]="!view.systemCheck || view.stepIndex === 0 || (view.busy && !confirmationOpen) || view.networkBusy" (click)="view.previousStep()">
           <mat-icon svgIcon="keyboard_arrow_left" />
         </button>
         <button id="syscheck-next-step" matFab matTooltip="Weiter"
-          matTooltipClass="original-system-check-navigation-tooltip" aria-label="Weiter"
+          matTooltipClass="original-navigation-tooltip" aria-label="Weiter"
           [disabled]="!view.systemCheck || view.nextButtonDisabled || view.networkBusy" (click)="view.nextStep(unit?.player)">
           <mat-icon svgIcon="keyboard_arrow_right" />
         </button>
@@ -83,12 +83,21 @@ import { OriginalSystemCheckReportComponent } from "./original-system-check-repo
     :host { display: block; min-width: 0; overflow: auto; color: var(--mat-sys-on-surface); }
     .header { display: flex; justify-content: center; align-items: center; gap: 15px; padding-top: 10px; }
     .header h2 { min-width: 0; overflow-wrap: anywhere; font-size: 1.5em; font-weight: bold; line-height: normal; margin: .83em 0; }
+    @media (max-width: 360px) {
+      .header { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; }
+      .header h2 { grid-column: 1 / -1; grid-row: 1; margin: 0; }
+      #syscheck-previous-step { grid-column: 2; grid-row: 2; }
+      #syscheck-next-step { grid-column: 3; grid-row: 2; }
+    }
     .sys-check-body { padding: 5px; }
     .welcome-cards { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
     mat-card { flex-basis: 400px; min-width: 0; max-width: 100%; }
     .mat-mdc-card-title { margin-bottom: 10px; }
     table, tbody, tr, td { box-sizing: content-box; }
     button.mat-mdc-fab { font: revert; }
+    /* Let the fixed-size SVG form the original inline line box in every step. */
+    button.mat-mdc-fab > mat-icon { height: auto; }
+    button.mat-mdc-fab > mat-icon ::ng-deep svg { height: 24px; }
     button.mat-mdc-fab:hover { transform: none; }
     button.mat-mdc-fab:disabled { opacity: 1; }
   `],

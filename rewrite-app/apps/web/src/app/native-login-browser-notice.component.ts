@@ -1,4 +1,4 @@
-import { Component, effect, inject } from '@angular/core';
+import { Component, effect, inject, input } from '@angular/core';
 import { MatCard, MatCardContent } from '@angular/material/card';
 
 import { ApplicationSettingsService } from './application-settings.service';
@@ -7,18 +7,14 @@ import { NativeMonitorIconComponent as MatIcon } from './native-monitor/native-m
 
 // Adapted from IQB Testcenter 19's login. See ORIGINAL-UI-LICENSE.txt.
 @Component({
-  selector: 'app-native-login-browser-notice',
+  selector: 'app-native-login-notice-card',
   standalone: true,
   imports: [MatCard, MatCardContent, MatIcon],
-  // Anonymous entry must not inherit another actor's customized warning text.
-  providers: [BrowserCompatibilityService],
   template: `
-    @if (browser.originalWarning; as warning) {
-      <mat-card class="help-box">
-        <mat-icon svgIcon="warning" />
-        <mat-card-content>{{ warning.message }}</mat-card-content>
-      </mat-card>
-    }
+    <mat-card class="help-box" [class.global-warning]="announce()" [attr.role]="announce() ? 'alert' : null">
+      <mat-icon svgIcon="warning" aria-hidden="true" />
+      <mat-card-content>{{ message() }}</mat-card-content>
+    </mat-card>
   `,
   styles: `
     :host { display: contents; }
@@ -39,7 +35,29 @@ import { NativeMonitorIconComponent as MatIcon } from './native-monitor/native-m
       color: var(--mat-sys-primary);
       flex-shrink: 0;
     }
+    .global-warning mat-card-content { min-width: 0; overflow-wrap: anywhere; }
+    @media (width < 900px) {
+      .global-warning { width: 100%; max-width: 32rem; }
+    }
   `
+})
+export class NativeLoginNoticeCardComponent {
+  readonly message = input.required<string>();
+  readonly announce = input(false);
+}
+
+@Component({
+  selector: 'app-native-login-browser-notice',
+  standalone: true,
+  imports: [NativeLoginNoticeCardComponent],
+  // Anonymous entry must not inherit another actor's customized warning text.
+  providers: [BrowserCompatibilityService],
+  template: `
+    @if (browser.originalWarning; as warning) {
+      <app-native-login-notice-card [message]="warning.message" />
+    }
+  `,
+  styles: ':host { display: contents; }'
 })
 export class NativeLoginBrowserNoticeComponent {
   readonly browser = inject(BrowserCompatibilityService);

@@ -48,9 +48,13 @@ import { OriginalPasswordConfirmationLauncherComponent } from "./original-passwo
         aria-labelledby="globalConfirmationTitle"
         aria-describedby="globalConfirmationMessage"
       >
-        <span class="eyebrow">Confirm action</span>
+        @if (dialog.presentation !== "original-delegated-administration" && dialog.presentation !== "original-delegated-administration-batch") {
+          <span class="eyebrow">Confirm action</span>
+        }
         <h2 id="globalConfirmationTitle">{{ dialog.title }}</h2>
-        <p id="globalConfirmationMessage">{{ dialog.message }}</p>
+        <p #confirmationMessage id="globalConfirmationMessage"
+          [class.batch-message]="dialog.presentation === 'original-delegated-administration-batch'"
+          [attr.tabindex]="dialog.presentation === 'original-delegated-administration-batch' ? 0 : null">{{ dialog.message }}</p>
         <label
           *ngIf="dialog.verification as verification"
           class="confirmation-verification"
@@ -129,6 +133,12 @@ import { OriginalPasswordConfirmationLauncherComponent } from "./original-passwo
       white-space: pre-line;
     }
 
+    .confirmation-dialog p.batch-message {
+      max-block-size: 45dvh;
+      overflow: auto;
+      overflow-wrap: anywhere;
+    }
+
     .confirmation-verification {
       display: grid;
       gap: 8px;
@@ -172,6 +182,9 @@ export class ConfirmationDialogComponent
 
   @ViewChild("verificationInput")
   private verificationInput?: ElementRef<HTMLInputElement>;
+
+  @ViewChild("confirmationMessage")
+  private confirmationMessage?: ElementRef<HTMLElement>;
 
   @ViewChild("cancelButton")
   private cancelButton?: ElementRef<HTMLButtonElement>;
@@ -239,12 +252,14 @@ export class ConfirmationDialogComponent
     }
 
     const focusableElements = [
+      this.confirmation.dialog()?.presentation === "original-delegated-administration-batch"
+        ? this.confirmationMessage?.nativeElement : undefined,
       this.verificationInput?.nativeElement,
       this.cancelButton?.nativeElement,
       this.confirmButton?.nativeElement
     ].filter(
-      (element): element is HTMLInputElement | HTMLButtonElement =>
-        element !== undefined && !element.disabled
+      (element): element is HTMLElement =>
+        element !== undefined && (!("disabled" in element) || !element.disabled)
     );
     if (focusableElements.length === 0) {
       return;

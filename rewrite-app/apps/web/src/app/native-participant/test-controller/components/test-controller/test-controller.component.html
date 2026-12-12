@@ -1,4 +1,5 @@
 @let isLoading = isLoading$ | async;
+@let isPaused = (tcs.state$ | async) === 'PAUSED';
 
 <ng-template #fullscreenPrompt>
   <p>{{ fullscreenPromptText$ | async }}</p>
@@ -9,7 +10,7 @@
 <div class="nav-header flex-row">
   @if (showGlobalBack && !isLoading) {
     <button matButton="tonal" class="nav-button" data-cy="separate-unit-backward-button"
-            [disabled]="!unitNavContext.isBackwardAllowed && !pageNavContext.isBackwardAllowed"
+            [disabled]="isPaused || (!unitNavContext.isBackwardAllowed && !pageNavContext.isBackwardAllowed)"
             (click)="onNavBack()">
       <mat-icon svgIcon="chevron_left"></mat-icon>
       Zurück
@@ -18,6 +19,7 @@
 
   @if (tcs.booklet?.config?.navbar_unit_label !== 'HIDDEN' && !isLoading) {
     <tc-navigation-control [navContext]="unitNavContext"
+                           [disabled]="isPaused"
                            dataCy="unit-navigation"
                            (back)="tcs.setUnitNavigationRequest(unitNavigationTarget.PREVIOUS)"
                            (forward)="tcs.setUnitNavigationRequest(unitNavigationTarget.NEXT)">
@@ -25,6 +27,7 @@
   }
   @if (tcs.booklet?.config?.navbar_page_label !== 'HIDDEN' && (pageNavContext.maxIndex > 0) && !isLoading) {
     <tc-navigation-control [navContext]="pageNavContext"
+                           [disabled]="isPaused"
                            dataCy="page-navigation"
                            (back)="gotoPreviousPage()"
                            (forward)="gotoNextPage()">
@@ -33,7 +36,7 @@
 
   @if (showGlobalForward && !isLoading) {
     <button matButton="tonal" class="nav-button" data-cy="separate-unit-forward-button"
-            [disabled]="!unitNavContext.isForwardAllowed && !pageNavContext.isForwardAllowed"
+            [disabled]="isPaused || (!unitNavContext.isForwardAllowed && !pageNavContext.isForwardAllowed)"
             (click)="onNavForward()">
       Weiter
       <mat-icon svgIcon="chevron_right" iconPositionEnd></mat-icon>

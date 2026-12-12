@@ -41,6 +41,7 @@ export class RewriteAppShellRequestService {
     options: {
       quiet?: boolean;
       headers?: Record<string, string>;
+      signal?: AbortSignal;
       onSuccess?: (payload: T, statusCode: number) => void;
       onAdminSessionRejected?: (error: ApiErrorLike) => void;
     } = {}
@@ -53,12 +54,15 @@ export class RewriteAppShellRequestService {
     try {
       const requestHeaders = await this.createRequestHeaders(path, body, options.headers);
       requestAdminSessionToken = this.readBearerToken(requestHeaders.authorization);
+      options.signal?.throwIfAborted();
       const { statusCode, payload } = await this.api.send<T>(
         method,
         path,
         body,
-        requestHeaders
+        requestHeaders,
+        options.signal
       );
+      options.signal?.throwIfAborted();
       if (path.startsWith("/api/v1/participant/") &&
         !(await this.getParticipantAccess()).rememberParticipantAccessResponse(path, payload)) {
         throw new Error("Participant access could not be secured in browser storage.");
@@ -74,7 +78,7 @@ export class RewriteAppShellRequestService {
       options.onSuccess?.(payload, statusCode);
       return payload;
     } catch (error) {
-      this.resetInvalidAdminSession(error, requestAdminSessionToken, options.onAdminSessionRejected);
+      if (!options.signal?.aborted) this.resetInvalidAdminSession(error, requestAdminSessionToken, options.onAdminSessionRejected);
       if (!options.quiet) {
         const apiError = this.api.isApiError(error)
           ? error

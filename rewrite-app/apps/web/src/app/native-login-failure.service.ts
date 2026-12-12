@@ -18,7 +18,7 @@ export class NativeLoginFailureService implements OnDestroy {
  private close:(()=>void)|undefined;
  constructor(){inject(NativeErrorPresenterService).register(openNativeSystemCheckInstallationError);}
  async show(error:NativeMonitorHttpError|AppError,view:AbortSignal,copy?:{label:string;description:string},
-  context?:{login?:string;returnPath?:string;anonymous?:true}):Promise<void>{
+  context?:{login?:string;returnPath?:string;anonymous?:true;plainDescription?:boolean}):Promise<void>{
   const scope=this.session.accessSignal;
   if(this.destroyed||view.aborted||scope.aborted)return;
   this.close?.();
@@ -50,7 +50,7 @@ export class NativeLoginFailureService implements OnDestroy {
    mapped.description=redactBugReportText(mapped.description);mapped.details=redactBugReportText(mapped.details??'');
    ref=this.dialogs.open(NativeLoginErrorDialogComponent,{panelClass:'original-native-login-error-dialog',disableClose:true,autoFocus:'dialog',
     data:{error:mapped,url:context?.anonymous?'':redactBugReportText(window.location.href),timestamp:Date.now(),
-    login:context?.anonymous?undefined:context?.login,reload:()=>{
+    login:context?.anonymous?undefined:context?.login,plainDescription:context?.plainDescription,reload:()=>{
      if(!current())return;
      retire();
      const expiredSession=mapped.type==='session';

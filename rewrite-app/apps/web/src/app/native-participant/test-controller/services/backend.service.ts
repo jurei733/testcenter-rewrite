@@ -111,8 +111,8 @@ export class BackendService {
     return this.http.get<UnitData>(`${this.backendUrl}test/${testId}/unit/${unitid}/alias/${unitalias}`,{nativeUnitRead:{alias:unitalias,originalUnitId:unitid}});
   }
 
-  patchTestState(patch: TestStateUpdate): Observable<string> {
-    return this.http.testWrite<string>('state',patch.testId,patch.state);
+  patchTestState(patch: TestStateUpdate, periodicTimerCheckpoint = false): Observable<string> {
+    return this.http.testWrite<string>('state',patch.testId,patch.state,periodicTimerCheckpoint);
   }
 
   addTestLog(testId: string, logEntries: StateReportEntry<string>[]): Subscription {

@@ -1,4 +1,5 @@
-import {ChangeDetectorRef,Component,ElementRef,Injector,Input,ViewChild,afterNextRender,inject,type AfterViewInit,type OnChanges,type OnDestroy} from '@angular/core';
+import {ChangeDetectorRef,Component,ElementRef,Injector,Input,TemplateRef,ViewChild,afterNextRender,inject,type AfterViewInit,type OnChanges,type OnDestroy} from '@angular/core';
+import {NgTemplateOutlet} from '@angular/common';
 import {HttpErrorResponse,HttpHeaders} from '@angular/common/http';
 import {MatButton} from '@angular/material/button';
 import {Router,RouterLink,RouterLinkActive,ActivatedRoute} from '@angular/router';
@@ -9,7 +10,7 @@ import {OriginalOverlayStylesComponent} from './original-overlay-styles.componen
 import {OriginalWorkspaceFileSurfaceStylesComponent} from './original-workspace-file-surface-styles.component';
 import {MatCard,MatCardHeader,MatCardTitle,MatCardSubtitle,MatCardContent,MatCardActions} from '@angular/material/card';
 import {MatCheckbox} from '@angular/material/checkbox';
-import {MatDialog,type MatDialogRef} from '@angular/material/dialog';
+import {MatDialog,MatDialogActions,MatDialogClose,MatDialogContent,MatDialogTitle,type MatDialogRef} from '@angular/material/dialog';
 import {MatAccordion,MatExpansionPanel,MatExpansionPanelHeader,MatExpansionPanelTitle,MatExpansionPanelDescription} from '@angular/material/expansion';
 import {MatProgressBar} from '@angular/material/progress-bar';
 import {MatProgressSpinner} from '@angular/material/progress-spinner';
@@ -18,16 +19,17 @@ import {MatTable,MatColumnDef,MatHeaderCellDef,MatHeaderCell,MatCellDef,MatCell,
 import {MatTooltip} from '@angular/material/tooltip';
 import {combineLatest} from 'rxjs';
 import {MatSnackBar} from '@angular/material/snack-bar';
-import type {WorkspaceFileType} from '@testcenter-rewrite-app/domain';
+import {workspaceFileTypes,type WorkspaceFileType} from '@testcenter-rewrite-app/domain';
 import {OriginalWorkspaceFilesController,type OriginalWorkspaceFile,type OriginalWorkspaceUploadTransfer} from './original-workspace-files-controller';
 import {RewriteAppShellRequestService} from './rewrite-app-shell-request.service';
 import {RewriteAppApiService,type ApiErrorLike} from './rewrite-app-api.service';
 import {RewriteAppOperatorAccessService} from './rewrite-app-operator-access.service';
-import {redactBugReportText} from '@testcenter-rewrite-app/contracts';
+import {redactBugReportText,type OriginalWorkspaceDependencyChoice} from '@testcenter-rewrite-app/contracts';
 import {nativeRequestError} from './native-participant/native-http-policy';
 import {takeOriginalResultsEntryFromOperatorTab} from './native-participant/original-participant-bookmark';
 import {NativeLoginErrorDialogComponent,type NativeErrorDialogData} from './native-login-error-dialog.component';
 import {OriginalWorkspaceOperatorHeaderState} from './original-workspace-operator-header.component';
+import {OriginalWorkspaceDependencyChoiceDialogComponent} from './original-workspace-dependency-choice-dialog.component';
 import {OriginalWorkspaceFileIconComponent} from './original-workspace-file-icon.component';
 import {OriginalWorkspaceFileNoticeComponent} from './original-workspace-file-notice.component';
 import {OriginalParticipantConfirmationDialogComponent} from './original-participant-confirmation-dialog.component';
@@ -38,7 +40,8 @@ import {NativeSystemCheckInstallationService} from './native-system-check/native
  imports:[RouterLink,RouterLinkActive,MatTabNav,MatTabLink,MatTabNavPanel,OriginalSystemCheckReportsComponent,OriginalWorkspaceResultsComponent,OriginalOverlayStylesComponent,OriginalWorkspaceFileSurfaceStylesComponent,MatButton,MatCard,MatCardHeader,MatCardTitle,MatCardSubtitle,MatCardContent,MatCardActions,
    MatCheckbox,MatAccordion,MatExpansionPanel,MatExpansionPanelHeader,MatExpansionPanelTitle,MatExpansionPanelDescription,
    MatProgressBar,MatProgressSpinner,MatSort,MatSortHeader,MatTable,MatColumnDef,MatHeaderCellDef,MatHeaderCell,MatCellDef,MatCell,
-   MatHeaderRowDef,MatHeaderRow,MatRowDef,MatRow,MatTooltip,OriginalWorkspaceFileIconComponent,OriginalWorkspaceFileNoticeComponent],
+   MatHeaderRowDef,MatHeaderRow,MatRowDef,MatRow,MatTooltip,OriginalWorkspaceFileIconComponent,OriginalWorkspaceFileNoticeComponent,
+   NgTemplateOutlet,MatDialogActions,MatDialogClose,MatDialogContent,MatDialogTitle],
  templateUrl:'./original-workspace-files.component.html',styleUrls:['./original-login-theme.scss','./original-workspace-files.component.css']})
 export class OriginalWorkspaceFilesComponent implements AfterViewInit,OnChanges,OnDestroy {
  @Input({required:true}) sessionToken='';
@@ -68,6 +71,7 @@ export class OriginalWorkspaceFilesComponent implements AfterViewInit,OnChanges,
  // view still follows the normalized query parameter, including the default.
  readonly tabRouteMatch={paths:'exact',queryParams:'ignored',matrixParams:'ignored',fragment:'ignored'} as const;
  @ViewChild(MatTabNav) private tabNavigation!:MatTabNav;
+ @ViewChild('fileDiagnosticsDialog') private fileDiagnosticsDialog!:TemplateRef<unknown>;
  @ViewChild('uploadButton',{read:ElementRef}) private uploadButton?:ElementRef<HTMLButtonElement>;
  private readonly resultsOpenedFromOperatorTab=takeOriginalResultsEntryFromOperatorTab();
  // Original uses Material's default spacing when Results is the document's first view.
@@ -79,6 +83,8 @@ export class OriginalWorkspaceFilesComponent implements AfterViewInit,OnChanges,
  private readonly systemCheckInstallation=inject(NativeSystemCheckInstallationService);
  private destroyed=false;
  private activeFileUpload:Promise<void>|null=null;
+ private diagnosticsDialog:MatDialogRef<unknown>|null=null;
+ private dependencyDialog:MatDialogRef<OriginalWorkspaceDependencyChoiceDialogComponent>|null=null;
  private deletion:MatDialogRef<OriginalParticipantConfirmationDialogComponent>|null=null;
  private deletionError:MatDialogRef<NativeLoginErrorDialogComponent>|null=null;
  readonly controller=new OriginalWorkspaceFilesController(<T>(method:string,path:string,body:unknown,token:string,
@@ -87,7 +93,8 @@ export class OriginalWorkspaceFilesComponent implements AfterViewInit,OnChanges,
    return path.startsWith('/workspace/') ? this.api.send<T>(method,path,body,{AuthToken:token}).then(result=>result.payload) :
      this.request.request<T>('Dateiverwaltung',method,path,body,{quiet:true,headers:{authorization:'Bearer '+token}});
  },
-   ()=>({token:this.state.ops.adminSessionToken.trim(),tenantKey:this.tenantKey,workspaceKey:this.workspaceKey,roles:this.access.roleAssignments,nativeRole:this.nativeRole,workspaceNumber:this.workspaceNumber}),
+   ()=>({token:this.state.ops.adminSessionToken.trim(),tenantKey:this.tenantKey,workspaceKey:this.workspaceKey,roles:this.access.roleAssignments,
+     nativeRole:this.nativeRole,workspaceNumber:this.workspaceNumber,adminUserId:this.access.adminUserId}),
    ()=>{if(!this.destroyed){this.header.title.set(this.title);this.changed.markForCheck();}},
    ()=>{void this.systemCheckInstallation.refresh();});
  private readonly routeChanges=combineLatest([this.route.paramMap,this.route.queryParamMap]).subscribe(([params,query])=>{
@@ -98,12 +105,14 @@ export class OriginalWorkspaceFilesComponent implements AfterViewInit,OnChanges,
    if(this.tab===next)return;
    this.tab=next;
    this.resultsRole='';
+   this.diagnosticsDialog?.close();
+   this.dependencyDialog?.close();
    this.deletion?.close(false);
    this.deletionError?.close();
    // On a workspace switch, wait for the verified scope inputs in ngOnChanges.
    if(workspaceNumber===this.workspaceNumber)this.connectFilesTab();
  });
- readonly fileTypes:WorkspaceFileType[]=['Testtakers','Booklet','SysCheck','Unit','Resource','Package'];
+ readonly fileTypes=workspaceFileTypes;
  readonly labels:Record<WorkspaceFileType,string>={Testtakers:'Teilnehmerlisten',Booklet:'Testhefte',SysCheck:'Systemcheck-Definitionen',Unit:'Units',Resource:'Ressourcen',Package:'Pakete'};
  private readonly dateFormat=new Intl.DateTimeFormat('de-DE',{
    day:'2-digit',month:'2-digit',year:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
@@ -128,13 +137,45 @@ export class OriginalWorkspaceFilesComponent implements AfterViewInit,OnChanges,
      this.tabNavigation.updateActiveLink();
    });
  }
- ngOnChanges():void {this.deletion?.close(false);this.deletionError?.close();this.resultsRole='';this.connectFilesTab();}
+ ngOnChanges():void {this.diagnosticsDialog?.close();this.dependencyDialog?.close();this.deletion?.close(false);this.deletionError?.close();this.resultsRole='';this.connectFilesTab();}
  private connectFilesTab():void {
    void this.controller.connect(!this.workspaceNumber || this.tab==='files');
  }
  ngOnDestroy():void {
-   this.destroyed=true;this.routeChanges.unsubscribe();this.deletion?.close(false);this.deletionError?.close();
+   this.destroyed=true;this.routeChanges.unsubscribe();this.diagnosticsDialog?.close();this.dependencyDialog?.close();this.deletion?.close(false);this.deletionError?.close();
    this.controller.destroy();this.header.title.set('Verwaltung');
+ }
+ showFileDiagnostics(file:OriginalWorkspaceFile,unused:boolean):void {
+   if (this.diagnosticsDialog || this.tab!=='files' || !this.controller.files.includes(file)) return;
+   const dialog=this.dialogs.open(this.fileDiagnosticsDialog,{
+     data:{file,unused},autoFocus:'first-heading'
+   });
+   this.diagnosticsDialog=dialog;
+   dialog.afterClosed().subscribe(()=>{
+     if (this.diagnosticsDialog===dialog) this.diagnosticsDialog=null;
+   });
+ }
+ chooseDependency(file:OriginalWorkspaceFile,choice:OriginalWorkspaceDependencyChoice,event:MouseEvent):void {
+   event.stopPropagation();
+   const trigger=event.currentTarget;
+   if(!(trigger instanceof HTMLButtonElement) || this.dependencyDialog || this.tab!=='files')return;
+   const action=this.controller.captureDependencyChoice(file,choice);
+   if(!action)return;
+   const cell=trigger.closest('mat-cell');
+   const label=trigger.getAttribute('aria-label');
+   const dialog=this.dialogs.open(OriginalWorkspaceDependencyChoiceDialogComponent,{
+     data:action,autoFocus:'dialog',restoreFocus:false
+   });
+   this.dependencyDialog=dialog;
+   dialog.afterClosed().subscribe(()=>{
+     if(this.dependencyDialog===dialog)this.dependencyDialog=null;
+     if(this.destroyed || this.tab!=='files' || !action.isCurrent())return;
+     const choices=cell?.querySelectorAll<HTMLButtonElement>('[data-cy="native-file-dependency-choice"]')??[];
+     const replacement=Array.from(choices).find(button=>button.getAttribute('aria-label')===label);
+     const target=[trigger,replacement,cell?.querySelector<HTMLButtonElement>('.file-report button'),
+       this.uploadButton?.nativeElement].find(button=>button?.isConnected && !button.disabled);
+     target?.focus();
+   });
  }
  setResultsRole(role: ''|'RO'|'RW'):void {
    this.resultsRole=role;
@@ -173,7 +214,10 @@ export class OriginalWorkspaceFilesComponent implements AfterViewInit,OnChanges,
  information(file:OriginalWorkspaceFile):string[] {
    return (file.validationDiagnostics??[]).filter(row=>row.severity==='info').map(row=>row.message);
  }
- invalid(type?:WorkspaceFileType):number {return this.controller.files.filter(file=>(!type || file.fileType===type) && this.errors(file).length).length;}
+ invalid(type?:WorkspaceFileType):number {
+   return this.controller.files.filter(file=>(!type || file.fileType===type) &&
+     (file.status==='rejected' || this.errors(file).length)).length;
+ }
  get participants():number {return this.controller.files.reduce((sum,file)=>sum+(file.metadata.participantCount??0),0);}
  sort(value:Sort):void {this.controller.setSort(value.active,value.direction);}
  selectRow(event:Event,file:OriginalWorkspaceFile):void {

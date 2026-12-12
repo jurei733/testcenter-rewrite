@@ -1,6 +1,8 @@
 import { Injectable, signal } from "@angular/core";
 
 export type ConfirmationDialogTone = "primary" | "danger";
+type ConfirmationDialogPresentation = "original-system-check-saved" | "original-delegated-administration" |
+  "original-delegated-administration-batch";
 
 export type ConfirmationDialogVerification = {
   label: string;
@@ -11,6 +13,7 @@ export type OriginalPasswordDialogCopy = {
   title: string;
   message: string;
   confirmLabel: string;
+  wrapMessage?: boolean;
 };
 
 export type ConfirmationDialogRequest = {
@@ -21,7 +24,7 @@ export type ConfirmationDialogRequest = {
   showCancel?: boolean;
   tone?: ConfirmationDialogTone;
   verification?: ConfirmationDialogVerification;
-  presentation?: "original-system-check-saved";
+  presentation?: ConfirmationDialogPresentation;
   // Only closures and dialog-local inputs retain the confirmation secret.
   // null means success; a message keeps the dialog open for a safe retry.
   passwordSubmit?: (password: string) => Promise<string | null>;
@@ -37,7 +40,7 @@ export type ActiveConfirmationDialog = {
   showCancel: boolean;
   tone: ConfirmationDialogTone;
   verification: ConfirmationDialogVerification | null;
-  presentation?: "original-system-check-saved";
+  presentation?: ConfirmationDialogPresentation;
   passwordSubmit?: (password: string) => Promise<string | null>;
   originalPasswordDialog?: OriginalPasswordDialogCopy;
 };

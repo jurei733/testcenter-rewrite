@@ -88,7 +88,7 @@ export function createOriginalWorkspaceAdministrationPort(input:{repository:Firs
     if(!await input.repository.acquireOriginalWorkspaceFileMutation({authority,id})){
       throw originalWorkspaceFileMutationBlocked();
     }
-    return {id,release:()=>input.repository.releaseOriginalWorkspaceFileMutation({tenantId,workspaceId,id})};
+    return {id,release:()=>input.repository.releaseOriginalWorkspaceFileMutation({tenantId,workspaceId,id,now:input.now})};
   },async delete(request){
     const scope=await port.authorizeWrite(request);
     const result=request.kind==='groups'?await input.repository.deleteOriginalGroupResults({...scope,groups:prepareOriginalNativeGroupSelection(request.body)})

@@ -164,6 +164,14 @@ try{
   await page.locator('#originalAdministrationEditorSave:disabled').waitFor();
   await page.locator("#originalAdministrationName").fill("AAA Neuer Original-Bereich");
   await checkNativeNameInputBoundary(page,'create-workspace');await page.locator("#originalAdministrationEditorSave").click();
+  const creationNotice=page.locator('.mat-mdc-snackbar-surface').filter({hasText:'Arbeitsbereich hinzugefügt'});
+  await creationNotice.waitFor();
+  const noticeStyle=await creationNotice.evaluate(surface=>{
+    const {backgroundColor,borderRadius}=getComputedStyle(surface);
+    return {backgroundColor,borderRadius,color:getComputedStyle(surface.querySelector('.mat-mdc-snack-bar-label')).color};
+  });
+  assert.deepEqual(noticeStyle,{backgroundColor:'rgb(46, 49, 50)',borderRadius:'4px',color:'rgb(239, 241, 242)'});
+  console.log("original_administration=workspace-creation-uses-readable-material-surface:passed");
   await page.locator("mat-dialog-container").waitFor({state:"detached"});
   const tenants=await api("/api/v1/platform/tenants");assert.ok(tenants.items.some(item=>item.tenantKey==="original-interface"));
   const originalWorkspaces=(await api("/api/v1/tenants/original-interface/workspaces")).items;

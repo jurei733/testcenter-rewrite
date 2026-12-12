@@ -291,6 +291,21 @@ for (const kind of kinds) test(`${kind}: Original result groups use frozen label
         assert.equal(combined.items[0].bookletsStarted, before[0].bookletsStarted + 1);
         assert.equal(combined.items[0].lastChange, seconds(99));
         assert.deepEqual(await read(), before);
+
+        const inventory = await repository.getOriginalGroupResultInventory(ids.tenantId, ids.workspaceId);
+        const opened = inventory.runs.find(run => run.testRunId === first.testRunId);
+        assert.ok(opened?.lastOpenedAt);
+        const incomplete = {...opened};
+        delete incomplete.lastOpenedAt;
+        let runs = [...inventory.runs, {...incomplete, workspaceId: 'foreign-workspace', participantSessionId: 'foreign-person', testRunId: 'foreign-run'}];
+        const withHistory = createFirstSliceServices({repository: new Proxy(repository, {get(target, key) {
+          if (key === 'getOriginalGroupResultInventory') return async () => ({...inventory, runs});
+          const value = Reflect.get(target, key);
+          return typeof value === 'function' ? value.bind(target) : value;
+        }})});
+        assert.deepEqual(await withHistory.workspaceAdminRead.listCompleteGroupResults(scope), combined);
+        runs = inventory.runs.map(run => run.testRunId === opened.testRunId ? incomplete : run);
+        await assert.rejects(withHistory.workspaceAdminRead.listCompleteGroupResults(scope), historyError);
       } finally {
         await repository.saveParticipantSession(canonicalPerson);
       }
@@ -445,6 +460,34 @@ for (const kind of kinds) test(`${kind}: Original result groups use frozen label
       const csv = await workspaceRead.exportStudyMonitorParticipantMatrixCsv({...matrixScope, answerState: 'answered'});
       assert.equal(csv.trimEnd().split('\n').length, 2);
       assert.ok(csv.includes(`"true","${detail.responseLength}"`));
+    });
+    await t.test('detailed answers and CSV select the saved Run booklet after roster reassignment', async () => {
+      const workspaceRead = services.workspaceAdminRead;
+      const loginKey = 'canonical-extension', groupKey = 'Canonical.Extension';
+      const filter = {...scope, loginKey, groupKey, unitKey: 'A2', limit: 1};
+      const assign = bookletKey => workspaceRead.importParticipantRoster({
+        ...scope, rosterText: `${loginKey};${groupKey};${bookletKey};Owned assignment`
+      });
+      await assign('ORACLE.BOOK.A');
+      const [previous] = await workspaceRead.listDetailedResponses(filter);
+      assert.equal(previous.bookletKey, 'ORACLE.BOOK.A');
+      assert.equal(previous.participantRosterEntry?.bookletKey, previous.bookletKey);
+      const run = await repository.getTestRunById(previous.testRunId);
+      const selection = {...filter, testRunId: run.testRunId, participantSessionId: run.participantSessionId, status: run.status};
+      const assigned = {...selection, bookletKey: 'ORACLE.BOOK.B'};
+      const emptyCsv = await workspaceRead.exportResponseCsv(assigned);
+      assert.equal(emptyCsv.trimEnd().split('\n').length, 1);
+
+      await assign(assigned.bookletKey);
+
+      assert.deepEqual(await workspaceRead.listDetailedResponses(assigned), []);
+      assert.equal(await workspaceRead.exportResponseCsv(assigned), emptyCsv);
+      const written = {...selection, bookletKey: run.bookletKey};
+      const [retained] = await workspaceRead.listDetailedResponses(written);
+      assert.equal(retained.participantRosterEntry?.bookletKey, 'ORACLE.BOOK.B');
+      assert.deepEqual({...retained, participantRosterEntry: null}, {...previous, participantRosterEntry: null});
+      assert.ok((await workspaceRead.exportResponseCsv(written)).includes('"' + previous.response.replaceAll('"', '""') + '"'));
+      assert.deepEqual(await repository.getTestRunById(run.testRunId), run);
     });
     await t.test('opened canonical Runs include review-only Units and use the Test clock', async () => {
       const participantSessionId = randomUUID();

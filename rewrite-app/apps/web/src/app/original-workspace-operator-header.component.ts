@@ -1,4 +1,4 @@
-import { ChangeDetectorRef, Component, Injectable, inject, input, signal, type OnDestroy } from "@angular/core";
+import { ChangeDetectorRef, Component, ElementRef, Injectable, afterNextRender, inject, input, signal, viewChild, type OnDestroy } from "@angular/core";
 import { MatButton, MatIconButton } from "@angular/material/button";
 import { MatDialog, MatDialogRef } from "@angular/material/dialog";
 import { MatDivider } from "@angular/material/divider";
@@ -35,7 +35,42 @@ export class OriginalWorkspaceOperatorHeaderComponent implements OnDestroy {
   private readonly state = inject(RewriteAppUiStateService);
   private readonly changeDetector = inject(ChangeDetectorRef);
   private readonly dialogs = inject(MatDialog);
+  private readonly toolbar = viewChild.required("toolbar", { read: ElementRef<HTMLElement> });
+  private readonly accountButton = viewChild.required("accountButton", { read: ElementRef<HTMLButtonElement> });
+  private readonly logoLink = viewChild.required("logoLink", { read: ElementRef<HTMLAnchorElement> });
+  private titleSpaceObserver?: ResizeObserver;
+  private titleSpaceFrame: number | null = null;
   private logout?: MatDialogRef<OriginalParticipantLogoutDialogComponent, boolean>;
+
+  constructor() {
+    afterNextRender(() => {
+      // Starter and workspace routes share this toolbar instance.
+      const toolbar = this.toolbar().nativeElement;
+      const account = this.accountButton().nativeElement;
+      const logo = this.logoLink().nativeElement;
+      const updateTitleSpace = () => {
+        const { left, width } = toolbar.getBoundingClientRect();
+        const center = left + width / 2;
+        const available = Math.min(center - account.getBoundingClientRect().right, logo.getBoundingClientRect().left - center);
+        const titleSpace = `${2 * available}px`;
+        if (toolbar.style.getPropertyValue("--workspace-toolbar-title-space") !== titleSpace) {
+          toolbar.style.setProperty("--workspace-toolbar-title-space", titleSpace);
+        }
+      };
+      updateTitleSpace();
+      this.titleSpaceObserver = new ResizeObserver(() => {
+        // Updating the title can resize the observed toolbar.
+        if (this.titleSpaceFrame !== null) return;
+        this.titleSpaceFrame = requestAnimationFrame(() => {
+          this.titleSpaceFrame = null;
+          updateTitleSpace();
+        });
+      });
+      this.titleSpaceObserver.observe(toolbar);
+      this.titleSpaceObserver.observe(account);
+      this.titleSpaceObserver.observe(logo);
+    });
+  }
 
   updateAccountMenuTrigger(): void {
     // Material attaches the panel before the scheduled render of the trigger.
@@ -63,6 +98,8 @@ export class OriginalWorkspaceOperatorHeaderComponent implements OnDestroy {
   }
 
   ngOnDestroy(): void {
+    this.titleSpaceObserver?.disconnect();
+    if (this.titleSpaceFrame !== null) cancelAnimationFrame(this.titleSpaceFrame);
     this.logout?.close(false);
   }
 }

@@ -32,7 +32,9 @@ export class OriginalPasswordConfirmationLauncherComponent implements OnInit, On
       id: "globalConfirmationDialog", width: "600px", role: "alertdialog",
       panelClass: "original-password-confirmation-dialog",
       ariaLabelledBy: "globalConfirmationTitle", ariaDescribedBy: "globalConfirmationMessage",
-      autoFocus: "#globalConfirmationPasswordInput",
+      // The form already focuses the password on attachment. A second autofocus
+      // after the open animation can overwrite the focus restored after a retryable error.
+      autoFocus: false,
       // Backdrop/Escape retain normal Material behavior until a real request
       // is pending. Then neither may dismiss or duplicate an irreversible action.
       closePredicate: (_result, _config, component) =>
