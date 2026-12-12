@@ -1,4 +1,5 @@
 import { productionApiRoutes, type ApplicationAssetSummary, type GetApplicationSettingsResponse,
+  type GetOriginalApplicationAssetEditorResponse,
   type ListApplicationAssetsResponse, type PatchOriginalApplicationSettingsRequest,
   type UpdateApplicationSettingsResponse, type UploadApplicationAssetRequest,
   type UploadApplicationAssetResponse } from "@testcenter-rewrite-app/contracts";
@@ -13,6 +14,7 @@ export type OriginalGeneralSettings = Pick<ApplicationSettings,
   };
 type Owner = { epoch:number; token:string };
 const clone = <T>(value:T):T => structuredClone(value);
+const assignmentEditorPath = productionApiRoutes.admin.applicationAssets + "?includeAssignments=true";
 export const originalWarningDay = (date:Date):string => [date.getFullYear(),
   String(date.getMonth()+1).padStart(2,"0"),String(date.getDate()).padStart(2,"0")].join("-");
 export const originalWarningExpiration = (day:string,hour:string):string|null => {
@@ -40,8 +42,9 @@ export class OriginalApplicationSettingsController {
   private generalBaseline=clone(this.general);
   customTextValues:Record<string,string>={};
   readonly customTextChanges=new Map<string,string>();
-  assignments:ApplicationSettings["assetAssignments"]={};
+  assignmentIds:ApplicationSettings["assetAssignments"]={};
   assets:ApplicationAssetSummary[]=[];
+  assignmentsReady = false;
   ready=false;busy=false;problem="";notice="";
   private epoch=0;private token="";private destroyed=false;
   constructor(private readonly transport:OriginalAdministrationTransport,
@@ -62,23 +65,32 @@ export class OriginalApplicationSettingsController {
     catch(error){if(this.owns(owner)){
       const code=typeof error==="object"&&error!==null&&"error"in error?String(error.error):"";
       this.problem=code==="application_asset_in_use"?"Das Bild ist noch zugeordnet. Bitte entfernen Sie zuerst seine Zuordnungen."
+        :code==="application_asset_assignment_stale"?"Ein ausgewähltes Bild wurde inzwischen entfernt. Laden Sie die Einstellungen neu und wählen Sie die Bilder erneut aus."
         :"Die Einstellungen konnten nicht gespeichert oder geladen werden. Bitte prüfen Sie die Eingaben und versuchen Sie es erneut.";
     }return false;}
     finally{if(this.owns(owner)){this.busy=false;this.changed();}}
   }
   async connect(token:string):Promise<boolean>{
     this.epoch++;this.token=token;this.busy=false;this.ready=false;this.problem="";this.notice="";
-    this.settings=clone(defaultApplicationSettings);this.resetGeneral();this.resetCustomValues();this.assignments={};this.assets=[];
+    this.settings=clone(defaultApplicationSettings);this.resetGeneral();this.resetCustomValues();this.assignmentIds={};this.assets=[];this.assignmentsReady=false;
     return this.run(async owner=>{
       const settings=await this.readSettings(owner);this.settings=clone(settings);this.resetGeneral();this.resetCustomValues();
-      this.assignments=clone(settings.assetAssignments);this.ready=true;this.accept(settings);this.changed();
-      this.assets=(await this.request<ListApplicationAssetsResponse>(owner,"GET",productionApiRoutes.admin.applicationAssets)).items;
+      this.ready=true;this.accept(settings);this.changed();
+      await this.readAssignments(owner);
     });
   }
   destroy():void{this.destroyed=true;this.epoch++;this.token="";this.busy=false;this.ready=false;
-    this.settings=clone(defaultApplicationSettings);this.resetGeneral();this.resetCustomValues();this.assets=[];this.assignments={};}
+    this.settings=clone(defaultApplicationSettings);this.resetGeneral();this.resetCustomValues();this.assets=[];this.assignmentIds={};this.assignmentsReady=false;}
   private async readSettings(owner:Owner):Promise<ApplicationSettings>{
     return (await this.request<GetApplicationSettingsResponse>(owner,"GET",productionApiRoutes.system.getApplicationSettings)).applicationSettings;
+  }
+  private async readAssignments(owner: Owner): Promise<ApplicationSettings> {
+    const snapshot = await this.request<GetOriginalApplicationAssetEditorResponse>(owner, "GET", assignmentEditorPath);
+    if (!snapshot.assetAssignmentIds) throw new Error("Missing asset assignments.");
+    this.assets = snapshot.items;
+    this.assignmentIds = clone(snapshot.assetAssignmentIds);
+    this.assignmentsReady = true;
+    return snapshot.applicationSettings;
   }
   private async patch(owner:Owner,input:PatchOriginalApplicationSettingsRequest):Promise<ApplicationSettings>{
     const response=await this.request<UpdateApplicationSettingsResponse>(owner,"PATCH",productionApiRoutes.admin.patchOriginalApplicationSettings,input);
@@ -120,13 +132,14 @@ export class OriginalApplicationSettingsController {
       for(const key of Object.keys(changes))this.customTextChanges.delete(key);
     },"Textersetzungen gespeichert");
   }
-  setAssignment(slot:ApplicationAssetSlotName,name:string|undefined):void{
-    if(this.busy)return;this.assignments={...this.assignments};
-    if(name)this.assignments[slot]=name;else delete this.assignments[slot];this.changed();
+  setAssignment(slot:ApplicationAssetSlotName,assetId:string|undefined):void{
+    if(this.busy||!this.assignmentsReady)return;this.assignmentIds={...this.assignmentIds};
+    if(assetId)this.assignmentIds[slot]=assetId;else delete this.assignmentIds[slot];this.changed();
   }
   async saveAssignments():Promise<boolean>{
-    const assignments=clone(this.assignments);
-    return this.run(async owner=>{await this.patch(owner,{assetAssignments:assignments});},"Zuordnungen aktualisiert");
+    if (!this.assignmentsReady) return false;
+    const assetAssignmentIds=clone(this.assignmentIds);
+    return this.run(async owner=>{await this.patch(owner,{assetAssignmentIds});},"Zuordnungen aktualisiert");
   }
   async uploadAsset(read:()=>Promise<UploadApplicationAssetRequest>):Promise<boolean>{
     return this.run(async owner=>{
@@ -140,8 +153,9 @@ export class OriginalApplicationSettingsController {
       await this.request(owner,"DELETE",productionApiRoutes.admin.applicationAssets+"?applicationAssetId="+encodeURIComponent(id),{cascadeAssignments:true});
       // The acknowledged deletion is never replayed if the following read fails.
       this.assets=this.assets.filter(asset=>asset.applicationAssetId!==id);
-      const settings=await this.readSettings(owner);
-      this.settings=clone(settings);this.assignments=clone(settings.assetAssignments);this.accept(settings);
+      this.assignmentsReady = false;
+      const settings=await this.readAssignments(owner);
+      this.settings=clone(settings);this.accept(settings);
     },"Bild entfernt");
   }
 }

@@ -25,6 +25,24 @@ export function validateApplicationAssetReferences(assignments:Record<string,str
   for(const name of [...Object.values(assignments??{}),...Object.values(layers?.group??{}),...Object.values(layers?.user??{})])if(!available.has(name))throw new FirstSliceError(400,
     "application_asset_assignment_missing","Application asset '"+name+"' does not exist.");
 }
+export function resolveApplicationAssetAssignmentIds(
+  assignmentIds: unknown, assets: ReadonlyArray<Pick<ApplicationAsset, "applicationAssetId" | "originalName">>
+): ApplicationSettings["assetAssignments"] {
+  if (!assignmentIds || typeof assignmentIds !== "object" || Array.isArray(assignmentIds)) {
+    throw new FirstSliceError(400, "application_asset_assignment_invalid", "Asset assignments must be an object.");
+  }
+  const namesById = new Map(assets.map(asset => [asset.applicationAssetId, asset.originalName]));
+  return Object.fromEntries(Object.entries(assignmentIds).map(([slot, id]) => {
+    if (typeof id !== "string" || !id) {
+      throw new FirstSliceError(400, "application_asset_assignment_invalid", "An asset assignment has an invalid ID.");
+    }
+    const name = namesById.get(id);
+    if (!name) {
+      throw new FirstSliceError(409, "application_asset_assignment_stale", "A selected application asset no longer exists.");
+    }
+    return [slot, name];
+  }));
+}
 /** Pure projection; stores commit these edits, deletion and audit atomically. */
 export function prepareApplicationAssetDeletion(input:ApplicationAssetDeletionInput,context:ApplicationAssetDeletionContext){
   const asset=context.asset;if(!asset||asset.applicationAssetId!==input.applicationAssetId)return null;

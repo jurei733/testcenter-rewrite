@@ -172,6 +172,7 @@ import { inspectOriginalHtmlResource } from './original-resource-metadata.js';
 import type { WorkspaceFileCatalog } from '@testcenter-rewrite-app/domain';
 export { FirstSliceError } from "./first-slice-error.js";
 export { prepareApplicationAssetDeletion, validateApplicationAssetReferences, readOriginalAssetAssignmentLayers } from "./application-asset-mutation.js";
+import { resolveApplicationAssetAssignmentIds } from "./application-asset-mutation.js";
 export type { ApplicationAssetDeletionInput, ApplicationAssetDeletionContext, ApplicationAssetAssignmentRow } from "./application-asset-mutation.js";
 import { evaluateAdaptiveStates, buildParticipantDebugSnapshot } from "@testcenter-rewrite-app/contracts/participant-debug-runtime";
 import { evaluateParticipantDebugConditions, parseParticipantDebugConditionElement } from "@testcenter-rewrite-app/contracts/participant-debug-condition";
@@ -1439,7 +1440,10 @@ export type ApplicationSettingsPort = {
     globalWarningText?: string | null;
     globalWarningExpiresAt?: string | null;
   }): Promise<ApplicationSettings>;
-  patchOriginalApplicationSettings(input: Partial<Omit<Parameters<ApplicationSettingsPort["updateApplicationSettings"]>[0], "sessionToken">> & {sessionToken:string}): Promise<ApplicationSettings>;
+  patchOriginalApplicationSettings(input: Partial<Omit<Parameters<ApplicationSettingsPort["updateApplicationSettings"]>[0], "sessionToken">> & {
+    sessionToken: string;
+    assetAssignmentIds?: ApplicationSettings["assetAssignments"];
+  }): Promise<ApplicationSettings>;
   patchNativeSystemConfig(input: {
     token: string;
     category: "app" | "custom-texts";
@@ -1448,6 +1452,11 @@ export type ApplicationSettingsPort = {
   listApplicationAssets(input: {
     sessionToken: string;
   }): Promise<ApplicationAsset[]>;
+  getOriginalApplicationAssetEditor(input: { sessionToken: string }): Promise<{
+    items: import("./original-application-asset.js").OriginalApplicationAssetSummary[];
+    applicationSettings: ApplicationSettings;
+    assetAssignmentIds: ApplicationSettings["assetAssignments"];
+  }>;
   getApplicationAsset(input: {
     applicationAssetId?: string;
     originalName?: string;
@@ -5969,7 +5978,7 @@ const normalizeGlobalWarningExpiration = (value: unknown): string | null => {
 };
 
 type ApplicationSettingsPatch = Omit<
-  Parameters<ApplicationSettingsPort["patchOriginalApplicationSettings"]>[0], "sessionToken" | "customTexts"
+  Parameters<ApplicationSettingsPort["patchOriginalApplicationSettings"]>[0], "sessionToken" | "customTexts" | "assetAssignmentIds"
 > & { customTexts?: unknown };
 
 const nativeAppConfigTextKeys = [
@@ -28136,7 +28145,8 @@ export const createFirstSliceServices = (
   const updateApplicationSettings = async (
     sessionToken: string,
     patchFields: (previous: ApplicationSettings) => ApplicationSettingsPatch,
-    mode: "replace" | "patch" | "native-patch" = "replace"
+    mode: "replace" | "patch" | "native-patch" = "replace",
+    assetAssignmentIds?: ApplicationSettings["assetAssignments"]
   ): Promise<ApplicationSettings> => {
     const currentSession = await requireActiveAdminSession(
       repository,
@@ -28146,9 +28156,18 @@ export const createFirstSliceServices = (
     );
     requireAdminRole(currentSession.roleAssignments, ["platform_admin"]);
     const originalPatch = mode !== "replace";
-    return repository.mutateApplicationSettings(previous => {
+    return repository.mutateApplicationSettings((previous, catalog) => {
       const previousSettings = previous ?? defaultApplicationSettings;
       const input = patchFields(previousSettings);
+      let assignments = input.assetAssignments;
+      if (assetAssignmentIds !== undefined) {
+        if (assignments !== undefined) {
+          throw new FirstSliceError(400, "application_asset_assignment_invalid", "Use asset IDs or names for an assignment update.");
+        }
+        if (!catalog) throw new Error("Missing application asset catalog boundary.");
+        // Resolve IDs while holding the same write boundary as deletion and upload.
+        assignments = resolveApplicationAssetAssignmentIds(assetAssignmentIds, catalog.map(row => row.asset));
+      }
       const updatedSettings: ApplicationSettings = {
         appTitle: originalPatch && input.appTitle === undefined ? previousSettings.appTitle : normalizeApplicationTitle(input.appTitle),
         mainLogo:
@@ -28192,8 +28211,8 @@ export const createFirstSliceServices = (
                 originalPatch ? previousSettings.customTexts : undefined,
                 mode === "native-patch"
               ),
-        assetAssignments: input.assetAssignments === undefined ? previousSettings.assetAssignments :
-          Object.fromEntries(Object.entries(input.assetAssignments).map(([slot,originalName]) => {
+        assetAssignments: assignments === undefined ? previousSettings.assetAssignments :
+          Object.fromEntries(Object.entries(assignments).map(([slot,originalName]) => {
             if ((!(applicationAssetSlotNames as readonly string[]).includes(slot) && (previousSettings.assetAssignments as Record<string,string>)[slot] !== originalName) || typeof originalName !== "string" || !originalName) {
               throw new FirstSliceError(400,"application_asset_assignment_invalid",`Application asset assignment '${slot}' is invalid.`);
             }
@@ -28292,7 +28311,7 @@ export const createFirstSliceServices = (
         }
       };
       return {settings:updatedSettings,auditEvent};
-    });
+    }, assetAssignmentIds === undefined ? undefined : true);
   };
 
   // Source loose files are typed by extension/root, never by a caller's MIME
@@ -29563,6 +29582,23 @@ export const createFirstSliceServices = (
         requireAdminRole(currentSession.roleAssignments, ["platform_admin"]);
         return repository.listApplicationAssets();
       },
+      async getOriginalApplicationAssetEditor(input) {
+        const currentSession = await requireActiveAdminSession(repository, input.sessionToken, now());
+        requireAdminRole(currentSession.roleAssignments, ["platform_admin"]);
+        const snapshot = await repository.getOriginalApplicationAssets();
+        const applicationSettings = snapshot.settings ?? defaultApplicationSettings;
+        const items = snapshot.assets.map(row => row.asset).sort((a, b) =>
+          a.originalName.localeCompare(b.originalName));
+        const idsByName = new Map(items.map(asset => [asset.originalName, asset.applicationAssetId]));
+        const assetAssignmentIds = Object.fromEntries(Object.entries(applicationSettings.assetAssignments).map(([slot, name]) => {
+          const assetId = idsByName.get(name);
+          if (!assetId) {
+            throw new FirstSliceError(409, "original_asset_assignment_unknown", "A saved application asset no longer exists.");
+          }
+          return [slot, assetId];
+        }));
+        return { items, applicationSettings, assetAssignmentIds };
+      },
       async getApplicationAsset(input) {
         const applicationAssetId = input.applicationAssetId?.trim();
         const originalName = input.originalName;
@@ -29603,7 +29639,8 @@ export const createFirstSliceServices = (
         return applicationAsset;
       },
       updateApplicationSettings: input => updateApplicationSettings(input.sessionToken, () => input),
-      patchOriginalApplicationSettings: input => updateApplicationSettings(input.sessionToken, () => input, "patch"),
+      patchOriginalApplicationSettings: ({sessionToken, assetAssignmentIds, ...patch}) =>
+        updateApplicationSettings(sessionToken, () => patch, "patch", assetAssignmentIds),
       async patchNativeSystemConfig({ token, category, body }) {
         await updateApplicationSettings(token, previous => category === "app"
           ? nativeAppConfigPatch(body, previous, participantAccessTimeZone)

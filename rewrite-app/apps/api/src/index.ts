@@ -209,6 +209,7 @@ import {
   type UpdateAdminUserResponse,
   type UpdateApplicationSettingsRequest,
   type PatchOriginalApplicationSettingsRequest,
+  type GetOriginalApplicationAssetEditorResponse,
   type UpdateApplicationSettingsResponse,
   type UploadApplicationAssetRequest,
   type UploadApplicationAssetResponse,
@@ -5460,7 +5461,9 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
             globalWarningExpiresAt: body.globalWarningExpiresAt
           };
         const applicationSettings = originalPatch
-          ? await services.applicationSettings.patchOriginalApplicationSettings(fields)
+          ? await services.applicationSettings.patchOriginalApplicationSettings({
+              ...fields, assetAssignmentIds: body.assetAssignmentIds
+            })
           : await services.applicationSettings.updateApplicationSettings({...fields,appTitle:(body as UpdateApplicationSettingsRequest).appTitle});
         sendJson<UpdateApplicationSettingsResponse>(response, 200, {
           applicationSettings
@@ -5477,6 +5480,12 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
           return;
         }
         if (request.method === "GET") {
+          if (url.searchParams.get("includeAssignments") === "true") {
+            response.setHeader("cache-control", "private, no-store");
+            const editor = await services.applicationSettings.getOriginalApplicationAssetEditor({ sessionToken });
+            sendJson<GetOriginalApplicationAssetEditorResponse>(response, 200, editor);
+            return;
+          }
           const items = await services.applicationSettings.listApplicationAssets(
             { sessionToken }
           );

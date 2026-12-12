@@ -982,7 +982,10 @@ export type UpdateApplicationSettingsRequest = {
 };
 
 /** Source editors change only supplied fields; custom text keys merge atomically. */
-export type PatchOriginalApplicationSettingsRequest = Partial<UpdateApplicationSettingsRequest>;
+export type PatchOriginalApplicationSettingsRequest = Partial<UpdateApplicationSettingsRequest> & {
+  /** Full set of selected slots by stable asset ID. Send instead of assetAssignments. */
+  assetAssignmentIds?: ApplicationSettings["assetAssignments"];
+};
 
 export type UploadApplicationAssetRequest = {
   originalName: string;
@@ -1251,6 +1254,11 @@ export type UpdateApplicationSettingsResponse = GetApplicationSettingsResponse;
 export type ListApplicationAssetsResponse = {
   items: ApplicationAssetSummary[];
 };
+
+export type GetOriginalApplicationAssetEditorResponse =
+  ListApplicationAssetsResponse & GetApplicationSettingsResponse & {
+    assetAssignmentIds: ApplicationSettings["assetAssignments"];
+  };
 
 export type UploadApplicationAssetResponse = {
   applicationAsset: ApplicationAssetSummary;

@@ -37,6 +37,17 @@ for(const kind of kinds)test(kind+': protected HTTP asset cascade preserves unre
   let delegated=(await api('/api/v1/admin/auth/sign-in',{username:'owned-cascade-tenant',password:'Owned-tenant-password-9!'})).sessionToken;
   await api('/api/v1/admin/auth/password',{password:'Changed-tenant-password-9!'},'POST',200,delegated);
   delegated=(await api('/api/v1/admin/auth/sign-in',{username:'owned-cascade-tenant',password:'Changed-tenant-password-9!'})).sessionToken;
+  const editorPath='/api/v1/admin/application-assets?includeAssignments=true';
+  await api(editorPath,undefined,'GET',401,null);
+  assert.equal((await api(editorPath,undefined,'GET',403,delegated)).error,'admin_role_required');
+  const editorBefore=await api(editorPath);
+  assert.deepEqual(editorBefore.assetAssignmentIds,{logo:asset.applicationAssetId,loginIllustration:other.applicationAssetId});
+  assert.deepEqual(editorBefore.applicationSettings,beforeSettings);
+  assert.ok(editorBefore.items.every(item=>!Object.hasOwn(item,'dataBase64')));
+  const editorResponse=await fetch(base+editorPath,{headers:{authorization:'Bearer '+token}});
+  assert.equal(editorResponse.headers.get('cache-control'),'private, no-store');
+  await editorResponse.json();
+  assert.deepEqual(Object.keys(await api('/api/v1/admin/application-assets')),['items']);
   assert.equal((await api(path,{cascadeAssignments:true},'DELETE',403,delegated)).error,'admin_role_required');
   assert.equal((await api(path,{cascadeAssignments:'yes'},'DELETE',400)).error,'application_asset_deletion_policy_invalid');
   assert.equal((await api(path,undefined,'DELETE',409)).error,'application_asset_in_use');
@@ -62,6 +73,24 @@ for(const kind of kinds)test(kind+': protected HTTP asset cascade preserves unre
   const merged=(await api('/api/v1/system/application-settings')).applicationSettings;
   assert.deepEqual(merged.customTexts,{...beforePatch.customTexts,gm_headline:'  Concurrent Ω  ',newer:'Keep this key'});
   for(const key of ['appTitle','globalWarningText','globalWarningExpiresAt','assetAssignments'])assert.deepEqual(merged[key],beforePatch[key]);
+  // Reuploading the same bytes after deletion still creates a distinct asset.
+  const beforeStaleAudit=(await api('/api/v1/admin/audit-events?eventType=application_settings_updated&limit=100')).items;
+  const stale={assetAssignmentIds:{logo:editorBefore.assetAssignmentIds.logo,loginIllustration:other.applicationAssetId},appTitle:'Must not change'};
+  await api(patchPath,stale,'PATCH',401,null);
+  await api(patchPath,stale,'PATCH',403,delegated);
+  assert.equal((await api(patchPath,stale,'PATCH',409)).error,'application_asset_assignment_stale');
+  assert.equal((await api(patchPath,{assetAssignmentIds:null},'PATCH',400)).error,'application_asset_assignment_invalid');
+  assert.equal((await api(patchPath,{assetAssignmentIds:{},assetAssignments:{}},'PATCH',400)).error,'application_asset_assignment_invalid');
+  assert.deepEqual((await api('/api/v1/system/application-settings')).applicationSettings,merged);
+  assert.deepEqual((await api('/api/v1/admin/audit-events?eventType=application_settings_updated&limit=100')).items,beforeStaleAudit);
+  assert.deepEqual((await api(editorPath)).assetAssignmentIds,{loginIllustration:other.applicationAssetId});
+  const inPlace=(await api('/api/v1/admin/application-assets',image,'POST',201)).applicationAsset;
+  assert.equal(inPlace.applicationAssetId,fresh.applicationAssetId);
+  const confirmed=await api(patchPath,{assetAssignmentIds:{logo:fresh.applicationAssetId}},'PATCH');
+  assert.deepEqual(confirmed.applicationSettings.assetAssignments,{logo:fresh.originalName});
+  assert.deepEqual((await api(editorPath)).assetAssignmentIds,{logo:fresh.applicationAssetId});
+  assert.deepEqual((await api(patchPath,{assetAssignmentIds:{}},'PATCH')).applicationSettings.assetAssignments,{});
+  assert.deepEqual((await api(patchPath,{assetAssignments:{logo:fresh.originalName}},'PATCH')).applicationSettings.assetAssignments,{logo:fresh.originalName});
 
  }finally{
   if(server){const closed=new Promise(done=>server.once('close',done));server.kill('SIGTERM');await raceWithSmokeDeadline(closed,10000,()=>{server.kill('SIGKILL');throw Error('Owned API shutdown timed out.');});}

@@ -15,11 +15,14 @@ const {OriginalApplicationSettingsController:Controller,originalWarningExpiratio
  productionApiRoutes,defaultApplicationSettings,originalSettingsCustomTextCatalog:catalog,originalNoticeDefaults
 });
 const clone=v=>structuredClone(v),defer=()=>{let resolve;const promise=new Promise(done=>resolve=done);return{resolve,promise};};
+const assignmentEditorPath=productionApiRoutes.admin.applicationAssets+'?includeAssignments=true';
+const assignmentSnapshot=server=>({items:[],applicationSettings:clone(server),assetAssignmentIds:{}});
 const fixture=(handler)=>{
  const session={token:'owned'},calls=[],accepted=[],server={...clone(defaultApplicationSettings),customTexts:{gm_headline:'Stored title',unknown:'  retained  '},globalWarningText:'warning',globalWarningExpiresAt:'2099-12-23T14:00:00.000Z'};
  const controller=new Controller(async(method,path,body,token)=>{
   const call={method,path,body,token};calls.push(call);if(handler)return handler(call,server);
   if(method==='PATCH'){assert.equal(path,productionApiRoutes.admin.patchOriginalApplicationSettings);const texts=body.customTexts?{...server.customTexts,...body.customTexts}:server.customTexts;Object.assign(server,body,{customTexts:texts});return{applicationSettings:clone(server)};}
+  if(path===assignmentEditorPath)return assignmentSnapshot(server);
   return path===productionApiRoutes.admin.applicationAssets?{items:[]}:{applicationSettings:clone(server)};
  },()=>session.token,value=>accepted.push(value),()=>{});return{controller,session,calls,accepted,server};
 };
@@ -46,9 +49,9 @@ test('the Source editor turns an empty edit into its default while keeping white
  f.controller.setCustomText('gm_headline','Stored title');assert.equal(f.controller.customTextChanges.size,0);
 });
 test('general reset never discards a separately edited custom text or asset assignment',async()=>{
- const f=fixture();await f.controller.connect('owned');f.controller.setCustomText('gm_headline','Pending');f.controller.setAssignment('logo','owned.png');
+ const f=fixture();await f.controller.connect('owned');f.controller.setCustomText('gm_headline','Pending');f.controller.setAssignment('logo','asset:owned');
  f.controller.general.appTitle='changed';f.controller.resetGeneral();assert.equal(f.controller.generalDirty,false);
- assert.equal(f.controller.customTextChanges.get('gm_headline'),'Pending');assert.equal(f.controller.assignments.logo,'owned.png');
+ assert.equal(f.controller.customTextChanges.get('gm_headline'),'Pending');assert.equal(f.controller.assignmentIds.logo,'asset:owned');
 });
 test('the general editor displays Original notice defaults and preserves raw configuration',async()=>{
  const f=fixture();
@@ -86,11 +89,51 @@ test('editing a configured notice and clearing it are explicit patch operations'
 test('general and assignment writes leave the other editor maps out of their replacement payload',async()=>{
  const f=fixture();await f.controller.connect('owned');f.controller.general.appTitle='Saved';assert.equal(await f.controller.saveGeneral(),true);
  const general=f.calls.find(c=>c.method==='PATCH').body;assert.equal(Object.hasOwn(general,'customTexts'),false);assert.equal(Object.hasOwn(general,'assetAssignments'),false);
- f.controller.setAssignment('logo','owned.png');await f.controller.saveAssignments();const body=f.calls.filter(c=>c.method==='PATCH').at(-1).body;
- assert.deepEqual(body.assetAssignments,{logo:'owned.png'});assert.equal(Object.hasOwn(body,'customTexts'),false);assert.equal(Object.hasOwn(body,'globalWarningText'),false);assert.equal(Object.hasOwn(body,'appTitle'),false);
+ f.controller.setAssignment('logo','asset:owned');await f.controller.saveAssignments();const body=f.calls.filter(c=>c.method==='PATCH').at(-1).body;
+ assert.deepEqual(body,{assetAssignmentIds:{logo:'asset:owned'}});
+});
+test('a same-name catalog refresh keeps the selected asset ID and a stale save requires a new selection',async()=>{
+ const previous={applicationAssetId:'asset:old',originalName:'shared.png'};
+ const replacement={applicationAssetId:'asset:new',originalName:'shared.png'};
+ const illustration={applicationAssetId:'asset:illustration',originalName:'illustration.png'};
+ let refreshed=false;
+ const f=fixture((call,server)=>{
+  if(call.path===assignmentEditorPath)return {...assignmentSnapshot(server),items:refreshed?[replacement,illustration]:[previous,illustration],
+   assetAssignmentIds:refreshed?{}:{logo:previous.applicationAssetId}};
+  if(call.method==='PATCH'){
+   if(call.body.assetAssignmentIds.logo===previous.applicationAssetId)throw {error:'application_asset_assignment_stale'};
+   return {applicationSettings:clone(server)};
+  }
+  if(call.method==='POST'){refreshed=true;return {applicationAsset:replacement};}
+  if(call.path===productionApiRoutes.admin.applicationAssets)return {items:[replacement,illustration]};
+  return {applicationSettings:clone(server)};
+ });
+ assert.equal(await f.controller.connect('owned'),true);
+ assert.equal(await f.controller.uploadAsset(async()=>replacement),true);
+ f.controller.setAssignment('loginIllustration',illustration.applicationAssetId);
+ assert.equal(await f.controller.saveAssignments(),false);
+ assert.match(f.controller.problem,/inzwischen entfernt/);
+ assert.deepEqual(f.calls.filter(call=>call.method==='PATCH').map(call=>call.body),[
+  {assetAssignmentIds:{logo:previous.applicationAssetId,loginIllustration:illustration.applicationAssetId}}
+ ]);
+ assert.equal(await f.controller.connect('owned'),true);
+ assert.deepEqual(f.controller.assignmentIds,{});
+ f.controller.setAssignment('logo',replacement.applicationAssetId);
+ assert.equal(await f.controller.saveAssignments(),true);
+ assert.deepEqual(f.calls.at(-1).body,{assetAssignmentIds:{logo:replacement.applicationAssetId}});
+});
+test('a failed assignment snapshot never allows an empty replacement save',async()=>{
+ const f=fixture((call,server)=>{
+  if(call.path===assignmentEditorPath)throw {error:'owned_refresh_failure'};
+  return {applicationSettings:clone(server)};
+ });
+ assert.equal(await f.controller.connect('owned'),false);
+ assert.equal(f.controller.ready,true);
+ assert.equal(await f.controller.saveAssignments(),false);
+ assert.equal(f.calls.some(call=>call.method==='PATCH'),false);
 });
 test('a retired save acknowledgement cannot apply settings or replace the current editor',async()=>{
- const held=defer();const f=fixture((call,server)=>call.method==='PATCH'?held.promise:call.path===productionApiRoutes.admin.applicationAssets?{items:[]}:{applicationSettings:clone(server)});
+ const held=defer();const f=fixture((call,server)=>call.method==='PATCH'?held.promise:call.path===assignmentEditorPath?assignmentSnapshot(server):{applicationSettings:clone(server)});
  await f.controller.connect('owned');f.controller.general.appTitle='changed';const save=f.controller.saveGeneral();f.session.token='replacement';f.controller.destroy();held.resolve({applicationSettings:{...clone(f.server),appTitle:'retired acknowledgement'}});
  assert.equal(await save,false);assert.equal(f.calls.filter(c=>c.method==='PATCH').length,1);assert.equal(f.accepted.length,1);assert.equal(f.controller.settings.appTitle,defaultApplicationSettings.appTitle);
 });
@@ -100,7 +143,7 @@ test('a file read owns its original session and cannot upload under a replacemen
  assert.equal(await upload,false);assert.equal(f.calls.some(c=>c.method==='POST'),false);assert.deepEqual(f.controller.assets,[]);
 });
 test('a failed settings response retains the exact pending custom edit for an explicit retry',async()=>{
- let fail=true;const f=fixture((call,server)=>{if(call.method==='PATCH'){if(fail)throw{error:'owned'};return{applicationSettings:{...clone(server),...call.body}};}return call.path===productionApiRoutes.admin.applicationAssets?{items:[]}:{applicationSettings:clone(server)};});
+ let fail=true;const f=fixture((call,server)=>{if(call.method==='PATCH'){if(fail)throw{error:'owned'};return{applicationSettings:{...clone(server),...call.body}};}return call.path===assignmentEditorPath?assignmentSnapshot(server):{applicationSettings:clone(server)};});
  await f.controller.connect('owned');f.controller.setCustomText('gm_headline','Pending');assert.equal(await f.controller.saveCustomTexts(),false);
  assert.equal(f.controller.customTextChanges.get('gm_headline'),'Pending');fail=false;assert.equal(await f.controller.saveCustomTexts(),true);assert.equal(f.controller.customTextChanges.size,0);
 });
@@ -113,11 +156,14 @@ test('local calendar day/hour conversion uses the selected local date and valida
 test('Source deletion requests the explicit cascade and refreshes accepted assignments without replay after a read failure',async()=>{
  let deleted=false,reads=0;const f=fixture((call,server)=>{
   if(call.method==='DELETE'){assert.deepEqual(call.body,{cascadeAssignments:true});deleted=true;return{};}
-  if(call.path===productionApiRoutes.admin.applicationAssets)return{items:[]};
-  if(deleted){reads++;throw{error:'owned_refresh_failure'};}
+  if(call.path===assignmentEditorPath){
+   if(deleted){reads++;throw{error:'owned_refresh_failure'};}
+   return assignmentSnapshot(server);
+  }
   return{applicationSettings:clone(server)};
  });
  await f.controller.connect('owned');f.controller.assets=[{applicationAssetId:'owned',originalName:'owned.png'}];
  assert.equal(await f.controller.deleteAsset('owned'),false);assert.equal(reads,1);assert.deepEqual(f.controller.assets,[]);
+ assert.equal(await f.controller.saveAssignments(),false);
  assert.equal(f.calls.filter(call=>call.method==='DELETE').length,1);
 });
