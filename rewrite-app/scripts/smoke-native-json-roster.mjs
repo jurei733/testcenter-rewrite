@@ -226,9 +226,11 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-json-roster', seed,
       assert.equal(await report.request().headerValue('authtoken'), token);
       assert.match(await report.request().headerValue('content-type'), /^multipart\/form-data; boundary=/u);
       await admin.locator('[data-cy=close-upload-report]').click();
-      const fileButton = files.getByRole('button', {name: physicalFile, exact: true});
+      const rosterTitle = admin.locator('mat-panel-title').getByText('Teilnehmerlisten', {exact: true});
+      await files.locator(rosterTitle).waitFor();
+      const rosterPanel = files.locator('mat-expansion-panel').filter({has: rosterTitle});
+      const fileButton = rosterPanel.getByRole('button', {name: physicalFile, exact: true});
       await fileButton.waitFor();
-      await files.getByText('Teilnehmerlisten', {exact: true}).waitFor();
       const download = admin.waitForEvent('download');
       const actualFile = nativeBrowserReply(admin, 'GET', nativeWorkspace + '/file/Testtakers/' + physicalFile);
       await fileButton.click();
