@@ -4364,6 +4364,15 @@ const readTesttakersJsonRosterIdentity = (
     readTesttakersJsonRosterDocument(sourceDocument)?.structure ?? null
   );
 
+// Inspect only the prolog. A processing instruction may contain "?" and
+// markup-like text. Leave the original bytes intact for validation and storage.
+const skipXmlProlog = (text: string): string => {
+  const section = /\s*(?:<\?[\s\S]*?\?>|<!--[\s\S]*?-->)/y;
+  let offset = 0;
+  while (section.test(text)) offset = section.lastIndex;
+  return text.slice(offset).trimStart();
+};
+
 const readTestcenterXmlFileIdentity = (
   sourceDocument: string
 ): TestcenterFileIdentity | null => {
@@ -4371,18 +4380,15 @@ const readTestcenterXmlFileIdentity = (
   if (/<!DOCTYPE\b/i.test(documentHead)) {
     return null;
   }
-  const rootName = documentHead
-    .replace(/^\uFEFF/, "")
-    .match(
-      /^\s*(?:(?:<\?[^?]*\?>|<!--[\s\S]*?-->)\s*)*<(?:(?:[A-Za-z_][\w.-]*):)?([A-Za-z_][\w.-]*)\b/i
-    )?.[1];
+  const body = skipXmlProlog(documentHead);
+  const rootName = body.match(/^<(?:(?:[A-Za-z_][\w.-]*):)?([A-Za-z_][\w.-]*)\b/i)?.[1];
   const fileType = (["Booklet", "Unit", "SysCheck", "Testtakers"] as const).find(
     candidate => candidate.toLowerCase() === rootName?.toLowerCase()
   );
   if (!fileType) {
     return null;
   }
-  const metadataContent = documentHead
+  const metadataContent = body
     .replace(/<!--[\s\S]*?-->/g, "")
     .match(
       /<((?:[A-Za-z_][\w.-]*:)?Metadata)\b[^>]*>([\s\S]*?)<\/\1>/i
@@ -4503,10 +4509,8 @@ const classifyWorkspaceSourcePackage = (
     documentText?.startsWith("<");
 
   if (documentText && looksLikeXml) {
-    const rootName = documentText
-      .match(
-        /^(?:(?:<\?[^?]*\?>|<!--[\s\S]*?-->|<!DOCTYPE[^>]*>)\s*)*<(?:(?:[A-Za-z_][\w.-]*):)?([A-Za-z_][\w.-]*)\b/i
-      )?.[1]
+    const rootName = skipXmlProlog(documentText)
+      .match(/^(?:<!DOCTYPE[^>]*>\s*)?<(?:(?:[A-Za-z_][\w.-]*):)?([A-Za-z_][\w.-]*)\b/i)?.[1]
       ?.toLowerCase();
     if (rootName === "testtakers") {
       return "Testtakers";
@@ -15912,11 +15916,7 @@ const collectXmlBookletUnitContentPathCandidates = (
 const parseSystemCheckSourceDocument = (
   sourceDocument: string
 ): SourcePackageSystemCheckEntry[] => {
-  if (
-    !/^\uFEFF?\s*(?:<\?xml\b[^?]*\?>\s*)?<SysCheck(?:\s|>)/i.test(
-      sourceDocument
-    )
-  ) {
+  if (!/^<SysCheck(?:\s|>)/i.test(skipXmlProlog(sourceDocument))) {
     return [];
   }
   let document: XmlDocument | null = null;
@@ -19705,8 +19705,8 @@ const createManifestlessZipAssemblyManifest = (
     if (
       bytes &&
       /\.xml$/i.test(entry.fileName) &&
-      /^\uFEFF?\s*(?:(?:<\?[^?]*\?>|<!--[\s\S]*?-->)\s*)*<(?:(?:[A-Za-z_][\w.-]*):)?(?:Booklet|Unit|Testtakers|SysCheck)\b/i.test(
-        decodeSourceTextBytes(bytes)
+      /^<(?:(?:[A-Za-z_][\w.-]*):)?(?:Booklet|Unit|Testtakers|SysCheck)\b/i.test(
+        skipXmlProlog(decodeSourceTextBytes(bytes))
       )
     ) {
       hasTestcenterRuntimeRoot = true;

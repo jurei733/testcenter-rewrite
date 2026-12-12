@@ -626,6 +626,19 @@ for(const kind of kinds)test(kind+': complete protected file catalog preserves b
       const original=JSON.parse(readFileSync(join(sourceFixture,'observations.json'))).rows.find(row=>row.label===archiveInput.label);
       assert.deepEqual(await send([[archiveInput.name,archive]],201),original.value);
 
+      await t.test('SysCheck prologs preserve catalog identity and uploaded bytes in loose files and ZIPs',async()=>{
+        const check=id=>Buffer.from('<?style href="page?theme"?> <!-- note --><?data <Metadata><Id>FAKE</Id></Metadata>?>'+
+          xml('SysCheck',id,'<Config skipnetwork="true"/>','<Label>Check</Label>'));
+        const loose=check('CHECK.LOOSE'),packed=check('CHECK.PACKED');
+        await send([['loose-check.xml',loose],['checks.zip',workspaceZip([['packed-check.xml',packed]])]],201);
+        const catalog=await fetch(base+workspace+'/files',{headers:{AuthToken:reader}});
+        const checks=(await catalog.json()).SysCheck;
+        for(const [name,id,bytes] of [['loose-check.xml','CHECK.LOOSE',loose],['packed-check.xml','CHECK.PACKED',packed]]){
+          assert.equal(checks.find(row=>row.name===name)?.id,id);
+          assert.deepEqual(await download('SysCheck',name),bytes);
+        }
+      });
+
       await t.test('same-basename ZIP Units keep one overwrite warning on the current catalog revision',async()=>{
         const fileName='bestand.xml';
         const unitId='ZIP.UNIT';

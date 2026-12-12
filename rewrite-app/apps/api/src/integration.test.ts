@@ -1643,6 +1643,14 @@ test("Original 19 strict XSD intake validates imports and cannot be bypassed by 
     };
     const valid = await importDocument(source);
     assert.equal(valid.body.importJob.status, "completed", JSON.stringify(valid.body.importJob.diagnostics));
+    for (const prolog of [
+      "<!-- introductory comment -->",
+      '<?xml version="1.0"?>\n<?style href="theme?mode=test"?> <!-- next -->',
+      "<?note <Metadata><Id>IGNORED</Id></Metadata>?>"
+    ]) {
+      const decorated = await importDocument(prolog + source);
+      assert.equal(decorated.body.importJob.status, "completed", JSON.stringify(decorated.body.importJob.diagnostics));
+    }
     const bypassStructure = { bookletEntries: [{ bookletKey: "bypass", displayLabel: "Bypass", unitEntries: [
       { unitKey: "unit", displayLabel: "Unit", content: "Bypass" }
     ] }] };
