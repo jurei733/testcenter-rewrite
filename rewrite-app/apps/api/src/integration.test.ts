@@ -1625,7 +1625,9 @@ test("Original 19 strict XSD intake validates imports and cannot be bypassed by 
     assert.equal(config.status, 200);
     assert.equal(config.body.runtimeConfig.xmlSchema.profile, "original-19");
     assert.equal(config.body.runtimeConfig.xmlSchema.validatedByXsd, true);
-    assert.equal(config.body.runtimeConfig.xmlSchema.supportedVersions.length, 6);
+    assert.deepEqual(config.body.runtimeConfig.xmlSchema.supportedVersions.map(item => item.root + "/" + item.version).sort(), [
+      "Booklet/18.0", "Booklet/18.1", "SysCheck/18.0", "Testtakers/17.4", "Testtakers/18.0", "Testtakers/18.1", "Testtakers/18.2", "Testtakers/18.3", "Unit/17.4", "Unit/17.6", "Unit/17.7"
+    ]);
     const compatibilityConfig = await requestJson<GetRuntimeConfigResponse>(productionApiRoutes.system.getRuntimeConfig);
     assert.equal(compatibilityConfig.body.runtimeConfig.xmlSchema.profile, "legacy-compatibility");
 

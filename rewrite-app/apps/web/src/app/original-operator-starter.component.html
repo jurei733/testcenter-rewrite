@@ -20,7 +20,7 @@
     } @else if (!loading() && !shell.app.requiresAdminPasswordChange) {
       @if (choices().length) {
         @let label = settings.settings().customTexts['login_starterSearchPlaceholder'] ?? 'Einträge suchen';
-        <input type="search" #searchInput [attr.aria-label]="label" [placeholder]="label" (input)="searchQuery = searchInput.value">
+        <input class="starter-search" type="search" #searchInput [attr.aria-label]="label" [placeholder]="label" (input)="searchQuery = searchInput.value">
       }
       @for (workspace of filteredChoices; track workspace.workspaceId; let index = $index) {
         <tc-test-card [name]="workspace.label" [index]="index"
@@ -28,8 +28,11 @@
           [disabled]="workspace.mode !== 'RO' && workspace.mode !== 'RW'"
           (select)="openWorkspace(workspace)" />
       } @empty {
-        <app-original-workspace-file-notice level="info"
-          [text]="choices().length ? (settings.settings().customTexts['login_starterSearchNoResults'] ?? 'Keine passenden Einträge gefunden.') : 'Aktuell sind keine Studien für Sie freigegeben.'" />
+        @if (choices().length) {
+          <p role="status">{{ settings.settings().customTexts['login_starterSearchNoResults'] ?? 'Keine passenden Einträge gefunden.' }}</p>
+        } @else {
+          <app-original-workspace-file-notice level="info" text="Aktuell sind keine Studien für Sie freigegeben." />
+        }
       }
     }
   </div>
