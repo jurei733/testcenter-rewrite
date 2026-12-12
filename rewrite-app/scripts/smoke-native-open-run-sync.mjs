@@ -180,7 +180,6 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-open-run-sync', seed,
       const chooseDecoy = decoyRow.getByRole('checkbox');
       await chooseDecoy.check();
       assert.equal(await chooseTarget.isChecked(), false);
-      await monitor.locator('[data-cy=GM_search_button]').click();
       const quick = monitor.locator('input[type=text]').last();
       await quick.fill(target.name);
       await decoyRow.waitFor({state: 'detached'});

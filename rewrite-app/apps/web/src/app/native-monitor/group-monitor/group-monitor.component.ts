@@ -1,4 +1,5 @@
 import {NativeMonitorEntriesView} from '../native-monitor-entries.pipe';
+import {CdkTrapFocus} from '@angular/cdk/a11y';
 import {FormsModule} from '@angular/forms';
 import {NativeMonitorIconComponent as MatIcon} from '../native-monitor-icon.component';
 import {MatButton,MatIconButton} from '@angular/material/button';
@@ -9,7 +10,6 @@ import {MatCheckbox} from '@angular/material/checkbox';
 import {MatSort,MatSortHeader} from '@angular/material/sort';
 import {MAT_TOOLTIP_DEFAULT_OPTIONS, MatTooltip} from '@angular/material/tooltip';
 import {MatCard,MatCardContent} from '@angular/material/card';
-import {CdkTrapFocus} from '@angular/cdk/a11y';
 import {CustomtextPipe,AlertComponent} from '../shared/shared.module';
 import {TestSessionComponent} from './test-session/test-session.component';
 import {
@@ -108,7 +108,6 @@ export class GroupMonitorComponent implements OnInit, OnDestroy {
   checkedSessionCount = 0;
 
   quickFilter: string = '';
-  quickFilterBoxOpen: boolean = false;
 
   private readonly messageState = signal<UIMessage[]>([]);
   get messages(): UIMessage[] { return this.messageState(); }
@@ -152,7 +151,6 @@ export class GroupMonitorComponent implements OnInit, OnDestroy {
         this.currentlySelected = null;
         this.CurrentlyMarked = null;
         this.quickFilter = '';
-        this.quickFilterBoxOpen = false;
         this.messageState.set([]);
         this.bookletStates = {};
         this.groupLabel = this.mds.getAccessObject('testGroupMonitor', params['group-name']).label;
@@ -574,13 +572,7 @@ export class GroupMonitorComponent implements OnInit, OnDestroy {
     this.tsm.refreshFilters();
   }
 
-  toggleQuickFilterBox(): void {
-    this.quickFilterBoxOpen = !this.quickFilterBoxOpen;
-  }
 
-  quickFilterOnFocusOut(): void {
-    if (!this.quickFilter) this.quickFilterBoxOpen = false;
-  }
 
   hiddenControls = new Set<string>();
 

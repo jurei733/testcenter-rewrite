@@ -231,8 +231,7 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-monitor-finish-all', 
       if (await select.getAttribute('aria-checked') === 'true') await select.click();
       const checked = async () => ids(await monitor.locator('tc-test-session').evaluateAll(rows => rows
         .filter(row => row.querySelector('input[type=checkbox]:checked')).map(row => row.getAttribute('data-test-id'))));
-      const search = monitor.getByPlaceholder('Teilnehmer suchen');
-      await monitor.locator('[data-cy=GM_search_button]').click();
+      const search = monitor.getByRole('searchbox');
       await search.fill(owned.people[0]);
       await row(hidden.id).waitFor({state: 'detached'});
       await row(visible.id).getByRole('checkbox').check();

@@ -874,8 +874,7 @@ async function exerciseParticipantDetail() {
   };
   await showColumn('group');
   await showColumn('unit');
-  await page.locator('[data-cy=GM_search_button]').click();
-  const search = page.getByPlaceholder('Teilnehmer suchen');
+  const search = page.getByRole('searchbox');
   await search.fill('review-owner');
   await row(pending.testId).waitFor();
   await row(differentParticipant.id).waitFor({state: 'detached'});
@@ -914,7 +913,6 @@ async function exerciseParticipantDetail() {
   await page.screenshot({path: join(output, 'selected-unit-two-participants.png')});
   mark('native-unit-filter-distinguishes-answered-and-unanswered-people-on-the-same-unit');
 
-  if (!await search.isVisible()) await page.locator('[data-cy=GM_search_button]').click();
   await search.fill(selected);
   await requireVisibleIds([target.id]);
   assert.equal((await selectedRow.locator('.user').innerText()).trim(), selected);

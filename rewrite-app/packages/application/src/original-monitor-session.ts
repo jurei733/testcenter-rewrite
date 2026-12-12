@@ -14,7 +14,7 @@ export type OriginalMonitorUnit = Pick<OriginalNativeUnit, 'testRunId' | 'partic
   'contentReleaseId' | 'unitName' | 'state' | 'unknownHistory'>;
 export type OriginalMonitorPacket = {
   personId: string; timestamp: number; testId: string; groupName: string; groupLabel: string;
-  loginName?: string; code?: string;
+  loginName?: string; code?: string; nameSuffix?: string;
   personLabel: string; mode: string; testState: Record<string, unknown>; bookletName: string;
   unitName?: string; unitState: Record<string, unknown>;
 };
@@ -78,9 +78,11 @@ export function projectOriginalMonitorSession(input: {
     assertOriginalTestState(unit.state); unitState = structuredClone(unit.state);
   }
   const suffix = person.originalNameSuffix;
+  const code = person.participantCode ?? '';
+  const nameSuffix = suffix === code ? '' : code && suffix.startsWith(code + '/') ? suffix.slice(code.length + 1) : suffix;
   return {personId: nativeNumber(input.personNumber), timestamp: Math.floor(Date.parse(evidence.lastTestModifiedAt) / 1000),
     testId: nativeNumber(input.testNumber), groupName: entry.groupKey, groupLabel: entry.groupLabel ?? '',
-    loginName: entry.loginKey, code: person.participantCode ?? '',
+    loginName: entry.loginKey, nameSuffix, code,
     personLabel: entry.loginKey + (phpTruthy(suffix) ? '/' + suffix : ''), mode: entry.executionMode!,
     testState: state, bookletName: evidence.bookletName, ...(currentUnit === null ? {} : {unitName: currentUnit}), unitState};
 }
@@ -97,6 +99,7 @@ export function formatOriginalMonitorSessionsJson(rows: OriginalMonitorPacket[],
     if (row.groupLabel !== '') entries.push(['groupLabel', encodeOriginalReportJson(row.groupLabel)]);
     if (row.personLabel !== '') entries.push(['personLabel', encodeOriginalReportJson(row.personLabel)]);
     if (includeIdentityFields && row.loginName) entries.push(['loginName', encodeOriginalReportJson(row.loginName)]);
+    if (includeIdentityFields && row.nameSuffix) entries.push(['nameSuffix', encodeOriginalReportJson(row.nameSuffix)]);
     if (includeIdentityFields && row.code) entries.push(['code', encodeOriginalReportJson(row.code)]);
     if (row.mode !== '') entries.push(['mode', encodeOriginalReportJson(row.mode)]);
     entries.push(['testState', Object.keys(row.testState).length ? originalPhpMap(Object.entries(row.testState)) : '{}']);

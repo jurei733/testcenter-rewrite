@@ -4,6 +4,7 @@ export interface TestSessionChange {
   personLabel: string;
   loginName?: string;
   code?: string;
+  nameSuffix?: string;
   mode?: string;
   groupLabel?: string;
   testId: string;

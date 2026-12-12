@@ -134,6 +134,10 @@ export class AddFilterDialogComponent implements OnInit {
     this.lists.mode = Object.keys(TestMode.modes).map(mode => mode.toLowerCase());
   }
 
+  targetLabel(target: TestSessionFilterTarget): string {
+    return this.cts.getCustomText('gm_filter_target_' + target) || this.cts.getCustomText('gm_col_' + target) || target;
+  }
+
   validate(): void {
     this.isValid = true;
     if (typeof this.filter.value !== 'string') {
@@ -169,7 +173,7 @@ export class AddFilterDialogComponent implements OnInit {
     this.filter.id = this.originalId || newId;
 
     const label = {
-      target: this.cts.getCustomText(`gm_filter_target_${this.filter.target}`) || this.filter.target,
+      target: this.targetLabel(this.filter.target),
       type: this.cts.getCustomText(`gm_filter_type_${this.filter.type}`) || this.filter.type,
       not: this.filter.not ? (this.cts.getCustomText('gm_filter_not') ?? 'not') : '',
       value: '',

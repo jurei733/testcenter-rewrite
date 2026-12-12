@@ -81,10 +81,12 @@ test('19.2 monitor filters receive the stored login and code independently of th
     ...input.person, participantCode: 'A/B', originalNameSuffix: 'A/B/XYZ'
   }});
   const [current] = JSON.parse(formatOriginalMonitorSessionsJson([packet], true));
+  assert.equal(current.nameSuffix, 'XYZ');
   assert.equal(current.code, 'A/B');
   assert.equal(current.loginName, input.entry.loginKey);
   assert.equal(current.personLabel, input.entry.loginKey + '/A/B/XYZ');
   const [legacy] = JSON.parse(formatOriginalMonitorSessionsJson([packet]));
+  assert.equal(Object.hasOwn(legacy, 'nameSuffix'), false);
   assert.equal(Object.hasOwn(legacy, 'code'), false);
   assert.equal(Object.hasOwn(legacy, 'loginName'), false);
 });
