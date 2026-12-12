@@ -28563,12 +28563,31 @@ export const createFirstSliceServices = (
       }
       members.push(...expanded);
     }
-    const entries=await uploadWorkspaceMembers(workspace,scope,members,input.authority);
+    // libxml detects BOM-less UTF-16 from "<?", but not from a bare root tag.
+    // Reject these before they can influence dependency or replacement selection.
+    const rejectedXml = new Map<string, string[]>();
+    const acceptedMembers = members.filter(({fileName, entryName, bytes}) => {
+      if (!/\.xml$/i.test(fileName)) return true;
+      const signature = detectSourceTextByteEncoding(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength));
+      if (signature?.byteOffset !== 0) return true;
+      if (signature.encoding === "utf-16le" && bytes[2] !== 0x3f) {
+        rejectedXml.set(entryName, ["Error [9] in line 1: Char 0x0 out of allowed range",
+          "Error [68] in line 1: StartTag: invalid element name"]);
+        return false;
+      }
+      if (signature.encoding === "utf-16be" && bytes[3] !== 0x3f) {
+        rejectedXml.set(entryName, ["Error [4] in line 1: Document is empty"]);
+        return false;
+      }
+      return true;
+    });
+    const entries=await uploadWorkspaceMembers(workspace,scope,acceptedMembers,input.authority);
     const availability=entries.some(entry=>entry.status!=='rejected')?await workspaceFiles.ensureAvailable(workspace,input.authority):null;
     const report=Object.fromEntries(entries.map(entry=>{
       const validation=entry.validationReport??{};
       return [entry.entryName,Object.keys(validation).length?validation:[] as []];
     }));
+    for (const [name, error] of rejectedXml) report[name] = {error};
     const publicationFailed=availability?.status==='failed'||availability?.status==='conflict';
     if(publicationFailed){
       const summary=report.Upload;
@@ -28578,7 +28597,7 @@ export const createFirstSliceServices = (
         :'Dateien gespeichert. Gleichzeitige Änderungen haben die Bereitstellung verhindert.');
       report.Upload=validation;
     }
-    return{report:entries.length?report:[] as [],containsErrors:publicationFailed||entries.some(entry=>entry.status==='rejected')};
+    return{report:members.length?report:[] as [],containsErrors:rejectedXml.size>0||publicationFailed||entries.some(entry=>entry.status==='rejected')};
   };
   const originalWorkspaceReplacementHistory = (events: WorkspaceActivityEvent[]) => {
     const history = new Map<string, WorkspaceActivityEvent[]>();

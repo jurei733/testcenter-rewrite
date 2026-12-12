@@ -563,6 +563,17 @@ for(const kind of kinds)test(kind+': complete protected file catalog preserves b
       await send([['not-a-zip.zip',raw],...good],400);
       assert.equal((await api(scoped+'/files')).totalCount,0);
       const beforeMalformed=await api(scoped+'/files');
+      const bareRoot = Buffer.from('<SysCheck><Metadata><Id>RAW</Id></Metadata></SysCheck>', 'utf16le');
+      const missingSignature = await send([
+        ['raw-le.xml', bareRoot],
+        ['raw.zip', workspaceZip([['raw-be.xml', Buffer.from(bareRoot).swap16()]])]
+      ], 207);
+      assert.deepEqual(missingSignature, {
+        'raw-le.xml': {error: ['Error [9] in line 1: Char 0x0 out of allowed range',
+          'Error [68] in line 1: StartTag: invalid element name']},
+        'raw.zip_Extract/raw-be.xml': {error: ['Error [4] in line 1: Document is empty']}
+      });
+      assert.deepEqual(await api(scoped+'/files'),beforeMalformed);
       const malformedWithInvalidByte=Buffer.concat([
         Buffer.from('<Unit><Metadata><Id>BROKEN'),Buffer.from([0xff]),Buffer.from('</Id></Unit>')
       ]);
