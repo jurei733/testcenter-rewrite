@@ -1,60 +1,4 @@
 {
-  "login_starterSearchPlaceholder": {
-    "label": "Suchfeld in der Übersicht: Platzhalter und Beschriftung für Screenreader",
-    "defaultvalue": "Einträge suchen"
-  },
-  "login_starterSearchNoResults": {
-    "label": "Meldung bei einer Suche ohne Treffer in der Übersicht",
-    "defaultvalue": "Keine passenden Einträge gefunden."
-  },
-  "booklet_widgetClose": {
-    "label": "Widget-Fenster: Beschriftung des Knopfs zum Schließen (für Screenreader)",
-    "defaultvalue": "Widget schließen"
-  },
-  "booklet_widgetLoading": {
-    "label": "Widget-Fenster: Anzeige, während das Widget geladen wird",
-    "defaultvalue": "Widget wird geladen …"
-  },
-  "booklet_widgetStarting": {
-    "label": "Widget-Fenster: Anzeige, während das Widget startet",
-    "defaultvalue": "Widget wird gestartet …"
-  },
-  "booklet_widgetError": {
-    "label": "Widget-Fenster: Fehlermeldung, wenn das Widget nicht geladen oder gestartet werden konnte oder während der Nutzung fehlschlägt",
-    "defaultvalue": "Im Widget ist ein Fehler aufgetreten."
-  },
-  "booklet_widgetUnavailable": {
-    "label": "Widget-Fenster: Anzeige, wenn das von der Aufgabe angeforderte Widget im Arbeitsbereich fehlt",
-    "defaultvalue": "Das Widget ist nicht verfügbar."
-  },
-  "booklet_widgetTitleCalculator": {
-    "label": "Widget-Fenster und Werkzeugleiste: Titel des Taschenrechners",
-    "defaultvalue": "Taschenrechner"
-  },
-  "booklet_widgetTitlePeriodicTable": {
-    "label": "Widget-Fenster: Titel des Periodensystems",
-    "defaultvalue": "Periodensystem"
-  },
-  "booklet_widgetTitleMoleculeEditor": {
-    "label": "Widget-Fenster: Titel des Molekül-Editors",
-    "defaultvalue": "Molekül-Editor"
-  },
-  "booklet_calculatorPeekTitle": {
-    "label": "Letzte Rechnung: Titel der Anzeige, die nach dem Schließen des Taschenrechners dessen letzte Rechnung zeigt",
-    "defaultvalue": "Letzte Rechnung"
-  },
-  "booklet_calculatorPeekClose": {
-    "label": "Letzte Rechnung: Beschriftung des Knopfs zum Schließen (für Screenreader)",
-    "defaultvalue": "Letzte Rechnung schließen"
-  },
-  "gm_col_code": {
-    "label": "Spalte: Code",
-    "defaultvalue": "Code"
-  },
-  "gm_filter_target_loginName": {
-    "label": "Benutzerdefinierter Filter: Ziel - Login",
-    "defaultvalue": "Login"
-  },
   "login_sidepanel_title": {
     "label" : "Titel des seitlichen Infobereichs auf der Anmeldeseite",
     "defaultvalue" : "Willkommen im IQB‑Testcenter"
@@ -75,6 +19,34 @@
     "label" : "Schalterbeschriftung für 'Test fortsetzen'",
     "defaultvalue" : "Test fortsetzen"
   },
+  "login_starterGreeting" : {
+    "label" : "Begrüßung auf der Starter-Seite",
+    "defaultvalue" : "Schön, dass du da bist!"
+  },
+  "login_starterPrompt" : {
+    "label" : "Aufforderung unter der Begrüßung auf der Starter-Seite",
+    "defaultvalue" : "Komm, wir legen los. Wähle einen Teil aus."
+  },
+  "login_starterSearchPlaceholder" : {
+    "label" : "Suchfeld in der Übersicht: Platzhalter und Beschriftung für Screenreader",
+    "defaultvalue" : "Einträge suchen"
+  },
+  "login_starterSearchNoResults" : {
+    "label" : "Meldung bei einer Suche ohne Treffer in der Übersicht",
+    "defaultvalue" : "Keine passenden Einträge gefunden."
+  },
+  "login_logoutDialogTitle" : {
+    "label" : "Titel der Dialogbox zum Abmelden",
+    "defaultvalue" : "Sicher, dass du dich abmelden möchtest?"
+  },
+  "login_logoutDialogText" : {
+    "label" : "Text der Dialogbox zum Abmelden. Zeilenumbrüche werden übernommen.",
+    "defaultvalue" : "Du bist dabei, dich abzumelden.\nWillst du lieber weitermachen?\nDann drücke einfach auf Hier bleiben!"
+  },
+  "login_logoutDialogConfirmButtonLabel" : {
+    "label" : "Schalterbeschriftung für 'Abmelden' in der Dialogbox zum Abmelden",
+    "defaultvalue" : "Abmelden"
+  },
   "booklet_warningLeaveTimerBlockTextPrompt" : {
     "label" : "Schalterbeschriftung für 'Zurück zum Test'",
     "defaultvalue" : "Du verlässt einen zeitbeschränkten Bereich und kannst nicht zurückkehren."
@@ -94,6 +66,18 @@
   "booklet_warningLeaveTextPrompt-unit" : {
     "label": "Text für Warnung (Dialogbox) eines nur einmal betretbaren Bereiches.",
     "defaultvalue" : "Du verlässt eine Aufgabe zu der du später nicht zurückkehren kannst."
+  },
+  "booklet_warningEndTestTitle" : {
+    "label": "Titel für Warnung (Dialogbox) vor dem Beenden des Tests.",
+    "defaultvalue" : "Sicher, dass du den Test beenden möchtest?"
+  },
+  "booklet_stayButtonLabel" : {
+    "label": "Schalterbeschriftung für 'Hier bleiben' in den Dialogboxen zum Verlassen eines Bereiches, zum Beenden des Tests und zum Abmelden.",
+    "defaultvalue" : "Hier bleiben"
+  },
+  "booklet_warningLeaveCancelButtonLabel" : {
+    "label": "Schalterbeschriftung für 'Trotzdem weiter' in den Dialogboxen zum Verlassen eines Bereiches und zum Beenden des Tests.",
+    "defaultvalue" : "Trotzdem weiter"
   },
   "booklet_blockLockedByAfterLeave" : {
     "label": "Block kann nicht noch einmal betreten werden",
@@ -188,8 +172,12 @@
     "defaultvalue" : "Bitte bearbeiten Sie die nachfolgenden Fragen."
   },
   "booklet_errormessage" : {
-    "label" : "Nachricht an die Testperson, wenn ein schwerer Fehler aufgetreten ist",
+    "label" : "Nachricht an die Testperson, wenn ein schwerer Fehler aufgetreten ist (außer bei ungültiger Sitzung, siehe booklet_sessionerrormessage)",
     "defaultvalue" : "Leider gab es ein technisches Problem. Versuche Folgendes:\n\n1. Lade die Seite neu. Drücke dafür die Taste F5 oder am Tablet das Neu-Laden-Symbol oben rechts neben der Internetadresse.\n\nFunktioniert nicht? Dann...\n\n2. Melde dich mit deinen Zugangsdaten in einem anderen Browser neu an (Browser: Mozilla Firefox, Google Chrome, Apple Safari).\n\nFunktioniert auch nicht? Dann...\n\n3. Melde dich mit deinen Zugangsdaten an einem anderen Gerät neu an. Spreche das aber vorher mit der Lehrkraft bzw. Testleitung ab."
+  },
+  "booklet_sessionerrormessage" : {
+    "label" : "Nachricht an die Testperson, wenn die Sitzung nicht mehr gültig ist, zum Beispiel nach einer Anmeldung auf einem anderen Gerät",
+    "defaultvalue" : "Du bist nicht mehr angemeldet. Das passiert zum Beispiel, wenn du dich auf einem anderen Gerät angemeldet hast. Nach dem Schließen kannst du dich neu anmelden."
   },
   "booklet_pausedmessage" : {
     "label" : "Nachricht an die Testperson, wenn der Test vom System unterbrochen wurde",
@@ -227,6 +215,46 @@
   "booklet_starterLockedTestButtonLabel" : {
     "label": "Hauptmenü: Beschriftung für den Knopf bei gesperrtem Test",
     "defaultvalue": "Fertig"
+  },
+  "booklet_widgetClose" : {
+    "label": "Widget-Fenster: Beschriftung des Knopfs zum Schließen (für Screenreader)",
+    "defaultvalue": "Widget schließen"
+  },
+  "booklet_widgetLoading" : {
+    "label": "Widget-Fenster: Anzeige, während das Widget geladen wird",
+    "defaultvalue": "Widget wird geladen …"
+  },
+  "booklet_widgetStarting" : {
+    "label": "Widget-Fenster: Anzeige, während das Widget startet",
+    "defaultvalue": "Widget wird gestartet …"
+  },
+  "booklet_widgetError" : {
+    "label": "Widget-Fenster: Fehlermeldung, wenn das Widget nicht geladen oder gestartet werden konnte oder während der Nutzung fehlschlägt",
+    "defaultvalue": "Im Widget ist ein Fehler aufgetreten."
+  },
+  "booklet_widgetUnavailable" : {
+    "label": "Widget-Fenster: Anzeige, wenn das von der Aufgabe angeforderte Widget im Arbeitsbereich fehlt",
+    "defaultvalue": "Das Widget ist nicht verfügbar."
+  },
+  "booklet_widgetTitleCalculator" : {
+    "label": "Widget-Fenster und Werkzeugleiste: Titel des Taschenrechners",
+    "defaultvalue": "Taschenrechner"
+  },
+  "booklet_widgetTitlePeriodicTable" : {
+    "label": "Widget-Fenster: Titel des Periodensystems",
+    "defaultvalue": "Periodensystem"
+  },
+  "booklet_widgetTitleMoleculeEditor" : {
+    "label": "Widget-Fenster: Titel des Molekül-Editors",
+    "defaultvalue": "Molekül-Editor"
+  },
+  "booklet_calculatorPeekTitle" : {
+    "label": "Letzte Rechnung: Titel der Anzeige, die nach dem Schließen des Taschenrechners dessen letzte Rechnung zeigt",
+    "defaultvalue": "Letzte Rechnung"
+  },
+  "booklet_calculatorPeekClose" : {
+    "label": "Letzte Rechnung: Beschriftung des Knopfs zum Schließen (für Screenreader)",
+    "defaultvalue": "Letzte Rechnung schließen"
   },
   "syscheck_unitPrompt" : {
     "label" : "Titelzeile über der Aufgabe",
@@ -273,8 +301,16 @@
     "defaultvalue" : "Zustände"
   },
   "gm_col_personLabel" : {
-    "label" : "Spalte: Teilnehmer",
-    "defaultvalue" : "Teilnehmer"
+    "label" : "Spalte: Login",
+    "defaultvalue" : "Login"
+  },
+  "gm_col_code" : {
+    "label" : "Spalte: Code",
+    "defaultvalue" : "Code"
+  },
+  "gm_col_nameSuffix" : {
+    "label" : "Spalte: Suffix",
+    "defaultvalue" : "Suffix"
   },
   "gm_col_state" : {
     "label" : "Spalte: Aktivität",
@@ -334,7 +370,7 @@
   },
   "gm_control_unlock" : {
     "label" : "Control: Entsperren",
-    "defaultvalue" : "Test Entsperren"
+    "defaultvalue" : "Test entsperren"
   },
   "gm_control_goto_unlock_blocks_confirm_text" : {
     "label" : "Control: Springe zu Block - soll Zeit wiederhergestellt werden?",
@@ -344,10 +380,6 @@
     "label" : "Control: Springe zu Block - soll Zeit wiederhergestellt werden? - Überschrift",
     "defaultvalue" : "Sprung bestätigen"
   },
-  "gm_control_unlock_success_warning" : {
-    "label" : "Wird angezeigt, wenn Tests entsperrt wurden",
-    "defaultvalue" : "ACHTUNG! Die betreffenden Browser und diese Testleiterkonsole müssen ggf. neu gestartet werden."
-  },
   "gm_control_finish_everything" : {
     "label" : "Control: Testung beenden",
     "defaultvalue" : "Testung beenden"
@@ -355,6 +387,10 @@
   "gm_settings_tooltip" : {
     "label" : "Control: Ansicht",
     "defaultvalue" : "Ansicht"
+  },
+  "gm_search_testtaker" : {
+    "label" : "Suchfeld für Teilnehmende: Platzhalter und Beschriftung für Screenreader",
+    "defaultvalue" : "Teilnehmende suchen"
   },
   "gm_scroll_down" : {
     "label" : "Control: Ganz nach unten",
@@ -366,7 +402,7 @@
   },
   "gm_control_unlock_tooltip" : {
     "label" : "Tooltip: Freigeben",
-    "defaultvalue" : "Test Freigeben"
+    "defaultvalue" : "Test freigeben"
   },
   "gm_filter_locked" : {
     "label" : "Filter: gesperrte ausblenden",
@@ -375,6 +411,14 @@
   "gm_filter_pending" : {
     "label" : "Filter: nicht gestartete ausblenden",
     "defaultvalue" : "nicht gestartete"
+  },
+  "gm_filter_target_loginName": {
+    "label": "Benutzerdefinierter Filter: Ziel - Login",
+    "defaultvalue": "Login"
+  },
+  "gm_filter_target_personLabel": {
+    "label": "Benutzerdefinierter Filter: Ziel - Login, Code und Suffix als ein Wert",
+    "defaultvalue": "Teilnehmer (Login/Code/Suffix)"
   },
   "gm_filter_target_mode": {
     "label": "Benutzerdefinierter Filter: Ziel - Modus",

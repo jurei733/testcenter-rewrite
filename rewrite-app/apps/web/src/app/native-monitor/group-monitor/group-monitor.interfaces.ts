@@ -33,13 +33,13 @@ export const testSessionFilterTargetLists = {
     'testState',
     'mode',
     'bookletSpecies',
-    'unitId'
+    'unitId',
+    'personLabel'
   ],
   basic: [
     'bookletLabel',
     'loginName',
     'code',
-    'personLabel',
     'state',
     'blockLabel',
     'unitLabel',
