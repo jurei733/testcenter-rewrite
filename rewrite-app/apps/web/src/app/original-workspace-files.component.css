@@ -193,6 +193,17 @@ app-original-overlay-styles,app-original-workspace-file-surface-styles { display
 mat-tab-nav-panel { display:block; box-sizing:content-box; overflow-y:auto; padding:5px; }
 
 @media (max-width: 600px) {
+  .file-report > button.mat-mdc-button {
+    /* Keep the filename within the visible part of the scrollable table. */
+    max-inline-size: min(100%, calc(100vw - 160px));
+    block-size: auto;
+    min-block-size: 44px;
+    padding-block: 4px;
+    overflow-wrap: anywhere;
+    white-space: normal;
+    text-align: start;
+  }
+
   .file-report-status {
     min-inline-size: 44px;
     min-block-size: 44px;
