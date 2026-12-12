@@ -96,6 +96,7 @@ const materialOpeningClassesAfterLatePaint=async()=>{
  assert.deepEqual([...classes],['mdc-dialog--opening','mdc-dialog--open']);
  return [...classes].join(' ');
 };
+// Apply the readiness deadline only after Playwright has completed the setup click.
 const dialogFixture=async(page,classes)=>{
  await page.setContent(`<!doctype html><style>mat-dialog-container{display:block;width:200px;height:100px;background:white}</style><button id="outside">Outside</button><mat-dialog-container class="${classes}"><button id="inside">Close</button></mat-dialog-container>`);
  await page.evaluate(()=>{
@@ -106,8 +107,9 @@ const dialogFixture=async(page,classes)=>{
 test('an actual late Material paint leaves opening set, but readiness observes natural animation completion, focus and trusted input',async()=>{
  const classes=await materialOpeningClassesAfterLatePaint();
  await withPage(async page=>{
-  page.setDefaultTimeout(1500);await dialogFixture(page,classes);
+  await dialogFixture(page,classes);
   await page.locator('#inside').click();
+  page.setDefaultTimeout(1500);
   await page.evaluate(()=>{
    globalThis.dialogEffect=document.querySelector('mat-dialog-container').animate([{opacity:0.2},{opacity:1}],{duration:250,fill:'forwards'});
   });
@@ -121,7 +123,9 @@ test('an actual late Material paint leaves opening set, but readiness observes n
 });
 test('a dialog without its open state or visible layout remains unready at the inherited deadline',async()=>{
  await withPage(async page=>{
-  page.setDefaultTimeout(150);await dialogFixture(page,'mdc-dialog--opening');await page.locator('#inside').click();
+  await dialogFixture(page,'mdc-dialog--opening');
+  await page.locator('#inside').click();
+  page.setDefaultTimeout(150);
   await assert.rejects(waitForMaterialDialog(page),{name:'TimeoutError'});
   await page.evaluate(()=>{const dialog=document.querySelector('mat-dialog-container');dialog.classList.add('mdc-dialog--open');dialog.style.visibility='hidden';});
   await assert.rejects(waitForMaterialDialog(page),{name:'TimeoutError'});
@@ -129,14 +133,18 @@ test('a dialog without its open state or visible layout remains unready at the i
 });
 test('readiness does not force focus into an otherwise open dialog',async()=>{
  await withPage(async page=>{
-  page.setDefaultTimeout(150);await dialogFixture(page,'mdc-dialog--open');await page.locator('#outside').click();
+  await dialogFixture(page,'mdc-dialog--open');
+  await page.locator('#outside').click();
+  page.setDefaultTimeout(150);
   await assert.rejects(waitForMaterialDialog(page),{name:'TimeoutError'});
   assert.equal(await page.locator('#outside').evaluate(element=>element===document.activeElement),true);
  });
 });
 test('a paused finite dialog effect still fails without being finished or canceled',async()=>{
  await withPage(async page=>{
-  page.setDefaultTimeout(150);await dialogFixture(page,'mdc-dialog--open');await page.locator('#inside').click();
+  await dialogFixture(page,'mdc-dialog--open');
+  await page.locator('#inside').click();
+  page.setDefaultTimeout(150);
   await page.evaluate(()=>{globalThis.dialogEffect=document.querySelector('mat-dialog-container').animate([{opacity:0.2},{opacity:1}],{duration:60000});globalThis.dialogEffect.pause();});
   await assert.rejects(waitForMaterialDialog(page),{name:'TimeoutError'});
   assert.equal(await page.evaluate(()=>globalThis.dialogEffect.playState),'paused');
@@ -144,7 +152,9 @@ test('a paused finite dialog effect still fails without being finished or cancel
 });
 test('replacement dialog effects are observed after a legitimate cancellation',async()=>{
  await withPage(async page=>{
-  page.setDefaultTimeout(1500);await dialogFixture(page,'mdc-dialog--open');await page.locator('#inside').click();
+  await dialogFixture(page,'mdc-dialog--open');
+  await page.locator('#inside').click();
+  page.setDefaultTimeout(1500);
   await page.evaluate(()=>{globalThis.dialogEffect=document.querySelector('mat-dialog-container').animate([{opacity:0.2},{opacity:1}],{duration:60000});});
   let completed=false;const ready=waitForMaterialDialog(page).then(()=>{completed=true;});
   await frames(page);assert.equal(completed,false);
