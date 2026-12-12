@@ -353,7 +353,14 @@ fixtures and is part of quick CI. Its public Chromium DOM reader binds the exact
 selected Session's pinned runtime, rejects replaced contexts and covered inputs,
 and keeps mouse/keyboard input on the real browser path. Visible controls,
 trusted input events, interaction-derived scores and byte-exact durable reload
-remain mandatory. An additional genuine runtime reload proves completed browser
+remain mandatory. The IB 0.2 Simple fixture reports only `VarA = 0` as a variable
+after a checkbox click and text entry. The test verifies the exact saved parts
+in the new Start command, then reads both visible controls before and after the
+next score update. As observed on Testcenter 19.0 and 19.2, this Player leaves
+the checkbox unchecked and the text field empty. Its fresh task reports zero
+interactions. The test requires the stored replacement scores to match a trusted
+notification from the rebound Player.
+An additional genuine runtime reload proves completed browser
 HTML and Script responses, exact HTTP status/content types and no frame-blocking
 headers, all bound to one new load of the authorized frame. A fresh native binding
 then verifies the visible controls. No backend fetch substitutes for that browser
