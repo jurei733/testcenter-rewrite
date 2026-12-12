@@ -1,7 +1,9 @@
-import {DOMParser} from '@xmldom/xmldom';
+import {DOMParser, type Element} from '@xmldom/xmldom';
 import {inspectOriginalHtmlResource} from './original-resource-metadata.js';
 import type {WorkspaceFileValidationReport} from '@testcenter-rewrite-app/domain';
-import {normalizeWorkspacePlayerResourceId,type WorkspaceCatalogInput} from './workspace-file-catalog.js';
+import {normalizeWorkspacePlayerResourceId,workspaceBookletUnitIds,type WorkspaceCatalogInput} from './workspace-file-catalog.js';
+import {collectOriginalParticipantAssignments} from './original-participant-assignments.js';
+import {parseOriginalTestName} from './original-test.js';
 import {originalXmlSchemaPolicy} from './original-xml-schema.js';
 
 /** Source File::report keeps four messages and an aggregate in position five. */
@@ -48,10 +50,50 @@ export function readWorkspaceFileReport(input:WorkspaceCatalogInput,{unused=fals
   return report;
 }
 
+const upperId = (id: string) => id.replace(/[a-z]/g, letter => letter.toUpperCase());
+
+function assignedTestNames(login: Element) {
+  const assignments = Array.from(login.getElementsByTagName('Booklet'), book => {
+    const id = upperId((book.textContent ?? '').trim());
+    const state = book.getAttribute('state') ?? '';
+    const test = parseOriginalTestName(state ? id + '#' + state : id);
+    const codes = (book.getAttribute('codes') ?? '').trim();
+    return {assignmentKey: test.name, bookletKey: test.fileId, statePreset: test.states,
+      accessCodes: codes && codes !== '0' ? codes.split(' ') : []};
+  }).filter(assignment => assignment.bookletKey);
+  return [...collectOriginalParticipantAssignments(assignments).values()].flat();
+}
+
+function rosterDependencyErrors(source: string, missing: Set<string>, requireLoginPassword: boolean): string[] {
+  const document = new DOMParser({onError() {}}).parseFromString(source, 'application/xml');
+  const errors: string[] = [];
+  for (const group of Array.from(document.getElementsByTagName('Group'))) {
+    const logins = Array.from(group.getElementsByTagName('Login'), login => ({
+      name: login.getAttribute('name') ?? '', mode: login.getAttribute('mode') ?? '',
+      hasPassword: Boolean(login.getAttribute('pw')), tests: assignedTestNames(login)
+    }));
+    const groupTests = new Map<string, string>();
+    for (const login of logins) {
+      if (login.mode === 'monitor-group') continue;
+      for (const test of login.tests) groupTests.set(test.assignmentKey, test.bookletKey);
+    }
+    for (const login of logins) {
+      const ids = login.mode === 'monitor-group' ? groupTests.values() : login.tests.map(test => test.bookletKey);
+      for (const id of ids) {
+        if (missing.has(id)) errors.push(`Booklet \`${id}\` not found for login \`${login.name}\``);
+      }
+      if (requireLoginPassword && !login.hasPassword && login.mode !== 'sys-check-login') {
+        errors.push(`Login \`${login.name}\` has no password, but passwords are required on this instance`);
+      }
+    }
+  }
+  return errors;
+}
+
 /** Translate native intake failures with a measured Source equivalent. Existing
  * validation codes/gates remain authoritative; no raw parser or roster data is
  * added to the separate catalog read model. */
-export function workspaceFileReportErrors(input:WorkspaceCatalogInput,error:{errorCode:string;message:string;details?:unknown}):string[]{
+export function workspaceFileReportErrors(input:WorkspaceCatalogInput,error:{errorCode:string;message:string;details?:unknown},requireLoginPassword = false):string[]{
   const details=error.details as {diagnostics?:Array<{severity:string;code:string;message:string}>;unresolvedReferences?:Array<{reference:string;fileType:string;relationship:string}>}|undefined;
   if(error.errorCode==='source_package_testtakers_group_duplicate'){
     const duplicate=error.details as {groupId:string;conflictingFileName:string;conflictingWorkspaceName?:string;sameWorkspace:boolean}|undefined;
@@ -76,16 +118,21 @@ export function workspaceFileReportErrors(input:WorkspaceCatalogInput,error:{err
       const resources=missing.filter(row=>row.relationship!=='usesPlayer');
       return resources.length?resources.map(row=>`Resource \`${row.reference}\` not found`):missing.map(row=>`Player not found \`${(normalizeWorkspacePlayerResourceId(row.reference)??row.reference).replace(/[a-z]/g,letter=>letter.toUpperCase())}\`.`);
     }
-    if(input.fileType==='Booklet')return missing.map(row=>`Unit \`${row.reference.replace(/[a-z]/g,letter=>letter.toUpperCase())}\` not found`);
-    if(input.fileType==='Testtakers'&&input.sourceText){
-      const result:string[]=[];
-      try{const document=new DOMParser({onError(){}}).parseFromString(input.sourceText,'application/xml'),logins=document.getElementsByTagName('Login');
-        for(let i=0;i<logins.length;i++){const login=logins.item(i)!,books=login.getElementsByTagName('Booklet');for(let n=0;n<books.length;n++){
-          const id=(books.item(n)?.textContent??'').replace(/\s/g,'').split('#')[0]!;
-          if(missing.some(row=>row.reference.toUpperCase()===id.toUpperCase()))result.push(`Booklet \`${id.replace(/[a-z]/g,letter=>letter.toUpperCase())}\` not found for login \`${login.getAttribute('name')??''}\``);
-        }}
-      }catch{}
-      if(result.length)return result;
+    if (input.fileType === 'Booklet') {
+      const unresolved = new Set(missing.map(row => upperId(row.reference)));
+      let unitIds = [...unresolved];
+      if (input.sourceText && !/<!DOCTYPE\b/i.test(input.sourceText)) {
+        const root = new DOMParser({onError() {}}).parseFromString(input.sourceText, 'application/xml').documentElement;
+        if (root) {
+          const occurrences = workspaceBookletUnitIds(root).map(upperId).filter(id => unresolved.has(id.trim()));
+          if (occurrences.length) unitIds = occurrences;
+        }
+      }
+      return unitIds.map(id => `Unit \`${id}\` not found`);
+    }
+    if (input.fileType === 'Testtakers' && input.sourceText) {
+      const messages = rosterDependencyErrors(input.sourceText, new Set(missing.map(row => upperId(row.reference))), requireLoginPassword);
+      if (messages.length) return messages;
     }
   }
   return diagnostics?.length?diagnostics.map(row=>row.message):[error.message.replace(/(File of name `)(?:Unit|Booklet|Testtakers|SysCheck|Resource)\//,'$1')];

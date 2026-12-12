@@ -63,6 +63,12 @@ const first = (node: Element | undefined, name: string): Element | undefined => 
 const sourceUpper = (value: string): string => value.replace(/[a-z]/g, letter => letter.toUpperCase());
 const sourceId = (value: string): string => sourceUpper(value).replace(/^[ \t\n\r\0\v]+|[ \t\n\r\0\v]+$/g, '');
 
+export function workspaceBookletUnitIds(root: Element): string[] {
+  const units = first(root, 'Units');
+  if (!units) return [];
+  return Array.from(units.getElementsByTagName('Unit'), unit => unit.getAttribute('id') ?? '');
+}
+
 function inspect(input: WorkspaceCatalogInput, includeVeronaModuleType = false): {
   metadata: WorkspaceCatalogFile['metadata']; references: WorkspaceFileReference[]; moduleId: string;
   diagnostics?: WorkspaceCatalogFile['validationDiagnostics'];
@@ -117,11 +123,7 @@ function inspect(input: WorkspaceCatalogInput, includeVeronaModuleType = false):
       add(text(booklet).replace(/\s/g, '').split('#', 1)[0]!, 'Booklet', 'hasBooklet');
     }
   } else if (input.fileType === 'Booklet') {
-    const units = first(root, 'Units');
-    const descendants = units?.getElementsByTagName('Unit');
-    for (let index = 0; index < (descendants?.length ?? 0); index++) {
-      add(descendants!.item(index)?.getAttribute('id') ?? '', 'Unit', 'containsUnit');
-    }
+    for (const id of workspaceBookletUnitIds(root)) add(id, 'Unit', 'containsUnit');
   } else if (input.fileType === 'SysCheck') {
     add(first(root, 'Config')?.getAttribute('unit') ?? '', 'Unit', 'containsUnit');
   } else if (input.fileType === 'Unit') {

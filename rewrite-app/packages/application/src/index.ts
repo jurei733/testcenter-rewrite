@@ -28511,7 +28511,7 @@ export const createFirstSliceServices = (
           && (error.details as {diagnostics?:ImportJobDiagnostic[]}|undefined)?.diagnostics?.some(
             diagnostic=>diagnostic.code==='source_document_xml_malformed');
         const validationReport=malformedXml?{}:readValidationReport();
-        const diagnostics=workspaceFileReportErrors(member.projected,error);
+        const diagnostics=workspaceFileReportErrors(member.projected,error,requireLoginPassword);
         if(error.errorCode==='workspace_file_identifier_duplicate'){
           const id=error.details&&typeof error.details==='object'&&'conflictingSourcePackageId'in error.details?error.details.conflictingSourcePackageId:null;
           const duplicate=typeof id==='string'?await repository.getSourcePackageById(id):null;

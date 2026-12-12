@@ -311,10 +311,9 @@ export async function runNativeGeoGebraSmoke({browser,base,out,fixture,mark,conf
     await configure('native-geogebra-large-pending',0,'stars-offline',undefined,{testIds:[testId]});
     const gestureAt=Date.now();
     pendingGesture={previousWindowAcknowledgedAt,gestureAt};
-    // Two rendered moves are sufficient to cross the drag threshold and
-    // settle the actual point. Additional intermediate image serializations
-    // can consume the production five-second window on a hosted runner.
-    const pendingPoint=await drag(largeRestoredElement,synchronizedPoint,{steps:2,pointOnly:true});
+    // Keep the first pointer moves close enough to B for GeoGebra to start
+    // dragging it. The five-second closure deadline below still applies.
+    const pendingPoint=await drag(largeRestoredElement,synchronizedPoint,{steps:6,pointOnly:true});
     pendingGesture.dragFinishedAt=Date.now();
     const readStagedConstruction=async()=>{
       const documents=await page.evaluate(()=>Object.keys(localStorage).filter(key=>key.startsWith('testcenter-native-unit-journal:v1:')).map(key=>({key,...JSON.parse(localStorage.getItem(key))})));

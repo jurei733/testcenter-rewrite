@@ -3,6 +3,8 @@ import test from 'node:test';
 import type { SourcePackage, WorkspaceActivityEvent } from '@testcenter-rewrite-app/domain';
 import { buildWorkspaceFileCatalog, selectCurrentWorkspaceFiles, type WorkspaceCatalogInput } from './workspace-file-catalog.js';
 
+import {workspaceFileReportErrors} from './original-workspace-file-report.js';
+
 const stamp = '2026-10-22T10:00:00.000Z';
 const file = (id: string, type: WorkspaceCatalogInput['fileType'], size: number, source: string | null,
   extra: Partial<WorkspaceCatalogInput> = {}): WorkspaceCatalogInput => ({ sourcePackageId: id,
@@ -36,6 +38,32 @@ test('complete grouped file metadata follows the pinned Source recursive size di
   assert.equal(byId(catalog, 'people').metadata.participantCount, 2);
   assert.equal(byId(catalog, 'unit').metadata.identifier, 'U');
   assert.equal(byId(catalog, 'player').metadata.identifier, 'OWNED-PLAYER-1.2');
+});
+
+test('Booklet import reports each missing Unit in authored order, including repeated aliases', () => {
+  const booklet = file('book', 'Booklet', 128, xml('Booklet', 'BOOK',
+    '<Units><Unit id="a"/><Testlet><Unit id="b"/><Unit id="a" alias="another"/></Testlet></Units>'));
+  const catalog = buildWorkspaceFileCatalog([booklet]);
+  const unresolvedReferences = catalog.items[0]!.unresolvedReferences;
+  assert.deepEqual(unresolvedReferences.map(row => row.reference), ['a', 'b']);
+  const error = {errorCode: 'workspace_file_dependencies_unresolved', message: '', details: {unresolvedReferences}};
+  assert.deepEqual(workspaceFileReportErrors(booklet, error), [
+    'Unit `A` not found', 'Unit `B` not found', 'Unit `A` not found'
+  ]);
+});
+
+test('Testtakers import reports missing Booklets for each code and the group monitor, in Source order', () => {
+  const roster = file('people', 'Testtakers', 256, xml('Testtakers', 'GROUP',
+    '<Group><Login name="test"><Booklet>ALL</Booklet><Booklet codes="x y">FIRST</Booklet></Login>' +
+    '<Login name="monitor" mode="monitor-group" pw="set"/></Group>'));
+  const unresolvedReferences = buildWorkspaceFileCatalog([roster]).items[0]!.unresolvedReferences;
+  const error = {errorCode: 'workspace_file_dependencies_unresolved', message: '', details: {unresolvedReferences}};
+  assert.deepEqual(workspaceFileReportErrors(roster, error, true), [
+    'Booklet `FIRST` not found for login `test`', 'Booklet `ALL` not found for login `test`',
+    'Booklet `FIRST` not found for login `test`', 'Booklet `ALL` not found for login `test`',
+    'Login `test` has no password, but passwords are required on this instance',
+    'Booklet `FIRST` not found for login `monitor`', 'Booklet `ALL` not found for login `monitor`'
+  ]);
 });
 
 test('catalog output excludes roster credentials, authored State values, Player bodies and Unit definitions', () => {
