@@ -66,8 +66,8 @@
 :host { color: var(--mat-sys-on-surface); }
 :host ::ng-deep button:disabled { opacity: 1; }
 
-@media (width < 900px), (height < 500px) {
-  :host {
+@mixin compact-code-layout($host) {
+  #{$host} {
     flex: 1 0 auto;
     height: auto;
     box-sizing: border-box;
@@ -84,19 +84,19 @@
     }
   }
 
-  .full-width tc-code-input {
+  #{$host} .full-width tc-code-input {
     width: 100%;
     min-width: 0;
   }
 
-  .illustration {
+  #{$host} .illustration {
     flex: 0 0 28%;
     min-width: 0;
     width: auto;
     box-sizing: border-box;
   }
 
-  :host .form ::ng-deep {
+  #{$host} .form ::ng-deep {
     tc-code-text-field-form {
       padding: 0;
 
@@ -138,7 +138,7 @@
     }
   }
 
-  :host .form.full-width ::ng-deep {
+  #{$host} .form.full-width ::ng-deep {
     .alt-design.selected-values {
       gap: 8px;
       margin-bottom: 16px;
@@ -184,8 +184,10 @@
   }
 }
 
-@media (width < 600px) {
-  .illustration {
-    display: none;
-  }
+@media (600px <= width < 900px), (height < 500px) {
+  @include compact-code-layout(':host');
+}
+
+@media (width < 600px) and (height >= 500px) {
+  @include compact-code-layout(':host(:not(.text-field))');
 }

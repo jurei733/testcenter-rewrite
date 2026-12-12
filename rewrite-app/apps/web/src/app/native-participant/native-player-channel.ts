@@ -7,7 +7,7 @@ export interface NativePlayerLease {
  readonly restoresAuthoredPageIds:boolean;
  state:'waiting'|'preparing'|'active'|'retired';
 }
-const types=new Set(['vopReadyNotification','vopStateChangedNotification','vopUnitNavigationRequestedNotification','vopWindowFocusChangedNotification','vopRuntimeErrorNotification']);
+const types=new Set(['vopReadyNotification','vopStateChangedNotification','vopUnitNavigationRequestedNotification','vopWindowFocusChangedNotification','vopRuntimeErrorNotification','vopWidgetCall']);
 /** One opaque, actor/run-owned channel. No ambient window or alias-only trust. */
 export class NativePlayerChannel {
  private lease:NativePlayerLease|undefined;

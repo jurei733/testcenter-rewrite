@@ -154,19 +154,24 @@
       </div>
 
       <div class="toolbar-section">
-        <button mat-raised-button class="control" data-cy="GM_forward_button" [disabled]="!checkedSessionCount" (click)="tsm.testCommandResume()">
+        @if (!hiddenControls.has('resume')) {
+<button mat-raised-button class="control" data-cy="GM_forward_button" [disabled]="!checkedSessionCount" (click)="tsm.testCommandResume()">
           <mat-icon svgIcon="play_arrow"></mat-icon>
           {{customtext(('weiter'),('gm_control_resume'))}}
         </button>
+        }
 
-        <button mat-raised-button class="control" data-cy="GM_pause_button" [disabled]="!checkedSessionCount" (click)="tsm.testCommandPause()">
+        @if (!hiddenControls.has('pause')) {
+<button mat-raised-button class="control" data-cy="GM_pause_button" [disabled]="!checkedSessionCount" (click)="tsm.testCommandPause()">
           <mat-icon svgIcon="pause"></mat-icon>
           {{customtext(('pause'),('gm_control_pause'))}}
         </button>
+        }
       </div>
 
       <div class="toolbar-section">
-        <button
+        @if (!hiddenControls.has('goto')) {
+<button
           mat-raised-button
           class="control"
           data-cy="GM_jump_button"
@@ -180,10 +185,12 @@
             <span class="emph">{{customtext(('Block'),('gm_col_blockLabel'))}} {{currentlySelected?.element?.blockId}}</span>
           }
         </button>
+        }
       </div>
 
       <div class="toolbar-section">
-        <button
+        @if (!hiddenControls.has('unlock')) {
+<button
           mat-raised-button
           class="control"
           data-cy="GM_lock_button"
@@ -194,6 +201,7 @@
           <mat-icon svgIcon="lock_open"></mat-icon>
           {{customtext(('Test Entsperren'),('gm_control_unlock'))}}
         </button>
+        }
       </div>
 
       <div id="message-panel" class="toolbar-section">
@@ -210,9 +218,11 @@
 
       <div class="toolbar-section-bottom">
         <div class="toolbar-section">
-          <button mat-raised-button class="control" data-cy="GM_end_button" (click)="finishEverythingCommand()">
+          @if (!hiddenControls.has('finish')) {
+<button mat-raised-button class="control" data-cy="GM_end_button" (click)="finishEverythingCommand()">
             <mat-icon svgIcon="stop"></mat-icon>{{customtext(('Testung beenden'),('gm_control_finish_everything'))}}
           </button>
+        }
         </div>
       </div>
     </mat-drawer>

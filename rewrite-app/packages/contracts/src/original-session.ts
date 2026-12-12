@@ -10,6 +10,7 @@ export type OriginalStudyMonitorAccess = {id: string; type: 'studyMonitor'; labe
 export type OriginalAttachmentManagerAccess = {id: string; type: 'attachmentManager'; label: string; flags: []};
 export type OriginalSystemCheckAccess = {id:string;type:'sysCheck';label:string;flags:[];workspaceId:string;description:string};
 export type OriginalAccessSet = {
+  loginMode?: string;
   token: string; displayName: string; loginName: string; groupLabel: string; id: null; pwSetByAdmin: null;
   customTexts: Record<string, string>; flags: string[];
   claims: {test?: OriginalTestAccess[]; review?: []; studyMonitor?: OriginalStudyMonitorAccess[]; testGroupMonitor?:OriginalTestGroupMonitorAccess[]; attachmentManager?: OriginalAttachmentManagerAccess[]; sysCheck?:OriginalSystemCheckAccess[]}; groupToken: string;

@@ -253,6 +253,9 @@ export class TestSessionManager {
     const filterOut = filters
       .find(({ filter: nextFilter, source }): boolean => {
         switch (nextFilter.target) {
+          case 'loginName':
+          case 'code':
+            return apply(session.data[nextFilter.target] || '', nextFilter, source === 'quick');
           case 'personLabel':
             return apply(session.data.personLabel || '', nextFilter, source === 'quick');
           case 'groupName':

@@ -161,6 +161,7 @@ export class GroupMonitorComponent implements OnInit, OnDestroy {
         const profile$: Observable<Profile | null> = profileId ? this.bs.getProfile(profileId) : of(null);
         return profile$.pipe(
           tap(profile => {
+            this.hiddenControls = new Set((profile?.settings?.hiddenControls ?? '').split(/\s+/));
             if (profile) this.applyProfile(profile);
             this.tsm.connect(params['group-name']);
           }),
@@ -580,6 +581,8 @@ export class GroupMonitorComponent implements OnInit, OnDestroy {
   quickFilterOnFocusOut(): void {
     if (!this.quickFilter) this.quickFilterBoxOpen = false;
   }
+
+  hiddenControls = new Set<string>();
 
   private applyProfile(p: Profile): void {
     if (isColumnOption(p.settings.blockColumn)) this.displayOptions.blockColumn = p.settings.blockColumn;

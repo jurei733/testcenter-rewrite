@@ -74,3 +74,17 @@ test('native monitor default selection cannot reproduce the Source foreign-group
   assert.equal(originalMonitorGroupSelection({...actor, mode: 'monitor-study'}), undefined);
   assert.equal(originalMonitorGroupSelection({...actor, mode: 'monitor-study'}, 'ORACLE.MONITOR.PEER'), 'ORACLE.MONITOR.PEER');
 });
+
+test('19.2 monitor filters receive the stored login and code independently of the display suffix', () => {
+  const input = native(unopened[0]!);
+  const packet = projectOriginalMonitorSession({...input, person: {
+    ...input.person, participantCode: 'A/B', originalNameSuffix: 'A/B/XYZ'
+  }});
+  const [current] = JSON.parse(formatOriginalMonitorSessionsJson([packet], true));
+  assert.equal(current.code, 'A/B');
+  assert.equal(current.loginName, input.entry.loginKey);
+  assert.equal(current.personLabel, input.entry.loginKey + '/A/B/XYZ');
+  const [legacy] = JSON.parse(formatOriginalMonitorSessionsJson([packet]));
+  assert.equal(Object.hasOwn(legacy, 'code'), false);
+  assert.equal(Object.hasOwn(legacy, 'loginName'), false);
+});

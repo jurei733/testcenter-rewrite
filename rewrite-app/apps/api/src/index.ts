@@ -5168,7 +5168,7 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
           'cache-control': 'private, no-store'
         })
       }))return;
-      const subscribe=broadcaster?async(target:Parameters<NativeBroadcaster['issue']>[0],credential:string)=>{const ticket=await broadcaster.issue(target,credential);if(ticket&&!response.destroyed&&!response.headersSent)response.setHeader('SubscribeToken',ticket);}:undefined;
+      const subscribe=broadcaster?async(target:Parameters<NativeBroadcaster['issue']>[0],credential:string)=>{const ticket=await broadcaster.issue(target,credential,request.headers['x-testcenter-client-version'] === '19.2+');if(ticket&&!response.destroyed&&!response.headersSent)response.setHeader('SubscribeToken',ticket);}:undefined;
       if (await handleOriginalMonitorHttp({request,requestId,pathname,searchParams:url.searchParams,services,subscribe,readBody:(allowEmpty=false,decode)=>readJsonBody<unknown>(request,runtime.config.maxJsonBodyBytes,allowEmpty,decode),header:(name,value)=>response.setHeader(name,value),
         timeZone: runtime.config.participantAccessTimeZone,
         raw:(status,text,contentType)=>{response.writeHead(status,{'content-type':contentType});response.end(text);}})) return;

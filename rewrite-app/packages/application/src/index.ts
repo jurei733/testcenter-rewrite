@@ -11865,7 +11865,9 @@ const validateTestcenterXmlSourceDocument = (
   const declaredSchemaVersion = parseTestcenterSchemaVersion(schemaLocation);
   if (
     declaredSchemaVersion &&
-    isUnsupportedFutureTestcenterSchemaVersion(declaredSchemaVersion)
+    isUnsupportedFutureTestcenterSchemaVersion(declaredSchemaVersion) &&
+    !(schemaLocation.includes("w3id.org/iqb/spec/") && declaredSchemaVersion.major === 18 && ((canonicalRootName === "Booklet" && declaredSchemaVersion.minor <= 1) ||
+      (canonicalRootName === "Testtakers" && declaredSchemaVersion.minor <= 3)))
   ) {
     diagnostics.push(
       createImportDiagnostic(
@@ -11920,6 +11922,7 @@ const validateTestcenterXmlSourceDocument = (
         minor,
         patch
       );
+    const supportsWidgets = bookletSchemaSupports(18, 1);
     const supportsBookletCustomTexts = bookletSchemaSupports(13, 3);
     const supportsAdaptiveBookletStates = bookletSchemaSupports(15, 4);
     const supportsFractionalTimeMax = bookletSchemaSupports(16, 3);
@@ -11992,6 +11995,7 @@ const validateTestcenterXmlSourceDocument = (
       ...(supportsBookletCustomTexts ? ["CustomTexts"] : []),
       "BookletConfig",
       ...(supportsAdaptiveBookletStates ? ["States"] : []),
+      ...(supportsWidgets ? ["Widgets"] : []),
       "Units"
     ]);
     for (const child of xmlChildElements(root)) {
@@ -12506,15 +12510,33 @@ const validateTestcenterXmlSourceDocument = (
         }
       }
     };
+    const widgetModels = new Map<string,string>();
+    for (const definitions of xmlChildrenNamed(root, "Widgets")) {
+      for (const widget of xmlChildrenNamed(definitions, "Widget")) {
+        widgetModels.set(widget.getAttribute("id") ?? "", widget.getAttribute("model") ?? "");
+      }
+    }
+    const validateOfferedWidgets = (element: XmlElement): void => {
+      const models = new Set<string>();
+      for (const id of (element.getAttribute("widgets") ?? "").split(/\s+/u).filter(Boolean)) {
+        const model = widgetModels.get(id);
+        if (!model || models.has(model)) {
+          diagnostics.push(createImportDiagnostic("testcenter_xml_widget_reference_invalid",
+            model ? `Multiple widgets of model '${model}' offered together.` : `Widget '${id}' is not defined.`));
+        }
+        if (model) models.add(model);
+      }
+    };
     const validateUnitTree = (
       container: XmlElement,
       context: string,
       isRoot: boolean
     ): void => {
       validateElementOnlyContent(container, context);
+      validateOfferedWidgets(container);
       validateAttributes(
         container,
-        isRoot ? [] : ["id", "label"],
+        [...(isRoot ? [] : ["id", "label"]), ...(supportsWidgets ? ["widgets"] : [])],
         context
       );
       const children = xmlChildElements(container);
@@ -12555,12 +12577,13 @@ const validateTestcenterXmlSourceDocument = (
       for (const child of contentChildren) {
         const childName = xmlElementLocalName(child);
         if (childName === "Unit") {
+          validateOfferedWidgets(child);
           const unitKey = child.getAttribute("alias")?.trim() ||
             child.getAttribute("id")?.trim() ||
             "unknown";
           validateAttributes(
             child,
-            ["id", "label", "labelshort", "alias"],
+            ["id", "label", "labelshort", "alias", ...(supportsWidgets ? ["widgets"] : [])],
             `Unit '${unitKey}'`
           );
           validateElementOnlyContent(child, `Unit '${unitKey}'`);
@@ -13972,6 +13995,7 @@ const validateTestcenterXmlSourceDocument = (
       "bookletColumn"
     ];
     const monitorFilterFields = new Set([
+      ...(rosterSchemaSupports(18, 2) ? ["loginName", "code"] : []),
       "bookletLabel",
       "personLabel",
       "state",
@@ -14002,6 +14026,7 @@ const validateTestcenterXmlSourceDocument = (
           "groupColumn",
           "bookletColumn",
           "bookletStatesColumns",
+          ...(rosterSchemaSupports(18, 3) ? ["hiddenControls"] : []),
           "view",
           "filterPending",
           "filterLocked",
@@ -28382,6 +28407,11 @@ export const createFirstSliceServices = (
     const duplicate=selectCurrentWorkspaceFiles(sources,events).find(value=>{
       if (value.status==='rejected' || value.sourcePackageId===excludedId) return false;
       const existing=workspaceFileReplacementIdentity(projectWorkspaceFile(value));
+      if ('widgetModel' in identity && 'widgetModel' in existing && identity.widgetModel === existing.widgetModel &&
+          identity.moduleId !== existing.moduleId) {
+        throw new FirstSliceError(409,'workspace_widget_model_conflict',
+          'A different widget in this workspace already provides this model.',{model:identity.widgetModel});
+      }
       return existing.fileType===identity.fileType && existing.identifier===identity.identifier;
     });
     if (duplicate) throw new FirstSliceError(409,'workspace_file_identifier_duplicate',

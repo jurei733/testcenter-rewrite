@@ -10,7 +10,7 @@ import {createWorkspaceFilePublicationRevision} from './workspace-file-publicati
 import {DOMParser,type Element} from '@xmldom/xmldom';
 import {normalizeWorkspacePlayerResourceId} from './workspace-file-catalog.js';
 type Scope={tenantId:string;workspaceId:string};
-export type OriginalBookletFiles={xml:string;resources:Record<string,Record<string,string[]>>};
+export type OriginalBookletFiles={xml:string;widgets?:Record<string,{path:string;label:string}>;resources:Record<string,Record<string,string[]>>};
 
 function originalReviewLabelKey(alias:string):string|bigint {
   if(!/^(?:0|-?[1-9]\d{0,18})$/.test(alias))return alias;
@@ -110,7 +110,15 @@ export function createOriginalTestFiles(deps:{repository:FirstSliceRepository;pr
       const paths=groups.get(dependency.relationship)??[];if(!paths.includes(file.fileName))paths.push(file.fileName);groups.set(dependency.relationship,paths);}
     if(groups.size)resources.set(unit.metadata.identifier,groups);
    }
-   return{xml,resources:Object.fromEntries([...resources].map(([id,groups])=>[id,Object.fromEntries(groups)]))};
+   const widgets = new Map<string,{path:string;label:string}>();
+   const widgetFiles = catalog.items.filter(file => file.fileType === 'Resource' && file.metadata.widgetModel &&
+     !file.validationDiagnostics?.some(diagnostic => diagnostic.severity === 'error'));
+   widgetFiles.sort((a,b) => (b.metadata.moduleVersion ?? '').localeCompare(a.metadata.moduleVersion ?? '', 'en', {numeric:true}));
+   for (const file of widgetFiles) {
+     const model = file.metadata.widgetModel!;
+     if (!widgets.has(model)) widgets.set(model,{path:file.fileName,label:file.metadata.label});
+   }
+   return{xml,...(widgets.size ? {widgets:Object.fromEntries(widgets)} : {}),resources:Object.fromEntries([...resources].map(([id,groups])=>[id,Object.fromEntries(groups)]))};
   },
   async resource(scope:Scope,path:string):Promise<{bytes:Uint8Array;contentType:string}>{
    // A group capability never permits Unit/Testtakers files or parent traversal.

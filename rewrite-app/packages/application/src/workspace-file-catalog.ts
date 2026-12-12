@@ -78,6 +78,7 @@ function inspect(input: WorkspaceCatalogInput, includeVeronaModuleType = false):
     if (!/\.html$/i.test(input.fileName)) return {metadata, references, moduleId};
     const parsed=inspectOriginalHtmlResource(input.fileName,input.sourceText,input.sourceBytes);
     Object.assign(metadata,{identifier:parsed.identifier,label:parsed.label,description:parsed.description,
+      ...(parsed.widgetModel ? {widgetModel:parsed.widgetModel} : {}),
       moduleVersion:parsed.moduleVersion,veronaVersion:parsed.veronaVersion,
       ...(includeVeronaModuleType&&parsed.moduleType!==null?{veronaModuleType:parsed.moduleType}:{})});
     return{metadata,references,moduleId:parsed.moduleId,diagnostics:[
@@ -201,7 +202,7 @@ export function buildWorkspaceFileCatalog(inputs: WorkspaceCatalogInput[], optio
 export function workspaceFileReplacementIdentity(input: WorkspaceCatalogInput) {
   if(input.fileType==='Resource'&&/\.html$/i.test(input.fileName)&&input.sourceText!==null){
     const parsed=inspectOriginalHtmlResource(input.fileName,input.sourceText,input.sourceBytes);
-    return{fileType:input.fileType,identifier:parsed.identifier,moduleId:parsed.moduleId,version:parsed.effectiveVersion};
+    return{fileType:input.fileType,identifier:parsed.identifier,moduleId:parsed.moduleId,version:parsed.effectiveVersion,...(parsed.widgetModel ? {widgetModel:parsed.widgetModel} : {})};
   }
   const {metadata, moduleId: inspectedModuleId} = inspect(input);
   let moduleId = inspectedModuleId, identifier = metadata.identifier, version = '';

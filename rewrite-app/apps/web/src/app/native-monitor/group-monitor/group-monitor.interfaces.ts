@@ -37,6 +37,8 @@ export const testSessionFilterTargetLists = {
   ],
   basic: [
     'bookletLabel',
+    'loginName',
+    'code',
     'personLabel',
     'state',
     'blockLabel',

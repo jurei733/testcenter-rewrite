@@ -103,3 +103,15 @@ test('actual pinned Source FileID and Version preserve filename rules, zero labe
         assert.equal(actual.text, row.text ?? '', row.input);
     }
 });
+
+test('Verona 3.1 widgets identify their model with or without a schema URL', async () => {
+  const {inspectOriginalHtmlResource} = await import('./original-resource-metadata.js');
+  const metadata = {id: 'chemistry', type: 'WIDGET', model: 'MOLECULE_EDITOR', version: '1.2.0',
+    specVersion: '1.0', metadataVersion: '3.1', name: [{lang: 'de', value: 'Molekül-Editor'}]};
+  for (const extra of [{}, {$schema: 'https://example.org/pinned/schema.json'}]) {
+    const html = '<script type="application/ld+json">' + JSON.stringify({...metadata, ...extra}) + '</script>';
+    const result = inspectOriginalHtmlResource('chemistry-1.2.html', html);
+    assert.deepEqual(result.errors, []);
+    assert.equal(result.widgetModel, 'MOLECULE_EDITOR');
+  }
+});

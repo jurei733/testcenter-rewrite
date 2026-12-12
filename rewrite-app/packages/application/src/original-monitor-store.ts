@@ -13,7 +13,7 @@ import {originalMonitorCurrentUnit, originalMonitorGroupSelection, originalMonit
   type OriginalMonitorActor, type OriginalMonitorPacket, type OriginalMonitorTest, type OriginalMonitorUnit} from './original-monitor-session.js';
 
 export type OriginalMonitorPerson = Pick<ParticipantSession, 'participantSessionId' | 'tenantId' | 'workspaceId' | 'contentReleaseId' |
-  'originalLoginKey' | 'originalNameSuffix' | 'groupKey' | 'originalOperationalMode'>;
+  'originalLoginKey' | 'originalNameSuffix' | 'participantCode' | 'groupKey' | 'originalOperationalMode'>;
 export type OriginalMonitorLogin = OriginalStudyMonitorMembership &
   Pick<ParticipantRosterEntry, 'tenantId' | 'workspaceId' | 'loginKey' | 'originalLoginIdentity' | 'originalStudyMonitorMembership'>;
 

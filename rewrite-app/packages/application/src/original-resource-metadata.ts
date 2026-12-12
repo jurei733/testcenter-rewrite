@@ -111,7 +111,8 @@ export function inspectOriginalHtmlResource(fileName: string, sourceText: string
             catalogProblem = problem;
         }
     }
-    const current = metadata?.$schema === schema, context = !current && metadata?.['@context'] === 'https://w3id.org/iqb/verona-modules';
+    const current = metadata?.$schema === schema ||
+        (typeof metadata?.metadataVersion === 'string' && /^3(?:\.|$)/u.test(metadata.metadataVersion)), context = !current && metadata?.['@context'] === 'https://w3id.org/iqb/verona-modules';
     let moduleId = '', moduleType = '', rawVersion = '', veronaVersion: string | null = null, label = '', description = '';
     if (current || context) {
         const id = metadata?.[context ? '@id' : 'id'], declaredVersion = metadata?.version, spec = metadata?.[context ? 'apiVersion' : 'specVersion'], type = metadata?.[context ? '@type' : 'type'];
@@ -150,6 +151,10 @@ export function inspectOriginalHtmlResource(fileName: string, sourceText: string
         if (!legacy)
             warning(problem, catalogProblem);
     }
+    if (current && moduleType.toLowerCase() === 'widget') {
+        if (typeof metadata?.model !== 'string' || !metadata.model) errors.push('Widget without model.');
+        if (Number(veronaVersion?.split('.')[0]) !== 1) errors.push('Unsupported Verona Widget API version.');
+    }
     let parsed = splitOriginalResourceVersion(rawVersion);
     if (!parsed.text) {
         const guessed = guessOriginalResourceName(name);
@@ -167,6 +172,7 @@ export function inspectOriginalHtmlResource(fileName: string, sourceText: string
             warning(`Non-Standard-Filename: \`${recommended}\` expected.`);
     }
     return { identifier: sourceUpperCase(`${moduleId}-${parsed.major}.${parsed.minor}`), moduleId, effectiveVersion: parsed.text,
+        widgetModel: current && moduleType.toLowerCase() === 'widget' && typeof metadata?.model === 'string' ? metadata.model : undefined,
         moduleType: isSourceTruthy(moduleType) ? moduleType : null,
         moduleVersion: isSourceTruthy(moduleType) ? parsed.text : null, veronaVersion: isSourceTruthy(moduleType) ? veronaVersion : null, label, description, warnings, catalogWarnings, info, errors };
 }

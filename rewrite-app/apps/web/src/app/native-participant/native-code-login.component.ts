@@ -30,7 +30,7 @@ import { CustomtextPipe } from './shared/pipes/customtext/customtext.pipe';
     </div>
   `,
   styleUrl: './native-code-login.component.scss',
-  host: { '[class.alt-styling]': 'inputType === "keypad-symbols-alt"' }
+  host: { '[class.text-field]': 'inputType === "text-field"', '[class.alt-styling]': 'inputType === "keypad-symbols-alt"' }
 })
 export class NativeCodeLoginComponent {
   readonly settings = inject(ApplicationSettingsService);

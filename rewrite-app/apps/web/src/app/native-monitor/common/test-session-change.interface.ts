@@ -2,6 +2,8 @@ export interface TestSessionChange {
   personId: string;
   groupName: string;
   personLabel: string;
+  loginName?: string;
+  code?: string;
   mode?: string;
   groupLabel?: string;
   testId: string;

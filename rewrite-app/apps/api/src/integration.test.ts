@@ -19845,7 +19845,7 @@ test("original Testcenter compatibility corpus imports representative booklets",
       fileName: "booklet-future-w3id-schema.xml",
       sourceDocument: validW3idBookletXml.replace(
         "/testcenter-booklet-xml/18.0",
-        "/testcenter-booklet-xml/18.1"
+        "/testcenter-booklet-xml/18.2"
       ),
       diagnosticCode: "testcenter_xml_schema_version_unsupported"
     },

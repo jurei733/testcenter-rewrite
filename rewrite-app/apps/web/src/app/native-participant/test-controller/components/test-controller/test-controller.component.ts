@@ -43,12 +43,16 @@ import { ReviewPanelComponent } from '../review-panel/review-panel.component';
 import { PageService } from '../../services/page.service';
 import { VeronaAPIService } from '../../services/verona-api.service';
 import { MessageService } from '../../../shared/services/message.service';
+import { CalculatorPeekComponent } from '../calculator-peek/calculator-peek.component';
+import { WidgetRuntimeService } from '../../services/widget-runtime.service';
+import { ToolbarWidgetService } from '../../services/toolbar-widget.service';
 
 @Component({
   templateUrl: './test-controller.component.html',
   styleUrls: ['./test-controller.component.css'],
   standalone: true,
-  imports:[ToastContainerComponent,AsyncPipe,NgIf,RouterOutlet,NativeRunOutletDirective,MatButton,MatIconButton,MatMenu,MatMenuTrigger,MatTooltip,MatSidenav,MatSidenavContainer,MatSidenavContent,NativeMonitorIconComponent,UnitMenuComponent,NavigationComponent,DebugPaneComponent,LoadingProgressComponent,ReviewPanelComponent]
+  imports:[CalculatorPeekComponent,ToastContainerComponent,AsyncPipe,NgIf,RouterOutlet,NativeRunOutletDirective,MatButton,MatIconButton,MatMenu,MatMenuTrigger,MatTooltip,MatSidenav,MatSidenavContainer,MatSidenavContent,NativeMonitorIconComponent,UnitMenuComponent,NavigationComponent,DebugPaneComponent,LoadingProgressComponent,ReviewPanelComponent],
+  providers: [WidgetRuntimeService, ToolbarWidgetService]
 })
 export class TestControllerComponent implements OnInit, OnDestroy {
   private readonly nativeHttp=inject(NativeHttpClient);
@@ -106,7 +110,7 @@ export class TestControllerComponent implements OnInit, OnDestroy {
               private headerService: HeaderService,
               public pageService: PageService,
               private apiService: VeronaAPIService,
-              private messageService: MessageService) { }
+              private messageService: MessageService, public toolbarWidgets: ToolbarWidgetService) { }
 
   // Whether there is currently nothing ready to show to the testee yet: either the test itself is
   // still (re)loading, or - once routed to a unit - that unit's own block resources are still

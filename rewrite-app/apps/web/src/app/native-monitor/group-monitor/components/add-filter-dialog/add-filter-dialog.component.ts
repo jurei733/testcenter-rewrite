@@ -58,7 +58,7 @@ export class AddFilterDialogComponent implements OnInit {
   filter: TestSessionFilter = {
     id: '',
     label: '',
-    target: 'personLabel',
+    target: 'loginName',
     value: '',
     not: false,
     type: 'equal'
@@ -83,6 +83,8 @@ export class AddFilterDialogComponent implements OnInit {
     bookletId: [],
     bookletSpecies: [],
     groupName: [],
+    loginName: [],
+    code: [],
     mode: [],
     personLabel: [],
     state: [],
@@ -106,6 +108,8 @@ export class AddFilterDialogComponent implements OnInit {
     };
     this.tsm.sessions
       .forEach(session => {
+        pushUnique(this.lists.loginName, session.data.loginName ?? '');
+        pushUnique(this.lists.code, session.data.code ?? '');
         pushUnique(this.lists.groupName, session.data.groupName);
         pushUnique(this.lists.bookletId, session.data.bookletName || '');
         pushUnique(this.lists.blockId, session.current?.ancestor?.blockId || '');
