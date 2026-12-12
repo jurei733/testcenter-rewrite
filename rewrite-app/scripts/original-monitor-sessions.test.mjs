@@ -192,12 +192,13 @@ for (const kind of kinds) test(`${kind}: actual native monitor materialization a
       finally {for (const [key, value] of previous) if (value === undefined) delete process.env[key]; else process.env[key] = value;}
       await new Promise(done => server.listen(0, '127.0.0.1', done));
       const base = 'http://127.0.0.1:' + server.address().port;
-      const request = async (method, path, {token, body, headers = {}, status = 200} = {}) => {
+      const request = async (method, path, {token, body, headers = {}, status = 200, contentType} = {}) => {
         const response = await fetch(base + path, {method, headers: {...headers, ...(token ? {AuthToken: token} : {}), ...(body === undefined ? {} : {'content-type': 'application/json'})}, ...(body === undefined ? {} : {body: JSON.stringify(body)}), signal: AbortSignal.timeout(15000)});
         const text = await response.text(); assert.equal(response.status, status, method + ' ' + path + ': ' + text);
         assert.equal(response.headers.get('cache-control'), 'private, no-store');
-        assert.equal(response.headers.get('content-type')?.split(';')[0],
-          status === 410 || (status >= 400 && status !== 405 && (path.startsWith('/session') || path.includes('/studyresults'))) ? 'text/html' : 'application/json');
+        const defaultContentType = status === 410 || (status >= 400 && status !== 405 &&
+          (path.startsWith('/session') || path.includes('/studyresults'))) ? 'text/html' : 'application/json';
+        assert.equal(response.headers.get('content-type')?.split(';')[0], contentType ?? defaultContentType);
         return {value: text ? (response.headers.get('content-type')?.includes('application/json') ? JSON.parse(text) : text) : null, headers: response.headers, text};
       };
       const path = '/monitor/group/' + encodeURIComponent(group) + '/test-sessions';
@@ -263,6 +264,40 @@ for (const kind of kinds) test(`${kind}: actual native monitor materialization a
         assert.deepEqual(await repository.listOriginalCommands(target, null), commandsBefore);
       } finally {
         await repository.updateParticipantSessionValidity(monitorPerson);
+      }
+      const replacementGroup = 'OWNED.MONITOR.ERROR-ID';
+      const removedName = 'owned-http-revoked-monitor';
+      const retainedName = 'owned-http-retained-monitor';
+      const authoredRoster = includeRemoved => xml('Testtakers', '<Metadata/>' +
+        `<Group id="${replacementGroup}" label="Owned monitor replacement">` +
+        loginXml(retainedName, 'monitor-group') +
+        (includeRemoved ? loginXml(removedName, 'monitor-group') : '') + '</Group>');
+      const rosterFile = 'owned-monitor-error-id.xml';
+      const replacementWorkspace = await services.platform.createWorkspace({
+        tenantKey: tenant.tenantKey, workspaceKey: 'owned-monitor-error-id', displayName: 'Owned monitor replacement'
+      });
+      const uploadReplacementRoster = includeRemoved => services.contentIntake.uploadWorkspaceFile({
+        tenantKey: tenant.tenantKey, workspaceKey: replacementWorkspace.workspaceKey, fileName: rosterFile,
+        sourceDocument: authoredRoster(includeRemoved), mediaType: 'application/xml'
+      });
+      await uploadReplacementRoster(true);
+      const removed = await services.originalSession.login({name: removedName, password});
+      const retained = await services.originalSession.login({name: retainedName, password});
+      const replacementPath = '/monitor/group/' + replacementGroup + '/test-sessions';
+      await request('GET', replacementPath, {token: removed.token});
+      assert.ok((await uploadReplacementRoster(false)).replacedSourcePackageId);
+      for (const snapshotPath of [replacementPath, '/monitor/test-sessions']) {
+        const gone = await request('GET', snapshotPath, {
+          token: removed.token, status: 410, contentType: 'application/json'
+        });
+        const requestId = gone.headers.get('x-request-id');
+        assert.match(requestId, /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/);
+        assert.equal(gone.headers.get('error-id'), 'error-' + requestId);
+        assert.equal(gone.headers.get('test-mode'), 'NO');
+        assert.ok(!gone.text.includes(removed.token) && !gone.text.includes(removedName) && !gone.text.includes(password));
+        assert.equal(gone.value, 'The Original login is no longer available.');
+        const peer = await request('GET', snapshotPath, {token: retained.token});
+        assert.equal(peer.headers.get('error-id'), null);
       }
       await closeServer();
     });
