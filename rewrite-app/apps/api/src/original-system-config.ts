@@ -10,8 +10,15 @@ import {
 } from "@testcenter-rewrite-app/contracts";
 import type { ApplicationSettings } from "@testcenter-rewrite-app/domain";
 
-export const isOriginalSystemConfigPath = (path: string): boolean =>
-  path === "/system/config" || path === "/api/system/config";
+export function originalSystemReadPath(pathname: string) {
+  const path = pathname.startsWith("/api/") ? pathname.slice(4) : pathname;
+  return path === "/system/config" || path === "/system/status" || path === "/version" ? path : undefined;
+}
+
+export function originalSystemVersion(commitSha: string | null): string {
+  const revision = commitSha && /^[0-9a-f]{7,40}$/i.test(commitSha) ? ` ${commitSha.slice(0, 12)}` : "";
+  return `Rewrite${revision}`;
+}
 
 const noticeElements = new Set([
   "a", "abbr", "b", "blockquote", "br", "caption", "code", "dd", "del", "div", "dl",
@@ -92,10 +99,8 @@ export function projectOriginalSystemConfig(input: {
 }) {
   const {settings} = input;
   const warningExpiry = warningExpiration(settings.globalWarningExpiresAt, input.timeZone);
-  const revision = input.commitSha && /^[0-9a-f]{7,40}$/i.test(input.commitSha)
-    ? ` ${input.commitSha.slice(0, 12)}` : "";
   return {
-    version: `Rewrite${revision}`,
+    version: originalSystemVersion(input.commitSha),
     // The Original client stores its text subjects in a plain object.
     customTexts: Object.fromEntries(Object.entries(settings.customTexts)
       .filter(([key]) => !Object.hasOwn(Object.prototype, key))),

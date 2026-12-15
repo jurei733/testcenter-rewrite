@@ -979,6 +979,47 @@ test("historical Unit variable IDs use XML Schema whitespace in direct and ZIP i
   }
 });
 
+test("native public version and service status follow the running server", async () => {
+  for (const enabled of [false, true]) {
+    const isolated = await createIsolatedServer({
+      FIRST_SLICE_STORE: "memory",
+      FIRST_SLICE_OPERATOR_AUTH_REQUIRED: "true",
+      FIRST_SLICE_BOOTSTRAP_DEMO: "false",
+      FIRST_SLICE_NATIVE_WEBSOCKET_ENABLED: String(enabled),
+      APP_BUILD_SHA: enabled ? "123456789abc123456789abc123456789abc1234" : ""
+    });
+    try {
+      const config = await requestJsonAt<{version: string}>(isolated.baseUrl, "/system/config");
+      assert.equal(config.status, 200);
+      assert.equal(config.body.version, enabled ? "Rewrite 123456789abc" : "Rewrite");
+      const routes: [string, Record<string, string>][] = [
+        ["/version", {version: config.body.version}],
+        ["/system/status", {broadcastingService: enabled ? "on" : "off", fileService: "off", cacheService: "off"}]
+      ];
+      for (const prefix of ["", "/api"]) {
+        for (const [path, body] of routes) {
+          const url = isolated.baseUrl + prefix + path;
+          const response = await fetch(url);
+          assert.equal(response.status, 200, prefix + path);
+          assert.equal(response.headers.get("cache-control"), "no-store");
+          assert.deepEqual(await response.json(), body);
+          const head = await fetch(url, {method: "HEAD"});
+          assert.equal(head.status, 200);
+          assert.equal(await head.text(), "");
+          const options = await fetch(url, {method: "OPTIONS"});
+          assert.equal(options.status, 200);
+          assert.equal(options.headers.get("allow"), "GET, HEAD, OPTIONS");
+          const post = await fetch(url, {method: "POST"});
+          assert.equal(post.status, 405);
+          assert.equal(post.headers.get("allow"), "GET, HEAD, OPTIONS");
+        }
+      }
+    } finally {
+      await closeServer(isolated.server);
+    }
+  }
+});
+
 test("native public system config projects bootstrap settings and safe notice HTML", async () => {
   const isolated = await createIsolatedServer({
     FIRST_SLICE_STORE: "memory",
