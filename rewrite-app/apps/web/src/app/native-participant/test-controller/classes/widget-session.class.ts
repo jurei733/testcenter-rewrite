@@ -84,8 +84,10 @@ export class WidgetSession {
     if (message.timeStamp >= session.latestTimeStamp) {
       session.latestTimeStamp = message.timeStamp;
       if (message.state !== undefined) session.state = message.state;
-      if (message.state !== undefined || message.sharedParameters !== undefined) {
-        this.options.onStateChanged(message.state, message.sharedParameters);
+      // Return the payload to the caller, but keep discarded state out of the toolbar journal.
+      const state = message.type === 'vowReturnRequested' && !message.saveState ? undefined : message.state;
+      if (state !== undefined || message.sharedParameters !== undefined) {
+        this.options.onStateChanged(state, message.sharedParameters);
       }
     }
     if (message.type === 'vowReturnRequested') {
