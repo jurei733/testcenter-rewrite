@@ -617,7 +617,7 @@ for (const pending of ['resources', 'resource error', 'timer reply', 'timer erro
 
 
 async function unitJournalFixture({waitForBTimer = false, restoreRunningPlayer = false, finishBOnCNavigation = false} = {}) {
-  const {controller, NativeUnitHost, clock} = await nativeExpiryFixture([]);
+  const {controller, NativeUnitHost, NativeTimerRoot, clock} = await nativeExpiryFixture([]);
   controller.interruptTimer();
  const units = [null, ...['A', 'B', 'C'].map((alias, index) => ({
    alias, sequenceId: index + 1, parent: {id: alias, locks: {afterLeave: false}}, state: {}
@@ -682,7 +682,7 @@ async function unitJournalFixture({waitForBTimer = false, restoreRunningPlayer =
    return timerReply;
   };
   return {
-   controller, open, gatedB, gatedC, finish, journal, mounted, timerRequests,
+   controller, NativeTimerRoot, open, gatedB, gatedC, finish, journal, mounted, timerRequests,
    releaseTimer: () => timerReply.next(clock),
    reload: () => query.reload,
    cleanup: () => {host?.ngOnDestroy(); controller.interruptTimer();}
@@ -747,6 +747,38 @@ test('Pause and GOTO retain only the first LOADING for a Unit still waiting on i
   cleanup();
  }
 });
+
+for (const pause of [false, true]) {
+ test(`reopening a closed timer journals its destination only after the clock is ready${pause ? ' and never after Pause' : ''}`, async () => {
+  const {controller, NativeTimerRoot, open, finish, gatedB, journal, mounted, timerRequests, releaseTimer, cleanup} =
+   await unitJournalFixture({waitForBTimer: true});
+  const root = Object.assign(new NativeTimerRoot(), {tcs: controller});
+  controller.timers = {timed: 0};
+  controller.unitAliasMap = {B: 2};
+  controller.testlets.timed.restrictions = {timeMax: {minutes: 1}};
+  delete controller.restoreTime;
+  controller.shouldShowConfirmationUI = () => false;
+  const subscription = controller.timers$.subscribe(timer => {void root.handleTimer(timer);});
+  try {
+   open(1, true);
+   await settle();
+   journal.length = 0;
+   await controller.executeGotoCommand(['id', 'B', '| closed timeblock reopened - new remaining time 1'], '101');
+   finish(gatedB);
+   assert.deepEqual(timerRequests, [{alias: 'B', action: 'enter', gotoCommandId: '101'}]);
+   assert.deepEqual(journal, [['B', 'PLAYER', 'LOADING']]);
+   if (pause) await controller.pause();
+   releaseTimer();
+   await settle();
+   const updates = journal.filter(([key]) => key === 'TESTLETS_TIMELEFT' || key === 'CURRENT_UNIT_ID');
+   assert.deepEqual(updates, pause ? [] : [['TESTLETS_TIMELEFT', JSON.stringify({timed: 1 / 60})], ['CURRENT_UNIT_ID', 'B']]);
+   assert.deepEqual(mounted, pause ? ['A'] : ['A', 'B']);
+  } finally {
+   subscription.unsubscribe();
+   cleanup();
+  }
+ });
+}
 
 for (const origin of ['Monitor GOTO', 'participant navigation', 'browser reload']) {
  test(`the Unit journal handles Pause and Resume after ${origin}`, async () => {

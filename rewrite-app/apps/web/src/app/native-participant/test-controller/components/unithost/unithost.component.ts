@@ -59,6 +59,7 @@ export class UnithostComponent implements OnInit, OnDestroy {
   private unitEntry=0;
   private gotoCommandId:string|undefined;
   private changedUnit=false;
+  private waitForReopenedTimer = false;
   private replayLoadingOnMount = false;
   private ownsGoto?: () => boolean;
   private refreshTimer?: () => boolean;
@@ -404,6 +405,7 @@ export class UnithostComponent implements OnInit, OnDestroy {
     const ownsGoto = isTarget ? entry.ownsGoto : undefined;
     this.ownsGoto = ownsGoto;
     this.refreshTimer = isTarget ? entry.refreshTimer : undefined;
+    this.waitForReopenedTimer = isTarget && entry.waitForReopenedTimer === true;
 
     // The legacy query reload can replay an outgoing participant Player before opening its destination.
     const previousCanReplayLoading = this.tcs.currentUnitCanReplayLoading;
@@ -471,12 +473,12 @@ export class UnithostComponent implements OnInit, OnDestroy {
     // This unit's resources finished loading (see open()'s combineLatest above) - reveal it.
     this.tcs.unitContentReady$.next(true);
 
-    this.reportPlayerLoading(unit);
+    this.reportPlayerLoading(unit, this.waitForReopenedTimer);
     void this.runUnit();
   }
 
-  private reportPlayerLoading(unit: Unit): void {
-    this.tcs.addToTestStateBuffer('CURRENT_UNIT_ID', unit.alias);
+  private reportPlayerLoading(unit: Unit, deferAlias = false): void {
+    if (!deferAlias) this.tcs.addToTestStateBuffer('CURRENT_UNIT_ID', unit.alias);
     this.tcs.AddToUnitStateBuffer(
       unit.sequenceId,
       [{ key: 'PLAYER', timeStamp: Date.now(), content: 'LOADING' }]
@@ -517,6 +519,11 @@ export class UnithostComponent implements OnInit, OnDestroy {
       return;
     }
     if(!ownsEntry())return;
+    if (this.waitForReopenedTimer) {
+      // Reload still treats the old zero balance as a time lock until STARTED journals the new timer.
+      this.tcs.addToTestStateBuffer('CURRENT_UNIT_ID', unit.alias);
+      this.waitForReopenedTimer = false;
+    }
     const player = await prepareNativePlayerDocument(this.tcs.getPlayer(unit.playerFileName));
     if(!ownsEntry())return;
     this.ownsGoto = undefined;

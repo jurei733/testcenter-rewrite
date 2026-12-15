@@ -812,7 +812,8 @@ export class TestControllerService {
       const setsMinutes = Number.isFinite(minutes) && minutes > 0;
       const timedTestlet = !keepInheritedTimer && (changesTimer || setsMinutes) &&
         targetTimerId && this.testlets[targetTimerId];
-      const reopensCurrentTimer = !changesTimer && !!timedTestlet && this.timers[timedTestlet.id] <= 0;
+      const waitForReopenedTimer = !!timedTestlet && setsMinutes && this.timers[timedTestlet.id] <= 0;
+      const reopensCurrentTimer = !changesTimer && waitForReopenedTimer;
       if (changesTimer) this.cancelTimer();
       if (timedTestlet && (changesTimer || reopensCurrentTimer)) {
         this.restoreTime(timedTestlet, minutes);
@@ -830,6 +831,7 @@ export class TestControllerService {
         commandId,
         unitSequenceId: targetUnit.sequenceId,
         ownsGoto,
+        waitForReopenedTimer,
         refreshTimer: reopensCurrentTimer ? ownsGoto : undefined,
         canEnterGoto,
         acceptGoto: unit => {

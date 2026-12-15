@@ -296,6 +296,7 @@ export interface UnitEntryNavigation {
   canEnterGoto?: (unit: Unit) => boolean;
   acceptGoto?: (unit: Unit) => boolean;
   refreshTimer?: () => boolean;
+  waitForReopenedTimer?: boolean;
 }
 
 export interface NavigationState {
