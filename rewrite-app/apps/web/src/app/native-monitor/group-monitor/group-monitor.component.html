@@ -154,19 +154,24 @@
       </div>
 
       <div class="toolbar-section">
-        <button mat-raised-button class="control" data-cy="GM_forward_button" [disabled]="!checkedSessionCount" (click)="tsm.testCommandResume()">
+        @if (!hiddenControls.has('resume')) {
+<button mat-raised-button class="control" data-cy="GM_forward_button" [disabled]="!checkedSessionCount" (click)="tsm.testCommandResume()">
           <mat-icon svgIcon="play_arrow"></mat-icon>
           {{customtext(('weiter'),('gm_control_resume'))}}
         </button>
+        }
 
-        <button mat-raised-button class="control" data-cy="GM_pause_button" [disabled]="!checkedSessionCount" (click)="tsm.testCommandPause()">
+        @if (!hiddenControls.has('pause')) {
+<button mat-raised-button class="control" data-cy="GM_pause_button" [disabled]="!checkedSessionCount" (click)="tsm.testCommandPause()">
           <mat-icon svgIcon="pause"></mat-icon>
           {{customtext(('pause'),('gm_control_pause'))}}
         </button>
+        }
       </div>
 
       <div class="toolbar-section">
-        <button
+        @if (!hiddenControls.has('goto')) {
+<button
           mat-raised-button
           class="control"
           data-cy="GM_jump_button"
@@ -180,10 +185,12 @@
             <span class="emph">{{customtext(('Block'),('gm_col_blockLabel'))}} {{currentlySelected?.element?.blockId}}</span>
           }
         </button>
+        }
       </div>
 
       <div class="toolbar-section">
-        <button
+        @if (!hiddenControls.has('unlock')) {
+<button
           mat-raised-button
           class="control"
           data-cy="GM_lock_button"
@@ -194,6 +201,7 @@
           <mat-icon svgIcon="lock_open"></mat-icon>
           {{customtext(('Test Entsperren'),('gm_control_unlock'))}}
         </button>
+        }
       </div>
 
       <div id="message-panel" class="toolbar-section">
@@ -210,9 +218,11 @@
 
       <div class="toolbar-section-bottom">
         <div class="toolbar-section">
-          <button mat-raised-button class="control" data-cy="GM_end_button" (click)="finishEverythingCommand()">
+          @if (!hiddenControls.has('finish')) {
+<button mat-raised-button class="control" data-cy="GM_end_button" (click)="finishEverythingCommand()">
             <mat-icon svgIcon="stop"></mat-icon>{{customtext(('Testung beenden'),('gm_control_finish_everything'))}}
           </button>
+        }
         </div>
       </div>
     </mat-drawer>
@@ -220,7 +230,14 @@
     <mat-drawer-content>
       <div #adminbackground class="adminbackground" (scroll)="updateScrollHint()">
 
-        <div class="corner-menu">
+        <div [class.monitor-header]="nativeSession.hasSplitMonitorIdentity">
+          @if (nativeSession.hasSplitMonitorIdentity) {
+          @let searchLabel = customtext('Teilnehmende suchen', 'gm_search_testtaker');
+          <input class="participant-search" role="searchbox" type="text"
+            [attr.aria-label]="searchLabel" [placeholder]="searchLabel"
+            [(ngModel)]="quickFilter" (ngModelChange)="quickFilterOnUpdateModel()">
+          }
+          <div class="corner-menu">
           @if (connectionStatus(); as connectionStatus) {
             <div
               [class]="connectionStatus + ' connection-status'" style="color:white">
@@ -236,13 +253,14 @@
               {{connectionStatus === 'ws-online' ? 'Live' : ''}}
             </div>
           }
+          @if (!nativeSession.hasSplitMonitorIdentity) {
           @if (quickFilterBoxOpen) {
             <input
               type="text"
               placeholder="Teilnehmer suchen"
               [(ngModel)]="quickFilter"
               (ngModelChange)="quickFilterOnUpdateModel()"
-              (focusout)="quickFilterOnFocusOut()"
+              (focusout)="quickFilterBoxOpen = !!quickFilter"
               [cdkTrapFocusAutoCapture]="quickFilterBoxOpen"
               [cdkTrapFocus]="quickFilterBoxOpen"
               >
@@ -252,12 +270,13 @@
             class="search-button"
             data-cy="GM_search_button"
             mat-icon-button
-            (click)="toggleQuickFilterBox()"
+            (click)="quickFilterBoxOpen = !quickFilterBoxOpen"
             matTooltip="{{customtext(('Suche Teilnehmer'),('gm_search_testtaker'))}}"
             matTooltipPosition="above"
             >
             <mat-icon svgIcon="search"></mat-icon>
           </button>
+          }
           <button
             #settingsControl
             class="settings-button"
@@ -269,6 +288,8 @@
             >
             <mat-icon svgIcon="settings"></mat-icon>
           </button>
+        </div>
+
         </div>
 
         @if (isScrollable) {
@@ -309,8 +330,12 @@
                   </td>
                 }
                 <td mat-sort-header="personLabel">
-                  {{customtext(('Teilnehmer'),('gm_col_personLabel'))}}
+                  {{personColumnLabel}}
                 </td>
+                @if (nativeSession.hasSplitMonitorIdentity) {
+                  <td>{{customtext('Code','gm_col_code')}}</td>
+                  <td>{{customtext('Suffix','gm_col_nameSuffix')}}</td>
+                }
                 @if (displayOptions.bookletColumn === 'show') {
                   <td mat-sort-header="bookletName">
                     {{customtext(('Testheft'),('gm_col_bookletLabel'))}}
@@ -345,6 +370,7 @@
               <tc-test-session [attr.data-test-id]="session.data.testId"
                 [class]="session.state"
                 [testSession]="session"
+                [splitIdentity]="nativeSession.hasSplitMonitorIdentity"
                 [displayOptions]="displayOptions"
                 [marked]="CurrentlyMarked"
                 (markedElement$)="markElement($event)"

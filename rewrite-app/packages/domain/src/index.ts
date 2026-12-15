@@ -287,6 +287,7 @@ export type WorkspaceActivityEventType =
   | "source_package_assembled"
   | "source_package_replaced"
   | "source_package_deleted"
+  | "workspace_file_removed"
   | "import_job_completed"
   | "import_job_failed"
   | "source_package_import_retried"
@@ -322,6 +323,7 @@ export const workspaceActivityEventTypes = [
   "source_package_assembled",
   "source_package_replaced",
   "source_package_deleted",
+  "workspace_file_removed",
   "import_job_completed",
   "import_job_failed",
   "source_package_import_retried",

@@ -17,6 +17,8 @@ const participantBinding=(access:OriginalAccessSet)=>JSON.stringify({token:acces
 @Injectable({providedIn:'root'})
 export class NativeMonitorSessionService {
  readonly access=signal<OriginalAccessSet|null>(null);
+ // Original 19.2 added loginMode to the native access set and split monitor identity columns.
+ get hasSplitMonitorIdentity(): boolean { return this.access()?.loginMode !== undefined; }
  readonly purpose=signal<NativeSessionPurpose>('monitor');
  readonly busy=signal(false);
  readonly restoring=signal(false);
@@ -184,7 +186,7 @@ export class NativeMonitorSessionService {
  }
  private async readText(method:string,path:string,body:unknown,token:string,rawBody:boolean,signal?:AbortSignal,scope?:AbortSignal,invalidate=true,subscribeToken?:(value:string|null)=>void,accept='application/json',preserveBom=false,deliveryId?:string,snapshotRejected?:(status:401|403,owner:AbortSignal)=>void):Promise<string>{
   const signals=[AbortSignal.timeout(20000),...(signal?[signal]:[]),...(scope?[scope]:[])];
-  const response=await fetch(path,{method,headers:{Accept:accept,...(token?{AuthToken:token}:{}),...(body===undefined?{}:{'Content-Type':'application/json'}),...(deliveryId?{'X-Native-Delivery-Id':deliveryId}:{})},...(body===undefined?{}:{body:rawBody?String(body):JSON.stringify(body)}),signal:AbortSignal.any(signals),cache:'no-store',credentials:'omit',redirect:'error'});
+  const response=await fetch(path,{method,headers:{Accept:accept,'X-Testcenter-Client-Version':'19.2+',...(token?{AuthToken:token}:{}),...(body===undefined?{}:{'Content-Type':'application/json'}),...(deliveryId?{'X-Native-Delivery-Id':deliveryId}:{})},...(body===undefined?{}:{body:rawBody?String(body):JSON.stringify(body)}),signal:AbortSignal.any(signals),cache:'no-store',credentials:'omit',redirect:'error'});
   const status=response.status;
   if(snapshotRejected&&(status===401||status===403)){
    void response.body?.cancel().catch(()=>{});

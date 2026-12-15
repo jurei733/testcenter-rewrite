@@ -27,6 +27,7 @@ export function selectCurrentWorkspaceFiles<T extends Pick<SourcePackage,'source
   const failedImports = new Set<string>(), completedImports = new Set<string>();
   for (const event of activityEvents) {
     if (event.eventType === 'source_package_assembled') generated.add(event.subjectId);
+    if (event.eventType === 'workspace_file_removed') replaced.add(event.subjectId);
     const outcomes = event.eventType === 'import_job_failed' ? failedImports
       : event.eventType === 'import_job_completed' ? completedImports : undefined;
     if (!outcomes) continue;
@@ -60,10 +61,29 @@ const text = (node: Element | undefined): string => node?.textContent ?? '';
 const first = (node: Element | undefined, name: string): Element | undefined => children(node, name)[0];
 // Pinned Source uses PHP strtoupper/trim for IDs. UTF-8 non-ASCII letters do
 // not change case there; JavaScript's full Unicode uppercase would change IDs.
-const sourceUpper = (value: string): string => value.replace(/[a-z]/g, letter => letter.toUpperCase());
+export const sourceUpper = (value: string): string => value.replace(/[a-z]/g, letter => letter.toUpperCase());
 const sourceId = (value: string): string => sourceUpper(value).replace(/^[ \t\n\r\0\v]+|[ \t\n\r\0\v]+$/g, '');
 
-function inspect(input: WorkspaceCatalogInput, includeVeronaModuleType = false): {
+export function workspaceBookletUnitIds(root: Element): string[] {
+  const units = first(root, 'Units');
+  if (!units) return [];
+  return Array.from(units.getElementsByTagName('Unit'), unit => unit.getAttribute('id') ?? '');
+}
+
+// Only a native intake event identifies the lookup rule used when accepting a
+// Unit. Never reinterpret an older file based on the paths present today.
+export function literalResourceUnits(events: Pick<WorkspaceActivityEvent,'eventType'|'subjectId'|'details'>[]): Set<string> {
+  const units = new Set<string>();
+  for (const {eventType, subjectId, details} of events) {
+    if (details.literalResourceNames !== true) continue;
+    if (eventType === 'source_package_created' && details.intakeMode === 'workspace_file') units.add(subjectId);
+    if (eventType === 'source_package_replaced' && details.replacementMode === 'workspace_file' &&
+        typeof details.replacementSourcePackageId === 'string') units.add(details.replacementSourcePackageId);
+  }
+  return units;
+}
+
+function inspect(input: WorkspaceCatalogInput, includeVeronaModuleType = false, literalResourceNames = false): {
   metadata: WorkspaceCatalogFile['metadata']; references: WorkspaceFileReference[]; moduleId: string;
   diagnostics?: WorkspaceCatalogFile['validationDiagnostics'];
 } {
@@ -78,6 +98,7 @@ function inspect(input: WorkspaceCatalogInput, includeVeronaModuleType = false):
     if (!/\.html$/i.test(input.fileName)) return {metadata, references, moduleId};
     const parsed=inspectOriginalHtmlResource(input.fileName,input.sourceText,input.sourceBytes);
     Object.assign(metadata,{identifier:parsed.identifier,label:parsed.label,description:parsed.description,
+      ...(parsed.widgetModel ? {widgetModel:parsed.widgetModel} : {}),
       moduleVersion:parsed.moduleVersion,veronaVersion:parsed.veronaVersion,
       ...(includeVeronaModuleType&&parsed.moduleType!==null?{veronaModuleType:parsed.moduleType}:{})});
     return{metadata,references,moduleId:parsed.moduleId,diagnostics:[
@@ -102,7 +123,8 @@ function inspect(input: WorkspaceCatalogInput, includeVeronaModuleType = false):
   metadata.label = text(first(header, 'Label'));
   metadata.description = text(first(header, 'Description'));
   const add = (reference: string, fileType: WorkspaceFileType, relationship: WorkspaceFileReference['relationship']) => {
-    const value = reference.trim();
+    const value = literalResourceNames && fileType === 'Resource' && relationship !== 'usesPlayer'
+      ? reference : reference.trim();
     if (value && !references.some(item => item.reference === value && item.fileType === fileType && item.relationship === relationship)) {
       references.push({ reference: value, fileType, relationship });
     }
@@ -116,11 +138,7 @@ function inspect(input: WorkspaceCatalogInput, includeVeronaModuleType = false):
       add(text(booklet).replace(/\s/g, '').split('#', 1)[0]!, 'Booklet', 'hasBooklet');
     }
   } else if (input.fileType === 'Booklet') {
-    const units = first(root, 'Units');
-    const descendants = units?.getElementsByTagName('Unit');
-    for (let index = 0; index < (descendants?.length ?? 0); index++) {
-      add(descendants!.item(index)?.getAttribute('id') ?? '', 'Unit', 'containsUnit');
-    }
+    for (const id of workspaceBookletUnitIds(root)) add(id, 'Unit', 'containsUnit');
   } else if (input.fileType === 'SysCheck') {
     add(first(root, 'Config')?.getAttribute('unit') ?? '', 'Unit', 'containsUnit');
   } else if (input.fileType === 'Unit') {
@@ -142,8 +160,8 @@ function inspect(input: WorkspaceCatalogInput, includeVeronaModuleType = false):
 /** Lightweight complete current-file read model. Import status and validation
  * are not rewritten by this projection. Unresolved/ambiguous edges stay explicit.
  */
-export function buildWorkspaceFileCatalog(inputs: WorkspaceCatalogInput[], options: {requireDependencies?: boolean; includeVeronaModuleType?: boolean} = {}): WorkspaceFileCatalog {
-  const inspected = inputs.map(input => ({ input, ...inspect(input, options.includeVeronaModuleType) }));
+export function buildWorkspaceFileCatalog(inputs: WorkspaceCatalogInput[], options: {requireDependencies?: boolean; includeVeronaModuleType?: boolean; literalUnits?: ReadonlySet<string>} = {}): WorkspaceFileCatalog {
+  const inspected = inputs.map(input => ({ input, ...inspect(input, options.includeVeronaModuleType, options.literalUnits?.has(input.sourcePackageId)) }));
   const index = new Map<string, Set<number>>();
   const key = (type: WorkspaceFileType, value: string) => JSON.stringify([type, sourceUpper(value)]);
   for (const [at, item] of inspected.entries()) {
@@ -201,7 +219,7 @@ export function buildWorkspaceFileCatalog(inputs: WorkspaceCatalogInput[], optio
 export function workspaceFileReplacementIdentity(input: WorkspaceCatalogInput) {
   if(input.fileType==='Resource'&&/\.html$/i.test(input.fileName)&&input.sourceText!==null){
     const parsed=inspectOriginalHtmlResource(input.fileName,input.sourceText,input.sourceBytes);
-    return{fileType:input.fileType,identifier:parsed.identifier,moduleId:parsed.moduleId,version:parsed.effectiveVersion};
+    return{fileType:input.fileType,identifier:parsed.identifier,moduleId:parsed.moduleId,version:parsed.effectiveVersion,...(parsed.widgetModel ? {widgetModel:parsed.widgetModel} : {})};
   }
   const {metadata, moduleId: inspectedModuleId} = inspect(input);
   let moduleId = inspectedModuleId, identifier = metadata.identifier, version = '';

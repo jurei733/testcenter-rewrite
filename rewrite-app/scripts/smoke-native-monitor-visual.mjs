@@ -1,3 +1,4 @@
+import {useOriginal19Protocol} from './original-19-browser-protocol.mjs';
 import assert from 'node:assert/strict';
 import {monitorVisualRuntimeMaterial} from './native-monitor-visual-runtime.mjs';
 import {monitorVisualScenes,prepareMonitorVisualScene} from './native-monitor-visual-scenes.mjs';
@@ -82,6 +83,7 @@ try{
   const captures={},animationSpecs={};
   for(const side of ['source','rewrite']){
    const context=await browser.newContext({viewport:{width,height},deviceScaleFactor:1,locale:'de-DE',timezoneId:'Europe/Berlin',serviceWorkers:'block'}),page=await context.newPage();pages.push({page,side,screen});await page.bringToFront();
+   if (side === 'rewrite' && !selfControl) await useOriginal19Protocol(context,base);
    await page.clock.setFixedTime(now);await context.addInitScript(({side,auth,selfControl})=>{if(location.origin!=='null')localStorage.setItem(side==='source'||selfControl?'iqb-tc-a':'testcenter-native-monitor-session',side==='source'||selfControl?JSON.stringify(auth):auth.token);},{side,auth,selfControl});page.on('pageerror',error=>errors.push({side,screen,error:String(error)}));
    const navigation=await page.goto(side==='source'||selfControl?originalBase+'/r':base+'/app/group-monitor/'+group+'?ui=original',{waitUntil:'networkidle'});
    assert.equal(navigation.status(),200);const documentBytes=await navigation.body();await writeFile(join(out,screen+'-'+side+'-document.html'),documentBytes);

@@ -55,6 +55,7 @@ export async function handleOriginalSessionHttp(input: {
       `Auth Header not sufficient: ${header === '' ? 'empty' : 'missing'}`);
     return header;
   };
+  const includeLoginMode = input.request.headers['x-testcenter-client-version'] === '19.2+';
   const session = input.services.originalSession;
   const admin = input.services.originalAdminSession;
   const sendAdmin = (value: Awaited<ReturnType<typeof admin.login>>) => input.raw(200, formatOriginalAdminAccessSet(value), 'application/json');
@@ -85,12 +86,12 @@ export async function handleOriginalSessionHttp(input: {
       const body = fields(await readBody(), ['name'], ['password']);
       loginName = body.name!;
       input.proof.directAllowed('login', body.password ?? '');
-      input.send(200, await session.login({name: body.name!, password: body.password ?? ''}));
+      input.send(200, await session.login({includeLoginMode, name: body.name!, password: body.password ?? ''}));
     } else if (input.pathname === '/session/person') {
       const loginToken = token(); await session.requireLogin({token: loginToken});
       const body = fields(await readBody(), [], ['code']);
       input.proof.directAllowed('person', body.code ?? '');
-      input.send(200, await session.person({loginToken, code: body.code ?? ''}));
+      input.send(200, await session.person({includeLoginMode, loginToken, code: body.code ?? ''}));
     } else if (input.pathname === '/session/challenge') {
       const body = fields(await readBody(), ['loginType', 'name', 'password']);
       if (body.loginType !== 'login' && body.loginType !== 'admin') throw new FirstSliceError(400, 'original_login_type_unsupported', 'This session login type is unavailable.');
@@ -107,12 +108,12 @@ export async function handleOriginalSessionHttp(input: {
       const target = await input.proof.consume(body, loginToken, token => session.requireLogin({token}));
       if (target.kind === 'login') loginName = target.name;
       if(target.kind === 'admin')sendAdmin(await adminLogin(target.name,target.password));
-      else input.send(200, target.kind === 'login' ? await session.login({name: target.name, password: target.password})
-        : await session.person({loginToken, code: target.code}));
+      else input.send(200, target.kind === 'login' ? await session.login({includeLoginMode, name: target.name, password: target.password})
+        : await session.person({includeLoginMode, loginToken, code: target.code}));
     } else if (method === 'GET') {
       const credential=token();
       if(await admin.recognizes(credential))sendAdmin(await admin.read({token:credential}));
-      else input.send(200,await session.read({token:credential}));
+      else input.send(200,await session.read({includeLoginMode, token:credential}));
     } else {
       const credential=token();
       if(await admin.recognizes(credential))await admin.logout({token:credential});

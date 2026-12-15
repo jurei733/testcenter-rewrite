@@ -21,6 +21,8 @@
 }
 
 .filelist {
+  display: flex;
+  flex-direction: column;
   flex: 10 0 400px;
   margin-top: 0.7em;
 }
@@ -31,7 +33,12 @@
   flex-wrap: wrap;
   gap: 0 8px;
   max-inline-size: calc(100vw - 60px);
-  margin-bottom: 8px;
+  margin-top: 8px;
+}
+
+.file-type-filter.active {
+  order: -1;
+  margin: 0 0 8px;
 }
 
 .file-type-filter select {
@@ -180,6 +187,8 @@ button:hover { transform:none; } button.mat-mdc-button-base:disabled { opacity:1
 mat-checkbox { display:inline-block; }
 [role=alert] { color:var(--mat-sys-error); } .subheading-2 { box-sizing:content-box; color:#003333; margin-bottom:0.7em; margin-top:1.7em; border-bottom:1px solid silver; }
 .subheading-2.success { color:green; } .subheading-2.error { color:#821324; }
+/* IQB wraps the headings. Material clears the last direct child's margin. */
+.native-upload-report > .subheading-2:last-child { margin-bottom: 0.7em; }
 .upload-reading { animation: workspace-upload-reading 2s infinite; }
 @keyframes workspace-upload-reading {
   from, to { opacity: 1; }

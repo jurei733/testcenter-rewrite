@@ -47,6 +47,7 @@ export class TestSessionComponent {
 
   private readonly locale=inject(LOCALE_ID);
   formatRemainingTime(value:number):string{return formatNativeMonitorMinutes(value,this.locale);}
+  @Input() splitIdentity = false;
   @Input() testSession!: TestSession;
   @Input() displayOptions!: TestViewDisplayOptions;
   @Input() marked: Selected | null = null;

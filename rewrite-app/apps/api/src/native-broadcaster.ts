@@ -5,7 +5,7 @@ import {WebSocket,WebSocketServer,type RawData} from 'ws';
 import {FirstSliceError,type FirstSliceServices} from '@testcenter-rewrite-app/application';
 
 type Target={channel:'commands';testNumber:string}|{channel:'test-sessions';groupKey?:string};
-type Ticket={target:Target;credential:string;expires:number};
+type Ticket={includeIdentityFields:boolean;target:Target;credential:string;expires:number};
 type Peer={ws:WebSocket;ticket:Ticket;subscribed:boolean;retired:boolean;reading:boolean;dirty:boolean;alive:boolean;deadline?:ReturnType<typeof setTimeout>;wire?:string};
 type Track=<T>(operation:()=>Promise<T>)=>Promise<T>;
 const digest=(value:string)=>createHash('sha256').update(value).digest('hex');
@@ -27,7 +27,7 @@ export class NativeBroadcaster {
   this.interval=setInterval(()=>this.sweep(),1000);this.interval.unref();
  }
  attach(server:Server){this.server=server;server.on('upgrade',this.upgrade);}
- async issue(target:Target,credential:string):Promise<string|undefined>{
+ async issue(target:Target,credential:string,includeIdentityFields=false):Promise<string|undefined>{
   if(this.closed)return;
   const generation=this.generation;
   await this.services.originalSession.read({token:credential});
@@ -38,7 +38,7 @@ export class NativeBroadcaster {
   while(pending.length>=maxPendingPerOwner)this.tickets.delete(pending.shift()![0]);
   if(this.tickets.size+this.wss.clients.size+this.upgrading>=maxPeers)return;
   const token=randomBytes(32).toString('base64url');
-  this.tickets.set(digest(token),{target:{...target},credential,expires:Date.now()+30000});
+  this.tickets.set(digest(token),{includeIdentityFields,target:{...target},credential,expires:Date.now()+30000});
   return token;
  }
  /** A successful HTTP commit wakes readers immediately; the sweep also observes other processes. */
@@ -113,7 +113,7 @@ export class NativeBroadcaster {
     await this.authorize(peer.ticket);
     const target=peer.ticket.target,wire=target.channel==='commands'
      ?await this.services.originalCommand.pending({token:peer.ticket.credential,testNumber:target.testNumber})
-     :await this.services.originalMonitor.sessions({token:peer.ticket.credential,groupKey:target.groupKey});
+     :await this.services.originalMonitor.sessions({token:peer.ticket.credential,groupKey:target.groupKey,includeIdentityFields:peer.ticket.includeIdentityFields});
     // A read may outlive its actor or scope. Recheck after the private result
     // arrives, before any payload can cross the socket.
     await this.authorize(peer.ticket);

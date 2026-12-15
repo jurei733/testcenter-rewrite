@@ -141,6 +141,16 @@ try {
   }
   mark('ordinary-native-resource-downloads-preserve-pinned-package-and-members');
 
+  const visibleControls = async runtime => {
+    await runtime.waitVisible('input[type=checkbox]');
+    await runtime.waitVisible('input[type=text]');
+    return runtime.evaluate(`({
+      checked: document.querySelector('input[type=checkbox]').checked,
+      text: document.querySelector('input[type=text]').value
+    })`);
+  };
+  const blank = { checked: false, text: '' };
+  receipt.controls = {};
   const before = await withChromiumIbRuntime(context, page, scope, async runtime => {
     await runtime.waitVisible('input[type=checkbox]');
     return resourceWitness(runtime, 'before-input');
@@ -150,7 +160,8 @@ try {
   await withChromiumIbRuntime(context, page, scope, async runtime => {
     assert.deepEqual(runtime.identity, { frameId: before.frameId, loaderId: before.loaderId });
     assert.deepEqual(await runtime.evaluate("[...document.querySelectorAll('button')].map(button => button.textContent)"), ['Next Task', 'Cancel Task']);
-    assert.equal(await runtime.evaluate("document.querySelector('input[type=checkbox]').checked"), false);
+    receipt.controls.initial = await visibleControls(runtime);
+    assert.deepEqual(receipt.controls.initial, blank);
     const player = page.locator('iframe.unitHost');
     await player.evaluate(element => {
       const rect = element.getBoundingClientRect();
@@ -169,7 +180,8 @@ try {
     await runtime.click('input[type=text]');
     await page.keyboard.type('7');
     await page.keyboard.press('Tab');
-    assert.equal(await runtime.evaluate("document.querySelector('input[type=text]').value"), '7');
+    receipt.controls.beforeReload = await visibleControls(runtime);
+    assert.deepEqual(receipt.controls.beforeReload, { checked: true, text: '7' });
     const events = await runtime.inputEvents();
     for (const inputType of ['checkbox', 'text']) assert.ok(events.some(event => event.type === 'input' && event.inputType === inputType && event.trusted));
     await player.screenshot({ path: join(artifacts, 'interactive-player.png') });
@@ -193,7 +205,8 @@ try {
     throw new Error('Both real IB input interactions did not persist before reload.');
   })();
   assert.equal(saved.unitResponseType, source.unitStateType);
-  assert.equal(JSON.parse(saved.dataParts.variables).find(variable => variable.id === 'VarA')?.value, 0);
+  receipt.variables = JSON.parse(saved.dataParts.variables).map(({ id, value }) => ({ id, value }));
+  assert.deepEqual(receipt.variables, [{ id: 'VarA', value: 0 }]);
   const verifyPartTypes = () => {
     const database = new DatabaseSync(sqliteFile, { readOnly: true });
     try {
@@ -208,14 +221,19 @@ try {
 
   await page.addInitScript(() => {
     if (window !== window.top) return;
-    const gate = { ready: false, armed: false };
+    const gate = { ready: false, armed: false, scores: [] };
     window.__ownedIbGate = gate;
     const add = window.setTimeout.bind(window);
     const cancel = window.clearTimeout.bind(window);
     const pending = new Map();
     window.addEventListener('message', event => {
       const player = document.querySelector('iframe.unitHost');
-      if (player && event.source === player.contentWindow && event.isTrusted && event.data?.type === 'vopReadyNotification') gate.ready = true;
+      if (!player || event.source !== player.contentWindow || !event.isTrusted) return;
+      if (event.data?.type === 'vopReadyNotification') gate.ready = true;
+      if (event.data?.type === 'vopStateChangedNotification') {
+        const scores = event.data.unitState?.dataParts?.scores;
+        if (typeof scores === 'string') gate.scores.push(scores);
+      }
     }, { capture: true });
     window.setTimeout = (callback, timeout, ...args) => {
       if (!gate.ready || gate.armed || timeout !== 0 || typeof callback !== 'function') return add(callback, timeout, ...args);
@@ -230,29 +248,21 @@ try {
     };
     window.clearTimeout = id => { cancel(pending.get(id) ?? id); pending.delete(id); };
   });
-  const beforeReload = await page.evaluate(() => performance.timeOrigin);
-  const freshRead = page.waitForResponse(item => item.request().method() === 'GET' && new URL(item.url()).pathname.startsWith(testPath + '/unit/' + unit + '/alias/'));
-  await page.reload();
-  const response = await freshRead;
-  assert.equal(response.status(), 200);
-  assert.equal((await response.request().allHeaders()).authtoken, actorAccess.token);
-  assert.notEqual(await page.evaluate(() => performance.timeOrigin), beforeReload);
-  await page.waitForURL(url => url.pathname === receipt.path);
-  assert.equal(new URL(page.url()).pathname, receipt.path);
-  const reentered = await response.json();
-  assert.equal(reentered.dataParts.variables, saved.dataParts.variables);
-  assert.ok(interactions(reentered) >= interactions(saved));
-  await withChromiumIbRuntime(context, page, scope, async runtime => {
-    await runtime.waitVisible('input[type=text]');
-    const restored = await runtime.evaluatePlayer('window.__ownedIbStart ?? null');
-    const start = restored?.find(packet => packet.trusted && packet.state?.dataParts);
-    assert.ok(start, 'The rebound opaque Player must receive a genuine native Start.');
-    assert.deepEqual(start.state.dataParts, reentered.dataParts);
-    assert.equal(start.state.presentationProgress, reentered.state.PRESENTATION_PROGRESS);
-    assert.equal(start.state.responseProgress, reentered.state.RESPONSE_PROGRESS);
-    receipt.observedStart = { trusted: start.trusted, parts: Object.keys(start.state.dataParts), matchedExactWireParts: true };
-    await resourceWitness(runtime, 'after-native-reload');
-  }, 25000, async evaluatePlayer => {
+  const reloadUnit = async () => {
+    const beforeReload = await page.evaluate(() => performance.timeOrigin);
+    const freshRead = page.waitForResponse(item => item.request().method() === 'GET' && new URL(item.url()).pathname === unitRead);
+    await page.reload();
+    const response = await freshRead;
+    assert.equal(response.status(), 200);
+    assert.equal((await response.request().allHeaders()).authtoken, actorAccess.token);
+    assert.notEqual(await page.evaluate(() => performance.timeOrigin), beforeReload);
+    await page.waitForURL(url => url.pathname === receipt.path);
+    assert.equal(new URL(page.url()).pathname, receipt.path);
+    const reentered = await response.json();
+    assert.equal(reentered.dataParts.variables, saved.dataParts.variables);
+    return reentered;
+  };
+  const observeStart = async evaluatePlayer => {
     await evaluatePlayer(`(() => {
       window.__ownedIbStart = [];
       window.addEventListener('message', event => {
@@ -263,16 +273,70 @@ try {
       return true;
     })()`);
     await page.evaluate(() => { window.__ownedIbGate.armed = true; });
-  });
+  };
+  const verifyStart = async (runtime, reentered) => {
+    await runtime.waitVisible('input[type=text]');
+    const restored = await runtime.evaluatePlayer('window.__ownedIbStart ?? null');
+    const start = restored?.find(packet => packet.trusted && packet.state?.dataParts);
+    assert.ok(start, 'The rebound opaque Player must receive a genuine native Start.');
+    assert.deepEqual(start.state.dataParts, reentered.dataParts);
+    assert.equal(start.state.presentationProgress, reentered.state.PRESENTATION_PROGRESS);
+    assert.equal(start.state.responseProgress, reentered.state.RESPONSE_PROGRESS);
+    return { trusted: start.trusted, parts: Object.keys(start.state.dataParts), matchedExactWireParts: true };
+  };
+
+  const reentered = await reloadUnit();
+  assert.ok(interactions(reentered) >= interactions(saved));
+  await withChromiumIbRuntime(context, page, scope, async runtime => {
+    receipt.observedStart = await verifyStart(runtime, reentered);
+    // IQB 19.0 and 19.2 pass the persisted parts to this pinned IB 0.2
+    // snapshot. It starts a fresh task and later emits its own new scores.
+    receipt.controls.afterReload = await visibleControls(runtime);
+    assert.deepEqual(receipt.controls.afterReload, blank);
+    const deadline = Date.now() + 15000;
+    let updated;
+    while (Date.now() < deadline) {
+      const current = await readUnit();
+      assert.equal(current.dataParts.variables, saved.dataParts.variables);
+      const reported = await page.evaluate(() => window.__ownedIbGate.scores);
+      if (reported.includes(current.dataParts.scores)) {
+        updated = current;
+        break;
+      }
+      assert.ok(interactions(current) >= interactions(saved), 'Stored interactions changed before a matching Player report.');
+      await delay(150);
+    }
+    assert.ok(updated, 'Expected a persisted score report from the rebound IB Player.');
+    assert.equal(interactions(updated), 0);
+    receipt.interactions = { saved: interactions(saved), reentered: interactions(reentered), reportedAgain: interactions(updated) };
+    receipt.controls.afterScoreUpdate = await visibleControls(runtime);
+    assert.deepEqual(receipt.controls.afterScoreUpdate, blank);
+    mark('ib-simple-visible-controls-and-player-score-reset-match-original');
+    await page.screenshot({ path: join(artifacts, 'restored-player.png') });
+    await resourceWitness(runtime, 'after-native-reload');
+  }, 25000, observeStart);
   const after = await readUnit();
   assert.equal(after.dataParts.variables, saved.dataParts.variables);
-  assert.ok(interactions(after) >= interactions(saved));
+  assert.equal(interactions(after), 0);
   assert.equal(after.unitResponseType, source.unitStateType);
+  // A second page load must read the new score from storage and deliver it
+  // to a new Player, even when the controls look identical to the first reload.
+  const reportedScores = await page.evaluate(() => window.__ownedIbGate.scores);
+  const secondRead = await reloadUnit();
+  assert.ok(reportedScores.includes(secondRead.dataParts.scores), 'Expected the complete scores reported by the previous Player.');
+  assert.equal(interactions(secondRead), 0);
+  assert.equal(secondRead.unitResponseType, source.unitStateType);
+  await withChromiumIbRuntime(context, page, scope, async runtime => {
+    receipt.secondStart = await verifyStart(runtime, secondRead);
+    receipt.interactions.secondReload = interactions(secondRead);
+    receipt.controls.secondReload = await visibleControls(runtime);
+    assert.deepEqual(receipt.controls.secondReload, blank);
+    mark('ib-simple-second-reload-delivers-persisted-replacement-scores');
+  }, 25000, observeStart);
   verifyPartTypes();
   assert.equal(operatorCredentialLeaks, 0);
   assert.deepEqual(receipt.browserErrors, []);
   mark('new-native-document-refetched-owned-unit-and-retained-persisted-ib-state');
-  await page.screenshot({ path: join(artifacts, 'restored-player.png') });
   receipt.success = true;
 } catch (error) {
   if (page) {

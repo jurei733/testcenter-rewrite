@@ -12,7 +12,7 @@ import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { distinctUntilChanged, map, withLatestFrom } from 'rxjs/operators';
-import { CustomtextPipe, MainDataService } from '../../../shared/shared.module';
+import { CustomtextPipe, CustomtextService, MainDataService } from '../../../shared/shared.module';
 import { AppError, type AuthData, type CodeInputType } from '../../../app.interfaces';
 import { ThemeService } from '../../../shared/services/theme.service';
 import { CodeInputComponent } from '../../../shared/components/code-input/code-input.component';
@@ -32,6 +32,11 @@ import {
 import { PageService } from '../../services/page.service';
 import { VeronaAPIService } from '../../services/verona-api.service';
 import { MessageService } from '../../../shared/services/message.service';
+import { WidgetDeliveryService } from '../../services/widget-delivery.service';
+import { WidgetRuntimeService } from '../../services/widget-runtime.service';
+import type { VopWidgetCall, VopWidgetReturn } from '../../interfaces/widget.interfaces';
+import { parseVopWidgetCall } from '../../util/widget-message.util';
+import { getWidgetTitle, getWidgetWindowSize } from '../../util/widget-model.util';
 
 @Component({
   templateUrl: './unithost.component.html',
@@ -54,6 +59,7 @@ export class UnithostComponent implements OnInit, OnDestroy {
   private unitEntry=0;
   private gotoCommandId:string|undefined;
   private changedUnit=false;
+  private waitForReopenedTimer = false;
   private replayLoadingOnMount = false;
   private ownsGoto?: () => boolean;
   private refreshTimer?: () => boolean;
@@ -72,7 +78,10 @@ export class UnithostComponent implements OnInit, OnDestroy {
 
               public themeService: ThemeService,
               private messageService: MessageService,
-              private bs: BackendService, private route: ActivatedRoute) { }
+              private bs: BackendService, private route: ActivatedRoute,
+              private cts: CustomtextService,
+              private widgetDelivery: WidgetDeliveryService,
+              private widgetRuntime: WidgetRuntimeService) { }
 
   ngOnInit(): void {
     this.iFrameItemplayer = null;
@@ -134,6 +143,9 @@ export class UnithostComponent implements OnInit, OnDestroy {
       break;
     case 'vopRuntimeErrorNotification':
       this.handleRuntimeError(msgData as VopRuntimeErrorNotification);
+      break;
+    case 'vopWidgetCall':
+      this.handleWidgetCall(msgData, lease);
       break;
     default:
       console.log(`processMessagePost ignored message: ${msgType}`);
@@ -204,6 +216,45 @@ export class UnithostComponent implements OnInit, OnDestroy {
       playerConfig: this.getPlayerConfig(navigation, lease)
     };
     this.apiService.postMessageTarget.postMessage(msg, '*');
+  }
+
+  private handleWidgetCall(msgData: object, lease: NativePlayerLease): void {
+    const player = this.iFrameItemplayer?.contentWindow;
+    // Widgets post to the same window, and a replaced player may still be sending.
+    if (!player || !this.apiService.channel.isCurrent(lease)) return;
+    let call: VopWidgetCall;
+    try {
+      call = parseVopWidgetCall(msgData);
+    } catch (error) {
+      console.error('Invalid widget call from the player:', error, msgData);
+      return;
+    }
+
+    const widget = this.widgetDelivery.findWidget(call.widgetType);
+    const title = getWidgetTitle(call.widgetType, widget?.title, this.cts);
+    if (!widget) {
+      this.widgetRuntime.showUnavailable(title);
+      return;
+    }
+    this.widgetRuntime.open({
+      title,
+      html: widget.html,
+      parameters: call.parameters,
+      state: call.state,
+      size: getWidgetWindowSize(call.widgetType),
+      // the player waits for the result
+      losesWorkOnClose: true,
+      onReturn: (state, saveState) => {
+        if (!saveState || !this.apiService.channel.isCurrent(lease)) return;
+        const widgetReturn: VopWidgetReturn = {
+          type: 'vopWidgetReturn',
+          sessionId: lease.nonce,
+          ...(call.callId !== undefined ? { callId: call.callId } : {}),
+          ...(state !== undefined ? { state } : {})
+        };
+        player.postMessage(widgetReturn, '*');
+      }
+    });
   }
 
   private handleStateChangedNotification(msg: VopStateChangedNotification, lease: NativePlayerLease): void {
@@ -354,6 +405,7 @@ export class UnithostComponent implements OnInit, OnDestroy {
     const ownsGoto = isTarget ? entry.ownsGoto : undefined;
     this.ownsGoto = ownsGoto;
     this.refreshTimer = isTarget ? entry.refreshTimer : undefined;
+    this.waitForReopenedTimer = isTarget && entry.waitForReopenedTimer === true;
 
     // The legacy query reload can replay an outgoing participant Player before opening its destination.
     const previousCanReplayLoading = this.tcs.currentUnitCanReplayLoading;
@@ -421,12 +473,12 @@ export class UnithostComponent implements OnInit, OnDestroy {
     // This unit's resources finished loading (see open()'s combineLatest above) - reveal it.
     this.tcs.unitContentReady$.next(true);
 
-    this.reportPlayerLoading(unit);
+    this.reportPlayerLoading(unit, this.waitForReopenedTimer);
     void this.runUnit();
   }
 
-  private reportPlayerLoading(unit: Unit): void {
-    this.tcs.addToTestStateBuffer('CURRENT_UNIT_ID', unit.alias);
+  private reportPlayerLoading(unit: Unit, deferAlias = false): void {
+    if (!deferAlias) this.tcs.addToTestStateBuffer('CURRENT_UNIT_ID', unit.alias);
     this.tcs.AddToUnitStateBuffer(
       unit.sequenceId,
       [{ key: 'PLAYER', timeStamp: Date.now(), content: 'LOADING' }]
@@ -467,6 +519,11 @@ export class UnithostComponent implements OnInit, OnDestroy {
       return;
     }
     if(!ownsEntry())return;
+    if (this.waitForReopenedTimer) {
+      // Reload still treats the old zero balance as a time lock until STARTED journals the new timer.
+      this.tcs.addToTestStateBuffer('CURRENT_UNIT_ID', unit.alias);
+      this.waitForReopenedTimer = false;
+    }
     const player = await prepareNativePlayerDocument(this.tcs.getPlayer(unit.playerFileName));
     if(!ownsEntry())return;
     this.ownsGoto = undefined;

@@ -18,14 +18,21 @@
         text="Die Arbeitsbereiche konnten nicht geladen werden." />
       <button matButton="tonal" (click)="loadChoices()">Erneut laden</button>
     } @else if (!loading() && !shell.app.requiresAdminPasswordChange) {
-      @for (workspace of choices(); track workspace.workspaceId; let index = $index) {
+      @if (choices().length) {
+        @let label = settings.settings().customTexts['login_starterSearchPlaceholder'] ?? 'Einträge suchen';
+        <input class="starter-search" type="search" #searchInput [attr.aria-label]="label" [placeholder]="label" (input)="searchQuery = searchInput.value">
+      }
+      @for (workspace of filteredChoices; track workspace.workspaceId; let index = $index) {
         <tc-test-card [name]="workspace.label" [index]="index"
           [attr.data-cy]="'workspace-card-' + workspace.label"
           [disabled]="workspace.mode !== 'RO' && workspace.mode !== 'RW'"
           (select)="openWorkspace(workspace)" />
       } @empty {
-        <app-original-workspace-file-notice level="info"
-          text="Aktuell sind keine Studien für Sie freigegeben." />
+        @if (choices().length) {
+          <p role="status">{{ settings.settings().customTexts['login_starterSearchNoResults'] ?? 'Keine passenden Einträge gefunden.' }}</p>
+        } @else {
+          <app-original-workspace-file-notice level="info" text="Aktuell sind keine Studien für Sie freigegeben." />
+        }
       }
     }
   </div>

@@ -77,7 +77,7 @@ function isEmptyStarter(access:OriginalAccessSet|null):boolean {
  <app-native-login-browser-notice /><div class="button-section"><button matButton="tonal" type="button" routerLink="/ops" data-cy="login-admin-form">Adminbereich</button></div></div></div></div></div>
  }@else if(showCode){<div class="native-login-outlet"><app-native-code-login [inputType]="codeInputType" [length]="codeLength" [disabled]="session.busy()||session.personTransportUnavailable" [problemText]="codeProblem()" [transportProblem]="session.personTransportUnavailable?session.insecureContextMessage:''" (submitCode)="code($event)" /></div>}
  @else if(refreshFailed()){<button matButton="filled" (click)="refreshStarter()">Übersicht erneut laden</button>}
- @else{<div class="native-login-outlet">@for(scope of ownerKeys;track scope){<app-native-starter />}</div>}@if(missingRoute===null&&(explicitLogin||!session.access())){<app-original-footer noticePrefix="/native-info" [compactShortVersion]="true" />}`})
+ @else if(!startingCheck()){<div class="native-login-outlet">@for(scope of ownerKeys;track scope){<app-native-starter />}</div>}@if(missingRoute===null&&(explicitLogin||!session.access())){<app-original-footer noticePrefix="/native-info" [compactShortVersion]="true" />}`})
 export class NativeParticipantEntryComponent {
  readonly publicHeader=inject(NativePublicHeaderService);
  private clearStarterHeader:(()=>void)|undefined;
@@ -108,6 +108,7 @@ export class NativeParticipantEntryComponent {
  private readonly completions=inject(NativeTerminalCompletionService);
  private readonly testStarter=inject(NativeTestStarterService);
  readonly startingTest=signal(false);
+ readonly startingCheck=signal(false);
  readonly refreshing=signal(false);
  readonly refreshFailed=signal(false);
  private textScope:AbortSignal|undefined;
@@ -198,7 +199,15 @@ export class NativeParticipantEntryComponent {
  }
  private async startSingleCheck(access:OriginalAccessSet,replaceUrl=false){
   if(this.view.signal.aborted||this.session.access()!==access||this.singleActor===access.token||access.flags.includes('codeRequired')||access.claims.sysCheck?.length!==1||Object.keys(access.claims).length!==1)return;
-  this.singleActor=access.token;const check=access.claims.sysCheck[0]!;await this.router.navigate(['/check',check.workspaceId,check.id,'w'],{replaceUrl});
+  this.singleActor=access.token;
+  const check=access.claims.sysCheck[0]!;
+  // Do not offer a starter button while the single check is already opening.
+  this.startingCheck.set(true);
+  try{
+   await this.router.navigate(['/check',check.workspaceId,check.id,'w'],{replaceUrl});
+  }finally{
+   if(!this.view.signal.aborted)this.startingCheck.set(false);
+  }
  }
  private async startSingleTest(access:OriginalAccessSet,replaceUrl=false){
   const tests=access.claims.test;

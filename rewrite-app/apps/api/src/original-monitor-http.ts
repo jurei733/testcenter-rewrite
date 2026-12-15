@@ -43,7 +43,7 @@ export async function handleOriginalMonitorHttp(input: {request: IncomingMessage
     let groupKey: string | undefined;
     const match = groupPath.exec(input.pathname);
     if (match) {try {groupKey = decodeURIComponent(match[1]!);} catch {throw new FirstSliceError(400, 'original_monitor_path_invalid', 'Invalid path.');}}
-    const snapshot=await input.services.originalMonitor.sessions({token,groupKey});
+    const snapshot=await input.services.originalMonitor.sessions({token,groupKey,includeIdentityFields:input.request.headers['x-testcenter-client-version'] === '19.2+'});
     await input.subscribe?.({channel:'test-sessions',groupKey},token);
     input.raw(200,snapshot,'application/json');
   } catch (error) {

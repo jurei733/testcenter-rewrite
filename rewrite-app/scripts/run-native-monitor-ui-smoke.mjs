@@ -147,7 +147,7 @@ try{
  check('native-monitor-status-tooltip-uses-readable-material-surface');
  const resumed=page.waitForResponse(r=>new URL(r.url()).pathname==='/monitor/command'&&r.request().method()==='PUT');await page.locator('[data-cy=GM_forward_button]').click();assert.equal((await resumed).status(),201);assert.equal((await native('GET','/test/'+firstId+'/commands',people[0].token)).at(-1).keyword,'resume');check('native-resume-delivery');
  await native('PATCH','/test/'+firstId+'/lock',people[0].token,{timeStamp:250,message:'Owned browser lock'});await page.locator('tc-test-session.locked').first().waitFor({timeout:15000});const unlocked=page.waitForResponse(r=>new URL(r.url()).pathname.endsWith('/tests/unlock'));await page.locator('[data-cy=GM_lock_button]').click();assert.equal((await unlocked).status(),200);await page.locator('tc-test-session.locked').waitFor({state:'detached',timeout:15000});check('native-selected-unlock-without-canonical-session');
- await page.locator('[data-cy=GM_search_button]').click();const quick=page.locator('input[type=text]').last();await quick.fill('alpha');await page.waitForFunction(()=>document.querySelectorAll('tc-test-session').length===1);assert.equal(await page.locator('tc-test-session').getAttribute('data-test-id'),firstId);await quick.fill('');await page.waitForFunction(()=>document.querySelectorAll('tc-test-session').length===2);check('original-quick-filter-preserves-numeric-identity');
+ const quick=page.getByRole('searchbox');await quick.fill('alpha');await page.waitForFunction(()=>document.querySelectorAll('tc-test-session').length===1);assert.equal(await page.locator('tc-test-session').getAttribute('data-test-id'),firstId);await quick.fill('');await page.waitForFunction(()=>document.querySelectorAll('tc-test-session').length===2);check('original-quick-filter-preserves-numeric-identity');
  const settings=page.locator('[data-cy=GM_setting_button]');
  const addFilter=page.locator('[data-cy=GM_add_filter_button]');
  const openFilters=async()=>{if(!await page.locator('[data-cy=GM_filter_button]').isVisible())await settings.click();await page.locator('[data-cy=GM_filter_button]').hover();await addFilter.waitFor();};
@@ -175,7 +175,12 @@ try{
  await settingsFocused();
  assert.equal(await page.locator('tc-test-session').count(),2);
  check('filter-dialog-escape-and-keyboard-cancel-return-to-settings');
- await openFilters();await addFilter.click();await filterDialog.locator('[data-cy=comment-diag-value]').fill(one);await filterDialog.locator('[data-cy=comment-diag-submit]').click();await page.locator('mat-dialog-container').waitFor({state:'detached'});await settingsFocused();await page.waitForFunction(()=>document.querySelectorAll('tc-test-session').length===1);assert.equal(await page.locator('tc-test-session').getAttribute('data-test-id'),secondId);check('real-scoped-filter-dialog-adds-and-applies-custom-filter');
+ const selectLoginFilterValue = async loginName => {
+  await filterDialog.locator('[data-cy=comment-diag-value]').fill(loginName);
+  await page.getByRole('option', {name: loginName, exact: true}).click();
+  await page.getByRole('listbox').waitFor({state: 'hidden'});
+ };
+ await openFilters();await addFilter.click();await selectLoginFilterValue(one);await filterDialog.locator('[data-cy=comment-diag-submit]').click();await page.locator('mat-dialog-container').waitFor({state:'detached'});await settingsFocused();await page.waitForFunction(()=>document.querySelectorAll('tc-test-session').length===1);assert.equal(await page.locator('tc-test-session').getAttribute('data-test-id'),secondId);check('real-scoped-filter-dialog-adds-and-applies-custom-filter');
  const filterRow=text=>page.locator('.filter-menu-row').filter({has:page.getByRole('menuitemcheckbox').filter({hasText:text})});
  const focusFilterByKeyboard=async text=>{
   const settings=page.locator('[data-cy=GM_setting_button]'),filterButton=page.locator('[data-cy=GM_filter_button]');
@@ -195,12 +200,12 @@ try{
   assert.equal(await focused(),true);
   return toggle;
  };
- await openFilters();await filterRow(one).getByRole('menuitem',{name:/^Filter „.+“ bearbeiten$/}).click();filterDialog=page.getByRole('dialog');await filterDialog.locator('[data-cy=comment-diag-value]').fill(two);await filterDialog.getByRole('button',{name:'Abbrechen',exact:true}).click();await page.locator('mat-dialog-container').waitFor({state:'detached'});
+ await openFilters();await filterRow(one).getByRole('menuitem',{name:/^Filter „.+“ bearbeiten$/}).click();filterDialog=page.getByRole('dialog');await selectLoginFilterValue(two);await filterDialog.getByRole('button',{name:'Abbrechen',exact:true}).click();await page.locator('mat-dialog-container').waitFor({state:'detached'});
  const toggle=await focusFilterByKeyboard(one),edit=filterRow(one).getByRole('menuitem',{name:/^Filter „.+“ bearbeiten$/});
  assert.equal(await toggle.getAttribute('aria-checked'),'true');
  await page.keyboard.press('ArrowDown');assert.equal(await edit.evaluate(element=>element===document.activeElement),true);
  await page.keyboard.press('Enter');filterDialog=page.getByRole('dialog');assert.equal(await filterDialog.locator('[data-cy=comment-diag-value]').inputValue(),one);assert.equal(await page.locator('tc-test-session').getAttribute('data-test-id'),secondId);check('filter-edit-cancel-preserves-original-definition');
- await filterDialog.locator('[data-cy=comment-diag-value]').fill(two);await filterDialog.locator('[data-cy=comment-diag-submit]').click();await page.locator('mat-dialog-container').waitFor({state:'detached'});await page.waitForFunction(id=>document.querySelectorAll('tc-test-session').length===1&&document.querySelector('tc-test-session').getAttribute('data-test-id')===id,firstId);check('real-scoped-filter-dialog-edits-and-reapplies-custom-filter');
+ await selectLoginFilterValue(two);await filterDialog.locator('[data-cy=comment-diag-submit]').click();await page.locator('mat-dialog-container').waitFor({state:'detached'});await page.waitForFunction(id=>document.querySelectorAll('tc-test-session').length===1&&document.querySelector('tc-test-session').getAttribute('data-test-id')===id,firstId);check('real-scoped-filter-dialog-edits-and-reapplies-custom-filter');
  await focusFilterByKeyboard(two);await page.keyboard.press('Enter');await page.waitForFunction(()=>document.querySelectorAll('tc-test-session').length===2);
  await page.locator('[data-cy=GM_filter_button]').waitFor({state:'detached'});
  await openNewFilterByKeyboard();

@@ -1,14 +1,15 @@
 import {createHash} from 'node:crypto';
 import type {ContentRelease,ImportJob,SourcePackage,WorkspaceActivityEvent} from '@testcenter-rewrite-app/domain';
-import {selectCurrentWorkspaceFiles} from './workspace-file-catalog.js';
+import {literalResourceUnits,selectCurrentWorkspaceFiles} from './workspace-file-catalog.js';
 import {createContentReleaseActivationRevision} from './content-release-activation.js';
 
 /** Generated archives do not change the live-file revision they represent.
  * Fixed-key scalar rows also hash identically after JSONB/File round trips. */
 export function createWorkspaceFilePublicationRevision(input:{sourcePackages:SourcePackage[];activityEvents:WorkspaceActivityEvent[]}):string {
+  const literalUnits=literalResourceUnits(input.activityEvents);
   const rows=selectCurrentWorkspaceFiles(input.sourcePackages,input.activityEvents)
     .map(source=>({sourcePackageId:source.sourcePackageId,fileName:source.fileName,mediaType:source.mediaType,
-      sourceDocument:source.sourceDocument,status:source.status}))
+      sourceDocument:source.sourceDocument,status:source.status,...(literalUnits.has(source.sourcePackageId)?{literalResourceNames:true}:{})}))
     .sort((a,b)=>a.sourcePackageId.localeCompare(b.sourcePackageId));
   return 'sha256:'+createHash('sha256').update(JSON.stringify(rows)).digest('hex');
 }

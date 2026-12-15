@@ -285,7 +285,7 @@ try{
  await monitor.locator('input[name=name]').fill('native-monitor');await monitor.locator('[data-cy=login-user]').click();
  await monitor.locator('input[name=password]').fill(password);await monitor.locator('[data-cy=login-user]').click();await monitor.locator('[data-cy=gm-card-0]').getByRole('button',{name:'Gruppen-Monitor Starten',exact:true}).click();
  await monitor.waitForURL(/\/group-monitor\/OWNED.AUTH\/full(?:\?|$)/);await monitor.locator('tc-test-session[data-test-id="9007199254740994"]').waitFor();
- await monitor.locator('[data-cy=GM_search_button]').click();await monitor.locator('input[type=text]').last().fill('native-direct');
+ await monitor.getByRole('searchbox').fill('native-direct');
  await monitor.waitForFunction(()=>{const rows=[...document.querySelectorAll('tc-test-session')];return rows.length===2&&rows.some(row=>row.getAttribute('data-test-id')==='9007199254740994')&&rows.every(row=>row.getAttribute('data-test-id')==='9007199254740994'||row.classList.contains('pending'));});
  assert.equal(await page.evaluate(()=>localStorage.getItem('testcenter-native-monitor-session')),actorBToken);
  await monitor.locator('tc-test-session[data-test-id="9007199254740994"]').getByRole('checkbox').check();

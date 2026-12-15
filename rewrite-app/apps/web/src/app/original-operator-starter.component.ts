@@ -31,6 +31,11 @@ import { RewriteAppViewStateService } from "./rewrite-app-view-state.service";
 export class OriginalOperatorStarterComponent implements AfterViewInit, OnDestroy {
   readonly shell = inject(AppComponent);
   readonly settings = inject(ApplicationSettingsService);
+  searchQuery = "";
+  get filteredChoices(){
+    const query = this.searchQuery.trim().toLowerCase();
+    return this.choices().filter(choice => choice.label.toLowerCase().includes(query));
+  }
   readonly choices = signal<OriginalOperatorWorkspaceChoice[]>([]);
   readonly delegationChoices = signal<DelegatedAdminWorkspaceChoice[]>([]);
   readonly tenantDelegationChoices = signal<DelegatedAdminTenantChoice[]>([]);

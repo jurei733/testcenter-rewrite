@@ -14,6 +14,7 @@
   .original-system-check-saved-dialog,
   .original-password-confirmation-dialog,
   .original-player-menu,
+  .widget-window,
   .original-native-monitor-menu,
   .mat-mdc-tooltip,
   .gm-tooltip,
@@ -88,18 +89,21 @@
 
 // Pinned 19.0 theme/material-overrides.scss. Only Original overlays inherit
 // these tokens; the native Rewrite confirmation renderer stays untouched.
-:root[data-interface-mode='original'] .original-participant-logout-dialog,
-:root[data-interface-mode='original'] .original-administration-editor-dialog,
-:root[data-interface-mode='original'] .original-required-password-dialog,
-:root[data-interface-mode='original'] .original-native-monitor-filter-dialog,
-:root[data-interface-mode='original'] .original-native-monitor-time-dialog,
-:root[data-interface-mode='original'] .original-native-monitor-confirmation-dialog,
-:root[data-interface-mode='original'] .original-system-check-save-report-dialog,
-:root[data-interface-mode='original'] .original-system-check-saved-dialog,
-:root[data-interface-mode='original'] .original-password-confirmation-dialog,
-:root[data-interface-mode='original'] .original-native-login-error-dialog,
-:root[data-interface-mode='original'] .original-participant-error-dialog,
-:root[data-interface-mode='original'] .original-participant-confirmation-dialog {
+:root[data-interface-mode='original'] :is(
+  .original-participant-logout-dialog,
+  .original-administration-editor-dialog,
+  .original-required-password-dialog,
+  .original-native-monitor-filter-dialog,
+  .original-native-monitor-time-dialog,
+  .original-native-monitor-confirmation-dialog,
+  .original-system-check-save-report-dialog,
+  .original-system-check-saved-dialog,
+  .original-password-confirmation-dialog,
+  .widget-window,
+  .original-native-login-error-dialog,
+  .original-participant-error-dialog,
+  .original-participant-confirmation-dialog
+) {
   color: var(--mat-sys-on-surface);
   @include mat.dialog-overrides((
     container-max-width: 720px,

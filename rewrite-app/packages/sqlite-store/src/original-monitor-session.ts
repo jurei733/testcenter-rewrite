@@ -5,8 +5,8 @@ import {assertOriginalMonitorActor,selectOriginalMonitorSessions,selectOriginalS
 type Row=Record<string,unknown>;
 const decode=(value:unknown):any=>value==null?undefined:typeof value==='string'?JSON.parse(value):value;
 const text=(value:unknown):string|undefined=>value==null?undefined:String(value);
-function person(row:Row):OriginalMonitorData['people'][number]{return {participantSessionId:String(row.participant_session_id),tenantId:String(row.tenant_id),workspaceId:String(row.workspace_id),contentReleaseId:row.content_release_id==null?null:String(row.content_release_id),groupKey:String(row.group_key),originalLoginKey:text(row.original_login_key),originalNameSuffix:text(row.original_name_suffix),originalOperationalMode:text(row.original_operational_mode) as OriginalMonitorData['people'][number]['originalOperationalMode']};}
-const personColumns='p.participant_session_id,p.tenant_id,p.workspace_id,p.content_release_id,p.group_key,p.original_login_key,p.original_name_suffix,p.original_operational_mode';
+function person(row:Row):OriginalMonitorData['people'][number]{return {participantSessionId:String(row.participant_session_id),tenantId:String(row.tenant_id),workspaceId:String(row.workspace_id),contentReleaseId:row.content_release_id==null?null:String(row.content_release_id),groupKey:String(row.group_key),originalLoginKey:text(row.original_login_key),originalNameSuffix:text(row.original_name_suffix),participantCode:text(row.participant_code),originalOperationalMode:text(row.original_operational_mode) as OriginalMonitorData['people'][number]['originalOperationalMode']};}
+const personColumns='p.participant_session_id,p.tenant_id,p.workspace_id,p.content_release_id,p.group_key,p.original_login_key,p.original_name_suffix,p.original_operational_mode,p.participant_code';
 export function readOriginalMonitorActorData(db:DatabaseSync,actor:OriginalMonitorActor):OriginalMonitorData{
  const q=(sql:string,args:string[]=[]):Row[]=>db.prepare(sql).all(...args);
  const scope=[actor.tenantId,actor.workspaceId];

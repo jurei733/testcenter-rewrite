@@ -54,6 +54,7 @@ import {
   prepareApplicationAssetDeletion,
   validateApplicationAssetReferences,
   createWorkspaceSourcePackageReferenceRevision,
+  isRetainedWorkspaceRemoval,
   hasActiveSourcePackageReplacement,
   transitionParticipantPresence,
   prepareParticipantAssignmentRunCreation,
@@ -800,6 +801,7 @@ export const createInMemoryFirstSliceRepository = (): FirstSliceRepository => {
       return true;
     },
     async deleteSourcePackageAggregate(input) {
+      const retain = isRetainedWorkspaceRemoval(input);
       guardOriginalWorkspaceWriteCollections(state, state.adminSessionsByToken, input);
       const sourcePackage = state.sourcePackages.get(input.sourcePackageId);
       if (
@@ -867,7 +869,7 @@ export const createInMemoryFirstSliceRepository = (): FirstSliceRepository => {
       for (const importJobId of importJobIds) {
         state.importJobs.delete(importJobId);
       }
-      state.sourcePackages.delete(input.sourcePackageId);
+      if (!retain) state.sourcePackages.delete(input.sourcePackageId);
       const activity = sourcePackage.fileName.startsWith('Testtakers/') ? (() => {
         const scopedEntries = [...state.participantRosterEntries.values()].filter(entry =>
           entry.tenantId === input.tenantId && entry.workspaceId === input.workspaceId);

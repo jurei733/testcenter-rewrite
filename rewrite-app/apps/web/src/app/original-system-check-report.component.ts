@@ -67,7 +67,7 @@ import { OriginalSystemCheckSaveReportComponent } from "./original-system-check-
     @media (max-width:820px) {
       .native-report mat-card-actions { flex-wrap:wrap; }
       .native-report h2 { overflow-wrap:anywhere; }
-      .native-report li { word-break:normal; overflow-wrap:anywhere; }
+      .native-report li { overflow-wrap:anywhere; }
     }
   `],
   styleUrl: "./original-login-theme.scss"

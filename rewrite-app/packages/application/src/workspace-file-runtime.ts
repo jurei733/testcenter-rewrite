@@ -2,7 +2,7 @@ import type { OriginalWorkspaceWriteAuthority } from "./original-workspace-write
 import type {ContentRelease, ContentReleaseRuntimeSnapshot, ImportJob, ImportJobDiagnostic,
   SourcePackage, Workspace, WorkspaceActivityEvent, WorkspaceFileAvailability} from '@testcenter-rewrite-app/domain';
 import type {FirstSliceRepository} from './index.js';
-import {buildWorkspaceFileCatalog, selectCurrentWorkspaceFiles, type WorkspaceCatalogInput} from './workspace-file-catalog.js';
+import {literalResourceUnits,buildWorkspaceFileCatalog, selectCurrentWorkspaceFiles, type WorkspaceCatalogInput} from './workspace-file-catalog.js';
 import {createWorkspaceFilePublicationRevision,type WorkspaceFilePublicationInput} from './workspace-file-publication.js';
 import {FirstSliceError} from './first-slice-error.js';
 import {createContentReleaseActivationRevision} from './content-release-activation.js';
@@ -58,7 +58,7 @@ export function createWorkspaceFileRuntime(deps: {
     const byId = new Map(currentSources.map(source => [source.sourcePackageId, source]));
     const projectedFiles = currentSources.map(deps.project);
     const projectedById = new Map(projectedFiles.map(source => [source.sourcePackageId,source]));
-    const catalog = buildWorkspaceFileCatalog(projectedFiles, {requireDependencies: true});
+    const catalog = buildWorkspaceFileCatalog(projectedFiles, {requireDependencies:true, literalUnits:literalResourceUnits(activityEvents)});
     const roots = catalog.items.filter(file => file.fileType === 'Booklet' || file.fileType === 'SysCheck');
     const included = new Map<string, SourcePackage>();
     const diagnostics: ImportJobDiagnostic[] = [];

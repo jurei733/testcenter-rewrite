@@ -10,7 +10,7 @@ import {Pool} from 'pg';
 import test from 'node:test';
 import {raceWithSmokeDeadline} from './smoke-deadline.mjs';
 import {workspaceZip} from './workspace-zip-fixture.mjs';
-import {createFirstSliceServices} from '@testcenter-rewrite-app/application';
+import {createFirstSliceServices,createWorkspaceSourcePackageReferenceRevision} from '@testcenter-rewrite-app/application';
 import {createInMemoryFirstSliceRepository} from '@testcenter-rewrite-app/memory-store';
 
 test('workspace file preflight and reservation both reject an intervening source edit', async t => {
@@ -68,6 +68,17 @@ test('a first-upload reservation rejects a changed workspace without orphan file
   assert.deepEqual(await base.listWorkspaceActivityEventsByWorkspace(tenant.tenantId,workspace.workspaceId),[]);
   assert.deepEqual(await base.listImportJobsByWorkspace(tenant.tenantId,workspace.workspaceId),[]);
   assert.deepEqual(await base.listContentReleasesByWorkspace(tenant.tenantId,workspace.workspaceId),[]);
+});
+
+test('the revision tracks whether a missing physical replacement was ever published',()=>{
+  const sourcePackages=[{sourcePackageId:'first',fileName:'Unit/first.xml',status:'accepted'}];
+  const replaced={eventType:'source_package_replaced',activityEventId:'replace',subjectId:'first',
+    details:{replacementMode:'workspace_file',replacementSourcePackageId:'second'}};
+  const failed={eventType:'import_job_failed',activityEventId:'fail',details:{rootSourcePackageId:'second'}};
+  const completed={eventType:'import_job_completed',activityEventId:'done',details:{rootSourcePackageId:'second'}};
+  const revision=(...activityEvents)=>createWorkspaceSourcePackageReferenceRevision({sourcePackages,activityEvents});
+  assert.notEqual(revision(replaced,failed),revision(replaced,failed,completed));
+  assert.equal(revision(replaced,failed,completed),revision(completed,replaced,failed));
 });
 
 test('historical rejected roster replacements remain in revision history without shadowing the named file', async () => {
@@ -563,6 +574,17 @@ for(const kind of kinds)test(kind+': complete protected file catalog preserves b
       await send([['not-a-zip.zip',raw],...good],400);
       assert.equal((await api(scoped+'/files')).totalCount,0);
       const beforeMalformed=await api(scoped+'/files');
+      const bareRoot = Buffer.from('<SysCheck><Metadata><Id>RAW</Id></Metadata></SysCheck>', 'utf16le');
+      const missingSignature = await send([
+        ['raw-le.xml', bareRoot],
+        ['raw.zip', workspaceZip([['raw-be.xml', Buffer.from(bareRoot).swap16()]])]
+      ], 207);
+      assert.deepEqual(missingSignature, {
+        'raw-le.xml': {error: ['Error [9] in line 1: Char 0x0 out of allowed range',
+          'Error [68] in line 1: StartTag: invalid element name']},
+        'raw.zip_Extract/raw-be.xml': {error: ['Error [4] in line 1: Document is empty']}
+      });
+      assert.deepEqual(await api(scoped+'/files'),beforeMalformed);
       const malformedWithInvalidByte=Buffer.concat([
         Buffer.from('<Unit><Metadata><Id>BROKEN'),Buffer.from([0xff]),Buffer.from('</Id></Unit>')
       ]);
@@ -599,6 +621,12 @@ for(const kind of kinds)test(kind+': complete protected file catalog preserves b
       };
       assert.deepEqual(await download('Resource','raw.bin'),raw);
       assert.deepEqual(await download('Unit','unit.xml'),unit);
+      // Resource names in native Unit references retain whitespace, even on replacement.
+      const padded=xml('Unit','UNIT','<DefinitionRef player="catalog-player@1.2.9"> raw.bin </DefinitionRef>');
+      const refused=await send([['unit.xml',padded]],207);
+      assert.deepEqual(refused['unit.xml'].error,['Resource ` raw.bin ` not found']);
+      assert.deepEqual(await download('Unit','unit.xml'),unit);
+      assert.equal((await api(scoped+'/files')).totalCount,4);
       const releases=await api(scoped+'/content-releases?limit=500');
       assert.ok(releases.items.length>0,'The accepted Booklet produces a runtime from the earlier batch members.');
       const paths=await api(scoped+'/files');
@@ -614,6 +642,107 @@ for(const kind of kinds)test(kind+': complete protected file catalog preserves b
       assert.equal(createHash('sha256').update(archive).digest('hex'),archiveInput.archiveSha256);
       const original=JSON.parse(readFileSync(join(sourceFixture,'observations.json'))).rows.find(row=>row.label===archiveInput.label);
       assert.deepEqual(await send([[archiveInput.name,archive]],201),original.value);
+
+      await t.test('SysCheck prologs preserve catalog identity and uploaded bytes in loose files and ZIPs',async()=>{
+        const check=id=>Buffer.from('<?style href="page?theme"?> <!-- note --><?data <Metadata><Id>FAKE</Id></Metadata>?>'+
+          xml('SysCheck',id,'<Config skipnetwork="true"/>','<Label>Check</Label>'));
+        const loose=check('CHECK.LOOSE'),packed=check('CHECK.PACKED');
+        await send([['loose-check.xml',loose],['checks.zip',workspaceZip([['packed-check.xml',packed]])]],201);
+        const catalog=await fetch(base+workspace+'/files',{headers:{AuthToken:reader}});
+        const checks=(await catalog.json()).SysCheck;
+        for(const [name,id,bytes] of [['loose-check.xml','CHECK.LOOSE',loose],['packed-check.xml','CHECK.PACKED',packed]]){
+          assert.equal(checks.find(row=>row.name===name)?.id,id);
+          assert.deepEqual(await download('SysCheck',name),bytes);
+        }
+      });
+
+      await t.test('native removal after Unit replacement preserves the previous Booklet source and its canonical guard',async()=>{
+        const oldPath='Resource/before.voud',currentPath='Resource/after.voud';
+        const revision=name=>xml('Unit','SWITCH','<DefinitionRef player="catalog-player@1.2.9">'+name+'</DefinitionRef>');
+        const book=xml('Booklet','SWITCH.BOOK','<Units><Unit id="SWITCH"/></Units>');
+        const remove=async(path,actor=writer)=>{
+          const response=await fetch(base+workspace+'/files',{method:'DELETE',headers:{AuthToken:actor,
+            'Content-Type':'application/json'},body:JSON.stringify({f:[path]})});
+          assert.equal(response.status,actor===reader?403:207);
+          if(actor!==reader)return response.json();
+        };
+        await send([['before.voud','first'],['after.voud','second'],['switch.xml',revision('before.voud')],['switch-book.xml',book]],201);
+        const current=async()=> (await api(scoped+'/files')).items.find(row=>row.fileName===oldPath);
+        const originalId=(await current()).sourcePackageId;
+        const history=scoped+'/source-packages/'+originalId;
+        const readiness=async()=> (await api(history+'/deletion-readiness')).deletionReadiness;
+        assert.deepEqual((await remove(oldPath)).was_used,[oldPath]);
+        // The saved Booklet refers to the first revision, not the direct predecessor.
+        await send([['switch.xml',revision('after.voud')]],201);
+        await send([['switch.xml',revision('after.voud').replace('</Metadata>','<Label>Final</Label></Metadata>')]],201);
+        await remove(oldPath,reader);
+        assert.equal((await current()).sourcePackageId,originalId);
+        const blockers=(await readiness()).blockingDependencies;
+        assert.ok(blockers.length);
+        await api(history,{confirmation:oldPath},'DELETE',409);
+        assert.deepEqual((await remove(oldPath)).deleted,[oldPath]);
+        assert.equal(await current(),undefined);
+        const removals=await api(scoped+'/activity-events?eventType=workspace_file_removed');
+        assert.equal(removals.items.length,1);
+        assert.equal(removals.items[0].activityEvent.subjectId,originalId);
+        assert.equal(removals.items[0].activityEvent.details.retainedAssemblyIds.length,1);
+        assert.deepEqual((await remove(oldPath)).did_not_exist,[oldPath]);
+        assert.deepEqual((await remove(currentPath)).was_used,[currentPath]);
+        const activeId=(await api(scoped+'/files')).items.find(row=>row.fileName===currentPath).sourcePackageId;
+        const repeat=async(expectedSourcePackageIds,status)=>{
+          const response=await fetch(base+workspace+'/files',{method:'DELETE',headers:{AuthToken:writer,
+            'Content-Type':'application/json'},body:JSON.stringify({f:[oldPath,currentPath],expectedSourcePackageIds})});
+          assert.equal(response.status,status);
+          return status===207?response.json():response.text();
+        };
+        assert.deepEqual((await repeat([null,activeId],207)).was_used,[currentPath]);
+        await repeat([null],400);
+        await repeat([null,originalId],409);
+        assert.deepEqual((await readiness()).blockingDependencies,blockers);
+        await api(history,{confirmation:oldPath},'DELETE',409);
+        await send([['before.voud','third']],201);
+        assert.notEqual((await current()).sourcePackageId,originalId);
+        await repeat([null,activeId],409);
+        await repeat([(await current()).sourcePackageId,originalId],409);
+        assert.equal((await download('Resource','before.voud')).toString(),'third');
+        const archived=await fetch(base+history+'/download',{headers:{Authorization:'Bearer '+token}});
+        assert.equal(archived.status,200);
+        assert.equal(await archived.text(),'first');
+      });
+
+      await t.test('deleting a reuploaded SysCheck never binds its earlier revision to the current Unit',async()=>{
+        const unitPath='Unit/repeated.xml',checkPath='SysCheck/repeated-check.xml';
+        const pair=[
+          ['repeated.xml',xml('Unit','REPEATED','<Definition player="catalog-player@1.2.9">same</Definition>')],
+          ['repeated-check.xml',xml('SysCheck','REPEATED.CHECK','<Config unit="REPEATED"/>')]
+        ];
+        const current=async()=>Object.fromEntries((await api(scoped+'/files')).items.map(file=>[file.fileName,file.sourcePackageId]));
+        const readiness=async id=>(await api(scoped+'/source-packages/'+id+'/deletion-readiness')).deletionReadiness;
+        const remove=async path=>{
+          const response=await fetch(base+workspace+'/files',{method:'DELETE',headers:{AuthToken:writer,
+            'Content-Type':'application/json'},body:JSON.stringify({f:[path]})});
+          assert.equal(response.status,207);
+          return response.json();
+        };
+        await send(pair,201);
+        const first=await current();
+        await send(pair,201);
+        const second=await current();
+        for(const path of [unitPath,checkPath]){
+          assert.ok(first[path]&&second[path]);
+          assert.notEqual(first[path],second[path]);
+        }
+        assert.deepEqual((await remove(unitPath)).was_used,[unitPath]);
+        assert.deepEqual((await remove(checkPath)).deleted,[checkPath]);
+        assert.equal((await current())[checkPath],undefined);
+        const historical=await readiness(first[unitPath]);
+        assert.equal(historical.canDelete,false);
+        assert.ok(historical.blockingDependencies.some(row=>row.dependencyId===first[checkPath]));
+        assert.deepEqual((await readiness(second[unitPath])).blockingDependencies,[]);
+        assert.deepEqual((await remove(unitPath)).deleted,[unitPath]);
+        assert.equal((await current())[unitPath],undefined);
+        await api(scoped+'/source-packages/'+first[unitPath],{confirmation:unitPath},'DELETE',409);
+      });
 
       await t.test('same-basename ZIP Units keep one overwrite warning on the current catalog revision',async()=>{
         const fileName='bestand.xml';

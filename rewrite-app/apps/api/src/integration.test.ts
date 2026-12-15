@@ -979,6 +979,47 @@ test("historical Unit variable IDs use XML Schema whitespace in direct and ZIP i
   }
 });
 
+test("native public version and service status follow the running server", async () => {
+  for (const enabled of [false, true]) {
+    const isolated = await createIsolatedServer({
+      FIRST_SLICE_STORE: "memory",
+      FIRST_SLICE_OPERATOR_AUTH_REQUIRED: "true",
+      FIRST_SLICE_BOOTSTRAP_DEMO: "false",
+      FIRST_SLICE_NATIVE_WEBSOCKET_ENABLED: String(enabled),
+      APP_BUILD_SHA: enabled ? "123456789abc123456789abc123456789abc1234" : ""
+    });
+    try {
+      const config = await requestJsonAt<{version: string}>(isolated.baseUrl, "/system/config");
+      assert.equal(config.status, 200);
+      assert.equal(config.body.version, enabled ? "Rewrite 123456789abc" : "Rewrite");
+      const routes: [string, Record<string, string>][] = [
+        ["/version", {version: config.body.version}],
+        ["/system/status", {broadcastingService: enabled ? "on" : "off", fileService: "off", cacheService: "off"}]
+      ];
+      for (const prefix of ["", "/api"]) {
+        for (const [path, body] of routes) {
+          const url = isolated.baseUrl + prefix + path;
+          const response = await fetch(url);
+          assert.equal(response.status, 200, prefix + path);
+          assert.equal(response.headers.get("cache-control"), "no-store");
+          assert.deepEqual(await response.json(), body);
+          const head = await fetch(url, {method: "HEAD"});
+          assert.equal(head.status, 200);
+          assert.equal(await head.text(), "");
+          const options = await fetch(url, {method: "OPTIONS"});
+          assert.equal(options.status, 200);
+          assert.equal(options.headers.get("allow"), "GET, HEAD, OPTIONS");
+          const post = await fetch(url, {method: "POST"});
+          assert.equal(post.status, 405);
+          assert.equal(post.headers.get("allow"), "GET, HEAD, OPTIONS");
+        }
+      }
+    } finally {
+      await closeServer(isolated.server);
+    }
+  }
+});
+
 test("native public system config projects bootstrap settings and safe notice HTML", async () => {
   const isolated = await createIsolatedServer({
     FIRST_SLICE_STORE: "memory",
@@ -1625,7 +1666,9 @@ test("Original 19 strict XSD intake validates imports and cannot be bypassed by 
     assert.equal(config.status, 200);
     assert.equal(config.body.runtimeConfig.xmlSchema.profile, "original-19");
     assert.equal(config.body.runtimeConfig.xmlSchema.validatedByXsd, true);
-    assert.equal(config.body.runtimeConfig.xmlSchema.supportedVersions.length, 6);
+    assert.deepEqual(config.body.runtimeConfig.xmlSchema.supportedVersions.map(item => item.root + "/" + item.version).sort(), [
+      "Booklet/18.0", "Booklet/18.1", "SysCheck/18.0", "Testtakers/17.4", "Testtakers/18.0", "Testtakers/18.1", "Testtakers/18.2", "Testtakers/18.3", "Unit/17.4", "Unit/17.6", "Unit/17.7"
+    ]);
     const compatibilityConfig = await requestJson<GetRuntimeConfigResponse>(productionApiRoutes.system.getRuntimeConfig);
     assert.equal(compatibilityConfig.body.runtimeConfig.xmlSchema.profile, "legacy-compatibility");
 
@@ -1641,6 +1684,14 @@ test("Original 19 strict XSD intake validates imports and cannot be bypassed by 
     };
     const valid = await importDocument(source);
     assert.equal(valid.body.importJob.status, "completed", JSON.stringify(valid.body.importJob.diagnostics));
+    for (const prolog of [
+      "<!-- introductory comment -->",
+      '<?xml version="1.0"?>\n<?style href="theme?mode=test"?> <!-- next -->',
+      "<?note <Metadata><Id>IGNORED</Id></Metadata>?>"
+    ]) {
+      const decorated = await importDocument(prolog + source);
+      assert.equal(decorated.body.importJob.status, "completed", JSON.stringify(decorated.body.importJob.diagnostics));
+    }
     const bypassStructure = { bookletEntries: [{ bookletKey: "bypass", displayLabel: "Bypass", unitEntries: [
       { unitKey: "unit", displayLabel: "Unit", content: "Bypass" }
     ] }] };
@@ -19845,7 +19896,7 @@ test("original Testcenter compatibility corpus imports representative booklets",
       fileName: "booklet-future-w3id-schema.xml",
       sourceDocument: validW3idBookletXml.replace(
         "/testcenter-booklet-xml/18.0",
-        "/testcenter-booklet-xml/18.1"
+        "/testcenter-booklet-xml/18.2"
       ),
       diagnosticCode: "testcenter_xml_schema_version_unsupported"
     },

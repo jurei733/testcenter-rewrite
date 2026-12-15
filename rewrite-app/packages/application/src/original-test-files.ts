@@ -1,7 +1,7 @@
 import {applyWorkspaceArchiveTimestamps} from './original-workspace-archive.js';
 import type {SourcePackage,WorkspaceFileCatalog} from '@testcenter-rewrite-app/domain';
 import type {FirstSliceRepository} from './index.js';
-import {buildWorkspaceFileCatalog,selectCurrentWorkspaceFiles,type WorkspaceCatalogInput} from './workspace-file-catalog.js';
+import {literalResourceUnits,buildWorkspaceFileCatalog,selectCurrentWorkspaceFiles,type WorkspaceCatalogInput} from './workspace-file-catalog.js';
 import {originalParticipantGroupKeysEqual} from './original-participant-group.js';
 import {FirstSliceError} from './first-slice-error.js';
 import {originalResourceMediaType} from './original-resource-media-type.js';
@@ -10,7 +10,7 @@ import {createWorkspaceFilePublicationRevision} from './workspace-file-publicati
 import {DOMParser,type Element} from '@xmldom/xmldom';
 import {normalizeWorkspacePlayerResourceId} from './workspace-file-catalog.js';
 type Scope={tenantId:string;workspaceId:string};
-export type OriginalBookletFiles={xml:string;resources:Record<string,Record<string,string[]>>};
+export type OriginalBookletFiles={xml:string;widgets?:Record<string,{path:string;label:string}>;resources:Record<string,Record<string,string[]>>};
 
 function originalReviewLabelKey(alias:string):string|bigint {
   if(!/^(?:0|-?[1-9]\d{0,18})$/.test(alias))return alias;
@@ -49,7 +49,7 @@ export function createOriginalTestFiles(deps:{repository:FirstSliceRepository;pr
   const physical=selectCurrentWorkspaceFiles(sources,events).filter(source=>source.status!=='rejected');
   const revision=createWorkspaceFilePublicationRevision({sourcePackages:sources,activityEvents:events}),key=JSON.stringify([scope.tenantId,scope.workspaceId]),known=cache.get(key);
   if(known?.revision===revision)return{physical,catalog:known.catalog};
-  const catalog=buildWorkspaceFileCatalog(applyWorkspaceArchiveTimestamps(physical.map(deps.project),events),{requireDependencies:true}),bytes=Buffer.byteLength(JSON.stringify(catalog),'utf8');
+  const catalog=buildWorkspaceFileCatalog(applyWorkspaceArchiveTimestamps(physical.map(deps.project),events),{requireDependencies:true, literalUnits:literalResourceUnits(events)}),bytes=Buffer.byteLength(JSON.stringify(catalog),'utf8');
   if(known){retainedBytes-=known.bytes;cache.delete(key);}if(bytes<=64*1024*1024){cache.set(key,{revision,catalog,bytes});retainedBytes+=bytes;
    while(cache.size>16||retainedBytes>64*1024*1024){const oldest=cache.keys().next().value!;retainedBytes-=cache.get(oldest)!.bytes;cache.delete(oldest);}}
   return{physical,catalog};
@@ -110,7 +110,15 @@ export function createOriginalTestFiles(deps:{repository:FirstSliceRepository;pr
       const paths=groups.get(dependency.relationship)??[];if(!paths.includes(file.fileName))paths.push(file.fileName);groups.set(dependency.relationship,paths);}
     if(groups.size)resources.set(unit.metadata.identifier,groups);
    }
-   return{xml,resources:Object.fromEntries([...resources].map(([id,groups])=>[id,Object.fromEntries(groups)]))};
+   const widgets = new Map<string,{path:string;label:string}>();
+   const widgetFiles = catalog.items.filter(file => file.fileType === 'Resource' && file.metadata.widgetModel &&
+     !file.validationDiagnostics?.some(diagnostic => diagnostic.severity === 'error'));
+   widgetFiles.sort((a,b) => (b.metadata.moduleVersion ?? '').localeCompare(a.metadata.moduleVersion ?? '', 'en', {numeric:true}));
+   for (const file of widgetFiles) {
+     const model = file.metadata.widgetModel!;
+     if (!widgets.has(model)) widgets.set(model,{path:file.fileName,label:file.metadata.label});
+   }
+   return{xml,...(widgets.size ? {widgets:Object.fromEntries(widgets)} : {}),resources:Object.fromEntries([...resources].map(([id,groups])=>[id,Object.fromEntries(groups)]))};
   },
   async resource(scope:Scope,path:string):Promise<{bytes:Uint8Array;contentType:string}>{
    // A group capability never permits Unit/Testtakers files or parent traversal.

@@ -24,13 +24,21 @@ import {AlertComponent} from '../shared/components/alert/alert.component';
  template:`<div class="intro"><img class="companion-image" [src]="assets.getAssetSrc('starterCompanion')" alt="companion-image"/><div class="flex-column"><p class="intro-heading">Schön, dass du da bist!</p><p>Komm, wir legen los. Wähle einen Teil aus.</p></div></div>
  @if(problem()){<p role="alert">{{problem()}}</p>}
  <div class="cards">
- @if(claims?.studyMonitor;as studies){<h3>Gesamte Studie überwachen</h3>@for(study of studies;track study.id){<tc-test-card [name]="study.label" buttonLabel="Studien-Monitor Starten" (select)="studyMonitor(study.id)" />}}
- <ng-template #testCardList>@for(booklet of booklets;track booklet.id;let i=$index){<tc-test-card [name]="booklet.name" [index]="i" [mode]="booklet.mode" [disabled]="!!starter.pendingBooklet()" [attr.data-cy]="'booklet-'+booklet.id" (select)="start(booklet.id)" />}</ng-template>
- @if(claims?.testGroupMonitor;as groups){<h3>Testgruppen-Überwachung</h3>@for(group of groups;track $index;let i=$index){<tc-test-card [name]="group.label" [subLabel]="groupLabel(group)" buttonLabel="Gruppen-Monitor Starten" [disabled]="groupDisabled(group)" [attr.data-cy]="'gm-card-'+i" (select)="monitor(group)" />}
- @if(claims?.test&&visibility!=='hidden'){<mat-accordion><mat-expansion-panel [expanded]="visibility!=='collapsed'"><mat-expansion-panel-header><mat-panel-title>{{'Testhefte anzeigen'|customtext:'gm_show_test'|async}}</mat-panel-title></mat-expansion-panel-header><ng-container [ngTemplateOutlet]="testCardList" /></mat-expansion-panel></mat-accordion>}}
- @if(claims?.attachmentManager;as groups){<h4>Aufgaben-Anhänge Verwalten</h4>@for(group of groups;track group.id){<button mat-raised-button class="starter" (click)="attachmentManager(group.id)"><div class="starter-title">{{group.label}}</div><div>Anhänge Verwalten</div></button>}}
+ @if (showSearch) {
+   @let label = 'Einträge suchen' | customtext:'login_starterSearchPlaceholder' | async;
+   <input #searchInput class="starter-search" type="search" [attr.aria-label]="label" [placeholder]="label || ''"
+     (input)="searchQuery = searchInput.value">
+ }
+ @if (showSearch && query && !hasVisibleEntries) {
+   <p role="status">{{ 'Keine passenden Einträge gefunden.' | customtext:'login_starterSearchNoResults' | async }}</p>
+ }
+ @if(claims?.studyMonitor && (visibleStudies.length || !query)){<h3>Gesamte Studie überwachen</h3>@for(study of visibleStudies;track study.id){<tc-test-card [name]="study.label" buttonLabel="Studien-Monitor Starten" (select)="studyMonitor(study.id)" />}}
+ <ng-template #testCardList>@for(booklet of visibleBooklets;track booklet.id;let i=$index){<tc-test-card [name]="booklet.name" [index]="i" [mode]="booklet.mode" [disabled]="!!starter.pendingBooklet()" [attr.data-cy]="'booklet-'+booklet.id" (select)="start(booklet.id)" />}</ng-template>
+ @if(claims?.testGroupMonitor;as groups){@if(visibleGroups.length || !groups.length){<h3>Testgruppen-Überwachung</h3>}@for(group of visibleGroups;track $index;let i=$index){<tc-test-card [name]="group.label" [subLabel]="groupLabel(group)" buttonLabel="Gruppen-Monitor Starten" [disabled]="groupDisabled(group)" [attr.data-cy]="'gm-card-'+i" (select)="monitor(group)" />}
+ @if(claims?.test&&visibility!=='hidden' && (visibleBooklets.length || !query)){<mat-accordion><mat-expansion-panel [expanded]="!!query || visibility!=='collapsed'"><mat-expansion-panel-header><mat-panel-title>{{'Testhefte anzeigen'|customtext:'gm_show_test'|async}}</mat-panel-title></mat-expansion-panel-header><ng-container [ngTemplateOutlet]="testCardList" /></mat-expansion-panel></mat-accordion>}}
+ @if(visibleAttachments.length){<h4>Aufgaben-Anhänge Verwalten</h4>@for(group of visibleAttachments;track group.id){<button mat-raised-button class="starter" (click)="attachmentManager(group.id)"><div class="starter-title">{{group.label}}</div><div>Anhänge Verwalten</div></button>}}
  @if(claims?.test&&!claims?.testGroupMonitor){<ng-container [ngTemplateOutlet]="testCardList" />}
- @if(claims?.sysCheck;as checks){<h4>Systemcheck</h4>@for(check of checks;track check.workspaceId+':'+check.id){<button mat-raised-button class="starter" [attr.data-cy]="'syscheck-'+check.id" (click)="systemCheck(check.workspaceId,check.id)"><div>{{check.label}}</div><div>{{check.description}}</div></button>}}
+ @if(claims?.sysCheck && (visibleChecks.length || !query)){<h4>Systemcheck</h4>@for(check of visibleChecks;track check.workspaceId+':'+check.id){<button mat-raised-button class="starter" [attr.data-cy]="'syscheck-'+check.id" (click)="systemCheck(check.workspaceId,check.id)"><div>{{check.label}}</div><div>{{check.description}}</div></button>}}
  </div>
  @if((claims?.test&&!booklets.length)||!claims||!ObjectKeys(claims).length){<tc-alert level="info" role="status" customtext="login_noBookletsAvailable" text="Für diese Anmeldung wurde kein Test gefunden." />}
  <div #bottomSentinel class="sentinel"></div>@if(showScrollButton()){<button class="scroll-button" (click)="scrollDown()">Unten geht es weiter<mat-icon svgIcon="arrow_cool_down" /></button>}<div class="button-box">@if(claims?.review){<button matButton="tonal" data-cy="review-download" (click)="downloadReview()">Reviews downloaden</button>}</div><app-original-toast-container />`})
@@ -74,6 +82,22 @@ export class NativeStarterComponent implements AfterViewInit {
  }
  get current(){return !this.owner.signal.aborted&&!this.scope.aborted&&this.scope===this.session.accessSignal;}
  get booklets(){return this.claims?.test?.map(claim=>({id:claim.id,name:claim.label,mode:(claim.flags.locked?'locked':claim.flags.running?'continue':this.claims?.testGroupMonitor?'view':'start') as 'locked'|'continue'|'view'|'start'}))??[];}
+ searchQuery = '';
+ get query(){return this.searchQuery.trim().toLowerCase();}
+ private matches(...values:(string|undefined)[]){return values.some(value=>value?.toLowerCase().includes(this.query));}
+ get visibleStudies(){return (this.claims?.studyMonitor ?? []).filter(entry=>this.matches(entry.label));}
+ get visibleAttachments(){return (this.claims?.attachmentManager ?? []).filter(entry=>this.matches(entry.label));}
+ get visibleGroups(){return (this.claims?.testGroupMonitor ?? []).filter(entry=>this.matches(entry.label,this.groupLabel(entry)));}
+ get visibleChecks(){return (this.claims?.sysCheck ?? []).filter(entry=>this.matches(entry.label,entry.description));}
+ get visibleBooklets(){return this.booklets.filter(entry=>this.matches(entry.name));}
+ get hasVisibleEntries(){return this.visibleStudies.length || this.visibleAttachments.length || this.visibleGroups.length ||
+   this.visibleChecks.length || ((!this.claims?.testGroupMonitor || this.visibility!=='hidden') && this.visibleBooklets.length);}
+ get showSearch(){
+   const mode=this.session.access()?.loginMode;
+   return mode && mode!=='run-hot-return' && mode!=='run-hot-restart' &&
+     (this.claims?.studyMonitor?.length || this.claims?.attachmentManager?.length || this.claims?.testGroupMonitor?.length ||
+      this.claims?.sysCheck?.length || ((!this.claims?.testGroupMonitor || this.visibility!=='hidden') && this.booklets.length));
+ }
  get visibility(){const settings=this.session.access()?.viewSettings;if(settings&&!Array.isArray(settings)&&'monitorBookletVisibility'in settings){const v=settings.monitorBookletVisibility;if(v==='collapsed'||v==='hidden')return v;}return 'visible';}
  groupLabel(group:OriginalTestGroupMonitorAccess){return Array.isArray(group.flags)?'':group.flags.subLabel;}
  groupDisabled(group:OriginalTestGroupMonitorAccess){return !Array.isArray(group.flags)&&!!(group.flags.scheduled||group.flags.expired);}

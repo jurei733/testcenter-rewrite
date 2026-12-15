@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
 import {DatabaseSync} from 'node:sqlite';
-import {Pool} from 'pg';
+import {Client, Pool} from 'pg';
 import {createSqliteFirstSliceStorage, migrateSqliteFirstSliceStorage} from '@testcenter-rewrite-app/sqlite-store';
 import {createPostgresFirstSliceStorage, migratePostgresFirstSliceStorage} from '@testcenter-rewrite-app/postgres-store';
 
@@ -45,7 +45,8 @@ for (const kind of kinds) test(`${kind}: release-independent native person migra
     const before = {canonical: await repository.getParticipantSessionById('canonical'), native: await repository.getParticipantSessionById('native'),
       run: await repository.getTestRunById('old-test'), active: await repository.getParticipantAccessCredential('native'), revoked: await repository.getParticipantAccessCredential('canonical')};
     await close();
-    control = kind === 'sqlite' ? new DatabaseSync(file) : new Pool({connectionString: url.toString()});
+    control = kind === 'sqlite' ? new DatabaseSync(file) : new Client({connectionString: url.toString()});
+    if (kind === 'postgres') await control.connect();
     await exec(`CREATE INDEX owned_person_index ON participant_sessions(login_key);
       CREATE TABLE owned_person_audit (person_id TEXT);
       CREATE VIEW owned_person_view AS SELECT participant_session_id,content_release_id FROM participant_sessions;`);

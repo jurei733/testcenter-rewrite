@@ -39,21 +39,6 @@
       <button mat-raised-button [disabled]="controller.busy"
         (click)="controller.refresh()">Erneut laden</button>
     }
-    @if (workspaceNumber && controller.overview) {
-      <div class="file-type-filter">
-        <label for="workspace-file-type">Dateityp</label>
-        <select #typeFilter id="workspace-file-type" [disabled]="controller.busy"
-                (change)="controller.setFileTypeFilter(typeFilter.value)">
-          <option value="" [selected]="!controller.fileTypeFilter">Alle Dateitypen</option>
-          @for (type of fileTypes; track type) {
-            <option [value]="type" [selected]="controller.fileTypeFilter === type">{{labels[type]}}</option>
-          }
-        </select>
-        @if (controller.fileTypeFilter; as type) {
-          <span role="status">{{controller.rows(type).length}} von {{controller.files.length}} Dateien</span>
-        }
-      </div>
-    }
     <mat-accordion class="example-headers-align" [multi]="true">
       @for (type of fileTypes; track type) {
         @if ((!controller.fileTypeFilter || controller.fileTypeFilter === type) && controller.rows(type).length) {
@@ -75,7 +60,7 @@
                     (change)="controller.checkAll(type,$event.checked)" />
                 </mat-header-cell>
                 <mat-cell *matCellDef="let file" class="checkboxcell">
-                  <mat-checkbox [attr.data-cy]="'files-checkbox-'+file.metadata.identifier"
+                  <mat-checkbox [attr.data-cy]="'files-checkbox-'+file.metadata.identifier" [aria-label]="file.displayName"
                     [checked]="file.isChecked" [disabled]="controller.loadingFiles"
                     (change)="controller.check(file,$event.checked)" />
                 </mat-cell>
@@ -92,12 +77,12 @@
                   @let status = error ? 'error' : (warning || noDependants ? 'warning' : '');
                   <div class="file-report">
                     <button mat-button [attr.data-cy]="file.name"
-                      (click)="download(file)">{{file.name}}</button>
+                      (click)="download(file)">{{file.displayName}}</button>
                     <span class="vertical-align-middle">
                       @if (status) {
                         @if (workspaceNumber && (error || warning || unused)) {
                           <button type="button" class="file-report-status" data-cy="native-file-diagnostics"
-                            [attr.aria-label]="'Dateihinweise zu '+file.name" aria-haspopup="dialog"
+                            [attr.aria-label]="'Dateihinweise zu '+file.displayName" aria-haspopup="dialog"
                             (click)="showFileDiagnostics(file,unused)">
                             <mat-icon originalWorkspaceFileIcon [class]="'report-'+status" [name]="status" />
                           </button>
@@ -125,7 +110,7 @@
                     <div class="dependency-choice-actions">
                       @for (choice of choices; track choice.revision) {
                         <button mat-button data-cy="native-file-dependency-choice"
-                          [attr.aria-label]="'Dateizuordnung klären für '+file.name+' ('+choice.dependencyReference+')'"
+                          [attr.aria-label]="'Dateizuordnung klären für '+file.displayName+' ('+choice.dependencyReference+')'"
                           (click)="chooseDependency(file,choice,$event)">Dateizuordnung klären</button>
                       }
                     </div>
@@ -157,12 +142,27 @@
         }
       }
     </mat-accordion>
+    @if (workspaceNumber && controller.overview && (controller.files.length || controller.fileTypeFilter)) {
+      <div class="file-type-filter" [class.active]="controller.fileTypeFilter">
+        <label for="workspace-file-type">Dateityp</label>
+        <select #typeFilter id="workspace-file-type" [disabled]="controller.busy"
+                (change)="controller.setFileTypeFilter(typeFilter.value)">
+          <option value="" [selected]="!controller.fileTypeFilter">Alle Dateitypen</option>
+          @for (type of fileTypes; track type) {
+            <option [value]="type" [selected]="controller.fileTypeFilter === type">{{labels[type]}}</option>
+          }
+        </select>
+        @if (controller.fileTypeFilter; as type) {
+          <span role="status">{{controller.rows(type).length}} von {{controller.files.length}} Dateien</span>
+        }
+      </div>
+    }
   </div>
   <div class="sidebar">
     <div class="buttons">
       <button mat-raised-button data-cy="delete-files"
         matTooltip="Markierte Dateien löschen" matTooltipPosition="above"
-        [disabled]="!controller.canWrite || controller.busy || !controller.selected.length"
+        [disabled]="!controller.canWrite || controller.busy || !controller.hasDeletionSelection"
         (click)="deleteFiles()">
         @if (!controller.loadingFiles) { <mat-icon originalWorkspaceFileIcon name="delete" /> }
         @else { <mat-spinner [diameter]="15" /> }
@@ -305,7 +305,7 @@
 <ng-template #fileDiagnosticsDialog let-details>
   <h2 mat-dialog-title>Dateihinweise</h2>
   <mat-dialog-content class="file-report-dialog-content" tabindex="0">
-    <p><strong>{{details.file.name}}</strong></p>
+    <p><strong>{{details.file.displayName}}</strong></p>
     <ng-container *ngTemplateOutlet="fileNotices; context: {$implicit:details.file, unused:details.unused}" />
   </mat-dialog-content>
   <mat-dialog-actions align="end">

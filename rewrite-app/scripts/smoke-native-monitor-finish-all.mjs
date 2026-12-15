@@ -231,8 +231,7 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-monitor-finish-all', 
       if (await select.getAttribute('aria-checked') === 'true') await select.click();
       const checked = async () => ids(await monitor.locator('tc-test-session').evaluateAll(rows => rows
         .filter(row => row.querySelector('input[type=checkbox]:checked')).map(row => row.getAttribute('data-test-id'))));
-      const search = monitor.getByPlaceholder('Teilnehmer suchen');
-      await monitor.locator('[data-cy=GM_search_button]').click();
+      const search = monitor.getByRole('searchbox', {name: 'Teilnehmende suchen', exact: true});
       await search.fill(owned.people[0]);
       await row(hidden.id).waitFor({state: 'detached'});
       await row(visible.id).getByRole('checkbox').check();
@@ -375,7 +374,8 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-monitor-finish-all', 
       await monitor.locator('[data-cy=gm-card-0]').getByRole('button', {name: 'Gruppen-Monitor Starten', exact: true}).click();
       for (const id of ownIds) await row(id).waitFor();
       assert.equal(await row(outside.id).count(), 0);
-      assert.equal(await search.count(), 0);
+      await search.waitFor({state: 'visible'});
+      assert.equal(await search.inputValue(), '');
       for (const actor of active) {
         const card = actor.tab.locator('[data-cy="booklet-' + owned.booklet + '"]').getByRole('button');
         await card.getByText('Fertig', {exact: true}).waitFor();

@@ -16,6 +16,7 @@ export function collectOriginalMonitorProfiles(root: Element, login: Element): O
     if (matches.length !== 1) throw new FirstSliceError(400, 'original_monitor_profile_invalid', 'The native monitor profile reference is ambiguous or missing.');
     const node = matches[0]!;
     return {id, label: attribute(node, 'label'), settings: {
+      ...(node.hasAttribute('hiddenControls') ? {hiddenControls: attribute(node, 'hiddenControls')} : {}),
       blockColumn: attribute(node, 'blockColumn'), unitColumn: attribute(node, 'unitColumn'), view: attribute(node, 'view'),
       groupColumn: attribute(node, 'groupColumn'), bookletColumn: attribute(node, 'bookletColumn'),
       bookletStatesColumns: attribute(node, 'bookletStatesColumns'), autoselectNextBlock: attribute(node, 'autoselectNextBlock') === 'no' ? 'no' : 'yes'
@@ -30,6 +31,7 @@ export function copyOriginalMonitorProfiles(profiles: OriginalMonitorProfile[]):
     throw new TypeError('Invalid private native monitor profiles.');
   }
   return profiles.map(profile => ({id: profile.id, label: profile.label, settings: {
+    ...(profile.settings.hiddenControls === undefined ? {} : {hiddenControls: profile.settings.hiddenControls}),
     blockColumn: profile.settings.blockColumn, unitColumn: profile.settings.unitColumn, view: profile.settings.view,
     groupColumn: profile.settings.groupColumn, bookletColumn: profile.settings.bookletColumn,
     bookletStatesColumns: profile.settings.bookletStatesColumns, autoselectNextBlock: profile.settings.autoselectNextBlock

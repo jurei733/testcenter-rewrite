@@ -21,7 +21,7 @@
       @for (target of targets.all; track target) {
         @if (advancedMode || !isAdvancedTestSessionFilterTarget(target) || target == filter.target) {
           <mat-option [value]="target" data-cy="column-selection">
-            {{(customtext((''),('gm_col_' + target))) || (customtext((target),('gm_filter_target_' + target))) }}
+            {{ targetLabel(target) }}
           </mat-option>
         }
       }

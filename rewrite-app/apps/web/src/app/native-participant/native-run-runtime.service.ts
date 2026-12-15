@@ -15,6 +15,7 @@ import {TestControllerDeactivateGuard} from './test-controller/routing/test-cont
 import {MAT_FORM_FIELD_DEFAULT_OPTIONS} from '@angular/material/form-field';
 import {TestControllerComponent} from './test-controller/components/test-controller/test-controller.component';
 import {TestControllerService} from './test-controller/services/test-controller.service';
+import {WidgetDeliveryService} from './test-controller/services/widget-delivery.service';
 import {TestLoaderService} from './test-controller/services/test-loader.service';
 import {BackendService} from './test-controller/services/backend.service';
 import {CommandService} from './test-controller/services/command.service';
@@ -76,7 +77,7 @@ export class NativeRunRuntime {
     }}},
     {provide:MAT_FORM_FIELD_DEFAULT_OPTIONS,useValue:{subscriptSizing:'dynamic'}},UnitActivateGuard,UnitDeactivateGuard,TestControllerErrorPausedActivateGuard,TestControllerDeactivateGuard,
     NativeHttpClient,NativeSharedBackendService,MainDataService,CustomtextService,MessageService,ToastService,HeaderService,ThemeService,AssetService,UserAgentService,
-    NativeOwnedDialog,NativeOwnedSnackBar,TestControllerService,TestLoaderService,BackendService,CommandService,PageService,VeronaAPIService
+    NativeOwnedDialog,NativeOwnedSnackBar,WidgetDeliveryService,TestControllerService,TestLoaderService,BackendService,CommandService,PageService,VeronaAPIService
    ],this.root,'native-run-'+testId);
    ctx.injector=env;http=ctx.injector.get(NativeHttpClient);
    actorScope.addEventListener('abort',retire,{once:true});

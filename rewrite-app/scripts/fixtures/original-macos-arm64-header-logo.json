@@ -1,0 +1,66 @@
+{
+  "version": 1,
+  "platform": "darwin",
+  "architecture": "arm64",
+  "nodeMajor": 22,
+  "browserPackage": "1.59.1",
+  "browserVersion": "147.0.7727.15",
+  "browserMode": "headless",
+  "source": {
+    "repository": "iqb-berlin/testcenter",
+    "commit": "eedae41840cbe90e5547c0211da818bdf620f5aa",
+    "frontendLockSha256": "69322fcf80bc8f6431e4725225458c74b4a6e6e6215e2c6b5d64e55b1b43ca29"
+  },
+  "provenance": {
+    "capturedSourceSha256": "4c061cc30023264ecd9c6d405d02ffc46313c8b565830c15d46bacfa5ac0f3d4",
+    "script": "reference-original-participant-login-focus.mjs",
+    "mode": "participant header, capture only"
+  },
+  "visualOverrides": {
+    "measurements": {
+      "Primar-desktop": {
+        "x": 1152.84375,
+        "width": 94.859375
+      },
+      "Primar-mobile": {
+        "width": 94.859375
+      },
+      "Primar-toolbar-small": {
+        "width": 94.859375
+      },
+      "Primar-toolbar-large": {
+        "x": 472.84375,
+        "width": 94.859375
+      },
+      "Sekundar-desktop": {
+        "x": 1152.84375,
+        "width": 94.859375
+      },
+      "Sekundar-mobile": {
+        "width": 94.859375
+      },
+      "Sekundar-toolbar-small": {
+        "width": 94.859375
+      },
+      "Sekundar-toolbar-large": {
+        "x": 472.84375,
+        "width": 94.859375
+      },
+      "Erwachsene-desktop": {
+        "x": 1152.84375,
+        "width": 94.859375
+      },
+      "Erwachsene-mobile": {
+        "width": 94.859375
+      },
+      "Erwachsene-toolbar-small": {
+        "width": 94.859375
+      },
+      "Erwachsene-toolbar-large": {
+        "x": 472.84375,
+        "width": 94.859375
+      }
+    }
+  },
+  "referenceMeasurementsSha256": "71785bff464610d5649e19b8bbf610711edbb73ce3d8939360a02ff219c9c962"
+}

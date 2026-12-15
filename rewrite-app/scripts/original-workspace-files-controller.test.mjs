@@ -312,6 +312,47 @@ test('native deletion uses the same numeric workspace and mutation protection as
  assert.deepEqual(f.controller.deletionReport,reports);
  assert.equal(f.controller.notice.message,'1 Dateien erfolgreich gelöscht.');
 });
+test('native partial deletion can be confirmed again for the exact prior revisions only',async()=>{
+ const native={...scope(),nativeRole:'RW',workspaceNumber:'17'};
+ const a=file('UNIT','Unit/owned.xml'),b=file('FREE','Resource/free.bin','Resource');
+ const paths=[a.fileName,b.fileName];
+ let rows=[a,b],deletes=0;
+ const f=fixture(call=>{
+  if(call.method!=='DELETE')return normal(call,rows);
+  rows=[a];deletes++;
+  return {deleted:deletes===1?[b.fileName]:[],did_not_exist:deletes===1?[]:[b.fileName],not_allowed:[],was_used:[a.fileName],incorrect_path:[],error:[]};
+ },native);
+ await f.controller.connect();
+ f.controller.checkAll('Unit',true);f.controller.checkAll('Resource',true);
+ assert.equal(await f.controller.captureDeletion().confirm(),true);
+ assert.equal(f.controller.selected.length,0);
+ const again=f.controller.captureDeletion();
+ assert.equal(again?.count,2);
+ assert.equal(await again.confirm(),true);
+ assert.equal(await again.confirm(),false);
+ const request=f.calls.filter(call=>call.method==='DELETE')[1].body;
+ assert.deepEqual(request.f.slice().sort(),paths.slice().sort());
+ assert.deepEqual(request.expectedSourcePackageIds,request.f.map(path=>path===a.fileName?'UNIT':null));
+ const stale=f.controller.captureDeletion();
+ f.controller.setFileTypeFilter('Unit');
+ assert.equal(await stale.confirm(),false);
+ assert.equal(f.controller.captureDeletion(),null);
+ f.controller.checkAll('Unit',true);
+ assert.equal(await f.controller.captureDeletion().confirm(),true);
+ assert.deepEqual(f.calls.filter(call=>call.method==='DELETE').at(-1).body,{f:[a.fileName]});
+ const prior=f.controller.captureDeletion();
+ f.controller.checkAll('Unit',true);
+ assert.equal(await prior.confirm(),false);
+ f.controller.checkAll('Unit',false);
+ assert.equal(f.controller.captureDeletion(),null);
+ f.controller.checkAll('Unit',true);
+ await f.controller.captureDeletion().confirm();
+ const old=f.controller.captureDeletion();
+ await f.controller.refresh();
+ assert.equal(await old.confirm(),false);
+ assert.equal(f.controller.captureDeletion(),null);
+ assert.equal(deletes,4);
+});
 test('a same-name rejected revision is downloaded and deleted by its exact source ID',async()=>{
  const native={...scope(),nativeRole:'RW',workspaceNumber:'17'};
  const name='Booklet/shared.xml';
@@ -368,6 +409,30 @@ test('numeric Files resolves current physical bytes by native type and escaped n
  f.setScope({...native,token:'new-token'});
  assert.equal(download.current(),false);
  assert.equal(packageDownload.current(),false);
+});
+
+test('only distinct recorded paths of same-type basename collisions are shown, without changing downloads', async () => {
+ const rows=[
+  file('selected','selected-origin/definition.voud','Resource'),
+  {...file('alternative','other-origin/definition.voud','Resource'),status:'rejected'},
+  file('book','Booklet/shared.xml','Booklet'),file('unit','Unit/shared.xml','Unit'),
+  file('draft','Unit/shared.xml','Unit')
+ ];
+ const native={...scope(),nativeRole:'RW',workspaceNumber:'17'};
+ const f=fixture(call=>normal(call,rows),native);
+ await f.controller.connect();
+ const lookup=id=>f.controller.files.find(row=>row.sourcePackageId===id);
+ for(const id of ['selected','alternative']){
+  const row=lookup(id),download=f.controller.captureDownload(row);
+  assert.equal(row.displayName,rows.find(r=>r.sourcePackageId===id).fileName);
+  assert.equal(row.name,'definition.voud');
+  assert.equal(download.name,row.name);
+  assert.equal(download.path,'/api/v1/tenants/a/workspaces/a/files/'+id+'/download');
+ }
+ for(const id of ['book','unit','draft'])assert.equal(lookup(id).displayName,'shared.xml');
+ rows.splice(1,1);
+ await f.controller.refresh();
+ assert.equal(lookup('selected').displayName,'definition.voud');
 });
 
 test('numeric Files preserves distinct historical IDs for ambiguous filenames within a type', async () => {

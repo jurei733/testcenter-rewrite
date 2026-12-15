@@ -26,9 +26,9 @@ export function projectOriginalSessionTest(run: Pick<TestRun, 'testRunId' | 'par
   return result;
 }
 export type OriginalSessionPort = {
-  login(input: {name: string; password: string}): Promise<OriginalAccessSet>;
-  person(input: {loginToken: string; code: string}): Promise<OriginalAccessSet>;
-  read(input: {token: string}): Promise<OriginalAccessSet>;
+  login(input: {name: string; password: string; includeLoginMode?: boolean}): Promise<OriginalAccessSet>;
+  person(input: {loginToken: string; code: string; includeLoginMode?: boolean}): Promise<OriginalAccessSet>;
+  read(input: {token: string; includeLoginMode?: boolean}): Promise<OriginalAccessSet>;
   logout(input: {token: string}): Promise<void>;
   requireLogin(input: {token: string}): Promise<void>;
 };
@@ -49,8 +49,9 @@ export function createOriginalSessionPort(input: {
   bookletLabels: (scope: {tenantId: string; workspaceId: string}) => Promise<Map<string, string>>;
 }): OriginalSessionPort {
   const accessSet = (state: OriginalAuthenticationState, login: Extract<OriginalAuthenticationState, {kind: 'login'}>['login'],
-    groupLabel: string, suffix = ''): OriginalAccessSet => ({
+    groupLabel: string, suffix = '', includeLoginMode = false): OriginalAccessSet => ({
     token: state.token, displayName: `${groupLabel}/${login.loginKey}${suffix ? '/' + suffix : ''}`,
+    ...(includeLoginMode ? {loginMode: login.originalOperationalMode ?? login.executionMode ?? 'run-hot-return'} : {}),
     loginName: login.loginKey, groupLabel, id: null, pwSetByAdmin: null, customTexts: structuredClone(login.customTexts ?? {}),
     flags: state.kind === 'login' && state.codeRequired ? ['codeRequired'] : [], claims: {}, groupToken: state.groupToken,
     viewSettings: Object.keys(login.viewSettings ?? {}).length ? structuredClone(login.viewSettings!) : [], access: {}
@@ -61,7 +62,7 @@ export function createOriginalSessionPort(input: {
       result.access.testGroupMonitor = groups.map(group => group.id);
     }
   };
-  const format = async (state: OriginalAuthenticationState, immediate: boolean): Promise<OriginalAccessSet> => {
+  const format = async (state: OriginalAuthenticationState, immediate: boolean, includeLoginMode = false): Promise<OriginalAccessSet> => {
     const person = state.kind === 'person' ? state.participantSession : null;
     const operational=person?await input.operational(person,person.originalLoginKey!):null;
     const entry = operational ?? (person ? (await input.repository.listParticipantRosterEntriesByWorkspace(person.tenantId, person.workspaceId))
@@ -86,7 +87,7 @@ export function createOriginalSessionPort(input: {
       suffix = !immediate || originalPersonAlwaysNew({...person,executionMode:login.executionMode,originalOperationalMode:'originalOperationalMode' in login?login.originalOperationalMode:undefined})
         ? person.originalNameSuffix : state.kind === 'person' && state.requestedCode && state.requestedCode !== '0' ? state.requestedCode : '';
     }
-    const result = accessSet(state, login, groupLabel, suffix);
+    const result = accessSet(state, login, groupLabel, suffix, includeLoginMode);
     if (state.kind === 'login') return result;
     if (isOriginalOperationalLogin(entry!) && entry!.originalOperationalMode === 'sys-check-login') {
       const checks = await input.systemChecks(entry!);
@@ -136,16 +137,16 @@ export function createOriginalSessionPort(input: {
       // AccessSet. Credential checks, person-code entry and GET stay independent.
       if (state.kind === 'person') {
         const completedStudyLogin = await input.registerDependants(state.participantSession, (entry, groups) => {
-          const result = accessSet(state, entry, entry.groupLabel ?? '');
+          const result = accessSet(state, entry, entry.groupLabel ?? '', '', request.includeLoginMode);
           addMonitorGroups(result, groups);
           return result;
         });
         if (completedStudyLogin) return completedStudyLogin;
       }
-      return format(state, true);
+      return format(state, true, request.includeLoginMode);
     },
-    person: async request => format(await input.auth.person(request), true),
-    read: async request => format(await input.auth.read(request), false),
+    person: async request => format(await input.auth.person(request), true, request.includeLoginMode),
+    read: async request => format(await input.auth.read(request), false, request.includeLoginMode),
     logout: request => input.auth.logout(request),
     async requireLogin(request) {
       if ((await input.auth.read(request)).kind !== 'login') throw new FirstSliceError(403, 'original_session_wrong_type', 'A Login token is required.');

@@ -2,6 +2,8 @@ import {Component,Injector,effect,inject,signal,untracked} from '@angular/core';
 import {Router,RouterOutlet,NavigationEnd,NavigationStart} from '@angular/router';
 import {takeUntilDestroyed} from '@angular/core/rxjs-interop';
 import {ApplicationSettingsService} from './application-settings.service';
+import {NativeMonitorHttpError} from './native-monitor/native-http-error';
+import type {ApiErrorLike} from './rewrite-app-api.service';
 import {BugReportDialogComponent} from './bug-report-dialog.component';
 import {BugReportService} from './bug-report.service';
 import {InterfaceModeService} from './interface-mode.service';
@@ -30,6 +32,25 @@ export class BootstrapRootComponent {
  private presentedInstallationProblem:unknown;
  private closeInstallationError:(()=>void)|undefined;
  private loadingNativeSettings=false;
+ private readonly settingsProblem=signal<NativeMonitorHttpError|null>(null);
+ private startupProblem():unknown {
+  return this.installation.problem() ?? this.settingsProblem();
+ }
+ private async loadPublicSettings():Promise<void>{
+  if(this.loadingNativeSettings||this.settings.loaded())return;
+  this.loadingNativeSettings=true;
+  try {
+   await this.settings.load();
+   this.settingsProblem.set(null);
+  } catch(error) {
+   const failure=error as ApiErrorLike|null;
+   if(failure?.statusCode&&failure.response?.url){
+    this.settingsProblem.set(new NativeMonitorHttpError(failure.statusCode, failure.message, {
+     ...failure.response, url:failure.response.url
+    }));
+   }
+  } finally { this.loadingNativeSettings=false; }
+ }
  private readonly updateOnline=()=>{
   const online=navigator.onLine;
   if(online&&!this.online()&&this.participantEntryView()){
@@ -40,18 +61,15 @@ export class BootstrapRootComponent {
   this.online.set(online);
  };
  private readonly dismissInstallationError=()=>{
-  this.dismissedInstallationProblem=this.installation.problem();this.errorRevision++;
+  this.dismissedInstallationProblem=this.startupProblem();this.errorRevision++;
  };
  constructor(){
   // Apply the shared Original styles before any routed component finishes loading.
   inject(InterfaceModeService);
   // Source loads public settings independently from its lazy routed modules.
-  if(!this.settings.loaded()){
-   this.loadingNativeSettings=true;
-   void this.settings.load().catch(()=>undefined).finally(()=>this.loadingNativeSettings=false);
-  }
+  void this.loadPublicSettings();
   effect(()=>{
-   const problem=this.installation.problem(),presenter=this.errors.presenter();
+   const problem=this.startupProblem(),presenter=this.errors.presenter();
    if(problem instanceof TypeError&&this.participantEntryView()&&!this.online()){
     if(problem===this.presentedInstallationProblem){
      this.closeInstallationError?.();
@@ -70,10 +88,7 @@ export class BootstrapRootComponent {
     .some(path=>url===path||url.startsWith(path+'/'));
    this.nativeTestView.set(this.isNativeTestPath(url));
    this.participantEntryView.set(this.isParticipantEntryPath(url));
-   if(native&&!this.settings.loaded()&&!this.loadingNativeSettings){
-    this.loadingNativeSettings=true;
-    void this.settings.load().catch(()=>undefined).finally(()=>this.loadingNativeSettings=false);
-   }
+   if(native&&!this.settingsProblem())void this.loadPublicSettings();
   };
   this.router.events.pipe(takeUntilDestroyed()).subscribe(event=>{
    if(event instanceof NavigationStart)this.bugReports.clearForNavigation();

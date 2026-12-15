@@ -1,3 +1,4 @@
+import {NativeMonitorSessionService} from '../../../native-session.service';
 import {NativeMonitorEntriesView} from '../../../native-monitor-entries.pipe';
 import {FormsModule} from '@angular/forms';
 import {MatDialogTitle,MatDialogContent,MatDialogActions,MatDialogClose} from '@angular/material/dialog';
@@ -40,6 +41,7 @@ import { TestSessionManager } from '../../test-session-manager/test-session-mana
   imports: [FormsModule, MatDialogTitle, MatDialogContent, MatDialogActions, MatDialogClose, MatFormField, MatLabel, MatInput, MatSelect, MatOption, MatSlideToggle, MatAutocomplete, MatAutocompleteTrigger, MatIcon, MatButton, AlertComponent]
 })
 export class AddFilterDialogComponent implements OnInit {
+  private readonly splitIdentity = inject(NativeMonitorSessionService).hasSplitMonitorIdentity;
   readonly entries = new NativeMonitorEntriesView().transform;
   private readonly nativeText = new CustomtextPipe(inject(CustomtextService));
   readonly customtext = this.nativeText.transform.bind(this.nativeText);
@@ -58,7 +60,7 @@ export class AddFilterDialogComponent implements OnInit {
   filter: TestSessionFilter = {
     id: '',
     label: '',
-    target: 'personLabel',
+    target: this.splitIdentity ? 'loginName' : 'personLabel',
     value: '',
     not: false,
     type: 'equal'
@@ -66,7 +68,10 @@ export class AddFilterDialogComponent implements OnInit {
 
   readonly targets = {
     basic: testSessionFilterTargetLists.basic,
-    all: testSessionFilterTargets
+    all: this.splitIdentity ? testSessionFilterTargets : [
+      'bookletLabel', 'personLabel', ...testSessionFilterTargets.filter(target =>
+        !['bookletLabel', 'personLabel', 'loginName', 'code'].includes(target))
+    ] as readonly TestSessionFilterTarget[]
   };
 
   readonly filterTypes = {
@@ -83,6 +88,8 @@ export class AddFilterDialogComponent implements OnInit {
     bookletId: [],
     bookletSpecies: [],
     groupName: [],
+    loginName: [],
+    code: [],
     mode: [],
     personLabel: [],
     state: [],
@@ -106,6 +113,8 @@ export class AddFilterDialogComponent implements OnInit {
     };
     this.tsm.sessions
       .forEach(session => {
+        pushUnique(this.lists.loginName, session.data.loginName ?? '');
+        pushUnique(this.lists.code, session.data.code ?? '');
         pushUnique(this.lists.groupName, session.data.groupName);
         pushUnique(this.lists.bookletId, session.data.bookletName || '');
         pushUnique(this.lists.blockId, session.current?.ancestor?.blockId || '');
@@ -128,6 +137,11 @@ export class AddFilterDialogComponent implements OnInit {
       });
 
     this.lists.mode = Object.keys(TestMode.modes).map(mode => mode.toLowerCase());
+  }
+
+  targetLabel(target: TestSessionFilterTarget): string {
+    if (!this.splitIdentity && target === 'personLabel') return this.cts.getCustomText('gm_col_personLabel', 'Teilnehmer')!;
+    return this.cts.getCustomText('gm_filter_target_' + target) || this.cts.getCustomText('gm_col_' + target) || target;
   }
 
   validate(): void {
@@ -165,7 +179,7 @@ export class AddFilterDialogComponent implements OnInit {
     this.filter.id = this.originalId || newId;
 
     const label = {
-      target: this.cts.getCustomText(`gm_filter_target_${this.filter.target}`) || this.filter.target,
+      target: this.targetLabel(this.filter.target),
       type: this.cts.getCustomText(`gm_filter_type_${this.filter.type}`) || this.filter.type,
       not: this.filter.not ? (this.cts.getCustomText('gm_filter_not') ?? 'not') : '',
       value: '',
@@ -190,7 +204,8 @@ export class AddFilterDialogComponent implements OnInit {
       .join(' ');
   }
 
-  protected readonly isAdvancedTestSessionFilterTarget = isAdvancedTestSessionFilterTarget;
+  protected readonly isAdvancedTestSessionFilterTarget = (target: TestSessionFilterTarget) =>
+    (this.splitIdentity || target !== 'personLabel') && isAdvancedTestSessionFilterTarget(target);
   protected readonly isAdvancedTestSessionFilterType = isAdvancedTestSessionFilterType;
 
   // eslint-disable-next-line class-methods-use-this

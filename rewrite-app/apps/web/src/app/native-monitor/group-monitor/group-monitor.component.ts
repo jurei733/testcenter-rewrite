@@ -1,4 +1,6 @@
 import {NativeMonitorEntriesView} from '../native-monitor-entries.pipe';
+import {CdkTrapFocus} from '@angular/cdk/a11y';
+import {NativeMonitorSessionService} from '../native-session.service';
 import {FormsModule} from '@angular/forms';
 import {NativeMonitorIconComponent as MatIcon} from '../native-monitor-icon.component';
 import {MatButton,MatIconButton} from '@angular/material/button';
@@ -9,7 +11,6 @@ import {MatCheckbox} from '@angular/material/checkbox';
 import {MatSort,MatSortHeader} from '@angular/material/sort';
 import {MAT_TOOLTIP_DEFAULT_OPTIONS, MatTooltip} from '@angular/material/tooltip';
 import {MatCard,MatCardContent} from '@angular/material/card';
-import {CdkTrapFocus} from '@angular/cdk/a11y';
 import {CustomtextPipe,AlertComponent} from '../shared/shared.module';
 import {TestSessionComponent} from './test-session/test-session.component';
 import {
@@ -77,6 +78,7 @@ export class GroupMonitorComponent implements OnInit, OnDestroy {
   private readonly nativeText = new CustomtextPipe(inject(CustomtextService));
   readonly customtext = this.nativeText.transform.bind(this.nativeText);
   readonly connectionStatus = signal<ConnectionStatus>('initial');
+  readonly nativeSession = inject(NativeMonitorSessionService);
   readonly sessionRows = signal<TestSession[]>([]);
   readonly checkedStats = signal<TestSessionSetStat | null>(null);
   readonly sessionsStats = signal<TestSessionSetStat | null>(null);
@@ -108,7 +110,7 @@ export class GroupMonitorComponent implements OnInit, OnDestroy {
   checkedSessionCount = 0;
 
   quickFilter: string = '';
-  quickFilterBoxOpen: boolean = false;
+  quickFilterBoxOpen = false;
 
   private readonly messageState = signal<UIMessage[]>([]);
   get messages(): UIMessage[] { return this.messageState(); }
@@ -125,6 +127,10 @@ export class GroupMonitorComponent implements OnInit, OnDestroy {
   @ViewChild('adminbackground') mainElem!: ElementRef;
   @ViewChild('sidenav', { static: true }) sidenav!: MatSidenav;
   @ViewChild('settingsControl', { read: ElementRef }) private settingsControl?: ElementRef<HTMLButtonElement>;
+
+  get personColumnLabel(): string {
+    return this.cts.getCustomText('gm_col_personLabel', this.nativeSession.hasSplitMonitorIdentity ? 'Login' : 'Teilnehmer')!;
+  }
 
   constructor(
     public dialog: MatDialog,
@@ -161,6 +167,7 @@ export class GroupMonitorComponent implements OnInit, OnDestroy {
         const profile$: Observable<Profile | null> = profileId ? this.bs.getProfile(profileId) : of(null);
         return profile$.pipe(
           tap(profile => {
+            this.hiddenControls = new Set((profile?.settings?.hiddenControls ?? '').split(/\s+/));
             if (profile) this.applyProfile(profile);
             this.tsm.connect(params['group-name']);
           }),
@@ -573,13 +580,9 @@ export class GroupMonitorComponent implements OnInit, OnDestroy {
     this.tsm.refreshFilters();
   }
 
-  toggleQuickFilterBox(): void {
-    this.quickFilterBoxOpen = !this.quickFilterBoxOpen;
-  }
 
-  quickFilterOnFocusOut(): void {
-    if (!this.quickFilter) this.quickFilterBoxOpen = false;
-  }
+
+  hiddenControls = new Set<string>();
 
   private applyProfile(p: Profile): void {
     if (isColumnOption(p.settings.blockColumn)) this.displayOptions.blockColumn = p.settings.blockColumn;

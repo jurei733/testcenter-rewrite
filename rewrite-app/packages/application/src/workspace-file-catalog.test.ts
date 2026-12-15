@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { SourcePackage, WorkspaceActivityEvent } from '@testcenter-rewrite-app/domain';
-import { buildWorkspaceFileCatalog, selectCurrentWorkspaceFiles, type WorkspaceCatalogInput } from './workspace-file-catalog.js';
+import { buildWorkspaceFileCatalog, literalResourceUnits, selectCurrentWorkspaceFiles, type WorkspaceCatalogInput } from './workspace-file-catalog.js';
+
+import {workspaceFileReportErrors} from './original-workspace-file-report.js';
 
 const stamp = '2026-10-22T10:00:00.000Z';
 const file = (id: string, type: WorkspaceCatalogInput['fileType'], size: number, source: string | null,
@@ -10,6 +12,27 @@ const file = (id: string, type: WorkspaceCatalogInput['fileType'], size: number,
   uploadedAt: stamp, fileSizeBytes: size, sourceText: source, resourceIdentifier: null, ...extra });
 const xml = (type: string, id: string, body = '', metadata = '') =>
   `<${type}><Metadata><Id>${id}</Id>${metadata}</Metadata>${body}</${type}>`;
+test('literal Unit resource names follow the intake revision even when two files have the same size', () => {
+  const units = ['legacy','created','replacement'].map(id => file(id, 'Unit', 80, xml('Unit', id,
+    '<DefinitionRef> ref.voud</DefinitionRef><CodingSchemeRef> ref.voud</CodingSchemeRef>' +
+    '<Dependencies><File for="player"> ref.voud</File></Dependencies>')));
+  const plain = file('plain','Resource',32,null,{fileName:'Resource/ref.voud'});
+  const spaced = file('spaced','Resource',32,null,{fileName:'Resource/ REF.voud'});
+  const literalUnits = literalResourceUnits([
+    {eventType:'source_package_created',subjectId:'legacy',details:{intakeMode:'workspace_file'}},
+    {eventType:'source_package_created',subjectId:'created',details:{intakeMode:'workspace_file',literalResourceNames:true}},
+    {eventType:'source_package_replaced',subjectId:'legacy',details:{replacementMode:'workspace_file',
+      replacementSourcePackageId:'replacement',literalResourceNames:true}}
+  ]);
+  const catalog = buildWorkspaceFileCatalog([...units,plain,spaced],{literalUnits});
+  for (const row of catalog.items.slice(0,3)) {
+    assert.equal(row.dependencies.length,3);
+    assert.ok(row.dependencies.every(edge=>edge.sourcePackageId===(row.sourcePackageId==='legacy'?'plain':'spaced')));
+  }
+  const missing = buildWorkspaceFileCatalog([units[1]!,plain],{literalUnits}).items[0]!;
+  assert.equal(missing.dependencies.length,0);
+  assert.deepEqual(missing.unresolvedReferences.map(row=>row.reference),Array(3).fill(' ref.voud'));
+});
 const fixture = () => [
   file('people', 'Testtakers', 512, xml('Testtakers', 'PEOPLE', '<Group><Login name="private-user" pw="private-password"><Booklet>B#level:private-state</Booklet></Login><Login name="private-monitor" mode="monitor-group"/></Group>')),
   file('booklet', 'Booklet', 1024, xml('Booklet', 'B', '<Units><Testlet><Unit id="U"/></Testlet></Units>')),
@@ -36,6 +59,32 @@ test('complete grouped file metadata follows the pinned Source recursive size di
   assert.equal(byId(catalog, 'people').metadata.participantCount, 2);
   assert.equal(byId(catalog, 'unit').metadata.identifier, 'U');
   assert.equal(byId(catalog, 'player').metadata.identifier, 'OWNED-PLAYER-1.2');
+});
+
+test('Booklet import reports each missing Unit in authored order, including repeated aliases', () => {
+  const booklet = file('book', 'Booklet', 128, xml('Booklet', 'BOOK',
+    '<Units><Unit id="a"/><Testlet><Unit id="b"/><Unit id="a" alias="another"/></Testlet></Units>'));
+  const catalog = buildWorkspaceFileCatalog([booklet]);
+  const unresolvedReferences = catalog.items[0]!.unresolvedReferences;
+  assert.deepEqual(unresolvedReferences.map(row => row.reference), ['a', 'b']);
+  const error = {errorCode: 'workspace_file_dependencies_unresolved', message: '', details: {unresolvedReferences}};
+  assert.deepEqual(workspaceFileReportErrors(booklet, error), [
+    'Unit `A` not found', 'Unit `B` not found', 'Unit `A` not found'
+  ]);
+});
+
+test('Testtakers import reports missing Booklets for each code and the group monitor, in Source order', () => {
+  const roster = file('people', 'Testtakers', 256, xml('Testtakers', 'GROUP',
+    '<Group><Login name="test"><Booklet>ALL</Booklet><Booklet codes="x y">FIRST</Booklet></Login>' +
+    '<Login name="monitor" mode="monitor-group" pw="set"/></Group>'));
+  const unresolvedReferences = buildWorkspaceFileCatalog([roster]).items[0]!.unresolvedReferences;
+  const error = {errorCode: 'workspace_file_dependencies_unresolved', message: '', details: {unresolvedReferences}};
+  assert.deepEqual(workspaceFileReportErrors(roster, error, true), [
+    'Booklet `FIRST` not found for login `test`', 'Booklet `ALL` not found for login `test`',
+    'Booklet `FIRST` not found for login `test`', 'Booklet `ALL` not found for login `test`',
+    'Login `test` has no password, but passwords are required on this instance',
+    'Booklet `FIRST` not found for login `monitor`', 'Booklet `ALL` not found for login `monitor`'
+  ]);
 });
 
 test('catalog output excludes roster credentials, authored State values, Player bodies and Unit definitions', () => {

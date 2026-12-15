@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
@@ -9,7 +10,9 @@ const load=(file,bindings={})=>{
  const source=ast.statements.filter(n=>!ts.isImportDeclaration(n)).map(n=>n.getText(ast)).join('\n');const exports={};
  new Function('exports',...Object.keys(bindings),ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText)(exports,...Object.values(bindings));return exports;
 };
-const {originalSettingsCustomTextCatalog:catalog}=load('original-settings-catalog.ts');
+const textBytes=readFileSync(new URL('../apps/web/src/app/native-participant/shared/objects/custom-texts.json',import.meta.url));
+const customTextDefaults=JSON.parse(textBytes);
+const {originalSettingsCustomTextCatalog:catalog}=load('original-settings-catalog.ts',{customTextDefaults});
 const {originalNoticeDefaults}=load('original-notice-defaults.ts');
 const {OriginalApplicationSettingsController:Controller,originalWarningExpiration,originalWarningDay}=load('original-application-settings-controller.ts',{
  productionApiRoutes,defaultApplicationSettings,originalSettingsCustomTextCatalog:catalog,originalNoticeDefaults
@@ -26,11 +29,11 @@ const fixture=(handler)=>{
   return path===productionApiRoutes.admin.applicationAssets?{items:[]}:{applicationSettings:clone(server)};
  },()=>session.token,value=>accepted.push(value),()=>{});return{controller,session,calls,accepted,server};
 };
-test('all 102 labels/defaults and the insertion order come from the actual pinned Source catalog',()=>{
- const reference=JSON.parse(readFileSync(new URL('../test-fixtures/original-testcenter/current-monitor-text-reference.json',import.meta.url),'utf8'));
- assert.equal(reference.originalCommit,'eedae41840cbe90e5547c0211da818bdf620f5aa');
- const source=JSON.parse(reference.files.find(file=>file.path==='definitions/testtaker/custom-texts.json').source);
- assert.equal(catalog.length,102);assert.deepEqual(catalog,Object.entries(source).map(([key,value])=>({key,label:value.label,defaultValue:value.defaultvalue,group:key.split('_')[0]})));
+test('the 19.2 settings editor retains all 127 upstream labels, defaults and their order',()=>{
+ // definitions/testtaker/custom-texts.json at iqb-berlin/testcenter b6a9777.
+ assert.equal(createHash('sha256').update(textBytes).digest('hex'),'d21bb253a789c48d1964578a37daa465fcb2bc3ffb336193c021d9ec72f87235');
+ assert.equal(catalog.length,127);
+ assert.deepEqual(catalog,Object.entries(customTextDefaults).map(([key,value])=>({key,label:value.label,defaultValue:value.defaultvalue,group:key.split('_')[0]})));
 });
 test('separate custom-text save preserves the latest title, warning, unknown overrides and unsaved general fields',async()=>{
  const f=fixture();await f.controller.connect('owned');f.controller.general.appTitle='Unsaved local';

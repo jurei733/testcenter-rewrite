@@ -49,7 +49,7 @@ export function mutateOriginalAdminCollections(state: OriginalAdminCollections, 
       if(selector.directory==='workspaces'||selector.directory==='rights')snapshot.directory.workspaces=values(state.workspacesByScope).filter(w=>w.status==='active'&&values(state.tenants).some(t=>t.tenantId===w.tenantId&&t.status==='active')).map(w=>{
         const number=values(state.originalWorkspaceNumbers??{}).find(n=>n.workspaceId===w.workspaceId);
         if(number&&number.tenantId!==w.tenantId)throw Error('Native workspace directory identity scope changed.');
-        return{workspace:w,workspaceNumber:number?.workspaceNumber??null,latestModificationAt:selector.directory==='rights'||selector.workspaceWrite?null:originalDirectoryModification(values(state.sourcePackages??{}),values(state.workspaceActivityEvents??{}).filter(e=>['source_package_assembled','source_package_replaced','import_job_failed','import_job_completed'].includes(e.eventType)),w.tenantId,w.workspaceId)};
+        return{workspace:w,workspaceNumber:number?.workspaceNumber??null,latestModificationAt:selector.directory==='rights'||selector.workspaceWrite?null:originalDirectoryModification(values(state.sourcePackages??{}),values(state.workspaceActivityEvents??{}).filter(e=>['source_package_assembled','source_package_replaced','workspace_file_removed','import_job_failed','import_job_completed'].includes(e.eventType)),w.tenantId,w.workspaceId)};
       });
       if(selector.workspaceWrite){
         snapshot.directory.tenants=values(state.tenants).filter(t=>snapshot.directory!.workspaces!.some(w=>w.workspace.tenantId===t.tenantId));

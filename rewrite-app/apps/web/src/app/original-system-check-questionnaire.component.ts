@@ -1,4 +1,4 @@
-import { Component, HostListener, Input } from "@angular/core";
+import { Component, DOCUMENT, HostListener, Input, inject, type OnInit } from "@angular/core";
 import { NgFor, NgIf, NgSwitch, NgSwitchCase, NgSwitchDefault } from "@angular/common";
 import { FormsModule } from "@angular/forms";
 import { CdkTextareaAutosize } from "@angular/cdk/text-field";
@@ -38,7 +38,7 @@ import type { SystemCheckViewComponent } from "./system-check-view.component";
                   <mat-label>{{ question.prompt }}</mat-label>
                   <textarea matInput data-cy="textarea" [id]="question.id" [(ngModel)]="view.answers[question.id]"
                     cdkTextareaAutosize [cdkAutosizeMinRows]="view.native && !hasResized ? 0 : 4"
-                    [style.min-height.px]="view.native ? 64 : null" class="formEntry"></textarea>
+                    [style.min-height.px]="initialMinHeight" class="formEntry"></textarea>
                 </mat-form-field>
                 <mat-form-field *ngSwitchCase="'string'" appearance="outline">
                   <mat-label>{{ question.prompt }}</mat-label>
@@ -81,9 +81,22 @@ import type { SystemCheckViewComponent } from "./system-check-view.component";
   `],
   styleUrl: "./original-login-theme.scss"
 })
-export class OriginalSystemCheckQuestionnaireComponent {
+export class OriginalSystemCheckQuestionnaireComponent implements OnInit {
   @Input({ required: true }) view!: SystemCheckViewComponent;
+  private readonly document = inject(DOCUMENT);
+  initialMinHeight: number | null = null;
   hasResized = false;
+
+  ngOnInit(): void {
+    if (!this.view.native || !this.view.systemCheck?.questions.some(question => question.type === "text")) return;
+    // Before the first resize IQB uses the browser's plain textarea line height.
+    const row = this.document.createElement("textarea");
+    row.rows = 1;
+    row.style.cssText = "all: revert; position: absolute; top: 0; visibility: hidden; border: 0; padding: 0; overflow: hidden";
+    this.document.body.appendChild(row);
+    this.initialMinHeight = row.clientHeight * 4;
+    row.remove();
+  }
 
   @HostListener("window:resize")
   onResize(): void {

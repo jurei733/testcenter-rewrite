@@ -39,7 +39,7 @@ export async function runOriginalApplicationSettingsSmoke(page,api,{artifacts}){
  await writeFile(join(artifacts,'settings-measurements.json'),JSON.stringify(captures,null,2));
  await api('/api/v1/admin/application-settings',before,'PATCH');await page.setViewportSize({width:1280,height:844});await page.reload({waitUntil:'domcontentloaded'});await root.waitFor();
  assert.equal(await root.locator('[data-original-text-group]').count(),4);
- assert.equal(await root.locator('textarea[data-custom-text-key]').count(),102);
+ assert.equal(await root.locator('textarea[data-custom-text-key]').count(),127);
  assert.equal(await page.locator('#applicationSettingsCard').count(),0,'Original settings must render the German controls.');
  const save=page.locator('#originalGeneralSettingsSave'),reset=page.locator('#originalGeneralSettingsReset');
  const title=root.locator('[data-cy="admin-setting-app-name"]');assert.equal(await save.isDisabled(),true);
@@ -75,7 +75,7 @@ export async function runOriginalApplicationSettingsSmoke(page,api,{artifacts}){
  settings=(await api('/api/v1/system/application-settings')).applicationSettings;assert.equal(settings.customTexts.login_subtitle,'  Eigene Auswahl  ');assert.equal(settings.globalWarningText,'Owned future warning');
  await field.fill('');assert.equal(await field.inputValue(),'Testauswahl');await saveSettings(login.getByRole('button',{name:'Speichern',exact:true}));
  assert.equal((await api('/api/v1/system/application-settings')).applicationSettings.customTexts.login_subtitle,'Testauswahl');
- console.log('original_settings=all-102-source-fields-authored-whitespace-empty-default-and-separate-save:passed');
+ console.log('original_settings=all-127-source-fields-authored-whitespace-empty-default-and-separate-save:passed');
  await root.getByRole('tab',{name:'Bildersetzungen',exact:true}).click();
  const filename='original-owned-settings.png',bytes=await readFile(resolve('dist/apps/web/browser/assets/images/bird-character.png'));
  await root.locator('#originalSettingsAssetFile').setInputFiles({name:filename,mimeType:'image/png',buffer:bytes});

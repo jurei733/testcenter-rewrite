@@ -22,7 +22,7 @@ export type OriginalMonitorPort = {
   changeLocks(input: {token: string; groupKey: string; locked: boolean; body: unknown}): Promise<void>;
   profile(input: {token: string; profileId: string}): Promise<OriginalMonitorProfile>;
   booklet(input: {token: string; bookletName: string}): Promise<string>;
-  sessions(input: {token: string; groupKey?: string}): Promise<string>;
+  sessions(input: {token: string; groupKey?: string; includeIdentityFields?: boolean}): Promise<string>;
   studyResults(input: {token: string; workspacePathSegment: string; groups: string}): Promise<OriginalGroupResult[]>;
 };
 export function createOriginalMonitorPort(input: {auth: OriginalAuthenticationPort; repository: OriginalMonitorRepository & Pick<FirstSliceRepository,'appendOriginalTestLogs'|'findOriginalWorkspaceAdministrationScope'|'getOriginalGroupResultInventory'>; now:()=>string; id:()=>string;
@@ -83,7 +83,7 @@ export function createOriginalMonitorPort(input: {auth: OriginalAuthenticationPo
       }
       return (await input.readBooklet(person, bookletName)).xml;
     },
-    async sessions({token, groupKey}) {return formatOriginalMonitorSessionsJson(await input.repository.readOriginalMonitorSessions(await actor(token), groupKey));},
+    async sessions({token, groupKey, includeIdentityFields}) {return formatOriginalMonitorSessionsJson(await input.repository.readOriginalMonitorSessions(await actor(token), groupKey), includeIdentityFields);},
     async studyResults({token, workspacePathSegment, groups}) {
       const monitor = await studyMonitor(token);
       let reference: string;

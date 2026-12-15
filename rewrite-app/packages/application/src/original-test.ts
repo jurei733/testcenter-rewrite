@@ -34,7 +34,7 @@ export function formatOriginalTestReadJson(value:OriginalTestRead):string{
  const resources=Object.entries(value.resources);
  const resourceJson=originalPhpMap(resources);
  if(!/^[1-9][0-9]{0,18}$/.test(value.workspaceId)||BigInt(value.workspaceId)>9223372036854775807n)throw Error('Invalid native workspace number.');
- return '{"mode":'+encodeOriginalReportJson(value.mode)+',"laststate":'+originalPhpMap(Object.entries(value.laststate))+',"xml":'+encodeOriginalReportJson(value.xml)+',"resources":'+resourceJson+',"firstStart":'+String(value.firstStart)+',"workspaceId":'+value.workspaceId+',"presetBookletStates":'+originalPhpMap([...value.presetBookletStates])+'}';
+ return '{"mode":'+encodeOriginalReportJson(value.mode)+',"laststate":'+originalPhpMap(Object.entries(value.laststate))+',"xml":'+encodeOriginalReportJson(value.xml)+',"resources":'+resourceJson+(value.widgets ? ',"widgets":'+JSON.stringify(value.widgets) : '')+',"firstStart":'+String(value.firstStart)+',"workspaceId":'+value.workspaceId+',"presetBookletStates":'+originalPhpMap([...value.presetBookletStates])+'}';
 }
 export type OriginalTestPort = {
   requirePerson(input: {token: string}): Promise<void>;

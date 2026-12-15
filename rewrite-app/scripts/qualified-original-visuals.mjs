@@ -50,11 +50,12 @@ export async function loadOriginalVisualReference(name, {macParticipantLogin = f
   const macPlayerVersionError = macHeadless && name === "original-player-version-error";
   const macRuntimeErrorContract = macHeadless && name === "original-runtime-error-contract";
   const macRuntimeError = macHeadless && name === "original-runtime-error";
+  const macHeader = macHeadless && name === "original-header-logo";
   const macSystemCheck = macHeadless && name === "original-system-check-welcome";
   const macLoginNotices = macArmHeadless && macParticipantLogin && name === "original-login-notices" &&
     (!browserChannel || browserChannel === "chrome");
   const macQualification = macReviewToasts || macPausedExit || macPlayerExit || macExitCompleteness ||
-    macPlayerVersionError || macRuntimeErrorContract || macRuntimeError || macSystemCheck || macLoginNotices;
+    macPlayerVersionError || macRuntimeErrorContract || macRuntimeError || macHeader || macSystemCheck || macLoginNotices;
   if (process.platform !== "linux" && !macQualification) return base;
   const profile = await read("original-linux-chromium147");
   const source = await read("original-browser-source");
@@ -75,7 +76,7 @@ export async function loadOriginalVisualReference(name, {macParticipantLogin = f
   } else {
     validateOriginalVisualProfile(profile, source, environment);
   }
-  let reference = overlayOriginalVisuals(base, macSystemCheck || macLoginNotices ? qualification.visualOverrides : profile.fixtures[name]);
+  let reference = overlayOriginalVisuals(base, macHeader || macSystemCheck || macLoginNotices ? qualification.visualOverrides : profile.fixtures[name]);
   if (macPausedExit || macRuntimeErrorContract) {
     assert.equal(process.versions.node, qualification.nodeVersion, "Unqualified Original Node version");
     // Independent Source captures match the existing visual values.
@@ -107,7 +108,7 @@ export async function loadOriginalVisualReference(name, {macParticipantLogin = f
     assert.equal(statesHash, qualification.referenceStatesSha256);
   }
   if (macSystemCheck) assert.equal(reference.referenceRevision, source.commit);
-  if (macSystemCheck || macLoginNotices) {
+  if (macHeader || macSystemCheck || macLoginNotices) {
     const measurementsHash = createHash("sha256").update(JSON.stringify(reference.measurements)).digest("hex");
     assert.equal(measurementsHash, qualification.referenceMeasurementsSha256);
   }

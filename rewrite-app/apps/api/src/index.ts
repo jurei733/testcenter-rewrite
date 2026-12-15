@@ -3,7 +3,7 @@ import {MAX_PARTICIPANT_RESOURCE_BYTE_RANGES,originalFileRangeReply,selectOrigin
 import {handleOriginalSystemCheckHttp,originalSystemCheckRouteLabel} from './original-system-check-http.js';
 import { parseSystemCheckMedia, systemCheckMediaPermissionsPolicy } from "./system-check-media.js";
 import { verifySystemCheckMediaIngress } from "./system-check-media-ingress.js";
-import { isOriginalSystemConfigPath, projectOriginalSystemConfig } from "./original-system-config.js";
+import { originalSystemReadPath, originalSystemVersion, projectOriginalSystemConfig } from "./original-system-config.js";
 import { parsePublicNativeApiBaseUrl } from "./public-native-api-base-url.js";
 import {handleOriginalAdminHttp,originalAdminRouteLabel} from './original-admin-http.js';
 import {handleOriginalWorkspaceHttp,originalWorkspaceRouteLabel} from './original-workspace-http.js';
@@ -3456,8 +3456,9 @@ const resolveMetricsRouteLabel = (method: string, pathname: string): string => {
     return `GET ${productionApiRoutes.system.getTime}`;
   }
 
-  if (isOriginalSystemConfigPath(pathname)) {
-    return `${method} /system/config`;
+  const systemRead = originalSystemReadPath(pathname);
+  if (systemRead) {
+    return `${method} ${systemRead}`;
   }
 
   if (
@@ -4869,7 +4870,8 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
         return;
       }
 
-      if (isOriginalSystemConfigPath(pathname)) {
+      const systemRead = originalSystemReadPath(pathname);
+      if (systemRead) {
         response.setHeader("cache-control", "no-store");
         if (method === "OPTIONS") {
           response.writeHead(200, { ...securityHeaders, allow: "GET, HEAD, OPTIONS" });
@@ -4879,6 +4881,19 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
         if (request.method !== "GET") {
           response.setHeader("allow", "GET, HEAD, OPTIONS");
           sendError(response, 405, "original_method_not_allowed", "Method not allowed. Must be one of: GET");
+          return;
+        }
+        if (systemRead === "/version") {
+          sendJson(response, 200, {version: originalSystemVersion(runtime.build.commitSha)});
+          return;
+        }
+        if (systemRead === "/system/status") {
+          // File delivery is local. There is no separate file service or Redis file cache.
+          sendJson(response, 200, {
+            broadcastingService: broadcaster ? "on" : "off",
+            fileService: "off",
+            cacheService: "off"
+          });
           return;
         }
         const settings = await services.applicationSettings.getApplicationSettings();
@@ -5168,7 +5183,7 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
           'cache-control': 'private, no-store'
         })
       }))return;
-      const subscribe=broadcaster?async(target:Parameters<NativeBroadcaster['issue']>[0],credential:string)=>{const ticket=await broadcaster.issue(target,credential);if(ticket&&!response.destroyed&&!response.headersSent)response.setHeader('SubscribeToken',ticket);}:undefined;
+      const subscribe=broadcaster?async(target:Parameters<NativeBroadcaster['issue']>[0],credential:string)=>{const ticket=await broadcaster.issue(target,credential,request.headers['x-testcenter-client-version'] === '19.2+');if(ticket&&!response.destroyed&&!response.headersSent)response.setHeader('SubscribeToken',ticket);}:undefined;
       if (await handleOriginalMonitorHttp({request,requestId,pathname,searchParams:url.searchParams,services,subscribe,readBody:(allowEmpty=false,decode)=>readJsonBody<unknown>(request,runtime.config.maxJsonBodyBytes,allowEmpty,decode),header:(name,value)=>response.setHeader(name,value),
         timeZone: runtime.config.participantAccessTimeZone,
         raw:(status,text,contentType)=>{response.writeHead(status,{'content-type':contentType});response.end(text);}})) return;

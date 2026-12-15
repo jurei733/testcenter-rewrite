@@ -91,6 +91,17 @@ if (!isSupervisedSmokeChild(import.meta.url)) {
       channel: process.env.UI_SMOKE_BROWSER_CHANNEL || (ci ? undefined : 'chrome')
     });
     page = await browser.newPage({viewport: {width: 1280, height: 850}}); page.setDefaultTimeout(20000);
+    // Measure four native rows in the blank document before the application loads.
+    const initialNotesHeight = await page.evaluate(() => {
+      const field = document.createElement('textarea');
+      field.rows = 4;
+      field.style.cssText = 'padding: 0; border: 0';
+      document.body.appendChild(field);
+      const height = field.clientHeight;
+      field.remove();
+      return height;
+    });
+    assert.ok(initialNotesHeight > 0);
     await page.addInitScript(() => window.addEventListener('message', ({data}) => {
       if (data?.type === 'vopStartCommand') window.ownedSystemCheckPlayerConfig = data.playerConfig;
     }));
@@ -105,6 +116,14 @@ if (!isSupervisedSmokeChild(import.meta.url)) {
     const login = async name => {
       await page.goto(base + '/app/native-start'); await page.locator('input[name="name"]').fill(name);
       await page.locator('[data-cy="login-user"]').click(); await page.locator('input[name="password"]').fill('owned-r98-theme-password');
+      if (name === 'r101-single') await page.evaluate(() => {
+        let offered = false;
+        const observer = new MutationObserver(() => {
+          if (document.querySelector('[data-cy="syscheck-R101.SINGLE"]')) offered = true;
+        });
+        observer.observe(document.documentElement, {subtree: true, childList: true, attributes: true, attributeFilter: ['data-cy']});
+        Reflect.set(window, 'finishSingleCheckObservation', () => { observer.disconnect(); return offered; });
+      });
       await page.locator('[data-cy="login-user"]').click();
     };
     const openFlow = async () => {
@@ -180,7 +199,11 @@ if (!isSupervisedSmokeChild(import.meta.url)) {
     mark('native-system-check-opaque-player-handshake-response');
     await next('q'); await fillQuestions(); await page.screenshot({path: join(out, 'questionnaire.png')});
     const notes = page.locator('textarea#notes');
-    assert.equal(await notes.evaluate(field => getComputedStyle(field).minHeight), '64px');
+    assert.equal(await notes.evaluate(field => getComputedStyle(field).minHeight), initialNotesHeight + 'px');
+    assert.equal(await notes.evaluate(field => field.getBoundingClientRect().height), initialNotesHeight);
+    const arrowHeights = () => page.locator('#syscheck-previous-step > mat-icon, #syscheck-next-step > mat-icon')
+      .evaluateAll(icons => icons.map(icon => icon.getBoundingClientRect().height));
+    assert.deepEqual(await arrowHeights(), [24, 24]);
     await page.setViewportSize({width: viewport.width + 2, height: viewport.height});
     await page.waitForFunction(() => getComputedStyle(document.querySelector('textarea#notes')).minHeight === '96px');
     await page.setViewportSize(viewport);
@@ -225,6 +248,9 @@ if (!isSupervisedSmokeChild(import.meta.url)) {
     await next('n'); await page.locator('#syscheck-next-step:not([disabled])').waitFor();
     await next('u');
     const activePlayerBody = playerFrame.locator('body[data-started="true"]');
+    await activePlayerBody.waitFor();
+    const unitArrows = await arrowHeights();
+    assert.equal(unitArrows.length, 2);
     await activePlayerBody.evaluate(() => parent.postMessage({
       type: 'vopRuntimeErrorNotification', sessionId,
       code: 'owned-systemcheck-error', message: 'Owned Systemcheck Player failure'
@@ -233,6 +259,7 @@ if (!isSupervisedSmokeChild(import.meta.url)) {
     await errorCard.getByText('Fehler!', {exact: true}).waitFor();
     const publicMessage = 'Beim Abspielen der Unit ist folgender Laufzeitfehler aufgetreten: Owned Systemcheck Player failure';
     await errorCard.getByText(publicMessage, {exact: true}).waitFor();
+    assert.deepEqual(await arrowHeights(), unitArrows);
     const errorIcon = errorCard.locator('mat-icon[data-mat-icon-name="error"]');
     assert.ok(await errorIcon.isVisible());
     assert.equal(await errorIcon.getAttribute('aria-hidden'), 'true');
@@ -244,6 +271,7 @@ if (!isSupervisedSmokeChild(import.meta.url)) {
     await page.locator('#syscheck-previous-step').click(); await page.waitForURL(/\/u$/);
     await activePlayerBody.waitFor();
     assert.equal(await errorCard.count(), 0);
+    assert.deepEqual(await arrowHeights(), unitArrows);
     mark('native-system-check-player-error-card-and-recovery');
     let release; const held = new Promise(resolve => {release = resolve;}); let observed;
     const intercepted = new Promise(resolve => {observed = resolve;});
@@ -278,6 +306,8 @@ if (!isSupervisedSmokeChild(import.meta.url)) {
 
     await login('r101-single'); await page.waitForURL(/\/R101\.SINGLE\/w$/);
     await page.locator('#syscheck-next-step:not([disabled])').waitFor();
+    assert.equal(await page.evaluate(() => Reflect.get(window, 'finishSingleCheckObservation')()), false,
+      'Direct opening must not offer a transient system check selection');
     mark('native-system-check-single-claim-login-autostart');
     await page.getByRole('link', {name: 'Gehe zur Startseite'}).click(); await page.waitForURL(/\/native-start$/);
     await page.locator('[data-cy="syscheck-R101.SINGLE"]').waitFor();

@@ -2,6 +2,14 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import ts from "typescript";
+import { originalTestcenterSupportedBrowsers } from "@testcenter-rewrite-app/contracts";
+
+test("the native participant and application use the same Original browser policy", () => {
+  const policy = new URL(
+    "../apps/web/src/app/native-participant/shared/services/browsers.json", import.meta.url
+  );
+  assert.deepEqual(JSON.parse(readFileSync(policy, "utf8")).browsers, originalTestcenterSupportedBrowsers);
+});
 
 const dataModule = source => `data:text/javascript;base64,${Buffer.from(source).toString("base64")}`;
 // Stub only Angular's decorator/signal storage. The production service and
