@@ -161,10 +161,10 @@ export async function handleOriginalWorkspaceHttp(input:{request:IncomingMessage
         }else{
           const body=await readJson(decodeJson);
           const writable=await writableScope();
-          const paths=readOriginalWorkspaceFileDeletion(body);
+          const selection=readOriginalWorkspaceFileDeletion(body);
           const catalog=await input.services.workspaceAdminRead.getWorkspaceFileCatalog({...scope,original:{includeDependencies:false}});
           await confirmScope();
-          report=await deleteOriginalWorkspaceFiles(writable,catalog,paths,input.services.contentIntake.deleteSourcePackage);
+          report=await deleteOriginalWorkspaceFiles(writable,catalog,selection,input.services.contentIntake.deleteSourcePackage);
           status=207;
         }
       }finally{

@@ -269,7 +269,7 @@ export class OriginalWorkspaceFilesComponent implements AfterViewInit,OnChanges,
      this.deletion=null;if(!accepted || this.destroyed)return;
      if(await captured.confirm((error,path,current)=>this.showDeletionConflict(error,path,current)) && !this.destroyed && this.controller.notice){
        const {message,action}=this.controller.notice;
-       this.snacks.open(message,action,{duration:1000});
+       this.snacks.open(message,action,{duration:1000,panelClass:'original-workspace-report-snackbar'});
      }
    });
  }

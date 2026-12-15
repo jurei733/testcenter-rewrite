@@ -5,7 +5,7 @@ import {findOriginalWorkspaceFile} from './original-workspace-files.js';
 import type {OriginalWorkspaceAdministrationScope} from './original-workspace-administration.js';
 import type {OriginalWorkspaceWriteAuthority} from './original-workspace-write.js';
 
-export function readOriginalWorkspaceFileDeletion(body: unknown): string[] {
+export function readOriginalWorkspaceFileDeletion(body: unknown): {paths: string[]; expectedSourcePackageIds?: (string|null)[]} {
   const paths = body !== null && typeof body === 'object' && Object.hasOwn(body, 'f')
     ? (body as {f: unknown}).f : undefined;
   if (paths == null) {
@@ -14,7 +14,13 @@ export function readOriginalWorkspaceFileDeletion(body: unknown): string[] {
   if (!Array.isArray(paths) || paths.some(path => typeof path !== 'string')) {
     throw new FirstSliceError(400, 'original_file_deletion_invalid', 'File selection must be an array of paths.');
   }
-  return paths;
+  if (!Object.hasOwn(body as object, 'expectedSourcePackageIds')) return {paths};
+  const expectedSourcePackageIds = (body as {expectedSourcePackageIds: unknown}).expectedSourcePackageIds;
+  if (!Array.isArray(expectedSourcePackageIds) || expectedSourcePackageIds.length !== paths.length ||
+    expectedSourcePackageIds.some(id => id !== null && (typeof id !== 'string' || !id))) {
+    throw new FirstSliceError(400, 'original_file_deletion_invalid', 'Expected one source ID or null per path.');
+  }
+  return {paths, expectedSourcePackageIds};
 }
 
 type DeletionStatus = keyof OriginalWorkspaceFileDeletionReport;
@@ -36,10 +42,15 @@ function selectPath(catalog: WorkspaceFileCatalog, path: string): Selection {
 export async function deleteOriginalWorkspaceFiles(
   scope: OriginalWorkspaceAdministrationScope & {authority: OriginalWorkspaceWriteAuthority},
   catalog: WorkspaceFileCatalog,
-  paths: string[],
+  {paths, expectedSourcePackageIds}: ReturnType<typeof readOriginalWorkspaceFileDeletion>,
   deleteSourcePackage: ContentIntakePort['deleteSourcePackage']
 ): Promise<OriginalWorkspaceFileDeletionReport> {
   const selection = paths.map(path => selectPath(catalog, path));
+  // Check the entire retry before deleting anything. A missing path must stay absent.
+  if (expectedSourcePackageIds && selection.some((row, i) =>
+    (row.file?.sourcePackageId ?? null) !== expectedSourcePackageIds[i])) {
+    throw new FirstSliceError(409, 'original_workspace_file_selection_stale', 'The file selection has changed.');
+  }
   let pending = selection.filter(row => row.file !== undefined);
   while (pending.length) {
     const selectedIds = new Set(pending.map(row => row.file.sourcePackageId));

@@ -11,7 +11,7 @@ export type OriginalWorkspaceFilesScope = {token:string; tenantKey:string; works
 export type OriginalWorkspaceUploadTransfer = {signal:AbortSignal;onProgress:(percent:number)=>void};
 export type OriginalWorkspaceFilesTransport = <T>(method:string,path:string,body:unknown,token:string,
   upload?:OriginalWorkspaceUploadTransfer)=>Promise<T>;
-export type OriginalWorkspaceFile = WorkspaceCatalogFile & {name:string; isChecked:boolean};
+export type OriginalWorkspaceFile = WorkspaceCatalogFile & {name:string; displayName:string; isChecked:boolean};
 export type OriginalWorkspaceUpload = {name:string; type:string; read:()=>Promise<string>};
 export type OriginalWorkspaceUploadResult = {name:string; status:'queued'|'uploading'|'completed'|'error'; message:string;publicationProblem?:string;archiveEntries?:WorkspaceArchiveUploadReport['entries'];validationReport?:WorkspaceFileValidationReport};
 export type OriginalWorkspaceDependencyChoiceAction = {
@@ -53,6 +53,7 @@ export class OriginalWorkspaceFilesController {
   selectedRowId='';
   deletionReport:DeleteSourcePackagesResponse['report']|OriginalWorkspaceFileDeletionReport|null=null;
   private epoch=0;
+  private deletionRetry?:{paths:string[];expectedSourcePackageIds:(string|null)[]};
   private owner:Owner|null=null;
   private uploadAbort:AbortController|null=null;
   private destroyed=false;
@@ -151,6 +152,7 @@ export class OriginalWorkspaceFilesController {
       }
     };
   }
+  get hasDeletionSelection():boolean { return !!this.deletionRetry || this.selected.length>0; }
   get selected():OriginalWorkspaceFile[] { return this.files.filter(file=>file.isChecked); }
   get loadingFiles():boolean { return this.busy && this.nativeUploadProgress===null; }
   get canDismissUploadReport(): boolean {
@@ -185,6 +187,7 @@ export class OriginalWorkspaceFilesController {
     const owner=this.owner;
     if(!owner?.workspaceNumber || !this.owns(owner) || !this.overview || this.busy ||
       this.fileTypeFilter===value || value!=='' && !isFileType(value))return;
+    this.deletionRetry=undefined;
     this.fileTypeFilter=value;
     if(this.fileTypeFilter){
       for(const file of this.files){
@@ -204,11 +207,13 @@ export class OriginalWorkspaceFilesController {
   }
   checkAll(type:WorkspaceFileType,checked:boolean):void {
     if(this.loadingFiles || !this.owner || !this.owns(this.owner) || this.fileTypeFilter && this.fileTypeFilter!==type)return;
+    this.deletionRetry=undefined;
     this.rows(type).forEach(file=>file.isChecked=checked);this.changed();
   }
   check(file:OriginalWorkspaceFile,checked:boolean):void {
     if(this.loadingFiles || !this.owner || !this.owns(this.owner) || !this.files.includes(file) ||
       this.fileTypeFilter && this.fileTypeFilter!==file.fileType)return;
+    this.deletionRetry=undefined;
     file.isChecked=checked;this.changed();
   }
   selectRow(file:OriginalWorkspaceFile):void {
@@ -228,6 +233,7 @@ export class OriginalWorkspaceFilesController {
     });
   }
   private async load(owner:Owner,restoreTypeFilter=false):Promise<void> {
+    this.deletionRetry=undefined;
     this.clearDependencyChoices();
     const [response,catalog]=await Promise.all([
       this.request<GetWorkspaceOverviewResponse>(owner,'GET',productionApiRoutes.workspace.getWorkspaceOverview),
@@ -239,11 +245,23 @@ export class OriginalWorkspaceFilesController {
     this.overview=response.workspaceOverview;
     if(restoreTypeFilter)this.restoreFileTypeFilter(owner);
     this.dependencySizesCalculated=catalog.dependencySizesCalculated;
-    this.files=catalog.items.map(file=>({...file,name:basename(file.fileName),isChecked:false}));
+    // Keep the native download name separate from the recorded paths shown for collisions.
+    const paths=new Map<string,string|null>();
+    for(const file of catalog.items){
+      const key=file.fileType+'/'+basename(file.fileName);
+      const prior=paths.get(key);
+      paths.set(key,prior===undefined || prior===file.fileName ? file.fileName : null);
+    }
+    this.files=catalog.items.map(file=>{
+      const name=basename(file.fileName);
+      const displayName=paths.get(file.fileType+'/'+name)===null ? file.fileName : name;
+      return {...file,name,displayName,isChecked:false};
+    });
     this.selectedRowId='';this.order();
     if(this.files.some(isRejectedDependencyRoot))void this.readDependencyChoices(owner).catch(()=>{});
   }
   async connect(loadFiles=true):Promise<void> {
+    this.deletionRetry=undefined;
     this.uploadAbort?.abort();
     this.uploadAbort=null;
     const scope=this.current();this.epoch++;
@@ -360,22 +378,32 @@ export class OriginalWorkspaceFilesController {
   captureDeletion():{confirm:(onConflict?:NativeDeletionConflict)=>Promise<boolean>;count:number}|null {
     const owner=this.owner,files=this.selected;
     const selected=files.map(file=>({sourcePackageId:file.sourcePackageId,confirmation:file.fileName}));
-    const nativePaths=owner?.workspaceNumber&&files.every(file=>this.hasNativeNamedAddress(file))
-      ?files.map(file=>file.fileType+'/'+file.name):null;
-    if(!owner || !this.owns(owner) || !this.canWrite || this.busy || !selected.length)return null;
+    const retry=files.length?undefined:this.deletionRetry;
+    const nativePaths=retry?.paths ?? (owner?.workspaceNumber&&files.every(file=>this.hasNativeNamedAddress(file))
+      ?files.map(file=>file.fileType+'/'+file.name):null);
+    if(!owner || !this.owns(owner) || !this.canWrite || this.busy || (!selected.length && !retry))return null;
     const nativePath=nativePaths?'/workspace/'+encodeURIComponent(owner.workspaceNumber!)+'/files':null;
     let used=false;
-    return {count:selected.length,confirm:async onConflict=>{
+    return {count:retry?.paths.length ?? selected.length,confirm:async onConflict=>{
       if(used || !this.owns(owner) || !this.canWrite || this.busy ||
+        (retry && this.deletionRetry!==retry) ||
         this.fileTypeFilter && files.some(file=>file.fileType!==this.fileTypeFilter))return false;
+      let nextRetry:typeof this.deletionRetry;
+      this.deletionRetry=undefined;
       used=true;this.busy=true;this.problem='';this.notice=null;this.changed();
       try {
         const messages=[];
-        if(nativePath){
-          const report=await this.transport<OriginalWorkspaceFileDeletionReport>('DELETE',nativePath,{f:nativePaths},owner.token);
+        if(nativePath && nativePaths){
+          const body=retry?{f:nativePaths,expectedSourcePackageIds:retry.expectedSourcePackageIds}:{f:nativePaths};
+          const report=await this.transport<OriginalWorkspaceFileDeletionReport>('DELETE',nativePath,body,owner.token);
           if(!this.owns(owner))return false;
           this.deletionReport=report;
           if(report.deleted.length)messages.push(`${report.deleted.length} Dateien erfolgreich gelöscht.`);
+          if(report.was_used.length && !report.error.length && !report.not_allowed.length && !report.incorrect_path.length){
+            const ids=retry?.expectedSourcePackageIds ?? selected.map(file=>file.sourcePackageId);
+            const usedPaths=new Set(report.was_used);
+            nextRetry={paths:nativePaths,expectedSourcePackageIds:nativePaths.map((path,i)=>usedPaths.has(path)?ids[i]!:null)};
+          }
           if(report.not_allowed.length)messages.push(`${report.not_allowed.length} Dateien konnten nicht gelöscht werden.`);
           if(report.was_used.length)messages.push(`${report.was_used.length} Dateien werden von anderen verwendet und wurden nicht gelöscht.`);
         }else{
@@ -388,7 +416,9 @@ export class OriginalWorkspaceFilesController {
           if(report.errors.length)messages.push(`${report.errors.length} Dateien konnten wegen eines Fehlers nicht gelöscht werden.`);
         }
         if(messages.length)this.notice={message:messages.join('<br>'),action:messages.length>1?'Achtung':''};
-        await this.load(owner);return true;
+        await this.load(owner);
+        if(this.owns(owner) && this.canWrite)this.deletionRetry=nextRetry;
+        return true;
       } catch(error){
         if(!this.owns(owner))return false;
         const failure=error as ApiErrorLike|null;
@@ -421,6 +451,7 @@ export class OriginalWorkspaceFilesController {
     return {path,name:file.name,headers:{authorization:'Bearer '+owner.token},current:()=>this.owns(owner)};
   }
   destroy():void {
+    this.deletionRetry=undefined;
     this.destroyed=true;this.epoch++;this.owner=null;
     this.clearDependencyChoices();
     this.uploadAbort?.abort();this.uploadAbort=null;

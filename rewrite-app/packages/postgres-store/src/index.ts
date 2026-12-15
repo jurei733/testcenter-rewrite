@@ -60,6 +60,7 @@ import {
   prepareApplicationAssetDeletion,
   validateApplicationAssetReferences,
   createWorkspaceSourcePackageReferenceRevision,
+  isRetainedWorkspaceRemoval,
   hasActiveSourcePackageReplacement,
   transitionParticipantPresence,
   prepareParticipantAssignmentRunCreation,
@@ -3336,6 +3337,7 @@ const createRepositoryFromPool = (pool: Pool): FirstSliceRepository => {
       }
     },
     async deleteSourcePackageAggregate(input) {
+      const retain = isRetainedWorkspaceRemoval(input);
       const client = await pool.connect();
       try {
         await client.query("BEGIN");
@@ -3451,7 +3453,7 @@ const createRepositoryFromPool = (pool: Pool): FirstSliceRepository => {
           `DELETE FROM import_jobs WHERE import_job_id = ANY($1::text[])`,
           [importJobIds]
         );
-        const deletion = await client.query(
+        const deletion = retain ? null : await client.query(
           `DELETE FROM source_packages
            WHERE source_package_id = $1 AND tenant_id = $2 AND workspace_id = $3`,
           [input.sourcePackageId, input.tenantId, input.workspaceId]
@@ -3478,7 +3480,7 @@ const createRepositoryFromPool = (pool: Pool): FirstSliceRepository => {
         await refreshOriginalWorkspaceContentType(client, {source:mapSourcePackage,event:mapWorkspaceActivityEvent}, input.tenantId, input.workspaceId);
         await guardOriginalWorkspaceWrite(client,input);
         await client.query("COMMIT");
-        return deletion.rowCount === 1;
+        return deletion === null || deletion.rowCount === 1;
       } catch (error) {
         await client.query("ROLLBACK");
         throw error;

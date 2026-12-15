@@ -1,6 +1,6 @@
 import {DOMParser,type Element} from '@xmldom/xmldom';
 import type {SourcePackage,WorkspaceActivityEvent,WorkspaceCatalogFile} from '@testcenter-rewrite-app/domain';
-import {buildWorkspaceFileCatalog,selectCurrentWorkspaceFiles,workspaceFileReplacementIdentity,type WorkspaceCatalogInput} from './workspace-file-catalog.js';
+import {literalResourceUnits,buildWorkspaceFileCatalog,selectCurrentWorkspaceFiles,workspaceFileReplacementIdentity,type WorkspaceCatalogInput} from './workspace-file-catalog.js';
 import {FirstSliceError} from './first-slice-error.js';
 import {originalParticipantGroupKeysEqual} from './original-participant-group.js';
 import {originalCommandInteger} from './original-command-codec.js';
@@ -55,7 +55,7 @@ export type OriginalSystemCheckUnitRelease = {
 export function readOriginalSystemCheckUnit(snapshot:OriginalSystemCheckFiles,check:OriginalSystemCheckDefinition,deps:OriginalSystemCheckFileDependencies):OriginalSystemCheckUnitRelease{
  const result={player_id:'',def:'',player:''};
  if(!check.unitId)return {wire:result,sourcePackageIds:[check.sourcePackageId,null,null,null]};
- const sources=physical(snapshot),catalog=buildWorkspaceFileCatalog(sources.map(deps.project),{requireDependencies:true});
+ const sources=physical(snapshot),catalog=buildWorkspaceFileCatalog(sources.map(deps.project),{requireDependencies:true, literalUnits:literalResourceUnits(snapshot.activityEvents)});
  const matches=catalog.items.filter(file=>file.fileType==='Unit'&&originalParticipantGroupKeysEqual(file.metadata.identifier,check.unitId));
  if(matches.length!==1||matches[0]!.unresolvedReferences.length)throw new FirstSliceError(404,'original_system_check_unit_unavailable','The current physical Systemcheck Unit is unavailable.');
  const unit=matches[0]!,source=sources.find(row=>row.sourcePackageId===unit.sourcePackageId)!,text=deps.project(source).sourceText;

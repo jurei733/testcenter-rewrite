@@ -64,6 +64,7 @@ import {
   prepareApplicationAssetDeletion,
   validateApplicationAssetReferences,
   createWorkspaceSourcePackageReferenceRevision,
+  isRetainedWorkspaceRemoval,
   hasActiveSourcePackageReplacement,
   transitionParticipantPresence,
   prepareParticipantAssignmentRunCreation,
@@ -3471,6 +3472,7 @@ export const createSqliteFirstSliceStorage = (
       }
     },
     async deleteSourcePackageAggregate(input) {
+      const retain = isRetainedWorkspaceRemoval(input);
       database.exec("BEGIN IMMEDIATE");
       try {
         guardOriginalWorkspaceWrite(database, input);
@@ -3595,7 +3597,7 @@ export const createSqliteFirstSliceStorage = (
             importJobId
           );
         }
-        const deletion = database
+        const deletion = retain ? null : database
           .prepare(
             `DELETE FROM source_packages
              WHERE source_package_id = ? AND tenant_id = ? AND workspace_id = ?`
@@ -3622,7 +3624,7 @@ export const createSqliteFirstSliceStorage = (
         }
         refreshOriginalWorkspaceContentType(database, {source:mapSourcePackage,event:mapWorkspaceActivityEvent}, input.tenantId, input.workspaceId);
         database.exec("COMMIT");
-        return Number(deletion.changes) === 1;
+        return deletion === null || Number(deletion.changes) === 1;
       } catch (error) {
         rollbackAfterFailure(database, error);
       }

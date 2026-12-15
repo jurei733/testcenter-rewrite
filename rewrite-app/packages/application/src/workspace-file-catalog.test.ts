@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { SourcePackage, WorkspaceActivityEvent } from '@testcenter-rewrite-app/domain';
-import { buildWorkspaceFileCatalog, selectCurrentWorkspaceFiles, type WorkspaceCatalogInput } from './workspace-file-catalog.js';
+import { buildWorkspaceFileCatalog, literalResourceUnits, selectCurrentWorkspaceFiles, type WorkspaceCatalogInput } from './workspace-file-catalog.js';
 
 import {workspaceFileReportErrors} from './original-workspace-file-report.js';
 
@@ -12,6 +12,27 @@ const file = (id: string, type: WorkspaceCatalogInput['fileType'], size: number,
   uploadedAt: stamp, fileSizeBytes: size, sourceText: source, resourceIdentifier: null, ...extra });
 const xml = (type: string, id: string, body = '', metadata = '') =>
   `<${type}><Metadata><Id>${id}</Id>${metadata}</Metadata>${body}</${type}>`;
+test('literal Unit resource names follow the intake revision even when two files have the same size', () => {
+  const units = ['legacy','created','replacement'].map(id => file(id, 'Unit', 80, xml('Unit', id,
+    '<DefinitionRef> ref.voud</DefinitionRef><CodingSchemeRef> ref.voud</CodingSchemeRef>' +
+    '<Dependencies><File for="player"> ref.voud</File></Dependencies>')));
+  const plain = file('plain','Resource',32,null,{fileName:'Resource/ref.voud'});
+  const spaced = file('spaced','Resource',32,null,{fileName:'Resource/ REF.voud'});
+  const literalUnits = literalResourceUnits([
+    {eventType:'source_package_created',subjectId:'legacy',details:{intakeMode:'workspace_file'}},
+    {eventType:'source_package_created',subjectId:'created',details:{intakeMode:'workspace_file',literalResourceNames:true}},
+    {eventType:'source_package_replaced',subjectId:'legacy',details:{replacementMode:'workspace_file',
+      replacementSourcePackageId:'replacement',literalResourceNames:true}}
+  ]);
+  const catalog = buildWorkspaceFileCatalog([...units,plain,spaced],{literalUnits});
+  for (const row of catalog.items.slice(0,3)) {
+    assert.equal(row.dependencies.length,3);
+    assert.ok(row.dependencies.every(edge=>edge.sourcePackageId===(row.sourcePackageId==='legacy'?'plain':'spaced')));
+  }
+  const missing = buildWorkspaceFileCatalog([units[1]!,plain],{literalUnits}).items[0]!;
+  assert.equal(missing.dependencies.length,0);
+  assert.deepEqual(missing.unresolvedReferences.map(row=>row.reference),Array(3).fill(' ref.voud'));
+});
 const fixture = () => [
   file('people', 'Testtakers', 512, xml('Testtakers', 'PEOPLE', '<Group><Login name="private-user" pw="private-password"><Booklet>B#level:private-state</Booklet></Login><Login name="private-monitor" mode="monitor-group"/></Group>')),
   file('booklet', 'Booklet', 1024, xml('Booklet', 'B', '<Units><Testlet><Unit id="U"/></Testlet></Units>')),

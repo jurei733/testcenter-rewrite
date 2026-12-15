@@ -70,6 +70,7 @@ import {
   prepareApplicationAssetDeletion,
   validateApplicationAssetReferences,
   createWorkspaceSourcePackageReferenceRevision,
+  isRetainedWorkspaceRemoval,
   hasActiveSourcePackageReplacement,
   transitionParticipantPresence,
   prepareParticipantAssignmentRunCreation,
@@ -1655,6 +1656,7 @@ const createFileRepository = (
       });
     },
     async deleteSourcePackageAggregate(input) {
+      const retain = isRetainedWorkspaceRemoval(input);
       return mutate(state => {
         guardOriginalWorkspaceWriteCollections(state, state.adminSessions, input);
         const sourcePackage = state.sourcePackages[input.sourcePackageId];
@@ -1724,8 +1726,10 @@ const createFileRepository = (
         for (const importJobId of importJobIds) {
           delete state.importJobs[importJobId];
         }
-        dirtySourcePackageIds.add(input.sourcePackageId);
-        delete state.sourcePackages[input.sourcePackageId];
+        if (!retain) {
+          dirtySourcePackageIds.add(input.sourcePackageId);
+          delete state.sourcePackages[input.sourcePackageId];
+        }
         const activity = sourcePackage.fileName.startsWith('Testtakers/') ? (() => {
           const scopedEntries = Object.values(state.participantRosterEntries).filter(entry =>
             entry.tenantId === input.tenantId && entry.workspaceId === input.workspaceId);

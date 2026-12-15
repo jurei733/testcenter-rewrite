@@ -116,6 +116,9 @@ export function workspaceFileReportErrors(input:WorkspaceCatalogInput,error:{err
     const missing=details.unresolvedReferences;
     if(input.fileType==='Unit'){
       const resources=missing.filter(row=>row.relationship!=='usesPlayer');
+      // IQB checks the definition and scheme in sequence, before player files.
+      const blocking=resources.find(row=>row.relationship==='isDefinedBy'||row.relationship==='usesScheme');
+      if(blocking)return [`Resource \`${blocking.reference}\` not found`];
       return resources.length?resources.map(row=>`Resource \`${row.reference}\` not found`):missing.map(row=>`Player not found \`${(normalizeWorkspacePlayerResourceId(row.reference)??row.reference).replace(/[a-z]/g,letter=>letter.toUpperCase())}\`.`);
     }
     if (input.fileType === 'Booklet') {

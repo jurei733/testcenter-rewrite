@@ -15,7 +15,7 @@ export function readOriginalStudyMonitorFiles(db: DatabaseSync, map: ContentMapp
   sourcePackages: db.prepare(`SELECT source_package_id,tenant_id,workspace_id,file_name,media_type,
    NULL AS content_structure_json,NULL AS source_document_text,status,uploaded_at FROM source_packages WHERE tenant_id=? AND workspace_id=?`).all(tenantId,workspaceId).map(map.source).filter(present),
   activityEvents: db.prepare(`SELECT * FROM workspace_activity_events WHERE tenant_id=? AND workspace_id=?
-   AND event_type IN ('source_package_created','source_package_replaced','source_package_assembled','source_package_deleted',
+   AND event_type IN ('source_package_created','source_package_replaced','source_package_assembled','source_package_deleted','workspace_file_removed',
      'import_job_failed','import_job_completed')`).all(tenantId,workspaceId).map(map.event).filter(present)
  };
  const physical = originalPhysicalSourceIds(catalog.activityEvents);
