@@ -19,7 +19,7 @@ import { OriginalSystemCheckReportComponent } from "./original-system-check-repo
   template: `
     @if (view.systemCheck || (view.native && view.canUseSystemChecks)) {
       @let confirmationOpen = view.native?.savedReportConfirmationOpen() ?? false;
-      <div class="header" [attr.inert]="confirmationOpen ? '' : null">
+      <div class="header" [attr.data-native-step]="view.native ? view.step : null" [attr.inert]="confirmationOpen ? '' : null">
         <h2>Systemcheck: {{ view.systemCheck?.displayLabel ?? view.native?.label() }}</h2>
         <button id="syscheck-previous-step" matFab matTooltip="Zurück"
           matTooltipClass="original-navigation-tooltip" aria-label="Zurück"
@@ -95,8 +95,9 @@ import { OriginalSystemCheckReportComponent } from "./original-system-check-repo
     .mat-mdc-card-title { margin-bottom: 10px; }
     table, tbody, tr, td { box-sizing: content-box; }
     button.mat-mdc-fab { font: revert; }
-    /* Let the fixed-size SVG form the original inline line box in every step. */
-    button.mat-mdc-fab > mat-icon { height: auto; }
+    .header:not([data-native-step]) button.mat-mdc-fab > mat-icon { height: auto; }
+    /* Keep the native unit icon sized by its content even when the player is replaced by an error. */
+    .header[data-native-step="unit"] button.mat-mdc-fab > mat-icon { min-height: fit-content; }
     button.mat-mdc-fab > mat-icon ::ng-deep svg { height: 24px; }
     button.mat-mdc-fab:hover { transform: none; }
     button.mat-mdc-fab:disabled { opacity: 1; }

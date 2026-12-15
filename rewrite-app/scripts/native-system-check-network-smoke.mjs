@@ -58,6 +58,7 @@ export async function runNativeNetworkChecks({page, base, server, mark, reportBo
             const documentWidth = document.documentElement.clientWidth;
             const actions = [...card.querySelectorAll('mat-card-actions button')];
             return {
+              listBreaks: [...new Set([...card.querySelectorAll('ul li')].map(entry => getComputedStyle(entry).wordBreak))],
               cardFits: left >= 0 && right <= documentWidth,
               contentFits: card.scrollWidth <= card.clientWidth,
               pageFits: document.documentElement.scrollWidth === documentWidth,
@@ -67,7 +68,7 @@ export async function runNativeNetworkChecks({page, base, server, mark, reportBo
               }),
             };
           });
-          assert.deepEqual(reportFit, {cardFits: true, contentFits: true, pageFits: true, bothActionsFit: true});
+          assert.deepEqual(reportFit, {listBreaks: ['break-all'], cardFits: true, contentFits: true, pageFits: true, bothActionsFit: true});
           await page.setViewportSize(viewport);
           mark('native-system-check-report-fits-narrow-viewport');
         }
