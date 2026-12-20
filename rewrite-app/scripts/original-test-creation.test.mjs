@@ -391,6 +391,18 @@ for(const kind of kinds)test(`${kind}: real native Test creation is durable, sco
       await assert.rejects(services.originalTest.read({token:other.person.token,testNumber:number}),denied(403));await assert.rejects(services.originalTest.read({token:main.person.token,testNumber:'9223372036854775807'}),denied(403));await assert.rejects(services.originalTest.read({token:main.person.token,testNumber:'0'}),denied(400));
       assert.equal((await services.originalTest.read({token:main.person.token,testNumber:'000'+number})).firstStart,false);await reopen();assert.equal((await services.originalTest.read({token:main.person.token,testNumber:number})).workspaceId,nativeWorkspaceNumber);
     });
+    await t.test('19.2 serializes an empty widget map while legacy reads omit it',async()=>{
+      const read=async originalUiVersion=>{
+        const scoped=createFirstSliceServices({repository,originalXmlSchemaValidator:validator,xmlSchemaProfile:'original-19',originalUiVersion});
+        await assert.rejects(scoped.originalTest.read({token:other.person.token,testNumber:number}),denied(403));
+        const result=await scoped.originalTest.read({token:main.person.token,testNumber:number});
+        return JSON.parse(formatOriginalTestReadJson(result));
+      };
+      const legacy=await read('19.0');
+      assert.ok(!Object.hasOwn(legacy,'widgets'));
+      assert.deepEqual(await read('19.2'),{...legacy,widgets:{}});
+      assert.deepEqual(await read(undefined),legacy);
+    });
     if(kind==='file')await t.test('a legacy File with native numbers rebuilds its missing reverse index once on reopen',async()=>{
       await close();const legacy=JSON.parse(await readFile(file,'utf8'));delete legacy.originalTestRunsByNumber;await writeFile(file,JSON.stringify(legacy));await open();
       const owner=await repository.findOriginalTestNumber({...run,testNumber:number});assert.equal(owner.testRunId,run.testRunId);assert.equal((await services.originalTest.read({token:main.person.token,testNumber:number})).firstStart,false);

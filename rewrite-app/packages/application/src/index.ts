@@ -28399,6 +28399,7 @@ export const createFirstSliceServices = (
       return offset<0?'':bytes.subarray(offset+22,offset+22+bytes.readUInt16LE(offset+20)).toString('utf8');
     }});
   const originalTestFiles=createOriginalTestFiles({repository,project:projectWorkspaceFile,decode:decodePersistedSourceDocument,
+    includeEmptyWidgets:dependencies.originalUiVersion==='19.2',
     readPackage:(source,path)=>originalResourcePackages.read(source,path)});
   const isRosterOnlyWorkspaceFile = (source:SourcePackage):boolean => {
     const file=projectWorkspaceFile(source);if(file.fileType!=='Testtakers'||file.sourceText===null)return false;
