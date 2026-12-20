@@ -204,8 +204,16 @@ export class UnithostComponent implements OnInit, OnDestroy {
       unitState.responseProgress = this.tcs.currentUnit.state.RESPONSE_PROGRESS;
     }
 
-    const navigation = await this.tcs.closeAllBuffers('handleReadyNotification');
+    // The operator cannot add a capture until this first Unit write exists.
+    // Keep the normal buffer schedule and wait for its receipt before starting.
+    const capture = ownedUnit?.nativeAttachmentPending && this.tcs.testMode.saveResponses;
+    const navigation = await this.tcs.closeAllBuffers('handleReadyNotification', capture ? 'saved' : 'closed');
     if(this.destroyed||this.tcs.currentUnit!==ownedUnit||!this.apiService.channel.completeReady(lease))return;
+    if (capture && ownedUnit && this.iFrameItemplayer) {
+      ownedUnit.nativeAttachmentPending = false;
+      this.iFrameItemplayer.style.visibility = '';
+      this.tcs.unitContentReady$.next(true);
+    }
 
     const msg: VopStartCommand = {
       type: 'vopStartCommand',
@@ -548,6 +556,10 @@ export class UnithostComponent implements OnInit, OnDestroy {
         type: 'general'
       });
       return;
+    }
+    if (this.tcs.currentUnit.nativeAttachmentPending && this.tcs.testMode.saveResponses) {
+      this.tcs.unitContentReady$.next(false);
+      this.iFrameItemplayer.style.visibility = 'hidden';
     }
     this.iFrameItemplayer.setAttribute('class', 'unitHost');
     this.iFrameItemplayer.setAttribute('sandbox','allow-scripts allow-forms allow-modals allow-downloads allow-popups');

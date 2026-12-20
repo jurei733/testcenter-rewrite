@@ -6,7 +6,7 @@ import {join, resolve} from 'node:path';
 import test from 'node:test';
 import {DatabaseSync} from 'node:sqlite';
 import {Pool} from 'pg';
-import {createFirstSliceServices} from '@testcenter-rewrite-app/application';
+import {createFirstSliceServices,formatOriginalUnitReadJson} from '@testcenter-rewrite-app/application';
 import {createInMemoryFirstSliceRepository} from '@testcenter-rewrite-app/memory-store';
 import {createFileFirstSliceStorage} from '@testcenter-rewrite-app/file-store';
 import {createSqliteFirstSliceStorage} from '@testcenter-rewrite-app/sqlite-store';
@@ -163,6 +163,14 @@ for (const kind of kinds) test(`${kind}: Original attachment writes update Unit 
     }
   };
   await t.test('an unopened Unit rejects a valid upload without creating a file', async () => {
+    const first = await unitRead();
+    assert.equal(first.nativeAttachmentPending, true);
+    assert.equal(JSON.parse(formatOriginalUnitReadJson(first)).nativeAttachmentPending, true);
+    assert.deepEqual(first.dataParts, []);
+    const legacy = await services.originalUnit.read({...unit, unitName:unitId, alias});
+    assert.equal(Object.hasOwn(legacy, 'nativeAttachmentPending'), false);
+    assert.equal(Object.hasOwn(JSON.parse(formatOriginalUnitReadJson(legacy)), 'nativeAttachmentPending'), false);
+    assert.equal(Object.hasOwn(legacy, 'captureAttachment'), false);
     await assert.rejects(services.originalAttachments.upload(target, image('unopened.png')), rejected(404, 'original_unit_uninitialized'));
     assert.equal((await metadata()).dataType, 'missing');
     assert.deepEqual(await storage.repository.listAttachmentFilesByWorkspace(tenant.tenantId, workspace.workspaceId), []);
@@ -199,6 +207,7 @@ for (const kind of kinds) test(`${kind}: Original attachment writes update Unit 
     assert.equal((await metadata()).dataType, 'missing');
   });
   await services.originalUnit.patchState({...unit, body:{originalUnitId:unitId, newState:[{key:'CURRENT_PAGE', content:'1', timeStamp:1}]}});
+  assert.equal(Object.hasOwn(await unitRead(), 'nativeAttachmentPending'), false);
   await services.originalUnit.putResponse({...unit, body:{responseType:'owned@1.0', timeStamp:2, dataParts:{ordinary:'owned answer'}}});
   await t.test('untouched legacy attachments appear in both exports and the task read without a storage write', async () => {
     await storage.repository.saveAttachmentFile(olderFile);

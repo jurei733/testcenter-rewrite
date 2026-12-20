@@ -68,7 +68,7 @@ export function createOriginalTestFiles(deps:{repository:FirstSliceRepository;pr
    const unitLabels=units?Object.fromEntries(Array.from(originalReviewUnitLabels(units),([key,label])=>[String(key),label])):{};
    return{bookletLabel,unitLabels};
   },
-  async unit(scope:Scope,fileId:string,includeReferencedDefinition=true):Promise<{definition:string;definitionType:string}>{
+  async unit(scope:Scope,fileId:string,includeReferencedDefinition=true):Promise<{definition:string;definitionType:string;captureAttachment?:true}>{
    const{physical,catalog}=await current(scope),matches=catalog.items.filter(file=>file.fileType==='Unit'&&originalParticipantGroupKeysEqual(file.metadata.identifier,fileId));
    if(matches.length!==1)throw new FirstSliceError(matches.length?409:404,'original_unit_file_unavailable','The current physical Unit is unavailable.');
    const file=matches[0]!;if(file.unresolvedReferences.length)throw new FirstSliceError(404,'original_unit_file_unavailable','The current physical Unit is unavailable.');
@@ -95,7 +95,16 @@ export function createOriginalTestFiles(deps:{repository:FirstSliceRepository;pr
    }
    const player=file.dependencies.find(row=>row.relationship==='usesPlayer'),target=player?catalog.items.find(row=>row.sourcePackageId===player.sourcePackageId):null;
    const raw=definitions[0]?.getAttribute('player')??'',definitionType=(target?.metadata.identifier??normalizeWorkspacePlayerResourceId(raw)??'').replace(/[A-Z]/g,c=>c.toLowerCase());
-   return{definition,definitionType};
+   // A display hint for the native Player only. Attachment access still uses
+   // the saved release and the initialized Unit in the upload transaction.
+   const variables=Array.from(root?.childNodes??[]).find(node=>node.nodeType===1&&(node as Element).localName==='BaseVariables');
+   const capture=includeReferencedDefinition&&Array.from(variables?.childNodes??[]).some(node=>{
+    if(node.nodeType!==1)return false;
+    const field=node as Element;
+    return field.localName==='Variable'&&!!field.getAttribute('id')?.trim()&&
+      field.getAttribute('type')?.trim()==='attachment'&&field.getAttribute('format')?.trim()==='capture-image';
+   });
+   return{definition,definitionType,...(capture?{captureAttachment:true as const}:{})};
   },
   async booklet(scope:Scope,fileId:string):Promise<OriginalBookletFiles>{
    const{physical,catalog}=await current(scope);const matches=catalog.items.filter(file=>file.fileType==='Booklet'&&originalParticipantGroupKeysEqual(file.metadata.identifier,fileId));

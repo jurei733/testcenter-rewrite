@@ -568,6 +568,69 @@ function unitHost(){
  const mds={http:client,appConfig:{veronaPlayerApiVersionMin:2,veronaPlayerApiVersionMax:6},getAuthData:()=>({groupToken:'cap-A',viewSettings:{}})},host=new UnithostComponent(tcs,mds,{},api,{}, {},{backendUrl:'/'},{}),source={postMessage:(data,origin)=>sent.push({data,origin})},frame={contentWindow:source,isConnected:true,remove(){this.isConnected=false;}},lease=api.channel.bind(frame,unit.alias,()=>tcs.currentUnit===unit);host.playerLease=lease;
  return{owner,api,unit,tcs,mds,host,source,frame,lease,sent,resolve,reject,event:{source,origin:'null',data:{type:'vopReadyNotification',metadata:{specVersion:'6.0'}}}};
 }
+test('only an uninitialized capture Unit in a saving Test waits for its initial state receipt before showing the Player',async t=>{
+ const oldWindow=Object.getOwnPropertyDescriptor(globalThis,'window');
+ Object.defineProperty(globalThis,'window',{configurable:true,value:{location:{origin:'https://owned.invalid'}}});
+ t.after(()=>{if(oldWindow)Object.defineProperty(globalThis,'window',oldWindow);else delete globalThis.window;});
+ for(const [pending,saving,retire] of [[true,true,false],[true,true,true],[false,true,false],[true,false,false]]){
+  const f=unitHost(),events=[],wait=pending&&saving;
+  try{
+   f.tcs.testMode.saveResponses=saving;
+   if(pending)f.unit.nativeAttachmentPending=true;
+   f.tcs.unitContentReady$={next:value=>events.push(value)};
+   f.frame.style={visibility:wait?'hidden':''};
+   f.host.iFrameItemplayer=f.frame;
+   const flush=f.tcs.closeAllBuffers;
+   f.tcs.closeAllBuffers=(name,kind='closed')=>{events.push([name,kind]);return flush();};
+   const starting=f.host.handleIncomingMessage(f.event);
+   const request=['handleReadyNotification',wait?'saved':'closed'];
+   assert.deepEqual(events,[request]);
+   assert.equal(f.sent.length,0);
+   if(retire)f.owner.abort();
+   f.resolve({targets:{}});
+   await starting;
+   assert.equal(f.sent.length,retire?0:1);
+   assert.deepEqual(events,wait&&!retire?[request,true]:[request]);
+   assert.equal(f.frame.style.visibility,retire?'hidden':'');
+   if(wait&&!retire)assert.equal(Boolean(f.unit.nativeAttachmentPending),false);
+  }finally{f.host.ngOnDestroy();f.api.ngOnDestroy();}
+ }
+});
+
+test('the initial native capture frame is mounted sandboxed and revealed only on a successful receipt',async t=>{
+ const oldDoc=Object.getOwnPropertyDescriptor(globalThis,'document');
+ const oldWindow=Object.getOwnPropertyDescriptor(globalThis,'window');
+ Object.defineProperty(globalThis,'window',{configurable:true,value:{location:{origin:'https://owned.invalid'}}});
+ t.after(()=>{
+  if(oldDoc)Object.defineProperty(globalThis,'document',oldDoc);else delete globalThis.document;
+  if(oldWindow)Object.defineProperty(globalThis,'window',oldWindow);else delete globalThis.window;
+ });
+ for(const failure of [false,true]){
+  const f=unitHost(),events=[],attrs={};
+  try{
+   f.unit.nativeAttachmentPending=true;
+   f.tcs.unitContentReady$={next:value=>events.push(value)};
+   const frame={contentWindow:f.source,style:{visibility:''},srcdoc:'',isConnected:false,
+    setAttribute:(name,value)=>{attrs[name]=value;},remove(){this.isConnected=false;}};
+   Object.defineProperty(globalThis,'document',{configurable:true,value:{createElement:name=>{assert.equal(name,'iframe');return frame;}}});
+   f.host.iFrameHostElement={nativeElement:{appendChild:node=>{assert.equal(node,frame);node.isConnected=true;}}};
+   f.host.prepareIframe({html:'<main>Capture</main>',restoresAuthoredPageIds:false});
+   assert.equal(attrs.srcdoc,'<main>Capture</main>');
+   assert.match(attrs.sandbox,/allow-scripts/u);assert.doesNotMatch(attrs.sandbox,/allow-same-origin/u);
+   assert.equal(frame.style.visibility,'hidden');assert.equal(frame.isConnected,true);
+   const started=f.host.handleIncomingMessage(f.event);
+   assert.deepEqual(events,[false]);
+   if(failure)f.reject(new Error('initial capture state not saved'));
+   else f.resolve({targets:{}});
+   await started;
+   assert.equal(f.sent.length,failure?0:1);
+   assert.equal(frame.style.visibility,failure?'hidden':'');
+   assert.deepEqual(events,failure?[false]:[false,true]);
+   if(failure)assert.ok(f.mds.appError);
+  }finally{f.host.ngOnDestroy();f.api.ngOnDestroy();}
+ }
+});
+
 test('the actual Source Unit host starts only its own ready frame with opaque session and unchanged definition/state',async t=>{
  const browserOrigin='https://owned.invalid';
  const previousWindow=Object.getOwnPropertyDescriptor(globalThis,'window');
