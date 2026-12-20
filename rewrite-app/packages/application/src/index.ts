@@ -28443,15 +28443,22 @@ export const createFirstSliceServices = (
     }
     return file;
   };
-  const assertWorkspaceFileDependencies = (source: SourcePackage, sources: SourcePackage[], events: WorkspaceActivityEvent[], excludedId?: string) => {
+  const checkWorkspaceFileDependencies = (source: SourcePackage, sources: SourcePackage[], events: WorkspaceActivityEvent[],
+      options: {excludedId?: string; allowMissingCheckUnit?: boolean} = {}) => {
     const file = projectWorkspaceFile(source);
     const effective = selectCurrentWorkspaceFiles(sources,events)
-      .filter(value=>value.status!=='rejected' && value.sourcePackageId!==excludedId);
+      .filter(value=>value.status!=='rejected' && value.sourcePackageId!==options.excludedId);
     const literalUnits = literalResourceUnits(events).add(source.sourcePackageId);
     const catalog = buildWorkspaceFileCatalog([...effective.map(projectWorkspaceFile),file], {requireDependencies:true,literalUnits});
     const unresolved = catalog.items.find(value=>value.sourcePackageId===source.sourcePackageId)?.unresolvedReferences ?? [];
+    // IQB accepts a new physical SysCheck before the referenced Unit arrives.
+    // Never use this staging path for replacements or ambiguous references.
+    if (options.allowMissingCheckUnit && !options.excludedId && file.fileType==='SysCheck' &&
+        unresolved.length===1 && unresolved[0]!.relationship==='containsUnit' &&
+        unresolved[0]!.candidateSourcePackageIds.length===0) return {awaitingUnit:true};
     if (unresolved.length) throw new FirstSliceError(409,'workspace_file_dependencies_unresolved',
       'The workspace file has missing or ambiguous dependencies.',{unresolvedReferences:unresolved});
+    return {awaitingUnit:false};
   };
   const assertWorkspaceFileIdentity = (source: SourcePackage, sources: SourcePackage[], events: WorkspaceActivityEvent[], excludedId?: string) => {
     const identity=workspaceFileReplacementIdentity(projectWorkspaceFile(source));
@@ -28474,7 +28481,7 @@ export const createFirstSliceServices = (
   type WorkspaceUploadScope = {tenantKey:string; workspaceKey:string};
   type WorkspaceUploadMember = {entryName:string; fileName:string; bytes:Uint8Array; archiveOrigin?:WorkspaceArchiveOrigin};
   type WorkspaceUploadOptions = {archiveOrigin?:WorkspaceArchiveOrigin; authority?:OriginalWorkspaceWriteAuthority;
-    deferAvailability?:boolean; includeXmlSyntaxDetails?:boolean; batchReport?:{reportedUnused:boolean}};
+    deferAvailability?:boolean; includeXmlSyntaxDetails?:boolean; allowMissingCheckUnit?:boolean; batchReport?:{reportedUnused:boolean}};
   const encodedWorkspaceDocument = (bytes:Uint8Array, mediaType:string) =>
     'data:'+mediaType+';base64,'+Buffer.from(bytes.buffer,bytes.byteOffset,bytes.byteLength).toString('base64');
   const archiveInput = (workspace:Workspace,fileName:string,mediaType:string,sourceDocument:string):SourcePackage => ({
@@ -28547,6 +28554,8 @@ export const createFirstSliceServices = (
       try{
         const result=await uploadPhysicalWorkspaceFile({...scope,fileName:member.fileName,mediaType:member.mediaType,sourceDocument:member.sourceDocument},
           {archiveOrigin:member.archiveOrigin, authority, deferAvailability:true, includeXmlSyntaxDetails:true,
+            allowMissingCheckUnit: !!multipart && !!authority && xmlValidationContext.profile==='original-19' &&
+              /\.xml$/i.test(member.fileName),
             ...(['Resource','Unit','Booklet'].includes(member.projected.fileType)?{batchReport:{reportedUnused:unused}}:{})});
         const validationReport=readValidationReport();
         const failed=result.importJob?.status==='failed';
@@ -28955,17 +28964,21 @@ export const createFirstSliceServices = (
         ...(result.participantRosterImport ? {participantRosterImport:result.participantRosterImport} : {})};
     }
     assertWorkspaceFileIdentity(sourcePackage,sourcePackages,activityEvents);
-    assertWorkspaceFileDependencies(sourcePackage,sourcePackages,activityEvents);
+    const {awaitingUnit}=checkWorkspaceFileDependencies(sourcePackage,sourcePackages,activityEvents,
+      {allowMissingCheckUnit:options.allowMissingCheckUnit===true});
     if (file.fileType==='Testtakers') await assertTenantTesttakersIdentitiesAvailable({
       workspace,sourcePackage,exactOriginalGroupIds:authority!==undefined
     });
     const rosterOnly=isRosterOnlyWorkspaceFile(sourcePackage);
-    const independent = file.fileType==='Unit' || file.fileType==='Resource' || rosterOnly;
+    // Store the validated file using the same revision reservation as a Unit.
+    // The live workspace compiler excludes unresolved roots until a later upload.
+    const independent = file.fileType==='Unit' || file.fileType==='Resource' || rosterOnly || awaitingUnit;
     sourcePackage.status='accepted';
     const createdActivityEvent: WorkspaceActivityEvent = {activityEventId:idGenerator(),tenantId:workspace.tenantId,
       workspaceId:workspace.workspaceId,eventType:'source_package_created',actorId:null,subjectType:'source_package',
       subjectId:sourcePackage.sourcePackageId,occurredAt:now(),summary:`Workspace file '${input.fileName}' uploaded.`,
       details:{fileName:sourcePackage.fileName,mediaType:sourcePackage.mediaType,intakeMode:'workspace_file',
+        ...(awaitingUnit?{awaitingUnit:true}:{}),
         ...options.batchReport,
         ...(file.fileType==='Unit'?{literalResourceNames:true}:{}),...(archiveOrigin??{})}};
     if (!await repository.reserveWorkspaceFileUpload({sourcePackage,createdActivityEvent,authority,
@@ -29068,9 +29081,10 @@ export const createFirstSliceServices = (
       rosterOnlyWorkspaceFile=isRosterOnlyWorkspaceFile(replacementSourcePackage);
       literalResourceNames = newFile.fileType === 'Unit';
       independentWorkspaceFile = newFile.fileType === 'Unit' || newFile.fileType === 'Resource' || rosterOnlyWorkspaceFile;
-      if (newFile.fileType==='Unit' || (authority && newFile.fileType==='Testtakers')) {
-        // Validate the native roster against the current Booklets before reserving its replacement.
-        assertWorkspaceFileDependencies(replacementSourcePackage,sourcePackages,activityEvents,replacedSourcePackage.sourcePackageId);
+      if (newFile.fileType==='Unit' || (authority && newFile.fileType==='Testtakers') ||
+          (options.allowMissingCheckUnit && newFile.fileType==='SysCheck')) {
+        // A new check can wait for a Unit. A replacement must keep its target available.
+        checkWorkspaceFileDependencies(replacementSourcePackage,sourcePackages,activityEvents,{excludedId:replacedSourcePackage.sourcePackageId});
       }
       // A valid loose file is accepted in the same reservation as its lineage.
       // The generated dependency snapshot's import status is separate from the

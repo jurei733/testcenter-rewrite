@@ -234,6 +234,73 @@ async function withCatalogServer(kind,profile,run){
   }
 }
 
+for(const kind of kinds)test(kind+': native SysCheck may arrive before its Unit without making missing content usable',async()=>
+  withCatalogServer(kind,'original-19',async({base,api,user,player,restart})=>{
+    const workspaceKey='pending-check';
+    const target='/api/v1/tenants/demo-tenant/workspaces/'+workspaceKey;
+    await api('/api/v1/tenants/demo-tenant/workspaces',{workspaceKey,displayName:'Check before Unit'},'POST',201);
+    const writer=await user('late-writer','workspace_admin','read_write',workspaceKey);
+    const reader=await user('late-reader','workspace_admin','read_only',workspaceKey);
+    const native=async(route,expected,actor=reader,remove)=>{
+      const response=await fetch(base+route,{method:remove?'DELETE':'GET',
+        headers:{AuthToken:actor,...(remove?{'content-type':'application/json'}:{})},
+        body:remove?JSON.stringify(remove):undefined});
+      assert.equal(response.status,expected,route);
+      return response.json();
+    };
+    const {workspaceId}=await native(target+'/original-administration',200,writer);
+    const path='/workspace/'+workspaceId;
+    const checkPath=path+'/sys-check/LATE.CHECK';
+    const doc=(type,spec,id,body)=>'<'+type+' xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" '+
+      'xsi:noNamespaceSchemaLocation="https://w3id.org/iqb/spec/'+spec+'">'+
+      '<Metadata><Id>'+id+'</Id><Label>Owned check</Label></Metadata>'+body+'</'+type+'>';
+    const check=doc('SysCheck','testcenter-syscheck-xml/18.0','LATE.CHECK','<Config unit="LATE.UNIT" savekey="owned"/>');
+    const unit=doc('Unit','unit-xml/17.6','LATE.UNIT','<Definition player="catalog-player@1.2.9">owned</Definition>');
+    const send=async(rows,expected,actor=writer)=>{
+      const body=new FormData();
+      for(const [name,value]of rows)body.append('fileforvo[]',new Blob([value],{type:name.endsWith('html')?'text/html':'application/xml'}),name);
+      const response=await fetch(base+path+'/file',{method:'POST',headers:{AuthToken:actor},body});
+      const text=await response.text();
+      assert.equal(response.status,expected,text);
+      return expected===403?null:JSON.parse(text);
+    };
+    const current=async()=>await (await fetch(base+path+'/file/SysCheck/late.xml',{headers:{AuthToken:reader}})).text();
+    const sample=[['late.xml',check]];
+    await send(sample,403,reader);
+    assert.equal((await api(target+'/files')).totalCount,0);
+    assert.deepEqual(await send(sample,201),{'late.xml':[]});
+    const first=(await api(target+'/files')).items[0];
+    assert.equal(first.fileName,'SysCheck/late.xml');
+    assert.deepEqual(first.unresolvedReferences.map(row=>[row.relationship,row.candidateSourcePackageIds]),[['containsUnit',[]]]);
+    assert.equal(await current(),check);
+    if(kind!=='memory')base=await restart();
+    assert.equal((await fetch(base+checkPath+'/unit-and-player')).status,404);
+    const report=()=>fetch(base+checkPath+'/report',{method:'PUT',headers:{'content-type':'application/json'},
+      body:JSON.stringify({keyPhrase:'owned',title:'Current unit'})});
+    assert.equal((await report()).status,409);
+    assert.deepEqual(await native(path+'/sys-check/reports/overview',200),[]);
+    await send([['other.xml',check]],207);
+    await send([['late-unit.xml',unit]],207);
+    assert.equal((await api(target+'/files')).totalCount,1);
+    await send([['catalog-player-1.2.9.html',player],['late-unit.xml',unit]],201);
+    const resolved=(await api(target+'/files')).items.find(item=>item.sourcePackageId===first.sourcePackageId);
+    assert.deepEqual(resolved.unresolvedReferences,[]);
+    assert.deepEqual(resolved.dependencies.map(d=>d.relationship).sort(),['containsUnit','usesPlayer']);
+    if(kind!=='memory')base=await restart();
+    const playable=await fetch(base+checkPath+'/unit-and-player');
+    assert.equal(playable.status,200);
+    assert.equal((await playable.json()).def,'owned');
+    await send([['late.xml',check.replace('LATE.UNIT','MISSING.UNIT')]],207);
+    assert.equal(await current(),check);
+    const removal=await native(path+'/files',207,writer,{f:['Unit/late-unit.xml']});
+    assert.deepEqual(removal.deleted,[]);
+    assert.deepEqual(removal.was_used,['Unit/late-unit.xml']);
+    assert.equal((await fetch(base+checkPath+'/unit-and-player')).status,200);
+    assert.equal((await report()).status,201);
+    const saved=await native(path+'/sys-check/reports/overview',200);
+    assert.deepEqual(saved.map(item=>[item.id,Number(item.count)]),[['LATE.CHECK',1]]);
+  }));
+
 for(const kind of kinds)for(const independent of [false,true])test(kind+': an exact transitive definition choice '+
   (independent?'isolates two Booklets sharing a Unit':'binds the refreshed path and rejects the stale selection atomically'),async()=>
   withCatalogServer(kind,'original-19',async({base,api,user,player,restart})=>{
