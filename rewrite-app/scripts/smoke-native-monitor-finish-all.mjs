@@ -188,6 +188,15 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-monitor-finish-all', 
           gap: menu.left - search.right};
       });
       report.desktopFinish = await finishGeometry();
+      const stateIcon = monitor.locator('tc-test-session .super-state .unit-badge').first();
+      await stateIcon.waitFor();
+      report.splitLayout = {
+        statusMargin: await stateIcon.evaluate(icon => getComputedStyle(icon).marginInlineStart),
+        footerSpace: await finish.evaluate(button =>
+          button.closest('mat-drawer').getBoundingClientRect().bottom - button.getBoundingClientRect().bottom)
+      };
+      assert.equal(report.splitLayout.statusMargin, '0px', 'Status icons must align with the identity heading');
+      assert.ok(report.splitLayout.footerSpace >= 30, 'Leave the full toolbar inset below the finish action');
       assert.ok(report.desktopHeader.overlap > 0 && report.desktopHeader.gap >= 0,
         'The search and status controls must fit next to one another in the desktop monitor');
       assert.ok(report.desktopFinish.buttonTop >= 0 && report.desktopFinish.buttonBottom <= report.desktopFinish.viewportHeight &&

@@ -42,7 +42,6 @@
 
 .monitor-header ~ .test-session-table-wrapper {
   height: auto;
-  --session-cell-padding-start: 1em;
 }
 
 .monitor-header {
@@ -342,6 +341,21 @@
 
 .toolbar {
   padding: 15px;
+}
+
+.toolbar-content {
+  display: contents;
+}
+
+.toolbar-content.split-identity {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+
+.toolbar-content.split-identity .toolbar-section-bottom {
+  position: static;
+  margin-top: auto;
 }
 
 .toolbar h2 {

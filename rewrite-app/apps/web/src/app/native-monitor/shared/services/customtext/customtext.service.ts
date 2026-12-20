@@ -16,6 +16,9 @@ export class CustomtextService {
     const globalTexts = this.settings.settings().customTexts;
     if (Object.hasOwn(globalTexts, key)) return globalTexts[key];
 
+    if (defaultValue === undefined && key === 'gm_control_unlock' && this.session.uiVersion === '19.2') {
+      return 'Test entsperren';
+    }
     return defaultValue ?? (Object.hasOwn(nativeMonitorDefaultTexts, key) ? nativeMonitorDefaultTexts[key] : null);
   }
 
