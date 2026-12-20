@@ -218,7 +218,10 @@ if (!isSupervisedSmokeChild(import.meta.url)) {
     assert.equal(await page.locator('#answer').inputValue(), '');
     assert.equal(await page.locator('#agree input').isChecked(), false);
     await next('r');
-    assert.ok(await page.locator('#saveSystemCheckReportButton').isDisabled());
+    const reportButton = page.locator('#saveSystemCheckReportButton');
+    assert.ok(await reportButton.isDisabled());
+    assert.equal(await reportButton.evaluate(button => getComputedStyle(button).opacity), '1',
+      'Use the Material disabled colors without an additional opacity reduction');
     await page.locator('#syscheck-previous-step').click(); await page.waitForURL(/\/q$/);
     await fillQuestions();
     await next('r'); await page.screenshot({path: join(out, 'report.png')});
