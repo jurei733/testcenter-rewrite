@@ -191,6 +191,18 @@ all-store export/statistics tests. See `docs/ORIGINAL-UI-PARITY.md` for scope.
 The source-backed implementation priorities and current original-product gaps are
 tracked in [`docs/PARITY.md`](./docs/PARITY.md).
 
+To export the documented public Original API, run `npm run build:core` and then
+`npm run --silent export:original-openapi -- /path/to/iqb-testcenter > original.json`
+with a local IQB Testcenter 19.0.0 or 19.2.0 checkout. Use a fresh output file.
+The offline command checks the source specifications against pinned hashes and
+the public route catalogue. It combines the schemas, resolves local references,
+and fixes the multiline example indentation, missing string header schemas,
+the file path placeholder and the misplaced detailed-response array schema.
+The OpenAPI 3.0 document describes the selected source release under `/api`.
+The file path includes the workspace prefix and can span multiple segments.
+Undocumented variants and internal endpoints are excluded. Compare actual
+responses separately. Keep the IQB MIT notice with copies of the export.
+
 XML intake defaults to the **Original Testcenter 19** contract. Booklet requires
 18.0; Unit supports 17.4/17.6; Testtakers supports 17.4/18.0; SysCheck requires
 18.0. A matching `http(s)://w3id.org/iqb/spec/<repo>/<major>.<minor>` reference
