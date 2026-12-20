@@ -37,6 +37,24 @@
       "cookieReferences": 3
     }
   },
+  "runtime940": {
+    "sourceUrl": "https://download.geogebra.org/installers/5.4/geogebra-math-apps-bundle-5-4-940-0.zip",
+    "bytes": 33507618,
+    "sha256": "6de9badf110cd868ab86ea2c78aba6ec7750ec094a44a2a8c414335a6d450202",
+    "expandedBytes": 121273747,
+    "entries": 487,
+    "bootstrap": {
+      "sourcePath": "GeoGebra/HTML5/5.0/web3d/web3d.nocache.js",
+      "bytes": 5455,
+      "sha256": "c69e749b7df5954606856e1628c99276cca8f960dace2b02cc0bbc0065d2fbe9"
+    },
+    "gwtCache": {
+      "sourcePath": "GeoGebra/HTML5/5.0/web3d/4899577D4FB835C31D518AAB886097CE.cache.js",
+      "bytes": 7989890,
+      "sha256": "77c8218afa4284c37c409298f2c20d9c437aacb7da5ebcc2001aca8b67a7dfca",
+      "cookieReferences": 3
+    }
+  },
   "definitionBuilder": "Source-derived geometry definition from pinned Aspect4.11sample scaffold and GeometryProperties; not a byte-exact Original sample Unit.",
   "sourceFileGitBlobs": {
     "geometry.component.ts": "bbbacf41cf03e70e708b6c894fddc685d8e7efdb",

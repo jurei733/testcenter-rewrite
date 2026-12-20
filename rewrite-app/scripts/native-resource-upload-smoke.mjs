@@ -27,7 +27,7 @@ export async function runNativeResourceUploadSmoke({browser,base,out,fixture,mar
     assert.equal(await page.locator('[data-cy=upload-files]').isDisabled(),false);
     const bytes=fixture.resourceUpload.bytes;assert.equal(hash(bytes),fixture.manifest.runtime.sha256);
     const uploaded=await writer.upload('GeoGebra.itcr.zip',bytes,201);
-    assert.ok(uploaded['GeoGebra.itcr.zip'].info.includes('Contains 484 files.'));
+    assert.ok(uploaded['GeoGebra.itcr.zip'].info.includes(`Contains ${fixture.manifest.runtime.entries} files.`));
     assert.equal(await page.locator('[data-cy=upload-report] .subheading-2.error').count(),0);
     await page.locator('[data-cy=close-upload-report]').click();const published=await writer.catalog();
     const resource=published.items.find(file=>file.fileName==='Resource/GeoGebra.itcr.zip');assert.ok(resource);assert.equal(resource.fileType,'Resource');assert.equal(resource.fileSizeBytes,bytes.length);

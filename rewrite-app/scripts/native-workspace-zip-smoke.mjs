@@ -23,7 +23,7 @@ export async function runNativeWorkspaceZipSmoke({browser, base, out, fixture, m
     assert.deepEqual(await report().locator('.subheading-2').allTextContents().then(rows=>rows.map(value=>value.trim())),
       members.map(name=>name+' - Erfolgreich hochgeladen'));
     assert.equal(await report().locator('.subheading-2.error').count(),0);
-    assert.match(await report().innerText(),/Contains 484 files\./);
+    assert.ok((await report().innerText()).includes(`Contains ${fixture.manifest.runtime.entries} files.`));
     assert.match(await report().innerText(),/Verona-Version:/);
     assert.ok(await report().locator('.alert-info').count()>=2);
     assert.ok(await report().locator('.alert-warning').count()>=4);

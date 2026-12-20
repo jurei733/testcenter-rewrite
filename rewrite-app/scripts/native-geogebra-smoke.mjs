@@ -48,12 +48,13 @@ function emittedPoint(parts) {
   }
 }
 
-async function cachedAsset(app,asset,environment) {
+async function cachedAsset(app,asset,environment,onRetired) {
   const path=process.env[environment]||join(app,'.data/native-geogebra',basename(asset.sourceUrl));
   let bytes;
   try {bytes=await readFile(path);} catch(error) {
     if(error.code!=='ENOENT'||process.env.NATIVE_GEOGEBRA_DOWNLOAD==='false')throw error;
     const response=await fetch(asset.sourceUrl,{signal:AbortSignal.timeout(30_000)});
+    if(response.status===404&&onRetired&&!process.env[environment])return onRetired();
     assert.equal(response.status,200,'Pinned GeoGebra runtime download');
     bytes=Buffer.from(await response.arrayBuffer());
     assert.equal(bytes.length,asset.bytes);assert.equal(hash(bytes),asset.sha256);
@@ -87,7 +88,11 @@ export async function prepareNativeGeoGebraFixture({services,repository,tenantKe
     dimensions:{width:1100,height:450},position:{...element.position,gridRow:2}});
   page.maxWidth=1160;
   section.elements=[title,element];page.sections=[section];definition.pages=[page];
-  const document=JSON.stringify(definition),runtime=await cachedAsset(app,manifest.runtime,'NATIVE_GEOGEBRA_RUNTIME_FILE');
+  const document=JSON.stringify(definition),runtime=await cachedAsset(app,manifest.runtime,'NATIVE_GEOGEBRA_RUNTIME_FILE',()=>{
+    // The upstream installer index retires older bundles. Only a 404 may select the second pin.
+    manifest.runtime=manifest.runtime940;
+    return cachedAsset(app,manifest.runtime,'NATIVE_GEOGEBRA_RUNTIME_FILE');
+  });
   const large=await cachedAsset(app,manifest.largeGeometry,'NATIVE_GEOGEBRA_LARGE_GGB_FILE');
   const largeDefinition=structuredClone(definition),largeElement=largeDefinition.pages[0].sections[0].elements.find(row=>row.type==='geometry');
   largeElement.appDefinition=large.toString('base64');largeElement.fileName='milchstrasze.ggb';largeElement.dimensions.height=650;
@@ -260,10 +265,12 @@ export async function runNativeGeoGebraSmoke({browser,base,out,fixture,mark,conf
     assert.deepEqual(isolation,{origin:'null',ancestor:'SecurityError',cookie:'SecurityError',storage:'SecurityError'});
     assert.ok(!(await page.locator('iframe').getAttribute('sandbox')).includes('allow-same-origin'));
     assert.equal(new Set(resources.filter(row=>row.adapter==='geogebra-gwt-opaque-v1').map(row=>row.path)).size,2);
+    const checkedDownloads=new Set();
     for(const [path,url] of resourceUrls){
-      const expected=path.endsWith('/web3d.nocache.js')?fixture.manifest.runtime.bootstrap:path.endsWith('/89EAAC7096ECFDF6F8E851E8D8B0340A.cache.js')?fixture.manifest.runtime.gwtCache:null;
-      if(expected){const reply=await context.request.get(url);assert.equal(reply.status(),200);assert.equal(hash(await reply.body()),expected.sha256);assert.match(reply.headers().vary,/Sec-Fetch-Dest/i);assert.equal(reply.headers()['x-testcenter-resource-adapter'],undefined);}
+      const expected=path.endsWith('/web3d.nocache.js')?fixture.manifest.runtime.bootstrap:path.endsWith('/'+fixture.manifest.runtime.gwtCache.sourcePath)?fixture.manifest.runtime.gwtCache:null;
+      if(expected){const reply=await context.request.get(url);assert.equal(reply.status(),200);assert.equal(hash(await reply.body()),expected.sha256);assert.match(reply.headers().vary,/Sec-Fetch-Dest/i);assert.equal(reply.headers()['x-testcenter-resource-adapter'],undefined);checkedDownloads.add(expected.sha256);}
     }
+    assert.deepEqual(checkedDownloads,new Set([fixture.manifest.runtime.bootstrap.sha256,fixture.manifest.runtime.gwtCache.sha256]));
     await page.screenshot({path:join(out,'native-geogebra-initialized.png')});
     mark('native-official-Aspect-executes-real-GeoGebra-through-an-installed-ITCR-resource-package');
     await writeFile(join(out,'native-geogebra-initialized.json'),JSON.stringify({success:true,testId,geometry,isolation,resources,errors,manifest:fixture.manifest,definitionSha256:fixture.definitionSha256},null,2));
