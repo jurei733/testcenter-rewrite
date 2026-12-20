@@ -45,7 +45,7 @@ function originalReviewUnitLabels(node:Element):Map<string|bigint,string> {
 }
 
 export function createOriginalTestFiles(deps:{repository:FirstSliceRepository;project:(source:SourcePackage)=>WorkspaceCatalogInput;decode:(source:SourcePackage)=>{bytes:Uint8Array}|null;
- includeEmptyWidgets?:boolean;readPackage:(source:SourcePackage,path:string)=>Uint8Array|null}){
+ originalUiVersion?:'19.0'|'19.2';readPackage:(source:SourcePackage,path:string)=>Uint8Array|null}){
  const cache=new Map<string,{revision:string;catalog:WorkspaceFileCatalog;units:ReturnType<typeof applyWorkspaceDefinitions>;bytes:number}>();let retainedBytes=0;
  const current=async(scope:Scope)=>{
   const[sources,events]=await Promise.all([deps.repository.listSourcePackagesByWorkspace(scope.tenantId,scope.workspaceId),deps.repository.listWorkspaceActivityEventsByWorkspace(scope.tenantId,scope.workspaceId)]);
@@ -155,7 +155,8 @@ export function createOriginalTestFiles(deps:{repository:FirstSliceRepository;pr
      const model = file.metadata.widgetModel!;
      if (!widgets.has(model)) widgets.set(model,{path:file.fileName,label:file.metadata.label});
    }
-   return{xml,...(widgets.size || deps.includeEmptyWidgets ? {widgets:Object.fromEntries(widgets)} : {}),
+   const includeWidgets = deps.originalUiVersion === '19.2' || (deps.originalUiVersion !== '19.0' && widgets.size > 0);
+   return{xml,...(includeWidgets ? {widgets:Object.fromEntries(widgets)} : {}),
      resources:Object.fromEntries([...resources].map(([id,groups])=>[id,Object.fromEntries(groups)]))};
   },
   async resource(scope:Scope,path:string):Promise<{bytes:Uint8Array;contentType:string}>{
