@@ -1480,9 +1480,8 @@ export class TestControllerService {
   async confirmEndTestIfNeeded(): Promise<boolean> {
     if (this.testMode.saveResponses) {
       const testStatus: TestControllerState = this.state$.getValue();
-      // at this moment in time, hideConfirmationUI comes with ignorePause for Logo Navigation
-      const ignorePause = this.shouldShowConfirmationUI();
-      if ((testStatus === 'RUNNING') || (testStatus === 'PAUSED' && !ignorePause)) {
+      const showConfirmationUI = this.shouldShowConfirmationUI();
+      if ((testStatus === 'RUNNING') || (testStatus === 'PAUSED' && !showConfirmationUI)) {
         // this whole inner block mimics setUnitNavigationRequest(PAUSE), without manually triggering router.navigate()
         // in order to correctly return a redirect, instead of hacking (router.navigate + return false)
         if (!this.booklet) {
@@ -1491,7 +1490,10 @@ export class TestControllerService {
             description: ''
           });
         }
-        const isLeaveConfirmed = await firstValueFrom(
+        // IQB 19.2 allows a silent exit only when the participant can re-enter the test.
+        const silentExit = originalUiVersion() === '19.2' && !showConfirmationUI &&
+          this.booklet.config.lock_test_on_termination === 'OFF';
+        const isLeaveConfirmed = silentExit || await firstValueFrom(
           this.messageService.showConfirmDialog({
             title: 'Sicher, dass du den Test beenden möchtest?',
             content: ''

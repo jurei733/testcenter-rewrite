@@ -811,6 +811,39 @@ test('only an unforced IQB 19.2 player end enters the regular guarded return to 
   }
  }finally{if(oldDocument===undefined)delete globalThis.document;else globalThis.document=oldDocument;}
 });
+test('only re-enterable silent IQB 19.2 tests skip the final exit prompt and still flush first',async()=>{
+ const oldDocument=globalThis.document;
+ try{
+  for(const [profile,silent,lock,force,ask]of [
+   [undefined,'TRUE','OFF',true,true],['19.0','TRUE','OFF',true,true],
+   ['19.2','FALSE','OFF',true,true],['19.2','TRUE','ON',true,true],
+   ['19.2','TRUE',undefined,true,true],['19.2','TRUE','OFF',false,true],
+   ['19.2','TRUE','OFF',true,false]
+  ]){
+   globalThis.document={head:{querySelector:name=>name==='meta[name="testcenter-original-ui-version"]'&&profile?{content:profile}:null}};
+   const calls=[];
+   const controller=Object.assign(Object.create(NativeController.prototype),{
+    state$:new rx.BehaviorSubject('RUNNING'),
+    testMode:{saveResponses:true,forceTimeRestrictions:force,forceNaviRestrictions:false},
+    booklet:{config:{silent_mode:silent,lock_test_on_termination:lock}},
+    router:{getCurrentNavigation:()=>null},
+    messageService:{showConfirmDialog(){calls.push('ask');return rx.of(false);}},
+    async closeAllBuffers(){calls.push('flush');},
+    async terminateTest(reason,force,locked){calls.push([reason,force,locked]);},
+    cts:{restoreDefault(){calls.push('restore');}}
+   });
+   assert.equal(await controller.confirmEndTestIfNeeded(),!ask,JSON.stringify([profile,silent,lock,force]));
+   assert.deepEqual(calls,ask?['ask']:['flush',['BOOKLETLOCKEDbyTESTEE',true,false],'restore']);
+   if(!ask){
+    calls.length=0;
+    controller.testMode={saveResponses:true,forceTimeRestrictions:false,forceNaviRestrictions:true};
+    controller.closeAllBuffers=async()=>{calls.push('flush');throw Error('save failed');};
+    await assert.rejects(controller.confirmEndTestIfNeeded(),/save failed/);
+    assert.deepEqual(calls,['flush']);
+   }
+  }
+ }finally{if(oldDocument===undefined)delete globalThis.document;else globalThis.document=oldDocument;}
+});
 test('only the 19.0 toolbar ignores booklet widgets on initial load and unit changes',()=>{
  const field=memberFrom('test-controller/services/toolbar-widget.service.ts','ToolbarWidgetService')('widgets');
  const code=ts.transpileModule('return '+field.initializer.getText()+';',{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
