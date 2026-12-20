@@ -234,6 +234,63 @@ async function withCatalogServer(kind,profile,run){
   }
 }
 
+for(const kind of kinds)test(kind+': native IQB ZIP collisions retain both sources and use the observed folder traversal',async()=>
+  withCatalogServer(kind,'original-19',async({base,api,user,restart})=>{
+    const workspaceKey='zip-branches';
+    const target='/api/v1/tenants/demo-tenant/workspaces/'+workspaceKey;
+    await api('/api/v1/tenants/demo-tenant/workspaces',{workspaceKey,displayName:'Archive branches'},'POST',201);
+    const writer=await user('zip-branches-writer','workspace_admin','read_write',workspaceKey);
+    const reader=await user('zip-branches-reader','workspace_admin','read_only',workspaceKey);
+    const context=await fetch(base+target+'/original-administration',{headers:{AuthToken:writer}});
+    assert.equal(context.status,200);
+    const {workspaceId}=await context.json();
+    const push=async(name,bytes,actor,status)=>{
+      const body=new FormData();
+      body.append('fileforvo[]',new Blob([bytes],{type:'application/zip'}),name);
+      const response=await fetch(base+'/workspace/'+workspaceId+'/file',{method:'POST',headers:{AuthToken:actor},body});
+      assert.equal(response.status,status);
+      return status===201?response.json():null;
+    };
+    const current=async(name)=>{
+      const response=await fetch(base+'/workspace/'+workspaceId+'/file/Resource/'+name,{headers:{AuthToken:reader}});
+      assert.equal(response.status,200);
+      return Buffer.from(await response.arrayBuffer());
+    };
+    const expected=new Map();
+    const cases=[
+      {paths:['a','b']},{paths:['b','a']},{paths:['p/a','p/b']},
+      {paths:['right','left'],first:['left/',Buffer.alloc(0)]},
+      {paths:['right','left'],first:['left/seed.voud',Buffer.from('other content')]}
+    ];
+    for(const [i,{paths,first}]of cases.entries()){
+      const file='definition-'+i+'.voud',archive='branches-'+i+'.zip';
+      const definitions=paths.map(path=>[path+'/'+file,Buffer.from('content '+path)]);
+      const [winner,content]=definitions[first?1:0];
+      const members=first?[first,...definitions]:definitions;
+      const zip=workspaceZip(members,{deflate:true});
+      await push(archive,zip,reader,403);
+      const report=await push(archive,zip,writer,201);
+      const overwritten=Object.keys(report).filter(path=>report[path].warning?.some(w=>w.includes('overwritten')));
+      assert.deepEqual(overwritten,[archive+'_Extract/'+winner]);
+      assert.deepEqual(await current(file),content);
+      expected.set(file,content);
+      const audit=(await api(target+'/activity-events?limit=500')).items.map(x=>x.activityEvent)
+        .filter(row=>row.details.archiveFileName===archive);
+      const entries=members.filter(([path])=>!path.endsWith('/'));
+      assert.equal(audit.length,entries.length);
+      for(const [path,bytes] of entries){
+        const event=audit.find(row=>row.details.archiveEntryName===path);
+        assert.equal(event.details.archiveSha256,createHash('sha256').update(zip).digest('hex'));
+        const id=event.details.replacementSourcePackageId??event.subjectId;
+        const stored=await fetch(base+target+'/source-packages/'+id+'/download',{headers:{Authorization:'Bearer '+writer}});
+        assert.equal(stored.status,200);
+        assert.deepEqual(Buffer.from(await stored.arrayBuffer()),bytes);
+      }
+    }
+    if(kind!=='memory')base=await restart();
+    for(const [name,bytes] of expected)assert.deepEqual(await current(name),bytes);
+  }));
+
 for(const kind of kinds)test(kind+': native SysCheck may arrive before its Unit without making missing content usable',async()=>
   withCatalogServer(kind,'original-19',async({base,api,user,player,restart})=>{
     const workspaceKey='pending-check';

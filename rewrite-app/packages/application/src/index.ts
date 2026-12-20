@@ -28488,8 +28488,8 @@ export const createFirstSliceServices = (
     sourcePackageId:'unpersisted-archive-input',tenantId:workspace.tenantId,workspaceId:workspace.workspaceId,
     fileName,mediaType,sourceDocument,contentStructure:null,status:'uploaded',uploadedAt:now()
   });
-  const readWorkspaceArchiveMembers = (archive:SourcePackage,reportPrefix='') => {
-    const members=workspaceArchives.read(archive);
+  const readWorkspaceArchiveMembers = (archive:SourcePackage,reportPrefix='',iqbTraversal=false) => {
+    const members=workspaceArchives.read(archive,iqbTraversal);
     const sha256=createHash('sha256').update(decodePersistedSourceDocument(archive)!.bytes).digest('hex');
     return {sha256,members:members.map(member=>({
       entryName:reportPrefix+member.entryName, fileName:member.entryName.split('/').at(-1)!, bytes:member.bytes,
@@ -28621,7 +28621,8 @@ export const createFirstSliceServices = (
       assertWorkspaceUploadName(fileName);
       const mediaType=originalResourceMediaType(fileName);
       const archive=archiveInput(workspace,fileName,mediaType,encodedWorkspaceDocument(bytes,mediaType));
-      const {members:expanded}=readWorkspaceArchiveMembers(archive,fileName+'_Extract/');
+      const {members:expanded}=readWorkspaceArchiveMembers(archive,fileName+'_Extract/',
+        !!input.authority && xmlValidationContext.profile==='original-19');
       for(const member of expanded)expandedBytes+=member.bytes.byteLength;
       if(expandedBytes>50*1024*1024||members.length+expanded.length>10_000){
         throw new FirstSliceError(413,'workspace_archive_too_large','The ZIP archives exceed the workspace upload expansion limit.');
