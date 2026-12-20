@@ -30,6 +30,21 @@
   flex-direction: column;
 }
 
+/* The split identity monitor keeps its table in the remaining drawer height. */
+:host:has(.monitor-header) {
+  min-height: 0;
+}
+
+.adminbackground:has(> .monitor-header) {
+  flex: 1;
+  min-height: 0;
+}
+
+.monitor-header ~ .test-session-table-wrapper {
+  height: auto;
+  --session-cell-padding-start: 1em;
+}
+
 .monitor-header {
   display: flex;
   flex-wrap: wrap;
@@ -38,6 +53,7 @@
 }
 
 .participant-search {
+  all: revert;
   box-sizing: border-box;
   max-width: 100%;
 }

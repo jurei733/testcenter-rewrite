@@ -176,6 +176,22 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-monitor-finish-all', 
           bottomTargetAvailable: button.contains(bottomTarget)
         };
       });
+      stage = 'desktop search shares the status row and leaves the finish action visible';
+      await monitor.getByRole('searchbox', {name: 'Teilnehmende suchen', exact: true}).waitFor();
+      await finish.waitFor();
+      const header = monitor.locator('.monitor-header');
+      report.desktopHeader = await header.evaluate(row => {
+        const bounds = selector => row.querySelector(selector).getBoundingClientRect();
+        const search = bounds('.participant-search');
+        const menu = bounds('.corner-menu');
+        return {overlap: Math.min(search.bottom, menu.bottom) - Math.max(search.top, menu.top),
+          gap: menu.left - search.right};
+      });
+      report.desktopFinish = await finishGeometry();
+      assert.ok(report.desktopHeader.overlap > 0 && report.desktopHeader.gap >= 0,
+        'The search and status controls must fit next to one another in the desktop monitor');
+      assert.ok(report.desktopFinish.buttonTop >= 0 && report.desktopFinish.buttonBottom <= report.desktopFinish.viewportHeight &&
+        report.desktopFinish.bottomTargetAvailable, 'The desktop finish action must be fully in view');
       stage = 'finish action remains visible below a wrapped heading';
       await monitor.setViewportSize({width: 390, height: 844});
       await monitor.locator('.group-monitor-toolbar.compact-heading').waitFor();
