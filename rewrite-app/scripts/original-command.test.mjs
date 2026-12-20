@@ -777,8 +777,18 @@ for(const kind of kinds)test(`${kind}: real native command producer, queue and A
    assert.deepEqual(write.appliedKeys, ['CONNECTION']);
    const online = await inspect();
    assert.equal(online.originalTestState.CONNECTION, 'WEBSOCKET');
-   await resume();
+   // A global broadcaster cleanup closes retained sockets without logging LOST.
+   // Only the current authenticated page can resume from that unchanged state.
+   const rowsBeforeCleanup = await events();
+   await command.poll({...access, body:{}, acceptConnectionRevision:value=>bases.push(value)});
+   await assert.rejects(command.poll({...access, body:{}, nativeConnectionPage:old.nativeConnectionPage,
+    acceptConnectionRevision:value=>bases.push(value)}), error=>error.statusCode===403);
    assert.equal(bases.length, 3);
+   await resume();
+   assert.equal(bases.length, 4);
+   assert.equal(bases[3], online.originalResultState.nativeWriteGuard.fields.CONNECTION);
+   assert.deepEqual(await inspect(), online);
+   assert.deepEqual(await events(), rowsBeforeCleanup);
    await command.connectionLost({...access, stillDisconnected: () => true});
    await expectState(online, 'LOST');
    await command.connectionLost({...access, stillDisconnected: () => true});

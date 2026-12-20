@@ -96,7 +96,10 @@ export function createOriginalCommandPort(input:{auth:OriginalAuthenticationPort
     if(!result)throw new FirstSliceError(403,'original_test_forbidden','The participant Test access is no longer current.');
     // Polling conveys no authority for unrelated fields or controller commands.
     const revision=result.testRun.originalResultState?.nativeWriteGuard?.fields.CONNECTION;
-    if(pageHash&&revision!==undefined&&result.testRun.originalTestState?.CONNECTION==='POLLING')
+    // Broadcaster cleanup can close a retained socket without a LOST transition.
+    // The verified page still needs the existing CONNECTION revision to resume.
+    const connection=result.testRun.originalTestState?.CONNECTION;
+    if(pageHash&&revision!==undefined&&(connection==='POLLING'||connection==='WEBSOCKET'))
      acceptConnectionRevision?.(revision);
     return wire;
    }
