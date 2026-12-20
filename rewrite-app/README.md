@@ -1042,6 +1042,28 @@ owned by this deployment or its trusted ingress:
 npm run start:compose:postgres:production
 ```
 
+Operators who need release-specific participant and group monitor behavior can
+set `FIRST_SLICE_ORIGINAL_UI_VERSION` on the API process serving the web app.
+With `19.0`, the native client requests the older session format without
+`loginMode` and uses the combined participant column. With `19.2`, it requests
+the split identity fields, shows the 19.2 guidance for a missing password on a
+direct link and sends end requests from the player or unit menu through the
+regular leave guards. In either IQB profile a monitor jump to the same block
+position in a different booklet keeps an inherited clock closed when its ID
+differs from the selected block ID. Existing timer and access checks apply.
+Both profiles refresh participant access when the chooser opens in the same
+document. Within one browser profile, an admin sign-in replaces the remembered
+participant login for the next page load. An active participant tab retains
+its access. Other browser profiles have independent storage.
+Both versions use the original file type panels. The additional Rewrite filter
+and its saved preference remain available in the default view.
+In both IQB profiles the native network check allows an initial measurement
+and up to 15 repetitions per direction. The default remains 15 rounds total
+per direction. Earlier stability and error exits apply in every profile.
+Leaving the setting empty preserves the previous defaults. Restart the process
+and reload the page after changing the setting. The setting does not change
+the grants or the version negotiation of separately hosted clients.
+
 Set `FIRST_SLICE_PUBLIC_NATIVE_API_BASE_URL` when the public API address differs
 from the address seen by the API process. Include the externally routed path,
 for example `https://test.example.org/lab/api`. Both legacy `system/config`

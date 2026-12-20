@@ -217,8 +217,12 @@ test('only the exact native Simple 2.1.0 release receives structured Verona 3 an
 
 test('only the exact native Simple releases fall back when a saved authored page is missing', async () => {
   const {prepareNativePlayerDocument, prepareNativePlayerHtml} = load('native-player-html.ts');
-  for (const version of ['1.0.1', '2.1.0', '4.0.0', '5.2.0']) {
-    const filename = resolve(app, 'test-fixtures/original-testcenter/players/verona-simple-player-' + version + '.html.br.base64');
+  const players = resolve(app, 'test-fixtures/original-testcenter/players');
+  const previous = readFileSync(resolve(players, 'verona-player-simple-6.0.html'), 'utf8');
+  assert.deepEqual(await prepareNativePlayerDocument(previous), {html: previous, restoresAuthoredPageIds: false});
+  for (const version of ['1.0.1', '2.1.0', '4.0.0', '5.2.0', '6.0.5']) {
+    const prefix = version === '6.0.5' ? 'verona-player-simple-' : 'verona-simple-player-';
+    const filename = resolve(players, prefix + version + '.html.br.base64');
     const html = brotliDecompressSync(Buffer.from(readFileSync(filename, 'utf8'), 'base64')).toString('utf8');
     const prepared = await prepareNativePlayerDocument(html);
     assert.equal(prepared.restoresAuthoredPageIds, true);
@@ -564,6 +568,69 @@ function unitHost(){
  const mds={http:client,appConfig:{veronaPlayerApiVersionMin:2,veronaPlayerApiVersionMax:6},getAuthData:()=>({groupToken:'cap-A',viewSettings:{}})},host=new UnithostComponent(tcs,mds,{},api,{}, {},{backendUrl:'/'},{}),source={postMessage:(data,origin)=>sent.push({data,origin})},frame={contentWindow:source,isConnected:true,remove(){this.isConnected=false;}},lease=api.channel.bind(frame,unit.alias,()=>tcs.currentUnit===unit);host.playerLease=lease;
  return{owner,api,unit,tcs,mds,host,source,frame,lease,sent,resolve,reject,event:{source,origin:'null',data:{type:'vopReadyNotification',metadata:{specVersion:'6.0'}}}};
 }
+test('only an uninitialized capture Unit in a saving Test waits for its initial state receipt before showing the Player',async t=>{
+ const oldWindow=Object.getOwnPropertyDescriptor(globalThis,'window');
+ Object.defineProperty(globalThis,'window',{configurable:true,value:{location:{origin:'https://owned.invalid'}}});
+ t.after(()=>{if(oldWindow)Object.defineProperty(globalThis,'window',oldWindow);else delete globalThis.window;});
+ for(const [pending,saving,retire] of [[true,true,false],[true,true,true],[false,true,false],[true,false,false]]){
+  const f=unitHost(),events=[],wait=pending&&saving;
+  try{
+   f.tcs.testMode.saveResponses=saving;
+   if(pending)f.unit.nativeAttachmentPending=true;
+   f.tcs.unitContentReady$={next:value=>events.push(value)};
+   f.frame.style={visibility:wait?'hidden':''};
+   f.host.iFrameItemplayer=f.frame;
+   const flush=f.tcs.closeAllBuffers;
+   f.tcs.closeAllBuffers=(name,kind='closed')=>{events.push([name,kind]);return flush();};
+   const starting=f.host.handleIncomingMessage(f.event);
+   const request=['handleReadyNotification',wait?'saved':'closed'];
+   assert.deepEqual(events,[request]);
+   assert.equal(f.sent.length,0);
+   if(retire)f.owner.abort();
+   f.resolve({targets:{}});
+   await starting;
+   assert.equal(f.sent.length,retire?0:1);
+   assert.deepEqual(events,wait&&!retire?[request,true]:[request]);
+   assert.equal(f.frame.style.visibility,retire?'hidden':'');
+   if(wait&&!retire)assert.equal(Boolean(f.unit.nativeAttachmentPending),false);
+  }finally{f.host.ngOnDestroy();f.api.ngOnDestroy();}
+ }
+});
+
+test('the initial native capture frame is mounted sandboxed and revealed only on a successful receipt',async t=>{
+ const oldDoc=Object.getOwnPropertyDescriptor(globalThis,'document');
+ const oldWindow=Object.getOwnPropertyDescriptor(globalThis,'window');
+ Object.defineProperty(globalThis,'window',{configurable:true,value:{location:{origin:'https://owned.invalid'}}});
+ t.after(()=>{
+  if(oldDoc)Object.defineProperty(globalThis,'document',oldDoc);else delete globalThis.document;
+  if(oldWindow)Object.defineProperty(globalThis,'window',oldWindow);else delete globalThis.window;
+ });
+ for(const failure of [false,true]){
+  const f=unitHost(),events=[],attrs={};
+  try{
+   f.unit.nativeAttachmentPending=true;
+   f.tcs.unitContentReady$={next:value=>events.push(value)};
+   const frame={contentWindow:f.source,style:{visibility:''},srcdoc:'',isConnected:false,
+    setAttribute:(name,value)=>{attrs[name]=value;},remove(){this.isConnected=false;}};
+   Object.defineProperty(globalThis,'document',{configurable:true,value:{createElement:name=>{assert.equal(name,'iframe');return frame;}}});
+   f.host.iFrameHostElement={nativeElement:{appendChild:node=>{assert.equal(node,frame);node.isConnected=true;}}};
+   f.host.prepareIframe({html:'<main>Capture</main>',restoresAuthoredPageIds:false});
+   assert.equal(attrs.srcdoc,'<main>Capture</main>');
+   assert.match(attrs.sandbox,/allow-scripts/u);assert.doesNotMatch(attrs.sandbox,/allow-same-origin/u);
+   assert.equal(frame.style.visibility,'hidden');assert.equal(frame.isConnected,true);
+   const started=f.host.handleIncomingMessage(f.event);
+   assert.deepEqual(events,[false]);
+   if(failure)f.reject(new Error('initial capture state not saved'));
+   else f.resolve({targets:{}});
+   await started;
+   assert.equal(f.sent.length,failure?0:1);
+   assert.equal(frame.style.visibility,failure?'hidden':'');
+   assert.deepEqual(events,failure?[false]:[false,true]);
+   if(failure)assert.ok(f.mds.appError);
+  }finally{f.host.ngOnDestroy();f.api.ngOnDestroy();}
+ }
+});
+
 test('the actual Source Unit host starts only its own ready frame with opaque session and unchanged definition/state',async t=>{
  const browserOrigin='https://owned.invalid';
  const previousWindow=Object.getOwnPropertyDescriptor(globalThis,'window');
@@ -728,6 +795,98 @@ test('native Source toast stacking keeps independent dismissals and retires with
 
 const {TestControllerService:NativeController}=load('test-controller/services/test-controller.service.ts');
 
+test('only an unforced IQB 19.2 player end enters the regular guarded return to the starter',async()=>{
+ const oldDocument=globalThis.document;
+ try{
+  for(const [content,force,ask]of [[undefined,false,false],['19.0',false,false],['19.2',false,true],['19.2',true,false]]){
+   globalThis.document={head:{querySelector:selector=>selector==='meta[name="testcenter-original-ui-version"]'&&content?{content}:null}};
+   const calls=[];
+   const controller=Object.assign(Object.create(NativeController.prototype),{
+    booklet:{config:{lock_test_on_termination:'ON'}},
+    router:{navigate(...args){calls.push(['navigate',...args]);return Promise.resolve(false);}},
+    terminateTest(...args){calls.push(['terminate',...args]);return Promise.resolve(true);}
+   });
+   assert.equal(await controller.setUnitNavigationRequest('#end',force),!ask);
+   assert.deepEqual(calls,ask?[['navigate',['/r/starter']]]:[['terminate',force?'BOOKLETLOCKEDforced':'BOOKLETLOCKEDbyTESTEE',force,true]]);
+  }
+ }finally{if(oldDocument===undefined)delete globalThis.document;else globalThis.document=oldDocument;}
+});
+test('only re-enterable silent IQB 19.2 tests skip the final exit prompt and still flush first',async()=>{
+ const oldDocument=globalThis.document;
+ try{
+  for(const [profile,silent,lock,force,ask]of [
+   [undefined,'TRUE','OFF',true,true],['19.0','TRUE','OFF',true,true],
+   ['19.2','FALSE','OFF',true,true],['19.2','TRUE','ON',true,true],
+   ['19.2','TRUE',undefined,true,true],['19.2','TRUE','OFF',false,true],
+   ['19.2','TRUE','OFF',true,false]
+  ]){
+   globalThis.document={head:{querySelector:name=>name==='meta[name="testcenter-original-ui-version"]'&&profile?{content:profile}:null}};
+   const calls=[];
+   const controller=Object.assign(Object.create(NativeController.prototype),{
+    state$:new rx.BehaviorSubject('RUNNING'),
+    testMode:{saveResponses:true,forceTimeRestrictions:force,forceNaviRestrictions:false},
+    booklet:{config:{silent_mode:silent,lock_test_on_termination:lock}},
+    router:{getCurrentNavigation:()=>null},
+    messageService:{showConfirmDialog(){calls.push('ask');return rx.of(false);}},
+    async closeAllBuffers(){calls.push('flush');},
+    async terminateTest(reason,force,locked){calls.push([reason,force,locked]);},
+    cts:{restoreDefault(){calls.push('restore');}}
+   });
+   assert.equal(await controller.confirmEndTestIfNeeded(),!ask,JSON.stringify([profile,silent,lock,force]));
+   assert.deepEqual(calls,ask?['ask']:['flush',['BOOKLETLOCKEDbyTESTEE',true,false],'restore']);
+   if(!ask){
+    calls.length=0;
+    controller.testMode={saveResponses:true,forceTimeRestrictions:false,forceNaviRestrictions:true};
+    controller.closeAllBuffers=async()=>{calls.push('flush');throw Error('save failed');};
+    await assert.rejects(controller.confirmEndTestIfNeeded(),/save failed/);
+    assert.deepEqual(calls,['flush']);
+   }
+  }
+ }finally{if(oldDocument===undefined)delete globalThis.document;else globalThis.document=oldDocument;}
+});
+test('only the 19.0 toolbar ignores booklet widgets on initial load and unit changes',()=>{
+ const field=memberFrom('test-controller/services/toolbar-widget.service.ts','ToolbarWidgetService')('widgets');
+ const code=ts.transpileModule('return '+field.initializer.getText()+';',{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
+ const widgets=new Function('combineLatest','map','originalUiVersion','getWidgetTitle','getWidgetIcon',code);
+ const oldDocument=globalThis.document;
+ try{
+  for(const content of [undefined,'19.2','19.0']){
+   globalThis.document={head:{querySelector:selector=>selector==='meta[name="testcenter-original-ui-version"]'&&content?{content}:null}};
+   const tcs={state$:new rx.BehaviorSubject('LOADING'),currentUnitSequenceId$:new rx.BehaviorSubject(1),
+    currentUnit:{widgets:[{model:'CALCULATOR'}]}};
+   const seen=[],delivery={findWidget:model=>model==='CALCULATOR'?{title:'Rechner'}:undefined};
+   const sub=widgets.call({tcs,delivery},rx.combineLatest,ops.map,load('original-participant-bookmark.ts').originalUiVersion,
+    (model,label)=>label??model,model=>model).subscribe(items=>seen.push(items.map(item=>item.title)));
+   tcs.state$.next('RUNNING');
+   tcs.currentUnit={widgets:[]};tcs.currentUnitSequenceId$.next(2);
+   tcs.currentUnit={widgets:[{model:'PERIODIC_TABLE'}]};tcs.currentUnitSequenceId$.next(3);
+   tcs.state$.next('PAUSED');sub.unsubscribe();
+   assert.deepEqual(seen,content==='19.0'?[[],[],[],[],[]]:[[],['Rechner'],[],['PERIODIC_TABLE'],[]],String(content));
+  }
+ }finally{if(oldDocument===undefined)delete globalThis.document;else globalThis.document=oldDocument;}
+});
+
+test('the IQB 19.2 unit menu delegates to the same guarded end request and keeps custom text during cancellation',async()=>{
+ const method=memberFrom('test-controller/components/unit-menu/unit-menu.component.ts','UnitMenuComponent')('terminateTest');
+ const code=ts.transpileModule('class Menu { '+method.getText()+' }',{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
+ const UnitMenuComponent=new Function('originalUiVersion','UnitNavigationTarget',code+'\nreturn Menu;')(
+  load('original-participant-bookmark.ts').originalUiVersion,load('test-controller/interfaces/test-controller.interfaces.ts').UnitNavigationTarget
+ );
+ const oldDocument=globalThis.document;
+ try{
+  for(const content of [undefined,'19.0','19.2']){
+   globalThis.document={head:{querySelector:selector=>selector==='meta[name="testcenter-original-ui-version"]'&&content?{content}:null}};
+   const calls=[];
+   const menu=Object.assign(Object.create(UnitMenuComponent.prototype),{
+    tcs:{booklet:{config:{lock_test_on_termination:'ON'}},setUnitNavigationRequest(target){calls.push(target);return Promise.resolve(false);},
+     terminateTest(...args){calls.push(args);return Promise.resolve(true);}},
+    cts:{restoreDefault(value){calls.push(value);}}
+   });
+   menu.terminateTest();
+   assert.deepEqual(calls,content==='19.2'?['#end']:[['BOOKLETLOCKEDbyTESTEE',false,true],false]);
+  }
+ }finally{if(oldDocument===undefined)delete globalThis.document;else globalThis.document=oldDocument;}
+});
 test('native shared parameters persist a changed value and leave unchanged values alone', () => {
   const writes = [];
   let configChanges = 0;
@@ -833,6 +992,81 @@ test('native TimeMax permits movement inside its block and refuses to leave thro
   assert.equal(notices.length,3);
  }finally{f.finish();}
 });
+test('leaving waits for already closed response batches even when the final flush is empty',async t=>{
+ t.mock.timers.enable({apis:['setTimeout','setInterval']});
+ const f=nativeBuffers();
+ try{
+  f.enqueue();
+  const drained=f.controller.closeAllBuffers('confirmed leave');
+  t.mock.timers.tick(1);
+  assert.equal(await drained,f.controller.navigation$.getValue());
+  assert.equal(f.calls.length,3);
+  let left=false;
+  const finish=f.controller.closeAllBuffers('terminate','saved').then(()=>{left=true;});
+  t.mock.timers.tick(1);
+  f.requests.testState.next(null);f.requests.testState.complete();
+  f.requests.unitState.next(null);f.requests.unitState.complete();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(left,false,'a second, empty close must not retire an outstanding answer');
+  f.requests.unitData.next(null);f.requests.unitData.complete();
+  await finish;
+  assert.equal(left,true);
+  assert.equal(f.calls.length,3);
+ }finally{f.finish();}
+});
+
+test('overlapping periodic answer batches retain distinct receipts and later writes cannot starve the barrier',async t=>{
+ t.mock.timers.enable({apis:['setTimeout','setInterval']});
+ const f=nativeBuffers();
+ try{
+  const sent=[];
+  f.controller.booklet={config:{unit_responses_buffer_time:100}};
+  f.controller.bs.updateDataParts=()=>{const r=new rx.Subject();sent.push(r);return r;};
+  f.controller.setupUnitDataPartsBuffer();
+  const save=answer=>f.controller.unitDataPartsBuffer$.next({unitAlias:'UNIT_A',dataParts:{answer},unitStateDataType:'native'});
+  save('one');t.mock.timers.tick(100);
+  save('two');t.mock.timers.tick(100);
+  assert.equal(sent.length,2);
+  const finish=f.controller.closeAllBuffers('close while saving','saved');
+  let done=false;void finish.then(()=>{done=true;});
+  t.mock.timers.tick(1);
+  save('three');t.mock.timers.tick(100);
+  assert.equal(sent.length,3);
+  sent[1].next(null);sent[1].complete();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(done,false);
+  sent[0].next(null);sent[0].complete();
+  await finish;
+  assert.equal(done,true);
+  assert.equal(sent[2].observed,true);
+  sent[2].next(null);sent[2].complete();
+ }finally{f.finish();}
+});
+
+for(const action of ['retire','timeout'])test(`prior writes remain protected on ${action} during a final saved close`,async t=>{
+ t.mock.timers.enable({apis:['setTimeout','setInterval']});
+ const f=nativeBuffers();
+ try{
+  f.enqueue();
+  const drained=f.controller.closeAllBuffers('navigate');
+  t.mock.timers.tick(1);
+  await drained;
+  const closing=f.controller.closeAllBuffers('terminate','saved');
+  const rejected=assert.rejects(closing);
+  t.mock.timers.tick(1);
+  if(action==='retire')f.owner.abort();
+  else t.mock.timers.tick(20000);
+  await rejected;
+  if(action==='retire')assert.ok(Object.values(f.requests).every(r=>!r.observed));
+  else{
+   for(const r of Object.values(f.requests)){r.next(null);r.complete();}
+   const retry=f.controller.closeAllBuffers('retry after delayed receipts','saved');
+   t.mock.timers.tick(1);
+   assert.equal(await retry,f.controller.navigation$.getValue());
+  }
+ }finally{f.finish();}
+});
+
 test('native Source empty saved-buffer close requires all three distinct buffer kinds',async t=>{
  t.mock.timers.enable({apis:['setTimeout','setInterval']});const f=nativeBuffers();try{const nav=f.controller.navigation$.getValue(),p=f.controller.closeAllBuffers('empty','saved');t.mock.timers.tick(1);assert.equal(await p,nav);}finally{f.finish();}
 });

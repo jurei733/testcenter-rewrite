@@ -1,11 +1,9 @@
 import {Injectable,signal} from '@angular/core';
 import type {OriginalAccessSet,OriginalWorkChallenge} from '@testcenter-rewrite-app/contracts/original-session';
-import {OriginalStarterSessionRejection,rememberOriginalStarterRole} from '../native-participant/original-participant-bookmark';
+import {OriginalStarterSessionRejection,nativeSessionStorageKey as key,nativeSessionPurposeKey as purposeKey,originalUiVersion,rememberOriginalStarterRole} from '../native-participant/original-participant-bookmark';
 import {NativeMonitorHttpError} from './native-http-error';
 export {NativeMonitorHttpError} from './native-http-error';
-const key='testcenter-native-monitor-session';
 const finishKey=key+'-unfinished-finish';
-const purposeKey=key+'-purpose';
 export const systemCheckDraftStorageKey='testcenter-native-system-check-document-draft';
 type NativeSessionPurpose='monitor'|'participant';
 type CredentialRequest={kind:'login';name:string;password?:string}|{kind:'person';code:string;token:string};
@@ -16,6 +14,7 @@ const participantBinding=(access:OriginalAccessSet)=>JSON.stringify({token:acces
  flags:[...access.flags].sort(),claims:{...access.claims,test:access.claims.test?.map(claim=>({...claim,label:undefined,flags:{...claim.flags,running:undefined}}))},access:access.access});
 @Injectable({providedIn:'root'})
 export class NativeMonitorSessionService {
+ readonly uiVersion=originalUiVersion();
  readonly access=signal<OriginalAccessSet|null>(null);
  // Original 19.2 added loginMode to the native access set and split monitor identity columns.
  get hasSplitMonitorIdentity(): boolean { return this.access()?.loginMode !== undefined; }
@@ -29,6 +28,8 @@ export class NativeMonitorSessionService {
  private restoringToken:string|null=null;
  private accessController=new AbortController();
  private readonly unprotectedPersonOnHttp=signal(false);
+ private participantProofScopes:readonly string[]=[];
+ private loadingPolicy?:Promise<void>;
  readonly insecureContextMessage='Die Anmeldung ist nur über eine verschlüsselte Verbindung (HTTPS) möglich. Bitte wenden Sie sich an den Betreiber dieses Servers.';
  get passwordTransportUnavailable():boolean{return globalThis.isSecureContext!==true;}
  get personTransportUnavailable():boolean{return this.passwordTransportUnavailable&&!this.unprotectedPersonOnHttp();}
@@ -36,8 +37,11 @@ export class NativeMonitorSessionService {
  private renewAccessScope(){this.accessController.abort();this.accessController=new AbortController();}
  readonly problem=signal('');
  constructor(){
-  if(this.passwordTransportUnavailable)void this.loadPublicTransportPolicy();
+  if(this.passwordTransportUnavailable)void this.prepareParticipantLogin();
   try{const token=localStorage.getItem(key);if(token)void this.restore(token,localStorage.getItem(purposeKey)==='participant'?'participant':'monitor');}catch{}
+ }
+ prepareParticipantLogin():Promise<void>{
+  return this.loadingPolicy??=this.loadPublicTransportPolicy();
  }
  private async loadPublicTransportPolicy(){
   try{
@@ -46,6 +50,7 @@ export class NativeMonitorSessionService {
    const config:unknown=await response.json();
    const scopes=config&&typeof config==='object'&&'bruteForceProtection' in config?config.bruteForceProtection:null;
    if(Array.isArray(scopes)&&scopes.every(scope=>scope==='admin'||scope==='login'||scope==='person')){
+    this.participantProofScopes=scopes;
     this.unprotectedPersonOnHttp.set(!scopes.includes('person'));
    }
   }catch{ /* Unavailable config leaves the protected transport closed. */ }
@@ -55,7 +60,7 @@ export class NativeMonitorSessionService {
   try{const access=await this.json<OriginalAccessSet>('GET','/session',undefined,token);if(revision===this.revision)this.set(access,purpose);}
   catch(error){
    if(revision!==this.revision)return;
-   this.clear();
+   this.clear(token);
    if(error instanceof NativeMonitorHttpError&&(error.status===401||error.status===403)){
     this.restoreRejection=new OriginalStarterSessionRejection(error.response?.errorId??null);
    }
@@ -96,11 +101,7 @@ export class NativeMonitorSessionService {
    // A credential write may commit before cancellation. Keep reading its finite
    // response so a retired owner can revoke the orphan credential it created.
    const credentialJson=async<T>(method:string,path:string,body:unknown):Promise<T>=>JSON.parse(await this.readText(method,path,body,token,false,undefined,undefined,false)) as T;
-   let access:OriginalAccessSet;
-   try{access=await credentialJson('PUT',request.kind==='login'?'/session/login':'/session/person',request.kind==='login'?{name:request.name,password:request.password}:{code:request.code});}
-   catch(error){
-    current();
-    if(!(error instanceof NativeMonitorHttpError)||error.status!==400||!error.message.includes('Brute Force protection active'))throw error;
+   const prove=async():Promise<OriginalAccessSet>=>{
     if(this.passwordTransportUnavailable)throw new Error(this.insecureContextMessage);
     const challenge=await credentialJson<OriginalWorkChallenge&{maxnumber?:number}>('POST',request.kind==='login'?'/session/challenge':'/session/person/challenge',request.kind==='login'?{loginType:'login',name:request.name,password:request.password??''}:{code:request.code});
     current();const {solveChallengeWorkers}=await import('altcha-lib');current();
@@ -114,14 +115,29 @@ export class NativeMonitorSessionService {
      ]);
     }finally{if(workTimer!==undefined)clearTimeout(workTimer);attempt.signal.removeEventListener('abort',abortWork);workers.forEach(worker=>{worker.removeEventListener('error',workerFailed);worker.removeEventListener('messageerror',workerFailed);worker.terminate();});}
     current();if(!solved)throw new Error('Die Sicherheitsprüfung konnte nicht abgeschlossen werden.');
-    access=await credentialJson('PUT','/session',{algorithm:challenge.algorithm,salt:challenge.salt,challenge:challenge.challenge,signature:challenge.signature,number:solved.number});
+    return credentialJson('PUT','/session',{algorithm:challenge.algorithm,salt:challenge.salt,challenge:challenge.challenge,signature:challenge.signature,number:solved.number});
+   };
+   // The name-only lookup determines whether the password form is needed. A
+   // protected password or code can then use the advertised challenge directly.
+   const participantStep=purpose==='participant'&&(request.kind==='person'||!!request.password);
+   if(participantStep&&this.loadingPolicy){await this.loadingPolicy;current();}
+   let access:OriginalAccessSet;
+   if(participantStep&&this.participantProofScopes.includes(request.kind)){
+    access=await prove();
+   }else{
+    try{access=await credentialJson('PUT',request.kind==='login'?'/session/login':'/session/person',request.kind==='login'?{name:request.name,password:request.password}:{code:request.code});}
+    catch(error){
+     current();
+     if(!(error instanceof NativeMonitorHttpError)||error.status!==400||!error.message.includes('Brute Force protection active'))throw error;
+     access=await prove();
+    }
    }
    // Credential writes may already have committed when the view retires.
    // Read their result and revoke only an orphan, never a replacement access.
    if(attempt.signal.aborted||revision!==this.revision){if(access.token&&access.token!==this.access()?.token)await this.text('DELETE','/session',undefined,access.token);current();}
    if(!allows(access,purpose)){if(access.token)await this.text('DELETE','/session',undefined,access.token);throw new Error('Dieser Zugang hat keine Berechtigung für den Gruppenmonitor.');}
    current();this.set(access,purpose);rememberOriginalStarterRole('native');return access;
-  }catch(error){if(attempt.signal.aborted||revision!==this.revision)throw new DOMException('Die Anmeldung wurde abgebrochen.','AbortError');if(request.kind==='person'&&error instanceof NativeMonitorHttpError&&[401,403].includes(error.status))this.clear();this.problem.set(error instanceof Error?error.message:'Problem bei der Anmeldung.');throw error;}
+  }catch(error){if(attempt.signal.aborted||revision!==this.revision)throw new DOMException('Die Anmeldung wurde abgebrochen.','AbortError');if(request.kind==='person'&&error instanceof NativeMonitorHttpError&&[401,403].includes(error.status))this.clear(request.token);this.problem.set(error instanceof Error?error.message:'Problem bei der Anmeldung.');throw error;}
   finally{owner?.removeEventListener('abort',cancel);if(this.loginController===attempt)this.loginController=null;if(revision===this.revision)this.busy.set(false);}
  }
  async refresh(owner?:AbortSignal){owner?.throwIfAborted();const token=this.access()?.token,revision=this.revision,purpose=this.purpose();if(token){const access=JSON.parse(await this.text('GET','/session',undefined,token,false,owner)) as OriginalAccessSet;owner?.throwIfAborted();if(revision===this.revision)this.set(access,purpose,true);}}
@@ -156,11 +172,19 @@ export class NativeMonitorSessionService {
   }catch{try{sessionStorage.removeItem(finishKey);}catch{}}
  }
  private set(access:OriginalAccessSet,purpose:NativeSessionPurpose,refresh=false){
-  if(!allows(access,purpose)){this.clear();throw new Error('Dieser Zugang hat keine Berechtigung für den Gruppenmonitor.');}
+  const owner=refresh?this.access()?.token:this.restoringToken;
+  if(!allows(access,purpose)){this.clear(owner);throw new Error('Dieser Zugang hat keine Berechtigung für den Gruppenmonitor.');}
   this.restoreRejection=undefined;
   const previous=this.access(),sameParticipant=refresh&&purpose==='participant'&&this.purpose()===purpose&&previous&&participantBinding(previous)===participantBinding(access);
   if(this.access()?.token!==access.token)this.restoreFinishTargets(access.token);
-  if(!sameParticipant)this.renewAccessScope();this.purpose.set(purpose);this.access.set(access);try{if(purpose==='participant')localStorage.setItem(purposeKey,purpose);else localStorage.removeItem(purposeKey);localStorage.setItem(key,access.token);}catch{}
+  if(!sameParticipant)this.renewAccessScope();this.purpose.set(purpose);this.access.set(access);
+  // A refresh or a late restore cannot claim another tab's saved login.
+  try{
+   if(!owner||localStorage.getItem(key)===owner){
+    if(purpose==='participant')localStorage.setItem(purposeKey,purpose);else localStorage.removeItem(purposeKey);
+    localStorage.setItem(key,access.token);
+   }
+  }catch{}
   for(const group of this.finishTargets.keys())if(!access.claims.testGroupMonitor?.some(claim=>claim.id===group))this.rememberFinishTargets(group,[]);
  }
  clear(expectedStoredToken?:string|null){this.restoringToken=null;this.restoreRejection=undefined;this.finishTargets.clear();try{sessionStorage.removeItem(finishKey);sessionStorage.removeItem(systemCheckDraftStorageKey);}catch{}this.loginController?.abort();this.loginController=null;this.renewAccessScope();this.revision++;this.restoring.set(false);this.busy.set(false);this.access.set(null);this.purpose.set('monitor');try{
@@ -186,7 +210,7 @@ export class NativeMonitorSessionService {
  }
  private async readText(method:string,path:string,body:unknown,token:string,rawBody:boolean,signal?:AbortSignal,scope?:AbortSignal,invalidate=true,subscribeToken?:(value:string|null)=>void,accept='application/json',preserveBom=false,deliveryId?:string,snapshotRejected?:(status:401|403,owner:AbortSignal)=>void):Promise<string>{
   const signals=[AbortSignal.timeout(20000),...(signal?[signal]:[]),...(scope?[scope]:[])];
-  const response=await fetch(path,{method,headers:{Accept:accept,'X-Testcenter-Client-Version':'19.2+',...(token?{AuthToken:token}:{}),...(body===undefined?{}:{'Content-Type':'application/json'}),...(deliveryId?{'X-Native-Delivery-Id':deliveryId}:{})},...(body===undefined?{}:{body:rawBody?String(body):JSON.stringify(body)}),signal:AbortSignal.any(signals),cache:'no-store',credentials:'omit',redirect:'error'});
+  const response=await fetch(path,{method,headers:{Accept:accept,...(this.uiVersion==='19.0'?{}:{'X-Testcenter-Client-Version':'19.2+'}),...(token?{AuthToken:token}:{}),...(body===undefined?{}:{'Content-Type':'application/json'}),...(deliveryId?{'X-Native-Delivery-Id':deliveryId}:{})},...(body===undefined?{}:{body:rawBody?String(body):JSON.stringify(body)}),signal:AbortSignal.any(signals),cache:'no-store',credentials:'omit',redirect:'error'});
   const status=response.status;
   if(snapshotRejected&&(status===401||status===403)){
    void response.body?.cancel().catch(()=>{});
@@ -194,7 +218,7 @@ export class NativeMonitorSessionService {
    scope?.throwIfAborted();
    if(token&&token===this.access()?.token){
     // The anonymous view receives only the status, after retiring the old access.
-    this.clear();
+    this.clear(token);
     snapshotRejected(status,this.accessSignal);
    }
    throw new NativeMonitorHttpError(status,'');
@@ -202,7 +226,7 @@ export class NativeMonitorSessionService {
   // Response.text() removes the Source CSV's UTF-8 BOM. Preserve it when
   // recreating that file; ordinary JSON/error text keeps its existing decoder.
   const text=preserveBom?new TextDecoder('utf-8',{ignoreBOM:true}).decode(await response.arrayBuffer()):await response.text();scope?.throwIfAborted();if(!response.ok){
-   if(invalidate&&[401,403].includes(response.status)&&token&&token===this.access()?.token)this.clear();
+   if(invalidate&&[401,403].includes(response.status)&&token&&token===this.access()?.token)this.clear(token);
    throw new NativeMonitorHttpError(response.status,token?text.replaceAll(token,'[redacted]'):text,{url:response.url,statusText:response.statusText,errorId:response.headers.get('error-id'),testMode:response.headers.get('test-mode')});
   }subscribeToken?.(response.headers.get('SubscribeToken'));return text;
  }

@@ -30,6 +30,20 @@
   flex-direction: column;
 }
 
+/* The split identity monitor keeps its table in the remaining drawer height. */
+:host:has(.monitor-header) {
+  min-height: 0;
+}
+
+.adminbackground:has(> .monitor-header) {
+  flex: 1;
+  min-height: 0;
+}
+
+.monitor-header ~ .test-session-table-wrapper {
+  height: auto;
+}
+
 .monitor-header {
   display: flex;
   flex-wrap: wrap;
@@ -38,6 +52,7 @@
 }
 
 .participant-search {
+  all: revert;
   box-sizing: border-box;
   max-width: 100%;
 }
@@ -326,6 +341,21 @@
 
 .toolbar {
   padding: 15px;
+}
+
+.toolbar-content {
+  display: contents;
+}
+
+.toolbar-content.split-identity {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+
+.toolbar-content.split-identity .toolbar-section-bottom {
+  position: static;
+  margin-top: auto;
 }
 
 .toolbar h2 {

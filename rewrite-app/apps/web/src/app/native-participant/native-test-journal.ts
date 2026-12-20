@@ -34,6 +34,8 @@ export class NativeTestJournal {
  private readonly leases = new Map<string, () => void>();
  private closed = false;
  private previousStateId?: string;
+ private connectionRevision = 0;
+ private firstCapture?: {id:string; revision:number; controlEpoch:number};
  private readonly revisions=new Map<string,number>();
  private constructor(private readonly storage: Storage, private readonly locks: LockManager, private readonly crypto: Crypto,
   private readonly actor: string, private readonly testId: string, private readonly prefix: string, private readonly ownBucket: string,
@@ -94,12 +96,22 @@ export class NativeTestJournal {
   const doc=this.read(this.ownBucket),previous=doc.entries.find(row=>row.kind==='state'&&row.phase==='staged');
   const priorEntries:unknown[]=previous?JSON.parse(previous.payload):[];
   const base:NativeTestStateBase=previous?.base?structuredClone(previous.base):{...this.base,...(this.previousStateId?{previousDeliveryId:this.previousStateId}:{})};
-  if(previous&&entries.length){const context=contextAt(base,priorEntries.length-1);
-   if(context.revision!==this.base.revision||context.controlEpoch!==this.base.controlEpoch)base.segments=[...(base.segments??[]),{start:priorEntries.length,revision:this.base.revision,controlEpoch:this.base.controlEpoch}];
+  // Only CONNECTION can use the revision from the authenticated poll.
+  // Keep the command epoch and all other entries at their captured bases.
+  for (const [offset,entry] of entries.entries()) {
+   const start=priorEntries.length+offset;
+   const connection=(entry as {key?:unknown}|null)?.key==='CONNECTION';
+   const revision=connection?Math.max(this.base.revision,this.connectionRevision):this.base.revision;
+   const controlEpoch=this.base.controlEpoch;
+   if(start===0){base.revision=revision;base.controlEpoch=controlEpoch;continue;}
+   const context=contextAt(base,start-1);
+   if(context.revision!==revision||context.controlEpoch!==controlEpoch)
+    base.segments=[...(base.segments??[]),{start,revision,controlEpoch}];
   }
   const row:Entry={id:previous?.id??this.crypto.randomUUID(),kind:'state',queuedAt:previous?.queuedAt??now,phase:'staged',
    base,payload:JSON.stringify([...priorEntries,...entries])};
   doc.entries=doc.entries.filter(entry=>entry!==previous);doc.entries.push(row);this.write(this.ownBucket,doc);
+  if(!previous)this.firstCapture={id:row.id,revision:this.base.revision,controlEpoch:this.base.controlEpoch};
  }
  useFreshBase(base:NativeTestStateBase):void {
   if(this.previousStateId||this.read(this.ownBucket).entries.length)throw failure();
@@ -115,6 +127,11 @@ export class NativeTestJournal {
    this.base = next;
   }
  }
+ useConnectionRevision(revision: number): void {
+  this.current();
+  if(!integer(revision))throw failure();
+  this.connectionRevision=Math.max(this.connectionRevision,revision);
+ }
  freeze(kind: 'state'|'log', body: unknown[]): NativeTestDelivery {
   const doc=this.read(this.ownBucket),previous=kind==='state'?doc.entries.find(row=>row.kind==='state'&&row.phase==='staged'):undefined;
   const row:Entry={id:previous?.id??this.crypto.randomUUID(),kind,queuedAt:previous?.queuedAt??Date.now(),phase:'ready',payload:JSON.stringify(body),
@@ -123,7 +140,11 @@ export class NativeTestJournal {
    const captured:unknown[]=JSON.parse(previous.payload),originalBase=row.base;let index=0;
    const contexts=body.map(entry=>{
     if(index<captured.length&&JSON.stringify(entry)===JSON.stringify(captured[index]))return contextAt(originalBase,index++);
-    return contextAt(originalBase,0);
+    // The controller can add entries around the captured state. They must
+    // never inherit a CONNECTION revision from the first captured entry.
+    return this.firstCapture?.id===previous.id
+     ? {revision:this.firstCapture.revision,controlEpoch:this.firstCapture.controlEpoch}
+     : contextAt(originalBase,0);
    });
    if(index!==captured.length)throw failure();
    const segments:NonNullable<NativeTestStateBase['segments']>=[];for(let i=1;i<contexts.length;i++)if(contexts[i]!.revision!==contexts[i-1]!.revision||contexts[i]!.controlEpoch!==contexts[i-1]!.controlEpoch)segments.push({start:i,...contexts[i]!});

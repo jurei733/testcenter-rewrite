@@ -8,6 +8,7 @@ import {
   distinctUntilChanged, filter, map, skip
 } from 'rxjs/operators';
 import { type BookletWidget, CustomtextService } from '../../shared/shared.module';
+import { originalUiVersion } from '../../original-participant-bookmark';
 import { BackendService } from './backend.service';
 import { TestControllerService } from './test-controller.service';
 import { WidgetDeliveryService } from './widget-delivery.service';
@@ -44,7 +45,7 @@ export class ToolbarWidgetService implements OnDestroy {
     this.tcs.state$,
     this.tcs.currentUnitSequenceId$
   ]).pipe(
-    map(([state]) => (state === 'RUNNING' ? this.tcs.currentUnit?.widgets ?? [] : [])
+    map(([state]) => (state === 'RUNNING' && originalUiVersion() !== '19.0' ? this.tcs.currentUnit?.widgets ?? [] : [])
       .map(widget => ({
         widget,
         title: getWidgetTitle(widget.model, this.delivery.findWidget(widget.model)?.title, this.cts),

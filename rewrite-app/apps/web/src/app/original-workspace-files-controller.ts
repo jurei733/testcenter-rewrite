@@ -64,7 +64,8 @@ export class OriginalWorkspaceFilesController {
   constructor(private readonly transport:OriginalWorkspaceFilesTransport,
     private readonly current:()=>OriginalWorkspaceFilesScope,private readonly changed:()=>void,
     private readonly uploadSettled:()=>void=()=>{},
-    private readonly fileTypePreferences:()=>FileTypePreferences=()=>globalThis.localStorage) {}
+    private readonly fileTypePreferences:(()=>FileTypePreferences)|null=()=>globalThis.localStorage) {}
+  get fileTypeFilterEnabled():boolean { return this.fileTypePreferences!==null; }
   private owns(owner:Owner):boolean {
     return !this.destroyed && this.owner===owner && owner.epoch===this.epoch &&
       !!owner.token && sameScope(owner,this.current());
@@ -177,7 +178,7 @@ export class OriginalWorkspaceFilesController {
   }
   private restoreFileTypeFilter(owner:Owner):void {
     const key=this.fileTypePreferenceKey(owner);
-    if(!key)return;
+    if(!key || !this.fileTypePreferences)return;
     try{
       const stored=this.fileTypePreferences()?.getItem(key) ?? '';
       if(isFileType(stored))this.fileTypeFilter=stored;
@@ -185,7 +186,7 @@ export class OriginalWorkspaceFilesController {
   }
   setFileTypeFilter(value:string):void {
     const owner=this.owner;
-    if(!owner?.workspaceNumber || !this.owns(owner) || !this.overview || this.busy ||
+    if(!this.fileTypePreferences || !owner?.workspaceNumber || !this.owns(owner) || !this.overview || this.busy ||
       this.fileTypeFilter===value || value!=='' && !isFileType(value))return;
     this.deletionRetry=undefined;
     this.fileTypeFilter=value;

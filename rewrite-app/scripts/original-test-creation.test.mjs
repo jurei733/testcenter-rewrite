@@ -391,6 +391,28 @@ for(const kind of kinds)test(`${kind}: real native Test creation is durable, sco
       await assert.rejects(services.originalTest.read({token:other.person.token,testNumber:number}),denied(403));await assert.rejects(services.originalTest.read({token:main.person.token,testNumber:'9223372036854775807'}),denied(403));await assert.rejects(services.originalTest.read({token:main.person.token,testNumber:'0'}),denied(400));
       assert.equal((await services.originalTest.read({token:main.person.token,testNumber:'000'+number})).firstStart,false);await reopen();assert.equal((await services.originalTest.read({token:main.person.token,testNumber:number})).workspaceId,nativeWorkspaceNumber);
     });
+    const readWithProfile=async originalUiVersion=>{
+      const scoped=createFirstSliceServices({repository,originalXmlSchemaValidator:validator,xmlSchemaProfile:'original-19',originalUiVersion});
+      await assert.rejects(scoped.originalTest.read({token:other.person.token,testNumber:number}),denied(403));
+      const result=await scoped.originalTest.read({token:main.person.token,testNumber:number});
+      return JSON.parse(formatOriginalTestReadJson(result));
+    };
+    await t.test('19.2 serializes an empty widget map while legacy reads omit it',async()=>{
+      const legacy=await readWithProfile('19.0');
+      assert.ok(!Object.hasOwn(legacy,'widgets'));
+      assert.deepEqual(await readWithProfile('19.2'),{...legacy,widgets:{}});
+      assert.deepEqual(await readWithProfile(undefined),legacy);
+    });
+    await t.test('only an explicit 19.0 profile omits installed widgets from a Test read',async()=>{
+      const before=await readWithProfile('19.0');
+      const metadata={id:'calculator',type:'WIDGET',model:'CALCULATOR',version:'1.2.0',
+        specVersion:'1.0',metadataVersion:'3.1',name:[{lang:'de',value:'Rechner'}]};
+      await upload('calculator-1.2.html','<script type="application/ld+json">'+JSON.stringify(metadata)+'</script>','text/html');
+      const widgets={CALCULATOR:{path:'Resource/calculator-1.2.html',label:'Rechner'}};
+      assert.deepEqual(await readWithProfile('19.2'),{...before,widgets});
+      assert.deepEqual(await readWithProfile(undefined),{...before,widgets});
+      assert.deepEqual(await readWithProfile('19.0'),before);
+    });
     if(kind==='file')await t.test('a legacy File with native numbers rebuilds its missing reverse index once on reopen',async()=>{
       await close();const legacy=JSON.parse(await readFile(file,'utf8'));delete legacy.originalTestRunsByNumber;await writeFile(file,JSON.stringify(legacy));await open();
       const owner=await repository.findOriginalTestNumber({...run,testNumber:number});assert.equal(owner.testRunId,run.testRunId);assert.equal((await services.originalTest.read({token:main.person.token,testNumber:number})).firstStart,false);

@@ -58,8 +58,11 @@ export async function benchmarkNativeNetwork(direction: Direction, size: string,
 
 export async function runNativeNetwork(config: NativeNetworkConfig, signal: AbortSignal,
   progress: (value: NativeNetworkProgress) => void, connection?: NativeNetworkConnection,
-  benchmark = benchmarkNativeNetwork): Promise<{rating: Rating; entries: SystemCheckReportEntry[]}> {
+  benchmark = benchmarkNativeNetwork, uiVersion?: '19.0' | '19.2'): Promise<{rating: Rating; entries: SystemCheckReportEntry[]}> {
   signal.throwIfAborted();
+  // IQB counts up to 15 repetitions after the initial measurement.
+  // Bound each direction independently, even for an oversized XML value.
+  const roundLimit = uiVersion ? 16 : 15;
   // Source prepares BOTH charts before starting its promise chain. A scalar0
   // must keep the real TypeError/dialog boundary, rather than inventing a pass.
   for (const parameters of [config.downloadSpeed, config.uploadSpeed]) {
@@ -84,9 +87,7 @@ export async function runNativeNetwork(config: NativeNetworkConfig, signal: Abor
       stats[direction].push(sequenceAverage);
       progress({message: '', direction, average: average(direction), points: sequence.filter(value => value.error === null).map(value => [Number(value.size), value.duration])});
       if (sequence.filter(value => value.error !== null).length > definition.maxErrorsPerSequence) return false;
-      // Keep the existing15-round client budget while retaining Source's
-      // length>configuredMaximum final repetition and stability comparisons.
-      if (stats[direction].length > definition.maxSequenceRepetitions || stats[direction].length >= 15) return true;
+      if (stats[direction].length > definition.maxSequenceRepetitions || stats[direction].length >= roundLimit) return true;
       if (stats[direction].length >= 3 && !(Math.abs(previous - sequenceAverage) > definition.maxDevianceBytesPerSecond)) return true;
     }
   };

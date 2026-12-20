@@ -73,6 +73,35 @@ test('a command ACK authorizes only subsequent entries while preserving one exac
  a.close();await turn();const b=await f.open(),[recovered]=b.recoveries();assert.deepEqual(recovered.base,packet.base);assert.equal(recovered.payload,packet.payload);
 });
 
+test('polling recovery advances only future CONNECTION entries, even inside a grouped delivery', async t => {
+ const f = fixture();
+ t.after(() => f.close());
+ const journal = await f.open();
+ const old = state('captured');
+ journal.captureState(old);
+ for (const invalid of [-1, null, '10', 1.1, Number.MAX_SAFE_INTEGER+1])
+  assert.throws(() => journal.useConnectionRevision(invalid));
+ journal.useConnectionRevision(14);
+ journal.useConnectionRevision(13);
+ const fresh = [{key: 'CONNECTION', content: 'POLLING', timeStamp: 124}];
+ const later = state('later',125);
+ journal.captureState([...fresh, ...later]);
+ const payload = [...old, ...fresh, ...later];
+ const packet = journal.freeze('state', payload);
+ assert.equal(packet.payload, JSON.stringify(payload));
+ assert.deepEqual(packet.base, {...base, segments: [
+  {start: 1, revision: 14, controlEpoch: base.controlEpoch},
+  {start: 2, revision: base.revision, controlEpoch: base.controlEpoch}
+ ]});
+ journal.acknowledge(packet);
+ journal.captureState(fresh);
+ const second = journal.freeze('state', [...old, ...fresh, ...later]);
+ assert.deepEqual(second.base, {...packet.base, previousDeliveryId: packet.id});
+ journal.close();await turn();
+ const recovered = await f.open();
+ assert.deepEqual(recovered.recoveries()[0].base, second.base);
+});
+
 test('a delayed command ACK cannot move future journal entries back to an older server revision', async t => {
  const f = fixture();
  t.after(() => f.close());

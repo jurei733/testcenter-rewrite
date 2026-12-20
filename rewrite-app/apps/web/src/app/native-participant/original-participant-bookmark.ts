@@ -1,3 +1,9 @@
+/** The serving process can pin release-specific presentation for the whole page. */
+export function originalUiVersion(): '19.0' | '19.2' | undefined {
+  const version = globalThis.document?.head?.querySelector<HTMLMetaElement>('meta[name="testcenter-original-ui-version"]')?.content;
+  return version === '19.0' || version === '19.2' ? version : undefined;
+}
+
 const reservedEntryNames = new Set([
   'r', 't', 'gm', 'sm', 'am', 'admin', 'superadmin', 'check',
   'home', 'workspace', 'operator-start', 'content', 'runtime', 'participant',
@@ -36,6 +42,32 @@ export function rememberOriginalStarterRole(role: OriginalStarterRole): void {
   // Original has one saved login. Only a completed sign-in changes which of
   // the Rewrite's independent sessions the old overview link should open.
   try { localStorage.setItem(originalStarterRoleKey, role); } catch {}
+}
+
+export const nativeSessionStorageKey = 'testcenter-native-monitor-session';
+export const nativeSessionPurposeKey = nativeSessionStorageKey + '-purpose';
+
+function savedParticipant(): string | null {
+  try {
+    if (originalUiVersion() && localStorage.getItem(nativeSessionPurposeKey) === 'participant') {
+      return localStorage.getItem(nativeSessionStorageKey);
+    }
+  } catch { /* Without storage there is no shared bookmark. */ }
+  return null;
+}
+
+export function startOriginalAdminSignIn(): () => void {
+  const prior = savedParticipant();
+  return () => {
+    rememberOriginalStarterRole('admin');
+    // IQB has one remembered sign-in. Keep the participant's active tab and
+    // grant intact, and never remove a different login completed meanwhile.
+    if (!prior || savedParticipant() !== prior) return;
+    try {
+      localStorage.removeItem(nativeSessionStorageKey);
+      localStorage.removeItem(nativeSessionPurposeKey);
+    } catch { /* Storage can become unavailable between reads and writes. */ }
+  };
 }
 
 export function originalStarterRole(): OriginalStarterRole | null {

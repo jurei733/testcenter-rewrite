@@ -312,6 +312,10 @@ The real monitor authenticates as a native uncoded person through genuine login 
 
 Actual polling behavior contradicts the intended LOST-to-POLLING transition: the server patch uses clock0, which `State::applyPatch` ignores. Stored CONNECTION remains LOST; every poll still writes another raw `"CONNECTION" : POLLING` log at client timestamp0 and updates the Test's server modification time. Polling itself leaves firstStart untouched. All six final protected report rows, including repeated polling before and after lock, are captured byte-for-byte. Adapters must preserve the observed state/log distinction rather than silently repairing Original.
 
+This clock behavior applies to IQB 19.0 and remains the default. With `FIRST_SLICE_ORIGINAL_UI_VERSION=19.2`, IQB's `TestController::updateTestState` at `b6a9777c` uses server time for the connection state and keeps the exported timestamp at zero. A saving Test records `LOST` on the last disconnect. The first successful command poll restores `POLLING`. Both changes commit with their log entries.
+
+On recovery the native client sends the current page receipt with its command poll. Only a matching authenticated page can obtain `X-Native-Connection-Revision`. The journal uses that revision for subsequent CONNECTION entries. It preserves previously captured entries, unrelated fields and the controller epoch.
+
 Two initial fixture defects (XML helper arity and milliseconds supplied to a seconds field) and the subsequently disproved POLLING-state assertion remain separate rejected diagnostic runs. Their observations are not full acceptance. The corrected oracle retains all earlier successful controls and asserts the actual zero-clock/repeated-log behavior.
 
 The Source-only checks establish an immutable command oracle. Native group-monitor authentication is implemented in the later section below; command producer/consumer/ACK adapters remain open. Monitor identity must not be fabricated as a default participant execution mode or automatically promoted to an administrator. No broad functional or visual row closes.

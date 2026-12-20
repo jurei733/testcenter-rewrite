@@ -90,10 +90,36 @@ function rosterDependencyErrors(source: string, missing: Set<string>, requireLog
   return errors;
 }
 
+// Match the original multipart reader only after validation has rejected the
+// member. Return only the line and a bounded XML encoding name for declarations.
+function rejectedEncodingMessage(bytes: Uint8Array, code: string): string | undefined {
+  if (code === 'source_document_xml_malformed') {
+    // Without a BOM or a leading '<', libxml stops at the first NUL byte.
+    const whitespace = (value: number | undefined) =>
+      value === 0x20 || value === 0x09 || value === 0x0d || value === 0x0a;
+    if (whitespace(bytes[0]) && bytes[1] === 0) {
+      return "Error [4] in line " + (bytes[0] === 0x0a ? 2 : 1) + ": Start tag expected, '<' not found";
+    }
+    if (bytes[0] === 0 && (whitespace(bytes[1]) ||
+        (bytes[1] === 0 && bytes[2] === 0 && whitespace(bytes[3])))) {
+      return 'Error [4] in line 1: Document is empty';
+    }
+  }
+  if (code === 'source_document_xml_encoding_unsupported') {
+    const prefix = Buffer.from(bytes.subarray(0, 256)).toString('latin1');
+    const declaration = /^<\?xml[ \t\r\n]+version[ \t\r\n]*=[ \t\r\n]*(["'])1\.[0-9]+\1[ \t\r\n]+encoding[ \t\r\n]*=[ \t\r\n]*(["'])([A-Za-z][A-Za-z0-9._-]{0,31})\2/.exec(prefix);
+    if (!declaration) return 'Unsupported XML encoding.';
+    const line = declaration[0].split('\n').length;
+    return 'Error [32] in line ' + line + ': Unsupported encoding ' + declaration[3];
+  }
+  return undefined;
+}
+
 /** Translate native intake failures with a measured Source equivalent. Existing
  * validation codes/gates remain authoritative; no raw parser or roster data is
  * added to the separate catalog read model. */
-export function workspaceFileReportErrors(input:WorkspaceCatalogInput,error:{errorCode:string;message:string;details?:unknown},requireLoginPassword = false):string[]{
+export function workspaceFileReportErrors(input:WorkspaceCatalogInput,error:{errorCode:string;message:string;details?:unknown},
+    requireLoginPassword = false, multipartBytes?: Uint8Array):string[]{
   const details=error.details as {diagnostics?:Array<{severity:string;code:string;message:string}>;unresolvedReferences?:Array<{reference:string;fileType:string;relationship:string}>}|undefined;
   if(error.errorCode==='source_package_testtakers_group_duplicate'){
     const duplicate=error.details as {groupId:string;conflictingFileName:string;conflictingWorkspaceName?:string;sameWorkspace:boolean}|undefined;
@@ -137,6 +163,9 @@ export function workspaceFileReportErrors(input:WorkspaceCatalogInput,error:{err
       const messages = rosterDependencyErrors(input.sourceText, new Set(missing.map(row => upperId(row.reference))), requireLoginPassword);
       if (messages.length) return messages;
     }
+  }
+  if(multipartBytes && /\.xml$/i.test(input.fileName) && error.errorCode==='workspace_file_validation_failed' && diagnostics?.length){
+    return diagnostics.map(row=>rejectedEncodingMessage(multipartBytes,row.code) ?? row.message);
   }
   return diagnostics?.length?diagnostics.map(row=>row.message):[error.message.replace(/(File of name `)(?:Unit|Booklet|Testtakers|SysCheck|Resource)\//,'$1')];
 }

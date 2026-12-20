@@ -33,6 +33,7 @@ export type WindowFocusState =
   | 'UNKNOWN';
 
 export type UnitData = {
+  nativeAttachmentPending?: true;
   dataParts: KeyValuePairString;
   unitResponseType: string;
   state: UnitState;
@@ -232,6 +233,7 @@ export function isLoadingFileLoaded(loadingFile: LoadingFile): loadingFile is Lo
 }
 
 export interface Unit extends UnitDef {
+  nativeAttachmentPending?: boolean;
   readonly sequenceId: number;
   readonly parent: Testlet;
   readonly localIndex: number;

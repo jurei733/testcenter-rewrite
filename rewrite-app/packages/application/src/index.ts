@@ -78,6 +78,8 @@ export type {OriginalNativeDelivery} from './original-native-delivery.js';
 export type {OriginalTestLogInput} from './original-test-log.js';
 export {preserveOriginalTestState} from './original-test-state.js';
 export {encodeOriginalReportJson} from './original-workspace-report-wire.js';
+import {applyWorkspaceDefinitions,definitionChoice,exactDefinitionCandidates,workspaceDefinitionChoices,
+  type WorkspaceDefinitionChoice} from './workspace-definition-choice.js';
 import {createOriginalTestFiles} from './original-test-files.js';
 export {formatOriginalTestReadJson,type OriginalTestRead} from './original-test.js';
 export {selectOwnedOriginalTestNumber} from './original-test-number.js';
@@ -1952,6 +1954,7 @@ export type FirstSliceDependencies = {
   participantLoginMaxFailures?: number;
   participantLoginFailureWindowMs?: number;
   requireLoginPassword?: boolean;
+  originalUiVersion?: '19.0' | '19.2';
   xmlSchemaProfile?: XmlSchemaProfile;
   originalXmlSchemaValidator?: OriginalXmlSchemaValidator;
 };
@@ -17592,8 +17595,9 @@ export const createWorkspaceSourcePackageReferenceRevision = (input: {
 }): string => {
   const literalUnits = literalResourceUnits(input.activityEvents);
   const native = originalPhysicalSourceIds(input.activityEvents);
-  const currentIds = new Set(selectCurrentWorkspaceFiles(input.sourcePackages, input.activityEvents)
-    .map(source => source.sourcePackageId));
+  const current = selectCurrentWorkspaceFiles(input.sourcePackages, input.activityEvents);
+  const definitions = workspaceDefinitionChoices(current,input.activityEvents);
+  const currentIds = new Set(current.map(source => source.sourcePackageId));
   const sourcePackages = [...input.sourcePackages]
     .sort((left, right) =>
       left.sourcePackageId.localeCompare(right.sourcePackageId)
@@ -17604,6 +17608,7 @@ export const createWorkspaceSourcePackageReferenceRevision = (input: {
       mediaType: sourcePackage.mediaType,
       sourceDocument: sourcePackage.sourceDocument,
       status: sourcePackage.status,
+      ...(definitions.has(sourcePackage.sourcePackageId) ? {definitionRevision:definitions.get(sourcePackage.sourcePackageId)?.definitionRevision ?? null} : {}),
       ...(!currentIds.has(sourcePackage.sourcePackageId) ? {outsideCurrentCatalog:true} : {}),
       ...(native.has(sourcePackage.sourcePackageId) ? {nativeWorkspaceFile:true} : {}),
       ...(literalUnits.has(sourcePackage.sourcePackageId) ? {literalResourceNames:true} : {})
@@ -17653,6 +17658,24 @@ export const createWorkspaceSourcePackageReferenceRevision = (input: {
     .update(JSON.stringify({ sourcePackages, activityEvents }))
     .digest("hex")}`;
 };
+
+// Every store calls this while holding the existing import lock, before
+// publication, source, job or event writes. The event by itself is not a
+// substitute for the live workspace revision or the explicit selection.
+export function matchesWorkspaceDependencyRevision(
+  current: {sourcePackages: SourcePackage[]; activityEvents: WorkspaceActivityEvent[]},
+  mutation: Extract<SourcePackageImportMutation,{kind:'complete'}>
+): boolean {
+  if (createWorkspaceSourcePackageReferenceRevision(current) !== mutation.expectedDependencyRevision) return false;
+  const revision = mutation.originalDependencyChoice?.definitionRevision;
+  const edge = mutation.activityEvents.find(event => event.eventType === 'source_package_assembled')?.details.originalDependencyChoice;
+  if (revision === undefined) return !(edge && typeof edge === 'object' && 'definitionRevision' in edge);
+  const root = mutation.updatedSource;
+  const files = selectCurrentWorkspaceFiles(current.sourcePackages,current.activityEvents)
+    .map(file => file.sourcePackageId === root.sourcePackageId ? root : file);
+  const choices = workspaceDefinitionChoices(files,[...current.activityEvents,...mutation.activityEvents]);
+  return choices.get(root.sourcePackageId)?.definitionRevision === revision;
+}
 
 export function isRetainedWorkspaceRemoval(input: Parameters<FirstSliceRepository['deleteSourcePackageAggregate']>[0]): boolean {
   const event = input.deletionActivityEvent;
@@ -17795,7 +17818,9 @@ function readOriginalRosterDependencyChoices(sources: SourcePackage[], events: W
         prior.activityEventId > event.activityEventId)) continue;
     choices.set(rootSourcePackageId,{event,choice:{rootSourcePackageId,referencingSourcePackageId,reference,selectedSourcePackageId}});
   }
-  return new Map([...choices].map(([id,row])=>[id,row.choice]));
+  const result = new Map<string,OriginalRosterDependencyChoice | null>([...choices].map(([id,row])=>[id,row.choice]));
+  for (const [id,choice] of workspaceDefinitionChoices(sources,events)) result.set(id,choice);
+  return result;
 }
 
 type WorkspaceDependencySourceResolution =
@@ -17811,7 +17836,7 @@ const resolveWorkspaceDependencySourcePackages = (input: {
   originalFileIds?: boolean;
   xmlSchemaProfile: XmlSchemaProfile;
   analysis?: WorkspaceDependencyAnalysis;
-  originalRosterChoices?: ReadonlyMap<string,OriginalRosterDependencyChoice>;
+  originalRosterChoices?: ReadonlyMap<string,OriginalRosterDependencyChoice | null>;
 }): WorkspaceDependencySourceResolution => {
   const references = input.analysis?.references ?? ((source: SourcePackage, originalFileIds?: boolean) =>
     collectLooseSourcePackageDependencyReferences(source, originalFileIds, input.xmlSchemaProfile));
@@ -17904,7 +17929,11 @@ const resolveWorkspaceDependencySourcePackages = (input: {
       continue;
     }
     const currentSourcePackage = step.source;
-    const nativeChoice = input.originalRosterChoices?.get(currentSourcePackage.sourcePackageId) ?? step.choice;
+    const recorded = input.originalRosterChoices?.get(currentSourcePackage.sourcePackageId);
+    if (recorded === null) return {status:'blocked',diagnostic:createImportDiagnostic(
+      'source_document_workspace_dependency_selection_stale','The saved physical definition is no longer available.','error',
+      {rootSourcePackageId:input.rootSourcePackage.sourcePackageId,referencingSourcePackageId:currentSourcePackage.sourcePackageId})};
+    const nativeChoice = recorded ?? step.choice;
     const strictBookletUnitReferences = new Map(
       collectLooseSchemaDeclaredBookletUnitReferences(currentSourcePackage).map(
         reference => [reference.unitId.toLowerCase(), reference]
@@ -28370,6 +28399,7 @@ export const createFirstSliceServices = (
       return offset<0?'':bytes.subarray(offset+22,offset+22+bytes.readUInt16LE(offset+20)).toString('utf8');
     }});
   const originalTestFiles=createOriginalTestFiles({repository,project:projectWorkspaceFile,decode:decodePersistedSourceDocument,
+    originalUiVersion:dependencies.originalUiVersion,
     readPackage:(source,path)=>originalResourcePackages.read(source,path)});
   const isRosterOnlyWorkspaceFile = (source:SourcePackage):boolean => {
     const file=projectWorkspaceFile(source);if(file.fileType!=='Testtakers'||file.sourceText===null)return false;
@@ -28442,7 +28472,8 @@ export const createFirstSliceServices = (
     safe:isSafeRelativeArchivePath,normalize:normalizeZipEntryPath});
   type WorkspaceUploadScope = {tenantKey:string; workspaceKey:string};
   type WorkspaceUploadMember = {entryName:string; fileName:string; bytes:Uint8Array; archiveOrigin?:WorkspaceArchiveOrigin};
-  type WorkspaceUploadOptions = {archiveOrigin?:WorkspaceArchiveOrigin; authority?:OriginalWorkspaceWriteAuthority; deferAvailability?:boolean; includeXmlSyntaxDetails?:boolean};
+  type WorkspaceUploadOptions = {archiveOrigin?:WorkspaceArchiveOrigin; authority?:OriginalWorkspaceWriteAuthority;
+    deferAvailability?:boolean; includeXmlSyntaxDetails?:boolean; batchReport?:{reportedUnused:boolean}};
   const encodedWorkspaceDocument = (bytes:Uint8Array, mediaType:string) =>
     'data:'+mediaType+';base64,'+Buffer.from(bytes.buffer,bytes.byteOffset,bytes.byteLength).toString('base64');
   const archiveInput = (workspace:Workspace,fileName:string,mediaType:string,sourceDocument:string):SourcePackage => ({
@@ -28461,7 +28492,8 @@ export const createFirstSliceServices = (
   const isWorkspaceArchive = (fileName:string) => /\.zip$/i.test(fileName)&&!/\.itcr\.zip$/i.test(fileName);
   const workspaceUploadOrder: WorkspaceFileType[]=['Resource','Unit','Booklet','Testtakers','SysCheck'];
   const uploadWorkspaceMembers = async (workspace:Workspace,scope:WorkspaceUploadScope,members:WorkspaceUploadMember[],
-      authority?:OriginalWorkspaceWriteAuthority):Promise<WorkspaceArchiveUploadReport['entries']> => {
+      multipart?:{authority?:OriginalWorkspaceWriteAuthority}):Promise<WorkspaceArchiveUploadReport['entries']> => {
+    const authority=multipart?.authority;
     const entries:WorkspaceArchiveUploadReport['entries']=[];
     const candidates=members.map((member,index)=>{
       const {fileName}=member,mediaType=originalResourceMediaType(fileName);
@@ -28513,7 +28545,8 @@ export const createFirstSliceServices = (
       const readValidationReport=()=>readWorkspaceFileReport(member.projected,{unused,...(/\.itcr\.zip$/i.test(member.fileName)?{archiveEntries:readZipEntries(Buffer.from(member.bytes.buffer,member.bytes.byteOffset,member.bytes.byteLength),10_000)?.length}:{})});
       try{
         const result=await uploadPhysicalWorkspaceFile({...scope,fileName:member.fileName,mediaType:member.mediaType,sourceDocument:member.sourceDocument},
-          {archiveOrigin:member.archiveOrigin, authority, deferAvailability:true, includeXmlSyntaxDetails:true});
+          {archiveOrigin:member.archiveOrigin, authority, deferAvailability:true, includeXmlSyntaxDetails:true,
+            ...(['Resource','Unit','Booklet'].includes(member.projected.fileType)?{batchReport:{reportedUnused:unused}}:{})});
         const validationReport=readValidationReport();
         const failed=result.importJob?.status==='failed';
         const messages=result.importJob?.diagnostics.filter(d=>d.severity==='error').map(d=>d.message)??[];
@@ -28533,7 +28566,7 @@ export const createFirstSliceServices = (
           && (error.details as {diagnostics?:ImportJobDiagnostic[]}|undefined)?.diagnostics?.some(
             diagnostic=>diagnostic.code==='source_document_xml_malformed');
         const validationReport=malformedXml?{}:readValidationReport();
-        const diagnostics=workspaceFileReportErrors(member.projected,error,requireLoginPassword);
+        const diagnostics=workspaceFileReportErrors(member.projected,error,requireLoginPassword,multipart ? member.bytes : undefined);
         if(error.errorCode==='workspace_file_identifier_duplicate'){
           const id=error.details&&typeof error.details==='object'&&'conflictingSourcePackageId'in error.details?error.details.conflictingSourcePackageId:null;
           const duplicate=typeof id==='string'?await repository.getSourcePackageById(id):null;
@@ -28585,12 +28618,22 @@ export const createFirstSliceServices = (
       }
       members.push(...expanded);
     }
-    // libxml detects BOM-less UTF-16 from "<?", but not from a bare root tag.
-    // Reject these before they can influence dependency or replacement selection.
+    // Keep the original multipart reader's signature checks at this boundary.
+    // Rejected XML must never enter dependency or replacement selection.
     const rejectedXml = new Map<string, string[]>();
     const acceptedMembers = members.filter(({fileName, entryName, bytes}) => {
       if (!/\.xml$/i.test(fileName)) return true;
       const signature = detectSourceTextByteEncoding(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength));
+      if (signature?.encoding === "utf-32le" || signature?.encoding === "utf-32be") {
+        // IQB's libxml accepts BOM-less UTF-32BE only. Never echo uploaded bytes.
+        if (signature.byteOffset === 0 && signature.encoding === "utf-32be") return true;
+        rejectedXml.set(entryName, signature.byteOffset === 0
+          ? ["Error [6003] in line 0: input conversion failed due to input error",
+             "Error [1] in line 1: switching encoding: encoder error"]
+          : ["Error [4] in line 1: Document is empty"]);
+        return false;
+      }
+      // libxml detects BOM-less UTF-16 from "<?", but not from a bare root tag.
       if (signature?.byteOffset !== 0) return true;
       if (signature.encoding === "utf-16le" && bytes[2] !== 0x3f) {
         rejectedXml.set(entryName, ["Error [9] in line 1: Char 0x0 out of allowed range",
@@ -28603,7 +28646,7 @@ export const createFirstSliceServices = (
       }
       return true;
     });
-    const entries=await uploadWorkspaceMembers(workspace,scope,acceptedMembers,input.authority);
+    const entries=await uploadWorkspaceMembers(workspace,scope,acceptedMembers,{authority:input.authority});
     const availability=entries.some(entry=>entry.status!=='rejected')?await workspaceFiles.ensureAvailable(workspace,input.authority):null;
     const report=Object.fromEntries(entries.map(entry=>{
       const validation=entry.validationReport??{};
@@ -28691,7 +28734,7 @@ export const createFirstSliceServices = (
     'Workspace files or the failed import changed. Reload the dependency choices.');
   const originalDependencyChoiceIncompatible = () => new FirstSliceError(409, 'original_workspace_dependency_choice_incompatible',
     'This file does not satisfy the referenced Original workspace dependency.');
-  const readOriginalWorkspaceDependencyChoices = async (input: {tenantKey: string; workspaceKey: string}) => {
+  const readOriginalWorkspaceDependencyChoices = async (input: {tenantKey: string; workspaceKey: string; selectedSourcePackageId?: string}) => {
     const {tenantId, workspaceId} = await requireWorkspace(repository, input.tenantKey, input.workspaceKey);
     const scope = {tenantId, workspaceId};
     const [sources, events, jobs, releases] = await Promise.all([
@@ -28703,8 +28746,8 @@ export const createFirstSliceServices = (
     const activeRelease = releases.find(row => row.status === 'active');
     const originalRelease = activeRelease?.runtimeSnapshot.workspaceFilePublication ? activeRelease : null;
     const sourceRevision = createWorkspaceSourcePackageReferenceRevision({sourcePackages: sources, activityEvents: events});
-    const choices: Array<{view:OriginalWorkspaceDependencyChoice;root:SourcePackage;members:SourcePackage[];
-      referencingId:string;proposed:Awaited<ReturnType<typeof workspaceFiles.read>>}> = [];
+    type Branch = {members:SourcePackage[];proposed:Awaited<ReturnType<typeof workspaceFiles.read>>;definition?:WorkspaceDefinitionChoice};
+    const choices: Array<{view:OriginalWorkspaceDependencyChoice;root:SourcePackage;referencingId:string;selected?:Branch}> = [];
     const state = {scope,sources,events,sourceRevision,originalRelease,choices};
     if (!originalRelease && (activeRelease || releases.some(release => release.runtimeSnapshot.workspaceFilePublication))) {
       return state;
@@ -28789,20 +28832,34 @@ export const createFirstSliceServices = (
       const rooted = firstPass.find(candidate => complete && nativeMembers.has(candidate.sourcePackageId) &&
         referencingFile.dependencies.some(file => file.sourcePackageId === candidate.sourcePackageId) &&
         filesById.get(candidate.sourcePackageId)?.metadata.identifier === reference.replace(/[a-z]/g, letter => letter.toUpperCase()));
-      if (!rooted) continue; // This branch requires a complete, uniquely typed Original dependency graph.
-      const resolved = resolveWorkspaceDependencySourcePackages({rootSourcePackage:root,workspaceSourcePackages:graphSources,analysis,
-        dependencySourcePackageIds:[rooted.sourcePackageId],dependencySelectionRevision:resolverRevision,
-        originalFileIds:true,xmlSchemaProfile:xmlValidationContext.profile});
-      if (resolved.status !== 'resolved' || resolved.sourcePackages.length !== nativeMembers.size ||
-          !resolved.sourcePackages.every(member => nativeMembers.has(member.sourcePackageId))) continue;
-      const proposed = await workspaceFiles.read(scope,true,{
-        sources:sources.map(file => file.sourcePackageId === root.sourcePackageId ? {...root,status:'accepted'} : file),
-        activityEvents:events
-      });
-      const members = proposed.compilation?.runtimeSnapshot ? new Set(proposed.compilation.members.map(file => file.sourcePackageId)) : null;
-      if (!members || ![...nativeMembers].every(id => members.has(id)) || proposed.diagnostics.some(row => row.severity === 'error')) continue;
+      const unit = graphSources.find(source => source.sourcePackageId === referencingId);
+      const physical = !rooted && unit && firstPass.length === advertised.length &&
+        exactDefinitionCandidates(nativeRoot,referencingFile,reference,firstPass.map(file => filesById.get(file.sourcePackageId)!));
+      if (!rooted && !physical) continue;
+      const compatible = new Set<string>();
+      let selected: Branch | undefined;
+      for (const candidate of rooted ? [rooted] : firstPass) {
+        const id = candidate.sourcePackageId;
+        const definition = physical ? definitionChoice(root,unit!,reference,candidate) : undefined;
+        const branch = new Set(nativeMembers);
+        if (definition) branch.add(id);
+        const resolved = resolveWorkspaceDependencySourcePackages({rootSourcePackage:root,workspaceSourcePackages:graphSources,analysis,
+          dependencySourcePackageIds:[id],dependencySelectionRevision:resolverRevision,
+          originalFileIds:true,xmlSchemaProfile:xmlValidationContext.profile});
+        if (resolved.status !== 'resolved' || resolved.sourcePackages.length !== branch.size ||
+            !resolved.sourcePackages.every(member => branch.has(member.sourcePackageId))) continue;
+        const proposed = await workspaceFiles.read(scope,true,{
+          sources:sources.map(file => file.sourcePackageId === root.sourcePackageId ? {...root,status:'accepted'} : file),
+          activityEvents:events,definition
+        });
+        const members = proposed.compilation?.runtimeSnapshot ? new Set(proposed.compilation.members.map(file => file.sourcePackageId)) : null;
+        if (!members || ![...branch].every(member => members.has(member)) || proposed.diagnostics.some(row => row.severity === 'error')) continue;
+        compatible.add(id);
+        if (id === input.selectedSourcePackageId) selected = {members:resolved.sourcePackages,proposed,definition};
+      }
+      if (!compatible.size) continue;
       const candidates = firstPass.map(candidate => ({sourcePackageId:candidate.sourcePackageId,fileName:candidate.fileName,
-        compatible:candidate.sourcePackageId === rooted.sourcePackageId})).sort((left,right) => left.fileName.localeCompare(right.fileName));
+        compatible:compatible.has(candidate.sourcePackageId)})).sort((left,right) => left.fileName.localeCompare(right.fileName));
       const view: OriginalWorkspaceDependencyChoice = {
         rootSourcePackageId: root.sourcePackageId,rootFileName: root.fileName,importJobId: failed.importJobId,
         revision: 'sha256:' + createHash('sha256').update(JSON.stringify([
@@ -28810,7 +28867,7 @@ export const createFirstSliceServices = (
         ])).digest('hex'),
         referencingFileName: referencingFile.fileName,dependencyReference: reference,candidates
       };
-      choices.push({view,root,members:resolved.sourcePackages,referencingId,proposed});
+      choices.push({view,root,referencingId,selected});
     }
     return state;
   };
@@ -28821,17 +28878,18 @@ export const createFirstSliceServices = (
     if (!choice || choice.view.importJobId !== input.importJobId || choice.view.revision !== input.revision) {
       throw originalDependencyChoiceStale();
     }
-    const initialPublication = !state.originalRelease ? workspaceFiles.prepareInitialPublication(state.scope,choice.proposed,[]) : null;
+    const branch = choice.selected;
+    if (!branch || !choice.view.candidates.some(candidate => candidate.compatible && candidate.sourcePackageId === input.selectedSourcePackageId)) {
+      throw originalDependencyChoiceIncompatible();
+    }
+    const initialPublication = !state.originalRelease ? workspaceFiles.prepareInitialPublication(state.scope,branch.proposed,[]) : null;
     const originalRelease = state.originalRelease ?? initialPublication?.contentRelease;
     if (!originalRelease) throw new FirstSliceError(409, 'original_workspace_dependency_choice_publication_unavailable',
       'The corrected workspace cannot be made available to participants.');
-    if (!choice.view.candidates.some(candidate => candidate.compatible && candidate.sourcePackageId === input.selectedSourcePackageId)) {
-      throw originalDependencyChoiceIncompatible();
-    }
     const originalReleaseId = originalRelease.contentReleaseId;
     const root = {...choice.root,status:'accepted' as const};
     const fileName = root.fileName.slice(root.fileName.indexOf('/')+1).replace(/\.xml$/i,'')+'.workspace-dependencies.zip';
-    const assembled = compileOriginalWorkspaceFiles(choice.members,state.scope,fileName);
+    const assembled = compileOriginalWorkspaceFiles(branch.members,state.scope,fileName);
     if (!assembled.runtimeSnapshot || assembled.diagnostics.some(row => row.severity === 'error')) throw originalDependencyChoiceIncompatible();
     const attempt = startSourcePackageImport({
       source: choice.root,
@@ -28847,7 +28905,8 @@ export const createFirstSliceServices = (
       details:{assemblyMode:'workspace_dependencies',rootSourcePackageId:root.sourcePackageId,
         dependencySourcePackageIds:[input.selectedSourcePackageId],sourcePackages:assembled.members,
         originalDependencyChoice:{referencingSourcePackageId:choice.referencingId,
-          reference:choice.view.dependencyReference,selectedSourcePackageId:input.selectedSourcePackageId}}});
+          reference:choice.view.dependencyReference,selectedSourcePackageId:input.selectedSourcePackageId,
+          ...(branch.definition ? {definitionRevision:branch.definition.definitionRevision} : {})}}});
     const completed = buildWorkspaceActivity({...state.scope,eventType:'import_job_completed',subjectType:'import_job',
       actorId:actor.adminUserId,
       subjectId:importJob.importJobId,summary:`Native workspace dependency choice completed for '${root.fileName}'.`,
@@ -28857,6 +28916,7 @@ export const createFirstSliceServices = (
       requiresReservation:false,updatedSource:root,dependencySnapshot:assembled.sourcePackage,
       expectedDependencyRevision:state.sourceRevision,importJob,contentRelease:null,activityEvents:[assembly,completed],
       originalDependencyChoice:{authority:input.authority,failedImportJobId:input.importJobId,
+        ...(branch.definition ? {definitionRevision:branch.definition.definitionRevision} : {}),
         activeContentReleaseId:originalReleaseId,activeContentReleaseActivatedAt:originalRelease.activatedAt,
         ...(initialPublication ? {initialPublication} : {})}},input.authority);
     if (!committed) throw originalDependencyChoiceStale();
@@ -28905,6 +28965,7 @@ export const createFirstSliceServices = (
       workspaceId:workspace.workspaceId,eventType:'source_package_created',actorId:null,subjectType:'source_package',
       subjectId:sourcePackage.sourcePackageId,occurredAt:now(),summary:`Workspace file '${input.fileName}' uploaded.`,
       details:{fileName:sourcePackage.fileName,mediaType:sourcePackage.mediaType,intakeMode:'workspace_file',
+        ...options.batchReport,
         ...(file.fileType==='Unit'?{literalResourceNames:true}:{}),...(archiveOrigin??{})}};
     if (!await repository.reserveWorkspaceFileUpload({sourcePackage,createdActivityEvent,authority,
       expectedWorkspaceSourcePackageReferenceRevision:createWorkspaceSourcePackageReferenceRevision({sourcePackages,activityEvents})})) {
@@ -29016,7 +29077,19 @@ export const createFirstSliceServices = (
       replacementSourcePackage.status = 'accepted';
     }
     if (workspaceFile) {
-      assertWorkspaceFileIdentity(replacementSourcePackage,sourcePackages,activityEvents,replacedSourcePackage.sourcePackageId);
+      try {
+        assertWorkspaceFileIdentity(replacementSourcePackage,sourcePackages,activityEvents,replacedSourcePackage.sourcePackageId);
+      } catch (error) {
+        // A canonical, ID-addressed update of an existing definition keeps
+        // both physical paths. Never authorize a new duplicate or a name-only
+        // overwrite. The reservation below compares this same full revision.
+        if (authority || expectedSourceRevision || input.fileName !== '' || !(error instanceof FirstSliceError) ||
+            error.errorCode !== 'workspace_file_identifier_duplicate' ||
+            !/\.voud$/i.test(replacedSourcePackage.fileName)) throw error;
+        const state = await readOriginalWorkspaceDependencyChoices({...input,selectedSourcePackageId:replacedSourcePackage.sourcePackageId});
+        if (state.sourceRevision !== createWorkspaceSourcePackageReferenceRevision({sourcePackages,activityEvents}) ||
+            !state.choices.some(row => row.selected?.definition?.selectedSourcePackageId === replacedSourcePackage.sourcePackageId)) throw error;
+      }
     } else await assertWorkspaceSourcePackageIdentitiesAvailable({
       workspace,sourcePackage:replacementSourcePackage,excludedSourcePackageIds:[replacedSourcePackage.sourcePackageId],
       sourcePackages,activityEvents
@@ -29039,6 +29112,7 @@ export const createFirstSliceServices = (
         : `Source package '${replacedSourcePackage.fileName}' replacement reserved for '${replacementSourcePackage.fileName}'.`,
       details: {
         ...(workspaceFile ? {replacementMode:'workspace_file'} : {}),...(archiveOrigin??{}),
+        ...options.batchReport,
         ...(literalResourceNames ? {literalResourceNames} : {}),
         replacedSourcePackageId: replacedSourcePackage.sourcePackageId,
         replacementSourcePackageId:
@@ -29082,6 +29156,7 @@ export const createFirstSliceServices = (
       summary: `Source package '${replacedSourcePackage.fileName}' replaced by '${persistedReplacement.fileName}'.`,
       details: {
         ...(workspaceFile ? {replacementMode:'workspace_file'} : {}),...(archiveOrigin??{}),
+        ...options.batchReport,
         replacedSourcePackageId: replacedSourcePackage.sourcePackageId,
         replacementSourcePackageId: persistedReplacement.sourcePackageId,
         importJobId: result.importJob.importJobId,
@@ -32250,14 +32325,15 @@ export const createFirstSliceServices = (
         ]);
         // Assemblies and replaced immutable revisions stay available through
         // canonical history/download APIs, but are not current loose files.
-        const sourceFileEvents = new Map<string, 'created' | 'replaced'>();
+        const sourceFileEvents = new Map<string, {mode: 'created' | 'replaced'; reportedUnused?: boolean}>();
         for (const event of activityEvents) {
+          const reportedUnused = typeof event.details.reportedUnused === 'boolean' ? event.details.reportedUnused : undefined;
           if (event.eventType === 'source_package_created' && event.details.intakeMode === 'workspace_file') {
-            sourceFileEvents.set(event.subjectId, 'created');
+            sourceFileEvents.set(event.subjectId, {mode:'created',reportedUnused});
           }
           if (event.eventType === 'source_package_replaced' && event.details.replacementMode === 'workspace_file' &&
               typeof event.details.replacementSourcePackageId === 'string') {
-            sourceFileEvents.set(event.details.replacementSourcePackageId, 'replaced');
+            sourceFileEvents.set(event.details.replacementSourcePackageId, {mode:'replaced',reportedUnused});
           }
         }
         const currentFiles=selectCurrentWorkspaceFiles(sourcePackages,activityEvents);
@@ -32274,14 +32350,17 @@ export const createFirstSliceServices = (
           })
           // Failed loose revisions are history. The canonical catalogue keeps
           // rejected roots so an operator can explicitly repair their graph.
-          .filter(file => !(file.status === 'rejected' && sourceFileEvents.get(file.sourcePackageId) === 'replaced' &&
+          .filter(file => !(file.status === 'rejected' && sourceFileEvents.get(file.sourcePackageId)?.mode === 'replaced' &&
             (file.fileType === 'Testtakers' || input.original && (file.fileType === 'Booklet' || file.fileType === 'SysCheck'))));
         const catalog=buildWorkspaceFileCatalog(applyWorkspaceArchiveTimestamps(catalogFiles,activityEvents),
           {requireDependencies:input.original?.includeDependencies, includeVeronaModuleType:!!input.original,literalUnits:literalResourceUnits(activityEvents)});
+        applyWorkspaceDefinitions(catalog,workspaceDefinitionChoices(currentFiles,activityEvents));
         const byId=new Map(currentFiles.map(source=>[source.sourcePackageId,source]));
         for (const file of catalog.items) {
           const source=byId.get(file.sourcePackageId);
           if(!source)continue;
+          const reportedUnused = sourceFileEvents.get(file.sourcePackageId)?.reportedUnused;
+          if (input.original && reportedUnused !== undefined) file.originalUnusedWarning = reportedUnused;
           if(file.fileType==='Resource'&&/\.itcr\.zip$/i.test(source.fileName)){
             try{
               const metadata=originalResourcePackages.metadata(source);
@@ -32326,7 +32405,7 @@ export const createFirstSliceServices = (
         // The replacement event commits with the new physical revision. Only
         // the catalog's current revision can carry its overwrite warning.
         for (const file of catalog.items) {
-          if (file.status === 'rejected' || sourceFileEvents.get(file.sourcePackageId) !== 'replaced') continue;
+          if (file.status === 'rejected' || sourceFileEvents.get(file.sourcePackageId)?.mode !== 'replaced') continue;
           (file.validationDiagnostics ??= []).push({
             code: 'workspace_file_overwritten',
             severity: 'warning',
@@ -34485,9 +34564,10 @@ export const createFirstSliceServices = (
     originalAssets:createOriginalAssetPort({repository,settings:applicationSettings,upload:async request=>(await uploadApplicationAsset(request)).originalAsset,auth:originalAuthentication,now,id:idGenerator,
       admin:async(token,root)=>{const session=await requireActiveAdminSession(repository,token,now(),{enforceAccessWindow:true});if(root)requireAdminRole(session.roleAssignments,['platform_admin']);return session.adminUser;}}),
     originalUnit:createOriginalUnitPort({auth:originalAuthentication,repository,now,id:idGenerator,
-      file:(scope,name,includeReferencedDefinition)=>originalTestFiles.unit(scope,name,includeReferencedDefinition)}),
+      file:(scope,name,includeReferencedDefinition,mapping)=>originalTestFiles.unit(scope,name,includeReferencedDefinition,mapping)}),
     originalReview:createOriginalReviewPort({auth:originalAuthentication,repository,now,id:idGenerator,timeZone:participantAccessTimeZone,labels:(scope,name)=>originalTestFiles.reviewLabels(scope,parseOriginalTestName(name).fileId)}),
     originalCommand: createOriginalCommandPort({auth:originalAuthentication,repository,now,id:idGenerator,
+      useServerConnectionTime: dependencies.originalUiVersion === '19.2',
       resolveTimerDestination:async(person,run,alias)=>{
         const name=run.originalResultState?.bookletName;
         if(!name)return undefined;

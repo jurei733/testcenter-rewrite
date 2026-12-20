@@ -33,6 +33,8 @@ export type WorkspaceCatalogFile = {
   unresolvedReferences: Array<WorkspaceFileReference & { candidateSourcePackageIds: string[] }>;
   totalSizeBytes: number | null;
   validationDiagnostics?: Array<{code: string; severity: 'error' | 'warning' | 'info'; message: string}>;
+  /** Original file list only. The batch notice does not describe current dependencies. */
+  originalUnusedWarning?: boolean;
 };
 export type WorkspaceFileCatalog = {
   items: WorkspaceCatalogFile[];

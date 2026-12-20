@@ -17,6 +17,7 @@ import {formatOriginalMonitorSessionsJson, type OriginalMonitorActor} from './or
 import {FirstSliceError} from './first-slice-error.js';
 
 export type OriginalMonitorPort = {
+  ownGroup(input: {token:string; groupKey:string}): Promise<{label:string; name:string}>;
   requireMonitor(input: {token: string; groupKey?: string}): Promise<void>;
   requireLockGroup(input: {token: string; groupKey: string}): Promise<void>;
   changeLocks(input: {token: string; groupKey: string; locked: boolean; body: unknown}): Promise<void>;
@@ -25,7 +26,7 @@ export type OriginalMonitorPort = {
   sessions(input: {token: string; groupKey?: string; includeIdentityFields?: boolean}): Promise<string>;
   studyResults(input: {token: string; workspacePathSegment: string; groups: string}): Promise<OriginalGroupResult[]>;
 };
-export function createOriginalMonitorPort(input: {auth: OriginalAuthenticationPort; repository: OriginalMonitorRepository & Pick<FirstSliceRepository,'appendOriginalTestLogs'|'findOriginalWorkspaceAdministrationScope'|'getOriginalGroupResultInventory'>; now:()=>string; id:()=>string;
+export function createOriginalMonitorPort(input: {auth: OriginalAuthenticationPort; repository: OriginalMonitorRepository & Pick<FirstSliceRepository,'appendOriginalTestLogs'|'findOriginalWorkspaceAdministrationScope'|'getOriginalGroupResultInventory'|'listOriginalParticipantGroupsByWorkspace'>; now:()=>string; id:()=>string;
   profiles: (actor: OriginalMonitorActor) => Promise<OriginalMonitorProfile[] | undefined>;
   assignedBooklets: (person: ParticipantSession) => Promise<string[]>;
   readBooklet: (scope: {tenantId: string; workspaceId: string}, name: string) => Promise<{xml: string}>;
@@ -56,6 +57,22 @@ export function createOriginalMonitorPort(input: {auth: OriginalAuthenticationPo
     return monitor;
   };
   return {
+    async ownGroup({token, groupKey}) {
+      const monitor = await actor(token);
+      // The legacy endpoint is narrower than the study monitor selection.
+      if (monitor.groupKey !== groupKey) {
+        throw new FirstSliceError(403, 'original_monitor_forbidden', 'Only the current monitor group may be read.');
+      }
+      const groups = await input.repository.listOriginalParticipantGroupsByWorkspace(monitor.tenantId, monitor.workspaceId);
+      const matches = groups.filter(group => group.groupKey === groupKey);
+      if (matches.length !== 1) throw new FirstSliceError(409, 'original_group_history_unavailable', 'The Original group snapshot is unavailable.');
+      const current = await actor(token);
+      if (current.participantSessionId !== monitor.participantSessionId || current.tenantId !== monitor.tenantId ||
+          current.workspaceId !== monitor.workspaceId || current.groupKey !== groupKey) {
+        throw new FirstSliceError(403, 'original_monitor_forbidden', 'A current native monitor is required.');
+      }
+      return {label:matches[0]!.groupLabel, name:groupKey};
+    },
     async requireMonitor({token,groupKey}) {const monitor=await actor(token);if(groupKey!==undefined)originalMonitorGroupSelection(monitor,groupKey);},
     async requireLockGroup({token, groupKey}) {await lockActor(token, groupKey);},
     async changeLocks({token,groupKey,locked,body}) {

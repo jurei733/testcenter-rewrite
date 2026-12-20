@@ -4,6 +4,7 @@ import {handleOriginalSystemCheckHttp,originalSystemCheckRouteLabel} from './ori
 import { parseSystemCheckMedia, systemCheckMediaPermissionsPolicy } from "./system-check-media.js";
 import { verifySystemCheckMediaIngress } from "./system-check-media-ingress.js";
 import { originalSystemReadPath, originalSystemVersion, projectOriginalSystemConfig } from "./original-system-config.js";
+import { originalRouteList } from "./original-route-list.js";
 import { parsePublicNativeApiBaseUrl } from "./public-native-api-base-url.js";
 import {handleOriginalAdminHttp,originalAdminRouteLabel} from './original-admin-http.js';
 import {handleOriginalWorkspaceHttp,originalWorkspaceRouteLabel} from './original-workspace-http.js';
@@ -692,6 +693,10 @@ const createApiRuntime = async (options: ProductionApiServerOptions = {}) => {
     false
   );
   const publicNativeApiBaseUrl = parsePublicNativeApiBaseUrl(process.env.FIRST_SLICE_PUBLIC_NATIVE_API_BASE_URL);
+  const originalUiVersion = process.env.FIRST_SLICE_ORIGINAL_UI_VERSION?.trim() || undefined;
+  if (originalUiVersion !== undefined && originalUiVersion !== "19.0" && originalUiVersion !== "19.2") {
+    throw new Error("FIRST_SLICE_ORIGINAL_UI_VERSION must be 19.0 or 19.2 when set.");
+  }
   const systemCheckMedia = parseSystemCheckMedia(process.env.FIRST_SLICE_SYSTEM_CHECK_MEDIA);
   if (systemCheckMedia) await verifySystemCheckMediaIngress(systemCheckMedia);
   const adminLoginMaxFailures = parsePositiveIntegerEnvironmentValue(
@@ -866,6 +871,7 @@ const createApiRuntime = async (options: ProductionApiServerOptions = {}) => {
     participantLoginMaxFailures,
     participantLoginFailureWindowMs,
     requireLoginPassword,
+    originalUiVersion,
     xmlSchemaProfile: xmlSchemaProfile as XmlSchemaProfile,
     originalXmlSchemaValidator
   });
@@ -947,6 +953,7 @@ const createApiRuntime = async (options: ProductionApiServerOptions = {}) => {
       },
       publicNativeApiBaseUrl,
       systemCheckMedia,
+      originalUiVersion,
       operatorAuthRequired,
       bootstrapAdmin: {
         configured: Boolean(bootstrapAdmin)
@@ -3219,7 +3226,8 @@ const resolveFrontendContentType = (pathname: string): string => {
 const serveFrontendRequest = async (
   response: ServerResponse,
   pathname: string,
-  permissionsPolicy?: string
+  permissionsPolicy?: string,
+  originalUiVersion?: string
 ): Promise<boolean> => {
   if (!(pathname === "/" || pathname === "/app" || pathname.startsWith("/app/"))) {
     return false;
@@ -3251,9 +3259,10 @@ const serveFrontendRequest = async (
   const nativeWorkspaceRoute = /^admin\/[^/]+(?:\/[^/]+)*\/?$/.test(relativePath);
   if (relativePath === "" || nativeMonitorRoute || nativeAttachmentRoute || nativeSystemCheckRoute || nativeWorkspaceRoute || !relativePath.includes(".")) {
     const html = await readFile(frontendIndexPath, "utf8");
-    const document = permissionsPolicy
-      ? html.replace("</head>", '<meta name="testcenter-system-check-media"></head>')
-      : html;
+    const media = permissionsPolicy ? '<meta name="testcenter-system-check-media">' : "";
+    const release = originalUiVersion === "19.0" || originalUiVersion === "19.2"
+      ? `<meta name="testcenter-original-ui-version" content="${originalUiVersion}">` : "";
+    const document = media || release ? html.replace("</head>", media + release + "</head>") : html;
     sendHtml(response, 200, document, permissionsPolicy);
     return true;
   }
@@ -4858,7 +4867,8 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
 
       if (request.method === "GET" && (pathname === "/" || pathname.startsWith("/app"))) {
         await serveFrontendRequest(response, pathname,
-          systemCheckMediaPermissionsPolicy(runtime.config.systemCheckMedia, request.headers.host, pathname));
+          systemCheckMediaPermissionsPolicy(runtime.config.systemCheckMedia, request.headers.host, pathname),
+          runtime.config.originalUiVersion);
         return;
       }
 
@@ -4883,7 +4893,11 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
           sendError(response, 405, "original_method_not_allowed", "Method not allowed. Must be one of: GET");
           return;
         }
-        if (systemRead === "/version") {
+        if (systemRead === "/list/routes") {
+          sendJson(response, 200, originalRouteList);
+          return;
+        }
+        if (systemRead === "/version" || systemRead === "/api/") {
           sendJson(response, 200, {version: originalSystemVersion(runtime.build.commitSha)});
           return;
         }
@@ -5133,6 +5147,7 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
       }
 
       if(await handleOriginalAssetHttp({request,pathname,services,
+        emptyAssignmentsAsObject: runtime.config.originalUiVersion === '19.2',
         readBody:()=>readJsonBody<unknown>(request,runtime.config.maxJsonBodyBytes,true),readBuffer:limit=>readRequestBuffer(request,limit),
         propagateError:error=>error instanceof ClientRequestAbortedError||error instanceof RequestBodyTooLargeError,
         reportError:receipt=>{if(receipt.errorCode==='internal_error')metrics.errorCounts.internal+=1;else metrics.errorCounts.firstSlice+=1;
@@ -5227,6 +5242,7 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
       })) return;
 
       if (await handleOriginalSessionHttp({request, pathname, services, proof: runtime.originalSessionProof,
+        includeAdminLoginMode: runtime.config.originalUiVersion === '19.2',
         timeZone: runtime.config.participantAccessTimeZone, createErrorId: options.originalSessionErrorId,
         propagateError: error => error instanceof ClientRequestAbortedError || error instanceof RequestBodyTooLargeError,
         reportError: receipt => {

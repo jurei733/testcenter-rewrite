@@ -1,6 +1,7 @@
 import {NATIVE_RUN_TEST_ID,NATIVE_RENDER_NOTIFY,NATIVE_ERROR_RECEIVER} from './native-tokens';
 import {Injectable,inject} from '@angular/core';
-import {Observable,BehaviorSubject,firstValueFrom,type Subscriber,type Subscription} from 'rxjs';
+import {Observable,BehaviorSubject,Subject,firstValueFrom,map,of,switchMap,type Subscriber,type Subscription} from 'rxjs';
+import {originalUiVersion} from './original-participant-bookmark';
 import {NativeUnitJournal,type NativeUnitDelivery} from './native-unit-journal';
 import {NativeTestJournal,parseNativeTestStateBase,type NativeTestStateBase,type NativeTestDelivery} from './native-test-journal';
 import {HttpResponse,HttpHeaders,HttpEventType,HttpErrorResponse} from '@angular/common/http';
@@ -41,6 +42,14 @@ export class NativeHttpClient {
  private testJournal?:NativeTestJournal;
  private testStateBase?:NativeTestStateBase;
  private connectionPage?:string;
+ private connectionRecovery?:{page:string;ready:Subject<void>};
+ afterConnectionRecovery<T extends string>(status:Observable<T>):Observable<T>{
+  return status.pipe(switchMap(value=>{
+   if(value==='ws-offline'&&this.connectionPage&&this.testJournal&&originalUiVersion()==='19.2')
+    this.connectionRecovery??={page:this.connectionPage,ready:new Subject<void>()};
+   return this.connectionRecovery?this.connectionRecovery.ready.pipe(map(()=>value)):of(value);
+  }));
+ }
  private shouldNotifyConnectionLoss?:()=>boolean;
  private testJournalPreparation?:Promise<boolean>;
  private testJournalReferences=1;
@@ -51,6 +60,7 @@ export class NativeHttpClient {
   this.unitJournal?.close();this.unitJournal=undefined;
   if(!this.releasedTestJournal){this.releasedTestJournal=true;this.releaseTestJournal();}
   if(this.ownerScope.aborted){this.testJournal?.close();this.testJournal=undefined;}
+  this.connectionRecovery?.ready.complete();this.connectionRecovery=undefined;
   this.unitRecoveryPending.complete();this.unitStorageUnsecured.complete();this.credential=undefined;this.connectionPage=undefined;this.shouldNotifyConnectionLoss=undefined;this.lifetime.abort();
   for(const request of this.unitRequests.values())request.unsubscribe();this.unitRequests.clear();
   for(const waiters of this.unitWaiters.values())for(const subscriber of waiters)subscriber.complete();this.unitWaiters.clear();
@@ -129,7 +139,11 @@ export class NativeHttpClient {
      const result=JSON.parse(headers.get('x-native-state-result')??'null');
      if(!result||result.version!==1||!Number.isSafeInteger(result.revision)||result.revision<0||!Number.isSafeInteger(result.controlEpoch)||result.controlEpoch<0||result.controlEpoch>result.revision||typeof result.superseded!=='boolean')throw Error('Native Test-state acknowledgement unavailable.');
      if(result.currentSuperseded!==undefined&&typeof result.currentSuperseded!=='boolean')throw Error('Native Test-state acknowledgement unavailable.');
-     superseded=result.currentSuperseded??result.superseded;
+     // A segment used only for a connection change does not supersede
+     // other captures in this packet. Preserve every stale-write warning.
+     const connectionPacket=entry.base?.segments&&originalUiVersion()==='19.2'&&
+      JSON.parse(entry.payload).some((value:{key?:unknown})=>value?.key==='CONNECTION');
+     superseded=connectionPacket?result.superseded:result.currentSuperseded??result.superseded;
     }
     journal.acknowledge(entry);
     // A standalone periodic checkpoint may cross a monitor lock. The server
@@ -213,6 +227,7 @@ export class NativeHttpClient {
    // All retries send the same captured bytes and timestamp, never later edits.
    const unitRead=method==='GET'?options.nativeUnitRead:undefined;
    const connectionPage=options.nativeConnectionPage===true&&method==='GET'&&url.pathname===`/test/${this.runTestId}`;
+   const recovery=method==='GET'&&url.pathname===`/test/${this.runTestId}/commands`?this.connectionRecovery:undefined;
    const readSnapshot=unitRead?this.unitJournal?.snapshot(unitRead.alias)??[]:[];
    const payload=options.nativePayload??(body===undefined?undefined:JSON.stringify(body));
    const testWrite=method==='PATCH'&&url.pathname===`/test/${this.runTestId}/state`||method==='PUT'&&url.pathname===`/test/${this.runTestId}/log`;
@@ -235,7 +250,7 @@ export class NativeHttpClient {
       const requestConnectionPage=connectionPage&&attempt===0;
       const response=await fetch(url,{method,cache:'no-store',credentials:'omit',redirect:'error',signal:operation,headers:{AuthToken:token,...(payload===undefined?{}:{'Content-Type':'application/json'}),...(deliveryId?{'X-Native-Delivery-Id':deliveryId}:{}),
        ...(unitRead?{'X-Native-Unit-Protocol':'1'}:{}),...(options.nativeStateProtocol||commandBase?{'X-Native-State-Protocol':'1'}:{}),...(stateBaseHeader?{'X-Native-State-Base':stateBaseHeader}:{}),
-       ...(requestConnectionPage?{'X-Native-Connection-Page':'1'}:{})},...(payload===undefined?{}:{body:payload})});
+       ...(requestConnectionPage?{'X-Native-Connection-Page':'1'}:recovery?{'X-Native-Connection-Page':recovery.page}:{})},...(payload===undefined?{}:{body:payload})});
       let text:string;
       if(response.ok&&response.body&&options.observe==='events'&&options.reportProgress){
        const reader=response.body.getReader(),decoder=new TextDecoder(),chunks:string[]=[];
@@ -267,6 +282,17 @@ export class NativeHttpClient {
       if(requestConnectionPage){
        const receipt=response.headers.get('x-native-connection-page');
        this.connectionPage=receipt&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(receipt)?receipt:undefined;
+       if(this.connectionPage&&originalUiVersion()==='19.2'&&(value as {laststate?:{CONNECTION?:unknown}}|null)?.laststate?.CONNECTION==='LOST')
+        this.connectionRecovery={page:this.connectionPage,ready:new Subject<void>()};
+      }
+      if(recovery&&recovery===this.connectionRecovery&&recovery.page===this.connectionPage){
+       const revision=response.headers.get('x-native-connection-revision');
+       if(!revision||!/^[0-9]+$/.test(revision)||!this.testJournal)throw new NativeStateSupersededError();
+       this.testJournal.useConnectionRevision(Number(revision));
+       // Only connection logging waits for the server's first successful
+       // poll. No pending state delivery is rewritten or acknowledged here.
+       this.connectionRecovery=undefined;
+       recovery.ready.next();recovery.ready.complete();
       }
       options.nativeAccepted?.(response.headers);
       const result=new HttpResponse({body:value,status:response.status,headers:new HttpHeaders(headers),url:url.href});

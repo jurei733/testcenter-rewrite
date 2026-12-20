@@ -121,6 +121,7 @@ export class NativeParticipantEntryComponent {
  passwordKeyUp(event:KeyboardEvent){this.clearLoginWarning();if(typeof event.getModifierState==='function'&&event.getModifierState('CapsLock')){this.loginProblem.set('Feststelltaste ist aktiviert!');this.loginProblemLevel.set('warning');}}
  constructor(){
   this.assets.activate(this.view.signal);
+  if(this.missingRoute===null)void this.session.prepareParticipantLogin();
   inject(NativeThemeContext).activate(this.view.signal);
   inject(NativeBackgroundService);
   inject(InterfaceModeService).select('original');
@@ -244,7 +245,7 @@ export class NativeParticipantEntryComponent {
   }catch(error){
    if(this.view.signal.aborted||(error instanceof Error&&error.name==='AbortError'))return;
    this.session.problem.set('');
-   if(error instanceof NativeMonitorHttpError)await this.loginFailure.show(error,this.view.signal);
+   if(error instanceof NativeMonitorHttpError)await this.loginFailure.show(error,this.view.signal,undefined,{direct:true});
    else this.problem.set('Problem bei der Anmeldung.');
   }
  }
@@ -270,6 +271,12 @@ export class NativeParticipantEntryComponent {
   }
   await this.startSingleTest(access);
   await this.startSingleCheck(access);
+  // A new starter document refreshes on construction. Recheck the same
+  // participant when the chooser opens in the existing login document.
+  if(this.session.uiVersion&&!this.explicitLogin&&!access.flags.includes('codeRequired')&&
+    this.singleActor!==access.token&&!this.view.signal.aborted&&this.session.access()===access){
+   await this.refreshStarter();
+  }
   if(this.explicitLogin&&!this.view.signal.aborted&&this.session.access()===access){
    await this.router.navigate(['/native-start'],starterNavigation);
   }

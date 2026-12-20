@@ -292,10 +292,37 @@ for(const kind of kinds)test(kind+': native Test read has a durable private cons
     for(const[token,status]of [[undefined,401],['invalid-owned-token',401],[tokens.foreign,403],[tokens.reader,200]]){const r=await fetch(base+path,{headers:token?{authorization:'Bearer '+token}:{},signal:AbortSignal.timeout(15000)});assert.equal(r.status,status);if(status===200){assert.equal(r.headers.get('cache-control'),'private, no-store');assert.equal(await r.text(),await read());}}
     await verifyOriginalWorkspaceReportHttp(http,{base,proof:reportsProof,tokens});
     const native='/workspace/'+nativeWorkspaceNumber+'/responses/detailed';
+    await http.test('booklet data reflects only the current person’s explicit assignment and its own stored flags', async () => {
+     const get = async (name, token, status) => {
+      const r = await fetch(base + '/booklet/' + encodeURIComponent(name) + '/data',
+       {headers:token ? {AuthToken:token} : {}, signal:AbortSignal.timeout(15000)});
+      assert.equal(r.status, status);
+      assert.equal(r.headers.get('cache-control'), 'private, no-store');
+      if (r.ok) return r.json();
+      assert.equal((await r.text()).includes(person.token), false);
+     };
+     const view = await services.originalSession.read({token:person.token});
+     for (const id of ['OWNED.ADM.A','OWNED.ADM.B']) {
+      const claim = view.claims.test.find(entry => entry.id === id);
+      assert.ok(claim);
+      const data = await get(id, person.token, 200);
+      assert.deepEqual(data, {locked:claim.flags.locked, running:claim.flags.running, label:claim.label});
+     }
+     await get('OWNED.ADM.A', undefined, 401);
+     await get('OWNED.ADM.A', tokens.reader, 403);
+     await get('OWNED.ADM.UNASSIGNED', person.token, 403);
+    });
     const nativeRequest=async(token,method='GET',value,segment=nativeWorkspaceNumber,suffix='responses/detailed')=>{
      const r=await fetch(base+'/workspace/'+encodeURIComponent(segment)+'/'+suffix,{method,headers:{...(token===undefined?{}:{AuthToken:token}),...(value===undefined?{}:{'content-type':'application/json'})},...(value===undefined?{}:{body:JSON.stringify(value)}),signal:AbortSignal.timeout(15000)});return {response:r,text:await r.text()};
     };
     for(const[token,status]of [[undefined,401],['',401],['invalid-owned-token',403],[person.token,403],[tokens.root,404],[tokens.foreign,404],[tokens['tenant-only'],404],[tokens['needs-change'],403],[tokens.revoked,404],[tokens.expired,403],[tokens['signed-out'],403],[tokens.disabled,403],[tokens.reader,200],[tokens.writer,200]]){
+     const summary=await fetch(base+'/workspace/'+nativeWorkspaceNumber,{
+      headers:token===undefined?{}:{AuthToken:token},signal:AbortSignal.timeout(15000)});
+     assert.equal(summary.status,status,'native workspace information '+status);
+     assert.equal(summary.headers.get('cache-control'),'private, no-store');
+     if(status===200)assert.deepEqual(await summary.json(),{
+      id:Number(nativeWorkspaceNumber),name:workspace.displayName,role:token===tokens.reader?'RO':'RW'});
+     else assert.equal((await summary.text()).includes(workspace.displayName),false);
      const {response:r,text}=await nativeRequest(token);assert.equal(r.status,status,'native capability boundary '+status);assert.equal(r.headers.get('cache-control'),'private, no-store');if(status===200)assert.equal(text,await read());else{assert.ok(r.headers.get('error-id'));assert.equal(r.headers.get('test-mode'),'NO');}
     }
     const bearerOnly=await fetch(base+native,{headers:{authorization:'Bearer '+tokens.reader},signal:AbortSignal.timeout(15000)});assert.equal(bearerOnly.status,401);

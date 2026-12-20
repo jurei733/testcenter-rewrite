@@ -14,26 +14,31 @@ export type OriginalCommandPort={
  requireMonitor(input:{token:string}):Promise<void>;
  requireOwner(input:{token:string;testNumber:string}):Promise<void>;
  send(input:{token:string;body:unknown}):Promise<void>;
- poll(input:{token:string;testNumber:string;body:unknown}):Promise<string>;
+ poll(input:{token:string;testNumber:string;body:unknown;nativeConnectionPage?:unknown;
+  acceptConnectionRevision?:(revision:number)=>void}):Promise<string>;
  pending(input:{token:string;testNumber:string}):Promise<string>;
  connectionLost(input:{token:string;testNumber:string;stillDisconnected:()=>boolean}):Promise<void>;
  pageConnectionLost(input:{token:string;testNumber:string;pageId:unknown}):Promise<void>;
  acknowledge(input:{token:string;testNumber:string;commandNumber:string;nativeStateProtocol?:unknown}):Promise<AcknowledgementReason|{reason:AcknowledgementReason;nativeStateBase:OriginalNativeStateWriteBase}>;
 };
 export function createOriginalCommandPort(input:{auth:OriginalAuthenticationPort;repository:FirstSliceRepository;now:()=>string;id:()=>string;
+ useServerConnectionTime?:boolean;
  resolveTimerDestination?:(person:ParticipantSession,run:TestRun,unitAlias:string)=>Promise<OriginalTimerDestination|undefined>
 }):OriginalCommandPort{
  const monitor=async(token:string):Promise<OriginalCommandActor>=>{const state=await input.auth.read({token});if(state.kind!=='person'||state.participantSession.originalOperationalMode!=='monitor-group'||state.participantSession.originalLoginKey===undefined)throw new FirstSliceError(403,'original_monitor_forbidden','A current native group monitor is required.');const person=state.participantSession;return{tenantId:person.tenantId,workspaceId:person.workspaceId,participantSessionId:person.participantSessionId,originalLoginKey:person.originalLoginKey!,groupKey:person.groupKey};};
- const lossEffect=(run:TestRun):ParticipantRunMutationEffect|null=>{
+ const connectionEffect=(run:TestRun,mode:'LOST'|'POLLING'):ParticipantRunMutationEffect|null=>{
   const state=run.originalTestState;
   if(!state||typeof state!=='object'||Array.isArray(state))throw new FirstSliceError(409,'original_test_state_unknown','The historical saved Test state is unavailable.');
-  if(state.CONNECTION==='LOST'||state.CONNECTION===true)return null;
+  const lost=state.CONNECTION==='LOST'||state.CONNECTION===true;
+  if(lost===(mode==='LOST'))return null;
   const recordedAt=input.now();
-  // Source's zero-clock notification logs/modifies metadata without replacing
-  // the independently clocked CONNECTION state.
-  return{testRun:{...run,updatedAt:recordedAt},originalResultModifiedAt:recordedAt,testLogs:[{
+  // IQB 19.0 applies a zero-clock state patch. 19.2 uses server time
+  // for the state change and still records zero in the exported log.
+  const persist=input.useServerConnectionTime&&participantExecutionModeDefinitions[run.executionMode??defaultParticipantExecutionMode].saveResponses;
+  return{testRun:{...run,updatedAt:recordedAt},originalResultModifiedAt:recordedAt,
+   ...(persist?{originalTestState:{...state,CONNECTION:mode},originalNativeStateKeys:['CONNECTION']}:{}),testLogs:[{
    participantTestLogId:originalTestLogIdPrefix+input.id(),tenantId:run.tenantId,workspaceId:run.workspaceId,participantSessionId:run.participantSessionId,testRunId:run.testRunId,
-   unitKey:null,originalUnitId:null,logKey:'"CONNECTION"',logContent:'LOST',timestamp:0,recordedAt
+   unitKey:null,originalUnitId:null,logKey:'"CONNECTION"',logContent:mode,timestamp:0,recordedAt
   }],activityEvents:[]};
  };
  return{
@@ -50,7 +55,8 @@ export function createOriginalCommandPort(input:{auth:OriginalAuthenticationPort
   },
   async connectionLost({token,testNumber,stillDisconnected}){
    const {run}=await resolveOriginalOwnedTest(input,token,testNumber);
-   await input.repository.mutateParticipantRun(run,({testRun})=>stillDisconnected()?lossEffect(testRun):null);
+   await input.repository.mutateParticipantRun({...run,requiredAccessTokenHash:hashOriginalSessionToken(token)},
+    ({testRun})=>stillDisconnected()?connectionEffect(testRun,'LOST'):null);
   },
   async pageConnectionLost({token,testNumber,pageId}){
    const {person,run,testNumber:number}=await resolveOriginalOwnedTest(input,token,testNumber);
@@ -63,7 +69,7 @@ export function createOriginalCommandPort(input:{auth:OriginalAuthenticationPort
    const result=await input.repository.mutateParticipantRun({...run,requiredAccessTokenHash:hashOriginalSessionToken(token)},({testRun})=>{
     assertOriginalTestUnlocked(testRun,number);
     if(testRun.originalResultState?.nativeConnectionPageHash!==pageHash)return null;
-    const effect=lossEffect(testRun)??{testRun,testLogs:[],activityEvents:[]};
+    const effect=connectionEffect(testRun,'LOST')??{testRun,testLogs:[],activityEvents:[]};
     return {...effect,originalNativeConnectionPageHash:null};
    });
    if(!result)throw new FirstSliceError(403,'original_test_forbidden','The participant Test access is no longer current.');
@@ -72,11 +78,31 @@ export function createOriginalCommandPort(input:{auth:OriginalAuthenticationPort
    const {scope}=await resolveOriginalOwnedTestScope(input,token,testNumber);
    return formatOriginalCommandsJson(await input.repository.listOriginalCommands(scope,null));
   },
-  async poll({token,testNumber,body}){
+  async poll({token,testNumber,body,nativeConnectionPage,acceptConnectionRevision}){
    const {scope}=await resolveOriginalOwnedTestScope(input,token,testNumber),last=readOriginalLastCommandId(body);
    const commands=await input.repository.listOriginalCommands(scope,last),wire=formatOriginalCommandsJson(commands);
    // Source reads/converts commands first: an unreadable command date or bad
    // body must fail before writing the conditional zero-clock POLLING event.
+   if(input.useServerConnectionTime){
+    if(nativeConnectionPage!==undefined&&(typeof nativeConnectionPage!=='string'||!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(nativeConnectionPage)))
+     throw new FirstSliceError(400,'original_connection_page_invalid','Invalid native participant page receipt.');
+    const pageHash=nativeConnectionPage===undefined?undefined:hashOriginalNativeConnectionPage(token,nativeConnectionPage);
+    const result=await input.repository.mutateParticipantRun({...scope,requiredAccessTokenHash:hashOriginalSessionToken(token)},
+     ({testRun})=>{
+      if(pageHash&&testRun.originalResultState?.nativeConnectionPageHash!==pageHash)
+       throw new FirstSliceError(403,'original_test_forbidden','The participant page is no longer current.');
+      return connectionEffect(testRun,'POLLING');
+     });
+    if(!result)throw new FirstSliceError(403,'original_test_forbidden','The participant Test access is no longer current.');
+    // Polling conveys no authority for unrelated fields or controller commands.
+    const revision=result.testRun.originalResultState?.nativeWriteGuard?.fields.CONNECTION;
+    // Broadcaster cleanup can close a retained socket without a LOST transition.
+    // The verified page still needs the existing CONNECTION revision to resume.
+    const connection=result.testRun.originalTestState?.CONNECTION;
+    if(pageHash&&revision!==undefined&&(connection==='POLLING'||connection==='WEBSOCKET'))
+     acceptConnectionRevision?.(revision);
+    return wire;
+   }
    if(await input.repository.touchOriginalCommandPolling(scope,input.now()))await input.repository.appendOriginalTestLogs(scope,[{
     participantTestLogId:originalTestLogIdPrefix+input.id(),tenantId:scope.tenantId,workspaceId:scope.workspaceId,participantSessionId:scope.participantSessionId,testRunId:scope.testRunId,
     unitKey:null,originalUnitId:null,logKey:'"CONNECTION"',logContent:'POLLING',timestamp:0,recordedAt:input.now()

@@ -11,8 +11,11 @@ import {
 import type { ApplicationSettings } from "@testcenter-rewrite-app/domain";
 
 export function originalSystemReadPath(pathname: string) {
+  // The unprefixed root serves the browser application.
+  if (pathname === "/api/") return "/api/";
   const path = pathname.startsWith("/api/") ? pathname.slice(4) : pathname;
-  return path === "/system/config" || path === "/system/status" || path === "/version" ? path : undefined;
+  return path === "/system/config" || path === "/system/status" || path === "/version" || path === "/list/routes"
+    ? path : undefined;
 }
 
 export function originalSystemVersion(commitSha: string | null): string {

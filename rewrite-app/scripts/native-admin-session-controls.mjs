@@ -172,10 +172,10 @@ test(`real ${process.env.FIRST_SLICE_STORE==='postgres'?'PostgreSQL':'SQLite'} n
  let pool,storage,server,created=false,base;
  const env={FIRST_SLICE_STORE:postgres?'postgres':'sqlite',FIRST_SLICE_SQLITE_FILE:file,FIRST_SLICE_BOOTSTRAP_DEMO:'false',FIRST_SLICE_OPERATOR_AUTH_REQUIRED:'true',
   FIRST_SLICE_PROOF_OF_WORK_SCOPES:'admin,participant,second_code',FIRST_SLICE_PROOF_OF_WORK_SECRET:secret,FIRST_SLICE_PROOF_OF_WORK_PREVIOUS_SECRET:'',FIRST_SLICE_PROOF_OF_WORK_MAX_NUMBER:'12',FIRST_SLICE_PROOF_OF_WORK_TTL_MS:'60000',...(url?{FIRST_SLICE_POSTGRES_URL:url.toString()}:{})};
- const previous=new Map(Object.keys(env).map(key=>[key,process.env[key]]));
- const start=async scopes=>{
+ const previous=new Map([...Object.keys(env),'FIRST_SLICE_ORIGINAL_UI_VERSION'].map(key=>[key,process.env[key]]));
+ const start=async (scopes,version='')=>{
   if(server){server.closeAllConnections();await new Promise(done=>server.close(done));}
-  try{Object.assign(process.env,env,{FIRST_SLICE_PROOF_OF_WORK_SCOPES:scopes});server=await createProductionApiServer();}
+  try{Object.assign(process.env,env,{FIRST_SLICE_PROOF_OF_WORK_SCOPES:scopes,FIRST_SLICE_ORIGINAL_UI_VERSION:version});server=await createProductionApiServer();}
   finally{for(const[key,value]of previous)if(value===undefined)delete process.env[key];else process.env[key]=value;}
   await new Promise(done=>server.listen(0,'127.0.0.1',done));base='http://127.0.0.1:'+server.address().port;
  };
@@ -213,6 +213,25 @@ test(`real ${process.env.FIRST_SLICE_STORE==='postgres'?'PostgreSQL':'SQLite'} n
    await storage.repository.mutateOriginalAdminSession({token:r.value.token},()=>({counter:'9007199254740992'}));
    const root=await storage.repository.getAdminUserByUsername('super');await storedUser(storage.repository,root,'OwnedHighWire');
    const high=await request('PUT','/session/admin',{name:'OwnedHighWire',password});assert.equal(high.status,200);assert.match(high.text,/"id":9007199254740993,/);
+  });
+  assert.deepEqual((await request('GET','/asset-assignments')).value,[]);
+  for(const version of ['19.0','19.2'])await t.test(version+' preserves the Admin and empty asset response shapes',async()=>{
+   await start('participant,second_code',version);
+   const login=await request('PUT','/session/admin',{name:'OwnedHighWire',password});
+   assert.equal(login.status,200);
+   assert.match(login.text,/"id":9007199254740993,/);
+   const read=await request('GET','/session',undefined,login.value.token);
+   assert.equal(read.status,200);
+   assert.equal(read.text,login.text);
+   const assets=await request('GET','/asset-assignments');
+   const own=await request('GET','/asset-assignments',undefined,login.value.token);
+   assert.equal(assets.status,200);
+   assert.equal(own.status,200);
+   assert.equal(own.text,assets.text);
+   assert.deepEqual([login.value.loginMode,assets.value],version==='19.2'?[null,{}]:[undefined,[]]);
+   assert.equal(Object.hasOwn(login.value,'loginMode'),version==='19.2');
+   assert.equal((await request('DELETE','/session',undefined,login.value.token)).status,205);
+   assert.equal((await request('GET','/session',undefined,login.value.token)).status,403);
   });
  }finally{
   if(server){server.closeAllConnections();await new Promise(done=>server.close(done));}await storage?.shutdown();if(created)await pool.query(`DROP SCHEMA "${schema}" CASCADE`);await pool?.end();await rm(directory,{recursive:true,force:true});

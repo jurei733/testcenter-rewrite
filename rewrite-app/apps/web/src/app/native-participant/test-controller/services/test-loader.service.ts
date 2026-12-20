@@ -244,6 +244,7 @@ export class TestLoaderService extends BookletParserService<Unit, Testlet, Bookl
           this.incrementTotalProgress({ progress: 100 }, `unit-${sequenceId}`);
 
           this.tcs.units[sequenceId].state = unitData.state;
+          this.tcs.units[sequenceId].nativeAttachmentPending = unitData.nativeAttachmentPending === true;
           this.tcs.units[sequenceId].responseType = unitData.unitResponseType;
           this.tcs.units[sequenceId].dataParts = unitData.dataParts;
           this.tcs.units[sequenceId].unitDefinitionType = unitData.definitionType;

@@ -3,6 +3,10 @@
   vertical-align: middle;
 }
 
+:host(.split-identity) td:not(.selected) {
+  padding-inline-start: 1em;
+}
+
 td {
   padding-bottom: 0.2em;
   padding-top: 0.2em;
@@ -215,8 +219,10 @@ h2 {
   font-weight: bold
 }
 
-.unit-badge {
-  margin-left: 0.2em;
+:host(:not(.split-identity)) .unit-badge,
+.block .unit-badge,
+.current-unit .unit-badge {
+  margin-inline-start: 0.2em;
 }
 
 .unit-badge.danger {

@@ -1,5 +1,6 @@
-import type {WorkspaceCatalogFile, WorkspaceFileCatalog} from '@testcenter-rewrite-app/domain';
+import type {WorkspaceCatalogFile, WorkspaceFileCatalog, WorkspaceFileValidationReport} from '@testcenter-rewrite-app/domain';
 import {FirstSliceError} from './first-slice-error.js';
+import {appendWorkspaceFileReport} from './original-workspace-file-report.js';
 
 type FileType = Exclude<WorkspaceCatalogFile['fileType'], 'Package'>;
 type Dependency = {object_name: string; relationship_type: WorkspaceCatalogFile['dependencies'][number]['relationship']};
@@ -9,7 +10,7 @@ type FileDigest = {
   modificationTime: number;
   type: FileType;
   id: string;
-  report: {error: string[]; warning: string[]; info: string[]};
+  report: WorkspaceFileValidationReport | [];
   dependencies: Dependency[];
   info: {label: string; description: string; testtakers?: number; veronaModuleType?: string; veronaVersion?: string; version?: string};
 };
@@ -57,13 +58,21 @@ export function projectOriginalWorkspaceFileDigests(catalog: WorkspaceFileCatalo
   }).sort((a, b) => Buffer.compare(a.bytes, b.bytes));
   for (const {file, name} of ordered) {
     const metadata = file.metadata;
-    const report: FileDigest['report'] = {error: [], warning: [], info: []};
+    const report: WorkspaceFileValidationReport = {};
+    // IQB aggregates the batch warning before the overwrite warning. It only
+    // filters visible unused notices on read, keeping any aggregate and key.
+    let overwritten: string | undefined;
     for (const entry of file.validationDiagnostics ?? []) {
-      if (entry.severity === 'warning' && entry.message.includes('is never used')) continue;
-      report[entry.severity].push(entry.message);
+      if (entry.code === 'workspace_file_overwritten') overwritten = entry.message;
+      else (report[entry.severity] ??= []).push(entry.message);
     }
+    if (file.originalUnusedWarning) appendWorkspaceFileReport(report, 'warning', file.fileType + ' is never used');
+    if (overwritten) appendWorkspaceFileReport(report, 'warning', overwritten);
+    if (report.warning) report.warning = report.warning.filter(message => !message.includes('is never used'));
+    // Keep the existing empty warning list for historical rows without a batch record.
+    else if (file.originalUnusedWarning === undefined && ['Resource','Unit','Booklet'].includes(file.fileType)) report.warning = [];
     for (const reference of file.unresolvedReferences) {
-      report.error.push('Fehlende oder mehrdeutige Abhängigkeit: ' + reference.reference);
+      (report.error ??= []).push('Fehlende oder mehrdeutige Abhängigkeit: ' + reference.reference);
     }
     const timestamp = Date.parse(file.uploadedAt);
     (grouped[file.fileType] ??= []).push({
@@ -72,7 +81,7 @@ export function projectOriginalWorkspaceFileDigests(catalog: WorkspaceFileCatalo
       modificationTime: Number.isFinite(timestamp) ? Math.floor(timestamp / 1000) : 0,
       type: file.fileType,
       id: metadata.identifier,
-      report,
+      report: Object.keys(report).length ? report : [],
       dependencies: names === undefined ? [] : dependenciesOf(file),
       info: {
         label: metadata.label,

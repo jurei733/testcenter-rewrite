@@ -90,3 +90,13 @@
   box-sizing: border-box;
   max-width: 100%;
 }
+
+// Keep the native search control on desktop and the larger touch target on small screens.
+@media (min-width: 721px) and (pointer: fine) {
+  :host(.participant-chooser) .starter-search {
+    all: revert;
+    align-self: flex-start;
+    box-sizing: border-box;
+    max-width: 100%;
+  }
+}

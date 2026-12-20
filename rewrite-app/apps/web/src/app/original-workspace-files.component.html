@@ -142,7 +142,7 @@
         }
       }
     </mat-accordion>
-    @if (workspaceNumber && controller.overview && (controller.files.length || controller.fileTypeFilter)) {
+    @if (controller.fileTypeFilterEnabled && workspaceNumber && controller.overview && (controller.files.length || controller.fileTypeFilter)) {
       <div class="file-type-filter" [class.active]="controller.fileTypeFilter">
         <label for="workspace-file-type">Dateityp</label>
         <select #typeFilter id="workspace-file-type" [disabled]="controller.busy"

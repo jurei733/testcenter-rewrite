@@ -22,6 +22,18 @@ test('only the pinned browser script representation uses the own opaque document
   assert.ok(!code.includes('t=a.contentWindow.document'));
   assert.ok(!code.includes('allow-same-origin'));assert.deepEqual(source,before);
 });
+test('the 5.4.940 linker differs only by its pinned cache name and retains strict script delivery',()=>{
+  const cacheId=runtime=>runtime.gwtCache.sourcePath.split('/').pop().split('.')[0];
+  const next=Buffer.from(source.toString().replaceAll(cacheId(manifest.runtime),cacheId(manifest.runtime940)));
+  assert.equal(createHash('sha256').update(next).digest('hex'),manifest.runtime940.bootstrap.sha256);
+  const served=originalResourceDelivery(path,next,'script');
+  assert.equal(served.adapter,'geogebra-gwt-opaque-v1');
+  assert.equal(served.varyByDestination,true);
+  assert.ok(!Buffer.from(served.bytes).toString().includes('t=a.contentWindow.document'));
+  assert.deepEqual(originalResourceDelivery(path,next,'empty'),{bytes:next,varyByDestination:true});
+  const cache='Resource/GeoGebra/'+manifest.runtime940.gwtCache.sourcePath;
+  assert.deepEqual(originalResourceDelivery(cache,next,'script'),{bytes:next});
+});
 for(const destination of [undefined,'empty','document',['script']])test('ordinary '+String(destination)+' delivery preserves the exact upstream bytes and varies the representation',()=>{
   const result=originalResourceDelivery(path,source,destination);
   assert.deepEqual(result.bytes,source);assert.equal(result.adapter,undefined);assert.equal(result.varyByDestination,true);

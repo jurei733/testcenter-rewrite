@@ -471,8 +471,26 @@ function nativeStarterMethod(component, name) {
   const {outputText} = ts.transpileModule(`class Host { ${method.getText(ast)} }; return Host.prototype.${name};`, {
     compilerOptions: {target:ts.ScriptTarget.ES2022, module:ts.ModuleKind.None}
   });
-  return new Function('document','afterNextRender','KeyboardEvent',outputText);
+  return new Function('document','afterNextRender','KeyboardEvent','isEmptyStarter',outputText);
 }
+
+test('only an active IQB chooser refreshes its claims after a same-page login',async()=>{
+  const after = nativeStarterMethod('native-participant-entry','navigateAfterLogin')(undefined,undefined,undefined,()=>false);
+  for(const kind of ['19.0','19.2','auto','code','retired','replaced','explicit','default']){
+    const grant = {token:'entry',claims:{test:[{},{}]},flags:kind==='code'?['codeRequired']:[]};
+    const view=new AbortController(),calls=[];
+    const host={
+      view,explicitLogin:kind==='explicit',activeRoute:{snapshot:{queryParamMap:{get:()=>null}}},
+      session:{uiVersion:kind==='default'?undefined:kind==='19.2'?'19.2':'19.0',access:()=>kind==='replaced'?{}:grant},
+      startSingleTest:async()=>{if(kind==='auto')host.singleActor=grant.token;},
+      startSingleCheck:async()=>{if(kind==='retired')view.abort();},
+      refreshStarter:async()=>{calls.push('refresh');},
+      router:{navigate:async()=>{calls.push('route');}}
+    };
+    await after.call(host,grant);
+    assert.deepEqual(calls,kind==='explicit'?['route']:kind.startsWith('19.')?['refresh']:[],kind);
+  }
+});
 
 test('native run keyboard return passes focus only from the active participant navigation', () => {
   class TestKeyboardEvent {
