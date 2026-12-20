@@ -28613,12 +28613,22 @@ export const createFirstSliceServices = (
       }
       members.push(...expanded);
     }
-    // libxml detects BOM-less UTF-16 from "<?", but not from a bare root tag.
-    // Reject these before they can influence dependency or replacement selection.
+    // Keep the original multipart reader's signature checks at this boundary.
+    // Rejected XML must never enter dependency or replacement selection.
     const rejectedXml = new Map<string, string[]>();
     const acceptedMembers = members.filter(({fileName, entryName, bytes}) => {
       if (!/\.xml$/i.test(fileName)) return true;
       const signature = detectSourceTextByteEncoding(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength));
+      if (signature?.encoding === "utf-32le" || signature?.encoding === "utf-32be") {
+        // IQB's libxml accepts BOM-less UTF-32BE only. Never echo uploaded bytes.
+        if (signature.byteOffset === 0 && signature.encoding === "utf-32be") return true;
+        rejectedXml.set(entryName, signature.byteOffset === 0
+          ? ["Error [6003] in line 0: input conversion failed due to input error",
+             "Error [1] in line 1: switching encoding: encoder error"]
+          : ["Error [4] in line 1: Document is empty"]);
+        return false;
+      }
+      // libxml detects BOM-less UTF-16 from "<?", but not from a bare root tag.
       if (signature?.byteOffset !== 0) return true;
       if (signature.encoding === "utf-16le" && bytes[2] !== 0x3f) {
         rejectedXml.set(entryName, ["Error [9] in line 1: Char 0x0 out of allowed range",

@@ -830,6 +830,29 @@ for(const kind of kinds)test(kind+': complete protected file catalog preserves b
         'raw.zip_Extract/raw-be.xml': {error: ['Error [4] in line 1: Document is empty']}
       });
       assert.deepEqual(await api(scoped+'/files'),beforeMalformed);
+      const utf32=(id,be=false,bom=false,declared=false)=>{
+        const declaration=declared?'<?xml version="1.0" encoding="UTF-32'+(be?'BE':'LE')+'"?>':'';
+        const data=(bom?'\uFEFF':'')+declaration+xml('SysCheck',id,'<Config skipnetwork="true"/>','<Label>Check</Label>');
+        const out=Buffer.alloc(4*data.length);
+        for(let i=0;i<data.length;i++)out.writeUInt32LE(data.charCodeAt(i),4*i);
+        return be?out.swap32():out;
+      };
+      const emptyDocument={error:['Error [4] in line 1: Document is empty']};
+      const conversionError={error:['Error [6003] in line 0: input conversion failed due to input error',
+        'Error [1] in line 1: switching encoding: encoder error']};
+      const rejected32=await send([
+        ['little.xml',utf32('CHECK.LITTLE')],
+        ['little-bom.xml',utf32('CHECK.BOM',false,true)],
+        ['wide.zip',workspaceZip([
+          ['big-bom.xml',utf32('CHECK.BIG',true,true)],
+          ['declared.xml',utf32('CHECK.DECLARED',false,false,true)]
+        ])]
+      ],207);
+      assert.deepEqual(rejected32,{
+        'little.xml':conversionError,'little-bom.xml':emptyDocument,
+        'wide.zip_Extract/big-bom.xml':emptyDocument,'wide.zip_Extract/declared.xml':conversionError
+      });
+      assert.deepEqual(await api(scoped+'/files'),beforeMalformed);
       const malformedWithInvalidByte=Buffer.concat([
         Buffer.from('<Unit><Metadata><Id>BROKEN'),Buffer.from([0xff]),Buffer.from('</Id></Unit>')
       ]);
@@ -897,6 +920,18 @@ for(const kind of kinds)test(kind+': complete protected file catalog preserves b
         const checks=(await catalog.json()).SysCheck;
         for(const [name,id,bytes] of [['loose-check.xml','CHECK.LOOSE',loose],['packed-check.xml','CHECK.PACKED',packed]]){
           assert.equal(checks.find(row=>row.name===name)?.id,id);
+          assert.deepEqual(await download('SysCheck',name),bytes);
+        }
+      });
+
+      await t.test('original multipart accepts BOM-less UTF-32BE and rejects conflicting signatures before replacement',async()=>{
+        for(const declared of [false,true]){
+          const name=declared?'declared-big.xml':'bare-big.xml';
+          const bytes=utf32(declared?'CHECK.BIG.DECLARED':'CHECK.BIG.BARE',true,false,declared);
+          await send([[name,bytes]],201);
+          const before=await api(scoped+'/files');
+          assert.deepEqual(await send([[name,utf32('CHECK.CONFLICT',true,true)]],207),{[name]:emptyDocument});
+          assert.deepEqual(await api(scoped+'/files'),before);
           assert.deepEqual(await download('SysCheck',name),bytes);
         }
       });
