@@ -1,3 +1,4 @@
+import {applyWorkspaceDefinitions,workspaceDefinitionChoices,type WorkspaceDefinitionChoice} from './workspace-definition-choice.js';
 import type { OriginalWorkspaceWriteAuthority } from "./original-workspace-write.js";
 import type {ContentRelease, ContentReleaseRuntimeSnapshot, ImportJob, ImportJobDiagnostic,
   SourcePackage, Workspace, WorkspaceActivityEvent, WorkspaceFileAvailability} from '@testcenter-rewrite-app/domain';
@@ -39,14 +40,14 @@ export function createWorkspaceFileRuntime(deps: {
     details: {sourcePackageId}
   });
   const read = async (scope: Scope, requireArchive = false,
-    proposedFiles?: {sources: SourcePackage[]; activityEvents: WorkspaceActivityEvent[]}): Promise<Current> => {
+    proposedFiles?: {sources: SourcePackage[]; activityEvents: WorkspaceActivityEvent[]; definition?: WorkspaceDefinitionChoice}): Promise<Current> => {
     const [sources, activityEvents] = proposedFiles
       ? [proposedFiles.sources, proposedFiles.activityEvents]
       : await Promise.all([
       repository.listSourcePackagesByWorkspace(scope.tenantId, scope.workspaceId),
       repository.listWorkspaceActivityEventsByWorkspace(scope.tenantId, scope.workspaceId)
     ]);
-    const revision = createWorkspaceFilePublicationRevision({sourcePackages: sources, activityEvents});
+    const revision = createWorkspaceFilePublicationRevision({sourcePackages: sources, activityEvents},proposedFiles?.definition);
     const key = JSON.stringify([scope.tenantId, scope.workspaceId]);
     const cached = proposedFiles ? undefined : cache.get(key);
     if (cached?.revision === revision && (!requireArchive || cached.current.compilation?.sourcePackage.sourceDocument)) {
@@ -59,13 +60,18 @@ export function createWorkspaceFileRuntime(deps: {
     const projectedFiles = currentSources.map(deps.project);
     const projectedById = new Map(projectedFiles.map(source => [source.sourcePackageId,source]));
     const catalog = buildWorkspaceFileCatalog(projectedFiles, {requireDependencies:true, literalUnits:literalResourceUnits(activityEvents)});
+    const definitions = workspaceDefinitionChoices(currentSources,activityEvents);
+    if (proposedFiles?.definition) definitions.set(proposedFiles.definition.rootSourcePackageId,proposedFiles.definition);
+    const units = applyWorkspaceDefinitions(catalog,definitions);
     const roots = catalog.items.filter(file => file.fileType === 'Booklet' || file.fileType === 'SysCheck');
     const included = new Map<string, SourcePackage>();
     const diagnostics: ImportJobDiagnostic[] = [];
     let single: Compilation | null = null, accepted = 0;
     for (const root of roots) {
       const ids = new Set([root.sourcePackageId, ...root.dependencies.map(value => value.sourcePackageId)]);
-      if (catalog.items.some(file => ids.has(file.sourcePackageId) && file.unresolvedReferences.length)) {
+      const unit = units.get(root.sourcePackageId);
+      if (unit === null || catalog.items.some(file => ids.has(file.sourcePackageId) &&
+          (unit?.sourcePackageId === file.sourcePackageId ? unit : file).unresolvedReferences.length)) {
         diagnostics.push(ignored(root.sourcePackageId, root.fileName)); continue;
       }
       const members = [...ids].flatMap(id => byId.has(id) ? [byId.get(id)!] : []);

@@ -70,6 +70,7 @@ import {
   prepareApplicationAssetDeletion,
   validateApplicationAssetReferences,
   createWorkspaceSourcePackageReferenceRevision,
+  matchesWorkspaceDependencyRevision,
   isRetainedWorkspaceRemoval,
   hasActiveSourcePackageReplacement,
   transitionParticipantPresence,
@@ -1077,7 +1078,7 @@ const createFileRepository = (
     });
   };
 
-  const applyWorkspacePublication = (state:PersistedFirstSliceState,input:WorkspaceFilePublicationInput,root?:SourcePackage):boolean => {
+  const applyWorkspacePublication = (state:PersistedFirstSliceState,input:WorkspaceFilePublicationInput,root?:SourcePackage,pending:WorkspaceActivityEvent[]=[]):boolean => {
     const source=input.sourcePackage,job=input.importJob,release=input.contentRelease;
     const scoped=(value:{tenantId:string;workspaceId:string})=>value.tenantId===source.tenantId && value.workspaceId===source.workspaceId;
     const superseded=prepareWorkspaceFilePublication(input,{
@@ -1086,7 +1087,7 @@ const createFileRepository = (
         (!release || !state.contentReleases[release.contentReleaseId]) &&
         input.activityEvents.every(event=>!state.workspaceActivityEvents[event.activityEventId]),
       sourcePackages:Object.values(state.sourcePackages).filter(scoped).map(file=>file.sourcePackageId===root?.sourcePackageId?root:file),
-      activityEvents:Object.values(state.workspaceActivityEvents).filter(scoped),
+      activityEvents:Object.values(state.workspaceActivityEvents).filter(scoped).concat(pending),
       contentReleases:Object.values(state.contentReleases).filter(scoped)
     });
     if(!superseded)return false;
@@ -1547,16 +1548,16 @@ const createFileRepository = (
           return true;
         }
 
-        const { updatedSource, dependencySnapshot, expectedDependencyRevision, importJob, contentRelease, activityEvents } = mutation;
+        const { updatedSource, dependencySnapshot, importJob, contentRelease, activityEvents } = mutation;
         if (dependencySnapshot && !expectedDependency && (state.sourcePackages[dependencySnapshot.sourcePackageId] ||
-            createWorkspaceSourcePackageReferenceRevision({
+            !matchesWorkspaceDependencyRevision({
               sourcePackages: Object.values(state.sourcePackages).filter(scoped), activityEvents: events
-            }) !== expectedDependencyRevision) ||
+            },mutation)) ||
             contentRelease && state.contentReleases[contentRelease.contentReleaseId] ||
             activityEvents.some(event => state.workspaceActivityEvents[event.activityEventId])) {
           return false;
         }
-        if (choice?.initialPublication && !applyWorkspacePublication(state,choice.initialPublication,updatedSource)) return false;
+        if (choice?.initialPublication && !applyWorkspacePublication(state,choice.initialPublication,updatedSource,activityEvents)) return false;
         removeReservations();
         dirtySourcePackageIds.add(source.sourcePackageId);
         state.sourcePackages[source.sourcePackageId] = updatedSource;

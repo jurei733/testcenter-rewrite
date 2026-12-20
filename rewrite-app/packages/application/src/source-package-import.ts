@@ -50,6 +50,7 @@ export type SourcePackageImportMutation = {
       originalDependencyChoice?: {
         authority: OriginalWorkspaceWriteAuthority;
         failedImportJobId: string;
+        definitionRevision?: string;
         activeContentReleaseId: string;
         activeContentReleaseActivatedAt: string | null;
         initialPublication?: WorkspaceFilePublicationInput & {contentRelease: ContentRelease};

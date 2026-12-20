@@ -1,3 +1,4 @@
+import {workspaceDefinitionChoices,type WorkspaceDefinitionChoice} from './workspace-definition-choice.js';
 import {createHash} from 'node:crypto';
 import type {ContentRelease,ImportJob,SourcePackage,WorkspaceActivityEvent} from '@testcenter-rewrite-app/domain';
 import {literalResourceUnits,selectCurrentWorkspaceFiles} from './workspace-file-catalog.js';
@@ -5,11 +6,16 @@ import {createContentReleaseActivationRevision} from './content-release-activati
 
 /** Generated archives do not change the live-file revision they represent.
  * Fixed-key scalar rows also hash identically after JSONB/File round trips. */
-export function createWorkspaceFilePublicationRevision(input:{sourcePackages:SourcePackage[];activityEvents:WorkspaceActivityEvent[]}):string {
+export function createWorkspaceFilePublicationRevision(input:{sourcePackages:SourcePackage[];activityEvents:WorkspaceActivityEvent[]},pending?: WorkspaceDefinitionChoice):string {
   const literalUnits=literalResourceUnits(input.activityEvents);
-  const rows=selectCurrentWorkspaceFiles(input.sourcePackages,input.activityEvents)
+  const current=selectCurrentWorkspaceFiles(input.sourcePackages,input.activityEvents);
+  const choices=workspaceDefinitionChoices(current,input.activityEvents);
+  if(pending)choices.set(pending.rootSourcePackageId,pending);
+  const rows=current
     .map(source=>({sourcePackageId:source.sourcePackageId,fileName:source.fileName,mediaType:source.mediaType,
-      sourceDocument:source.sourceDocument,status:source.status,...(literalUnits.has(source.sourcePackageId)?{literalResourceNames:true}:{})}))
+      sourceDocument:source.sourceDocument,status:source.status,
+      ...(choices.has(source.sourcePackageId)?{definitionRevision:choices.get(source.sourcePackageId)?.definitionRevision??null}:{}),
+      ...(literalUnits.has(source.sourcePackageId)?{literalResourceNames:true}:{})}))
     .sort((a,b)=>a.sourcePackageId.localeCompare(b.sourcePackageId));
   return 'sha256:'+createHash('sha256').update(JSON.stringify(rows)).digest('hex');
 }

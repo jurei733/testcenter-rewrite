@@ -23,14 +23,14 @@ export function createOriginalUnitPort(input:{
  auth:OriginalAuthenticationPort;
  now:()=>string;
  id:()=>string;
- file:(scope:{tenantId:string;workspaceId:string},unitName:string,includeReferencedDefinition:boolean)=>Promise<{definition:string;definitionType:string;captureAttachment?:true}>;
+ file:(scope:{tenantId:string;workspaceId:string},unitName:string,includeReferencedDefinition:boolean,mapping:OriginalUnitInput)=>Promise<{definition:string;definitionType:string;captureAttachment?:true}>;
 }):OriginalUnitPort{
  const scope=async(request:Request,alias=request.unitName)=>{const{person,scope:run}=await resolveOriginalOwnedTestScope(input,request.token,request.testNumber);const value:OriginalUnitInput={testRunId:run.testRunId,participantSessionId:run.participantSessionId,tenantId:run.tenantId,workspaceId:run.workspaceId,contentReleaseId:run.contentReleaseId,unitName:alias};assertOriginalUnitInput(value);return{person,value,testNumber:run.testNumber};};
  const log=(value:OriginalUnitInput,unit:OriginalNativeUnit|null,key:string,content:string,timeStamp:number,timestamp:string):ParticipantTestLog=>({participantTestLogId:originalUnitLogIdPrefix+input.id(),tenantId:value.tenantId,workspaceId:value.workspaceId,participantSessionId:value.participantSessionId,testRunId:value.testRunId,unitKey:unit?.unitName??value.unitName,originalUnitId:unit?.originalUnitId??'',logKey:key,logContent:content,timestamp:timeStamp,recordedAt:timestamp,...(timeStamp===0?{originalTimestamp:0 as const}:{})});
  return{
   async read(request){if(request.nativeUnitProtocol!==undefined&&request.nativeUnitProtocol!=='1')throw new FirstSliceError(400,'native_unit_protocol_invalid','Unsupported native Unit read protocol.');const alias=request.alias&&request.alias!=='0'?request.alias:request.unitName,{person,value,testNumber}=await scope(request,alias);originalUnitText(request.unitName,255);
    const includeReferencedDefinition=request.nativeUnitProtocol==='1';
-   let file;try{file=await input.file(person,request.unitName,includeReferencedDefinition);}catch(error){if(error instanceof FirstSliceError&&error.statusCode===404){const id=await input.repository.getOrCreateOriginalWorkspaceNumber(person);throw new FirstSliceError(404,'original_unit_file_unavailable',`No Unit with id \`${request.unitName}\` found on workspace \`${id}\`!`);}throw error;}
+   let file;try{file=await input.file(person,request.unitName,includeReferencedDefinition,value);}catch(error){if(error instanceof FirstSliceError&&error.statusCode===404){const id=await input.repository.getOrCreateOriginalWorkspaceNumber(person);throw new FirstSliceError(404,'original_unit_file_unavailable',`No Unit with id \`${request.unitName}\` found on workspace \`${id}\`!`);}throw error;}
    const unit=await input.repository.getOriginalUnit(value,testNumber);if(unit?.unknownHistory)throw originalUnitHistoryUnavailable();
    const {captureAttachment,...definition}=file;
    const pending=request.nativeUnitProtocol==='1'&&captureAttachment&&!unit;

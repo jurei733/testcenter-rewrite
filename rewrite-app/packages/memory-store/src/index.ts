@@ -54,6 +54,7 @@ import {
   prepareApplicationAssetDeletion,
   validateApplicationAssetReferences,
   createWorkspaceSourcePackageReferenceRevision,
+  matchesWorkspaceDependencyRevision,
   isRetainedWorkspaceRemoval,
   hasActiveSourcePackageReplacement,
   transitionParticipantPresence,
@@ -334,7 +335,7 @@ export const createInMemoryFirstSliceRepository = (): FirstSliceRepository => {
     return{testRun:prepared.testRun,created:prepared.created,originalTestNumber:numbered.record.testNumber};
   }
 
-  const applyWorkspacePublication = (state:InMemoryFirstSliceState,input:WorkspaceFilePublicationInput,root?:SourcePackage):boolean => {
+  const applyWorkspacePublication = (state:InMemoryFirstSliceState,input:WorkspaceFilePublicationInput,root?:SourcePackage,pending:WorkspaceActivityEvent[]=[]):boolean => {
     const source=input.sourcePackage,job=input.importJob,release=input.contentRelease;
     const scoped=(value:{tenantId:string;workspaceId:string})=>value.tenantId===source.tenantId && value.workspaceId===source.workspaceId;
     const superseded=prepareWorkspaceFilePublication(input,{
@@ -343,7 +344,7 @@ export const createInMemoryFirstSliceRepository = (): FirstSliceRepository => {
         (!release || !state.contentReleases.has(release.contentReleaseId)) &&
         input.activityEvents.every(event=>!state.workspaceActivityEvents.has(event.activityEventId)),
       sourcePackages:[...state.sourcePackages.values()].filter(scoped).map(file=>file.sourcePackageId===root?.sourcePackageId?root:file),
-      activityEvents:Array.from(state.workspaceActivityEvents.values()).filter(scoped),
+      activityEvents:Array.from(state.workspaceActivityEvents.values()).filter(scoped).concat(pending),
       contentReleases:Array.from(state.contentReleases.values()).filter(scoped)
     });
     if(!superseded)return false;
@@ -703,16 +704,16 @@ export const createInMemoryFirstSliceRepository = (): FirstSliceRepository => {
         return true;
       }
 
-      const { updatedSource, dependencySnapshot, expectedDependencyRevision, importJob, contentRelease, activityEvents } = mutation;
+      const { updatedSource, dependencySnapshot, importJob, contentRelease, activityEvents } = mutation;
       if (dependencySnapshot && !expectedDependency && (state.sourcePackages.get(dependencySnapshot.sourcePackageId) ||
-          createWorkspaceSourcePackageReferenceRevision({
+          !matchesWorkspaceDependencyRevision({
             sourcePackages: Array.from(state.sourcePackages.values()).filter(scoped), activityEvents: events
-          }) !== expectedDependencyRevision) ||
+          },mutation)) ||
           contentRelease && state.contentReleases.get(contentRelease.contentReleaseId) ||
           activityEvents.some(event => state.workspaceActivityEvents.get(event.activityEventId))) {
         return false;
       }
-      if (choice?.initialPublication && !applyWorkspacePublication(state,choice.initialPublication,updatedSource)) return false;
+      if (choice?.initialPublication && !applyWorkspacePublication(state,choice.initialPublication,updatedSource,activityEvents)) return false;
       removeReservations();
       state.sourcePackages.set(source.sourcePackageId, updatedSource);
       if (dependencySnapshot) {

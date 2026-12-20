@@ -10,8 +10,68 @@ import {Pool} from 'pg';
 import test from 'node:test';
 import {raceWithSmokeDeadline} from './smoke-deadline.mjs';
 import {workspaceZip} from './workspace-zip-fixture.mjs';
-import {createFirstSliceServices,createWorkspaceSourcePackageReferenceRevision} from '@testcenter-rewrite-app/application';
+import {createFirstSliceServices,createWorkspaceSourcePackageReferenceRevision,matchesWorkspaceDependencyRevision} from '@testcenter-rewrite-app/application';
 import {createInMemoryFirstSliceRepository} from '@testcenter-rewrite-app/memory-store';
+import {applyWorkspaceDefinitions,definitionChoice,workspaceDefinitionChoices}
+  from '../packages/application/dist/packages/application/src/workspace-definition-choice.js';
+
+test('physical definitions require one complete, scoped assembly and the exact live sources',()=>{
+  const scope={tenantId:'tenant',workspaceId:'workspace'};
+  const source=(sourcePackageId,fileName)=>({...scope,sourcePackageId,fileName,status:'accepted',
+    mediaType:fileName.endsWith('.xml')?'application/xml':'application/octet-stream',sourceDocument:'unchanged'});
+  const root=source('root','Booklet/book.xml'),unit=source('unit','units/unit.xml'),selected=source('selected','path/a.voud');
+  const current=[root,unit,selected];
+  const {rootSourcePackageId,...edge}=definitionChoice(root,unit,'a.voud',selected);
+  const event={...scope,actorId:'writer',subjectType:'source_package',subjectId:'snapshot',eventType:'source_package_assembled',
+    activityEventId:'assembly',details:{assemblyMode:'workspace_dependencies',rootSourcePackageId,
+      dependencySourcePackageIds:['selected'],sourcePackages:current.map(({sourcePackageId,fileName})=>({sourcePackageId,fileName})),
+      originalDependencyChoice:edge}};
+  const complete={...scope,actorId:'writer',subjectType:'import_job',subjectId:'job',eventType:'import_job_completed',
+    activityEventId:'completed',details:{rootSourcePackageId,sourcePackageId:'snapshot',previousImportJobId:'failed',
+      originalContentReleaseId:'release',contentReleaseId:null}};
+  const events=[event,complete];
+  const read=(records,files=current)=>workspaceDefinitionChoices(files,records).get('root');
+  const revision=(activityEvents)=>createWorkspaceSourcePackageReferenceRevision({sourcePackages:current,activityEvents});
+  assert.deepEqual(read(events),{rootSourcePackageId,...edge});
+  assert.deepEqual(read([...events].reverse(),[...current].reverse()),read(events));
+  const historical=structuredClone(event);
+  delete historical.details.originalDependencyChoice.definitionRevision;
+  assert.equal(read([historical,complete]),undefined);
+  const records={sourcePackages:[{...root,status:'rejected'},unit,selected],activityEvents:[]};
+  const guarded={kind:'complete',updatedSource:root,expectedDependencyRevision:createWorkspaceSourcePackageReferenceRevision(records),
+    activityEvents:events,originalDependencyChoice:{definitionRevision:edge.definitionRevision}};
+  assert.equal(matchesWorkspaceDependencyRevision(records,guarded),true);
+  assert.equal(matchesWorkspaceDependencyRevision(records,{...guarded,expectedDependencyRevision:'obsolete'}),false);
+  assert.equal(matchesWorkspaceDependencyRevision(records,{...guarded,activityEvents:[event]}),false);
+  assert.equal(matchesWorkspaceDependencyRevision(records,{...guarded,originalDependencyChoice:{}}),false);
+  assert.equal(matchesWorkspaceDependencyRevision(records,{...guarded,activityEvents:[historical,complete]}),false);
+  const moved={sourcePackages:[...records.sourcePackages.slice(0,2),{...selected,fileName:'other/a.voud'}],activityEvents:[]};
+  assert.equal(matchesWorkspaceDependencyRevision(moved,{...guarded,
+    expectedDependencyRevision:createWorkspaceSourcePackageReferenceRevision(moved)}),false);
+  for(const records of [[event],[event,event,complete],[event,complete,complete],[event,{...complete,actorId:'other'}],
+    [event,{...complete,workspaceId:'different'}],[event,{...complete,details:{...complete.details,sourcePackageId:'different'}}],
+    [{...event,subjectType:'import_job'},complete],[{...event,tenantId:'other'},complete],
+    ...[{dependencySourcePackageIds:['other']},{sourcePackages:event.details.sourcePackages.slice(1)},
+      {sourcePackages:[...event.details.sourcePackages,{sourcePackageId:'selected',fileName:'alternate/a.voud'}]},
+      {originalDependencyChoice:{...edge,reference:'renamed.voud'}}].map(details=>[{...event,details:{...event.details,...details}},complete])
+  ]){
+    assert.equal(read(records),null);
+    assert.notEqual(revision(records),revision(events));
+  }
+  for(const change of [{fileName:'other/a.voud'},{sourcePackageId:'alternate'},{mediaType:'text/plain'},
+    {sourceDocument:'different'},{status:'rejected'},{workspaceId:'other'}]){
+    assert.equal(read(events,[root,unit,{...selected,...change}]),null);
+  }
+});
+
+test('a stale definition never assigns the last remaining namesake to its Booklet',()=>{
+  const root={sourcePackageId:'book',fileType:'Booklet',totalSizeBytes:22,dependencies:[
+    {relationship:'containsUnit',sourcePackageId:'unit'},{relationship:'isDefinedBy',sourcePackageId:'other'}]};
+  const units=applyWorkspaceDefinitions({dependencySizesCalculated:true,items:[root]},new Map([['book',null]]));
+  assert.equal(units.get('book'),null);
+  assert.deepEqual(root.dependencies,[{relationship:'containsUnit',sourcePackageId:'unit'}]);
+  assert.equal(root.totalSizeBytes,null);
+});
 
 test('workspace file preflight and reservation both reject an intervening source edit', async t => {
   for (const phase of ['before-snapshot', 'before-reservation']) await t.test(phase, async () => {
@@ -116,44 +176,237 @@ test('historical rejected roster replacements remain in revision history without
 });
 
 const kinds=['memory','file','sqlite',...(process.env.FIRST_SLICE_STORE==='postgres'?['postgres']:[])];
-for(const kind of kinds)test(kind+': complete protected file catalog preserves bytes, metadata, read-only scope and immutable history',async t=>{
+async function withCatalogServer(kind,profile,run){
   const folder=await mkdtemp(join(tmpdir(),'owned-file-catalog-'));
   const schema='owned_catalog_'+randomUUID().replaceAll('-','');
   let pool,server;
+  const close=async()=>{
+    if(server&&server.exitCode===null&&server.signalCode===null){
+      const closed=new Promise(done=>server.once('close',done));server.kill('SIGTERM');
+      await raceWithSmokeDeadline(closed,10000,()=>{server.kill('SIGKILL');throw Error('Owned file catalog shutdown timed out.');});
+    }
+  };
   const pg=kind==='postgres'?new URL(process.env.FIRST_SLICE_POSTGRES_URL):null;
   pg?.searchParams.set('options','-c search_path='+schema);
   try{
     if(pg){pool=new Pool({connectionString:process.env.FIRST_SLICE_POSTGRES_URL});await pool.query('CREATE SCHEMA "'+schema+'"');}
     const module=pathToFileURL(resolve('apps/api/dist/apps/api/src/index.js')).href;
-    server=spawn(process.execPath,['--input-type=module','-e',`import{createProductionApiServer}from ${JSON.stringify(module)};
-      const server=await createProductionApiServer();server.listen(0,'127.0.0.1',()=>process.send({port:server.address().port}));
-      process.once('SIGTERM',()=>server.close(()=>process.exit(0)));`],{
-      stdio:['ignore','ignore','inherit','ipc'],env:{...process.env,FIRST_SLICE_STORE:kind,
-        FIRST_SLICE_FILE:join(folder,'owned.json'),FIRST_SLICE_SQLITE_FILE:join(folder,'owned.sqlite'),
-        ...(pg?{FIRST_SLICE_POSTGRES_URL:pg.toString()}:{}),FIRST_SLICE_BOOTSTRAP_DEMO:'true',
-        FIRST_SLICE_OPERATOR_AUTH_REQUIRED:'true',FIRST_SLICE_PROOF_OF_WORK_SCOPES:'',FIRST_SLICE_XML_SCHEMA_PROFILE:'legacy-compatibility'}});
-    const port=await raceWithSmokeDeadline(new Promise((done,reject)=>{
-      server.once('message',message=>done(message.port));server.once('error',reject);
-      server.once('exit',()=>reject(Error('Owned file catalog API exited during startup.')));
-    }),20000,()=>{throw Error('Owned file catalog API startup timed out.');});
-    const base='http://127.0.0.1:'+port;let token;
+    const start=async()=>{
+      server=spawn(process.execPath,['--input-type=module','-e',`import{createProductionApiServer}from ${JSON.stringify(module)};
+        const server=await createProductionApiServer();server.listen(0,'127.0.0.1',()=>process.send({port:server.address().port}));
+        process.once('SIGTERM',()=>server.close(()=>process.exit(0)));`],{
+        stdio:['ignore','ignore','inherit','ipc'],env:{...process.env,FIRST_SLICE_STORE:kind,
+          FIRST_SLICE_FILE:join(folder,'owned.json'),FIRST_SLICE_SQLITE_FILE:join(folder,'owned.sqlite'),
+          ...(pg?{FIRST_SLICE_POSTGRES_URL:pg.toString()}:{}),FIRST_SLICE_BOOTSTRAP_DEMO:'true',
+          FIRST_SLICE_OPERATOR_AUTH_REQUIRED:'true',FIRST_SLICE_PROOF_OF_WORK_SCOPES:'',FIRST_SLICE_XML_SCHEMA_PROFILE:profile}});
+      const port=await raceWithSmokeDeadline(new Promise((done,reject)=>{
+        server.once('message',message=>done(message.port));server.once('error',reject);
+        server.once('exit',()=>reject(Error('Owned file catalog API exited during startup.')));
+      }),20000,()=>{throw Error('Owned file catalog API startup timed out.');});
+      return 'http://127.0.0.1:'+port;
+    };
+    let base=await start(),token;
     const api=async(path,body,method=body===undefined?'GET':'POST',status=200,credential=token)=>{
       const response=await fetch(base+path,{method,headers:{...(credential?{authorization:'Bearer '+credential}:{}),
         ...(body===undefined?{}:{'content-type':'application/json'})},...(body===undefined?{}:{body:JSON.stringify(body)})});
       const value=await response.json();assert.equal(response.status,status,method+' '+path+': '+JSON.stringify(value));return value;
     };
     token=(await api('/api/v1/admin/auth/sign-in',{username:'demo-admin',password:'demo-admin-password'})).sessionToken;
+    const player='<html><script type="application/ld+json">'+JSON.stringify({
+      $schema:'https://raw.githubusercontent.com/verona-interfaces/metadata/master/verona-module-metadata.json',
+      id:'catalog-player',version:'1.2.9',specVersion:'6.0',metadataVersion:'2.0',type:'player',
+      name:[{lang:'en',value:'English Player'},{lang:'de',value:'Eigener Player'}],description:[{lang:'de',value:'Beschreibung'}]
+    })+'</script><script>private-player-body</script></html>';
+    const user=async(name,role,accessMode,workspaceKey='owned-files')=>{
+      await api('/api/v1/admin/users',{username:name,password:'Owned-file-password-9!',roleAssignments:[{
+        role,tenantKey:'demo-tenant',workspaceKey,...(accessMode?{accessMode}:{})
+      }]},'POST',201);
+      let session=(await api('/api/v1/admin/auth/sign-in',{username:name,password:'Owned-file-password-9!'})).sessionToken;
+      await api('/api/v1/admin/auth/password',{password:'Changed-file-password-9!'},'POST',200,session);
+      return(await api('/api/v1/admin/auth/sign-in',{username:name,password:'Changed-file-password-9!'})).sessionToken;
+    };
+    const restart=async()=>{await close();base=await start();return base;};
+    return await run({base,api,token,user,player,restart});
+  }finally{
+    await close();
+    if(pool){await pool.query('DROP SCHEMA "'+schema+'" CASCADE');await pool.end();}
+    await rm(folder,{recursive:true,force:true});
+  }
+}
+
+for(const kind of kinds)for(const independent of [false,true])test(kind+': an exact transitive definition choice '+
+  (independent?'isolates two Booklets sharing a Unit':'binds the refreshed path and rejects the stale selection atomically'),async()=>
+  withCatalogServer(kind,'original-19',async({base,api,user,player,restart})=>{
+    const xml=(type,id,body)=>'<'+type+' xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" '+
+      'xsi:noNamespaceSchemaLocation="https://w3id.org/iqb/spec/'+(type==='Unit'?'unit-xml/17.6':'testcenter-booklet-xml/18.0')+'">'+
+      '<Metadata><Id>'+id+'</Id><Label>Owned</Label></Metadata>'+body+'</'+type+'>';
+    const workspaceKey='owned-guided-paths';
+    const target='/api/v1/tenants/demo-tenant/workspaces/'+workspaceKey;
+    await api('/api/v1/tenants/demo-tenant/workspaces',{workspaceKey,displayName:'Owned file paths'},'POST',201);
+    const writer=await user('owned-paths-writer','workspace_admin','read_write',workspaceKey);
+    const second=await user('owned-paths-second','workspace_admin','read_write',workspaceKey);
+    const reader=await user('owned-paths-reader','workspace_admin','read_only',workspaceKey);
+    const context=await fetch(base+target+'/original-administration',{headers:{AuthToken:writer}});
+    assert.equal(context.status,200);
+    const {workspaceId}=await context.json();
+    const native=async(endpoint,expected,body,actor=writer)=>{
+      const form=body instanceof FormData;
+      const reply=await fetch(base+'/workspace/'+workspaceId+endpoint,{method:body===undefined?'GET':'POST',
+        headers:{AuthToken:actor,...(form||body===undefined?{}:{'content-type':'application/json'})},
+        body:form?body:JSON.stringify(body)});
+      const text=await reply.text();
+      assert.equal(reply.status,expected,endpoint+' '+text);
+      return JSON.parse(text);
+    };
+    const upload=(name,source,status)=>{
+      const form=new FormData();
+      form.append('fileforvo[]',new Blob([source],{type:'application/xml'}),name);
+      return native('/file',status,form);
+    };
+    const document=(value,mediaType='application/octet-stream')=>({
+      mediaType,sourceDocument:'data:'+mediaType+';base64,'+Buffer.from(value).toString('base64')
+    });
+    const add=async(fileName,value,mediaType)=>(await api(target+'/source-packages',
+      {fileName,...document(value,mediaType)},'POST',201,writer)).sourcePackage;
+    const unit=await add('units/owned.xml',xml('Unit','OWNED.PATH',
+      '<DefinitionRef player="catalog-player@1.2.9">Übung.voud</DefinitionRef>'),'application/xml');
+    const module=await add('Resource/catalog-player-1.2.html',player,'text/html');
+    const other=await add('other-origin/Übung.voud','owned definition');
+    const chosen=await add('selected-origin/Übung.voud','owned definition');
+    const booklet=xml('Booklet','OWNED.BOOK','<Units><Unit id="OWNED.PATH" label="Owned"/></Units>');
+    const failed=await upload('book.xml',booklet,207);
+    assert.ok(failed['book.xml'].error.some(message=>message.includes('matches multiple uploaded files')));
+    const guide='/dependency-choices';
+    const inventory=()=>Promise.all(['files','source-packages?limit=200','import-jobs?limit=200',
+      'activity-events?limit=200','content-releases?limit=200'].map(path=>api(target+'/'+path)));
+    const readChoice=async(selected)=>{
+      const {choices}=await native(guide,200);
+      assert.equal(choices.length,1);
+      const [{rootSourcePackageId,importJobId,revision,dependencyReference,referencingFileName,candidates}]=choices;
+      assert.equal(dependencyReference,'Übung.voud');
+      assert.equal(referencingFileName,unit.fileName);
+      assert.deepEqual(candidates,[other,selected].map(({sourcePackageId,fileName})=>({sourcePackageId,fileName,compatible:true})));
+      return {rootSourcePackageId,importJobId,revision,selectedSourcePackageId:selected.sourcePackageId};
+    };
+    const draft=await readChoice(chosen);
+    const replace=target+'/files/'+chosen.sourcePackageId+'/replacements';
+    const changed=document('revised definition');
+    const before=await inventory();
+    assert.equal((await api(target+'/files',{fileName:'Übung.voud',...changed},'POST',409,writer)).error,'workspace_file_identifier_duplicate');
+    await native(guide,403,draft,reader);
+    await api(replace,changed,'POST',403,reader);
+    assert.equal((await native(guide,409,{...draft,selectedSourcePackageId:module.sourcePackageId})).error,
+      'original_workspace_dependency_choice_incompatible');
+    assert.deepEqual(await inventory(),before);
+    const fresh=(await api(replace,changed,'POST',201,second)).replacementSourcePackage;
+    assert.notEqual(fresh.sourcePackageId,chosen.sourcePackageId);
+    assert.equal(fresh.fileName,chosen.fileName);
+    const snapshot=await inventory();
+    assert.equal((await native(guide,409,draft)).error,'original_workspace_dependency_choice_stale');
+    assert.deepEqual(await inventory(),snapshot);
+    const retry=await readChoice(fresh);
+    assert.notEqual(retry.revision,draft.revision);
+    assert.equal(retry.importJobId,draft.importJobId);
+    assert.equal(retry.rootSourcePackageId,draft.rootSourcePackageId);
+    const result=await native(guide,200,retry);
+    assert.deepEqual(await native(guide,200),{choices:[]});
+    const [release]=(await api(target+'/content-releases')).items;
+    assert.equal(release.contentRelease.contentReleaseId,result.contentReleaseId);
+    assert.equal(release.contentRelease.status,'active');
+    const activities=await api(target+'/activity-events?eventType=source_package_assembled');
+    const event=activities.items.map(row=>row.activityEvent).find(row=>row.subjectId===result.sourcePackageId);
+    assert.deepEqual(event.details.dependencySourcePackageIds,[fresh.sourcePackageId]);
+    const ids=[unit.sourcePackageId,module.sourcePackageId,fresh.sourcePackageId];
+    assert.deepEqual(event.details.sourcePackages.map(row=>row.sourcePackageId).sort(),[...ids,retry.rootSourcePackageId].sort());
+    const files=(await api(target+'/files')).items;
+    const root=files.find(row=>row.sourcePackageId===retry.rootSourcePackageId);
+    assert.deepEqual(root.dependencies.map(row=>row.sourcePackageId).sort(),ids.sort());
+    const retired=await inventory();
+    assert.equal((await native(guide,409,retry)).error,'original_workspace_dependency_choice_stale');
+    await api(target+'/source-packages/'+fresh.sourcePackageId,{confirmation:fresh.fileName},'DELETE',409,second);
+    assert.deepEqual(await inventory(),retired);
+    if(independent){
+      const secondBook=xml('Booklet','NEXT.BOOK','<Units><Unit id="OWNED.PATH" label="Next"/></Units>');
+      await upload('book2.xml',secondBook,207);
+      const {choices:again}=await native(guide,200);
+      assert.equal(again.length,1);
+      assert.deepEqual(again[0].candidates,[other,fresh].map(({sourcePackageId,fileName})=>({
+        sourcePackageId,fileName,compatible:true
+      })));
+      const secondDraft={rootSourcePackageId:again[0].rootSourcePackageId,importJobId:again[0].importJobId,
+        revision:again[0].revision,selectedSourcePackageId:other.sourcePackageId};
+      await native(guide,200,secondDraft);
+      assert.deepEqual(await native(guide,200),{choices:[]});
+    }
+    const alternateUnit=xml('Unit','OTHER.PATH','<Definition player="catalog-player@1.2.9">only other</Definition>');
+    await upload('other-unit.xml',alternateUnit,201);
+    await upload('other.xml',xml('Booklet','OTHER.BOOK','<Units><Unit id="OTHER.PATH" label="Other"/></Units>'),201);
+    const password='Owned-path-password-9!';
+    await upload('path-people.xml','<Testtakers xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" '+
+      'xsi:noNamespaceSchemaLocation="https://w3id.org/iqb/spec/testcenter-testtaker-xml/18.0">'+
+      '<Metadata/><Group id="owned-paths" label="Owned paths">'+
+      '<Login name="owned-path-person" pw="'+password+'" mode="run-hot-return"><Booklet>OWNED.BOOK</Booklet><Booklet>OTHER.BOOK</Booklet>'+
+      (independent?'<Booklet>NEXT.BOOK</Booklet>':'')+'</Login></Group></Testtakers>',201);
+    const roster=(await api(target+'/activity-events?eventType=participant_roster_imported')).items[0].activityEvent.details;
+    const assemblies=(await api(target+'/activity-events?eventType=source_package_assembled')).items;
+    const rosterAssembly=assemblies.find(row=>row.activityEvent.subjectId===roster.sourcePackageId).activityEvent;
+    assert.deepEqual(rosterAssembly.details.sourcePackages.map(row=>row.fileName).sort(),
+      ['Booklet/book.xml',...(independent?['Booklet/book2.xml',other.fileName]:[]),'Booklet/other.xml','Unit/other-unit.xml','Testtakers/path-people.xml',unit.fileName,module.fileName,fresh.fileName].sort());
+    const participant=async(path,status,body,access)=>{
+      const reply=await fetch(base+path,{method:body===undefined?'GET':'PUT',headers:{
+        ...(access?{AuthToken:access}:{}),...(body===undefined?{'X-Native-Unit-Protocol':'1'}:{'content-type':'application/json'})
+      },body:JSON.stringify(body)});
+      assert.equal(reply.status,status,reply.ok?path:(await reply.text()).slice(0,160));
+      return reply.json();
+    };
+    const {token:person}=await participant('/session/login',200,{name:'owned-path-person',password});
+    const testId=await participant('/test',201,{bookletName:'OWNED.BOOK'},person);
+    assert.equal((await participant('/test/'+testId,200,undefined,person)).xml,booklet);
+    const unitPath='/test/'+testId+'/unit/OWNED.PATH';
+    const otherId=await participant('/test',201,{bookletName:'OTHER.BOOK'},person);
+    assert.equal((await participant('/test/'+otherId+'/unit/OTHER.PATH',200,undefined,person)).definition,'only other');
+    const secondId=independent?await participant('/test',201,{bookletName:'NEXT.BOOK'},person):null;
+    const read=async()=>{
+      if(independent)assert.equal((await participant('/test/'+secondId+'/unit/OWNED.PATH',200,undefined,person)).definition,'owned definition');
+      assert.equal((await participant(unitPath,200,undefined,person)).definition,'revised definition');
+      const unrelated=await fetch(base+'/test/'+otherId+'/unit/OWNED.PATH',{headers:{AuthToken:person,'X-Native-Unit-Protocol':'1'}});
+      assert.equal(unrelated.status,404);
+      const legacy=await fetch(base+unitPath,{headers:{AuthToken:person}});
+      assert.equal(legacy.status,200);
+      assert.equal((await legacy.json()).definition,'revised definition');
+      const prior=await inventory();
+      await api(target+'/source-packages/'+fresh.sourcePackageId,{confirmation:fresh.fileName},'DELETE',409,second);
+      assert.deepEqual(await inventory(),prior);
+    };
+    await read();
+    if(kind!=='memory'){
+      base=await restart();
+      assert.deepEqual(await native(guide,200),{choices:[]});
+      await read();
+    }
+    const sourcePath=id=>target+'/source-packages/'+id;
+    const readiness=async id=>(await api(sourcePath(id)+'/deletion-readiness')).deletionReadiness;
+    assert.equal((await readiness(fresh.sourcePackageId)).canDelete,false);
+    assert.equal((await readiness(other.sourcePackageId)).canDelete,!independent);
+    await api(sourcePath(other.sourcePackageId),{confirmation:other.fileName},'DELETE',403,reader);
+    const prior=await inventory();
+    await api(sourcePath(other.sourcePackageId),{confirmation:other.fileName},'DELETE',independent?409:200,second);
+    if(independent)assert.deepEqual(await inventory(),prior);
+    await read();
+    if(kind!=='memory'){
+      base=await restart();
+      await read();
+    }
+  }));
+
+for(const kind of kinds)test(kind+': complete protected file catalog preserves bytes, metadata, read-only scope and immutable history',async t=>
+  withCatalogServer(kind,'legacy-compatibility',async({base,api,token,user,player})=>{
     await api('/api/v1/tenants/demo-tenant/workspaces',{workspaceKey:'owned-files',displayName:'Owned files'},'POST',201);
     const scope='/api/v1/tenants/demo-tenant/workspaces/owned-files';
     const xml=(type,id,body='',metadata='')=>`<${type}><Metadata><Id>${id}</Id>${metadata}</Metadata>${body}</${type}>`;
     const unit=Buffer.concat([Buffer.from([255,254]),Buffer.from('<?xml version="1.0" encoding="UTF-16"?>'+
       xml('Unit','UNIT','<Definition player="catalog-player@1.2.9"><![CDATA[private-unit-body]]></Definition>',
         '<Label>  Aufgabe Ω  </Label><Description><![CDATA[  Authored <b>description</b>  ]]></Description>'),'utf16le')]);
-    const player='<html><script type="application/ld+json">'+JSON.stringify({
-      $schema:'https://raw.githubusercontent.com/verona-interfaces/metadata/master/verona-module-metadata.json',
-      id:'catalog-player',version:'1.2.9',specVersion:'6.0',metadataVersion:'2.0',type:'player',
-      name:[{lang:'en',value:'English Player'},{lang:'de',value:'Eigener Player'}],description:[{lang:'de',value:'Beschreibung'}]
-    })+'</script><script>private-player-body</script></html>';
     const fixtures=[
       ['people.xml',xml('Testtakers','PEOPLE','<Group id="group"><Login name="private-user" pw="private-password"><Booklet>BOOKLET#level:private-state</Booklet></Login></Group>')],
       ['booklet.xml',xml('Booklet','BOOKLET','<Units><Unit id="UNIT"/></Units>')],
@@ -187,14 +440,6 @@ for(const kind of kinds)test(kind+': complete protected file catalog preserves b
     const download=await fetch(base+scope+'/source-packages/'+created[2].sourcePackageId+'/download',{
       headers:{authorization:'Bearer '+token}});
     assert.equal(download.status,200);assert.deepEqual(Buffer.from(await download.arrayBuffer()),unit);
-    const user=async(name,role,accessMode,workspaceKey='owned-files')=>{
-      await api('/api/v1/admin/users',{username:name,password:'Owned-file-password-9!',roleAssignments:[{
-        role,tenantKey:'demo-tenant',workspaceKey,...(accessMode?{accessMode}:{})
-      }]},'POST',201);
-      let session=(await api('/api/v1/admin/auth/sign-in',{username:name,password:'Owned-file-password-9!'})).sessionToken;
-      await api('/api/v1/admin/auth/password',{password:'Changed-file-password-9!'},'POST',200,session);
-      return(await api('/api/v1/admin/auth/sign-in',{username:name,password:'Changed-file-password-9!'})).sessionToken;
-    };
     const readOnly=await user('owned-catalog-reader','workspace_admin','read_only');
     assert.deepEqual(await api(scope+'/files',undefined,'GET',200,readOnly),catalog);
     await api('/api/v1/tenants/demo-tenant/workspaces/demo-workspace/files',undefined,'GET',403,readOnly);
@@ -1247,12 +1492,4 @@ for(const kind of kinds)test(kind+': complete protected file catalog preserves b
       const complete=await api(scope+'/files');assert.equal(complete.totalCount,1007);assert.equal(complete.items.length,1007);
       assert.equal(complete.dependencySizesCalculated,false);assert.ok(complete.items.every(item=>item.totalSizeBytes===null));
     }
-  }finally{
-    if(server&&server.exitCode===null&&server.signalCode===null){
-      const closed=new Promise(done=>server.once('close',done));server.kill('SIGTERM');
-      await raceWithSmokeDeadline(closed,10000,()=>{server.kill('SIGKILL');throw Error('Owned file catalog shutdown timed out.');});
-    }
-    if(pool){await pool.query('DROP SCHEMA "'+schema+'" CASCADE');await pool.end();}
-    await rm(folder,{recursive:true,force:true});
-  }
-});
+  }));
