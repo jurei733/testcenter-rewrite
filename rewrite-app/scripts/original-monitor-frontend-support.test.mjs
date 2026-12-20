@@ -139,6 +139,13 @@ for(const kind of process.env.FIRST_SLICE_STORE==='postgres'?['postgres']:['memo
    for(let number=0;number<=challenge.maxNumber;number++)if(createHash('sha256').update(challenge.salt+number).digest('hex')===challenge.challenge){solution={algorithm:challenge.algorithm,salt:challenge.salt,signature:challenge.signature,challenge:challenge.challenge,number};break;}assert.ok(solution);
    const access=JSON.parse((await request('PUT','/session',{body:solution})).text),profilePath='/monitor/profile/007';monitor=access;
    const result=await request('GET',profilePath,{token:access.token});assert.equal(result.response.headers.get('content-type'),'application/json');assert.deepEqual(JSON.parse(result.text),receipt.checks[84].profile);
+   const modern={'X-Testcenter-Client-Version':'19.2+'};
+   const explicit=JSON.parse((await request('GET',profilePath,{token:access.token,headers:modern})).text);
+   const original=JSON.parse(result.text);
+   assert.deepEqual(explicit,{...original,settings:{...original.settings,hiddenControls:''}});
+   assert.deepEqual(JSON.parse((await request('GET',profilePath,{token:access.token})).text),original);
+   await request('GET',profilePath,{token:owner.token,headers:modern,status:403});
+   await request('GET','/monitor/profile/unassigned',{token:access.token,headers:modern,status:404});
    const bookResult=await request('GET','/booklet/oracle.pow.book',{token:access.token});assert.equal(bookResult.response.headers.get('content-type'),'application/xml');assert.equal(bookResult.text,await booklet());
    await request('GET',profilePath,{status:401});await request('GET',profilePath,{headers:{authorization:'Bearer '+access.token},status:401});
    for(const path of ['/monitor/profile/%ZZ','/booklet/%ZZ']){await request('GET',path,{status:401});await request('GET',path,{token:login.token,status:403});await request('GET',path,{token:access.token,status:400});}

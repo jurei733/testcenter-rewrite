@@ -39,7 +39,15 @@ export async function handleOriginalMonitorHttp(input: {request: IncomingMessage
       await input.services.originalMonitor.changeLocks({token,groupKey,locked:mutation[2]==='lock',body});input.raw(200,'','text/html; charset=UTF-8');return true;}
     if(booklet||profile){let identifier:string;try{identifier=decodeURIComponent((booklet??profile)![1]!);}catch{throw new FirstSliceError(400,'original_monitor_path_invalid','Invalid path.');}
       if(booklet)input.raw(200,await input.services.originalMonitor.booklet({token,bookletName:identifier}),'application/xml');
-      else input.raw(200,encodeOriginalReportJson(await input.services.originalMonitor.profile({token,profileId:identifier})),'application/json');return true;}
+      else {
+        const value=await input.services.originalMonitor.profile({token,profileId:identifier});
+        // IQB 19.2 serializes an omitted hiddenControls attribute as an empty string.
+        const sent=input.request.headers['x-testcenter-client-version']==='19.2+' && value.settings.hiddenControls===undefined
+          ? {...value,settings:{...value.settings,hiddenControls:''}} : value;
+        input.raw(200,encodeOriginalReportJson(sent),'application/json');
+      }
+      return true;
+    }
     let groupKey: string | undefined;
     const match = groupPath.exec(input.pathname);
     if (match) {try {groupKey = decodeURIComponent(match[1]!);} catch {throw new FirstSliceError(400, 'original_monitor_path_invalid', 'Invalid path.');}}
