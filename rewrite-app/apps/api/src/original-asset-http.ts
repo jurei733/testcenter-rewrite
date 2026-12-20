@@ -40,6 +40,7 @@ export function originalAssetMultipart(contentType:string,body:Buffer):{original
   if(!result)throw noFile();return result;
 }
 export async function handleOriginalAssetHttp(input:{request:IncomingMessage;pathname:string;services:FirstSliceServices;
+  emptyAssignmentsAsObject?:boolean;
   readBody:()=>Promise<unknown>;readBuffer:(limit:number)=>Promise<Buffer>;header:(name:string,value:string)=>void;
   raw:(status:number,value:string,contentType:string)=>void;binary:(status:number,bytes:Buffer,headers:Record<string,string>)=>void;
   propagateError:(error:unknown)=>boolean;reportError:(receipt:{errorId:string;statusCode:number;errorCode:string})=>void}):Promise<boolean>{
@@ -58,7 +59,9 @@ export async function handleOriginalAssetHttp(input:{request:IncomingMessage;pat
     if(!allowed.includes(method)){input.header('allow',allowed.join(', '));throw new FirstSliceError(405,'original_method_not_allowed','Method not allowed. Must be one of: '+allowed.join(', '));}
     const token=input.request.headers.authtoken;
     if(input.pathname==='/asset-assignments'&&method==='GET'){
-      input.raw(200,JSON.stringify(await input.services.originalAssets.getAssignments({token:typeof token==='string'?token:undefined})),'application/json');return true;
+      const assignments=await input.services.originalAssets.getAssignments({token:typeof token==='string'?token:undefined});
+      const empty=input.emptyAssignmentsAsObject&&Array.isArray(assignments)&&assignments.length===0;
+      input.raw(200,JSON.stringify(empty?{}:assignments),'application/json');return true;
     }
     if(typeof token!=='string'||!token)throw new FirstSliceError(401,'original_token_missing','Auth Header not sufficient: '+(token===''?'empty':'missing'));
     // Source middleware verifies Root before parsing bodies or uploads.

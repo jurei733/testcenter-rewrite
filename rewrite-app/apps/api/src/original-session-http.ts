@@ -38,6 +38,7 @@ export async function handleOriginalSessionHttp(input: {
   raw: (status: number, value: string, contentType: string) => void;
   header: (name: string, value: string) => void;
   timeZone: string;
+  includeAdminLoginMode?: boolean;
   // The optional server-owned ID source lets owned visual fixtures use the same
   // captured diagnostic input on both surfaces. HTTP callers cannot set it.
   createErrorId?: () => string;
@@ -58,7 +59,11 @@ export async function handleOriginalSessionHttp(input: {
   const includeLoginMode = input.request.headers['x-testcenter-client-version'] === '19.2+';
   const session = input.services.originalSession;
   const admin = input.services.originalAdminSession;
-  const sendAdmin = (value: Awaited<ReturnType<typeof admin.login>>) => input.raw(200, formatOriginalAdminAccessSet(value), 'application/json');
+  const sendAdmin = (value: Awaited<ReturnType<typeof admin.login>>) => {
+    const {access, ...account} = value;
+    const reply = input.includeAdminLoginMode ? {...account, loginMode: null, access} : value;
+    input.raw(200, formatOriginalAdminAccessSet(reply), 'application/json');
+  };
   const adminLogin = async (name: string, password: string) => {
     // Source's fixed anti-brute-force delay precedes credential lookup; keep
     // it asynchronous so other HTTP requests and cancellation can progress.

@@ -5147,6 +5147,7 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
       }
 
       if(await handleOriginalAssetHttp({request,pathname,services,
+        emptyAssignmentsAsObject: runtime.config.originalUiVersion === '19.2',
         readBody:()=>readJsonBody<unknown>(request,runtime.config.maxJsonBodyBytes,true),readBuffer:limit=>readRequestBuffer(request,limit),
         propagateError:error=>error instanceof ClientRequestAbortedError||error instanceof RequestBodyTooLargeError,
         reportError:receipt=>{if(receipt.errorCode==='internal_error')metrics.errorCounts.internal+=1;else metrics.errorCounts.firstSlice+=1;
@@ -5241,6 +5242,7 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
       })) return;
 
       if (await handleOriginalSessionHttp({request, pathname, services, proof: runtime.originalSessionProof,
+        includeAdminLoginMode: runtime.config.originalUiVersion === '19.2',
         timeZone: runtime.config.participantAccessTimeZone, createErrorId: options.originalSessionErrorId,
         propagateError: error => error instanceof ClientRequestAbortedError || error instanceof RequestBodyTooLargeError,
         reportError: receipt => {
