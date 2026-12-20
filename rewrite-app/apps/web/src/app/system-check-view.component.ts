@@ -44,6 +44,7 @@ import { InterfaceModeService } from "./interface-mode.service";
 import { OriginalSystemCheckContentComponent } from "./original-system-check-content.component";
 import { isSystemCheckMediaSaveConflict, NativeSystemCheckContext, type NativeSystemCheck, type NativeSystemCheckBinding, type NativeSystemCheckDraft } from "./native-system-check/native-system-check-context";
 import { runNativeNetwork } from "./native-system-check/native-system-check-network";
+import { originalUiVersion } from "./native-participant/original-participant-bookmark";
 
 type SystemCheckStep =
   | "welcome"
@@ -874,7 +875,7 @@ export class SystemCheckViewComponent implements OnInit, OnDestroy {
           this.networkUploadPoints = [...this.networkUploadPoints, progress.points!];
         }
         this.refreshView();
-      }, connection);
+      }, connection, undefined, originalUiVersion());
       if (!current()) return;
       this.networkEntries = result.entries; this.networkRating = result.rating;
       this.networkStatusMessage = "Die folgenden Netzwerkeigenschaften wurden festgestellt:";

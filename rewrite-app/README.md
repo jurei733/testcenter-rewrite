@@ -1057,6 +1057,9 @@ participant login for the next page load. An active participant tab retains
 its access. Other browser profiles have independent storage.
 Both versions use the original file type panels. The additional Rewrite filter
 and its saved preference remain available in the default view.
+In both IQB profiles the native network check allows an initial measurement
+and up to 15 repetitions per direction. The default remains 15 rounds total
+per direction. Earlier stability and error exits apply in every profile.
 Leaving the setting empty preserves the previous defaults. Restart the process
 and reload the page after changing the setting. The setting does not change
 the grants or the version negotiation of separately hosted clients.
