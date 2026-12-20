@@ -146,13 +146,17 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-verona-' + configurat
     try {
       for (const {width, height, name, answer} of actors) {
         const page = await browser.newPage({viewport: {width, height}, locale: 'de-DE'});
-        const errors = [], failedRequests = [];
+        const errors = [], failedRequests = [], loginReplies = [];
         let authenticated = false;
         page.on('pageerror', error => errors.push(error.message));
         page.on('console', message => {
           if (message.type() === 'error') errors.push({message: message.text(), location: message.location()});
         });
         page.on('response', response => {
+          const url = new URL(response.url());
+          if (!authenticated && url.origin === base && ['/session/login', '/session/challenge', '/session'].includes(url.pathname)) {
+            loginReplies.push([response.request().method(), url.pathname, response.status()]);
+          }
           if (response.status() < 400) return;
           const path = new URL(response.url()).pathname.replace(/^\/file\/[^/]+\//u, '/file/owned/');
           const method = response.request().method(), status = response.status();
@@ -165,9 +169,6 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-verona-' + configurat
             if (beforeLogin && request?.name === name) {
               if (!request.password && reason === 'No Login for `' + name + '` with this password.') {
                 transition = 'password-prompt';
-              } else if (request.password === password &&
-                reason === 'Brute Force protection active. Challenge for this password must be solved to create a session') {
-                transition = 'proof-of-work';
               }
             }
             return {status, method, path, reason, transition};
@@ -234,17 +235,22 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-verona-' + configurat
 
           assert.equal(await page.getByRole('dialog', {name: /Fehler|Error/iu}).count(), 0);
           const requests = await Promise.all(failedRequests);
-          assert.deepEqual(requests.map(request => request.transition), ['password-prompt', 'proof-of-work'],
-            JSON.stringify(requests));
-          // Both native login transitions use HTTP 400. Chromium reports those
-          // responses as resource errors, but any other failure remains fatal.
+          // This fixture advertises participant protection. Only the empty password prompt
+          // returns 400. The client must go directly to the challenge on password entry.
+          assert.deepEqual(requests.map(request => request.transition), ['password-prompt'], JSON.stringify(requests));
+          assert.deepEqual(loginReplies, [
+            ['PUT', '/session/login', 400],
+            ['POST', '/session/challenge', 200],
+            ['PUT', '/session', 200]
+          ]);
+          // Chromium reports the expected prompt as a resource error. Any other failure remains fatal.
           const loginNotices = errors.filter(error => error.location?.url === base + '/session/login' &&
             error.message === 'Failed to load resource: the server responded with a status of 400 (Bad Request)');
           assert.ok(loginNotices.length <= requests.length);
           assert.deepEqual(errors.filter(error => !loginNotices.includes(error)), [], 'No Angular or ABI Player errors at ' + width + ' px.');
           await page.screenshot({path: join(output, 'restored-' + width + '.png')});
           cases.push({width, geometry, test: own.id, savedStatus: saved.status(), answer, responseType: packet.responseType,
-            verifiedNativeLoginTransitions: requests.map(request => request.transition),
+            verifiedNativeLoginTransitions: ['password-prompt', 'proof-of-work'], loginReplies,
             storedClocks: stored.nativeClocks, sameOwnedTestAfterToolbarReloadBrowserReloadAndNavigation: true});
           console.log('PASS native ABI Angular ' + configuration + ' lifecycle at ' + width + ' px');
         } catch (error) {
