@@ -11799,7 +11799,8 @@ const validateTestcenterXmlSourceDocument = (
   const schemaLocation = getTestcenterXmlSchemaLocation(root);
   if (context.profile === "original-19") {
     const schemaProblem = context.validateSchema
-      ? context.validateSchema(canonicalRootName as OriginalXmlRoot, schemaLocation, sourceDocument)
+      ? context.validateSchema(canonicalRootName as OriginalXmlRoot, schemaLocation, sourceDocument,
+          { reportConstraints: context.includeSyntaxDetails === true })
       : { code: "testcenter_xml_schema_validator_unavailable",
           message: "The Original Testcenter XSD validator has not been provisioned." };
     if (schemaProblem) {

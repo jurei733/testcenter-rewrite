@@ -54,8 +54,26 @@ export const inspectOriginalXmlSchemaReference = (
 };
 
 export type OriginalXmlSchemaValidator = (
-  root: OriginalXmlRoot, reference: string, source: string
+  root: OriginalXmlRoot, reference: string, source: string, options?: { reportConstraints: boolean }
 ) => XmlSchemaProblem | null;
+
+// libxml embeds uploaded values in validation errors. The multipart report
+// may name elements and constraints from the verified schema only.
+function constraintReport(message: string, line: number, schema: Uint8Array): string | undefined {
+  const unexpected = /^Element '[^']+': This element is not expected\. Expected is (one of )?\( ([\w., -]+) \)\.$/u.exec(message.trim());
+  const duplicate = /^Element '([\w.-]+)': Duplicate key-sequence \[.*\] in unique identity-constraint '([\w.-]+)'\.$/u.exec(message.trim());
+  if (!unexpected && !duplicate) return undefined;
+  const definitions = Buffer.from(schema).toString("utf8");
+  const declared = (kind: "element" | "unique", name: string) =>
+    definitions.includes('<xs:' + kind + ' name="' + name + '"');
+  if (unexpected && unexpected[2]!.split(", ").every(name => declared("element", name))) {
+    return `Error [1871] in line ${line}: This element is not expected. Expected is ${unexpected[1] ?? ""}( ${unexpected[2]} ).`;
+  }
+  if (duplicate && declared("element", duplicate[1]!) && declared("unique", duplicate[2]!)) {
+    return `Error [1877] in line ${line}: Element '${duplicate[1]}': Duplicate key-sequence in unique identity-constraint '${duplicate[2]}'.`;
+  }
+  return undefined;
+}
 
 const digest = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
 const MAX_SCHEMA_BYTES = 256 * 1024;
@@ -115,25 +133,30 @@ export const prepareOriginalXmlSchemaValidator = async (
     }
     cached.set(`${schema.root}/${schema.version}`, bytes);
   }
-  return (root, reference, source) => {
+  return (root, reference, source, options) => {
     const inspected = inspectOriginalXmlSchemaReference(root, reference);
     if (!("schema" in inspected)) return inspected;
     if (/<!DOCTYPE\b/iu.test(source)) return problem("source_document_xml_doctype_unsupported", "DOCTYPE declarations are not accepted.");
+    const schema = cached.get(`${root}/${inspected.schema.version}`)!;
     let schemaDocument: XmlDocument | undefined, document: XmlDocument | undefined, validator: XsdValidator | undefined;
     try {
       const options = { option: ParseOption.XML_PARSE_NONET | ParseOption.XML_PARSE_NO_XXE, encoding: "utf-8" };
-      schemaDocument = XmlDocument.fromBuffer(cached.get(`${root}/${inspected.schema.version}`)!, options);
+      schemaDocument = XmlDocument.fromBuffer(schema, options);
       validator = XsdValidator.fromDoc(schemaDocument);
       document = XmlDocument.fromString(source, { ...options, option: options.option | ParseOption.XML_PARSE_BIG_LINES });
       validator.validate(document);
       return null;
     } catch (error) {
-      // Only report a numeric location from validation of the uploaded document.
-      // Native diagnostic text and paths can contain roster secrets or authored responses.
-      const line = document && error instanceof XmlValidateError
+      // Never pass through native diagnostic text, paths or key values.
+      const detail = document && error instanceof XmlValidateError
         ? error.details.find(({ level, line }) =>
-            level >= 2 && Number.isSafeInteger(line) && line > 0 && line <= source.length)?.line
+            level >= 2 && Number.isSafeInteger(line) && line > 0 && line <= source.length)
         : undefined;
+      if (options?.reportConstraints && detail) {
+        const summary = constraintReport(detail.message, detail.line, schema);
+        if (summary) return problem("testcenter_xml_xsd_invalid", summary);
+      }
+      const line = detail?.line;
       const location = line === undefined ? "" : ` (line ${line})`;
       return problem("testcenter_xml_xsd_invalid", `Original Testcenter ${root} does not conform to its pinned ${inspected.schema.version} XSD${location}.`);
     } finally {
