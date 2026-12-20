@@ -1,4 +1,4 @@
-name: Qualify the secure native browser lock
+name: Qualify the native browser lock for PR 26
 on:
   push:
     branches: [codex/qualify-pr26-lock-20261220]
