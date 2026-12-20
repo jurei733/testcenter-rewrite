@@ -28531,7 +28531,7 @@ export const createFirstSliceServices = (
       const target=categoryFiles.get(relation.sourcePackageId);if(target?.fileType==='Resource')usedResourceIds.add((relation.relationship==='usesPlayer'?target.fileName.split('/').at(-1)!:target.metadata.identifier).replace(/[a-z]/g,letter=>letter.toUpperCase()));
     }
     // A Unit replaces the primary cache entry only when its ID and basename
-    // match. Unit members keep their archive order.
+    // match. Unit members keep their resolved upload order.
     const cachedUnitsById=new Map<string,{fileName:string;index?:number}>();
     for(const file of categoryInputs){
       if(file.fileType!=='Unit')continue;
@@ -28548,9 +28548,17 @@ export const createFirstSliceServices = (
     }
     const finalResourceCandidate=new Map(candidates.filter(member=>member.order===0).map(member=>[member.identifier,member]));
     for(const member of candidates){
-      const unused=(member.order===1&&!supersededUnitMembers.has(member.index))||member.order===2||
-        (member.order===0&&finalResourceCandidate.get(member.identifier)===member&&!usedResourceIds.has(member.identifier));
-      const readValidationReport=()=>readWorkspaceFileReport(member.projected,{unused,...(/\.itcr\.zip$/i.test(member.fileName)?{archiveEntries:readZipEntries(Buffer.from(member.bytes.buffer,member.bytes.byteOffset,member.bytes.byteLength),10_000)?.length}:{})});
+      // 19.0 reports category details on the cached winner. 19.2 validates
+      // every uploaded file, including superseded members of the same ZIP.
+      const archiveProfile=authority&&member.archiveOrigin&&xmlValidationContext.profile==='original-19'
+        ? dependencies.originalUiVersion : undefined;
+      const superseded=supersededUnitMembers.has(member.index);
+      const unused=(member.order===1&&(archiveProfile==='19.2'||!superseded))||member.order===2||
+        (member.order===0&&(archiveProfile==='19.2'||finalResourceCandidate.get(member.identifier)===member)&&!usedResourceIds.has(member.identifier));
+      const readValidationReport=()=>readWorkspaceFileReport(member.projected,{
+        unused,reportAttachments:archiveProfile!=='19.0'||!superseded,
+        ...(/\.itcr\.zip$/i.test(member.fileName)?{archiveEntries:readZipEntries(Buffer.from(member.bytes.buffer,member.bytes.byteOffset,member.bytes.byteLength),10_000)?.length}:{})
+      });
       try{
         const result=await uploadPhysicalWorkspaceFile({...scope,fileName:member.fileName,mediaType:member.mediaType,sourceDocument:member.sourceDocument},
           {archiveOrigin:member.archiveOrigin, authority, deferAvailability:true, includeXmlSyntaxDetails:true,

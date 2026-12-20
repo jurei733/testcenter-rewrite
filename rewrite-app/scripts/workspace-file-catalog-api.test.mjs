@@ -176,7 +176,7 @@ test('historical rejected roster replacements remain in revision history without
 });
 
 const kinds=['memory','file','sqlite',...(process.env.FIRST_SLICE_STORE==='postgres'?['postgres']:[])];
-async function withCatalogServer(kind,profile,run){
+async function withCatalogServer(kind,profile,run,uiVersion){
   const folder=await mkdtemp(join(tmpdir(),'owned-file-catalog-'));
   const schema='owned_catalog_'+randomUUID().replaceAll('-','');
   let pool,server;
@@ -198,6 +198,7 @@ async function withCatalogServer(kind,profile,run){
         stdio:['ignore','ignore','inherit','ipc'],env:{...process.env,FIRST_SLICE_STORE:kind,
           FIRST_SLICE_FILE:join(folder,'owned.json'),FIRST_SLICE_SQLITE_FILE:join(folder,'owned.sqlite'),
           ...(pg?{FIRST_SLICE_POSTGRES_URL:pg.toString()}:{}),FIRST_SLICE_BOOTSTRAP_DEMO:'true',
+          ...(uiVersion?{FIRST_SLICE_ORIGINAL_UI_VERSION:uiVersion}:{}),
           FIRST_SLICE_OPERATOR_AUTH_REQUIRED:'true',FIRST_SLICE_PROOF_OF_WORK_SCOPES:'',FIRST_SLICE_XML_SCHEMA_PROFILE:profile}});
       const port=await raceWithSmokeDeadline(new Promise((done,reject)=>{
         server.once('message',message=>done(message.port));server.once('error',reject);
@@ -234,8 +235,8 @@ async function withCatalogServer(kind,profile,run){
   }
 }
 
-for(const kind of kinds)test(kind+': native IQB ZIP collisions retain both sources and use the observed folder traversal',async()=>
-  withCatalogServer(kind,'original-19',async({base,api,user,restart})=>{
+for(const kind of kinds)for(const version of ['19.0','19.2'])test(kind+': native IQB ZIP collisions retain both sources and use the observed folder traversal '+version,async()=>
+  withCatalogServer(kind,'original-19',async({base,api,user,restart,player})=>{
     const workspaceKey='zip-branches';
     const target='/api/v1/tenants/demo-tenant/workspaces/'+workspaceKey;
     await api('/api/v1/tenants/demo-tenant/workspaces',{workspaceKey,displayName:'Archive branches'},'POST',201);
@@ -272,6 +273,8 @@ for(const kind of kinds)test(kind+': native IQB ZIP collisions retain both sourc
       const report=await push(archive,zip,writer,201);
       const overwritten=Object.keys(report).filter(path=>report[path].warning?.some(w=>w.includes('overwritten')));
       assert.deepEqual(overwritten,[archive+'_Extract/'+winner]);
+      const other=definitions.find(([path])=>path!==winner)[0];
+      assert.deepEqual(report[archive+'_Extract/'+other],version==='19.2'?{warning:['Resource is never used']}:[]);
       assert.deepEqual(await current(file),content);
       expected.set(file,content);
       const audit=(await api(target+'/activity-events?limit=500')).items.map(x=>x.activityEvent)
@@ -287,9 +290,22 @@ for(const kind of kinds)test(kind+': native IQB ZIP collisions retain both sourc
         assert.deepEqual(Buffer.from(await stored.arrayBuffer()),bytes);
       }
     }
+    const unit=label=>'<Unit xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" '+
+      'xsi:noNamespaceSchemaLocation="https://w3id.org/iqb/spec/unit-xml/17.6">'+
+      '<Metadata><Id>ZIP.ATTACHMENT</Id><Label>'+label+'</Label></Metadata>'+
+      '<Definition player="catalog-player@1.2.9">owned</Definition>'+
+      '<BaseVariables><Variable id="v2" type="attachment" format="capture-image" /></BaseVariables></Unit>';
+    const zip=workspaceZip([['catalog-player-1.2.9.html',player],['a/unit.xml',unit('A')],['b/unit.xml',unit('B')]]);
+    const uploaded=await push('units.zip',zip,writer,201);
+    const attachment='`1` attachment(s) requested.';
+    assert.deepEqual(uploaded['units.zip_Extract/b/unit.xml'],version==='19.2'
+      ?{warning:['Unit is never used'],info:[attachment]}:[]);
+    assert.deepEqual(uploaded['units.zip_Extract/a/unit.xml'],{
+      info:[attachment],warning:['Unit is never used','File of name `unit.xml` did already exist and was overwritten.']
+    });
     if(kind!=='memory')base=await restart();
     for(const [name,bytes] of expected)assert.deepEqual(await current(name),bytes);
-  }));
+  },version));
 
 for(const kind of kinds)test(kind+': native SysCheck may arrive before its Unit without making missing content usable',async()=>
   withCatalogServer(kind,'original-19',async({base,api,user,player,restart})=>{
