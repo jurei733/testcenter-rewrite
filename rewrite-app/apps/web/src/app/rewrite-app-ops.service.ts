@@ -40,7 +40,7 @@ import type {
 } from "@testcenter-rewrite-app/domain";
 
 import { RewriteAppShellFeedbackService } from "./rewrite-app-shell-feedback.service";
-import { rememberOriginalStarterRole } from "./native-participant/original-participant-bookmark";
+import { startOriginalAdminSignIn } from "./native-participant/original-participant-bookmark";
 import type { ApiErrorLike } from "./rewrite-app-api.service";
 import { ApplicationSettingsService } from "./application-settings.service";
 import { RewriteAppShellPersistenceService } from "./rewrite-app-shell-persistence.service";
@@ -145,6 +145,7 @@ export class RewriteAppOpsService {
 
   async signInAdmin(): Promise<void> {
     this.opsState.adminAccessWindowNotice = "";
+    const completeSignIn = startOriginalAdminSignIn();
     let payload: AdminSignInResponse;
     try {
       const credentials = await this.proofOfWork.protectAdmin({
@@ -175,7 +176,7 @@ export class RewriteAppOpsService {
     );
     this.persistence.persistShellState();
     const mode = resolveOperatorAccessMode(payload.roleAssignments);
-    if (mode === "admin" || mode === "admin_read_only") rememberOriginalStarterRole("admin");
+    if (mode === "admin" || mode === "admin_read_only") completeSignIn();
   }
 
   private readAdminAccessWindowNotice(error: unknown): string | null {

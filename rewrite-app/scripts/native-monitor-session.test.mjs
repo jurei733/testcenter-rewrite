@@ -14,7 +14,7 @@ const bookmarkModuleUrl='data:text/javascript;base64,'+Buffer.from(bookmarkCode)
 code=code.replace("'../native-participant/original-participant-bookmark'",JSON.stringify(bookmarkModuleUrl));
 const sessionModuleUrl='data:text/javascript;base64,'+Buffer.from(code).toString('base64');
 const {NativeMonitorSessionService,NativeMonitorHttpError}=await import(sessionModuleUrl);
-const {originalStarterRole,rememberOriginalStarterRole}=await import(bookmarkModuleUrl);
+const {originalStarterRole,rememberOriginalStarterRole,startOriginalAdminSignIn}=await import(bookmarkModuleUrl);
 const {createEnvironmentInjector,Injector}=await import('@angular/core');
 let starterCode=ts.transpileModule(await readFile(new URL('../apps/web/src/app/native-participant/native-test-starter.service.ts',import.meta.url),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ES2022,experimentalDecorators:true}}).outputText;
 starterCode=starterCode.replaceAll("'@angular/core'",JSON.stringify(import.meta.resolve('@angular/core'))).replace("'../native-monitor/native-session.service'",JSON.stringify(sessionModuleUrl));
@@ -24,6 +24,79 @@ const access=token=>({token,claims:{testGroupMonitor:[{id:'owned',label:'Owned',
 const response=(value,status=200)=>new Response(typeof value==='string'?value:JSON.stringify(value),{status});
 const deferred=()=>{let resolve;const promise=new Promise(done=>resolve=done);return {promise,resolve};};
 const settle=()=>new Promise(done=>setImmediate(done));
+
+test('only a successful IQB admin sign-in replaces the participant bookmark and keeps an open test live',()=>fixture(async values=>{
+ const oldDocument=globalThis.document;
+ try{
+  for(const content of [undefined,'19.0','19.2']){
+   globalThis.document={head:{querySelector:()=>content?{content}:null}};
+   const calls=[];
+   globalThis.fetch=async(path,options)=>{calls.push(options.method);return response(participant('owned'));};
+   const session=new NativeMonitorSessionService();
+   await session.loginParticipant('owned','password');
+   const scope=session.accessSignal;
+   const complete=startOriginalAdminSignIn();
+   assert.equal(originalStarterRole(),'native');
+   assert.equal(values.get(storageKey),'owned');
+   assert.equal(values.get(storageKey+'-purpose'),'participant');
+   complete();
+   assert.equal(originalStarterRole(),'admin');
+   await session.refresh();
+   assert.equal(values.get(storageKey),content?undefined:'owned');
+   assert.equal(values.get(storageKey+'-purpose'),content?undefined:'participant');
+   assert.equal(session.access().token,'owned');
+   assert.equal(session.accessSignal,scope);
+   assert.equal(scope.aborted,false);
+   assert.ok(!calls.includes('DELETE'));
+   session.clear();
+  }
+ }finally{if(oldDocument===undefined)delete globalThis.document;else globalThis.document=oldDocument;}
+}));
+test('an acknowledged admin cannot forget a monitor or a participant who has since signed in',()=>fixture(async values=>{
+ const oldDocument=globalThis.document;
+ try{
+  globalThis.document={head:{querySelector:()=>({content:'19.0'})}};
+  values.set(storageKey,'monitor');
+  startOriginalAdminSignIn()();
+  assert.equal(values.get(storageKey),'monitor');
+  values.set(storageKey,'old-participant');values.set(storageKey+'-purpose','participant');
+  const complete=startOriginalAdminSignIn();
+  values.set(storageKey,'new-participant');
+  complete();
+  assert.equal(values.get(storageKey),'new-participant');
+  assert.equal(values.get(storageKey+'-purpose'),'participant');
+  const later=startOriginalAdminSignIn();
+  values.delete(storageKey+'-purpose');
+  later();
+  assert.equal(values.get(storageKey),'new-participant');
+ }finally{if(oldDocument===undefined)delete globalThis.document;else globalThis.document=oldDocument;}
+}));
+test('a late native restore cannot write back or delete a bookmark owned by another tab',()=>fixture(async values=>{
+ for(const status of [200,401,403]){
+  values.set(storageKey,'old');values.set(storageKey+'-purpose','participant');
+  const pending=deferred();globalThis.fetch=()=>pending.promise;
+  const session=new NativeMonitorSessionService();
+  assert.equal(session.restoring(),true);
+  values.set(storageKey,'new');values.delete(storageKey+'-purpose');
+  pending.resolve(response(participant('old'),status));await settle();
+  assert.equal(session.restoring(),false);
+  assert.equal(session.access()?.token,status===200?'old':undefined);
+  assert.equal(values.get(storageKey),'new');assert.equal(values.has(storageKey+'-purpose'),false);
+ }
+}));
+test('refresh and revocation update the current tab while preserving a newer shared login',()=>fixture(async values=>{
+ globalThis.fetch=async()=>response(participant('first'));
+ const session=new NativeMonitorSessionService();
+ await session.loginParticipant('first','password');
+ values.set(storageKey,'second');
+ await session.refresh();
+ assert.equal(values.get(storageKey),'second');
+ globalThis.fetch=async()=>response('expired',403);
+ await assert.rejects(session.refresh());
+ assert.equal(session.access(),null);
+ assert.equal(values.get(storageKey),'second');
+ assert.equal(values.get(storageKey+'-purpose'),'participant');
+}));
 
 test('the IQB UI release changes the login and monitor representation without changing the grant',()=>fixture(async()=>{
  const oldDocument=globalThis.document;

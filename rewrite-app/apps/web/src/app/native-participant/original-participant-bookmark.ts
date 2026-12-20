@@ -44,6 +44,32 @@ export function rememberOriginalStarterRole(role: OriginalStarterRole): void {
   try { localStorage.setItem(originalStarterRoleKey, role); } catch {}
 }
 
+export const nativeSessionStorageKey = 'testcenter-native-monitor-session';
+export const nativeSessionPurposeKey = nativeSessionStorageKey + '-purpose';
+
+function savedParticipant(): string | null {
+  try {
+    if (originalUiVersion() && localStorage.getItem(nativeSessionPurposeKey) === 'participant') {
+      return localStorage.getItem(nativeSessionStorageKey);
+    }
+  } catch { /* Without storage there is no shared bookmark. */ }
+  return null;
+}
+
+export function startOriginalAdminSignIn(): () => void {
+  const prior = savedParticipant();
+  return () => {
+    rememberOriginalStarterRole('admin');
+    // IQB has one remembered sign-in. Keep the participant's active tab and
+    // grant intact, and never remove a different login completed meanwhile.
+    if (!prior || savedParticipant() !== prior) return;
+    try {
+      localStorage.removeItem(nativeSessionStorageKey);
+      localStorage.removeItem(nativeSessionPurposeKey);
+    } catch { /* Storage can become unavailable between reads and writes. */ }
+  };
+}
+
 export function originalStarterRole(): OriginalStarterRole | null {
   try {
     const role = localStorage.getItem(originalStarterRoleKey);

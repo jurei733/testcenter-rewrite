@@ -1,11 +1,9 @@
 import {Injectable,signal} from '@angular/core';
 import type {OriginalAccessSet,OriginalWorkChallenge} from '@testcenter-rewrite-app/contracts/original-session';
-import {OriginalStarterSessionRejection,originalUiVersion,rememberOriginalStarterRole} from '../native-participant/original-participant-bookmark';
+import {OriginalStarterSessionRejection,nativeSessionStorageKey as key,nativeSessionPurposeKey as purposeKey,originalUiVersion,rememberOriginalStarterRole} from '../native-participant/original-participant-bookmark';
 import {NativeMonitorHttpError} from './native-http-error';
 export {NativeMonitorHttpError} from './native-http-error';
-const key='testcenter-native-monitor-session';
 const finishKey=key+'-unfinished-finish';
-const purposeKey=key+'-purpose';
 export const systemCheckDraftStorageKey='testcenter-native-system-check-document-draft';
 type NativeSessionPurpose='monitor'|'participant';
 type CredentialRequest={kind:'login';name:string;password?:string}|{kind:'person';code:string;token:string};
@@ -62,7 +60,7 @@ export class NativeMonitorSessionService {
   try{const access=await this.json<OriginalAccessSet>('GET','/session',undefined,token);if(revision===this.revision)this.set(access,purpose);}
   catch(error){
    if(revision!==this.revision)return;
-   this.clear();
+   this.clear(token);
    if(error instanceof NativeMonitorHttpError&&(error.status===401||error.status===403)){
     this.restoreRejection=new OriginalStarterSessionRejection(error.response?.errorId??null);
    }
@@ -139,7 +137,7 @@ export class NativeMonitorSessionService {
    if(attempt.signal.aborted||revision!==this.revision){if(access.token&&access.token!==this.access()?.token)await this.text('DELETE','/session',undefined,access.token);current();}
    if(!allows(access,purpose)){if(access.token)await this.text('DELETE','/session',undefined,access.token);throw new Error('Dieser Zugang hat keine Berechtigung für den Gruppenmonitor.');}
    current();this.set(access,purpose);rememberOriginalStarterRole('native');return access;
-  }catch(error){if(attempt.signal.aborted||revision!==this.revision)throw new DOMException('Die Anmeldung wurde abgebrochen.','AbortError');if(request.kind==='person'&&error instanceof NativeMonitorHttpError&&[401,403].includes(error.status))this.clear();this.problem.set(error instanceof Error?error.message:'Problem bei der Anmeldung.');throw error;}
+  }catch(error){if(attempt.signal.aborted||revision!==this.revision)throw new DOMException('Die Anmeldung wurde abgebrochen.','AbortError');if(request.kind==='person'&&error instanceof NativeMonitorHttpError&&[401,403].includes(error.status))this.clear(request.token);this.problem.set(error instanceof Error?error.message:'Problem bei der Anmeldung.');throw error;}
   finally{owner?.removeEventListener('abort',cancel);if(this.loginController===attempt)this.loginController=null;if(revision===this.revision)this.busy.set(false);}
  }
  async refresh(owner?:AbortSignal){owner?.throwIfAborted();const token=this.access()?.token,revision=this.revision,purpose=this.purpose();if(token){const access=JSON.parse(await this.text('GET','/session',undefined,token,false,owner)) as OriginalAccessSet;owner?.throwIfAborted();if(revision===this.revision)this.set(access,purpose,true);}}
@@ -174,11 +172,19 @@ export class NativeMonitorSessionService {
   }catch{try{sessionStorage.removeItem(finishKey);}catch{}}
  }
  private set(access:OriginalAccessSet,purpose:NativeSessionPurpose,refresh=false){
-  if(!allows(access,purpose)){this.clear();throw new Error('Dieser Zugang hat keine Berechtigung für den Gruppenmonitor.');}
+  const owner=refresh?this.access()?.token:this.restoringToken;
+  if(!allows(access,purpose)){this.clear(owner);throw new Error('Dieser Zugang hat keine Berechtigung für den Gruppenmonitor.');}
   this.restoreRejection=undefined;
   const previous=this.access(),sameParticipant=refresh&&purpose==='participant'&&this.purpose()===purpose&&previous&&participantBinding(previous)===participantBinding(access);
   if(this.access()?.token!==access.token)this.restoreFinishTargets(access.token);
-  if(!sameParticipant)this.renewAccessScope();this.purpose.set(purpose);this.access.set(access);try{if(purpose==='participant')localStorage.setItem(purposeKey,purpose);else localStorage.removeItem(purposeKey);localStorage.setItem(key,access.token);}catch{}
+  if(!sameParticipant)this.renewAccessScope();this.purpose.set(purpose);this.access.set(access);
+  // A refresh or a late restore cannot claim another tab's saved login.
+  try{
+   if(!owner||localStorage.getItem(key)===owner){
+    if(purpose==='participant')localStorage.setItem(purposeKey,purpose);else localStorage.removeItem(purposeKey);
+    localStorage.setItem(key,access.token);
+   }
+  }catch{}
   for(const group of this.finishTargets.keys())if(!access.claims.testGroupMonitor?.some(claim=>claim.id===group))this.rememberFinishTargets(group,[]);
  }
  clear(expectedStoredToken?:string|null){this.restoringToken=null;this.restoreRejection=undefined;this.finishTargets.clear();try{sessionStorage.removeItem(finishKey);sessionStorage.removeItem(systemCheckDraftStorageKey);}catch{}this.loginController?.abort();this.loginController=null;this.renewAccessScope();this.revision++;this.restoring.set(false);this.busy.set(false);this.access.set(null);this.purpose.set('monitor');try{
@@ -212,7 +218,7 @@ export class NativeMonitorSessionService {
    scope?.throwIfAborted();
    if(token&&token===this.access()?.token){
     // The anonymous view receives only the status, after retiring the old access.
-    this.clear();
+    this.clear(token);
     snapshotRejected(status,this.accessSignal);
    }
    throw new NativeMonitorHttpError(status,'');
@@ -220,7 +226,7 @@ export class NativeMonitorSessionService {
   // Response.text() removes the Source CSV's UTF-8 BOM. Preserve it when
   // recreating that file; ordinary JSON/error text keeps its existing decoder.
   const text=preserveBom?new TextDecoder('utf-8',{ignoreBOM:true}).decode(await response.arrayBuffer()):await response.text();scope?.throwIfAborted();if(!response.ok){
-   if(invalidate&&[401,403].includes(response.status)&&token&&token===this.access()?.token)this.clear();
+   if(invalidate&&[401,403].includes(response.status)&&token&&token===this.access()?.token)this.clear(token);
    throw new NativeMonitorHttpError(response.status,token?text.replaceAll(token,'[redacted]'):text,{url:response.url,statusText:response.statusText,errorId:response.headers.get('error-id'),testMode:response.headers.get('test-mode')});
   }subscribeToken?.(response.headers.get('SubscribeToken'));return text;
  }
