@@ -911,6 +911,11 @@ export class VeronaPlayerHostComponent
     };
     this.frame.contentWindow.postMessage(command, this.frameMessageOrigin ?? "*");
     this.status = "running";
+    if (this.originalSystemCheckUi) {
+      // The player can paint its controls before the next change detection pass
+      // releases the loading screen and the inert frame host.
+      this.changeDetector.detectChanges();
+    }
     this.persistHostLog({
       key: "PLAYER",
       timeStamp: Date.now(),
