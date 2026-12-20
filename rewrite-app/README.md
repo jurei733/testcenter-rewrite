@@ -1048,7 +1048,13 @@ With `19.0`, the native client requests the older session format without
 `loginMode` and uses the combined participant column. With `19.2`, it requests
 the split identity fields, shows the 19.2 guidance for a missing password on a
 direct link and sends end requests from the player or unit menu through the
-regular leave guards. Forced monitor commands keep their existing behavior.
+regular leave guards. In either IQB profile a monitor jump to the same block
+position in a different booklet keeps an inherited clock closed when its ID
+differs from the selected block ID. Existing timer and access checks apply.
+Both profiles refresh participant access when the chooser opens in the same
+document. Within one browser profile, an admin sign-in replaces the remembered
+participant login for the next page load. An active participant tab retains
+its access. Other browser profiles have independent storage.
 Both versions use the original file type panels. The additional Rewrite filter
 and its saved preference remain available in the default view.
 Leaving the setting empty preserves the previous defaults. Restart the process

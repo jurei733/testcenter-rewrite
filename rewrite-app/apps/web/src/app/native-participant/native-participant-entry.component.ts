@@ -271,6 +271,12 @@ export class NativeParticipantEntryComponent {
   }
   await this.startSingleTest(access);
   await this.startSingleCheck(access);
+  // A new starter document refreshes on construction. Recheck the same
+  // participant when the chooser opens in the existing login document.
+  if(this.session.uiVersion&&!this.explicitLogin&&!access.flags.includes('codeRequired')&&
+    this.singleActor!==access.token&&!this.view.signal.aborted&&this.session.access()===access){
+   await this.refreshStarter();
+  }
   if(this.explicitLogin&&!this.view.signal.aborted&&this.session.access()===access){
    await this.router.navigate(['/native-start'],starterNavigation);
   }
