@@ -11,7 +11,8 @@ import {
   Component, EventEmitter, Output
 } from '@angular/core';
 import { TestControllerService } from '../../services/test-controller.service';
-import { type Testlet, isTestlet } from '../../interfaces/test-controller.interfaces';
+import { type Testlet, isTestlet, UnitNavigationTarget } from '../../interfaces/test-controller.interfaces';
+import { originalUiVersion } from '../../../original-participant-bookmark';
 import { CustomtextService } from '../../../shared/services/customtext/customtext.service';
 import { TemplateContextDirective } from '../../../shared/directives/template-context.directive';
 
@@ -35,6 +36,10 @@ export class UnitMenuComponent {
   protected readonly isTestlet = isTestlet;
 
   terminateTest(): void {
+    if (originalUiVersion() === '19.2') {
+      void this.tcs.setUnitNavigationRequest(UnitNavigationTarget.END);
+      return;
+    }
     this.tcs.terminateTest('BOOKLETLOCKEDbyTESTEE', false, this.tcs.booklet?.config.lock_test_on_termination === 'ON');
     this.cts.restoreDefault(false);
   }

@@ -795,6 +795,43 @@ test('native Source toast stacking keeps independent dismissals and retires with
 
 const {TestControllerService:NativeController}=load('test-controller/services/test-controller.service.ts');
 
+test('only an unforced IQB 19.2 player end enters the regular guarded return to the starter',async()=>{
+ const oldDocument=globalThis.document;
+ try{
+  for(const [content,force,ask]of [[undefined,false,false],['19.0',false,false],['19.2',false,true],['19.2',true,false]]){
+   globalThis.document={head:{querySelector:selector=>selector==='meta[name="testcenter-original-ui-version"]'&&content?{content}:null}};
+   const calls=[];
+   const controller=Object.assign(Object.create(NativeController.prototype),{
+    booklet:{config:{lock_test_on_termination:'ON'}},
+    router:{navigate(...args){calls.push(['navigate',...args]);return Promise.resolve(false);}},
+    terminateTest(...args){calls.push(['terminate',...args]);return Promise.resolve(true);}
+   });
+   assert.equal(await controller.setUnitNavigationRequest('#end',force),!ask);
+   assert.deepEqual(calls,ask?[['navigate',['/r/starter']]]:[['terminate',force?'BOOKLETLOCKEDforced':'BOOKLETLOCKEDbyTESTEE',force,true]]);
+  }
+ }finally{if(oldDocument===undefined)delete globalThis.document;else globalThis.document=oldDocument;}
+});
+test('the IQB 19.2 unit menu delegates to the same guarded end request and keeps custom text during cancellation',async()=>{
+ const method=memberFrom('test-controller/components/unit-menu/unit-menu.component.ts','UnitMenuComponent')('terminateTest');
+ const code=ts.transpileModule('class Menu { '+method.getText()+' }',{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
+ const UnitMenuComponent=new Function('originalUiVersion','UnitNavigationTarget',code+'\nreturn Menu;')(
+  load('original-participant-bookmark.ts').originalUiVersion,load('test-controller/interfaces/test-controller.interfaces.ts').UnitNavigationTarget
+ );
+ const oldDocument=globalThis.document;
+ try{
+  for(const content of [undefined,'19.0','19.2']){
+   globalThis.document={head:{querySelector:selector=>selector==='meta[name="testcenter-original-ui-version"]'&&content?{content}:null}};
+   const calls=[];
+   const menu=Object.assign(Object.create(UnitMenuComponent.prototype),{
+    tcs:{booklet:{config:{lock_test_on_termination:'ON'}},setUnitNavigationRequest(target){calls.push(target);return Promise.resolve(false);},
+     terminateTest(...args){calls.push(args);return Promise.resolve(true);}},
+    cts:{restoreDefault(value){calls.push(value);}}
+   });
+   menu.terminateTest();
+   assert.deepEqual(calls,content==='19.2'?['#end']:[['BOOKLETLOCKEDbyTESTEE',false,true],false]);
+  }
+ }finally{if(oldDocument===undefined)delete globalThis.document;else globalThis.document=oldDocument;}
+});
 test('native shared parameters persist a changed value and leave unchanged values alone', () => {
   const writes = [];
   let configChanges = 0;

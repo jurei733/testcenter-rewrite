@@ -25,6 +25,23 @@ const response=(value,status=200)=>new Response(typeof value==='string'?value:JS
 const deferred=()=>{let resolve;const promise=new Promise(done=>resolve=done);return {promise,resolve};};
 const settle=()=>new Promise(done=>setImmediate(done));
 
+test('the IQB UI release changes the login and monitor representation without changing the grant',()=>fixture(async()=>{
+ const oldDocument=globalThis.document;
+ try{
+  for(const [content,version,wire] of [[undefined,undefined,'19.2+'],['19.0','19.0',null],['19.2','19.2','19.2+'],['not-a-release',undefined,'19.2+']]){
+   globalThis.document={head:{querySelector:selector=>selector==='meta[name="testcenter-original-ui-version"]'&&content?{content}:null}};
+   const calls=[];
+   globalThis.fetch=async(path,options)=>{const h=new Headers(options.headers);calls.push([path,h.get('x-testcenter-client-version'),h.get('authtoken')]);return response(path==='/session/login'?access('current'):[]);};
+   const session=new NativeMonitorSessionService();
+   await session.login('owned','password');
+   await session.text('GET','/monitor/group/owned/test-sessions');
+   assert.equal(session.uiVersion,version);
+   assert.deepEqual(calls,[['/session/login',wire,null],['/monitor/group/owned/test-sessions',wire,'current']]);
+   assert.equal(session.access().token,'current');
+   session.clear();
+  }
+ }finally{if(oldDocument===undefined)delete globalThis.document;else globalThis.document=oldDocument;}
+}));
 test('an identical complete access verification keeps the existing actor scope and open UI owner',()=>fixture(async()=>{
  globalThis.fetch=async()=>response(access('current'));const session=new NativeMonitorSessionService();await session.login('owned','password');const scope=session.accessSignal,previous=session.access();await session.verifyAccess(new AbortController().signal);assert.equal(session.accessSignal,scope);assert.equal(scope.aborted,false);assert.equal(session.access(),previous);
 }));

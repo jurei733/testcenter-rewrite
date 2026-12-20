@@ -25,6 +25,20 @@ const fixture=(handler,initial=scope(),uploadSettled=()=>{},preferences)=>{
  return {controller,calls,changes,setScope:value=>{current=value;}};
 };
 const normal=(call,rows=[file()])=>call.path.endsWith('/files')?{items:rows,totalCount:rows.length,dependencySizesCalculated:true}:overview();
+test('the IQB file view keeps every type panel and ignores a remembered Rewrite filter',async()=>{
+ const actor={...scope(),workspaceNumber:'17',nativeRole:'RW',adminUserId:'actor-a'};
+ const items=[file(),file('RESOURCE','Resource/owned.txt','Resource')];
+ const {controller}=fixture(call=>normal(call,items),actor,undefined,null);
+ await controller.connect();
+ assert.equal(controller.fileTypeFilter,'');
+ controller.setFileTypeFilter('Resource');
+ assert.equal(controller.fileTypeFilter,'');
+ assert.equal(controller.fileTypeFilterEnabled,false);
+ assert.equal(controller.rows('Unit').length,1);
+ assert.equal(controller.rows('Resource').length,1);
+ controller.files.forEach(entry=>controller.check(entry,true));
+ assert.equal(controller.selected.length,2);
+});
 test('native file type preferences keep the full catalog, isolate accounts and discard hidden deletion selections',async()=>{
  const persisted=new Map();
  const preferences=()=>({getItem:key=>persisted.get(key),setItem:(key,value)=>persisted.set(key,value),removeItem:key=>persisted.delete(key)});

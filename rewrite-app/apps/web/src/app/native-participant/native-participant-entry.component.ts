@@ -245,7 +245,7 @@ export class NativeParticipantEntryComponent {
   }catch(error){
    if(this.view.signal.aborted||(error instanceof Error&&error.name==='AbortError'))return;
    this.session.problem.set('');
-   if(error instanceof NativeMonitorHttpError)await this.loginFailure.show(error,this.view.signal);
+   if(error instanceof NativeMonitorHttpError)await this.loginFailure.show(error,this.view.signal,undefined,{direct:true});
    else this.problem.set('Problem bei der Anmeldung.');
   }
  }

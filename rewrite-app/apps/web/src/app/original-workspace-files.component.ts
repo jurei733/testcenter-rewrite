@@ -26,7 +26,7 @@ import {RewriteAppApiService,type ApiErrorLike} from './rewrite-app-api.service'
 import {RewriteAppOperatorAccessService} from './rewrite-app-operator-access.service';
 import {redactBugReportText,type OriginalWorkspaceDependencyChoice} from '@testcenter-rewrite-app/contracts';
 import {nativeRequestError} from './native-participant/native-http-policy';
-import {takeOriginalResultsEntryFromOperatorTab} from './native-participant/original-participant-bookmark';
+import {originalUiVersion,takeOriginalResultsEntryFromOperatorTab} from './native-participant/original-participant-bookmark';
 import {NativeLoginErrorDialogComponent,type NativeErrorDialogData} from './native-login-error-dialog.component';
 import {OriginalWorkspaceOperatorHeaderState} from './original-workspace-operator-header.component';
 import {OriginalWorkspaceDependencyChoiceDialogComponent} from './original-workspace-dependency-choice-dialog.component';
@@ -96,7 +96,7 @@ export class OriginalWorkspaceFilesComponent implements AfterViewInit,OnChanges,
    ()=>({token:this.state.ops.adminSessionToken.trim(),tenantKey:this.tenantKey,workspaceKey:this.workspaceKey,roles:this.access.roleAssignments,
      nativeRole:this.nativeRole,workspaceNumber:this.workspaceNumber,adminUserId:this.access.adminUserId}),
    ()=>{if(!this.destroyed){this.header.title.set(this.title);this.changed.markForCheck();}},
-   ()=>{void this.systemCheckInstallation.refresh();});
+   ()=>{void this.systemCheckInstallation.refresh();},originalUiVersion()?null:undefined);
  private readonly routeChanges=combineLatest([this.route.paramMap,this.route.queryParamMap]).subscribe(([params,query])=>{
    const workspaceNumber=params.get('workspaceNumber')??'';
    const value=workspaceNumber?params.get('workspaceTab'):query.get('tab');

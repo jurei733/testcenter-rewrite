@@ -1390,6 +1390,32 @@ test("native Root system config patches are scoped, authorized and atomic", asyn
   }
 });
 
+test("native UI release is pinned by the serving process alone", async () => {
+  for (const version of ["", "19.0", "19.2"]) {
+    const isolated = await createIsolatedServer({
+      FIRST_SLICE_STORE: "memory",
+      FIRST_SLICE_BOOTSTRAP_DEMO: "false",
+      FIRST_SLICE_ORIGINAL_UI_VERSION: version
+    });
+    try {
+      for (const path of ["/app", "/app/native-start?version=19.2", "/app/group-monitor/OWNED.UI.GROUP/full"]) {
+        const response = await fetch(isolated.baseUrl + path, { headers: { "X-Testcenter-Client-Version": "19.2+" } });
+        assert.equal(response.status, 200);
+        assert.match(response.headers.get("cache-control") ?? "", /no-cache/);
+        const html = await response.text();
+        const marks = html.match(/<meta name="testcenter-original-ui-version"[^>]*>/gu) ?? [];
+        assert.deepEqual(marks, version ? [`<meta name="testcenter-original-ui-version" content="${version}">`] : []);
+      }
+    } finally {
+      await closeServer(isolated.server);
+    }
+  }
+  await assert.rejects(
+    createIsolatedServer({ FIRST_SLICE_STORE: "memory", FIRST_SLICE_ORIGINAL_UI_VERSION: "19.1" }),
+    /FIRST_SLICE_ORIGINAL_UI_VERSION/u
+  );
+});
+
 test("native public system config advertises the configured HTTPS mount through both aliases", async () => {
   const advertisedUrl = "https://testcenter.example.test/lab/api";
   const isolated = await createIsolatedServer({

@@ -1042,6 +1042,19 @@ owned by this deployment or its trusted ingress:
 npm run start:compose:postgres:production
 ```
 
+Operators who need release-specific participant and group monitor behavior can
+set `FIRST_SLICE_ORIGINAL_UI_VERSION` on the API process serving the web app.
+With `19.0`, the native client requests the older session format without
+`loginMode` and uses the combined participant column. With `19.2`, it requests
+the split identity fields, shows the 19.2 guidance for a missing password on a
+direct link and sends end requests from the player or unit menu through the
+regular leave guards. Forced monitor commands keep their existing behavior.
+Both versions use the original file type panels. The additional Rewrite filter
+and its saved preference remain available in the default view.
+Leaving the setting empty preserves the previous defaults. Restart the process
+and reload the page after changing the setting. The setting does not change
+the grants or the version negotiation of separately hosted clients.
+
 Set `FIRST_SLICE_PUBLIC_NATIVE_API_BASE_URL` when the public API address differs
 from the address seen by the API process. Include the externally routed path,
 for example `https://test.example.org/lab/api`. Both legacy `system/config`

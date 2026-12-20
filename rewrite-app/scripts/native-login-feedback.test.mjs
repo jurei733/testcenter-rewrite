@@ -283,10 +283,21 @@ test('a rejected participant code and rate limiting use distinct, localized feed
  component.ngOnDestroy();
 });
 
-function dialogFixture(t){
+for(const [version,direct,changed]of [[undefined,true,false],['19.0',true,false],['19.2',false,false],['19.2',true,true]]){
+ test('the IQB '+(version??'default')+' login error keeps the 400 decision, direct='+direct,async t=>{
+  const f=dialogFixture(t,version);
+  await f.service.show(new HttpError(400),f.view.signal,undefined,{direct});
+  const {data}=f.opens[0].config;
+  assert.equal(data.error.label,'Fehlerhafte Daten');
+  assert.equal(data.error.code,400);
+  assert.equal(data.message?.includes('Internetverbindung')??false,changed);
+  assert.equal(f.clears,0);
+ });
+}
+function dialogFixture(t,uiVersion){
  let scope=new AbortController();const view=new AbortController(),opens=[],closed=new rx.Subject();let removed=0,closes=0,reloads=0,clears=0;
  const previousWindow=globalThis.window,previousDocument=globalThis.document;let location='http://owned.invalid/app/native-start';globalThis.window={location:{get href(){return location;},set href(value){location=value;reloads++;}}};globalThis.document={baseURI:'http://owned.invalid/app/'};t.after(()=>{if(previousWindow===undefined)delete globalThis.window;else globalThis.window=previousWindow;if(previousDocument===undefined)delete globalThis.document;else globalThis.document=previousDocument;});
- const session={get accessSignal(){return scope.signal;},clear(){clears++;}},dialogs={open(component,config){const ref={componentRef:{location:{nativeElement:{remove(){removed++;}}}},close(){closes++;closed.next();closed.complete();},afterClosed:()=>closed};opens.push({component,config,ref});return ref;}};
+ const session={uiVersion,get accessSignal(){return scope.signal;},clear(){clears++;}},dialogs={open(component,config){const ref={componentRef:{location:{nativeElement:{remove(){removed++;}}}},close(){closes++;closed.next();closed.complete();},afterClosed:()=>closed};opens.push({component,config,ref});return ref;}};
  bindings=new Map(Object.entries({MatDialog:dialogs,NativeMonitorSessionService:session,NativeErrorPresenterService:{register(){}}}));const service=new NativeLoginFailureService();
  return {service,view,opens,replace(){const old=scope;scope=new AbortController();old.abort();},get removed(){return removed;},get closes(){return closes;},get reloads(){return reloads;},get clears(){return clears;},get location(){return location;}};
 }

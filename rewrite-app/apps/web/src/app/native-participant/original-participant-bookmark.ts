@@ -1,3 +1,9 @@
+/** The serving process can pin release-specific presentation for the whole page. */
+export function originalUiVersion(): '19.0' | '19.2' | undefined {
+  const version = globalThis.document?.head?.querySelector<HTMLMetaElement>('meta[name="testcenter-original-ui-version"]')?.content;
+  return version === '19.0' || version === '19.2' ? version : undefined;
+}
+
 const reservedEntryNames = new Set([
   'r', 't', 'gm', 'sm', 'am', 'admin', 'superadmin', 'check',
   'home', 'workspace', 'operator-start', 'content', 'runtime', 'participant',

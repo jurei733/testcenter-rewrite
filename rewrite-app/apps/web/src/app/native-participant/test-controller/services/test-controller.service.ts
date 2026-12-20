@@ -9,6 +9,7 @@ import {
 } from 'rxjs';
 import { Injectable, inject } from '@angular/core';
 import {NativeHttpClient} from '../../native-http-client';
+import {originalUiVersion} from '../../original-participant-bookmark';
 import {NATIVE_RUN_TEST_ID} from '../../native-tokens';
 import { PRIMARY_OUTLET, Router } from '@angular/router';
 import { NativeOwnedDialog as MatDialog } from '../../native-owned-overlays';
@@ -888,6 +889,8 @@ export class TestControllerService {
       navigation = await this.closeAllBuffers(`setUnitNavigationRequest(${navString} LAST`);
       return this.router.navigate([`/native-test/${this.testId}/u/${navigation.targets.last}`], { state: { force } });
     case UnitNavigationTarget.END:
+      // IQB 19.2 sends the player's end request through the regular leave guards.
+      if (!force && originalUiVersion() === '19.2') return this.router.navigate(['/r/starter']);
       return this.terminateTest(
         force ? 'BOOKLETLOCKEDforced' : 'BOOKLETLOCKEDbyTESTEE',
         force,

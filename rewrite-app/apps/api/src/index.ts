@@ -692,6 +692,10 @@ const createApiRuntime = async (options: ProductionApiServerOptions = {}) => {
     false
   );
   const publicNativeApiBaseUrl = parsePublicNativeApiBaseUrl(process.env.FIRST_SLICE_PUBLIC_NATIVE_API_BASE_URL);
+  const originalUiVersion = process.env.FIRST_SLICE_ORIGINAL_UI_VERSION?.trim() || undefined;
+  if (originalUiVersion && originalUiVersion !== "19.0" && originalUiVersion !== "19.2") {
+    throw new Error("FIRST_SLICE_ORIGINAL_UI_VERSION must be 19.0 or 19.2 when set.");
+  }
   const systemCheckMedia = parseSystemCheckMedia(process.env.FIRST_SLICE_SYSTEM_CHECK_MEDIA);
   if (systemCheckMedia) await verifySystemCheckMediaIngress(systemCheckMedia);
   const adminLoginMaxFailures = parsePositiveIntegerEnvironmentValue(
@@ -947,6 +951,7 @@ const createApiRuntime = async (options: ProductionApiServerOptions = {}) => {
       },
       publicNativeApiBaseUrl,
       systemCheckMedia,
+      originalUiVersion,
       operatorAuthRequired,
       bootstrapAdmin: {
         configured: Boolean(bootstrapAdmin)
@@ -3219,7 +3224,8 @@ const resolveFrontendContentType = (pathname: string): string => {
 const serveFrontendRequest = async (
   response: ServerResponse,
   pathname: string,
-  permissionsPolicy?: string
+  permissionsPolicy?: string,
+  originalUiVersion?: string
 ): Promise<boolean> => {
   if (!(pathname === "/" || pathname === "/app" || pathname.startsWith("/app/"))) {
     return false;
@@ -3251,9 +3257,10 @@ const serveFrontendRequest = async (
   const nativeWorkspaceRoute = /^admin\/[^/]+(?:\/[^/]+)*\/?$/.test(relativePath);
   if (relativePath === "" || nativeMonitorRoute || nativeAttachmentRoute || nativeSystemCheckRoute || nativeWorkspaceRoute || !relativePath.includes(".")) {
     const html = await readFile(frontendIndexPath, "utf8");
-    const document = permissionsPolicy
-      ? html.replace("</head>", '<meta name="testcenter-system-check-media"></head>')
-      : html;
+    const media = permissionsPolicy ? '<meta name="testcenter-system-check-media">' : "";
+    const release = originalUiVersion === "19.0" || originalUiVersion === "19.2"
+      ? `<meta name="testcenter-original-ui-version" content="${originalUiVersion}">` : "";
+    const document = media || release ? html.replace("</head>", media + release + "</head>") : html;
     sendHtml(response, 200, document, permissionsPolicy);
     return true;
   }
@@ -4858,7 +4865,8 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
 
       if (request.method === "GET" && (pathname === "/" || pathname.startsWith("/app"))) {
         await serveFrontendRequest(response, pathname,
-          systemCheckMediaPermissionsPolicy(runtime.config.systemCheckMedia, request.headers.host, pathname));
+          systemCheckMediaPermissionsPolicy(runtime.config.systemCheckMedia, request.headers.host, pathname),
+          runtime.config.originalUiVersion);
         return;
       }
 
