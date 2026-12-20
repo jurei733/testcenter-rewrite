@@ -348,7 +348,7 @@
     "ua-parser-js": "1.0.41"
   },
   "overrides": {
-    "vite": "7.3.7",
+    "vite": "7.3.8",
     "glob": "14.0.7",
     "minimatch": "11.0.10",
     "terser": "5.51.4",
