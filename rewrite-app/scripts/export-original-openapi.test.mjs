@@ -44,7 +44,12 @@ test("Original OpenAPI handles the file route, optional alias, reports and detai
     [details]: { get: { responses: { 200: { content: { "application/json": { schema: { properties: schema } } } } } } }
   }));
   assert.equal(doc.paths["/file/{group_token}/{path}"].get.parameters[0].name, "path");
-  assert.deepEqual(doc.paths[details].get.responses[200].content["application/json"].schema, schema);
+  assert.deepEqual(doc.paths[details].get.responses[200].content["application/json"].schema, {
+    oneOf: [
+      { type: "object", additionalProperties: schema },
+      { type: "array", items: schema }
+    ]
+  });
   assert.equal(Object.keys(doc.paths).length, 4);
 });
 

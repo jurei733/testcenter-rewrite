@@ -68,9 +68,14 @@ export function mergeSpecs(version, specs) {
         }
         if (route === "[GET] /workspace/{ws_id}/responses/detailed") {
           const media = operation.responses["200"].content["application/json"];
-          // The source nests the array schema itself under "properties".
-          assert.equal(media.schema.properties.type, "array");
-          media.schema = media.schema.properties;
+          // Each group contains the documented list of sessions. PHP encodes an empty
+          // result or sequential group names "0", "1", ... as a list of lists.
+          const sessions = media.schema.properties;
+          assert.equal(sessions.type, "array");
+          media.schema = { oneOf: [
+            { type: "object", additionalProperties: sessions },
+            { type: "array", items: sessions }
+          ] };
         }
         paths[path][method] = operation;
       }

@@ -197,7 +197,9 @@ with a local IQB Testcenter 19.0.0 or 19.2.0 checkout. Use a fresh output file.
 The offline command checks the source specifications against pinned hashes and
 the public route catalogue. It combines the schemas, resolves local references,
 and fixes the multiline example indentation, missing string header schemas,
-the file path placeholder and the misplaced detailed-response array schema.
+the file path placeholder and the grouping of detailed responses. Each group
+contains a list of sessions. An empty result or consecutive group names starting
+at zero use PHP's list representation. Other group names produce a JSON object.
 The OpenAPI 3.0 document uses the native service root `/` as its base.
 If a reverse proxy mounts the API under a prefix, configure that server URL in the client.
 The file path includes the workspace prefix and can span multiple segments.
