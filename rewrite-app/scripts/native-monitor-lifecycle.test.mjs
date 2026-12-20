@@ -400,6 +400,36 @@ test('Goto requires confirmation before reopening an expired booklet timer with 
   f.component.ngOnDestroy();
  }
 });
+test('IQB GOTO does not reopen a different inherited clock at the same block position',async()=>{
+ const saved=globalThis.document;
+ try{
+  for(const release of ['19.0','19.2',undefined]){
+   globalThis.document={head:{querySelector:()=>release?{content:release}:null}};
+   const f=managerFixture();
+   f.manager.connect('A');
+   const block=(id,alias,nested,minutes)=>({id,blockId:'B2',restrictions:{timeMax:{minutes}},children:
+    nested?[{id:'inner',restrictions:{},children:[{id:'unit',alias}]}]:[{id:'unit',alias}]});
+   const selected=block('shared','direct',false,2);
+   const other=block('outer','nested',true,1);
+   const matched=block('shared','matched',true,2);
+   const row=(testId,target,balance)=>({data:{testId,bookletName:'BOOK'},
+    booklet:{units:{id:'[0]',restrictions:{},children:[target]}},timeLeft:{[target.id]:balance}});
+   const expired=row('1',selected,0), running=row('2',selected,1), inherited=row('3',other,0);
+   const selection={element:selected,originSession:expired}, targets=[expired,running,inherited];
+   assert.equal(f.manager.getGotoReopenLimit(selection,targets),release?2:1);
+   assert.deepEqual(f.manager.getGotoInheritedReopenIds(selection,targets),release?[]:['3']);
+   assert.deepEqual(f.manager.getGotoInheritedReopenIds(selection,[row('4',matched,0)]),['4']);
+   await rx.firstValueFrom(f.manager.testCommandGoto(selection,1,targets));
+   const reopen='| closed timeblock reopened - new remaining time 1';
+   assert.deepEqual(f.writes,[
+    {type:'goto',args:['id','direct',reopen],ids:['1']},
+    {type:'goto',args:['id','direct',''],ids:['2']},
+    {type:'goto',args:release?['id','nested','',profileContract.originalGotoKeepInheritedTimer]:['id','nested',reopen],ids:['3']}
+   ]);
+   f.manager.disconnect();
+  }
+ }finally{if(saved===undefined)delete globalThis.document;else globalThis.document=saved;}
+});
 test('Goto separates confirmed inherited reopening from another recipient whose clock is still running', async () => {
  const f = managerFixture();
  f.manager.connect('A');

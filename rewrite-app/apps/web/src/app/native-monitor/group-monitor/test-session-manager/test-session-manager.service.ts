@@ -8,6 +8,7 @@ import {
   delay, filter, mergeMap, map, startWith, switchMap, take, takeUntil, tap
 } from 'rxjs/operators';
 import { BackendService } from '../backend.service';
+import { originalUiVersion } from '../../../native-participant/original-participant-bookmark';
 import { BookletService } from '../booklet/booklet.service';
 import { TestSessionUtil } from '../test-session/test-session.util';
 import {
@@ -623,6 +624,7 @@ export class TestSessionManager {
     const blockId = selection.element?.blockId;
     if (!blockId) return [];
     const destinations: GotoDestination[] = [];
+    const iqb = originalUiVersion();
     for (const session of sessions) {
       if (!session.data.bookletName || !isBooklet(session.booklet)) continue;
 
@@ -640,11 +642,14 @@ export class TestSessionManager {
       const effectiveTimer = root.restrictions?.timeMax?.minutes ? root : timer;
       const effectiveRemaining = effectiveTimer ? session.timeLeft?.[effectiveTimer.id] : undefined;
       const inheritedMinutes = effectiveTimer !== destination.parent ? effectiveTimer?.restrictions.timeMax?.minutes ?? null : null;
-      const restoresAuthoredTime = inheritedMinutes !== null &&
+      // In an IQB profile the selected block ID identifies the clock. A shared
+      // block position alone cannot grant more time on a different parent.
+      const keepParent = !!iqb && inheritedMinutes !== null && effectiveTimer?.id !== selection.element?.id;
+      const restoresAuthoredTime = !keepParent && inheritedMinutes !== null &&
         typeof effectiveRemaining === 'number' && effectiveRemaining <= 0;
       destinations.push({
-        testId: session.data.testId, alias: destination.unit.alias, timed: effectiveTimer !== null, reopenLimit,
-        inheritedMinutes, restoresAuthoredTime
+        testId: session.data.testId, alias: destination.unit.alias, timed: effectiveTimer !== null,
+        reopenLimit: keepParent ? null : reopenLimit, inheritedMinutes, restoresAuthoredTime
       });
     }
     return destinations;
