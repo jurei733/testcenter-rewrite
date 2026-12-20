@@ -811,6 +811,28 @@ test('only an unforced IQB 19.2 player end enters the regular guarded return to 
   }
  }finally{if(oldDocument===undefined)delete globalThis.document;else globalThis.document=oldDocument;}
 });
+test('only the 19.0 toolbar ignores booklet widgets on initial load and unit changes',()=>{
+ const field=memberFrom('test-controller/services/toolbar-widget.service.ts','ToolbarWidgetService')('widgets');
+ const code=ts.transpileModule('return '+field.initializer.getText()+';',{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
+ const widgets=new Function('combineLatest','map','originalUiVersion','getWidgetTitle','getWidgetIcon',code);
+ const oldDocument=globalThis.document;
+ try{
+  for(const content of [undefined,'19.2','19.0']){
+   globalThis.document={head:{querySelector:selector=>selector==='meta[name="testcenter-original-ui-version"]'&&content?{content}:null}};
+   const tcs={state$:new rx.BehaviorSubject('LOADING'),currentUnitSequenceId$:new rx.BehaviorSubject(1),
+    currentUnit:{widgets:[{model:'CALCULATOR'}]}};
+   const seen=[],delivery={findWidget:model=>model==='CALCULATOR'?{title:'Rechner'}:undefined};
+   const sub=widgets.call({tcs,delivery},rx.combineLatest,ops.map,load('original-participant-bookmark.ts').originalUiVersion,
+    (model,label)=>label??model,model=>model).subscribe(items=>seen.push(items.map(item=>item.title)));
+   tcs.state$.next('RUNNING');
+   tcs.currentUnit={widgets:[]};tcs.currentUnitSequenceId$.next(2);
+   tcs.currentUnit={widgets:[{model:'PERIODIC_TABLE'}]};tcs.currentUnitSequenceId$.next(3);
+   tcs.state$.next('PAUSED');sub.unsubscribe();
+   assert.deepEqual(seen,content==='19.0'?[[],[],[],[],[]]:[[],['Rechner'],[],['PERIODIC_TABLE'],[]],String(content));
+  }
+ }finally{if(oldDocument===undefined)delete globalThis.document;else globalThis.document=oldDocument;}
+});
+
 test('the IQB 19.2 unit menu delegates to the same guarded end request and keeps custom text during cancellation',async()=>{
  const method=memberFrom('test-controller/components/unit-menu/unit-menu.component.ts','UnitMenuComponent')('terminateTest');
  const code=ts.transpileModule('class Menu { '+method.getText()+' }',{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
