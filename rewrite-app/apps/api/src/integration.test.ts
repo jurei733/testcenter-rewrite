@@ -1058,6 +1058,7 @@ test("native public system config projects bootstrap settings and safe notice HT
     assert.equal(initial.body.iqbStandardResponseTypeMax, 1);
     assert.deepEqual(initial.body.bruteForceProtection, ["login", "person"]);
     assert.deepEqual(initial.body.customTexts, {});
+    assert.deepEqual(initial.body.appConfig, {});
     assert.equal(initial.body.passwordMinLength, 10);
     assert.equal(initial.body.passwordPattern, ".*[0-9].*");
     assert.equal(initial.body.broadcastingServiceUri, "");

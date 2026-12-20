@@ -4910,7 +4910,8 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
           });
           return;
         }
-        const settings = await services.applicationSettings.getApplicationSettings();
+        // The native client supplies its own defaults until settings have been saved.
+        const settings = await runtime.repository.getApplicationSettings();
         sendJson(response, 200, projectOriginalSystemConfig({
           request, pathname, settings, commitSha: runtime.build.commitSha,
           publicNativeApiBaseUrl: runtime.config.publicNativeApiBaseUrl,
