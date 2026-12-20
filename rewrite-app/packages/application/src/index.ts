@@ -28490,7 +28490,8 @@ export const createFirstSliceServices = (
   const isWorkspaceArchive = (fileName:string) => /\.zip$/i.test(fileName)&&!/\.itcr\.zip$/i.test(fileName);
   const workspaceUploadOrder: WorkspaceFileType[]=['Resource','Unit','Booklet','Testtakers','SysCheck'];
   const uploadWorkspaceMembers = async (workspace:Workspace,scope:WorkspaceUploadScope,members:WorkspaceUploadMember[],
-      authority?:OriginalWorkspaceWriteAuthority):Promise<WorkspaceArchiveUploadReport['entries']> => {
+      multipart?:{authority?:OriginalWorkspaceWriteAuthority}):Promise<WorkspaceArchiveUploadReport['entries']> => {
+    const authority=multipart?.authority;
     const entries:WorkspaceArchiveUploadReport['entries']=[];
     const candidates=members.map((member,index)=>{
       const {fileName}=member,mediaType=originalResourceMediaType(fileName);
@@ -28562,7 +28563,7 @@ export const createFirstSliceServices = (
           && (error.details as {diagnostics?:ImportJobDiagnostic[]}|undefined)?.diagnostics?.some(
             diagnostic=>diagnostic.code==='source_document_xml_malformed');
         const validationReport=malformedXml?{}:readValidationReport();
-        const diagnostics=workspaceFileReportErrors(member.projected,error,requireLoginPassword);
+        const diagnostics=workspaceFileReportErrors(member.projected,error,requireLoginPassword,multipart ? member.bytes : undefined);
         if(error.errorCode==='workspace_file_identifier_duplicate'){
           const id=error.details&&typeof error.details==='object'&&'conflictingSourcePackageId'in error.details?error.details.conflictingSourcePackageId:null;
           const duplicate=typeof id==='string'?await repository.getSourcePackageById(id):null;
@@ -28642,7 +28643,7 @@ export const createFirstSliceServices = (
       }
       return true;
     });
-    const entries=await uploadWorkspaceMembers(workspace,scope,acceptedMembers,input.authority);
+    const entries=await uploadWorkspaceMembers(workspace,scope,acceptedMembers,{authority:input.authority});
     const availability=entries.some(entry=>entry.status!=='rejected')?await workspaceFiles.ensureAvailable(workspace,input.authority):null;
     const report=Object.fromEntries(entries.map(entry=>{
       const validation=entry.validationReport??{};

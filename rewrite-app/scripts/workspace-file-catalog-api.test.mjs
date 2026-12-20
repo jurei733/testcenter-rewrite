@@ -936,6 +936,69 @@ for(const kind of kinds)test(kind+': complete protected file catalog preserves b
         }
       });
 
+      await t.test('original multipart reports unsigned wide XML with leading whitespace without replacing a file',async()=>{
+        const name='bare-big.xml', prior=await download('SysCheck',name);
+        const before=await api(scoped+'/files');
+        const text=xml('SysCheck','CHECK.LEADING');
+        const le=Buffer.from(' '+text,'utf16le');
+        const wide=Buffer.concat([Buffer.from([10,0,0,0]),utf32('CHECK.LEADING')]);
+        const missingTag=line=>({error:["Error [4] in line "+line+": Start tag expected, '<' not found"]});
+        assert.deepEqual(await send([
+          [name,le],['spaces.zip',workspaceZip([
+            ['be.xml',Buffer.from(le).swap16()],['le32.xml',wide],['be32.xml',Buffer.from(wide).swap32()],
+            ['crlf.xml',Buffer.from('\r\n'+text,'utf16le')],['tab.xml',Buffer.from('\t'+text,'utf16le')]
+          ])]
+        ],207),{
+          [name]:missingTag(1),'spaces.zip_Extract/be.xml':emptyDocument,
+          'spaces.zip_Extract/le32.xml':missingTag(2),'spaces.zip_Extract/be32.xml':emptyDocument,
+          'spaces.zip_Extract/crlf.xml':missingTag(1),'spaces.zip_Extract/tab.xml':missingTag(1)
+        });
+        assert.deepEqual(await api(scoped+'/files'),before);
+        assert.deepEqual(await download('SysCheck',name),prior);
+      });
+
+      await t.test('original multipart reports unsupported declaration labels on rejected XML before replacement',async()=>{
+        const name='declared-big.xml', prior=await download('SysCheck',name);
+        const before=await api(scoped+'/files');
+        const declared=encoding=>'<?xml version="1.0" encoding="'+encoding+'"?>'+xml('SysCheck','CHECK.DECLARATION');
+        const unsupported=encoding=>({error:['Error [32] in line 1: Unsupported encoding '+encoding]});
+        assert.deepEqual(await send([
+          [name,declared('ISO-6937')],['labels.zip',workspaceZip([
+            ['other.xml',declared('UTF-9')],['lower.xml',declared('iso-6937')]
+          ])]
+        ],207),{
+          [name]:unsupported('ISO-6937'),'labels.zip_Extract/other.xml':unsupported('UTF-9'),
+          'labels.zip_Extract/lower.xml':unsupported('iso-6937')
+        });
+        assert.deepEqual(await api(scoped+'/files'),before);
+        assert.deepEqual(await download('SysCheck',name),prior);
+      });
+
+      await t.test('declaration errors retain the reference line and never expose malformed or unbounded labels',async()=>{
+        const before=await api(scoped+'/files');
+        const doc=xml('SysCheck','CHECK.UNSUPPORTED');
+        const rejected=await send([
+          ['lines.xml','<?xml\r\nversion="1.0"\r\nencoding="UTF-9"?>'+doc],
+          ['value.xml',"<?xml version='1.0' encoding=\n'ISO-6937'?>"+doc],
+          ['path.xml','<?xml version="1.0" encoding="synthetic/private.xml"?>'+doc],
+          ['long.xml','<?xml version="1.0" encoding="'+'SYNTHETIC'.repeat(10)+'"?>'+doc]
+        ],207);
+        assert.deepEqual(rejected['lines.xml'],{error:['Error [32] in line 3: Unsupported encoding UTF-9']});
+        assert.deepEqual(rejected['value.xml'],{error:['Error [32] in line 2: Unsupported encoding ISO-6937']});
+        assert.deepEqual(rejected['path.xml'],{error:['Unsupported XML encoding.',
+          "Source package 'path.xml' contained malformed XML near line 1: xml declaration is not well-formed"]});
+        assert.deepEqual(rejected['long.xml'],{error:['Unsupported XML encoding.']});
+        assert.deepEqual(await api(scoped+'/files'),before);
+      });
+
+      await t.test('original multipart preserves whitespace and bytes for UTF-8 and signed UTF-16',async()=>{
+        const utf8=Buffer.from(' \t\n'+xml('SysCheck','CHECK.UTF8.SPACE'));
+        const utf16=Buffer.from('\uFEFF '+xml('SysCheck','CHECK.UTF16.SPACE'),'utf16le');
+        await send([['space-utf8.xml',utf8],['space-utf16.xml',utf16]],201);
+        assert.deepEqual(await download('SysCheck','space-utf8.xml'),utf8);
+        assert.deepEqual(await download('SysCheck','space-utf16.xml'),utf16);
+      });
+
       await t.test('native removal after Unit replacement preserves the previous Booklet source and its canonical guard',async()=>{
         const oldPath='Resource/before.voud',currentPath='Resource/after.voud';
         const revision=name=>xml('Unit','SWITCH','<DefinitionRef player="catalog-player@1.2.9">'+name+'</DefinitionRef>');
