@@ -837,6 +837,81 @@ test('native TimeMax permits movement inside its block and refuses to leave thro
   assert.equal(notices.length,3);
  }finally{f.finish();}
 });
+test('leaving waits for already closed response batches even when the final flush is empty',async t=>{
+ t.mock.timers.enable({apis:['setTimeout','setInterval']});
+ const f=nativeBuffers();
+ try{
+  f.enqueue();
+  const drained=f.controller.closeAllBuffers('confirmed leave');
+  t.mock.timers.tick(1);
+  assert.equal(await drained,f.controller.navigation$.getValue());
+  assert.equal(f.calls.length,3);
+  let left=false;
+  const finish=f.controller.closeAllBuffers('terminate','saved').then(()=>{left=true;});
+  t.mock.timers.tick(1);
+  f.requests.testState.next(null);f.requests.testState.complete();
+  f.requests.unitState.next(null);f.requests.unitState.complete();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(left,false,'a second, empty close must not retire an outstanding answer');
+  f.requests.unitData.next(null);f.requests.unitData.complete();
+  await finish;
+  assert.equal(left,true);
+  assert.equal(f.calls.length,3);
+ }finally{f.finish();}
+});
+
+test('overlapping periodic answer batches retain distinct receipts and later writes cannot starve the barrier',async t=>{
+ t.mock.timers.enable({apis:['setTimeout','setInterval']});
+ const f=nativeBuffers();
+ try{
+  const sent=[];
+  f.controller.booklet={config:{unit_responses_buffer_time:100}};
+  f.controller.bs.updateDataParts=()=>{const r=new rx.Subject();sent.push(r);return r;};
+  f.controller.setupUnitDataPartsBuffer();
+  const save=answer=>f.controller.unitDataPartsBuffer$.next({unitAlias:'UNIT_A',dataParts:{answer},unitStateDataType:'native'});
+  save('one');t.mock.timers.tick(100);
+  save('two');t.mock.timers.tick(100);
+  assert.equal(sent.length,2);
+  const finish=f.controller.closeAllBuffers('close while saving','saved');
+  let done=false;void finish.then(()=>{done=true;});
+  t.mock.timers.tick(1);
+  save('three');t.mock.timers.tick(100);
+  assert.equal(sent.length,3);
+  sent[1].next(null);sent[1].complete();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(done,false);
+  sent[0].next(null);sent[0].complete();
+  await finish;
+  assert.equal(done,true);
+  assert.equal(sent[2].observed,true);
+  sent[2].next(null);sent[2].complete();
+ }finally{f.finish();}
+});
+
+for(const action of ['retire','timeout'])test(`prior writes remain protected on ${action} during a final saved close`,async t=>{
+ t.mock.timers.enable({apis:['setTimeout','setInterval']});
+ const f=nativeBuffers();
+ try{
+  f.enqueue();
+  const drained=f.controller.closeAllBuffers('navigate');
+  t.mock.timers.tick(1);
+  await drained;
+  const closing=f.controller.closeAllBuffers('terminate','saved');
+  const rejected=assert.rejects(closing);
+  t.mock.timers.tick(1);
+  if(action==='retire')f.owner.abort();
+  else t.mock.timers.tick(20000);
+  await rejected;
+  if(action==='retire')assert.ok(Object.values(f.requests).every(r=>!r.observed));
+  else{
+   for(const r of Object.values(f.requests)){r.next(null);r.complete();}
+   const retry=f.controller.closeAllBuffers('retry after delayed receipts','saved');
+   t.mock.timers.tick(1);
+   assert.equal(await retry,f.controller.navigation$.getValue());
+  }
+ }finally{f.finish();}
+});
+
 test('native Source empty saved-buffer close requires all three distinct buffer kinds',async t=>{
  t.mock.timers.enable({apis:['setTimeout','setInterval']});const f=nativeBuffers();try{const nav=f.controller.navigation$.getValue(),p=f.controller.closeAllBuffers('empty','saved');t.mock.timers.tick(1);assert.equal(await p,nav);}finally{f.finish();}
 });

@@ -1,5 +1,5 @@
 import {
-  bufferWhen, concatMap, expand, filter, ignoreElements, last, map, scan, share, shareReplay, take, takeUntil, takeWhile,
+  bufferWhen, concatMap, expand, filter, ignoreElements, last, map, share, shareReplay, take, takeUntil, takeWhile,
   tap, timeout, withLatestFrom
 } from 'rxjs/operators';
 import {
@@ -99,6 +99,7 @@ export class TestControllerService {
   private readonly retireNative=()=>{
     if(this.nativeRetired)return;
     this.nativeRetired=true;
+    this.pendingSaves.clear();
     this.recoveryToast?.dismiss();this.recoveryToast=undefined;
     this.nativeSubscriptions.unsubscribe();
     for(const name of Object.keys(this.subscriptions))this.destroySubscription(name);
@@ -113,7 +114,16 @@ export class TestControllerService {
     if(!this.nativeCurrent)return Subscription.EMPTY;
     const subscription=start();this.nativeSubscriptions.add(subscription);return subscription;
   }
-  private reportBufferEvent(event:BufferFlushEvent){if(this.nativeCurrent)this.bufferFlushEventsOnClose$.next(event);}
+  private nextFlushId = 0;
+  private readonly pendingSaves = new Set<string>();
+
+  private reportBufferEvent(event: BufferFlushEvent): void {
+    if (!this.nativeCurrent) return;
+    const key = event.type + ':' + event.id;
+    if (event.event === 'closed') this.pendingSaves.add(key);
+    else this.pendingSaves.delete(key);
+    this.bufferFlushEventsOnClose$.next(event);
+  }
 
   testId = '';
   readonly state$ = new BehaviorSubject<TestControllerState>('INIT');
@@ -274,7 +284,7 @@ export class TestControllerService {
 
     const factory = () => {
       const closer$ = merge(
-        timer(Number(this.booklet?.config[configSetting] || 100000)).pipe(map(() => configSetting)),
+        timer(Number(this.booklet?.config[configSetting] || 100000)).pipe(map(() => configSetting + ':' + ++this.nextFlushId)),
         this.bufferClosed$
       ).pipe(take(1),share());
       // the calling site 'bufferWhen' doesn't expose what caused the close. Forwarding the closing value
@@ -355,25 +365,14 @@ export class TestControllerService {
     delete this.subscriptions[name];
   }
 
-  // todo when calling closeAllBuffers, the resulting closingSignalId could result in an empty array, because the timer flush could have already happened in the meantime. Check if it is critical to know who exactly is reponsible for flushing the buffers
   async closeAllBuffers(reasonType: string, trackEvent: BufferFlushEventType = 'closed'): Promise<NavigationState> {
     if(!this.nativeCurrent)throw this.nativeHttp.ownError(new DOMException('Native run retired','AbortError'));
-    const closingSignalId = `${reasonType}:${Math.random()}`;
-
+    const closingSignalId = reasonType + ':' + ++this.nextFlushId;
+    const waiting = new Set(bufferTypes.map(type => type + ':' + closingSignalId));
     const closingBufferListener = this.bufferFlushEventsOnClose$
       .pipe(
-        scan(
-          (agg, current) => {
-            if ((current.id === closingSignalId) && (current.event === trackEvent)) {
-              if(bufferTypes.includes(current.type)&&![...agg].some(prior=>prior.type===current.type))agg.add(current);
-            }
-            return agg;
-          },
-          new Set<BufferFlushEvent>()
-        ),
-        // After setting bufferClosed.next(), all three buffers will be closed, each emitting a 'closed' event and possibly a 'saved' event. Because closeAllBuffers() only tracks one kind of event, the happy path should produce N events of bufferTypes.length
-        takeWhile(flushedBuffers => flushedBuffers.size < bufferTypes.length, true),
-        filter(flushedBuffers=>flushedBuffers.size===bufferTypes.length),
+        filter(event => event.event === trackEvent && waiting.delete(event.type + ':' + event.id) && waiting.size === 0),
+        take(1),
         withLatestFrom(this.navigation$),
         map(([_, navigation]) => navigation),
         takeUntil(this.nativeRetired$),
@@ -382,7 +381,14 @@ export class TestControllerService {
 
     // setTimeout defers by one tick to ensure closingBufferListener is subscribed
     // before the bufferClosed$ signal is emitted, avoiding a race condition.
-    const deferredClose=setTimeout(()=>{this.nativeCloseTimers.delete(deferredClose);if(this.nativeCurrent)this.bufferClosed$.next(closingSignalId);},0);
+    const deferredClose = setTimeout(() => {
+      this.nativeCloseTimers.delete(deferredClose);
+      if (!this.nativeCurrent) return;
+      // A periodic flush or the preceding navigation may have taken the last
+      // answer. Await its receipt too, without waiting on later user edits.
+      if (trackEvent === 'saved') this.pendingSaves.forEach(key => waiting.add(key));
+      this.bufferClosed$.next(closingSignalId);
+    }, 0);
     this.nativeCloseTimers.add(deferredClose);
     return lastValueFrom(closingBufferListener).catch(error=>{throw this.nativeHttp.ownError(error);});
   }
