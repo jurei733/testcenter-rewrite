@@ -217,8 +217,12 @@ test('only the exact native Simple 2.1.0 release receives structured Verona 3 an
 
 test('only the exact native Simple releases fall back when a saved authored page is missing', async () => {
   const {prepareNativePlayerDocument, prepareNativePlayerHtml} = load('native-player-html.ts');
-  for (const version of ['1.0.1', '2.1.0', '4.0.0', '5.2.0']) {
-    const filename = resolve(app, 'test-fixtures/original-testcenter/players/verona-simple-player-' + version + '.html.br.base64');
+  const players = resolve(app, 'test-fixtures/original-testcenter/players');
+  const previous = readFileSync(resolve(players, 'verona-player-simple-6.0.html'), 'utf8');
+  assert.deepEqual(await prepareNativePlayerDocument(previous), {html: previous, restoresAuthoredPageIds: false});
+  for (const version of ['1.0.1', '2.1.0', '4.0.0', '5.2.0', '6.0.5']) {
+    const prefix = version === '6.0.5' ? 'verona-player-simple-' : 'verona-simple-player-';
+    const filename = resolve(players, prefix + version + '.html.br.base64');
     const html = brotliDecompressSync(Buffer.from(readFileSync(filename, 'utf8'), 'base64')).toString('utf8');
     const prepared = await prepareNativePlayerDocument(html);
     assert.equal(prepared.restoresAuthoredPageIds, true);

@@ -10,6 +10,7 @@ const simpleStartPage = 'Pages.goto(playerConfig.startPage || 1);';
 const simple210Sha256 = '95343e3c9a9855da177f805b81a3b1a43136b4c9ca6f7a1c87a43cd34fb70770';
 const simple400Sha256 = '3d7023bc70bbaf1996480ba24feecb0fe5394dcf58a325da6b9c3e07cac35f6b';
 const simple520Sha256 = '23177baf0020355e04c52841b61e872c62aed7c536dfa93155783d3ae1bf0727';
+const simple605Sha256 = 'bece3e969e4267a5690620b4a9b056c5245c02697628b1306dca630423a7b2d3';
 
 export type PreparedNativePlayerDocument = {html: string; restoresAuthoredPageIds: boolean};
 
@@ -57,7 +58,7 @@ async function preparePlayerDocument(html: string, boundRestoredPage: boolean): 
       restoresAuthoredPageIds: true
     };
   }
-  if (sha256 === simple400Sha256 || sha256 === simple520Sha256) {
+  if (sha256 === simple400Sha256 || sha256 === simple520Sha256 || sha256 === simple605Sha256) {
     return {
       html: boundRestoredPage ? withSimplePageBounds(html, simpleStartPage, 'playerConfig.startPage') : html,
       restoresAuthoredPageIds: true
