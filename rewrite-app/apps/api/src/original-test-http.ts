@@ -77,7 +77,13 @@ export async function handleOriginalTestHttp(input:{request:IncomingMessage;path
   let body:unknown;try{body=await input.readBody(nativeWriteErrors,(log||lock||nativeCommand)?decodeOriginalTestLogJson:undefined,purpose);}catch(error){if(error instanceof SyntaxError){if(nativeWriteErrors){sendNativeTestError(input,500,'Internal error.');return true;}throw new FirstSliceError(400,'original_json_invalid','Request body must be valid JSON.');}throw error;}
   if(timer){input.send(200,await input.services.originalTest.enterTimer({token,testNumber:timer[1]!,body}));return true;}
   if(producer){await input.services.originalCommand.send({token,body});input.raw(201,'','text/html; charset=UTF-8');return true;}
-  if(commands){const wire=await input.services.originalCommand.poll({token,testNumber:commands[1]!,body});await input.subscribe?.({channel:'commands',testNumber:commands[1]!},token);input.raw(200,wire,'application/json');return true;}
+  if(commands){
+   const wire=await input.services.originalCommand.poll({token,testNumber:commands[1]!,body,
+    nativeConnectionPage:input.request.headers['x-native-connection-page'],
+    acceptConnectionRevision:revision=>input.header('X-Native-Connection-Revision',String(revision))});
+   await input.subscribe?.({channel:'commands',testNumber:commands[1]!},token);
+   input.raw(200,wire,'application/json');return true;
+  }
   if(lock){await input.services.originalTest.patchLock({token,testNumber:lock[1]!,body});input.raw(200,'','text/html; charset=UTF-8');return true;}
   if(log){await input.services.originalTest.putLog({token,testNumber:log[1]!,body,deliveryId:input.request.headers['x-native-delivery-id']});input.raw(201,'','text/html; charset=UTF-8');return true;}
   if(unitWrite){const request={token,testNumber:unitWrite[1]!,unitName:unitWrite[2]!,body,deliveryId:input.request.headers['x-native-delivery-id']};

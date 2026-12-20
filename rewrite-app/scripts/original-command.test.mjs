@@ -708,6 +708,120 @@ for(const kind of kinds)test(`${kind}: real native command producer, queue and A
    await goto('OUTSIDE','');
    assert.equal((await enter('B')).status,'cancelled');
   });
+  await t.test('19.2 advances only the connection field and records one zero-clock row per loss and recovery', async () => {
+   const currentServices = createFirstSliceServices({
+    repository, originalXmlSchemaValidator: validator, xmlSchemaProfile: 'original-19', originalUiVersion: '19.2'
+   });
+   const {person} = await authenticate('owned-command-canonical');
+   const testNumber = await create('connection-192', person);
+   const access = {token: person.token, testNumber};
+   const read = {...access, nativeStateProtocol: '1', nativeConnectionPage: '1'};
+   const {originalCommand: command, originalTest: test} = currentServices;
+   const inspect = () => run(testNumber, person);
+   const {testRunId} = await current(testNumber, person);
+   const events = async () => (await repository.listParticipantTestLogsByWorkspace(ids.tenantId, ids.workspaceId))
+    .filter(row => row.testRunId === testRunId && row.logKey === '"CONNECTION"')
+    .map(row => [row.logContent, row.timestamp]).sort();
+   const expectState = async (before, mode) => {
+    const after = await inspect();
+    assert.deepEqual(after.originalTestState, {...before.originalTestState, CONNECTION: mode});
+    assert.deepEqual(after.unitResponses, before.unitResponses);
+    const prior = before.originalResultState.nativeWriteGuard;
+    const revision = prior.revision + 1;
+    assert.deepEqual(after.originalResultState.nativeWriteGuard,
+     {...prior, revision, fields: {...prior.fields, CONNECTION: revision}});
+   };
+   await test.patchState({...access, patch: [
+    {key: 'CONNECTION', content: 'WEBSOCKET', timeStamp: 10},
+    {key: 'CURRENT_UNIT_ID', content: 'ORACLE.POW.UNIT', timeStamp: 11}
+   ]});
+   const old = await test.read(read);
+   const page = await test.read(read);
+   const before = await inspect();
+   await command.connectionLost({...access, stillDisconnected: () => false});
+   await command.pageConnectionLost({...access, pageId: old.nativeConnectionPage});
+   await assert.rejects(command.pageConnectionLost({...access, pageId: undefined}), error => error.statusCode === 400);
+   assert.deepEqual(await inspect(), before);
+   const depart = () => command.pageConnectionLost({...access, pageId: page.nativeConnectionPage});
+   await Promise.all([depart(), depart()]);
+   await expectState(before, 'LOST');
+   assert.deepEqual(await events(), [['LOST', 0]]);
+   const stale = await test.patchState({...access, stateBase: page.nativeStateBase, deliveryId: randomUUID(),
+    patch: [{key: 'CONNECTION', content: 'WEBSOCKET', timeStamp: 12}]});
+   assert.deepEqual(stale.supersededKeys, ['CONNECTION']);
+   assert.equal((await inspect()).originalTestState.CONNECTION, 'LOST');
+   const next = await test.read(read);
+   const lost = await inspect();
+   assert.equal(await command.pending(access), '[]');
+   await assert.rejects(command.poll({...access, body: {lastCommandId: 'bad'}}), error => error.statusCode === 500);
+   await assert.rejects(command.poll({...access, token: peer.person.token, body: {}}), error => error.statusCode === 403);
+   assert.deepEqual(await inspect(), lost);
+   const bases = [];
+   await assert.rejects(command.poll({...access, body: {}, nativeConnectionPage: old.nativeConnectionPage,
+    acceptConnectionRevision: value => bases.push(value)}), error => error.statusCode === 403);
+   assert.deepEqual(await inspect(), lost);
+   assert.deepEqual(bases, []);
+   const resume = () => command.poll({...access, body: {}, nativeConnectionPage: next.nativeConnectionPage,
+    acceptConnectionRevision: value => bases.push(value)});
+   await Promise.all([resume(), resume()]);
+   await expectState(lost, 'POLLING');
+   const expectedBase = {...next.nativeStateBase, revision: next.nativeStateBase.revision + 1};
+   assert.deepEqual(bases, [expectedBase.revision, expectedBase.revision]);
+   assert.deepEqual(await events(), [['LOST', 0], ['POLLING', 0]]);
+   const recovered = await inspect();
+   await depart();
+   await resume();
+   assert.deepEqual(await inspect(), recovered);
+   const write = await test.patchState({...access, stateBase: expectedBase, deliveryId: randomUUID(),
+    patch: [{key: 'CONNECTION', content: 'WEBSOCKET', timeStamp: 19}]});
+   assert.deepEqual(write.appliedKeys, ['CONNECTION']);
+   const online = await inspect();
+   assert.equal(online.originalTestState.CONNECTION, 'WEBSOCKET');
+   await resume();
+   assert.equal(bases.length, 3);
+   await command.connectionLost({...access, stillDisconnected: () => true});
+   await expectState(online, 'LOST');
+   await command.connectionLost({...access, stillDisconnected: () => true});
+   assert.deepEqual(await events(), [['LOST', 0], ['LOST', 0], ['POLLING', 0]]);
+   const pageAfterDrop = await test.read(read);
+   const untouched = pageAfterDrop.nativeStateBase;
+   await test.patchState({...access, patch: [{key:'CURRENT_UNIT_ID', content:'NEWER', timeStamp:24}]});
+   let revision;
+   await command.poll({...access, body:{}, nativeConnectionPage:pageAfterDrop.nativeConnectionPage,
+    acceptConnectionRevision:value=>{revision=value;}});
+   assert.equal(revision, untouched.revision + 2);
+   const grouped = await test.patchState({...access, deliveryId:randomUUID(),
+    stateBase:{...untouched, segments:[
+     {start:1, revision, controlEpoch:untouched.controlEpoch},
+     {start:2, revision:untouched.revision, controlEpoch:untouched.controlEpoch}
+    ]}, patch:[
+     {key:'CURRENT_UNIT_ID', content:'OLD', timeStamp:25},
+     {key:'CONNECTION', content:'WEBSOCKET', timeStamp:26},
+     {key:'CURRENT_UNIT_ID', content:'OLD', timeStamp:27}
+    ]});
+   assert.deepEqual(grouped.appliedKeys, ['CONNECTION']);
+   assert.deepEqual(grouped.supersededKeys, ['CURRENT_UNIT_ID']);
+   assert.equal(grouped.currentSuperseded,true);
+   assert.deepEqual((await inspect()).originalTestState, {CURRENT_UNIT_ID:'NEWER', CONNECTION:'WEBSOCKET'});
+   await command.connectionLost({...access, stillDisconnected: () => true});
+   const loss = await inspect(), savedRows = await events();
+   const reached = Promise.withResolvers(), release = Promise.withResolvers();
+   const delayed = createFirstSliceServices({
+    repository: {...repository, async mutateParticipantRun(scope, transform) {
+     reached.resolve();await release.promise;
+     return repository.mutateParticipantRun(scope, transform);
+    }},
+    originalXmlSchemaValidator:validator, xmlSchemaProfile:'original-19', originalUiVersion:'19.2'
+   });
+   const pending = delayed.originalCommand.poll({...access, body:{}, nativeConnectionPage:pageAfterDrop.nativeConnectionPage});
+   try {
+    await Promise.race([reached.promise, pending]);
+    await services.originalAuthentication.logout({token: person.token});
+   } finally {release.resolve();}
+   await assert.rejects(pending, error=>error.statusCode===403);
+   assert.deepEqual(await inspect(), loss);
+   assert.deepEqual(await events(), savedRows);
+  });
   await t.test('deleting only the commander retains recipient commands and clears its private creator reference',async()=>{
    const group='ORACLE.RETIRED.COMMANDER',now=new Date().toISOString();await repository.getOrCreateOriginalParticipantGroup({...ids,groupKey:group,groupLabel:'Retired commander',createdAt:now});
    await repository.bindOriginalLoginGroup({...ids,loginKey:monitorName,groupKey:group,groupSnapshotKey:group,authenticatedAt:now});

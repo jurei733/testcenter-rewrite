@@ -694,7 +694,7 @@ const createApiRuntime = async (options: ProductionApiServerOptions = {}) => {
   );
   const publicNativeApiBaseUrl = parsePublicNativeApiBaseUrl(process.env.FIRST_SLICE_PUBLIC_NATIVE_API_BASE_URL);
   const originalUiVersion = process.env.FIRST_SLICE_ORIGINAL_UI_VERSION?.trim() || undefined;
-  if (originalUiVersion && originalUiVersion !== "19.0" && originalUiVersion !== "19.2") {
+  if (originalUiVersion !== undefined && originalUiVersion !== "19.0" && originalUiVersion !== "19.2") {
     throw new Error("FIRST_SLICE_ORIGINAL_UI_VERSION must be 19.0 or 19.2 when set.");
   }
   const systemCheckMedia = parseSystemCheckMedia(process.env.FIRST_SLICE_SYSTEM_CHECK_MEDIA);
@@ -871,6 +871,7 @@ const createApiRuntime = async (options: ProductionApiServerOptions = {}) => {
     participantLoginMaxFailures,
     participantLoginFailureWindowMs,
     requireLoginPassword,
+    originalUiVersion,
     xmlSchemaProfile: xmlSchemaProfile as XmlSchemaProfile,
     originalXmlSchemaValidator
   });

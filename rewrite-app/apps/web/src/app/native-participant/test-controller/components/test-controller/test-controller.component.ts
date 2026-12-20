@@ -286,7 +286,10 @@ export class TestControllerComponent implements OnInit, OnDestroy {
   }
 
   private startConnectionStatusLogging() {
-    this.subscriptions.connectionStatus = this.cmd.connectionStatus$
+    const status = this.tcs.testMode.receiveRemoteCommands
+      ? this.nativeHttp.afterConnectionRecovery(this.cmd.connectionStatus$)
+      : this.cmd.connectionStatus$;
+    this.subscriptions.connectionStatus = status
       .pipe(
         map(status => status === 'ws-online'),
         distinctUntilChanged()

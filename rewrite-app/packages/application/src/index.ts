@@ -1954,6 +1954,7 @@ export type FirstSliceDependencies = {
   participantLoginMaxFailures?: number;
   participantLoginFailureWindowMs?: number;
   requireLoginPassword?: boolean;
+  originalUiVersion?: '19.0' | '19.2';
   xmlSchemaProfile?: XmlSchemaProfile;
   originalXmlSchemaValidator?: OriginalXmlSchemaValidator;
 };
@@ -34556,6 +34557,7 @@ export const createFirstSliceServices = (
       file:(scope,name,includeReferencedDefinition,mapping)=>originalTestFiles.unit(scope,name,includeReferencedDefinition,mapping)}),
     originalReview:createOriginalReviewPort({auth:originalAuthentication,repository,now,id:idGenerator,timeZone:participantAccessTimeZone,labels:(scope,name)=>originalTestFiles.reviewLabels(scope,parseOriginalTestName(name).fileId)}),
     originalCommand: createOriginalCommandPort({auth:originalAuthentication,repository,now,id:idGenerator,
+      useServerConnectionTime: dependencies.originalUiVersion === '19.2',
       resolveTimerDestination:async(person,run,alias)=>{
         const name=run.originalResultState?.bookletName;
         if(!name)return undefined;
