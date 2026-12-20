@@ -29,6 +29,8 @@ export class NativeMonitorSessionService {
  private restoringToken:string|null=null;
  private accessController=new AbortController();
  private readonly unprotectedPersonOnHttp=signal(false);
+ private participantProofScopes:readonly string[]=[];
+ private loadingPolicy?:Promise<void>;
  readonly insecureContextMessage='Die Anmeldung ist nur über eine verschlüsselte Verbindung (HTTPS) möglich. Bitte wenden Sie sich an den Betreiber dieses Servers.';
  get passwordTransportUnavailable():boolean{return globalThis.isSecureContext!==true;}
  get personTransportUnavailable():boolean{return this.passwordTransportUnavailable&&!this.unprotectedPersonOnHttp();}
@@ -36,8 +38,11 @@ export class NativeMonitorSessionService {
  private renewAccessScope(){this.accessController.abort();this.accessController=new AbortController();}
  readonly problem=signal('');
  constructor(){
-  if(this.passwordTransportUnavailable)void this.loadPublicTransportPolicy();
+  if(this.passwordTransportUnavailable)void this.prepareParticipantLogin();
   try{const token=localStorage.getItem(key);if(token)void this.restore(token,localStorage.getItem(purposeKey)==='participant'?'participant':'monitor');}catch{}
+ }
+ prepareParticipantLogin():Promise<void>{
+  return this.loadingPolicy??=this.loadPublicTransportPolicy();
  }
  private async loadPublicTransportPolicy(){
   try{
@@ -46,6 +51,7 @@ export class NativeMonitorSessionService {
    const config:unknown=await response.json();
    const scopes=config&&typeof config==='object'&&'bruteForceProtection' in config?config.bruteForceProtection:null;
    if(Array.isArray(scopes)&&scopes.every(scope=>scope==='admin'||scope==='login'||scope==='person')){
+    this.participantProofScopes=scopes;
     this.unprotectedPersonOnHttp.set(!scopes.includes('person'));
    }
   }catch{ /* Unavailable config leaves the protected transport closed. */ }
@@ -96,11 +102,7 @@ export class NativeMonitorSessionService {
    // A credential write may commit before cancellation. Keep reading its finite
    // response so a retired owner can revoke the orphan credential it created.
    const credentialJson=async<T>(method:string,path:string,body:unknown):Promise<T>=>JSON.parse(await this.readText(method,path,body,token,false,undefined,undefined,false)) as T;
-   let access:OriginalAccessSet;
-   try{access=await credentialJson('PUT',request.kind==='login'?'/session/login':'/session/person',request.kind==='login'?{name:request.name,password:request.password}:{code:request.code});}
-   catch(error){
-    current();
-    if(!(error instanceof NativeMonitorHttpError)||error.status!==400||!error.message.includes('Brute Force protection active'))throw error;
+   const prove=async():Promise<OriginalAccessSet>=>{
     if(this.passwordTransportUnavailable)throw new Error(this.insecureContextMessage);
     const challenge=await credentialJson<OriginalWorkChallenge&{maxnumber?:number}>('POST',request.kind==='login'?'/session/challenge':'/session/person/challenge',request.kind==='login'?{loginType:'login',name:request.name,password:request.password??''}:{code:request.code});
     current();const {solveChallengeWorkers}=await import('altcha-lib');current();
@@ -114,7 +116,22 @@ export class NativeMonitorSessionService {
      ]);
     }finally{if(workTimer!==undefined)clearTimeout(workTimer);attempt.signal.removeEventListener('abort',abortWork);workers.forEach(worker=>{worker.removeEventListener('error',workerFailed);worker.removeEventListener('messageerror',workerFailed);worker.terminate();});}
     current();if(!solved)throw new Error('Die Sicherheitsprüfung konnte nicht abgeschlossen werden.');
-    access=await credentialJson('PUT','/session',{algorithm:challenge.algorithm,salt:challenge.salt,challenge:challenge.challenge,signature:challenge.signature,number:solved.number});
+    return credentialJson('PUT','/session',{algorithm:challenge.algorithm,salt:challenge.salt,challenge:challenge.challenge,signature:challenge.signature,number:solved.number});
+   };
+   // The name-only lookup determines whether the password form is needed. A
+   // protected password or code can then use the advertised challenge directly.
+   const participantStep=purpose==='participant'&&(request.kind==='person'||!!request.password);
+   if(participantStep&&this.loadingPolicy){await this.loadingPolicy;current();}
+   let access:OriginalAccessSet;
+   if(participantStep&&this.participantProofScopes.includes(request.kind)){
+    access=await prove();
+   }else{
+    try{access=await credentialJson('PUT',request.kind==='login'?'/session/login':'/session/person',request.kind==='login'?{name:request.name,password:request.password}:{code:request.code});}
+    catch(error){
+     current();
+     if(!(error instanceof NativeMonitorHttpError)||error.status!==400||!error.message.includes('Brute Force protection active'))throw error;
+     access=await prove();
+    }
    }
    // Credential writes may already have committed when the view retires.
    // Read their result and revoke only an orphan, never a replacement access.

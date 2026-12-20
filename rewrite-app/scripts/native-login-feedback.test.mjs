@@ -145,7 +145,7 @@ function clickLogo(component) {
 function fixture(Entry,snapshot){
  const scope=new AbortController(),problem$=new rx.BehaviorSubject('');
  const failures=[];
- const session={access:core.signal(null),busy:core.signal(false),restoring:core.signal(false),problem:core.signal(''),accessSignal:scope.signal};
+ const session={access:core.signal(null),busy:core.signal(false),restoring:core.signal(false),problem:core.signal(''),accessSignal:scope.signal,prepareParticipantLogin:async()=>{}};
  bindings=new Map(Object.entries({NativeMonitorSessionService:session,NativeAssetContext:{activate:owner=>owner.throwIfAborted()},NativeThemeContext:{activate:owner=>owner.throwIfAborted()},ApplicationSettingsService:{settings:()=>({appTitle:'Owned'}),claimTabSubtitle:()=>()=>{}},HeaderService:{},BackendService:{problem$,requestFailure$:new rx.Subject()},ChangeDetectorRef:{markForCheck(){}},Router:{events:new rx.Subject(),getCurrentNavigation:()=>null,navigate:async()=>true},ActivatedRoute:{firstChild:null,snapshot},MatDialog:{},InterfaceModeService:{select(){}},MainDataService:{appTitle$:new rx.BehaviorSubject('')},CustomtextService:{restoreDefault(){},addCustomTexts(){}},NativeTerminalCompletionService:{},NativeLoginFailureService:{show:async(error,owner)=>failures.push({error,owner})}}));
  bindings.set('NativePublicHeaderService',new NativePublicHeaderService());
  bindings.set('NativeBackgroundService',{});

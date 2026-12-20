@@ -121,6 +121,7 @@ export class NativeParticipantEntryComponent {
  passwordKeyUp(event:KeyboardEvent){this.clearLoginWarning();if(typeof event.getModifierState==='function'&&event.getModifierState('CapsLock')){this.loginProblem.set('Feststelltaste ist aktiviert!');this.loginProblemLevel.set('warning');}}
  constructor(){
   this.assets.activate(this.view.signal);
+  if(this.missingRoute===null)void this.session.prepareParticipantLogin();
   inject(NativeThemeContext).activate(this.view.signal);
   inject(NativeBackgroundService);
   inject(InterfaceModeService).select('original');

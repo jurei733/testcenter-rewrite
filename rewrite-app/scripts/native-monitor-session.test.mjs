@@ -274,6 +274,71 @@ test('code entry requires a current participant Login stage and sends its exact 
  assert.deepEqual(requests.map(x=>[x.path,x.options.headers.AuthToken]),[['/session/login',undefined],['/session/person','login']]);assert.deepEqual(JSON.parse(requests[1].options.body),{code:'unchanged code'});
  await assert.rejects(session.person('again'),/Code-Anmeldung/);assert.equal(requests.length,2);
 }));
+test('advertised participant proofs go straight to the challenge after the name lookup',()=>fixture(async()=>{
+ const saved={document:globalThis.document,Worker:globalThis.Worker,solver:globalThis.__nativeMonitorChallengeFixture};
+ const calls=[];
+ globalThis.document={baseURI:'https://owned.example/'};
+ globalThis.Worker=class extends EventTarget{terminate(){}};
+ globalThis.__nativeMonitorChallengeFixture={solveChallengeWorkers:async factory=>{factory();return {number:7};}};
+ globalThis.fetch=async(path,options)=>{
+  const token=options.headers?.AuthToken;
+  calls.push([options.method??'GET',path,token]);
+  if(path==='/system/config'){
+   assert.equal(options.credentials,'omit');
+   return response({bruteForceProtection:['login','person']});
+  }
+  if(path==='/session/login')return response('Password required',400);
+  if(path.endsWith('/challenge'))return response({algorithm:'SHA-256',salt:'salt',challenge:'challenge',signature:'signature',maxNumber:7});
+  if(path==='/session')return response(token?participant('person'):participant('login',['codeRequired'],{}));
+  assert.fail('Unexpected path '+path);
+ };
+ try{
+  const session=new NativeMonitorSessionService();
+  await session.prepareParticipantLogin();
+  await assert.rejects(session.loginParticipant('owned',''),error=>error.status===400);
+  await session.loginParticipant('owned','password');
+  await session.person('native-code');
+  assert.equal(session.access().token,'person');
+  assert.deepEqual(calls,[
+   ['GET','/system/config',undefined],['PUT','/session/login',undefined],
+   ['POST','/session/challenge',undefined],['PUT','/session',undefined],
+   ['POST','/session/person/challenge','login'],['PUT','/session','login']
+  ]);
+ }finally{globalThis.document=saved.document;globalThis.Worker=saved.Worker;globalThis.__nativeMonitorChallengeFixture=saved.solver;}
+}));
+test('unavailable or invalid public policy keeps the ordinary participant request and server decision',()=>fixture(async()=>{
+ for(const config of [null,{bruteForceProtection:[]},{bruteForceProtection:['login','unknown']}]){
+  const calls=[];
+  globalThis.fetch=async path=>{
+   calls.push(path);
+   if(path==='/system/config')return response(config,config?200:503);
+   return response(participant('owned'));
+  };
+  const session=new NativeMonitorSessionService();
+  await session.prepareParticipantLogin();
+  await session.loginParticipant('owned','password');
+  assert.deepEqual(calls,['/system/config','/session/login']);
+  session.clear();
+ }
+}));
+test('a participant leaving while the public policy loads does not submit the pending password',()=>fixture(async()=>{
+ const pending=deferred(),calls=[],owner=new AbortController();
+ globalThis.fetch=async path=>{
+  calls.push(path);
+  if(path==='/system/config')return pending.promise;
+  return response(participant('owned'));
+ };
+ const session=new NativeMonitorSessionService();
+ const policy=session.prepareParticipantLogin();
+ const retired=session.loginParticipant('owned','password',owner.signal);
+ const rejected=assert.rejects(retired,error=>error.name==='AbortError');
+ owner.abort();
+ pending.resolve(response({bruteForceProtection:['login']}));
+ await Promise.all([policy,rejected]);
+ assert.deepEqual(calls,['/system/config']);
+ assert.equal(session.access(),null);
+ assert.equal(session.busy(),false);
+}));
 test('participant code proof completion remains bound to its Login credential',()=>fixture(async()=>{
  const saved={document:globalThis.document,Worker:globalThis.Worker,solver:globalThis.__nativeMonitorChallengeFixture};const requests=[],workers=[];
  globalThis.document={baseURI:'https://owned.example/'};globalThis.Worker=class extends EventTarget{terminate(){this.stopped=true;}};
