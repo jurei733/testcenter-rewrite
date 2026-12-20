@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os';
 import {createHash,randomUUID} from 'node:crypto';
 import {Pool} from 'pg';
 import {workspaceZip} from './workspace-zip-fixture.mjs';
-import {createFirstSliceServices} from '@testcenter-rewrite-app/application';
+import {createFirstSliceServices,projectOriginalWorkspaceFileDigests} from '@testcenter-rewrite-app/application';
 import {createInMemoryFirstSliceRepository} from '@testcenter-rewrite-app/memory-store';
 import {createFileFirstSliceStorage} from '@testcenter-rewrite-app/file-store';
 import {createSqliteFirstSliceStorage} from '@testcenter-rewrite-app/sqlite-store';
@@ -143,6 +143,20 @@ for(const kind of kinds)test(kind+': ordinary native ZIPs materialize physical f
         const actual=Object.fromEntries(result.archiveReport.entries.map(row=>[label+'.zip_Extract/'+row.entryName,row.validationReport??{}]));
         const wanted=Object.fromEntries(Object.entries(expected.value).map(([path,report])=>[path,Array.isArray(report)?{}:report]));
         assert.deepEqual(actual,wanted,label);
+        const reference={
+          'complete-warnings':'complete-files','metadata-forms':'metadata-files','missing-dependencies':'errors-files',
+          'duplicate-ids':'duplicate-files','deprecated-unit':'deprecated-files'
+        }[label];
+        if(reference){
+          const reports=files=>Object.fromEntries(Object.values(files).flat().map(file=>[file.name,file.report]));
+          const observed=reports(oracle.rows.find(row=>row.label===reference).value);
+          for(const includeDependencies of [false,true]){
+            if(includeDependencies)await reopen();
+            const files=await services.workspaceAdminRead.getWorkspaceFileCatalog({...owners[key].scope,original:{includeDependencies}});
+            const selected=includeDependencies?new Set(Object.keys(observed)):undefined;
+            assert.deepEqual(reports(projectOriginalWorkspaceFileDigests(files,selected)),observed,reference);
+          }
+        }
       }
     });
     await t.test('member provenance, active files and saved native state survive reopening',async()=>{

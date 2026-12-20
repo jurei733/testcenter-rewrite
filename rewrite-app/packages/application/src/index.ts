@@ -28471,7 +28471,8 @@ export const createFirstSliceServices = (
     safe:isSafeRelativeArchivePath,normalize:normalizeZipEntryPath});
   type WorkspaceUploadScope = {tenantKey:string; workspaceKey:string};
   type WorkspaceUploadMember = {entryName:string; fileName:string; bytes:Uint8Array; archiveOrigin?:WorkspaceArchiveOrigin};
-  type WorkspaceUploadOptions = {archiveOrigin?:WorkspaceArchiveOrigin; authority?:OriginalWorkspaceWriteAuthority; deferAvailability?:boolean; includeXmlSyntaxDetails?:boolean};
+  type WorkspaceUploadOptions = {archiveOrigin?:WorkspaceArchiveOrigin; authority?:OriginalWorkspaceWriteAuthority;
+    deferAvailability?:boolean; includeXmlSyntaxDetails?:boolean; batchReport?:{reportedUnused:boolean}};
   const encodedWorkspaceDocument = (bytes:Uint8Array, mediaType:string) =>
     'data:'+mediaType+';base64,'+Buffer.from(bytes.buffer,bytes.byteOffset,bytes.byteLength).toString('base64');
   const archiveInput = (workspace:Workspace,fileName:string,mediaType:string,sourceDocument:string):SourcePackage => ({
@@ -28543,7 +28544,8 @@ export const createFirstSliceServices = (
       const readValidationReport=()=>readWorkspaceFileReport(member.projected,{unused,...(/\.itcr\.zip$/i.test(member.fileName)?{archiveEntries:readZipEntries(Buffer.from(member.bytes.buffer,member.bytes.byteOffset,member.bytes.byteLength),10_000)?.length}:{})});
       try{
         const result=await uploadPhysicalWorkspaceFile({...scope,fileName:member.fileName,mediaType:member.mediaType,sourceDocument:member.sourceDocument},
-          {archiveOrigin:member.archiveOrigin, authority, deferAvailability:true, includeXmlSyntaxDetails:true});
+          {archiveOrigin:member.archiveOrigin, authority, deferAvailability:true, includeXmlSyntaxDetails:true,
+            ...(['Resource','Unit','Booklet'].includes(member.projected.fileType)?{batchReport:{reportedUnused:unused}}:{})});
         const validationReport=readValidationReport();
         const failed=result.importJob?.status==='failed';
         const messages=result.importJob?.diagnostics.filter(d=>d.severity==='error').map(d=>d.message)??[];
@@ -28962,6 +28964,7 @@ export const createFirstSliceServices = (
       workspaceId:workspace.workspaceId,eventType:'source_package_created',actorId:null,subjectType:'source_package',
       subjectId:sourcePackage.sourcePackageId,occurredAt:now(),summary:`Workspace file '${input.fileName}' uploaded.`,
       details:{fileName:sourcePackage.fileName,mediaType:sourcePackage.mediaType,intakeMode:'workspace_file',
+        ...options.batchReport,
         ...(file.fileType==='Unit'?{literalResourceNames:true}:{}),...(archiveOrigin??{})}};
     if (!await repository.reserveWorkspaceFileUpload({sourcePackage,createdActivityEvent,authority,
       expectedWorkspaceSourcePackageReferenceRevision:createWorkspaceSourcePackageReferenceRevision({sourcePackages,activityEvents})})) {
@@ -29108,6 +29111,7 @@ export const createFirstSliceServices = (
         : `Source package '${replacedSourcePackage.fileName}' replacement reserved for '${replacementSourcePackage.fileName}'.`,
       details: {
         ...(workspaceFile ? {replacementMode:'workspace_file'} : {}),...(archiveOrigin??{}),
+        ...options.batchReport,
         ...(literalResourceNames ? {literalResourceNames} : {}),
         replacedSourcePackageId: replacedSourcePackage.sourcePackageId,
         replacementSourcePackageId:
@@ -29151,6 +29155,7 @@ export const createFirstSliceServices = (
       summary: `Source package '${replacedSourcePackage.fileName}' replaced by '${persistedReplacement.fileName}'.`,
       details: {
         ...(workspaceFile ? {replacementMode:'workspace_file'} : {}),...(archiveOrigin??{}),
+        ...options.batchReport,
         replacedSourcePackageId: replacedSourcePackage.sourcePackageId,
         replacementSourcePackageId: persistedReplacement.sourcePackageId,
         importJobId: result.importJob.importJobId,
@@ -32319,14 +32324,15 @@ export const createFirstSliceServices = (
         ]);
         // Assemblies and replaced immutable revisions stay available through
         // canonical history/download APIs, but are not current loose files.
-        const sourceFileEvents = new Map<string, 'created' | 'replaced'>();
+        const sourceFileEvents = new Map<string, {mode: 'created' | 'replaced'; reportedUnused?: boolean}>();
         for (const event of activityEvents) {
+          const reportedUnused = typeof event.details.reportedUnused === 'boolean' ? event.details.reportedUnused : undefined;
           if (event.eventType === 'source_package_created' && event.details.intakeMode === 'workspace_file') {
-            sourceFileEvents.set(event.subjectId, 'created');
+            sourceFileEvents.set(event.subjectId, {mode:'created',reportedUnused});
           }
           if (event.eventType === 'source_package_replaced' && event.details.replacementMode === 'workspace_file' &&
               typeof event.details.replacementSourcePackageId === 'string') {
-            sourceFileEvents.set(event.details.replacementSourcePackageId, 'replaced');
+            sourceFileEvents.set(event.details.replacementSourcePackageId, {mode:'replaced',reportedUnused});
           }
         }
         const currentFiles=selectCurrentWorkspaceFiles(sourcePackages,activityEvents);
@@ -32343,7 +32349,7 @@ export const createFirstSliceServices = (
           })
           // Failed loose revisions are history. The canonical catalogue keeps
           // rejected roots so an operator can explicitly repair their graph.
-          .filter(file => !(file.status === 'rejected' && sourceFileEvents.get(file.sourcePackageId) === 'replaced' &&
+          .filter(file => !(file.status === 'rejected' && sourceFileEvents.get(file.sourcePackageId)?.mode === 'replaced' &&
             (file.fileType === 'Testtakers' || input.original && (file.fileType === 'Booklet' || file.fileType === 'SysCheck'))));
         const catalog=buildWorkspaceFileCatalog(applyWorkspaceArchiveTimestamps(catalogFiles,activityEvents),
           {requireDependencies:input.original?.includeDependencies, includeVeronaModuleType:!!input.original,literalUnits:literalResourceUnits(activityEvents)});
@@ -32352,6 +32358,8 @@ export const createFirstSliceServices = (
         for (const file of catalog.items) {
           const source=byId.get(file.sourcePackageId);
           if(!source)continue;
+          const reportedUnused = sourceFileEvents.get(file.sourcePackageId)?.reportedUnused;
+          if (input.original && reportedUnused !== undefined) file.originalUnusedWarning = reportedUnused;
           if(file.fileType==='Resource'&&/\.itcr\.zip$/i.test(source.fileName)){
             try{
               const metadata=originalResourcePackages.metadata(source);
@@ -32396,7 +32404,7 @@ export const createFirstSliceServices = (
         // The replacement event commits with the new physical revision. Only
         // the catalog's current revision can carry its overwrite warning.
         for (const file of catalog.items) {
-          if (file.status === 'rejected' || sourceFileEvents.get(file.sourcePackageId) !== 'replaced') continue;
+          if (file.status === 'rejected' || sourceFileEvents.get(file.sourcePackageId)?.mode !== 'replaced') continue;
           (file.validationDiagnostics ??= []).push({
             code: 'workspace_file_overwritten',
             severity: 'warning',

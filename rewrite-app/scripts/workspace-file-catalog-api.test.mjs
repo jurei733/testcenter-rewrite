@@ -999,6 +999,37 @@ for(const kind of kinds)test(kind+': complete protected file catalog preserves b
         assert.deepEqual(await download('SysCheck','space-utf16.xml'),utf16);
       });
 
+      await t.test('file lists and dependency reads retain the report shape from the upload batch',async()=>{
+        const definition=(id,name)=>xml('Unit',id,'<DefinitionRef player="catalog-player@1.2.9">'+name+'</DefinitionRef>');
+        const paired='same-batch.voud',earlier='earlier.voud';
+        await send([[earlier,'before']],201);
+        const upload=await send([[paired,'with'],['paired.xml',definition('SAME.BATCH',paired)],
+          ['earlier.xml',definition('LATER.BATCH',earlier)]],201);
+        assert.deepEqual(upload[paired],[]);
+        const expected={
+          'loose-check.xml':[],'bare-big.xml':[],'single.bin':{warning:[]},
+          'raw.bin':{warning:['File of name `raw.bin` did already exist and was overwritten.']},
+          [paired]:[],[earlier]:{warning:[]},'paired.xml':{warning:[]},'earlier.xml':{warning:[]}
+        };
+        for(const graph of [false,true]){
+          const response=await fetch(base+workspace+(graph?'/files-dependencies':'/files'),{
+            method:graph?'POST':'GET',headers:{AuthToken:reader,'Content-Type':'application/json'},
+            ...(graph?{body:JSON.stringify({body:Object.keys(expected)})}:{})
+          });
+          assert.equal(response.status,200);
+          const files=Object.values(await response.json()).flat().filter(row=>Object.hasOwn(expected,row.name));
+          assert.deepEqual(Object.fromEntries(files.map(row=>[row.name,row.report])),expected);
+          for(const [name,target] of [['paired.xml',paired],['earlier.xml',earlier]]){
+            const refs=files.find(row=>row.name===name).dependencies;
+            assert.equal(refs.some(row=>row.relationship_type==='isDefinedBy'&&row.object_name===target),graph);
+          }
+        }
+        assert.deepEqual(await download('Resource',paired,reader),Buffer.from('with'));
+        assert.deepEqual(await download('Resource',earlier,reader),Buffer.from('before'));
+        const canonical=await api(scoped+'/files',undefined,'GET',200,reader);
+        assert.ok(canonical.items.every(file=>!Object.hasOwn(file,'originalUnusedWarning')));
+      });
+
       await t.test('native removal after Unit replacement preserves the previous Booklet source and its canonical guard',async()=>{
         const oldPath='Resource/before.voud',currentPath='Resource/after.voud';
         const revision=name=>xml('Unit','SWITCH','<DefinitionRef player="catalog-player@1.2.9">'+name+'</DefinitionRef>');
