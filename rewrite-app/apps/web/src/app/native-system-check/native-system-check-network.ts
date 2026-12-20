@@ -56,13 +56,26 @@ export async function benchmarkNativeNetwork(direction: Direction, size: string,
   return result;
 }
 
+// IQB counts the initial round separately. Its sample runs four requests per
+// round for up to 16 rounds. Allow shorter sequences to use the same request
+// budget, without extending large transfers or unbounded XML configurations.
+function profileRoundLimit(speed: NativeNetworkSpeed): number {
+  const rounds = Number(speed.maxSequenceRepetitions) + 1;
+  const sizes = speed.sequenceSizes;
+  if (!Number.isSafeInteger(rounds) || rounds <= 16 || !sizes || !sizes.length || rounds * sizes.length > 64) return 16;
+  let bytes = 0;
+  for (const raw of sizes) {
+    const size = Number(raw);
+    if (!Number.isSafeInteger(size) || size <= 0) return 16;
+    bytes += size;
+  }
+  return rounds * bytes <= 64 * 1024 * 1024 ? rounds : 16;
+}
+
 export async function runNativeNetwork(config: NativeNetworkConfig, signal: AbortSignal,
   progress: (value: NativeNetworkProgress) => void, connection?: NativeNetworkConnection,
   benchmark = benchmarkNativeNetwork, uiVersion?: '19.0' | '19.2'): Promise<{rating: Rating; entries: SystemCheckReportEntry[]}> {
   signal.throwIfAborted();
-  // IQB counts up to 15 repetitions after the initial measurement.
-  // Bound each direction independently, even for an oversized XML value.
-  const roundLimit = uiVersion ? 16 : 15;
   // Source prepares BOTH charts before starting its promise chain. A scalar0
   // must keep the real TypeError/dialog boundary, rather than inventing a pass.
   for (const parameters of [config.downloadSpeed, config.uploadSpeed]) {
@@ -72,6 +85,7 @@ export async function runNativeNetwork(config: NativeNetworkConfig, signal: Abor
   const average = (direction: Direction) => stats[direction].reduce((sum, value) => sum + value, 0) / stats[direction].length;
   const loop = async (direction: Direction) => {
     const definition = direction === 'download' ? config.downloadSpeed : config.uploadSpeed;
+    const roundLimit = uiVersion ? profileRoundLimit(definition) : 15;
     while (true) {
       signal.throwIfAborted();
       const sequence: NativeNetworkMeasurement[] = [];
