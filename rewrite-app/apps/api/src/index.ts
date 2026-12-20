@@ -2304,8 +2304,9 @@ const sendSystemCheckSpeedTestPackage = async (
     "cache-control": "no-store, no-transform",
     "content-encoding": "identity"
   });
-  const chunk = Buffer.alloc(Math.min(size, 64 * 1024), "a");
-  let remaining = size;
+  // IQB reserves the final byte of every package for a single "=".
+  let remaining = size - 1;
+  const chunk = Buffer.alloc(Math.min(remaining, 64 * 1024), "a");
   while (remaining > 0) {
     const nextChunk = remaining >= chunk.byteLength
       ? chunk
@@ -2315,7 +2316,7 @@ const sendSystemCheckSpeedTestPackage = async (
     }
     remaining -= nextChunk.byteLength;
   }
-  response.end();
+  response.end("=");
 };
 
 const isFirstSliceError = (value: unknown): value is FirstSliceError =>
