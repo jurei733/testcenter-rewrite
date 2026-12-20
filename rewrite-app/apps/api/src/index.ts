@@ -5210,7 +5210,10 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
         },
         readBody:(allowEmpty=false,decode)=>readJsonBody<unknown>(request,runtime.config.maxJsonBodyBytes,allowEmpty,decode),
         header:(name,value)=>response.setHeader(name,value),
-        raw:(status,text,contentType)=>{response.writeHead(status,{...securityHeaders,'content-type':contentType});endResponse(response,text);}}))return;
+        raw:(status,text,contentType)=>{
+          response.writeHead(status,contentType ? {...securityHeaders,'content-type':contentType} : securityHeaders);
+          endResponse(response,text);
+        }}))return;
       if (await handleOriginalTestHttp({request, pathname, services,subscribe,
         timeZone: runtime.config.participantAccessTimeZone,
         reason: text => {response.statusMessage=text;},
@@ -5255,7 +5258,10 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
         readBody: () => readRequestJsonBody<unknown>(), header: (name, value) => response.setHeader(name, value),
         raw: (status, text, contentType) => {response.writeHead(status, {...securityHeaders, "content-type": contentType}); endResponse(response,text);},
         send: (status, value) => {
-          if (status === 205) { response.writeHead(205, securityHeaders); response.end(); }
+          if (status === 205) {
+            response.writeHead(205, {...securityHeaders, "content-type": "text/html; charset=UTF-8", "content-length": "0"});
+            response.end();
+          }
           else sendJson(response, status, value);
         }})) return;
 

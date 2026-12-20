@@ -361,7 +361,11 @@ test(`real ${process.env.FIRST_SLICE_STORE === 'postgres' ? 'PostgreSQL' : 'SQLi
       assert.ok(person.displayName.endsWith('/SHARED')); assert.ok((await request('GET', '/session', {token: person.token})).value.displayName.endsWith('/sHaReD'));
     });
     await t.test('native logout uses empty HTTP205, preserves Login metadata, and revokes only the person bearer', async () => {
-      assert.equal((await request('DELETE', '/session', {token: login.token, status: 205})).text, '');
+      const signedOut = await request('DELETE', '/session', {token: login.token, status: 205});
+      assert.equal(signedOut.text, '');
+      assert.equal(signedOut.headers.get('content-type'), 'text/html; charset=UTF-8');
+      assert.equal(signedOut.headers.get('content-length'), '0');
+      assert.equal(signedOut.headers.get('cache-control'), 'private, no-store');
       assert.equal((await request('GET', '/session', {token: login.token})).value.token, login.token);
       assert.equal((await request('DELETE', '/session', {token: person.token, status: 205})).text, '');
       await request('GET', '/session', {token: person.token, status: 403});
