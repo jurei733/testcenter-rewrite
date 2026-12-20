@@ -77,7 +77,8 @@ export function mergeSpecs(version, specs) {
     }
   }
   assert.ok(info?.title && components?.schemas);
-  return { openapi: "3.0.0", info, servers: [{ url: "/api" }], paths, components };
+  // The native service mounts its routes at the origin. Only selected system reads also accept /api.
+  return { openapi: "3.0.0", info, servers: [{ url: "/" }], paths, components };
 }
 
 export function exportOpenApi(root) {

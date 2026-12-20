@@ -198,7 +198,8 @@ The offline command checks the source specifications against pinned hashes and
 the public route catalogue. It combines the schemas, resolves local references,
 and fixes the multiline example indentation, missing string header schemas,
 the file path placeholder and the misplaced detailed-response array schema.
-The OpenAPI 3.0 document describes the selected source release under `/api`.
+The OpenAPI 3.0 document uses the native service root `/` as its base.
+If a reverse proxy mounts the API under a prefix, configure that server URL in the client.
 The file path includes the workspace prefix and can span multiple segments.
 Undocumented variants and internal endpoints are excluded. Compare actual
 responses separately. Keep the IQB MIT notice with copies of the export.

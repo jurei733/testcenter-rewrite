@@ -26,7 +26,7 @@ test("Original OpenAPI preserves request and response data and builds self-conta
   };
   const doc = merge(routes({ "/workspace": { put: operation } }));
   assert.deepEqual(doc.info, { title: "IQB sample", version: "19.2.0" });
-  assert.deepEqual(doc.servers, [{ url: "/api" }]);
+  assert.deepEqual(doc.servers, [{ url: "/" }]);
   assert.deepEqual(doc.components.schemas.Row, { type: "object" });
   const put = doc.paths["/workspace"].put;
   assert.equal(put.requestBody.content["application/json"].schema.$ref, "#/components/schemas/Row");

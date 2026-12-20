@@ -298,6 +298,20 @@ test(`real ${process.env.FIRST_SLICE_STORE === 'postgres' ? 'PostgreSQL' : 'SQLi
       assert.equal(root.headers.get('cache-control'), 'no-store');
       assert.deepEqual(await root.json(), await current.json());
     });
+    await t.test('exported Original OpenAPI paths resolve on the native HTTP server', async () => {
+      const { mergeSpecs } = await import('./export-original-openapi.mjs');
+      const paths = { '/system/time': { get: {} }, '/sys-check-mode': { get: {} } };
+      const doc = mergeSpecs('19.0.0', [['sample.spec.yml', JSON.stringify({
+        openapi: '3.0.0', info: { title: 'Sample' }, paths, components: { schemas: {} }
+      })]]);
+      const mount = new URL(doc.servers[0].url, base).href.replace(/\/$/u, '');
+      for (const path of Object.keys(doc.paths)) {
+        const reply = await fetch(mount + path);
+        assert.equal(reply.status, 200, path);
+        assert.match(reply.headers.get('content-type'), /^application\/json/u);
+        await reply.json();
+      }
+    });
     await t.test('the public Source catalogue advertises only implemented compatibility templates', async () => {
       const published = await fetch(base + '/list/routes');
       assert.equal(published.status, 200);
