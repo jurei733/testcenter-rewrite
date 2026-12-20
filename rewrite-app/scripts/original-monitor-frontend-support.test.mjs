@@ -147,6 +147,15 @@ for(const kind of process.env.FIRST_SLICE_STORE==='postgres'?['postgres']:['memo
    await request('GET',profilePath,{token:owner.token,headers:modern,status:403});
    await request('GET','/monitor/profile/unassigned',{token:access.token,headers:modern,status:404});
    const bookResult=await request('GET','/booklet/oracle.pow.book',{token:access.token});assert.equal(bookResult.response.headers.get('content-type'),'application/xml');assert.equal(bookResult.text,await booklet());
+   const own = '/monitor/group/' + encodeURIComponent(group);
+   const detail = await request('GET',own,{token:access.token});
+   assert.equal(detail.response.headers.get('deprecation'),'true');
+   assert.deepEqual(JSON.parse(detail.text),{label:'Owned frontend',name:group});
+   await request('GET',own,{status:401});
+   await request('GET',own,{token:owner.token,status:403});
+   await request('GET',own+'-OTHER',{token:access.token,status:403});
+   await request('GET','/monitor/group/%ZZ',{token:owner.token,status:403});
+   await request('GET','/monitor/group/%ZZ',{token:access.token,status:400});
    await request('GET',profilePath,{status:401});await request('GET',profilePath,{headers:{authorization:'Bearer '+access.token},status:401});
    for(const path of ['/monitor/profile/%ZZ','/booklet/%ZZ']){await request('GET',path,{status:401});await request('GET',path,{token:login.token,status:403});await request('GET',path,{token:access.token,status:400});}
    await request('GET','/monitor/profile/%ZZ',{token:owner.token,status:403});

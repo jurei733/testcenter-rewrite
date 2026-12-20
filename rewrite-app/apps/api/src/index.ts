@@ -4,6 +4,7 @@ import {handleOriginalSystemCheckHttp,originalSystemCheckRouteLabel} from './ori
 import { parseSystemCheckMedia, systemCheckMediaPermissionsPolicy } from "./system-check-media.js";
 import { verifySystemCheckMediaIngress } from "./system-check-media-ingress.js";
 import { originalSystemReadPath, originalSystemVersion, projectOriginalSystemConfig } from "./original-system-config.js";
+import { originalRouteList } from "./original-route-list.js";
 import { parsePublicNativeApiBaseUrl } from "./public-native-api-base-url.js";
 import {handleOriginalAdminHttp,originalAdminRouteLabel} from './original-admin-http.js';
 import {handleOriginalWorkspaceHttp,originalWorkspaceRouteLabel} from './original-workspace-http.js';
@@ -4891,7 +4892,11 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
           sendError(response, 405, "original_method_not_allowed", "Method not allowed. Must be one of: GET");
           return;
         }
-        if (systemRead === "/version") {
+        if (systemRead === "/list/routes") {
+          sendJson(response, 200, originalRouteList);
+          return;
+        }
+        if (systemRead === "/version" || systemRead === "/api/") {
           sendJson(response, 200, {version: originalSystemVersion(runtime.build.commitSha)});
           return;
         }

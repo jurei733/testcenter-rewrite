@@ -13,6 +13,7 @@ import {randomUUID} from 'node:crypto';
 export type OriginalWorkspaceAdministrationScope={tenantId:string;workspaceId:string;tenantKey:string;workspaceKey:string};
 type WorkspaceLocator={token:string;workspacePathSegment:string};
 export type OriginalWorkspaceAdministrationPort={
+  information(input:WorkspaceLocator):Promise<{id:string;name:string;role:'RO'|'RW'}>;
   context(input:{token:string;tenantKey:string;workspaceKey:string}):Promise<{workspaceId:string;role:'RO'|'RW'}>;
   resolve(input:WorkspaceLocator&{write:boolean}):Promise<OriginalWorkspaceAdministrationScope>;
   authorizeWrite(input:WorkspaceLocator):Promise<OriginalWorkspaceAdministrationScope&{authority:OriginalWorkspaceWriteAuthority}>;
@@ -78,6 +79,22 @@ export function createOriginalWorkspaceAdministrationPort(input:{repository:Firs
     if(!scope||!role)throw new FirstSliceError(404,'original_workspace_not_found','Workspace `'+reference+'` not found.');
     if(request.write&&role!=='RW')throw new FirstSliceError(403,'original_workspace_read_only','Access Denied: Role `RW` on workspace `ws_'+reference+'`, needed. Only `RO` provided.');
     return scope;
+  },async information(request){
+    // This read must never allocate a native number or infer an assignment
+    // from a directory entry. Check the same scope again after reading its name.
+    const access={...request,write:false};
+    const scope=await port.resolve(access);
+    const workspace=await input.repository.getWorkspaceByScope(scope.tenantKey,scope.workspaceKey);
+    const current=await port.resolve(access);
+    const actor=await input.admin(request.token);
+    const role=originalExplicitWorkspaceAccess(actor.roleAssignments,actor.adminUser.adminUserId,scope);
+    if(!role||workspace?.status!=='active'||workspace.tenantId!==scope.tenantId||workspace.workspaceId!==scope.workspaceId||
+        current.tenantId!==scope.tenantId||current.workspaceId!==scope.workspaceId){
+      throw new FirstSliceError(404,'original_workspace_not_found','Workspace not found.');
+    }
+    const id=parseOriginalWorkspaceNumber(decodeURIComponent(request.workspacePathSegment));
+    if(!id)throw internal();
+    return {id,name:workspace.displayName,role};
   },async authorizeWrite(request){
     const scope=await port.resolve({...request,write:true});
     return {...scope,authority:{token:request.token,tenantId:scope.tenantId,workspaceId:scope.workspaceId,now:input.now}};

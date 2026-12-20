@@ -6,6 +6,7 @@ import {deleteOriginalWorkspaceFiles,readOriginalWorkspaceFileDeletion,prepareOr
 
 const route=/^\/workspace\/([^/]+)\/(files(?:-dependencies)?|dependency-choices|results|responses(?:\/detailed)?|report\/([^/]+)|file(?:\/([^/]+)\/([^/]+))?|sys-check\/reports(?:\/overview)?)$/;
 const contextRoute=/^\/api\/v1\/tenants\/([^/]+)\/workspaces\/([^/]+)\/original-administration$/;
+const informationRoute=/^\/workspace\/([^/]+)$/;
 export function isOriginalSystemCheckReportDeletion(method:string|undefined,pathname:string):boolean {
   return method==='DELETE'&&route.exec(pathname)?.[2]==='sys-check/reports';
 }
@@ -55,6 +56,7 @@ async function readOriginalWorkspaceUpload(contentType:string,bytes:Buffer) {
   return Promise.all(files.map(async file=>({fileName:file.name,bytes:new Uint8Array(await file.arrayBuffer())})));
 }
 export function originalWorkspaceRouteLabel(method:string,pathname:string):string|null {
+  if(method==='GET'&&informationRoute.test(pathname))return 'GET /workspace/:workspaceId';
   if(contextRoute.test(pathname))return method+' /api/v1/tenants/:tenantKey/workspaces/:workspaceKey/original-administration';
   const match=route.exec(pathname);
   if(!match||(match[2]==='sys-check/reports'&&method!=='DELETE'))return null;
@@ -69,7 +71,8 @@ export async function handleOriginalWorkspaceHttp(input:{request:IncomingMessage
   header:(name:string,value:string)=>void;raw:(status:number,text:string,contentType:string)=>void;
   download:(body:Buffer,fileName:string,mediaType:string)=>void}):Promise<boolean> {
   const context=contextRoute.exec(input.pathname);
-  const match=route.exec(input.pathname);if(!match&&!context)return false;
+  const match=route.exec(input.pathname)??(input.request.method==='GET'?informationRoute.exec(input.pathname):null);
+  if(!match&&!context)return false;
   if(context){
     input.header('cache-control','private, no-store');
     try{
@@ -95,7 +98,7 @@ export async function handleOriginalWorkspaceHttp(input:{request:IncomingMessage
   const chooseDependency=dependencyChoices&&input.request.method==='POST';
   const deleteFiles=operation==='files'&&input.request.method==='DELETE';
   const methods=dependencyChoices?['GET','POST']:operation==='files-dependencies'||upload?['POST']
-    :download||operation==='results'||operation==='sys-check/reports/overview'||match[3]?['GET']:
+    :operation===undefined||download||operation==='results'||operation==='sys-check/reports/overview'||match[3]?['GET']:
       operation==='responses'||operation==='sys-check/reports'?['DELETE']:['GET','DELETE'];
   const readJson=async(decode:(payload:Uint8Array)=>unknown)=>{
     try{return await input.readBody(decode);}
@@ -107,6 +110,13 @@ export async function handleOriginalWorkspaceHttp(input:{request:IncomingMessage
     const token=input.request.headers.authtoken;
     if(typeof token!=='string'||!token)throw new FirstSliceError(401,'original_token_missing','Auth Header not sufficient: '+(token===''?'empty':'missing'));
     const administration=input.services.originalWorkspaceAdministration;
+    if(operation===undefined){
+      const {id,name,role}=await administration.information({token,workspacePathSegment:match[1]!});
+      // Source emits a PHP integer. Do not round a 64-bit ID via Number.
+      if(!/^[1-9][0-9]*$/.test(id))throw new Error('Invalid original workspace number.');
+      input.raw(200,'{"id":'+id+',"name":'+encodeOriginalReportJson(name)+',"role":'+encodeOriginalReportJson(role)+'}','application/json');
+      return true;
+    }
     const access={token,workspacePathSegment:match[1]!,write:upload||dependencyChoices||input.request.method==='DELETE'};
     const scope=await administration.resolve(access);
     const confirmCurrentScope=(current:typeof scope)=>{

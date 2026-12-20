@@ -290,6 +290,40 @@ test(`real ${process.env.FIRST_SLICE_STORE === 'postgres' ? 'PostgreSQL' : 'SQLi
       assert.equal(response.headers.get('cache-control'), 'private, no-store'); return {value, text, headers: response.headers};
     };
     let login, person, loginSolution, personSolution;
+    await t.test('the original API root and public version agree without replacing the web entry point', async () => {
+      const current = await fetch(base + '/version');
+      const root = await fetch(base + '/api/');
+      assert.equal(current.status, 200);
+      assert.equal(root.status, 200);
+      assert.equal(root.headers.get('cache-control'), 'no-store');
+      assert.deepEqual(await root.json(), await current.json());
+    });
+    await t.test('the public Source catalogue advertises only implemented compatibility templates', async () => {
+      const published = await fetch(base + '/list/routes');
+      assert.equal(published.status, 200);
+      assert.equal(published.headers.get('cache-control'), 'no-store');
+      const rows = await published.json();
+      assert.ok(Array.isArray(rows));
+      assert.equal(rows.length, 94);
+      assert.equal(new Set(rows).size, rows.length);
+      assert.ok(rows.every(row => /^\[(?:GET|PUT|POST|DELETE|PATCH)\] \/[\w/{}.:*[\]-]*$/.test(row)));
+      for (const entry of ['[GET] /', '[GET] /list/routes', '[GET] /version', '[PUT] /session',
+        '[GET] /workspace/{ws_id}', '[GET] /booklet/{booklet_name}/data', '[GET] /monitor/group/{group_name}',
+        '[GET] /test/{test_id}/unit/{unit_name}[/alias/{alias}]', '[POST] /workspace/{ws_id}/file']) {
+        assert.ok(rows.includes(entry), entry);
+      }
+      assert.equal(rows.some(row => /\/api\/v1\/|\/metrics|\/flush-broadcasting-service|\/clear-cache/.test(row)), false);
+      const alternate = await fetch(base + '/api/list/routes');
+      assert.equal(alternate.status, 200);
+      assert.deepEqual(await alternate.json(), rows);
+      const head = await fetch(base + '/list/routes', {method:'HEAD'});
+      assert.equal(head.status, 200);
+      assert.equal(await head.text(), '');
+      const write = await fetch(base + '/list/routes', {method:'POST'});
+      assert.equal(write.status, 405);
+      assert.equal(write.headers.get('allow'), 'GET, HEAD, OPTIONS');
+      await write.arrayBuffer();
+    });
     await t.test('direct secrets are refused and invalid work creates no person or Login capability', async () => {
       assert.equal(typeof (await request('PUT', '/session/login', {body: {name, password}, status: 400})).value, 'string');
       await request('PUT', '/session/login', {body: {name, password: ''}, status: 400});
