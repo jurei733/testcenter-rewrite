@@ -94,20 +94,20 @@ export function projectOriginalSystemConfig(input: {
   request: IncomingMessage;
   pathname: string;
   publicNativeApiBaseUrl: string | undefined;
-  settings: ApplicationSettings;
+  settings: ApplicationSettings | null;
   commitSha: string | null;
   challengeScopes: readonly ProofOfWorkScope[];
   passwordPolicy: { minimumLength: number; pattern: string };
   timeZone: string;
 }) {
   const {settings} = input;
-  const warningExpiry = warningExpiration(settings.globalWarningExpiresAt, input.timeZone);
+  const warningExpiry = warningExpiration(settings?.globalWarningExpiresAt ?? null, input.timeZone);
   return {
     version: originalSystemVersion(input.commitSha),
     // The Original client stores its text subjects in a plain object.
-    customTexts: Object.fromEntries(Object.entries(settings.customTexts)
+    customTexts: Object.fromEntries(Object.entries(settings?.customTexts ?? {})
       .filter(([key]) => !Object.hasOwn(Object.prototype, key))),
-    appConfig: {
+    appConfig: settings ? {
       appTitle: settings.appTitle,
       themeName: settings.themeName,
       legalNoticeHtml: publicNoticeHtml(settings.legalNoticeHtml),
@@ -116,7 +116,7 @@ export function projectOriginalSystemConfig(input: {
       globalWarningText: settings.globalWarningText ?? "",
       globalWarningExpiredDay: warningExpiry.day,
       globalWarningExpiredHour: warningExpiry.hour
-    },
+    } : {},
     baseUrl: input.publicNativeApiBaseUrl ?? requestBaseUrl(input.request, input.pathname),
     bruteForceProtection: input.challengeScopes.map(scope => nativeProtectionScope[scope]),
     veronaPlayerApiVersionMin: SUPPORTED_VERONA_PLAYER_API_MAJOR_MIN,

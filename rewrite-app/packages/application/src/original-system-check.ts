@@ -137,11 +137,16 @@ export function createOriginalSystemCheckPort(deps:{repository:OriginalSystemChe
    for(const name of ['title','date'] as const)if(body[name]!=null&&typeof body[name]!=='string')throw new FirstSliceError(400,'system_check_report_invalid','Invalid Systemcheck report '+name+'.');
    // Resolve against the same locked inventory that supplies the persisted SysCheck source package.
    let mediaIdentity: string|undefined;
-   if(request.mediaIdentityForUnit){
+   const staged=s.activityEvents.some(event=>event.eventType==='source_package_created'&&
+    event.subjectId===check.sourcePackageId&&event.details.awaitingUnit===true);
+   if(request.mediaIdentityForUnit||staged){
     let unit: OriginalSystemCheckUnitRelease|undefined;
     try {unit=readOriginalSystemCheckUnit(s,check,deps.files);}
-    catch(error){if(!(error instanceof FirstSliceError))throw error;}
-    if(unit)mediaIdentity=request.mediaIdentityForUnit(unit);
+    catch(error){
+     if(!(error instanceof FirstSliceError))throw error;
+     if(staged)throw new FirstSliceError(409,'original_system_check_unit_unavailable','Die Aufgabe des Systemchecks ist noch nicht verfügbar.');
+    }
+    if(unit)mediaIdentity=request.mediaIdentityForUnit?.(unit);
    }
    if(body.mediaIdentity!==mediaIdentity)throw new FirstSliceError(409,'original_system_check_media_changed',
     'Die Medienkonfiguration hat sich geändert. Bitte laden Sie den Systemcheck neu.');

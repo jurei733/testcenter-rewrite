@@ -298,6 +298,20 @@ test(`real ${process.env.FIRST_SLICE_STORE === 'postgres' ? 'PostgreSQL' : 'SQLi
       assert.equal(root.headers.get('cache-control'), 'no-store');
       assert.deepEqual(await root.json(), await current.json());
     });
+    await t.test('exported Original OpenAPI paths resolve on the native HTTP server', async () => {
+      const { mergeSpecs } = await import('./export-original-openapi.mjs');
+      const paths = { '/system/time': { get: {} }, '/sys-check-mode': { get: {} } };
+      const doc = mergeSpecs('19.0.0', [['sample.spec.yml', JSON.stringify({
+        openapi: '3.0.0', info: { title: 'Sample' }, paths, components: { schemas: {} }
+      })]]);
+      const mount = new URL(doc.servers[0].url, base).href.replace(/\/$/u, '');
+      for (const path of Object.keys(doc.paths)) {
+        const reply = await fetch(mount + path);
+        assert.equal(reply.status, 200, path);
+        assert.match(reply.headers.get('content-type'), /^application\/json/u);
+        await reply.json();
+      }
+    });
     await t.test('the public Source catalogue advertises only implemented compatibility templates', async () => {
       const published = await fetch(base + '/list/routes');
       assert.equal(published.status, 200);
@@ -361,7 +375,11 @@ test(`real ${process.env.FIRST_SLICE_STORE === 'postgres' ? 'PostgreSQL' : 'SQLi
       assert.ok(person.displayName.endsWith('/SHARED')); assert.ok((await request('GET', '/session', {token: person.token})).value.displayName.endsWith('/sHaReD'));
     });
     await t.test('native logout uses empty HTTP205, preserves Login metadata, and revokes only the person bearer', async () => {
-      assert.equal((await request('DELETE', '/session', {token: login.token, status: 205})).text, '');
+      const signedOut = await request('DELETE', '/session', {token: login.token, status: 205});
+      assert.equal(signedOut.text, '');
+      assert.equal(signedOut.headers.get('content-type'), 'text/html; charset=UTF-8');
+      assert.equal(signedOut.headers.get('content-length'), '0');
+      assert.equal(signedOut.headers.get('cache-control'), 'private, no-store');
       assert.equal((await request('GET', '/session', {token: login.token})).value.token, login.token);
       assert.equal((await request('DELETE', '/session', {token: person.token, status: 205})).text, '');
       await request('GET', '/session', {token: person.token, status: 403});

@@ -167,7 +167,10 @@ export class UnithostComponent implements OnInit, OnDestroy {
         type: 'verona_player_runtime_error'
       });
     }
-    const match=/^([0-9]{1,3})(?:(?:\.[0-9]+){1,2}(?:-[a-z0-9.-]+)?)?$/i.exec(playerApiVersion);
+    // IQB uses the API major for compatibility. Validate the entire declaration
+    // before comparing it, including an optional prerelease and build metadata.
+    const match = /^([0-9]{1,3})(?:(?:\.[0-9]+){1,2}(?:-[a-z0-9-]+(?:\.[a-z0-9-]+)*)?(?:\+[a-z0-9-]+(?:\.[a-z0-9-]+)*)?)?$/i
+      .exec(playerApiVersion);
     const playerApiVersionMajor = match ? Number(match[1]) : NaN;
 
     if (

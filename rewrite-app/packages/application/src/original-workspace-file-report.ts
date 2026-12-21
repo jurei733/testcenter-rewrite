@@ -19,7 +19,9 @@ export function workspaceFileOverwriteWarning(fileName: string): string {
   return `File of name \`${name}\` did already exist and was overwritten.`;
 }
 
-export function readWorkspaceFileReport(input:WorkspaceCatalogInput,{unused=false,archiveEntries}:{unused?:boolean;archiveEntries?:number}={}):WorkspaceFileValidationReport {
+export function readWorkspaceFileReport(input:WorkspaceCatalogInput,{unused=false,archiveEntries,reportAttachments=true}:{
+  unused?:boolean;archiveEntries?:number;reportAttachments?:boolean
+}={}):WorkspaceFileValidationReport {
   const report:WorkspaceFileValidationReport={};
   const add=(level:'error'|'warning'|'info',message:string)=>appendWorkspaceFileReport(report,level,message);
   const name=input.fileName.split('/').at(-1)!;
@@ -43,7 +45,7 @@ export function readWorkspaceFileReport(input:WorkspaceCatalogInput,{unused=fals
       for(let i=0;i<dependencies.length;i++)for(let n=0;n<dependencies.item(i)!.getElementsByTagName('file').length;n++)add('warning','Element `/Unit/Dependencies/file` is deprecated.');
       const variables=document.getElementsByTagName('BaseVariables');let attachments=0;
       for(let i=0;i<variables.length;i++){const rows=variables.item(i)!.getElementsByTagName('Variable');for(let n=0;n<rows.length;n++)if(rows.item(n)?.getAttribute('type')==='attachment')attachments++;}
-      if(attachments)add('info',`\`${attachments}\` attachment(s) requested.`);
+      if(reportAttachments&&attachments)add('info',`\`${attachments}\` attachment(s) requested.`);
     }
   }
   if(unused&&['Resource','Unit','Booklet'].includes(input.fileType))add('warning',`${input.fileType} is never used`);

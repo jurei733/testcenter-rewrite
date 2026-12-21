@@ -61,6 +61,33 @@ test('IQB profiles count repetitions after the first network sequence and check 
     assert.deepEqual(await run(version, 1_000_000), [16, 16, 'good']);
   }
 });
+test('IQB profiles complete small sequences beyond fifteen retries without unbounded traffic', async () => {
+  const run = async (version, repetitions, sizes, failAt) => {
+    const speed = {
+      sequenceSizes: sizes, min: 1, good: 2, maxErrorsPerSequence: 0,
+      maxDevianceBytesPerSecond: 100, maxSequenceRepetitions: repetitions
+    };
+    const calls = {download: 0, upload: 0};
+    const measure = async (direction, size) => {
+      const round = Math.floor(calls[direction]++ / sizes.length) + 1;
+      return {size, duration: round % 2 ? 100 : 1000, error: round === failAt ? 'Network Error' : null};
+    };
+    const result = await runNativeNetwork({
+      downloadSpeed: speed, uploadSpeed: {...speed, maxSequenceRepetitions: 2}
+    }, new AbortController().signal, () => {}, undefined, measure, version);
+    return [calls.download, calls.upload, result.rating];
+  };
+  assert.deepEqual(await run(undefined, 20, ['1024']), [15, 3, 'good']);
+  for (const version of ['19.0', '19.2']) {
+    assert.deepEqual(await run(version, 16, ['1024']), [17, 3, 'good']);
+    assert.deepEqual(await run(version, '20', ['1024', '4096']), [42, 6, 'good']);
+    assert.deepEqual(await run(version, 20, ['1024'], 21), [21, 0, 'unstable']);
+    assert.deepEqual(await run(version, 63, ['1048576']), [64, 3, 'good']);
+    assert.deepEqual(await run(version, 63, ['1048577']), [16, 3, 'good']);
+    assert.deepEqual(await run(version, 64, ['1024']), [16, 3, 'good']);
+    assert.deepEqual(await run(version, 16, ['1024', '2048', '4096', '8192']), [64, 12, 'good']);
+  }
+});
 test('retired native network work cannot publish a late sequence or continue uploading', async () => {
   const config = sourceNetwork.networkCases.find(row => row.id === 'ZERO.UP').configuration;
   const owner = new AbortController(); const progress = [], calls = [];

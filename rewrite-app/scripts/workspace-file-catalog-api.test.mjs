@@ -176,7 +176,7 @@ test('historical rejected roster replacements remain in revision history without
 });
 
 const kinds=['memory','file','sqlite',...(process.env.FIRST_SLICE_STORE==='postgres'?['postgres']:[])];
-async function withCatalogServer(kind,profile,run){
+async function withCatalogServer(kind,profile,run,uiVersion){
   const folder=await mkdtemp(join(tmpdir(),'owned-file-catalog-'));
   const schema='owned_catalog_'+randomUUID().replaceAll('-','');
   let pool,server;
@@ -198,6 +198,7 @@ async function withCatalogServer(kind,profile,run){
         stdio:['ignore','ignore','inherit','ipc'],env:{...process.env,FIRST_SLICE_STORE:kind,
           FIRST_SLICE_FILE:join(folder,'owned.json'),FIRST_SLICE_SQLITE_FILE:join(folder,'owned.sqlite'),
           ...(pg?{FIRST_SLICE_POSTGRES_URL:pg.toString()}:{}),FIRST_SLICE_BOOTSTRAP_DEMO:'true',
+          ...(uiVersion?{FIRST_SLICE_ORIGINAL_UI_VERSION:uiVersion}:{}),
           FIRST_SLICE_OPERATOR_AUTH_REQUIRED:'true',FIRST_SLICE_PROOF_OF_WORK_SCOPES:'',FIRST_SLICE_XML_SCHEMA_PROFILE:profile}});
       const port=await raceWithSmokeDeadline(new Promise((done,reject)=>{
         server.once('message',message=>done(message.port));server.once('error',reject);
@@ -233,6 +234,145 @@ async function withCatalogServer(kind,profile,run){
     await rm(folder,{recursive:true,force:true});
   }
 }
+
+for(const kind of kinds)for(const version of ['19.0','19.2'])test(kind+': native IQB ZIP collisions retain both sources and use the observed folder traversal '+version,async()=>
+  withCatalogServer(kind,'original-19',async({base,api,user,restart,player})=>{
+    const workspaceKey='zip-branches';
+    const target='/api/v1/tenants/demo-tenant/workspaces/'+workspaceKey;
+    await api('/api/v1/tenants/demo-tenant/workspaces',{workspaceKey,displayName:'Archive branches'},'POST',201);
+    const writer=await user('zip-branches-writer','workspace_admin','read_write',workspaceKey);
+    const reader=await user('zip-branches-reader','workspace_admin','read_only',workspaceKey);
+    const context=await fetch(base+target+'/original-administration',{headers:{AuthToken:writer}});
+    assert.equal(context.status,200);
+    const {workspaceId}=await context.json();
+    const push=async(name,bytes,actor,status)=>{
+      const body=new FormData();
+      body.append('fileforvo[]',new Blob([bytes],{type:'application/zip'}),name);
+      const response=await fetch(base+'/workspace/'+workspaceId+'/file',{method:'POST',headers:{AuthToken:actor},body});
+      assert.equal(response.status,status);
+      return status===201?response.json():null;
+    };
+    const current=async(name)=>{
+      const response=await fetch(base+'/workspace/'+workspaceId+'/file/Resource/'+name,{headers:{AuthToken:reader}});
+      assert.equal(response.status,200);
+      return Buffer.from(await response.arrayBuffer());
+    };
+    const expected=new Map();
+    const cases=[
+      {paths:['a','b']},{paths:['b','a']},{paths:['p/a','p/b']},
+      {paths:['right','left'],first:['left/',Buffer.alloc(0)]},
+      {paths:['right','left'],first:['left/seed.voud',Buffer.from('other content')]}
+    ];
+    for(const [i,{paths,first}]of cases.entries()){
+      const file='definition-'+i+'.voud',archive='branches-'+i+'.zip';
+      const definitions=paths.map(path=>[path+'/'+file,Buffer.from('content '+path)]);
+      const [winner,content]=definitions[first?1:0];
+      const members=first?[first,...definitions]:definitions;
+      const zip=workspaceZip(members,{deflate:true});
+      await push(archive,zip,reader,403);
+      const report=await push(archive,zip,writer,201);
+      const overwritten=Object.keys(report).filter(path=>report[path].warning?.some(w=>w.includes('overwritten')));
+      assert.deepEqual(overwritten,[archive+'_Extract/'+winner]);
+      const other=definitions.find(([path])=>path!==winner)[0];
+      assert.deepEqual(report[archive+'_Extract/'+other],version==='19.2'?{warning:['Resource is never used']}:[]);
+      assert.deepEqual(await current(file),content);
+      expected.set(file,content);
+      const audit=(await api(target+'/activity-events?limit=500')).items.map(x=>x.activityEvent)
+        .filter(row=>row.details.archiveFileName===archive);
+      const entries=members.filter(([path])=>!path.endsWith('/'));
+      assert.equal(audit.length,entries.length);
+      for(const [path,bytes] of entries){
+        const event=audit.find(row=>row.details.archiveEntryName===path);
+        assert.equal(event.details.archiveSha256,createHash('sha256').update(zip).digest('hex'));
+        const id=event.details.replacementSourcePackageId??event.subjectId;
+        const stored=await fetch(base+target+'/source-packages/'+id+'/download',{headers:{Authorization:'Bearer '+writer}});
+        assert.equal(stored.status,200);
+        assert.deepEqual(Buffer.from(await stored.arrayBuffer()),bytes);
+      }
+    }
+    const unit=label=>'<Unit xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" '+
+      'xsi:noNamespaceSchemaLocation="https://w3id.org/iqb/spec/unit-xml/17.6">'+
+      '<Metadata><Id>ZIP.ATTACHMENT</Id><Label>'+label+'</Label></Metadata>'+
+      '<Definition player="catalog-player@1.2.9">owned</Definition>'+
+      '<BaseVariables><Variable id="v2" type="attachment" format="capture-image" /></BaseVariables></Unit>';
+    const zip=workspaceZip([['catalog-player-1.2.9.html',player],['a/unit.xml',unit('A')],['b/unit.xml',unit('B')]]);
+    const uploaded=await push('units.zip',zip,writer,201);
+    const attachment='`1` attachment(s) requested.';
+    assert.deepEqual(uploaded['units.zip_Extract/b/unit.xml'],version==='19.2'
+      ?{warning:['Unit is never used'],info:[attachment]}:[]);
+    assert.deepEqual(uploaded['units.zip_Extract/a/unit.xml'],{
+      info:[attachment],warning:['Unit is never used','File of name `unit.xml` did already exist and was overwritten.']
+    });
+    if(kind!=='memory')base=await restart();
+    for(const [name,bytes] of expected)assert.deepEqual(await current(name),bytes);
+  },version));
+
+for(const kind of kinds)test(kind+': native SysCheck may arrive before its Unit without making missing content usable',async()=>
+  withCatalogServer(kind,'original-19',async({base,api,user,player,restart})=>{
+    const workspaceKey='pending-check';
+    const target='/api/v1/tenants/demo-tenant/workspaces/'+workspaceKey;
+    await api('/api/v1/tenants/demo-tenant/workspaces',{workspaceKey,displayName:'Check before Unit'},'POST',201);
+    const writer=await user('late-writer','workspace_admin','read_write',workspaceKey);
+    const reader=await user('late-reader','workspace_admin','read_only',workspaceKey);
+    const native=async(route,expected,actor=reader,remove)=>{
+      const response=await fetch(base+route,{method:remove?'DELETE':'GET',
+        headers:{AuthToken:actor,...(remove?{'content-type':'application/json'}:{})},
+        body:remove?JSON.stringify(remove):undefined});
+      assert.equal(response.status,expected,route);
+      return response.json();
+    };
+    const {workspaceId}=await native(target+'/original-administration',200,writer);
+    const path='/workspace/'+workspaceId;
+    const checkPath=path+'/sys-check/LATE.CHECK';
+    const doc=(type,spec,id,body)=>'<'+type+' xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" '+
+      'xsi:noNamespaceSchemaLocation="https://w3id.org/iqb/spec/'+spec+'">'+
+      '<Metadata><Id>'+id+'</Id><Label>Owned check</Label></Metadata>'+body+'</'+type+'>';
+    const check=doc('SysCheck','testcenter-syscheck-xml/18.0','LATE.CHECK','<Config unit="LATE.UNIT" savekey="owned"/>');
+    const unit=doc('Unit','unit-xml/17.6','LATE.UNIT','<Definition player="catalog-player@1.2.9">owned</Definition>');
+    const send=async(rows,expected,actor=writer)=>{
+      const body=new FormData();
+      for(const [name,value]of rows)body.append('fileforvo[]',new Blob([value],{type:name.endsWith('html')?'text/html':'application/xml'}),name);
+      const response=await fetch(base+path+'/file',{method:'POST',headers:{AuthToken:actor},body});
+      const text=await response.text();
+      assert.equal(response.status,expected,text);
+      return expected===403?null:JSON.parse(text);
+    };
+    const current=async()=>await (await fetch(base+path+'/file/SysCheck/late.xml',{headers:{AuthToken:reader}})).text();
+    const sample=[['late.xml',check]];
+    await send(sample,403,reader);
+    assert.equal((await api(target+'/files')).totalCount,0);
+    assert.deepEqual(await send(sample,201),{'late.xml':[]});
+    const first=(await api(target+'/files')).items[0];
+    assert.equal(first.fileName,'SysCheck/late.xml');
+    assert.deepEqual(first.unresolvedReferences.map(row=>[row.relationship,row.candidateSourcePackageIds]),[['containsUnit',[]]]);
+    assert.equal(await current(),check);
+    if(kind!=='memory')base=await restart();
+    assert.equal((await fetch(base+checkPath+'/unit-and-player')).status,404);
+    const report=()=>fetch(base+checkPath+'/report',{method:'PUT',headers:{'content-type':'application/json'},
+      body:JSON.stringify({keyPhrase:'owned',title:'Current unit'})});
+    assert.equal((await report()).status,409);
+    assert.deepEqual(await native(path+'/sys-check/reports/overview',200),[]);
+    await send([['other.xml',check]],207);
+    await send([['late-unit.xml',unit]],207);
+    assert.equal((await api(target+'/files')).totalCount,1);
+    await send([['catalog-player-1.2.9.html',player],['late-unit.xml',unit]],201);
+    const resolved=(await api(target+'/files')).items.find(item=>item.sourcePackageId===first.sourcePackageId);
+    assert.deepEqual(resolved.unresolvedReferences,[]);
+    assert.deepEqual(resolved.dependencies.map(d=>d.relationship).sort(),['containsUnit','usesPlayer']);
+    if(kind!=='memory')base=await restart();
+    const playable=await fetch(base+checkPath+'/unit-and-player');
+    assert.equal(playable.status,200);
+    assert.equal((await playable.json()).def,'owned');
+    await send([['late.xml',check.replace('LATE.UNIT','MISSING.UNIT')]],207);
+    assert.equal(await current(),check);
+    const removal=await native(path+'/files',207,writer,{f:['Unit/late-unit.xml']});
+    assert.deepEqual(removal.deleted,[]);
+    assert.deepEqual(removal.was_used,['Unit/late-unit.xml']);
+    assert.equal((await fetch(base+checkPath+'/unit-and-player')).status,200);
+    assert.equal((await report()).status,201);
+    const saved=await native(path+'/sys-check/reports/overview',200);
+    assert.deepEqual(saved.map(item=>[item.id,Number(item.count)]),[['LATE.CHECK',1]]);
+  }));
 
 for(const kind of kinds)for(const independent of [false,true])test(kind+': an exact transitive definition choice '+
   (independent?'isolates two Booklets sharing a Unit':'binds the refreshed path and rejects the stale selection atomically'),async()=>

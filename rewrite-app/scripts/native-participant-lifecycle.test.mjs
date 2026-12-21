@@ -644,27 +644,31 @@ test('the actual Source Unit host starts only its own ready frame with opaque se
  assert.equal(data.playerConfig.directDownloadUrl,browserOrigin+'/file/cap-A/ws_9223372036854775807/Resource');
  f.host.ngOnDestroy();f.api.ngOnDestroy();
 });
-test('the native Unit host accepts a major-only Verona Ready from its own frame', async t => {
+test('the native Unit host validates Verona major versions and build metadata from its own frame', async t => {
  const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
  Object.defineProperty(globalThis, 'window', {configurable:true, value:{location:{origin:'https://owned.invalid'}}});
  t.after(() => {
   if (previousWindow) Object.defineProperty(globalThis, 'window', previousWindow);
   else delete globalThis.window;
  });
- const f = unitHost();
- t.after(() => {f.host.ngOnDestroy();f.api.ngOnDestroy();});
- const ready = {...f.event, data:{type:'vopReadyNotification', apiVersion:'4'}};
- const started = f.host.handleIncomingMessage(ready);
- f.resolve({targets:{}});
- await started;
- assert.equal(f.mds.appError,undefined);
- assert.equal(f.sent.length,1);
- assert.equal(f.sent[0].data.type,'vopStartCommand');
- assert.equal(f.sent[0].data.sessionId,f.lease.nonce);
- for (const apiVersion of ['1','7','4bad','4-beta','4.1.2.3']) {
+ for(const declaration of [{apiVersion:'4'},{apiVersion:'5.2.1+build.9'},{metadata:{specVersion:'6.0.0-rc.3+build.2'}}]){
+  const f = unitHost();
+  try{
+   const ready = {...f.event, data:{type:'vopReadyNotification', ...declaration}};
+   const started = f.host.handleIncomingMessage(ready);
+   f.resolve({targets:{}});
+   await started;
+   assert.equal(f.mds.appError,undefined);
+   assert.equal(f.sent.length,1);
+   assert.equal(f.sent[0].data.type,'vopStartCommand');
+   assert.equal(f.sent[0].data.sessionId,f.lease.nonce);
+  }finally{f.host.ngOnDestroy();f.api.ngOnDestroy();}
+ }
+ for (const apiVersion of ['1','7','4bad','4-beta','4.1.2.3','unknown','4x','1.0.0+build.9','7.0.0+local',
+  '4+build','4.1.2+','4.1.2++a','4.1.2+a..b','4.1.2+name with spaces','4.1.2-rc..4+build']) {
   const invalid = unitHost();
   try {
-   const pending = invalid.host.handleIncomingMessage({...invalid.event, data:{...ready.data, apiVersion}});
+   const pending = invalid.host.handleIncomingMessage({...invalid.event, data:{type:'vopReadyNotification', apiVersion}});
    invalid.resolve({targets:{}});
    await pending;
    assert.equal(invalid.mds.appError?.label,'Unpassende Verona-Version',apiVersion);

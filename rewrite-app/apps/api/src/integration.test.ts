@@ -1058,6 +1058,7 @@ test("native public system config projects bootstrap settings and safe notice HT
     assert.equal(initial.body.iqbStandardResponseTypeMax, 1);
     assert.deepEqual(initial.body.bruteForceProtection, ["login", "person"]);
     assert.deepEqual(initial.body.customTexts, {});
+    assert.deepEqual(initial.body.appConfig, {});
     assert.equal(initial.body.passwordMinLength, 10);
     assert.equal(initial.body.passwordPattern, ".*[0-9].*");
     assert.equal(initial.body.broadcastingServiceUri, "");
@@ -3082,7 +3083,17 @@ test("system-check speed-test endpoints transfer exact package sizes", async () 
   assertSecurityHeaders(download);
   assert.equal(download.headers.get("content-length"), "4096");
   assert.equal(download.headers.get("cache-control"), "no-store, no-transform");
-  assert.equal((await download.arrayBuffer()).byteLength, 4096);
+  const payload = Buffer.from(await download.arrayBuffer());
+  assert.equal(payload.byteLength, 4096);
+  assert.ok(payload.equals(Buffer.from("a".repeat(4095) + "=")));
+
+  for (const size of [16, 65536, 65537, 131074]) {
+    const streamed = await fetch(`${baseUrl}/speed-test/random-package/${size}`);
+    assert.equal(streamed.status, 200);
+    assert.equal(streamed.headers.get("content-length"), String(size));
+    const bytes = Buffer.from(await streamed.arrayBuffer());
+    assert.ok(bytes.equals(Buffer.from("a".repeat(size - 1) + "=")), `IQB payload for ${size} bytes`);
+  }
 
   const uploadBody = "u".repeat(8192);
   const upload = await fetch(`${baseUrl}/speed-test/random-package`, {

@@ -192,7 +192,11 @@ for(const kind of kinds)test(`${kind}: native Review is scoped, durable and atom
     const zipped=await fetch(base+archivePath,{headers:{Authorization:'Bearer '+operator.sessionToken}});assert.equal(zipped.status,200);assert.equal(zipped.headers.get('cache-control'),'private, no-store');assert.match(zipped.headers.get('content-type'),/^application\/zip/);
     const zip=Buffer.from(await zipped.arrayBuffer());let zipOffset=0;const zipEntries=new Map();while(zip.readUInt32LE(zipOffset)===0x04034b50){const len=zip.readUInt32LE(zipOffset+18),names=zip.readUInt16LE(zipOffset+26),start=zipOffset+30+names+zip.readUInt16LE(zipOffset+28);zipEntries.set(zip.subarray(zipOffset+30,zipOffset+30+names).toString(),zip.subarray(start,start+len).toString());zipOffset=start+len;}
     assert.ok(zipEntries.get('reviews.json').includes('"page":-9223372036854775808'));assert.ok(zipEntries.get('reviews.csv').includes('"-9223372036854775808"'));assert.ok(!zipEntries.get('reviews.csv').includes('[object Object]'));
-    await call('DELETE',unitPath+'/review/'+id,undefined,204);await call('DELETE',unitPath+'/review/'+id,undefined,404);assert.equal((await call('GET',unitPath+'/reviews',undefined,200)).text,'[]');
+    const removed=await call('DELETE',unitPath+'/review/'+id,undefined,204);
+    assert.equal(removed.text,'');
+    assert.equal(removed.headers.get('content-type'),null);
+    await call('DELETE',unitPath+'/review/'+id,undefined,404);
+    assert.equal((await call('GET',unitPath+'/reviews',undefined,200)).text,'[]');
     const before=JSON.parse((await call('GET',testPath+'/reviews',undefined,200)).text);
     await call('PUT',testPath+'/review',body,201);const after=JSON.parse((await call('GET',testPath+'/reviews',undefined,200)).text);assert.equal(after.length,before.length+1);
     const existing=new Set(before.map(row=>row.id)),testId=after.find(row=>!existing.has(row.id)).id;

@@ -91,7 +91,7 @@ try {
 
     const schemaSource = (id, withSchema) => `<SysCheck xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" ${withSchema ? 'xsi:noNamespaceSchemaLocation="https://w3id.org/iqb/spec/testcenter-syscheck-xml/18.0"' : ""}><Metadata><Id>${id}</Id><Label>Owned strict browser check</Label></Metadata><Config skipnetwork="true"><Q id="feedback" type="string" prompt="Feedback"/></Config></SysCheck>`;
     const missingReference = "File has no link to XSD-schema. Expected a schema URL like `https://w3id.org/iqb/spec/testcenter-syscheck-xml/<version>` with major version 18 to 18.";
-    const nativeUpload = async (name, source, status) => {
+    const nativeUpload = async (name, source, status, expectedError = missingReference) => {
       const sent = page.waitForResponse(response => response.request().method() === "POST" &&
         new URL(response.url()).pathname === `/workspace/${route[1]}/file`);
       await filesView.locator('[data-cy="upload-file-select"]').setInputFiles({
@@ -107,8 +107,8 @@ try {
       const disposition = status === 207 ? "Abgelehnt" : "Erfolgreich hochgeladen";
       await dialog.getByText(`${name} - ${disposition}`, { exact: true }).waitFor();
       if (status === 207) {
-        assert.deepEqual(report[name].error, [missingReference]);
-        await dialog.getByText(missingReference.replaceAll("`", ""), { exact: true }).waitFor();
+        assert.deepEqual(report[name].error, [expectedError]);
+        await dialog.getByText(expectedError.replaceAll("`", ""), { exact: true }).waitFor();
       } else {
         assert.deepEqual(report[name].error ?? [], []);
       }
@@ -118,6 +118,12 @@ try {
     const nativeBefore = await api(`${path}/files`);
     const nativeHistoryBefore = await api(`${path}/activity-events?limit=500`);
     await nativeUpload("MISSING.SCHEMA.xml", schemaSource("MISSING.SCHEMA", false), 207);
+    await nativeUpload("STRUCTURE.xml", schemaSource("INVALID.SCHEMA", true)
+      .replace("<Metadata>", "\n<private-marker>").replace("</Metadata>", "</private-marker>"), 207,
+      "Error [1871] in line 2: This element is not expected. Expected is ( Metadata ).");
+    await nativeUpload("DUPLICATE.xml", schemaSource("INVALID.SCHEMA", true)
+      .replace("</Config>", '\n<Q id="feedback" type="string" prompt="Other"/></Config>'), 207,
+      "Error [1877] in line 2: Element 'Q': Duplicate key-sequence in unique identity-constraint 'UniqueQuestionId'.");
     assert.deepEqual(await api(`${path}/files`), nativeBefore);
     assert.deepEqual(await api(`${path}/activity-events?limit=500`), nativeHistoryBefore);
     await nativeUpload("VALID.SCHEMA.xml", schemaSource("VALID.SCHEMA", true), 201);

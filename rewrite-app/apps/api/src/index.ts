@@ -2304,8 +2304,9 @@ const sendSystemCheckSpeedTestPackage = async (
     "cache-control": "no-store, no-transform",
     "content-encoding": "identity"
   });
-  const chunk = Buffer.alloc(Math.min(size, 64 * 1024), "a");
-  let remaining = size;
+  // IQB reserves the final byte of every package for a single "=".
+  let remaining = size - 1;
+  const chunk = Buffer.alloc(Math.min(remaining, 64 * 1024), "a");
   while (remaining > 0) {
     const nextChunk = remaining >= chunk.byteLength
       ? chunk
@@ -2315,7 +2316,7 @@ const sendSystemCheckSpeedTestPackage = async (
     }
     remaining -= nextChunk.byteLength;
   }
-  response.end();
+  response.end("=");
 };
 
 const isFirstSliceError = (value: unknown): value is FirstSliceError =>
@@ -4910,7 +4911,8 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
           });
           return;
         }
-        const settings = await services.applicationSettings.getApplicationSettings();
+        // The native client supplies its own defaults until settings have been saved.
+        const settings = await runtime.repository.getApplicationSettings();
         sendJson(response, 200, projectOriginalSystemConfig({
           request, pathname, settings, commitSha: runtime.build.commitSha,
           publicNativeApiBaseUrl: runtime.config.publicNativeApiBaseUrl,
@@ -5210,7 +5212,10 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
         },
         readBody:(allowEmpty=false,decode)=>readJsonBody<unknown>(request,runtime.config.maxJsonBodyBytes,allowEmpty,decode),
         header:(name,value)=>response.setHeader(name,value),
-        raw:(status,text,contentType)=>{response.writeHead(status,{...securityHeaders,'content-type':contentType});endResponse(response,text);}}))return;
+        raw:(status,text,contentType)=>{
+          response.writeHead(status,contentType ? {...securityHeaders,'content-type':contentType} : securityHeaders);
+          endResponse(response,text);
+        }}))return;
       if (await handleOriginalTestHttp({request, pathname, services,subscribe,
         timeZone: runtime.config.participantAccessTimeZone,
         reason: text => {response.statusMessage=text;},
@@ -5255,7 +5260,10 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
         readBody: () => readRequestJsonBody<unknown>(), header: (name, value) => response.setHeader(name, value),
         raw: (status, text, contentType) => {response.writeHead(status, {...securityHeaders, "content-type": contentType}); endResponse(response,text);},
         send: (status, value) => {
-          if (status === 205) { response.writeHead(205, securityHeaders); response.end(); }
+          if (status === 205) {
+            response.writeHead(205, {...securityHeaders, "content-type": "text/html; charset=UTF-8", "content-length": "0"});
+            response.end();
+          }
           else sendJson(response, status, value);
         }})) return;
 

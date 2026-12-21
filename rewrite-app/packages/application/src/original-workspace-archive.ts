@@ -50,6 +50,46 @@ export function decodeWorkspaceBzip2Member(compressed: Buffer, expectedSize: num
   return inputOffset === compressed.length && outputOffset === output.length ? output : null;
 }
 
+/** IQB flattens the extracted directories before applying same-name overwrites.
+ * The reference containers visit siblings in reverse creation order, depth
+ * first. Reproduce that order in memory only for colliding basenames. Retain
+ * each actual member, including its full origin, bytes and timestamp. */
+function orderArchiveCollisions<T extends {entryName:string}>(members:T[],paths:string[]):T[]{
+  const basename=(path:string)=>path.slice(path.lastIndexOf('/')+1);
+  const byName=new Map<string,number[]>();
+  for(const [i,{entryName}]of members.entries()){
+    const name=basename(entryName);
+    if(!byName.has(name))byName.set(name,[]);
+    byName.get(name)!.push(i);
+  }
+  if(byName.size===members.length)return members;
+  const byPath=new Map(members.map(member=>[member.entryName,member]));
+  const result=[...members];
+  const pending=[{paths,offset:0}];
+  while(pending.length){
+    const group=pending.pop()!;
+    if(group.paths.length===1){
+      const member=byPath.get(group.paths[0]!);
+      if(member){
+        const slots=byName.get(basename(member.entryName))!;
+        result[slots.pop()!]=member;
+      }
+      continue;
+    }
+    const branches=new Map<string,string[]>();
+    for(const path of group.paths){
+      if(path.length<=group.offset)continue; // explicit directory entry
+      const end=path.indexOf('/',group.offset);
+      const prefix=end<0?path:path.slice(0,end);
+      if(!branches.has(prefix))branches.set(prefix,[]);
+      branches.get(prefix)!.push(path);
+    }
+    // Visit first-created branches first and fill the last upload slots first.
+    for(const [prefix,items]of [...branches].reverse())pending.push({paths:items,offset:prefix.length+1});
+  }
+  return result;
+}
+
 /** Validate the complete container before publishing any physical member.
  * Ordinary nested ZIPs are opaque resources. Only ITCR resources have their
  * own independently bounded installation contract. Never extract to disk. */
@@ -62,7 +102,7 @@ export function createOriginalWorkspaceArchives<E extends Entry>(deps:{
 }) {
   const invalid=()=>new FirstSliceError(400,'workspace_archive_invalid','The ZIP archive is invalid.');
   const oversized=()=>new FirstSliceError(413,'workspace_archive_too_large','The ZIP archive exceeds its bounded archive, member, entry or expanded-size limit.');
-  return {read(source:SourcePackage):Array<{entryName:string;bytes:Buffer;modifiedAt?:string}>{
+  return {read(source:SourcePackage, iqbTraversal=false):Array<{entryName:string;bytes:Buffer;modifiedAt?:string}>{
     const decoded=deps.decode(source);if(!decoded)throw invalid();
     if(decoded.bytes.byteLength>64*1024*1024)throw oversized();
     const bytes=Buffer.from(decoded.bytes),entries=deps.entries(bytes,10_000);if(!entries)throw invalid();
@@ -82,6 +122,6 @@ export function createOriginalWorkspaceArchives<E extends Entry>(deps:{
       const content=deps.read(bytes,entry,directory?0:/\.itcr\.zip$/i.test(path)?64*1024*1024:20*1024*1024);
       if(content===null)throw invalid();if(!directory)members.push({entryName:path,bytes:Buffer.from(content),...(entry.modifiedAt?{modifiedAt:entry.modifiedAt}:{})});
     }
-    return members;
+    return iqbTraversal ? orderArchiveCollisions(members,paths) : members;
   }};
 }

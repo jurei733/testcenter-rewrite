@@ -92,6 +92,23 @@ test("Original 19 XSD reports the input line without echoing rejected content", 
   }
 });
 
+test("Workspace XML reports identify structural and duplicate constraints without exposing uploaded values", () => {
+  const check = (body: string, message: string) => {
+    const source = document("Testtakers", "18.0", body);
+    const ref = reference("Testtakers", "18.0");
+    const result = validate("Testtakers", ref, source, { reportConstraints: true });
+    assert.deepEqual(result, { code: "testcenter_xml_xsd_invalid", message });
+    assert.doesNotMatch(JSON.stringify(result), /secret|sensitive|[.]xsd/u);
+    assert.match(validate("Testtakers", ref, source)!.message, /does not conform to its pinned 18.0 XSD/u);
+  };
+  check("\n<secret-tag/>", "Error [1871] in line 2: This element is not expected. Expected is ( Metadata ).");
+  const login = '<Login name="sensitive" pw="secret"><Booklet>BOOKLET</Booklet></Login>';
+  check('<Metadata/>\n<Group id="A" label="A">' + login + "\n" + login + "</Group>",
+    "Error [1877] in line 3: Element 'Login': Duplicate key-sequence in unique identity-constraint 'TesttakerLogin'.");
+  check('<Metadata/>\n<Group id="A" label="A"><Login name="sensitive" mode="secret"/></Group>',
+    "Original Testcenter Testtakers does not conform to its pinned 18.0 XSD (line 2).");
+});
+
 test("Original 19 rejects DOCTYPE before native parsing and never fetches uploaded schema URLs", () => {
   const previousFetch = globalThis.fetch;
   let requests = 0;

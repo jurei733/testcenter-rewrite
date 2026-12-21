@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "typescript";
-import { resolveVeronaPlayerApiVersion, isSupportedVeronaPlayerApiVersion,
+import { resolveVeronaPlayerApiVersion, isSupportedVeronaPlayerApiVersion, parseVeronaUnitResponse, prepareVeronaUnitStateForPlayer,
   SUPPORTED_VERONA_PLAYER_API_MAJOR_MIN, SUPPORTED_VERONA_PLAYER_API_MAJOR_MAX } from "@testcenter-rewrite-app/contracts";
 
 // Execute the actual ready/runtime-error/fail methods and once-per-frame output.
@@ -10,7 +10,7 @@ import { resolveVeronaPlayerApiVersion, isSupportedVeronaPlayerApiVersion,
 const source = readFileSync(new URL("../apps/web/src/app/verona-player-host.component.ts", import.meta.url), "utf8");
 const ast = ts.createSourceFile("verona-player-host.component.ts", source, ts.ScriptTarget.ES2022, true);
 const declaration = ast.statements.find(node => ts.isClassDeclaration(node) && node.name?.text === "VeronaPlayerHostComponent");
-const methods = ["handleReady", "fail", "handleRuntimeError", "normalizeRuntimeError"].map(name => {
+const methods = ["handleReady", "startPlayer", "fail", "handleRuntimeError", "normalizeRuntimeError"].map(name => {
   const method = declaration?.members.find(node => ts.isMethodDeclaration(node) && node.name.getText(ast) === name);
   assert.ok(method, `Production ${name} must exist.`); return method.getText(ast);
 });
@@ -18,13 +18,13 @@ const constants = ast.statements.flatMap(node => ts.isVariableStatement(node) ? 
 const recoveryKey = constants.find(node => node.name.getText(ast) === "controllerRecoveryStorageKey");
 assert.ok(recoveryKey);
 const { outputText } = ts.transpileModule(`export const createReadyHost = (resolveVeronaPlayerApiVersion, isSupportedVeronaPlayerApiVersion,
-  SUPPORTED_VERONA_PLAYER_API_MAJOR_MIN, SUPPORTED_VERONA_PLAYER_API_MAJOR_MAX) => {
+  SUPPORTED_VERONA_PLAYER_API_MAJOR_MIN, SUPPORTED_VERONA_PLAYER_API_MAJOR_MAX, parseVeronaUnitResponse, prepareVeronaUnitStateForPlayer) => {
   const ${recoveryKey.getText(ast)};
   return class ReadyHost { ${methods.join("\n")} };
 };`, { compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext} });
 const {createReadyHost} = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
 const Host = createReadyHost(resolveVeronaPlayerApiVersion,isSupportedVeronaPlayerApiVersion,
-  SUPPORTED_VERONA_PLAYER_API_MAJOR_MIN,SUPPORTED_VERONA_PLAYER_API_MAJOR_MAX);
+  SUPPORTED_VERONA_PLAYER_API_MAJOR_MIN,SUPPORTED_VERONA_PLAYER_API_MAJOR_MAX,parseVeronaUnitResponse,prepareVeronaUnitStateForPlayer);
 const fixture = () => {
   const errors=[], logs=[], playerLogs=[];
   const calls={clearedReady:0,clearedFrames:0};
@@ -34,6 +34,35 @@ const fixture = () => {
     persistHostLog:value=>playerLogs.push(value),clearReadyTimeout:()=>calls.clearedReady++,clearScheduledFrames:()=>calls.clearedFrames++});
   return {host,errors,logs,playerLogs,calls};
 };
+
+test("System check renders the running frame as soon as its start command is posted", () => {
+  const { host } = fixture();
+  const sequence = [];
+  Object.assign(host, {
+    originalSystemCheckUi: true, savedResponse: "", apiVersion: "6.0",
+    frame: { contentWindow: { postMessage(command) {
+      sequence.push(command.type);
+      assert.deepEqual(command.playerConfig, { logPolicy: "disabled" });
+    } } },
+    changeDetector: { detectChanges() { sequence.push(host.status); } },
+    hasPendingControllerRecovery: () => false
+  });
+  host.startPlayer();
+  host.startPlayer();
+  assert.deepEqual(sequence, ["vopStartCommand", "running"]);
+});
+
+test("An absent or failed System check frame stays locked", () => {
+  const { host } = fixture();
+  host.originalSystemCheckUi = true;
+  host.changeDetector = { detectChanges: () => assert.fail("Unexpected frame activation") };
+  host.startPlayer();
+  assert.equal(host.status, "loading");
+  host.frame = { contentWindow: { postMessage: () => assert.fail("Unexpected command") } };
+  host.status = "error";
+  host.startPlayer();
+  assert.equal(host.status, "error");
+});
 
 for (const notification of [{}, {metadata:{}}, {metadata:{specVersion:6}}, {apiVersion:9}]) {
   test(`missing string ready version rejects startup: ${JSON.stringify(notification)}`, () => {
