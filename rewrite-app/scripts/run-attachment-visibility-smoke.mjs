@@ -162,6 +162,9 @@ async function proveRealWindowLifecycle() {
 
   await restore();
   await noteWindow('restored', originalState);
+  // Restoring a macOS window can leave it visible behind another application.
+  // Request actual focus, retaining the trusted OS events and stream checks.
+  if (process.platform === 'darwin') await page.call('Page.bringToFront');
   await waitForLiveNamedCamera();
   await page.evaluate(() => {
     window.ownedAttachmentVisibility.resumed = document.querySelector('#attachmentCaptureVideo').srcObject;
