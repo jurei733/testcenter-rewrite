@@ -21,10 +21,14 @@ const angular = dataModule(`
     read.set = next => { value = next; }; return read;
   };
 `);
-const source = ts.transpileModule(readFileSync(new URL(
-  "../apps/web/src/app/browser-compatibility.service.ts", import.meta.url), "utf8"), {
+const transpile = file => ts.transpileModule(readFileSync(new URL(
+  "../apps/web/src/app/" + file + ".ts", import.meta.url), "utf8"), {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, experimentalDecorators: true }
-}).outputText.replace('"@angular/core"', JSON.stringify(angular))
+}).outputText;
+const bookmark = dataModule(transpile("native-participant/original-participant-bookmark"));
+const source = transpile("browser-compatibility.service")
+  .replace('"./native-participant/original-participant-bookmark"', JSON.stringify(bookmark))
+  .replace('"@angular/core"', JSON.stringify(angular))
   .replace('"@testcenter-rewrite-app/contracts"', JSON.stringify(import.meta.resolve("@testcenter-rewrite-app/contracts")));
 const { BrowserCompatibilityService } = await import(dataModule(source));
 const serviceFor = userAgent => {
@@ -37,6 +41,24 @@ const serviceFor = userAgent => {
     else delete globalThis.navigator;
   }
 };
+
+test("the login warning follows the release selected by the document", () => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "document");
+  try {
+    for (const [content, minimum] of [["19.0", 153], ["19.2", 157], ["", 157]]) {
+      Object.defineProperty(globalThis, "document", { configurable: true, value: {
+        head: {querySelector: selector => selector === 'meta[name="testcenter-original-ui-version"]' ? {content} : null}
+      } });
+      for (const major of [152, 153, 156, 157]) {
+        const service = serviceFor(`Mozilla/5.0 Chrome/${major}.0.12.3 Safari/537.36`);
+        assert.equal(Boolean(service.originalWarning), major < minimum, content + " Chrome " + major);
+      }
+    }
+  } finally {
+    if (previous) Object.defineProperty(globalThis, "document", previous);
+    else delete globalThis.document;
+  }
+});
 
 test("Original browser label uses three-part semver without changing Rewrite's raw identity", () => {
   const service = serviceFor("Mozilla/5.0 Chrome/147.0.0.0 Safari/537.36");

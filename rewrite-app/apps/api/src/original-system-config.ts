@@ -5,7 +5,7 @@ import { originalXmlSchemaPolicy } from "@testcenter-rewrite-app/application";
 import {
   SUPPORTED_VERONA_PLAYER_API_MAJOR_MAX,
   SUPPORTED_VERONA_PLAYER_API_MAJOR_MIN,
-  originalTestcenterSupportedBrowsers,
+  originalBrowsersForRelease,
   type ProofOfWorkScope
 } from "@testcenter-rewrite-app/contracts";
 import type { ApplicationSettings } from "@testcenter-rewrite-app/domain";
@@ -94,6 +94,7 @@ export function projectOriginalSystemConfig(input: {
   request: IncomingMessage;
   pathname: string;
   publicNativeApiBaseUrl: string | undefined;
+  originalUiVersion?: string;
   settings: ApplicationSettings | null;
   commitSha: string | null;
   challengeScopes: readonly ProofOfWorkScope[];
@@ -128,7 +129,7 @@ export function projectOriginalSystemConfig(input: {
     // Rewrite resolves both native resource delivery and collaboration on its own origin.
     fileServiceUri: "",
     broadcastingServiceUri: "",
-    supportedBrowsers: originalTestcenterSupportedBrowsers,
+    supportedBrowsers: originalBrowsersForRelease(input.originalUiVersion),
     passwordMinLength: input.passwordPolicy.minimumLength,
     passwordPattern: input.passwordPolicy.pattern
   };

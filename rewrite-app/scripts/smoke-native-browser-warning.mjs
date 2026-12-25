@@ -22,6 +22,7 @@ const actors = {participant: 'owned-warning-participant', monitor: 'owned-warnin
 const workspaceGroup = 'WARNING.GROUP';
 const checkId = 'WARNING.CHECK';
 const browserCard = 'app-native-login-browser-notice mat-card';
+const minimumChrome = process.env.FIRST_SLICE_ORIGINAL_UI_VERSION === '19.0' ? 153 : 157;
 const outdatedChrome = version => `Ihr Browser Chrome ${version} ist veraltet und könnte zu Fehlern führen. Bitte verwenden Sie eine aktuelle Version.`;
 const chromeUserAgent = version => `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${version} Safari/537.36`;
 const schema = {SysCheck: 'testcenter-syscheck-xml/18.0', Testtakers: 'testcenter-testtaker-xml/18.0'};
@@ -132,7 +133,7 @@ async function probe({name, userAgent, warning, routes, nonblocking = false}) {
       const version = observedAgent.match(/(?:HeadlessChrome|Chrome)\/(\d+\.\d+\.\d+)/u)?.[1];
       assert.ok(version, observedAgent);
       if (!userAgent) assert.equal(Number(version.split('.')[0]), Number(browser.version().split('.')[0]));
-      const expected = warning === undefined && Number(version.split('.')[0]) < 153 ? outdatedChrome(version) : warning || null;
+      const expected = warning === undefined && Number(version.split('.')[0]) < minimumChrome ? outdatedChrome(version) : warning || null;
       await proveWarning(card, expected);
       const measurement = {entry: entry.label, path: new URL(page.url()).pathname, text: expected, visible: !!expected};
       observation.entries.push(measurement);
@@ -160,12 +161,13 @@ async function proveApplicationWarning() {
   assert.equal(saved.status, 200);
   await saved.arrayBuffer();
 
-  const context = await browser.newContext({locale: 'de-DE', viewport: {width: 390, height: 850}, userAgent: chromeUserAgent('156.0.9000.12')});
+  const belowMinimum = (minimumChrome - 1) + '.0.9000';
+  const context = await browser.newContext({locale: 'de-DE', viewport: {width: 390, height: 850}, userAgent: chromeUserAgent(belowMinimum + '.12')});
   try {
     const page = await context.newPage();
     for (const entry of entries) {
       const browserWarning = await showEntry(page, entry);
-      await proveWarning(browserWarning, outdatedChrome('156.0.9000'));
+      await proveWarning(browserWarning, outdatedChrome(belowMinimum));
       const notice = page.locator(entry.host + ' .login-section mat-card[role="alert"]');
       await notice.waitFor();
       assert.equal(await notice.locator('mat-card-content').innerText(), text);
@@ -210,8 +212,9 @@ try {
 
   browser = await chromium.launch({headless: !headful, channel: process.env.UI_SMOKE_BROWSER_CHANNEL || undefined});
   await probe({name: 'real-browser-user-agent-and-route-scope', routes: true});
-  await probe({name: 'chrome-below-original-minimum', userAgent: chromeUserAgent('156.0.9000.12'), warning: outdatedChrome('156.0.9000')});
-  await probe({name: 'chrome-at-inclusive-original-minimum', userAgent: chromeUserAgent('157.0.1.1'), warning: null});
+  const belowMinimum = (minimumChrome - 1) + '.0.9000';
+  await probe({name: 'chrome-below-original-minimum', userAgent: chromeUserAgent(belowMinimum + '.12'), warning: outdatedChrome(belowMinimum)});
+  await probe({name: 'chrome-at-inclusive-original-minimum', userAgent: chromeUserAgent(minimumChrome + '.0.1.1'), warning: null});
   await probe({name: 'historical-warning-is-local-and-does-not-block-real-sign-ins', userAgent: chromeUserAgent('90.0.4430.93'),
     warning: outdatedChrome('90.0.4430'), routes: true, nonblocking: true});
   await proveApplicationWarning();

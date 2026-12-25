@@ -4,11 +4,11 @@ import {handleOriginalSystemCheckHttp,originalSystemCheckRouteLabel} from './ori
 import { parseSystemCheckMedia, systemCheckMediaPermissionsPolicy } from "./system-check-media.js";
 import { verifySystemCheckMediaIngress } from "./system-check-media-ingress.js";
 import { originalSystemReadPath, originalSystemVersion, projectOriginalSystemConfig } from "./original-system-config.js";
-import { originalRouteList } from "./original-route-list.js";
+import { originalRoutesForRelease } from "./original-route-list.js";
 import { parsePublicNativeApiBaseUrl } from "./public-native-api-base-url.js";
 import {handleOriginalAdminHttp,originalAdminRouteLabel} from './original-admin-http.js';
 import {handleOriginalWorkspaceHttp,originalWorkspaceRouteLabel} from './original-workspace-http.js';
-import {formatOriginalTestAdministrationJson} from '@testcenter-rewrite-app/application';
+import {encodeOriginalReportJson, formatOriginalTestAdministrationJson} from '@testcenter-rewrite-app/application';
 import {handleOriginalReviewHttp,originalReviewRouteLabel} from './original-review-http.js';
 import {NativeBroadcaster} from './native-broadcaster.js';
 import {handleOriginalMonitorHttp,originalMonitorRouteLabel} from './original-monitor-http.js';
@@ -1420,6 +1420,12 @@ const sendJson = <T>(
     ...jsonHeaders
   });
   endResponse(response, JSON.stringify(body, null, 2));
+};
+
+const sendOriginalSystemJson = (response: ServerResponse, body: unknown): void => {
+  const json = encodeOriginalReportJson(body);
+  response.writeHead(200, { ...securityHeaders, "content-type": "application/json" });
+  endResponse(response, json);
 };
 
 const headResponses = new WeakSet<ServerResponse>();
@@ -4895,16 +4901,16 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
           return;
         }
         if (systemRead === "/list/routes") {
-          sendJson(response, 200, originalRouteList);
+          sendOriginalSystemJson(response, originalRoutesForRelease(runtime.config.originalUiVersion));
           return;
         }
         if (systemRead === "/version" || systemRead === "/api/") {
-          sendJson(response, 200, {version: originalSystemVersion(runtime.build.commitSha)});
+          sendOriginalSystemJson(response, {version: originalSystemVersion(runtime.build.commitSha)});
           return;
         }
         if (systemRead === "/system/status") {
           // File delivery is local. There is no separate file service or Redis file cache.
-          sendJson(response, 200, {
+          sendOriginalSystemJson(response, {
             broadcastingService: broadcaster ? "on" : "off",
             fileService: "off",
             cacheService: "off"
@@ -4913,8 +4919,9 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
         }
         // The native client supplies its own defaults until settings have been saved.
         const settings = await runtime.repository.getApplicationSettings();
-        sendJson(response, 200, projectOriginalSystemConfig({
+        sendOriginalSystemJson(response, projectOriginalSystemConfig({
           request, pathname, settings, commitSha: runtime.build.commitSha,
+          originalUiVersion: runtime.config.originalUiVersion,
           publicNativeApiBaseUrl: runtime.config.publicNativeApiBaseUrl,
           challengeScopes: runtime.config.proofOfWork.enabledScopes,
           passwordPolicy: runtime.config.adminPasswordPolicy,
@@ -4928,10 +4935,12 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
         (pathname === productionApiRoutes.system.getTime || pathname === "/system/time")
       ) {
         response.setHeader("cache-control", "no-store");
-        sendJson<GetSystemTimeResponse>(response, 200, {
-          timestamp: Date.now(),
-          timezone: runtime.config.participantAccessTimeZone
-        });
+        const time: GetSystemTimeResponse = {
+          timezone: runtime.config.participantAccessTimeZone,
+          timestamp: Date.now()
+        };
+        if (pathname === "/system/time") sendOriginalSystemJson(response, time);
+        else sendJson(response, 200, time);
         return;
       }
 

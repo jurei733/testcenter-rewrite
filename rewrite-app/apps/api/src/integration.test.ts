@@ -1391,6 +1391,47 @@ test("native Root system config patches are scoped, authorized and atomic", asyn
   }
 });
 
+test("native system reads retain release-specific browser lists and public routes", async () => {
+  for (const version of ["19.0", "19.2", ""]) {
+    const isolated = await createIsolatedServer({
+      FIRST_SLICE_STORE: "memory",
+      FIRST_SLICE_BOOTSTRAP_DEMO: "false",
+      FIRST_SLICE_ORIGINAL_UI_VERSION: version
+    });
+    try {
+      for (const prefix of ["", "/api"]) {
+        const read = async (path: string) => {
+          const response = await fetch(isolated.baseUrl + prefix + path + "?version=19.2", {
+            headers: { "X-Testcenter-Client-Version": "19.2+" }
+          });
+          assert.equal(response.status, 200);
+          assert.equal(response.headers.get("content-type"), "application/json");
+          assert.equal(response.headers.get("cache-control"), "no-store");
+          const bytes = await response.text();
+          assert.ok(!bytes.includes("\n"));
+          return JSON.parse(bytes);
+        };
+        const config = await read("/system/config");
+        assert.deepEqual(config.supportedBrowsers, version === "19.0" ? [
+          "chrome 154", "chrome 153", "edge 154", "edge 153", "firefox 157", "firefox 156", "firefox 140",
+          "ios_saf 27.0", "ios_saf 26.6", "safari 27", "safari 26.6"
+        ] : [
+          "chrome 158", "chrome 157", "edge 158", "edge 157", "firefox 161", "firefox 160", "firefox 140",
+          "ios_saf 27.2", "ios_saf 27.1", "safari 27.2", "safari 27.1"
+        ]);
+        const routes: string[] = await read("/list/routes");
+        assert.equal(routes.length, version === "19.0" ? 93 : 94);
+        assert.equal(routes.includes("[GET] /public/uploaded_assets/{name}"), version !== "19.0");
+        assert.equal(routes.some(route => /clear-cache|flush-broadcasting-service/.test(route)), false);
+        assert.equal((await read("/version")).version, config.version);
+        assert.equal((await read("/system/status")).fileService, "off");
+      }
+    } finally {
+      await closeServer(isolated.server);
+    }
+  }
+});
+
 test("native UI release is pinned by the serving process alone", async () => {
   for (const version of ["", "19.0", "19.2"]) {
     const isolated = await createIsolatedServer({
