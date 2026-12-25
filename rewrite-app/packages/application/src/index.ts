@@ -203,7 +203,7 @@ import {
   timingSafeEqual
 } from "node:crypto";
 import { isDeepStrictEqual, TextDecoder } from "node:util";
-import { inflateRawSync } from "node:zlib";
+import * as zlib from "node:zlib";
 
 import iconv from "iconv-lite";
 import { decodeIso2022XmlBytes, getIso2022XmlEncoding, isValidIso2022XmlBytes } from "./xml-iso2022.js";
@@ -16649,7 +16649,7 @@ const readZipEntryBuffer = (
         data = compressedData;
         break;
       case 8:
-        data = inflateRawSync(compressedData, { maxOutputLength: maxOutputBytes + 1 });
+        data = zlib.inflateRawSync(compressedData, { maxOutputLength: maxOutputBytes + 1 });
         break;
       case 12:
         if (allowBzip2) data = decodeWorkspaceBzip2Member(compressedData, entry.uncompressedSize);
@@ -16734,13 +16734,15 @@ const crc32Table = Array.from({ length: 256 }, (_, value) => {
   return crc >>> 0;
 });
 
-const crc32 = (content: Buffer): number => {
+// Node 22.0 and 22.1 lack zlib.crc32. Keep those runtimes on the same
+// unsigned ZIP checksum when the native implementation is unavailable.
+const crc32 = zlib.crc32 ?? ((content: Buffer): number => {
   let crc = 0xffffffff;
   for (const byte of content) {
     crc = crc32Table[(crc ^ byte) & 0xff]! ^ (crc >>> 8);
   }
   return (crc ^ 0xffffffff) >>> 0;
-};
+});
 
 const createStoredZipArchive = (
   entries: Array<{ fileName: string; bytes: Buffer }>
