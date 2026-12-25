@@ -128,7 +128,9 @@ export function prepareOriginalReviewMutation(scope:OriginalReviewScope,context:
     reviewer:fields.reviewer,pageLabel:fields.pageLabel,updatedAt:operation.at};
   assertOriginalNativeReview(review);return{review,projection:originalReviewProjection(review),counter};
 }
-function sqlTime(at:string,creation:boolean):string{
+export function originalReviewSqlTime(row: Pick<OriginalNativeReview, 'updatedAt' | 'createdAt'>): string {
+  const at = row.updatedAt;
+  const creation = at === row.createdAt;
   const [whole,fraction]=at.replace('T',' ').replace(/Z$/,'').split('.');
   return whole+(creation?'':fraction&&fraction.replace(/0+$/,'')?'.'+fraction.replace(/0+$/,''):'')+'+00';
 }
@@ -140,7 +142,7 @@ export function formatOriginalReviewListJson(rows:OriginalNativeReview[]):string
     const fields:Array<[string,string]>=[['id',raw(row.reviewNumber)],
       ...(row.unitName===null?[["booklet_id",raw(row.testNumber)]] as Array<[string,string]>:
         [["unit_name",encodeOriginalReportJson(row.unitName)],["test_id",raw(row.testNumber)]] as Array<[string,string]>),
-      ['person_id',raw(row.personNumber)],['reviewtime',encodeOriginalReportJson(sqlTime(row.updatedAt,row.updatedAt===row.createdAt))],
+      ['person_id',raw(row.personNumber)],['reviewtime',encodeOriginalReportJson(originalReviewSqlTime(row))],
       ['priority',String(row.priority)],['categories',encodeOriginalReportJson(row.categories)],['entry',encodeOriginalReportJson(row.entry)],
       ['reviewer',encodeOriginalReportJson(row.reviewer)],
       ...(row.unitName===null?[]:[['page',row.page??'null'],['pagelabel',encodeOriginalReportJson(row.pageLabel)]] as Array<[string,string]>),

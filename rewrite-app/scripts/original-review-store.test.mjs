@@ -73,6 +73,17 @@ for(const kind of kinds)test(`${kind}: native Review is scoped, durable and atom
    }
    await open();assert.deepEqual(await repository.getParticipantSessionById(before.participantSessionId),before);
   });
+  const readArchive = async groupKeys => {
+    const {body: zip} = await services.workspaceAdminRead.exportOriginalResultArchive({...scope, groupKeys});
+    const files = new Map();
+    for (let offset = 0; zip.readUInt32LE(offset) === 0x04034b50;) {
+     const length = zip.readUInt32LE(offset + 18), nameLength = zip.readUInt16LE(offset + 26);
+     const start = offset + 30 + nameLength + zip.readUInt16LE(offset + 28);
+     files.set(zip.toString('utf8', offset + 30, offset + 30 + nameLength), zip.toString('utf8', start, start + length));
+     offset = start + length;
+    }
+    return files;
+  };
   await t.test('first Unit and Booklet reviews have separate numeric spaces and exact native fields',async()=>{
    assert.equal(await services.originalReview.list(request),'[]');assert.equal(await services.originalReview.list(booklet),'[]');
    await services.originalReview.create({...request,body});await services.originalReview.create({...booklet,body});
@@ -80,6 +91,10 @@ for(const kind of kinds)test(`${kind}: native Review is scoped, durable and atom
    assert.equal(unit.id,1);assert.equal(test.id,1);assert.equal(unit.entry,body.entry);assert.equal(unit.categories,'tech design');assert.equal(unit.page,3);assert.equal(test.page,undefined);
    assert.equal(unit.originalUnitId,body.originalUnitId);assert.equal((await repository.getOriginalUnit({...storeScope,unitName:'OWNED.UNIT'})).originalUnitId,body.originalUnitId);
    reviewId=(await repository.listOriginalReviews(storeScope))[0].reviewId;
+  });
+  await t.test('participant export retains the Unit then Booklet tie order before an edit',async()=>{
+   const initial=await services.originalReview.export({token:owner.token,format:'json'});
+   assert.deepEqual(JSON.parse(initial.body).map(row=>row.unitname),['OWNED.UNIT','']);
   });
   await t.test('updates preserve original Unit/page/browser provenance and bump only their own Review time',async()=>{
    at='2026-10-31T18:53:24.058Z';await services.originalReview.update({...request,reviewNumber:'1',body:{entry:'Edited Ω',categories:'content tech',priority:1,reviewer:null,pagelabel:'New label',page:99,userAgent:'forged',originalUnitId:'forged'}});
@@ -91,15 +106,25 @@ for(const kind of kinds)test(`${kind}: native Review is scoped, durable and atom
   });
   await t.test('native participant export uses current physical labels, raw categories and stored timestamps',async()=>{
    const json=await services.originalReview.export({token:owner.token,format:'json'}),csv=await services.originalReview.export({token:owner.token,format:'csv'});
-   assert.equal(json.status,200);const rows=JSON.parse(json.body);assert.equal(rows.length,2);assert.equal(rows[0].bookletlabel,'  Booklet Ω  ');assert.equal(rows[0].unitlabel,'  Unit β  ');assert.equal(rows[0].groupname,'OWNED.GROUP');assert.equal(rows[0].category_content,true);assert.equal(rows[0].reviewtime,'2026-10-31 19:53:24');assert.equal(rows[0].page,3);assert.equal(rows[0].reviewer,null);
+   assert.equal(json.status,200);
+   const rows=JSON.parse(json.body);
+   assert.deepEqual(rows.map(row=>row.unitname),['','OWNED.UNIT']);
+   const unit=rows[1];
+   assert.equal(unit.bookletlabel,'  Booklet Ω  ');assert.equal(unit.unitlabel,'  Unit β  ');
+   assert.equal(unit.groupname,'OWNED.GROUP');assert.equal(unit.category_content,true);
+   assert.equal(unit.reviewtime,'2026-10-31 19:53:24');assert.equal(unit.page,3);assert.equal(unit.reviewer,null);
    assert.equal(csv.status,200);assert.ok(csv.body.includes('"Edited Ω"'));assert.ok(!csv.body.includes('[object Object]'));
+   assert.ok(csv.body.indexOf('2026-10-31 19:53:23')>=0);
+   assert.ok(csv.body.indexOf('2026-10-31 19:53:23')<csv.body.indexOf('2026-10-31 19:53:24'));
+   const files=await readArchive(['OWNED.GROUP']);
+   assert.deepEqual(JSON.parse(files.get('reviews.json')).map(row=>row.unitname),['OWNED.UNIT','']);
    const empty=await services.originalReview.export({token:peer.token,format:'json'});assert.deepEqual(empty,{status:200,body:'[]'});
   });
   await t.test('native operator Review reports preserve Source Unit-before-Booklet collection order instead of UI edit sorting',async()=>{
    at='2026-10-31T18:53:25.000Z';await services.originalReview.update({...booklet,reviewNumber:'1',body:{...body,entry:'Updated later Booklet Ω'}});
    const native=await services.originalReview.export({token:owner.token,format:'json'});assert.deepEqual(JSON.parse(native.body).map(row=>row.unitname),['OWNED.UNIT','']);
-   const csv=await services.originalReview.export({token:owner.token,format:'csv'}),archive=await services.workspaceAdminRead.exportOriginalResultArchive({...scope,groupKeys:['OWNED.GROUP']});
-   const files=new Map();let offset=0;while(archive.body.readUInt32LE(offset)===0x04034b50){const len=archive.body.readUInt32LE(offset+18),n=archive.body.readUInt16LE(offset+26),start=offset+30+n+archive.body.readUInt16LE(offset+28);files.set(archive.body.subarray(offset+30,offset+30+n).toString(),archive.body.subarray(start,start+len).toString());offset=start+len;}
+   const csv=await services.originalReview.export({token:owner.token,format:'csv'});
+   const files=await readArchive(['OWNED.GROUP']);
    assert.equal(files.get('reviews.json'),native.body,'Operator native row sequence must agree with Source grouping, irrespective of a later Booklet edit');assert.equal(files.get('reviews.csv'),csv.body);
   });
   await t.test('foreign people and wrong modes cannot read or mutate private Review data',async()=>{
@@ -241,17 +266,6 @@ for(const kind of kinds)test(`${kind}: native Review is scoped, durable and atom
    assert.ok((await services.workspaceAdminRead.exportOriginalResultArchive({...scope,groupKeys:['OWNED.UNKNOWN']})).body.length>0);
    await repository.deleteWorkspaceReview(legacy.reviewId);
   });
-  const readArchive = async groupKeys => {
-    const {body: zip} = await services.workspaceAdminRead.exportOriginalResultArchive({...scope, groupKeys});
-    const files = new Map();
-    for (let offset = 0; zip.readUInt32LE(offset) === 0x04034b50;) {
-     const length = zip.readUInt32LE(offset + 18), nameLength = zip.readUInt16LE(offset + 26);
-     const start = offset + 30 + nameLength + zip.readUInt16LE(offset + 28);
-     files.set(zip.toString('utf8', offset + 30, offset + 30 + nameLength), zip.toString('utf8', start, start + length));
-     offset = start + length;
-    }
-    return files;
-  };
   await t.test('operator ZIP shares workspace-wide native review order and current labels across interleaved people', async () => {
    const peerUnit = {token: peer.token, testNumber: peerNumber, unitName: 'OWNED.UNIT'};
    for (const [target, entry, categories] of [

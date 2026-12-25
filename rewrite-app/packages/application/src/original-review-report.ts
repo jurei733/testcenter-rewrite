@@ -1,6 +1,6 @@
 import type {ParticipantSession} from '@testcenter-rewrite-app/domain';
 import type {FirstSliceRepository} from './index.js';
-import {originalReviewHistoryUnavailable} from './original-review-record.js';
+import {originalReviewHistoryUnavailable, originalReviewSqlTime} from './original-review-record.js';
 import {formatOriginalReviewTimestamp,type OriginalReviewReportRecord,type OriginalReportLabels} from './original-workspace-report-wire.js';
 
 export type OriginalReviewReportProjection={reviewId:string;record:OriginalReviewReportRecord;labels:OriginalReportLabels};
@@ -16,8 +16,13 @@ export async function readOriginalReviewReports(input:OriginalReviewReportReader
   if(!binding||person.originalNameSuffix===undefined)throw originalReviewHistoryUnavailable();
   const verified=new Map<string,Map<string,import('./original-review-record.js').OriginalNativeReview>>();
   const labels=new Map<string,{bookletLabel:string;unitLabels:Record<string,string>}>(),rows:OriginalReviewReportProjection[]=[];
-  // Source ReviewDAO concatenates the Unit rows followed by Booklet rows.
-  for(const observed of [...reviews.filter(row=>row.unitName!==null),...reviews.filter(row=>row.unitName===null)]){
+  // ReviewDAO orders the combined participant export by reviewtime ASC.
+  // Compare UTC instants at stored precision before rendering local display
+  // times. Equal timestamps keep the Unit branch ahead of the Booklet branch.
+  const ordered = reviews.map(row => ({row, time: originalReviewSqlTime(row)}));
+  ordered.sort((a, b) => a.time < b.time ? -1 : a.time > b.time ? 1 :
+    Number(a.row.unitName === null) - Number(b.row.unitName === null));
+  for(const {row: observed} of ordered){
     const key=JSON.stringify([observed.testRunId,observed.unitName]);
     if(!verified.has(key))verified.set(key,new Map((await input.repository.listOriginalReviews(observed)).map(row=>[row.reviewId,row])));
     const review=verified.get(key)!.get(observed.reviewId);if(!review)throw originalReviewHistoryUnavailable();
