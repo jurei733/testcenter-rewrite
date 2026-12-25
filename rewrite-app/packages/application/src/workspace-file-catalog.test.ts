@@ -1,11 +1,44 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { SourcePackage, WorkspaceActivityEvent } from '@testcenter-rewrite-app/domain';
-import { buildWorkspaceFileCatalog, literalResourceUnits, selectCurrentWorkspaceFiles, type WorkspaceCatalogInput } from './workspace-file-catalog.js';
+import { buildWorkspaceFileCatalog, createWorkspaceUploadProjector, literalResourceUnits, selectCurrentWorkspaceFiles,
+  workspaceFileReplacementIdentity, type WorkspaceCatalogInput } from './workspace-file-catalog.js';
 
 import {workspaceFileReportErrors} from './original-workspace-file-report.js';
 
 const stamp = '2026-10-22T10:00:00.000Z';
+
+test('one upload reuses only identical physical resources and keeps native metadata profiles separate', () => {
+  const document = (id: string) => '<html><meta charset="UTF-8"><script type="application/ld+json">' +
+    JSON.stringify({type: 'PLAYER', id, specVersion: '6.0', version: '3.2.0', metadataVersion: '3.1',
+      name: [{lang: 'de', value: 'Modul'}]}) + '</script><title>Alt</title>' + ' '.repeat(5000) + '</html>';
+  const source: SourcePackage = {tenantId: 't', workspaceId: 'w', sourcePackageId: 'resource',
+    fileName: 'Resource/example-3.2.0.html', mediaType: 'text/html', status: 'accepted', uploadedAt: stamp,
+    sourceDocument: document('first'), contentStructure: null};
+  let calls = 0;
+  const read = ({sourcePackageId, fileName, status, uploadedAt, sourceDocument}: SourcePackage): WorkspaceCatalogInput => {
+    calls++;
+    return {sourcePackageId, fileName, status, uploadedAt, fileType:'Resource', resourceIdentifier:null,
+      sourceText:sourceDocument, fileSizeBytes:sourceDocument!.length, sourceBytes:Buffer.from(sourceDocument!)};
+  };
+  const project = createWorkspaceUploadProjector(read);
+  const cached = project(source);
+  assert.equal(project({...source}), cached);
+  assert.equal(workspaceFileReplacementIdentity(cached).identifier, 'FIRST-3.2');
+  assert.equal(buildWorkspaceFileCatalog([cached], {nativeCatalogVersion:'19.0'}).items[0]!.metadata.label, 'Alt');
+  assert.equal(buildWorkspaceFileCatalog([cached], {nativeCatalogVersion:'19.2'}).items[0]!.metadata.label, 'Modul');
+  assert.equal(calls, 1);
+  source.sourceDocument = document('other');
+  assert.equal(workspaceFileReplacementIdentity(project(source)).identifier, 'OTHER-3.2');
+  assert.equal(calls, 2);
+  for (const change of [{fileName:'Resource/other.html'}, {status:'rejected' as const},
+    {mediaType:'text/plain'}, {uploadedAt:'2026-10-22T10:01:00.000Z'}, {sourcePackageId:'second'}]) {
+    const before = project(source);
+    assert.notEqual(project({...source, ...change}), before);
+  }
+  assert.notEqual(createWorkspaceUploadProjector(read)(source), project(source));
+});
+
 const file = (id: string, type: WorkspaceCatalogInput['fileType'], size: number, source: string | null,
   extra: Partial<WorkspaceCatalogInput> = {}): WorkspaceCatalogInput => ({ sourcePackageId: id,
   fileName: id + (type === 'Resource' ? '.html' : '.xml'), fileType: type, status: 'uploaded',

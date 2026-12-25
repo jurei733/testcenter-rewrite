@@ -3,6 +3,8 @@ import {inspectOriginalHtmlResource,guessOriginalResourceName,type NativeCatalog
 import type { SourcePackage, WorkspaceActivityEvent, SourcePackageStatus, WorkspaceFileType, WorkspaceFileReference,
   WorkspaceCatalogFile, WorkspaceFileCatalog } from '@testcenter-rewrite-app/domain';
 
+const uploadHtmlMetadata = Symbol('uploadHtmlMetadata');
+
 export type WorkspaceCatalogInput = {
   sourcePackageId: string;
   fileName: string;
@@ -13,7 +15,36 @@ export type WorkspaceCatalogInput = {
   sourceText: string | null;
   resourceIdentifier: string | null;
   sourceBytes?: Uint8Array;
+  [uploadHtmlMetadata]?: ReturnType<typeof inspectOriginalHtmlResource>;
 };
+
+/** Only the physical projections survive between member reservations of one
+ * upload. Re-read all sources, status, events and dependency edges each time.
+ * The exact document comparison also catches a concurrent in-place change. */
+export function createWorkspaceUploadProjector(project: (source: SourcePackage) => WorkspaceCatalogInput) {
+  const resources = new Map<string, {
+    document: string; mediaType: string; file: WorkspaceCatalogInput;
+  }>();
+  let bytesLeft = 128 * 1024 * 1024;
+  return (source: SourcePackage): WorkspaceCatalogInput => {
+    const {sourcePackageId, fileName, mediaType, sourceDocument} = source;
+    if (!sourceDocument || sourceDocument.length < 4096 || /\.xml$/i.test(fileName)) return project(source);
+    const cached = resources.get(sourcePackageId);
+    if (cached && cached.file.fileName === fileName && cached.mediaType === mediaType &&
+        cached.file.status === source.status && cached.file.uploadedAt === source.uploadedAt &&
+        cached.document === sourceDocument) return cached.file;
+    const file = project(source);
+    // Bound the retained strings (up to two bytes per character) and buffers.
+    const size = 2 * (sourceDocument.length + (file.sourceText?.length ?? 0)) + (file.sourceBytes?.byteLength ?? 0);
+    if (file.fileType !== 'Resource' || size > bytesLeft) return file;
+    bytesLeft -= size;
+    if (/\.html$/i.test(fileName) && file.sourceText !== null) {
+      file[uploadHtmlMetadata] = inspectOriginalHtmlResource(fileName, file.sourceText, file.sourceBytes);
+    }
+    resources.set(sourcePackageId, {document: sourceDocument, mediaType, file: Object.freeze(file)});
+    return file;
+  };
+}
 
 export function normalizeWorkspacePlayerResourceId(reference: string): string | null {
   if(!reference||reference==='0')return null;
@@ -96,7 +127,9 @@ function inspect(input: WorkspaceCatalogInput, nativeCatalogVersion?: NativeCata
   if (input.sourceText === null || input.fileType === 'Package') return { metadata, references, moduleId };
   if (input.fileType === 'Resource') {
     if (!/\.html$/i.test(input.fileName)) return {metadata, references, moduleId};
-    const parsed=inspectOriginalHtmlResource(input.fileName,input.sourceText,input.sourceBytes,nativeCatalogVersion);
+    // Upload metadata is unversioned. The native report has its own parser profile.
+    const parsed = (!nativeCatalogVersion && input[uploadHtmlMetadata]) ||
+      inspectOriginalHtmlResource(input.fileName,input.sourceText,input.sourceBytes,nativeCatalogVersion);
     Object.assign(metadata,{identifier:parsed.identifier,label:parsed.label,description:parsed.description,
       ...(parsed.widgetModel ? {widgetModel:parsed.widgetModel} : {}),
       ...(parsed.veronaModel ? {veronaModel:parsed.veronaModel} : {}),
@@ -219,7 +252,7 @@ export function buildWorkspaceFileCatalog(inputs: WorkspaceCatalogInput[], optio
  */
 export function workspaceFileReplacementIdentity(input: WorkspaceCatalogInput) {
   if(input.fileType==='Resource'&&/\.html$/i.test(input.fileName)&&input.sourceText!==null){
-    const parsed=inspectOriginalHtmlResource(input.fileName,input.sourceText,input.sourceBytes);
+    const parsed = input[uploadHtmlMetadata] ?? inspectOriginalHtmlResource(input.fileName,input.sourceText,input.sourceBytes);
     return{fileType:input.fileType,identifier:parsed.identifier,moduleId:parsed.moduleId,version:parsed.effectiveVersion,...(parsed.widgetModel ? {widgetModel:parsed.widgetModel} : {})};
   }
   const {metadata, moduleId: inspectedModuleId} = inspect(input);

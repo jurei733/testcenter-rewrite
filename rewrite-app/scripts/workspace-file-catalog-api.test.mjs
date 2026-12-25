@@ -130,6 +130,29 @@ test('a first-upload reservation rejects a changed workspace without orphan file
   assert.deepEqual(await base.listContentReleasesByWorkspace(tenant.tenantId,workspace.workspaceId),[]);
 });
 
+test('workspace reservations retain byte-identical JSON revisions for large sources and every escape boundary', () => {
+  const body = 'data:application/zip;base64,' + 'aB2/'.repeat(32_768);
+  const sources = [body, body + '\n', body + '"', body + '\\', body + '\ud800', body + '💾',
+    body + '\u001f', body + '\0', 'short', '', null].map((sourceDocument, index) => ({
+    sourcePackageId: 'member-' + index.toString().padStart(2, '0'),
+    fileName: 'Resource/"\\\nÄ' + index + '.zip',
+    mediaType: 'application/zip',
+    sourceDocument,
+    status: 'accepted'
+  }));
+  const calculate = sourcePackages =>
+    createWorkspaceSourcePackageReferenceRevision({sourcePackages, activityEvents: []});
+  const expected = sourcePackages => 'sha256:' + createHash('sha256')
+    .update(JSON.stringify({sourcePackages, activityEvents: []})).digest('hex');
+  for (const group of [[], ...sources.map(source => [source]), sources]) {
+    assert.equal(calculate([...group].reverse()), expected(group));
+  }
+  const original = calculate(sources);
+  sources[0].sourceDocument = body.slice(0, -1) + 'b';
+  assert.notEqual(calculate(sources), original);
+  assert.equal(calculate(sources), expected(sources));
+});
+
 test('the revision tracks whether a missing physical replacement was ever published',()=>{
   const sourcePackages=[{sourcePackageId:'first',fileName:'Unit/first.xml',status:'accepted'}];
   const replaced={eventType:'source_package_replaced',activityEventId:'replace',subjectId:'first',

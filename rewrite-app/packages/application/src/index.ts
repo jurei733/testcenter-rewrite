@@ -169,7 +169,7 @@ export {createContentReleaseActivationRevision,prepareContentReleaseActivation} 
 import type {ContentReleaseActivationCommit} from "./content-release-activation.js";
 import { workspaceFileReplacementConflict } from './workspace-file-replacement.js';
 import { FirstSliceError } from "./first-slice-error.js";
-import { buildWorkspaceFileCatalog, literalResourceUnits, sourceUpper, selectCurrentWorkspaceFiles, normalizeWorkspacePlayerResourceId, workspaceFileReplacementIdentity } from './workspace-file-catalog.js';
+import { buildWorkspaceFileCatalog, createWorkspaceUploadProjector, literalResourceUnits, sourceUpper, selectCurrentWorkspaceFiles, normalizeWorkspacePlayerResourceId, workspaceFileReplacementIdentity } from './workspace-file-catalog.js';
 import { inspectOriginalHtmlResource } from './original-resource-metadata.js';
 import type { WorkspaceFileCatalog } from '@testcenter-rewrite-app/domain';
 export { FirstSliceError } from "./first-slice-error.js";
@@ -17660,9 +17660,25 @@ export const createWorkspaceSourcePackageReferenceRevision = (input: {
         : []
     }));
 
-  return `sha256:${createHash("sha256")
-    .update(JSON.stringify({ sourcePackages, activityEvents }))
-    .digest("hex")}`;
+  // Keep the exact JSON revision used by every store. A workspace can include
+  // many assembled ZIPs as data URLs. Rebuilding one huge escaped string on
+  // every reservation also copies all previously imported archive members.
+  const hash = createHash("sha256").update('{"sourcePackages":[');
+  for (const [index, reference] of sourcePackages.entries()) {
+    if (index) hash.update(',');
+    const {sourcePackageId, fileName, mediaType, sourceDocument, ...state} = reference;
+    if (typeof sourceDocument === 'string' && sourceDocument.length >= 16_384 &&
+        !/["\\\u0000-\u001f\ud800-\udfff]/.test(sourceDocument)) {
+      // Only stream strings for which JSON.stringify would emit no escapes.
+      hash.update(JSON.stringify({sourcePackageId, fileName, mediaType}).slice(0, -1))
+        .update(',"sourceDocument":"').update(sourceDocument).update('",')
+        .update(JSON.stringify(state).slice(1));
+    } else {
+      hash.update(JSON.stringify(reference));
+    }
+  }
+  hash.update('],"activityEvents":').update(JSON.stringify(activityEvents)).update('}');
+  return 'sha256:' + hash.digest('hex');
 };
 
 // Every store calls this while holding the existing import lock, before
@@ -28448,13 +28464,14 @@ export const createFirstSliceServices = (
     }
     return file;
   };
+  type UploadProjection = ReturnType<typeof createWorkspaceUploadProjector>;
   const checkWorkspaceFileDependencies = (source: SourcePackage, sources: SourcePackage[], events: WorkspaceActivityEvent[],
-      options: {excludedId?: string; allowMissingCheckUnit?: boolean} = {}) => {
+      options: {excludedId?: string; allowMissingCheckUnit?: boolean; project?: UploadProjection} = {}) => {
     const file = projectWorkspaceFile(source);
     const effective = selectCurrentWorkspaceFiles(sources,events)
       .filter(value=>value.status!=='rejected' && value.sourcePackageId!==options.excludedId);
     const literalUnits = literalResourceUnits(events).add(source.sourcePackageId);
-    const catalog = buildWorkspaceFileCatalog([...effective.map(projectWorkspaceFile),file], {requireDependencies:true,literalUnits});
+    const catalog = buildWorkspaceFileCatalog([...effective.map(options.project ?? projectWorkspaceFile),file], {requireDependencies:true,literalUnits});
     const unresolved = catalog.items.find(value=>value.sourcePackageId===source.sourcePackageId)?.unresolvedReferences ?? [];
     // IQB accepts a new physical SysCheck before the referenced Unit arrives.
     // Never use this staging path for replacements or ambiguous references.
@@ -28465,11 +28482,14 @@ export const createFirstSliceServices = (
       'The workspace file has missing or ambiguous dependencies.',{unresolvedReferences:unresolved});
     return {awaitingUnit:false};
   };
-  const assertWorkspaceFileIdentity = (source: SourcePackage, sources: SourcePackage[], events: WorkspaceActivityEvent[], excludedId?: string) => {
+  const assertWorkspaceFileIdentity = (source: SourcePackage, sources: SourcePackage[], events: WorkspaceActivityEvent[],
+      excludedId?: string, project: UploadProjection = projectWorkspaceFile) => {
     const identity=workspaceFileReplacementIdentity(projectWorkspaceFile(source));
     const duplicate=selectCurrentWorkspaceFiles(sources,events).find(value=>{
       if (value.status==='rejected' || value.sourcePackageId===excludedId) return false;
-      const existing=workspaceFileReplacementIdentity(projectWorkspaceFile(value));
+      const current = project(value);
+      if (current.fileType !== identity.fileType) return false;
+      const existing=workspaceFileReplacementIdentity(current);
       if ('widgetModel' in identity && 'widgetModel' in existing && identity.widgetModel === existing.widgetModel &&
           identity.moduleId !== existing.moduleId) {
         throw new FirstSliceError(409,'workspace_widget_model_conflict',
@@ -28485,7 +28505,7 @@ export const createFirstSliceServices = (
     safe:isSafeRelativeArchivePath,normalize:normalizeZipEntryPath});
   type WorkspaceUploadScope = {tenantKey:string; workspaceKey:string};
   type WorkspaceUploadMember = {entryName:string; fileName:string; bytes:Uint8Array; archiveOrigin?:WorkspaceArchiveOrigin};
-  type WorkspaceUploadOptions = {archiveOrigin?:WorkspaceArchiveOrigin; authority?:OriginalWorkspaceWriteAuthority;
+  type WorkspaceUploadOptions = {archiveOrigin?:WorkspaceArchiveOrigin; authority?:OriginalWorkspaceWriteAuthority; project?:UploadProjection;
     deferAvailability?:boolean; includeXmlSyntaxDetails?:boolean; allowMissingCheckUnit?:boolean; batchReport?:{reportedUnused:boolean}};
   const encodedWorkspaceDocument = (bytes:Uint8Array, mediaType:string) =>
     'data:'+mediaType+';base64,'+Buffer.from(bytes.buffer,bytes.byteOffset,bytes.byteLength).toString('base64');
@@ -28508,6 +28528,7 @@ export const createFirstSliceServices = (
       multipart?:{authority?:OriginalWorkspaceWriteAuthority}):Promise<WorkspaceArchiveUploadReport['entries']> => {
     const authority=multipart?.authority;
     const entries:WorkspaceArchiveUploadReport['entries']=[];
+    const project = members.length > 1 ? createWorkspaceUploadProjector(projectWorkspaceFile) : projectWorkspaceFile;
     const candidates=members.map((member,index)=>{
       const {fileName}=member,mediaType=originalResourceMediaType(fileName);
       const probe=archiveInput(workspace,member.archiveOrigin&&isWorkspaceArchive(fileName)?'Resource/'+fileName:fileName,
@@ -28524,7 +28545,7 @@ export const createFirstSliceServices = (
     // Its upload-time unused warnings describe that cache, not the final graph.
     const hasUnitUpload=candidates.some(member=>member.order===1);
     const [initialSources,initialEvents]=await Promise.all([repository.listSourcePackagesByWorkspace(workspace.tenantId,workspace.workspaceId),repository.listWorkspaceActivityEventsByWorkspace(workspace.tenantId,workspace.workspaceId)]);
-    const categoryInputs=selectCurrentWorkspaceFiles(initialSources,initialEvents).filter(value=>value.status!=='rejected').map(projectWorkspaceFile)
+    const categoryInputs=selectCurrentWorkspaceFiles(initialSources,initialEvents).filter(value=>value.status!=='rejected').map(project)
       .filter(value=>value.fileType==='Resource'||hasUnitUpload&&value.fileType==='Unit');
     const categoryByName=new Map(categoryInputs.map(file=>[file.fileType+'/'+file.fileName.split('/').at(-1),file]));
     for(const member of candidates.filter(value=>value.order<=1))categoryByName.set(member.projected.fileType+'/'+member.fileName,member.projected);
@@ -28567,7 +28588,7 @@ export const createFirstSliceServices = (
       });
       try{
         const result=await uploadPhysicalWorkspaceFile({...scope,fileName:member.fileName,mediaType:member.mediaType,sourceDocument:member.sourceDocument},
-          {archiveOrigin:member.archiveOrigin, authority, deferAvailability:true, includeXmlSyntaxDetails:true,
+          {archiveOrigin:member.archiveOrigin, authority, project, deferAvailability:true, includeXmlSyntaxDetails:true,
             allowMissingCheckUnit: !!multipart && !!authority && xmlValidationContext.profile==='original-19' &&
               /\.xml$/i.test(member.fileName),
             ...(['Resource','Unit','Booklet'].includes(member.projected.fileType)?{batchReport:{reportedUnused:unused}}:{})});
@@ -28969,8 +28990,8 @@ export const createFirstSliceServices = (
       repository.listWorkspaceActivityEventsByWorkspace(workspace.tenantId,workspace.workspaceId)
     ]);
     const current = selectCurrentWorkspaceFiles(sourcePackages,activityEvents).filter(value=>value.status!=='rejected');
-    const sameName = current.find(value=>projectWorkspaceFile(value).fileType===file.fileType &&
-      value.fileName.split(/[\\/]/).at(-1)===input.fileName);
+    const sameName = current.find(value=>value.fileName.split(/[\\/]/).at(-1)===input.fileName &&
+      projectWorkspaceFile(value).fileType===file.fileType);
     if (sameName) {
       const result = await replaceSourcePackageInternal({...input,sourcePackageId:sameName.sourcePackageId},true,
         createWorkspaceSourcePackageReferenceRevision({sourcePackages:[sameName],activityEvents:[]}),options);
@@ -28978,9 +28999,9 @@ export const createFirstSliceServices = (
         importJob:result.importJob,stagedContentRelease:result.stagedContentRelease,workspaceAvailability:result.workspaceAvailability,
         ...(result.participantRosterImport ? {participantRosterImport:result.participantRosterImport} : {})};
     }
-    assertWorkspaceFileIdentity(sourcePackage,sourcePackages,activityEvents);
+    assertWorkspaceFileIdentity(sourcePackage,sourcePackages,activityEvents,undefined,options.project);
     const {awaitingUnit}=checkWorkspaceFileDependencies(sourcePackage,sourcePackages,activityEvents,
-      {allowMissingCheckUnit:options.allowMissingCheckUnit===true});
+      {allowMissingCheckUnit:options.allowMissingCheckUnit===true,project:options.project});
     if (file.fileType==='Testtakers') await assertTenantTesttakersIdentitiesAvailable({
       workspace,sourcePackage,exactOriginalGroupIds:authority!==undefined
     });
@@ -29099,7 +29120,7 @@ export const createFirstSliceServices = (
       if (newFile.fileType==='Unit' || (authority && newFile.fileType==='Testtakers') ||
           (options.allowMissingCheckUnit && newFile.fileType==='SysCheck')) {
         // A new check can wait for a Unit. A replacement must keep its target available.
-        checkWorkspaceFileDependencies(replacementSourcePackage,sourcePackages,activityEvents,{excludedId:replacedSourcePackage.sourcePackageId});
+        checkWorkspaceFileDependencies(replacementSourcePackage,sourcePackages,activityEvents,{excludedId:replacedSourcePackage.sourcePackageId,project:options.project});
       }
       // A valid loose file is accepted in the same reservation as its lineage.
       // The generated dependency snapshot's import status is separate from the
@@ -29108,7 +29129,7 @@ export const createFirstSliceServices = (
     }
     if (workspaceFile) {
       try {
-        assertWorkspaceFileIdentity(replacementSourcePackage,sourcePackages,activityEvents,replacedSourcePackage.sourcePackageId);
+        assertWorkspaceFileIdentity(replacementSourcePackage,sourcePackages,activityEvents,replacedSourcePackage.sourcePackageId,options.project);
       } catch (error) {
         // A canonical, ID-addressed update of an existing definition keeps
         // both physical paths. Never authorize a new duplicate or a name-only
