@@ -193,7 +193,13 @@ tracked in [`docs/PARITY.md`](./docs/PARITY.md).
 
 To export the documented public Original API, run `npm run build:core` and then
 `npm run --silent export:original-openapi -- /path/to/iqb-testcenter > original.json`
-with a local IQB Testcenter 19.0.0 or 19.2.0 checkout. Use a fresh output file.
+with a local IQB Testcenter checkout. The release tags `19.0.0` (`c35cff81`) and
+`19.2.0` (`1f3a8666`) are supported alongside the later snapshots `eedae418`
+and `b6a9777c`. They share version numbers but differ in report parameters or
+session fields. The export retains the chosen revision's definitions. Use a
+fresh output file. After building the core, verify both unmodified tags with
+`node scripts/verify-original-openapi.mjs /path/to/19.0.0 /path/to/19.2.0`.
+
 The offline command checks the source specifications against pinned hashes and
 the public route catalogue. It combines the schemas, resolves local references,
 and fixes the multiline example indentation, missing string header schemas,

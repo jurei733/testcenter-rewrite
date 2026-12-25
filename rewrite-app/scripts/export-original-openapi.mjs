@@ -8,9 +8,17 @@ import { originalRouteList } from "../apps/api/dist/apps/api/src/original-route-
 
 // SHA-256 of sorted [filename, LF-normalised YAML] pairs, encoded as JSON.
 // This is an offline build tool. It never loads a module or fetches a reference from the checkout.
+// Upstream keeps package.json at the release version after a tag. Pin complete
+// sets separately so files from two revisions cannot be mixed in one export.
 const releases = new Map([
-  ["19.0.0", { operations: 89, digest: "cf77d244bb23243a96c85342e1a63e11b1ebdefdf95f2f63b5c9c1a68726825b" }],
-  ["19.2.0", { operations: 96, digest: "6dc1eaf377d269af8a8291b1be8a48dcc5e55b97777b779bdb597c2fec52e5e2" }]
+  ["19.0.0", { operations: 89, digests: [
+    "673f53273f8353a86ea10882472c77ae5fdd9f9f179b172e0b19a4f407398dbb", // 19.0.0
+    "cf77d244bb23243a96c85342e1a63e11b1ebdefdf95f2f63b5c9c1a68726825b"  // eedae418
+  ] }],
+  ["19.2.0", { operations: 96, digests: [
+    "02c7744294b8a7446c81a9c66f3c5248646fa05b2ad7273030160db932008102", // 19.2.0
+    "6dc1eaf377d269af8a8291b1be8a48dcc5e55b97777b779bdb597c2fec52e5e2"  // b6a9777c
+  ] }]
 ]);
 
 const shape = route => route.replace(/\{[^}]+\}/gu, "{}");
@@ -93,8 +101,8 @@ export function exportOpenApi(root) {
   const dir = join(root, "docs/api");
   const files = readdirSync(dir).filter(name => name.endsWith(".spec.yml")).sort().map(name =>
     [name, readFileSync(join(dir, name), "utf8").replaceAll("\r\n", "\n")]);
-  assert.equal(createHash("sha256").update(JSON.stringify(files)).digest("hex"), release.digest,
-    "The source specifications differ from the selected release");
+  const digest = createHash("sha256").update(JSON.stringify(files)).digest("hex");
+  assert.ok(release.digests.includes(digest), "The source specifications differ from the selected release");
   const doc = mergeSpecs(version, files);
   assert.equal(Object.values(doc.paths).reduce((n, item) => n + Object.keys(item).length, 0), release.operations);
   return doc;
