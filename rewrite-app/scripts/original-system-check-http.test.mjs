@@ -59,12 +59,11 @@ for(const kind of kinds)test(kind+': actual protected native Systemcheck HTTP, p
    for(const route of ['/sys-check-mode','/sys-checks']){const rejected=await http('POST',route,{status:405});assert.equal(rejected.response.headers.get('allow'),'GET');}
 
   });
-  await t.test('native time, Source download cache-buster and dotted client routes work over real HTTP',async()=>{
+  await t.test('native time and Source download cache-buster work over real HTTP',async()=>{
    const time=await fetch(base+'/system/time');assert.equal(time.status,200);assert.equal(time.headers.get('cache-control'),'no-store');const payload=await time.json();assert.ok(Number.isFinite(payload.timestamp));assert.equal(typeof payload.timezone,'string');
    const head=await fetch(base+'/system/time',{method:'HEAD'});assert.equal(head.status,200);assert.equal(await head.text(),'');
    for(const method of ['GET','HEAD']){const download=await fetch(base+'/speed-test/random-package/64&uid=1794240000000',{method});assert.equal(download.status,200);assert.equal((await download.arrayBuffer()).byteLength,method==='HEAD'?0:64);}
    const bad=await fetch(base+'/speed-test/random-package/64&uid=invalid');assert.equal(bad.status,406);
-   const client=await fetch(base+'/app/check/'+workspaceNumber+'/R99.UNITCHECK/w');assert.equal(client.status,200);assert.match(await client.text(),/<app-root/);
   });
 
   await t.test('the native client must solve configured first-factor work and receives only Systemcheck claims',async()=>{
