@@ -244,6 +244,11 @@ try{
  assert.equal(await page.evaluate(()=>document.querySelector('iframe')===window.__ownedIframe&&window.__ownedIframe.isConnected&&window.__ownedIframe.inert),true);assert.equal(await input.inputValue(),'Owned native UI Ω');mark('actual-source-exit-dialog-holds-the-same-live-player');
  await page.locator('[data-cy=dialog-cancel]').click();await page.locator('[data-cy=dialog-cancel]').waitFor({state:'hidden'});await page.waitForFunction(()=>document.querySelector('iframe')===window.__ownedIframe&&!window.__ownedIframe.inert);
  assert.equal(await input.inputValue(),'Owned native UI Ω');
+ await page.goto(page.url().split('#')[0]+'#/t/9007199254740993/u/4',{waitUntil:'commit'});
+ await page.locator('[data-cy="toast-text-0"]').filter({hasText:'Navigation zu Aufgabe 4 nicht möglich'}).waitFor();
+ assert.equal(await page.evaluate(()=>document.querySelector('iframe')===window.__ownedIframe&&window.__ownedIframe.isConnected),true);
+ assert.equal(await input.inputValue(),'Owned native UI Ω');
+ mark('active-iqb-hash-link-checks-the-unit-without-resetting-the-player');
  const savedAfterCancel=page.waitForResponse(r=>/\/test\/9007199254740993\/unit\/OWNED.UNIT\/response$/.test(new URL(r.url()).pathname)&&r.request().method()==='PUT'&&r.status()===201);
  await input.fill('Owned retained after Stay Ω');await savedAfterCancel;mark('actual-source-cancel-preserves-iframe-input-and-next-native-save');
  await page.locator('[data-cy=unit-navigation-forward]').click();await page.waitForURL(/\/native-test\/9007199254740993\/u\/2(?:\?|$)/);await input.waitFor();await page.frameLocator('iframe').locator('body[data-started=true]').waitFor();assert.equal(await page.locator('[data-cy=dialog-confirm]').count(),0);mark('actual-source-unit-navigation-does-not-end-the-owned-run');

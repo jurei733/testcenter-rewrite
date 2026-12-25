@@ -5,6 +5,7 @@ import {MatTooltip} from '@angular/material/tooltip';
 import {type AfterViewInit,Component,ViewChild,ViewContainerRef,inject,signal,effect,untracked} from '@angular/core';
 import {ActivatedRoute,ChildrenOutletContexts,Router,RouterLink} from '@angular/router';
 import {takeUntilDestroyed} from '@angular/core/rxjs-interop';
+import {skip} from 'rxjs';
 import {MatToolbar} from '@angular/material/toolbar';
 import {MatButton} from '@angular/material/button';
 import {NativeMonitorSessionService} from '../native-monitor/native-session.service';
@@ -12,6 +13,7 @@ import {ApplicationSettingsService} from '../application-settings.service';
 import {InterfaceModeService} from '../interface-mode.service';
 import {OriginalOverlayStylesComponent} from '../original-overlay-styles.component';
 import {NativeRunRuntime} from './native-run-runtime.service';
+import {originalRunUnitDestination} from './original-participant-bookmark';
 import type {NativeRunContext} from './native-run-context';
 import {HeaderService} from './shared/services/header.service';
 import {NativeBackgroundService} from './native-background.service';
@@ -35,6 +37,17 @@ export class NativeRunHostComponent implements AfterViewInit {
  constructor(){
   this.assets.activate(this.view.signal);inject(NativeThemeContext).activate(this.view.signal);inject(NativeBackgroundService);
   inject(InterfaceModeService).select('original');this.route.paramMap.pipe(takeUntilDestroyed()).subscribe(p=>this.testId.set(p.get('t')??''));
+  // A fresh document restores the persisted unit. A later IQB hash link in
+  // this document must go through the running test's normal navigation guards.
+  this.route.fragment.pipe(skip(1),takeUntilDestroyed()).subscribe(fragment=>{
+   const ctx=this.ownedContext;
+   if(!fragment||!ctx?.current)return;
+   queueMicrotask(()=>{
+    if(!ctx.current||this.view.signal.aborted||this.route.snapshot.fragment!==fragment)return;
+    const destination=originalRunUnitDestination(window.location.hash,ctx.testId);
+    if(destination)void this.router.navigateByUrl(destination,{replaceUrl:true});
+   });
+  });
   effect(()=>{if(!this.ready()||!this.assets.ready()||this.session.restoring()||this.session.busy())return;const access=this.session.access(),id=this.testId();untracked(()=>{
    if(!access){this.ownedContext?.destroy();return;}
    const ctx=this.ownedContext;if(ctx?.current&&ctx.testId===id)return;

@@ -104,6 +104,13 @@ export function originalResultsHashDestination(hash: string): string | null {
   return destination && originalResultsPath.test(destination) ? destination + '&ui=original' : null;
 }
 
+export function originalRunUnitDestination(hash: string, testId: string): string | null {
+  const path = originalParticipantBookmark(hash)?.split('?', 1)[0];
+  if (!path) return null;
+  const unit = /^\/native-test\/([1-9]\d*)\/u\/[1-9]\d*$/.exec(path);
+  return unit?.[1] === testId ? path : null;
+}
+
 function protectedDestination(path: string): string | null {
   if (path === '/t/status') return '/native-test/status';
   const study = /^\/sm\/0*([1-9]\d*)$/.exec(path);

@@ -50,8 +50,16 @@ test('starter and logout texts honor 19.2 login overrides, reset to global value
  }finally{if(previous===undefined)delete globalThis.document;else globalThis.document=previous;}
 });
 const {isExplicitOriginalAdminLogin,originalMissingRouteBookmark,originalParticipantBookmark,originalParticipantReturnPath,
- originalResultsHashDestination,prepareOriginalResultsEntry,rememberOriginalOperatorTab,takeOriginalResultsEntryFromOperatorTab
+ originalResultsHashDestination,originalRunUnitDestination,prepareOriginalResultsEntry,rememberOriginalOperatorTab,takeOriginalResultsEntryFromOperatorTab
 }=load('native-participant/original-participant-bookmark.ts');
+test('In-document IQB navigation is scoped to a unit in the current test',()=>{
+ assert.equal(originalRunUnitDestination('#/t/54/u/4','54'),'/native-test/54/u/4');
+ assert.equal(originalRunUnitDestination('#/t/54/u/1/?extra=1','54'),'/native-test/54/u/1');
+ for(const bookmark of ['#/t/540/u/4','#/t/54/u/0','#/t/54/u/-1','#/t/54/u/2/other',
+  '#/t/54/u/4%2F5','#/t/54/status','#/t/54','#/r/login','#/admin/54/results','#/SM-4']){
+  assert.equal(originalRunUnitDestination(bookmark,'54'),null,bookmark);
+ }
+});
 test('Original participant bookmarks distinguish direct logins, explicit returns and reserved routes',()=>{
  assert.equal(originalParticipantBookmark('#/r/login'),'/native-start/login');
  assert.equal(originalParticipantBookmark('#/r/login/%2Fr%2Fstarter'),'/native-start/login?returnTo=%2Fr%2Fstarter');
