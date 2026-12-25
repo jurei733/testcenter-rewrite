@@ -34,11 +34,11 @@ export async function readOriginalStudyMonitorFiles(db: PoolClient, map: Content
  return catalog;
 }
 export async function readPhysicalRosterRevision(db:PoolClient,map:ContentMappers,tenantId:string,workspaceId:string) {
- return readOriginalPhysicalTesttakers(await readOriginalWorkspaceContentFiles(db,map,tenantId,workspaceId)).revision;
+ return readOriginalPhysicalTesttakers(await readOriginalStudyMonitorFiles(db,map,tenantId,workspaceId)).revision;
 }
 /** Caller owns the workspace lock and the physical catalog transaction. */
 export async function refreshOriginalWorkspaceContentType(db:PoolClient,map:ContentMappers,tenantId:string,workspaceId:string):Promise<void>{
- const type=deriveOriginalWorkspaceContentType(await readOriginalWorkspaceContentFiles(db,map,tenantId,workspaceId),projectOriginalWorkspaceFile);
+ const type=deriveOriginalWorkspaceContentType(await readOriginalStudyMonitorFiles(db,map,tenantId,workspaceId),projectOriginalWorkspaceFile);
  await db.query('UPDATE workspaces SET original_content_type=$1 WHERE tenant_id=$2 AND workspace_id=$3',[type,tenantId,workspaceId]);
 }
 export async function repairOriginalWorkspaceContentTypes(db:PoolClient,map:ContentMappers):Promise<void>{

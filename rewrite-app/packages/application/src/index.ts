@@ -1734,6 +1734,11 @@ export type FirstSliceRepository = import('./original-system-check.js').Original
     activityEventIds: string[];
   }): Promise<string[]>;
   getSourcePackageById(sourcePackageId: string): Promise<SourcePackage | null>;
+  /** One snapshot of the file lineage and current physical Testtakers bytes.
+   * Never use this projection to read other documents, publish or update files. */
+  readPhysicalTesttakerCatalog?(tenantId: string, workspaceId: string): Promise<{
+    sourcePackages: SourcePackage[]; activityEvents: WorkspaceActivityEvent[];
+  }>;
   listSourcePackagesByWorkspace(
     tenantId: string,
     workspaceId: string
@@ -26439,12 +26444,18 @@ export const createFirstSliceServices = (
       executionMode: result.testRun.executionMode, bookletAssignmentKey: result.testRun.bookletAssignmentKey } };
   };
 
-  const readPhysicalRoster = async (workspace: Workspace) => {
+  const readRosterCatalog = async (workspace: Pick<Workspace, 'tenantId' | 'workspaceId'>) => {
+    if (repository.readPhysicalTesttakerCatalog) {
+      return repository.readPhysicalTesttakerCatalog(workspace.tenantId, workspace.workspaceId);
+    }
     const [sourcePackages, activityEvents] = await Promise.all([
       repository.listSourcePackagesByWorkspace(workspace.tenantId, workspace.workspaceId),
       repository.listWorkspaceActivityEventsByWorkspace(workspace.tenantId, workspace.workspaceId)
     ]);
-    const {sources, revision} = readOriginalPhysicalTesttakers({sourcePackages, activityEvents});
+    return {sourcePackages, activityEvents};
+  };
+  const readPhysicalRoster = async (workspace: Workspace) => {
+    const {sources, revision} = readOriginalPhysicalTesttakers(await readRosterCatalog(workspace));
     const documents = sources.flatMap(source => {
       const file = projectWorkspaceFile(source);
       return file.fileType === 'Testtakers' && file.sourceText !== null ? [{
@@ -28471,7 +28482,8 @@ export const createFirstSliceServices = (
     const effective = selectCurrentWorkspaceFiles(sources,events)
       .filter(value=>value.status!=='rejected' && value.sourcePackageId!==options.excludedId);
     const literalUnits = literalResourceUnits(events).add(source.sourcePackageId);
-    const catalog = buildWorkspaceFileCatalog([...effective.map(options.project ?? projectWorkspaceFile),file], {requireDependencies:true,literalUnits});
+    const project: UploadProjection = options.project ?? projectWorkspaceFile;
+    const catalog = buildWorkspaceFileCatalog([...effective.map(project),file], {requireDependencies:true,literalUnits});
     const unresolved = catalog.items.find(value=>value.sourcePackageId===source.sourcePackageId)?.unresolvedReferences ?? [];
     // IQB accepts a new physical SysCheck before the referenced Unit arrives.
     // Never use this staging path for replacements or ambiguous references.
@@ -28528,7 +28540,7 @@ export const createFirstSliceServices = (
       multipart?:{authority?:OriginalWorkspaceWriteAuthority}):Promise<WorkspaceArchiveUploadReport['entries']> => {
     const authority=multipart?.authority;
     const entries:WorkspaceArchiveUploadReport['entries']=[];
-    const project = members.length > 1 ? createWorkspaceUploadProjector(projectWorkspaceFile) : projectWorkspaceFile;
+    const project: UploadProjection = members.length > 1 ? createWorkspaceUploadProjector(projectWorkspaceFile) : projectWorkspaceFile;
     const candidates=members.map((member,index)=>{
       const {fileName}=member,mediaType=originalResourceMediaType(fileName);
       const probe=archiveInput(workspace,member.archiveOrigin&&isWorkspaceArchive(fileName)?'Resource/'+fileName:fileName,
@@ -29567,8 +29579,7 @@ export const createFirstSliceServices = (
     now, allowLegacySessionIds: true
   });
   const operationalDefinition = async (scope:{tenantId:string;workspaceId:string},loginKey:string) => {
-    const [sourcePackages,activityEvents]=await Promise.all([repository.listSourcePackagesByWorkspace(scope.tenantId,scope.workspaceId),repository.listWorkspaceActivityEventsByWorkspace(scope.tenantId,scope.workspaceId)]);
-    const physical=readOriginalPhysicalLoginMode({sourcePackages,activityEvents},loginKey,projectWorkspaceFile);
+    const physical=readOriginalPhysicalLoginMode(await readRosterCatalog(scope),loginKey,projectWorkspaceFile);
     if(physical.managed&&physical.mode===null)throw new FirstSliceError(410,'original_login_gone','The Original login is no longer available.');
     const operational=await findOriginalOperationalDefinition(repository,scope,loginKey,value=>normalizeParticipantAccessBoundary(value,participantAccessTimeZone));
     if(physical.managed&&(operational?physical.mode!==operational.definition.originalOperationalMode:['monitor-group','monitor-study','sys-check-login'].includes(physical.mode!)))throw new FirstSliceError(410,'original_login_gone','The Original login mode is no longer available.');

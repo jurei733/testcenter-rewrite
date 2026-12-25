@@ -2414,6 +2414,18 @@ export const createSqliteFirstSliceStorage = (
   const repository: FirstSliceRepository = {
     ...createOriginalCommandRepository(database),
     ...createOriginalMonitorRepository(database, {source: mapSourcePackage, event: mapWorkspaceActivityEvent}),
+    async readPhysicalTesttakerCatalog(tenantId, workspaceId) {
+      database.exec('BEGIN');
+      try {
+        const files = readOriginalStudyMonitorFiles(database,
+          {source: mapSourcePackage, event: mapWorkspaceActivityEvent}, tenantId, workspaceId);
+        database.exec('COMMIT');
+        return files;
+      } catch (error) {
+        database.exec('ROLLBACK');
+        throw error;
+      }
+    },
     async materializeOriginalStudyMonitor(actor, registration) {
       return withAssetWrite(() => {
         const mappers = {source: mapSourcePackage, event: mapWorkspaceActivityEvent};

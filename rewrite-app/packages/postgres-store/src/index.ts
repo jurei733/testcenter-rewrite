@@ -2345,6 +2345,21 @@ const createRepositoryFromPool = (pool: Pool): FirstSliceRepository => {
   return {
     ...createOriginalCommandRepository(pool),
     ...createOriginalMonitorRepository(pool, {source: mapSourcePackage, event: mapWorkspaceActivityEvent}),
+    async readPhysicalTesttakerCatalog(tenantId, workspaceId) {
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+        const files = await readOriginalStudyMonitorFiles(client,
+          {source: mapSourcePackage, event: mapWorkspaceActivityEvent}, tenantId, workspaceId);
+        await client.query('COMMIT');
+        return files;
+      } catch (error) {
+        await client.query('ROLLBACK');
+        throw error;
+      } finally {
+        client.release();
+      }
+    },
     async materializeOriginalStudyMonitor(actor, registration) {
       const client = await pool.connect();
       try {

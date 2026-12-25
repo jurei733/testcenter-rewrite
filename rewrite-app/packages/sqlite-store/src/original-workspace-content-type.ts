@@ -34,11 +34,11 @@ export function readOriginalStudyMonitorFiles(db: DatabaseSync, map: ContentMapp
  return catalog;
 }
 export function readPhysicalRosterRevision(db:DatabaseSync,map:ContentMappers,tenantId:string,workspaceId:string) {
- return readOriginalPhysicalTesttakers(readOriginalWorkspaceContentFiles(db,map,tenantId,workspaceId)).revision;
+ return readOriginalPhysicalTesttakers(readOriginalStudyMonitorFiles(db,map,tenantId,workspaceId)).revision;
 }
 /** Caller owns the same write transaction as the physical catalog mutation. */
 export function refreshOriginalWorkspaceContentType(db:DatabaseSync,map:ContentMappers,tenantId:string,workspaceId:string):void{
- const type=deriveOriginalWorkspaceContentType(readOriginalWorkspaceContentFiles(db,map,tenantId,workspaceId),projectOriginalWorkspaceFile);
+ const type=deriveOriginalWorkspaceContentType(readOriginalStudyMonitorFiles(db,map,tenantId,workspaceId),projectOriginalWorkspaceFile);
  db.prepare('UPDATE workspaces SET original_content_type=? WHERE tenant_id=? AND workspace_id=?').run(type,tenantId,workspaceId);
 }
 export function repairOriginalWorkspaceContentTypes(db:DatabaseSync,map:ContentMappers):void{
