@@ -482,10 +482,16 @@ for(const kind of kinds)for(const independent of [false,true])test(kind+': an ex
     await upload('other-unit.xml',alternateUnit,201);
     await upload('other.xml',xml('Booklet','OTHER.BOOK','<Units><Unit id="OTHER.PATH" label="Other"/></Units>'),201);
     const password='Owned-path-password-9!';
+    // IQB accepts generated assignments which repeat the Booklet schema hint.
+    // The participant roster's root schema still controls the entire import.
+    const assignedBooklet=independent
+      ? '<Booklet xmlns:spec="http://www.w3.org/2001/XMLSchema-instance" '+
+        'spec:noNamespaceSchemaLocation="https://w3id.org/iqb/spec/testcenter-booklet-xml/18.0">OWNED.BOOK</Booklet>'
+      : '<Booklet>OWNED.BOOK</Booklet>';
     await upload('path-people.xml','<Testtakers xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" '+
       'xsi:noNamespaceSchemaLocation="https://w3id.org/iqb/spec/testcenter-testtaker-xml/18.0">'+
       '<Metadata/><Group id="owned-paths" label="Owned paths">'+
-      '<Login name="owned-path-person" pw="'+password+'" mode="run-hot-return"><Booklet>OWNED.BOOK</Booklet><Booklet>OTHER.BOOK</Booklet>'+
+      '<Login name="owned-path-person" pw="'+password+'" mode="run-hot-return">'+assignedBooklet+'<Booklet>OTHER.BOOK</Booklet>'+
       (independent?'<Booklet>NEXT.BOOK</Booklet>':'')+'</Login></Group></Testtakers>',201);
     const roster=(await api(target+'/activity-events?eventType=participant_roster_imported')).items[0].activityEvent.details;
     const assemblies=(await api(target+'/activity-events?eventType=source_package_assembled')).items;

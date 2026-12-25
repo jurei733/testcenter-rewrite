@@ -22753,6 +22753,22 @@ test("original Testcenter compatibility corpus imports representative booklets",
       diagnosticCode: "testcenter_xml_login_sequence_invalid"
     },
     {
+      label: "unqualified schema hint on Booklet assignment",
+      rosterText: validRosterXml.replace(
+        "<Booklet",
+        '<Booklet noNamespaceSchemaLocation="ignored"'
+      ),
+      diagnosticCode: "testcenter_xml_testtakers_attribute_invalid"
+    },
+    {
+      label: "Booklet assignment with a schema hint in the wrong namespace",
+      rosterText: validRosterXml.replace(
+        "<Booklet",
+        '<Booklet xmlns:other="urn:other" other:noNamespaceSchemaLocation="ignored"'
+      ),
+      diagnosticCode: "testcenter_xml_testtakers_attribute_invalid"
+    },
+    {
       label: "unsupported Testtakers element attribute",
       rosterText: validRosterXml.replace(
         '<Group id="sample_group"',

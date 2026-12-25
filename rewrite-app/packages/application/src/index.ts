@@ -14411,9 +14411,14 @@ const validateTestcenterXmlSourceDocument = (
         );
       }
       for (const booklet of loginBooklets) {
+        // Generated rosters may repeat the Booklet XSD hint on an assignment.
+        // Only the root selects the schema. Never resolve a nested location.
+        const schemaHint = booklet.getAttributeNodeNS(
+          testcenterXmlSchemaInstanceNamespace, "noNamespaceSchemaLocation"
+        );
         validateAttributes(
           booklet,
-          ["codes", "state"],
+          schemaHint ? ["codes", "state", schemaHint.name] : ["codes", "state"],
           `Booklet assignment for login '${loginName}'`
         );
         validateSimpleContent(
