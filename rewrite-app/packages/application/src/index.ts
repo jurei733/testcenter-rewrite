@@ -13,7 +13,7 @@ export type {OriginalAssetPort} from './original-asset.js';
 import {applicationAssetImageType} from './application-asset-image.js';
 export {prepareOriginalApplicationAssets,originalApplicationAssetScope} from './original-application-asset.js';
 export type {OriginalApplicationAssetIdentity,OriginalApplicationAssetSummary,OriginalApplicationAsset,OriginalApplicationAssetContext} from './original-application-asset.js';
-import {readWorkspaceFileReport,appendWorkspaceFileReport,workspaceFileReportErrors,workspaceFileOverwriteWarning} from './original-workspace-file-report.js';
+import {readWorkspaceFileReport,appendWorkspaceFileReport,workspaceFileReportErrors,workspaceFileOverwriteWarning,type OriginalRosterDuplicate} from './original-workspace-file-report.js';
 import {createOriginalWorkspaceArchives,assertWorkspaceUploadName,applyWorkspaceArchiveTimestamps,decodeWorkspaceBzip2Member,type WorkspaceArchiveOrigin} from './original-workspace-archive.js';
 import {originalResourceMediaType} from './original-resource-media-type.js';
 import type {OriginalWorkspaceUploadReport} from '@testcenter-rewrite-app/domain';
@@ -25496,7 +25496,7 @@ export const createFirstSliceServices = (
     workspace: Workspace;
     sourcePackage: SourcePackage;
     excludedSourcePackageIds?: string[];
-    exactOriginalGroupIds?: boolean;
+    nativeReport?: boolean;
   }): Promise<void> => {
     const incomingIdentities = collectTesttakersRosterIdentityValues(
       input.sourcePackage
@@ -25529,13 +25529,15 @@ export const createFirstSliceServices = (
             sourcePackage
           ])
         );
-        const generatedSourcePackageIds = new Set(
-          activityEvents.flatMap(activityEvent =>
-            activityEvent.eventType === "source_package_assembled"
-              ? [activityEvent.subjectId]
-              : []
-          )
-        );
+        // A removed physical file (including a deleted replacement) must not
+        // reserve logins through its retained history. Use the same selection
+        // as the catalog and login reader, including failed-import recovery.
+        const physical = originalPhysicalSourceIds(activityEvents);
+        const current = new Set(selectCurrentWorkspaceFiles(sourcePackages, activityEvents)
+          .map(source => source.sourcePackageId));
+        const generatedSourcePackageIds = new Set(activityEvents
+          .filter(event => event.eventType === "source_package_assembled")
+          .map(event => event.subjectId));
         const replacementLineageExcludedSourcePackageIds = new Set<string>();
         const supersededSourcePackageIds = new Set<string>();
         for (const activityEvent of activityEvents) {
@@ -25566,6 +25568,7 @@ export const createFirstSliceServices = (
           .filter(
             sourcePackage =>
               sourcePackage.status !== "rejected" &&
+              (!physical.has(sourcePackage.sourcePackageId) || current.has(sourcePackage.sourcePackageId)) &&
               !excludedSourcePackageIds.has(sourcePackage.sourcePackageId) &&
               !replacementLineageExcludedSourcePackageIds.has(
                 sourcePackage.sourcePackageId
@@ -25578,15 +25581,34 @@ export const createFirstSliceServices = (
               left.fileName.localeCompare(right.fileName) ||
               left.sourcePackageId.localeCompare(right.sourcePackageId)
           )
-          .map(sourcePackage => ({ workspace, sourcePackage }));
+          .map(sourcePackage => ({ workspace, sourcePackage, physical: physical.has(sourcePackage.sourcePackageId) }));
       })
     );
 
-    for (const { workspace, sourcePackage } of workspaceSources.flat()) {
+    const nativeDuplicates: OriginalRosterDuplicate[] = [];
+    for (const { workspace, sourcePackage, physical } of workspaceSources.flat()) {
       const existingIdentities = collectTesttakersRosterIdentityValues(
         sourcePackage
       );
       if (!existingIdentities) {
+        continue;
+      }
+      // XMLFileTesttakers reports the incoming names in declaration order,
+      // logins before groups for each physical file. Only the native intake
+      // receives the locations. Ordinary package errors remain fail-fast.
+      if (input.nativeReport && physical && sourcePackage.fileName.startsWith('Testtakers/')) {
+        const location = {
+          fileName: sourcePackage.fileName.slice('Testtakers/'.length),
+          ...(workspace.workspaceId === input.workspace.workspaceId ? {} : {workspaceName: workspace.displayName})
+        };
+        for (const [key, value] of incomingIdentities.loginNames) {
+          if (existingIdentities.loginNames.has(key)) nativeDuplicates.push({kind: 'login', value, ...location});
+        }
+        // The physical Group ID comparison is exact. Database lookup uses
+        // a separate collation and login uniqueness remains case-insensitive.
+        for (const value of incomingIdentities.exactGroupIds.keys()) {
+          if (existingIdentities.exactGroupIds.has(value)) nativeDuplicates.push({kind: 'group', value, ...location});
+        }
         continue;
       }
       for (const [normalizedLoginName, loginName] of
@@ -25610,13 +25632,8 @@ export const createFirstSliceServices = (
           );
         }
       }
-      // Original compares authored Group IDs exactly when checking physical
-      // Testtakers files. Group lookup uses a separate database collation.
-      const useExactGroups = input.exactOriginalGroupIds && sourcePackage.fileName.startsWith("Testtakers/");
-      const incomingGroups = useExactGroups ? incomingIdentities.exactGroupIds : incomingIdentities.groupIds;
-      const existingGroups = useExactGroups ? existingIdentities.exactGroupIds : existingIdentities.groupIds;
-      for (const [comparisonKey, groupId] of incomingGroups) {
-        const existingGroupId = existingGroups.get(comparisonKey);
+      for (const [comparisonKey, groupId] of incomingIdentities.groupIds) {
+        const existingGroupId = existingIdentities.groupIds.get(comparisonKey);
         if (existingGroupId) {
           throw new FirstSliceError(
             409,
@@ -25628,13 +25645,16 @@ export const createFirstSliceServices = (
               conflictingSourcePackageId: sourcePackage.sourcePackageId,
               conflictingFileName: sourcePackage.fileName,
               conflictingWorkspaceKey: workspace.workspaceKey,
-              ...(input.exactOriginalGroupIds?{conflictingWorkspaceName:workspace.displayName}:{}),
               sameWorkspace:
                 workspace.workspaceId === input.workspace.workspaceId
             }
           );
         }
       }
+    }
+    if (nativeDuplicates.length) {
+      throw new FirstSliceError(409, `source_package_testtakers_${nativeDuplicates[0]!.kind}_duplicate`,
+        'Testtakers identities are already in use.', {nativeDuplicates});
     }
   };
 
@@ -28997,7 +29017,7 @@ export const createFirstSliceServices = (
     const {awaitingUnit}=checkWorkspaceFileDependencies(sourcePackage,sourcePackages,activityEvents,
       {allowMissingCheckUnit:options.allowMissingCheckUnit===true,project:options.project});
     if (file.fileType==='Testtakers') await assertTenantTesttakersIdentitiesAvailable({
-      workspace,sourcePackage,exactOriginalGroupIds:authority!==undefined
+      workspace,sourcePackage,nativeReport:authority!==undefined
     });
     const rosterOnly=isRosterOnlyWorkspaceFile(sourcePackage);
     // Store the validated file using the same revision reservation as a Unit.
@@ -29141,7 +29161,7 @@ export const createFirstSliceServices = (
     });
     if (!workspaceFile || projectWorkspaceFile(replacementSourcePackage).fileType==='Testtakers') {
       await assertTenantTesttakersIdentitiesAvailable({workspace,sourcePackage:replacementSourcePackage,
-        excludedSourcePackageIds:[replacedSourcePackage.sourcePackageId],exactOriginalGroupIds:workspaceFile&&authority!==undefined});
+        excludedSourcePackageIds:[replacedSourcePackage.sourcePackageId],nativeReport:workspaceFile&&authority!==undefined});
     }
     const replacementActivityEvent: WorkspaceActivityEvent = {
       activityEventId: idGenerator(),

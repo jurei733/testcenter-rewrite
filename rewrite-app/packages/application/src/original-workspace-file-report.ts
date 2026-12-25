@@ -117,19 +117,26 @@ function rejectedEncodingMessage(bytes: Uint8Array, code: string): string | unde
   return undefined;
 }
 
+export type OriginalRosterDuplicate = {
+  kind: 'login' | 'group';
+  value: string;
+  fileName: string;
+  workspaceName?: string;
+};
+
 /** Translate native intake failures with a measured Source equivalent. Existing
  * validation codes/gates remain authoritative; no raw parser or roster data is
  * added to the separate catalog read model. */
 export function workspaceFileReportErrors(input:WorkspaceCatalogInput,error:{errorCode:string;message:string;details?:unknown},
     requireLoginPassword = false, multipartBytes?: Uint8Array):string[]{
   const details=error.details as {diagnostics?:Array<{severity:string;code:string;message:string}>;unresolvedReferences?:Array<{reference:string;fileType:string;relationship:string}>}|undefined;
-  if(error.errorCode==='source_package_testtakers_group_duplicate'){
-    const duplicate=error.details as {groupId:string;conflictingFileName:string;conflictingWorkspaceName?:string;sameWorkspace:boolean}|undefined;
-    if(duplicate?.conflictingWorkspaceName!==undefined){
-      const workspace=duplicate.sameWorkspace?'':`on workspace \`${duplicate.conflictingWorkspaceName}\` `;
-      const file=duplicate.conflictingFileName.split('/').at(-1);
-      return [`Duplicate group: \`${duplicate.groupId}\` - also ${workspace}in file \`${file}\``];
-    }
+  if (error.errorCode === 'source_package_testtakers_group_duplicate' ||
+      error.errorCode === 'source_package_testtakers_login_duplicate') {
+    const duplicates = (error.details as {nativeDuplicates?: OriginalRosterDuplicate[]} | undefined)?.nativeDuplicates;
+    if (duplicates?.length) return duplicates.map(({kind, value, fileName, workspaceName}) => {
+      const workspace = workspaceName === undefined ? '' : `on workspace \`${workspaceName}\` `;
+      return `Duplicate ${kind}: \`${value}\` - also ${workspace}in file \`${fileName}\``;
+    });
   }
   const diagnostics=details?.diagnostics?.filter(row=>row.severity==='error');
   if(error.errorCode==='source_package_file_name_too_long')return['Filename too long!'];

@@ -235,7 +235,7 @@ for(const kind of kinds)test(kind+': Source files become live without manual act
   assert.equal((await repository.getSourcePackageById(unpublished.sourcePackageId)).uploadedAt,unpublished.uploadedAt);
   await repository.saveSourcePackage(unpublished);assert.deepEqual([await references(one),await references(two)],localBefore);
  });
- await t.test('native roster uploads distinguish Group ID spelling and reject an exact duplicate before replacing a file',async()=>{
+ await t.test('native roster uploads distinguish Group ID spelling and reject an exact duplicate before replacing a file',async t=>{
   const username='owned-live-group-admin',password='Owned-Live-Group-Secret!';
   const {adminUser}=await services.adminAuth.bootstrapAdminUser({username,password});
   const {adminSession}=await services.adminAuth.signIn({username,password});
@@ -270,6 +270,42 @@ for(const kind of kinds)test(kind+': Source files become live without manual act
   assert.equal((await send(first,people('OWNED.RETIRED','owned-native-group-first'))).containsErrors,false);
   assert.equal((await send(second,exact)).containsErrors,false);
   assert.notEqual(await rosterId(),previous);
+  const name='roster.xml';
+  const logins=Array.from({length:6},(_,i)=>'roster-login-'+i);
+  const list=xml('Testtakers','',`<Group id="ROSTER.ONE" label="Roster">${logins.map(login=>
+    `<Login name="${login}" mode="monitor-study"/>`).join('')}</Group>`);
+  const upload=(scope,fileName)=>services.contentIntake.uploadOriginalWorkspaceFiles({
+    ...scope,files:[{fileName,bytes:Buffer.from(list)}]
+  });
+  assert.equal((await upload(first,name)).containsErrors,false);
+  await t.test('native duplicate reports include login order, location and the count of other logins and groups',async()=>{
+    for (const [scope,where] of [[first,''],[second,'on workspace `native-group-one` ']]) {
+      const report=await upload(scope,'other.xml');
+      assert.equal(report.containsErrors,true);
+      assert.deepEqual(report.report['other.xml'],{error:[
+        ...logins.slice(0,4).map(login=>'Duplicate login: `'+login+'` - also '+where+'in file `roster.xml`'),
+        '3 more errors.'
+      ]});
+    }
+  });
+  await t.test('deleting a replacement frees all active roster names without reactivating historical files',async()=>{
+    const current=async()=> (await services.workspaceAdminRead.getWorkspaceFileCatalog(first)).items
+      .find(file=>file.fileName==='Testtakers/'+name);
+    const before=await current();
+    assert.ok(before);
+    assert.equal((await upload(first,name)).containsErrors,false);
+    const latest=await current();
+    assert.notEqual(latest.sourcePackageId,before.sourcePackageId);
+    await services.contentIntake.deleteSourcePackage({...first,sourcePackageId:latest.sourcePackageId,confirmation:latest.fileName});
+    assert.equal(await current(),undefined);
+    assert.equal((await upload(first,name)).containsErrors,false);
+    const restored=await current();
+    assert.notEqual(restored.sourcePackageId,before.sourcePackageId);
+    await services.contentIntake.deleteSourcePackage({...first,sourcePackageId:restored.sourcePackageId,confirmation:restored.fileName});
+    assert.equal((await upload(second,'other.xml')).containsErrors,false);
+    assert.equal((await upload(first,name)).containsErrors,true);
+    assert.equal(await current(),undefined);
+  });
  });
  }finally{if(storage)await storage.shutdown();if(pool){await pool.query('DROP SCHEMA \"'+schema+'\" CASCADE');await pool.end();}await rm(folder,{recursive:true,force:true});}
 });
