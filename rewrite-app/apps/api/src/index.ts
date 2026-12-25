@@ -1422,9 +1422,9 @@ const sendJson = <T>(
   endResponse(response, JSON.stringify(body, null, 2));
 };
 
-const sendOriginalSystemJson = (response: ServerResponse, body: unknown): void => {
+const sendOriginalJson = (response: ServerResponse, body: unknown, statusCode = 200): void => {
   const json = encodeOriginalReportJson(body);
-  response.writeHead(200, { ...securityHeaders, "content-type": "application/json" });
+  response.writeHead(statusCode, { ...securityHeaders, "content-type": "application/json" });
   endResponse(response, json);
 };
 
@@ -4901,16 +4901,16 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
           return;
         }
         if (systemRead === "/list/routes") {
-          sendOriginalSystemJson(response, originalRoutesForRelease(runtime.config.originalUiVersion));
+          sendOriginalJson(response, originalRoutesForRelease(runtime.config.originalUiVersion));
           return;
         }
         if (systemRead === "/version" || systemRead === "/api/") {
-          sendOriginalSystemJson(response, {version: originalSystemVersion(runtime.build.commitSha)});
+          sendOriginalJson(response, {version: originalSystemVersion(runtime.build.commitSha)});
           return;
         }
         if (systemRead === "/system/status") {
           // File delivery is local. There is no separate file service or Redis file cache.
-          sendOriginalSystemJson(response, {
+          sendOriginalJson(response, {
             broadcastingService: broadcaster ? "on" : "off",
             fileService: "off",
             cacheService: "off"
@@ -4919,7 +4919,7 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
         }
         // The native client supplies its own defaults until settings have been saved.
         const settings = await runtime.repository.getApplicationSettings();
-        sendOriginalSystemJson(response, projectOriginalSystemConfig({
+        sendOriginalJson(response, projectOriginalSystemConfig({
           request, pathname, settings, commitSha: runtime.build.commitSha,
           originalUiVersion: runtime.config.originalUiVersion,
           publicNativeApiBaseUrl: runtime.config.publicNativeApiBaseUrl,
@@ -4939,7 +4939,7 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
           timezone: runtime.config.participantAccessTimeZone,
           timestamp: Date.now()
         };
-        if (pathname === "/system/time") sendOriginalSystemJson(response, time);
+        if (pathname === "/system/time") sendOriginalJson(response, time);
         else sendJson(response, 200, time);
         return;
       }
@@ -5281,7 +5281,7 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
             response.writeHead(205, {...securityHeaders, "content-type": "text/html; charset=UTF-8", "content-length": "0"});
             response.end();
           }
-          else sendJson(response, status, value);
+          else sendOriginalJson(response, value, status);
         }})) return;
 
       if (
