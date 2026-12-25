@@ -135,6 +135,7 @@ async function startFixture(mode) {
       actor('owned-native-keypad', book('123'), false, keypad(3)) +
       actor('owned-native-symbol-retry', book(validRetryCode), false, keypad(validRetryCode.length)) +
       actor('owned-native-direct', book('')) +
+      actor('owned-native-fragment', book('')) +
       '</Group>') });
     return { base, insecure, child, api };
   } catch (error) {
@@ -386,6 +387,26 @@ async function insecureCode(browser, fixture, mode, keypad) {
   });
 }
 
+async function sameDocumentDirectLogin(browser, fixture) {
+  return withPage(browser, {}, async (page, wire) => {
+    await openName(page, fixture.base, '/#/r/login');
+    const admitted = responseFor(page, 'PUT', '/session/login', 200);
+    const navigation = await page.goto(page.url() + '#/owned-native-fragment');
+    assert.equal(navigation, null, 'Only the fragment changes in the already running document');
+    const enrolled = await (await admitted).json();
+    await proveSession(page, fixture, enrolled, 'owned-native-fragment');
+    const card = page.locator('[data-cy="booklet-OWNED.LOGIN.BOOK"] button');
+    await card.waitFor();
+    assert.equal(new URL(page.url()).hash, '');
+    assert.deepEqual(wire.requests, ['PUT /session/login']);
+    assert.deepEqual(wire.starts, [], 'IQB waits for a click when the login is a later navigation');
+    await card.click();
+    await page.frameLocator('iframe').locator('main[data-started=true]').waitFor();
+    assert.deepEqual(wire.starts, ['OWNED.LOGIN.BOOK']);
+    return { sameDocumentDirect: true, explicitStart: true };
+  });
+}
+
 async function legacyDirectLifecycle(browser, fixture) {
   return withPage(browser, {}, async (page, wire) => {
     // Removed chooser preferences must not prefill or authenticate native login.
@@ -480,6 +501,7 @@ try {
             receipts.push(await visualLogin(browser, fixture, theme, screen, width, height));
           }
         }
+        receipts.push(await sameDocumentDirectLogin(browser, fixture));
         receipts.push(await legacyDirectLifecycle(browser, fixture));
       } else if (mode === 'both') {
         receipts.push(await insecurePassword(browser, fixture, mode, 'Primar'));

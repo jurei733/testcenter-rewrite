@@ -12,7 +12,7 @@ import {MatButton,MatIconButton} from '@angular/material/button';
 import {MatCard,MatCardActions,MatCardContent,MatCardHeader,MatCardTitle} from '@angular/material/card';
 import {NativeAccountMenuComponent} from '../native-account-menu.component';
 import {MatDialog} from '@angular/material/dialog';
-import {Subscription,fromEvent,take} from 'rxjs';
+import {Subscription,fromEvent,skip,take,takeUntil} from 'rxjs';
 import {NativeMonitorSessionService,NativeMonitorHttpError} from '../native-monitor/native-session.service';
 import {NativeMonitorIconComponent as MatIcon} from '../native-monitor/native-monitor-icon.component';
 import {ApplicationSettingsService} from '../application-settings.service';
@@ -35,7 +35,7 @@ import {NativeBackgroundService} from './native-background.service';
 import {CustomtextService} from './shared/services/customtext/customtext.service';
 import {NativePublicHeaderService} from '../native-public-header.service';
 import type {CodeInputType} from './app.interfaces';
-import {originalParticipantReturnPath} from './original-participant-bookmark';
+import {originalParticipantBookmark,originalParticipantReturnPath} from './original-participant-bookmark';
 
 function isEmptyStarter(access:OriginalAccessSet|null):boolean {
  return !!access&&!access.flags.includes('codeRequired')&&Object.keys(access.claims).length===0;
@@ -125,6 +125,11 @@ export class NativeParticipantEntryComponent {
   inject(NativeThemeContext).activate(this.view.signal);
   inject(NativeBackgroundService);
   inject(InterfaceModeService).select('original');
+  // React to the router's completed fragment update. A window hashchange
+  // handler races the router's own history navigation to the same URL.
+  this.activeRoute.fragment.pipe(skip(1),takeUntil(fromEvent(this.view.signal,'abort'))).subscribe(fragment=>{
+   if(fragment)queueMicrotask(()=>this.openOriginalLoginFragment());
+  });
   effect(()=>{
    if(this.missingRoute!==null)return;
    const access=this.session.access(),restoring=this.session.restoring(),pending=restoring||this.session.busy();
@@ -233,12 +238,24 @@ export class NativeParticipantEntryComponent {
   this.textScope?.removeEventListener('abort',this.clearTexts);this.clearTexts();this.textScope=scope;
   if(!scope.aborted){this.cts.addCustomTexts(texts);scope.addEventListener('abort',this.clearTexts,{once:true});}
  }
+ // A fragment link on the already open sign-in page does not bootstrap the
+ // application again. Accept only the same direct names as the initial URL.
+ private openOriginalLoginFragment():void {
+  if(this.view.signal.aborted||this.session.access()||this.session.restoring()||this.session.busy()||
+     this.missingRoute!==null||this.directLoginName)return;
+  const destination=originalParticipantBookmark(window.location.hash);
+  if(destination?.startsWith('/native-start/direct?'))void this.router.navigateByUrl(destination,{replaceUrl:true});
+ }
  private async openDirectLogin(name:string):Promise<void>{
   try{
    const access=await this.session.loginParticipant(name,undefined,this.view.signal);
    if(this.view.signal.aborted||this.session.access()!==access)return;
-   await this.startSingleTest(access,true);
-   await this.startSingleCheck(access,true);
+   // IQB's dispatcher starts a sole test or check on the first navigation.
+   // A link followed in the same document opens the starter instead.
+   if(this.initialNavigation){
+    await this.startSingleTest(access,true);
+    await this.startSingleCheck(access,true);
+   }
    if(!this.view.signal.aborted&&this.session.access()===access){
     await this.router.navigate(['/native-start'],{replaceUrl:true});
    }
