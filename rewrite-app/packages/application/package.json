@@ -13,6 +13,7 @@
     "@testcenter-rewrite-app/domain": "0.0.0",
     "@xmldom/xmldom": "^0.9.12",
     "libxml2-wasm": "0.7.2",
+    "parse5-sax-parser": "8.0.0",
     "seek-bzip": "2.0.0"
   }
 }

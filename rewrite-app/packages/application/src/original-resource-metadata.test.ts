@@ -54,6 +54,32 @@ test('actual pinned Source HTML file catalog retains all six identities, fallbac
     }
     assert.equal(rows.length, 6);
 });
+test('bundled HTML with a stray noscript end tag retains the first actual JSON-LD player and its declared encoding', () => {
+    const script = (id: string) => '<script id="verona-metadata" type="application/ld+json">' + JSON.stringify({
+        $schema: 'https://raw.githubusercontent.com/verona-interfaces/metadata/master/verona-module-metadata.json',
+        type: 'player', id, version: '5.0.0', specVersion: '5.0', name: [{lang: 'de', value: 'Skripte für Übungen'}]
+    }) + '</script>';
+    const html = '<!doctype html><html lang="de" data-beasties-container><head><meta charset="utf-8">' +
+        '<!-- ' + script('comment') + ' --><script>window.unused = "<meta name=application-name>"</script>' +
+        '<style>.form {margin:0;}</style>' + script('actual') + '<style>body{display:block}</style></noscript></head>' +
+        '<body>' + script('second') + '</body></html>';
+    const result = inspectOriginalHtmlResource('actual-5.0.html', html);
+    assert.equal(result.identifier, 'ACTUAL-5.0');
+    assert.equal(result.moduleVersion, '5.0.0');
+    assert.equal(result.veronaVersion, '5.0');
+    assert.equal(result.label, 'Skripte für Übungen');
+    assert.deepEqual(result.warnings, []);
+});
+test('malformed JSON-LD does not suppress later legacy metadata, titles or charset declarations', () => {
+    const html = '<html><head><script type="application/ld+json">{bad}</script></noscript>' +
+        '<title>Übung &amp; Text</title><meta name="application-name" content="legacy" data-version="1.2.3" ' +
+        'data-api-version="2.1" data-description="Köln"><meta charset="UTF-8"></head></html>';
+    const result = inspectOriginalHtmlResource('legacy-1.2.html', html);
+    assert.equal(result.identifier, 'LEGACY-1.2');
+    assert.equal(result.label, 'Übung & Text');
+    assert.equal(result.description, 'Köln');
+    assert.deepEqual(result.warnings, ['Metadata in meta-tag is deprecated!']);
+});
 test('IQB catalogs read literal HTML closing tags and JSON-escaped slashes differently without rewriting the player', () => {
     const metadata = {
         $schema: 'https://raw.githubusercontent.com/verona-interfaces/metadata/master/verona-module-metadata.json',

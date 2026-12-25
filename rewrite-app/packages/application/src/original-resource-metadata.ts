@@ -1,4 +1,4 @@
-import { DOMParser } from '@xmldom/xmldom';
+import { SAXParser } from 'parse5-sax-parser';
 import iconv from 'iconv-lite';
 const schema = 'https://raw.githubusercontent.com/verona-interfaces/metadata/master/verona-module-metadata.json';
 const sourceUpperCase = (value: string) => value.replace(/[a-z]/g, letter => letter.toUpperCase());
@@ -62,28 +62,90 @@ const readTranslation = (value: unknown, context: boolean): string => {
     return chosen;
 };
 const allowedHtmlEncodings = new Set(['utf8', 'utf-8', 'utf16', 'utf-16', 'utf16le', 'utf-16le', 'utf16be', 'utf-16be', 'iso-8859-1', 'iso8859-1', 'latin1', 'windows-1252', 'cp1252', 'ascii', 'us-ascii', 'shift_jis', 'shift-jis', 'sjis', 'euc-jp', 'gb2312', 'gbk', 'big5']);
-const parseSourceHtmlDocument = (text: string, sourceBytes?: Uint8Array) => {
-    const bytes = sourceBytes ? Buffer.from(sourceBytes) : Buffer.from(text), parse = (value: string) => new DOMParser({ onError() { } }).parseFromString(value, 'text/html');
-    try {
-        let encoding = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? 'utf8' : bytes[0] === 0xff && bytes[1] === 0xfe ? 'utf16le' : bytes[0] === 0xfe && bytes[1] === 0xff ? 'utf16be' : '';
-        if (encoding)
-            return parse(iconv.decode(bytes, encoding));
-        const ascii = bytes.toString('latin1');
-        const declaration = /^\s*<\?xml\b[^>]*encoding\s*=\s*["']([^"']+)["']/i.exec(ascii)?.[1]?.toLowerCase();
-        if (declaration && allowedHtmlEncodings.has(declaration))
-            encoding = declaration;
-        const initial = parse(ascii), tags = initial?.getElementsByTagName('meta');
-        for (let i = 0; !encoding && i < (tags?.length ?? 0); i++) {
-            const tag = tags!.item(i)!, declared = (tag.getAttribute('charset') || ((tag.getAttribute('http-equiv') ?? '').toLowerCase() === 'content-type' ? (/charset\s*=\s*([^\s;"']+)/i.exec(tag.getAttribute('content') ?? '')?.[1] ?? '') : '')).toLowerCase();
-            if (allowedHtmlEncodings.has(declared))
-                encoding = declared;
-        }
-        return encoding ? parse(iconv.decode(bytes, encoding)) : initial;
-    }
-    catch {
-        return undefined;
-    }
+type HtmlMetadata = {
+    encoding?: string;
+    title?: string;
+    legacy?: Record<string, string>;
+    raw?: string;
+    metadata?: Record<string, unknown>;
+    jsonError?: string;
 };
+
+const isCurrentMetadata = (metadata?: Record<string, unknown>) => metadata?.$schema === schema ||
+    (typeof metadata?.metadataVersion === 'string' && /^3(?:\.|$)/u.test(metadata.metadataVersion));
+const isContextMetadata = (metadata?: Record<string, unknown>) =>
+    metadata?.['@context'] === 'https://w3id.org/iqb/verona-modules';
+
+// Single-file players can contain unmatched </noscript> tags. Use an inert HTML
+// tokenizer and stop after the metadata, before the multi-megabyte player code.
+function scanHtml(text: string, detectEncoding: boolean): HtmlMetadata {
+    const parser = new SAXParser();
+    const result: HtmlMetadata = {};
+    let collecting: 'title' | 'script' | undefined, stopped = false;
+    const stop = () => { stopped = true; parser.stop(); };
+    parser.on('startTag', ({tagName, attrs}) => {
+        if (tagName === 'title' && result.title === undefined) {
+            collecting = 'title';
+            result.title = '';
+        } else if (tagName === 'script' && result.raw === undefined &&
+            attrs.some(attr => attr.name === 'type' && attr.value === 'application/ld+json')) {
+            collecting = 'script';
+            result.raw = '';
+        } else if (tagName === 'meta') {
+            const meta = Object.fromEntries(attrs.map(attr => [attr.name, attr.value]));
+            if (detectEncoding) {
+                const charset = (meta.charset || (meta['http-equiv']?.toLowerCase() === 'content-type'
+                    ? /charset\s*=\s*([^\s;"']+)/i.exec(meta.content ?? '')?.[1] : ''))?.toLowerCase();
+                if (charset && allowedHtmlEncodings.has(charset)) {
+                    result.encoding = charset;
+                    stop();
+                }
+            }
+            if (!result.legacy && meta.name === 'application-name' && isSourceTruthy(meta.content ?? ''))
+                result.legacy = meta;
+        }
+    });
+    parser.on('text', ({text}) => {
+        if (collecting === 'title') result.title += text;
+        if (collecting === 'script') result.raw += text;
+    });
+    const readScript = () => {
+        try {
+            const value: unknown = JSON.parse(result.raw || '{}');
+            if (value && typeof value === 'object' && !Array.isArray(value))
+                result.metadata = value as Record<string, unknown>;
+        } catch (error) {
+            result.jsonError = /control character/i.test(String(error))
+                ? 'Unexpected control character found' : 'Syntax error, malformed JSON';
+        }
+    };
+    parser.on('endTag', ({tagName}) => {
+        if (tagName !== collecting) return;
+        collecting = undefined;
+        if (tagName === 'script') {
+            readScript();
+            if (!detectEncoding && (isCurrentMetadata(result.metadata) || isContextMetadata(result.metadata))) stop();
+        }
+    });
+    for (let offset = 0; !stopped && offset < text.length; offset += 16384)
+        parser.write(text.slice(offset, offset + 16384));
+    parser.end();
+    if (collecting === 'script' && !stopped) readScript();
+    return result;
+}
+
+function parseSourceHtmlDocument(text: string, sourceBytes?: Uint8Array): HtmlMetadata {
+    const bytes = sourceBytes ? Buffer.from(sourceBytes.buffer, sourceBytes.byteOffset, sourceBytes.byteLength) : Buffer.from(text);
+    const bom = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? 'utf8' :
+        bytes[0] === 0xff && bytes[1] === 0xfe ? 'utf16le' : bytes[0] === 0xfe && bytes[1] === 0xff ? 'utf16be' : '';
+    if (bom) return scanHtml(iconv.decode(bytes, bom), false);
+    const ascii = bytes.toString('latin1');
+    const declaration = /^\s*<\?xml\b[^>]*encoding\s*=\s*["']([^"']+)["']/i.exec(ascii)?.[1]?.toLowerCase();
+    if (declaration && allowedHtmlEncodings.has(declaration)) return scanHtml(iconv.decode(bytes, declaration), false);
+    const initial = scanHtml(ascii, true);
+    return initial.encoding ? scanHtml(iconv.decode(bytes, initial.encoding), false) : initial;
+}
+
 /** Inert Source ResourceFile metadata. Its HTML parser defaults to Latin-1;
  * original bytes are used so declared/BOM encodings remain meaningful. The
  * separate catalog channel never echoes arbitrary schema values or snippets. */
@@ -92,28 +154,8 @@ export function inspectOriginalHtmlResource(fileName: string, sourceText: string
     const name = fileName.split(/[\\/]/).at(-1) ?? fileName;
     const warnings: string[] = [], catalogWarnings: string[] = [], info: string[] = [], errors: string[] = [];
     const warning = (message: string, catalogMessage = message) => { warnings.push(message); catalogWarnings.push(catalogMessage); };
-    const document = parseSourceHtmlDocument(sourceText, sourceBytes), scripts = document?.getElementsByTagName('script');
-    let raw: string | undefined;
-    for (let i = 0; i < (scripts?.length ?? 0); i++)
-        if (scripts!.item(i)?.getAttribute('type') === 'application/ld+json') {
-            raw = scripts!.item(i)?.textContent ?? '';
-            break;
-        }
-    let metadata: Record<string, unknown> | undefined, problem = 'No Metadata Element', catalogProblem = problem;
-    if (raw !== undefined) {
-        try {
-            const value: unknown = raw === '' ? {} : JSON.parse(raw);
-            metadata = value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
-            problem = metadata?.$schema == null ? 'Could not read metadata: $schema missing' : `Wrong metadata-schema: ${sourceScalarText(metadata.$schema)}`;
-            catalogProblem = metadata?.$schema == null ? problem : 'Die Metadaten verwenden kein unterstütztes Schema.';
-        }
-        catch (error) {
-            problem = 'Could not read metadata: JSON Error: ' + (/control character/i.test(String(error)) ? 'Unexpected control character found' : 'Syntax error, malformed JSON');
-            catalogProblem = problem;
-        }
-    }
-    const current = metadata?.$schema === schema ||
-        (typeof metadata?.metadataVersion === 'string' && /^3(?:\.|$)/u.test(metadata.metadataVersion)), context = !current && metadata?.['@context'] === 'https://w3id.org/iqb/verona-modules';
+    const {raw, metadata, jsonError, title, legacy} = parseSourceHtmlDocument(sourceText, sourceBytes);
+    const current = isCurrentMetadata(metadata), context = !current && isContextMetadata(metadata);
     let moduleId = '', moduleType = '', rawVersion = '', veronaVersion: string | null = null, label = '', description = '';
     if (current || context) {
         const id = metadata?.[context ? '@id' : 'id'], declaredVersion = metadata?.version, spec = metadata?.[context ? 'apiVersion' : 'specVersion'], type = metadata?.[context ? '@type' : 'type'];
@@ -141,24 +183,18 @@ export function inspectOriginalHtmlResource(fileName: string, sourceText: string
             warning('Deprecated meta-data-format found!');
     }
     else {
-        label = document?.getElementsByTagName('title').item(0)?.textContent ?? '';
-        const tags = document?.getElementsByTagName('meta');
-        let legacy = false;
-        for (let i = 0; i < (tags?.length ?? 0); i++) {
-            const tag = tags!.item(i);
-            if (tag?.getAttribute('name') !== 'application-name' || !isSourceTruthy(tag.getAttribute('content') ?? ''))
-                continue;
-            legacy = true;
-            moduleId = tag.getAttribute('content') ?? '';
+        label = title ?? '';
+        if (legacy) {
+            moduleId = legacy.content!;
             moduleType = 'player';
-            rawVersion = tag.getAttribute('data-version') ?? '';
-            veronaVersion = tag.getAttribute('data-api-version') ?? '';
-            description = tag.getAttribute('data-description') ?? '';
+            rawVersion = legacy['data-version'] ?? '';
+            veronaVersion = legacy['data-api-version'] ?? '';
+            description = legacy['data-description'] ?? '';
             warning('Metadata in meta-tag is deprecated!');
-            break;
-        }
-        if (!legacy)
-            warning(problem, catalogProblem);
+        } else if (raw === undefined) warning('No Metadata Element');
+        else if (jsonError) warning('Could not read metadata: JSON Error: ' + jsonError);
+        else if (metadata?.$schema == null) warning('Could not read metadata: $schema missing');
+        else warning('Wrong metadata-schema: ' + sourceScalarText(metadata.$schema), 'Die Metadaten verwenden kein unterstütztes Schema.');
     }
     if (current && moduleType.toLowerCase() === 'widget') {
         if (typeof metadata?.model !== 'string' || !metadata.model) errors.push('Widget without model.');
