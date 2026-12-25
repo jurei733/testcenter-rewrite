@@ -1,6 +1,8 @@
 import { SAXParser } from 'parse5-sax-parser';
 import iconv from 'iconv-lite';
 const schema = 'https://raw.githubusercontent.com/verona-interfaces/metadata/master/verona-module-metadata.json';
+const metadataV3Schema = 'https://raw.githubusercontent.com/verona-interfaces/verona-module-metadata/master/verona-module-metadata.schema.json';
+export type NativeCatalogVersion = 'default' | '19.0' | '19.2';
 const sourceUpperCase = (value: string) => value.replace(/[a-z]/g, letter => letter.toUpperCase());
 const isSourceTruthy = (value: string) => value !== '' && value !== '0';
 const sourceScalarText = (value: unknown): string => typeof value === 'string' || typeof value === 'number' ? String(value) : typeof value === 'boolean' ? (value ? '1' : '') : value === null ? '' : 'Array';
@@ -71,14 +73,14 @@ type HtmlMetadata = {
     jsonError?: string;
 };
 
-const isCurrentMetadata = (metadata?: Record<string, unknown>) => metadata?.$schema === schema ||
-    (typeof metadata?.metadataVersion === 'string' && /^3(?:\.|$)/u.test(metadata.metadataVersion));
+const isCurrentMetadata = (metadata: HtmlMetadata['metadata'], allowV3: boolean) => metadata?.$schema === schema ||
+    (allowV3 && typeof metadata?.metadataVersion === 'string' && /^3(?:\.|$)/u.test(metadata.metadataVersion));
 const isContextMetadata = (metadata?: Record<string, unknown>) =>
     metadata?.['@context'] === 'https://w3id.org/iqb/verona-modules';
 
 // Single-file players can contain unmatched </noscript> tags. Use an inert HTML
 // tokenizer and stop after the metadata, before the multi-megabyte player code.
-function scanHtml(text: string, detectEncoding: boolean): HtmlMetadata {
+function scanHtml(text: string, detectEncoding: boolean, allowV3: boolean): HtmlMetadata {
     const parser = new SAXParser();
     const result: HtmlMetadata = {};
     let collecting: 'title' | 'script' | undefined, stopped = false;
@@ -124,7 +126,7 @@ function scanHtml(text: string, detectEncoding: boolean): HtmlMetadata {
         collecting = undefined;
         if (tagName === 'script') {
             readScript();
-            if (!detectEncoding && (isCurrentMetadata(result.metadata) || isContextMetadata(result.metadata))) stop();
+            if (!detectEncoding && (isCurrentMetadata(result.metadata, allowV3) || isContextMetadata(result.metadata))) stop();
         }
     });
     for (let offset = 0; !stopped && offset < text.length; offset += 16384)
@@ -134,28 +136,29 @@ function scanHtml(text: string, detectEncoding: boolean): HtmlMetadata {
     return result;
 }
 
-function parseSourceHtmlDocument(text: string, sourceBytes?: Uint8Array): HtmlMetadata {
+function parseSourceHtmlDocument(text: string, sourceBytes: Uint8Array | undefined, allowV3: boolean): HtmlMetadata {
     const bytes = sourceBytes ? Buffer.from(sourceBytes.buffer, sourceBytes.byteOffset, sourceBytes.byteLength) : Buffer.from(text);
     const bom = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? 'utf8' :
         bytes[0] === 0xff && bytes[1] === 0xfe ? 'utf16le' : bytes[0] === 0xfe && bytes[1] === 0xff ? 'utf16be' : '';
-    if (bom) return scanHtml(iconv.decode(bytes, bom), false);
+    if (bom) return scanHtml(iconv.decode(bytes, bom), false, allowV3);
     const ascii = bytes.toString('latin1');
     const declaration = /^\s*<\?xml\b[^>]*encoding\s*=\s*["']([^"']+)["']/i.exec(ascii)?.[1]?.toLowerCase();
-    if (declaration && allowedHtmlEncodings.has(declaration)) return scanHtml(iconv.decode(bytes, declaration), false);
-    const initial = scanHtml(ascii, true);
-    return initial.encoding ? scanHtml(iconv.decode(bytes, initial.encoding), false) : initial;
+    if (declaration && allowedHtmlEncodings.has(declaration)) return scanHtml(iconv.decode(bytes, declaration), false, allowV3);
+    const initial = scanHtml(ascii, true, allowV3);
+    return initial.encoding ? scanHtml(iconv.decode(bytes, initial.encoding), false, allowV3) : initial;
 }
 
 /** Inert Source ResourceFile metadata. Its HTML parser defaults to Latin-1;
  * original bytes are used so declared/BOM encodings remain meaningful. The
  * separate catalog channel never echoes arbitrary schema values or snippets. */
 export function inspectOriginalHtmlResource(fileName: string, sourceText: string, sourceBytes?: Uint8Array,
-    nativeCatalogVersion?: '19.0' | '19.2') {
+    nativeCatalogVersion?: NativeCatalogVersion) {
     const name = fileName.split(/[\\/]/).at(-1) ?? fileName;
     const warnings: string[] = [], catalogWarnings: string[] = [], info: string[] = [], errors: string[] = [];
     const warning = (message: string, catalogMessage = message) => { warnings.push(message); catalogWarnings.push(catalogMessage); };
-    const {raw, metadata, jsonError, title, legacy} = parseSourceHtmlDocument(sourceText, sourceBytes);
-    const current = isCurrentMetadata(metadata), context = !current && isContextMetadata(metadata);
+    const allowV3 = nativeCatalogVersion !== '19.0';
+    const {raw, metadata, jsonError, title, legacy} = parseSourceHtmlDocument(sourceText, sourceBytes, allowV3);
+    const current = isCurrentMetadata(metadata, allowV3), context = !current && isContextMetadata(metadata);
     let moduleId = '', moduleType = '', rawVersion = '', veronaVersion: string | null = null, label = '', description = '';
     if (current || context) {
         const id = metadata?.[context ? '@id' : 'id'], declaredVersion = metadata?.version, spec = metadata?.[context ? 'apiVersion' : 'specVersion'], type = metadata?.[context ? '@type' : 'type'];
@@ -194,6 +197,7 @@ export function inspectOriginalHtmlResource(fileName: string, sourceText: string
         } else if (raw === undefined) warning('No Metadata Element');
         else if (jsonError) warning('Could not read metadata: JSON Error: ' + jsonError);
         else if (metadata?.$schema == null) warning('Could not read metadata: $schema missing');
+        else if (!allowV3 && metadata.$schema === metadataV3Schema) warning('Wrong metadata-schema: ' + metadataV3Schema);
         else warning('Wrong metadata-schema: ' + sourceScalarText(metadata.$schema), 'Die Metadaten verwenden kein unterstütztes Schema.');
     }
     if (current && moduleType.toLowerCase() === 'widget') {

@@ -28561,6 +28561,7 @@ export const createFirstSliceServices = (
       const unused=(member.order===1&&(archiveProfile==='19.2'||!superseded))||member.order===2||
         (member.order===0&&(archiveProfile==='19.2'||finalResourceCandidate.get(member.identifier)===member)&&!usedResourceIds.has(member.identifier));
       const readValidationReport=()=>readWorkspaceFileReport(member.projected,{
+        nativeCatalogVersion:authority ? dependencies.originalUiVersion : undefined,
         unused,reportAttachments:archiveProfile!=='19.0'||!superseded,
         ...(/\.itcr\.zip$/i.test(member.fileName)?{archiveEntries:readZipEntries(Buffer.from(member.bytes.buffer,member.bytes.byteOffset,member.bytes.byteLength),10_000)?.length}:{})
       });
@@ -32383,7 +32384,7 @@ export const createFirstSliceServices = (
             (file.fileType === 'Testtakers' || input.original && (file.fileType === 'Booklet' || file.fileType === 'SysCheck'))));
         const catalog=buildWorkspaceFileCatalog(applyWorkspaceArchiveTimestamps(catalogFiles,activityEvents),
           {requireDependencies:input.original?.includeDependencies,
-            nativeCatalogVersion:input.original ? dependencies.originalUiVersion ?? '19.0' : undefined,
+            nativeCatalogVersion:input.original ? dependencies.originalUiVersion ?? 'default' : undefined,
             literalUnits:literalResourceUnits(activityEvents)});
         applyWorkspaceDefinitions(catalog,workspaceDefinitionChoices(currentFiles,activityEvents));
         const byId=new Map(currentFiles.map(source=>[source.sourcePackageId,source]));

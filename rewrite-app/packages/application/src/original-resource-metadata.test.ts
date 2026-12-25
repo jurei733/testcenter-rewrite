@@ -113,6 +113,31 @@ test('IQB catalogs read literal HTML closing tags and JSON-escaped slashes diffe
     assert.equal(canonical.veronaModel, undefined);
     assert.equal(sourceBytes.toString(), sourceText);
 });
+test('only the explicit 19.0 catalog and upload report fall back to filename and title for metadata 3.x', () => {
+    const schemaV3 = 'https://raw.githubusercontent.com/verona-interfaces/verona-module-metadata/master/verona-module-metadata.schema.json';
+    for (const $schema of [undefined, schemaV3, 'local-private-schema']) {
+        const metadata = { $schema, type: 'PLAYER', id: 'example', specVersion: '6.0',
+            version: '3.2.0', metadataVersion: '3.1', name: [{lang: 'de', value: 'Neues Modul'}] };
+        const sourceText = '<html><meta charset="UTF-8"><script type="application/ld+json">' +
+            JSON.stringify(metadata) + '</script><title>Altes Modul</title></html>';
+        const file: WorkspaceCatalogInput = {sourcePackageId: 'player', fileName: 'example-3.2.0.html', fileType: 'Resource',
+            status: 'accepted', uploadedAt: '2026-12-25T00:00:00Z', fileSizeBytes: sourceText.length, sourceText, resourceIdentifier: null};
+        const legacy = buildWorkspaceFileCatalog([file], {nativeCatalogVersion: '19.0'}).items[0]!;
+        assert.equal(legacy.metadata.identifier, 'EXAMPLE-3.2');
+        assert.equal(legacy.metadata.label, 'Altes Modul');
+        assert.equal(legacy.metadata.veronaModuleType, undefined);
+        assert.equal(legacy.metadata.veronaVersion, null);
+        assert.ok(!JSON.stringify(legacy).includes('local-private-schema'));
+        const message = $schema ? 'Wrong metadata-schema: ' + $schema : 'Could not read metadata: $schema missing';
+        assert.equal(readWorkspaceFileReport(file, {nativeCatalogVersion: '19.0'}).warning?.[0], message);
+        if ($schema !== 'local-private-schema') assert.equal(legacy.validationDiagnostics?.[0]?.message, message);
+        for (const nativeCatalogVersion of [undefined, 'default', '19.2'] as const) {
+            const current = buildWorkspaceFileCatalog([file], {nativeCatalogVersion}).items[0]!;
+            assert.equal(current.metadata.label, 'Neues Modul');
+            assert.equal(current.metadata.veronaVersion, '6.0');
+        }
+    }
+});
 test('IQB 19.2 normalizes current Verona module types and retains legacy context spelling', () => {
     const inspect = (data: object) => inspectOriginalHtmlResource('sample-2.0.html',
         '<html><script type="application/ld+json">' + JSON.stringify(data) + '</script></html>', undefined, '19.2');

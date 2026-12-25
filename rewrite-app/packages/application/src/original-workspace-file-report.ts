@@ -1,5 +1,5 @@
 import {DOMParser, type Element} from '@xmldom/xmldom';
-import {inspectOriginalHtmlResource} from './original-resource-metadata.js';
+import {inspectOriginalHtmlResource,type NativeCatalogVersion} from './original-resource-metadata.js';
 import type {WorkspaceFileValidationReport} from '@testcenter-rewrite-app/domain';
 import {normalizeWorkspacePlayerResourceId,workspaceBookletUnitIds,type WorkspaceCatalogInput} from './workspace-file-catalog.js';
 import {collectOriginalParticipantAssignments} from './original-participant-assignments.js';
@@ -19,14 +19,14 @@ export function workspaceFileOverwriteWarning(fileName: string): string {
   return `File of name \`${name}\` did already exist and was overwritten.`;
 }
 
-export function readWorkspaceFileReport(input:WorkspaceCatalogInput,{unused=false,archiveEntries,reportAttachments=true}:{
-  unused?:boolean;archiveEntries?:number;reportAttachments?:boolean
+export function readWorkspaceFileReport(input:WorkspaceCatalogInput,{unused=false,archiveEntries,reportAttachments=true,nativeCatalogVersion}:{
+  unused?:boolean;archiveEntries?:number;reportAttachments?:boolean;nativeCatalogVersion?:NativeCatalogVersion
 }={}):WorkspaceFileValidationReport {
   const report:WorkspaceFileValidationReport={};
   const add=(level:'error'|'warning'|'info',message:string)=>appendWorkspaceFileReport(report,level,message);
   const name=input.fileName.split('/').at(-1)!;
   if(input.fileType==='Resource'&&/\.html$/i.test(name)){
-    const parsed=inspectOriginalHtmlResource(input.fileName,input.sourceText??'',input.sourceBytes);
+    const parsed=inspectOriginalHtmlResource(input.fileName,input.sourceText??'',input.sourceBytes,nativeCatalogVersion);
     for(const message of parsed.errors)add('error',message);
     for(const message of parsed.warnings)add('warning',message);
     for(const message of parsed.info)add('info',message);

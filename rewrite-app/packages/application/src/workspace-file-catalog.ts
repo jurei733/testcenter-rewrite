@@ -1,5 +1,5 @@
 import { DOMParser, type Element } from '@xmldom/xmldom';
-import {inspectOriginalHtmlResource,guessOriginalResourceName} from './original-resource-metadata.js';
+import {inspectOriginalHtmlResource,guessOriginalResourceName,type NativeCatalogVersion} from './original-resource-metadata.js';
 import type { SourcePackage, WorkspaceActivityEvent, SourcePackageStatus, WorkspaceFileType, WorkspaceFileReference,
   WorkspaceCatalogFile, WorkspaceFileCatalog } from '@testcenter-rewrite-app/domain';
 
@@ -83,7 +83,7 @@ export function literalResourceUnits(events: Pick<WorkspaceActivityEvent,'eventT
   return units;
 }
 
-function inspect(input: WorkspaceCatalogInput, nativeCatalogVersion?: '19.0' | '19.2', literalResourceNames = false): {
+function inspect(input: WorkspaceCatalogInput, nativeCatalogVersion?: NativeCatalogVersion, literalResourceNames = false): {
   metadata: WorkspaceCatalogFile['metadata']; references: WorkspaceFileReference[]; moduleId: string;
   diagnostics?: WorkspaceCatalogFile['validationDiagnostics'];
 } {
@@ -161,7 +161,7 @@ function inspect(input: WorkspaceCatalogInput, nativeCatalogVersion?: '19.0' | '
 /** Lightweight complete current-file read model. Import status and validation
  * are not rewritten by this projection. Unresolved/ambiguous edges stay explicit.
  */
-export function buildWorkspaceFileCatalog(inputs: WorkspaceCatalogInput[], options: {requireDependencies?: boolean; nativeCatalogVersion?: '19.0' | '19.2'; literalUnits?: ReadonlySet<string>} = {}): WorkspaceFileCatalog {
+export function buildWorkspaceFileCatalog(inputs: WorkspaceCatalogInput[], options: {requireDependencies?: boolean; nativeCatalogVersion?: NativeCatalogVersion; literalUnits?: ReadonlySet<string>} = {}): WorkspaceFileCatalog {
   const inspected = inputs.map(input => ({ input, ...inspect(input, options.nativeCatalogVersion, options.literalUnits?.has(input.sourcePackageId)) }));
   const index = new Map<string, Set<number>>();
   const key = (type: WorkspaceFileType, value: string) => JSON.stringify([type, sourceUpper(value)]);
