@@ -22485,7 +22485,8 @@ test("original Testcenter compatibility corpus imports representative booklets",
     )?.viewSettings,
     {
       theme: "Primar",
-      codeInput: { type: "keypad-numbers", length: 4 }
+      codeInput: { type: "keypad-numbers", length: 4 },
+      monitorBookletVisibility: "hidden"
     }
   );
   const assignedRosterAssetDeletion = await requestJson<{
@@ -27053,7 +27054,8 @@ test("original Testcenter compatibility corpus executes the current 18.0 Test Co
     const reviewTextCode = await start("Test_Ctrl-2b", "Cy-Bklt_TC-2b");
     assert.deepEqual(reviewTextCode.signIn.body.participantRosterEntry.viewSettings, {
       theme: "Primar",
-      codeInput: { type: "text-field", length: 4 }
+      codeInput: { type: "text-field", length: 4 },
+      monitorBookletVisibility: "hidden"
     });
     assert.deepEqual(reviewTextCode.currentRunState.navigation.nextTestletGate, {
       testletKey: "Tslt1",
@@ -27065,7 +27067,8 @@ test("original Testcenter compatibility corpus executes the current 18.0 Test Co
     const reviewSymbolCode = await start("Test_Ctrl-2c", "Cy-Bklt_TC-2c");
     assert.deepEqual(reviewSymbolCode.signIn.body.participantRosterEntry.viewSettings, {
       theme: "Primar",
-      codeInput: { type: "keypad-symbols", length: 4 }
+      codeInput: { type: "keypad-symbols", length: 4 },
+      monitorBookletVisibility: "hidden"
     });
     assert.equal(
       reviewSymbolCode.currentRunState.navigation.nextTestletGate?.visibleCode,

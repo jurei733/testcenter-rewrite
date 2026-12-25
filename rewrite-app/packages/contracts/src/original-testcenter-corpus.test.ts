@@ -1071,7 +1071,8 @@ test("original Testcenter compatibility corpus pins the current root sample pack
       ?.viewSettings,
     {
       theme: "Primar",
-      codeInput: { type: "text-field", length: 3 }
+      codeInput: { type: "text-field", length: 3 },
+      monitorBookletVisibility: "hidden"
     }
   );
   assert.deepEqual(

@@ -423,16 +423,29 @@ const normalizeParticipantCodeInputType = (
     : null;
 };
 
-const readXmlParticipantViewSettings = (
+const readXmlMonitorBookletVisibility = (
+  attributes: string,
   content: string
+): ParticipantViewSettings["monitorBookletVisibility"] => {
+  const importedVisibility =
+    readXmlAttribute(parseXmlAttributes(attributes), "monitorBookletVisibility")?.trim() ??
+    normalizeRosterTextValue(readXmlChildText(content, "monitorBookletVisibility"));
+  return importedVisibility === "visible" || importedVisibility === "collapsed" || importedVisibility === "hidden"
+    ? importedVisibility
+    : undefined;
+};
+
+const readXmlParticipantViewSettings = (
+  content: string,
+  includeVisibility: boolean
 ): ParticipantViewSettings | undefined => {
   const match = content.match(
-    /<(?:[a-zA-Z_][\w.-]*:)?viewsettings\b[^>]*?(?:\/>|>([\s\S]*?)<\/(?:[a-zA-Z_][\w.-]*:)?viewsettings>)/i
+    /<(?:[a-zA-Z_][\w.-]*:)?viewsettings\b([^>]*?)(?:\/>|>([\s\S]*?)<\/(?:[a-zA-Z_][\w.-]*:)?viewsettings>)/i
   );
   if (!match) {
     return undefined;
   }
-  const viewSettingsContent = match[1] ?? "";
+  const viewSettingsContent = match[2] ?? "";
   const theme = normalizeRosterTextValue(
     readXmlChildText(viewSettingsContent, "theme")
   );
@@ -455,8 +468,12 @@ const readXmlParticipantViewSettings = (
     Number.isSafeInteger(parsedLength) && parsedLength >= 3
       ? parsedLength
       : undefined;
+  const monitorBookletVisibility = includeVisibility
+    ? readXmlMonitorBookletVisibility(match[1] ?? "", viewSettingsContent)
+    : undefined;
   return {
     ...(theme ? { theme } : {}),
+    ...(monitorBookletVisibility ? { monitorBookletVisibility } : {}),
     ...(codeInputType
       ? {
           codeInput: {
@@ -1759,7 +1776,7 @@ const parseParticipantRosterXmlText = (
         "accessKey"
       ) ?? readXmlChildText(content, "password", "pw", "passwort", "kennwort")
     );
-    const viewSettings = readXmlParticipantViewSettings(content);
+    const viewSettings = readXmlParticipantViewSettings(content, originalTesttakers);
     const originalAssetAssignmentLayers={group:findNearestXmlAssetAssignments(groupAssetAssignmentRanges,entryOffset),user:readXmlAssetAssignments(content)};
     const assetAssignments={...originalAssetAssignmentLayers.group,...originalAssetAssignmentLayers.user};
 
@@ -1899,7 +1916,7 @@ const parseParticipantRosterXmlText = (
         "accessKey"
       ) ?? readXmlChildText(content, "password", "pw", "passwort", "kennwort")
     );
-    const viewSettings = readXmlParticipantViewSettings(content);
+    const viewSettings = readXmlParticipantViewSettings(content, originalTesttakers);
     const originalAssetAssignmentLayers={group:findNearestXmlAssetAssignments(groupAssetAssignmentRanges,entryOffset),user:readXmlAssetAssignments(content)};
     const assetAssignments={...originalAssetAssignmentLayers.group,...originalAssetAssignmentLayers.user};
 
@@ -2319,24 +2336,10 @@ export const parseOriginalTestcenterOperationalLogins = (
         )
     ).filter((profileId): profileId is string => Boolean(profileId));
     const uniqueProfileIds = Array.from(new Set(profileIds));
-    const viewSettingsMatch = content.match(
-      /<(?:[a-zA-Z_][\w.-]*:)?viewsettings\b([^>]*?)(?:\/?>)/i
-    );
-    const importedVisibility = viewSettingsMatch
-      ? readXmlAttribute(
-          parseXmlAttributes(viewSettingsMatch[1] ?? ""),
-          "monitorBookletVisibility"
-        )?.trim() ??
-        normalizeRosterTextValue(
-          readXmlChildText(content, "monitorBookletVisibility")
-        )
-      : undefined;
-    const authoredVisibility: ParticipantViewSettings["monitorBookletVisibility"] =
-      importedVisibility === "visible" || importedVisibility === "collapsed" || importedVisibility === "hidden"
-        ? importedVisibility
-        : undefined;
+    const { monitorBookletVisibility: authoredVisibility, ...sharedSettings } =
+      readXmlParticipantViewSettings(content, true) ?? {};
     const viewSettings: ParticipantViewSettings = {
-      ...readXmlParticipantViewSettings(content),
+      ...sharedSettings,
       ...(originalTesttakers && authoredVisibility ? { monitorBookletVisibility: authoredVisibility } : {})
     };
     const originalAssetAssignmentLayers={group:findNearestXmlAssetAssignments(groupAssetAssignmentRanges,entryOffset),user:readXmlAssetAssignments(content)};
