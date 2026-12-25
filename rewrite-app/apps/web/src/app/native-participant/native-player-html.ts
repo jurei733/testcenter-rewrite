@@ -59,12 +59,28 @@ async function preparePlayerDocument(html: string, boundRestoredPage: boolean): 
     };
   }
   if (sha256 === simple400Sha256 || sha256 === simple520Sha256 || sha256 === simple605Sha256) {
+    const runtime = sha256 === simple605Sha256 && boundRestoredPage ? withSimpleCommitOnChange(html) : html;
     return {
-      html: boundRestoredPage ? withSimplePageBounds(html, simpleStartPage, 'playerConfig.startPage') : html,
+      html: boundRestoredPage ? withSimplePageBounds(runtime, simpleStartPage, 'playerConfig.startPage') : html,
       restoresAuthoredPageIds: true
     };
   }
   return ordinary;
+}
+
+function withSimpleCommitOnChange(html: string): string {
+  // Simple 6.0.5 debounces even the final change on blur. The iframe can
+  // disappear before the adaptive rule sees that answer. Flush the player's
+  // own delta after it marks the field changed. Its queued callback still
+  // handles subsequent edits and suppresses already reported values.
+  const binding = "PlayerUI.addEventListener('change', PlayerUI.itemElements, Answers.setStatusChanged);";
+  return html.replace(binding, [
+    binding,
+    "  PlayerUI.addEventListener('change', PlayerUI.itemElements, () => {",
+    '    const message = Message.send._createStateMsg();',
+    '    if (message.playerState || message.unitState || message.log) Message.send._send(message);',
+    '  });'
+  ].join('\n'));
 }
 
 function withSimpleAllState(html: string): string {

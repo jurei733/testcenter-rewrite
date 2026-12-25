@@ -245,6 +245,37 @@ test('only the exact native Simple releases fall back when a saved authored page
     assert.deepEqual(await prepareNativePlayerDocument(altered), {html: altered, restoresAuthoredPageIds: false});
   }
 });
+
+test('the published Simple 6.0.5 flushes a changed value before immediate adaptive navigation', async () => {
+  const {prepareNativePlayerDocument, prepareNativePlayerHtml} = load('native-player-html.ts');
+  const filename = resolve(app, 'test-fixtures/original-testcenter/players/verona-player-simple-6.0.5.html.br.base64');
+  const source = brotliDecompressSync(Buffer.from(readFileSync(filename, 'utf8'), 'base64')).toString('utf8');
+  const {html} = await prepareNativePlayerDocument(source);
+  const start = html.indexOf("PlayerUI.addEventListener('change', PlayerUI.itemElements, Answers.setStatusChanged);");
+  const end = html.indexOf("PlayerUI.addEventListener('programmaticallyChange'", start);
+  assert.ok(start >= 0 && end > start);
+  const callbacks = [], events = [], changed = {unitState: {dataParts: {all: 'a'}}};
+  let state = changed;
+  const binding = new Function('PlayerUI', 'Answers', 'Message', html.slice(start, end));
+  binding({
+    itemElements: 'fields',
+    addEventListener(type, selector, fn) {
+      assert.equal(type, 'change');
+      assert.equal(selector, 'fields');
+      callbacks.push(fn);
+    }
+  }, {setStatusChanged: () => events.push('changed')}, {
+    send: {_createStateMsg: () => state, _send: value => events.push(value)}
+  });
+  callbacks.forEach(callback => callback());
+  assert.deepEqual(events, ['changed', changed]);
+  state = {};
+  callbacks.forEach(callback => callback());
+  assert.deepEqual(events, ['changed', changed, 'changed']);
+  assert.equal(await prepareNativePlayerHtml(source), source);
+  assert.equal((await prepareNativePlayerDocument(source + ' ')).html, source + ' ');
+});
+
 test('destroying the actual owned injector retires only its Router adapter and preserves global navigation',async()=>{
  const core=await import(pathToFileURL(require.resolve('@angular/core')).href),{nativeOwnedRouter}=load('native-owned-router.ts');
  const {DefaultUrlSerializer}=await import(pathToFileURL(require.resolve('@angular/router')).href);const serializer=new DefaultUrlSerializer();

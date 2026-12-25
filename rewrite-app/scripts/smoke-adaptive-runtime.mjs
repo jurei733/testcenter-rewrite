@@ -300,6 +300,7 @@ try {
     nativeFixtureXml("Testtakers", "testcenter-testtaker-xml/18.0",
       '<Metadata/><Group id="adaptive-runtime" label="Adaptive Runtime">' +
       '<Login name="' + loginKey + '" mode="run-hot-restart"><Booklet>' + bookletKey + '</Booklet></Login>' +
+      '<Login name="adaptive-immediate" mode="run-hot-restart"><Booklet>' + bookletKey + '</Booklet></Login>' +
       expiryScenarios.map(({ mode }) => '<Login name="adaptive-' + mode + '" mode="' + mode +
         '"><Booklet>' + expiringBookletKey + '</Booklet></Login>').join("") + '</Group>')
   }, { token });
@@ -424,6 +425,23 @@ try {
   assert.equal(logs.status, 200);
   assert.ok((await logs.json()).items.length > 0);
   console.log("adaptive_native=auto-branch-code-incomplete-leave-lock:passed");
+
+  // Leave directly from the second input, without opening the unit menu
+  // or waiting for the keyboard debounce to choose the correct testlet.
+  const immediate = await browser.newContext();
+  try {
+    const learner = await immediate.newPage();
+    const id = await start(learner, "adaptive-immediate", bookletKey);
+    for (const field of ["var3", "var4"]) {
+      await player(learner).locator("#" + field).pressSequentially("3");
+    }
+    const entered = await enterProfessional(learner, id);
+    assert.equal(entered.testletKey, "stage1-professional");
+    await currentTitle(learner, "Ⓒ Professional Unit").waitFor();
+    console.log("adaptive_native=immediate-branch-after-last-input:passed");
+  } finally {
+    await immediate.close();
+  }
 
   for (const { mode, nextUnit, locked } of expiryScenarios) {
     const context = await browser.newContext();
