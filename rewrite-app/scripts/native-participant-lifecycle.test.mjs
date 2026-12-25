@@ -946,6 +946,52 @@ function nativeBuffers(){
  const finish=()=>{controller.ngOnDestroy();f.owner.abort();f.dialog.ngOnDestroy();f.snack.ngOnDestroy();};
  return{...f,controller,requests,calls,capturedTestStates,finish,enqueue(){controller.unitDataPartsBuffer$.next({unitAlias:'UNIT_A',dataParts:{answer:'raw Ω'},unitStateDataType:'native'});controller.unitStateBuffer$.next({testId:controller.testId,unitAlias:'UNIT_A',state:[{key:'PRESENTATION',content:'complete',timeStamp:11}]});controller.addToTestStateBuffer('FOCUS','HAS');}};
 }
+for(const status of ['RUNNING','PAUSED'])for(const outcome of ['saved','failed','retired']){
+ test(`19.2 stops accepting commands but retains the connection until the ${status} terminal save is ${outcome}`,async()=>{
+  const previous=globalThis.document,scope=new AbortController(),events=[];
+  globalThis.document={head:{querySelector:()=>({content:'19.2'})}};
+  let release;
+  const receipt=new Promise(done=>{release=done;});
+  const controller=Object.assign(Object.create(NativeController.prototype),{
+   testId:'1',state$:new rx.BehaviorSubject('INIT'),testMode:{saveResponses:true,receiveRemoteCommands:true},
+   canDeactivateUnit:()=>rx.of(true),
+   async closeAllBuffers(reason,stage){
+    events.push(stage);await receipt;
+    if(outcome!=='saved')throw Error('no receipt');
+   },
+   bs:{lockTest(){events.push('lock');return rx.of(true);}},
+   router:{navigate(){events.push('starter');return true;}}
+  });
+  const client={accessSignal:scope.signal,get isCurrent(){return !scope.signal.aborted;},
+   patch(){events.push('ack');return rx.of(null);}};
+  for(const [key,value]of [[NativeHttpClient,client],[Tcs,controller],[tokens.NATIVE_RUN_TEST_ID,'1'],
+   [tokens.NATIVE_PRODUCTION,true],[tokens.NATIVE_BACKEND_URL,'/'],[tokens.NATIVE_BROADCASTER_URL,'']])bindings.set(key,value);
+  const service=new CommandService(),packets=new rx.Subject();
+  service.observeEndpointAndChannel=()=>packets;
+  service.cutConnection=()=>events.push('disconnect');
+  try{
+   controller.state$.next(status);
+   const end=controller.terminateTest('BOOKLETLOCKEDbyTESTEE',true,true);
+   await settle();
+   packets.next([{id:'1',keyword:'pause',arguments:[],timestamp:1}]);
+   assert.deepEqual(events,['saved']);
+   assert.equal(controller.state$.value,status==='RUNNING'?'TERMINATED':'TERMINATED_PAUSED');
+   if(outcome==='retired'){scope.abort();assert.ok(events.includes('disconnect'));}
+   release();
+   if(outcome==='saved'){
+    assert.equal(await end,true);
+    assert.deepEqual(events,['saved','disconnect','lock','starter']);
+   }else{
+    await assert.rejects(end,/no receipt/);
+    assert.ok(events.includes('disconnect'));
+    assert.ok(!events.some(step=>['lock','starter','ack'].includes(step)));
+   }
+  }finally{
+   service.ngOnDestroy();
+   if(previous===undefined)delete globalThis.document;else globalThis.document=previous;
+  }
+ });
+}
 test('a failed pre-buffer capture leaves the actual controller cache and Subject unchanged',()=>{
  const f=nativeBuffers();try{const before=structuredClone(f.controller.testState),events=[];f.controller.testStateBuffer$.subscribe(event=>events.push(event));
   bindings.get(NativeHttpClient).captureTestState=()=>{throw Error('owned persistence failure');};

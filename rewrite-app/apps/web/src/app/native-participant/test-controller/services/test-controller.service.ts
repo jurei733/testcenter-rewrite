@@ -128,6 +128,8 @@ export class TestControllerService {
 
   testId = '';
   readonly state$ = new BehaviorSubject<TestControllerState>('INIT');
+  private terminalSave?: Subject<void>;
+  get terminalSave$() { return this.terminalSave?.asObservable(); }
   workspaceId = '';
   totalLoadingProgress = 0;
   readonly unitContentReady$ = new BehaviorSubject<boolean>(false);
@@ -786,9 +788,17 @@ export class TestControllerService {
     const navigationSuccessful = await lastValueFrom(this.canDeactivateUnit('/r/starter', force));
     if (!(navigationSuccessful || force)) return true;
 
-    this.state$.next((this.state$.getValue() === 'PAUSED') ? 'TERMINATED_PAUSED' : 'TERMINATED');
-    // todo race condition: between state$.next() and the subsequent closingBufferListener, the automatic test_state_buffer_time could already flush the testState. This is handled by complete() instead of next() but could be improved overall.
-    await this.closeAllBuffers(`terminateTest:${logEntryKey}`, 'saved');
+    // IQB 19.2 records LOST on the server when the socket closes. Let the
+    // last in-flight CONNECTION write finish before that newer event.
+    const saving = originalUiVersion() === '19.2' && this.testMode.saveResponses ? new Subject<void>() : undefined;
+    this.terminalSave = saving;
+    try {
+      this.state$.next((this.state$.getValue() === 'PAUSED') ? 'TERMINATED_PAUSED' : 'TERMINATED');
+      await this.closeAllBuffers(`terminateTest:${logEntryKey}`, 'saved');
+    } finally {
+      if (this.terminalSave === saving) this.terminalSave = undefined;
+      saving?.complete();
+    }
 
     if (lockTest) {
       await lastValueFrom(this.bs.lockTest(this.testId, Date.now(), logEntryKey));

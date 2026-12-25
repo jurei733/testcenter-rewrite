@@ -155,6 +155,10 @@ export class CommandService extends WebsocketBackendService<Command[]> implement
             return this.observeEndpointAndChannel();
           }
           this.unconfirmedAcks.clear();
+          // switchMap has already detached the command consumer. Release the
+          // socket on the save receipt, failure, replacement or retirement.
+          const saving = this.tcs.terminalSave$;
+          if (saving) return saving.pipe(ignoreElements(), finalize(() => this.cutConnection()));
           this.cutConnection();
           return of([]);
         }),
