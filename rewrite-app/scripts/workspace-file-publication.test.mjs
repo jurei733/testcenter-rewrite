@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
+import {createHash, randomUUID} from 'node:crypto';
 import {mkdtemp, rm, rename, mkdir} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -13,6 +13,23 @@ import {createSqliteFirstSliceStorage} from '@testcenter-rewrite-app/sqlite-stor
 import {createPostgresFirstSliceStorage} from '@testcenter-rewrite-app/postgres-store';
 
 const stamp='2026-10-22T12:00:00.000Z', clone=value=>structuredClone(value);
+test('publication snapshots preserve the full ordered JSON revision for physical files',()=>{
+ const documents=[null,'','ü'.repeat(16383),'Ω'.repeat(16384),'x'.repeat(32768),
+   ...['"','\\','\0','\n','\ud800','📄'].map(escape=>'a'.repeat(16384)+escape)];
+ const rows=documents.map((sourceDocument,i)=>({
+  sourcePackageId:'asset-'+i,fileName:'Ω"\\'+i,mediaType:'text/html',
+  sourceDocument,status:i===2?'rejected':'accepted'
+ })).sort((a,b)=>a.sourcePackageId.localeCompare(b.sourcePackageId));
+ const activityEvents=[
+  {eventType:'source_package_assembled',subjectId:'generated',details:{}},
+  {eventType:'source_package_created',subjectId:'asset-4',details:{intakeMode:'workspace_file',literalResourceNames:true}}
+ ];
+ const sourcePackages=[...rows].reverse().concat({...rows[0],sourcePackageId:'generated'});
+ const expected=rows.map(r=>r.sourcePackageId==='asset-4'?{...r,literalResourceNames:true}:r);
+ const digest=value=>'sha256:'+createHash('sha256').update(JSON.stringify(value)).digest('hex');
+ assert.equal(createWorkspaceFilePublicationRevision({sourcePackages:[],activityEvents:[]}),digest([]));
+ assert.equal(createWorkspaceFilePublicationRevision({sourcePackages,activityEvents}),digest(expected));
+});
 const kinds=process.env.FIRST_SLICE_STORE==='postgres'?['postgres']:['memory','file','sqlite'];
 for(const kind of kinds)test(kind+': workspace publication commits its captured revision and all artifacts atomically',async t=>{
  const folder=await mkdtemp(join(tmpdir(),'owned-workspace-publication-'));

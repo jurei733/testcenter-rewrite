@@ -2,7 +2,7 @@ import {commitOriginalStudyMonitorRegistrationAsync, recordOriginalStudyMonitorL
 import type {OriginalNativeUnit} from '@testcenter-rewrite-app/domain';
 import {originalAttachmentHistoryProjector} from '@testcenter-rewrite-app/application';
 import {readOriginalAttachmentMetadata, readOriginalAttachmentTestNumbers} from './original-attachment-files.js';
-import {readOriginalWorkspaceContentFiles, readOriginalStudyMonitorFiles, readPhysicalRosterRevision,refreshOriginalWorkspaceContentType,repairOriginalWorkspaceContentTypes,readOriginalSystemCheckDirectory} from './original-workspace-content-type.js';
+import {readOriginalWorkspaceContentFiles, readOriginalStudyMonitorFiles, readWorkspaceFileSnapshot, readPhysicalRosterRevision,refreshOriginalWorkspaceContentType,repairOriginalWorkspaceContentTypes,readOriginalSystemCheckDirectory} from './original-workspace-content-type.js';
 import {guardOriginalWorkspaceWrite} from './original-workspace-write.js';
 import {originalWorkspaceFileMutationLifetimeMs,type OriginalWorkspaceWriteAuthority} from '@testcenter-rewrite-app/application';
 import {transactOriginalSystemCheck} from './original-system-check.js';
@@ -2345,12 +2345,12 @@ const createRepositoryFromPool = (pool: Pool): FirstSliceRepository => {
   return {
     ...createOriginalCommandRepository(pool),
     ...createOriginalMonitorRepository(pool, {source: mapSourcePackage, event: mapWorkspaceActivityEvent}),
-    async readPhysicalTesttakerCatalog(tenantId, workspaceId) {
+    async readWorkspaceFileSnapshot(tenantId, workspaceId, documents) {
       const client = await pool.connect();
       try {
         await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
-        const files = await readOriginalStudyMonitorFiles(client,
-          {source: mapSourcePackage, event: mapWorkspaceActivityEvent}, tenantId, workspaceId);
+        const files = await readWorkspaceFileSnapshot(client,
+          {source: mapSourcePackage, event: mapWorkspaceActivityEvent}, tenantId, workspaceId, documents);
         await client.query('COMMIT');
         return files;
       } catch (error) {

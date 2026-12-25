@@ -10,6 +10,7 @@ import {FirstSliceError} from './first-slice-error.js';
 import {originalResourceMediaType} from './original-resource-media-type.js';
 import {originalResourcePackagePrefix} from './original-resource-package.js';
 import {createWorkspaceFilePublicationRevision} from './workspace-file-publication.js';
+import {readWorkspaceFileSnapshot} from './workspace-file-snapshot.js';
 import {DOMParser,type Element} from '@xmldom/xmldom';
 import {normalizeWorkspacePlayerResourceId} from './workspace-file-catalog.js';
 type Scope={tenantId:string;workspaceId:string};
@@ -48,7 +49,7 @@ export function createOriginalTestFiles(deps:{repository:FirstSliceRepository;pr
  originalUiVersion?:'19.0'|'19.2';readPackage:(source:SourcePackage,path:string)=>Uint8Array|null}){
  const cache=new Map<string,{revision:string;catalog:WorkspaceFileCatalog;units:ReturnType<typeof applyWorkspaceDefinitions>;bytes:number}>();let retainedBytes=0;
  const current=async(scope:Scope)=>{
-  const[sources,events]=await Promise.all([deps.repository.listSourcePackagesByWorkspace(scope.tenantId,scope.workspaceId),deps.repository.listWorkspaceActivityEventsByWorkspace(scope.tenantId,scope.workspaceId)]);
+  const {sourcePackages: sources, activityEvents: events} = await readWorkspaceFileSnapshot(deps.repository, scope, 'runtime');
   const physical=selectCurrentWorkspaceFiles(sources,events).filter(source=>source.status!=='rejected');
   const revision=createWorkspaceFilePublicationRevision({sourcePackages:sources,activityEvents:events}),key=JSON.stringify([scope.tenantId,scope.workspaceId]),known=cache.get(key);
   if(known?.revision===revision)return{physical,catalog:known.catalog,units:known.units};

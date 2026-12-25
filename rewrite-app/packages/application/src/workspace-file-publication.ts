@@ -1,4 +1,5 @@
 import {workspaceDefinitionChoices,type WorkspaceDefinitionChoice} from './workspace-definition-choice.js';
+import {appendWorkspaceSourceRows} from './workspace-file-revision.js';
 import {createHash} from 'node:crypto';
 import type {ContentRelease,ImportJob,SourcePackage,WorkspaceActivityEvent} from '@testcenter-rewrite-app/domain';
 import {literalResourceUnits,selectCurrentWorkspaceFiles} from './workspace-file-catalog.js';
@@ -17,7 +18,9 @@ export function createWorkspaceFilePublicationRevision(input:{sourcePackages:Sou
       ...(choices.has(source.sourcePackageId)?{definitionRevision:choices.get(source.sourcePackageId)?.definitionRevision??null}:{}),
       ...(literalUnits.has(source.sourcePackageId)?{literalResourceNames:true}:{})}))
     .sort((a,b)=>a.sourcePackageId.localeCompare(b.sourcePackageId));
-  return 'sha256:'+createHash('sha256').update(JSON.stringify(rows)).digest('hex');
+  const hash = createHash('sha256');
+  appendWorkspaceSourceRows(hash, rows);
+  return 'sha256:' + hash.digest('hex');
 }
 export type WorkspaceFilePublicationInput={
   sourcePackage:SourcePackage;

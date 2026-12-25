@@ -2,7 +2,7 @@ import {commitOriginalStudyMonitorRegistration, recordOriginalStudyMonitorLegacy
 import type {OriginalNativeUnit} from '@testcenter-rewrite-app/domain';
 import {originalAttachmentHistoryProjector} from '@testcenter-rewrite-app/application';
 import {readOriginalAttachmentMetadata, readOriginalAttachmentTestNumbers} from './original-attachment-files.js';
-import {readOriginalWorkspaceContentFiles, readOriginalStudyMonitorFiles, readPhysicalRosterRevision,refreshOriginalWorkspaceContentType,repairOriginalWorkspaceContentTypes,readOriginalSystemCheckDirectory} from './original-workspace-content-type.js';
+import {readOriginalWorkspaceContentFiles, readOriginalStudyMonitorFiles, readWorkspaceFileSnapshot, readPhysicalRosterRevision,refreshOriginalWorkspaceContentType,repairOriginalWorkspaceContentTypes,readOriginalSystemCheckDirectory} from './original-workspace-content-type.js';
 import {guardOriginalWorkspaceWrite} from './original-workspace-write.js';
 import {originalWorkspaceFileMutationLifetimeMs} from '@testcenter-rewrite-app/application';
 import {transactOriginalSystemCheck} from './original-system-check.js';
@@ -2414,11 +2414,11 @@ export const createSqliteFirstSliceStorage = (
   const repository: FirstSliceRepository = {
     ...createOriginalCommandRepository(database),
     ...createOriginalMonitorRepository(database, {source: mapSourcePackage, event: mapWorkspaceActivityEvent}),
-    async readPhysicalTesttakerCatalog(tenantId, workspaceId) {
+    async readWorkspaceFileSnapshot(tenantId, workspaceId, documents) {
       database.exec('BEGIN');
       try {
-        const files = readOriginalStudyMonitorFiles(database,
-          {source: mapSourcePackage, event: mapWorkspaceActivityEvent}, tenantId, workspaceId);
+        const files = readWorkspaceFileSnapshot(database,
+          {source: mapSourcePackage, event: mapWorkspaceActivityEvent}, tenantId, workspaceId, documents);
         database.exec('COMMIT');
         return files;
       } catch (error) {

@@ -105,7 +105,7 @@ test("SQLite reads live Testtakers bytes and lineage without unrelated or retire
     const name = "Testtakers/roster.xml";
     const created = (id: string, fileName: string) => repository.saveWorkspaceActivityEvent(
       event("create-" + id, id, "source_package_created", {fileName, intakeMode: "workspace_file"}));
-    const read = () => repository.readPhysicalTesttakerCatalog!(scope.tenantId, scope.workspaceId);
+    const read = () => repository.readWorkspaceFileSnapshot!(scope.tenantId, scope.workspaceId, "testtakers");
     const contents = async () => Object.fromEntries((await read()).sourcePackages
       .map(row => [row.sourcePackageId, row.sourceDocument]));
     await repository.saveSourcePackage(source("asset", "Resource/player.html", "large-player".repeat(8192)));
@@ -126,6 +126,44 @@ test("SQLite reads live Testtakers bytes and lineage without unrelated or retire
     assert.equal((await repository.getSourcePackageById("asset"))?.sourceDocument?.length, 12 * 8192);
   } finally {
     await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("SQLite loads current runtime bytes from one snapshot and keeps retired and generated files as lineage only", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "sqlite-runtime-files-"));
+  const scope = { tenantId: "tenant", workspaceId: "workspace" };
+  const now = "2026-09-07T00:00:00.000Z";
+  try {
+    const repository = createSqliteFirstSliceRepository(join(directory, "runtime.sqlite"));
+    const put = (id: string, text: string, status: SourcePackage["status"] = "accepted", workspaceId = scope.workspaceId) =>
+      repository.saveSourcePackage({...scope, workspaceId, sourcePackageId:id, uploadedAt:now, status,
+        fileName:"Resource/" + id + ".html", mediaType:"text/html", contentStructure:null, sourceDocument:text});
+    const event = (id: string, subjectId: string, eventType: WorkspaceActivityEvent["eventType"],
+      details: WorkspaceActivityEvent["details"] = {}) => repository.saveWorkspaceActivityEvent({
+      ...scope, activityEventId:id, eventType, actorId:null, subjectType:"source_package",
+      subjectId, summary:id, occurredAt:now, details
+    });
+    const read = async () => {
+      const { sourcePackages } = await repository.readWorkspaceFileSnapshot!(scope.tenantId, scope.workspaceId, "runtime");
+      return Object.fromEntries(sourcePackages.map(s => [s.sourcePackageId, s.sourceDocument]));
+    };
+    await put("foreign", "unrelated", "accepted", "other");
+    await put("archive", "large".repeat(8192));
+    await event("generated", "archive", "source_package_assembled");
+    await put("before", "original");
+    await put("after", "attempt", "rejected");
+    await event("change", "before", "source_package_replaced",
+      {replacementMode:"workspace_file", replacementSourcePackageId:"after"});
+    assert.deepEqual(await read(), {archive:null, before:"original", after:"attempt"});
+    await put("after", "changed");
+    assert.deepEqual(await read(), {archive:null, before:null, after:"changed"});
+    await put("after", "updated");
+    assert.deepEqual(await read(), {archive:null, before:null, after:"updated"});
+    await event("removed", "after", "workspace_file_removed");
+    assert.deepEqual(await read(), {archive:null, before:null, after:null});
+    assert.equal((await repository.getSourcePackageById("archive"))?.sourceDocument?.length, 5*8192);
+  } finally {
+    await rm(directory, { recursive:true, force:true });
   }
 });
 

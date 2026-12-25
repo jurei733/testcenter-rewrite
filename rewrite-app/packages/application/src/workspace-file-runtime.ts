@@ -7,6 +7,7 @@ import {literalResourceUnits,buildWorkspaceFileCatalog, selectCurrentWorkspaceFi
 import {createWorkspaceFilePublicationRevision,type WorkspaceFilePublicationInput} from './workspace-file-publication.js';
 import {FirstSliceError} from './first-slice-error.js';
 import {createContentReleaseActivationRevision} from './content-release-activation.js';
+import {readWorkspaceFileSnapshot} from './workspace-file-snapshot.js';
 
 type Scope = Pick<Workspace, 'tenantId' | 'workspaceId'>;
 export type {WorkspaceFileAvailability} from '@testcenter-rewrite-app/domain';
@@ -41,12 +42,9 @@ export function createWorkspaceFileRuntime(deps: {
   });
   const read = async (scope: Scope, requireArchive = false,
     proposedFiles?: {sources: SourcePackage[]; activityEvents: WorkspaceActivityEvent[]; definition?: WorkspaceDefinitionChoice}): Promise<Current> => {
-    const [sources, activityEvents] = proposedFiles
-      ? [proposedFiles.sources, proposedFiles.activityEvents]
-      : await Promise.all([
-      repository.listSourcePackagesByWorkspace(scope.tenantId, scope.workspaceId),
-      repository.listWorkspaceActivityEventsByWorkspace(scope.tenantId, scope.workspaceId)
-    ]);
+    const {sourcePackages: sources, activityEvents} = proposedFiles
+      ? {sourcePackages: proposedFiles.sources, activityEvents: proposedFiles.activityEvents}
+      : await readWorkspaceFileSnapshot(repository, scope, 'runtime');
     const revision = createWorkspaceFilePublicationRevision({sourcePackages: sources, activityEvents},proposedFiles?.definition);
     const key = JSON.stringify([scope.tenantId, scope.workspaceId]);
     const cached = proposedFiles ? undefined : cache.get(key);

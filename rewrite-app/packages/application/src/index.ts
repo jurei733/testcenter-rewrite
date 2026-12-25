@@ -147,6 +147,9 @@ export type {OriginalSessionPort, OriginalAccessSet} from './original-session.js
 import {createOriginalPersonNameSuffix,OriginalPersonIdentityConflictError} from './original-person-identity.js';
 export {prepareOriginalParticipantSession,createOriginalPersonNameSuffix,resolveOriginalPerson,assertOriginalPersonUnique,projectOriginalPersonSessions,projectOriginalPersonRuns,projectOriginalLoginMode,withOriginalTestRunMode,OriginalPersonIdentityConflictError} from './original-person-identity.js';
 import {createWorkspaceFileRuntime, type WorkspaceFileAvailability} from "./workspace-file-runtime.js";
+import {appendWorkspaceSourceRows} from "./workspace-file-revision.js";
+import {readWorkspaceFileSnapshot} from "./workspace-file-snapshot.js";
+export {workspaceSnapshotDocumentIds} from "./workspace-file-snapshot.js";
 export { originalParticipantGroupKeysEqual, prepareOriginalParticipantGroup } from "./original-participant-group.js";
 export {prepareOriginalLoginBinding, type OriginalLoginBindingInput} from './original-login-binding.js';
 export {prepareOriginalSessionToken, selectOriginalSessionToken, originalSessionTokenKey, hashOriginalSessionToken,
@@ -1734,9 +1737,9 @@ export type FirstSliceRepository = import('./original-system-check.js').Original
     activityEventIds: string[];
   }): Promise<string[]>;
   getSourcePackageById(sourcePackageId: string): Promise<SourcePackage | null>;
-  /** One snapshot of the file lineage and current physical Testtakers bytes.
-   * Never use this projection to read other documents, publish or update files. */
-  readPhysicalTesttakerCatalog?(tenantId: string, workspaceId: string): Promise<{
+  /** One snapshot of file lineage plus only the documents required by the
+   * indicated projection. Not a source of historical archives or write data. */
+  readWorkspaceFileSnapshot?(tenantId: string, workspaceId: string, documents: 'runtime' | 'testtakers'): Promise<{
     sourcePackages: SourcePackage[]; activityEvents: WorkspaceActivityEvent[];
   }>;
   listSourcePackagesByWorkspace(
@@ -17667,24 +17670,9 @@ export const createWorkspaceSourcePackageReferenceRevision = (input: {
         : []
     }));
 
-  // Keep the exact JSON revision used by every store. A workspace can include
-  // many assembled ZIPs as data URLs. Rebuilding one huge escaped string on
-  // every reservation also copies all previously imported archive members.
-  const hash = createHash("sha256").update('{"sourcePackages":[');
-  for (const [index, reference] of sourcePackages.entries()) {
-    if (index) hash.update(',');
-    const {sourcePackageId, fileName, mediaType, sourceDocument, ...state} = reference;
-    if (typeof sourceDocument === 'string' && sourceDocument.length >= 16_384 &&
-        !/["\\\u0000-\u001f\ud800-\udfff]/.test(sourceDocument)) {
-      // Only stream strings for which JSON.stringify would emit no escapes.
-      hash.update(JSON.stringify({sourcePackageId, fileName, mediaType}).slice(0, -1))
-        .update(',"sourceDocument":"').update(sourceDocument).update('",')
-        .update(JSON.stringify(state).slice(1));
-    } else {
-      hash.update(JSON.stringify(reference));
-    }
-  }
-  hash.update('],"activityEvents":').update(JSON.stringify(activityEvents)).update('}');
+  const hash = createHash("sha256").update('{"sourcePackages":');
+  appendWorkspaceSourceRows(hash, sourcePackages);
+  hash.update(',"activityEvents":').update(JSON.stringify(activityEvents)).update('}');
   return 'sha256:' + hash.digest('hex');
 };
 
@@ -26446,16 +26434,8 @@ export const createFirstSliceServices = (
       executionMode: result.testRun.executionMode, bookletAssignmentKey: result.testRun.bookletAssignmentKey } };
   };
 
-  const readRosterCatalog = async (workspace: Pick<Workspace, 'tenantId' | 'workspaceId'>) => {
-    if (repository.readPhysicalTesttakerCatalog) {
-      return repository.readPhysicalTesttakerCatalog(workspace.tenantId, workspace.workspaceId);
-    }
-    const [sourcePackages, activityEvents] = await Promise.all([
-      repository.listSourcePackagesByWorkspace(workspace.tenantId, workspace.workspaceId),
-      repository.listWorkspaceActivityEventsByWorkspace(workspace.tenantId, workspace.workspaceId)
-    ]);
-    return {sourcePackages, activityEvents};
-  };
+  const readRosterCatalog = (workspace: Pick<Workspace, 'tenantId' | 'workspaceId'>) =>
+    readWorkspaceFileSnapshot(repository, workspace, 'testtakers');
   const readPhysicalRoster = async (workspace: Workspace) => {
     const {sources, revision} = readOriginalPhysicalTesttakers(await readRosterCatalog(workspace));
     const documents = sources.flatMap(source => {
@@ -34708,8 +34688,7 @@ export const createFirstSliceServices = (
       },
       assignments: (entry, code) => selectOriginalParticipantAssignments(getOriginalParticipantBookletAssignments(entry), code),
       async bookletLabels(scope) {
-        const [sources, events] = await Promise.all([repository.listSourcePackagesByWorkspace(scope.tenantId, scope.workspaceId),
-          repository.listWorkspaceActivityEventsByWorkspace(scope.tenantId, scope.workspaceId)]);
+        const {sourcePackages: sources, activityEvents: events} = await readWorkspaceFileSnapshot(repository, scope, 'runtime');
         const catalog = buildWorkspaceFileCatalog(selectCurrentWorkspaceFiles(sources, events)
           .filter(source => source.status !== 'rejected').map(projectWorkspaceFile));
         return new Map(catalog.items.filter(file => file.fileType === 'Booklet').map(file => [file.metadata.identifier, file.metadata.label]));
