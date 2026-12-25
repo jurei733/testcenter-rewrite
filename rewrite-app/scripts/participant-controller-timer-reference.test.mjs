@@ -154,7 +154,7 @@ function extractNativeMethods(file, className, names) {
 }
 
 const nativeTimerSource = `
-export const load = ({firstValueFrom, concat, defer, EMPTY, timer, createTicker, performance, AppError, sessionStorage,
+export const load = ({firstValueFrom, concat, defer, EMPTY, timer, createTicker, performance, AppError, sessionStorage, originalUiVersion,
   MaxTimerEvent, concatMap, expand, filter, ignoreElements, take, takeUntil, tap, UnitNavigationTarget, prepareNativePlayerDocument,
   from, of, map, last, lastValueFrom, takeWhile, PRIMARY_OUTLET, BehaviorSubject,
   originalGotoKeepInheritedTimer, parseVeronaIncomingNotification, resolveVeronaNavigationRequest, TestletLockTypes, isTestlet}) => {
@@ -165,7 +165,7 @@ export const load = ({firstValueFrom, concat, defer, EMPTY, timer, createTicker,
   ${extractNativeMethods('services/test-controller.service.ts', 'TestControllerService',
     ['startTimer', 'consumePausedTimerDisplay', 'restoreResumedTimerDisplay', 'readPausedTimerDisplays', 'writePausedTimerDisplays', 'takePausedTimerDisplay',
       'confirmTimerExpiry', 'finishTimer', 'cancelTimer', 'interruptTimer', 'prepareTimedBlockExit', 'resume', 'pause', 'executeGotoCommand', 'setUnitNavigationRequest',
-      'canDeactivateUnit', 'checkAndSolveCompleteness', 'checkAndSolveTimer', 'checkAndSolveLeaveLocks', 'resolveLeaveCheckResult',
+      'canDeactivateUnit', 'checkAndSolveCompleteness', 'checkAndSolveTimer', 'checkAndSolveLeaveLocks', 'resolveLeaveCheckResult', 'endTestTitle',
       'clearCodeLock', 'writeUnitLeaveLocks', 'writeTestletLeaveLocks',
       'getNavigationState', 'unitIsInaccessible', 'restoreTime', 'updateSingleLock', 'updateAllLocks',
       'willAlsoEndTest', 'shouldShowConfirmationUI', 'terminateConfirmedLeave', 'terminateTest',
@@ -203,7 +203,7 @@ async function nativeExpiryFixture(replies, {remainingMilliseconds=1000, savedDi
  const savedTimers = new Map(savedDisplay ? [[pausedTimerKey, JSON.stringify(savedDisplay)]] : []);
  if(savedResumed)savedTimers.set(resumedTimerKey,JSON.stringify(savedResumed));
  const {NativeTestController, NativeTimerBackend, NativeUnitHost, NativeTimerRoot, TimerData} = nativeTimerModule.load({
-  firstValueFrom, concat, defer, EMPTY, timer: delay => timer(delay, scheduler),
+  firstValueFrom, concat, defer, EMPTY, originalUiVersion: () => '19.0', timer: delay => timer(delay, scheduler),
   createTicker: () => interval(100, scheduler), performance: {now: () => scheduler.now()}, AppError: Error,
   MaxTimerEvent: {STARTED: 'STARTED', STEP: 'STEP', ENDED: 'ENDED', INTERRUPTED: 'INTERRUPTED', CANCELLED: 'CANCELLED'},
   concatMap, expand, filter, ignoreElements, take, takeUntil, tap,

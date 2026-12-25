@@ -1344,12 +1344,13 @@ export class TestControllerService {
         return result.infoDialog ?
           this.messageService.showInfoDialog(result.infoDialog).pipe(map(() => false)) :
           of(false);
-      case 'confirm':
+      case 'confirm': {
+        const authored = originalUiVersion() === '19.2';
         return this.messageService.showConfirmDialog({
-          title: alsoEndsTest ? 'Sicher, dass du den Test beenden möchtest?' : result.title,
+          title: alsoEndsTest ? this.endTestTitle() : result.title,
           content: result.content,
-          confirmText: 'Hier bleiben',
-          cancelText: 'Trotzdem weiter'
+          confirmText: authored ? this.cts.getCustomText('booklet_stayButtonLabel') : 'Hier bleiben',
+          cancelText: authored ? this.cts.getCustomText('booklet_warningLeaveCancelButtonLabel') : 'Trotzdem weiter'
         }).pipe(
           concatMap(async cdresult => {
             if (cdresult !== false) {
@@ -1372,9 +1373,15 @@ export class TestControllerService {
             return true;
           })
         );
+      }
       default:
         return of(true);
     }
+  }
+
+  private endTestTitle(): string {
+    return originalUiVersion() === '19.2' ? this.cts.getCustomText('booklet_warningEndTestTitle') :
+      'Sicher, dass du den Test beenden möchtest?';
   }
 
   canDeactivateUnit(nextStateUrl: string, ignoreRouterState?: boolean): Observable<boolean> {
@@ -1495,7 +1502,7 @@ export class TestControllerService {
           this.booklet.config.lock_test_on_termination === 'OFF';
         const isLeaveConfirmed = silentExit || await firstValueFrom(
           this.messageService.showConfirmDialog({
-            title: 'Sicher, dass du den Test beenden möchtest?',
+            title: this.endTestTitle(),
             content: ''
           })
         );

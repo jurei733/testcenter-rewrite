@@ -815,6 +815,32 @@ test('only an unforced IQB 19.2 player end enters the regular guarded return to 
   }
  }finally{if(oldDocument===undefined)delete globalThis.document;else globalThis.document=oldDocument;}
 });
+test('IQB 19.2 uses authored end and leave labels for both exit dialogs without changing the decision',async()=>{
+ const previous=globalThis.document;
+ try{
+  for(const version of ['19.0','19.2']){
+   globalThis.document={head:{querySelector:()=>({content:version})}};
+   const labels={booklet_warningEndTestTitle:'Befragung beenden?',booklet_stayButtonLabel:'Weiterarbeiten',
+    booklet_warningLeaveCancelButtonLabel:'Abschnitt verlassen'};
+   const dialogs=[];
+   const controller=Object.assign(Object.create(NativeController.prototype),{
+    state$:new rx.BehaviorSubject('RUNNING'),testMode:{saveResponses:true},booklet:{config:{}},
+    cts:{getCustomText:key=>labels[key]},
+    messageService:{showConfirmDialog(dialog){dialogs.push(dialog);return rx.of(!!dialog.confirmText);}}
+   });
+   assert.equal(await controller.confirmEndTestIfNeeded(),false);
+   const leave={kind:'confirm',title:'Abschnitt wechseln?',content:'Dieser Abschnitt wird gesperrt.'};
+   for(const endsTest of [true,false]){
+    assert.equal(await rx.firstValueFrom(controller.resolveLeaveCheckResult(leave,endsTest)),false);
+   }
+   const authored=version==='19.2';
+   const title=authored?labels.booklet_warningEndTestTitle:'Sicher, dass du den Test beenden möchtest?';
+   const buttons={confirmText:authored?'Weiterarbeiten':'Hier bleiben',cancelText:authored?'Abschnitt verlassen':'Trotzdem weiter'};
+   assert.deepEqual(dialogs,[{title,content:''},{title,content:leave.content,...buttons},
+    {title:leave.title,content:leave.content,...buttons}]);
+  }
+ }finally{if(previous===undefined)delete globalThis.document;else globalThis.document=previous;}
+});
 test('only re-enterable silent IQB 19.2 tests skip the final exit prompt and still flush first',async()=>{
  const oldDocument=globalThis.document;
  try{
@@ -834,7 +860,7 @@ test('only re-enterable silent IQB 19.2 tests skip the final exit prompt and sti
     messageService:{showConfirmDialog(){calls.push('ask');return rx.of(false);}},
     async closeAllBuffers(){calls.push('flush');},
     async terminateTest(reason,force,locked){calls.push([reason,force,locked]);},
-    cts:{restoreDefault(){calls.push('restore');}}
+    cts:{getCustomText:key=>key,restoreDefault(){calls.push('restore');}}
    });
    assert.equal(await controller.confirmEndTestIfNeeded(),!ask,JSON.stringify([profile,silent,lock,force]));
    assert.deepEqual(calls,ask?['ask']:['flush',['BOOKLETLOCKEDbyTESTEE',true,false],'restore']);
