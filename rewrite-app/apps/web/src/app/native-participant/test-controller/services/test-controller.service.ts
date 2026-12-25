@@ -164,6 +164,7 @@ export class TestControllerService {
   timers$ = new Subject<TimerData>();
   timers: KeyValuePairNumber = {}; // TODO remove the redundancy with timers$
   currentTimerId = '';
+  private pendingTimerEntry?: { unit: Unit; ready: Promise<boolean>; ownsEntry: () => boolean };
   private timerUnitAlias?: string;
   private visibleTimer?: { startedAt: string; expiresAt: string | null; exitPhase?: string; data: TimerData };
   private timerRefreshId = 0;
@@ -582,7 +583,16 @@ export class TestControllerService {
     this.updateSingleLock(testlet, 'time', false);
   }
 
-  async startTimer(testlet: Testlet, unit: Unit, changedUnit: boolean, ownsEntry: () => boolean, gotoCommandId?: string): Promise<boolean> {
+  startTimer(testlet: Testlet, unit: Unit, changedUnit: boolean, ownsEntry: () => boolean, gotoCommandId?: string): Promise<boolean> {
+    const ready = this.enterTimer(testlet, unit, changedUnit, ownsEntry, gotoCommandId);
+    const entry = { unit, ready, ownsEntry };
+    this.pendingTimerEntry = entry;
+    return ready.finally(() => {
+      if (this.pendingTimerEntry === entry) this.pendingTimerEntry = undefined;
+    });
+  }
+
+  private async enterTimer(testlet: Testlet, unit: Unit, changedUnit: boolean, ownsEntry: () => boolean, gotoCommandId?: string): Promise<boolean> {
     const current=()=>this.nativeCurrent&&this.currentUnit===unit&&ownsEntry();
     const active = this.visibleTimer;
     const saved = active?.data.id === testlet.id
@@ -1423,6 +1433,18 @@ export class TestControllerService {
     if (forceNavigation) {
       this.interruptTimer();
       return of(true);
+    }
+
+    // The title and logo can already be visible while the server is starting
+    // the timer. A missing currentTimerId during that request is not permission
+    // to skip the block's exit rules. Forced operator actions stay immediate.
+    const pending = this.pendingTimerEntry;
+    if (pending?.unit === currentUnit) {
+      return from(pending.ready.catch(() => false)).pipe(
+        concatMap(entered => entered && this.nativeCurrent && this.currentUnit === currentUnit && pending.ownsEntry()
+          ? this.canDeactivateUnit(nextStateUrl, false)
+          : of(false))
+      );
     }
 
     const alsoEndsTest = this.willAlsoEndTest(nextStateUrl);

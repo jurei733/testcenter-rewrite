@@ -163,7 +163,7 @@ export const load = ({firstValueFrom, concat, defer, EMPTY, timer, createTicker,
  }
  class NativeTestController {
   ${extractNativeMethods('services/test-controller.service.ts', 'TestControllerService',
-    ['startTimer', 'consumePausedTimerDisplay', 'restoreResumedTimerDisplay', 'readPausedTimerDisplays', 'writePausedTimerDisplays', 'takePausedTimerDisplay',
+    ['startTimer', 'enterTimer', 'consumePausedTimerDisplay', 'restoreResumedTimerDisplay', 'readPausedTimerDisplays', 'writePausedTimerDisplays', 'takePausedTimerDisplay',
       'confirmTimerExpiry', 'finishTimer', 'cancelTimer', 'interruptTimer', 'prepareTimedBlockExit', 'resume', 'pause', 'executeGotoCommand', 'setUnitNavigationRequest',
       'canDeactivateUnit', 'checkAndSolveCompleteness', 'checkAndSolveTimer', 'checkAndSolveLeaveLocks', 'resolveLeaveCheckResult', 'endTestTitle',
       'clearCodeLock', 'writeUnitLeaveLocks', 'writeTestletLeaveLocks',
@@ -1046,6 +1046,62 @@ async function nativeLeaveFixture({leave = 'confirm', enforceTime = true, lock, 
 const timerExitRequest = (action, phase = 'phase-a') => ({
  path:'/test/42/timer', body:{unitAlias:'owned-unit', action, expectedExitPhase:phase}
 });
+
+for (const endsTest of [false,true]) {
+ test(`an immediate ${endsTest ? 'exit' : 'unit change'} waits for the server timer before asking to leave`,async()=>{
+  const f=await nativeLeaveFixture(),enter=new Subject();
+  f.controller.finishTimer();
+  f.controller.bs.timer=()=>enter;
+  const loading=f.controller.startTimer(f.unit.parent,f.unit,false,()=>true);
+  let decided=false;
+  const leaving=f.navigate(endsTest).then(value=>{decided=true;return value;});
+  await settle();
+  assert.equal(decided,false);
+  assert.deepEqual(f.dialogs,[]);
+  enter.next(f.clock);assert.equal(await loading,true);await settle();
+  assert.equal(f.dialogs.length,1);
+  assert.equal(f.dialogs[0].content,'booklet_warningLeaveTimerBlockTextPrompt');
+  f.dialog.next(true);
+  assert.equal(await leaving,false);
+  assert.equal(f.controller.currentTimerId,'timed');
+  assert.deepEqual(f.writes,[]);
+ });
+}
+test('a forced operator exit does not wait on timer entry',async()=>{
+ const f=await nativeLeaveFixture(),enter=new Subject();
+ f.controller.finishTimer();
+ f.controller.bs.timer=()=>enter;
+ let owned=true;
+ const loading=f.controller.startTimer(f.unit.parent,f.unit,false,()=>owned);
+ assert.equal(await firstValueFrom(f.controller.canDeactivateUnit('/native-start',true)),true);
+ assert.deepEqual(f.dialogs,[]);
+ owned=false;
+ enter.next(f.clock);
+ assert.equal(await loading,false);
+ assert.equal(f.controller.currentTimerId,'');
+});
+
+for(const reason of ['retired','replaced','failed']){
+ test(`a ${reason} timer entry cannot approve a pending exit`,async()=>{
+  const f=await nativeLeaveFixture(),enter=new Subject();
+  f.controller.finishTimer();
+  f.controller.bs.timer=()=>enter;
+  const loading=f.controller.startTimer(f.unit.parent,f.unit,false,()=>true);
+  const leaving=f.navigate(true);
+  if(reason==='failed'){
+   enter.error(Error('no timer'));
+   await assert.rejects(loading,/no timer/);
+  }else{
+   if(reason==='retired')f.controller.nativeCurrent=false;
+   else f.controller.currentUnit=f.controller.units[3];
+   enter.next(f.clock);
+   assert.equal(await loading,false);
+  }
+  assert.equal(await leaving,false);
+  assert.deepEqual(f.dialogs,[]);
+  assert.deepEqual(f.writes,[]);
+ });
+}
 
 for (const endsTest of [false,true]) {
  const target = endsTest ? 'test end' : 'internal navigation';
