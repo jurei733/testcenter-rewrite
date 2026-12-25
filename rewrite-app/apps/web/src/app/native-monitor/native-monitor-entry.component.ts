@@ -156,7 +156,7 @@ export class NativeMonitorEntryComponent implements OnDestroy {
  }
  logout(){
   const scope=this.session.accessSignal;if(this.view.signal.aborted||scope.aborted||this.retireLogout||this.signingOut())return;
-  const ref=this.dialog.open(OriginalParticipantLogoutDialogComponent,{panelClass:'original-participant-logout-dialog',data:{safeMode:false},autoFocus:'dialog'});
+  const ref=this.dialog.open(OriginalParticipantLogoutDialogComponent,{panelClass:'original-participant-logout-dialog',data:{customTexts:this.session.access()?.customTexts,safeMode:false},autoFocus:'dialog'});
   const subscription=new Subscription();
   const retire=()=>{subscription.unsubscribe();ref.close();if(this.retireLogout===retire)this.retireLogout=undefined;};
   this.retireLogout=retire;

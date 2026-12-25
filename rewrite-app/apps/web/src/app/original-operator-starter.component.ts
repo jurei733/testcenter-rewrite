@@ -1,5 +1,5 @@
 import {
-  Component, ElementRef, effect, inject, signal, untracked, viewChild,
+  Component, ElementRef, computed, effect, inject, signal, untracked, viewChild,
   type AfterViewInit, type OnDestroy
 } from "@angular/core";
 import { MatButton } from "@angular/material/button";
@@ -9,6 +9,7 @@ import type { DelegatedAdminTenantChoice, DelegatedAdminWorkspaceChoice, Origina
 
 import { AppComponent } from "./app.component";
 import { ApplicationSettingsService } from "./application-settings.service";
+import { resolveNativeEntryTexts } from "./native-entry-texts";
 import { NativeMonitorIconComponent } from "./native-monitor/native-monitor-icon.component";
 import { TestCardComponent } from "./native-participant/starter/test-card.component";
 import { AssetService } from "./native-participant/shared/services/asset.service";
@@ -31,6 +32,7 @@ import { RewriteAppViewStateService } from "./rewrite-app-view-state.service";
 export class OriginalOperatorStarterComponent implements AfterViewInit, OnDestroy {
   readonly shell = inject(AppComponent);
   readonly settings = inject(ApplicationSettingsService);
+  readonly entryTexts = computed(() => resolveNativeEntryTexts(this.settings.settings().customTexts));
   searchQuery = "";
   get filteredChoices(){
     const query = this.searchQuery.trim().toLowerCase();

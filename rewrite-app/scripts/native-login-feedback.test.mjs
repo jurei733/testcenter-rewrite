@@ -22,11 +22,33 @@ function load(relative){
   if(spec.endsWith('app.interfaces'))return load('native-participant/app.interfaces.ts');
   if(spec.endsWith('native-login-problem'))return load('native-login-problem.ts');
   if(spec.endsWith('native-login-welcome-text'))return load('native-login-welcome-text.ts');
+  if(spec.endsWith('original-participant-bookmark'))return load('native-participant/original-participant-bookmark.ts');
+  if(spec.endsWith('shared/objects/customTextDefaults'))return {customTextDefaults:JSON.parse(
+   readFileSync(new URL('../apps/web/src/app/native-participant/shared/objects/custom-texts.json',import.meta.url),'utf8'))};
   if(spec.endsWith('native-session.service'))return {NativeMonitorSessionService:imports.NativeMonitorSessionService,NativeMonitorHttpError:HttpError};
   return imports;
  },BrowserAnchorElement);return exports;
 }
 const {NativePublicHeaderService}=load('native-public-header.service.ts');
+test('starter and logout texts honor 19.2 login overrides, reset to global values and keep the 19.0 wording',()=>{
+ const previous=globalThis.document;
+ const {resolveNativeEntryTexts}=load('native-entry-texts.ts');
+ try{
+  const global={login_starterGreeting:'Global',login_starterPrompt:'Los!',login_logoutDialogTitle:'Ende?',
+   login_logoutDialogText:'Erste Zeile\nZweite Zeile',login_logoutDialogConfirmButtonLabel:'Ja',booklet_stayButtonLabel:'Nein'};
+  const actor={login_starterGreeting:'Willkommen Ω',login_logoutDialogConfirmButtonLabel:'Schließen',booklet_stayButtonLabel:'Weiter'};
+  globalThis.document={head:{querySelector:()=>({content:'19.2'})}};
+  assert.deepEqual(resolveNativeEntryTexts(global,actor),{greeting:'Willkommen Ω',prompt:'Los!',title:'Ende?',
+   message:'Erste Zeile\nZweite Zeile',confirm:'Schließen',cancel:'Weiter'});
+  assert.deepEqual(resolveNativeEntryTexts(global),{greeting:'Global',prompt:'Los!',title:'Ende?',
+   message:'Erste Zeile\nZweite Zeile',confirm:'Ja',cancel:'Nein'});
+  assert.equal(resolveNativeEntryTexts(global,{login_starterPrompt:''}).prompt,'');
+  globalThis.document={head:{querySelector:()=>({content:'19.0'})}};
+  assert.deepEqual(resolveNativeEntryTexts(global,actor),{greeting:'Schön, dass du da bist!',
+   prompt:'Komm, wir legen los. Wähle einen Teil aus.',title:'Sicher, dass du dich abmelden möchtest?',
+   message:null,confirm:'Abmelden',cancel:'Hier bleiben'});
+ }finally{if(previous===undefined)delete globalThis.document;else globalThis.document=previous;}
+});
 const {isExplicitOriginalAdminLogin,originalMissingRouteBookmark,originalParticipantBookmark,originalParticipantReturnPath,
  originalResultsHashDestination,prepareOriginalResultsEntry,rememberOriginalOperatorTab,takeOriginalResultsEntryFromOperatorTab
 }=load('native-participant/original-participant-bookmark.ts');

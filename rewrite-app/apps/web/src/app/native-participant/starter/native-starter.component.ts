@@ -1,4 +1,5 @@
-import {type AfterViewInit,Component,ElementRef,ViewChild,inject,signal} from '@angular/core';
+import {type AfterViewInit,Component,ElementRef,ViewChild,computed,inject,signal} from '@angular/core';
+import {resolveNativeEntryTexts} from '../../native-entry-texts';
 import {AsyncPipe,NgTemplateOutlet} from '@angular/common';
 import {Router} from '@angular/router';
 import {MatAccordion,MatExpansionPanel,MatExpansionPanelHeader,MatExpansionPanelTitle} from '@angular/material/expansion';
@@ -21,7 +22,7 @@ import {AlertComponent} from '../shared/components/alert/alert.component';
  host:{'[class.participant-chooser]':'!!claims?.test?.length && !claims?.testGroupMonitor'},
  imports:[MatButton,OriginalToastContainerComponent,TestCardComponent,AsyncPipe,NgTemplateOutlet,CustomtextPipe,MatAccordion,MatExpansionPanel,MatExpansionPanelHeader,MatExpansionPanelTitle,MatIcon,AlertComponent],
  providers:[NativeTestStarterService,AssetService,CustomtextService,OriginalToastService],styleUrls:['./starter.component.scss'],
- template:`<div class="intro"><img class="companion-image" [src]="assets.getAssetSrc('starterCompanion')" alt="companion-image"/><div class="flex-column"><p class="intro-heading">Schön, dass du da bist!</p><p>Komm, wir legen los. Wähle einen Teil aus.</p></div></div>
+ template:`<div class="intro"><img class="companion-image" [src]="assets.getAssetSrc('starterCompanion')" alt="companion-image"/><div class="flex-column"><p class="intro-heading">{{ entryTexts().greeting }}</p><p>{{ entryTexts().prompt }}</p></div></div>
  @if(problem()){<p role="alert">{{problem()}}</p>}
  <div class="cards">
  @if (showSearch) {
@@ -47,6 +48,7 @@ export class NativeStarterComponent implements AfterViewInit {
  readonly session=inject(NativeMonitorSessionService);readonly starter=inject(NativeTestStarterService);readonly assets=inject(AssetService);
  private readonly toast=inject(OriginalToastService);
  private readonly settings=inject(ApplicationSettingsService);
+ readonly entryTexts=computed(()=>resolveNativeEntryTexts(this.settings.settings().customTexts,this.session.access()?.customTexts));
  private readonly router=inject(Router);private readonly element=inject<ElementRef<HTMLElement>>(ElementRef);
  private readonly owner=new AbortController();private readonly scope=this.session.accessSignal;
  private readonly observer=new IntersectionObserver(([entry])=>this.showScrollButton.set(!entry.isIntersecting));
