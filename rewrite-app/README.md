@@ -780,6 +780,8 @@ rewrite-app/
 
 ## Verification
 
+Run the [paired sample study](docs/IQB-STUDY-COMPARISON.md) to compare a disposable local IQB release and a running Rewrite build over HTTP.
+
 Use Node.js 22 LTS. The checked-in Dockerfile, GitHub Actions workflow, `.node-version`, and `.nvmrc` all target Node 22 so local runs match CI and the production container baseline.
 
 Run inside `rewrite-app/`:
