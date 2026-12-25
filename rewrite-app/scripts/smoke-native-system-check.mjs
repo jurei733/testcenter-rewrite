@@ -91,15 +91,16 @@ if (!isSupervisedSmokeChild(import.meta.url)) {
       channel: process.env.UI_SMOKE_BROWSER_CHANNEL || (ci ? undefined : 'chrome')
     });
     page = await browser.newPage({viewport: {width: 1280, height: 850}}); page.setDefaultTimeout(20000);
-    // Measure four native rows in the blank document before the application loads.
+    // IQB's CDK autosize measures one row with integer clientHeight and
+    // multiplies by minRows. At 15.5 CSS px per row this is 64 px, not 62.
     const initialNotesHeight = await page.evaluate(() => {
       const field = document.createElement('textarea');
-      field.rows = 4;
+      field.rows = 1;
       field.style.cssText = 'padding: 0; border: 0';
       document.body.appendChild(field);
       const height = field.clientHeight;
       field.remove();
-      return height;
+      return 4 * height;
     });
     assert.ok(initialNotesHeight > 0);
     await page.addInitScript(() => window.addEventListener('message', ({data}) => {
