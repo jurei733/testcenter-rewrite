@@ -83,7 +83,7 @@ export function literalResourceUnits(events: Pick<WorkspaceActivityEvent,'eventT
   return units;
 }
 
-function inspect(input: WorkspaceCatalogInput, includeVeronaModuleType = false, literalResourceNames = false): {
+function inspect(input: WorkspaceCatalogInput, nativeCatalogVersion?: '19.0' | '19.2', literalResourceNames = false): {
   metadata: WorkspaceCatalogFile['metadata']; references: WorkspaceFileReference[]; moduleId: string;
   diagnostics?: WorkspaceCatalogFile['validationDiagnostics'];
 } {
@@ -96,11 +96,12 @@ function inspect(input: WorkspaceCatalogInput, includeVeronaModuleType = false, 
   if (input.sourceText === null || input.fileType === 'Package') return { metadata, references, moduleId };
   if (input.fileType === 'Resource') {
     if (!/\.html$/i.test(input.fileName)) return {metadata, references, moduleId};
-    const parsed=inspectOriginalHtmlResource(input.fileName,input.sourceText,input.sourceBytes);
+    const parsed=inspectOriginalHtmlResource(input.fileName,input.sourceText,input.sourceBytes,nativeCatalogVersion);
     Object.assign(metadata,{identifier:parsed.identifier,label:parsed.label,description:parsed.description,
       ...(parsed.widgetModel ? {widgetModel:parsed.widgetModel} : {}),
+      ...(parsed.veronaModel ? {veronaModel:parsed.veronaModel} : {}),
       moduleVersion:parsed.moduleVersion,veronaVersion:parsed.veronaVersion,
-      ...(includeVeronaModuleType&&parsed.moduleType!==null?{veronaModuleType:parsed.moduleType}:{})});
+      ...(nativeCatalogVersion&&parsed.moduleType!==null?{veronaModuleType:parsed.moduleType}:{})});
     return{metadata,references,moduleId:parsed.moduleId,diagnostics:[
       ...parsed.errors.map(message=>({code:'workspace_resource_metadata_invalid',severity:'error' as const,message})),
       ...parsed.catalogWarnings.map(message=>({code:'workspace_resource_metadata_warning',severity:'warning' as const,message})),
@@ -160,8 +161,8 @@ function inspect(input: WorkspaceCatalogInput, includeVeronaModuleType = false, 
 /** Lightweight complete current-file read model. Import status and validation
  * are not rewritten by this projection. Unresolved/ambiguous edges stay explicit.
  */
-export function buildWorkspaceFileCatalog(inputs: WorkspaceCatalogInput[], options: {requireDependencies?: boolean; includeVeronaModuleType?: boolean; literalUnits?: ReadonlySet<string>} = {}): WorkspaceFileCatalog {
-  const inspected = inputs.map(input => ({ input, ...inspect(input, options.includeVeronaModuleType, options.literalUnits?.has(input.sourcePackageId)) }));
+export function buildWorkspaceFileCatalog(inputs: WorkspaceCatalogInput[], options: {requireDependencies?: boolean; nativeCatalogVersion?: '19.0' | '19.2'; literalUnits?: ReadonlySet<string>} = {}): WorkspaceFileCatalog {
+  const inspected = inputs.map(input => ({ input, ...inspect(input, options.nativeCatalogVersion, options.literalUnits?.has(input.sourcePackageId)) }));
   const index = new Map<string, Set<number>>();
   const key = (type: WorkspaceFileType, value: string) => JSON.stringify([type, sourceUpper(value)]);
   for (const [at, item] of inspected.entries()) {

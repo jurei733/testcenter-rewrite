@@ -87,7 +87,8 @@ const parseSourceHtmlDocument = (text: string, sourceBytes?: Uint8Array) => {
 /** Inert Source ResourceFile metadata. Its HTML parser defaults to Latin-1;
  * original bytes are used so declared/BOM encodings remain meaningful. The
  * separate catalog channel never echoes arbitrary schema values or snippets. */
-export function inspectOriginalHtmlResource(fileName: string, sourceText: string, sourceBytes?: Uint8Array) {
+export function inspectOriginalHtmlResource(fileName: string, sourceText: string, sourceBytes?: Uint8Array,
+    nativeCatalogVersion?: '19.0' | '19.2') {
     const name = fileName.split(/[\\/]/).at(-1) ?? fileName;
     const warnings: string[] = [], catalogWarnings: string[] = [], info: string[] = [], errors: string[] = [];
     const warning = (message: string, catalogMessage = message) => { warnings.push(message); catalogWarnings.push(catalogMessage); };
@@ -120,11 +121,19 @@ export function inspectOriginalHtmlResource(fileName: string, sourceText: string
             errors.push('Die Modulmetadaten enthalten einen ungültigen Feldtyp.');
         moduleId = typeof id === 'string' ? id : '';
         moduleType = typeof type === 'string' ? type : '';
+        if (current && nativeCatalogVersion === '19.2')
+            moduleType = moduleType.replace(/[A-Z]/g, letter => letter.toLowerCase());
         rawVersion = typeof declaredVersion === 'string' ? declaredVersion : '';
         veronaVersion = typeof spec === 'string' ? spec : null;
         try {
-            label = readTranslation(metadata?.name, context);
-            description = readTranslation(metadata?.description, context);
+            // IQB's DOMDocument consumes literal closing tags inside JSON-LD
+            // before decoding JSON. Escaped slashes survive. Restrict this
+            // display quirk to native translations, keeping IDs and bytes intact.
+            const translations = nativeCatalogVersion && raw?.includes('</')
+                ? JSON.parse(raw.replace(/<\/[a-z][a-z0-9._:-]*[\t\n\r\f ]*>/gi, '')) as Record<string, unknown>
+                : metadata;
+            label = readTranslation(translations?.name, context);
+            description = readTranslation(translations?.description, context);
         } catch {
             errors.push('Die Modulmetadaten enthalten einen ungültigen Feldtyp.');
         }
@@ -172,6 +181,8 @@ export function inspectOriginalHtmlResource(fileName: string, sourceText: string
             warning(`Non-Standard-Filename: \`${recommended}\` expected.`);
     }
     return { identifier: sourceUpperCase(`${moduleId}-${parsed.major}.${parsed.minor}`), moduleId, effectiveVersion: parsed.text,
+        veronaModel: nativeCatalogVersion === '19.2' && current && typeof metadata?.model === 'string'
+            && isSourceTruthy(metadata.model) ? metadata.model : undefined,
         widgetModel: current && moduleType.toLowerCase() === 'widget' && typeof metadata?.model === 'string' ? metadata.model : undefined,
         moduleType: isSourceTruthy(moduleType) ? moduleType : null,
         moduleVersion: isSourceTruthy(moduleType) ? parsed.text : null, veronaVersion: isSourceTruthy(moduleType) ? veronaVersion : null, label, description, warnings, catalogWarnings, info, errors };

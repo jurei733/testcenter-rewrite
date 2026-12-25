@@ -32377,7 +32377,9 @@ export const createFirstSliceServices = (
           .filter(file => !(file.status === 'rejected' && sourceFileEvents.get(file.sourcePackageId)?.mode === 'replaced' &&
             (file.fileType === 'Testtakers' || input.original && (file.fileType === 'Booklet' || file.fileType === 'SysCheck'))));
         const catalog=buildWorkspaceFileCatalog(applyWorkspaceArchiveTimestamps(catalogFiles,activityEvents),
-          {requireDependencies:input.original?.includeDependencies, includeVeronaModuleType:!!input.original,literalUnits:literalResourceUnits(activityEvents)});
+          {requireDependencies:input.original?.includeDependencies,
+            nativeCatalogVersion:input.original ? dependencies.originalUiVersion ?? '19.0' : undefined,
+            literalUnits:literalResourceUnits(activityEvents)});
         applyWorkspaceDefinitions(catalog,workspaceDefinitionChoices(currentFiles,activityEvents));
         const byId=new Map(currentFiles.map(source=>[source.sourcePackageId,source]));
         for (const file of catalog.items) {

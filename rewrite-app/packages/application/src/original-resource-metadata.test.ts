@@ -6,6 +6,7 @@ import test from 'node:test';
 import { inspectOriginalHtmlResource, guessOriginalResourceName, splitOriginalResourceVersion } from './original-resource-metadata.js';
 import { buildWorkspaceFileCatalog, normalizeWorkspacePlayerResourceId, type WorkspaceCatalogInput } from './workspace-file-catalog.js';
 import { readWorkspaceFileReport } from './original-workspace-file-report.js';
+import { projectOriginalWorkspaceFileDigests } from './original-workspace-files.js';
 const root = resolve('test-fixtures/original-testcenter/source-workspace-results/native-workspace-zip-reports-http');
 const inputs = JSON.parse(readFileSync(resolve(root, 'inputs.json'), 'utf8')) as Array<{
     label: string;
@@ -52,6 +53,52 @@ test('actual pinned Source HTML file catalog retains all six identities, fallbac
         }
     }
     assert.equal(rows.length, 6);
+});
+test('IQB catalogs read literal HTML closing tags and JSON-escaped slashes differently without rewriting the player', () => {
+    const metadata = {
+        $schema: 'https://raw.githubusercontent.com/verona-interfaces/metadata/master/verona-module-metadata.json',
+        type: 'PLAYER', id: 'notes', specVersion: '6.0', version: '1.2.0', model: 'normal',
+        name: [{lang: 'de', value: '<strong>F<em>orm</em></strong>.'}],
+        description: [{lang: 'en', value: '<code>form</code>-content &amp; </3 > <b>abc</b  > <i>x</i>'}]
+    };
+    const json = JSON.stringify(metadata).replace('</i>', '<\\/i>');
+    const sourceText = '<html><meta charset="UTF-8"><script type="application/ld+json">' + json + '</script></html>';
+    const sourceBytes = Buffer.from(sourceText);
+    const file: WorkspaceCatalogInput = {sourcePackageId: 'player', fileName: 'notes-1.2.html', fileType: 'Resource',
+        status: 'accepted', uploadedAt: '2026-12-25T00:00:00Z', fileSizeBytes: sourceBytes.length,
+        sourceText, sourceBytes, resourceIdentifier: null};
+    for (const nativeCatalogVersion of ['19.0', '19.2'] as const) {
+        const catalog = buildWorkspaceFileCatalog([file], {nativeCatalogVersion});
+        const {metadata: info} = catalog.items[0]!;
+        assert.equal(info.identifier, 'NOTES-1.2');
+        assert.equal(info.label, '<strong>F<em>orm.');
+        assert.equal(info.description, '<code>form-content &amp; </3 > <b>abc <i>x</i>');
+        assert.equal(info.veronaModuleType, nativeCatalogVersion === '19.2' ? 'player' : 'PLAYER');
+        const digests = projectOriginalWorkspaceFileDigests(catalog);
+        assert.ok(!Array.isArray(digests));
+        assert.deepEqual(digests.Resource?.[0]?.info, {label: info.label, description: info.description,
+            veronaModuleType: info.veronaModuleType, veronaVersion: '6.0', version: '1.2.0',
+            ...(nativeCatalogVersion === '19.2' ? {veronaModel: 'normal'} : {})});
+    }
+    const canonical = buildWorkspaceFileCatalog([file]).items[0]!.metadata;
+    assert.equal(canonical.label, metadata.name[0]!.value);
+    assert.equal(canonical.description, metadata.description[0]!.value);
+    assert.equal(canonical.veronaModuleType, undefined);
+    assert.equal(canonical.veronaModel, undefined);
+    assert.equal(sourceBytes.toString(), sourceText);
+});
+test('IQB 19.2 normalizes current Verona module types and retains legacy context spelling', () => {
+    const inspect = (data: object) => inspectOriginalHtmlResource('sample-2.0.html',
+        '<html><script type="application/ld+json">' + JSON.stringify(data) + '</script></html>', undefined, '19.2');
+    const widget = inspect({metadataVersion: '3.1', id: 'sample', type: 'WIDGET', specVersion: '1.0',
+        version: '2.0.0', model: 'TASK'});
+    assert.equal(widget.moduleType, 'widget');
+    assert.equal(widget.widgetModel, 'TASK');
+    assert.equal(widget.veronaModel, 'TASK');
+    const legacy = inspect({'@context': 'https://w3id.org/iqb/verona-modules', '@id': 'sample',
+        '@type': 'PLAYER', apiVersion: '3.0', version: '2.0.0'});
+    assert.equal(legacy.moduleType, 'PLAYER');
+    assert.equal(legacy.veronaModel, undefined);
 });
 test('unknown metadata schemas cannot publish raw schema values, script bodies or object coercion through the catalog', () => {
     const secret = 'private-player-body-and-schema';
