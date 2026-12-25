@@ -9,6 +9,55 @@ import {WebSocket} from 'ws';
 import {createProductionApiServer} from '../apps/api/dist/apps/api/src/index.js';
 const wait=async predicate=>{const end=Date.now()+10000;while(Date.now()<end){const value=predicate();if(value)return value;await new Promise(done=>setTimeout(done,10));}throw Error('Native WebSocket observation deadline');};
 
+test('IQB monitor profiles and both snapshot transports agree on the configured release', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'owned-monitor-releases-'));
+  const file = join(dir, 'study.sqlite');
+  t.after(() => rm(dir, {recursive: true, force: true}));
+  const {monitor} = await createNativeWebsocketFixture(file);
+  const settings = {FIRST_SLICE_STORE: 'sqlite', FIRST_SLICE_SQLITE_FILE: file,
+    FIRST_SLICE_BOOTSTRAP_DEMO: 'false', FIRST_SLICE_OPERATOR_AUTH_REQUIRED: 'true',
+    FIRST_SLICE_XML_SCHEMA_PROFILE: 'original-19', FIRST_SLICE_NATIVE_WEBSOCKET_ENABLED: 'true'};
+  for (const version of ['19.0', '19.2', undefined]) {
+    await t.test(version ?? 'negotiated', async () => {
+      const previous = process.env;
+      let server;
+      try {
+        process.env = {...previous, ...settings, FIRST_SLICE_ORIGINAL_UI_VERSION: version ?? ''};
+        server = await createProductionApiServer();
+      } finally { process.env = previous; }
+      await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+      const base = 'http://127.0.0.1:' + server.address().port;
+      try {
+        for (const modernClient of [false, true]) {
+          const modern = version === undefined ? modernClient : version === '19.2';
+          const headers = {AuthToken: monitor.token, ...(modernClient ? {'X-Testcenter-Client-Version': '19.2+'} : {})};
+          const profile = await fetch(base + '/monitor/profile/full', {headers});
+          assert.equal(profile.status, 200);
+          assert.equal((await profile.json()).settings.hiddenControls, modern ? '' : undefined);
+          const response = await fetch(base + '/monitor/group/OWNED.WS/test-sessions', {headers});
+          assert.equal(response.status, 200);
+          const ticket = response.headers.get('SubscribeToken');
+          assert.ok(ticket);
+          const check = rows => {
+            const participant = rows.find(row => row.personLabel === 'ws-owner');
+            assert.ok(participant);
+            assert.equal(participant.loginName, modern ? 'ws-owner' : undefined);
+          };
+          check(await response.json());
+          const ws = new WebSocket(base.replace('http:', 'ws:') + '/ws?token=' + ticket, {origin: base});
+          try {
+            const frames = [];
+            ws.on('message', data => frames.push(data.toString()));
+            ws.on('open', () => ws.send(JSON.stringify({event: 'subscribe:test-sessions'})));
+            await wait(() => frames.length);
+            check(JSON.parse(frames[0]).data);
+          } finally { ws.terminate(); }
+        }
+      } finally { await new Promise(resolve => server.close(resolve)); }
+    });
+  }
+});
+
 test('real native HTTP-issued WebSocket capabilities preserve ownership, int64 packets, revocation and shutdown',async t=>{
  const dir=await mkdtemp(join(tmpdir(),'owned-native-websocket-')),file=join(dir,'owned.sqlite'),sockets=[];
  let server;const originalEnv={...process.env};

@@ -1069,7 +1069,10 @@ With `19.0`, the native client requests the older session format without
 `loginMode` and uses the combined participant column. With `19.2`, it requests
 the split identity fields, shows the 19.2 guidance for a missing password on a
 direct link and sends end requests from the player or unit menu through the
-regular leave guards. In either IQB profile a monitor jump to the same block
+regular leave guards. The selected release also controls the monitor profile
+and identity fields in both HTTP and WebSocket responses. Without a configured
+release, the native client can request the newer format with
+`X-Testcenter-Client-Version: 19.2+`. In either IQB profile a monitor jump to the same block
 position in a different booklet keeps an inherited clock closed when its ID
 differs from the selected block ID. Existing timer and access checks apply.
 Both profiles refresh participant access when the chooser opens in the same
