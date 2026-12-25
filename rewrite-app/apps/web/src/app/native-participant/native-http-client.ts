@@ -19,7 +19,7 @@ export class NativeHttpClient {
  private readonly runTestId=inject(NATIVE_RUN_TEST_ID);
  private readonly notify=inject(NATIVE_RENDER_NOTIFY,{optional:true})??(()=>{});
  private readonly receiveError=inject(NATIVE_ERROR_RECEIVER,{optional:true});
- private readonly ownerScope=this.session.accessSignal;
+ readonly ownerScope=this.session.accessSignal;
  private readonly lifetime=new AbortController();
  readonly accessSignal=AbortSignal.any([this.ownerScope,this.lifetime.signal]);
  private credential=this.session.access()?.token;

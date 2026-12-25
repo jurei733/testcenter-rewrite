@@ -1069,6 +1069,50 @@ test('native resume after a paused reload returns to the stored Unit before a pl
   assert.equal(controller.state$.getValue(),'PAUSED');
  }finally{f.finish();}
 });
+test('starter notices belong to one navigation and participant and expire with the original toast', () => {
+  const {rememberStarterNotice, takeStarterNotices} = load('native-starter-notices.ts');
+  const first = new AbortController(), other = new AbortController();
+  rememberStarterNotice(first.signal, 5, 'first', 100);
+  rememberStarterNotice(first.signal, 5, 'second', 200);
+  assert.deepEqual(takeStarterNotices(other.signal, 5, 400), []);
+  assert.deepEqual(takeStarterNotices(first.signal, 5, 400), [
+    {text: 'first', remaining: 4700}, {text: 'second', remaining: 4800}
+  ]);
+  assert.deepEqual(takeStarterNotices(first.signal, 5, 400), []);
+  rememberStarterNotice(first.signal, 6, 'cancelled', 500);
+  assert.deepEqual(takeStarterNotices(first.signal, 7, 510), []);
+  rememberStarterNotice(first.signal, 8, 'expired', 1000);
+  assert.deepEqual(takeStarterNotices(first.signal, 8, 6000), []);
+  rememberStarterNotice(first.signal, 9, 'retired', 1000);
+  first.abort();
+  assert.deepEqual(takeStarterNotices(first.signal, 9, 1001), []);
+});
+test('the demo timed-block preview survives run disposal on return to the same starter', async () => {
+  const {DefaultUrlSerializer} = await import(pathToFileURL(require.resolve('@angular/router')).href);
+  const {takeStarterNotices} = load('native-starter-notices.ts');
+  navigationTypes.PRIMARY_OUTLET = 'primary';
+  const f = nativeBuffers(), participant = new AbortController();
+  try {
+    const parser = new DefaultUrlSerializer(), notices = [];
+    f.controller.router = {parseUrl: url => parser.parse(url), getCurrentNavigation: () => ({id: 44})};
+    f.controller.nativeHttp.ownerScope = participant.signal;
+    f.controller.ms = {showSnackbar: text => notices.push(text)};
+    f.controller.testMode = {saveResponses: false, forceTimeRestrictions: false};
+    const timed = {id: 'timed', timerId: 'timed', locked: null, restrictions: {timeMax: {minutes: 1}}};
+    f.controller.testlets = {timed};
+    f.controller.units = {1: {sequenceId: 1, parent: timed, state: {}}};
+    f.controller.currentUnitSequenceId = 1;
+    f.controller.currentTimerId = 'timed';
+    f.controller.prepareTimedBlockExit = action => async () => action === 'interrupt';
+    f.controller.state$.next('RUNNING');
+    assert.equal(await rx.firstValueFrom(f.controller.getUnitDeactivationCheck('/native-start')), true);
+    assert.equal(await rx.firstValueFrom(f.controller.getUnitDeactivationCheck('/native-start')), true);
+    assert.equal(notices.length, 1);
+    assert.match(notices[0], /zeitbegrenzten Blocks/);
+    f.owner.abort();
+    assert.deepEqual(takeStarterNotices(participant.signal, 44).map(value => value.text), notices);
+  } finally { f.finish(); }
+});
 test('native TimeMax permits movement inside its block and refuses to leave through another run',async()=>{
  const {DefaultUrlSerializer}=await import(pathToFileURL(require.resolve('@angular/router')).href);
  navigationTypes.PRIMARY_OUTLET='primary';

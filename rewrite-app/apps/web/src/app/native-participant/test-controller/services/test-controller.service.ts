@@ -11,6 +11,7 @@ import { Injectable, inject } from '@angular/core';
 import {NativeHttpClient} from '../../native-http-client';
 import {originalUiVersion} from '../../original-participant-bookmark';
 import {NATIVE_RUN_TEST_ID} from '../../native-tokens';
+import {rememberStarterNotice} from '../../native-starter-notices';
 import { PRIMARY_OUTLET, Router } from '@angular/router';
 import { NativeOwnedDialog as MatDialog } from '../../native-owned-overlays';
 import { CodingSchemeFactory } from '@iqb/responses';
@@ -1448,6 +1449,8 @@ export class TestControllerService {
     }
 
     const alsoEndsTest = this.willAlsoEndTest(nextStateUrl);
+    const starterNavigation = !this.testMode.saveResponses && segments?.[0]?.path === 'native-start'
+      ? this.router.getCurrentNavigation?.()?.id : undefined;
 
     return from([
       this.checkAndSolveCompleteness.bind(this),
@@ -1459,7 +1462,13 @@ export class TestControllerService {
         // show each check's own FYI toast (`result.notify`) as it flows through, in order - not
         // just the last one's, since an earlier check's "allow" can carry a notice even when a
         // later check goes on to decide the final outcome
-        tap(result => { if (result.kind !== 'confirm' && result.notify) this.ms.showSnackbar(result.notify); }),
+        tap(result => {
+          if (result.kind === 'confirm' || !result.notify) return;
+          this.ms.showSnackbar(result.notify);
+          if (result.kind === 'allow' && starterNavigation !== undefined && this.nativeCurrent) {
+            rememberStarterNotice(this.nativeHttp.ownerScope, starterNavigation, result.notify);
+          }
+        }),
         takeWhile(result => result.kind === 'allow', true),
         last(),
         concatMap(result => this.resolveLeaveCheckResult(result, alsoEndsTest))

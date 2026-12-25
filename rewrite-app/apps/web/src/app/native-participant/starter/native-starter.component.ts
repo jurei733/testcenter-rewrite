@@ -9,6 +9,7 @@ import {NativeTestStarterService} from '../native-test-starter.service';
 import {TestCardComponent} from './test-card.component';
 import {MatButton} from '@angular/material/button';
 import {OriginalToastService} from '../../original-toast.service';
+import {takeStarterNotices} from '../native-starter-notices';
 import {OriginalToastContainerComponent} from '../../original-toast-container.component';
 import {downloadTextFile} from '../../download-text-file';
 import {ApplicationSettingsService} from '../../application-settings.service';
@@ -60,6 +61,10 @@ export class NativeStarterComponent implements AfterViewInit {
  constructor(){
   this.scope.addEventListener('abort',this.retire,{once:true});
   if(!this.current)return;
+  const navigation=this.router.getCurrentNavigation()??this.router.lastSuccessfulNavigation();
+  if(navigation)for(const notice of takeStarterNotices(this.scope,navigation.id)){
+   this.toast.show(notice.text,undefined,notice.remaining);
+  }
   const access=this.session.access();
   const claims=this.claims;
   const key=claims?.testGroupMonitor||claims?.attachmentManager?'gm_headline':claims?.test?'login_subtitle':undefined;
