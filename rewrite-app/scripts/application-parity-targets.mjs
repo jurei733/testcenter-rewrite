@@ -826,6 +826,7 @@ export const applicationTargets = [
     systemCheck("native-anonymous-system-check-aspect-pages-stay-visible-below-the-player-on-narrow-and-landscape-screens"),
     systemCheck("native-system-check-long-page-list-keeps-arrows-and-confirmed-page-visible-on-rotation"),
     systemCheck("native-system-check-first-frame-fits-above-page-navigation-before-resizing"),
+    systemCheck("native-anonymous-system-check-aspect-arrow-keys-change-the-real-page-once-and-keep-focus"),
     systemCheck("native-anonymous-system-check-aspect-2123-immediate-next-persists-the-final-text-and-radio-selection"),
     systemCheck("native-system-check-opaque-player-handshake-response"),
     systemCheck("native-system-check-player-error-card-and-recovery"),

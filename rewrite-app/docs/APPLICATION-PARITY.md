@@ -664,6 +664,14 @@ selected until the Player acknowledges page 20. A jump to page two
 and a subsequent shorter page list check the other end of the strip.
 These are browser viewport changes, with no physical device attached.
 
+The three-page ASPECT Unit also tests keyboard navigation in P094.
+With the first page number focused, press Right twice and Left twice.
+Check the page heading inside the Player after each key, the selected
+number, keyboard focus and the four page commands received by the
+Player. In both original releases a number could look selected before
+the Player had received any command. The first page must still contain
+the text entered earlier, and the final report must retain both answers.
+
 P094 and P095 also exercise the three-page ASPECT sample Unit in a
 public system check. Change the text on page one, follow the button
 inside the Player to page two, select option two and use the host to

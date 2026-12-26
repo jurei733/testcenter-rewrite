@@ -144,6 +144,10 @@ async function checkImmediateAspectAnswer(page, base, upload, records, passed) {
   const pageButton = n => page.locator('[data-cy="page-navigation-' + n + '"]');
   const selected = async n => {
     await page.locator('[data-cy="page-navigation-' + n + '"].mat-button-toggle-checked').waitFor();
+    // A keyboard change moves the highlight first. The arrows are updated
+    // only after the iframe has reported its new page to the host.
+    await pageButton('backward').and(page.locator(n === 0 ? ':disabled' : ':enabled')).waitFor();
+    await pageButton('forward').and(page.locator(n === 2 ? ':disabled' : ':enabled')).waitFor();
     assert.equal(await pageButton('backward').isDisabled(), n === 0);
     assert.equal(await pageButton('forward').isDisabled(), n === 2);
   };
@@ -190,6 +194,28 @@ async function checkImmediateAspectAnswer(page, base, upload, records, passed) {
   await input.waitFor();
   assert.equal(await input.inputValue(), 'Vorher');
   passed('aspect-2123-player-and-host-navigation-keep-both-answers');
+  // The checked Material toggle alone cannot tell us whether the Player
+  // received the navigation command and displayed the requested page.
+  const body = frame.locator('body');
+  const playerFrame = await (await body.elementHandle()).ownerFrame();
+  assert.ok(playerFrame);
+  await body.evaluate(() => {
+    window.pageKeyTargets = [];
+    window.addEventListener('message', ({data}) => {
+      if (data?.type === 'vopPageNavigationCommand') window.pageKeyTargets.push(data.target);
+    });
+  });
+  await pageButton(0).locator('button').focus();
+  for (const [key, index] of [['ArrowRight', 1], ['ArrowRight', 2], ['ArrowLeft', 1], ['ArrowLeft', 0]]) {
+    await page.keyboard.press(key);
+    await playerFrame.waitForFunction(number =>
+      document.body.innerText.split('\n').some(line => line.trim() === 'Seite ' + number), index + 1);
+    await selected(index);
+    assert.equal(await pageButton(index).locator('button').evaluate(el => el === document.activeElement), true);
+  }
+  assert.deepEqual(await body.evaluate(() => window.pageKeyTargets), ['1', '2', '1', '0']);
+  assert.equal(await input.inputValue(), 'Vorher');
+  passed('aspect-arrow-keys-change-the-real-page-once-and-keep-focus');
   await input.fill('Letzte Eingabe Ω');
   await next.click();
   await page.waitForURL(/\/r$/);
