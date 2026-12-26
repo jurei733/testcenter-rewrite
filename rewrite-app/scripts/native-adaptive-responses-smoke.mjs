@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {on} from 'node:events';
+import {observeOfflineErrors} from './offline-browser-errors.mjs';
 import {until} from './native-live-monitor-fixture.mjs';
 import {localDemoSourcePackage} from '../apps/api/dist/apps/api/src/local-demo-bootstrap.js';
 import {
@@ -119,7 +120,7 @@ async function confirmRestoredInput({page, decision, id, token, read, field}, an
   assert.equal(await decision.inputValue(), edited);
 }
 
-async function checkInterruptedReload({page, decision, id, token, server, read}, trigger) {
+async function checkInterruptedReload({page, decision, id, token, server, read, observer}, trigger) {
   const resource = '/test/' + id + '/unit/' + unit + '/alias/result';
   const route = new URL(page.url()).pathname;
   const answer = JSON.stringify([{id: 'points', status: 'VALUE_CHANGED', value: trigger === 'manual-retry' ? 3 : 8}]);
@@ -128,6 +129,7 @@ async function checkInterruptedReload({page, decision, id, token, server, read},
   await page.waitForFunction(() => !!navigator.serviceWorker?.controller);
   await disconnect(server, true);
   try {
+    observer.begin(id);
     if (trigger === 'online-event') await page.context().setOffline(true);
     const failed = page.waitForEvent('requestfailed', request => request.method() === 'PUT' &&
       new URL(request.url()).pathname === '/test/' + id + '/unit/result/response' && request.postDataJSON().dataParts.answer === answer);
@@ -144,6 +146,7 @@ async function checkInterruptedReload({page, decision, id, token, server, read},
     // throughout the reload. Switch the device flag on the retry page.
     if (trigger === 'online-after-reload') await page.context().setOffline(true);
   } finally {
+    observer.end();
     await disconnect(server, false);
   }
   const session = nativeBrowserReply(page, 'GET', '/session');
@@ -178,7 +181,7 @@ async function checkSessionDeadline({page, server, decision, id, token, read}) {
   assert.equal(page.url(), url);
 }
 
-async function checkBranches({page, decision, id, token, server, read}, originalUiVersion, browserName) {
+async function checkBranches({page, decision, id, token, server, read, observer}, originalUiVersion, browserName) {
   const savedLocation = alias => until(() => read('/test/' + id, token),
     result => result.laststate?.CURRENT_UNIT_ID === alias, 'server location ' + alias);
   for (const [content, title] of examples) {
@@ -215,7 +218,7 @@ async function checkBranches({page, decision, id, token, server, read}, original
     assert.equal((await read(resource, token)).dataParts.answer, reply);
   }
   for (const trigger of [browserName === 'webkit' ? 'online-after-reload' : 'online-event', 'manual-retry']) {
-    await checkInterruptedReload({page, decision, id, token, server, read}, trigger);
+    await checkInterruptedReload({page, decision, id, token, server, read, observer}, trigger);
     console.log('adaptive_native=' + originalUiVersion + ':interrupted-reload-' + trigger + ':passed');
   }
   await checkSessionDeadline({page, server, decision, id, token, read});
@@ -225,12 +228,7 @@ async function checkBranches({page, decision, id, token, server, read}, original
 async function startRun({browser, base, password, server, read}, user, originalUiVersion, browserName, check) {
   const page = await browser.newPage();
   page.setDefaultTimeout(15000);
-  const browserErrors = [];
-  const failedWrites = new Set();
-  page.on('requestfailed', request => {
-    if (request.method() === 'PUT') failedWrites.add(request.url());
-  });
-  page.on('pageerror', error => browserErrors.push(error));
+  const observer = observeOfflineErrors(page, browserName);
   try {
     await page.addInitScript(() => {
       if (window !== window.top) return;
@@ -248,17 +246,8 @@ async function startRun({browser, base, password, server, read}, user, originalU
       originalUiVersion);
     const decision = page.frameLocator('iframe.unitHost[title="Entscheidung"]').locator('#demoPlayerAnswer:enabled');
     await checkFirstLoad(page, decision);
-    await check({page, decision, server, id, token, read}, originalUiVersion, browserName);
-    // WebKit can report the deliberately disconnected PUT twice, as
-    // a request failure and as a diagnostic on the document itself.
-    // Match it to the exact observed write, never a failed asset.
-    const expected = new URL('/test/' + id + '/unit/result/response', base);
-    const unexpected = browserErrors.filter(error => !(
-      browserName === 'webkit' && failedWrites.has(expected.href) &&
-      error.name === 'Fetch API cannot load http' &&
-      error.message.endsWith(expected.host + expected.pathname + ' due to access control checks.')
-    ));
-    assert.deepEqual(unexpected.map(error => error.name), [], 'no unexpected errors during offline and branch changes');
+    await check({page, decision, server, id, token, read, observer}, originalUiVersion, browserName);
+    assert.deepEqual(observer.errors.map(error => error.name), [], 'no unexpected errors during offline and branch changes');
   } finally {
     await page.close();
   }

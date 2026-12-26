@@ -329,6 +329,13 @@ the automatic return and “Erneut versuchen” while the browser still
 reports a network connection. A transport error during the public system
 check must leave that button usable.
 
+WebKit can emit a page diagnostic for the same failed write reported
+by the network layer. Only during the deliberate disconnection can one
+failed answer PUT or state PATCH explain one matching diagnostic for
+that exact origin, test and unit. A separate interruption starts with
+no outstanding matches. The controls in `scripts/offline-browser-errors.test.mjs`
+also cover other URLs, methods, engines and JavaScript exceptions.
+
 On return, the test verifies the exact answer on the server. It clicks
 at the previously measured field position and adds a space with the
 keyboard. The active player and the next PUT must contain the entire
