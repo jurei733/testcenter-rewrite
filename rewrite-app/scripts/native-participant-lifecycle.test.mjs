@@ -1215,8 +1215,26 @@ function overlayUi(){
  const dialogs=[],snacks=[],nodes=new Map();
  const parentDialog={open(component,config){const closed=new rx.Subject(),element={removed:false,remove(){this.removed=true;}},ref={id:dialogs.length,config,element,closes:0,disposes:0,detects:0,afterClosed:()=>closed,close(value){this.closes++;closed.next(value);closed.complete();},componentRef:{location:{nativeElement:element},changeDetectorRef:{detectChanges(){ref.detects++;}}}};dialogs.push(ref);return ref;}};
  const cdkDialog={getDialogById(id){const ref=dialogs[id];return ref&&{overlayRef:{dispose(){ref.disposes++;ref.element.remove();ref.close();}}};}};
- const parentSnack={open(message,action,config){const dismissed=new rx.Subject(),panel=config.panelClass.at(-1),element={removed:false,remove(){this.removed=true;nodes.delete(panel);}},ref={message,config,element,dismisses:0,afterDismissed:()=>dismissed,dismiss(){this.dismisses++;dismissed.next();dismissed.complete();}};snacks.push(ref);nodes.set(panel,element);return ref;},dismiss(){throw Error('Unowned global dismissal');}};
- return{dialogs,snacks,parentDialog,cdkDialog,parentSnack,document:{querySelectorAll(selector){return nodes.has(selector.slice(1))?[nodes.get(selector.slice(1))]:[];}}};
+ const parentSnack={
+  open(message,action,config){
+   const opened=new rx.Subject(),dismissed=new rx.Subject(),panel=config.panelClass.at(-1);
+   const element={
+    classList:{contains:name=>config.panelClass.includes(name)},removed:false,
+    remove(){this.removed=true;nodes.delete(panel);}
+   };
+   const ref={
+    message,config,element,dismisses:0,afterOpened:()=>opened,afterDismissed:()=>dismissed,
+    show(){opened.next();opened.complete();},
+    dismiss(){this.dismisses++;dismissed.next();dismissed.complete();}
+   };
+   snacks.push(ref);nodes.set(panel,element);return ref;
+  },
+  dismiss(){throw Error('Unowned global dismissal');}
+ };
+ return{dialogs,snacks,parentDialog,cdkDialog,parentSnack,document:{
+  querySelector(selector){return nodes.get(selector.slice(1))??null;},
+  querySelectorAll(selector){return nodes.has(selector.slice(1))?[nodes.get(selector.slice(1))]:[];}
+ }};
 }
 function overlays(ui=overlayUi()){
  const f=playerChannel(),client={ownError:error=>error,accessSignal:f.owner.signal,get isCurrent(){return !f.owner.signal.aborted;}},injector={owned:true};
@@ -1261,6 +1279,25 @@ test('actor retirement cannot close or release a replacement dialog and drops la
 });
 test('native snackbar retirement removes only its private panel and never dismisses globally',()=>{
  const ui=overlayUi(),a=overlays(ui);a.snack.open('A private','',{panelClass:'source-class'});const b=overlays(ui);b.snack.open('B private');a.owner.abort();assert.equal(ui.snacks[0].element.removed,true);assert.equal(ui.snacks[0].dismisses,1);assert.equal(ui.snacks[1].element.removed,false);assert.equal(ui.snacks[1].dismisses,0);assert.ok(ui.snacks[0].config.panelClass.includes('source-class'));assert.equal(a.snack.open('late'),undefined);assert.equal(ui.snacks.length,2);a.snack.ngOnDestroy();b.owner.abort();b.snack.ngOnDestroy();
+});
+test('review layout follows only the visible snackbar of its active run',()=>{
+ const f=overlays(),notice=f.snack;
+ const first=notice.open('Timer');
+ assert.equal(notice.currentNotice(),null);
+ first.show();
+ assert.equal(notice.currentNotice(),first.element);
+ const saved=notice.open('Saved');
+ saved.show();
+ first.dismiss();
+ assert.equal(notice.currentNotice(),saved.element);
+ saved.dismiss();
+ assert.equal(notice.currentNotice(),null);
+ const pending=notice.open('Pending');
+ f.owner.abort();
+ pending.show();
+ assert.equal(notice.currentNotice(),null);
+ assert.equal(pending.dismisses,1);
+ notice.ngOnDestroy();
 });
 const {ToastService}=load('shared/services/toast.service.ts');
 test('native Source toast stacking keeps independent dismissals and retires without a fake user action',t=>{
