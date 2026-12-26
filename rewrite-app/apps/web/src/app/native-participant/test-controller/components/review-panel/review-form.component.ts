@@ -1,5 +1,5 @@
 import {
-  Component, DestroyRef, EventEmitter, Output, ViewChild, inject
+  Component, DestroyRef, ElementRef, EventEmitter, Output, ViewChild, inject
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import {
@@ -42,6 +42,7 @@ export class ReviewFormComponent {
   @Output() delete = new EventEmitter<void>();
   @Output() close = new EventEmitter<void>();
   @ViewChild(FormGroupDirective) private formDir!: FormGroupDirective;
+  @ViewChild('reviewer') private reviewer!: ElementRef<HTMLInputElement>;
   private readonly destroyRef = inject(DestroyRef);
   private deletingReview = false;
 
@@ -81,6 +82,10 @@ export class ReviewFormComponent {
       entry: new FormControl(this.REVIEW_FORM_DEFAULTS.entry, Validators.required),
       reviewer: new FormControl(this.REVIEW_FORM_DEFAULTS.reviewer)
     });
+  }
+
+  focusReviewer(): void {
+    this.reviewer.nativeElement.focus({preventScroll: true});
   }
 
   updateUnitRefs(): void {

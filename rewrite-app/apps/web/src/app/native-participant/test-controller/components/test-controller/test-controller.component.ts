@@ -17,8 +17,8 @@ import {NativeTerminalCompletionService} from '../../../native-terminal-completi
 import {NativeHttpClient} from '../../../native-http-client';
 import { ActivatedRoute } from '@angular/router';
 import {
-  Component, Inject, type OnDestroy, type OnInit, type TemplateRef, ViewChild
-, inject } from '@angular/core';
+  Component, ElementRef, Inject, inject, type OnDestroy, type OnInit, type TemplateRef, ViewChild
+} from '@angular/core';
 import { combineLatest, Observable, Subscription } from 'rxjs';
 import {
   debounceTime, distinctUntilChanged, filter, map
@@ -60,6 +60,7 @@ export class TestControllerComponent implements OnInit, OnDestroy {
   private readonly ownedTestId=inject(NATIVE_RUN_TEST_ID);
   private initializationTimer:ReturnType<typeof setTimeout>|undefined;
   @ViewChild(ReviewPanelComponent) reviewComponent?: ReviewPanelComponent;
+  @ViewChild('reviewTrigger', {read: ElementRef}) private reviewTrigger?: ElementRef<HTMLButtonElement>;
   @ViewChild('fullscreenPrompt', { static: true }) private fullscreenPrompt!: TemplateRef<unknown>;
   protected readonly fullscreenPromptText$ = this.cts.getCustomText$('booklet_requestFullscreen');
 
@@ -78,6 +79,34 @@ export class TestControllerComponent implements OnInit, OnDestroy {
 
   debugPane = false;
   sideNavContent: 'unit-menu' | 'review-form' = 'unit-menu';
+
+  protected openReview(drawer: MatSidenav): void {
+    this.sideNavContent = 'review-form';
+    // A new panel initializes its own form and list. Reset an existing
+    // panel synchronously, before the next unit can receive any input.
+    this.reviewComponent?.onOpen();
+    void drawer.open();
+  }
+
+  protected focusReview(drawer: MatSidenav): void {
+    // Material normally applies initial focus after the transition, even
+    // when the user has already started typing in a different control.
+    const trigger = this.reviewTrigger?.nativeElement;
+    if (!drawer.opened || !trigger || this.sideNavContent !== 'review-form') return;
+    const doc = trigger.ownerDocument;
+    if (doc.activeElement === trigger || doc.activeElement === doc.body) {
+      this.reviewComponent?.focusInitialField();
+    }
+  }
+
+  protected restoreReviewFocus(drawer: MatSidenav): void {
+    const trigger = this.reviewTrigger?.nativeElement;
+    if (drawer.opened || !trigger || this.sideNavContent !== 'review-form') return;
+    const doc = trigger.ownerDocument;
+    if (doc.activeElement === doc.body || this.reviewComponent?.containsFocus()) {
+      trigger.focus({preventScroll: true});
+    }
+  }
 
   currentUnit: Unit | null = null;
   toolbarUnitLabel = '';

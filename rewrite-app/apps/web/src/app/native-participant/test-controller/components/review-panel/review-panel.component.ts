@@ -90,10 +90,20 @@ export class ReviewPanelComponent implements OnInit, OnDestroy {
 
   activeView: 'list' | 'form' = 'form';
   heading: string = `Kommentar verfassen`;
-  private isUnitDataDirty: boolean = true;
+  private isUnitDataDirty: boolean = false;
   private unitChangeSubscription: Subscription | null = null;
 
-  constructor(private tcs: TestControllerService) {}
+  constructor(private tcs: TestControllerService, private element: ElementRef<HTMLElement>) {}
+
+  containsFocus(): boolean {
+    const panel = this.element.nativeElement;
+    return panel.contains(panel.ownerDocument.activeElement);
+  }
+
+  focusInitialField(): void {
+    if (this.activeView === 'list') this.focusNewCommentButton();
+    else this.formComponent.focusReviewer();
+  }
 
   ngOnInit(): void {
     this.unitChangeSubscription = this.tcs.currentUnitSequenceId$

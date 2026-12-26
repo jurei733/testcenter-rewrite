@@ -45,7 +45,29 @@ export async function runNativeParticipantReviewSmoke({browser,base,password,out
    await page.locator('[data-cy="booklet-OWNED.BROWSER"]').getByRole('button',{name:'Starten',exact:true}).click();await page.waitForURL(/\/native-test\/[0-9]+(?:\/|$)/);
    await page.frameLocator('iframe').getByRole('textbox',{name:'Owned answer'}).waitFor();
    const test=/\/native-test\/([0-9]+)/.exec(new URL(page.url()).pathname)?.[1];assert.ok(test);const root='/test/'+test,unit=root+'/unit/OWNED.UNIT';
-   await open();await page.evaluate(()=>document.fonts.ready);
+   const trigger=page.locator('[data-cy=send-comments]');
+   const reviewer=panel.locator('[data-cy=comment-diag-reviewer]');
+   // Material skips the opening transition during the first render. Exercise
+   // real typing across its end once the drawer supports animated entry.
+   await page.locator('mat-sidenav-container.mat-drawer-transition').waitFor();
+   await trigger.click();
+   await comment.waitFor({state:'attached'});
+   const authorBefore='Frueh';
+   await reviewer.pressSequentially(authorBefore,{delay:14});
+   const early='Kommentar beim Oeffnen vollstaendig';
+   await comment.pressSequentially(early,{delay:16});
+   await settled();
+   assert.equal(await comment.inputValue(),early,'Opening the drawer must not redirect typed text into the reviewer name.');
+   assert.equal(await reviewer.inputValue(),authorBefore);
+   assert.ok(await comment.evaluate(node=>node===document.activeElement));
+   await comment.fill('');await reviewer.fill('');
+   await page.keyboard.press('Escape');
+   await closed();
+   await trigger.and(page.locator(':focus')).waitFor();
+   await open();
+   await reviewer.and(page.locator(':focus')).waitFor();
+   mark(prefix+'-early-comment-keeps-focus-and-complete-text');
+   await page.evaluate(()=>document.fonts.ready);
    if(width===390){
     for(const label of ['Neuer Kommentar','Kommentarübersicht']){
      const button=panel.getByRole('button',{name:label,exact:true});

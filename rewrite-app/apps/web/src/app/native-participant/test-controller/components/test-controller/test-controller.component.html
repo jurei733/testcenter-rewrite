@@ -63,8 +63,8 @@
       }
 
       @if (tcs.testMode.canReview) {
-        <button mat-button matTooltip="Kommentar verfassen" data-cy="send-comments"
-                (click)="sideNavContent = 'review-form'; sidenav.toggle()">
+        <button #reviewTrigger mat-button matTooltip="Kommentar verfassen" data-cy="send-comments"
+                (click)="openReview(sidenav)">
           <mat-icon svgIcon="rate_review"></mat-icon>
           Kommentare
         </button>
@@ -103,7 +103,9 @@
 }
 
 <mat-sidenav-container>
-  <mat-sidenav #sidenav mode="over" position="end" opened="false" (openedStart)="reviewComponent?.onOpen()">
+  <mat-sidenav #sidenav mode="over" position="end" opened="false"
+               [autoFocus]="sideNavContent === 'review-form' ? 'dialog' : true"
+               (opened)="focusReview(sidenav)" (closed)="restoreReviewFocus(sidenav)">
     @if (sideNavContent === 'review-form') {
       <tc-review-panel (close)="sidenav.close()"></tc-review-panel>
     } @else {
