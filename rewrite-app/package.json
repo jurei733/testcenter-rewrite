@@ -154,6 +154,8 @@
     "smoke:ui:stars-recovery:built": "node scripts/run-native-stars-recovery-smoke.mjs",
     "smoke:ui:booklet-config": "npm run build && npm run smoke:ui:booklet-config:built",
     "smoke:ui:booklet-config:built": "node scripts/smoke-native-booklet-options.mjs",
+    "smoke:ui:native-fullscreen": "npm run build && npm run smoke:ui:native-fullscreen:built",
+    "smoke:ui:native-fullscreen:built": "node scripts/smoke-native-fullscreen.mjs --application-parity 19.0 && node scripts/smoke-native-fullscreen.mjs --application-parity 19.2",
     "smoke:ui:test-controller": "npm run build && npm run smoke:ui:test-controller:built",
     "smoke:ui:test-controller:built": "npm run smoke:ui:participant-entry:built && npm run smoke:ui:navigation-completeness:built && npm run smoke:ui:booklet-config:built && npm run smoke:ui:native-timed-lock-exit:built && npm run smoke:ui:native-nested-expiry:built && npm run smoke:ui:original-review:built",
     "smoke:ui:activation-roster-warnings": "npm run build && node ./scripts/smoke-native-activation-roster.mjs",

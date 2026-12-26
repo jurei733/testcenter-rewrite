@@ -416,6 +416,13 @@ export const applicationTargets = [
     ui("booklet-config", "Original booklet 55 passed"),
     ui("booklet-config", "Original booklet 56 passed")],
   ["P039", "Fullscreen prompt and button behavior",
+    ...["19.0", "19.2"].flatMap(profile => [
+      ...["native", "supported", "missing", "rejected"].flatMap(mode => ["prompt", "toolbar"].map(action => {
+        const outcome = mode === "native" || mode === "supported" ? "entered" : mode;
+        return ui("native-fullscreen", `native_fullscreen=${profile}:${mode}:${action}:${outcome}:answer-saved:passed`);
+      })),
+      ui("native-fullscreen", `native_fullscreen=${profile}:prompt-updates-while-open-and-decline-preserves-run:passed`)
+    ]),
     ui("booklet-config", "Original booklet 1 passed"),
     ui("booklet-config", "Original booklet 2 passed"),
     ui("booklet-config", "Original booklet 44 passed"),

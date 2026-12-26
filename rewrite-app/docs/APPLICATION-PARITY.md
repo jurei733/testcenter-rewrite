@@ -608,6 +608,18 @@ The 19.0 controller historically ignored empty values. That behavior is
 limited to the explicit 19.0 UI profile. A missing or non-string value
 cannot clear a previous selection.
 
+P039 uses `npm run smoke:ui:native-fullscreen:built` in both 19.0 and
+19.2 profiles. The browser checks the version declared by the running
+app. The initial dialog and toolbar must both enter and exit native
+fullscreen in Chromium. Separate simulated cases exercise success,
+missing browser support, a rejected request and a rejected exit.
+For each entry path the player must save the answer and remain usable.
+After a reload, declining the prompt must preserve the last answer.
+One more check changes the configured prompt while the dialog is open.
+The standalone script still accepts an optional JSON output path for
+diagnostic runs. The parity command requires native success even if a
+diagnostic run might legitimately report that the browser refused it.
+
 P041, P042 and P048 include `npm run smoke:ui:native-paused-exit:built`.
 After a real monitor command, wait for **Der Test wurde kurz angehalten.**
 and leave via the logo. The 19.2 profile asks for confirmation even
