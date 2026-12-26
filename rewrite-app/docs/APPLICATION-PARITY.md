@@ -363,6 +363,16 @@ browser with a window manager that can minimize and restore its window.
 Both checks supply the camera pixels, so physical optics and lighting need
 device testing.
 
+P089 checks the public directory and the chooser for an authenticated
+system check. The fixture uploads `syscheck.xml`, `syscheck-unit.xml` and
+`flow-check.xml` in the reverse of their directory order, alongside seven
+network checks. The browser compares all ten buttons with the public
+entries for the same workspace at sign-in and after reloading. The
+refreshed session must return matching `access.sysCheck` and
+`claims.sysCheck` arrays. A separate workspace with one check takes the
+direct path. Run `npm run smoke:ui:native-system-check:built` to repeat
+the comparison on a built checkout.
+
 ## Mapping the original Cypress scenarios
 
 Use unmodified source directories for the IQB tags, including

@@ -1,5 +1,23 @@
 # Testcenter parity checklist
 
+## Application checks for the two 19.x profiles (2026-12-26)
+
+Use the [application checks](APPLICATION-PARITY.md) for the current
+P001–P111 mapping, its named assertions and the commands for a fresh run.
+The [paired study](IQB-STUDY-COMPARISON.md) compares a running release with
+the Rewrite. Older entries below describe individual revisions and runner
+images. A passing result on one of them does not qualify a later build.
+
+The local comparison for P089 used five XML files with different orders
+for their filenames, identifiers, labels and uploads. In both IQB 19.0.0
+and 19.2.0 the signed-in checks followed filename order after individual
+uploads and after a ZIP import, including a session refresh. The Rewrite
+previously returned storage order on the signed-in path. Both selectors
+now use the same filename comparison within each workspace. The browser
+check covers the rendered choices and both lists in the refreshed session.
+The physical order observed in IQB is a compatibility target for these
+fixtures. The original database query does not specify an `ORDER BY`.
+
 ### Exact second November runner variant (2026-11-03)
 
 Current-head run 41640942834 correctly rejected actual `20261101.114.1` before

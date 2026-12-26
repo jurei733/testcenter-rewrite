@@ -100,14 +100,18 @@ export function readOriginalSystemCheckModeCollection(state:OriginalWorkspaceCon
  return values(state.workspacesByScope).some(row=>row.status==='active'&&tenants.has(row.tenantId)&&
   (types instanceof Map?types.get(row.workspaceId):types[row.workspaceId])==='sysCheck');
 }
-/** PHP glob sorts folder/file names bytewise. Keep int64 workspace IDs raw. */
+/** Keep the signed-in starter and the public directory in IQB's bytewise file order. */
+export function compareOriginalSystemCheckFiles(a: {fileName: string}, b: {fileName: string}): number {
+ return Buffer.compare(Buffer.from(a.fileName, 'utf8'), Buffer.from(b.fileName, 'utf8'));
+}
+/** PHP glob sorts folder names bytewise. Keep int64 workspace IDs raw. */
 export function formatOriginalSystemCheckDirectory(snapshot:OriginalSystemCheckDirectorySnapshot,project:Project):string|null{
  const entries:string[]=[];
  for(const workspace of [...snapshot.workspaces].sort((a,b)=>a.workspaceNumber<b.workspaceNumber?-1:a.workspaceNumber>b.workspaceNumber?1:0)){
   if(!/^[1-9][0-9]{0,18}$/.test(workspace.workspaceNumber))throw Error('Invalid native workspace number.');
   const files=selectOriginalPhysicalWorkspaceFiles(workspace).filter(source=>/\.xml$/i.test(source.fileName)&&project(source).fileType==='SysCheck');
   const catalog=buildWorkspaceFileCatalog(files.map(project));
-  for(const file of [...catalog.items].sort((a,b)=>a.fileName<b.fileName?-1:a.fileName>b.fileName?1:0))
+  for(const file of [...catalog.items].sort(compareOriginalSystemCheckFiles))
    entries.push('{"workspaceId":'+workspace.workspaceNumber+',"name":'+JSON.stringify(file.metadata.identifier)+',"label":'+JSON.stringify(file.metadata.label)+',"description":'+JSON.stringify(file.metadata.description)+'}');
  }
  return entries.length?'['+entries.join(',')+']':null;

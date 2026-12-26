@@ -141,12 +141,38 @@ if (!isSupervisedSmokeChild(import.meta.url)) {
       await page.locator('#choice').click(); await page.getByRole('option', {name: 'B', exact: true}).click();
       await page.locator('#radio').getByLabel('D', {exact: true}).check(); await page.locator('#notes').fill('Owned multiline notes');
     };
+    const directoryResponse = await page.request.get(base + '/sys-checks');
+    assert.equal(directoryResponse.status(), 200);
+    const expectedChoices = (await directoryResponse.json())
+      .filter(row => String(row.workspaceId) === String(setup.workspaceNumber))
+      .map(row => row.name);
+    // flow-check.xml, syscheck-unit.xml, syscheck.xml in the IQB directory.
+    // They were uploaded in reverse order and their IDs sort differently.
+    const sampleChoices = ['R101.FLOW', 'R99.UNITCHECK', 'R98.CHECK'];
+    assert.deepEqual(expectedChoices.filter(id => sampleChoices.includes(id)), sampleChoices);
     await login('r98-syscheck');
     await page.locator('[data-cy="syscheck-R101.FLOW"]').waitFor();
     await page.waitForFunction(() => document.title === 'IQB-Testcenter | Anmelden');
     assert.equal(await page.locator('[data-cy^="syscheck-"]').count(), 3 + sourceNetwork.networkCases.length);
     assert.equal(await page.getByText('Für diese Anmeldung wurde kein Test gefunden.', {exact: true}).count(), 0);
     mark('native-system-check-source-starter-selection');
+    const assertChoiceOrder = async () => {
+      const shown = await page.locator('[data-cy^="syscheck-"]').evaluateAll(buttons =>
+        buttons.map(button => button.getAttribute('data-cy').slice('syscheck-'.length)));
+      assert.deepEqual(shown, expectedChoices);
+    };
+    await assertChoiceOrder();
+    const [restored] = await Promise.all([
+      page.waitForResponse(response => response.request().method() === 'GET' &&
+        new URL(response.url()).pathname === '/session' && response.status() === 200),
+      page.reload()
+    ]);
+    await page.locator('[data-cy="syscheck-R101.FLOW"]').waitFor();
+    const session = await restored.json();
+    assert.deepEqual(session.access.sysCheck, expectedChoices);
+    assert.deepEqual(session.claims.sysCheck.map(row => row.id), expectedChoices);
+    await assertChoiceOrder();
+    mark('native-system-check-starter-file-order-after-login-and-reload');
     await openFlow();
     await page.screenshot({path: join(out, 'welcome.png')});
     assert.equal(await page.locator('.system-check-login').count(), 0);

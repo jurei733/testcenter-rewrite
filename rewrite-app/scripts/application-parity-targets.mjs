@@ -585,6 +585,7 @@ export const applicationTargets = [
   ["P089", "Multiple system-check definitions with starter selection",
     ...starter('sys-check-login-readable-and-operable'),
     systemCheck("native-system-check-source-starter-selection"),
+    systemCheck("native-system-check-starter-file-order-after-login-and-reload"),
     systemCheck("native-anonymous-system-check-public-multiple-checks")],
   ["P090", "Single system-check direct start",
     systemCheck("native-system-check-single-claim-login-autostart"),

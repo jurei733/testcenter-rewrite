@@ -1,7 +1,7 @@
 import { scopedDelegatedAdminAuditEvent, type DelegatedAdminWorkspace } from "./delegated-admin-audit.js";
 import type { DelegatedAdminReadScope, DelegatedAdminTenantChoice, DelegatedAdminWorkspaceChoice } from "@testcenter-rewrite-app/contracts";
 import type {OriginalWorkspaceDependencyChoice,OriginalWorkspaceDependencyChoicesResponse,ResolveOriginalWorkspaceDependencyChoiceRequest,ResolveOriginalWorkspaceDependencyChoiceResponse} from '@testcenter-rewrite-app/contracts';
-import {originalPhysicalSourceIds,selectOriginalPhysicalWorkspaceFiles,readOriginalPhysicalLoginMode,readOriginalPhysicalTesttakers} from './original-workspace-content-type.js';
+import {compareOriginalSystemCheckFiles,originalPhysicalSourceIds,selectOriginalPhysicalWorkspaceFiles,readOriginalPhysicalLoginMode,readOriginalPhysicalTesttakers} from './original-workspace-content-type.js';
 export * from './original-workspace-content-type.js';
 import {decodeSourceBase64} from './source-base64.js';
 import {createOriginalAssetPort} from './original-asset.js';
@@ -34784,7 +34784,8 @@ export const createFirstSliceServices = (
       async systemChecks(entry){
         if(entry.originalOperationalMode!=='sys-check-login')return[];
         const [sources,events]=await Promise.all([repository.listSourcePackagesByWorkspace(entry.tenantId,entry.workspaceId),repository.listWorkspaceActivityEventsByWorkspace(entry.tenantId,entry.workspaceId)]);
-        const files=currentSystemCheckFiles(sources,events);
+        const files=currentSystemCheckFiles(sources,events)
+          .sort((a,b)=>compareOriginalSystemCheckFiles(a.source,b.source));
         if(!files.length)return[];
         const workspaceId=await repository.getOrCreateOriginalWorkspaceNumber(entry);
         return files.map(({metadata})=>({id:metadata.identifier,type:'sysCheck' as const,label:metadata.label,flags:[] as [],workspaceId,description:metadata.description}));
