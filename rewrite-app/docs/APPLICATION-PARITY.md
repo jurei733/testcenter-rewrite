@@ -22,6 +22,35 @@ observes recovery and verifies the saved response. The separate `/api/v1`
 check covers both entry methods, concurrent SSE clients, export, and the
 real 60-second lease. Run both with `npm run smoke:ui:participant-presence:built`.
 
+## Mapping the original Cypress scenarios
+
+Use unmodified source directories for the IQB tags, including
+`e2e/src/e2e`. No original application or Cypress installation is required
+for this inventory.
+
+```sh
+npm run --silent parity:cypress -- 19.0.0 /path/to/iqb190 > /tmp/iqb190-inventory.json
+npm run --silent parity:cypress -- 19.2.0 /path/to/iqb192 > /tmp/iqb192-inventory.json
+```
+
+The command checks the paths and bytes of all `.cy.ts` files before reading
+the TypeScript syntax tree. Each key contains the release, path, source line
+and, for generated cases, the repetition. Keep the key and declaration SHA
+in any execution report. Repeated titles alone cannot identify a run.
+
+| IQB tag | Files | Test declarations | Expanded cases | Marked skipped upstream |
+|---|---:|---:|---:|---:|
+| 19.0.0 | 49 | 321 | 420 | 101 |
+| 19.2.0 | 54 | 343 | 442 | 143 |
+
+StarS has three sequences of 28 units and Speedtest has three sequences of
+seven. The mapping retains the upstream skip flag even when a case is run
+independently. `targets` lists related functionality in the Rewrite plan.
+The inventory executes no test. Record each side's result, test method and
+any fixture or navigation adaptations separately. Supplement the original
+specs for features such as attachments, which have no dedicated Cypress
+suite in these tags.
+
 ## Local verification
 
 Use a clean checkout with Node 22, npm, the project's Chromium installation,
