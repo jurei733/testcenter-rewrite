@@ -367,6 +367,10 @@ export const applicationTargets = [
     ui("adaptive-runtime", "adaptive_native=auto-branch-code-incomplete-leave-lock:passed")],
   ["P032", "Adaptive booklet progression",
     ...adaptiveMonitor,
+    unit("a later untracked Unit in the same response buffer cannot cancel an adaptive branch"),
+    unit("adaptive variables accept equivalent IQB JSON formatting and escaped identifiers"),
+    ...["19.0", "19.2"].map(profile =>
+      ui("adaptive-runtime", "adaptive_native=" + profile + ":formatted-responses-branch-and-return:passed")),
     ui("adaptive-runtime", "adaptive_native=both-inputs-saved-after-immediate-branch:passed"),
     compatibility("original Testcenter compatibility corpus executes the current adaptive package and all official routes"),
     compatibility("original Testcenter compatibility corpus composes current adaptive routing with runtime restrictions"),

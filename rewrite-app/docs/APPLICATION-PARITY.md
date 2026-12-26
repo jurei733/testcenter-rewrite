@@ -226,6 +226,19 @@ keystroke. The sum must exceed 2 to reach the professional branch. The
 test also reads both values and their changed status from the original
 decision unit in SQLite. Run `npm run smoke:ui:adaptive-runtime:built`.
 
+The same command checks P032 with an additional local Player fixture in
+each profile. It returns an IQB response array with spaces before the
+colons, then one with a Unicode escape in the variable ID. Both encode
+the tracked variable `points`. A value of 8 must open Bonus and 2 must
+open Basis. Returning to the decision task and reloading must restore
+the original text after each choice. The transport must keep the bytes
+of each answer unchanged when it reads the value for the branch.
+
+The controller test also submits three Units together. Changes from
+both tracked Units must be applied before evaluating the branch once.
+The last Unit has no tracked variables and must still be saved. Repeating
+the same values must leave the branch unchanged.
+
 The same command covers P033 in Demo, Review and Trial. Each login
 offers the original adaptive booklet under a separate ID with two preset
 choices for bonus material. Choose the variant with bonus material and

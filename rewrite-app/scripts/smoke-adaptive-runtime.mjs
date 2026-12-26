@@ -10,6 +10,7 @@ import { brotliDecompressSync } from "node:zlib";
 
 import { chromium } from "playwright";
 import { nativeFixtureXml, nativeBrowserReply } from "./native-participant-browser-fixture.mjs";
+import { checkAdaptiveResponses } from "./native-adaptive-responses-smoke.mjs";
 
 const store = process.env.FIRST_SLICE_STORE ?? "sqlite";
 const serverEntry = resolve("apps/api/dist/apps/api/src/index.js");
@@ -652,8 +653,10 @@ try {
       await context.close();
     }
   }
-  process.stdout.write("Adaptive native browser smoke passed current routing and composed restrictions.\n");
 } finally {
   await browser?.close();
   await stopChild(child);
 }
+
+for (const profile of ["19.0", "19.2"]) await checkAdaptiveResponses(profile);
+process.stdout.write("Adaptive native browser smoke passed current routing and composed restrictions.\n");

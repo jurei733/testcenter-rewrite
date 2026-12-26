@@ -254,11 +254,12 @@ export class TestControllerService {
         let trackedVariablesChanged = false;
         buffer
           .forEach(changedDataPartsPerUnit => {
-            trackedVariablesChanged = this.updateVariables(
+            const changed = this.updateVariables(
               this.unitAliasMap[changedDataPartsPerUnit.unitAlias],
               changedDataPartsPerUnit.unitStateDataType,
               changedDataPartsPerUnit.dataParts
             );
+            if (changed) trackedVariablesChanged = true;
           });
 
         if (trackedVariablesChanged) {
@@ -1152,30 +1153,27 @@ export class TestControllerService {
       return false;
     }
 
-    const filterRegex = new RegExp(
-      trackedVariables
-        .map(varn => `"id":\\s*"${varn.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"`)
-        .join('|')
-    );
-
     let somethingChanged = false;
     Object.values(dataParts)
       .forEach(dataPart => {
-        if (!dataPart.match(filterRegex)) {
-          // for the sake of performance we check the appearance of the tracked variable in the chunk before JSON.parse
-          // see commit message for details
+        // Only response arrays contribute to the branch. Keep the original
+        // text for storage, including other Player data in the same report.
+        if (!/^\s*\[/.test(dataPart)) return;
+        let data: unknown;
+        try {
+          data = JSON.parse(dataPart);
+        } catch {
           return;
         }
-        const data = JSON.parse(dataPart);
         if (!Array.isArray(data)) {
           return;
         }
         data
           .forEach(variable => {
-            if (!isIQBVariable(variable)) {
+            if (variable === null || !isIQBVariable(variable)) {
               return;
             }
-            if (typeof this.units[sequenceId].variables[variable.id] === 'undefined') {
+            if (!Object.hasOwn(this.units[sequenceId].variables, variable.id)) {
               // variable is not tracked
               return;
             }

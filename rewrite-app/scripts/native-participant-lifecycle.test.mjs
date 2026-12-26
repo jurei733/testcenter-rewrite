@@ -2224,3 +2224,76 @@ for(const storageRestored of [false,true])test(`an unsecured current Unit retrie
  if(storageRestored){assert.deepEqual(delivered.map(row=>row.url.split('/').at(-2)),['LIVE','OLDER_A','OLDER_B']);assert.equal(f.storage.length,0);}
  else{assert.deepEqual([...f.storage.values],before,'An unrelated storage failure must preserve every abandoned packet');f.storage.failing=false;await client.retryPendingUnits();assert.equal(f.storage.length,0);}
 });
+
+test('a later untracked Unit in the same response buffer cannot cancel an adaptive branch', () => {
+  const {controller, calls, finish} = nativeBuffers();
+  try {
+    delete controller.updateVariables;
+    const unfilled = {id: 'var1', status: 'UNSET', value: null};
+    const state = {
+      current: 'base',
+      options: [
+        {id: 'advanced', conditions: [{
+          source: {type: 'Value', unitAlias: 'UNIT_A', variable: 'var1', default: ''},
+          expression: {type: 'equal', value: 'ready'}
+        }]},
+        {id: 'base', conditions: []}
+      ]
+    };
+    controller.booklet = {states: {branch: state}, config: {}};
+    controller.units = {
+      1: {id: 'A', alias: 'UNIT_A', variables: {var1: unfilled}, scheme: []},
+      2: {id: 'B', alias: 'UNIT_B', variables: {var2: {...unfilled, id: 'var2'}}, scheme: []},
+      3: {id: 'C', alias: 'UNIT_C', variables: {}, scheme: []}
+    };
+    controller.unitAliasMap = {UNIT_A: 1, UNIT_B: 2, UNIT_C: 3};
+    const branches = [];
+    controller.onStateOptionChanged = () => branches.push(state.current);
+    const send = (unitAlias, id, value) => controller.unitDataPartsBuffer$.next({
+      testId: controller.testId, unitAlias, unitStateDataType: 'iqb-standard@1.0',
+      dataParts: {page: JSON.stringify([{id, status: 'VALUE_CHANGED', value}])}
+    });
+    send('UNIT_A', 'var1', 'ready');
+    send('UNIT_B', 'var2', 'also updated');
+    send('UNIT_C', 'other', 'ordinary text');
+    controller.bufferClosed$.next('first');
+    assert.equal(controller.units[2].variables.var2.value, 'also updated');
+    assert.deepEqual(branches, ['advanced']);
+    assert.deepEqual(calls.filter(([kind]) => kind === 'unitData').map(call => call[2]), ['UNIT_A', 'UNIT_B', 'UNIT_C']);
+    send('UNIT_A', 'var1', 'ready');
+    send('UNIT_B', 'var2', 'also updated');
+    controller.bufferClosed$.next('unchanged');
+    assert.deepEqual(branches, ['advanced']);
+    send('UNIT_A', 'var1', 'back');
+    controller.bufferClosed$.next('last');
+    assert.deepEqual(branches, ['advanced', 'base']);
+  } finally {
+    finish();
+  }
+});
+
+test('adaptive variables accept equivalent IQB JSON formatting and escaped identifiers', () => {
+  const {controller, finish} = nativeBuffers();
+  try {
+    delete controller.updateVariables;
+    controller.mds = {appConfig: {iqbStandardResponseTypeMin: 1, iqbStandardResponseTypeMax: 5}};
+    const variable = {id: 'var1', status: 'UNSET', value: null};
+    controller.units[1] = {variables: {var1: variable}, scheme: []};
+    const report = (page, version = 'iqb-standard@1.0') => controller.updateVariables(1, version, {page});
+    const spaced = '[{ "id" : "var1", "status" : "VALUE_CHANGED", "value" : "a" }]';
+    const escaped = '[{"id":"var\\u0031","status":"VALUE_CHANGED","value":"b"}]';
+    assert.equal(report(spaced, 'iqb-standard@6.0'), false);
+    assert.equal(controller.updateVariables(1, 'iqb-standard@1.0', {
+      label: '[page 1]', help: '[null]', page: spaced
+    }), true);
+    assert.equal(controller.units[1].variables.var1.value, 'a');
+    assert.equal(report(escaped), true);
+    assert.equal(controller.units[1].variables.var1.value, 'b');
+    assert.equal(report(escaped), false);
+    assert.equal(report('{"id":"var1","status":"VALUE_CHANGED","value":"x"}'), false);
+    assert.equal(report('[{"id":"other","status":"VALUE_CHANGED","value":"x"}]'), false);
+    assert.deepEqual(Object.keys(controller.units[1].variables), ['var1']);
+  } finally {
+    finish();
+  }
+});
