@@ -13,6 +13,12 @@ The profile-specific flag comes from the two releases' respective
 `definitions/testtaker/test-mode.json` files. The ordinary participant's
 menu still follows the booklet configuration.
 
+P022 covers navigation before an outlet has mounted its Unit component.
+The guard must consult the leave check with the actual destination even
+when there is no Player to hold. The same row checks that an existing
+frame stays inert until the route settles, including cancelled and
+overlapping navigations.
+
 The starter-access browser suite also checks the IQB 19.2 error dialog
 when loading a Test. The login and Test creation are real. The browser
 supplies one controlled failure for the Test read, including the normal

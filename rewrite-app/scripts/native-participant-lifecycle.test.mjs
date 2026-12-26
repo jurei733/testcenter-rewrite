@@ -1049,6 +1049,19 @@ test('destroying the actual Unit host before its deferred initialization prevent
 });
 const {UnitDeactivateGuard}=load('test-controller/routing/unit-deactivate.guard.ts');
 function leaving(){const f=playerChannel(),pending=new rx.Subject(),events=new rx.Subject();let id=7;const client={ownError:error=>error,accessSignal:f.owner.signal,get isCurrent(){return !f.owner.signal.aborted;}},tcs={booklet:{config:{}},getUnitDeactivationCheck:()=>pending},router={currentNavigation:()=>({id,trigger:'imperative'}),events};bindings.set(NativeHttpClient,client);return{...f,pending,events,tcs,router,guard:new UnitDeactivateGuard(tcs,router),component:{holdPlayer:()=>f.channel.hold()},nextNavigation:()=>id++};}
+test('native unit deactivation without a mounted outlet still performs the leave check', async () => {
+ for (const allow of [false, true]) {
+  const f = leaving();
+  const targets = [];
+  f.tcs.getUnitDeactivationCheck = url => { targets.push(url); return rx.of(allow); };
+  const result = f.guard.canDeactivate(null, {}, {}, {url: '/native-test/1/status'});
+  assert.equal(await rx.firstValueFrom(result), allow);
+  assert.deepEqual(targets, ['/native-test/1/status']);
+  f.events.next(new navigationTypes.NavigationEnd(7));
+  assert.equal(f.events.observers.length, 0);
+  f.channel.destroy();
+ }
+});
 test('actual native leave guard retains the frame inert through saving and restores it unchanged on Stay',()=>{
  const f=leaving(),before=f.frame;let result;f.guard.canDeactivate(f.component,{}, {},{url:'/native-test/1/u/2'}).subscribe(v=>result=v);assert.equal(f.frame.inert,true);assert.equal(f.frame.isConnected,true);assert.equal(result,undefined);f.pending.next(false);assert.equal(result,false);assert.equal(f.frame,before);assert.equal(f.frame.inert,false);assert.equal(f.frame.isConnected,true);assert.equal(f.events.observers.length,0);f.channel.destroy();
 });

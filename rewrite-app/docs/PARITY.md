@@ -27,6 +27,14 @@ participant now waits for an in-flight predecessor before dispatching its
 successor. This leaves the existing retry limits, revision checks and
 local journal in place.
 
+For P022, the 19.2 router tests exercise navigation without a mounted
+outlet. Angular passes a null component in this case. The Rewrite used
+to fail before consulting the Unit leave check. The guard now holds a
+Player only while a frame exists. A refusal still cancels navigation and
+an allowed transition still waits for the save decision. The standalone
+regression exercises both paths. The lifecycle suite also covers the
+mounted frame, cancellation, overlapping holds and retirement.
+
 ### Exact second November runner variant (2026-11-03)
 
 Current-head run 41640942834 correctly rejected actual `20261101.114.1` before
