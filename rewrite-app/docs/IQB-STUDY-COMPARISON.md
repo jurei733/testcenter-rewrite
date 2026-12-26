@@ -43,8 +43,11 @@ This is an HTTP integration check. Player interaction, layout, background recove
 Use the same prerequisites and environment variables as for the HTTP
 comparison. Both installations must also serve their own front ends at
 the same origins, with IQB at `/#/r/admin-login` and the Rewrite at
-`/app/ops?ui=original`. Install the Chromium version from the Playwright
-lockfile with `npx playwright install chromium`. The browser runs visibly
+`/app/ops?ui=original`. Install the browsers from the locked Playwright
+package with `npx playwright install chromium firefox webkit`. Chromium
+runs by default. Set `IQB_STUDY_BROWSER=firefox` or `IQB_STUDY_BROWSER=webkit`
+to repeat all steps with that engine. Both sides use the same engine for each
+comparison. The JSON includes its name and version. The browser runs visibly
 by default. Set `UI_SMOKE_HEADFUL=false` for a headless run.
 
 ```sh

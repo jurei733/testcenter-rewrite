@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {compareStudies, identities, localApi, monitorSnapshot, prepareStudy, sortedLogCsv, validateStudyProgress} from './compare-iqb-study.mjs';
-import {compareBrowserStudies, studyCsv, verifyDownload} from './compare-iqb-browser-study.mjs';
+import {compareBrowserStudies, studyBrowser, studyCsv, verifyDownload} from './compare-iqb-browser-study.mjs';
+
+test('browser study defaults to Chromium and only accepts the named Playwright engines', () => {
+  assert.equal(studyBrowser().name(), 'chromium');
+  for (const name of ['chromium', 'firefox', 'webkit']) assert.equal(studyBrowser(name).name(), name);
+  for (const invalid of ['', 'chrome', 'constructor', '__proto__']) assert.throws(() => studyBrowser(invalid));
+});
 
 test('the destructive sample comparison accepts only dedicated loopback endpoints', () => {
   assert.equal(localApi('http://127.0.0.1:8080/api/'), 'http://127.0.0.1:8080/api');

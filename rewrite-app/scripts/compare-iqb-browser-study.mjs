@@ -5,7 +5,7 @@ import {createHash} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {chromium} from 'playwright';
+import {chromium, firefox, webkit} from 'playwright';
 import {prepareStudy} from './compare-iqb-study.mjs';
 import {waitForOriginalSampleResource} from './original-sample-readiness.mjs';
 
@@ -74,6 +74,10 @@ async function browserStudy(browser, study, side) {
     await by(admin, 'logo').click();
     const card = by(admin, 'workspace-card-' + prefix);
     await card.locator('button').click();
+    // Firefox can render the upload input before the Angular hash navigation
+    // has reached the browser. Require both the route and the enabled control.
+    await admin.waitForURL(url => url.origin === origin &&
+      /\/admin\/[1-9]\d*\/files$/.test(rewrite ? url.pathname : url.hash));
     await admin.waitForFunction(() => document.querySelector('[data-cy="upload-file-select"]')?.disabled === false);
     const path = rewrite ? new URL(admin.url()).pathname : new URL(admin.url()).hash;
     const id = path.match(/\/admin\/([1-9]\d*)\/files$/)?.[1];
@@ -365,9 +369,16 @@ export function compareBrowserStudies(iqb, rewrite) {
   };
 }
 
+export function studyBrowser(name = 'chromium') {
+  const engines = {chromium, firefox, webkit};
+  assert.ok(Object.hasOwn(engines, name), 'Use chromium, firefox or webkit');
+  return engines[name];
+}
+
 async function main() {
+  const engine = studyBrowser(process.env.IQB_STUDY_BROWSER);
   const study = await prepareStudy();
-  const browser = await chromium.launch({headless: process.env.UI_SMOKE_HEADFUL === 'false'});
+  const browser = await engine.launch({headless: process.env.UI_SMOKE_HEADFUL === 'false'});
   try {
     const [original, candidate] = study.sides;
     const iqb = await browserStudy(browser, study, original);
@@ -375,7 +386,7 @@ async function main() {
     const comparison = compareBrowserStudies(iqb, rewrite);
     console.log(JSON.stringify({
       version: study.version, sampleSha256: study.sampleSha256, workspace: study.prefix,
-      browser: browser.version(), ...comparison
+      engine: engine.name(), browser: browser.version(), ...comparison
     }, null, 2));
   } finally {
     await browser.close();
