@@ -17,7 +17,7 @@
           @if (visualMode === 'keypad-numbers') {
             {{ item }}
           } @else if (visualMode == 'keypad-symbols') {
-            <mat-icon [svgIcon]="item !== null ? buttonIcons[item] : ''"></mat-icon>
+            <mat-icon [svgIcon]="item !== null ? activeIconSet[item] : ''"></mat-icon>
           } @else if (item) {
             <img [src]="activeIconSet[item]" alt="" />
           }

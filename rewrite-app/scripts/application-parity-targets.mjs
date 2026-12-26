@@ -338,6 +338,8 @@ export const applicationTargets = [
     ui("adaptive-runtime", "adaptive_native=run-hot-return:expiry:locked:passed"),
     ui("adaptive-runtime", "adaptive_native=run-review:expiry:advisory:passed")],
   ["P028", "Unlock code gated progression",
+    unit('block release words use the login keypad only when every position can be entered'),
+    ...starterAccess('booklet-words-with-login-keypads'),
     ...playerEnd('simulation'),
     sqlite("original Testcenter code-gated testlets require a durable run unlock"),
     compatibility("original Testcenter compatibility corpus preserves nested timer, code, and completeness precedence"),

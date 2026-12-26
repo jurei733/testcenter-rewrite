@@ -9,14 +9,23 @@ const keypads = [
   ['keypad-symbols-alt', '123', 'Apfel']
 ];
 const textField = ['text-field', 'Beta'];
+// A participant's login keypad can be a poor fit for a particular booklet's release word.
+const blocks = ['sample', '12345', '123', '789', '12340', 'Z'];
 const customTitle = 'Bitte Eingabe prüfen';
 const customBody = 'Vergleiche den Code auf deiner Karte mit deiner Eingabe und versuche es noch einmal.';
 const viewports = [[1280,800],[900,650],[768,1024],[667,375],[390,844],[320,568]];
 
 export async function seedKeypads(upload, password) {
+  await upload('locks.xml', xml('Booklet', 'testcenter-booklet-xml/18.0',
+    '<Metadata><Id>ENTRY.LOCKS</Id><Label>Freigaben</Label></Metadata>' +
+    '<Units><Unit id="ENTRY.UNIT" label="Start"/>' + blocks.map((word, i) =>
+      '<Testlet id="block' + i + '" label="Abschnitt ' + i + '"><Restrictions>' +
+      '<CodeToEnter code="' + word + '">Bitte Karte ' + i + ' verwenden.</CodeToEnter></Restrictions>' +
+      '<Unit id="ENTRY.UNIT" alias="NEXT' + i + '" label="Aufgabe ' + i + '"/></Testlet>'
+    ).join('') + '</Units>'));
   const member = ([type, code]) =>
     '<Login name="entry-' + type + '" pw="' + password + '" mode="run-hot-return">' +
-    ['FIRST', 'NEXT'].map(id => '<Booklet codes="' + code + '">ENTRY.' + id + '</Booklet>').join('') +
+    ['FIRST', 'NEXT', 'LOCKS'].map(id => '<Booklet codes="' + code + '">ENTRY.' + id + '</Booklet>').join('') +
     (type === 'text-field' ? '' : '<ViewSettings><codeInput><type>' + type + '</type><length>' + code.length +
     '</length></codeInput></ViewSettings>') + '</Login>';
   await upload('keypads.xml', xml('Testtakers', 'testcenter-testtaker-xml/18.0',
@@ -25,6 +34,57 @@ export async function seedKeypads(upload, password) {
     '<Metadata/><CustomTexts><CustomText key="login_codeInputErrorTitle">' + customTitle + '</CustomText>' +
     '<CustomText key="login_codeInputErrorBody">' + customBody + '</CustomText></CustomTexts>' +
     '<Group id="ENTRY.FIELD" label="Text">' + member(textField) + '</Group>'));
+}
+
+async function exerciseLocks(page, type, output) {
+  const task = page.frameLocator('iframe.unitHost').getByText('Testaufgabe');
+  const lock = page.locator('tc-code-input.unit-lock-code');
+  const pictures = type === 'keypad-symbols-alt';
+  const keypadWord = pictures ? '123' : '12345';
+  await setViewport(page, 1280, 800);
+  await page.locator('[data-cy="booklet-ENTRY.LOCKS"] button').first().click();
+  await task.waitFor();
+  for (const [i, word] of blocks.entries()) {
+    await page.locator('[data-cy="unit-navigation-forward"]').click();
+    await lock.getByText('Bitte Karte ' + i + ' verwenden.', {exact: true}).waitFor();
+    const keypad = word === keypadWord;
+    const field = lock.locator('input[data-cy="code-input"]');
+    const keys = lock.locator('button[data-cy^="code-btn-"]');
+    const evidence = type + ' block ' + i;
+    if (i === 0 || keypad) {
+      await setViewport(page, 320, 568);
+    }
+    await page.screenshot({path:join(output,type + '-block-' + i + '.png')});
+    if (i === 0 || keypad) {
+      const bounds = await lock.evaluate(root => {
+        const panel = root.closest('.lock-overlay');
+        const outside = [];
+        for (const element of root.querySelectorAll('button, input, p, h2')) {
+          const rect = element.getBoundingClientRect();
+          if (rect.left < -0.5 || rect.right > innerWidth + 0.5) {
+            outside.push([element.dataset.cy ?? element.tagName, rect.left, rect.right]);
+          }
+        }
+        return {overflow:panel.scrollWidth - panel.clientWidth, outside};
+      });
+      assert.deepEqual(bounds, {overflow:0, outside:[]}, evidence + ' fits at 320px');
+    }
+    assert.equal(await field.isVisible(), !keypad, evidence + ' text field');
+    assert.equal(await keys.count(), keypad ? (pictures ? 6 : 9) : 0, evidence + ' keys');
+    if (keypad) {
+      assert.equal(await lock.locator('fieldset button').count(), word.length);
+      for (const digit of word) await lock.locator('[data-cy="code-btn-' + digit + '"]').click();
+    } else {
+      const next = lock.getByRole('button', {name:'Weiter', exact:true});
+      assert.equal(await next.isDisabled(), true);
+      await field.fill(word);
+      await next.click();
+    }
+    await lock.waitFor({state:'detached'});
+    await page.locator('[data-cy="unit-title"]').filter({hasText:'Aufgabe ' + i}).waitFor();
+    await task.waitFor();
+    if (i === 0 || keypad) await setViewport(page, 1280, 800);
+  }
 }
 
 async function openField(page, base, type, password) {
@@ -120,6 +180,7 @@ export async function exerciseKeypads({browser, base, password, output}, version
       await session;
       await cy('booklet-ENTRY.FIRST').waitFor();
       await cy('booklet-ENTRY.NEXT').waitFor();
+      await exerciseLocks(page, type, output);
       assert.equal(attempts.length, 1);
     } finally {
       await writeFile(join(output,'keypads.json'), JSON.stringify({version, evidence, problems}, null, 2) + '\n');
@@ -128,6 +189,7 @@ export async function exerciseKeypads({browser, base, password, output}, version
   }
   assert.deepEqual(problems, []);
   console.log('starter_access=' + version + '-numeric-symbol-and-picture-keypads:passed');
+  console.log('starter_access=' + version + '-booklet-words-with-login-keypads:passed');
 }
 
 // Render a controlled rejection for a valid fixture value. This part tests the
@@ -144,6 +206,8 @@ export async function exerciseCodeFeedback({browser, base, password, output}, ve
       const field = host.getByRole('textbox', {name:'Code', exact:true});
       const text = type === 'text-field';
       if (text) {
+        await field.fill(code[0]);
+        assert.equal(await host.locator('[data-cy="continue"]').isDisabled(), true);
         await field.fill(code);
         const clear = host.getByRole('button', {name:'Code löschen', exact:true});
         if (await clear.count() === 1) {

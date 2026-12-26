@@ -3,7 +3,7 @@
 </ng-template>
 
 @if (inputType === 'text-field') {
-  <tc-code-text-field-form [buttonLabel]="buttonLabel" [disabled]="disabled"
+  <tc-code-text-field-form [buttonLabel]="buttonLabel" [disabled]="disabled" [minimumLength]="minimumLength"
                            (submitCode)="onSubmit($event)">
     <ng-container *ngTemplateOutlet="projectedContent"></ng-container>
   </tc-code-text-field-form>

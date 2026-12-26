@@ -1019,6 +1019,26 @@ test('a delayed old native view cleanup cannot retire the replacement frame leas
 });
 angular.Component=()=>value=>value;angular.ViewChild=()=>()=>{};
 const {VeronaAPIService}=load('test-controller/services/verona-api.service.ts'),{UnithostComponent}=load('test-controller/components/unithost/unithost.component.ts');
+test('block release words use the login keypad only when every position can be entered', () => {
+  const {blockInputMode} = load('shared/components/code-input/code-keypad.ts');
+  for (const [mode, word] of [
+    ['keypad-numbers', '987654321'],
+    ['keypad-symbols', '123456789'],
+    ['keypad-symbols-alt', '654321']
+  ]) {
+    assert.equal(blockInputMode(mode, word.length, word), mode);
+    for (const length of [undefined, word.length - 1, word.length + 1]) {
+      assert.equal(blockInputMode(mode, length, word), 'text-field');
+    }
+    for (const prompt of ['sample', 'Ö', '901', 'a123', '1 2', '1.2']) {
+      assert.equal(blockInputMode(mode, prompt.length, prompt), 'text-field');
+    }
+  }
+  assert.equal(blockInputMode('text-field', 3, '123'), 'text-field');
+  assert.equal(blockInputMode('keypad-symbols-alt', 3, '127'), 'text-field');
+  assert.equal(blockInputMode('keypad-symbols', 3, '127'), 'keypad-symbols');
+});
+
 function unitHost(){
  bindings.set(navigationTypes.Router,{currentNavigation:()=>null,lastSuccessfulNavigation:()=>null});
  const owner=new AbortController(),client={accessSignal:owner.signal,get isCurrent(){return !owner.signal.aborted;}},sent=[];bindings.set(NativeHttpClient,client);bindings.set(tokens.NATIVE_FILE_SERVER_URL,'/');const api=new VeronaAPIService();

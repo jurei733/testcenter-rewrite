@@ -5,6 +5,7 @@ import {KeyValuePipe} from '@angular/common';
 import {NativeMonitorIconComponent as MatIconModule} from '../../../../../native-monitor/native-monitor-icon.component';
 import {MatFabButton} from '@angular/material/button';
 import { type CodeInputType } from '../../../../app.interfaces';
+import { keypadIcons } from '../code-keypad';
 
 @Component({
   selector: 'tc-code-keypad-form',
@@ -19,28 +20,7 @@ export class FabFormComponent implements OnInit {
   @Output() submitCode = new EventEmitter<string>();
   @Output() clearInput = new EventEmitter<void>();
 
-  readonly buttonIcons: { [key: number]: string } = {
-    1: 'star',
-    2: 'favorite',
-    3: 'crop_square',
-    4: 'bedtime',
-    5: 'sentiment_satisfied',
-    6: 'cloud',
-    7: 'filter_vintage',
-    8: 'wb_sunny',
-    9: 'change_history'
-  };
-
-  readonly altButtonIcons: { [key: number]: string } = {
-    1: 'assets/icons/code_input_alt/apple.png',
-    2: 'assets/icons/code_input_alt/house.png',
-    3: 'assets/icons/code_input_alt/cup.png',
-    4: 'assets/icons/code_input_alt/sun.png',
-    5: 'assets/icons/code_input_alt/book.png',
-    6: 'assets/icons/code_input_alt/eye.png'
-  };
-
-  activeIconSet: { [key: number]: string } = this.buttonIcons;
+  activeIconSet = keypadIcons(this.visualMode);
   private readonly symbols = ['Stern', 'Herz', 'Quadrat', 'Mond', 'Smiley', 'Wolke', 'Blume', 'Sonne', 'Dreieck'];
   private readonly pictures = ['Apfel', 'Haus', 'Tasse', 'Sonne', 'Buch', 'Auge'];
 
@@ -55,7 +35,7 @@ export class FabFormComponent implements OnInit {
 
 
   ngOnInit(): void {
-    this.activeIconSet = this.visualMode === 'keypad-symbols-alt' ? this.altButtonIcons : this.buttonIcons;
+    this.activeIconSet = keypadIcons(this.visualMode);
     this.selectedValues = signal<(number | null)[]>(Array(this.length).fill(null));
   }
 

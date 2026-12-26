@@ -16,6 +16,7 @@ import { CustomtextPipe, CustomtextService, MainDataService } from '../../../sha
 import { AppError, type AuthData, type CodeInputType } from '../../../app.interfaces';
 import { ThemeService } from '../../../shared/services/theme.service';
 import { CodeInputComponent } from '../../../shared/components/code-input/code-input.component';
+import { blockInputMode } from '../../../shared/components/code-input/code-keypad';
 import { TestControllerService } from '../../services/test-controller.service';
 import { BackendService } from '../../services/backend.service';
 import { type NavigationState, type Unit, type UnitEntryNavigation, isEqualNavigation } from '../../interfaces/test-controller.interfaces';
@@ -67,9 +68,15 @@ export class UnithostComponent implements OnInit, OnDestroy {
   private initialization:ReturnType<typeof setTimeout>|undefined;
   clearCode: string = '';
 
-  codeInputMode: CodeInputType = 'text-field';
+  private loginInputMode: CodeInputType = 'text-field';
   codeInputLength: number | undefined; // only used for keypad input
   codeInputErrorText: string = '';
+
+  get codeInputMode(): CodeInputType {
+    const lock = this.tcs.currentUnit?.parent.locked;
+    const word = lock?.through.restrictions.codeToEnter?.code;
+    return word ? blockInputMode(this.loginInputMode, this.codeInputLength, word) : this.loginInputMode;
+  }
 
   private readonly fileServerUrl=inject(NATIVE_FILE_SERVER_URL);
   private readonly router=inject(Router);
@@ -108,7 +115,7 @@ export class UnithostComponent implements OnInit, OnDestroy {
         .subscribe(navigationState => this.updatePlayerConfig(navigationState));
     });
     const authData = this.mds.getAuthData();
-    this.codeInputMode = authData?.viewSettings.codeInput?.type || 'text-field';
+    this.loginInputMode = authData?.viewSettings.codeInput?.type || 'text-field';
     this.codeInputLength = authData?.viewSettings.codeInput?.length;
   }
 

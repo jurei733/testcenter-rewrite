@@ -40,17 +40,20 @@
   max-height: 100%;
 }
 
+.lock-overlay:has(> tc-code-input.unit-lock-code) {
+  overflow: auto;
+}
+
+.lock-overlay tc-code-input.unit-lock-code {
+  flex: 0 0 auto;
+  max-height: none;
+}
+
 @media (max-width: 720px) {
   .lock-overlay:has(> tc-code-input.unit-lock-code) {
     box-sizing: border-box;
     max-width: 100%;
-    overflow: auto;
     padding: 12px 16px;
-  }
-
-  .lock-overlay tc-code-input.unit-lock-code {
-    flex: 0 0 auto;
-    max-height: none;
   }
 }
 

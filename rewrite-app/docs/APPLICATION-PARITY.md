@@ -134,8 +134,18 @@ P004 uses number and symbol grids with five positions and the alternative
 picture grid with three. It checks all three at 1280, 900, 768, 667, 390
 and 320 pixels in both profiles. The browser checks the positions, touch
 targets, keypad images and header, enters one symbol by keyboard, removes
-it, then submits a complete code. The two assigned booklets must appear
+it, then submits a complete code. The three assigned booklets must appear
 after a single person request. Run `npm run smoke:ui:starter-access:built`.
+
+P028 follows each of these three logins into the same six locked blocks.
+A compatible code must keep the participant's keypad. The browser also
+enters words, mismatched lengths and digits absent from the chosen grid
+in a text field. Each block must present its own prompt, accept the
+specified word and open its unit. The one-character block word is valid
+under the booklet schema. The two-character minimum on the login form
+stays in place. This covers the conflict in IQB's ASPECT booklet1.xml,
+where two of the test participants use symbol keys but the second unit
+requires the word `sample`.
 
 The same suite also exercises feedback in the three keypads and the
 ordinary Code text field. For this layout check only, the browser returns
