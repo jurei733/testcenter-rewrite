@@ -4,6 +4,53 @@ import assert from 'node:assert/strict';
 import {readFile,writeFile} from 'node:fs/promises';
 import {resolve,join} from 'node:path';
 
+const welcomeTitle = 'Willkommen im Testraum';
+const welcomeText = 'Bitte den Anmeldenamen von der Karte eingeben.';
+
+async function checkPublicSettings(editor, bytes, artifacts) {
+ const origin = new URL(editor.url()).origin;
+ const page = await editor.context().browser().newPage({locale:'de-DE'});
+ const problems = [];
+ page.on('pageerror', error => problems.push(error.name));
+ page.setDefaultTimeout(10_000);
+ try {
+  for (const width of [1280, 390]) {
+   await page.setViewportSize({width, height:844});
+   await page.goto(origin + '/app/native-start/login');
+   const welcome = page.locator('.welcome-section');
+   await welcome.getByText(welcomeTitle,{exact:true}).waitFor();
+   await welcome.getByText(welcomeText,{exact:true}).waitFor();
+   await page.getByText('Owned future warning',{exact:true}).waitFor();
+   assert.equal(await page.title(), 'Original Einstellungsprüfung | Anmelden');
+   assert.equal(await page.locator('html').getAttribute('data-application-theme'), 'Sekundar');
+   for (const selector of ['header .logo img', '.welcome-section img']) {
+    const url = await page.locator(selector).evaluate(async image => {
+     await image.decode();
+     return image.currentSrc;
+    });
+    assert.equal(new URL(url).origin, origin);
+    const image = await page.request.get(url,{maxRedirects:0});
+    assert.equal(image.status(),200);
+    assert.ok(bytes.equals(await image.body()), 'The public page must serve the assigned image');
+   }
+   await page.screenshot({path:join(artifacts,'settings-login-' + width + '.png')});
+   for (const [label, path, text] of [
+    ['Impressum','legal-notice','Eigenes Impressum'],
+    ['Datenschutz','privacy','Eigener Datenschutz'],
+    ['Barrierefreiheit','accessibility','Eigene Barrierefreiheit']
+   ]) {
+    await page.getByRole('link',{name:label,exact:true}).click();
+    await page.waitForURL(origin + '/app/native-info/' + path);
+    await page.locator('main').getByText(text,{exact:true}).waitFor();
+    await page.goBack();
+    await welcome.getByText(welcomeTitle,{exact:true}).waitFor();
+   }
+  }
+  assert.deepEqual(problems,[]);
+  console.log('original_settings=public-sign-in-receives-intro-logo-theme-warning-and-three-notices:passed');
+ } finally {await page.close();}
+}
+
 // Native Source-shaped controls with real protected settings/assets endpoints.
 export async function runOriginalApplicationSettingsSmoke(page,api,{artifacts}){
  const before=(await api('/api/v1/system/application-settings')).applicationSettings;
@@ -41,6 +88,12 @@ export async function runOriginalApplicationSettingsSmoke(page,api,{artifacts}){
  assert.equal(await root.locator('[data-original-text-group]').count(),4);
  assert.equal(await root.locator('textarea[data-custom-text-key]').count(),127);
  assert.equal(await page.locator('#applicationSettingsCard').count(),0,'Original settings must render the German controls.');
+ const audit = async () => {
+  const {items} = await api('/api/v1/admin/audit-events?eventType=application_settings_updated');
+  assert.ok(items.every(event => event.eventType === 'application_settings_updated' && event.actorAdminUserId));
+  return items.length;
+ };
+ const prior = await audit();
  const save=page.locator('#originalGeneralSettingsSave'),reset=page.locator('#originalGeneralSettingsReset');
  const title=root.locator('[data-cy="admin-setting-app-name"]');assert.equal(await save.isDisabled(),true);
  await title.fill('Ungespeicherter Titel');assert.equal(await reset.isEnabled(),true);await reset.click();await page.waitForFunction(expected=>document.querySelector('[data-cy="admin-setting-app-name"]').value===expected,before.appTitle);
@@ -71,10 +124,22 @@ export async function runOriginalApplicationSettingsSmoke(page,api,{artifacts}){
  console.log('original_settings=general-reset-save-policy-local-expiration-and-live-theme:passed');
  await root.locator('[data-original-text-group="login"] mat-expansion-panel-header').click();
  const login=root.locator('[data-original-text-group="login"]'),field=login.locator('[data-custom-text-key="login_subtitle"]');
+ await login.locator('[data-custom-text-key="login_sidepanel_title"]').fill(welcomeTitle);
+ await login.locator('[data-custom-text-key="login_sidepanel_subtitle"]').fill(welcomeText);
  await field.fill('  Eigene Auswahl  ');await saveSettings(login.getByRole('button',{name:'Speichern',exact:true}));
  settings=(await api('/api/v1/system/application-settings')).applicationSettings;assert.equal(settings.customTexts.login_subtitle,'  Eigene Auswahl  ');assert.equal(settings.globalWarningText,'Owned future warning');
  await field.fill('');assert.equal(await field.inputValue(),'Testauswahl');await saveSettings(login.getByRole('button',{name:'Speichern',exact:true}));
  assert.equal((await api('/api/v1/system/application-settings')).applicationSettings.customTexts.login_subtitle,'Testauswahl');
+ const monitor = root.locator('[data-original-text-group="gm"]');
+ await monitor.locator('mat-expansion-panel-header').click();
+ await monitor.locator('[data-custom-text-key="gm_menu_filter"]').fill('Ansicht in Raum 2 filtern');
+ await saveSettings(monitor.getByRole('button',{name:'Speichern',exact:true}));
+ const savedTexts = (await api('/api/v1/system/application-settings')).applicationSettings.customTexts;
+ assert.equal(savedTexts.gm_menu_filter,'Ansicht in Raum 2 filtern');
+ assert.equal(savedTexts.login_sidepanel_title,welcomeTitle);
+ assert.equal(savedTexts.login_sidepanel_subtitle,welcomeText);
+ assert.equal(await audit(), prior + 4);
+ console.log('original_settings=reset-and-four-distinct-settings-saves-have-four-audit-events:passed');
  console.log('original_settings=all-127-source-fields-authored-whitespace-empty-default-and-separate-save:passed');
  await root.getByRole('tab',{name:'Bildersetzungen',exact:true}).click();
  const filename='original-owned-settings.png',bytes=await readFile(resolve('dist/apps/web/browser/assets/images/bird-character.png'));
@@ -84,9 +149,13 @@ export async function runOriginalApplicationSettingsSmoke(page,api,{artifacts}){
  await page.waitForFunction(name=>[...document.images].some(image=>image.alt===name&&image.complete&&image.naturalWidth>0),filename);
  assert.equal(await card.locator('img').evaluate(image=>image.complete&&image.naturalWidth>0),true);
  const slots=root.locator('mat-select[data-asset-slot]');assert.equal(await slots.count(),8);
+ await root.locator('mat-select[data-asset-slot="logo"]').click();await page.getByRole('option',{name:filename,exact:true}).click();
  await root.locator('mat-select[data-asset-slot="loginIllustration"]').click();await page.getByRole('option',{name:filename,exact:true}).click();
  await saveSettings(page.locator('#originalSettingsSaveAssignments'));
  settings=(await api('/api/v1/system/application-settings')).applicationSettings;assert.equal(settings.assetAssignments.loginIllustration,filename);assert.equal(settings.globalWarningText,'Owned future warning');
+ await checkPublicSettings(page,bytes,artifacts);
+ await page.bringToFront();
+ await root.locator('mat-select[data-asset-slot="logo"]').click();await page.getByRole('option',{name:'Keines',exact:true}).click();
  await root.locator('mat-select[data-asset-slot="loginIllustration"]').click();await page.getByRole('option',{name:'Keines',exact:true}).click();
  await saveSettings(page.locator('#originalSettingsSaveAssignments'));
  assert.equal((await api('/api/v1/system/application-settings')).applicationSettings.assetAssignments.loginIllustration,undefined);

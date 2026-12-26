@@ -86,6 +86,16 @@ range on all reported module versions. IQB 19.2 applies that range only
 to players. An editor or widget can still have its own validation errors.
 The unqualified catalogue continues to use its original response shape.
 
+P104 through P106 include the public effects of changes made by an
+administrator. A fresh browser with no administrative session opens the
+login at 1280 and 390 pixels. It verifies the configured welcome text,
+theme, warning, title and the actual bytes of both images, then opens and
+returns from all three public notices. A reset followed by four distinct
+saves must produce four matching settings audit events. The command
+`npm run smoke:ui:application-settings:built` uses the shipped system
+administration and the two welcome text fields in place of the old
+single-page operator demo and its separate HTML intro field.
+
 P105 and P106 exercise concurrent edits to the general settings and image
 assignments. Saving a title leaves another editor's theme, warning and
 precise deadline intact. The image editor supplies the full snapshot of

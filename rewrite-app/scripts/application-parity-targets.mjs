@@ -14,6 +14,8 @@ const starterAccess = check => ['19.0', '19.2'].map(version => ui('starter-acces
   'starter_access=' + version + '-' + check + ':passed'));
 const profileUpload = ['19.0', '19.2'].map(version => ui('monitor-profile-upload',
   'monitor_profile_upload=' + version + '-replacement-filter-controls-and-retained-runs:passed'));
+const publicSettings = ui('original-administration',
+  'original_settings=public-sign-in-receives-intro-logo-theme-warning-and-three-notices:passed');
 const entry = check => ui('participant-entry', 'native_participant_entry=' + check + ':passed');
 const content = check => ui('content', 'native_content=' + check + ':passed');
 const studyFiles = content('multipart-roster-and-system-check-with-linked-booklet-and-unit-round-trip');
@@ -529,14 +531,18 @@ export const applicationTargets = [
     ui("original-administration", "original_administration=missing-password-renderer-keeps-server-gate-and-safe-signout:passed"),
     unit("retiring the native forced password dialog clears the old form before closing and revokes only its own renewal")],
   ["P104", "Live custom text editing",
+    publicSettings,
+    ui('original-administration','original_settings=reset-and-four-distinct-settings-saves-have-four-audit-events:passed'),
     ui("original-administration", "original_settings=all-127-source-fields-authored-whitespace-empty-default-and-separate-save:passed"),
     unit("participant custom-text scopes follow original global-login-booklet precedence")],
   ["P105", "Maintenance/global warning banner",
+    publicSettings,
     ui("original-administration", "original_settings=title-edit-keeps-concurrent-theme-warning-and-deadline:passed"),
     ui("original-administration", "original_settings=general-reset-save-policy-local-expiration-and-live-theme:passed"),
     ui("browser-warning", "native_browser_warning=application-warning-uses-the-login-card-and-stays-plain-text:passed"),
     sqlite("native public system config projects bootstrap settings and safe notice HTML")],
   ["P106", "App title, intro, legal notice, logo",
+    publicSettings,
     ui("original-administration", "original_settings=title-edit-keeps-concurrent-theme-warning-and-deadline:passed"),
     unit("multipart-plain-text-disguised-as-png"),
     unit("multipart-png-signature-only"),
