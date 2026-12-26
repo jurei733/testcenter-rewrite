@@ -195,8 +195,11 @@ export class GroupMonitorComponent implements OnInit, OnDestroy {
   }
 
   private commandResponseToMessage(commandResponse: CommandResponse): UIMessage {
-    const command = this.cts.getCustomText(`gm_control_${commandResponse.commandType}`) || commandResponse.commandType;
-    const successWarning = this.cts.getCustomText(`gm_control_${commandResponse.commandType}_success_warning`) || '';
+    const modern = this.nativeSession.uiVersion === '19.2';
+    let command = this.cts.getCustomText(`gm_control_${commandResponse.commandType}`) || commandResponse.commandType;
+    if (modern && commandResponse.commandType === 'goto' && commandResponse.blockId) {
+      command += ` ${this.cts.getCustomText('gm_col_blockLabel') || 'Block'} ${commandResponse.blockId}`;
+    }
     if (!commandResponse.testIds.length) {
       return {
         level: 'warning',
@@ -205,11 +208,14 @@ export class GroupMonitorComponent implements OnInit, OnDestroy {
         replacements: [command, commandResponse.testIds.length.toString(10)]
       };
     }
+    const successWarning = modern ? '' : this.cts.getCustomText(`gm_control_${commandResponse.commandType}_success_warning`) || '';
+    const replacements = [command, commandResponse.testIds.length.toString(10)];
+    if (!modern) replacements.push(successWarning);
     return {
       level: successWarning ? 'warning' : 'info',
-      text: '`%s` an `%s` tests gesendet! %s',
+      text: modern ? '`%s` an `%s` tests gesendet!' : '`%s` an `%s` tests gesendet! %s',
       customtext: 'gm_message_command_sent_n_sessions',
-      replacements: [command, commandResponse.testIds.length.toString(10), successWarning]
+      replacements
     };
   }
 
@@ -437,7 +443,10 @@ export class GroupMonitorComponent implements OnInit, OnDestroy {
   }
 
   private selectNextBlock(): void {
-    if (!this.displayOptions.autoselectNextBlock) return;
+    if (!this.displayOptions.autoselectNextBlock) {
+      if (this.nativeSession.uiVersion === '19.2') this.currentlySelected = null;
+      return;
+    }
     if (!this.currentlySelected) return;
     if (!isBooklet(this.currentlySelected.originSession.booklet)) return;
     this.currentlySelected = {

@@ -1075,7 +1075,12 @@ With `19.0`, the native client requests the older session format without
 `loginMode` and uses the combined participant column. With `19.2`, it requests
 the split identity fields, shows the 19.2 guidance for a missing password on a
 direct link and sends end requests from the player or unit menu through the
-regular leave guards. The selected release also controls the monitor profile
+regular leave guards. In 19.2 the monitor confirms which block a jump
+reached, clears a manual selection after a successful jump and shows the
+time hint across the full clock badge. The 19.0 profile keeps the manual
+selection and the earlier unlock warning. Both profiles support editing
+an activity filter with a single state in the Testtakers XML.
+The selected release also controls the monitor profile
 and identity fields in both HTTP and WebSocket responses. Without a configured
 release, the native client can request the newer format with
 `X-Testcenter-Client-Version: 19.2+`. In either IQB profile a monitor jump to the same block

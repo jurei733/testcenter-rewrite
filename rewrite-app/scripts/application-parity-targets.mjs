@@ -18,6 +18,8 @@ const testRead = scenario => ui('starter-access',
   'starter_access=19.2-test-read-recovery-' + scenario + ':passed');
 const profileUpload = ['19.0', '19.2'].map(version => ui('monitor-profile-upload',
   'monitor_profile_upload=' + version + '-replacement-filter-controls-and-retained-runs:passed'));
+const blockProfiles = ['19.0', '19.2'].flatMap(version => ['no', 'yes'].map(mode =>
+  ui('monitor-profile-upload', 'monitor_profile_upload=' + version + '-goto-' + mode + '-receipt-selection-and-clock:passed')));
 const publicSettings = ui('original-administration',
   'original_settings=public-sign-in-receives-intro-logo-theme-warning-and-three-notices:passed');
 const entry = check => ui('participant-entry', 'native_participant_entry=' + check + ':passed');
@@ -296,6 +298,7 @@ export const applicationTargets = [
     native("native_websocket_ui=real-socket-outage-falls-back-to-authenticated-http-with-the-same-live-player:passed"),
     native("native_websocket_ui=authenticated-polls-negotiate-fresh-websocket-leases-after-the-outage:passed")],
   ["P044", "Group monitor profiles",
+    ...blockProfiles,
     ...profileUpload,
     native("native_monitor_ui=real-native-protected-login-and-profile-choice:passed"),
     native("native_monitor_ui=restored-bare-profiled-group-cannot-skip-chooser:passed"),
@@ -323,6 +326,10 @@ export const applicationTargets = [
     native("native_monitor_ui=native-resume-delivery:passed"),
     native("native_participant_ui=real-resume-ack-restores-the-saved-answer-in-a-fresh-player-and-the-monitor-observes-running:passed")],
   ["P050", "Go-to block / remote navigation command",
+    ...blockProfiles,
+    unit('IQB 19.2 clears a manual Goto after success and names its original destination'),
+    unit('a late IQB 19.2 Goto never clears the newer manual selection'),
+    unit('Goto reports the actual destinations and does not dispatch a hidden adaptive block'),
     native("native_monitor_ui=native-goto-time-confirmation-cancel-sends-no-command:passed"),
     native("native_monitor_ui=native-goto-confirmation-sends-original-int64-targets:passed"),
     native("native_participant_ui=remote-goto-answer-and-restored-time-survive-reload-without-changing-the-other-unit:passed")],
@@ -331,6 +338,7 @@ export const applicationTargets = [
     native("native_monitor_ui=native-finish-locks-original-targets-and-returns-to-native-chooser:passed"),
     native("native_participant_ui=actual-monitor-finish-locks-the-running-native-test-and-returns-to-Source-starter:passed")],
   ["P052", "Unlock command",
+    unit('IQB 19.2 clears a manual Goto after success and names its original destination'),
     native("native_monitor_ui=native-selected-unlock-without-canonical-session:passed"),
     unit("study monitor can lock and unlock an existing review test while its group remains live")],
 

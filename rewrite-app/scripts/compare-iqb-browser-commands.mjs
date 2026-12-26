@@ -84,7 +84,14 @@ export async function runMonitorCommands({
     step(monitor, 'Jump to ' + name);
     await row.locator('.unit').getByText(name, {exact: true}).click();
     await row.locator('.testlet.selected').waitFor();
-    await send('goto', ['id', alias, ''], () => by(monitor, 'GM_jump_button').click());
+    const jumpButton = by(monitor, 'GM_jump_button');
+    const destination = (await jumpButton.locator('.emph').textContent()).trim();
+    assert.match(destination, /^Block [1-9]\d*$/);
+    const sent = version === '19.2.0' ? 'Springe zu ' + destination + ' an' : 'Springe zu an';
+    await Promise.all([
+      send('goto', ['id', alias, ''], () => jumpButton.click()),
+      monitor.locator('#message-panel tc-alert').filter({hasText:sent}).first().waitFor()
+    ]);
   };
   const write = async (element, text, unit) => {
     await element.waitFor();
@@ -132,10 +139,12 @@ export async function runMonitorCommands({
   const manual = by(row, 'GM-tt-checkbox');
   if (!(await manual.isVisible())) await by(monitor, 'GM_control_all_tests').click();
   if (!(await manual.locator('input').isChecked())) await manual.click();
-  const [unlocked] = await Promise.all([
+  const [unlocked, notice] = await Promise.all([
     responseFor(monitor, 'POST', base + '/monitor/group/' + prefix + '-sample_group/tests/unlock'),
+    monitor.locator('#message-panel tc-alert').filter({hasText:/Test entsperren an/i}).first().innerText(),
     by(monitor, 'GM_lock_button').click()
   ]);
+  assert.equal(notice.includes('neu gestartet'), version === '19.0.0');
   assert.equal(unlocked.status(), 200);
   assert.deepEqual(unlocked.request().postDataJSON().testIds.map(String), [id]);
   let liveUnlock = true;

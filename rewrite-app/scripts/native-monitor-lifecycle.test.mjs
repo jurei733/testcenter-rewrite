@@ -359,6 +359,53 @@ function selectGoto(f){
  f.tsm.checked=[row];f.component.currentlySelected={element:{id:'B1',blockId:'B1'},originSession:row,nthClick:'first',inversion:false};
  return {row,selection:f.component.currentlySelected};
 }
+test('IQB 19.2 clears a manual Goto after success and names its original destination', t => {
+  for (const version of ['19.0', '19.2']) {
+    const f = componentFixture();
+    t.after(() => f.component.ngOnDestroy());
+    f.component.nativeSession = {uiVersion: version};
+    f.params.next({'group-name':'A'});
+    f.component.displayOptions.autoselectNextBlock = false;
+    f.cts.getCustomText = key => ({
+      gm_control_goto:'Wechsel', gm_col_blockLabel:'Teil', gm_control_unlock:'Öffnen',
+      gm_control_unlock_success_warning:'Neu laden'
+    })[key] ?? null;
+    const {selection} = selectGoto(f);
+    const receipt = new rx.Subject();
+    f.tsm.getGotoReopenLimit = () => null;
+    f.tsm.testCommandGoto = () => receipt;
+    f.component.testCommandGoto();
+    assert.equal(f.component.currentlySelected, selection);
+    receipt.next(true);
+    receipt.complete();
+    assert.equal(f.component.currentlySelected, version === '19.2' ? null : selection);
+    f.tsm.commandResponses$.next({commandType:'goto', blockId:'B1', testIds:['1']});
+    const message = f.component.messages.at(-1);
+    assert.equal(message.replacements[0], version === '19.2' ? 'Wechsel Teil B1' : 'Wechsel');
+    assert.equal(message.replacements[1], '1');
+    f.tsm.commandResponses$.next({commandType:'unlock', testIds:['1','2']});
+    const unlock = f.component.messages.at(-1);
+    assert.equal(unlock.level, version === '19.2' ? 'info' : 'warning');
+    assert.deepEqual(unlock.replacements, version === '19.2' ? ['Öffnen','2'] : ['Öffnen','2','Neu laden']);
+  }
+});
+test('a late IQB 19.2 Goto never clears the newer manual selection', t => {
+  const f = componentFixture();
+  t.after(() => f.component.ngOnDestroy());
+  f.component.nativeSession = {uiVersion:'19.2'};
+  f.params.next({'group-name':'A'});
+  f.component.displayOptions.autoselectNextBlock = false;
+  const {selection} = selectGoto(f);
+  const later = {...selection,element:{id:'B2',blockId:'B2'}};
+  const receipt = new rx.Subject();
+  f.tsm.getGotoReopenLimit = () => null;
+  f.tsm.testCommandGoto = () => receipt;
+  f.component.testCommandGoto();
+  f.component.currentlySelected = later;
+  receipt.next(true);
+  receipt.complete();
+  assert.equal(f.component.currentlySelected, later);
+});
 for(const transition of ['route','access','destroy','selection','targets'])test('Goto rejects a stale '+transition+' confirmation',()=>{
  const f=componentFixture();f.params.next({'group-name':'A'});selectGoto(f);f.component.testCommandGoto();
  if(transition==='route'){f.params.next({'group-name':'B'});selectGoto(f);f.tsm.checked[0].data.testId='9007199254740994';}
@@ -698,7 +745,7 @@ test('Goto reports the actual destinations and does not dispatch a hidden adapti
  const selection={element:block};
  f.manager.testCommandGoto(selection,7,[visible,hidden]).subscribe();
  assert.deepEqual(f.writes,[{type:'goto',args:['id','owned-target',''],ids:['9007199254740993']}]);
- assert.deepEqual(responses,[{commandType:'goto',testIds:['9007199254740993']}]);
+ assert.deepEqual(responses,[{commandType:'goto',blockId:'B1',testIds:['9007199254740993']}]);
  f.manager.testCommandGoto(selection,7,[hidden]).subscribe({next:()=>assert.fail('No destination was sent')});
  assert.equal(f.writes.length,1);assert.deepEqual(responses[1],{commandType:'goto',testIds:[]});f.manager.disconnect();
 });

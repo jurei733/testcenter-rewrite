@@ -177,6 +177,7 @@ export interface UIMessage {
 export interface CommandResponse {
   commandType: string;
   testIds: string[];
+  blockId?: string;
 }
 
 export type Unit = UnitDef;

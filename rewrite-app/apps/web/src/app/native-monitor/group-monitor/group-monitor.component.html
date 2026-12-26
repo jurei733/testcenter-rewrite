@@ -373,6 +373,7 @@
                 [class]="session.state"
                 [testSession]="session"
                 [splitIdentity]="nativeSession.hasSplitMonitorIdentity"
+                [fullClockTooltip]="nativeSession.uiVersion === '19.2'"
                 [class.split-identity]="nativeSession.hasSplitMonitorIdentity"
                 [displayOptions]="displayOptions"
                 [marked]="CurrentlyMarked"

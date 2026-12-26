@@ -370,6 +370,9 @@ export class TestSessionManager {
   }
 
   testCommandGoto(selection: Selected, newTimeLeft: number | undefined, targets: TestSession[] = this.checked): Observable<true> {
+    // Keep the requested block on the local receipt even if the UI advances
+    // to the next one before the confirmation is displayed.
+    const blockId = selection.element?.blockId;
     const destinations = TestSessionManager.gotoDestinations(targets, selection);
     const group = this.groupName;
     const revision = this.connectionRevision;
@@ -408,7 +411,7 @@ export class TestSessionManager {
         takeUntil(this.disconnected$),
         takeUntil(fromEvent(scope, 'abort')),
         tap(responses => {
-          this._commandResponses$.next({commandType: 'goto', testIds: responses.flatMap(response => response.testIds)});
+          this._commandResponses$.next({commandType: 'goto', blockId, testIds: responses.flatMap(response => response.testIds)});
         }),
         map(() => true as const)
       );

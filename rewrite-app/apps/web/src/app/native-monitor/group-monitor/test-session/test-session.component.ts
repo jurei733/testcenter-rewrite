@@ -48,12 +48,21 @@ export class TestSessionComponent {
   private readonly locale=inject(LOCALE_ID);
   formatRemainingTime(value:number):string{return formatNativeMonitorMinutes(value,this.locale);}
   @Input() splitIdentity = false;
+  @Input() fullClockTooltip = false;
   @Input() testSession!: TestSession;
   @Input() displayOptions!: TestViewDisplayOptions;
   @Input() marked: Selected | null = null;
   @Input() selected: Selected | null = null;
   @Input() checked: boolean = false;
   @Input() bookletStates: { [p: string]: string } = {};
+
+  clockTooltip(left: number | null | undefined, limit: number): string {
+    if (left == null) {
+      return this.customtext('Zeitgesteuerter Block: %s Minute(n)', 'gm_timemax_tooltip', limit);
+    }
+    if (left === 0) return this.customtext('Zeit abgelaufen', 'gm_timeup_tooltip');
+    return this.customtext('Verbleibende Zeit: %s/%s', 'gm_timeleft_tooltip', Math.abs(left), limit);
+  }
 
   @Output() markedElement$ = new EventEmitter<Selected>();
   @Output() selectedElement$ = new EventEmitter<Selected>();

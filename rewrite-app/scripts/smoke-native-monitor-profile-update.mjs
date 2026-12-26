@@ -5,6 +5,7 @@ import {readFile, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {monitorProfileFixture} from './monitor-profile-fixture.mjs';
 import {inspectActivityFilter} from './monitor-activity-filter.mjs';
+import {checkBlockProfile, seedBlockProfiles} from './native-monitor-block-controls.mjs';
 import {seedEntryBooklets} from './native-entry-booklets.mjs';
 import {
   launchOwnedNativeParticipant, nativeBrowserReply, withOwnedNativeParticipantBrowser
@@ -17,8 +18,10 @@ const workspace = {
 
 async function seed({services, password}) {
   await seedWorkspaceWriter({services, password}, workspace);
-  await seedEntryBooklets((fileName, sourceDocument, mediaType = 'application/xml') =>
-    services.contentIntake.uploadWorkspaceFile({...workspace.scope, fileName, sourceDocument, mediaType}));
+  const upload = (fileName, sourceDocument, mediaType = 'application/xml') =>
+    services.contentIntake.uploadWorkspaceFile({...workspace.scope, fileName, sourceDocument, mediaType});
+  await seedEntryBooklets(upload);
+  await seedBlockProfiles(upload, password);
 }
 
 async function saveProfile(page, access, buffer) {
@@ -115,6 +118,7 @@ async function run({browser, base, password, output}, version) {
       await monitor.close();
       observations.push(variant);
     }
+    for (const mode of ['no','yes']) await checkBlockProfile({base, password, open, version, mode});
     assert.deepEqual(problems, []);
     console.log('monitor_profile_upload=' + version + '-activity-equal-cancel-save-and-reopen:passed');
     console.log('monitor_profile_upload=' + version + '-replacement-filter-controls-and-retained-runs:passed');
