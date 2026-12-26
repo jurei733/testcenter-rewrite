@@ -316,6 +316,23 @@ selection of `Alle anzeigen` restores all five commands. The 19.2 check
 wraps long labels onto separate lines and verifies that the end button
 can be reached by scrolling at 920 by 390 pixels.
 
+For P043 and P045, the same test opens the 19.0 inline search or focuses
+the 19.2 search box. Tab must leave the field while the matching row stays
+filtered. Clearing the query restores both rows. At 320 and 390 pixels
+the side panel opens first, as in IQB. Its toggle stays focused when
+activated by keyboard. Tabbing from the last command to the search
+reveals the table when the available panel width is under 320 pixels.
+The desktop view keeps the controls and table open together.
+
+The P050 check in `npm run smoke:ui:monitor-auto-next:built` scrolls to
+the selected block before keyboard sorting. The checkbox and sort button
+must remain separate. The left, centre and right points of the focused
+button must all belong to it even when other columns have scrolled behind
+the selection column. The IQB 19.0 layout keeps the original width for the
+sort arrow. It uses the brighter polling stripe and block accent with
+the default contrast preference. The split identity layout, Live indicator
+and higher contrast setting use the darker colours.
+
 P032 and P046 exercise an optional block in the group monitor. IQB
 19.0 applies the booklet's `Show` rule in full view only. IQB 19.2
 also applies it in medium view. The profile browser checks the
@@ -838,6 +855,16 @@ of the overlay on this particular background. They cannot establish
 identical compositing on arbitrary backgrounds.
 
 ## Selected result groups
+
+For P075, P076 and P077, run `npm run smoke:ui:original-review:built`.
+The trial and review fixtures save separate comments on a Unit and the
+whole booklet. The check changes the booklet comment to priority three
+and a multiline entry containing quotes and a semicolon. Adding a design
+category must introduce its column for both rows. Removing the booklet
+comment must remove that column without changing any field of the Unit
+comment. The test compares each CSV byte with the expected header and
+quoted cells built independently from the JSON export. It also checks
+the actual file downloaded from the Review starter.
 
 P067, P068, P069, P077 and P109 cover the native response, log and both
 comment downloads. The browser sends the checked group names. With 101
