@@ -274,7 +274,21 @@ try{
  assert.deepEqual(errors,[]);await configure('exhausted-save',5);await input.fill('Owned failed save is not acknowledged');await page.locator('app-error').waitFor();const exhausted=await receipts('exhausted-save',5);assert.deepEqual(exhausted.map(r=>r.status),[503,503,503,503,503]);assert.equal(new Set(exhausted.map(r=>r.body)).size,1);
  await page.locator('app-error').getByText('Fehlerdetails',{exact:true}).click();await page.locator('app-error').getByText('Fehlerbericht: Der Server ist augenblicklich nicht erreichbar',{exact:true}).waitFor();assert.ok((await page.locator('app-error').innerText()).includes('Owned Native Booklet'));assert.equal(await page.locator('iframe').evaluate(frame=>frame.inert),true);const ownedErrorEvents=await page.evaluate(()=>window.__ownedErrorEvents);assert.ok(ownedErrorEvents.length>=1);assert.ok(ownedErrorEvents.every(e=>e.code===503&&e.label==='Der Server ist augenblicklich nicht erreichbar'));mark('exhausted-real-response-failures-open-only-the-scoped-Source-error-dialog');
  await configure('recovered-after-exhaustion',0);await page.locator('app-error [data-cy=close]').click();await page.waitForURL(/\/native-test\/9007199254740993\/u\/1(?:\?|$)/);await input.waitFor();await page.frameLocator('iframe').locator('body[data-started=true]').waitFor();assert.equal(await input.inputValue(),'Owned failed save is not acknowledged');assert.equal(await page.locator('app-error').count(),0);mark('error-reload-recovers-and-acknowledges-the-retained-failed-delivery');
- await configure('unavailable-test-read',5,'test-read');await page.reload();await page.locator('app-error').waitFor();const unavailable=await receipts('unavailable-test-read',5);assert.deepEqual(unavailable.map(r=>[r.method,r.status]),Array.from({length:5},()=>['GET',503]));const loadingErrors=await page.evaluate(()=>window.__ownedErrorEvents);assert.ok(loadingErrors.length>=1);assert.ok(loadingErrors.every(e=>e.code===503&&e.label==='Der Server ist augenblicklich nicht erreichbar'));assert.equal(await page.locator('app-error').count(),1);mark('failed-real-test-load-shows-owned-error-without-a-secondary-missing-booklet-error');
+ await configure('unavailable-test-read',5,'test-read');
+ await page.reload();
+ const loadError = page.locator('app-error');
+ const unavailableLabel = 'Der Server ist augenblicklich nicht erreichbar';
+ await loadError.locator('h2').filter({hasText:unavailableLabel}).waitFor();
+ const unavailable = await receipts('unavailable-test-read',5);
+ assert.deepEqual(unavailable.map(r=>[r.method,r.status]),Array.from({length:5},()=>['GET',503]));
+ await loadError.getByText('Fehlerdetails', {exact:true}).click();
+ await loadError.getByText('Fehlerbericht: ' + unavailableLabel, {exact:true}).waitFor();
+ assert.doesNotMatch(await loadError.innerText(), /Weitere Fehler:|MissingBookletError/);
+ assert.equal(await loadError.count(),1);
+ // Load failures go directly to the owning run's ErrorHandler. A rejected
+ // subscriber promise would now report the same error a second time.
+ assert.deepEqual(await page.evaluate(()=>window.__ownedErrorEvents), []);
+ mark('failed-real-test-load-shows-owned-error-without-a-secondary-missing-booklet-error');
  await configure('test-read-recovered',0,'test-read');await page.locator('app-error [data-cy=close]').click();await page.waitForURL(/\/native-test\/9007199254740993\/u\/1(?:\?|$)/);await input.waitFor();await page.frameLocator('iframe').locator('body[data-started=true]').waitFor();assert.equal(await input.inputValue(),'Owned failed save is not acknowledged');mark('failed-test-load-recovery-preserves-the-real-saved-response');
  await configure('actor-retirement',1,'overlap');await page.evaluate(()=>{window.__actorAIframe=document.querySelector('iframe');});await input.fill('Actor A pending private Ω');await serverEvent('nativeHeld','actor-retirement');
  const actorAToken=await page.evaluate(()=>localStorage.getItem('testcenter-native-monitor-session'));assert.ok(actorAToken);const revoked=await fetch(base+'/session',{method:'DELETE',headers:{AuthToken:actorAToken}});assert.ok(revoked.ok);await page.getByRole('button',{name:'Anmelden',exact:true}).waitFor();await serverEvent('nativeHeldCancelled','actor-retirement');assert.equal(await page.locator('iframe').count(),0);assert.equal(await page.evaluate(()=>window.__actorAIframe.isConnected),false);mark('real-actor-revocation-aborts-the-old-retry-and-removes-its-private-player');
