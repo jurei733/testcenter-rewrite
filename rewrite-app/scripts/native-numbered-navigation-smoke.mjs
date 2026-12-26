@@ -133,11 +133,19 @@ async function checkTitles({browser,base,password,output}) {
         if (width === 640) {
           assert.ok(info.scrolls);
           await caption.focus();
+          // A single visible line must not skip the next line of text.
+          const handle = await caption.elementHandle();
+          await page.keyboard.press('ArrowDown');
+          await page.waitForFunction(e => e.scrollTop > 0,handle,{timeout:3000});
+          assert.ok(await caption.evaluate(e => Math.abs(e.scrollTop - e.clientHeight) <= 1));
+          await page.keyboard.press('ArrowUp');
+          await page.waitForFunction(e => e.scrollTop === 0,handle,{timeout:3000});
           await page.keyboard.press('End');
           await page.waitForFunction(e => e.scrollTop > 0 && e.scrollTop + e.clientHeight >= e.scrollHeight - 1,
-            await caption.elementHandle(), {timeout:3000});
+            handle,{timeout:3000});
           await page.keyboard.press('Home');
-          await page.waitForFunction(e => e.scrollTop === 0,await caption.elementHandle(),{timeout:3000});
+          await page.waitForFunction(e => e.scrollTop === 0,handle,{timeout:3000});
+          await handle.dispose();
         }
       }
     }

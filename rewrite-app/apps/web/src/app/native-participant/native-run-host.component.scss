@@ -31,12 +31,13 @@
   [tcScrollableLabel] {
     min-width: 0;
     overflow-wrap: anywhere;
-    max-block-size: 3lh;
+    --caption-lines: 3;
+    max-block-size: calc(1lh * var(--caption-lines));
     &[tabindex] {
       overflow: auto;
       scrollbar-width: thin;
     }
-    @media (max-height: 420px) { max-block-size: 1lh; }
+    @media (max-height: 420px) { --caption-lines: 1; }
   }
   .mdc-button.mat-tonal-button { border: 1px solid var(--mat-sys-outline-variant); }
   .mat-toolbar {

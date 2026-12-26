@@ -15,10 +15,11 @@ menu still follows the booklet configuration.
 
 P036 through P038 also repeat a long Unit label in the header, navigation
 and toolbar with the Unit menu enabled. The browser checks that the menu
-and the Player remain visible and that each overflowing caption can be
-read to the end by keyboard. The full name must wrap inside its own menu
-button at 320 pixels. Selecting the second task from the menu removes the
-extra tab stops and any text from the previous Unit.
+and the Player remain visible. At 640 × 320, Arrow Down and Arrow Up
+must scroll exactly one line of each overflowing caption. End and Home
+reach its boundaries. At 320 pixels wide, each line of the full name
+must fit within the menu button's rounded corners. Selecting the second
+task removes the extra tab stops and any text from the previous Unit.
 
 P022 covers navigation before an outlet has mounted its Unit component.
 The guard must consult the leave check with the actual destination even
