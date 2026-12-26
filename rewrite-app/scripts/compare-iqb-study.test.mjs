@@ -271,23 +271,25 @@ test('command exports retain both physical identities and all three separate ans
 
 test('mixed commands require exact receipts, locks, timer events and a live unlock from both Rewrite profiles', () => {
   const cmd = text => 'command executed : ' + JSON.stringify(text);
-  const actions = [
-    'CONTROLLER : "RUNNING"', cmd('pause'), 'CONTROLLER : "PAUSED"', cmd('resume'),
-    cmd('goto id UNIT.SAMPLE-2 '), 'CURRENT_UNIT_ID : "UNIT.SAMPLE-2"',
-    'TESTLETS_CLEARED_CODE : "[\\"a_testlet_with_restrictions\\"]"',
-    'TESTLETS_TIMELEFT : "{\\"a_testlet_with_restrictions\\":1}"',
-    cmd('goto id an_alias '), 'TESTLETS_TIMELEFT : "{\\"a_testlet_with_restrictions\\":0}"',
-    'CURRENT_UNIT_ID : "an_alias"', 'locked by monitor : 11', 'CONTROLLER : "TERMINATED"',
-    'BOOKLETLOCKEDbyOPERATOR', cmd('terminate lock'), 'CURRENT_UNIT_ID : "an_alias"',
-    ...Array(3).fill('LOADCOMPLETE : ' + JSON.stringify(JSON.stringify({loadTime: 123})))
-  ];
+  const control = value => ['', '', value];
+  const running = control('CONTROLLER : "RUNNING"');
+  const timed = control('CURRENT_UNIT_ID : "UNIT.SAMPLE-2"');
+  const expired = control('TESTLETS_TIMELEFT : "{\\"a_testlet_with_restrictions\\":0}"');
+  const progress = ['UNIT.SAMPLE-2', 'UNIT.SAMPLE-2', 'RESPONSE_PROGRESS = complete'];
+  const terminated = control('CONTROLLER : "TERMINATED"');
   const lines = [
-    ...actions.map(e => ['', '', e]),
-    ...Array(2).fill(['', '', '"CONNECTION" : LOST']),
-    ...Array(3).fill([...unit, 'PLAYER = LOADING']),
+    running, control('CURRENT_UNIT_ID : "UNIT.SAMPLE"'),
     [...unit, 'RESPONSE_PROGRESS = some'],
-    ['an_alias', 'UNIT.SAMPLE', 'RESPONSE_PROGRESS = some'],
-    ['UNIT.SAMPLE-2', 'UNIT.SAMPLE-2', 'RESPONSE_PROGRESS = complete']
+    control('CONTROLLER : "PAUSED"'), control(cmd('pause')), running, control(cmd('resume')),
+    control('TESTLETS_CLEARED_CODE : "[\\"a_testlet_with_restrictions\\"]"'), timed,
+    control('TESTLETS_TIMELEFT : "{\\"a_testlet_with_restrictions\\":1}"'),
+    control(cmd('goto id UNIT.SAMPLE-2 ')), progress, expired, control('CURRENT_UNIT_ID : "an_alias"'),
+    control(cmd('goto id an_alias ')), ['an_alias', 'UNIT.SAMPLE', 'RESPONSE_PROGRESS = some'],
+    control('locked by monitor : 11'), terminated, control('BOOKLETLOCKEDbyOPERATOR'),
+    control(cmd('terminate lock')), running, control('CURRENT_UNIT_ID : "an_alias"'),
+    ...Array(3).fill(control('LOADCOMPLETE : ' + JSON.stringify(JSON.stringify({loadTime: 123})))),
+    ...Array(2).fill(control('"CONNECTION" : LOST')),
+    ...Array(3).fill([...unit, 'PLAYER = LOADING'])
   ];
   const verify = items => verifyCommandDownload(csv([
     [...columns, 'timestamp', 'logentry'], ...items.map(([a,b,e], i)=>
@@ -295,10 +297,16 @@ test('mixed commands require exact receipts, locks, timer events and a live unlo
   ]), 'logs', 'subject', answer);
   const logs = verify(lines);
   assert.equal(logs.commands.length, 5);
+  assert.equal(logs.timeline.length, 16);
+  // The commands and all counts still match, only the event times are wrong.
+  for (const [a,b] of [[timed,progress], [progress,expired], [expired,terminated]]) {
+    const reordered = lines.with(lines.indexOf(a), b).with(lines.indexOf(b), a);
+    assert.throws(() => verify(reordered), /participant phase order/);
+  }
   for (let i=0; i<lines.length; i++) {
     assert.throws(() => verify(lines.filter((_, n) => n !== i)));
   }
-  assert.throws(() => verify([...lines, lines[1]]));
+  assert.throws(() => verify([...lines, control(cmd('pause'))]));
   assert.throws(() => verify([...lines].reverse()));
   const sample = {version:'19.0.0', checks:Array(26).fill('done'), responses:{}, logs, liveUnlock:true,
     resourceSchedule:'natural', measurements:[]};
@@ -308,7 +316,7 @@ test('mixed commands require exact receipts, locks, timer events and a live unlo
   assert.throws(() => compareMonitorCommands(sample, old));
   assert.throws(() => compareMonitorCommands({...old, version:'19.2.0'}, {...sample, version:'19.2.0'}));
   assert.throws(() => compareMonitorCommands(sample, {...sample, checks:sample.checks.slice(1)}));
-  assert.throws(() => compareMonitorCommands(sample, {...sample, logs:verify([...lines, lines[12]])}));
+  assert.throws(() => compareMonitorCommands(sample, {...sample, logs:verify([...lines, terminated])}));
   const restart = {...sample, restart:true, checks:[...sample.checks, 'sign in', 'new run']};
   assert.equal(compareMonitorCommands(restart, restart).mode, 'run-hot-restart');
   assert.throws(() => compareMonitorCommands(restart, sample));

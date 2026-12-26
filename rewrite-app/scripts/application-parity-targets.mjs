@@ -34,6 +34,7 @@ const publicSettings = ui('original-administration',
   'original_settings=public-sign-in-receives-intro-logo-theme-warning-and-three-notices:passed');
 const entry = check => ui('participant-entry', 'native_participant_entry=' + check + ':passed');
 const toolbarWidget = entry('toolbar-widget-close-label-per-unit-state-preview-reload-and-logs');
+const commandHistory = unit('mixed commands require exact receipts, locks, timer events and a live unlock from both Rewrite profiles');
 const content = check => ui('content', 'native_content=' + check + ':passed');
 const studyFiles = content('multipart-roster-and-system-check-with-linked-booklet-and-unit-round-trip');
 const playerFiles = content('owned-workspace-multipart-upload-and-report');
@@ -341,14 +342,17 @@ export const applicationTargets = [
     native("native_monitor_ui=columns-menu-hides-and-restores-the-profile-group-on-both-real-rows:passed"),
     native("native_monitor_ui=obsolete-booklet-state-renders-and-sorts-with-live-defaults:passed")],
   ["P048", "Pause command",
+    commandHistory,
     native("native_monitor_ui=native-pause-delivery-preserves-both-int64-recipients:passed"),
     native("native_websocket_ui=exhausted-real-websocket-command-acks-have-no-effect-and-authenticated-http-repolls-the-pending-command:passed"),
     ui("original-session", "original_session_browser=browser-native-command-ack-is-scoped-idempotent-and-preserves-controller-with-exact-source-reason:passed")],
   ["P049", "Resume command",
+    commandHistory,
     native("native_websocket_ui=successful-real-retry-ack-applies-once-and-a-later-resume-restores-the-durable-answer:passed"),
     native("native_monitor_ui=native-resume-delivery:passed"),
     native("native_participant_ui=real-resume-ack-restores-the-saved-answer-in-a-fresh-player-and-the-monitor-observes-running:passed")],
   ["P050", "Go-to block / remote navigation command",
+    commandHistory,
     ...blockProfiles,
     unit('IQB 19.2 clears a manual Goto after success and names its original destination'),
     unit('a late IQB 19.2 Goto never clears the newer manual selection'),
@@ -357,11 +361,13 @@ export const applicationTargets = [
     native("native_monitor_ui=native-goto-confirmation-sends-original-int64-targets:passed"),
     native("native_participant_ui=remote-goto-answer-and-restored-time-survive-reload-without-changing-the-other-unit:passed")],
   ["P051", "Terminate command",
+    commandHistory,
     unit('monitor commands stay hidden until the profile for the active group is ready'),
     native("native_monitor_ui=native-finish-cancel-has-no-side-effects:passed"),
     native("native_monitor_ui=native-finish-locks-original-targets-and-returns-to-native-chooser:passed"),
     native("native_participant_ui=actual-monitor-finish-locks-the-running-native-test-and-returns-to-Source-starter:passed")],
   ["P052", "Unlock command",
+    commandHistory,
     unit('IQB 19.2 clears a manual Goto after success and names its original destination'),
     native("native_monitor_ui=native-selected-unlock-without-canonical-session:passed"),
     unit("study monitor can lock and unlock an existing review test while its group remains live")],
@@ -461,6 +467,7 @@ export const applicationTargets = [
     ui("original-workspace-files", "native_workspace_results=four-downloads-two-tabs-cancel-reload-Primar-1280-RW:passed"),
     ui("delete-group-results", "native_group_deletion=four-browser-csvs-and-protected-selected-zip:passed")],
   ["P068", "Log export CSV",
+    commandHistory,
     toolbarWidget,
     emptyGroupExports,
     unit("logs raw CSV and raw JSON bytes"),

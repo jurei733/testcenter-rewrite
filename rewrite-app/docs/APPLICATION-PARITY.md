@@ -190,6 +190,16 @@ also checks the clock before and after the jump, including the padding
 around the icon in 19.2. The paired command study checks the jump
 receipts and the version-specific restart warning on unlock (P052).
 
+P048–P052 and P068 check the paired report comparator with both valid
+and reordered rows. The live `compare:iqb-browser-commands` and
+`compare:iqb-browser-restart` runs also require a 16-step participant
+timeline in the downloaded CSV, from the first running state through the
+timed unit and alias to the restored alias after unlocking. Clock ties
+are allowed. Server events with timestamp zero have separate count checks.
+The first saved progress may precede the reload in the rewrite, and the
+navigation receipt may precede or follow the first timer event. The
+offline comparison tests do not start an IQB reference deployment.
+
 P059, P063 and P065 cover the IQB 19.2 handling of package names.
 `Archiv.iTcR.zIp` is downloaded by its actual name. A participant reads
 `Archiv/read.txt` from the current revision. A loose resource named

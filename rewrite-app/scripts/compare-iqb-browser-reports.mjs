@@ -164,6 +164,46 @@ export function compareReports(iqb, rewrite, mixed = false) {
   };
 }
 
+// The CSV is not sorted by the participant's clock. Compare the phases of
+// the same attempt, ignoring the server's zero-clock presence and lock rows.
+// The timer and the navigation acknowledgement can occur in either order.
+export function verifyCommandTimeline(rows) {
+  const clocks = (event, alias = '', original = alias) => rows
+    .filter(row => row[4] === alias && row[5] === original && row[7] === event)
+    .map(row => Number(row[6]));
+  const first = (...args) => Math.min(...clocks(...args));
+  const last = (...args) => Math.max(...clocks(...args));
+  const paused = first('CONTROLLER : "PAUSED"');
+  const terminated = first('CONTROLLER : "TERMINATED"');
+  const running = clocks('CONTROLLER : "RUNNING"');
+  const alias = 'CURRENT_UNIT_ID : "an_alias"';
+  const phases = [
+    ['started', Math.min(...running)],
+    ['first unit', first('CURRENT_UNIT_ID : "UNIT.SAMPLE"')],
+    ['first progress', first('RESPONSE_PROGRESS = some', 'UNIT.SAMPLE')],
+    ['pause', paused],
+    ['resume', Math.min(...running.filter(time => time > paused))],
+    ['clear code', first('TESTLETS_CLEARED_CODE : "[\\"a_testlet_with_restrictions\\"]"')],
+    ['timed unit', first('CURRENT_UNIT_ID : "UNIT.SAMPLE-2"')],
+    ['timer start', first('TESTLETS_TIMELEFT : "{\\"a_testlet_with_restrictions\\":1}"')],
+    ['timed progress', first('RESPONSE_PROGRESS = complete', 'UNIT.SAMPLE-2')],
+    ['timer stop', first('TESTLETS_TIMELEFT : "{\\"a_testlet_with_restrictions\\":0}"')],
+    ['alias', first(alias)],
+    ['alias progress', first('RESPONSE_PROGRESS = some', 'an_alias', 'UNIT.SAMPLE')],
+    ['termination', terminated],
+    ['lock', first('BOOKLETLOCKEDbyOPERATOR')],
+    ['unlock and resume', Math.min(...running.filter(time => time > terminated))],
+    ['restored alias', last(alias)]
+  ];
+  let previous = 0;
+  for (const [phase, time] of phases) {
+    assert.ok(Number.isSafeInteger(time) && time > 0, 'Missing participant time for ' + phase);
+    assert.ok(time >= previous, 'Unexpected participant phase order at ' + phase);
+    previous = time;
+  }
+  return phases.map(([label]) => label);
+}
+
 export function verifyCommandDownload(csv, type, prefix, answer, suffix) {
   const rows = reportRows(csv, type, prefix, suffix);
   if (type === 'responses') {
@@ -203,5 +243,6 @@ export function verifyCommandDownload(csv, type, prefix, answer, suffix) {
   assert.ok(eventCount('RESPONSE_PROGRESS = some', 'UNIT.SAMPLE') >= 1);
   assert.ok(eventCount('RESPONSE_PROGRESS = some', 'an_alias', 'UNIT.SAMPLE') >= 1);
   assert.ok(eventCount('RESPONSE_PROGRESS = complete', 'UNIT.SAMPLE-2') >= 1);
+  logs.timeline = verifyCommandTimeline(rows);
   return logs;
 }

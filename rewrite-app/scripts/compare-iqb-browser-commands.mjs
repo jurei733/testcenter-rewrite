@@ -211,6 +211,7 @@ export function compareMonitorCommands(iqb, rewrite) {
   assert.equal(typeof iqb.liveUnlock, 'boolean');
   assert.ok(iqb.liveUnlock || iqb.version === '19.0.0');
   assert.equal(iqb.resourceSchedule, rewrite.resourceSchedule);
+  assert.deepEqual(iqb.logs.timeline, rewrite.logs.timeline);
   const expectedPaints = iqb.resourceSchedule === 'after-paint' ? (iqb.restart ? 6 : 5) : 0;
   for (const result of [iqb, rewrite]) {
     assert.equal(result.measurements.length, expectedPaints);
@@ -218,6 +219,7 @@ export function compareMonitorCommands(iqb, rewrite) {
   }
   return {
     ...compareReports(iqb, rewrite, true),
+    timeline: rewrite.logs.timeline,
     mode: iqb.restart ? 'run-hot-restart' : 'run-hot-return',
     resourceSchedule: iqb.resourceSchedule,
     confirmedPaintsPerSide: expectedPaints,
