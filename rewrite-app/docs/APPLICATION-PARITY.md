@@ -51,6 +51,39 @@ any fixture or navigation adaptations separately. Supplement the original
 specs for features such as attachments, which have no dedicated Cypress
 suite in these tags.
 
+## Account menu and narrow starters
+
+The additional account comparison needs the same verified Original build,
+headed Chromium, compiled candidate and environment as the login visual job.
+Use a new external evidence directory. Run both entries and the source
+self-controls with the matching 19.0 profile.
+
+```sh
+export FIRST_SLICE_ORIGINAL_UI_VERSION=19.0 NATIVE_LOGIN_SCENE=account
+out="$(mktemp -d)"
+for entry in participant monitor; do
+  for side in source-self-control rewrite; do
+    NATIVE_LOGIN_ENTRY="$entry" UI_SMOKE_ARTIFACT_DIR="$out/$entry-$side" \
+      xvfb-run -a node scripts/smoke-native-login-visual.mjs "$side" --compare-starter || exit 1
+  done
+done
+```
+
+Omit `--compare-starter` for the default strict full-viewport comparison.
+The additional comparison captures the actual starter after the menu has
+closed and returned focus. It checks every label, the menu geometry and
+the unchanged layout beneath the reopened menu. Desktop and self-control
+frames still require exact pixels. Only a narrow starter with measured
+clipping in the Original can qualify for the responsive layout.
+
+The open menu must match exactly inside its opaque surface. At the rounded
+edges and outside the menu, an existing per-channel difference may only
+stay the same or shrink towards zero. Each frame retains its original
+pixel counts, bounds and digests. A responsive result with differences
+still reports `exactParity: false`. These measurements check the effect
+of the overlay on this particular background. They cannot establish
+identical compositing on arbitrary backgrounds.
+
 ## Local verification
 
 Use a clean checkout with Node 22, npm, the project's Chromium installation,
