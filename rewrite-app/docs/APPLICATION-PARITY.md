@@ -52,6 +52,17 @@ data. The eight visible, unchanged controls on the first page must be
 `DISPLAYED` and the edited input must remain `VALUE_CHANGED`. This catches
 lost input observers even if the answer text survives a resource append.
 
+P016, P028, P030, P040 and P041 also run a two-unit Verona player from
+the imported workspace. Its buttons follow the host's advertised targets.
+The default and ON expose the end action on the first unit, LAST_UNIT
+exposes it on the second and OFF exposes it on neither. IQB 19.0 ends
+directly. IQB 19.2 asks first, so the browser checks cancellation and
+confirmation. With locking enabled the finished booklet cannot restart.
+The simulation case requires a complete response and an unlock code to
+advance. Reload must return to the first unit with a blank answer.
+Neither unit may have saved response data. Run these checks on their own
+with `npm run smoke:ui:native-player-end:built`.
+
 P027 exercises an 18-second block with two nested testlets in both IQB
 profiles. The test enters an answer, reloads the page and checks the same
 deadline and answer. Expiry must lock both nested testlets. Navigation

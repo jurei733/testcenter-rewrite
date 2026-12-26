@@ -6,6 +6,8 @@ const sqlite = name => ['test:integration:sqlite:built', name];
 const ui = (suite, marker) => ['smoke:ui:' + suite + ':built', marker];
 const native = marker => ui('native-monitor', marker);
 const player = marker => ui('native-player-releases', marker);
+const playerEnd = name => ['19.0', '19.2'].map(version =>
+  ui('original-player-exit', 'native_player_end=' + version + ':' + name + ':passed'));
 const earlySample = ['19.0', '19.2'].map(version => ui('native-original-sample',
   'native_original_sample_package=' + version + '-early-focus-save-and-reload:passed'));
 const starter = role => ['19.0', '19.2'].map(version => ui('role-starters',
@@ -100,6 +102,7 @@ export const applicationTargets = [
     ui("original-review", "native_participant_review=native-review-trial-1280-real-actor-enters-the-native-review-form:passed"),
     ui("original-review", "native_participant_review=native-review-trial-1280-task-comment-persists-on-the-exact-native-int64-review-id:passed")],
   ["P016", "RUN-SIMULATION",
+    ...playerEnd('simulation'),
     unit("non-saving simulation/presentation: transient evaluation cannot persist or skip completeness"),
     unit("non-saving simulation/response: transient evaluation cannot persist or skip completeness"),
     unit("run-simulation: run-bound re-entry resets through the authorized resume use case"),
@@ -173,6 +176,7 @@ export const applicationTargets = [
     ui("adaptive-runtime", "adaptive_native=run-hot-return:expiry:locked:passed"),
     ui("adaptive-runtime", "adaptive_native=run-review:expiry:advisory:passed")],
   ["P028", "Unlock code gated progression",
+    ...playerEnd('simulation'),
     sqlite("original Testcenter code-gated testlets require a durable run unlock"),
     compatibility("original Testcenter compatibility corpus preserves nested timer, code, and completeness precedence"),
     ui("adaptive-runtime", "adaptive_native=auto-branch-code-incomplete-leave-lock:passed")],
@@ -181,6 +185,7 @@ export const applicationTargets = [
     unit("booklet/forbidden/presentation: confirmations cannot bypass missing completion"),
     sqlite("original Testlet completeness restrictions override BookletConfig by dimension")],
   ["P030", "Navigation restrictions on incomplete response",
+    ...playerEnd('simulation'),
     ui("original-exit-completeness", "original_exit_completeness=Primar-desktop-header-none-response:passed"),
     unit("booklet/forbidden/response: confirmations cannot bypass missing completion"),
     sqlite("original Testlet completeness restrictions override BookletConfig by dimension")],
@@ -230,11 +235,13 @@ export const applicationTargets = [
     ui("booklet-config", "Original booklet 44 passed"),
     ui("booklet-config", "Original booklet 45 passed")],
   ["P040", "Player-initiated test termination policy",
+    ...['default','on','last','off'].flatMap(playerEnd),
     unit("only an unforced IQB 19.2 player end enters the regular guarded return to the starter"),
     ui("original-player-exit", "original_player_exit=Primar-desktop-header-none:passed"),
     ui("original-player-exit", "original_player_exit=Primar-desktop-header-confirm:passed"),
     ui("original-player-exit", "original_player_exit=Primar-desktop-header-forbidden:passed")],
   ["P041", "Lock test on termination",
+    ...playerEnd('last'),
     unit("termination returns to Starter with exact lowercase lock semantics and retained answers"),
     unit("native: held termination finishes after resume with lock and replays without closing a fresh entry"),
     ui("original-session", "original_session_browser=browser-native-test-lock-preserves-unit-data-and-keeps-source-proven-lock-after-constructor-error:passed"),
