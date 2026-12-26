@@ -67,6 +67,17 @@ observes recovery and verifies the saved response. The separate `/api/v1`
 check covers both entry methods, concurrent SSE clients, export, and the
 real 60-second lease. Run both with `npm run smoke:ui:participant-presence:built`.
 
+P044, P045, P047, P058 and P061 include an end-to-end change to the
+monitor profiles in an uploaded Testtakers file. A workspace writer
+uploads two successive versions of the same XML, reopens the file page
+and downloads the stored bytes each time. The first profile shows only
+the first of two live participants. The second version keeps the profile
+ID and reverses the filter, shows the group and changes the view. In
+IQB 19.2 the hidden commands also change. The group monitor must show
+the respective participant both before and after reload. Selecting
+`Alle anzeigen` must recover both original run IDs in full view. Run
+`npm run smoke:ui:monitor-profile-upload:built` after the build.
+
 P066 checks the file counters for each import type and the number of
 participants after upload, deletion and reload. The native file list
 requests `?view=original-workspace-files` on the protected catalogue to

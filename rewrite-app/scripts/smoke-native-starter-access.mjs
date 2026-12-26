@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {waitForMaterialDialog} from './material-dialog-ready.mjs';
+import {seedEntryBooklets} from './native-entry-booklets.mjs';
 import {exerciseCodeFeedback, exerciseKeypads, seedKeypads} from './native-code-keypads.mjs';
 import {nativeBrowserReply, nativeFixtureXml as xml, withOwnedNativeParticipantBrowser}
   from './native-participant-browser-fixture.mjs';
@@ -37,20 +38,7 @@ async function seed({services, password}) {
   await services.platform.createWorkspace({...scope, displayName: 'Owned study'});
   const upload = (fileName, sourceDocument, mediaType = 'application/xml') =>
     services.contentIntake.uploadWorkspaceFile({...scope, fileName, sourceDocument, mediaType});
-  const metadata = {$schema: 'https://raw.githubusercontent.com/verona-interfaces/metadata/master/verona-module-metadata.json',
-    id: 'entry-player', version: '1.0.0', specVersion: '6.0', metadataVersion: '2.0', type: 'player',
-    name: [{lang: 'de', value: 'Testaufgabe'}]};
-  await upload('entry-player-1.0.html', '<!doctype html><html><script type="application/ld+json">' + JSON.stringify(metadata) +
-    '</script><body><main></main><script>addEventListener("message",e=>{' +
-    'if(e.source===parent&&e.data?.type==="vopStartCommand") document.querySelector("main").textContent="Testaufgabe";});' +
-    'parent.postMessage({type:"vopReadyNotification",metadata:{specVersion:"6.0"}},"*");</script></body></html>', 'text/html');
-  await upload('unit.xml', xml('Unit', 'unit-xml/17.6', '<Metadata><Id>ENTRY.UNIT</Id><Label>Testaufgabe</Label></Metadata>' +
-    '<Definition player="entry-player@1.0.0">Test</Definition>'));
-  for (const id of ['FIRST', 'NEXT']) {
-    await upload(id + '.xml', xml('Booklet', 'testcenter-booklet-xml/18.0',
-      '<Metadata><Id>ENTRY.' + id + '</Id><Label>Heft ' + id + '</Label></Metadata>' +
-      '<Units><Unit id="ENTRY.UNIT" label="Testaufgabe"/></Units>'));
-  }
+  await seedEntryBooklets(upload);
   await seedKeypads(upload, password);
   const texts = '<CustomTexts>' + Object.entries(authored).map(([key, text]) =>
     '<CustomText key="' + key + '">' + text + '</CustomText>').join('') + '</CustomTexts>';

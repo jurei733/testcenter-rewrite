@@ -2,23 +2,15 @@ import assert from 'node:assert/strict';
 import {join} from 'node:path';
 import {writeFile} from 'node:fs/promises';
 import {nativeBrowserReply, withOwnedNativeParticipantBrowser} from './native-participant-browser-fixture.mjs';
+import {openWorkspaceFiles, seedWorkspaceWriter} from './native-workspace-writer.mjs';
 
 const scope = {tenantKey: 'catalog-counts', workspaceKey: 'modules'};
 const label = 'Modulstatistik';
 const username = 'catalog-writer';
 const path = '/api/v1/tenants/' + scope.tenantKey + '/workspaces/' + scope.workspaceKey + '/files';
 
-async function seed({services, password}) {
-  await services.platform.createTenant({tenantKey: scope.tenantKey, displayName: 'Katalog'});
-  await services.platform.createWorkspace({...scope, displayName: label});
-  const owner = {username: 'catalog-owner', password};
-  await services.adminAuth.bootstrapAdminUser(owner);
-  const root = (await services.adminAuth.signIn(owner)).adminSession;
-  await services.adminDirectory.createAdminUser({sessionToken: root.token, username, password: password + ' initial',
-    roleAssignments: [{role: 'workspace_admin', ...scope, accessMode: 'read_write'}]});
-  const initial = (await services.adminAuth.signIn({username, password: password + ' initial'})).adminSession;
-  await services.adminAuth.changeOwnPassword({sessionToken: initial.token, password});
-}
+const workspace = {scope, label, username};
+const seed = fixture => seedWorkspaceWriter(fixture, workspace);
 
 function resource(id, type, specVersion, model) {
   const metadata = JSON.stringify({
@@ -47,16 +39,8 @@ for (const version of ['19.0', '19.2']) {
       const errors = [], observations = [];
       page.on('pageerror', error => errors.push(error.name));
       try {
-        await page.goto(base + '/app/ops?ui=original');
-        await page.locator('#adminUsername').fill(username);
-        await page.locator('#adminPassword').fill(password);
-        const signed = nativeBrowserReply(page, 'POST', '/api/v1/admin/auth/sign-in', 200);
-        await page.locator('#adminSignInButton').click();
-        const {sessionToken} = await (await signed).json();
-        await page.locator('[data-cy="workspace-card-' + label + '"] button').click();
+        const {sessionToken, numeric} = await openWorkspaceFiles(page, base, password, workspace);
         await page.getByText('Dieser Arbeitsbereich enthält noch keine Dateien!', {exact: true}).waitFor();
-        const numeric = new URL(page.url()).pathname.match(/\/admin\/(\d+)\/files$/)?.[1];
-        assert.ok(numeric);
         const sent = nativeBrowserReply(page, 'POST', '/workspace/' + numeric + '/file');
         await page.locator('[data-cy=upload-file-select]').setInputFiles(files);
         const receipt = await sent;

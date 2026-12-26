@@ -12,6 +12,8 @@ const starter = role => ['19.0', '19.2'].map(version => ui('role-starters',
   'role_starter=' + version + '-' + role + '-readable-and-operable:passed'));
 const starterAccess = check => ['19.0', '19.2'].map(version => ui('starter-access',
   'starter_access=' + version + '-' + check + ':passed'));
+const profileUpload = ['19.0', '19.2'].map(version => ui('monitor-profile-upload',
+  'monitor_profile_upload=' + version + '-replacement-filter-controls-and-retained-runs:passed'));
 const entry = check => ui('participant-entry', 'native_participant_entry=' + check + ':passed');
 const content = check => ui('content', 'native_content=' + check + ':passed');
 const studyFiles = content('multipart-roster-and-system-check-with-linked-booklet-and-unit-round-trip');
@@ -245,10 +247,12 @@ export const applicationTargets = [
     native("native_websocket_ui=real-socket-outage-falls-back-to-authenticated-http-with-the-same-live-player:passed"),
     native("native_websocket_ui=authenticated-polls-negotiate-fresh-websocket-leases-after-the-outage:passed")],
   ["P044", "Group monitor profiles",
+    ...profileUpload,
     native("native_monitor_ui=real-native-protected-login-and-profile-choice:passed"),
     native("native_monitor_ui=restored-bare-profiled-group-cannot-skip-chooser:passed"),
     native("native_monitor_ui=both-claimed-profiles-open-through-restored-direct-routes:passed")],
   ["P045", "Group monitor filters",
+    ...profileUpload,
     native("native_monitor_ui=original-quick-filter-preserves-numeric-identity:passed"),
     native("native_monitor_ui=real-scoped-filter-dialog-adds-and-applies-custom-filter:passed"),
     native("native_monitor_ui=real-scoped-filter-dialog-edits-and-reapplies-custom-filter:passed"),
@@ -256,6 +260,7 @@ export const applicationTargets = [
   ["P046", "View modes: small/medium/full",
     native("native_monitor_ui=activity-menu-switches-both-real-rows-between-small-medium-and-full:passed")],
   ["P047", "Column configuration",
+    ...profileUpload,
     native("native_monitor_ui=columns-menu-hides-and-restores-the-profile-group-on-both-real-rows:passed"),
     native("native_monitor_ui=obsolete-booklet-state-renders-and-sorts-with-live-defaults:passed")],
   ["P048", "Pause command",
@@ -305,6 +310,7 @@ export const applicationTargets = [
     unit("a later Booklet joins the same workspace and the same participant session"),
     compatibility("original Testcenter compatibility corpus imports representative booklets")],
   ["P058", "Upload testtaker XML",
+    ...profileUpload,
     studyFiles,
     unit("parses Testtaker and participant XML roster entries"),
     unit("a native Testtakers upload uses the saved choice for the repaired Booklet"),
@@ -320,6 +326,7 @@ export const applicationTargets = [
     unit("a Syscheck resolves current definitions while its choices retain metadata only"),
     unit("a replaced Syscheck save key takes effect without exposing it in choices")],
   ["P061", "Download files",
+    ...profileUpload,
     content('workspace-download-delivers-exact-unit-bytes-and-requires-login'),
     studyFiles,
     unit("native numeric files, dependency requests and downloads stay inside the workspace grant"),
