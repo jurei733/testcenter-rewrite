@@ -250,9 +250,20 @@ export async function prepareOriginalWorkspaceReviewRows(input:{
 }
 export function createOriginalWorkspaceReportPort(input:{repository:FirstSliceRepository;workspace:(tenantKey:string,workspaceKey:string)=>Promise<Scope>;timeZone:string;
   labels:ReviewLabelReader}){
-  return {async read(request:{tenantKey:string;workspaceKey:string;type:'response'|'log'|'review';dataIds:string|null;accept:string;useNewVersion:boolean}):Promise<{body:string;contentType:string}>{
+  return {async read(request:{tenantKey:string;workspaceKey:string;type:'response'|'log'|'review';dataIds:string|string[]|null;accept:string;useNewVersion:boolean}):Promise<{body:string;contentType:string}>{
     if(request.dataIds===null)throw new FirstSliceError(500,'original_report_query_invalid','Internal error.');
-    const groups=request.dataIds===''?null:request.dataIds.split(','),scope=await input.workspace(request.tenantKey,request.workspaceKey),format=originalReportFormat(request.accept);
+    // Only the legacy query can request the complete workspace. Never map
+    // an empty or malformed explicit selection to that legacy default.
+    let groups:string[]|null;
+    if(typeof request.dataIds==='string')groups=request.dataIds===''?null:request.dataIds.split(',');
+    else{
+      if(!Array.isArray(request.dataIds)||!request.dataIds.length||request.dataIds.length>MAX_SELECTED_RESULT_GROUPS||
+        request.dataIds.some(key=>typeof key!=='string'||!key.trim())){
+        throw new FirstSliceError(400,'original_report_selection_invalid','Expected an explicit group selection.');
+      }
+      groups=[...request.dataIds];
+    }
+    const scope=await input.workspace(request.tenantKey,request.workspaceKey),format=originalReportFormat(request.accept);
     const snapshot=await input.repository.getOriginalWorkspaceReportSnapshot({...scope,type:request.type,groups});let body:string;
     if(snapshot.type==='response')body=formatOriginalResponseReport(snapshot.rows,format);
     else if(snapshot.type==='log')body=formatOriginalLogReport(snapshot.rows,format);

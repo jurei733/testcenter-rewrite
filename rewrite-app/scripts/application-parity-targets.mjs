@@ -78,8 +78,16 @@ const nextUpload = [
 ];
 const emptyGroupExports = ui('original-workspace-files',
   'native_workspace_results=empty-results-exports-and-keyboard-sort-after-last-group-delete:passed');
-const largeReportSelection = ['memory','file','sqlite'].map(store =>
-  unit(store + ': native reports filter more than 100 groups without widening the selection'));
+const largeReportSelection = [
+  ...['memory','file','sqlite'].map(store =>
+    unit(store + ': native reports filter more than 100 groups without widening the selection')),
+  unit('native report POST accepts explicit group lists without splitting commas or widening empty selections'),
+  unit('native report POST reconfirms the read grant before sending a selected file'),
+  unit('native reports preserve literal commas and long group selections in a bounded JSON request'),
+  unit('native report selections with commas still discard a late download on a workspace switch'),
+  ui('original-workspace-files',
+    'native_workspace_results=literal-comma-in-one-group-keeps-the-other-two-out-of-four-downloads:passed')
+];
 const systemCheck = name => ['smoke:ui:native-monitor:built', name, 'systemCheck'];
 
 export const applicationTargets = [

@@ -141,7 +141,39 @@ export async function verifyOriginalWorkspaceReports(t,{services,repository,scop
 }
 
 export async function verifyOriginalWorkspaceReportHttp(t,{base,proof,tokens}){
+ const post=async(type,body,{token=tokens.reader,accept='application/json',query='',media='application/json'}={})=>{
+  const r=await fetch(base+'/workspace/'+proof.number+'/report/'+type+query,{
+   method:'POST',headers:{...(token===null?{}:{AuthToken:token}),Accept:accept,'Content-Type':media},
+   body:JSON.stringify(body),signal:AbortSignal.timeout(15000)
+  });
+  return {status:r.status,body:await r.text(),contentType:r.headers.get('content-type'),cache:r.headers.get('cache-control')};
+ };
  const get=async(type,{token=tokens.reader,query='',accept='application/json'}={})=>{const r=await fetch(base+'/workspace/'+proof.number+'/report/'+type+query,{headers:{...(token===null?{}:{AuthToken:token}),Accept:accept},signal:AbortSignal.timeout(15000)});return {status:r.status,body:await r.text(),contentType:r.headers.get('content-type'),cache:r.headers.get('cache-control')};};
+ await t.test('native report POST accepts explicit group lists without splitting commas or widening empty selections',async()=>{
+  const keys=['OWNED.REPORT.OTHER'];
+  const long=Array.from({length:96},(_,i)=>'北'.repeat(22)+'-'+i);
+  for(const [type,enhanced]of [['response',false],['log',false],['review',false],['review',true]]){
+   for(const accept of ['text/csv','application/json']){
+    const single=await get(type,{accept,query:'?dataIds=OWNED.REPORT.OTHER&useNewVersion='+enhanced});
+    assert.equal(single.status,200);
+    assert.deepEqual(await post(type,{groupKeys:[...long,...keys],useNewVersion:enhanced},{accept}),single);
+    const empty=await post(type,{groupKeys:['OWNED.REPORT.OTHER,OWNED.ADM.ZULU'],useNewVersion:enhanced},{accept});
+    assert.equal(empty.status,200);assert.equal(empty.body,'');
+   }
+  }
+  for(const [token,status]of [[null,401],[tokens.reader,200],[tokens.writer,200],[tokens.foreign,404],[proof.owner.token,403]]){
+   const reply=await post('response',{groupKeys:keys},{token});
+   assert.equal(reply.status,status);assert.equal(reply.cache,'private, no-store');
+  }
+  for(const body of [null,{},[],{groupKeys:null},{groupKeys:'A'},{groupKeys:[]},{groupKeys:['']},{groupKeys:['   ']},
+   {groupKeys:['A',1]},{groupKeys:keys,useNewVersion:'false'},{groupKeys:keys,dataIds:''},
+   {groupKeys:Array.from({length:5001},(_,i)=>'g'+i)}]){
+   assert.equal((await post('response',body)).status,400);
+  }
+  assert.equal((await post('response',{groupKeys:keys},{query:'?dataIds='})).status,400);
+  assert.equal((await post('response',{groupKeys:keys},{media:'text/plain'})).status,415);
+  assert.equal((await post('sys-check',{groupKeys:keys})).status,405);
+ });
  await t.test('actual native report HTTP preserves explicit RO/RW grants, Source media and zero-byte selected empties',async()=>{
   for(const [token,status]of [[null,401],[tokens.reader,200],[tokens.writer,200],[tokens.root,404],[tokens.foreign,404],['invalid-owned-token',403],['',401],[proof.owner.token,403]]){
    const r=await get('response',{token});assert.equal(r.status,status);assert.equal(r.cache,'private, no-store');if(status===200)assert.equal(r.body,(await proof.report('response')).body);

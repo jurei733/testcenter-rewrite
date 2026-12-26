@@ -79,6 +79,35 @@ test('native workspace lists confirm the current read scope before publishing th
   assert.deepEqual(events,['resolved','listed','resolved',[200,'[]','application/json']]);
  });
 });
+test('native report POST reconfirms the read grant before sending a selected file',async()=>{
+ const scope={tenantId:'tenant-id',workspaceId:'workspace-id',tenantKey:'tenant',workspaceKey:'workspace'};
+ const access={token:'synthetic-admin',workspacePathSegment:'7',write:false};
+ const events=[];
+ const headers=new Map();
+ const handled=await handleOriginalWorkspaceHttp({
+  request:{method:'POST',headers:{authtoken:access.token,accept:'text/csv','content-type':'application/json; charset=utf-8'}},
+  pathname:'/workspace/7/report/review',
+  services:{
+   originalWorkspaceAdministration:{async resolve(input){
+    assert.deepEqual(input,access);
+    events.push('resolve');
+    if(events.length>1)throw new FirstSliceError(404,'original_workspace_not_found','Workspace not found.');
+    return scope;
+   }},
+   originalWorkspaceReport:{async read(input){
+    assert.deepEqual(input,{...scope,type:'review',accept:'text/csv',dataIds:['North,South'],useNewVersion:true});
+    events.push('read');
+    return {body:'Private comment',contentType:'text/csv;charset=UTF-8'};
+   }}
+  },
+  readBody:async decode=>decode(Buffer.from(JSON.stringify({groupKeys:['North,South'],useNewVersion:true}))),
+  propagateError:()=>false,header:(name,value)=>headers.set(name,value),
+  raw:(status,body)=>events.push([status,body])
+ });
+ assert.equal(handled,true);
+ assert.equal(headers.get('cache-control'),'private, no-store');
+ assert.deepEqual(events,['resolve','read','resolve',[404,'Workspace not found.']]);
+});
 test('native workspace lists omit selected rows when the final read scope is denied', async t => {
  const scope={tenantId:'tenant-id',workspaceId:'workspace-id',tenantKey:'tenant',workspaceKey:'workspace'};
  const access={token:'synthetic-admin',workspacePathSegment:'7',write:false};

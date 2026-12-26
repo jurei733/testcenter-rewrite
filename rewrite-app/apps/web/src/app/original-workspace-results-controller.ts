@@ -14,6 +14,9 @@ type DeletionOutcome='deleted'|'failed'|'stale';
 type ReportType='response'|'log'|'review'|'archive';
 export type AnswerRow=Pick<WorkspaceDetailedResponse,'loginKey'|'participantSessionId'|'testRunId'|'bookletKey'|'unitKey'|'response'>;
 const csvNames={response:'responses',log:'logs',review:'reviews'};
+// Leave space for the origin and intermediary path prefixes on deployments
+// that limit the HTTP request line. URLSearchParams encodes names as ASCII.
+const reportQueryBudget=4096;
 const object=(v:unknown):v is Record<string,unknown>=>v!==null&&typeof v==='object'&&!Array.isArray(v);
 const problem=(e:unknown)=>e instanceof Error?e.message:'Die Ergebnisverwaltung konnte nicht geladen werden.';
 const workspacePath=(scope:OriginalResultsScope)=>
@@ -175,23 +178,27 @@ export class OriginalWorkspaceResultsController {
   }
   this.problem='';this.changed();
   try{
-   let path:string,filename:string,body:{groupKeys:string[]}|undefined;
+   let path:string,filename:string,body:{groupKeys:string[];useNewVersion?:boolean}|undefined;
+   if(groups.length>MAX_SELECTED_RESULT_GROUPS){
+    throw Error(`Es können höchstens ${MAX_SELECTED_RESULT_GROUPS.toLocaleString('de-DE')} Gruppen pro Export ausgewählt werden.`);
+   }
    if(canonical){
     if(!groups.every(exactGroupKey))throw Error('Die Gruppen-IDs können nicht eindeutig gefiltert werden.');
-    if(groups.length>MAX_SELECTED_RESULT_GROUPS){
-     throw Error(`Es können höchstens ${MAX_SELECTED_RESULT_GROUPS.toLocaleString('de-DE')} Gruppen pro Export ausgewählt werden.`);
-    }
     body={groupKeys:groups};
     const file=type==='archive'?'original-results.zip':csvNames[type]+'.csv';
     path=workspacePath(o)+'/exports/'+file;
     filename=o.workspaceKey+'-'+(type==='archive'?'':'selected-')+file;
    }else{
     if(type==='archive')return null;
-    const params=new URLSearchParams({dataIds:groups.join(','),useNewVersion:String(enhanced)});
-    path='/workspace/'+this.nativeId+'/report/'+type+'?'+params;
+    if(groups.some(key=>!key.trim()))throw Error('Die Gruppen-IDs können nicht eindeutig gefiltert werden.');
+    const query=new URLSearchParams({dataIds:groups.join(','),useNewVersion:String(enhanced)}).toString();
+    path='/workspace/'+this.nativeId+'/report/'+type;
+    if(groups.some(key=>key.includes(','))||query.length>reportQueryBudget){
+     body={groupKeys:groups,useNewVersion:enhanced};
+    }else path+='?'+query;
     filename='iqb-testcenter-'+csvNames[type]+'.csv';
    }
-   const blob=await this.request(o,canonical?'POST':'GET',path,body,true);
+   const blob=await this.request(o,body?'POST':'GET',path,body,true);
    if(!(blob instanceof Blob))throw Error('Ungültige Berichtsdatei.');
    return {blob,filename,canonical,current:()=>this.owns(o)};
   }catch(e){if(this.owns(o))this.problem=problem(e);return null;}

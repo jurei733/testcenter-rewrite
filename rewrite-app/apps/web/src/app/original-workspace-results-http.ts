@@ -11,6 +11,7 @@ export function createOriginalWorkspaceResultsTransport(fetcher:typeof fetch=glo
    /^\/api\/v1\/tenants\/[^/?]+\/workspaces\/[^/?]+\/results\/groups$/.test(path);
   const canonical=canonicalDetails||canonicalExport||canonicalDeletion;
   const allowed=method==='GET'&&/^\/api\/v1\/tenants\/[^/?]+\/workspaces\/[^/?]+\/original-administration$/.test(path)||
+   method==='POST'&&binary&&body!==undefined&&/^\/workspace\/[1-9]\d*\/report\/(?:response|log|review)$/.test(path)||
    method==='GET'&&/^\/workspace\/[1-9]\d*\/(?:results(?:\?view=complete)?|responses\/detailed|report\/(?:response|log|review)\?[^#]*)$/.test(path)||
    method==='DELETE'&&/^\/workspace\/[1-9]\d*\/responses(?:\/detailed)?$/.test(path);
   if(!token||!allowed&&!canonical)throw Error('Ungültige Anfrage der Ergebnisverwaltung.');

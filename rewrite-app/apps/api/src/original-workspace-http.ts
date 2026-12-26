@@ -97,7 +97,9 @@ export async function handleOriginalWorkspaceHttp(input:{request:IncomingMessage
   const dependencyChoices=operation==='dependency-choices';
   const chooseDependency=dependencyChoices&&input.request.method==='POST';
   const deleteFiles=operation==='files'&&input.request.method==='DELETE';
-  const methods=dependencyChoices?['GET','POST']:operation==='files-dependencies'||upload?['POST']
+  const resultReport=match[3]==='response'||match[3]==='log'||match[3]==='review';
+  const postedSelection=resultReport&&input.request.method==='POST';
+  const methods=dependencyChoices||resultReport?['GET','POST']:operation==='files-dependencies'||upload?['POST']
     :operation===undefined||download||operation==='results'||operation==='sys-check/reports/overview'||match[3]?['GET']:
       operation==='responses'||operation==='sys-check/reports'?['DELETE']:['GET','DELETE'];
   const readJson=async(decode:(payload:Uint8Array)=>unknown)=>{
@@ -219,7 +221,7 @@ export async function handleOriginalWorkspaceHttp(input:{request:IncomingMessage
       });
       input.raw(207,encodeOriginalReportJson(report),'application/json');return true;
     }
-    if(input.request.method==='GET'){
+    if(input.request.method==='GET'||postedSelection){
       if(operation==='sys-check/reports/overview'){
         const rows=await input.services.workspaceAdminRead.listOriginalSystemCheckReportOverview(scope);
         await confirmScope();
@@ -239,7 +241,25 @@ export async function handleOriginalWorkspaceHttp(input:{request:IncomingMessage
           input.raw(200,body,format==='csv'?'text/csv;charset=UTF-8':'application/json');return true;
         }
         if(type!=='response'&&type!=='log'&&type!=='review')throw new FirstSliceError(404,'original_report_type_missing',"Report type '"+type+"' not found.");
-        const result=await input.services.originalWorkspaceReport.read({...scope,type,dataIds,accept,useNewVersion:originalReportQuery(params,'useNewVersion')==='true'});
+        // Keep the IQB query format for ordinary downloads. A list in the
+        // body can also represent a single key that contains a literal comma.
+        let selection:{dataIds:string|string[]|null;useNewVersion:boolean};
+        if(postedSelection){
+          const invalid=()=>new FirstSliceError(400,'original_report_selection_invalid','Expected an explicit group selection.');
+          if(params.size)throw invalid();
+          if(input.request.headers['content-type']?.split(';')[0]?.trim().toLowerCase()!=='application/json'){
+            throw new FirstSliceError(415,'original_report_media_invalid','Expected application/json.');
+          }
+          const body=await input.readBody(decodeJson).catch(error=>{
+            if(error instanceof SyntaxError)throw invalid();
+            throw error;
+          });
+          if(!body||typeof body!=='object'||!('groupKeys' in body)||!Array.isArray(body.groupKeys)||
+            Object.keys(body).some(key=>key!=='groupKeys'&&key!=='useNewVersion')||
+            ('useNewVersion' in body&&typeof body.useNewVersion!=='boolean'))throw invalid();
+          selection={dataIds:body.groupKeys,useNewVersion:'useNewVersion' in body&&body.useNewVersion===true};
+        }else selection={dataIds,useNewVersion:originalReportQuery(params,'useNewVersion')==='true'};
+        const result=await input.services.originalWorkspaceReport.read({...scope,type,accept,...selection});
         await confirmScope();
         input.raw(200,result.body,result.contentType);return true;
       }

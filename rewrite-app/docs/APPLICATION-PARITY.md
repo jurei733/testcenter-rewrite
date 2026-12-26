@@ -800,6 +800,26 @@ case-insensitive, accent-sensitive group comparison. Archive exports
 still use exact stored keys. Deletion limits and archive defaults have
 their own tests.
 
+The IQB query parameter `dataIds` is comma-separated. A user who chooses
+one group called `North,South` must get that group's rows even when the
+workspace also has separate groups `North` and `South`. The workspace
+browser test creates all three, starts a test and saves responses, logs
+and comments for each. It checks all four downloaded CSV files for the
+selected login and verifies that the two other logins are absent.
+
+Ordinary selections use the original GET request. The Rewrite also
+supports a read-only `POST /workspace/{id}/report/{type}` for `response`,
+`log` and `review`. The native UI uses this when a name contains a comma
+or the encoded query exceeds 4,096 characters. The request uses the
+same workspace grant, `AuthToken` and `Accept` headers as GET. Send
+`Content-Type: application/json` and a body such as
+`{"groupKeys":["North,South"],"useNewVersion":false}`. The group list
+must be nonempty. An invalid list or a simultaneous query returns 400.
+The response uses the existing report writer, including the optional
+second review format. The final access check still precedes delivery.
+This additional request is specific to the Rewrite. The versioned IQB
+OpenAPI files retain the original GET description.
+
 Run `node --test scripts/original-test-administration.test.mjs` after the
 build. The report tests compare each format with its single-group result
 when another hundred IDs have no matching data. They also check the

@@ -64,6 +64,61 @@ async function cancelDeletion(trigger,confirmLabel,message){
  assert.ok(await trigger.evaluate(button=>button===document.activeElement));
 }
 const selectGroup=async(label)=>{await page.locator('#originalWorkspaceResults mat-row').filter({hasText:label}).locator('input[type=checkbox]').check();await page.locator('[data-cy="download-responses"]:enabled').waitFor();};
+async function checkLiteralGroupDownloads(){
+ const groups=['North','South','North,South'];
+ const names=['result-north','result-south','result-both'];
+ const roster=xml('Testtakers','<Metadata/>'+groups.map((id,i)=>
+  '<Group id="'+id+'" label="Auswahl '+i+'"><Login name="'+names[i]+
+  '" mode="run-trial"><Booklet>OWNED.RESULT.A</Booklet></Login></Group>').join(''));
+ const data=new FormData();
+ data.append('fileforvo',new Blob([roster],{type:'application/xml'}),'Report-Groups.xml');
+ const uploaded=await fetch(base+'/workspace/'+workspaceId+'/file',{method:'POST',headers:{AuthToken:writerToken},body:data});
+ assert.equal(uploaded.status,201);
+ await uploaded.arrayBuffer();
+ for(const [index,name]of names.entries()){
+  const signed=await fetch(base+'/session/login',{method:'PUT',headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({name,password:''})});
+  assert.equal(signed.status,200);
+  const {token}=await signed.json();
+  try{
+   const run=await native('/test',token,'PUT',{bookletName:'OWNED.RESULT.A'});
+   assert.equal(run.status,201);
+   const path='/test/'+JSON.parse(run.bytes);
+   const unit=path+'/unit/OWNED.RESULT.UNIT';
+   assert.equal((await native(path,token)).status,200);
+   const send=async(method,url,value)=>{
+    const reply=await native(url,token,method,value);
+    assert.ok([200,201,204].includes(reply.status),method+' '+url+' returned '+reply.status);
+   };
+   const timeStamp=1793782820000+index;
+   await send('PATCH',unit+'/state',{originalUnitId:'OWNED.RESULT.UNIT',newState:[{key:'PLAYER',content:'RUNNING',timeStamp}]});
+   await send('PUT',unit+'/response',{originalUnitId:'OWNED.RESULT.UNIT',timeStamp,dataParts:{text:name},responseType:'owned'});
+   await send('PUT',path+'/log',[{key:'LOADCOMPLETE',content:name,timeStamp}]);
+   await send('PUT',unit+'/review',{originalUnitId:'OWNED.RESULT.UNIT',entry:name,priority:2,categories:'content',
+    reviewer:'Review',userAgent:'Test',page:1,pagelabel:'Seite 1'});
+  }finally{await native('/session',token,'DELETE');}
+ }
+ await page.reload({waitUntil:'domcontentloaded'});
+ const list=page.locator('#originalWorkspaceResults[aria-busy="false"]');
+ await list.getByText('Auswahl 2',{exact:true}).waitFor();
+ assert.equal(await list.locator('mat-row').count(),3);
+ for(const [label,type,enhanced]of [['responses','response',false],['logs','log',false],['comments','review',false],['comments-newFormat','review',true]]){
+  await selectGroup('Auswahl 2');
+  const request=page.waitForRequest(r=>new URL(r.url()).pathname==='/workspace/'+workspaceId+'/report/'+type);
+  const pending=page.waitForEvent('download');
+  await list.locator('[data-cy="download-'+label+'"]').click();
+  const [sent,file]=await Promise.all([request,pending]);
+  assert.equal(sent.method(),'POST');
+  assert.deepEqual(sent.postDataJSON(),{groupKeys:['North,South'],useNewVersion:enhanced});
+  const text=await readFile(await file.path(),'utf8');
+  assert.match(text,/North,South/);
+  assert.match(text,/result-both/);
+  assert.doesNotMatch(text,/result-north|result-south/);
+  await file.delete();
+  assert.equal(await list.locator('mat-row input:checked').count(),0);
+ }
+ mark('literal-comma-in-one-group-keeps-the-other-two-out-of-four-downloads');
+}
 async function assertResultsIconSpacing(target,expectedMargin){
  const icons=target.locator('#originalWorkspaceResults button[data-cy] mat-icon');
  await icons.first().waitFor();
@@ -357,6 +412,7 @@ try{
   assert.deepEqual(JSON.parse((await native('/workspace/'+workspaceId+'/results')).bytes),[]);
   await assertResultsWidths(page, 0, [320,390,599,600,667,719,720,768,900,1280]);
   mark('empty-results-exports-and-keyboard-sort-after-last-group-delete');
+  await checkLiteralGroupDownloads();
  }finally{await write.close();}
  assert.deepEqual(errors,[]);assert.ok(wire.length>0);assert.ok(wire.every(r=>r.native&&!r.canonical));
  await writeFile(join(artifacts,'results.json'),JSON.stringify({verified:true,markers,nativeRequests:wire,sourceOfData:'real application services and native HTTP; owned SQLite; no route DTO stubs',fullOriginalParityProven:false},null,2));
