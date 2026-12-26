@@ -788,6 +788,25 @@ still reports `exactParity: false`. These measurements check the effect
 of the overlay on this particular background. They cannot establish
 identical compositing on arbitrary backgrounds.
 
+## Selected result groups
+
+P067, P068, P069, P077 and P109 cover the native response, log and both
+comment downloads. The browser sends the checked group names. With 101
+or 102 selected groups, both IQB releases returned the requested CSV and
+JSON reports. The Rewrite previously rejected those requests at 100.
+Native reports now share the 5,000-group selection bound and the
+50,000-row limit per report. The native lookup uses the original
+case-insensitive, accent-sensitive group comparison. Archive exports
+still use exact stored keys. Deletion limits and archive defaults have
+their own tests.
+
+Run `node --test scripts/original-test-administration.test.mjs` after the
+build. The report tests compare each format with its single-group result
+when another hundred IDs have no matching data. They also check the
+combined result with two real groups, unselected comments with missing
+history, and the group and row limits. The protected HTTP checks use
+SQLite and, when selected, PostgreSQL.
+
 ## Local verification
 
 Use a clean checkout with Node 22, npm, the project's Chromium installation,

@@ -78,6 +78,8 @@ const nextUpload = [
 ];
 const emptyGroupExports = ui('original-workspace-files',
   'native_workspace_results=empty-results-exports-and-keyboard-sort-after-last-group-delete:passed');
+const largeReportSelection = ['memory','file','sqlite'].map(store =>
+  unit(store + ': native reports filter more than 100 groups without widening the selection'));
 const systemCheck = name => ['smoke:ui:native-monitor:built', name, 'systemCheck'];
 
 export const applicationTargets = [
@@ -601,11 +603,13 @@ export const applicationTargets = [
 
   // 7. Data Collection And Exports
   ["P067", "Response export CSV",
+    ...largeReportSelection,
     emptyGroupExports,
     unit("responses raw CSV and raw JSON bytes"),
     ui("original-workspace-files", "native_workspace_results=four-downloads-two-tabs-cancel-reload-Primar-1280-RW:passed"),
     ui("delete-group-results", "native_group_deletion=four-browser-csvs-and-protected-selected-zip:passed")],
   ["P068", "Log export CSV",
+    ...largeReportSelection,
     commandHistory,
     toolbarWidget,
     emptyGroupExports,
@@ -613,6 +617,7 @@ export const applicationTargets = [
     unit("Original 19 CSV preserves delimiters, newlines and literal backslash quotes in logs"),
     ui("original-workspace-files", "native_workspace_results=four-downloads-two-tabs-cancel-reload-Primar-1280-RW:passed")],
   ["P069", "Review export CSV",
+    ...largeReportSelection,
     emptyGroupExports,
     unit("reviews-legacy raw CSV and raw JSON bytes"),
     unit("reviews-enhanced raw CSV and raw JSON bytes"),
@@ -661,6 +666,7 @@ export const applicationTargets = [
     ui("original-review", "native_participant_review=native-review-review-390-editor-patches-the-unrounded-id-and-keeps-first-unit-provenance:passed"),
     ui("original-review", "native_participant_review=native-review-review-390-delete-removes-only-the-owned-native-unit-comment:passed")],
   ["P077", "Download review export from starter/workspace",
+    ...largeReportSelection,
     ui("original-review", "native_participant_review=native-review-review-390-Source-Starter-download-delivers-the-actual-protected-csv:passed"),
     ui("original-review", "native_participant_review=native-review-review-390-empty-Source-Starter-export-shows-feedback-without-a-download:passed"),
     ui("original-workspace-files", "native_workspace_results=four-downloads-two-tabs-cancel-reload-Primar-1280-RW:passed")],
@@ -843,6 +849,7 @@ export const applicationTargets = [
     unit("a Syscheck person cannot create or own a Test or use canonical participant/admin access"),
     ui("operator-auth", "native_operator_auth=pure-ro-and-local-delegation-preserve-native-system-authority:passed")],
   ["P109", "Exportable API surface for core admin/test flows",
+    ...largeReportSelection,
     unit("Original OpenAPI preserves request and response data and builds self-contained schemas"),
     unit("Original OpenAPI handles the file route, optional alias, reports and detailed rows"),
     unit("Original OpenAPI CLI emits no document on a mismatched release"),
