@@ -149,6 +149,27 @@ try{
  await native('PATCH','/test/'+firstId+'/lock',people[0].token,{timeStamp:250,message:'Owned browser lock'});await page.locator('tc-test-session.locked').first().waitFor({timeout:15000});const unlocked=page.waitForResponse(r=>new URL(r.url()).pathname.endsWith('/tests/unlock'));await page.locator('[data-cy=GM_lock_button]').click();assert.equal((await unlocked).status(),200);await page.locator('tc-test-session.locked').waitFor({state:'detached',timeout:15000});check('native-selected-unlock-without-canonical-session');
  const quick=page.getByRole('searchbox');await quick.fill('alpha');await page.waitForFunction(()=>document.querySelectorAll('tc-test-session').length===1);assert.equal(await page.locator('tc-test-session').getAttribute('data-test-id'),firstId);await quick.fill('');await page.waitForFunction(()=>document.querySelectorAll('tc-test-session').length===2);check('original-quick-filter-preserves-numeric-identity');
  const settings=page.locator('[data-cy=GM_setting_button]');
+ const sessionRows=[firstId,secondId].map(id=>page.locator('tc-test-session[data-test-id="'+id+'"]'));
+ const chooseSetting=async (submenu,item)=>{
+  await settings.click();
+  await page.locator('[data-cy=GM_'+submenu+'_button]').click();
+  await page.locator('[data-cy=GM_'+item+']').click();
+  await page.locator('[data-cy=GM_'+submenu+'_button]').waitFor({state:'detached'});
+ };
+ for(const [option,view] of [['short','small'],['medium','medium'],['full','full']]){
+  await chooseSetting('activity','display_option_'+option);
+  for(const row of sessionRows){
+   await row.locator('.units.'+view).waitFor();
+   assert.equal(await row.locator('.units').count(),1);
+  }
+ }
+ check('activity-menu-switches-both-real-rows-between-small-medium-and-full');
+ for(const row of sessionRows)assert.equal(await row.locator('td.group').innerText(),'Owned Monitor Group');
+ await chooseSetting('columns','column_group_button');
+ for(const row of sessionRows)await row.locator('td.group').waitFor({state:'detached'});
+ await chooseSetting('columns','column_group_button');
+ for(const row of sessionRows)assert.equal(await row.locator('td.group').innerText(),'Owned Monitor Group');
+ check('columns-menu-hides-and-restores-the-profile-group-on-both-real-rows');
  const addFilter=page.locator('[data-cy=GM_add_filter_button]');
  const openFilters=async()=>{if(!await page.locator('[data-cy=GM_filter_button]').isVisible())await settings.click();await page.locator('[data-cy=GM_filter_button]').hover();await addFilter.waitFor();};
  let filterDialog=page.getByRole('dialog');
