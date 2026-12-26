@@ -222,11 +222,19 @@ async function selectRestartCheck(page, base, mark) {
     const before = await outlet.evaluate(node => node.scrollTop);
     await down.click();
     await page.waitForFunction(top => document.querySelector('.native-login-outlet').scrollTop > top, before);
-    await outlet.evaluate(node => node.scrollTo({top: node.scrollHeight, behavior: 'instant'}));
+    const last = page.locator('.native-login-outlet .cards button.starter').last();
+    const end = await last.evaluate(button => {
+      const scroller = button.closest('.native-login-outlet');
+      scroller.scrollTo({top: scroller.scrollHeight, behavior: 'instant'});
+      return button.getBoundingClientRect().top;
+    });
     await down.waitFor({state: 'detached'});
+    assert.equal(await last.evaluate(button => button.getBoundingClientRect().top), end,
+      'Removing the hint must keep the last card under the pointer');
     await outlet.evaluate(node => node.scrollTo({top: 0, behavior: 'instant'}));
     await down.waitFor();
     mark('native-system-check-starter-scroll-cue-has-separate-space-and-retires-at-the-end');
+    mark('native-system-check-starter-last-visible-card-keeps-position-when-hint-disappears');
     await choice.click();
     await page.waitForURL(/\/w$/);
     assert.equal(page.url().split('/').at(-2), 'NETWORK.RESTART');

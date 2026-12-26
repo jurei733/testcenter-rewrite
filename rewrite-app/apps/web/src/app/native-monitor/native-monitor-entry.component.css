@@ -69,8 +69,15 @@ header mat-toolbar.compact-heading {
 /* The shell supplies the header/footer and a scrollable login outlet. */
 .native-login-outlet { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: auto; }
 @media (max-width: 720px) {
+  .native-login-outlet:has(> app-native-starter) {
+    --scroll-hint-space: calc(56px + env(safe-area-inset-bottom, 0px));
+    /* Preserve the scroll range when the hint disappears. Otherwise the
+       card under the pointer can move between pointerdown and pointerup. */
+    padding-bottom: var(--scroll-hint-space);
+  }
   .native-login-outlet:has(> app-native-starter.has-scroll-hint) {
-    margin-bottom: calc(56px + env(safe-area-inset-bottom, 0px));
+    padding-bottom: 0;
+    margin-bottom: var(--scroll-hint-space);
   }
 }
 .native-login-host { flex: 1; max-height: 100%; }

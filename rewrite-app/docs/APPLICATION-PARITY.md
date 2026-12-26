@@ -631,8 +631,10 @@ the comparison on a built checkout.
 On a 320-pixel wide chooser, the browser moves a real entry to the
 bottom of the list. **Unten geht es weiter** must have its own space
 below the list and scroll the entries when clicked. It disappears at
-the end of the list and returns on scrolling back. The card must still
-receive clicks and open the selected check.
+the end of the list and returns on scrolling back. Its removal must
+leave the last card at the same position, including when a pointer is
+already down. The card must still receive clicks and open the selected
+check.
 
 P092 and P095 also use the restart fixture in this command. With the
 first packet held, both charts must show the original black grid on
