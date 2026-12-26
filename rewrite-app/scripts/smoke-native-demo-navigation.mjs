@@ -1,13 +1,12 @@
 import assert from 'node:assert/strict';
-import {readFile, writeFile} from 'node:fs/promises';
+import {writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {loadCurrentOriginalBookletConfigFixture as load} from './current-original-booklet-config-smoke.mjs';
+import {prepareOriginalUnitWorkspace} from './native-original-unit-fixture.mjs';
 import {launchOwnedNativeParticipant, nativeBrowserReply, nativeFixtureXml as xml,
   signInOwnedNativeParticipant, withOwnedNativeParticipantBrowser}
   from './native-participant-browser-fixture.mjs';
 
-const root = new URL('../test-fixtures/original-testcenter/', import.meta.url);
-const {currentOriginalBookletConfigPackage: source} = JSON.parse(await readFile(new URL('corpus.json', root), 'utf8'));
 const scope = {tenantKey: 'advisory', workspaceKey: 'demo'};
 const examples = [
   {mode: 'ON', suffix: '1e', sha256: 'c0d0c6b03bf1833d99a062d409bc0ec959852144af67807ee041e37c62e497f1'},
@@ -19,18 +18,7 @@ const steps = ['incomplete', 'complete'];
 const nextLogin = 'example-next-participant';
 
 async function seed({services, password}) {
-  await services.platform.createTenant({tenantKey: scope.tenantKey, displayName: 'Navigation'});
-  await services.platform.createWorkspace({...scope, displayName: 'Demo'});
-  const upload = async (fileName, sourceDocument, mediaType = 'application/xml') => {
-    const result = await services.contentIntake.uploadWorkspaceFile({...scope, fileName, sourceDocument, mediaType});
-    assert.equal(result.sourcePackage?.status, 'accepted', fileName);
-  };
-  assert.equal(source.player.sha256, 'bece3e969e4267a5690620b4a9b056c5245c02697628b1306dca630423a7b2d3');
-  await upload('verona-player-simple-6.0.html', (await load(source.player)).toString(), 'text/html');
-  assert.equal(source.units.length, 5);
-  for (const [fixture, id, sha256] of source.units) {
-    await upload('CY_Unit' + id.slice(-3) + '.xml', (await load({fixture, sha256, encoding: 'base64'})).toString());
-  }
+  const upload = await prepareOriginalUnitWorkspace(services, scope, 'Demo');
   for (const example of examples) {
     const name = 'CY_Bklt_TC-' + example.suffix + '.xml';
     const bytes = await load({fixture: 'booklets/' + name + '.base64', sha256: example.sha256, encoding: 'base64'});

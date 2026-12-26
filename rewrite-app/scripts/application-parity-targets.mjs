@@ -24,6 +24,9 @@ const playerEnd = name => ['19.0', '19.2'].map(version =>
   ui('original-player-exit', 'native_player_end=' + version + ':' + name + ':passed'));
 const earlySample = ['19.0', '19.2'].map(version => ui('native-original-sample',
   'native_original_sample_package=' + version + '-early-focus-save-and-reload:passed'));
+const radioAnswers = ['19.0', '19.2'].flatMap(version =>
+  ['return-first', 'reload-second', 'return-empty'].map(name =>
+    ui('native-original-sample', 'native_radio_answer=' + version + ':' + name + ':passed')));
 const delayedExit = ['19.0', '19.2'].map(version => ui('native-original-sample',
   'native_original_sample_package=' + version + '-pending-state-exit-and-exact-answer-after-resume:passed'));
 const pausedExit = ['19.0', '19.2'].flatMap(version =>
@@ -226,6 +229,7 @@ export const applicationTargets = [
     native("native_participant_ui=actual-source-unit-navigation-does-not-end-the-owned-run:passed"),
     native("native_participant_ui=native-unit-navigation-passes-shared-parameters-to-the-next-owned-player:passed")],
   ["P023", "Autosave of responses",
+    ...radioAnswers,
     unit("external SQLite commit needs a bounded wait under a real reader; zero timeout fails while production policy commits"),
     unit("an independent SQLite worker commits an answer before the blocked mutation reads its Run"),
     unit("Simple text input without a keyup uses the same debounced report as keyboard edits"),
@@ -253,6 +257,7 @@ export const applicationTargets = [
     native("native_participant_ui=real-committed-Test-state-lost-ack-retries-once-without-a-duplicate-state-log:passed"),
     native("native_participant_ui=real-Test-state-and-independent-parameter-are-durable-before-the-Source-buffer-dispatches:passed")],
   ["P025", "Resume after browser reload/interruption",
+    ...radioAnswers,
     unit('manual reload uses the current player report and save receipt only once and cancels on retirement'),
     unit('participant shell refresh accepts only its own worker and handles missing, retired and older workers'),
     unit('explicit participant reload refreshes unchanged shell assets and preserves the offline copy on failure'),

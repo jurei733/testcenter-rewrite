@@ -183,6 +183,18 @@ data. The eight visible, unchanged controls on the first page must be
 `DISPLAYED` and the edited input must remain `VALUE_CHANGED`. This catches
 lost input observers even if the answer text survives a resource append.
 
+The same command runs [the radio answer check](../scripts/smoke-native-radio-answer.mjs)
+with the unmodified IQB Unit 102 and Simple 6.0 in both profiles. It checks
+the initial answer, a return from Unit 103, a reload after a confirmed
+write and a return with neither field selected. Each comparison covers
+the actual controls, the Player message, the submitted answer and the next
+read from storage. This Player reports even an empty field as
+`VALUE_CHANGED` after restoring the previous data. The field must remain
+empty. Its status alone cannot establish that a participant edited it.
+If the participant leaves before the Player reports a restored state,
+the previous saved `DISPLAYED` status can remain. The test waits for the
+specific message in each step and compares the complete answer bytes.
+
 P020 and P022 include a small independent Verona widget that displays
 the toolbar parameters and the previous calculation sent to its frame.
 A second task overrides the journal setting. Returning to the first
