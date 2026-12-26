@@ -154,6 +154,7 @@ try {
     }
     if (status === 207) assert.match(reportText, /Abgelehnt/);
     await cy(page, 'close-upload-report').click();
+    await cy(page, 'close-upload-report').waitFor({state: 'hidden'});
     await readyCatalog.waitFor();
   };
   await upload(initial);
@@ -174,7 +175,9 @@ try {
   assert.equal((await fetch(base + downloadPath)).status, 401);
   mark('workspace-download-delivers-exact-unit-bytes-and-requires-login');
 
-  const deleteFiles = cy(page, 'delete-files');
+  // Keyboard activation must follow the render that enables deletion.
+  // press() by itself can focus the previous control while this one is disabled.
+  const deleteFiles = page.locator('button[data-cy="delete-files"]:enabled');
   const select = async name => {
     const row = page.locator('mat-row').filter({ has: cy(page, name) });
     await row.locator('input[type="checkbox"]').check();

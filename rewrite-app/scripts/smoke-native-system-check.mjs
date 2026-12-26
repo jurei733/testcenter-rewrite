@@ -133,6 +133,8 @@ if (!isSupervisedSmokeChild(import.meta.url)) {
     };
     const next = async letter => {
       await page.locator('#syscheck-next-step').click(); await page.waitForURL(new RegExp('/' + letter + '$'));
+      // The URL changes before the report and its required prompts are painted.
+      if (letter === 'r') await page.locator('#saveSystemCheckReportButton').waitFor();
     };
     const fillQuestions = async () => {
       await page.locator('#answer').fill('Owned native answer'); await page.locator('#agree input').check();
@@ -221,7 +223,10 @@ if (!isSupervisedSmokeChild(import.meta.url)) {
     await next('r');
     const reportButton = page.locator('#saveSystemCheckReportButton');
     const warnings = page.locator('#systemCheckQuestionnaireWarnings');
-    const missingPrompts = () => warnings.locator('li').allTextContents();
+    const missingPrompts = async () => {
+      await warnings.waitFor();
+      return warnings.locator('li').allTextContents();
+    };
     assert.deepEqual(await missingPrompts(), ['Owned required answer', 'Owned required agreement']);
     assert.ok(await reportButton.isDisabled());
     assert.equal(await reportButton.evaluate(button => getComputedStyle(button).opacity), '1',
