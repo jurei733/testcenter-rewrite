@@ -76,8 +76,11 @@ async function preparePlayerDocument(
       return { html: withSimpleCheckSnapshot(html), restoresAuthoredPageIds: true, inlineCheckSnapshot: true };
     }
     let runtime = html;
+    if (boundRestoredPage && (sha256 === simple520Sha256 || sha256 === simple605Sha256)) {
+      runtime = withSimplePageReport(runtime);
+    }
     if (sha256 === simple605Sha256 && boundRestoredPage) {
-      runtime = withSimpleCommitOnChange(html);
+      runtime = withSimpleCommitOnChange(runtime);
       if (definition?.includes(externalSampleAppend) && await digestText(definition) === externalSampleSha256) {
         runtime = withSimpleSampleAppend(runtime);
       }
@@ -119,6 +122,23 @@ function withSimpleSampleAppend(html: string): string {
     'createContextualFragment(unitDef.replace(' + JSON.stringify(externalSampleAppend) + ', ' + JSON.stringify(append) + '))');
 }
 
+const simpleReportDelta = [
+  '    const message = Message.send._createStateMsg();',
+  '    if (message.playerState || message.unitState || message.log) Message.send._send(message);'
+].join('\n');
+
+function withSimplePageReport(html: string): string {
+  // An immediate reload can retire the frame during Simple's debounce.
+  // Send only the delta observed by the player after it opens the page.
+  const command = 'document.addEventListener("vopPageNavigationCommand", event => Pages.goto(event.detail.target));';
+  return html.replace(command, [
+    'document.addEventListener("vopPageNavigationCommand", event => {',
+    '    Pages.goto(event.detail.target);',
+    simpleReportDelta,
+    '  });'
+  ].join('\n'));
+}
+
 function withSimpleCommitOnChange(html: string): string {
   // Simple 6.0.5 debounces even the final change on blur. The iframe can
   // disappear before the adaptive rule sees that answer. Flush the player's
@@ -128,8 +148,7 @@ function withSimpleCommitOnChange(html: string): string {
   return html.replace(binding, [
     binding,
     "  PlayerUI.addEventListener('change', PlayerUI.itemElements, () => {",
-    '    const message = Message.send._createStateMsg();',
-    '    if (message.playerState || message.unitState || message.log) Message.send._send(message);',
+    simpleReportDelta,
     '  });'
   ].join('\n'));
 }

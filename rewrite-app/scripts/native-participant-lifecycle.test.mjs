@@ -270,6 +270,35 @@ test('only the pinned Simple 6.0.5 and IQB sample definition preserve live input
   assert.equal((await prepareInlineSystemCheck(player)).html.includes('unitDef.replace('), false);
 });
 
+test('only the pinned Simple 5.2 and 6.0.5 participant documents report a page command immediately after navigation', async () => {
+  const {prepareNativePlayerDocument, prepareNativePlayerHtml, prepareInlineSystemCheck} = load('native-player-html.ts');
+  for (const filename of ['verona-simple-player-5.2.0', 'verona-player-simple-6.0.5']) {
+    const path = resolve(app, 'test-fixtures/original-testcenter/players/' + filename + '.html.br.base64');
+    const source = brotliDecompressSync(Buffer.from(readFileSync(path, 'utf8'), 'base64')).toString('utf8');
+    const {html} = await prepareNativePlayerDocument(source);
+    const start = html.indexOf('document.addEventListener("vopPageNavigationCommand"');
+    const end = html.indexOf('document.addEventListener("vopNavigationDeniedNotification"', start);
+    assert.ok(start >= 0 && end > start);
+    const events = [], callbacks = [], delta = {playerState: {currentPage: '2'}};
+    let message = delta;
+    const register = new Function('document', 'Pages', 'Message', html.slice(start, end));
+    register({addEventListener: (type, listener) => {
+      assert.equal(type, 'vopPageNavigationCommand');
+      callbacks.push(listener);
+    }}, {goto: page => events.push(page)}, {
+      send: {_createStateMsg: () => message, _send: value => events.push(value)}
+    });
+    for (const listener of callbacks) listener({detail: {target: '2'}});
+    assert.deepEqual(events, ['2', delta]);
+    message = {};
+    for (const listener of callbacks) listener({detail: {target: '2'}});
+    assert.deepEqual(events, ['2', delta, '2']);
+    assert.equal(await prepareNativePlayerHtml(source), source);
+    assert.equal((await prepareNativePlayerDocument(source + ' ')).html, source + ' ');
+    assert.equal((await prepareInlineSystemCheck(source)).html.split('document.addEventListener("vopPageNavigationCommand"').length, 2);
+  }
+});
+
 test('the published Simple 6.0.5 flushes a changed value before immediate adaptive navigation', async () => {
   const {prepareNativePlayerDocument, prepareNativePlayerHtml} = load('native-player-html.ts');
   const filename = resolve(app, 'test-fixtures/original-testcenter/players/verona-player-simple-6.0.5.html.br.base64');

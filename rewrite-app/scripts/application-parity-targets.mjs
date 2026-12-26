@@ -156,12 +156,15 @@ export const applicationTargets = [
     native("native_participant_ui=real-Test-state-and-independent-parameter-are-durable-before-the-Source-buffer-dispatches:passed")],
   ["P025", "Resume after browser reload/interruption",
     ...earlySample,
+    ...["5.2", "6.0"].map(api =>
+      player("PASS official native Simple Player Verona " + api + " immediate reload after paging")),
     ui("native-original-sample", "native_original_sample_package=external-resource-and-fresh-answer-resume:passed"),
     native("native_participant_ui=hard-reload-recovers-independent-Test-state-and-history-without-rewinding-newer-peer-navigation:passed"),
     native("native_participant_ui=actual-native-deep-link-reload-restores-session-and-saved-answer:passed"),
     native("native_participant_ui=native-deep-link-reload-restores-shared-parameters-from-real-storage:passed"),
     ui("native-worker-restart", "native_participant_ui=native-real-GeoGebra-worker-termination-restarts-and-delivers-with-zero-actor-pages:passed")],
   ["P026", "Last-page restore on return",
+    unit("only the pinned Simple 5.2 and 6.0.5 participant documents report a page command immediately after navigation"),
     ...["5.2", "6.0"].map(api =>
       player("PASS official native Simple Player Verona " + api + " rapid page and Unit switches")),
     unit("a quick unit switch flushes after the current player reports its requested page"),

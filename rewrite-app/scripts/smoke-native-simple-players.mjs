@@ -123,7 +123,12 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-simple-api-' + major,
     page.on('pageerror', error => errors.push(error.stack ?? error.message));
     try {
       await page.addInitScript(() => {
-        if (window !== window.top) {
+        if (window !== window.top) return;
+        // On a cross-process srcdoc reload, Playwright can install a frame
+        // init script after the Unit is already visible. Install the passive
+        // listener before the player's first script in this test document.
+        // Keep the served resource, sandbox and all messages untouched.
+        const observeStart = () => {
           window.ownedSimpleStart = [];
           window.addEventListener('message', event => {
             if (event.source !== window.parent || event.data?.type !== 'vopStartCommand') return;
@@ -133,8 +138,16 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-simple-api-' + major,
               allValueType: typeof unitState?.dataParts?.all});
             if (event.isTrusted) document.documentElement.setAttribute('data-owned-simple-start-observed', '');
           });
-          return;
-        }
+          document.currentScript.remove();
+        };
+        const setAttribute = HTMLIFrameElement.prototype.setAttribute;
+        HTMLIFrameElement.prototype.setAttribute = function (key, value) {
+          if (key === 'srcdoc' && this.classList.contains('unitHost')) {
+            const listener = '<script>(' + observeStart.toString() + ')();</script>';
+            value = value.replace('<head>', () => '<head>' + listener);
+          }
+          return setAttribute.call(this, key, value);
+        };
         window.ownedSimpleMessages = [];
         window.ownedSimpleReadyFrames = new WeakMap();
         window.addEventListener('message', event => {
@@ -325,6 +338,25 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-simple-api-' + major,
         assert.deepEqual(current.dataParts, before.dataParts);
         assert.equal(current.nativeClocks.partClocks[part], packet.timeStamp);
         console.log('PASS official native Simple Player Verona ' + api + ' rapid page and Unit switches');
+        proof.rapidReload = [];
+        for (const [direction, number, legend] of [
+          ['backward', '1', firstLegend], ['forward', '2', pageTwoLegend]
+        ]) {
+          const button = page.locator('[data-cy="page-navigation-' + direction + '"]');
+          await button.click();
+          await page.locator('[data-cy="page-navigation-' + direction + '"]:disabled').waitFor();
+          // Reload as soon as the participant sees the new navigation state,
+          // without waiting for a network receipt or a player debounce timer.
+          await page.reload();
+          await awaitUnit(1, firstLegend);
+          const start = await currentStart();
+          assert.equal(start.configPage, number);
+          await frame.getByText(legend, {exact: true}).waitFor();
+          assert.equal(await answerInput.inputValue(), answer);
+          proof.rapidReload.push(start.configPage);
+        }
+        assert.deepEqual(proof.rapidReload, ['1', '2']);
+        console.log('PASS official native Simple Player Verona ' + api + ' immediate reload after paging');
       }
       const beforeReplacement = await readUnit();
       assert.equal(beforeReplacement.state.CURRENT_PAGE_NR, '2');
@@ -363,6 +395,7 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-simple-api-' + major,
       await page.context().close();
       await writeFile(join(output, 'result.json'), JSON.stringify({passed: !failure, browser: browser.version(),
         api, playerOriginalFilename: fixture.sourcePath, publishedPlayerResource: playerFile,
+        startObserver: 'passive listener in the test iframe',
         fixtureSha256: fixture.sha256, proof, failure, errors}, null, 2) + '\n');
     }
   }
