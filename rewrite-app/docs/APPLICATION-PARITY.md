@@ -518,7 +518,14 @@ sheets, retaining the bookmark on the first and the QR on the last.
 The tests also cover 39, 40, 50, 89 and 90 lines followed by another
 person's page.
 
-For P081 and P086 the live camera run uses a named Y4M input device. A
+For P081 and P086, entering a different code clears the previous
+assignment immediately. A failed scan leaves the manual field empty. The
+capture test accepts a new photo only after the new code was checked.
+The upload checks the code again after reading the bytes. Run
+`node --test scripts/attachment-capture-lifecycle.test.mjs` together with
+the attachment browser check above.
+
+The live camera run uses a named Y4M input device. A
 second scan on a narrow screen requires an explicit review step. It checks
 the image and review control at 320, 390, 667, 768 and 900 pixels. The
 first mobile submission receives a simulated HTTP 503. The error stays

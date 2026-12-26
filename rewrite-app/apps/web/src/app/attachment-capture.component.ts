@@ -135,7 +135,8 @@ export abstract class AttachmentCaptureComponent
   }
 
   get canCaptureTarget(): boolean {
-    return this.attachment?.attachmentType === "capture-image";
+    return this.attachment?.attachmentType === "capture-image" &&
+      this.attachment.attachmentId === this.attachmentCode.trim();
   }
 
   ngAfterViewInit(): void {
@@ -282,6 +283,24 @@ export abstract class AttachmentCaptureComponent
     }
   }
 
+  private discardTarget(): void {
+    this.targetVersion++;
+    this.attachment = null;
+    this.attachmentCode = "";
+    this.clearCapture();
+  }
+
+  editAttachmentCode(value: string): void {
+    if (value.trim() !== this.attachmentCode.trim()) {
+      // The form must stop offering the last person's file controls as
+      // soon as the operator starts changing the code, before submission.
+      this.discardTarget();
+      this.status = "";
+      this.statusIsError = false;
+    }
+    this.attachmentCode = value;
+  }
+
   async scanQrImage(event: Event): Promise<void> {
     const input = event.target as HTMLInputElement;
     const file = input.files?.[0];
@@ -290,9 +309,7 @@ export abstract class AttachmentCaptureComponent
     const scope = this.scope();
     const operation = ++this.operationVersion;
     const current = () => this.isCurrentScope(scope) && operation === this.operationVersion;
-    this.targetVersion++;
-    this.attachment = null;
-    this.clearCapture();
+    this.discardTarget();
     this.busy = true;
     this.statusIsError = false;
     const decoder = this.imageDecoder = new AttachmentQrDecoder();
@@ -396,7 +413,7 @@ export abstract class AttachmentCaptureComponent
     const input = event.target as HTMLInputElement;
     const file = input.files?.[0];
     input.value = "";
-    if (!file) return;
+    if (!file || this.busy || !this.canCaptureTarget) return;
     if (
       (file.type !== "image/png" && file.type !== "image/jpeg") ||
       file.size > 10 * 1024 * 1024
@@ -414,7 +431,7 @@ export abstract class AttachmentCaptureComponent
   async uploadCapture(): Promise<void> {
     const attachment = this.attachment;
     const captureBlob = this.captureBlob;
-    if (!attachment || !captureBlob || !this.canWrite || this.busy) return;
+    if (!attachment || !captureBlob || !this.canCaptureTarget || !this.canWrite || this.busy) return;
     const scope = this.scope();
     const fileName = this.captureFileName;
     const capture = this.captureVersion;
@@ -422,7 +439,7 @@ export abstract class AttachmentCaptureComponent
     const operation = ++this.operationVersion;
     const current = () => this.isCurrentScope(scope) && operation === this.operationVersion &&
       target === this.targetVersion && capture === this.captureVersion &&
-      this.attachment === attachment && this.captureBlob === captureBlob;
+      this.attachment === attachment && this.canCaptureTarget && this.captureBlob === captureBlob;
     this.busy = true;
     this.statusIsError = false;
     try {
@@ -466,12 +483,9 @@ export abstract class AttachmentCaptureComponent
   }
 
   resetTarget(resumeCamera = true): void {
-    this.targetVersion++;
     this.operationVersion++;
     this.busy = false;
-    this.attachment = null;
-    this.attachmentCode = "";
-    this.clearCapture();
+    this.discardTarget();
     this.status = "Scan a QR code or enter an attachment code to begin.";
     this.statusIsError = false;
     if (resumeCamera && !this.cameraActive && !this.cameraRetryRequiresStart) void this.startCamera();

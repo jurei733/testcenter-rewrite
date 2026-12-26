@@ -76,7 +76,7 @@
             <label>
               Aufgedruckten Anhangscode eingeben
               <input id="attachmentCaptureCode" name="attachmentCode" type="text" autocomplete="off"
-                [(ngModel)]="attachmentCode" />
+                [disabled]="busy" [ngModel]="attachmentCode" (ngModelChange)="editAttachmentCode($event)" />
             </label>
             <button id="resolveAttachmentCodeButton" mat-button type="submit"
               [disabled]="busy || !attachmentCode.trim()">Code prüfen</button>

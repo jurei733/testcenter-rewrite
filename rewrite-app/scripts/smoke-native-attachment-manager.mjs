@@ -250,6 +250,8 @@ try{
  await page.locator('#attachmentQrImageInput').setInputFiles({name:'blank.png',mimeType:'image/png',buffer:await QRCode.toBuffer('blank',{width:224,color:{dark:'#ffffffff',light:'#ffffffff'}})});
  await page.getByText('No QR code was found in that image.',{exact:true}).waitFor();
  assert.equal(await page.locator('#attachmentCaptureTarget').count(),0);
+ assert.equal(await page.locator('#attachmentCaptureCode').inputValue(),'');
+ assert.equal(await page.locator('#resolveAttachmentCodeButton').isDisabled(),true);
  await page.locator('#attachmentQrImageInput:enabled').setInputFiles({name:'invalid.png',mimeType:'image/png',buffer:Buffer.from('not an image')});
  await page.waitForFunction(()=>{
   const notice=document.querySelector('#attachmentCaptureStatus[role="alert"]');
@@ -259,6 +261,15 @@ try{
  const invert=await QRCode.toBuffer(manager.photo.attachmentId,{width:256,color:{dark:'#ffffffff',light:'#000000ff'}});
  await scan(page,invert,manager.photo.attachmentId);
  mark('unknown-unsupported-and-invalid-qr-recover-with-real-inverted-code');
+
+ const manualCode=page.locator('#attachmentCaptureCode');
+ await page.locator('#attachmentCaptureFileInput:enabled').waitFor();
+ await manualCode.fill(matchRow(await rows(manager),'second-photo').attachmentId);
+ await page.locator('#attachmentCaptureTarget').waitFor({state:'detached'});
+ assert.equal(await page.locator('#attachmentCaptureFileInput,#uploadCapturedAttachmentButton').count(),0);
+ await scan(page,invert,manager.photo.attachmentId);
+ assert.equal(await manualCode.inputValue(),manager.photo.attachmentId);
+ mark('editing-or-failing-to-scan-a-code-retires-previous-target');
 
  await page.locator('#attachmentCaptureFileInput:enabled').setInputFiles({name:fileName,mimeType:'image/png',buffer:originalUnit});
  await page.waitForFunction(()=>document.querySelector('#attachmentCapturePreview')?.naturalWidth===224);
