@@ -10,6 +10,7 @@ import {pathToFileURL} from 'node:url';
 import {chromium} from 'playwright';
 import {readNativeSmokeResponse, stopNativeSmokeServer} from './native-monitor-smoke-io.mjs';
 import {createServerRequestFailureGate} from './server-request-failure-gate.mjs';
+import {checkToolbarWidget, uploadToolbarWidget} from './native-toolbar-widget.mjs';
 
 const app = resolve(process.env.UI_SMOKE_FRONTEND_ROOT || '.');
 await access(join(app, 'dist/apps/web/browser/index.html'));
@@ -98,12 +99,14 @@ parent.postMessage({type:'vopReadyNotification', metadata:{specVersion:'6.0'}}, 
   for (const [id, lock] of [[returnBooklet, 'OFF'], [terminalBooklet, 'ON']]) {
     await upload(id + '.xml', xml('Booklet', 'testcenter-booklet-xml/18.0', `<Metadata><Id>${id}</Id><Label>${id}</Label></Metadata><BookletConfig><Config key="unit_responses_buffer_time">120000</Config><Config key="toolbar_show_unit_list">TRUE</Config><Config key="lock_test_on_termination">${lock}</Config></BookletConfig><Units><Unit id="${unitId}" label="Owned unit"/></Units>`));
   }
+  await uploadToolbarWidget({upload, xml});
   const password = 'Owned entry password';
   await request('POST', workspace + '/participant-roster', 201, {operator, body: {rosterText:
     xml('Testtakers', 'testcenter-testtaker-xml/18.0', `<Metadata/><Group id="OWNED.ENTRY" label="Owned entry">
       <Login name="owned-return" pw="${password}" mode="run-hot-return"><Booklet>${returnBooklet}</Booklet></Login>
       <Login name="owned-restart" pw="${password}" mode="run-hot-restart"><Booklet>${returnBooklet}</Booklet></Login>
       <Login name="owned-terminal" pw="${password}" mode="run-hot-return"><Booklet>${terminalBooklet}</Booklet></Login>
+      <Login name="owned-widget" mode="run-hot-return"><Booklet>OWNED.WIDGET</Booklet></Login>
     </Group>`)}});
   browser = await chromium.launch({channel: process.env.UI_SMOKE_BROWSER_CHANNEL?.trim() || undefined,
     headless: process.env.CI === 'true' && process.env.UI_SMOKE_HEADFUL !== 'true'});
@@ -239,6 +242,8 @@ parent.postMessage({type:'vopReadyNotification', metadata:{specVersion:'6.0'}}, 
   assert.ok(afterBookmark.some(item => item.path === '/test/' + finished.id && item.status === 423));
   assert.ok(afterBookmark.every(item => item.method === 'GET'));
   mark('explicit-native-finish-persisted-answer-and-lock-keep-starter-and-stale-bookmark-safe');
+  await checkToolbarWidget({page: await newPage('widget'), base, file, answer});
+  mark('toolbar-widget-close-label-per-unit-state-preview-reload-and-logs');
   assert.deepEqual(report.browserErrors, []);
   gate.assertHealthy();
   report.passed = true;

@@ -33,6 +33,7 @@ const packageNames = ['memory','file','sqlite'].flatMap(store => [
 const publicSettings = ui('original-administration',
   'original_settings=public-sign-in-receives-intro-logo-theme-warning-and-three-notices:passed');
 const entry = check => ui('participant-entry', 'native_participant_entry=' + check + ':passed');
+const toolbarWidget = entry('toolbar-widget-close-label-per-unit-state-preview-reload-and-logs');
 const content = check => ui('content', 'native_content=' + check + ':passed');
 const studyFiles = content('multipart-roster-and-system-check-with-linked-booklet-and-unit-round-trip');
 const playerFiles = content('owned-workspace-multipart-upload-and-report');
@@ -149,6 +150,11 @@ export const applicationTargets = [
 
   // 3. Test Delivery Runtime
   ["P020", "Verona player integration",
+    toolbarWidget,
+    unit('19.2 serializes an empty widget map while legacy reads omit it'),
+    unit('only an explicit 19.0 profile omits installed widgets from a Test read'),
+    unit('discarded widget returns never publish state to the toolbar or calculator journal'),
+    unit('explicit and default saving keep fresh widget returns and reject older updates'),
     player("PASS all eleven publisher fixtures rendered and persisted in their original run"),
     player("native_ib_stage=ib-simple-second-reload-delivers-persisted-replacement-scores"),
     player("PASS native official EVA text, number, checkbox, exact save and owned reload"),
@@ -165,6 +171,8 @@ export const applicationTargets = [
     unit("the native Unit host validates Verona major versions and build metadata from its own frame"),
     ui("original-player-version-error", "original_player_version_error=missing-run-hot-return-Primar-desktop-forbidden-false:passed")],
   ["P022", "Booklet loading and unit navigation",
+    toolbarWidget,
+    unit('only the 19.0 toolbar ignores booklet widgets on initial load and unit changes'),
     testRead('participant-423'),
     testRead('monitor-500'),
     unit("a forced move supersedes an input request and a silent frame cannot trap the participant"),
@@ -393,6 +401,7 @@ export const applicationTargets = [
     unit("a native Testtakers upload uses the saved choice for the repaired Booklet"),
     unit("native roster uploads distinguish Group ID spelling and reject an exact duplicate before replacing a file")],
   ["P059", "Upload resource files",
+    unit('Verona 3.1 widgets identify their model with or without a schema URL'),
     ...packageReads,
     ...packageNames,
     playerFiles,
@@ -452,6 +461,7 @@ export const applicationTargets = [
     ui("original-workspace-files", "native_workspace_results=four-downloads-two-tabs-cancel-reload-Primar-1280-RW:passed"),
     ui("delete-group-results", "native_group_deletion=four-browser-csvs-and-protected-selected-zip:passed")],
   ["P068", "Log export CSV",
+    toolbarWidget,
     emptyGroupExports,
     unit("logs raw CSV and raw JSON bytes"),
     unit("Original 19 CSV preserves delimiters, newlines and literal backslash quotes in logs"),

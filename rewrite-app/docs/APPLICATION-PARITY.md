@@ -85,6 +85,14 @@ data. The eight visible, unchanged controls on the first page must be
 `DISPLAYED` and the edited input must remain `VALUE_CHANGED`. This catches
 lost input observers even if the answer text survives a resource append.
 
+P020 and P022 include a small independent Verona widget that displays
+the toolbar parameters and the previous calculation sent to its frame.
+A second task overrides the journal setting. Returning to the first
+restores its own calculation. Reloading clears it. The check names both
+close buttons, verifies the preview image and reads all nine open,
+calculation and close events from SQLite in order, including their unit
+identifiers. The separate P068 report checks cover CSV delivery.
+
 P022, P023 and P032 cover the last edit just before a task change. The
 adaptive test enters 1 and 2, then clicks Next with no wait after the last
 keystroke. The sum must exceed 2 to reach the professional branch. The

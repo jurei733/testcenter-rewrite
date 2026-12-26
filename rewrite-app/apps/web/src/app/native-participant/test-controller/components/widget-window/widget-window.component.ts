@@ -36,7 +36,7 @@ const statusTexts: Record<Exclude<WidgetWindowStatus, 'running'>, { text: string
         {{ data.title }}
       </h2>
       <button matIconButton mat-dialog-close
-              [attr.aria-label]="'Widget schließen' | customtext:'booklet_widgetClose' | async">
+              [aria-label]="('Widget schließen' | customtext:'booklet_widgetClose' | async) || 'Widget schließen'">
         <mat-icon svgIcon="close"></mat-icon>
       </button>
     </header>
