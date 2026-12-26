@@ -30,6 +30,8 @@ export class NativeHttpClient {
  private readonly unitWaiters=new Map<string,Set<Subscriber<any>>>();
  private readonly unitRequests=new Map<string,Subscription>();
  private readonly unitStorageUnsecured=new BehaviorSubject(false);
+ private readonly sessionRejected = new Subject<number>();
+ readonly sessionRejected$ = this.sessionRejected.asObservable();
  readonly unitStorageUnsecured$=this.unitStorageUnsecured.asObservable();
  get hasUnsecuredUnitWrites(){return this.unitJournal?.hasUnsecured??false;}
  private readonly beforeUnload=(event:BeforeUnloadEvent)=>{if(this.isCurrent&&this.hasUnsecuredUnitWrites){event.preventDefault();event.returnValue='';}};
@@ -57,6 +59,7 @@ export class NativeHttpClient {
  verifyAccess(owner:AbortSignal){return this.session.verifyAccess(owner);}
  get isCurrent(){return !!this.credential&&!this.accessSignal.aborted&&this.ownerScope===this.session.accessSignal;}
  private retire=()=>{
+  this.sessionRejected.complete();
   this.unitJournal?.close();this.unitJournal=undefined;
   if(!this.releasedTestJournal){this.releasedTestJournal=true;this.releaseTestJournal();}
   if(this.ownerScope.aborted){this.testJournal?.close();this.testJournal=undefined;}
@@ -261,7 +264,13 @@ export class NativeHttpClient {
       if(!current())return;
       const headers:Record<string,string>={};response.headers.forEach((v,k)=>headers[k]=v);
       if(!response.ok){
-       if(nativeRetryExcludedStatus.some(code=>code===response.status)){this.session.clear();return;}
+       if(nativeRetryExcludedStatus.some(code=>code===response.status)){
+        // The view can select its local help text while its claims still exist.
+        // No response text, credentials or actor data leave this client.
+        this.sessionRejected.next(response.status);
+        if (scope === this.session.accessSignal) this.session.clear(token);
+        return;
+       }
        let errorBody:unknown=text.replaceAll(token,'[redacted]');
        if(options.responseType!=='text'){try{errorBody=JSON.parse(errorBody as string);}catch{}}
        const safeUrl=url.href.replace(/(\/file\/)[^/]+/,'$1[resource-capability]');

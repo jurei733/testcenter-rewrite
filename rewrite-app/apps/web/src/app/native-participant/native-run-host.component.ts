@@ -1,6 +1,7 @@
 import {NativeThemeContext} from '../native-theme-context.service';
 import {NativeAssetContext} from '../native-asset-context.service';
 import {NgTemplateOutlet} from '@angular/common';
+import {HttpErrorResponse} from '@angular/common/http';
 import {MatTooltip} from '@angular/material/tooltip';
 import {type AfterViewInit,Component,ViewChild,ViewContainerRef,inject,signal,effect,untracked} from '@angular/core';
 import {ActivatedRoute,ChildrenOutletContexts,Router,RouterLink} from '@angular/router';
@@ -13,11 +14,17 @@ import {ApplicationSettingsService} from '../application-settings.service';
 import {InterfaceModeService} from '../interface-mode.service';
 import {OriginalOverlayStylesComponent} from '../original-overlay-styles.component';
 import {NativeRunRuntime} from './native-run-runtime.service';
+import {NativeHttpClient} from './native-http-client';
+import {nativeRequestError} from './native-http-policy';
+import {nativeRunErrorHelp} from './native-run-error-help';
+import {CustomtextService} from './shared/services/customtext/customtext.service';
+import {NativeLoginFailureService} from '../native-login-failure.service';
 import {originalRunUnitDestination} from './original-participant-bookmark';
 import type {NativeRunContext} from './native-run-context';
 import {HeaderService} from './shared/services/header.service';
 import {NativeBackgroundService} from './native-background.service';
 @Component({selector:'app-native-run-host',standalone:true,imports:[NgTemplateOutlet,RouterLink,MatTooltip,MatToolbar,MatButton,OriginalOverlayStylesComponent],
+ providers:[NativeLoginFailureService],
  template:`<app-original-overlay-styles />
  @if(!header?.isHeaderHidden){<header><mat-toolbar data-cy="header"><div class="side"></div><div class="center">@if(header?.title){<h1>{{header?.title}}</h1>}</div><div class="side logo"><ng-container [ngTemplateOutlet]="logo" /></div></mat-toolbar></header>}
  @else{<div class="logo standalone-logo"><ng-container [ngTemplateOutlet]="logo" /></div>}
@@ -33,6 +40,8 @@ export class NativeRunHostComponent implements AfterViewInit {
  readonly assets=inject(NativeAssetContext);private readonly view=new AbortController();
  readonly problem=signal('');private readonly ready=signal(false);private readonly testId=signal('');
  ownedContext:NativeRunContext|undefined;
+ private readonly failures = inject(NativeLoginFailureService);
+ private rejection?: {testId: string; status: number; message: string};
  private readonly route=inject(ActivatedRoute);private readonly children=inject(ChildrenOutletContexts);private readonly router=inject(Router);
  constructor(){
   this.assets.activate(this.view.signal);inject(NativeThemeContext).activate(this.view.signal);inject(NativeBackgroundService);
@@ -49,9 +58,36 @@ export class NativeRunHostComponent implements AfterViewInit {
    });
   });
   effect(()=>{if(!this.ready()||!this.assets.ready()||this.session.restoring()||this.session.busy())return;const access=this.session.access(),id=this.testId();untracked(()=>{
-   if(!access){this.ownedContext?.destroy();return;}
+   if (!access) {
+    this.ownedContext?.destroy();
+    const rejection = this.rejection;
+    this.rejection = undefined;
+    if (rejection && rejection.testId === id) {
+     // The old Test has already retired. The dialog belongs to this view
+     // and the new anonymous scope. A subsequent login retires it too.
+     const error = nativeRequestError(new HttpErrorResponse({status: rejection.status, error: ''}));
+     void this.failures.show(error, this.view.signal, undefined,
+      {anonymous: true, plainDescription: true, message: rejection.message});
+    }
+    return;
+   }
+   this.rejection = undefined;
    const ctx=this.ownedContext;if(ctx?.current&&ctx.testId===id)return;
-   this.problem.set('');try{this.ownedContext=this.runtime.mount(id,this.slot,this.route,this.children);}catch(error){this.problem.set(error instanceof Error?error.message:'Der Test konnte nicht geöffnet werden.');}
+   this.problem.set('');
+   try {
+    const run = this.runtime.mount(id, this.slot, this.route, this.children);
+    this.ownedContext = run;
+    if (this.session.uiVersion === '19.2') {
+     run.injector.get(NativeHttpClient).sessionRejected$.subscribe(status => {
+      if (!run.current || this.view.signal.aborted) return;
+      const message = nativeRunErrorHelp(this.session.access()?.claims, true,
+       key => run.injector.get(CustomtextService).getCustomText(key));
+      this.rejection = {testId: id, status, message};
+     });
+    }
+   } catch (error) {
+    this.problem.set(error instanceof Error ? error.message : 'Der Test konnte nicht geöffnet werden.');
+   }
   });});
  }
  get header(){const ctx=this.runtime.active();return ctx?.current?ctx.injector.get(HeaderService):null;}

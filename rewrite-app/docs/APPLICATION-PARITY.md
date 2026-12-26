@@ -13,6 +13,17 @@ The profile-specific flag comes from the two releases' respective
 `definitions/testtaker/test-mode.json` files. The ordinary participant's
 menu still follows the booklet configuration.
 
+The starter-access browser suite also checks the IQB 19.2 error dialog
+when loading a Test. The login and Test creation are real. The browser
+supplies one controlled failure for the Test read, including the normal
+retries where applicable, then lets the service handle recovery. A 403
+retires the current session before the dialog appears. A 410 returns the
+participant to sign-in. A simulated 423 recovers through the dispatcher
+after the lock is removed, and a 500 in a group monitor preview returns
+the supervisor to the chooser. The browser distinguishes the authored
+participant texts from operator guidance. These checks cover presentation
+and recovery, while the independent lock and access tests cover enforcement.
+
 P004 uses number and symbol grids with five positions and the alternative
 picture grid with three. It checks all three at 1280, 900, 768, 667, 390
 and 320 pixels in both profiles. The browser checks the positions, touch

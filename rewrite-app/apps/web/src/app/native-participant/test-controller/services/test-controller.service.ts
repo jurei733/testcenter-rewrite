@@ -11,6 +11,7 @@ import { Injectable, inject } from '@angular/core';
 import {NativeHttpClient} from '../../native-http-client';
 import { VeronaAPIService } from './verona-api.service';
 import {originalUiVersion} from '../../original-participant-bookmark';
+import {nativeRunErrorHelp} from '../../native-run-error-help';
 import {NATIVE_RUN_TEST_ID} from '../../native-tokens';
 import {rememberStarterNotice} from '../../native-starter-notices';
 import { PRIMARY_OUTLET, Router } from '@angular/router';
@@ -908,7 +909,7 @@ export class TestControllerService {
     switch (navString) {
     case UnitNavigationTarget.ERROR:
       navigation = await this.closeAllBuffers(`setUnitNavigationRequest(${navString} NEXT`);
-      this.messageService.showErrorDialog(this.cts.getCustomText('booklet_errormessage'));
+      this.showRunError();
       return false;
     case UnitNavigationTarget.PAUSE:
       navigation = await this.closeAllBuffers(`setUnitNavigationRequest(${navString} NEXT`);
@@ -961,13 +962,21 @@ export class TestControllerService {
     }
   }
 
+  private showRunError(): void {
+    const message = originalUiVersion() === '19.2'
+      ? nativeRunErrorHelp(this.mds.getAuthData()?.claims, this.mds.appError?.type === 'session',
+        key => this.cts.getCustomText(key))
+      : this.cts.getCustomText('booklet_errormessage');
+    this.messageService.showErrorDialog(message);
+  }
+
   errorOut(): void {
     if(!this.nativeCurrent||this.state$.getValue()==='ERROR')return;
     this.totalLoadingProgress = 0;
     this.state$.next('ERROR');
     if(this.booklet)void this.setUnitNavigationRequest(UnitNavigationTarget.ERROR);
-    // A locked Test read fails before the Original can open the Booklet error dialog.
-    else if(this.mds.appError?.code!==423)this.messageService.showErrorDialog(this.cts.getCustomText('booklet_errormessage'));
+    // IQB 19.2 also explains a lock encountered before the Booklet loads.
+    else if (originalUiVersion() === '19.2' || this.mds.appError?.code !== 423) this.showRunError();
   }
 
   pause(): Promise<boolean> {

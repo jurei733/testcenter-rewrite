@@ -9,6 +9,7 @@ import UAParser from 'ua-parser-js';
 import { MatButton } from '@angular/material/button';
 import {NativeMonitorIconComponent as MatIcon} from '../../../../native-monitor/native-monitor-icon.component';
 import {originalErrorTimestamp} from '../../../../original-error-timestamp';
+import {originalUiVersion} from '../../../original-participant-bookmark';
 import {copyBugReportText, downloadBugReportText} from '../../../../bug-report-file';
 import {VeronaAPIService} from '../../../test-controller/services/verona-api.service';
 import {buildNativeRunBugReport, nativeRunReportUrl, redactRunDiagnostic} from '../../../native-run-bug-report';
@@ -101,12 +102,12 @@ function rememberError(history: PreviousError[], error: DialogError | null): voi
         <p><b>Browser: </b>{{browser?.browser?.name}} {{browser?.browser?.version}}</p>
         <p><b>Betriebssystem: </b>{{browser?.os?.name}} {{browser?.os?.version}}</p>
         <p><b>Gerät: </b>{{browser?.device?.type}} {{browser?.device?.vendor}} {{browser?.device?.model}}</p>
-        <p><b>Booklet: </b>{{bookletName}}</p>
+        @if (!modern) { <p><b>Booklet: </b>{{bookletName}}</p> }
         <p><b>Login: </b>{{loginName}}</p>
-        <p><b>Mode: </b>{{modeLabel}}</p>
+        @if (!modern) { <p><b>Mode: </b>{{modeLabel}}</p> }
         <p>{{error?.details}}</p>
 
-        @if (errorBuffer.length) {
+        @if (!modern && errorBuffer.length) {
           <p><b>Weitere Fehler:</b></p>
           <div>
             @for (err of errorBuffer; track $index) {
@@ -161,6 +162,7 @@ function rememberError(history: PreviousError[], error: DialogError | null): voi
   `
 })
 export class ErrorDialogComponent implements OnInit {
+  protected readonly modern = originalUiVersion() === '19.2';
   private readonly detector=inject(ChangeDetectorRef);
   private readonly data = inject<string | TerminalErrorDialogData | null>(MAT_DIALOG_DATA);
   protected readonly terminal = typeof this.data === 'object' && this.data !== null ? this.data : undefined;

@@ -624,6 +624,51 @@ test('native resource progress counts actual UTF8 bytes and returns unmodified t
  await new Promise((done,reject)=>client.get('/file/cap/ws_1/resource',{observe:'events',reportProgress:true,responseType:'text'}).subscribe({next:v=>events.push(v),error:reject,complete:done}));
  assert.deepEqual(events.slice(0,-1).map(v=>[v.type,v.loaded,v.total]),[[3,1,3],[3,3,3]]);assert.equal(events.at(-1).body,'äx');assert.equal(events.at(-1).type,4);
 });
+test('IQB 19.2 Test errors choose the current participant text or operator guidance by claim', () => {
+  const {nativeRunErrorHelp} = load('native-run-error-help.ts');
+  for (const expired of [true, false]) {
+    const key = expired ? 'booklet_sessionerrormessage' : 'booklet_errormessage';
+    const claims = {test: []};
+    assert.equal(nativeRunErrorHelp(claims, expired, text => text), key);
+    for (const role of ['workspaceAdmin', 'superAdmin', 'testGroupMonitor', 'studyMonitor', 'attachmentManager']) {
+      const operator = {...claims, [role]: []};
+      const help = nativeRunErrorHelp(operator, expired, () => assert.fail('Operator used a participant text'));
+      assert.match(help, expired ? /Die Sitzung ist nicht mehr gültig/ : /unterbrochene Internetverbindung/);
+      assert.equal(nativeRunErrorHelp(undefined, expired, () => assert.fail('Anonymous actor used a participant text')), help);
+    }
+  }
+});
+
+test('native Test rejection reports only the status to its active view before retiring the actor', async t => {
+  const owner = session(), client = new NativeHttpClient();
+  t.after(() => client.ngOnDestroy());
+  const notices = [];
+  client.sessionRejected$.subscribe({
+    next: status => notices.push([status, client.isCurrent]),
+    complete: () => notices.push('complete')
+  });
+  globalThis.fetch = async () => new Response('Do not pass through a private payload', {status: 403});
+  client.get('/test/1').subscribe();
+  await settle();
+  assert.deepEqual(notices, [[403, true], 'complete']);
+  assert.equal(owner.access(), null);
+});
+
+test('a late native Test rejection cannot replace the next actor with an expired-session dialog', async t => {
+  const owner = session(), client = new NativeHttpClient();
+  t.after(() => client.ngOnDestroy());
+  const notices = [];
+  client.sessionRejected$.subscribe(status => notices.push(status));
+  let release;
+  globalThis.fetch = () => new Promise(resolve => { release = resolve; });
+  client.get('/test/1').subscribe();
+  owner.replace();
+  release(new Response('', {status: 403}));
+  await settle();
+  assert.deepEqual(notices, []);
+  assert.equal(owner.access().token, 'actor-B');
+});
+
 test('native 401 retires the actor even with an empty response body',async()=>{
  const owner=session(),client=new NativeHttpClient();globalThis.fetch=async()=>new Response('',{status:401});let completed=false;client.get('/test/1/commands').subscribe({complete:()=>completed=true});await settle();await settle();assert.equal(owner.access(),null);assert.equal(completed,true);
 });

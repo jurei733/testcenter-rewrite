@@ -8,6 +8,7 @@ import {NativeMonitorIconComponent as MatIcon} from './native-monitor/native-mon
 import {TestModeData} from './native-monitor/common/test-mode-data.class';
 import {originalErrorTimestamp} from './original-error-timestamp';
 import {OriginalOverlayStylesComponent} from './original-overlay-styles.component';
+import {originalUiVersion} from './native-participant/original-participant-bookmark';
 
 export type NativeErrorDialogData = {
   error: AppError;
@@ -25,7 +26,7 @@ export type NativeErrorDialogData = {
  template:`<app-original-overlay-styles /><h2 mat-dialog-title><mat-icon svgIcon="error" />{{data.error.label}}</h2>
  <mat-dialog-content>
   @if(data.error.errorId){<p><b>Error-Id:</b> {{data.error.errorId}} {{data.error.testMode ? '(test-mode: ' + data.error.testMode + ')' : ''}}</p>}
-  @if(data.message){ <p>{{data.message}}</p> }
+  @if(data.message){ <p [style.white-space]="modern ? 'pre-wrap' : null">{{data.message}}</p> }
   @else { @switch(data.error.type){
    @case('network'){Leider ist ein Verbindungsfehler aufgetreten.
     Prüfen Sie Ihre Internetverbindung, laden Sie die Seite neu und probieren es noch einmal.}
@@ -46,12 +47,16 @@ export type NativeErrorDialogData = {
    <p><b>Browser: </b>{{browser.browser.name}} {{browser.browser.version}}</p>
    <p><b>Betriebssystem: </b>{{browser.os.name}} {{browser.os.version}}</p>
    <p><b>Gerät: </b>{{browser.device.type}} {{browser.device.vendor}} {{browser.device.model}}</p>
-   <p><b>Booklet: </b></p><p><b>Login: </b>{{data.login ?? '??'}}</p><p><b>Mode: </b>{{defaultModeLabel}}</p><p>{{data.error.details}}</p>
+   @if(!modern){<p><b>Booklet: </b></p>}
+   <p><b>Login: </b>{{data.login ?? '??'}}</p>
+   @if(!modern){<p><b>Mode: </b>{{defaultModeLabel}}</p>}
+   <p>{{data.error.details}}</p>
   </mat-expansion-panel>
  </mat-dialog-content>
  <mat-dialog-actions><button mat-raised-button (click)="data.reload()" data-cy="close">Schließen und neu laden</button></mat-dialog-actions>`,
  styles:[`h3,b{font-family:"Nunito Sans Diagnostics","Nunito Sans",sans-serif}.mat-mdc-dialog-actions{--mat-dialog-actions-alignment:center}h2 mat-icon{margin-right:15px;color:#A92319}.mat-expansion-panel{margin-bottom:10px}`]})
 export class NativeLoginErrorDialogComponent {
+ readonly modern = originalUiVersion() === '19.2';
  readonly defaultModeLabel=TestModeData.labels['RUN-DEMO'];
  readonly data=inject<NativeErrorDialogData>(MAT_DIALOG_DATA);
  readonly timestamp=originalErrorTimestamp(this.data.timestamp);

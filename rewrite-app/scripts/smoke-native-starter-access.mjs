@@ -3,6 +3,7 @@ import {writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {waitForMaterialDialog} from './material-dialog-ready.mjs';
 import {seedEntryBooklets} from './native-entry-booklets.mjs';
+import {exerciseTestReadErrors} from './native-starter-errors.mjs';
 import {exerciseCodeFeedback, exerciseKeypads, seedKeypads} from './native-code-keypads.mjs';
 import {nativeBrowserReply, nativeFixtureXml as xml, withOwnedNativeParticipantBrowser}
   from './native-participant-browser-fixture.mjs';
@@ -33,7 +34,7 @@ const fixtures = [
   ['within', 'validFrom="1/1/2000 12:00" validTo="1/1/2099 12:00"', 200]
 ];
 
-async function seed({services, password}) {
+async function seed({services, password}, version) {
   await services.platform.createTenant({tenantKey: scope.tenantKey, displayName: 'Owned entry'});
   await services.platform.createWorkspace({...scope, displayName: 'Owned study'});
   const upload = (fileName, sourceDocument, mediaType = 'application/xml') =>
@@ -45,8 +46,12 @@ async function seed({services, password}) {
     '<BookletConfig><Config key="toolbar_show_unit_list">FALSE</Config></BookletConfig>' +
     '<Units><Unit id="ENTRY.UNIT" label="Einstieg"/>' +
     '<Unit id="ENTRY.UNIT" alias="NEXT" label="Abschluss"/></Units>'));
+  const notice = version === '19.2' ? '<CustomTexts>' +
+    '<CustomText key="booklet_errormessage">Bitte nimm die blaue Karte.</CustomText>' +
+    '<CustomText key="booklet_sessionerrormessage">Bitte melde dich erneut an.</CustomText>' +
+    '</CustomTexts>' : '';
   await upload('preview-logins.xml', xml('Testtakers','testcenter-testtaker-xml/18.0',
-    '<Metadata/><Group id="PREVIEW" label="Vorschau">' +
+    '<Metadata/>' + notice + '<Group id="PREVIEW" label="Vorschau">' +
     '<Login name="entry-monitor" pw="' + password + '" mode="monitor-group"/>' +
     '<Login name="entry-group-member" pw="' + password + '" mode="run-hot-return">' +
     '<Booklet>ENTRY.PREVIEW</Booklet></Login></Group>'));
@@ -184,8 +189,10 @@ async function run({browser, base, output, password}, version) {
 }
 
 for (const originalUiVersion of ['19.0', '19.2']) {
-  await withOwnedNativeParticipantBrowser({scenario: 'starter-access-' + originalUiVersion, seed, originalUiVersion,
+  await withOwnedNativeParticipantBrowser({scenario: 'starter-access-' + originalUiVersion,
+    seed: fixture => seed(fixture, originalUiVersion), originalUiVersion,
     async run(fixture) {
+      if (originalUiVersion === '19.2') await exerciseTestReadErrors(fixture);
       await exerciseMonitorPreview(fixture, originalUiVersion);
       await run(fixture, originalUiVersion);
       await exerciseKeypads(fixture, originalUiVersion);

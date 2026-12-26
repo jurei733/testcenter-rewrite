@@ -39,7 +39,17 @@ export class MainDataService implements OnDestroy {
  }
  set appError(value:AppError|null){this.appError$.next(value);}
  get appError(){return this.appError$.value;}
- reloadPage(_clearCache=true){if(this.http.isCurrent&&!this.ownerScope.aborted)window.location.reload();}
+ reloadPage(resetAccess=false) {
+  if (!this.http.isCurrent || this.ownerScope.aborted) return;
+  if (this.session.uiVersion !== '19.2') {
+   window.location.reload();
+   return;
+  }
+  // Return through the dispatcher. It checks booklet locks, and offers the
+  // role chooser again when a supervisor had opened a preview.
+  if (resetAccess) this.session.clear(this.session.access()?.token);
+  window.location.replace(new URL(resetAccess ? 'native-start/login' : 'native-start/dispatch', document.baseURI));
+ }
  clearErrorBuffer(){this.appError$.next(null);}
  private retired=false;
  private retire = () => {
