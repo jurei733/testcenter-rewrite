@@ -505,6 +505,7 @@ export const applicationTargets = [
     ui("operator-auth", "native_operator_auth=anonymous-bookmark-and-root-has-no-implicit-native-workspace:passed"),
     unit("actual Source Admin AccessSets retain empty claims, numeric user IDs and nullable participant fields")],
   ["P098", "User management",
+    ui("native-delegation", "native_delegation=tenant-selection-create-reload-search-and-cancel:passed"),
     ui("original-administration", "original_administration=create-user-native-unicode-name-boundary-no-rejected-write:passed"),
     ui("original-administration", "original_administration=mixed-case-account-sign-in-and-required-change-cancellation:passed"),
     ui("original-administration", "original_administration=real-user-create-step-up-promotion-and-delete:passed")],
@@ -513,6 +514,7 @@ export const applicationTargets = [
     ui("original-administration", "original_administration=confirmed-workspace-delete-cascades-membership:passed"),
     ui("original-administration", "original_administration=workspace-name-only-create-in-owned-container:passed")],
   ["P100", "Assign RO/RW workspace access",
+    ui("native-delegation", "native_delegation=one-workspace-same-label-in-two-tenants-two-account-grants:passed"),
     ui("original-administration", "original_administration=users-real-read-only-grant:passed"),
     ui("original-administration", "original_administration=workspace-exact-cross-tenant-write-grant:passed"),
     ui("operator-auth", "native_operator_auth=real-scoped-browser-ro-rw-and-cross-tenant-boundaries:passed"),
@@ -556,10 +558,12 @@ export const applicationTargets = [
 
   // 12. Platform And Integration Requirements
   ["P107", "Workspace concept as isolation boundary",
+    ui("native-delegation", "native_delegation=duplicate-tenant-and-workspace-names-open-distinct-directories:passed"),
     ui("operator-auth", "native_operator_auth=real-scoped-browser-ro-rw-and-cross-tenant-boundaries:passed"),
     unit("the same check ID in another workspace never grants a native person cross-workspace access"),
     ui("delete-group-results", "native_group_deletion=read-only-and-exact-workspace-tenant-boundaries:passed")],
   ["P108", "Role and claim based access model",
+    ui("native-delegation", "native_delegation=duplicate-tenant-and-workspace-names-open-distinct-directories:passed"),
     unit("Login/group/person capabilities are distinct and group metadata is never promoted into a person bearer"),
     unit("actual Source directory and same-name participant/Admin sessions keep their own identities"),
     unit("a Syscheck person cannot create or own a Test or use canonical participant/admin access"),
