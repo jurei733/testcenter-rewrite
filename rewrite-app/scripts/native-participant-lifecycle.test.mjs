@@ -383,21 +383,29 @@ test('Simple text input without a keyup uses the same debounced report as keyboa
     if (version === '1.0.1') ui.markElementTouched = el => calls.push(el.id);
     if (['5.2.0', '6.0.5'].includes(version)) answers.setStatusChanged = e => calls.push(e.target.id);
     let registrations = 0;
+    const sent = [], delta = {unitState: {dataParts: {answers: '["β"]'}}};
+    let current = delta;
     install(ui, answers, {debounce(fn, timeout) {
       assert.equal(fn, send);
       assert.equal(timeout, 100);
       registrations += 1;
       return send;
-    }}, {send: {vopStateChangedNotification: send}}, {debounceKeyboardEvents: 100});
+    }}, {send: {vopStateChangedNotification: send, _createStateMsg: () => current,
+      _send: message => sent.push(message)}}, {debounceKeyboardEvents: 100});
     assert.equal(registrations, 1);
     const input = {isTrusted: true, inputType: 'insertText', target: {id: 'item'}};
     for (const other of [{isTrusted: false}, {isComposing: true}, {inputType: undefined}]) {
       handlers.input({...input, ...other});
     }
     assert.deepEqual(calls, []);
+    assert.deepEqual(sent, []);
     handlers.input(input);
+    assert.deepEqual(sent, [delta], version);
     handlers.keyup({});
     assert.deepEqual(calls, ['2.1.0', '4.0.0'].includes(version) ? ['report', 'report'] : ['item', 'report', 'report']);
+    current = {};
+    handlers.input(input);
+    assert.deepEqual(sent, [delta], version);
     for (const other of [await prepareNativePlayerHtml(source), (await prepareInlineSystemCheck(source)).html,
       (await prepareNativePlayerDocument(source + ' ')).html]) assert.doesNotMatch(other, /reportTextEdit/);
   }

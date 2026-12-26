@@ -35,6 +35,13 @@ an allowed transition still waits for the save decision. The standalone
 regression exercises both paths. The lifecycle suite also covers the
 mounted frame, cancellation, overlapping holds and retirement.
 
+For P023 and P025 the focused input test first confirms `AΩ` through the
+API. It then inserts `β` without keyup or blur and immediately reloads
+the browser. On the local Chromium run, all five published Simple
+fixtures retained only `AΩ` in the previous build. After reporting the
+player's own delta on trusted input, both the restored field and the
+Unit read returned `AΩβ` in all five cases.
+
 ### Exact second November runner variant (2026-11-03)
 
 Current-head run 41640942834 correctly rejected actual `20261101.114.1` before

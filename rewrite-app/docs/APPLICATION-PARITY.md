@@ -124,10 +124,16 @@ for at most 1.25 seconds, after which only received data can be used.
 P023 also starts with a confirmed keyboard edit and inserts another
 character while the field keeps focus. The browser observes one trusted
 `input` event without a `keyup`, `change` or `blur`. All five Simple releases
-must report the new value and return it through the unit API. The
-participant frame uses the same debounced function for text input and
-keyboard events. This matters when an input method inserts text and the
-block expires before the field loses focus.
+must report the new value and return it through the unit API. P025 adds
+another character while the field is still focused and reloads the
+browser immediately. Both the restored field and the stored answer must
+contain the complete value. All five releases previously lost that last
+character. The participant frame now sends the player's own delta on
+trusted text input. A shared trailing report still handles later keyboard
+and log changes. This path excludes untrusted and composing input, and is
+limited to the five recorded Simple releases. It cannot cover a shutdown
+before the browser delivers the message or edits an unknown player keeps
+to itself.
 
 P026 checks returning to a page, switching pages and units immediately
 and reloading as soon as the page controls change. The last two cases

@@ -143,9 +143,10 @@ ${simpleReportDelta}
 }
 
 function withSimpleTextInput(html: string): string {
-  // Insertions can arrive without a keyup and remain focused until a timer
-  // expires. Keep one shared keyboard debounce and the original per-release
-  // answer status logic. Checkbox and select events still use change.
+  // Reload can replace a focused frame before a keyup or the keyboard
+  // debounce. Let the host journal the player's own delta on input. Keep
+  // the normal trailing report for any later state or log changes. Simple's
+  // snapshot comparison suppresses repeated data in that report.
   const keyup = /PlayerUI\.addEventListener\('keyup', PlayerUI\.itemElements,\s+(Time\.debounce\(Message\.send\.vopStateChangedNotification, parseInt\(playerSettings\.debounceKeyboardEvents\), 10\))\s+\);/;
   return html.replace(keyup, `const reportTextEdit = $1;
   PlayerUI.addEventListener('keyup', PlayerUI.itemElements, reportTextEdit);
@@ -153,6 +154,7 @@ function withSimpleTextInput(html: string): string {
     if (!event.isTrusted || event.isComposing || typeof event.inputType !== 'string') return;
     Answers.setStatusChanged?.(event);
     PlayerUI.markElementTouched?.(event.target);
+${simpleReportDelta}
     reportTextEdit();
   });`);
 }

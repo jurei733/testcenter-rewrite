@@ -254,6 +254,16 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-simple-api-' + major,
       assert.deepEqual(proof.inserted, {focused: true, events: [['input', true]]});
       console.log('PASS official native Simple Player Verona ' + api + ' inserted text without keyup or blur');
 
+      // Reload from the browser while focus is still in the field. There is
+      // no menu click or navigation handshake to close the player's debounce.
+      await page.keyboard.insertText('β');
+      await page.reload();
+      await awaitUnit(1, firstLegend);
+      proof.immediateReload = {displayed: await answerInput.inputValue(),
+        stored: answerFrom((await readUnit()).dataParts)};
+      assert.deepEqual(proof.immediateReload, {displayed: 'AΩβ', stored: 'AΩβ'});
+      console.log('PASS official native Simple Player Verona ' + api + ' focused edit survives immediate browser reload');
+
       await answerInput.selectText();
       const pending = savedValue(answer);
       await answerInput.pressSequentially(answer);
