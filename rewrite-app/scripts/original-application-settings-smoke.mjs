@@ -163,6 +163,19 @@ export async function runOriginalApplicationSettingsSmoke(page,api,{artifacts}){
  }
  await page.setViewportSize({width:1280,height:844});
  console.log('original_settings=longest-image-name-keeps-removal-and-assignment-reachable-at-four-widths:passed');
+ await root.getByRole('tab',{name:'Allgemein',exact:true}).click();
+ await waitForMaterialTabs(page);
+ await title.fill('Titel der offenen Sitzung');
+ const other={themeName:'Erwachsene',globalWarningText:'Hinweis aus zweiter Sitzung',globalWarningExpiresAt:'2099-12-23T12:43:35.123Z'};
+ await api('/api/v1/admin/original-interface/application-settings',other,'PATCH');
+ await saveSettings(save);
+ const merged=(await api('/api/v1/system/application-settings')).applicationSettings;
+ assert.equal(merged.appTitle,'Titel der offenen Sitzung');
+ for(const [key,value] of Object.entries(other))assert.equal(merged[key],value,key);
+ await page.reload({waitUntil:'domcontentloaded'});await root.waitFor();
+ assert.equal(await title.inputValue(),merged.appTitle);
+ assert.equal(await page.locator('html').getAttribute('data-application-theme'),other.themeName);
+ console.log('original_settings=title-edit-keeps-concurrent-theme-warning-and-deadline:passed');
  await api('/api/v1/admin/application-settings',before,'PATCH');await page.reload({waitUntil:'domcontentloaded'});await root.waitFor();
  await page.locator('[data-cy="superadmin-tabs:users"]').click();await page.locator('#originalSystemAdministration[aria-busy="false"]').waitFor();
 }

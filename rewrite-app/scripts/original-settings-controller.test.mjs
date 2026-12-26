@@ -76,6 +76,40 @@ test('the general editor displays Original notice defaults and preserves raw con
  assert.equal(f.controller.general.privacyNotice,'External configured notice');
  assert.equal(f.controller.generalDirty,false);
 });
+test('a title change preserves the current theme and the full precision of another editor’s warning',async()=>{
+ const f=fixture();
+ await f.controller.connect('owned');
+ const other={themeName:'Sekundar',globalWarningText:'Other warning',globalWarningExpiresAt:'2099-12-23T12:43:35.123Z'};
+ Object.assign(f.server,other);
+ f.controller.general.appTitle='New title';
+ assert.equal(await f.controller.saveGeneral(),true);
+ assert.deepEqual(f.calls.find(call=>call.method==='PATCH').body,{appTitle:'New title'});
+ for(const [key,value] of Object.entries(other))assert.equal(f.server[key],value);
+ assert.equal(f.controller.general.themeName,'Sekundar');
+ assert.equal(f.controller.general.globalWarningText,other.globalWarningText);
+ assert.equal(f.controller.generalDirty,false);
+});
+test('a warning text edit keeps the stored minute and second, and only an edited expiry rounds to the hour',async()=>{
+ const f=fixture();
+ const precise='2099-12-23T14:43:35.123Z';
+ f.server.globalWarningExpiresAt=precise;
+ await f.controller.connect('owned');
+ f.server.appTitle='Remote title';
+ f.controller.general.globalWarningText='';
+ assert.equal(await f.controller.saveGeneral(),true);
+ assert.deepEqual(f.calls.at(-1).body,{globalWarningText:''});
+ assert.equal(f.server.globalWarningExpiresAt,precise);
+ assert.equal(f.controller.general.appTitle,'Remote title');
+ f.controller.general.warningDay='2099-12-28';
+ f.controller.general.warningHour='10';
+ f.server.globalWarningText='Remote warning';
+ assert.equal(await f.controller.saveGeneral(),true);
+ assert.deepEqual(f.calls.at(-1).body,{globalWarningExpiresAt:new Date(2099,11,28,10).toISOString()});
+ assert.equal(f.server.globalWarningText,'Remote warning');
+ f.controller.general.warningDay='';
+ assert.equal(await f.controller.saveGeneral(),true);
+ assert.deepEqual(f.calls.at(-1).body,{globalWarningExpiresAt:null});
+});
 test('editing a configured notice and clearing it are explicit patch operations',async()=>{
  const f=fixture();
  f.server.legalNoticeHtml='<p>Owned notice</p>';

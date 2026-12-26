@@ -6,7 +6,7 @@ import { productionApiRoutes, type ApplicationAssetSummary, type GetApplicationS
 import { defaultApplicationSettings, type ApplicationAssetSlotName, type ApplicationSettings } from "@testcenter-rewrite-app/domain";
 import type { OriginalAdministrationTransport } from "./original-administration-controller";
 import { originalSettingsCustomTextCatalog } from "./original-settings-catalog";
-import { originalNoticeDefaults, type OriginalNoticeKey } from "./original-notice-defaults";
+import { originalNoticeDefaults } from "./original-notice-defaults";
 
 export type OriginalGeneralSettings = Pick<ApplicationSettings,
   "appTitle"|"legalNoticeHtml"|"privacyNotice"|"accessibilityNotice"|"themeName"> & {
@@ -103,12 +103,14 @@ export class OriginalApplicationSettingsController {
     const draft=clone(this.general);
     return this.run(async owner=>{
       const {warningDay,warningHour,...fields}=draft;
-      const changes:PatchOriginalApplicationSettingsRequest={...fields,
-        globalWarningExpiresAt:originalWarningExpiration(warningDay,warningHour)};
-      // Display defaults belong to the editor. Only send a notice when it was
-      // edited, including an explicit clear, so unrelated saves preserve it.
-      for(const key of Object.keys(originalNoticeDefaults) as OriginalNoticeKey[]){
+      const changes:PatchOriginalApplicationSettingsRequest={...fields};
+      // The form shows defaults and only the local hour of the warning deadline.
+      // Leave untouched values at their current server precision and revision.
+      for(const key of Object.keys(fields) as (keyof typeof fields)[]){
         if(fields[key]===this.generalBaseline[key])delete changes[key];
+      }
+      if(warningDay!==this.generalBaseline.warningDay||warningHour!==this.generalBaseline.warningHour){
+        changes.globalWarningExpiresAt=originalWarningExpiration(warningDay,warningHour);
       }
       await this.patch(owner,changes);
       this.resetGeneral();
