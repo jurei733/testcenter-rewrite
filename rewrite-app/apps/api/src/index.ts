@@ -4777,7 +4777,7 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
         "max-age=31536000; includeSubDomains"
       );
     }
-    response.once('finish',()=>{if(response.statusCode<400&&!['GET','HEAD','OPTIONS'].includes(method))broadcaster?.wake();});
+    response.once('finish',()=>{if(response.statusCode<400&&!['GET','HEAD','OPTIONS'].includes(method))broadcaster?.wake(routeLabel);});
     metrics.activeRequests += 1;
     metrics.totalRequests += 1;
     incrementCounter(metrics.requestCountsByMethod, method);

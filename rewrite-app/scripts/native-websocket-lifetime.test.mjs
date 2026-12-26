@@ -7,6 +7,7 @@ import {createHash} from 'node:crypto';
 import {WebSocket} from 'ws';
 import {FirstSliceError} from '@testcenter-rewrite-app/application';
 import {NativeBroadcaster} from '../apps/api/dist/apps/api/src/native-broadcaster.js';
+import {originalTestRouteLabel} from '../apps/api/dist/apps/api/src/original-test-http.js';
 
 test('unchanged populated Original HTTP and WebSocket witness proves silent global cleanup while retaining the control workspace',async()=>{
  const root=new URL('../test-fixtures/original-testcenter/source-workspace-results/native-populated-workspace-deletion-http/',import.meta.url),hash=b=>createHash('sha256').update(b).digest('hex');
@@ -34,6 +35,35 @@ async function setup(t,pending=async()=>'[]'){
  const reject=async token=>{const ws=connect(token);return new Promise((done,reject)=>{const timeout=setTimeout(()=>reject(Error('Owned rejection deadline')),5000);ws.once('unexpected-response',(_request,response)=>{clearTimeout(timeout);response.resume();ws.terminate();done(response.statusCode);});ws.once('open',()=>{clearTimeout(timeout);reject(Error('Expired ticket opened'));});});};
  return{hub,server,issue,connect,reject,reports,services};
 }
+test('participant saves refresh monitors immediately without polling unrelated command sockets', {timeout:10000}, async t=>{
+ const f=await setup(t);
+ const subscribe=async channel=>{
+  const ws=f.connect(await f.issue(channel));await once(ws,'open');
+  const frame=once(ws,'message');ws.send(JSON.stringify({event:'subscribe:'+channel}));await frame;return ws;
+ };
+ const commands=await subscribe('commands'),sessions=await subscribe('test-sessions');
+ let reads=0,revision=0;
+ f.services.originalSession.read=async()=>{++reads;return {token:'owned-credential'};};
+ f.services.originalMonitor.sessions=async()=>JSON.stringify([revision]);
+ for(const [method,path] of [['PUT','unit/ABC/response'],['PATCH','unit/ABC/state'],['PUT','unit/ABC/log'],
+                            ['PATCH','state'],['PUT','log']]){
+  const frame=once(sessions,'message');++revision;reads=0;
+  f.hub.wake(originalTestRouteLabel(method,'/test/15/'+path));
+  // Both peers are live. Only the monitor should enter authorization on this
+  // synchronous wake. Independent sweeps can still run while awaiting a frame.
+  assert.equal(reads,1,path);
+  assert.deepEqual(JSON.parse(String((await frame)[0])),{event:'test-sessions',data:[revision]});
+ }
+ f.services.originalCommand.pending=async()=>JSON.stringify([revision]);
+ for(const route of [originalTestRouteLabel('PUT','/monitor/command'),
+                     originalTestRouteLabel('PATCH','/test/15/command/9/executed'),'unknown',undefined]){
+  const a=once(commands,'message'),b=once(sessions,'message');++revision;reads=0;
+  f.hub.wake(route);
+  assert.equal(reads,2,route);
+  assert.deepEqual(JSON.parse(String((await a)[0])),{event:'commands',data:[revision]});
+  assert.deepEqual(JSON.parse(String((await b)[0])),{event:'test-sessions',data:[revision]});
+ }
+});
 test('unused native tickets expire instead of establishing an old private subscription',async t=>{
  const f=await setup(t),token=await f.issue(),nativeNow=Date.now;
  try{Date.now=()=>nativeNow()+31000;assert.equal(await f.reject(token),403);}finally{Date.now=nativeNow;}

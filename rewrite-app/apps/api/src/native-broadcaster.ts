@@ -10,6 +10,13 @@ type Peer={ws:WebSocket;ticket:Ticket;subscribed:boolean;retired:boolean;reading
 type Track=<T>(operation:()=>Promise<T>)=>Promise<T>;
 const digest=(value:string)=>createHash('sha256').update(value).digest('hex');
 const maxPeers=10000,maxPendingPerOwner=4,maxWireBytes=16*1024*1024;
+// These writes change the monitor's session snapshot, never the pending
+// command queue. Unknown routes, command changes and sweeps refresh both.
+const sessionWrites = new Set([
+ 'PATCH /test/:testId/state', 'PUT /test/:testId/log',
+ 'PATCH /test/:testId/unit/:unitName/state', 'PUT /test/:testId/unit/:unitName/response',
+ 'PUT /test/:testId/unit/:unitName/log'
+]);
 
 /** Source SubscribeToken / event+data protocol, with process-owned private leases. */
 export class NativeBroadcaster {
@@ -41,8 +48,15 @@ export class NativeBroadcaster {
   this.tickets.set(digest(token),{includeIdentityFields,target:{...target},credential,expires:Date.now()+30000});
   return token;
  }
- /** A successful HTTP commit wakes readers immediately; the sweep also observes other processes. */
- wake(){for(const peer of this.peers){peer.dirty=true;void this.publish(peer);}}
+ /** Wake affected readers immediately. Each publication still performs both
+  * authorization checks, including on the cross-process periodic sweep. */
+ wake(routeLabel?:string){
+  const sessionsOnly=routeLabel!==undefined&&sessionWrites.has(routeLabel);
+  for(const peer of this.peers){
+   if(sessionsOnly&&peer.ticket.target.channel!=='test-sessions')continue;
+   peer.dirty=true;void this.publish(peer);
+  }
+ }
  /** Original's internal system/clean closes every peer, including retained
   * workspaces, without reporting a connection loss or stopping the server. */
  clean(){
