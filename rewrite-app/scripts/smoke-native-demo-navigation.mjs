@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import {readFile, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {loadCurrentOriginalBookletConfigFixture as load} from './current-original-booklet-config-smoke.mjs';
-import {launchOwnedNativeParticipant, nativeFixtureXml as xml, withOwnedNativeParticipantBrowser}
+import {launchOwnedNativeParticipant, nativeBrowserReply, nativeFixtureXml as xml,
+  signInOwnedNativeParticipant, withOwnedNativeParticipantBrowser}
   from './native-participant-browser-fixture.mjs';
 
 const root = new URL('../test-fixtures/original-testcenter/', import.meta.url);
@@ -15,6 +16,7 @@ const examples = [
 const booklet = example => 'Cy-Bklt_TC-' + example.suffix;
 const account = (example, step) => 'example-' + example.suffix + '-' + step;
 const steps = ['incomplete', 'complete'];
+const nextLogin = 'example-next-participant';
 
 async function seed({services, password}) {
   await services.platform.createTenant({tenantKey: scope.tenantKey, displayName: 'Navigation'});
@@ -34,9 +36,10 @@ async function seed({services, password}) {
     const bytes = await load({fixture: 'booklets/' + name + '.base64', sha256: example.sha256, encoding: 'base64'});
     await upload(name, bytes.toString());
   }
-  const roster = examples.flatMap(example => steps.map(step =>
-    '<Login mode="run-demo" name="' + account(example, step) + '" pw="' + password + '"><Booklet>' +
-      booklet(example) + '</Booklet></Login>'));
+  const login = (name, example) =>
+    '<Login mode="run-demo" name="' + name + '" pw="' + password + '"><Booklet>' + booklet(example) + '</Booklet></Login>';
+  const roster = examples.flatMap(example => steps.map(step => login(account(example, step), example)));
+  roster.push(login(nextLogin, examples[1]));
   await upload('roster.xml', xml('Testtakers', 'testcenter-testtaker-xml/18.0',
     '<Metadata/><Group id="DEMO" label="Demo">' + roster.join('') + '</Group>'));
 }
@@ -67,8 +70,8 @@ async function observeNavigation(page) {
   });
 }
 
-// IQB's demo case navigates back from a completed Unit but expects a new
-// warning. Separate the two directions and both actual Player states.
+// The original assertion matches any visible warning, including a previous
+// forward warning. Check the direction and start each return without one.
 async function exercise(page, base, password, example, step) {
   await observeNavigation(page);
   await launchOwnedNativeParticipant(page, base, account(example, step), password, booklet(example).toUpperCase());
@@ -115,6 +118,35 @@ async function exercise(page, base, password, example, step) {
   return result;
 }
 
+// Exercise the real logo and sign-out controls without replacing the document.
+// A warning on the starter belongs only to the person leaving the demo.
+async function switchParticipant(page, password) {
+  const by = name => page.locator('[data-cy="' + name + '"]');
+  const notices = page.locator('[data-cy^="toast-text-"]');
+  const origin = await page.evaluate(() => performance.timeOrigin);
+  await by('logo').click();
+  await page.getByText('Übersicht', {exact: true}).first().waitFor();
+  await notices.waitFor();
+  const text = await notices.innerText();
+  for (const word of ['weiter', 'abgespielt', 'bearbeitet']) assert.ok(text.includes(word), text);
+  await by('account-button').click();
+  await by('logout-button').click();
+  const closed = nativeBrowserReply(page, 'DELETE', '/session');
+  await page.locator('[data-cy="dialog-confirm"]:visible, #globalConfirmationConfirmButton:visible').click();
+  assert.equal((await closed).status(), 205);
+  await by('login-user').waitFor();
+  assert.equal(await notices.count(), 0);
+  const before = await page.evaluate(() => ({events: window.demoProgress.length, warnings: window.demoWarnings.length}));
+  await signInOwnedNativeParticipant(page, nextLogin, password, booklet(examples[1]).toUpperCase());
+  await page.waitForFunction(from => window.demoProgress.slice(from)
+    .some(entry => entry.title === 'Startseite' && entry.progress === 'complete/complete'), before.events);
+  assert.equal(await page.evaluate(() => performance.timeOrigin), origin);
+  assert.equal(await notices.count(), 0);
+  const inherited = await page.evaluate(() => window.demoWarnings.length) - before.warnings;
+  assert.equal(inherited, 0);
+  return {starter: text, inherited};
+}
+
 for (const version of ['19.0', '19.2']) {
   await withOwnedNativeParticipantBrowser({
     scenario: 'demo-navigation-' + version, originalUiVersion: version, seed,
@@ -127,6 +159,10 @@ for (const version of ['19.0', '19.2']) {
         const name = [version, example.mode, step].join(':');
         try {
           const outcome = await exercise(page, base, password, example, step);
+          if (example.mode === 'ON' && step === 'complete') {
+            outcome.participantSwitch = await switchParticipant(page, password);
+            console.log('native_demo_navigation=' + version + ':warning-retires-at-sign-out:passed');
+          }
           assert.deepEqual(errors, []);
           cases.push({name, ...outcome});
           console.log('native_demo_navigation=' + name + ':passed');

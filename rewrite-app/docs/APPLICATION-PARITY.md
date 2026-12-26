@@ -683,11 +683,18 @@ be counted as executing those four Cypress scenarios.
 
 ### Demo completion warnings
 
-The original assertion in `Test-Controller/demo.cy.ts:226` expects another
-warning when leaving Aufgabe2 to return to Aufgabe1. In both IQB releases,
-the Player has already reported complete presentation and response for
-Aufgabe2. Neither application displays another warning. Record the original
-assertion as failed even when the following independent checks pass.
+The final assertion in the case at `Test-Controller/demo.cy.ts:226` looks
+for an incomplete-Unit warning after returning from Aufgabe2 to Aufgabe1.
+When the case runs alone, it fails on both IQB releases and the Rewrite.
+The Player reports complete presentation and response for Aufgabe2.
+
+Running the two cases in the source suite together can change this result.
+In a direct 19.2 Cypress run, a warning from leaving the previous demo
+survived the login route change. The test dismissed that older warning.
+The forward warning was still visible at the next click. Its DOM element
+was the same before and after the backward navigation. Record the suite
+result separately from the isolated assertion. A visible warning alone
+cannot establish which action triggered it.
 
 `smoke:ui:original-exit-completeness:built` also runs
 [demo navigation](../scripts/smoke-native-demo-navigation.mjs) in both
@@ -696,7 +703,11 @@ progress events and records the rendered warnings. For `ON` and `ALWAYS`,
 advancing from incomplete Aufgabe1 issues a warning about both presentation
 and response. After dismissing it, returning from complete Aufgabe2 is
 silent. In a separate session, returning from incomplete Aufgabe1 warns
-only with `ALWAYS`. All eight branches must pass for P011, P029 and P030.
+only with `ALWAYS`. The two additional checks leave incomplete Aufgabe1
+via the logo. The first participant gets a warning on the starter, signs
+out and sees the login screen. The next participant starts a different
+demo in the same document without inheriting that warning. All ten
+observations must pass for P011, P029 and P030.
 
 ## Account menu and narrow starters
 

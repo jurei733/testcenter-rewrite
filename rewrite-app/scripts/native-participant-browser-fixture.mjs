@@ -21,8 +21,12 @@ export function nativeBrowserReply(page, method, path, status) {
 }
 
 export async function launchOwnedNativeParticipant(page, base, user, password, booklet) {
-  const started = nativeBrowserReply(page, 'PUT', '/test');
   await page.goto(base + '/app/');
+  return signInOwnedNativeParticipant(page, user, password, booklet);
+}
+
+export async function signInOwnedNativeParticipant(page, user, password, booklet) {
+  const started = nativeBrowserReply(page, 'PUT', '/test');
   await page.getByRole('textbox', {name: 'Anmeldename', exact: true}).fill(user);
   const submit = page.locator('[data-cy=login-user]');
   await submit.click();

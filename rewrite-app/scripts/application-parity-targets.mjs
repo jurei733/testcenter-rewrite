@@ -7,9 +7,11 @@ const ui = (suite, marker) => ['smoke:ui:' + suite + ':built', marker];
 const native = marker => ui('native-monitor', marker);
 const directAssets = native('native_assets=same-document-direct-login-switch-updates-theme-logo-and-code-step:passed');
 const player = marker => ui('native-player-releases', marker);
-const demoNavigation = ['19.0', '19.2'].flatMap(version =>
-  ['ON', 'ALWAYS'].flatMap(mode => ['incomplete', 'complete'].map(state =>
-    ui('original-exit-completeness', 'native_demo_navigation=' + version + ':' + mode + ':' + state + ':passed'))));
+const demoNavigation = ['19.0', '19.2'].flatMap(version => [
+  ...['ON', 'ALWAYS'].flatMap(mode => ['incomplete', 'complete'].map(state =>
+    ui('original-exit-completeness', 'native_demo_navigation=' + version + ':' + mode + ':' + state + ':passed'))),
+  ui('original-exit-completeness', 'native_demo_navigation=' + version + ':warning-retires-at-sign-out:passed')
+]);
 const numberedPages = ui('booklet-config',
   'native_booklet_options=long-unit-title-and-sixteen-page-list-keep-arrows-and-active-page-visible:passed');
 const repeatedTitle = ui('booklet-config',
