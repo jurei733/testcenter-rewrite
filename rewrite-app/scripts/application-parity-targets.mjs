@@ -716,6 +716,7 @@ export const applicationTargets = [
     ui("original-review", "native_participant_review=native-review-review-390-booklet-create-edit-delete-and-protected-json-csv-export-complete:passed")],
   ["P076", "Edit/delete reviews",
     ui('booklet-config', 'native_booklet_options=listed-comment-opens-by-keyboard-with-edit-and-delete-controls:passed'),
+    ui('booklet-config', 'native_booklet_options=reviewer-in-view-on-reopen-back-and-new:passed'),
     ui("original-review", "native_participant_review=native-review-trial-1280-editor-patches-the-unrounded-id-and-keeps-first-unit-provenance:passed"),
     ui("original-review", "native_participant_review=native-review-trial-1280-delete-removes-only-the-owned-native-unit-comment:passed"),
     ui("original-review", "native_participant_review=native-review-review-390-editor-patches-the-unrounded-id-and-keeps-first-unit-provenance:passed"),

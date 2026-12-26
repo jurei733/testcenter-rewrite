@@ -42,6 +42,7 @@ export class ReviewFormComponent {
   @Output() delete = new EventEmitter<void>();
   @Output() close = new EventEmitter<void>();
   @ViewChild(FormGroupDirective) private formDir!: FormGroupDirective;
+  @ViewChild('fields') private fields!: ElementRef<HTMLDivElement>;
   @ViewChild('reviewer') private reviewer!: ElementRef<HTMLInputElement>;
   private readonly destroyRef = inject(DestroyRef);
   private deletingReview = false;
@@ -84,7 +85,14 @@ export class ReviewFormComponent {
     });
   }
 
+  showFirstField(): void {
+    // Keep scrolling local to the form. The drawer and the Player behind
+    // it must stay in place when focus returns to the reviewer.
+    this.fields.nativeElement.scrollTop = 0;
+  }
+
   focusReviewer(): void {
+    this.showFirstField();
     this.reviewer.nativeElement.focus({preventScroll: true});
   }
 
@@ -107,6 +115,7 @@ export class ReviewFormComponent {
   }
 
   newReview(): void {
+    this.showFirstField();
     this.updateUnitRefs();
     this.isEditMode = false;
     this.editedReview = undefined;

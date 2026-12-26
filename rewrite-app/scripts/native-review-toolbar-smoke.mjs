@@ -58,6 +58,17 @@ async function run({browser,base,password,output}) {
     await by('send-comments').click();
     await settle(true);
   };
+  const reviewerInView = async action => {
+    const position = await by('comment-diag-reviewer').evaluate(field => {
+      const box = field.getBoundingClientRect();
+      const scroller = field.closest('.scrollable-area').getBoundingClientRect();
+      return {
+        visible: box.top >= scroller.top && box.bottom <= scroller.bottom,
+        reachable: document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2) === field
+      };
+    });
+    assert.deepEqual(position, { visible: true, reachable: true }, 'Reviewer field after ' + action);
+  };
   try {
     const {id} = await launchOwnedNativeParticipant(page,base,actor,password,book);
     await by('time-value').waitFor();
@@ -156,6 +167,7 @@ async function run({browser,base,password,output}) {
     const notice = page.locator('.snackbar-comment-saved');
     await notice.waitFor();
     await open();
+    await reviewerInView('reopening a scrolled form');
     assert.equal(await comment.inputValue(),'');
     await comment.fill('Weiterer Entwurf');
     await nextFrame();
@@ -192,6 +204,19 @@ async function run({browser,base,password,output}) {
       assert.ok(readable,'All lines stay in view when the Delete button appears at ' + width + ' × ' + height);
     }
     console.log('native_booklet_options=listed-comment-opens-by-keyboard-with-edit-and-delete-controls:passed');
+    await by('comment-toolbar-show-list').click();
+    await listed.waitFor();
+    await by('comment-toolbar-back-to').click();
+    await nextFrame();
+    await reviewerInView('returning from the list');
+    assert.equal(await comment.inputValue(), text);
+    await comment.scrollIntoViewIfNeeded();
+    await by('comment-toolbar-new-comment').click();
+    await nextFrame();
+    await reviewerInView('starting a new comment');
+    assert.equal(await comment.inputValue(), '');
+    assert.equal(await by('comment-diag-delete').count(), 0);
+    console.log('native_booklet_options=reviewer-in-view-on-reopen-back-and-new:passed');
     await page.keyboard.press('Escape');
     await settle(false);
     await by('time-value').waitFor();

@@ -160,6 +160,8 @@ export class ReviewPanelComponent implements OnInit, OnDestroy {
 
   protected onShowList() {
     this.focusNewCommentButton();
+    // Reset while the form is still visible. Back and Edit share this form.
+    this.formComponent.showFirstField();
     this.listComponent.loadReviews();
     this.updateHeading('list');
   }

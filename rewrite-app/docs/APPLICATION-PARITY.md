@@ -33,6 +33,9 @@ its animation ends. After saving, the test immediately reopens the form with the
 still visible. Both action buttons must fit above the notice. For P076,
 Tab then Enter opens the saved comment. The text must remain readable
 even when the delete button needs another line.
+The name field must be in view and directly reachable after reopening
+the scrolled form, returning from the list and starting a new comment.
+Back retains the draft. New clears it and removes the delete action.
 The test uses the same independent calculator fixture as the widget
 tests. It runs with `npm run smoke:ui:booklet-config:built`.
 

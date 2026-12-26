@@ -1,5 +1,5 @@
 <form [formGroup]="reviewForm" (ngSubmit)="saveReview()">
-  <div class="scrollable-area">
+  <div #fields class="scrollable-area">
     <div>
       <mat-form-field class="username">
         <input #reviewer matInput formControlName="reviewer" placeholder="Mein Name" data-cy="comment-diag-reviewer">
