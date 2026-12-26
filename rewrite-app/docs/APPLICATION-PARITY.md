@@ -230,6 +230,17 @@ requested bonus task. Open the professional task and go forward to the
 bonus task. SQLite must contain all five booklet states in order and
 the final choice in Trial. Demo and Review keep the selection local.
 
+Then select the variant without a bonus in a fresh browser context.
+Enable the professional level and bonus, open the professional task
+and switch to the advanced level while the task is still open. The
+menu must now list the advanced task instead of the professional task,
+but the player keeps the open task until forward navigation. Forward
+opens the advanced task. On reload, the original preset and calculated
+level apply again. With no answers the menu offers the decision and
+beginner tasks. Demo and Review return to the decision task. Trial
+records the advanced task in the history and resumes at the visible
+beginner task.
+
 The five SHA-256-pinned Simple releases support an extra input request
 inside the participant frame. Before a regular move, the host waits for
 the current frame to send its own pending state and then acknowledge the
@@ -646,7 +657,9 @@ below the list and scroll the entries when clicked. It disappears at
 the end of the list and returns on scrolling back. Its removal must
 leave the last card at the same position, including when a pointer is
 already down. The card must still receive clicks and open the selected
-check.
+check. Repeat the position measurement at widths 721 and 1280. In the
+wide layout the control keeps the original bottom-right position but
+no longer contributes its height to the scrolling content.
 
 P092 and P095 also use the restart fixture in this command. With the
 first packet held, both charts must show the original black grid on

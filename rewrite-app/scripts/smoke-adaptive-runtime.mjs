@@ -486,6 +486,23 @@ try {
     await immediate.close();
   }
 
+  const manualMenu = learner => {
+    const lists = async (level, bonus) => {
+      await unitButton(learner, level).waitFor();
+      await unitButton(learner, "Ⓧ Bonus Unit").waitFor({state: bonus ? "visible" : "hidden"});
+      const titles = await learner.locator('[data-cy^="unit-menu-unitbutton-"]').evaluateAll(buttons =>
+        buttons.map(button => button.getAttribute("data-cy").slice("unit-menu-unitbutton-".length)));
+      assert.deepEqual(titles, ["Decision Unit", level, ...(bonus ? ["Ⓧ Bonus Unit"] : [])]);
+    };
+    const change = async (key, value) => {
+      const option = learner.locator(`[data-cy="select-booklet-state:${key}:${value}"]`);
+      await learner.locator(`[data-cy="select-booklet-state:${key}"]`).click();
+      await option.click();
+      await option.waitFor({state: "hidden"});
+    };
+    return {lists, change};
+  };
+
   for (const mode of manualModes) {
     const context = await browser.newContext();
     try {
@@ -494,19 +511,7 @@ try {
       await currentTitle(learner, "Decision Unit").waitFor();
       await player(learner).locator("#var3").waitFor();
       await menu(learner).click();
-      const lists = async (level, bonus) => {
-        await unitButton(learner, level).waitFor();
-        await unitButton(learner, "Ⓧ Bonus Unit").waitFor({state: bonus ? "visible" : "hidden"});
-        const titles = await learner.locator('[data-cy^="unit-menu-unitbutton-"]').evaluateAll(buttons =>
-          buttons.map(button => button.getAttribute("data-cy").slice("unit-menu-unitbutton-".length)));
-        assert.deepEqual(titles, ["Decision Unit", level, ...(bonus ? ["Ⓧ Bonus Unit"] : [])]);
-      };
-      const change = async (key, value) => {
-        const option = learner.locator(`[data-cy="select-booklet-state:${key}:${value}"]`);
-        await learner.locator(`[data-cy="select-booklet-state:${key}"]`).click();
-        await option.click();
-        await option.waitFor({state: "hidden"});
-      };
+      const {lists, change} = manualMenu(learner);
       await lists("Ⓐ Beginner Unit", true);
       await change("bonus", "no");
       await lists("Ⓐ Beginner Unit", false);
@@ -548,6 +553,46 @@ try {
         assert.deepEqual(transitions.all(runId).map(row => JSON.parse(JSON.parse(row.value))), expected);
         console.log("adaptive_native=" + mode + ":manual-state-history:passed");
       } finally {database.close();}
+    } finally {await context.close();}
+  }
+
+  for (const mode of manualModes) {
+    const context = await browser.newContext();
+    try {
+      const learner = await context.newPage();
+      const id = await start(learner, "manual-" + mode, manualKey, "no");
+      const {lists, change} = manualMenu(learner);
+      await currentTitle(learner, "Decision Unit").waitFor();
+      await player(learner).locator("#var3").waitFor();
+      await menu(learner).click();
+      await lists("Ⓐ Beginner Unit", false);
+      await change("level", "professional");
+      await change("bonus", "yes");
+      await lists("Ⓒ Professional Unit", true);
+      await unitButton(learner, "Ⓒ Professional Unit").click();
+      await currentTitle(learner, "Ⓒ Professional Unit").waitFor();
+      await player(learner).locator("#var3").waitFor();
+      await menu(learner).click();
+      await change("level", "advanced");
+      await lists("Ⓑ Advanced Unit", true);
+      // Changing the menu must not unload the open task. The next click
+      // uses the new path even though the previous unit is no longer listed.
+      assert.equal(await currentTitle(learner, "Ⓒ Professional Unit").isVisible(), true);
+      await nav(learner).click();
+      await currentTitle(learner, "Ⓑ Advanced Unit").waitFor();
+      await player(learner).locator("#var3").waitFor();
+      console.log("adaptive_native=" + mode + ":manual-change-while-unit-is-open:passed");
+      if (mode === "run-trial") {
+        await pollUntil(() => readState(id).state?.CURRENT_UNIT_ID === "advanced-unit",
+          "Trial records the new active unit before reload");
+      }
+      await learner.reload();
+      const resumed = mode === "run-trial" ? "Ⓐ Beginner Unit" : "Decision Unit";
+      await currentTitle(learner, resumed).waitFor();
+      await player(learner).locator("#var3").waitFor();
+      await menu(learner).click();
+      await lists("Ⓐ Beginner Unit", false);
+      console.log("adaptive_native=" + mode + ":reload-restores-no-bonus-preset:passed");
     } finally {await context.close();}
   }
 

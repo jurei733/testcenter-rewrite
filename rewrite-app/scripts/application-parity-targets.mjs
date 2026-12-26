@@ -371,7 +371,9 @@ export const applicationTargets = [
     ...["run-demo", "run-review", "run-trial"].flatMap(mode => [
       ui("adaptive-runtime", "adaptive_native=" + mode + ":manual-level-and-bonus-options:passed"),
       ui("adaptive-runtime", "adaptive_native=" + mode + ":manual-path-opens-professional-and-bonus:passed"),
-      ui("adaptive-runtime", "adaptive_native=" + mode + ":manual-state-history:passed")
+      ui("adaptive-runtime", "adaptive_native=" + mode + ":manual-state-history:passed"),
+      ui("adaptive-runtime", "adaptive_native=" + mode + ":manual-change-while-unit-is-open:passed"),
+      ui("adaptive-runtime", "adaptive_native=" + mode + ":reload-restores-no-bonus-preset:passed")
     ]),
     ui("adaptive-runtime", "adaptive_native=run-review:expiry:advisory:passed"),
     ui("adaptive-runtime", "adaptive_native=run-demo:expiry:advisory:passed")],
