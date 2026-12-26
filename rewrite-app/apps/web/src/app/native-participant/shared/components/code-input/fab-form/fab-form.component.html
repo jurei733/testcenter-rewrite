@@ -8,21 +8,24 @@
   <div class="selected-values" [class.alt-design]="visualMode === 'keypad-symbols-alt'">
     <!-- only used for proper centering of the fieldset -->
     <div class="spacer"></div>
-    <fieldset>
+    <fieldset aria-live="polite">
       <legend>Code</legend>
       @for (item of selectedValues(); track $index) {
-        <button mat-fab [class.filled]="item" [class.active]="activeValueIndex() === $index">
+        <button mat-fab type="button" tabindex="-1" aria-disabled="true"
+                [attr.aria-label]="'Stelle ' + ($index + 1) + (item ? ' belegt' : ' leer')"
+                [class.filled]="item" [class.active]="activeValueIndex() === $index">
           @if (visualMode === 'keypad-numbers') {
             {{ item }}
           } @else if (visualMode == 'keypad-symbols') {
             <mat-icon [svgIcon]="item !== null ? buttonIcons[item] : ''"></mat-icon>
           } @else if (item) {
-            <img [src]="activeIconSet[item]" />
+            <img [src]="activeIconSet[item]" alt="" />
           }
         </button>
       }
     </fieldset>
-    <button mat-fab class="delete-button" (click)="removeLastInput()">
+    <button mat-fab type="button" class="delete-button" [disabled]="disabled"
+            aria-label="Letztes Zeichen löschen" (click)="removeLastInput()">
       <mat-icon svgIcon="backspace"></mat-icon>
     </button>
   </div>
@@ -32,6 +35,8 @@
   @for (item of activeIconSet | keyvalue; track item.key) {
     <button
       mat-fab
+      type="button"
+      [attr.aria-label]="keyLabel(item.key)"
       [disabled]="disabled"
       (click)="onSelect(item.key)"
       [attr.data-cy]="'code-btn-' + item.key">
@@ -40,7 +45,7 @@
       } @else if (visualMode == 'keypad-symbols') {
         <mat-icon [svgIcon]="item.value"></mat-icon>
       } @else {
-        <img [src]="item.value" [alt]="item.key" />
+        <img [src]="item.value" alt="" />
       }
     </button>
   }

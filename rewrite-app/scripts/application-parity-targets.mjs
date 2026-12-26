@@ -33,6 +33,7 @@ export const applicationTargets = [
     ui("original-session", "original_session_browser=passwordless-real-name-step-without-work-native-passwordless-no-code:passed"),
     unit("uncoded and PHP-falsy zero logins directly return persons; empty passwords are checked exactly")],
   ["P004", "Two-step login with extra code",
+    ...starterAccess("numeric-symbol-and-picture-keypads"),
     ui("original-session", "original_session_browser=native-raw-code-is-not-trimmed-by-challenge-processing:passed"),
     native("native_participant_ui=valid-code-auto-starts-one-source-test-with-unsafe-integer-native-route:passed"),
     unit("case-insensitive code authorization retains the first requested spelling and reentry identity")],

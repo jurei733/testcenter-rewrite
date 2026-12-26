@@ -162,7 +162,7 @@ header mat-toolbar.compact-heading {
 }
 
 @media (width < 390px) {
-  :host:has(.login-page) header mat-toolbar {
+  :host:has(.login-page, app-native-code-login) header mat-toolbar {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
     align-items: center;
@@ -170,19 +170,19 @@ header mat-toolbar.compact-heading {
     padding-inline: 12px;
   }
 
-  :host:has(.login-page) header .center {
+  :host:has(.login-page, app-native-code-login) header .center {
     position: static;
     transform: none;
   }
 
-  :host:has(.login-page) header .logo {
+  :host:has(.login-page, app-native-code-login) header .logo {
     min-width: 0;
     width: 100%;
     justify-content: flex-end;
   }
 
-  :host:has(.login-page) header .logo a,
-  :host:has(.login-page) header .logo img {
+  :host:has(.login-page, app-native-code-login) header .logo a,
+  :host:has(.login-page, app-native-code-login) header .logo img {
     display: block;
     max-width: 100%;
     object-fit: contain;

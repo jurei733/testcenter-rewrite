@@ -6,6 +6,13 @@ uses P001 through P111 in that document's order. These IDs are independent
 of the historical functional and visual ledgers. A renamed, reordered,
 added or removed requirement requires reviewing the plan.
 
+P004 uses number and symbol grids with five positions and the alternative
+picture grid with three. It checks all three at 1280, 900, 768, 667, 390
+and 320 pixels in both profiles. The browser checks the positions, touch
+targets, keypad images and header, enters one symbol by keyboard, removes
+it, then submits a complete code. The two assigned booklets must appear
+after a single person request. Run `npm run smoke:ui:starter-access:built`.
+
 Each row requires specific observations from the Rewrite. For example, P016
 checks transient evaluation of incomplete work and the real simulation timer.
 The browser enters a scored branch, unlocks it, observes expiry, checks that

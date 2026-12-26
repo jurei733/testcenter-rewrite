@@ -41,6 +41,14 @@ export class FabFormComponent implements OnInit {
   };
 
   activeIconSet: { [key: number]: string } = this.buttonIcons;
+  private readonly symbols = ['Stern', 'Herz', 'Quadrat', 'Mond', 'Smiley', 'Wolke', 'Blume', 'Sonne', 'Dreieck'];
+  private readonly pictures = ['Apfel', 'Haus', 'Tasse', 'Sonne', 'Buch', 'Auge'];
+
+  keyLabel(key: string | number): string {
+    if (this.visualMode === 'keypad-numbers') return String(key);
+    const labels = this.visualMode === 'keypad-symbols-alt' ? this.pictures : this.symbols;
+    return labels[Number(key) - 1] ?? String(key);
+  }
 
   selectedValues: WritableSignal<(number | null)[]> = signal<(number | null)[]>([]);
   activeValueIndex: Signal<number> = computed(() => this.selectedValues().indexOf(null));
@@ -52,6 +60,7 @@ export class FabFormComponent implements OnInit {
   }
 
   onSelect(selectedValue: string): void {
+    if (this.disabled || this.activeValueIndex() < 0) return;
     if (this.selectedValues().every(val => val === null)) {
       this.clearInput.emit();
     }
@@ -67,6 +76,7 @@ export class FabFormComponent implements OnInit {
   }
 
   removeLastInput(): void {
+    if (this.disabled) return;
     this.selectedValues.update(selectedValues => {
       const copy = [...selectedValues];
       const lastIndex = copy.indexOf(null);

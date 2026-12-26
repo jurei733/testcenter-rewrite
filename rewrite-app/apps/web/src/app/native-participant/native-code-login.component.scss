@@ -191,3 +191,9 @@
 @media (width < 600px) and (height >= 500px) {
   @include compact-code-layout(':host(:not(.text-field))');
 }
+
+@media (width < 600px) {
+  :host(:not(.text-field)) .illustration {
+    display: none;
+  }
+}

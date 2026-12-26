@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {waitForMaterialDialog} from './material-dialog-ready.mjs';
+import {exerciseKeypads, seedKeypads} from './native-code-keypads.mjs';
 import {nativeBrowserReply, nativeFixtureXml as xml, withOwnedNativeParticipantBrowser}
   from './native-participant-browser-fixture.mjs';
 
@@ -50,6 +51,7 @@ async function seed({services, password}) {
       '<Metadata><Id>ENTRY.' + id + '</Id><Label>Heft ' + id + '</Label></Metadata>' +
       '<Units><Unit id="ENTRY.UNIT" label="Testaufgabe"/></Units>'));
   }
+  await seedKeypads(upload, password);
   const texts = '<CustomTexts>' + Object.entries(authored).map(([key, text]) =>
     '<CustomText key="' + key + '">' + text + '</CustomText>').join('') + '</CustomTexts>';
   for (const [name, window] of fixtures) {
@@ -147,5 +149,8 @@ async function run({browser, base, output, password}, version) {
 
 for (const originalUiVersion of ['19.0', '19.2']) {
   await withOwnedNativeParticipantBrowser({scenario: 'starter-access-' + originalUiVersion, seed, originalUiVersion,
-    run: fixture => run(fixture, originalUiVersion)});
+    async run(fixture) {
+      await run(fixture, originalUiVersion);
+      await exerciseKeypads(fixture, originalUiVersion);
+    }});
 }
