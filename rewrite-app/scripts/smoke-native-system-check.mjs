@@ -220,12 +220,31 @@ if (!isSupervisedSmokeChild(import.meta.url)) {
     assert.equal(await page.locator('#agree input').isChecked(), false);
     await next('r');
     const reportButton = page.locator('#saveSystemCheckReportButton');
+    const warnings = page.locator('#systemCheckQuestionnaireWarnings');
+    const missingPrompts = () => warnings.locator('li').allTextContents();
+    assert.deepEqual(await missingPrompts(), ['Owned required answer', 'Owned required agreement']);
     assert.ok(await reportButton.isDisabled());
     assert.equal(await reportButton.evaluate(button => getComputedStyle(button).opacity), '1',
       'Use the Material disabled colors without an additional opacity reduction');
     await page.locator('#syscheck-previous-step').click(); await page.waitForURL(/\/q$/);
+    await page.locator('#answer').fill('Owned native answer');
+    await next('r');
+    assert.deepEqual(await missingPrompts(), ['Owned required agreement']);
+    assert.ok(await reportButton.isDisabled());
+    await page.locator('#syscheck-previous-step').click(); await page.waitForURL(/\/q$/);
+    assert.equal(await page.locator('#answer').inputValue(), 'Owned native answer');
+    await page.locator('#agree input').check();
+    await page.locator('#answer').clear();
+    await next('r');
+    assert.deepEqual(await missingPrompts(), ['Owned required answer']);
+    assert.ok(await reportButton.isDisabled());
+    await page.locator('#syscheck-previous-step').click(); await page.waitForURL(/\/q$/);
+    assert.ok(await page.locator('#agree input').isChecked());
     await fillQuestions();
     await next('r'); await page.screenshot({path: join(out, 'report.png')});
+    assert.equal(await warnings.count(), 0);
+    assert.ok(await reportButton.isEnabled());
+    mark('native-system-check-lists-only-unanswered-required-prompts-after-each-return');
     await page.locator('#saveSystemCheckReportButton').click(); await page.locator('#globalConfirmationTitle').waitFor();
     assert.equal(await page.locator('#systemCheckSaveReportBackdrop').count(), 0);
     for (const id of ['syscheck-previous-step', 'saveSystemCheckReportButton', 'cancelSystemCheckReportButton']) {

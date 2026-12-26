@@ -245,6 +245,25 @@ try{
   await page.locator('#globalConfirmationCancelButton').click();await page.locator('mat-dialog-container').waitFor({state:'detached'});
   assert.ok((await api('/api/v1/admin/users')).items.find(item=>item.adminUser.adminUserId===created.adminUser.adminUserId)
     .roleAssignments.some(role=>role.role==='platform_admin'),'Cancelling the revoke dialog must preserve the acknowledged role.');
+  // Follow the cancelled action with an actual revoke. Read the stored role
+  // before selecting the user again, so stale dialog text cannot satisfy it.
+  for (const [title, expectedAdmin] of [['Superadmin-Status entziehen', false], ['Superadmin-Status setzen', true]]) {
+    await page.locator('[data-cy="change-superadmin"]').click();
+    await page.locator('#globalConfirmationPasswordInput').waitFor();
+    assert.equal((await page.locator('#globalConfirmationTitle').textContent()).trim(), title);
+    await page.locator('#globalConfirmationPasswordInput').fill('demo-admin-password');
+    await page.locator('#globalConfirmationConfirmButton').click();
+    await page.locator('mat-dialog-container').waitFor({state:'detached'});
+    await page.locator('[data-cy="add-user"]:focus').waitFor();
+    const stored = (await api('/api/v1/admin/users')).items.find(item =>
+      item.adminUser.adminUserId === created.adminUser.adminUserId);
+    assert.ok(stored);
+    assert.equal(stored.roleAssignments.some(role => role.role === 'platform_admin'), expectedAdmin);
+    assert.ok(!stored.roleAssignments.some(role => role.workspaceId === alpha.workspaceId));
+    assert.ok(await page.locator('[data-cy="change-superadmin"]').isDisabled());
+    await page.locator(`[data-admin-id="${createdNativeId}"]`).click();
+  }
+  console.log('original_administration=cancel-revoke-confirm-revoke-and-restore-platform-role:passed');
   await page.locator('[data-cy="delete-user"]').click();await page.locator("#globalConfirmationPasswordInput").fill("demo-admin-password");
   await page.locator("#globalConfirmationConfirmButton").click();await page.locator("mat-dialog-container").waitFor({state:"detached"});
   assert.equal((await api("/api/v1/admin/users")).items.some(item=>item.adminUser.adminUserId===created.adminUser.adminUserId),false);
