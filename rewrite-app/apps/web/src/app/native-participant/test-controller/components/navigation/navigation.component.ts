@@ -5,10 +5,12 @@ import { MatIconButton } from '@angular/material/button';
 import { MatTooltip } from '@angular/material/tooltip';
 import {NativeMonitorIconComponent as MatIcon} from '../../../../native-monitor/native-monitor-icon.component';
 import { type NavControlContext } from '../../interfaces/test-controller.interfaces';
+import { ScrollableLabelDirective } from '../../../scrollable-label.directive';
 
 @Component({
   selector: 'tc-navigation-control',
   imports: [
+    ScrollableLabelDirective,
     MatIconButton,
     MatTooltip,
     MatIcon

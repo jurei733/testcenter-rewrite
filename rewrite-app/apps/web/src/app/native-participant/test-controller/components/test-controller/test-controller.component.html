@@ -47,7 +47,7 @@
 @if (!isLoading) {
   <div class="toolbar-header flex-row" data-cy="unit-screenheader">
     @if (tcs.booklet?.config?.toolbar_unit_label !== 'HIDDEN') {
-      <p data-cy="unit-title">{{toolbarUnitLabel}}</p>
+      <p data-cy="unit-title" tcScrollableLabel>{{toolbarUnitLabel}}</p>
     }
 
     <div class="toolbar-right" data-cy="toolbar-right">

@@ -26,6 +26,16 @@
   .flex-row-center { display: flex; flex-direction: row; justify-content: center; }
   .flex-row-wrap { display: flex; flex-direction: row; flex-wrap: wrap; }
   .flex-column { display: flex; flex-direction: column; }
+  // An authored title can appear in three places at the same time. Keep
+  // the Player and its controls in view while retaining all of the text.
+  [tcScrollableLabel] {
+    min-width: 0;
+    overflow: auto;
+    overflow-wrap: anywhere;
+    max-block-size: 3lh;
+    scrollbar-width: thin;
+    @media (max-height: 420px) { max-block-size: 1lh; }
+  }
   .mdc-button.mat-tonal-button { border: 1px solid var(--mat-sys-outline-variant); }
   .mat-toolbar {
     @include mat.icon-button-overrides((icon-color: var(--mat-sys-on-primary), disabled-icon-color: color-mix(in srgb, var(--mat-sys-on-primary) 38%, transparent)));

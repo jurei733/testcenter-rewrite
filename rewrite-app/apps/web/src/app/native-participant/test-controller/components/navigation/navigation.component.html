@@ -10,7 +10,7 @@
 }
 
 <div class="label-container" [class.readonly]="navContext.readonly" [class.list]="navContext.labelMode === 'LIST'">
-  <div class="label" [attr.data-cy]="dataCy + '-label'">
+  <div class="label" tcScrollableLabel [attr.data-cy]="dataCy + '-label'">
     {{ navContext.label }}
 
     @if (navContext.labelMode === 'INDEX') {

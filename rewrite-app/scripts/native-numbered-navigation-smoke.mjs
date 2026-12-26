@@ -8,8 +8,9 @@ const book = 'PAGES.EXERCISE';
 const unit = 'NUMBERED.PAGES';
 const actor = 'numbered-pages';
 const label = 'AufgabenübersichtmitmehrerenTeilaufgabenohneTrennstellen';
+const repeatedTitle = label + 'Proportionalitätsberechnung'.repeat(3);
 
-async function seed({services,password},player) {
+async function seed({services,password},player,repeat = false) {
   await services.platform.createTenant({tenantKey:scope.tenantKey,displayName:'Übung'});
   await services.platform.createWorkspace({...scope,displayName:'Seitenliste'});
   const put = (fileName,sourceDocument,mediaType='application/xml') =>
@@ -21,11 +22,15 @@ async function seed({services,password},player) {
     '<Metadata><Id>' + unit + '</Id><Label>Übung</Label></Metadata>' +
     '<Definition player="verona-player-simple@6.0" type="verona-player-simple-6.0"><![CDATA[' +
     pages + ']]></Definition>'));
+  const captions = repeat ?
+    '<Config key="header_content">UNIT_LABEL</Config><Config key="toolbar_unit_label">LABEL</Config>' +
+    '<Config key="toolbar_show_unit_list">TRUE</Config>' :
+    '<Config key="toolbar_unit_label">LABEL_SHORT</Config>';
   const published = await put('Exercise.xml',xml('Booklet','testcenter-booklet-xml/18.0',
     '<Metadata><Id>' + book + '</Id><Label>Seitenliste</Label></Metadata>' +
     '<BookletConfig><Config key="navbar_page_label">LIST</Config><Config key="paging_mode">separate</Config>' +
-    '<Config key="navbar_unit_label">LABEL</Config><Config key="toolbar_unit_label">LABEL_SHORT</Config></BookletConfig>' +
-    '<Units><Unit id="' + unit + '" label="' + label + '" labelshort="Start"/>' +
+    '<Config key="navbar_unit_label">LABEL</Config>' + captions + '</BookletConfig>' +
+    '<Units><Unit id="' + unit + '" label="' + (repeat ? repeatedTitle : label) + '" labelshort="Start"/>' +
     '<Unit id="' + unit + '" label="Ende" alias="NEXT"/></Units>'));
   assert.equal(published.workspaceAvailability.status,'available');
   await put('People.xml',xml('Testtakers','testcenter-testtaker-xml/18.0',
@@ -100,6 +105,56 @@ async function run({browser,base,password,output}) {
   }
 }
 
-export function checkNumberedNavigation(player) {
-  return withOwnedNativeParticipantBrowser({scenario:'numbered-pages',seed:fixture => seed(fixture,player),run});
+async function checkTitles({browser,base,password,output}) {
+  const page = await browser.newPage({viewport:{width:320,height:568}});
+  const by = id => page.locator('[data-cy="' + id + '"]');
+  const labels = [page.locator('header h1'), by('unit-navigation-label'), by('unit-title')];
+  const errors = [];
+  page.on('pageerror',error => errors.push(error.message));
+  try {
+    await launchOwnedNativeParticipant(page,base,actor,password,book);
+    await by('page-navigation-list-15').waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    for (const [width,height] of [[320,568],[1280,900],[601,760],[568,320],[640,320]]) {
+      await page.setViewportSize({width,height});
+      await expectLayout(page,1);
+      const menu = await by('unit-menu').boundingBox();
+      assert.ok(menu && menu.x >= 0 && menu.x + menu.width <= width + 0.5 && menu.y + menu.height <= height);
+      for (const caption of labels) {
+        assert.equal((await caption.textContent()).trim(),repeatedTitle);
+        const info = await caption.evaluate(e => ({
+          readable:e.scrollWidth <= e.clientWidth + 1 && e.clientWidth > 0,
+          scrolls:e.scrollHeight > e.clientHeight + 1,tab:e.getAttribute('tabindex'),title:e.title
+        }));
+        assert.ok(info.readable);
+        assert.equal(info.tab,info.scrolls ? '0' : null);
+        assert.equal(info.title,info.scrolls ? repeatedTitle : '');
+        if (width === 640) {
+          assert.ok(info.scrolls);
+          await caption.focus();
+          await page.keyboard.press('End');
+          await page.waitForFunction(e => e.scrollTop > 0 && e.scrollTop + e.clientHeight >= e.scrollHeight - 1,
+            await caption.elementHandle(), {timeout:3000});
+        }
+      }
+    }
+    await page.screenshot({path:join(output,'long-titles-640.png')});
+    await by('unit-navigation-forward').click();
+    await by('unit-title').filter({hasText:'Ende'}).waitFor();
+    await expectLayout(page,1);
+    for (const caption of labels) {
+      assert.equal((await caption.textContent()).trim(),'Ende');
+      assert.equal(await caption.getAttribute('tabindex'),null);
+      assert.equal(await caption.getAttribute('title'),null);
+    }
+    assert.deepEqual(errors,[]);
+    console.log('native_booklet_options=repeated-unit-title-scrolls-by-keyboard-with-menu-and-player-in-view:passed');
+  } finally {
+    await page.close();
+  }
+}
+
+export async function checkNumberedNavigation(player) {
+  await withOwnedNativeParticipantBrowser({scenario:'numbered-pages',seed:fixture => seed(fixture,player),run});
+  await withOwnedNativeParticipantBrowser({scenario:'long-titles',seed:fixture => seed(fixture,player,true),run:checkTitles});
 }

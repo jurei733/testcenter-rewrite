@@ -9,6 +9,8 @@ const directAssets = native('native_assets=same-document-direct-login-switch-upd
 const player = marker => ui('native-player-releases', marker);
 const numberedPages = ui('booklet-config',
   'native_booklet_options=long-unit-title-and-sixteen-page-list-keep-arrows-and-active-page-visible:passed');
+const repeatedTitle = ui('booklet-config',
+  'native_booklet_options=repeated-unit-title-scrolls-by-keyboard-with-menu-and-player-in-view:passed');
 const playerEnd = name => ['19.0', '19.2'].map(version =>
   ui('original-player-exit', 'native_player_end=' + version + ':' + name + ':passed'));
 const earlySample = ['19.0', '19.2'].map(version => ui('native-original-sample',
@@ -322,16 +324,19 @@ export const applicationTargets = [
     ui("booklet-config", "Original booklet 32 passed"),
     ui("booklet-config", "Original booklet 33 passed")],
   ["P036", "Unit menu visibility",
+    repeatedTitle,
     ...starterAccess('group-monitor-preview-and-navigation'),
     unit('only the 19.2 group monitor preview forces the Unit menu in addition to review and trial'),
     ui("booklet-config", "Original booklet 42 passed"),
     ui("booklet-config", "Original booklet 43 passed")],
   ["P037", "Unit title visibility",
+    repeatedTitle,
     ui("booklet-config", "Original booklet 40 passed"),
     ui("booklet-config", "Original booklet 41 passed"),
     ui("booklet-config", "Original booklet 52 passed"),
     ui("booklet-config", "Original booklet 53 passed")],
   ["P038", "Screen header modes",
+    repeatedTitle,
     ui("booklet-config", "Original booklet 11 passed"),
     ui("booklet-config", "Original booklet 13 passed"),
     ui("booklet-config", "Original booklet 15 passed"),

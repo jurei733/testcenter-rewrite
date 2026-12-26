@@ -1,3 +1,4 @@
+import {ScrollableLabelDirective} from './scrollable-label.directive';
 import {NativeThemeContext} from '../native-theme-context.service';
 import {NativeAssetContext} from '../native-asset-context.service';
 import {NgTemplateOutlet} from '@angular/common';
@@ -23,10 +24,10 @@ import {originalRunUnitDestination} from './original-participant-bookmark';
 import type {NativeRunContext} from './native-run-context';
 import {HeaderService} from './shared/services/header.service';
 import {NativeBackgroundService} from './native-background.service';
-@Component({selector:'app-native-run-host',standalone:true,imports:[NgTemplateOutlet,RouterLink,MatTooltip,MatToolbar,MatButton,OriginalOverlayStylesComponent],
+@Component({selector:'app-native-run-host',standalone:true,imports:[ScrollableLabelDirective,NgTemplateOutlet,RouterLink,MatTooltip,MatToolbar,MatButton,OriginalOverlayStylesComponent],
  providers:[NativeLoginFailureService],
  template:`<app-original-overlay-styles />
- @if(!header?.isHeaderHidden){<header><mat-toolbar data-cy="header"><div class="side"></div><div class="center">@if(header?.title){<h1>{{header?.title}}</h1>}</div><div class="side logo"><ng-container [ngTemplateOutlet]="logo" /></div></mat-toolbar></header>}
+ @if(!header?.isHeaderHidden){<header><mat-toolbar data-cy="header"><div class="side"></div><div class="center">@if(header?.title){<h1 tcScrollableLabel>{{header?.title}}</h1>}</div><div class="side logo"><ng-container [ngTemplateOutlet]="logo" /></div></mat-toolbar></header>}
  @else{<div class="logo standalone-logo"><ng-container [ngTemplateOutlet]="logo" /></div>}
  <ng-template #logo><a [routerLink]="['/native-start']" (click)="preserveRunOnModifiedLogoClick($event)" (keydown.enter)="returnToStarterWithFocus($event)" aria-label="Gehe zur Startseite"><img [src]="settings.assetUrl('logo',settings.settings().mainLogo)" data-cy="logo" alt="Logo der Anwendung" matTooltip="Zur Startseite" /></a></ng-template>
  @if(problem()){<p role="alert">{{problem()}}</p>}

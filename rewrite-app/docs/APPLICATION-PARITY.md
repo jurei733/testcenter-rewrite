@@ -13,6 +13,12 @@ The profile-specific flag comes from the two releases' respective
 `definitions/testtaker/test-mode.json` files. The ordinary participant's
 menu still follows the booklet configuration.
 
+P036 through P038 also repeat a long Unit label in the header, navigation
+and toolbar with the Unit menu enabled. The browser checks that the menu
+and the Player remain visible and that each overflowing caption can be
+read to the end by keyboard. Switching to a short title removes the
+extra tab stops and any text from the previous Unit.
+
 P022 covers navigation before an outlet has mounted its Unit component.
 The guard must consult the leave check with the actual destination even
 when there is no Player to hold. The same row checks that an existing

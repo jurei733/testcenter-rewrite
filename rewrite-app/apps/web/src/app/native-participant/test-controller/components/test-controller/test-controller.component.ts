@@ -1,3 +1,4 @@
+import {ScrollableLabelDirective} from '../../../scrollable-label.directive';
 import {ToastContainerComponent} from '../../../shared/components/toast/toast-container.component';
 import {AsyncPipe,NgIf} from '@angular/common';
 import {RouterOutlet} from '@angular/router';
@@ -51,7 +52,7 @@ import { ToolbarWidgetService } from '../../services/toolbar-widget.service';
   templateUrl: './test-controller.component.html',
   styleUrls: ['./test-controller.component.css'],
   standalone: true,
-  imports:[CalculatorPeekComponent,ToastContainerComponent,AsyncPipe,NgIf,RouterOutlet,NativeRunOutletDirective,MatButton,MatIconButton,MatMenu,MatMenuTrigger,MatTooltip,MatSidenav,MatSidenavContainer,MatSidenavContent,NativeMonitorIconComponent,UnitMenuComponent,NavigationComponent,DebugPaneComponent,LoadingProgressComponent,ReviewPanelComponent],
+  imports:[ScrollableLabelDirective,CalculatorPeekComponent,ToastContainerComponent,AsyncPipe,NgIf,RouterOutlet,NativeRunOutletDirective,MatButton,MatIconButton,MatMenu,MatMenuTrigger,MatTooltip,MatSidenav,MatSidenavContainer,MatSidenavContent,NativeMonitorIconComponent,UnitMenuComponent,NavigationComponent,DebugPaneComponent,LoadingProgressComponent,ReviewPanelComponent],
   providers: [WidgetRuntimeService, ToolbarWidgetService]
 })
 export class TestControllerComponent implements OnInit, OnDestroy {

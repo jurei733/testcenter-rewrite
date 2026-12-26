@@ -77,11 +77,6 @@
     flex-wrap: wrap;
   }
 
-  .toolbar-header > p {
-    min-width: 0;
-    overflow-wrap: anywhere;
-  }
-
   .toolbar-header .toolbar-right {
     min-width: 0;
     flex-wrap: wrap;
@@ -99,6 +94,12 @@
   .toolbar-header .toolbar-right .toolbar-timer {
     flex: 1 0 7rem;
     margin-right: 0;
+  }
+}
+
+@media (max-height: 420px) {
+  .toolbar-header > p {
+    flex: 1 1 0;
   }
 }
 
