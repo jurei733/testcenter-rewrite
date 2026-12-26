@@ -57,6 +57,9 @@ import { OriginalSystemCheckSpeedChartComponent } from "./original-system-check-
     .mat-mdc-card-title { margin-bottom:10px; }
     .flex-row { display:flex; flex-direction:row; }
     .speed-chart { width:50%; min-width:0; margin:10px; }
+    /* A shorter result can put the edge of the button under the pointer.
+       Keep the hit area still when the next measurement becomes available. */
+    mat-card-actions button.mat-mdc-raised-button:hover { transform:none; }
   `],
   styleUrl: "./original-login-theme.scss"
 })

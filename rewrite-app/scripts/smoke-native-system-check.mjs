@@ -153,7 +153,8 @@ if (!isSupervisedSmokeChild(import.meta.url)) {
     await login('r98-syscheck');
     await page.locator('[data-cy="syscheck-R101.FLOW"]').waitFor();
     await page.waitForFunction(() => document.title === 'IQB-Testcenter | Anmelden');
-    assert.equal(await page.locator('[data-cy^="syscheck-"]').count(), 3 + sourceNetwork.networkCases.length);
+    // Three flow fixtures, one restart scenario and the seven recorded IQB network cases.
+    assert.equal(await page.locator('[data-cy^="syscheck-"]').count(), 4 + sourceNetwork.networkCases.length);
     assert.equal(await page.getByText('Für diese Anmeldung wurde kein Test gefunden.', {exact: true}).count(), 0);
     mark('native-system-check-source-starter-selection');
     const assertChoiceOrder = async () => {
