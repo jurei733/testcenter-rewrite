@@ -11,6 +11,7 @@ import {
 import { playerVersionErrorPlayer } from "./player-version-error-fixture.mjs";
 import { assertOriginalVisualBrowser, loadOriginalVisualReference } from "./qualified-original-visuals.mjs";
 import { raceWithSmokeDeadline } from "./smoke-deadline.mjs";
+import { readPlayerErrorState } from "./sqlite-observation.mjs";
 
 const reference = await loadOriginalVisualReference("original-player-version-error");
 assert.equal(reference.referenceRevision, "ee2ab9ab64bd91209ef8534bbe6005838024e46d");
@@ -96,16 +97,6 @@ function persisted(db, id) {
   const unit = JSON.parse(row.unit);
   return { ...row, controller: JSON.parse(row.controller || "{}"), timers: JSON.parse(row.timers || "{}"),
     unit: { parts: unit.parts, presentation: unit.state.PRESENTATION_PROGRESS, response: unit.state.RESPONSE_PROGRESS } };
-}
-
-async function waitErrorCount(db, id, count) {
-  let state;
-  for (let attempt = 0; attempt < 120; attempt++) {
-    state = persisted(db, id);
-    if (state.errorCount === count) return state;
-    await delay(100);
-  }
-  assert.equal(state.errorCount, count, `Expected ${count} durable controller errors for test ${id}.`);
 }
 
 async function measure(page, dialog, output, key, phase) {
@@ -211,7 +202,7 @@ async function proveEagerDialog(context, page) {
 await withOwnedNativeParticipantBrowser({scenario, seed, async run({browser, base, password, output, read, sqliteFile}) {
   assertOriginalVisualBrowser(browser, reference);
   const db = new DatabaseSync(sqliteFile, {readOnly:true});
-  db.exec("PRAGMA busy_timeout=1000");
+  db.exec("PRAGMA busy_timeout=0");
   const states = {}, errors = [];
   try {
     for (const [key, expected] of cases) {
@@ -220,7 +211,8 @@ await withOwnedNativeParticipantBrowser({scenario, seed, async run({browser, bas
       const page = await context.newPage();
       page.on("pageerror",error => errors.push({key,error:String(error)}));
       const id = seedAnswers.get(key);
-      const before = persisted(db, id);
+      const readState = count => readPlayerErrorState(() => persisted(db, id), count);
+      const before = await readState();
       assert.equal(before.errorCount, 0);
       assert.deepEqual(before.unit, {presentation:"some", response:"none",
         parts:[{id:"answer", content:exactAnswer(key), ts:13, responseType:""}]});
@@ -259,7 +251,7 @@ await withOwnedNativeParticipantBrowser({scenario, seed, async run({browser, bas
         await dialog.getByRole("button", {name:"Fehlerbericht anzeigen", exact:true}).waitFor();
         await dialog.getByRole("heading", {name:`Fehlerbericht: ${expected.collapsedDialog.title}`, exact:true}).waitFor();
         assert.equal(await dialog.locator("mat-expansion-panel h3 + p").textContent(), expected.errorDescription);
-        const first = logFailure ? persisted(db,id) : await waitErrorCount(db,id,1);
+        const first = await readState(logFailure ? undefined : 1);
         assert.equal(first.errorCount, logFailure ? 0 : 1);
         if (!logFailure) assert.equal(first.controller.CONTROLLER, "ERROR");
         assert.equal(first.timers.timed.status, "running");
@@ -284,7 +276,7 @@ await withOwnedNativeParticipantBrowser({scenario, seed, async run({browser, bas
         assert.equal(await iframe.count(), 1);
         assert.equal(await frame.locator("#demoPlayerAnswer").isDisabled(), true);
         compare(await measure(page,dialog,output,key,"reloaded"), expected,key);
-        const after = await waitErrorCount(db, id, 2);
+        const after = await readState(2);
         assert.equal(after.runId, first.runId);
         assert.equal(after.controller.CONTROLLER, "ERROR");
         assert.equal(after.locked, first.locked);
