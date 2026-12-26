@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readFile, writeFile} from 'node:fs/promises';
-import {join} from 'node:path';
+import {basename, join} from 'node:path';
 import {brotliDecompressSync} from 'node:zlib';
 import {readNativeSmokeResponse} from './native-monitor-smoke-io.mjs';
 import {launchOwnedNativeParticipant, nativeBrowserReply, nativeFixtureXml as xml,
@@ -11,15 +11,17 @@ const release = new Map([
   ['--api-2', {api: '2.1.0', major: '2', part: 'all', responseType: '', resourceName: 'verona-simple-player-1.0'}],
   ['--api-3', {api: '3.0.0', major: '3', part: 'all', responseType: 'iqb-simple-player@1.0.0'}],
   ['--api-4', {api: '4.0', major: '4', part: 'answers', responseType: 'iqb-simple-player@2.0.0'}],
-  ['--api-5', {api: '5.2', major: '5', part: 'answers', responseType: 'iqb-standard@1.0'}]
+  ['--api-5', {api: '5.2', major: '5', part: 'answers', responseType: 'iqb-standard@1.0'}],
+  ['--api-6', {api: '6.0', major: '6', part: 'answers', responseType: 'iqb-standard@1.3'}]
 ]).get(process.argv[2]);
-assert.ok(release && process.argv.length === 3, 'Expected one of --api-2, --api-3, --api-4 or --api-5.');
+assert.ok(release && process.argv.length === 3, 'Expected one of --api-2 through --api-6.');
 const {api, major, part, responseType} = release;
 const legacyUnitNavigation = major === '2';
 const legacyParts = part === 'all';
 const fixturePath = file => new URL('../test-fixtures/original-testcenter/' + file, import.meta.url);
 const corpus = JSON.parse(await readFile(fixturePath('corpus.json'), 'utf8'));
-const fixture = corpus.veronaSimplePlayerPackages.find(asset => asset.playerApiVersion === api);
+const fixture = [...corpus.veronaSimplePlayerPackages, corpus.currentOriginalAdaptivePackage.player]
+  .find(asset => asset.playerApiVersion === api);
 assert.ok(fixture, 'Expected the pinned official Simple Player.');
 const sha256 = value => createHash('sha256').update(value).digest('hex');
 const player = brotliDecompressSync(Buffer.from(await readFile(fixturePath(fixture.fixture), 'utf8'), 'base64'));
@@ -27,7 +29,7 @@ assert.equal(sha256(player), fixture.sha256);
 // The API 2 .html module ID includes the release digits and cannot be reached
 // through Source FileID normalization. Use its exact bytes as the scoped
 // ordinary Resource named by the authored Unit's normalized player reference.
-const playerFile = release.resourceName ?? fixture.sourcePath;
+const playerFile = release.resourceName ?? basename(fixture.sourcePath);
 const definitionType = fixture.playerKey.replace('@', '-');
 const scope = {tenantKey: 'owned-simple-player', workspaceKey: 'owned'};
 const booklet = 'BOOKLET.OFFICIAL.VERONA-' + major;
@@ -49,7 +51,7 @@ const firstDefinition = shortenedDefinition + '<fieldset><legend>' + pageTwoLege
   '<p>Authored page that can be removed by a later upload.</p></fieldset>';
 const unitXml = (name, title, definition) => xml('Unit', 'unit-xml/17.6',
   '<Metadata><Id>' + name + '</Id><Label>' + title + '</Label></Metadata>' +
-  '<Definition player="' + fixture.playerKey + '" type="' + fixture.unitDefinitionType + '"><![CDATA[' +
+  '<Definition player="' + fixture.playerKey + '" type="' + (fixture.unitDefinitionType ?? definitionType) + '"><![CDATA[' +
   definition + ']]></Definition>');
 
 async function seed({services, password}) {
@@ -193,8 +195,8 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-simple-api-' + major,
             request.postDataJSON().newState.some(entry => entry.key === 'CURRENT_PAGE_NR' && entry.content === '2');
         });
         void paged.catch(() => {});
-        // Verona 5 delegates separate-mode page navigation to the host toolbar.
-        const forward = major === '5' ? page.locator('button[data-cy="page-navigation-forward"]:enabled') :
+        // Verona 5 and 6 delegate separate-mode page navigation to the host toolbar.
+        const forward = Number(major) >= 5 ? page.locator('button[data-cy="page-navigation-forward"]:enabled') :
           frame.locator('button#next-page:enabled');
         await forward.waitFor({state: 'visible'});
         await forward.press('Enter');
@@ -261,7 +263,27 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-simple-api-' + major,
       assert.deepEqual(errors, []);
       await page.screenshot({path: join(output, 'restored-simple.png')});
 
-      if (!legacyParts) await nextPage();
+      if (!legacyParts) {
+        await nextPage();
+        await frame.locator('#next-unit').click();
+        await awaitUnit(2, secondLegend);
+        await frame.locator('#prev-unit').click();
+        await awaitUnit(1, firstLegend);
+        for (const transition of ['returnedPageTwo', 'reloadedPageTwo']) {
+          if (transition === 'reloadedPageTwo') {
+            await page.reload();
+            await awaitUnit(1, firstLegend);
+          }
+          proof.starts[transition] = await currentStart();
+          assert.equal(proof.starts[transition].configPage, '2');
+          await frame.getByText(pageTwoLegend, {exact: true}).waitFor();
+          assert.equal(await answerInput.inputValue(), answer);
+          const current = await readUnit();
+          assert.equal(current.state.CURRENT_PAGE_NR, '2');
+          assert.deepEqual(current.dataParts, before.dataParts);
+          assert.equal(current.nativeClocks.partClocks[part], packet.timeStamp);
+        }
+      }
       const beforeReplacement = await readUnit();
       assert.equal(beforeReplacement.state.CURRENT_PAGE_NR, '2');
       assert.equal(beforeReplacement.state.PAGE_COUNT, '2');

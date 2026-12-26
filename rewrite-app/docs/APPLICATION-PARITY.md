@@ -37,6 +37,13 @@ without running them. `run` creates a fresh directory and runs the suites in
 order, starting with the static checks and application build. The native
 monitor suite also runs the participant, WebSocket and system check browsers.
 The workspace files suite includes the system check reports and results views.
+The [Player release suite](../scripts/smoke-native-player-releases.mjs) can
+also run separately with `npm run smoke:ui:native-player-releases`. It uses
+the pinned player bytes for Verona 2 through 6. The Simple fixtures verify
+return to the second page, reload and a subsequent Unit replacement that
+removes the saved page while keeping the answer. The API 2 fixture uses the
+legacy resource name documented in its driver. Lottie checks shared
+parameters. The ItemBuilder fixture checks persisted state and scores.
 The worker restart test requires the full Chromium browser.
 
 After an interruption, inspect the failed attempt's `output.log`. Use

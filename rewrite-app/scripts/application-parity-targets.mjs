@@ -5,6 +5,7 @@ const compatibility = name => ['test:compatibility:built', name];
 const sqlite = name => ['test:integration:sqlite:built', name];
 const ui = (suite, marker) => ['smoke:ui:' + suite + ':built', marker];
 const native = marker => ui('native-monitor', marker);
+const player = marker => ui('native-player-releases', marker);
 const systemCheck = name => ['smoke:ui:native-monitor:built', name, 'systemCheck'];
 
 export const applicationTargets = [
@@ -89,11 +90,18 @@ export const applicationTargets = [
 
   // 3. Test Delivery Runtime
   ["P020", "Verona player integration",
+    player("PASS all eleven publisher fixtures rendered and persisted in their original run"),
+    player("native_ib_stage=ib-simple-second-reload-delivers-persisted-replacement-scores"),
+    player("PASS native official EVA text, number, checkbox, exact save and owned reload"),
+    player("PASS official DAN 2.99.2 Verona 2.1.0 ready, typed text and choice save, and native reload"),
+    player("PASS official DAN 3.0 Verona 2.1.0 ready, typed text and choice save, and native reload"),
+    player("PASS official DAN 3.1 Verona 4 ready, typed text and choice save, and native reload"),
     compatibility("original Testcenter compatibility corpus imports the official Verona 2 through 5 players"),
     compatibility("original Testcenter compatibility corpus imports official independent player families"),
     native("native_participant_ui=actual-source-controller-and-opaque-player-are-interactive:passed"),
     native("native_participant_ui=opaque-native-player-loads-exact-private-binary-and-embedded-resource-without-parent-origin-access:passed")],
   ["P021", "Verona Player API version validation",
+    player("PASS altered EVA retains its unsupported ready version and receives the native version error"),
     unit("Verona notifications and supported API versions are validated"),
     unit("the native Unit host validates Verona major versions and build metadata from its own frame"),
     ui("original-player-version-error", "original_player_version_error=missing-run-hot-return-Primar-desktop-forbidden-false:passed")],
@@ -115,6 +123,8 @@ export const applicationTargets = [
     native("native_participant_ui=native-deep-link-reload-restores-shared-parameters-from-real-storage:passed"),
     ui("native-worker-restart", "native_participant_ui=native-real-GeoGebra-worker-termination-restarts-and-delivers-with-zero-actor-pages:passed")],
   ["P026", "Last-page restore on return",
+    ...["2.1.0", "3.0.0", "4.0", "5.2", "6.0"].map(api =>
+      player("PASS official native Simple Player Verona " + api + " save, Unit navigation, reload and replaced Unit")),
     unit("only the current verified Simple Player receives its authored page when restoration is enabled"),
     unit("only the exact Simple 1.0.1 release restores native stored answers and the authored page"),
     unit("only the exact native Simple releases fall back when a saved authored page is missing")],
