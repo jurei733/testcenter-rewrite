@@ -64,7 +64,8 @@ export class OriginalWorkspaceFilesController {
   constructor(private readonly transport:OriginalWorkspaceFilesTransport,
     private readonly current:()=>OriginalWorkspaceFilesScope,private readonly changed:()=>void,
     private readonly uploadSettled:()=>void=()=>{},
-    private readonly fileTypePreferences:(()=>FileTypePreferences)|null=()=>globalThis.localStorage) {}
+    private readonly fileTypePreferences:(()=>FileTypePreferences)|null=()=>globalThis.localStorage,
+    readonly originalVersion?:'19.0'|'19.2') {}
   get fileTypeFilterEnabled():boolean { return this.fileTypePreferences!==null; }
   private owns(owner:Owner):boolean {
     return !this.destroyed && this.owner===owner && owner.epoch===this.epoch &&
@@ -236,9 +237,11 @@ export class OriginalWorkspaceFilesController {
   private async load(owner:Owner,restoreTypeFilter=false):Promise<void> {
     this.deletionRetry=undefined;
     this.clearDependencyChoices();
+    const catalogRoute = productionApiRoutes.workspace.getWorkspaceFileCatalog +
+      (this.originalVersion ? '?view=original-workspace-files' : '');
     const [response,catalog]=await Promise.all([
       this.request<GetWorkspaceOverviewResponse>(owner,'GET',productionApiRoutes.workspace.getWorkspaceOverview),
-      this.request<GetWorkspaceFileCatalogResponse>(owner,'GET',productionApiRoutes.workspace.getWorkspaceFileCatalog)
+      this.request<GetWorkspaceFileCatalogResponse>(owner,'GET',catalogRoute)
     ]);
     if(!this.owns(owner))return;
     if(response.workspaceOverview.tenant.tenantKey!==owner.tenantKey || response.workspaceOverview.workspace.workspaceKey!==owner.workspaceKey ||

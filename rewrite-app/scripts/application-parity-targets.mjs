@@ -341,6 +341,9 @@ export const applicationTargets = [
     unit("deleting a replacement frees all active roster names without reactivating historical files"),
     unit("native roster uploads distinguish Group ID spelling and reject an exact duplicate before replacing a file")],
   ["P066", "Workspace statistics from imported files",
+    content('file-type-totals-and-participant-counts-follow-import-delete-and-reload'),
+    ...["19.0", "19.2"].map(version =>
+      ui("native-catalog-statistics", "native_catalog_statistics=" + version + ":module-types-and-player-bounds:passed")),
     sqlite("workspace files are classified by original Testcenter type"),
     ui("original-workspace-files", "native_workspace_results=workspace-group-summary-uses-started-tests-and-saved-units:passed")],
 

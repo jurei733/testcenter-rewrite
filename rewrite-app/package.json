@@ -100,6 +100,7 @@
     "smoke:ui:system-check-access:built": "node ./scripts/smoke-native-system-check-access.mjs",
     "smoke:ui:content": "npm run build && node ./scripts/smoke-native-content.mjs",
     "smoke:ui:content:built": "node ./scripts/smoke-native-content.mjs",
+    "smoke:ui:native-catalog-statistics:built": "node ./scripts/smoke-native-catalog-statistics.mjs",
     "smoke:ui:json-roster": "npm run build && node ./scripts/smoke-native-json-roster.mjs",
     "smoke:ui:json-roster:built": "node ./scripts/smoke-native-json-roster.mjs",
     "smoke:ui:operational-only-roster": "npm run build && UI_SMOKE_SKIP_OFFLINE_APP_SHELL=true UI_SMOKE_STOP_AFTER_STEP=operational-only-login-migration-candidates FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-operational-only-roster.sqlite node ./scripts/smoke-ui.mjs",

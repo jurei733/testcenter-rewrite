@@ -45,6 +45,22 @@ const executable=ts.transpileModule('class FileChecks {'+methods+'}',{compilerOp
 const FileChecks=new Function(executable+';return FileChecks;')();
 const oldPlayer={fileType:'Resource',metadata:{veronaVersion:'1.0'},validationDiagnostics:[],unresolvedReferences:[]};
 
+test('IQB 19.2 checks the player range only on players and keeps module-specific errors',()=>{
+ const create=(type,version,issue)=>({...oldPlayer,metadata:{veronaModuleType:type,veronaVersion:version},
+   validationDiagnostics:issue?[{severity:'error',message:issue}]:[]});
+ const files=[create('player','1.0'),create('player','2.1'),create('player','6.0'),create('player','7.0'),
+   create('editor','1.0'),create('widget','1.0'),create('widget','2.0','Widget API mismatch')];
+ for(const [originalVersion,invalid] of [['19.0',5],['19.2',3],[undefined,5]]) {
+   const view=new FileChecks();
+   view.controller={files,originalVersion,dependencySizesCalculated:false};
+   assert.equal(view.invalid(),invalid);
+   assert.deepEqual(view.rowErrors(files.at(-1)),['Widget API mismatch']);
+   assert.equal(view.rowErrors(files[3]).length,1);
+   assert.equal(view.rowErrors(files[4]).length,originalVersion==='19.2'?0:1);
+   assert.equal(view.rowErrors(files[5]).length,originalVersion==='19.2'?0:1);
+ }
+});
+
 for(const dependencySizesCalculated of [true,false])test('Original row compatibility follows the dependency phase while the aggregate stays invalid: '+dependencySizesCalculated,()=>{
  const view=new FileChecks();view.controller={files:[oldPlayer],dependencySizesCalculated};
  assert.equal(view.errors(oldPlayer).length,1);assert.equal(view.rowErrors(oldPlayer).length,dependencySizesCalculated?0:1);

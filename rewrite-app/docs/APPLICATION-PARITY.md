@@ -32,6 +32,14 @@ observes recovery and verifies the saved response. The separate `/api/v1`
 check covers both entry methods, concurrent SSE clients, export, and the
 real 60-second lease. Run both with `npm run smoke:ui:participant-presence:built`.
 
+P066 checks the file counters for each import type and the number of
+participants after upload, deletion and reload. The native file list
+requests `?view=original-workspace-files` on the protected catalogue to
+get the deployed profile's module types. IQB 19.0 checks the player API
+range on all reported module versions. IQB 19.2 applies that range only
+to players. An editor or widget can still have its own validation errors.
+The unqualified catalogue continues to use its original response shape.
+
 ## Mapping the original Cypress scenarios
 
 Use unmodified source directories for the IQB tags, including

@@ -116,6 +116,21 @@ try {
   assert.ok(route);
   const workspace = '/workspace/' + route[1];
   const catalog = async () => (await (await request('GET', scope + '/files', 200, writer)).json()).items.map(item => item.fileName).sort();
+  const statistics = async expected => {
+    const panels = page.locator('mat-expansion-panel');
+    const count = Object.values(expected).reduce((total, entry) => total + entry.count, 0);
+    const summary = 'Alle ' + (count === 1 ? '' : count + ' ') + 'Dateien im Arbeitsbereich sind Valide.';
+    await page.getByText(summary, {exact: true}).waitFor();
+    assert.equal(await panels.count(), Object.keys(expected).length);
+    for (const [type, {count, participants}] of Object.entries(expected)) {
+      const panel = panels.filter({has: cy(page, 'files-checkAll-' + type)});
+      const description = await panel.locator('mat-panel-description span').allTextContents();
+      assert.deepEqual(description.map(text => text.trim()), [
+        count + (count === 1 ? ' Datei' : ' Dateien'),
+        ...(participants === undefined ? [] : [', ' + participants + ' Teilnehmer'])
+      ]);
+    }
+  };
   assert.deepEqual(await catalog(), []);
   await page.getByText('Dieser Arbeitsbereich enthält noch keine Dateien!', { exact: true }).waitFor();
 
@@ -142,6 +157,7 @@ try {
     await readyCatalog.waitFor();
   };
   await upload(initial);
+  await statistics({Booklet: {count: 1}, Unit: {count: 1}, Resource: {count: 2}});
   mark('owned-workspace-multipart-upload-and-report');
 
   const paths = ['Booklet/owned-booklet.xml', 'Resource/owned-disposable.txt', 'Resource/owned-player.html', 'Unit/owned-unit.xml'];
@@ -188,10 +204,12 @@ try {
   await select('owned-booklet.xml');
   await deleteSelection([paths[0], paths[3]], [paths[0], paths[3]], []);
   assert.deepEqual(await catalog(), [paths[2]]);
+  await statistics({Resource: {count: 1}});
   mark('co-selected-dependant-and-dependency-are-both-deleted');
 
   const roster = file('owned-roster.xml', 'application/xml', xml('Testtakers', 'testcenter-testtaker-xml/18.0',
     '<Metadata/><Group id="OWNED.GROUP" label="Lerngruppe Ω"><Login name="owned-reader" mode="run-hot-return">' +
+    '<Booklet>OWNED.BOOK</Booklet></Login><Login name="owned-second" mode="run-hot-restart">' +
     '<Booklet>OWNED.BOOK</Booklet></Login></Group>'));
   const check = file('owned-check.xml', 'application/xml', xml('SysCheck', 'testcenter-syscheck-xml/18.0',
     '<Metadata><Id>OWNED.CHECK</Id><Label>Prüfung Ω</Label></Metadata><Config unit="OWNED.UNIT" skipnetwork="true">' +
@@ -199,6 +217,9 @@ try {
   await upload([initial[1], initial[2], roster, check]);
   const expectedFiles = [paths[0], paths[2], 'SysCheck/' + check.name, 'Testtakers/' + roster.name, paths[3]];
   assert.deepEqual(await catalog(), expectedFiles);
+  const allTypes = {Booklet: {count: 1}, Unit: {count: 1}, Resource: {count: 1},
+    SysCheck: {count: 1}, Testtakers: {count: 1, participants: 2}};
+  await statistics(allTypes);
   for (const item of [roster, check]) {
     const download = page.waitForEvent('download');
     void download.catch(() => {});
@@ -215,6 +236,8 @@ try {
   await upload([file('duplicate.xml', 'application/xml', booklet)], {status: 207, message: /Duplicate Booklet-Id/});
   await page.reload({waitUntil: 'domcontentloaded'});
   await readyCatalog.waitFor();
+  await statistics(allTypes);
+  mark('file-type-totals-and-participant-counts-follow-import-delete-and-reload');
   await cy(page, 'files-checkbox-OWNED.BOOK').waitFor();
   assert.deepEqual(await catalog(), expectedFiles);
   const original = page.waitForEvent('download');

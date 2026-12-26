@@ -7010,7 +7010,13 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
         if (!tenantKey || !workspaceKey) {
           sendError(response, 400, 'invalid_workspace_scope', 'tenantKey and workspaceKey are required.'); return;
         }
-        const catalog = await services.workspaceAdminRead.getWorkspaceFileCatalog({tenantKey, workspaceKey});
+        // Keep the unqualified catalogue stable for API clients. The native
+        // Files screen needs the same versioned module types as /workspace/N/files.
+        const nativeFiles = runtime.config.originalUiVersion &&
+          url.searchParams.get('view') === 'original-workspace-files';
+        const catalog = await services.workspaceAdminRead.getWorkspaceFileCatalog({
+          tenantKey, workspaceKey, ...(nativeFiles ? {original: {includeDependencies: false}} : {})
+        });
         sendJson<GetWorkspaceFileCatalogResponse>(response, 200, catalog); return;
       }
       if (request.method === 'POST' && workspaceFileCatalogMatch?.groups) {

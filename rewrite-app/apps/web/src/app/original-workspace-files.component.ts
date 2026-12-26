@@ -87,6 +87,7 @@ export class OriginalWorkspaceFilesComponent implements AfterViewInit,OnChanges,
  private dependencyDialog:MatDialogRef<OriginalWorkspaceDependencyChoiceDialogComponent>|null=null;
  private deletion:MatDialogRef<OriginalParticipantConfirmationDialogComponent>|null=null;
  private deletionError:MatDialogRef<NativeLoginErrorDialogComponent>|null=null;
+ private readonly originalVersion=originalUiVersion();
  readonly controller=new OriginalWorkspaceFilesController(<T>(method:string,path:string,body:unknown,token:string,
    upload?:OriginalWorkspaceUploadTransfer)=>{
    if(upload && body instanceof FormData)return this.api.uploadMultipart<T>(path,body,{AuthToken:token},upload);
@@ -96,7 +97,7 @@ export class OriginalWorkspaceFilesComponent implements AfterViewInit,OnChanges,
    ()=>({token:this.state.ops.adminSessionToken.trim(),tenantKey:this.tenantKey,workspaceKey:this.workspaceKey,roles:this.access.roleAssignments,
      nativeRole:this.nativeRole,workspaceNumber:this.workspaceNumber,adminUserId:this.access.adminUserId}),
    ()=>{if(!this.destroyed){this.header.title.set(this.title);this.changed.markForCheck();}},
-   ()=>{void this.systemCheckInstallation.refresh();},originalUiVersion()?null:undefined);
+   ()=>{void this.systemCheckInstallation.refresh();},this.originalVersion?null:undefined,this.originalVersion);
  private readonly routeChanges=combineLatest([this.route.paramMap,this.route.queryParamMap]).subscribe(([params,query])=>{
    const workspaceNumber=params.get('workspaceNumber')??'';
    const value=workspaceNumber?params.get('workspaceTab'):query.get('tab');
@@ -199,6 +200,8 @@ export class OriginalWorkspaceFilesComponent implements AfterViewInit,OnChanges,
  }
  errors(file:OriginalWorkspaceFile):string[] {
    const errors=this.fileErrors(file);
+   // Since IQB 19.2, widgets and editors use independent Verona API ranges.
+   if(this.controller.originalVersion==='19.2' && file.metadata.veronaModuleType!=='player')return errors;
    const major=Number.parseInt(file.metadata.veronaVersion??'',10);
    if(Number.isFinite(major) && (major<2 || major>6))errors.push(`Verona Version \`${major}\` is not supported (only versions between \`2\` and \`6\`)`);
    return errors;
