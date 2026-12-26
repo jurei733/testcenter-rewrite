@@ -475,8 +475,8 @@ export function sortedLogCsv(csv, count) {
   return {header, ending, records: records.sort()};
 }
 
-async function main() {
-  const {values} = parseArgs({options: {
+export async function prepareStudy(args = process.argv.slice(2), environment = process.env) {
+  const {values} = parseArgs({args, options: {
     disposable: {type: 'boolean'}, source: {type: 'string'}, version: {type: 'string'},
     reference: {type: 'string'}, rewrite: {type: 'string'}
   }});
@@ -485,12 +485,23 @@ async function main() {
   assert.ok(Object.hasOwn(samples, version), 'Use 19.0.0 or 19.2.0');
   const reference = localApi(values.reference), rewrite = localApi(values.rewrite);
   assert.notEqual(new URL(reference).origin, new URL(rewrite).origin);
-  const {IQB_STUDY_PASSWORD, REWRITE_STUDY_PASSWORD} = process.env;
+  const {IQB_STUDY_PASSWORD, REWRITE_STUDY_PASSWORD} = environment;
   assert.ok(IQB_STUDY_PASSWORD && REWRITE_STUDY_PASSWORD, 'Both disposable super administrator passwords are required');
   const prefix = 'study' + randomBytes(5).toString('hex');
   const fixture = await sampleArchive(source, version, prefix);
-  const iqb = await runStudy(reference, IQB_STUDY_PASSWORD, version, prefix, fixture, true);
-  const local = await runStudy(rewrite, REWRITE_STUDY_PASSWORD, version, prefix, fixture, false);
+  return {
+    version, prefix, fixture, sampleSha256: samples[version],
+    sides: [
+      {name: 'iqb', base: reference, password: IQB_STUDY_PASSWORD},
+      {name: 'rewrite', base: rewrite, password: REWRITE_STUDY_PASSWORD}
+    ]
+  };
+}
+
+async function main() {
+  const {version, prefix, fixture, sides: [original, candidate]} = await prepareStudy();
+  const iqb = await runStudy(original.base, original.password, version, prefix, fixture, true);
+  const local = await runStudy(candidate.base, candidate.password, version, prefix, fixture, false);
   const passed = compareStudies(iqb.steps, local.steps);
   const differences = ['Anonymous system check save key is redacted by Rewrite'];
   if (iqb.mixedType !== local.mixedType) differences.push('Mixed unitResponseType differs on read');

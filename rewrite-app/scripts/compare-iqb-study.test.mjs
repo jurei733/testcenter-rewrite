@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {compareStudies, identities, localApi, monitorSnapshot, sortedLogCsv, validateStudyProgress} from './compare-iqb-study.mjs';
+import {compareStudies, identities, localApi, monitorSnapshot, prepareStudy, sortedLogCsv, validateStudyProgress} from './compare-iqb-study.mjs';
+import {compareBrowserStudies, studyCsv, verifyDownload} from './compare-iqb-browser-study.mjs';
 
 test('the destructive sample comparison accepts only dedicated loopback endpoints', () => {
   assert.equal(localApi('http://127.0.0.1:8080/api/'), 'http://127.0.0.1:8080/api');
@@ -71,4 +72,66 @@ test('monitor comparison preserves cardinality, identity across polls, ownership
   for (const change of [{personId: 9}, {testId: 13}, {personLabel: 'other'}, {testId: 10}]) {
     assert.throws(() => check([row, {...sibling, ...change}]));
   }
+});
+
+test('browser and HTTP studies require explicit disposable, distinct loopback origins and test accounts', async () => {
+  const args = ['--version', '19.2.0', '--reference', 'http://127.0.0.1:8080/api', '--rewrite', 'http://127.0.0.1:8080'];
+  await assert.rejects(prepareStudy(args, {}), /disposable/);
+  await assert.rejects(prepareStudy(['--disposable', ...args], {}), /strictly unequal/);
+  args[args.length - 1] = 'http://127.0.0.1:8081';
+  await assert.rejects(prepareStudy(['--disposable', ...args], {}), /passwords/);
+});
+
+const quote = value => '"' + String(value).replaceAll('"', '""') + '"';
+const csv = rows => '\uFEFF' + rows.map(row => row.map(quote).join(';')).join('\r\n');
+const columns = ['groupname', 'loginname', 'code', 'bookletname', 'unitname', 'originalUnitId'];
+const identity = ['subject-sample_group', 'subject-test', 'xxx', 'BOOKLET.SAMPLE-1'];
+const unit = ['UNIT.SAMPLE', 'UNIT.SAMPLE'];
+const answer = 'Grüße ; "A"\nΩ';
+
+test('IQB report cells preserve quotes, newlines and delimiters and reject incomplete fields', () => {
+  assert.deepEqual(studyCsv(csv([[answer, ''], ['x', ';']])), [[answer, ''], ['x', ';']]);
+  for (const invalid of ['"a"', '\uFEFF"a";', '\uFEFF"unterminated', '\uFEFF"valid"junk']) {
+    assert.throws(() => studyCsv(invalid));
+  }
+});
+
+test('the browser comparison requires the exact answer, both parts, timestamps and restored state', () => {
+  const parts = ['answers', 'audio'].map(id => ({
+    id, content: id === 'audio' ? '{}' : JSON.stringify([{id: 'required-text-field', value: answer}]),
+    ts: 10, responseType: 'iqb-standard@1.3'
+  }));
+  const state = {RESPONSE_PROGRESS: 'some', CURRENT_PAGE_NR: '1'};
+  const verify = (data, original = state, login = identity) => verifyDownload(csv([
+    [...columns, 'responses', 'laststate'],
+    [...login, ...unit, JSON.stringify(data), JSON.stringify(original)]
+  ]), 'responses', 'subject', answer);
+  assert.deepEqual(verify(parts), verify([...parts].reverse()));
+  assert.throws(() => verify([parts[0]]));
+  assert.throws(() => verify(parts, {}));
+  assert.throws(() => verify(parts, state, ['other', ...identity.slice(1)]));
+  for (const patch of [{id: 'extra'}, {content: '[]'}, {responseType: 'other'}, {ts: 0}]) {
+    assert.throws(() => verify([{...parts[0], ...patch}, parts[1]]));
+  }
+});
+
+test('the two monitor actions must execute once in order and other log differences stay visible', () => {
+  const events = [
+    'CONTROLLER : "RUNNING"', 'RESPONSE_PROGRESS = some', 'command executed : "pause"',
+    'CONTROLLER : "PAUSED"', 'command executed : "resume"', ...Array(3).fill('PLAYER = LOADING'),
+    ...Array(2).fill('LOADCOMPLETE : ' + JSON.stringify(JSON.stringify({loadTime: 123})))
+  ];
+  const verify = items => verifyDownload(csv([
+    [...columns, 'timestamp', 'logentry'],
+    ...items.map((event, i) => [...identity, ...(event.startsWith('PLAYER') ? unit : ['', '']), i + 1, event])
+  ]), 'logs', 'subject', answer);
+  assert.throws(() => verify(events.slice(0, 5)));
+  assert.throws(() => verify([...events].reverse()));
+  assert.throws(() => verify([...events, events[4]]));
+  const result = {checks: Array.from({length: 20}, (_, i) => String(i)), responses: {state: 'complete'}, logs: verify(events)};
+  const compare = (extra, change = {}) => compareBrowserStudies(result, {...result, logs: verify([...events, ...extra]), ...change});
+  assert.equal(compare(['PLAYER = LOADING', 'CONNECTION : "POLLING"']).logDifferences.length, 2);
+  assert.throws(() => compare(['CONTROLLER : "PAUSED"']));
+  assert.throws(() => compare([], {checks: result.checks.slice(1)}));
+  assert.throws(() => compare([], {responses: {state: 'missing'}}));
 });
