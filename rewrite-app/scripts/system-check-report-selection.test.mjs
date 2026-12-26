@@ -73,6 +73,14 @@ for(const kind of kinds)test(kind+': selected Original Systemcheck exports retai
    assert.equal((csv.match(/owned-title-/g)??[]).length,505);
    assert.ok(csv.startsWith('\uFEFF'));assert.ok(!csv.includes('foreign-private'));
   });
+  await t.test('selected system-check CSV delivery rechecks the exact workspace and respects a withdrawn grant',async()=>{
+   const seen=[];
+   const denied=new Error('The workspace changed during export.');
+   await assert.rejects(selected().exportSystemCheckReportsCsv({...scope,checkIds:['CHECK.A'],
+    verifyCurrentAccess:async target=>{seen.push(target);throw denied;}
+   }),error=>error===denied);
+   assert.deepEqual(seen,[{tenantId:workspace.tenantId,workspaceId:workspace.workspaceId}]);
+  });
   await t.test('multiple selected IDs form one case-insensitive union without duplicate records',async()=>{
    completeSelection=await json({checkIds:[' check.a ','CHECK.B','check.A']});
    assert.equal(completeSelection.length,504);
@@ -223,6 +231,14 @@ test('protected HTTP exports bind repeated Check selections across CSV, JSON, st
   const csv=await request(scope+'/exports/system-check-reports.csv'+query,{credential:ro,accept:'text/csv'});
   assert.ok(csv.startsWith('\uFEFF'));assert.ok(csv.includes('Selected shared column'));
   assert.ok(!csv.includes('Unselected private column'));assert.ok(!csv.includes('unselected-report-c'));
+  const download=scope+'/exports/system-check-reports.csv';
+  const posted={method:'POST',credential:ro,accept:'text/csv',body:{checkIds:['http.a','HTTP.B','HTTP.A']}};
+  assert.equal(await request(download,posted),csv);
+  for(const body of [{},{checkIds:[]},{checkIds:[false]},{checkIds:['','HTTP.A']},{checkIds:['HTTP.A'],ignored:true}]){
+   await request(download,{...posted,body,status:400});
+  }
+  await request(download+query,{...posted,status:400});
+  await request(download,{...posted,credential:'',status:401});
   assert.deepEqual(await request(scope+'/exports/system-check-reports'+query,{credential:ro,accept:'application/json'}),json);
   assert.equal(await request(scope+'/exports/system-check-reports'+query,{credential:ro,accept:'text/csv'}),csv);
   const stats=await request(scope+'/system-check-reports/statistics'+query,{credential:ro});
@@ -240,6 +256,7 @@ test('protected HTTP exports bind repeated Check selections across CSV, JSON, st
   await request(scope+'/system-check-reports',{method:'DELETE',credential:ro,status:403,body:{checkIds:['HTTP.A','HTTP.B'],confirmation:workspaceKey}});
   await request('/api/v1/tenants/demo-tenant/workspaces',{method:'POST',status:201,body:{workspaceKey:'foreign-reports',displayName:'Foreign'}});
   await request('/api/v1/tenants/demo-tenant/workspaces/foreign-reports/exports/system-check-reports.json'+query,{credential:ro,status:403});
+  await request('/api/v1/tenants/demo-tenant/workspaces/foreign-reports/exports/system-check-reports.csv',{...posted,status:403});
   assert.deepEqual(await request(scope+'/activity-events?limit=500'),before);
   assert.deepEqual(await request(scope+'/exports/system-check-reports.json'+query,{credential:ro}),json);
   assert.ok(workspace.workspaceId);

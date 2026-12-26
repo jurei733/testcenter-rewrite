@@ -10,6 +10,15 @@ const informationRoute=/^\/workspace\/([^/]+)$/;
 export function isOriginalSystemCheckReportDeletion(method:string|undefined,pathname:string):boolean {
   return method==='DELETE'&&route.exec(pathname)?.[2]==='sys-check/reports';
 }
+/** A download by list must never fall back to the unfiltered GET default.
+ * Keep each ID intact. Native reports use exact spelling, including commas. */
+export function selectedSystemCheckIds(body:unknown):string[] {
+  if(!body||typeof body!=='object'||!('checkIds' in body)||Object.keys(body).length!==1||
+     !Array.isArray(body.checkIds)||!body.checkIds.length||body.checkIds.some(id=>typeof id!=='string'||!id.trim())){
+    throw new FirstSliceError(400,'system_check_report_check_ids_invalid','Expected an explicit list of nonempty check IDs.');
+  }
+  return body.checkIds;
+}
 async function readOriginalWorkspaceUpload(contentType:string,bytes:Buffer) {
   if(!bytes.length)throw new FirstSliceError(400,'original_workspace_upload_missing','No Upload File.');
   let form:FormData;
@@ -97,7 +106,7 @@ export async function handleOriginalWorkspaceHttp(input:{request:IncomingMessage
   const dependencyChoices=operation==='dependency-choices';
   const chooseDependency=dependencyChoices&&input.request.method==='POST';
   const deleteFiles=operation==='files'&&input.request.method==='DELETE';
-  const resultReport=match[3]==='response'||match[3]==='log'||match[3]==='review';
+  const resultReport=match[3]==='response'||match[3]==='log'||match[3]==='review'||match[3]==='sys-check';
   const postedSelection=resultReport&&input.request.method==='POST';
   const methods=dependencyChoices||resultReport?['GET','POST']:operation==='files-dependencies'||upload?['POST']
     :operation===undefined||download||operation==='results'||operation==='sys-check/reports/overview'||match[3]?['GET']:
@@ -230,12 +239,24 @@ export async function handleOriginalWorkspaceHttp(input:{request:IncomingMessage
       if(match[3]){
         const type=match[3],params=input.searchParams??new URLSearchParams();
         const dataIds=originalReportQuery(params,'dataIds'),accept=input.request.headers.accept??'';
+        const invalid=()=>new FirstSliceError(400,'original_report_selection_invalid','Expected an explicit report selection.');
+        const readSelection=async()=>{
+          if(params.size)throw invalid();
+          if(input.request.headers['content-type']?.split(';')[0]?.trim().toLowerCase()!=='application/json'){
+            throw new FirstSliceError(415,'original_report_media_invalid','Expected application/json.');
+          }
+          return input.readBody(decodeJson).catch(error=>{
+            if(error instanceof SyntaxError)throw invalid();
+            throw error;
+          });
+        };
         if(type==='sys-check'){
           if(dataIds===null)throw new FirstSliceError(500,'original_report_query_invalid','Internal error.');
           const format=originalReportFormat(accept);
           // Repeated IDs keep archived identifiers containing a literal comma distinct.
           const exactIds=params.getAll('checkId');
-          const checkIds=exactIds.length?exactIds:dataIds===''?null:dataIds.split(',');
+          const checkIds=postedSelection?selectedSystemCheckIds(await readSelection()):
+            exactIds.length?exactIds:dataIds===''?null:dataIds.split(',');
           const body=await input.services.workspaceAdminRead.exportOriginalSystemCheckReports({...scope,checkIds,format});
           await confirmScope();
           input.raw(200,body,format==='csv'?'text/csv;charset=UTF-8':'application/json');return true;
@@ -245,15 +266,7 @@ export async function handleOriginalWorkspaceHttp(input:{request:IncomingMessage
         // body can also represent a single key that contains a literal comma.
         let selection:{dataIds:string|string[]|null;useNewVersion:boolean};
         if(postedSelection){
-          const invalid=()=>new FirstSliceError(400,'original_report_selection_invalid','Expected an explicit group selection.');
-          if(params.size)throw invalid();
-          if(input.request.headers['content-type']?.split(';')[0]?.trim().toLowerCase()!=='application/json'){
-            throw new FirstSliceError(415,'original_report_media_invalid','Expected application/json.');
-          }
-          const body=await input.readBody(decodeJson).catch(error=>{
-            if(error instanceof SyntaxError)throw invalid();
-            throw error;
-          });
+          const body=await readSelection();
           if(!body||typeof body!=='object'||!('groupKeys' in body)||!Array.isArray(body.groupKeys)||
             Object.keys(body).some(key=>key!=='groupKeys'&&key!=='useNewVersion')||
             ('useNewVersion' in body&&typeof body.useNewVersion!=='boolean'))throw invalid();

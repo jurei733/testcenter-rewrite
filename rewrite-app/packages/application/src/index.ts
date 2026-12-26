@@ -872,6 +872,7 @@ export type WorkspaceAdminReadPort = {
     workspaceKey: string;
     checkId?: string;
     checkIds?: string[];
+    verifyCurrentAccess?: ResultExportOptions["verifyCurrentAccess"];
     limit?: number;
   }): Promise<string>;
   exportSystemCheckReportsJson(input: {
@@ -27756,6 +27757,7 @@ export const createFirstSliceServices = (
     workspaceKey: string;
     checkId?: string;
     checkIds?: string[];
+    verifyCurrentAccess?: ResultExportOptions["verifyCurrentAccess"];
     limit?: number;
     originalCheckIds?: string[] | null;
   }): Promise<Array<{
@@ -27817,6 +27819,7 @@ export const createFirstSliceServices = (
         if (left.activityEventId === right.activityEventId) return 0;
         return left.activityEventId < right.activityEventId ? -1 : 1;
       });
+    await input.verifyCurrentAccess?.({ tenantId: workspace.tenantId, workspaceId: workspace.workspaceId });
     return input.limit == null ? records : records.slice(0, limit);
   };
 
@@ -27905,6 +27908,7 @@ export const createFirstSliceServices = (
     workspaceKey: string;
     checkId?: string;
     checkIds?: string[];
+    verifyCurrentAccess?: ResultExportOptions["verifyCurrentAccess"];
     limit?: number;
   }): Promise<string> => {
     const records = await readSystemCheckReportRecords(input);

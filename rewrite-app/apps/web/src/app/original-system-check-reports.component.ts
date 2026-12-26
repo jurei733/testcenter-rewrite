@@ -74,8 +74,8 @@ export class OriginalSystemCheckReportsComponent implements OnChanges,OnDestroy 
  async download():Promise<void>{
   if(this.reportError)return;
   const result=await this.controller.download(
-    async(path,token)=>(await this.api.download(path,path.startsWith('/workspace/')?
-      {AuthToken:token,Accept:'text/csv'}:{authorization:'Bearer '+token})).blob,
+    async(path,token,body)=>(await this.api.download(path,path.startsWith('/workspace/')?
+      {AuthToken:token,Accept:'text/csv'}:{authorization:'Bearer '+token},undefined,body)).blob,
     (error,path,current)=>this.showReportError(error,path,current,'download')
   );
   if(!result || !result.current() || this.destroyed)return;

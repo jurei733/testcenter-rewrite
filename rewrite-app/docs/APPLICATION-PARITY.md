@@ -827,6 +827,26 @@ combined result with two real groups, unselected comments with missing
 history, and the group and row limits. The protected HTTP checks use
 SQLite and, when selected, PostgreSQL.
 
+### P070 and P096 · Long system-check report selections
+
+The report table uses one CSV download for the entire selection. This
+preserves a single set of dynamic headers while excluding columns that
+only occur in other reports. Short selections continue to use GET. When
+the encoded query exceeds 4,096 characters the browser sends a JSON
+object with a nonempty `checkIds` array to the same URL with POST.
+This works on the native `/workspace/{id}/report/sys-check` route and
+the workspace `exports/system-check-reports.csv` route. Both support
+read-only access. The native endpoint preserves exact archived IDs. The
+workspace endpoint keeps its usual case-insensitive filter. Mixing a
+query with a posted list or supplying an empty or malformed list fails
+before the report is generated.
+
+Run `node --test scripts/{original-system-check-http,system-check-report-selection,original-system-check-reports-controller}.test.mjs`
+in Bash after building. The browser check
+`node scripts/smoke-original-system-check-reports.mjs` uses a read-only
+account at 390 pixels. It selects 44 long IDs, leaves two checks out and
+compares the CSV bytes to an independent local GET for the same IDs.
+
 ## Local verification
 
 Use a clean checkout with Node 22, npm, the project's Chromium installation,

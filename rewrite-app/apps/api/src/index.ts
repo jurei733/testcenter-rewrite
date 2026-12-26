@@ -7,7 +7,7 @@ import { originalSystemReadPath, originalSystemVersion, projectOriginalSystemCon
 import { originalRoutesForRelease } from "./original-route-list.js";
 import { parsePublicNativeApiBaseUrl } from "./public-native-api-base-url.js";
 import {handleOriginalAdminHttp,originalAdminRouteLabel} from './original-admin-http.js';
-import {handleOriginalWorkspaceHttp,originalWorkspaceRouteLabel} from './original-workspace-http.js';
+import {handleOriginalWorkspaceHttp,originalWorkspaceRouteLabel,selectedSystemCheckIds} from './original-workspace-http.js';
 import {encodeOriginalReportJson, formatOriginalTestAdministrationJson} from '@testcenter-rewrite-app/application';
 import {handleOriginalReviewHttp,originalReviewRouteLabel} from './original-review-http.js';
 import {NativeBroadcaster} from './native-broadcaster.js';
@@ -2503,9 +2503,6 @@ const resultExportRoutes = [
   ["reviews.csv", reviewCsvExportPattern, productionApiRoutes.workspace.exportReviewCsv],
   ["original-results.zip", originalResultArchiveExportPattern, productionApiRoutes.workspace.exportOriginalResultArchive]
 ] as const;
-const isSelectedResultExport = (method: string, pathname: string): boolean =>
-  method === "POST" && resultExportRoutes.some(([, pattern]) => pattern.test(pathname));
-
 const detailedResponsesPattern = createRoutePattern(
   productionApiRoutes.workspace.listDetailedResponses
 );
@@ -2562,6 +2559,9 @@ const systemCheckReportImportPattern = createRoutePattern(
 const systemCheckReportCsvExportPattern = createRoutePattern(
   productionApiRoutes.workspace.exportSystemCheckReportsCsv
 );
+const isSelectedResultExport = (method: string, pathname: string): boolean =>
+  method === "POST" && (systemCheckReportCsvExportPattern.test(pathname) ||
+    resultExportRoutes.some(([, pattern]) => pattern.test(pathname)));
 const systemCheckReportJsonExportPattern = createRoutePattern(
   productionApiRoutes.workspace.exportSystemCheckReportsJson
 );
@@ -2771,6 +2771,7 @@ const workspaceScopedOperatorRouteChecks: Array<[string, RegExp]> = [
   ["DELETE", systemCheckReportListPattern],
   ["POST", systemCheckReportImportPattern],
   ["GET", systemCheckReportCsvExportPattern],
+  ["POST", systemCheckReportCsvExportPattern],
   ["GET", systemCheckReportJsonExportPattern],
   ["GET", systemCheckReportExportPattern],
   ["GET", monitorOpenRunsPattern],
@@ -3924,6 +3925,11 @@ const resolveMetricsRouteLabel = (method: string, pathname: string): string => {
     ],
     [
       "GET",
+      systemCheckReportCsvExportPattern,
+      productionApiRoutes.workspace.exportSystemCheckReportsCsv
+    ],
+    [
+      "POST",
       systemCheckReportCsvExportPattern,
       productionApiRoutes.workspace.exportSystemCheckReportsCsv
     ],
@@ -8817,8 +8823,9 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
         return;
       }
 
+      const postedCheckSelection = request.method === "POST" && !!systemCheckReportCsvExportMatch?.groups;
       if (
-        request.method === "GET" &&
+        (request.method === "GET" || postedCheckSelection) &&
         (systemCheckReportListMatch?.groups ||
           systemCheckReportCsvExportMatch?.groups ||
           systemCheckReportJsonExportMatch?.groups ||
@@ -8840,7 +8847,13 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
           );
           return;
         }
-        const selectedChecks = parseSystemCheckReportQuery(url, response);
+        if (postedCheckSelection && url.searchParams.size) {
+          sendError(response, 400, "system_check_report_query_invalid", "Supply the check selection in the request body only.");
+          return;
+        }
+        const selectedChecks: ReturnType<typeof parseSystemCheckReportQuery> = postedCheckSelection
+          ? { ok: true, checkIds: selectedSystemCheckIds(await readRequestJsonBody<unknown>()) }
+          : parseSystemCheckReportQuery(url, response);
         if (!selectedChecks.ok) return;
         const limitValue = url.searchParams.get("limit")?.trim();
         const limit = limitValue ? Number.parseInt(limitValue, 10) : undefined;
@@ -8865,6 +8878,7 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
               workspaceKey,
               checkId: selectedChecks.checkId,
               checkIds: selectedChecks.checkIds,
+              verifyCurrentAccess: verifyCurrentWorkspaceReadAccess(runtime, request, tenantKey, workspaceKey),
               limit
             });
           sendCsv(

@@ -4,6 +4,18 @@ const unit = name => ['ci:static', name];
 const compatibility = name => ['test:compatibility:built', name];
 const sqlite = name => ['test:integration:sqlite:built', name];
 const ui = (suite, marker) => ['smoke:ui:' + suite + ':built', marker];
+const selectedCheckReports = [
+  unit("protected HTTP exports bind repeated Check selections across CSV, JSON, statistics and read-only scope"),
+  unit("native Systemcheck report overview and exports use current workspace rights and hide the save key"),
+  unit("long system-check downloads preserve each selected ID without placing the list in the URL"),
+  unit("selected system-check CSV delivery rechecks the exact workspace and respects a withdrawn grant"),
+  unit("numeric report requests keep exact CSV selection and do not publish a late receipt after changing numeric workspaces"),
+  unit("a numeric export denied after revocation clears its overview and retires pending downloads"),
+  ui("original-workspace-files", "native_syscheck_reports=Primar-1280:passed"),
+  ui("original-workspace-files", "native_syscheck_reports=Primar-390:passed"),
+  ui("original-workspace-files", "native_syscheck_reports_long_read_only_selection=passed"),
+  ui("original-workspace-files", "native_syscheck_reports_readonly_and_held_logout=passed")
+];
 const native = marker => ui('native-monitor', marker);
 const directAssets = native('native_assets=same-document-direct-login-switch-updates-theme-logo-and-code-step:passed');
 const player = marker => ui('native-player-releases', marker);
@@ -631,9 +643,7 @@ export const applicationTargets = [
     unit("reviews-enhanced raw CSV and raw JSON bytes"),
     ui("original-workspace-files", "native_workspace_results=four-downloads-two-tabs-cancel-reload-Primar-1280-RW:passed")],
   ["P070", "System-check export/report access",
-    unit("protected HTTP exports bind repeated Check selections across CSV, JSON, statistics and read-only scope"),
-    ui("original-workspace-files", "native_syscheck_reports=Primar-1280:passed"),
-    ui("original-workspace-files", "native_syscheck_reports=Primar-390:passed")],
+    ...selectedCheckReports],
   ["P071", "Group-level deletion of collected results",
     emptyGroupExports,
     ui("delete-group-results", "native_group_deletion=snapshots-include-all-runs-and-foreign-same-group-names:passed"),
@@ -757,9 +767,9 @@ export const applicationTargets = [
     systemCheck("native-anonymous-system-check-simple-605-last-edit-reaches-stored-report-with-immediate-next")],
   ["P096", "Workspace-level sys-check report overview",
     unit("native overview loads complete statistics rather than a report page and does not select automatically"),
-    unit("protected HTTP exports bind repeated Check selections across CSV, JSON, statistics and read-only scope"),
-    ui("original-workspace-files", "native_syscheck_reports=Primar-1280:passed"),
-    ui("original-workspace-files", "native_syscheck_reports=Primar-390:passed")],
+    ...selectedCheckReports,
+    ui("original-workspace-files", "native_syscheck_reports_real_selected_delete_and_empty=passed"),
+    ui("original-workspace-files", "native_syscheck_reports_missing_bundle_recovery=passed")],
 
   // 11. Super Admin And Instance Configuration
   ["P097", "Super-admin login and route separation",
