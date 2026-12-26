@@ -609,12 +609,34 @@ path must restore the pause.
 P089 checks the public directory and the chooser for an authenticated
 system check. The fixture uploads `syscheck.xml`, `syscheck-unit.xml` and
 `flow-check.xml` in the reverse of their directory order, alongside seven
-network checks. The browser compares all ten buttons with the public
+recorded network checks and a restart fixture. The browser compares all
+eleven buttons with the public
 entries for the same workspace at sign-in and after reloading. The
 refreshed session must return matching `access.sysCheck` and
 `claims.sysCheck` arrays. A separate workspace with one check takes the
 direct path. Run `npm run smoke:ui:native-system-check:built` to repeat
 the comparison on a built checkout.
+
+On a 320-pixel wide chooser, the browser aligns a real entry with
+**Unten geht es weiter**. The centre of the card must still receive
+clicks. The hint keeps its own target and can wrap at narrow widths.
+
+P092 and P095 also use the restart fixture in this command. With the
+first packet held, both charts must show the original black grid on
+300 × 240 canvases with the border outside the content box. The two
+rates reset and both **Weiter** and **Neustart** stay disabled until
+the measurement ends. The browser shortens one download by a byte,
+returns HTTP 503 for a second run and acknowledges one byte too few
+in the next upload. Each run must report **sehr instabil**. A fresh
+run then sends three rounds in each direction and reports **gut**.
+The restart button must remain still under the pointer. The final
+report must contain a single set of results from the latest run.
+
+The two IQB releases keep earlier samples inside the open view.
+With two configured repetitions, the first measurement uses 21 packets
+and a restart after success uses seven. The Rewrite deliberately clears
+earlier samples on **Neustart** and sends 21 again. The original seven
+recordings remain unchanged.
 
 ### Tab labels after resizing
 

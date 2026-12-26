@@ -101,9 +101,7 @@ export async function runNativeNetworkChecks({page, base, server, mark, reportBo
 // Separate from the immutable IQB recordings. A restart deliberately uses a
 // full new sample, including after a truncated download or an invalid receipt.
 async function checkNetworkRestart({page, base, mark, reportBodies, requests}) {
-  await page.goto(base + '/app/native-start');
-  await page.locator('[data-cy="syscheck-NETWORK.RESTART"]').click();
-  await page.waitForURL(/\/w$/);
+  await selectRestartCheck(page, base, mark);
   const next = page.locator('#syscheck-next-step');
   const restart = page.locator('#runSystemCheckNetworkButton');
   const status = page.locator('#originalSystemCheckNetwork mat-card-subtitle');
@@ -185,4 +183,41 @@ async function checkNetworkRestart({page, base, mark, reportBodies, requests}) {
   ]);
   await page.locator('#globalConfirmationCancelButton').click(); await page.waitForURL(/\/native-start$/);
   mark('native-system-check-network-restart-saves-current-run-only');
+}
+
+// Align a real card with the sticky hint. It must remain possible to press
+// the middle of the card without dismissing the hint or forcing the click.
+async function selectRestartCheck(page, base, mark) {
+  const size = page.viewportSize();
+  await page.setViewportSize({width: 320, height: 480});
+  try {
+    await page.goto(base + '/app/native-start');
+    const choice = page.locator('[data-cy="syscheck-NETWORK.RESTART"]');
+    await choice.waitFor();
+    await page.getByRole('button', {name: 'Unten geht es weiter', exact: true}).waitFor();
+    await page.mouse.move(1, 1);
+    await waitForFiniteDocumentAnimations(page);
+    const reachable = await choice.evaluate(async button => {
+      const host = button.closest('app-native-starter');
+      const hint = host.querySelector('.scroll-button');
+      const center = element => {
+        const rect = element.getBoundingClientRect();
+        return {x: rect.left + rect.width / 2, y: rect.top + rect.height / 2};
+      };
+      host.parentElement.scrollBy({top: center(button).y - center(hint).y, behavior: 'instant'});
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const {x, y} = center(button);
+      return {
+        aligned: Math.abs(y - center(hint).y) <= 1,
+        clearance: hint.getBoundingClientRect().left >= x + 22,
+        center: [-20, 0, 20].every(offset => button.contains(document.elementFromPoint(x + offset, y))),
+        hint: hint.contains(document.elementFromPoint(center(hint).x, center(hint).y))
+      };
+    });
+    assert.deepEqual(reachable, {aligned: true, clearance: true, center: true, hint: true});
+    await choice.click();
+    await page.waitForURL(/\/w$/);
+    assert.equal(page.url().split('/').at(-2), 'NETWORK.RESTART');
+    mark('native-system-check-starter-hint-keeps-card-center-reachable-at-320');
+  } finally {await page.setViewportSize(size);}
 }
