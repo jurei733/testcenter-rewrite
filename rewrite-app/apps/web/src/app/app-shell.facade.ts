@@ -142,8 +142,12 @@ export class AppShellFacade {
 
   async signOutOriginalOperator(): Promise<void> {
     if (this.signingOutOriginalOperator()) return;
+    const owner = this.uiState.adminSessionOwnerGeneration();
     this.signingOutOriginalOperator.set(true);
     try {
+      const deletion = this.uiState.waitForFileDeletions();
+      if (deletion) await deletion;
+      if (this.uiState.adminSessionOwnerGeneration() !== owner) return;
       await this.signOutAdmin();
       if (!this.hasAdminSession) {
         await this.router.navigateByUrl("/native-start/login");

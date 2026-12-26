@@ -21,6 +21,8 @@ export class RewriteAppUiStateService {
   private readonly adminSessionGeneration = signal(0);
   readonly adminSessionOwnerGeneration = this.adminSessionGeneration.asReadonly();
   private adminSessionOwnerToken = "";
+  private readonly fileDeletions = new Set<Promise<unknown>>();
+  private readonly deletionWaiters = new Set<() => void>();
   private readonly originalAccountRightsVisible = signal(false);
   readonly showOriginalAccountRights = this.originalAccountRightsVisible.asReadonly();
   readonly responseMeta = signal("Idle");
@@ -61,9 +63,41 @@ export class RewriteAppUiStateService {
     this.originalAccountRightsVisible.set(false);
   }
 
+  // The files component can be destroyed on the way to the starter. Keep
+  // only the requests already submitted by this operator, never a token,
+  // a pending confirmation, the catalogue refresh or an automatic retry.
+  trackFileDeletion<T>(request: Promise<T>): Promise<T> {
+    this.fileDeletions.add(request);
+    return request.finally(() => {
+      if (this.fileDeletions.delete(request) && !this.fileDeletions.size) {
+        this.releaseDeletionWaiters();
+      }
+    });
+  }
+
+  waitForFileDeletions(): Promise<void> | undefined {
+    if (!this.fileDeletions.size) return;
+    return new Promise(resolve => {
+      const finish = () => {
+        clearTimeout(timer);
+        this.deletionWaiters.delete(finish);
+        resolve();
+      };
+      // A stalled connection must not keep an operator signed in indefinitely.
+      const timer = setTimeout(finish, 10_000);
+      this.deletionWaiters.add(finish);
+    });
+  }
+
+  private releaseDeletionWaiters(): void {
+    for (const finish of this.deletionWaiters) finish();
+  }
+
   private updateAdminSessionOwner(): void {
     const token = this.ops.adminSessionToken;
     if (token === this.adminSessionOwnerToken) return;
+    this.fileDeletions.clear();
+    this.releaseDeletionWaiters();
     this.adminSessionOwnerToken = token;
     this.adminSessionGeneration.update(generation => generation + 1);
   }

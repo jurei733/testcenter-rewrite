@@ -338,6 +338,7 @@ export const applicationTargets = [
     unit("native numeric files, dependency requests and downloads stay inside the workspace grant"),
     unit("sqlite: complete protected file catalog preserves bytes, metadata, read-only scope and immutable history")],
   ["P062", "Delete files with dependency protection",
+    content('confirmed-file-deletion-completes-before-sign-out-from-starter'),
     content('mixed-deletion-reports-and-keeps-dependent-unit'),
     content('co-selected-dependant-and-dependency-are-both-deleted'),
     unit("native mixed deletion preserves dependencies and reports Original paths"),

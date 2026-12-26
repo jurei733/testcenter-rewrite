@@ -91,8 +91,10 @@ export class OriginalWorkspaceFilesComponent implements AfterViewInit,OnChanges,
  readonly controller=new OriginalWorkspaceFilesController(<T>(method:string,path:string,body:unknown,token:string,
    upload?:OriginalWorkspaceUploadTransfer)=>{
    if(upload && body instanceof FormData)return this.api.uploadMultipart<T>(path,body,{AuthToken:token},upload);
-   return path.startsWith('/workspace/') ? this.api.send<T>(method,path,body,{AuthToken:token}).then(result=>result.payload) :
+   const request = path.startsWith('/workspace/') ? this.api.send<T>(method,path,body,{AuthToken:token}).then(result=>result.payload) :
      this.request.request<T>('Dateiverwaltung',method,path,body,{quiet:true,headers:{authorization:'Bearer '+token}});
+   return method === 'DELETE' || (method === 'POST' && path.endsWith('/source-package-deletions'))
+     ? this.state.trackFileDeletion(request) : request;
  },
    ()=>({token:this.state.ops.adminSessionToken.trim(),tenantKey:this.tenantKey,workspaceKey:this.workspaceKey,roles:this.access.roleAssignments,
      nativeRole:this.nativeRole,workspaceNumber:this.workspaceNumber,adminUserId:this.access.adminUserId}),

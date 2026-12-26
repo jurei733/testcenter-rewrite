@@ -179,8 +179,8 @@ test("the native forced password dialog tracks the reactive owner number without
   assert.deepEqual(flow.inputs, []);
 });
 
-test("admin owner generations publish token replacement and restored state without a route or activity change", async () => {
-  const {computed, signal} = await import("@angular/core");
+async function operatorState() {
+  const {signal} = await import("@angular/core");
   const source = readFileSync(new URL("../apps/web/src/app/rewrite-app-ui-state.service.ts", import.meta.url), "utf8");
   const {outputText} = ts.transpileModule(source, {
     compilerOptions: {target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, experimentalDecorators: true}
@@ -198,7 +198,12 @@ test("admin owner generations publish token replacement and restored state witho
     }
   };
   new Function("exports", "require", outputText)(exports, name => modules[name] ?? {});
-  const state = new exports.RewriteAppUiStateService();
+  return new exports.RewriteAppUiStateService();
+}
+
+test("admin owner generations publish token replacement and restored state without a route or activity change", async () => {
+  const {computed} = await import("@angular/core");
+  const state = await operatorState();
   const viewKey = computed(() => [state.adminSessionOwnerGeneration()]);
   assert.deepEqual(viewKey(), [0]);
   state.setAdminSessionToken("fixture-old");
@@ -215,6 +220,83 @@ test("admin owner generations publish token replacement and restored state witho
   state.setAdminSessionToken("");
   assert.deepEqual(viewKey(), [4]);
   assert.equal(state.renderVersion(), 0);
+});
+
+async function fileOperator() {
+  const state = await operatorState();
+  state.setAdminSessionToken("fixture-writer");
+  const text = readFileSync(new URL("../apps/web/src/app/app-shell.facade.ts", import.meta.url), "utf8");
+  const source = ts.createSourceFile("facade.ts", text, ts.ScriptTarget.Latest, true);
+  const facade = source.statements.find(item => ts.isClassDeclaration(item) && item.name.text === "AppShellFacade");
+  const method = facade.members.find(item => item.name?.getText(source) === "signOutOriginalOperator");
+  const {outputText} = ts.transpileModule("export class Shell {" + method.getText(source) + "}", {
+    compilerOptions: {target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS}
+  });
+  const exports = {};
+  new Function("exports", outputText)(exports);
+  const actions = [];
+  const {signal} = await import("@angular/core");
+  const shell = Object.assign(new exports.Shell(), {
+    uiState: state, signingOutOriginalOperator: signal(false),
+    signOutAdmin: async () => { actions.push("sign-out"); state.setAdminSessionToken(""); },
+    router: {navigateByUrl: path => actions.push(path)}
+  });
+  return {state, actions, shell};
+}
+
+test("operator sign-out waits for every confirmed deletion including a rejected one", async () => {
+  const {state, actions, shell} = await fileOperator();
+  const first = deferred(), second = deferred();
+  const saved = state.trackFileDeletion(first.promise);
+  const failure = assert.rejects(state.trackFileDeletion(second.promise), /conflict/);
+  const exiting = shell.signOutOriginalOperator();
+  await shell.signOutOriginalOperator();
+  second.reject(new Error("conflict"));
+  await failure;
+  assert.deepEqual(actions, []);
+  first.resolve("original response");
+  assert.equal(await saved, "original response");
+  await exiting;
+  assert.deepEqual(actions, ["sign-out", "/native-start/login"]);
+  assert.equal(state.waitForFileDeletions(), undefined);
+  assert.equal(shell.signingOutOriginalOperator(), false);
+});
+
+test("a replacement operator never inherits a pending deletion or a queued sign-out", async () => {
+  const {state, actions, shell} = await fileOperator();
+  const old = deferred(), current = deferred();
+  const stale = state.trackFileDeletion(old.promise);
+  const exiting = shell.signOutOriginalOperator();
+  state.setAdminSessionToken("fixture-replacement");
+  await exiting;
+  assert.deepEqual(actions, []);
+  assert.equal(state.waitForFileDeletions(), undefined);
+  const fresh = state.trackFileDeletion(current.promise);
+  const leaving = shell.signOutOriginalOperator();
+  old.resolve();
+  await stale;
+  assert.deepEqual(actions, []);
+  current.resolve();
+  await fresh;
+  await leaving;
+  assert.deepEqual(actions, ["sign-out", "/native-start/login"]);
+});
+
+test("a stalled file deletion cannot delay operator sign-out beyond ten seconds", async t => {
+  const {state, actions, shell} = await fileOperator();
+  t.mock.timers.enable({apis: ["setTimeout"]});
+  const request = deferred();
+  const tracked = state.trackFileDeletion(request.promise);
+  const exiting = shell.signOutOriginalOperator();
+  t.mock.timers.tick(9999);
+  await flush();
+  assert.deepEqual(actions, []);
+  t.mock.timers.tick(1);
+  await exiting;
+  assert.deepEqual(actions, ["sign-out", "/native-start/login"]);
+  request.resolve();
+  await tracked;
+  assert.equal(state.waitForFileDeletions(), undefined);
 });
 
 test("retiring the native forced password dialog clears the old form before closing and revokes only its own renewal", () => {

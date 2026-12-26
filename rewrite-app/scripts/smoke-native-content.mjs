@@ -250,6 +250,57 @@ try {
   mark('rejected-id-change-keeps-active-booklet-bytes-and-releases-unused-id');
   assert.deepEqual(report.browserErrors, []);
   if (artifacts) await page.screenshot({ path: join(artifacts, 'native-workspace-files.png') });
+
+  // A large catalogue can still be validating a confirmed delete when the
+  // operator returns to the starter and signs out. Hold the real request
+  // until the browser has received both decisions. Never mock either reply.
+  const deletionUrl = base + workspace + '/files';
+  const signOutPath = '/api/v1/admin/auth/sign-out';
+  const order = [];
+  page.on('response', r => {
+    if (r.url() === deletionUrl && r.request().method() === 'DELETE') order.push('delete response');
+  });
+  page.on('request', r => {
+    if (r.url() === base + signOutPath && r.method() === 'POST') order.push('sign-out request');
+  });
+  const releaseDelete = Promise.withResolvers();
+  await page.route(deletionUrl, async route => {
+    if (route.request().method() === 'DELETE') await releaseDelete.promise;
+    await route.continue();
+  });
+  const dispatch = page.waitForRequest(r => r.method() === 'DELETE' && r.url() === deletionUrl);
+  void dispatch.catch(() => {});
+  const deletion = pending(page, 'DELETE', workspace + '/files');
+  const signedOut = pending(page, 'POST', signOutPath);
+  try {
+    await select('alternate.xml');
+    await deleteFiles.press('Enter');
+    await waitForMaterialDialog(page);
+    await cy(page, 'dialog-confirm').click();
+    assert.deepEqual((await dispatch).postDataJSON().f, ['Booklet/alternate.xml']);
+    await cy(page, 'logo').click();
+    await cy(page, 'workspace-card-' + label).waitFor();
+    await cy(page, 'account-button').click();
+    await cy(page, 'logout-button').click();
+    await waitForMaterialDialog(page);
+    await page.locator('#originalParticipantLogoutConfirmButton').click();
+    await Promise.race([
+      page.locator('#originalOperatorStarterHeader[aria-busy="true"]').waitFor(),
+      signedOut
+    ]);
+  } finally {
+    releaseDelete.resolve();
+  }
+  const removed = await deletion;
+  assert.equal(removed.status(), 207, 'Signing out must not revoke the writer before the confirmed delete completes');
+  assert.deepEqual((await removed.json()).deleted, ['Booklet/alternate.xml']);
+  assert.equal((await signedOut).status(), 200);
+  assert.deepEqual(order, ['delete response', 'sign-out request']);
+  await page.waitForURL(/\/native-start\/login$/);
+  const remaining = await (await request('GET', scope + '/files', 200, root)).json();
+  assert.deepEqual(remaining.items.map(item => item.fileName).sort(), expectedFiles);
+  assert.deepEqual(report.browserErrors, []);
+  mark('confirmed-file-deletion-completes-before-sign-out-from-starter');
   await browser.close();
   browser = undefined;
   await stopNativeSmokeServer(server);

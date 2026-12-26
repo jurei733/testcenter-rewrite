@@ -1,7 +1,9 @@
-<mat-toolbar #toolbar data-cy="header" [id]="headerId()">
+<mat-toolbar #toolbar data-cy="header" [id]="headerId()"
+  [attr.aria-busy]="app.originalOperatorSigningOut() || null">
   <div class="side">
     <button #accountButton matIconButton class="account-button" aria-label="Nutzerinformationen"
-      data-cy="account-button" [matMenuTriggerFor]="accountMenu" #account="matMenuTrigger"
+      data-cy="account-button" [disabled]="app.originalOperatorSigningOut()"
+      [matMenuTriggerFor]="accountMenu" #account="matMenuTrigger"
       (menuOpened)="updateAccountMenuTrigger()" (menuClosed)="updateAccountMenuTrigger()">
       <mat-icon originalWorkspaceFileIcon name="person" />
     </button>

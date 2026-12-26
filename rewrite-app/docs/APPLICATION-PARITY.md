@@ -83,6 +83,16 @@ the respective participant both before and after reload. Selecting
 `Alle anzeigen` must recover both original run IDs in full view. Run
 `npm run smoke:ui:monitor-profile-upload:built` after the build.
 
+P062 includes a return to the operator starter and immediate sign-out
+while a confirmed file deletion is in flight. The content smoke holds the
+real DELETE until both actions have been confirmed. It requires the delete
+response before the sign-out request, then reads the remaining catalogue
+with a separate administrator. The wait follows the same signed-in operator
+across routes. Failed requests release the wait and a different operator
+never inherits it. After ten seconds a stalled request yields to sign-out.
+The server still checks permissions at write time. A file can therefore
+remain in place after a timeout or external revocation.
+
 P066 checks the file counters for each import type and the number of
 participants after upload, deletion and reload. The native file list
 requests `?view=original-workspace-files` on the protected catalogue to
