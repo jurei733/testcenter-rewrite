@@ -494,6 +494,16 @@ checks. The test removes the first roster, reuses its group ID under
 a different label and checks both workspaces before and after the
 first result set is deleted.
 
+For P080, P082 and P083, `npm run smoke:ui:attachments:built` uses two
+people in one group, each with a distinct PNG on the same variable. It
+sorts by person in both directions and checks all six rows against the
+displayed details, preview bytes and download name. The test removes
+one file and reopens its row while the real list response is held. There
+must be no second request for the removed file. The other image must
+remain intact. A failed preview disables deletion until a successful
+retry. A failed list refresh must retain the confirmed deletion. Reloading
+the list after another upload updates the open row and keeps its sort.
+
 For P081 and P086 the live camera run uses a named Y4M input device. A
 second scan on a narrow screen requires an explicit review step. It checks
 the image and review control at 320, 390, 667, 768 and 900 pixels. The

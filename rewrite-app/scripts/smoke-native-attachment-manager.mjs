@@ -11,6 +11,7 @@ import QRCode from 'qrcode';
 import {bindNativeSmokeServerOwner,stopNativeSmokeServer} from './native-monitor-smoke-io.mjs';
 import {raceWithSmokeDeadline} from './smoke-deadline.mjs';
 import {createSmokeRouteFailureGate} from './smoke-route-failure-gate.mjs';
+import {checkSortedAttachments} from './native-attachment-sort-smoke.mjs';
 import {scopePath,pathFor,listPath,matchRow,seedAttachmentWorkspace,onWire,signInAttachmentActor,storedAttachmentFile} from './native-attachment-smoke-fixture.mjs';
 
 const frontendRoot=resolve(process.env.UI_SMOKE_FRONTEND_ROOT||'.');
@@ -425,6 +426,11 @@ try{
  assert.deepEqual(await rows(foreign),foreignOriginal);assert.deepEqual(await rows(reader),readOnlyOriginal);
  assert.deepEqual(errors,[]);
  mark('retired-actor-preview-and-mobile-read-only-remain-isolated');
+ page=await browser.newPage({viewport:{width:1450,height:950},locale:'de-DE'});
+ page.setDefaultTimeout(15000);
+ page.on('pageerror',error=>errors.push(String(error)));
+ await checkSortedAttachments(page,{base,seed,native,multipart,rows,signIn,photos:[plainPhoto,foreignPhoto],mark});
+ assert.deepEqual(errors,[]);
  await writeFile(join(artifacts,'results.json'),JSON.stringify({verified:true,markers,ownedPng:{bytes:originalUnit.length,sha256:digest(originalUnit)},
   cameraPng:{bytes:cameraPng.length,sha256:digest(cameraPng),dimensions},retiredWorkers:workers.length,scopedFileDelete:{deletedFileId:uploadedId,retainedFileId:cameraId},
   fullLiveFacingOrOsVisibilityProven:false,fullOriginalParityProven:false},null,2));

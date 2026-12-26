@@ -22,29 +22,43 @@ export async function seedAttachmentWorkspace(scopes,{request,json,native,rows,p
   '<Variable id="source-audio" type="attachment" format="audio"/>'].join('');
  const unitXml=xml('Unit','unit-xml/17.6',`<Metadata><Id>${unit}</Id><Label>Eigene Aufgabe Ω</Label></Metadata><Definition player="owned-attach-player@1.0.0">Eigene Definition</Definition><BaseVariables>${variables}</BaseVariables>`);
  const bookXml=xml('Booklet','testcenter-booklet-xml/18.0',`<Metadata><Id>${booklet}</Id><Label>Eigener Test Ω</Label></Metadata><Units><Unit id="${unit}" alias="first" label="Eigene Aufgabe Ω"/></Units>`);
+ const people=target=>[target.person,...(target.peers??[])];
+ const participant=name=>`<Login name="${name}" pw="${password}" mode="run-hot-return"><Booklet codes="${code}">${booklet}</Booklet></Login>`;
  const roster=xml('Testtakers','testcenter-testtaker-xml/18.0','<Metadata/>'+scopes.map(target=>
-  `<Group id="${target.group}" label="${target.label}"><Login name="${target.person}" pw="${password}" mode="run-hot-return"><Booklet codes="${code}">${booklet}</Booklet></Login><Login name="${target.login}" pw="${password}" mode="monitor-group"/></Group>`).join(''));
+  `<Group id="${target.group}" label="${target.label}">${people(target).map(participant).join('')}<Login name="${target.login}" pw="${password}" mode="monitor-group"/></Group>`).join(''));
  for(const [fileName,sourceDocument,mediaType] of [['owned-attach-player-1.0.html','<!doctype html><script type="application/ld+json">'+JSON.stringify(player)+'</script><main>Eigener Player</main>','text/html'],
   ['unit.xml',unitXml,'application/xml'],['booklet.xml',bookXml,'application/xml'],['roster.xml',roster,'application/xml']]){
   const uploaded=await json(scopePath(scope)+'/files',{method:'POST',status:201,body:{fileName,sourceDocument,mediaType}});
   assert.equal(uploaded.sourcePackage.status,'accepted',JSON.stringify(uploaded.importJob?.diagnostics));
  }
- for(const target of scopes){
-  const login=await json('/session/login',{native:true,token:null,method:'PUT',body:{name:target.person,password}});
+ async function startTest(name){
+  const login=await json('/session/login',{native:true,token:null,method:'PUT',body:{name,password}});
   const person=await json('/session/person',{native:true,token:login.token,method:'PUT',body:{code}});
   const testNumber=await (await native('/test',person.token,{method:'PUT',status:201,body:{bookletName:booklet}})).text();
   assert.match(testNumber,/^[1-9][0-9]*$/u);
   await native('/test/'+testNumber,person.token);
   await native(`/test/${testNumber}/unit/first/state`,person.token,{method:'PATCH',body:{originalUnitId:unit,newState:[]}});
   await native(`/test/${testNumber}/unit/first/response`,person.token,{method:'PUT',status:201,body:{originalUnitId:unit,timeStamp:10,dataParts:{owned:'Antwort Ω'},responseType:'owned'}});
+  return {testNumber,personToken:person.token};
+ }
+ for(const target of scopes){
+  const participants=[];
+  for(const name of people(target)){
+   participants.push({...await startTest(name),personLabel:`${target.label}/${name}/${code}`});
+  }
   const monitor=await json('/session/login',{native:true,token:null,method:'PUT',body:{name:target.login,password}});
   assert.deepEqual(monitor.claims.attachmentManager?.map(claim=>claim.id)??[],canManage(target)?[target.group]:[]);
-  Object.assign(target,{testNumber,personToken:person.token,token:monitor.token,personLabel:`${target.label}/${target.person}/${code}`});
+  Object.assign(target,participants[0],{token:monitor.token});
   const items=await rows(target);
-  assert.equal(items.length,3);
-  assert.ok(items.every(item=>item.personLabel===target.personLabel&&item.attachmentId.startsWith(testNumber+':')&&item.dataType==='missing'));
-  target.photo=matchRow(items,'own-photo');
-  target.audio=matchRow(items,'source-audio');
+  assert.equal(items.length,participants.length*3);
+  for(const {testNumber,personLabel} of participants){
+   const own=items.filter(item=>item.personLabel===personLabel);
+   assert.equal(own.length,3);
+   assert.ok(own.every(item=>item.attachmentId.startsWith(testNumber+':')&&item.dataType==='missing'));
+  }
+  const primary=items.filter(item=>item.personLabel===target.personLabel);
+  target.photo=matchRow(primary,'own-photo');
+  target.audio=matchRow(primary,'source-audio');
   assert.equal(target.photo.attachmentType,'capture-image');assert.equal(target.audio.attachmentType,'audio');
  }
 }
