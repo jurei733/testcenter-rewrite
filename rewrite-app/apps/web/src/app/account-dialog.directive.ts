@@ -31,6 +31,8 @@ export class AccountDialogDirective {
         const id = trigger.menu?.panelId;
         const panel = id && button.ownerDocument.getElementById(id);
         if (!panel || !trigger.menuOpen) return;
+        panel.inert = false;
+        panel.removeAttribute('aria-hidden');
         panel.setAttribute('role', 'dialog');
         panel.setAttribute('aria-modal', 'true');
         panel.setAttribute('aria-label', button.getAttribute('aria-label') || 'Nutzerinformationen');
@@ -41,6 +43,11 @@ export class AccountDialogDirective {
         };
         panel.addEventListener('keydown', keepTab);
         release = () => {
+          // Material restores focus before menuClosed, but keeps the closing
+          // panel mounted while the confirmation dialog becomes interactive.
+          panel.inert = true;
+          panel.setAttribute('aria-hidden', 'true');
+          panel.removeAttribute('aria-modal');
           panel.removeEventListener('keydown', keepTab);
           trap.destroy();
         };

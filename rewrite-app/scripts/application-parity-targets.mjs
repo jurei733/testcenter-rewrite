@@ -99,6 +99,7 @@ export const applicationTargets = [
     unit("scheduled with correct password matches actual Source DAO and issues no capabilities"),
     unit("native reusable people retain first expiry; always-new people receive a fresh relative window")],
   ["P008", "Separate admin and participant sessions",
+    ...starterAccess('logout-dialog-actions-never-overlap'),
     ui('original-workspace-files','native_workspace_starter_keyboard_account_state=passed'),
     unit('native Test rejection reports only the status to its active view before retiring the actor'),
     unit('a late native Test rejection cannot replace the next actor with an expired-session dialog'),

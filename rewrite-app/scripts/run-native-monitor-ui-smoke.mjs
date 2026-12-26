@@ -1,4 +1,5 @@
 import {verifyNativeFinishBusy} from './native-monitor-finish-busy-smoke.mjs';
+import {openAccountLogout} from './original-account-keyboard-focus.mjs';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {mkdir,mkdtemp,writeFile} from 'node:fs/promises';
@@ -47,8 +48,7 @@ const chooseMonitor=async target=>{
   const response=await refreshed;assert.equal(response.status(),200);await response.finished();
   await page.locator('tc-test-card[data-cy^="gm-card-"]').first().waitFor();
   assert.equal(await page.locator('[data-cy=header] h1').innerText(),'Übersicht');
-  await page.locator('[data-cy=account-button]').click();await page.locator('[data-cy=logout-button]').click();
-  await page.locator('[data-cy=dialog-confirm]').waitFor();
+  await openAccountLogout(page);
  };
  const check=name=>{markers.push(name);console.log('native_monitor_ui='+name+':passed');reportSmokePhase(name);};
 try{

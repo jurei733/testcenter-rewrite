@@ -1,5 +1,40 @@
 import assert from 'node:assert/strict';
 
+export async function openAccountLogout(page) {
+  await page.locator('[data-cy=account-button]').click();
+  await page.getByRole('dialog', {name: 'Nutzerinformationen', exact: true}).waitFor();
+  // Sampling only after an action can miss the outgoing panel's exit animation.
+  const observer = await page.evaluateHandle(() => {
+    const seen = new Set();
+    let overlap = false;
+    const sample = () => {
+      const buttons = [...document.querySelectorAll('[data-cy=logout-button], [data-cy=dialog-confirm]')]
+        .filter(button => button.getClientRects().length && getComputedStyle(button).visibility !== 'hidden'
+          && !button.closest('[inert], [aria-hidden=true]'));
+      for (const button of buttons) seen.add(button.dataset.cy);
+      if (buttons.length > 1) overlap = true;
+    };
+    const changes = new MutationObserver(sample);
+    changes.observe(document.body, {subtree: true, childList: true, attributes: true});
+    sample();
+    return () => {
+      changes.disconnect();
+      sample();
+      return {seen: [...seen], overlap};
+    };
+  });
+  let transition;
+  try {
+    await page.locator('[data-cy=logout-button]').click();
+    await page.locator('[data-cy=dialog-confirm]').waitFor();
+  } finally {
+    transition = await observer.evaluate(stop => stop()).catch(() => null);
+    await observer.dispose();
+  }
+  assert.deepEqual(transition, {seen: ['logout-button', 'dialog-confirm'], overlap: false});
+  assert.equal(await page.getByRole('dialog').count(), 1);
+}
+
 export async function checkOriginalAccountKeyboardFocus(page, trigger) {
   const dialog = page.getByRole('dialog',{name:'Nutzerinformationen',exact:true});
   await page.keyboard.press('Tab');

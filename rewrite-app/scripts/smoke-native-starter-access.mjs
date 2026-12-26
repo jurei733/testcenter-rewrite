@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {waitForMaterialDialog} from './material-dialog-ready.mjs';
+import {openAccountLogout} from './original-account-keyboard-focus.mjs';
 import {seedEntryBooklets} from './native-entry-booklets.mjs';
 import {exerciseTestReadErrors} from './native-starter-errors.mjs';
 import {exerciseCodeFeedback, exerciseKeypads, seedKeypads} from './native-code-keypads.mjs';
@@ -130,8 +131,7 @@ async function run({browser, base, output, password}, version) {
     if (request.method() === 'PUT' && new URL(request.url()).pathname === '/test') starts.push(request.postDataJSON().bookletName);
   });
   const logout = async text => {
-    await cy('account-button').click();
-    await cy('logout-button').click();
+    await openAccountLogout(page);
     await waitForMaterialDialog(page);
     for (const [key, expected] of [['title', text.login_logoutDialogTitle], ['content', text.login_logoutDialogText],
       ['confirm', text.login_logoutDialogConfirmButtonLabel], ['cancel', text.booklet_stayButtonLabel]]) {
@@ -226,6 +226,7 @@ async function run({browser, base, output, password}, version) {
     assert.deepEqual(starts, ['ENTRY.FIRST', 'ENTRY.FIRST']);
     assert.deepEqual(errors, []);
     console.log('starter_access=' + version + '-early-expired-relative-and-active:passed');
+    console.log('starter_access=' + version + '-logout-dialog-actions-never-overlap:passed');
     console.log('starter_access=' + version + '-starter-exit-and-logout-texts-follow-the-current-login:passed');
   } catch (error) {
     await page.screenshot({path: join(output, 'failure.png')}).catch(() => {});
