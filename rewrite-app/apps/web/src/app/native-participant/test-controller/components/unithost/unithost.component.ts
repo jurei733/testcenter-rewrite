@@ -571,7 +571,7 @@ export class UnithostComponent implements OnInit, OnDestroy {
     this.iFrameHostElement.nativeElement.appendChild(this.iFrameItemplayer);
     const unit=this.tcs.currentUnit;
     this.playerLease = this.apiService.channel.bind(this.iFrameItemplayer, unit.alias,
-      () => !this.destroyed && this.tcs.currentUnit === unit, player.restoresAuthoredPageIds);
+      () => !this.destroyed && this.tcs.currentUnit === unit, player);
     this.iFrameItemplayer.setAttribute('srcdoc', player.html);
   }
 

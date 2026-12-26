@@ -14,7 +14,12 @@ const simple605Sha256 = 'bece3e969e4267a5690620b4a9b056c5245c02697628b1306dca630
 const externalSampleSha256 = '532310b1f4bf1eab6eaaa1603962a39566919b5669974f7b1a7dc2de4316d202';
 const externalSampleAppend = 'document.querySelector("#unit").innerHTML += await res.text();';
 
-export type PreparedNativePlayerDocument = {html: string; restoresAuthoredPageIds: boolean; inlineCheckSnapshot?: true};
+export type PreparedNativePlayerDocument = {
+  html: string;
+  restoresAuthoredPageIds: boolean;
+  inlineCheckSnapshot?: true;
+  flushSimpleInput?: true;
+};
 
 export async function prepareNativePlayerHtml(html: string): Promise<string> {
   return (await preparePlayerDocument(html, 'standard')).html;
@@ -59,17 +64,13 @@ async function preparePlayerDocument(
     // Keep the native stored string parts and adapt this release in its iframe.
     const restored = withSimpleAllState(html).replace(simple101LegacyPage,
       'this._setPlayerState(data["playerState"] || { currentPage: data.playerConfig && data.playerConfig.startPage });');
-    return {
-      html: boundRestoredPage ? withSimplePageBounds(restored, simple101StartPage, 'playerState.currentPage') : restored,
-      restoresAuthoredPageIds: true
-    };
+    return boundRestoredPage
+      ? simpleParticipant(withSimplePageBounds(restored, simple101StartPage, 'playerState.currentPage'))
+      : {html: restored, restoresAuthoredPageIds: true};
   }
   if (sha256 === simple210Sha256 && boundRestoredPage) {
     // Verona 3 expects an object in all and a one-based startPage in its native iframe.
-    return {
-      html: withSimplePageBounds(withSimpleAllState(html), simpleStartPage, 'playerConfig.startPage'),
-      restoresAuthoredPageIds: true
-    };
+    return simpleParticipant(withSimplePageBounds(withSimpleAllState(html), simpleStartPage, 'playerConfig.startPage'));
   }
   if (sha256 === simple400Sha256 || sha256 === simple520Sha256 || sha256 === simple605Sha256) {
     if (sha256 === simple605Sha256 && context === 'system-check') {
@@ -85,10 +86,9 @@ async function preparePlayerDocument(
         runtime = withSimpleSampleAppend(runtime);
       }
     }
-    return {
-      html: boundRestoredPage ? withSimplePageBounds(runtime, simpleStartPage, 'playerConfig.startPage') : html,
-      restoresAuthoredPageIds: true
-    };
+    return boundRestoredPage
+      ? simpleParticipant(withSimplePageBounds(runtime, simpleStartPage, 'playerConfig.startPage'))
+      : {html, restoresAuthoredPageIds: true};
   }
   return ordinary;
 }
@@ -97,8 +97,7 @@ function withSimpleCheckSnapshot(html: string): string {
   // The published player collects form values synchronously but defers
   // notifications. Answer a single request on the port supplied by the
   // parent, without giving the opaque frame any additional permissions.
-  const binding = "window.addEventListener('message', event => {Message.receive(event.data.type, event.data)}, false);";
-  return html.replace(binding, `${binding}
+  return html.replace(simpleMessageBinding, `${simpleMessageBinding}
   window.addEventListener('message', event => {
     const request = event.data;
     if (event.source !== window.parent || !sessionId || request?.type !== 'tcSimpleCheckGetState' ||
@@ -122,10 +121,26 @@ function withSimpleSampleAppend(html: string): string {
     'createContextualFragment(unitDef.replace(' + JSON.stringify(externalSampleAppend) + ', ' + JSON.stringify(append) + '))');
 }
 
+const simpleMessageBinding = "window.addEventListener('message', event => {Message.receive(event.data.type, event.data)}, false);";
 const simpleReportDelta = [
   '    const message = Message.send._createStateMsg();',
   '    if (message.playerState || message.unitState || message.log) Message.send._send(message);'
 ].join('\n');
+
+function simpleParticipant(html: string): PreparedNativePlayerDocument {
+  // Blurring a field and clicking Next can happen in the same browser task.
+  // Reply on the same postMessage queue as the player's previous changes,
+  // after letting the player report any delta still in its debounce window.
+  const runtime = html.replace(simpleMessageBinding, `${simpleMessageBinding}
+  window.addEventListener('message', event => {
+    const request = event.data;
+    if (event.source !== window.parent || !sessionId || request?.type !== 'tcSimpleFlushInput' ||
+        request.sessionId !== sessionId || typeof request.requestId !== 'string') return;
+${simpleReportDelta}
+    window.parent.postMessage({type: 'tcSimpleInputFlushed', sessionId, requestId: request.requestId}, '*');
+  });`);
+  return {html: runtime, restoresAuthoredPageIds: true, flushSimpleInput: true};
+}
 
 function withSimplePageReport(html: string): string {
   // An immediate reload can retire the frame during Simple's debounce.

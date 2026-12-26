@@ -362,8 +362,8 @@ try {
       return { runId: row.runId, state: JSON.parse(row.state), timers: JSON.parse(row.timers ?? "{}"), parts };
     } finally { database.close(); }
   };
-  const enterProfessional = async (target, id) => {
-    await nav(target).click();
+  const enterProfessional = async (target, id, clickNext = () => nav(target).click()) => {
+    await clickNext();
     const lock = target.locator("tc-code-input.unit-lock-code");
     await lock.waitFor();
     assert.equal(await time(target).count(), 0);
@@ -438,13 +438,37 @@ try {
   try {
     const learner = await immediate.newPage();
     const id = await start(learner, "adaptive-immediate", bookletKey);
-    for (const field of ["var3", "var4"]) {
-      await player(learner).locator("#" + field).pressSequentially("3");
+    await currentTitle(learner, "Decision Unit").waitFor();
+    await player(learner).locator("#var3").waitFor();
+    const button = await nav(learner).boundingBox();
+    assert.ok(button);
+    // Both inputs are necessary to exceed 2. A single correct value must
+    // never allow the branch to hide a lost second edit.
+    for (const [field, value] of [["var3", "1"], ["var4", "2"]]) {
+      await player(learner).locator("#" + field).pressSequentially(value);
     }
-    const entered = await enterProfessional(learner, id);
+    const entered = await enterProfessional(learner, id,
+      () => learner.mouse.click(button.x + button.width / 2, button.y + button.height / 2));
     assert.equal(entered.testletKey, "stage1-professional");
     await currentTitle(learner, "Ⓒ Professional Unit").waitFor();
     console.log("adaptive_native=immediate-branch-after-last-input:passed");
+    const database = new DatabaseSync(sqliteFile, {readOnly: true});
+    try {
+      database.exec("PRAGMA busy_timeout=1000");
+      const readDecision = database.prepare(
+        "SELECT u.unit_json AS unit FROM original_test_numbers n JOIN original_native_units u " +
+        "ON n.test_run_id = u.test_run_id WHERE n.test_number = ? AND u.unit_name = 'decision-unit'"
+      );
+      await pollUntil(() => {
+        const row = readDecision.get(id);
+        const content = row && JSON.parse(row.unit).parts.find(part => part.id === "answers")?.content;
+        if (!content) return false;
+        const values = JSON.parse(content);
+        return [["var3", "1"], ["var4", "2"]].every(([field, value]) => values.some(
+          entry => entry.id === field && entry.value === value && entry.status === "VALUE_CHANGED"));
+      }, "Both answers saved in the decision unit");
+    } finally { database.close(); }
+    console.log("adaptive_native=both-inputs-saved-after-immediate-branch:passed");
   } finally {
     await immediate.close();
   }

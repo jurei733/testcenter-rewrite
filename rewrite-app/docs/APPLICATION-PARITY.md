@@ -52,6 +52,30 @@ data. The eight visible, unchanged controls on the first page must be
 `DISPLAYED` and the edited input must remain `VALUE_CHANGED`. This catches
 lost input observers even if the answer text survives a resource append.
 
+P022, P023 and P032 cover the last edit just before a task change. The
+adaptive test enters 1 and 2, then clicks Next with no wait after the last
+keystroke. The sum must exceed 2 to reach the professional branch. The
+test also reads both values and their changed status from the original
+decision unit in SQLite. Run `npm run smoke:ui:adaptive-runtime:built`.
+
+The five SHA-256-pinned Simple releases support an extra input request
+inside the participant frame. Before a regular move, the host waits for
+the current frame to send its own pending state and then acknowledge the
+request on the same message queue. This handles a click that reached the
+host before the last change from the frame. The acknowledgement carries
+no response data. A replaced frame or superseded move cancels the wait.
+Forced navigation retains priority. A silent player can hold navigation
+for at most 1.25 seconds, after which only received data can be used.
+
+P026 checks returning to a page, switching pages and units immediately
+and reloading as soon as the page controls change. The last two cases
+use Simple 5.2.0 and 6.0.5. Both report their own state immediately on
+a host page command. The browser checks the page requested at restart,
+the visible page and the retained answer. The smoke test installs a
+passive observer in the test frame before the player starts. The stored
+HTML and the downloaded files remain unchanged. The participant frame
+contains the compatibility code described above.
+
 P016, P028, P030, P040 and P041 also run a two-unit Verona player from
 the imported workspace. Its buttons follow the host's advertised targets.
 The default and ON expose the end action on the first unit, LAST_UNIT

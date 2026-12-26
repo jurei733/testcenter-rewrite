@@ -299,6 +299,39 @@ test('only the pinned Simple 5.2 and 6.0.5 participant documents report a page c
   }
 });
 
+test('only the five verified Simple participant releases report their own delta before confirming navigation', async () => {
+  const {prepareNativePlayerDocument, prepareNativePlayerHtml, prepareInlineSystemCheck} = load('native-player-html.ts');
+  for (const version of ['1.0.1', '2.1.0', '4.0.0', '5.2.0', '6.0.5']) {
+    const prefix = version === '6.0.5' ? 'verona-player-simple-' : 'verona-simple-player-';
+    const path = resolve(app, 'test-fixtures/original-testcenter/players/' + prefix + version + '.html.br.base64');
+    const source = brotliDecompressSync(Buffer.from(readFileSync(path, 'utf8'), 'base64')).toString('utf8');
+    const doc = await prepareNativePlayerDocument(source);
+    assert.equal(doc.flushSimpleInput, true, version);
+    const start = doc.html.indexOf("window.addEventListener('message', event => {\n    const request = event.data;");
+    const end = doc.html.indexOf('\n  });', start);
+    assert.ok(start >= 0 && end > start, version);
+    const sent = [], parent = {postMessage: (m, origin) => {assert.equal(origin, '*'); sent.push(m);}};
+    let receive, delta = {unitState: {dataParts: {answers: 'last'}}};
+    const install = new Function('window', 'Message', 'sessionId', doc.html.slice(start, end + 6));
+    install({parent, addEventListener: (type, f) => {assert.equal(type, 'message'); receive = f;}},
+      {send: {_createStateMsg: () => delta, _send: msg => sent.push(msg)}}, 'current');
+    const request = {type: 'tcSimpleFlushInput', sessionId: 'current', requestId: 'request'};
+    const reply = {type: 'tcSimpleInputFlushed', sessionId: 'current', requestId: 'request'};
+    receive({source: {}, data: request});
+    for (const change of [{sessionId: 'old'}, {requestId: 7}, {type: 'vopStartCommand'}]) {
+      receive({source: parent, data: {...request, ...change}});
+    }
+    assert.deepEqual(sent, []);
+    receive({source: parent, data: request});
+    assert.deepEqual(sent, [delta, reply]);
+    delta = {};
+    receive({source: parent, data: request});
+    assert.deepEqual(sent.slice(2), [reply]);
+    for (const other of [await prepareNativePlayerHtml(source), (await prepareInlineSystemCheck(source)).html,
+      (await prepareNativePlayerDocument(source + ' ')).html]) assert.doesNotMatch(other, /tcSimpleFlushInput/);
+  }
+});
+
 test('the published Simple 6.0.5 flushes a changed value before immediate adaptive navigation', async () => {
   const {prepareNativePlayerDocument, prepareNativePlayerHtml} = load('native-player-html.ts');
   const filename = resolve(app, 'test-fixtures/original-testcenter/players/verona-player-simple-6.0.5.html.br.base64');
@@ -962,9 +995,13 @@ test('returning to the originally restored page persists its number, index and c
   assert.deepEqual(unit.state, saved);
 });
 
-function pageBeforeUnit(t) {
+function pageBeforeUnit(t, simple = false) {
   t.mock.timers.enable({apis: ['setTimeout']});
   const f = playerChannel(), calls = [];
+  if (simple) {
+    f.lease = f.channel.bind({...f.frame}, f.lease.alias, () => true,
+      {restoresAuthoredPageIds: true, flushSimpleInput: true});
+  }
   assert.ok(f.channel.beginReady(f.lease));
   assert.ok(f.channel.completeReady(f.lease));
   const controller = Object.assign(Object.create(NativeController.prototype), {
@@ -980,6 +1017,72 @@ function pageBeforeUnit(t) {
   const move = (target = '#next', force = false) => controller.setUnitNavigationRequest(target, force);
   return {...f, page, report, move, calls};
 }
+
+function inputReply(f, request, changes = {}, envelope = {}) {
+  assert.equal(request.type, 'tcSimpleFlushInput');
+  assert.equal(request.sessionId, f.lease.nonce);
+  assert.equal(typeof request.requestId, 'string');
+  const reply = {...request, type: 'tcSimpleInputFlushed', ...changes};
+  assert.equal(f.channel.receive(f.event(reply, envelope)), undefined);
+}
+
+test('a Simple unit switch waits for the final input even if the click precedes its message', async t => {
+  const f = pageBeforeUnit(t, true);
+  const next = f.move();
+  const request = f.sent.at(-1).data;
+  for (const envelope of [{source: {}}, {origin: 'https://other.invalid'}]) inputReply(f, request, {}, envelope);
+  for (const changes of [{sessionId: 'old'}, {requestId: 'stale'}]) inputReply(f, request, changes);
+  const response = f.channel.receive(f.event({type: 'vopStateChangedNotification', sessionId: f.lease.nonce,
+    unitState: {dataParts: {answers: 'second edit'}}}));
+  assert.equal(response.message.unitState.dataParts.answers, 'second edit');
+  await Promise.resolve();
+  assert.deepEqual(f.calls, []);
+  inputReply(f, request);
+  assert.equal(await next, true);
+  assert.deepEqual(f.calls, ['flush', '2']);
+  const previous = f.move('#previous');
+  inputReply(f, request);
+  await Promise.resolve();
+  assert.deepEqual(f.calls, ['flush', '2']);
+  inputReply(f, f.sent.at(-1).data);
+  assert.equal(await previous, true);
+  assert.deepEqual(f.calls, ['flush', '2', 'flush', '1']);
+});
+
+test('a Simple unit switch needs both the page report and the final input from the same frame', async t => {
+  const f = pageBeforeUnit(t, true);
+  f.page('2');
+  const first = f.move();
+  inputReply(f, f.sent.at(-1).data);
+  await Promise.resolve();
+  assert.deepEqual(f.calls, []);
+  f.report('2');
+  assert.equal(await first, true);
+  const stale = f.move();
+  const current = f.move('#previous');
+  inputReply(f, f.sent.at(-1).data);
+  assert.deepEqual(await Promise.all([stale, current]), [false, true]);
+  const retired = f.move();
+  f.channel.clear();
+  assert.equal(await retired, false);
+  assert.deepEqual(f.calls, ['flush', '2', 'flush', '1']);
+});
+
+test('a forced move supersedes an input request and a silent frame cannot trap the participant', async t => {
+  const f = pageBeforeUnit(t, true);
+  const next = f.move();
+  assert.equal(await f.move('#previous', true), true);
+  assert.equal(f.sent.length, 1);
+  inputReply(f, f.sent[0].data);
+  assert.equal(await next, false);
+  const silent = f.move();
+  t.mock.timers.tick(1_249);
+  await Promise.resolve();
+  assert.deepEqual(f.calls, ['flush', '1']);
+  t.mock.timers.tick(1);
+  assert.equal(await silent, true);
+  assert.deepEqual(f.calls, ['flush', '1', 'flush', '2']);
+});
 
 test('a quick unit switch flushes after the current player reports its requested page', async t => {
   const f = pageBeforeUnit(t);
@@ -1043,7 +1146,7 @@ test('only an unforced IQB 19.2 player end enters the regular guarded return to 
    globalThis.document={head:{querySelector:selector=>selector==='meta[name="testcenter-original-ui-version"]'&&content?{content}:null}};
    const calls=[];
    const controller=Object.assign(Object.create(NativeController.prototype),{
-    booklet:{config:{lock_test_on_termination:'ON'}},nativePlayer:{channel:{}},
+    booklet:{config:{lock_test_on_termination:'ON'}},nativePlayer:{channel:{prepareUnitMove: () => undefined}},
     router:{navigate(...args){calls.push(['navigate',...args]);return Promise.resolve(false);}},
     terminateTest(...args){calls.push(['terminate',...args]);return Promise.resolve(true);}
    });

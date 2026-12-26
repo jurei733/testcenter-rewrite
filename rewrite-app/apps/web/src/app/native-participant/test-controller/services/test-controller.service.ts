@@ -894,11 +894,12 @@ export class TestControllerService {
       });
     }
     this.pendingUnitMove = undefined;
-    const pendingPage = this.nativePlayer.channel.pendingPageNavigation;
-    if (pendingPage && !force && navString !== UnitNavigationTarget.ERROR && navString !== UnitNavigationTarget.PAUSE) {
+    const pendingPlayer = !force && navString !== UnitNavigationTarget.ERROR && navString !== UnitNavigationTarget.PAUSE
+      ? this.nativePlayer.channel.prepareUnitMove() : undefined;
+    if (pendingPlayer) {
       const move = Symbol();
       this.pendingUnitMove = move;
-      const stillOwned = await pendingPage;
+      const stillOwned = await pendingPlayer;
       if (this.pendingUnitMove !== move) return false;
       this.pendingUnitMove = undefined;
       if (!stillOwned || !this.nativeCurrent) return false;
