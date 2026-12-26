@@ -147,7 +147,26 @@ async function run({browser,base,password,output}) {
     await comment.fill('');
     console.log('native_booklet_options=immediate-comment-reopen-keeps-actions-above-save-notice:passed');
     await by('comment-toolbar-show-list').click();
-    await by('comment-list-unit-comments').filter({hasText:text}).waitFor();
+    const listed = by('comment-list-unit-comments').filter({hasText:text});
+    await listed.waitFor();
+    await page.keyboard.press('Tab');
+    assert.ok(await listed.evaluate(el => document.activeElement?.contains(el)),
+      'Tab after the toolbar reaches the stored Unit comment');
+    await page.keyboard.press('Enter');
+    await by('comment-diag-delete').waitFor();
+    assert.equal(await comment.inputValue(),text);
+    for (const [width,height] of [[360,740],[480,320],[568,320],[320,568]]) {
+      await page.setViewportSize({width,height});
+      await nextFrame();
+      await comment.scrollIntoViewIfNeeded();
+      const readable = await comment.evaluate(el => {
+        const area = el.closest('.scrollable-area').getBoundingClientRect();
+        const field = el.getBoundingClientRect();
+        return field.top >= area.top - 1 && field.bottom <= area.bottom + 1;
+      });
+      assert.ok(readable,'All lines stay in view when the Delete button appears at ' + width);
+    }
+    console.log('native_booklet_options=listed-comment-opens-by-keyboard-with-edit-and-delete-controls:passed');
     await page.keyboard.press('Escape');
     await settle(false);
     await by('time-value').waitFor();

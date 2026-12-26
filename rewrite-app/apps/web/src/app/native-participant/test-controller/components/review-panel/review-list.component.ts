@@ -1,7 +1,7 @@
 import {
   Component, EventEmitter, type OnInit, Output
 } from '@angular/core';
-import { MatListItem, MatSelectionList } from '@angular/material/list';
+import { MatActionList, MatListItem } from '@angular/material/list';
 import { MatButton } from '@angular/material/button';
 import { Observable } from 'rxjs';
 import { AsyncPipe } from '@angular/common';
@@ -13,7 +13,7 @@ import { BackendService } from '../../services/backend.service';
   selector: 'tc-review-list',
   imports: [
     MatListItem,
-    MatSelectionList,
+    MatActionList,
     MatButton,
     AsyncPipe
   ],
@@ -23,21 +23,21 @@ import { BackendService } from '../../services/backend.service';
     <div class="wrapper">
       <div class="scrollable-area">
         <h3>Kommentare zu dieser Unit</h3>
-        <mat-selection-list>
+        <mat-action-list aria-label="Kommentare zu dieser Unit">
           @for (review of unitReviews$ | async; track review.id) {
-            <mat-list-item (click)="editReview.emit(review)">
+            <button type="button" mat-list-item (click)="editReview.emit(review)">
               <span data-cy="comment-list-unit-comments" class="review-entry">{{ review.entry }}</span>
-            </mat-list-item>
+            </button>
           }
-        </mat-selection-list>
+        </mat-action-list>
         <h3>Kommentare zum gesamten Testheft</h3>
-        <mat-selection-list>
+        <mat-action-list aria-label="Kommentare zum gesamten Testheft">
           @for (review of bookletReviews$ | async; track review.id) {
-            <mat-list-item (click)="editReview.emit(review)">
+            <button type="button" mat-list-item (click)="editReview.emit(review)">
               <span data-cy="comment-list-booklet-comments" class="review-entry">{{ review.entry }}</span>
-            </mat-list-item>
+            </button>
           }
-        </mat-selection-list>
+        </mat-action-list>
       </div>
       <button mat-button class="close-button" (click)="close.emit()">
         Schließen
@@ -59,7 +59,7 @@ import { BackendService } from '../../services/backend.service';
     .scrollable-area {
       overflow: auto;
     }
-    mat-list-item {
+    button[mat-list-item] {
       margin-bottom: 1rem;
     }
     .review-entry {
