@@ -224,7 +224,7 @@ async function runStudy(base, password, version, prefix, fixture, reference) {
   const progress = async (label, opened, saved, units) => {
     const totals = await request(label + '-totals', ws + '/results', 'GET', 200, admin);
     const study = await request(label + '-study', ws + '/studyresults', 'GET', 200, studyToken);
-    const details = await request(label + '-details', ws + '/responses/detailed?groups=' + group, 'GET', 200, admin);
+    const details = await request(label + '-details', ws + '/responses/detailed', 'GET', 200, admin);
     validateStudyProgress(prefix, {opened, saved, units}, totals, study, details);
   };
   await progress('initial', 0, 0, 0);
@@ -271,7 +271,7 @@ async function runStudy(base, password, version, prefix, fixture, reference) {
   const totals = await request('results', ws + '/results', 'GET', 200, admin);
   assert.equal(totals.length, 1);
   totals[0].lastChange = observedTime(totals[0].lastChange);
-  const details = await request('details', ws + '/responses/detailed?groups=' + group, 'GET', 200, admin);
+  const details = await request('details', ws + '/responses/detailed', 'GET', 200, admin);
   assert.equal(details[group].length, 1);
   const report = async (label, type, name, extra = '') => {
     const path = ws + '/report/' + type + '?dataIds=' + name + extra;
