@@ -543,6 +543,22 @@ remain intact. A failed preview disables deletion until a successful
 retry. A failed list refresh must retain the confirmed deletion. Reloading
 the list after another upload updates the open row and keeps its sort.
 
+For P080 through P083 the same browser scenario uploads three different
+PNGs to one response without waiting between requests. A delayed second
+preview must not replace the third after moving on. Deletion is disabled
+while the second image is loading. Check the names and bytes of the third
+and second downloads, remove the middle file and reload. The two neighbours
+and the other person's photo must remain intact. The tests in
+`scripts/original-attachment-response.test.mjs` also exercise same-second
+writes, rollback and concurrent deletion using the storage adapters.
+
+The original releases timestamp these updates in whole seconds in
+`backend/src/helper/AttachmentFiles.class.php`. The update in
+`backend/src/dao/TestDAO.class.php` requires a strictly greater timestamp.
+For close writes, compare the attachment list and response export with
+the stored files. An HTTP success code alone can miss an unlinked file
+or a stale reference to a deleted image.
+
 For P084 and P085, run `node --test scripts/attachment-pages-pdf.test.mjs`.
 The original PDF layout retains the 20 mm top and left offsets, 40 mm
 square code, font, line breaks and bookmark destinations. In IQB 19.0 and

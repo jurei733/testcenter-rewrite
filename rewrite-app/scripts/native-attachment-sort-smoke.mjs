@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import {onWire, pathFor} from './native-attachment-smoke-fixture.mjs';
-import {raceWithSmokeDeadline} from './smoke-deadline.mjs';
+import {raceWithSmokeDeadline, waitForViewportPaint} from './smoke-deadline.mjs';
 import {createSmokeRouteFailureGate} from './smoke-route-failure-gate.mjs';
 
 const filePath = row => pathFor(row, 'file') + '/' + encodeURIComponent(row.attachmentFileIds[0]);
 
 /** Use two different, identifiable images for the same variable in one group. */
-export async function checkSortedAttachments(page, {base, seed, native, multipart, rows, signIn, photos, mark}) {
+export async function checkSortedAttachments(page, {base, seed, native, multipart, rows, signIn, photos, downloadFile, mark}) {
   const target = {
     tenant: 'demo-tenant', workspace: 'ordered-attachments', group: 'experimental-attachment-order',
     label: 'Reihenfolge', person: 'attach-order-b', peers: ['attach-order-a'], login: 'attach-order-manager'
@@ -53,6 +53,9 @@ export async function checkSortedAttachments(page, {base, seed, native, multipar
       for (const control of [preview, download, remove]) assert.equal(await control.count(), 0);
       return;
     }
+    // On a file change the old Blob URL is revoked immediately. Wait for
+    // the new preview and its matching link before reading the image bytes.
+    await download.and(page.locator('[download="' + expected.name + '"]')).waitFor();
     await preview.waitFor();
     const bytes = await preview.evaluate(async image => {
       await image.decode();
@@ -173,4 +176,107 @@ export async function checkSortedAttachments(page, {base, seed, native, multipar
   assert.equal(await deletedRow.locator('.mat-column-status span').innerText(), '0');
   assert.equal(await header.getAttribute('aria-sort'), 'descending');
   mark('failed-refresh-retains-confirmed-delete-and-rebinds-new-file-on-retry');
+
+  // Use the now empty first row. Keep the replacement in the second row
+  // as an independent check that navigation and deletion stay in scope.
+  const sequence = photos.map((photo, index) => ({photo, name: 'Seite-' + index + '.png'}));
+  assert.equal(sequence.length, 3);
+  for (const {photo, name} of sequence) {
+    await native(pathFor(first, 'file'), target.token, {method: 'POST', status: 201, body: multipart(photo, name)});
+  }
+  const currentRow = async () => (await imageRows()).find(item => item.attachmentId === first.attachmentId);
+  const ids = (await currentRow()).attachmentFileIds;
+  assert.equal(ids.length, 3);
+  assert.equal(new Set(ids).size, 3);
+  const path = index => pathFor(first, 'file') + '/' + encodeURIComponent(ids[index]);
+  // Derive the order from the server. Nothing here depends on the IDs
+  // sorting the same way when two images share a timestamp.
+  const ordered = [];
+  for (const index of ids.keys()) {
+    const response = await native(path(index), target.token);
+    const bytes = Buffer.from(await response.arrayBuffer());
+    const match = sequence.find(file => file.photo.equals(bytes));
+    assert.ok(match);
+    ordered.push(match);
+  }
+  assert.equal(new Set(ordered).size, 3);
+  await page.reload({waitUntil: 'domcontentloaded'});
+  await select(rowFor(first));
+  await checkSelected(ordered[0]);
+  mark('back-to-back-uploads-preserve-all-three-images-after-reload');
+
+  const next = sidebar.getByRole('button', {name: 'Next instance from this image-attachment'});
+  const previous = sidebar.getByRole('button', {name: 'Previous instance from this image-attachment'});
+  await checkLatePreview(page, path(1), ordered[1].photo, async held => {
+    await next.click();
+    await held.waitForArrival();
+    await sidebar.getByText('2 / 3', {exact: true}).waitFor();
+    assert.ok(await remove.isDisabled());
+    assert.equal(await download.count(), 0);
+    assert.equal(await preview.count(), 0);
+    await next.click();
+    await checkSelected(ordered[2]);
+    await held.deliver();
+    await sidebar.getByText('3 / 3', {exact: true}).waitFor();
+    await checkSelected(ordered[2]);
+    await downloadFile(page, ordered[2].photo, ordered[2].name);
+    assert.ok(await remove.isEnabled());
+  });
+  mark('late-middle-image-cannot-replace-third-preview-or-enable-delete-while-loading');
+
+  await previous.click();
+  await checkSelected(ordered[1]);
+  await downloadFile(page, ordered[1].photo, ordered[1].name);
+  const middle = onWire(page, 'DELETE', path(1));
+  const refreshed = onWire(page, 'GET', '/attachments/list');
+  await remove.click();
+  assert.equal((await middle).status(), 200);
+  assert.equal((await refreshed).status(), 200);
+  assert.deepEqual((await currentRow()).attachmentFileIds, [ids[0], ids[2]]);
+  await native(path(1), target.token, {status: 404});
+  await page.reload({waitUntil: 'domcontentloaded'});
+  await select(rowFor(first));
+  await checkSelected(ordered[0]);
+  await next.click();
+  await checkSelected(ordered[2]);
+  await select(rowFor(second));
+  await checkSelected(fresh);
+  mark('middle-file-delete-keeps-both-neighbours-and-peer-after-reload');
+}
+
+async function checkLatePreview(page, path, expected, exercise) {
+  const arrived = Promise.withResolvers(), release = Promise.withResolvers();
+  const gate = createSmokeRouteFailureGate();
+  const match = url => url.pathname === path;
+  const handler = gate.wrap('held-middle-preview', async route => {
+    const response = await route.fetch();
+    try {
+      assert.equal(response.status(), 200);
+      assert.deepEqual(await response.body(), expected);
+      arrived.resolve();
+      await release.promise;
+      await route.fulfill({response});
+    } finally { await response.dispose(); }
+  });
+  let primary;
+  await page.route(match, handler);
+  try {
+    const received = onWire(page, 'GET', path);
+    await exercise({
+      waitForArrival: () => raceWithSmokeDeadline(arrived.promise, 10000, () => { throw Error('Expected the middle preview.'); }),
+      async deliver() {
+        release.resolve();
+        assert.equal(await (await received).finished(), null);
+        await waitForViewportPaint(page);
+      }
+    });
+  } catch (error) { primary = error; }
+  finally {
+    gate.beginCleanup();
+    release.resolve();
+    await gate.settle();
+    await page.unroute(match, handler);
+  }
+  const failure = gate.failure(primary);
+  if (failure) throw failure;
 }

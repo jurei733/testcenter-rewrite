@@ -440,7 +440,7 @@ try{
  page=await browser.newPage({viewport:{width:1450,height:950},locale:'de-DE'});
  page.setDefaultTimeout(15000);
  page.on('pageerror',error=>errors.push(String(error)));
- await checkSortedAttachments(page,{base,seed,native,multipart,rows,signIn,photos:[plainPhoto,foreignPhoto],mark});
+ await checkSortedAttachments(page,{base,seed,native,multipart,rows,signIn,photos:[plainPhoto,foreignPhoto,originalUnit],downloadFile,mark});
  assert.deepEqual(errors,[]);
  await writeFile(join(artifacts,'results.json'),JSON.stringify({verified:true,markers,ownedPng:{bytes:originalUnit.length,sha256:digest(originalUnit)},
   cameraPng:{bytes:cameraPng.length,sha256:digest(cameraPng),dimensions},retiredWorkers:workers.length,scopedFileDelete:{deletedFileId:uploadedId,retainedFileId:cameraId},
