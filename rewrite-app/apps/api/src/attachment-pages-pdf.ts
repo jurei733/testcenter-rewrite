@@ -22,6 +22,8 @@ const ORIGINAL_BASELINE_FROM_TOP = 40.086;
 const ORIGINAL_LINES_PER_PAGE = 50;
 const ORIGINAL_LABEL_SIZE = 12;
 const ORIGINAL_LABEL_FONT = PDFName.of("Helvetica");
+const QR_OFFSET = 20 * POINTS_PER_MILLIMETER;
+const QR_SIZE = 40 * POINTS_PER_MILLIMETER;
 const SOFT_HYPHEN = "\u00ad";
 const NO_BREAK_SPACE = "\u00a0";
 const UNICODE_SPACE = /[\p{White_Space}\p{Z}]/u;
@@ -262,16 +264,35 @@ const wrapPdfText = (
   return truncatedLines;
 };
 
+// The scanner expects the code at 20/20 mm on the last sheet. TCPDF can
+// print a long caption through its modules. Keep the original line breaks,
+// font and alignment, moving only a block that would reach into the code.
+const reserveOriginalQrSpace = (lines: string[], measure: (line: string) => number): string[] => {
+  const start = Math.max(0, Math.floor((lines.length - 1) / ORIGINAL_LINES_PER_PAGE) * ORIGINAL_LINES_PER_PAGE);
+  const last = lines.slice(start);
+  // Four clear modules even for the smallest 21 × 21 code.
+  const edge = QR_OFFSET + QR_SIZE + 4 * QR_SIZE / 21;
+  const topRows = Math.ceil((edge + ORIGINAL_LABEL_SIZE - ORIGINAL_BASELINE_FROM_TOP) / ORIGINAL_LINE_HEIGHT);
+  // The first baseline is above the code. Subsequent centered lines may
+  // still fit to its right, including labels with explicit blank lines.
+  if (!last.slice(1, topRows).some(line => (ORIGINAL_PAGE_WIDTH - measure(line)) / 2 < edge)) return lines;
+  const split = last.length + topRows > ORIGINAL_LINES_PER_PAGE;
+  const keep = split ? Math.ceil(last.length / 2) : 0;
+  const blankRows = topRows + (split ? ORIGINAL_LINES_PER_PAGE - keep : 0);
+  // Empty slots advance the baseline without adding text to the PDF.
+  return [...lines.slice(0, start + keep), ...Array<string>(blankRows).fill(""), ...last.slice(keep)];
+};
+
 const drawOriginalAttachmentQr = (page: PDFPage, attachmentId: string): void => {
   const { modules } = QRCode.create(attachmentId, { errorCorrectionLevel: "L" });
-  const left = 20 * POINTS_PER_MILLIMETER;
+  const left = QR_OFFSET;
   const top = page.getHeight() - left;
-  const moduleSize = 40 * POINTS_PER_MILLIMETER / modules.size;
+  const moduleSize = QR_SIZE / modules.size;
   const dimension = moduleSize.toFixed(6);
   const operators = ["q", "0 0 0 rg"];
 
   // TCPDF fills each dark module at its PDF coordinates and leaves the
-  // light modules transparent, including where the label crosses the QR.
+  // light modules transparent. Keep label text out of those gaps.
   for (let row = 0; row < modules.size; row++) {
     const y = (top - row * moduleSize).toFixed(6);
     for (let column = 0; column < modules.size; column++) {
@@ -347,8 +368,8 @@ export const createAttachmentPagesPdf = async (input: {
     const labelSize = 16;
     const measureRewriteLine = (value: string): number => boldFont.widthOfTextAtSize(value, labelSize);
     const labelLines = originalLayout
-      ? wrapOriginalPdfText(authoredLabel, measureOriginalWrapCharacter,
-        line => measureOriginalLine(encodeOriginalLine(line))).map(encodeOriginalLine)
+      ? reserveOriginalQrSpace(wrapOriginalPdfText(authoredLabel, measureOriginalWrapCharacter,
+        line => measureOriginalLine(encodeOriginalLine(line))).map(encodeOriginalLine), measureOriginalLine)
       : wrapPdfText(toPdfSafeText(authoredLabel), A4_WIDTH - PAGE_MARGIN * 2, measureRewriteLine);
 
     if (!originalLayout) page.drawText("Attachment capture page", {

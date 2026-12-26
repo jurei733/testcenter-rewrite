@@ -504,6 +504,20 @@ remain intact. A failed preview disables deletion until a successful
 retry. A failed list refresh must retain the confirmed deletion. Reloading
 the list after another upload updates the open row and keeps its sort.
 
+For P084 and P085, run `node --test scripts/attachment-pages-pdf.test.mjs`.
+The original PDF layout retains the 20 mm top and left offsets, 40 mm
+square code, font, line breaks and bookmark destinations. In IQB 19.0 and
+19.2, the 450-character `long` and `kerning` captions from the reference
+fixtures print through the QR modules. On rendered A4 sheets this can
+prevent decoding. The Rewrite moves the final label block below the code
+when the second or a later line would enter its reserved area. Other
+blocks retain their original coordinates. The tests compare the four
+affected fixtures against the measured TCPDF positions with a 165 point
+vertical shift. A block of 40 to 50 affected lines is split across two
+sheets, retaining the bookmark on the first and the QR on the last.
+The tests also cover 39, 40, 50, 89 and 90 lines followed by another
+person's page.
+
 For P081 and P086 the live camera run uses a named Y4M input device. A
 second scan on a narrow screen requires an explicit review step. It checks
 the image and review control at 320, 390, 667, 768 and 900 pixels. The

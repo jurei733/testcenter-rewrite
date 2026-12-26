@@ -137,7 +137,7 @@ test("Original printed QR occupies the Source 20/20/40/40 mm region on each atta
   assert.equal(rows.length,2);
   for(const [index,{page,nativeQrCount,imageCount,modules}] of rows.entries()) {
     assert.equal(nativeQrCount,1);
-    assert.equal(imageCount,0,"Only the dark modules may paint over the label");
+    assert.equal(imageCount,0,"The code must retain its vector modules");
     near(page.getWidth(),595.276); near(page.getHeight(),841.89);
     const {modules: qr} = QRCode.create(attachments[index].attachmentId,{errorCorrectionLevel:"L"});
     const expected = [];
@@ -151,10 +151,47 @@ test("Original printed QR occupies the Source 20/20/40/40 mm region on each atta
   }
 });
 
+test("Original multi-page labels leave room for every QR without losing text or bookmark targets",async()=>{
+  const wide = "Text am Rand der Druckvorlage ".repeat(2);
+  for (const [count, pageSizes] of [[39,[39]], [40,[20,20]], [50,[25,25]], [89,[50,39]], [90,[50,20,20]]]) {
+    const labels = Array.from({length:count}, (_, index) =>
+      "R" + String(index + 1).padStart(2, "0") + (index % 50 === 1 ? " " + wide.trim() : ""));
+    const items = [{...attachment,personLabel:labels.join("\n")},
+      {...attachment,attachmentId:"another-attachment",personLabel:"Zweite Person"}];
+    const pages = await rendered({attachments:items,layout:"original",labelTemplate:"%TESTTAKER%"});
+    assert.equal(pages.length,pageSizes.length+1);
+    let start = 0;
+    for (const [index,n] of pageSizes.entries()) {
+      const {nativeQrCount,content,page} = pages[index];
+      const final = index === pageSizes.length-1;
+      assert.equal(nativeQrCount,Number(final));
+      const lines = [...content.matchAll(/1 0 0 1 ([-\d.]+) ([-\d.]+) Tm\n<([a-f\d]+)> Tj/gi)];
+      assert.deepEqual(lines.map(m=>Buffer.from(m[3],"hex").toString("latin1")),labels.slice(start,start+n));
+      for (const match of lines) {
+        const fromTop = (page.getHeight()-Number(match[2]))/mm;
+        if (final) assert.ok(fromTop >= 72,"Keep the full text below the QR and its quiet zone");
+        assert.ok(fromTop < 274,"Keep the bottom margin");
+      }
+      start += n;
+    }
+    assert.equal(start,count);
+    const next = pages.at(-1);
+    assert.equal(next.nativeQrCount,1);
+    const outlines = next.pdf.catalog.lookup(PDFName.of("Outlines"));
+    const first = outlines.lookup(PDFName.of("First"));
+    assert.equal(first.lookup(PDFName.of("Dest"),PDFArray).get(0).toString(),pages[0].page.ref.toString());
+    assert.equal(first.lookup(PDFName.of("Next")).lookup(PDFName.of("Dest"),PDFArray).get(0).toString(),next.page.ref.toString());
+  }
+});
+
 const originalReference = JSON.parse(await readFile(
   new URL("./fixtures/original-attachment-pdf-labels.json",import.meta.url),"utf8"));
 for(const reference of originalReference.cases) {
-  test(`Original PDF matches actual unmodified TCPDF label text, positions and pages: ${reference.name}`,async()=>{
+  const intersectsCode = ["long","kerning","word","hyphens"].includes(reference.name);
+  const description = intersectsCode
+    ? "Original PDF moves overlapping TCPDF text exactly eleven lines below its source position"
+    : "Original PDF matches actual unmodified TCPDF label text, positions and pages";
+  test(`${description}: ${reference.name}`,async()=>{
     const rows = await rendered({attachments:[{...attachment,attachmentId:"1:Own Unit:own-image",
       personLabel:"Own Group/own-login/own-code",bookletKey:"Own Booklet",unitKey:"Own Unit"}],
       layout:"original",labelTemplate:reference.labelTemplate});
@@ -180,10 +217,13 @@ for(const reference of originalReference.cases) {
       });
       assert.deepEqual(text.map(line=>line.text),expected.text.map(line=>line.text),"No text, spaces or lines may be lost or truncated");
       for(const [lineIndex,line] of text.entries()) {
-        // Source's independently serialized coordinates, not renderer-derived
-        // expectations or a below-QR constraint that Source does not satisfy.
+        // Use the independently measured TCPDF coordinates. For the four
+        // overlapping fixtures only, require the entire block to move by
+        // exactly 165 points. The QR, pagination and x positions stay fixed.
         assert.ok(Math.abs(line.x-expected.text[lineIndex].x)<0.001);
-        assert.ok(Math.abs(line.y-expected.text[lineIndex].y)<0.001);
+        const expectedY = expected.text[lineIndex].y - (intersectsCode ? 165 : 0);
+        assert.ok(Math.abs(line.y-expectedY)<0.001);
+        if (intersectsCode) assert.ok((page.getHeight()-line.y)/mm >= 72);
       }
     }
   });
