@@ -16,6 +16,8 @@ const peerAnswer = 'Unrelated peer response β';
 const initial = [{key:'avatar',value:'blue'}, {key:'language',value:'de'}];
 const update = [{key:'avatar',value:'red'}, {key:'tool',value:'calculator'}];
 const merged = [update[0], initial[1], update[1]];
+const clearTool = {key:'tool',value:''};
+const cleared = [update[0], initial[1], clearTool];
 const iframeSelector = 'iframe.unitHost';
 const unit = (id, name) => '/test/' + id + '/unit/' + name;
 
@@ -28,7 +30,8 @@ async function seed({services, password}) {
     <script type="application/ld+json">{"$schema":"https://raw.githubusercontent.com/verona-interfaces/metadata/master/verona-module-metadata.json","id":"owned-parameter-player","version":"1.0.0","specVersion":"6.0","metadataVersion":"2.0","type":"player","name":[{"lang":"de","value":"Owned Parameter Player"}]}</script>
     <body><p id="unit"></p><pre id="parameters"></pre><pre id="trusted-clicks">[]</pre>
     <label>Owned answer <input id="answer" disabled></label>
-    <button id="publish" disabled>Publish parameters</button><button id="next" disabled>Next unit</button>
+    <button id="publish" disabled>Publish parameters</button><button id="clear" disabled>Clear tool</button>
+    <button id="next" disabled>Next unit</button>
     <script>
       let sessionId, definition;
       const answer=document.querySelector('#answer'), clicks=[];
@@ -51,14 +54,17 @@ async function seed({services, password}) {
       answer.addEventListener('input',()=>send('vopStateChangedNotification',{
         unitState:{dataParts:{answer:answer.value},presentationProgress:'complete',responseProgress:'complete'}
       }));
-      document.querySelector('#publish').addEventListener('click',event=>{
+      function publish(event,sharedParameters) {
         clicks.push({trusted:event.isTrusted,definition,sessionId});
         document.querySelector('#trusted-clicks').textContent=JSON.stringify(clicks);
         send('vopStateChangedNotification',{playerState:{
           validPages:[{id:'one',label:'One'}],currentPage:'one',
-          sharedParameters:definition==='publisher'?${JSON.stringify(initial)}:${JSON.stringify(update)}
+          sharedParameters
         }});
-      });
+      }
+      document.querySelector('#publish').addEventListener('click',event=>
+        publish(event,definition==='publisher'?${JSON.stringify(initial)}:${JSON.stringify(update)}));
+      document.querySelector('#clear').addEventListener('click',event=>publish(event,[${JSON.stringify(clearTool)}]));
       document.querySelector('#next').addEventListener('click',()=>send('vopUnitNavigationRequestedNotification',{target:'next'}));
       parent.postMessage({type:'vopReadyNotification',metadata:{specVersion:'6.0'}},'*');
     </script></body></html>`, 'text/html');
@@ -104,14 +110,14 @@ async function save(page, frame, actor, value) {
   assert.ok(await (await saved).request().headerValue('authtoken')===actor.token);
 }
 
-async function publish(page, frame, actor, definition, expected) {
+async function publish(page, frame, actor, definition, expected, action = 'Publish parameters') {
   const notice = page.waitForResponse(response => {
     const request = response.request();
     return new URL(response.url()).pathname === '/test/' + actor.id + '/state' && request.method()==='PATCH' &&
       request.postDataJSON()?.some(row=>row.key==='SHARED_PARAMETERS'&&row.content===JSON.stringify(expected));
   });
   void notice.catch(()=>{});
-  const button = frame.getByRole('button',{name:'Publish parameters',exact:true});
+  const button = frame.getByRole('button',{name:action,exact:true});
   const frameStamp = () => button.evaluate(element=>({
     timeOrigin:element.ownerDocument.defaultView.performance.timeOrigin,
     sessionId:element.ownerDocument.body.dataset.playerSession
@@ -135,14 +141,15 @@ async function verifyLogs(sqliteFile, owner, peer) {
       FROM participant_test_logs l JOIN original_test_numbers n ON n.test_run_id = l.test_run_id
       WHERE l.log_key = 'SHARED_PARAMETERS' ORDER BY l.rowid`).all();
     assert.deepEqual(rows.map(row=>({number:row.number,unit:row.unit,content:JSON.parse(row.content)})),[
-      {number:owner,unit:null,content:JSON.stringify(initial)}, {number:owner,unit:null,content:JSON.stringify(merged)}
+      {number:owner,unit:null,content:JSON.stringify(initial)}, {number:owner,unit:null,content:JSON.stringify(merged)},
+      {number:owner,unit:null,content:JSON.stringify(cleared)}
     ]);
     assert.ok(!rows.some(row=>row.number===peer));
     return {ownedEntries:rows.length, peerEntries:0, testLevel:true};
   } finally { db.close(); }
 }
 
-await withOwnedNativeParticipantBrowser({scenario:'native-shared-parameters',seed,
+await withOwnedNativeParticipantBrowser({scenario:'native-shared-parameters',seed,originalUiVersion:'19.2',
   async run({browser, base, password, output, read, sqliteFile}) {
     const result = {browser:browser.version(), browserErrors:[], phases:{}};
     const pages = [];
@@ -182,13 +189,19 @@ await withOwnedNativeParticipantBrowser({scenario:'native-shared-parameters',see
       const fresh = await open(ownerName,390);
       assert.equal(fresh.actor.id,owner.actor.id);
       assert.ok(fresh.actor.token!==owner.actor.token);
-      await expectUnit(fresh.page,fresh.actor.id,2,'consumer',merged);
+      const resumed = await expectUnit(fresh.page,fresh.actor.id,2,'consumer',merged);
       assert.deepEqual(await parameters(fresh.actor),merged);
       result.phases.freshResume = {sameNativeTest:true,freshContext:true,parameters:merged};
-      result.phases.audit = await verifyLogs(sqliteFile,owner.actor.id,peer.actor.id);
       await fresh.page.screenshot({path:join(output,'resumed-shared-parameters.png')});
+      result.phases.clear = await publish(fresh.page,resumed,fresh.actor,'consumer',cleared,'Clear tool');
+      assert.deepEqual(await parameters(fresh.actor),cleared);
+      await fresh.page.reload();
+      await expectUnit(fresh.page,fresh.actor.id,2,'consumer',cleared);
+      assert.deepEqual(await parameters(peer.actor),[]);
+      result.phases.audit = await verifyLogs(sqliteFile,owner.actor.id,peer.actor.id);
       assert.deepEqual(result.browserErrors,[]);
       console.log('native_shared_parameters=trusted-publish-merge-log-and-isolate:passed');
+      console.log('native_shared_parameters=clear-one-key-and-reload:passed');
     } finally {
       await writeFile(join(output,'result.json'),JSON.stringify(result,null,2)+'\n');
       for (const page of pages) await page.context().close();

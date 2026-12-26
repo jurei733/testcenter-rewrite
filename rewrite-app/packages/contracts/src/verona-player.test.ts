@@ -26,10 +26,19 @@ test("Verona shared parameters normalize and merge by key", () => {
       { key: " avatar ", value: "blue" },
       { key: "", value: "ignored" },
       { key: "empty", value: "" },
+      { key: "missing" },
+      { key: "null", value: null },
       { key: "avatar", value: "green" },
       { key: "invalid", value: 7 }
     ]),
-    [{ key: "avatar", value: "green" }]
+    [{ key: "avatar", value: "green" }, { key: "empty", value: "" }]
+  );
+  assert.deepEqual(
+    mergeVeronaSharedParameters(
+      [{key: "selection", value: "Wörterbuch"}, {key: "avatar", value: "blue"}],
+      [{key: "selection", value: ""}, {key: "avatar", value: false}]
+    ),
+    [{key: "selection", value: ""}, {key: "avatar", value: "blue"}]
   );
   assert.deepEqual(
     mergeVeronaSharedParameters(

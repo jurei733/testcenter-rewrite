@@ -168,7 +168,7 @@ export const load = ({firstValueFrom, concat, defer, EMPTY, timer, createTicker,
       'canDeactivateUnit', 'checkAndSolveCompleteness', 'checkAndSolveTimer', 'checkAndSolveLeaveLocks', 'resolveLeaveCheckResult', 'endTestTitle',
       'clearCodeLock', 'writeUnitLeaveLocks', 'writeTestletLeaveLocks',
       'getNavigationState', 'unitIsInaccessible', 'restoreTime', 'updateSingleLock', 'updateAllLocks',
-      'willAlsoEndTest', 'shouldShowConfirmationUI', 'terminateConfirmedLeave', 'terminateTest',
+      'willAlsoEndTest', 'isOngoingForExit', 'shouldShowConfirmationUI', 'terminateConfirmedLeave', 'terminateTest',
       '_currentUnitSequenceId', 'currentUnitSequenceId', 'currentUnitSequenceId$'])}
  }
  class NativeTimerRoot {

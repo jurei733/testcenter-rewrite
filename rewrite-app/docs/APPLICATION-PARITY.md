@@ -388,6 +388,24 @@ without a retry. The check compares both the server value and the
 visible answer after choosing **Weiter**. All responses come from the
 running application.
 
+P024 and P025 also use `npm run smoke:ui:native-shared-parameters:built`.
+The original 19.2 controller accepts an empty string as a new value.
+Publishing an empty selection must update the active frame, preserve
+the other keys and remain empty on reload. The check includes a peer
+in the same group and asserts the exact sequence of stored log entries.
+The 19.0 controller historically ignored empty values. That behavior is
+limited to the explicit 19.0 UI profile. A missing or non-string value
+cannot clear a previous selection.
+
+P041, P042 and P048 include `npm run smoke:ui:native-paused-exit:built`.
+After a real monitor command, wait for **Der Test wurde kurz angehalten.**
+and leave via the logo. The 19.2 profile asks for confirmation even
+when paused, except for a silent exit from a resumable test. Cancellation
+retains the pause. Confirming a permanent lock shows **Fertig**. The
+19.0 profile returns to **Weiter** without ending the paused test in
+normal mode and uses the confirmation in silent mode. Every **Weiter**
+path must restore the pause.
+
 P089 checks the public directory and the chooser for an authenticated
 system check. The fixture uploads `syscheck.xml`, `syscheck-unit.xml` and
 `flow-check.xml` in the reverse of their directory order, alongside seven

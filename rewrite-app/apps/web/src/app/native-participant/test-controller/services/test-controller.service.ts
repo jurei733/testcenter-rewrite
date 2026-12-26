@@ -1510,9 +1510,15 @@ export class TestControllerService {
     if (segments?.[0]?.path === 'native-test' && segments[1]?.path === this.nativeTestId) {
       return false; // still inside the running test, not actually exiting it
     }
-    const testStatus = this.state$.getValue();
-    const ignorePause = this.shouldShowConfirmationUI();
-    return (testStatus === 'RUNNING') || (testStatus === 'PAUSED' && !ignorePause);
+    return this.isOngoingForExit();
+  }
+
+  private isOngoingForExit(): boolean {
+    const status = this.state$.getValue();
+    // IQB 19.2 applies the same end-of-test decision to active and paused
+    // sessions. Both guards must agree, including for a combined dialog.
+    return status === 'RUNNING' || (status === 'PAUSED' &&
+      (originalUiVersion() === '19.2' || !this.shouldShowConfirmationUI()));
   }
 
   // Both UnitDeactivateGuard and TestControllerDeactivateGuard call this - instead of
@@ -1552,9 +1558,8 @@ export class TestControllerService {
 
   async confirmEndTestIfNeeded(): Promise<boolean> {
     if (this.testMode.saveResponses) {
-      const testStatus: TestControllerState = this.state$.getValue();
-      const showConfirmationUI = this.shouldShowConfirmationUI();
-      if ((testStatus === 'RUNNING') || (testStatus === 'PAUSED' && !showConfirmationUI)) {
+      if (this.isOngoingForExit()) {
+        const showConfirmationUI = this.shouldShowConfirmationUI();
         // this whole inner block mimics setUnitNavigationRequest(PAUSE), without manually triggering router.navigate()
         // in order to correctly return a redirect, instead of hacking (router.navigate + return false)
         if (!this.booklet) {
@@ -1591,7 +1596,8 @@ export class TestControllerService {
     let hasChanged = false;
 
     parameters.forEach(param => {
-      if (param.key && param.value) {
+      if (typeof param?.key === 'string' && param.key && typeof param.value === 'string' &&
+        (param.value !== '' || originalUiVersion() !== '19.0')) {
         hasChanged = this.addSharedParameter(param.key, param.value) || hasChanged;
       }
     });

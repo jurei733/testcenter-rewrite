@@ -13,6 +13,10 @@ const earlySample = ['19.0', '19.2'].map(version => ui('native-original-sample',
   'native_original_sample_package=' + version + '-early-focus-save-and-reload:passed'));
 const delayedExit = ['19.0', '19.2'].map(version => ui('native-original-sample',
   'native_original_sample_package=' + version + '-pending-state-exit-and-exact-answer-after-resume:passed'));
+const pausedExit = ['19.0', '19.2'].flatMap(version =>
+  ['NORMAL.OPEN', 'NORMAL.LOCK', 'SILENT.OPEN', 'SILENT.LOCK'].map(mode =>
+    ui('native-paused-exit', 'native_paused_exit=' + version + '-' + mode + ':passed')));
+const clearShared = ui('native-shared-parameters', 'native_shared_parameters=clear-one-key-and-reload:passed');
 const starter = check => ['19.0', '19.2'].map(version => ui('role-starters',
   'role_starter=' + version + '-' + check + ':passed'));
 const starterAccess = check => ['19.0', '19.2'].map(version => ui('starter-access',
@@ -205,6 +209,10 @@ export const applicationTargets = [
     native("native_participant_ui=actual-source-unit-return-restores-native-saved-answer:passed"),
     ui("native-worker-restart", "native_participant_ui=native-Source-Starter-reconciles-the-real-large-GeoGebra-worker-receipt-and-restores-its-edited-point:passed")],
   ["P024", "Autosave of unit/test state",
+    unit('Verona shared parameters normalize and merge by key'),
+    unit('IQB 19.2 lets a Verona Player clear a shared value without clearing other keys'),
+    ui('native-shared-parameters', 'native_shared_parameters=trusted-publish-merge-log-and-isolate:passed'),
+    clearShared,
     ...delayedExit,
     unit("dependent native Test state waits for the previous receipt while independent logs continue"),
     unit("a transient retry keeps the original Test-state delivery ahead of its successor"),
@@ -212,6 +220,7 @@ export const applicationTargets = [
     native("native_participant_ui=real-committed-Test-state-lost-ack-retries-once-without-a-duplicate-state-log:passed"),
     native("native_participant_ui=real-Test-state-and-independent-parameter-are-durable-before-the-Source-buffer-dispatches:passed")],
   ["P025", "Resume after browser reload/interruption",
+    clearShared,
     unit("retiring a native Test leaves a queued successor unsent and recoverable"),
     unit("an independent SQLite worker closes the parent before activation reads it"),
     unit("an independent SQLite worker closes the run before activation reads it"),
@@ -317,12 +326,15 @@ export const applicationTargets = [
     ui("original-player-exit", "original_player_exit=Primar-desktop-header-confirm:passed"),
     ui("original-player-exit", "original_player_exit=Primar-desktop-header-forbidden:passed")],
   ["P041", "Lock test on termination",
+    ...pausedExit,
+    unit('a paused native Test follows its profile for exit confirmation, cancellation and lock'),
     ...playerEnd('last'),
     unit("termination returns to Starter with exact lowercase lock semantics and retained answers"),
     unit("native: held termination finishes after resume with lock and replays without closing a fresh entry"),
     ui("original-session", "original_session_browser=browser-native-test-lock-preserves-unit-data-and-keeps-source-proven-lock-after-constructor-error:passed"),
     native("native_participant_ui=actual-monitor-finish-locks-the-running-native-test-and-returns-to-Source-starter:passed")],
   ["P042", "UI suppression mode for hot runs",
+    ...pausedExit,
     compatibility("original Testcenter compatibility corpus executes the current 56-account Booklet Config package"),
     ui("booklet-config", "Original booklet 50 passed"),
     ui("booklet-config", "Original booklet 51 passed")],
@@ -362,6 +374,7 @@ export const applicationTargets = [
     native("native_monitor_ui=columns-menu-hides-and-restores-the-profile-group-on-both-real-rows:passed"),
     native("native_monitor_ui=obsolete-booklet-state-renders-and-sorts-with-live-defaults:passed")],
   ["P048", "Pause command",
+    ...pausedExit,
     commandHistory,
     native("native_monitor_ui=native-pause-delivery-preserves-both-int64-recipients:passed"),
     native("native_websocket_ui=exhausted-real-websocket-command-acks-have-no-effect-and-authenticated-http-repolls-the-pending-command:passed"),

@@ -84,6 +84,8 @@
     "smoke:ui:original-header:built": "node ./scripts/smoke-original-header.mjs",
     "smoke:ui:original-player-exit:built": "node ./scripts/smoke-original-player-exit.mjs && npm run smoke:ui:native-player-end:built",
     "smoke:ui:native-player-end:built": "node ./scripts/smoke-native-player-end.mjs",
+    "smoke:ui:native-paused-exit:built": "node ./scripts/smoke-native-paused-exit.mjs",
+    "smoke:ui:native-shared-parameters:built": "node ./scripts/smoke-native-shared-parameters.mjs",
     "reference:ui:original-player-exit:built": "node ./scripts/reference-original-player-exit.mjs",
     "reference:ui:original-header:built": "ORIGINAL_LOGIN_REFERENCE_HEADER=true node ./scripts/reference-original-participant-login-focus.mjs",
     "smoke:ui:original-starter:built": "node ./scripts/smoke-original-participant-starter.mjs",

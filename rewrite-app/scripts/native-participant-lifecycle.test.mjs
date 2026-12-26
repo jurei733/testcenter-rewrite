@@ -1404,6 +1404,42 @@ test('only re-enterable silent IQB 19.2 tests skip the final exit prompt and sti
   }
  }finally{if(oldDocument===undefined)delete globalThis.document;else globalThis.document=oldDocument;}
 });
+test('a paused native Test follows its profile for exit confirmation, cancellation and lock', async () => {
+  const oldDocument = globalThis.document;
+  try {
+    for (const profile of ['19.0', '19.2']) for (const silent of [false, true]) for (const locked of [false, true]) {
+      globalThis.document = {head: {querySelector: () => ({content: profile})}};
+      const actions = [];
+      let accepted = false;
+      const controller = Object.assign(Object.create(NativeController.prototype), {
+        state$: new rx.BehaviorSubject('PAUSED'),
+        testMode: {saveResponses: true, forceTimeRestrictions: true},
+        booklet: {config: {silent_mode: silent ? 'TRUE' : 'FALSE', lock_test_on_termination: locked ? 'ON' : 'OFF'}},
+        router: {parseUrl: () => ({root: {children: {}}}), getCurrentNavigation: () => null},
+        messageService: {showConfirmDialog() { actions.push('ask'); return rx.of(accepted); }},
+        async closeAllBuffers() { actions.push('flush'); },
+        async terminateTest(reason, force, lock) { actions.push([reason, force, lock]); },
+        cts: {getCustomText: key => key, restoreDefault() { actions.push('restore'); }}
+      });
+      const end = profile === '19.2' || silent;
+      const ask = profile === '19.2' ? !silent || locked : silent;
+      assert.equal(controller.willAlsoEndTest('/native-start'), end);
+      if (ask) {
+        assert.equal(await controller.confirmEndTestIfNeeded(), false);
+        assert.deepEqual(actions, ['ask']);
+        assert.equal(controller.state$.value, 'PAUSED');
+        actions.length = 0;
+      }
+      accepted = true;
+      assert.equal(await controller.confirmEndTestIfNeeded(), true);
+      assert.deepEqual(actions, end ? [
+        ...(ask ? ['ask'] : []), 'flush', ['BOOKLETLOCKEDbyTESTEE', true, locked], 'restore'
+      ] : []);
+    }
+  } finally {
+    if (oldDocument === undefined) delete globalThis.document; else globalThis.document = oldDocument;
+  }
+});
 test('only the 19.0 toolbar ignores booklet widgets on initial load and unit changes',()=>{
  const field=memberFrom('test-controller/services/toolbar-widget.service.ts','ToolbarWidgetService')('widgets');
  const code=ts.transpileModule('return '+field.initializer.getText()+';',{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
@@ -1465,6 +1501,29 @@ test('native shared parameters persist a changed value and leave unchanged value
   assert.deepEqual(controller.sharedParameters, expected);
   assert.deepEqual(writes, [['SHARED_PARAMETERS', expected]]);
   assert.equal(configChanges, 1);
+});
+test('IQB 19.2 lets a Verona Player clear a shared value without clearing other keys', () => {
+  const oldDocument = globalThis.document;
+  try {
+    for (const profile of ['19.0', '19.2', undefined]) {
+      globalThis.document = {head: {querySelector: () => ({content: profile})}};
+      const events = [];
+      const controller = Object.assign(Object.create(NativeController.prototype), {
+        sharedParameters: [{key:'avatar',value:'blue'}, {key:'selection',value:'Wörterbuch'}],
+        addToTestStateBuffer(key, value) { events.push([key, JSON.parse(value)]); },
+        configChanged$: {next() { events.push('config'); }}
+      });
+      controller.addSharedParameters([{key: 'selection'}, {key: '', value: 'ignored'}, {key: 'selection', value: 123}]);
+      assert.deepEqual(events, []);
+      controller.addSharedParameters([{key: 'selection', value: ''}]);
+      controller.addSharedParameters([{key: 'selection', value: ''}]);
+      const expected = [{key:'avatar',value:'blue'}, {key:'selection',value:profile === '19.0' ? 'Wörterbuch' : ''}];
+      assert.deepEqual(controller.sharedParameters, expected);
+      assert.deepEqual(events, profile === '19.0' ? [] : [['SHARED_PARAMETERS', expected], 'config']);
+    }
+  } finally {
+    if (oldDocument === undefined) delete globalThis.document; else globalThis.document = oldDocument;
+  }
 });
 function nativeBuffers(){
  bindings.set(tokens.NATIVE_RUN_TEST_ID,'9223372036854775807');
