@@ -62,6 +62,16 @@ requests. The export evaluates the filters at download time. Run
 order-independent membership in five combinations, including an empty
 result, and to check recovery after an interrupted request.
 
+The scoped profile form also covers the former display name and
+account text commands. Open **Anzeigename und eigene Texte** in the
+selected account. The test checks cancellation, duplicate keys, empty
+and whitespace-sensitive values, explicit removal and persistence.
+A second session changes the profile while the first confirmation is
+open. The first editor keeps its draft and asks the operator to reload.
+The client rereads the fields before sending the changes. This guard
+does not provide an atomic compare-and-swap between GET and PATCH.
+These controls belong to the Rewrite's delegated administration.
+
 The starter-access browser suite also checks the IQB 19.2 error dialog
 when loading a Test. The login and Test creation are real. The browser
 supplies one controlled failure for the Test read, including the normal

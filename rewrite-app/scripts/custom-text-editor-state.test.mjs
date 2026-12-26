@@ -11,9 +11,22 @@ const declaration = ast.statements.find(node => ts.isClassDeclaration(node) && n
 assert.ok(declaration);
 const names = ["applicationCustomTextKeys", "normalizeAdminCustomTextsDraft", "normalizedApplicationCustomTexts", "applicationCustomTextsValid", "applicationCustomTextDefault", "hasApplicationCustomTextOverride", "canAddApplicationCustomText", "addApplicationCustomText", "removeApplicationCustomText"];
 const members = names.map(name => { const member = declaration.members.find(node => node.name?.getText(ast) === name); assert.ok(member, name); return member.getText(ast); });
+const validator = readFileSync(new URL("../apps/web/src/app/admin-account-texts.ts", import.meta.url), "utf8");
 const exports = {};
-new Function("exports", "originalParticipantCustomTextDefaults", "originalMonitorCustomTextDefaults", "parseJsonDocument", "originalSystemCheckCustomTextDefaults", "originalSystemCheckCustomTextKeys", "originalParticipantCustomTextKeys", "originalMonitorCustomTextKeys", ts.transpileModule(`export class Editor { ${members.join("\n")} }`, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText)(exports, originalParticipantCustomTextDefaults, originalMonitorCustomTextDefaults, value => { try { return JSON.parse(value); } catch { return null; } }, originalSystemCheckCustomTextDefaults, originalSystemCheckCustomTextKeys, originalParticipantCustomTextKeys, originalMonitorCustomTextKeys);
+new Function("exports", "originalParticipantCustomTextDefaults", "originalMonitorCustomTextDefaults", "parseJsonDocument", "originalSystemCheckCustomTextDefaults", "originalSystemCheckCustomTextKeys", "originalParticipantCustomTextKeys", "originalMonitorCustomTextKeys", ts.transpileModule(`${validator}\nexport class Editor { ${members.join("\n")} }`, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText)(exports, originalParticipantCustomTextDefaults, originalMonitorCustomTextDefaults, value => { try { return JSON.parse(value); } catch { return null; } }, originalSystemCheckCustomTextDefaults, originalSystemCheckCustomTextKeys, originalParticipantCustomTextKeys, originalMonitorCustomTextKeys);
 const fixture = () => Object.assign(new exports.Editor(), { applicationCustomTextDrafts: {}, applicationCustomTextNewKey: "", applicationCustomTextNewValue: "" });
+test("account text rows preserve blanks and reject duplicate identifiers after trimming", () => {
+  const {checkAccountTexts, sameAccountTexts} = exports;
+  const raw = [[" gm_headline ", "  A\n "], ["gm_control_pause", ""]];
+  const checked = checkAccountTexts(raw);
+  assert.deepEqual(checked.texts, {gm_headline:"  A\n ", gm_control_pause:""});
+  assert.ok(sameAccountTexts(checked.texts, {gm_control_pause:"", gm_headline:"  A\n "}));
+  assert.equal(sameAccountTexts(checked.texts, {gm_headline:"  A\n "}), false);
+  assert.equal(sameAccountTexts(checked.texts, {gm_control_pause:"", gm_headline:"A"}), false);
+  assert.ok(checkAccountTexts([...raw, ["gm_headline", "B"]]).error);
+  assert.ok(checkAccountTexts([["", "value"]]).error);
+  assert.deepEqual(checkAccountTexts([]).texts, {});
+});
 test("actual custom-text editors retain empty, whitespace and surrounding text exactly", () => {
   const view = fixture(), raw = { gm_headline: "", gm_control_pause: "  Pause\n ", gm_menu_filter: " \t " };
   assert.deepEqual(view.normalizeAdminCustomTextsDraft(JSON.stringify(raw)), raw);

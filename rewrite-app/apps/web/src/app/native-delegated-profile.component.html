@@ -1,0 +1,31 @@
+<details>
+  <summary>Anzeigename und eigene Texte</summary>
+  <form aria-label="Kontoprofil bearbeiten" (submit)="save($event)">
+    <label>Anzeigename
+      <input #name [value]="displayName()" (input)="displayName.set(name.value)" [disabled]="busy()" required>
+    </label>
+    <p>Der Anmeldename bleibt unverändert.</p>
+    <h4>Eigene Texte für dieses Konto</h4>
+    <p>Verwenden Sie die Kennung des Texts, zum Beispiel <code>gm_headline</code> für die Überschrift im Gruppenmonitor.
+      Eine leere Eingabe blendet den Text aus. Entfernen Sie den Eintrag, um die Vorgabe zu verwenden.</p>
+    @for (row of rows(); track row.id; let i = $index) {
+      <div class="entry">
+        <label>Kennung {{ i + 1 }}
+          <input #key [value]="row.key" (input)="edit(row.id, 'key', key.value)" [disabled]="busy()" required
+            autocomplete="off" spellcheck="false">
+        </label>
+        <label>Text {{ i + 1 }}
+          <textarea #value rows="2" [value]="row.text" (input)="edit(row.id, 'text', value.value)" [disabled]="busy()"></textarea>
+        </label>
+        <button matButton type="button" [disabled]="busy()" (click)="remove(row.id)">Text {{ i + 1 }} entfernen</button>
+      </div>
+    }
+    @if (validation().error; as problem) {
+      <p class="error" role="status">{{ problem }}</p>
+    }
+    <div class="buttons">
+      <button matButton="tonal" type="button" [disabled]="busy() || rows().length >= 250" (click)="add()">Text hinzufügen</button>
+      <button matButton="filled" type="submit" [disabled]="busy() || !changes()">Profil speichern</button>
+    </div>
+  </form>
+</details>

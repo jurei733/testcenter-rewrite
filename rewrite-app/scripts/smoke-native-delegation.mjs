@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {nativeBrowserReply, withOwnedNativeParticipantBrowser} from './native-participant-browser-fixture.mjs';
+import {checkDelegatedProfile} from './native-delegated-profile-smoke.mjs';
 
 const tenant = 'Nord';
 const label = 'Raum A';
@@ -414,6 +415,7 @@ async function run({browser, base, password, output}) {
     await batch(page,root);
     await exportsForDirectory(page,root);
     await batchSessionsAndPasswords(page,root,open,password + ' start');
+    await checkDelegatedProfile({page,root,open,openDirectory,output});
     await filteredExports(page,root);
     await distinguishRooms(open,output);
     assert.deepEqual(problems,[]);

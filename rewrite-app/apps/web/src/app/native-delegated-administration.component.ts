@@ -15,6 +15,8 @@ import {
 import type { AdminRole } from "@testcenter-rewrite-app/domain";
 
 import { AppShellFacade } from "./app-shell.facade";
+import { sameAccountTexts } from "./admin-account-texts";
+import { NativeDelegatedProfileComponent, type ProfileChanges } from "./native-delegated-profile.component";
 import { ConfirmationDialogService, type ConfirmationDialogRequest } from "./confirmation-dialog.service";
 import { NativeDelegatedAdministrationBatchComponent, type DelegatedBatchChanges } from "./native-delegated-administration-batch.component";
 import type { DelegatedWorkspaceScope } from "./native-delegated-administration-route";
@@ -30,7 +32,7 @@ type AccountSelection = { item: AdminUserDirectoryItem; lifetime: AbortControlle
 @Component({
   selector: "app-native-delegated-administration",
   imports: [MatButton, MatFormField, MatLabel, MatInput, RouterLink, NativeDelegatedAdministrationBatchComponent, OriginalOverlayStylesComponent,
-    OriginalWorkspaceOperatorHeaderComponent],
+    NativeDelegatedProfileComponent, OriginalWorkspaceOperatorHeaderComponent],
   templateUrl: "./native-delegated-administration.component.html",
   styleUrls: ["./original-login-theme.scss", "./native-delegated-administration.component.css"],
   changeDetection: ChangeDetectionStrategy.OnPush
@@ -285,9 +287,43 @@ export class NativeDelegatedAdministrationComponent {
     confirmation: ConfirmationDialogRequest, message: string): Promise<void> {
     if (!this.ownsSelection(scope, selected) || !await this.confirm(scope, confirmation) ||
         !this.ownsSelection(scope, selected)) return;
+    if ((body.displayName !== undefined || body.customTexts !== undefined) &&
+        !await this.profileCurrent(scope, selected, body)) return;
+    if (!this.ownsSelection(scope, selected)) return;
     const path = resolveRoutePath(this.admin.updateUser, { adminUserId: selected.item.adminUser.adminUserId });
     const item = await this.request<UpdateAdminUserResponse>(scope, "PATCH", path, body, selected.lifetime.signal);
     this.reconcileAccount(scope, selected, item, message);
+  }
+
+  private async profileCurrent(scope: AccountScope, selected: AccountSelection, patch: ProfileChanges): Promise<boolean> {
+    // Texts are replaced as a map. Recheck that the directory still matches
+    // the fields the operator edited while the confirmation was open.
+    const user = selected.item.adminUser;
+    const query = new URLSearchParams({ tenantKey: scope.workspace.tenantKey,
+      workspaceKey: scope.workspace.workspaceKey, username: user.username });
+    const data = await this.request<ListAdminUsersResponse>(scope, "GET", this.admin.listUsers + "?" + query,
+      undefined, selected.lifetime.signal);
+    if (!this.ownsSelection(scope, selected)) return false;
+    const current = data.items.find(item => item.adminUser.adminUserId === user.adminUserId);
+    if (!current || !this.manageable(scope, current) ||
+        (patch.displayName !== undefined && current.adminUser.displayName !== user.displayName) ||
+        (patch.customTexts !== undefined && !sameAccountTexts(current.adminUser.customTexts, user.customTexts))) {
+      this.problem.set("Das Konto hat sich geändert. Bitte laden Sie die Konten neu und prüfen Sie die Angaben.");
+      return false;
+    }
+    return true;
+  }
+
+  saveProfile(selected: AccountSelection, patch: ProfileChanges): void {
+    const user = selected.item.adminUser;
+    const changes = [patch.displayName && `Anzeigename „${patch.displayName}“`,
+      patch.customTexts && (Object.keys(patch.customTexts).length
+        ? `Eigene Texte ersetzen (${Object.keys(patch.customTexts).length})` : "Alle eigenen Texte entfernen")];
+    void this.perform(scope => this.updateAccount(scope, selected, patch, {
+      title: "Kontoprofil ändern",
+      message: [user.username, scope.workspace.label, ...changes].filter(Boolean).join("\n"),
+      confirmLabel: "Speichern", tone: "primary"
+    }, "Kontoprofil gespeichert."));
   }
 
   changeStatus(selected: AccountSelection): void {
