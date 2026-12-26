@@ -601,6 +601,18 @@ without running them. `run` creates a fresh directory and runs the suites in
 order, starting with the static checks and application build. The native
 monitor suite also runs the participant, WebSocket and system check browsers.
 The workspace files suite includes the system check reports and results views.
+P027 includes [the Speedtest exercise](../scripts/smoke-native-speedtest.mjs).
+Run `npm run smoke:ui:native-speedtest` for both interface profiles.
+The test checks the hashes of all seven files in the IQB 19.0.0 sample
+directory, imports the ZIP, signs in and enters the three timed blocks.
+The seven digits in each sequence start at 0, 3 and 6 respectively and
+wrap after 9. On each exit it clicks **Trotzdem weiter**, checks the
+closed timer and reloads the next instruction. It reads back every
+completed appearance of the repeated Unit by alias and verifies each
+answer, coding status, time value, score and the two totals. An earlier
+package-import fixture has a legacy schema URL. The separate SQLite
+integration case covers that source-package path.
+
 The [Player release suite](../scripts/smoke-native-player-releases.mjs) can
 also run separately with `npm run smoke:ui:native-player-releases`. It uses
 the pinned player bytes for Verona 2 through 6. The Simple fixtures verify

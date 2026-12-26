@@ -265,6 +265,9 @@ export const applicationTargets = [
     unit("only the exact Simple 1.0.1 release restores native stored answers and the authored page"),
     unit("only the exact native Simple releases fall back when a saved authored page is missing")],
   ["P027", "Timed blocks and warnings",
+    sqlite("original Testcenter compatibility corpus imports and starts the current Speedtest system-test graph"),
+    ...['19.0','19.2'].map(version => ui('native-speedtest',
+      'native_speedtest=' + version + '-three-timed-blocks-21-answers-and-restored-instructions:passed')),
     ui("monitor-timed-goto", "native_monitor_timed_goto=expired-before-poll-reopens-only-the-visible-target-for-sixty-seconds:passed"),
     ...["19.0", "19.2"].flatMap(version => ["next", "previous", "end", "end-locked"].map(target =>
       ui("native-nested-expiry", "native_nested_expiry=" + version + ":" + target + ":passed"))),
