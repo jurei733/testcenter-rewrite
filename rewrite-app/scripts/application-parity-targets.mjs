@@ -95,6 +95,7 @@ export const applicationTargets = [
     testRead('participant-423'),
     unit('IQB 19.2 Test errors choose the current participant text or operator guidance by claim'),
     ...starterAccess('starter-exit-and-logout-texts-follow-the-current-login'),
+    ui('starter-access', 'starter_access=19.2-long-logout-copy-and-both-actions-fit-at-320-to-390:passed'),
     ...starterAccess('code-feedback-and-resubmission'),
     unit("native code feedback accepts the settings title and keeps the original heading within each text scope"),
     unit("participant custom-text scopes follow original global-login-booklet precedence"),

@@ -36,8 +36,12 @@ import { resolveNativeEntryTexts } from "./native-entry-texts";
   `,
   styles: [`
     .logout-dialog { display: flex; justify-content: space-between; align-items: center; }
+    h2, .logout-dialog p, mat-dialog-actions button { overflow-wrap: anywhere; }
     .authored { white-space: pre-line; }
     .logout-dialog img { width: 141px; height: 141px; object-fit: contain; }
+    @media (max-width: 380px) {
+      .logout-dialog img { max-width: 42%; height: auto; }
+    }
   `]
 })
 export class OriginalParticipantLogoutDialogComponent {

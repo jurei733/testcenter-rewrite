@@ -17,6 +17,14 @@ const authored = {
   booklet_stayButtonLabel: 'Hier weiterarbeiten',
   booklet_warningEndTestTitle: 'Sitzung unterbrechen?'
 };
+const longLogout = {
+  ...authored,
+  login_logoutDialogTitle: 'Anmeldung für die Weiterarbeit beenden?',
+  login_logoutDialogText: 'Sollen wir dich jetzt vom Aufgabenentwicklungsbereich abmelden?\n' +
+    'Deine Eingaben sind gespeichert. Du kannst im nächsten Abschnitt weiterarbeiten.',
+  login_logoutDialogConfirmButtonLabel: 'Ja, jetzt wirklich abmelden',
+  booklet_stayButtonLabel: 'Angemeldet bleiben und weiterarbeiten'
+};
 const standard = {
   login_starterGreeting: 'Schön, dass du da bist!',
   login_starterPrompt: 'Komm, wir legen los. Wähle einen Teil aus.',
@@ -55,11 +63,17 @@ async function seed({services, password}, version) {
     '<Login name="entry-monitor" pw="' + password + '" mode="monitor-group"/>' +
     '<Login name="entry-group-member" pw="' + password + '" mode="run-hot-return">' +
     '<Booklet>ENTRY.PREVIEW</Booklet></Login></Group>'));
-  const texts = '<CustomTexts>' + Object.entries(authored).map(([key, text]) =>
+  const texts = values => '<CustomTexts>' + Object.entries(values).map(([key, text]) =>
     '<CustomText key="' + key + '">' + text + '</CustomText>').join('') + '</CustomTexts>';
+  if (version === '19.2') {
+    await upload('long-logout.xml', xml('Testtakers', 'testcenter-testtaker-xml/18.0',
+      '<Metadata/>' + texts(longLogout) + '<Group id="ENTRY.LONG" label="Langer Text">' +
+      '<Login name="entry-long" mode="run-hot-return"><Booklet>ENTRY.FIRST</Booklet>' +
+      '<Booklet>ENTRY.NEXT</Booklet></Login></Group>'));
+  }
   for (const [name, window] of fixtures) {
     await upload(name + '.xml', xml('Testtakers', 'testcenter-testtaker-xml/18.0',
-      '<Metadata/>' + (name === 'relative' ? texts : '') +
+      '<Metadata/>' + (name === 'relative' ? texts(authored) : '') +
       '<Group id="ENTRY.' + name + '" label="Gruppe ' + name + '" ' + window + '>' +
       '<Login name="entry-' + name + '" pw="' + password + '" mode="run-hot-return">' +
       '<Booklet>ENTRY.FIRST</Booklet><Booklet>ENTRY.NEXT</Booklet></Login></Group>'));
@@ -174,6 +188,40 @@ async function run({browser, base, output, password}, version) {
       await signedOut;
       await login.waitFor();
       evidence.push({name, expected, greeting: text.login_starterGreeting, title: text.booklet_warningEndTestTitle});
+    }
+    if (version === '19.2') {
+      await login.fill('entry-long');
+      await cy('login-user').click();
+      await first.waitFor();
+      await logout(longLogout);
+      for (const width of [390, 360, 320]) {
+        await page.setViewportSize({width, height: width === 320 ? 568 : 844});
+        await page.evaluate(() => document.fonts.ready);
+        const layout = await cy('dialog-content').evaluate(content => {
+          const dialog = content.closest('mat-dialog-container');
+          const image = content.querySelector('img').getBoundingClientRect();
+          const bounds = content.getBoundingClientRect();
+          const reachable = [...dialog.querySelectorAll('button')].map(button => {
+            const rect = button.getBoundingClientRect();
+            return button.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+          });
+          return {
+            horizontalOverflow: content.scrollWidth - content.clientWidth,
+            visibleImage: image.width > 0 && image.left >= bounds.left && image.right <= bounds.right + 1,
+            reachable
+          };
+        });
+        assert.deepEqual(layout, {horizontalOverflow: 0, visibleImage: true, reachable: [true, true]}, String(width));
+      }
+      await cy('dialog-cancel').click();
+      await cy('dialog-title').waitFor({state: 'detached'});
+      await first.waitFor();
+      await logout(longLogout);
+      const signedOut = nativeBrowserReply(page, 'DELETE', '/session', 205);
+      await cy('dialog-confirm').click();
+      await signedOut;
+      await login.waitFor();
+      console.log('starter_access=19.2-long-logout-copy-and-both-actions-fit-at-320-to-390:passed');
     }
     assert.deepEqual(starts, ['ENTRY.FIRST', 'ENTRY.FIRST']);
     assert.deepEqual(errors, []);

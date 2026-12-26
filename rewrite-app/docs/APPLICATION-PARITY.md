@@ -56,6 +56,13 @@ widths the alert moves below the input, without a decorative tail. This
 follows the IQB accessibility and error display changes in 35c7a4d45,
 b6a9777cd and 0a9340f33.
 
+P010 also covers a two-line sign-out message containing a long German
+compound noun. In the 19.2 participant starter the sign-out dialog must
+show the complete illustration and both actionable buttons at 390, 360
+and 320 pixels. Cancel returns to the same starter. Confirm ends the
+session with HTTP 205 and returns to the login form without starting
+either assigned booklet. IQB 19.0 uses the fixed sign-out text.
+
 P010 includes an authored, multi-line prompt at the 900-pixel two-column
 boundary. Its appearance must leave the form width unchanged. Both IQB
 tags expose `login_codeInputErrorTitle` in the settings but their template
