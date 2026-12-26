@@ -137,6 +137,70 @@ test('the file view binds the workspace without reading releases, runs or source
   assert.deepEqual(unexpected,[]);
 });
 
+test('file deletion follows only the matching imports and still protects linked sessions and runs', async () => {
+  const base = createInMemoryFirstSliceRepository();
+  const stamp = '2026-10-22T12:00:00.000Z';
+  const scope = {tenantKey: 'files', workspaceKey: 'owned'};
+  const ids = {tenantId: 'tenant', workspaceId: 'workspace'};
+  await base.saveTenant({tenantId: ids.tenantId, tenantKey: scope.tenantKey, displayName: 'Files', status: 'active', createdAt: stamp});
+  await base.saveWorkspace({...scope, workspace: {...ids, workspaceKey: scope.workspaceKey, displayName: 'Owned',
+    status: 'active', createdAt: stamp}});
+  const file = {...ids, mediaType: 'text/plain',
+    status: 'accepted', uploadedAt: stamp, contentStructure: null, sourceDocument: 'resource'};
+  for (const id of ['unrelated', 'queued', 'linked', 'loose']) {
+    await base.saveSourcePackage({...file, sourcePackageId: id, fileName: 'Resource/' + id + '.txt'});
+    if (id === 'loose') continue;
+    await base.saveImportJob({...ids, importJobId: id + '-job', sourcePackageId: id, createdAt: stamp,
+      status: id === 'queued' ? 'queued' : 'completed', finishedAt: id === 'queued' ? null : stamp, diagnostics: []});
+    if (id === 'queued') continue;
+    await base.saveContentRelease({...ids, importJobId: id + '-job', contentReleaseId: id + '-release',
+      status: id === 'linked' ? 'superseded' : 'active', createdAt: stamp, releaseLabel: id, activatedAt: stamp});
+  }
+  const calls = [];
+  const repository = {
+    ...base,
+    async listContentReleasesByWorkspace(...args) {
+      calls.push('releases');
+      return base.listContentReleasesByWorkspace(...args);
+    },
+    async listParticipantSessionsByWorkspace() {
+      calls.push('sessions');
+      return [{...ids, participantSessionId: 'session', contentReleaseId: 'linked-release', status: 'launched'}];
+    },
+    async listTestRunsByWorkspace() {
+      calls.push('runs');
+      return [{...ids, testRunId: 'run', contentReleaseId: 'linked-release', status: 'running'}];
+    }
+  };
+  const {workspaceAdminRead, contentIntake} = createFirstSliceServices({repository, xmlSchemaProfile: 'legacy-compatibility'});
+  const input = id => ({...scope, sourcePackageId: id, confirmation: 'Resource/' + id + '.txt'});
+  const blockers = result => result.blockingDependencies.map(row => row.dependencyId).sort();
+  for (const [id, dependencies, expectedReads] of [
+    ['linked', ['run', 'session'], ['releases', 'runs', 'sessions']],
+    ['queued', ['queued-job'], ['releases']],
+    ['loose', [], []]
+  ]) {
+    const readiness = await workspaceAdminRead.getSourcePackageDeletionReadiness(input(id));
+    assert.deepEqual(blockers(readiness), dependencies);
+    assert.equal(readiness.canDelete, !dependencies.length);
+    assert.deepEqual(calls.splice(0).sort(), expectedReads);
+    const deletion = contentIntake.deleteSourcePackage(input(id));
+    if (dependencies.length) {
+      await assert.rejects(deletion, error => {
+        assert.equal(error.errorCode, 'source_package_delete_blocked');
+        assert.deepEqual(blockers(error.details), dependencies);
+        return true;
+      });
+    } else {
+      assert.equal((await deletion).sourcePackageId, id);
+    }
+    assert.deepEqual(calls.splice(0).sort(), expectedReads);
+  }
+  assert.equal(await base.getSourcePackageById('loose'), null);
+  assert.ok(await base.getSourcePackageById('linked'));
+  assert.ok(await base.getContentReleaseById('unrelated-release'));
+});
+
 test('a first-upload reservation rejects a changed workspace without orphan files or audit entries',async()=>{
   const base=createInMemoryFirstSliceRepository(),stamp='2026-10-22T12:00:00.000Z';
   const tenant={tenantId:'upload-tenant',tenantKey:'owned',displayName:'Owned',status:'active',createdAt:stamp};

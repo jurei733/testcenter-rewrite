@@ -6918,6 +6918,29 @@ const requireSourcePackage = async (
   return sourcePackage;
 };
 
+// A loose file has no releases of its own until it has an import job. Other
+// workspace files may still depend on it, so always read the full file graph.
+// The store checks the expected jobs, releases and references again on write.
+const readSourcePackageDeletionContext = async (repository: FirstSliceRepository, source: SourcePackage) => {
+  const { tenantId, workspaceId, sourcePackageId } = source;
+  const [sourcePackages, activityEvents, importJobs] = await Promise.all([
+    repository.listSourcePackagesByWorkspace(tenantId, workspaceId),
+    repository.listWorkspaceActivityEventsByWorkspace(tenantId, workspaceId),
+    repository.listImportJobsByWorkspace(tenantId, workspaceId)
+  ]);
+  const jobIds = new Set(importJobs.filter(job => job.sourcePackageId === sourcePackageId).map(job => job.importJobId));
+  const contentReleases = jobIds.size
+    ? (await repository.listContentReleasesByWorkspace(tenantId, workspaceId)).filter(release => jobIds.has(release.importJobId))
+    : [];
+  const [participantSessions, testRuns] = contentReleases.length
+    ? await Promise.all([
+        repository.listParticipantSessionsByWorkspace(tenantId, workspaceId),
+        repository.listTestRunsByWorkspace(tenantId, workspaceId)
+      ])
+    : [[], []];
+  return { sourcePackages, activityEvents, importJobs, contentReleases, participantSessions, testRuns };
+};
+
 const buildSourcePackageDeletionReadiness = (input: {
   sourcePackage: SourcePackage;
   importJobs: ImportJob[];
@@ -17968,11 +17991,7 @@ const resolveWorkspaceDependencySourcePackages = (input: {
       'source_document_workspace_dependency_selection_stale','The saved physical definition is no longer available.','error',
       {rootSourcePackageId:input.rootSourcePackage.sourcePackageId,referencingSourcePackageId:currentSourcePackage.sourcePackageId})};
     const nativeChoice = recorded ?? step.choice;
-    const strictBookletUnitReferences = new Map(
-      collectLooseSchemaDeclaredBookletUnitReferences(currentSourcePackage).map(
-        reference => [reference.unitId.toLowerCase(), reference]
-      )
-    );
+    let strictBookletUnitReferences: Map<string, TestcenterBookletUnitReference> | undefined;
     for (const reference of references(
       currentSourcePackage,
       input.originalFileIds
@@ -18060,6 +18079,12 @@ const resolveWorkspaceDependencySourcePackages = (input: {
       }
       if (matches.length === 0) {
         missingReferences.add(reference);
+        // The extra XML pass supplies diagnostics only for missing Units.
+        strictBookletUnitReferences ??= new Map(
+          collectLooseSchemaDeclaredBookletUnitReferences(currentSourcePackage).map(
+            unit => [unit.unitId.toLowerCase(), unit]
+          )
+        );
         const missingBookletUnit = strictBookletUnitReferences.get(
           reference.trim().toLowerCase()
         );
@@ -32417,39 +32442,8 @@ export const createFirstSliceServices = (
           );
         }
 
-        const [
-          sourcePackages,
-          importJobs,
-          contentReleases,
-          participantSessions,
-          testRuns,
-          activityEvents
-        ] = await Promise.all([
-            repository.listSourcePackagesByWorkspace(
-              workspace.tenantId,
-              workspace.workspaceId
-            ),
-            repository.listImportJobsByWorkspace(
-              workspace.tenantId,
-              workspace.workspaceId
-            ),
-            repository.listContentReleasesByWorkspace(
-              workspace.tenantId,
-              workspace.workspaceId
-            ),
-            repository.listParticipantSessionsByWorkspace(
-              workspace.tenantId,
-              workspace.workspaceId
-            ),
-            repository.listTestRunsByWorkspace(
-              workspace.tenantId,
-              workspace.workspaceId
-            ),
-            repository.listWorkspaceActivityEventsByWorkspace(
-              workspace.tenantId,
-              workspace.workspaceId
-            )
-          ]);
+        const { sourcePackages, activityEvents, importJobs, contentReleases, participantSessions, testRuns } =
+          await readSourcePackageDeletionContext(repository, sourcePackage);
 
         return buildSourcePackageDeletionReadiness({
           sourcePackage,
@@ -34494,39 +34488,8 @@ export const createFirstSliceServices = (
           );
         }
 
-        const [
-          sourcePackages,
-          importJobs,
-          contentReleases,
-          participantSessions,
-          testRuns,
-          activityEvents
-        ] = await Promise.all([
-            repository.listSourcePackagesByWorkspace(
-              workspace.tenantId,
-              workspace.workspaceId
-            ),
-            repository.listImportJobsByWorkspace(
-              workspace.tenantId,
-              workspace.workspaceId
-            ),
-            repository.listContentReleasesByWorkspace(
-              workspace.tenantId,
-              workspace.workspaceId
-            ),
-            repository.listParticipantSessionsByWorkspace(
-              workspace.tenantId,
-              workspace.workspaceId
-            ),
-            repository.listTestRunsByWorkspace(
-              workspace.tenantId,
-              workspace.workspaceId
-            ),
-            repository.listWorkspaceActivityEventsByWorkspace(
-              workspace.tenantId,
-              workspace.workspaceId
-            )
-          ]);
+        const { sourcePackages, activityEvents, importJobs, contentReleases, participantSessions, testRuns } =
+          await readSourcePackageDeletionContext(repository, sourcePackage);
         if (input.authority && !selectCurrentWorkspaceFiles(sourcePackages, activityEvents)
           .some(source => source.sourcePackageId === sourcePackage.sourcePackageId)) {
           throw new FirstSliceError(404, "source_package_not_found", "File not found.");

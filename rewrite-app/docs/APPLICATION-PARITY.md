@@ -604,6 +604,17 @@ full statistics. The test compares the workspace identity from both views
 after a real upload and reload. A separate test uses the same workspace
 key in two tenants to check isolation.
 
+For P062 and P063 the deletion preview and the write both resolve the
+current file graph, even if the source has never been imported. A loose
+file without any import jobs skips reading unrelated releases. An import
+without a release skips reading sessions and runs. The test includes an
+unrelated active release, a queued import, and a superseded release that
+still has a linked session and run. The latter two files must stay
+protected. Only the unrelated loose file can be deleted. At commit time
+the store still checks the dependency revision and related records.
+When a Unit reference is missing, the resolver reads the Booklet's Unit
+metadata for the diagnostic. Resolved links need no extra XML pass.
+
 ### Navigation, data tables and settings
 
 The browser checks for P034 and P035 distinguish all four navigation
