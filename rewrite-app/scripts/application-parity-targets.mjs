@@ -454,7 +454,8 @@ export const applicationTargets = [
   ["P081", "Upload attachment files",
     ui("attachments", "native_attachment_manager=real-browser-file-upload-preserves-exact-stored-png:passed"),
     ui("attachments", "native_attachment_manager=manual-camera-a4-retake-and-exact-stored-capture:passed"),
-    ui("attachments-live", "native_attachment_live=rear/only-scanned-target-performs-multipart-upload-and-exact-sqlite-write:passed")],
+    ui("attachments-live", "native_attachment_live=rear/only-scanned-target-performs-multipart-upload-and-exact-sqlite-write:passed"),
+    ui("attachments-live", "native_attachment_live=rear/mobile-review-failed-upload-retry-and-visible-receipt:passed")],
   ["P082", "Delete attachment files",
     ui("attachments", "native_attachment_manager=reload-preview-download-and-selected-file-delete-persist:passed"),
     unit("SQLite preserves and deletes attachment images")],
@@ -473,7 +474,8 @@ export const applicationTargets = [
     ui("attachments", "native_attachment_manager=unknown-unsupported-and-invalid-qr-recover-with-real-inverted-code:passed"),
     ui("attachments-live", "native_attachment_live=rear/owned-native-attachment-address-and-deterministic-y4m:passed"),
     ui("attachments-live", "native_attachment_live=rear/selected-device-corner-and-automatic-qr-to-a4-capture:passed"),
-    ui("attachments-live", "native_attachment_live=rear/only-scanned-target-performs-multipart-upload-and-exact-sqlite-write:passed")],
+    ui("attachments-live", "native_attachment_live=rear/only-scanned-target-performs-multipart-upload-and-exact-sqlite-write:passed"),
+    ui("attachments-live", "native_attachment_live=rear/mobile-review-failed-upload-retry-and-visible-receipt:passed")],
 
   // 10. System Check
   ["P087", "Global system-check entry when no dedicated login is required",

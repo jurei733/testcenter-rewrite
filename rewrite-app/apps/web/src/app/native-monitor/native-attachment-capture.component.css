@@ -113,6 +113,14 @@ mat-sidenav-content > .corner-menu + .camera-pane .camera-error {
   margin-block: 15px;
 }
 
+.review-control {
+  margin: 0 40px 12px 0;
+}
+
+.mobile img {
+  box-sizing: border-box;
+}
+
 .upload-notice {
   position: absolute;
   bottom: 15px;

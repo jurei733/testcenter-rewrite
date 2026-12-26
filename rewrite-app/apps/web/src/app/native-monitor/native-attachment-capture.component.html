@@ -9,6 +9,12 @@
         </button>
       </div>
       <h2>{{ customText('am_capture_image', 'Seite aufnehmen') }}</h2>
+      @if (mobile().matches && sidebarOpen() && statusIsError) {
+        <div id="attachmentCaptureStatus" class="camera-error" role="alert">
+          <mat-icon svgIcon="error" />
+          <span>{{ status }}</span>
+        </div>
+      }
 
       @if (!capturePreviewUrl) {
         <div class="toolbar-section">
@@ -98,13 +104,19 @@
     <mat-sidenav-content>
       @if (!sidebarOpen()) {
         <div class="corner-menu">
-          <button mat-icon-button type="button" aria-label="Einstellungen" (click)="sidebarOpen.set(true)">
+          <button #menuButton mat-icon-button type="button" aria-label="Einstellungen" (click)="sidebarOpen.set(true)">
             <mat-icon svgIcon="menu" />
           </button>
         </div>
       }
 
       <div class="camera-pane">
+        @if (mobile().matches && capturePreviewUrl) {
+          <div class="review-control">
+            <button mat-raised-button type="button" id="reviewAttachmentCaptureButton"
+              (click)="sidebarOpen.set(true)">Aufnahme prüfen</button>
+          </div>
+        }
         @if (!capturePreviewUrl) {
           <div class="capture-guide">
             <mat-icon svgIcon="info" />
@@ -119,7 +131,7 @@
             </div>
           }
         }
-        @if (statusIsError) {
+        @if (statusIsError && !(mobile().matches && sidebarOpen())) {
           <div id="attachmentCaptureStatus" class="camera-error" role="alert">
             <mat-icon svgIcon="error" />
             <span>{{ status }}</span>

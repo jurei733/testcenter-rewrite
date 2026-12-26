@@ -34,6 +34,7 @@ export class NativeAttachmentCaptureComponent extends AttachmentCaptureComponent
   private readonly injector = inject(Injector);
   private readonly qrImageInput = viewChild<ElementRef<HTMLInputElement>>("qrImageInput");
   private readonly captureOptionsSummary = viewChild<ElementRef<HTMLElement>>("captureOptionsSummary");
+  private readonly menuButton = viewChild("menuButton", {read: ElementRef<HTMLButtonElement>});
   private resumeRequestedCamera = false;
 
   constructor() {
@@ -89,6 +90,21 @@ export class NativeAttachmentCaptureComponent extends AttachmentCaptureComponent
 
   override resetTarget(): void {
     super.resetTarget(this.resumeRequestedCamera);
+  }
+
+  protected override showUploadNotice(message: string): void {
+    super.showUploadNotice(message);
+    // The overlay hides both the confirmation and the next image. Close it
+    // only on success. A rejected upload keeps its preview and retry action.
+    if (this.mobile().matches && this.sidebarOpen()) {
+      this.sidebarOpen.set(false);
+      // The review button disappears while the camera restarts. Wait for
+      // the menu to render and keep any focus the user has moved elsewhere.
+      afterNextRender(() => {
+        const menu = this.menuButton()?.nativeElement;
+        if (menu && menu.ownerDocument.activeElement === menu.ownerDocument.body) menu.focus();
+      }, { injector: this.injector });
+    }
   }
 
   protected override onCameraStartFailure(error: unknown): void {

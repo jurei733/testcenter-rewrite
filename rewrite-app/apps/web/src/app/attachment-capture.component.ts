@@ -455,7 +455,7 @@ export abstract class AttachmentCaptureComponent
     this.captureFileName = "";
   }
 
-  private showUploadNotice(message: string): void {
+  protected showUploadNotice(message: string): void {
     if (this.uploadNoticeTimeout != null) clearTimeout(this.uploadNoticeTimeout);
     this.uploadNotice = message;
     this.uploadNoticeTimeout = setTimeout(() => {

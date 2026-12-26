@@ -174,6 +174,27 @@ checks. The test removes the first roster, reuses its group ID under
 a different label and checks both workspaces before and after the
 first result set is deleted.
 
+For P081 and P086 the live camera run uses a named Y4M input device. A
+second scan on a narrow screen requires an explicit review step. It checks
+the image and review control at 320, 390, 667, 768 and 900 pixels. The
+first mobile submission receives a simulated HTTP 503. The error stays
+inside the open panel, the preview survives and the real list is unchanged.
+After a manual retry against the real server, the panel closes, the receipt
+is visible and keyboard focus returns to the menu. The test downloads the
+new file and compares the bytes with the preview. It also checks that the
+first image and other targets are still present. Run both camera directions
+after a build.
+
+```sh
+npm run smoke:ui:attachments-live:built
+UI_SMOKE_ATTACHMENT_CAMERA_FACING=front npm run smoke:ui:attachments-live:built
+```
+
+The separate `smoke:ui:attachments-visibility:built` check requires a headed
+browser with a window manager that can minimize and restore its window.
+Both checks supply the camera pixels, so physical optics and lighting need
+device testing.
+
 ## Mapping the original Cypress scenarios
 
 Use unmodified source directories for the IQB tags, including
