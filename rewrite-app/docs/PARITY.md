@@ -49,6 +49,14 @@ again even if the HTML matches. The browser test replaces a cached
 stylesheet in a disposable context. It verifies the complete new answer,
 the refreshed stylesheet and an untouched independent cache.
 
+An ordinary browser reload does not send the menu's refresh message.
+Chromium, Firefox and WebKit can request scripts and styles with the
+default cache mode on reload. The application worker now uses the HTTP
+cache rules for those requests. With the same HTML and URLs on a local
+server, all three browsers displayed the updated style and executed
+the updated script on reload. A subsequent offline reload used the
+last successfully stored copies.
+
 ### Exact second November runner variant (2026-11-03)
 
 Current-head run 41640942834 correctly rejected actual `20261101.114.1` before

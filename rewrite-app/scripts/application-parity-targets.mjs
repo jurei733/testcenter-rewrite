@@ -228,6 +228,8 @@ export const applicationTargets = [
     unit('manual reload uses the current player report and save receipt only once and cancels on retirement'),
     unit('participant shell refresh accepts only its own worker and handles missing, retired and older workers'),
     unit('explicit participant reload refreshes unchanged shell assets and preserves the offline copy on failure'),
+    unit('ordinary reload revalidates scripts and styles even when the browser keeps the default request mode'),
+    ui('offline-shell', 'native_offline_shell=retained-entry-routes,legacy-entry,protected-api,service-worker-shell,no-cached-api,online-recovery'),
     player('PASS Neu laden refreshes the shell, preserves independent caches and restores the last edit'),
     ...["2.1.0", "3.0.0", "4.0", "5.2", "6.0"].map(api =>
       player("PASS official native Simple Player Verona " + api + " focused edit survives immediate browser reload")),

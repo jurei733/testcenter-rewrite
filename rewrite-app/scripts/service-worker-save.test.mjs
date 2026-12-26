@@ -298,6 +298,27 @@ test("an unchanged worker refreshes the canonical offline shell and its assets a
   }
 });
 
+test('ordinary reload revalidates scripts and styles even when the browser keeps the default request mode', async () => {
+  let version = 'initial';
+  const worker = shellWorker(async input => {
+    if (version === 'offline') throw Error('offline');
+    const path = new URL(input.url ?? input).pathname;
+    if (path === '/app/') return shellResponse(1);
+    if (version === 'incomplete') return new Response('', {status: 503});
+    return new Response(version);
+  });
+  await worker.install();
+  for (const [asset, destination] of [['styles-1.css','style'], ['main-1.js','script']]) {
+    version = 'updated';
+    const request = () => worker.request(asset, 'no-cors', destination).response;
+    assert.equal(await (await request()).text(), 'updated');
+    assert.equal(await (await worker.cached(asset)).text(), 'updated');
+    for (version of ['incomplete', 'offline']) {
+      assert.equal(await (await request()).text(), 'updated');
+    }
+  }
+});
+
 test("protected responses and embedded navigations cannot refresh or receive the shared shell", async () => {
   const requests = [];
   const worker = shellWorker(async input => {

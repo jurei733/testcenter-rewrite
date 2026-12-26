@@ -145,6 +145,12 @@ This keeps the refresh local to the application. The IQB 19.0
 `POST /clear-cache` endpoint, which could also target other site data,
 is absent from IQB 19.2 and from both Rewrite profiles.
 
+Browser reloads can request scripts and styles in the default cache
+mode. These requests now use the browser's HTTP freshness rules and
+fall back to the current shell cache on a network or server failure.
+P025 also runs `smoke:ui:offline-shell:built` to check offline startup
+and online recovery with a registered worker.
+
 P026 checks returning to a page, switching pages and units immediately
 and reloading as soon as the page controls change. The last two cases
 use Simple 5.2.0 and 6.0.5. Both report their own state immediately on

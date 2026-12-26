@@ -382,14 +382,26 @@ const serveNavigation = event => {
 };
 
 const serveStaticAsset = async request => {
-  const cachedResponse = await caches.match(request);
-  if (cachedResponse) {
-    return cachedResponse;
+  const cache = await caches.open(CACHE_NAME);
+  // Browsers can send the default cache mode for all subresources on a
+  // reload. Let the HTTP cache apply its normal freshness rules to code
+  // and styles. Cache Storage remains the offline fallback.
+  const useHttpCache = request.destination === "style" || request.destination === "script";
+  if (!useHttpCache) {
+    const cachedResponse = await cache.match(request);
+    if (cachedResponse) return cachedResponse;
   }
 
-  const response = await fetch(request);
+  let response;
+  try {
+    response = await fetch(request);
+  } catch (error) {
+    const fallback = useHttpCache && await cache.match(request);
+    if (fallback) return fallback;
+    throw error;
+  }
+  if (useHttpCache && response.status >= 500) return await cache.match(request) ?? response;
   if (isCacheableResponse(response)) {
-    const cache = await caches.open(CACHE_NAME);
     await cache.put(request, response.clone());
   }
   return response;
