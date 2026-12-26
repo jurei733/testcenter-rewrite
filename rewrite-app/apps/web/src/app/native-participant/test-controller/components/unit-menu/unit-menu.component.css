@@ -62,6 +62,13 @@ button:last-of-type {
   padding: 0.3em;
 }
 
+.testlet .mat-mdc-button-base {
+  /* Keep the single-line radius on wrapped names. A pill as tall as the
+     entire paragraph clips the start and end of the outer lines. */
+  border-radius: 18px;
+  padding-inline: 8px;
+}
+
 .testlet {
   /*border: 1px solid red;*/
   margin-bottom: 2em;

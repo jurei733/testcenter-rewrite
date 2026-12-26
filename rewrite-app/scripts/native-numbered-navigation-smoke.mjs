@@ -145,11 +145,27 @@ async function checkTitles({browser,base,password,output}) {
     await page.setViewportSize({width:320,height:568});
     await by('unit-menu').click();
     const first = by('unit-menu-unitbutton-' + repeatedTitle);
-    await first.waitFor();
-    const menuItem = await first.evaluate(e => ({
-      text:e.textContent.trim(),fits:e.scrollWidth <= e.clientWidth + 1 && e.scrollHeight <= e.clientHeight + 1
-    }));
-    assert.deepEqual(menuItem,{text:repeatedTitle,fits:true},'The full task name must fit inside the menu item');
+    await page.mouse.move(4,4);
+    await first.scrollIntoViewIfNeeded();
+    const menuItem = await first.evaluate(e => {
+      const {left,right,top,bottom} = e.getBoundingClientRect();
+      const fits = left >= 0 && right <= innerWidth && top >= 0 && bottom <= innerHeight &&
+        e.scrollWidth <= e.clientWidth + 1 && e.scrollHeight <= e.clientHeight + 1;
+      const range = document.createRange();
+      range.selectNodeContents(e.querySelector('.mdc-button__label'));
+      const lines = [...range.getClientRects()].filter(line => line.width > 1);
+      // The touch target extends into the cutouts of the rounded button.
+      // Check the painted outline at each line, independently of hit testing.
+      const radius = Math.min(parseFloat(getComputedStyle(e).borderTopLeftRadius),
+        (right - left) / 2,(bottom - top) / 2);
+      const corners = lines.length > 1 && lines.every(line => {
+        const x = Math.min(line.left - left,right - line.right);
+        const y = Math.min(line.top - top,bottom - line.bottom);
+        return Math.hypot(Math.max(0,radius - x),Math.max(0,radius - y)) <= radius + 0.5;
+      });
+      return {text:e.textContent.trim(),fits,corners};
+    });
+    assert.deepEqual(menuItem,{text:repeatedTitle,fits:true,corners:true},'The full task name must fit inside the menu item');
     await page.screenshot({path:join(output,'long-titles-menu.png')});
     await by('unit-menu-unitbutton-Ende').click();
     await by('unit-title').filter({hasText:'Ende'}).waitFor();
