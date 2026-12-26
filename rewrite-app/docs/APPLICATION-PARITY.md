@@ -86,6 +86,26 @@ range on all reported module versions. IQB 19.2 applies that range only
 to players. An editor or widget can still have its own validation errors.
 The unqualified catalogue continues to use its original response shape.
 
+P098, P100, P107 and P108 also exercise the Rewrite's delegated account
+management in `npm run smoke:ui:native-delegation:built`. The two tenants
+and their workspaces deliberately have the same display names. An operator
+with a single destination must retain its authored label. Where a menu
+presents both, the operator must be able to distinguish them before
+selection and see the same name after navigation. The browser checks
+workspace cards, both delegation menus and the actual account lists for
+tenant and workspace administrators. The latter can manage monitors but
+cannot edit peer workspace administrators.
+
+The same isolated directory verifies a new tenant grant, cancellation,
+read-only and read-write assignments, a saved access window, granting and
+revoking a group role and changing two selected accounts in a batch.
+It reopens the directory after writes. Four downloaded CSVs must contain
+the scoped users, the chosen user's four workspace events, an empty
+session list for this unused account, and the correct workspace's creation
+event. The directory and audit exports intentionally exclude unrelated
+destinations and account-wide events. This additional tenant hierarchy
+has no equivalent in a single IQB instance.
+
 P104 through P106 include the public effects of changes made by an
 administrator. A fresh browser with no administrative session opens the
 login at 1280 and 390 pixels. It verifies the configured welcome text,

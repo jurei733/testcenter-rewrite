@@ -1,5 +1,6 @@
 // Isolated directory only. Every actor uses the visible operator sign-in.
 import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {nativeBrowserReply, withOwnedNativeParticipantBrowser} from './native-participant-browser-fixture.mjs';
 
@@ -146,6 +147,111 @@ async function createAccounts(root,password) {
   console.log('native_delegation=one-workspace-same-label-in-two-tenants-two-account-grants:passed');
 }
 
+async function selectAccount(root,name) {
+  await button(root,name).click();
+  await root.getByRole('heading',{name,exact:true}).waitFor();
+}
+
+async function accessAndRoles(page,root) {
+  const saved = ['2025-03-19T13:15','2040-06-20T14:45','45'];
+  const ids = ['#delegatedAccessStart','#delegatedAccessEnd','#delegatedAccessMinutes'];
+  const toggle = root.locator('.account-actions summary');
+  await toggle.click();
+  for (const [i,id] of ids.entries()) await root.locator(id).fill(saved[i]);
+  await button(root,'Zugangsfenster speichern').click();
+  await confirm(page,'Ändern');
+  await root.getByText('Zugangsfenster gespeichert.',{exact:true}).waitFor();
+  await page.reload();
+  await selectAccount(root,directory[0]);
+  await toggle.click();
+  for (const [i,id] of ids.entries()) assert.equal(await root.locator(id).inputValue(),saved[i]);
+  await root.locator('#delegatedAssignedRole').selectOption('group_monitor');
+  await root.locator('#delegatedAssignedGroup').fill('ROOM');
+  await button(root,'Rolle zuweisen').click();
+  await confirm(page,'Zuweisen');
+  await root.getByText('Rolle zugewiesen.',{exact:true}).waitFor();
+  await page.reload();
+  await selectAccount(root,directory[0]);
+  const role = root.locator('li.row').filter({hasText:'Gruppenmonitor (ROOM)'});
+  await button(role,'Entziehen').click();
+  await confirm(page,'Entziehen');
+  await root.getByText('Rolle entzogen.',{exact:true}).waitFor();
+  await page.reload();
+  await selectAccount(root,directory[0]);
+  await root.getByText(/Arbeitsbereichsverwaltung.*RO/).waitFor();
+  assert.equal(await role.count(),0);
+  console.log('native_delegation=access-window-assign-remove-and-retain-original-role:passed');
+}
+
+async function batch(page,root) {
+  const details = root.locator('.batch-details');
+  for (const [action,title,expected] of [
+    ['disable','Konten sperren','Kontostatus: Gesperrt'],
+    ['enable','Konten aktivieren','Kontostatus: Aktiv'],
+    ['role','Rolle zuweisen','Studienmonitor']
+  ]) {
+    await details.locator('summary').click();
+    for (const name of directory) await details.getByRole('checkbox',{name,exact:true}).check();
+    await details.locator('#delegatedBatchAction').selectOption(action);
+    if (action === 'role') await details.locator('#delegatedBatchRole').selectOption('study_monitor');
+    await button(details,'Vorschau öffnen').click();
+    const text = await page.getByRole('alertdialog').innerText();
+    for (const name of directory) assert.ok(text.includes(name));
+    assert.doesNotMatch(text,/north-monitor|sued-konto|south-monitor/);
+    await confirm(page,title);
+    await details.getByText('2 von 2 Kontoaktionen bestätigt.',{exact:true}).waitFor();
+    await page.reload();
+    for (const name of directory) {
+      await selectAccount(root,name);
+      const current = action === 'role' ? root.locator('li.row') : root;
+      await current.getByText(expected,{exact:true}).waitFor();
+    }
+    await selectAccount(root,'north-monitor');
+    await root.getByText('Kontostatus: Aktiv',{exact:true}).waitFor();
+  }
+  console.log('native_delegation=disable-enable-and-assign-in-batches-with-excluded-account:passed');
+}
+
+async function exportsForDirectory(page,root) {
+  await root.getByRole('link',{name:'Aktivität und Exporte'}).click();
+  const activity = page.locator('main.activity-page');
+  const account = activity.locator('#activity-account');
+  await account.selectOption({label:directory[0]});
+  await activity.locator('section[aria-labelledby="account-audit"][aria-busy="false"]').waitFor();
+  const download = async (label,file,header) => {
+    const started = page.waitForEvent('download');
+    await button(activity,label+' als CSV').click();
+    const result = await started;
+    assert.equal(result.suggestedFilename(),file+'.csv');
+    const contents = (await readFile(await result.path(),'utf8')).trim();
+    await result.delete();
+    assert.doesNotMatch(contents,/sued-konto|south-monitor|passwordHash|sessionToken/);
+    const [first,...rows] = contents.split(/\r?\n/);
+    assert.ok(first.startsWith(header),label);
+    return rows;
+  };
+  const users = await download('Konten','admin-users','"adminUserId","username"');
+  assert.equal(users.length,3);
+  for (const name of ['north-monitor',...directory]) {
+    assert.equal(users.filter(row => row.includes(',"'+name+'",')).length,1);
+  }
+  const selected = await account.inputValue();
+  const row = users.find(line=>line.startsWith('"'+selected+'","'+directory[0]+'",'));
+  assert.ok(row && row.includes(',"active",') && row.includes(',"45",') && row.includes('study_monitor'));
+  const audit = await download('Kontoprotokoll','admin-audit-events','"adminAuditEventId","eventType"');
+  // Only creation and roles are specific to this workspace. Other activity is account-wide.
+  assert.deepEqual(audit.map(event=>event.split(',')[1]).sort(),
+    ['"admin_role_assigned"','"admin_role_assigned"','"admin_role_revoked"','"admin_user_created"']);
+  assert.ok(audit.every(event=>event.split(',')[4] === '"'+selected+'"'));
+  // The account was just created and has never signed in.
+  const sessions = await download('Kontositzungen','admin-sessions','"adminSessionId","adminUserId"');
+  assert.equal(sessions.length,0);
+  const events = await download('Arbeitsbereichsaktivität','room-activity-events','tenantKey,workspaceKey,activityEventId,');
+  assert.ok(events.some(event=>event.includes(',"workspace_created",')));
+  assert.ok(events.every(event=>event.startsWith('"north","room",')));
+  console.log('native_delegation=workspace-directory-account-audit-and-empty-session-exports:passed');
+}
+
 async function run({browser, base, password, output}) {
   const pages = [];
   const problems = [];
@@ -166,9 +272,11 @@ async function run({browser, base, password, output}) {
     const root = await openDirectory(page);
     await createAccounts(root,password);
     await page.reload();
-    await button(root,directory[0]).click();
-    await root.getByRole('heading',{name:directory[0],exact:true}).waitFor();
+    await selectAccount(root,directory[0]);
     assert.equal(await root.getByText('sued-konto',{exact:true}).count(),0);
+    await accessAndRoles(page,root);
+    await batch(page,root);
+    await exportsForDirectory(page,root);
     await distinguishRooms(open,output);
     assert.deepEqual(problems,[]);
   } catch (error) {

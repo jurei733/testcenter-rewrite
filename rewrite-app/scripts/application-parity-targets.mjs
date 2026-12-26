@@ -506,6 +506,8 @@ export const applicationTargets = [
     unit("actual Source Admin AccessSets retain empty claims, numeric user IDs and nullable participant fields")],
   ["P098", "User management",
     ui("native-delegation", "native_delegation=tenant-selection-create-reload-search-and-cancel:passed"),
+    ui("native-delegation", "native_delegation=access-window-assign-remove-and-retain-original-role:passed"),
+    ui("native-delegation", "native_delegation=disable-enable-and-assign-in-batches-with-excluded-account:passed"),
     ui("original-administration", "original_administration=create-user-native-unicode-name-boundary-no-rejected-write:passed"),
     ui("original-administration", "original_administration=mixed-case-account-sign-in-and-required-change-cancellation:passed"),
     ui("original-administration", "original_administration=real-user-create-step-up-promotion-and-delete:passed")],
@@ -559,6 +561,7 @@ export const applicationTargets = [
   // 12. Platform And Integration Requirements
   ["P107", "Workspace concept as isolation boundary",
     ui("native-delegation", "native_delegation=duplicate-tenant-and-workspace-names-open-distinct-directories:passed"),
+    ui("native-delegation", "native_delegation=workspace-directory-account-audit-and-empty-session-exports:passed"),
     ui("operator-auth", "native_operator_auth=real-scoped-browser-ro-rw-and-cross-tenant-boundaries:passed"),
     unit("the same check ID in another workspace never grants a native person cross-workspace access"),
     ui("delete-group-results", "native_group_deletion=read-only-and-exact-workspace-tenant-boundaries:passed")],
