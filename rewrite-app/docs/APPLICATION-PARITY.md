@@ -219,6 +219,17 @@ keystroke. The sum must exceed 2 to reach the professional branch. The
 test also reads both values and their changed status from the original
 decision unit in SQLite. Run `npm run smoke:ui:adaptive-runtime:built`.
 
+The same command covers P033 in Demo, Review and Trial. Each login
+offers the original adaptive booklet under a separate ID with two preset
+choices for bonus material. Choose the variant with bonus material and
+open the task list. The initial beginner task and bonus task must be
+available. Switch off the bonus, select the advanced level, select the
+professional level and restore the bonus. After each change the menu
+must contain the decision task, the selected level and only the
+requested bonus task. Open the professional task and go forward to the
+bonus task. SQLite must contain all five booklet states in order and
+the final choice in Trial. Demo and Review keep the selection local.
+
 The five SHA-256-pinned Simple releases support an extra input request
 inside the participant frame. Before a regular move, the host waits for
 the current frame to send its own pending state and then acknowledge the

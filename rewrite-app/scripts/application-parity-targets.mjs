@@ -368,6 +368,11 @@ export const applicationTargets = [
     ui("adaptive-runtime", "adaptive_native=immediate-branch-after-last-input:passed")],
   ["P033", "Manual state override in review/demo contexts",
     unit("parses Original Testcenter comma-separated booklet state presets"),
+    ...["run-demo", "run-review", "run-trial"].flatMap(mode => [
+      ui("adaptive-runtime", "adaptive_native=" + mode + ":manual-level-and-bonus-options:passed"),
+      ui("adaptive-runtime", "adaptive_native=" + mode + ":manual-path-opens-professional-and-bonus:passed"),
+      ui("adaptive-runtime", "adaptive_native=" + mode + ":manual-state-history:passed")
+    ]),
     ui("adaptive-runtime", "adaptive_native=run-review:expiry:advisory:passed"),
     ui("adaptive-runtime", "adaptive_native=run-demo:expiry:advisory:passed")],
   ["P034", "Page navigation display options",

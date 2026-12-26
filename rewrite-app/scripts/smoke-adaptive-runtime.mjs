@@ -224,6 +224,13 @@ try {
     .replace('TimeMax minutes="2"', 'TimeMax minutes="0.2"');
   assert.ok(expiringBookletDocument.includes(`<Id>${expiringBookletKey}</Id>`));
   assert.match(expiringBookletDocument, /TimeMax minutes="0\.2"/);
+  // Keep the original conditions and unit list without the timer and
+  // code restrictions added for the separate expiry scenarios.
+  const manualKey = adaptivePackage.booklet.bookletKey + "-manual";
+  const manualBooklet = originalBookletDocument.replace(
+    `<Id>${adaptivePackage.booklet.bookletKey}</Id>`, `<Id>${manualKey}</Id>`
+  );
+  const manualModes = ["run-demo", "run-review", "run-trial"];
 
   const [originalUnitDocument, codingSchemeBase64, playerBase64] = await Promise.all([
     readFile(resolve(fixtureRoot, adaptivePackage.unit.fixture), "utf8"),
@@ -260,6 +267,7 @@ try {
       content: restrictedBookletDocument
     },
     { fileName: "export/booklets/Adaptive-Timed-Expiry.xml", content: expiringBookletDocument },
+    { fileName: "export/booklets/Adaptive-Manual.xml", content: manualBooklet },
     { fileName: "export/units/Unit2.xml", content: unitDocument },
     {
       fileName: "export/schemes/coding-scheme.vocs.json",
@@ -297,16 +305,18 @@ try {
   const archive = (await upload.json()).archiveReport;
   assert.ok(archive, "The native upload must classify the whole official adaptive package.");
   assert.equal(archive.rejectedCount, 0, JSON.stringify(archive));
-  assert.equal(archive.importedCount, 5);
+  assert.equal(archive.importedCount, 6);
   await sendJson(workspaceUrl + "/participant-roster", { rosterText:
     nativeFixtureXml("Testtakers", "testcenter-testtaker-xml/18.0",
       '<Metadata/><Group id="adaptive-runtime" label="Adaptive Runtime">' +
       '<Login name="' + loginKey + '" mode="run-hot-restart"><Booklet>' + bookletKey + '</Booklet></Login>' +
       '<Login name="adaptive-immediate" mode="run-hot-restart"><Booklet>' + bookletKey + '</Booklet></Login>' +
+      manualModes.map(mode => `<Login name="manual-${mode}" mode="${mode}">` +
+        `<Booklet state="bonus:yes">${manualKey}</Booklet><Booklet state="bonus:no">${manualKey}</Booklet></Login>`).join("") +
       expiryScenarios.map(({ mode }) => '<Login name="adaptive-' + mode + '" mode="' + mode +
         '"><Booklet>' + expiringBookletKey + '</Booklet></Login>').join("") + '</Group>')
   }, { token });
-  const start = async (target, user, booklet) => {
+  const start = async (target, user, booklet, bonus = null) => {
     target.setDefaultTimeout(15_000);
     await target.goto(baseUrl + "/app");
     await target.getByRole("textbox", { name: "Anmeldename", exact: true }).fill(user);
@@ -317,9 +327,12 @@ try {
     assert.equal(response.status(), 200, await response.text());
     const identity = await response.json();
     assert.equal(identity.loginName, user);
-    assert.deepEqual(identity.claims.test.map(row => row.id), [booklet.toUpperCase()]);
-    if (identity.claims.review) {
-      await target.locator('[data-cy="booklet-' + booklet.toUpperCase() + '"]').getByRole("button").click();
+    const key = booklet.toUpperCase();
+    const choices = bonus ? [key + "#bonus:yes", key + "#bonus:no"] : [key];
+    assert.deepEqual(identity.claims.test.map(row => row.id), choices);
+    if (identity.claims.review || choices.length > 1) {
+      const selected = bonus ? key + "#bonus:" + bonus : key;
+      await target.locator('[data-cy="booklet-' + selected + '"]').getByRole("button").click();
     }
     const id = await (await opened).text();
     assert.match(id, /^[1-9][0-9]*$/u);
@@ -471,6 +484,71 @@ try {
     console.log("adaptive_native=both-inputs-saved-after-immediate-branch:passed");
   } finally {
     await immediate.close();
+  }
+
+  for (const mode of manualModes) {
+    const context = await browser.newContext();
+    try {
+      const learner = await context.newPage();
+      const id = await start(learner, "manual-" + mode, manualKey, "yes");
+      await currentTitle(learner, "Decision Unit").waitFor();
+      await player(learner).locator("#var3").waitFor();
+      await menu(learner).click();
+      const lists = async (level, bonus) => {
+        await unitButton(learner, level).waitFor();
+        await unitButton(learner, "Ⓧ Bonus Unit").waitFor({state: bonus ? "visible" : "hidden"});
+        const titles = await learner.locator('[data-cy^="unit-menu-unitbutton-"]').evaluateAll(buttons =>
+          buttons.map(button => button.getAttribute("data-cy").slice("unit-menu-unitbutton-".length)));
+        assert.deepEqual(titles, ["Decision Unit", level, ...(bonus ? ["Ⓧ Bonus Unit"] : [])]);
+      };
+      const change = async (key, value) => {
+        const option = learner.locator(`[data-cy="select-booklet-state:${key}:${value}"]`);
+        await learner.locator(`[data-cy="select-booklet-state:${key}"]`).click();
+        await option.click();
+        await option.waitFor({state: "hidden"});
+      };
+      await lists("Ⓐ Beginner Unit", true);
+      await change("bonus", "no");
+      await lists("Ⓐ Beginner Unit", false);
+      await change("level", "advanced");
+      await lists("Ⓑ Advanced Unit", false);
+      await change("level", "professional");
+      await lists("Ⓒ Professional Unit", false);
+      await change("bonus", "yes");
+      await lists("Ⓒ Professional Unit", true);
+      console.log("adaptive_native=" + mode + ":manual-level-and-bonus-options:passed");
+      await unitButton(learner, "Ⓒ Professional Unit").click();
+      await currentTitle(learner, "Ⓒ Professional Unit").waitFor();
+      await player(learner).locator("#var3").waitFor();
+      await nav(learner).click();
+      await currentTitle(learner, "Ⓧ Bonus Unit").waitFor();
+      await player(learner).locator("#var3").waitFor();
+      assert.deepEqual(readState(id).timers, {});
+      console.log("adaptive_native=" + mode + ":manual-path-opens-professional-and-bonus:passed");
+      const database = new DatabaseSync(sqliteFile, { readOnly: true });
+      try {
+        database.exec("PRAGMA busy_timeout=1000");
+        const transitions = database.prepare(
+          "SELECT log_content AS value FROM participant_test_logs " +
+          "WHERE test_run_id = ? AND log_key = 'BOOKLET_STATES' ORDER BY timestamp, rowid"
+        );
+        const { runId } = readState(id);
+        const trial = mode === "run-trial";
+        const expected = trial ? [
+          {level: "beginner", bonus: "yes"}, {level: "beginner", bonus: "no"},
+          {level: "advanced", bonus: "no"}, {level: "professional", bonus: "no"},
+          {level: "professional", bonus: "yes"}
+        ] : [];
+        if (trial) {
+          await pollUntil(() => readState(id).state?.CURRENT_UNIT_ID === "bonus-unit" &&
+            transitions.all(runId).length >= expected.length, "Trial state transitions and bonus navigation");
+        }
+        const state = readState(id).state?.BOOKLET_STATES;
+        assert.deepEqual(state && JSON.parse(state), expected.at(-1));
+        assert.deepEqual(transitions.all(runId).map(row => JSON.parse(JSON.parse(row.value))), expected);
+        console.log("adaptive_native=" + mode + ":manual-state-history:passed");
+      } finally {database.close();}
+    } finally {await context.close();}
   }
 
   for (const { mode, nextUnit, locked } of expiryScenarios) {
