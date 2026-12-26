@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {readFile, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {monitorProfileFixture} from './monitor-profile-fixture.mjs';
+import {inspectActivityFilter} from './monitor-activity-filter.mjs';
 import {seedEntryBooklets} from './native-entry-booklets.mjs';
 import {
   launchOwnedNativeParticipant, nativeBrowserReply, withOwnedNativeParticipantBrowser
@@ -58,6 +59,7 @@ async function observeProfile(page, base, password, variant, ids, output, {login
   assert.equal(settings.settings.groupColumn, variant.group);
   assert.equal(settings.settings.hiddenControls ?? '', variant.hide);
   assert.equal(settings.filters[0].value, booklets[variant.omit].label);
+  assert.equal(settings.filters[1].value, 'locked');
   const rows = page.locator('tc-test-session');
   for (const stage of ['open', 'reload']) {
     if (stage === 'reload') await page.reload();
@@ -71,6 +73,8 @@ async function observeProfile(page, base, password, variant, ids, output, {login
     assert.equal(await page.locator('[data-cy="GM_end_button"]').count(), Number(variant.hide !== 'finish'));
     await page.screenshot({path:join(output, variant.view + '-' + stage + '.png')});
   }
+  await inspectActivityFilter(page);
+  assert.equal(await rows.count(), 1);
   await page.goto(base + '/app/group-monitor/' + groupId + '?ui=original');
   await cards.filter({hasText:'Alle anzeigen'}).getByRole('button', {name:'Gruppen-Monitor Starten',exact:true}).click();
   for (const id of Object.values(ids)) {
@@ -112,6 +116,7 @@ async function run({browser, base, password, output}, version) {
       observations.push(variant);
     }
     assert.deepEqual(problems, []);
+    console.log('monitor_profile_upload=' + version + '-activity-equal-cancel-save-and-reopen:passed');
     console.log('monitor_profile_upload=' + version + '-replacement-filter-controls-and-retained-runs:passed');
   } finally {
     await Promise.all(pages.map(page => page.close()));

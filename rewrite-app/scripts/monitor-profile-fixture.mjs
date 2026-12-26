@@ -26,6 +26,7 @@ export function monitorProfileFixture(version, password, prefix = '') {
       '<Profile id="focus" label="' + label + '" view="' + view + '" groupColumn="' + group + '" ' +
       controls + 'filterPending="no" filterLocked="no">' +
       '<Filter label="Ein Heft" field="bookletLabel" type="equal" value="' + booklets[omit].label + '"/>' +
+      '<Filter label="Rote Karte" field="state" type="equal" value="locked"/>' +
       '</Profile></GroupMonitor></Profiles><Group id="' + groupId + '" label="Raum 2">' +
       Object.entries(booklets).map(([id, booklet]) => '<Login name="' + login(id) + '" pw="' + password +
         '" mode="run-hot-return"><Booklet>' + booklet.id + '</Booklet></Login>').join('') +

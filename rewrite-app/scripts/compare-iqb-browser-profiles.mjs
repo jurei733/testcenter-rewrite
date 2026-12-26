@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {monitorProfileFixture} from './monitor-profile-fixture.mjs';
+import {inspectActivityFilter} from './monitor-activity-filter.mjs';
 
 const cy = (page, selector) => page.locator('[data-cy="' + selector + '"]');
 
@@ -57,6 +58,7 @@ export async function compareProfileFlow({admin, filesUrl, base, study, signIn, 
     assert.equal(profile.settings.groupColumn, variant.group);
     assert.equal(profile.settings.hiddenControls ?? '', variant.hide);
     assert.equal(profile.filters[0].value, booklets[variant.omit].label);
+    assert.equal(profile.filters[1].value, 'locked');
     passed();
     for (const phase of ['initial', 'reload']) {
       step(page, 'Check ' + phase + ' view ' + variant.view);
@@ -71,7 +73,12 @@ export async function compareProfileFlow({admin, filesUrl, base, study, signIn, 
       const finish = await cy(page, 'GM_end_button').count();
       assert.equal(pause, Number(variant.hide !== 'pause'));
       assert.equal(finish, Number(variant.hide !== 'finish'));
-      observations.push({phase, view:profile.settings.view, visible:variant.keep, group:group.length, pause, finish});
+      const observation = {phase, view:profile.settings.view, visible:variant.keep, group:group.length, pause, finish};
+      if (phase === 'reload' && study.version === '19.2.0') {
+        observation.activity = await inspectActivityFilter(page);
+        assert.equal(await rows.count(), 1);
+      }
+      observations.push(observation);
       passed();
     }
     step(page, 'Check both run IDs after ' + variant.view);

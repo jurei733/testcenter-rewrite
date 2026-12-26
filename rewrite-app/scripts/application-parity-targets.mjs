@@ -302,6 +302,8 @@ export const applicationTargets = [
     native("native_monitor_ui=both-claimed-profiles-open-through-restored-direct-routes:passed")],
   ["P045", "Group monitor filters",
     ...profileUpload,
+    ...['19.0', '19.2'].map(version => ui('monitor-profile-upload',
+      'monitor_profile_upload=' + version + '-activity-equal-cancel-save-and-reopen:passed')),
     native("native_monitor_ui=original-quick-filter-preserves-numeric-identity:passed"),
     native("native_monitor_ui=real-scoped-filter-dialog-adds-and-applies-custom-filter:passed"),
     native("native_monitor_ui=real-scoped-filter-dialog-edits-and-reapplies-custom-filter:passed"),

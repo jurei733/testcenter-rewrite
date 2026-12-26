@@ -144,6 +144,13 @@ the respective participant both before and after reload. Selecting
 `Alle anzeigen` must recover both original run IDs in full view. Run
 `npm run smoke:ui:monitor-profile-upload:built` after the build.
 
+P045 also checks the activity editor on both uploads. The XML supplies
+one state with `type="equal"`. A cancelled edit must preserve just that
+state. Saving and reopening the same filter must show both selected states.
+The paired browser study checks this workflow against IQB 19.2.0. IQB
+19.0.0 opens a second error dialog for the scalar value. Both Rewrite
+profiles allow the edit so the older profile also has a regression check.
+
 P062 includes a return to the operator starter and immediate sign-out
 while a confirmed file deletion is in flight. The content smoke holds the
 real DELETE until both actions have been confirmed. It requires the delete

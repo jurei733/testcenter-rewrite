@@ -53,7 +53,11 @@ export class AddFilterDialogComponent implements OnInit {
     const data=inject<TestSessionFilter>(MAT_DIALOG_DATA);
     if (data && isTestSessionFilter(data)) {
       this.originalId = data.id;
-      this.filter = { ...data, value: Array.isArray(data.value) ? [...data.value] : data.value };
+      // XML equality filters have a scalar value. The activity control
+      // selects multiple states and must edit a private copy on every open.
+      const value = Array.isArray(data.value) ? [...data.value] :
+        data.target === 'state' && data.type === 'equal' ? [data.value] : data.value;
+      this.filter = { ...data, value };
     }
   }
 
