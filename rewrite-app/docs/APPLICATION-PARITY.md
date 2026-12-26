@@ -372,6 +372,16 @@ both packets with their original IDs. Use
 `node --test scripts/native-participant-lifecycle.test.mjs` to run the
 transport tests.
 
+For P023–P025, `npm run smoke:ui:native-original-sample:built` also
+holds the first outgoing Test-state PATCH in the browser in both UI
+profiles. With the original Simple sample open, the participant enters
+text, presses Tab and confirms exit via the logo. The real API must
+accept that exact answer (201) before the held request is released.
+Every dependent state must follow its predecessor's acknowledgement
+without a retry. The check compares both the server value and the
+visible answer after choosing **Weiter**. All responses come from the
+running application.
+
 P089 checks the public directory and the chooser for an authenticated
 system check. The fixture uploads `syscheck.xml`, `syscheck-unit.xml` and
 `flow-check.xml` in the reverse of their directory order, alongside seven

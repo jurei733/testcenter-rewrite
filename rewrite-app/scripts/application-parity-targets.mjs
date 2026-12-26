@@ -11,6 +11,8 @@ const playerEnd = name => ['19.0', '19.2'].map(version =>
   ui('original-player-exit', 'native_player_end=' + version + ':' + name + ':passed'));
 const earlySample = ['19.0', '19.2'].map(version => ui('native-original-sample',
   'native_original_sample_package=' + version + '-early-focus-save-and-reload:passed'));
+const delayedExit = ['19.0', '19.2'].map(version => ui('native-original-sample',
+  'native_original_sample_package=' + version + '-pending-state-exit-and-exact-answer-after-resume:passed'));
 const starter = check => ['19.0', '19.2'].map(version => ui('role-starters',
   'role_starter=' + version + '-' + check + ':passed'));
 const starterAccess = check => ['19.0', '19.2'].map(version => ui('starter-access',
@@ -194,12 +196,14 @@ export const applicationTargets = [
     unit("a Simple unit switch waits for the final input even if the click precedes its message"),
     ui("adaptive-runtime", "adaptive_native=both-inputs-saved-after-immediate-branch:passed"),
     ...earlySample,
+    ...delayedExit,
     ...['19.0', '19.2'].map(version => ui('native-original-sample',
       'native_original_sample_package=' + version + '-eight-visible-inputs-and-changed-answer:passed')),
     native("native_participant_ui=actual-player-state-reaches-real-native-response-write:passed"),
     native("native_participant_ui=actual-source-unit-return-restores-native-saved-answer:passed"),
     ui("native-worker-restart", "native_participant_ui=native-Source-Starter-reconciles-the-real-large-GeoGebra-worker-receipt-and-restores-its-edited-point:passed")],
   ["P024", "Autosave of unit/test state",
+    ...delayedExit,
     unit("dependent native Test state waits for the previous receipt while independent logs continue"),
     unit("a transient retry keeps the original Test-state delivery ahead of its successor"),
     native("native_participant_ui=opaque-native-player-shared-parameters-reach-real-test-state-storage:passed"),
@@ -210,6 +214,7 @@ export const applicationTargets = [
     unit("an independent SQLite worker closes the parent before activation reads it"),
     unit("an independent SQLite worker closes the run before activation reads it"),
     ...earlySample,
+    ...delayedExit,
     ...["5.2", "6.0"].map(api =>
       player("PASS official native Simple Player Verona " + api + " immediate reload after paging")),
     ui("native-original-sample", "native_original_sample_package=external-resource-and-fresh-answer-resume:passed"),

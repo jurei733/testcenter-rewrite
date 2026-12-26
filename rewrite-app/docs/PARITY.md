@@ -9,14 +9,16 @@ the Rewrite. Older entries below describe individual revisions and runner
 images. A passing result on one of them does not qualify a later build.
 
 The local comparison for P089 used five XML files with different orders
-for their filenames, identifiers, labels and uploads. In both IQB 19.0.0
-and 19.2.0 the signed-in checks followed filename order after individual
-uploads and after a ZIP import, including a session refresh. The Rewrite
-previously returned storage order on the signed-in path. Both selectors
-now use the same filename comparison within each workspace. The browser
+for their filenames, identifiers, labels and uploads. With both individual
+and ZIP imports, the public IQB directories consistently used filename
+order. Initially the signed-in menus did too. On a second pass with the
+same files, IQB 19.2.0 returned identifier order and 19.0.0 still returned
+filename order. The original query has no `ORDER BY`. PostgreSQL selected
+different indexes for those two installations. The Rewrite previously
+returned storage order on the signed-in path. Both selectors now use the
+public directory's filename order within each workspace. The browser
 check covers the rendered choices and both lists in the refreshed session.
-The physical order observed in IQB is a compatibility target for these
-fixtures. The original database query does not specify an `ORDER BY`.
+Use the workspace number and check ID for comparisons and report delivery.
 
 The P024/P025 comparison also delays a real first Test-state request by
 6.9 seconds during exit. Previously the next writes could use up all their

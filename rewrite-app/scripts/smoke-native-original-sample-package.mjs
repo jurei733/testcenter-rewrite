@@ -268,4 +268,72 @@ for (const originalUiVersion of ['19.0', '19.2']) {
       }
     }
   });
+  await withOwnedNativeParticipantBrowser({
+    scenario: 'native-original-sample-state-order-' + originalUiVersion, seed, originalUiVersion, nativeWebSocket: true,
+    async run({browser, base, password, output, read}) {
+      const page = await browser.newPage({viewport: {width: 1280, height: 900}});
+      const release = Promise.withResolvers();
+      const statePath = /^\/test\/[1-9]\d*\/state$/;
+      const isState = request => request.method() === 'PATCH' && statePath.test(new URL(request.url()).pathname);
+      const requested = page.waitForRequest(isState);
+      void requested.catch(() => {});
+      const traffic = [], accepted = new Set();
+      const by = label => page.locator('[data-cy="' + label + '"]');
+      try {
+        // Only delay the first outgoing state. Every response is from the real API.
+        await page.route(url => statePath.test(url.pathname), async route => {
+          await release.promise;
+          await route.continue();
+        }, {times: 1});
+        page.on('request', request => {
+          if (!isState(request)) return;
+          const headers = request.headers();
+          const prior = JSON.parse(headers['x-native-state-base'] ?? '{}').previousDeliveryId;
+          traffic.push({id: headers['x-native-delivery-id'], prior, ready: !prior || accepted.has(prior)});
+        });
+        page.on('response', response => {
+          if (isState(response.request()) && response.status() === 200) {
+            accepted.add(response.request().headers()['x-native-delivery-id']);
+          }
+        });
+        const entry = await launchOwnedNativeParticipant(page, base, user, password, booklet);
+        const path = '/test/' + entry.id + '/unit/' + unitName;
+        const frame = page.frameLocator('iframe.unitHost');
+        await waitForOriginalSampleResource(frame, memberText);
+        await requested;
+        const value = 'Exit while state is pending ' + originalUiVersion + ' Ω';
+        const [saved] = await Promise.all([
+          page.waitForResponse(item => item.request().method() === 'PUT' &&
+            new URL(item.url()).pathname === path + '/response' && item.request().postData()?.includes(value)),
+          (async () => {
+            await frame.locator(requiredField).fill(value);
+            await frame.locator(requiredField).press('Tab');
+            await by('logo').click();
+            await by('dialog-confirm').click();
+          })()
+        ]);
+        assert.equal(saved.status(), 201);
+        assert.equal(accepted.size, 0, 'Answers must be independent of pending Test state.');
+        release.resolve();
+        const resume = by('booklet-' + booklet).getByRole('button', {name: /Weiter/});
+        await resume.waitFor();
+        assert.ok(traffic.length >= 2 && traffic.some(item => item.prior));
+        assert.ok(traffic.every(item => item.id && item.ready && accepted.has(item.id)));
+        assert.equal(accepted.size, traffic.length, 'A dependent packet must not require a retry.');
+        const stateCount = traffic.length;
+        const stored = answers(await read(path, entry.token));
+        assert.equal(stored.find(item => item.id === 'required-text-field')?.value, value);
+        await resume.click();
+        await waitForOriginalSampleResource(frame, memberText);
+        assert.equal(await frame.locator(requiredField).inputValue(), value);
+        await writeFile(join(output, 'result.json'), JSON.stringify({
+          originalUiVersion, stateCount, savedWhileStatePending: true, exactAnswerAfterResume: true
+        }, null, 2) + '\n');
+        console.log('native_original_sample_package=' + originalUiVersion + '-pending-state-exit-and-exact-answer-after-resume:passed');
+      } finally {
+        release.resolve();
+        await page.close();
+      }
+    }
+  });
 }
