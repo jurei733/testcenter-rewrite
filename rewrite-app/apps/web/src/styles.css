@@ -98,6 +98,13 @@
   box-sizing: border-box;
 }
 
+/* Material moves its tab list with translateX. A second native scroll on
+   keyboard focus can move the label past the opposite edge in WebKit. */
+nav[appKeepTabVisible] .mat-mdc-tab-link-container {
+  min-width: 0;
+  overflow: clip;
+}
+
 html,
 body {
   min-height: 100%;

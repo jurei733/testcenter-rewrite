@@ -553,7 +553,10 @@ at desktop width and resize through 320, 390, 568 and 768 pixels. The
 selected label must remain readable between the pagination buttons.
 Move focus one tab to the left without activating it and repeat the
 resize. The focused label must stay visible while the selected route
-stays unchanged. On the settings page both “Allgemein” and
+stays unchanged. At a constant width of 320 pixels press Home and use
+Right Arrow to reach the last tab. Each focused label must stay visible
+without a second native scroll inside the Material tab viewport.
+On the settings page both “Allgemein” and
 “Bildersetzungen” must fit at 320 pixels. The original workspace
 comparison still checks the separate desktop and mobile paint criteria.
 

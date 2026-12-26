@@ -16,10 +16,11 @@ export async function checkTabRotation(page, selected, previous) {
     await page.setViewportSize({width,height:width===568 ? 320 : 844});
     await settle();
     const visible = await tab(target).evaluate(link => {
-      const area = link.closest('.mat-mdc-tab-link-container').getBoundingClientRect();
+      const viewport = link.closest('.mat-mdc-tab-link-container');
+      const area = viewport.getBoundingClientRect();
       const label = link.querySelector('h2').getBoundingClientRect();
       const hit = document.elementFromPoint(label.left+label.width/2,label.top+label.height/2);
-      return label.width > 0 && label.left >= area.left-1 && label.right <= area.right+1 &&
+      return viewport.scrollLeft === 0 && label.width > 0 && label.left >= area.left-1 && label.right <= area.right+1 &&
         label.top >= area.top-1 && label.bottom <= area.bottom+1 && link.contains(hit);
     });
     assert.ok(visible,target + ' must be readable at width ' + width);
@@ -36,7 +37,16 @@ export async function checkTabRotation(page, selected, previous) {
       await measure(previous,width);
       assert.ok(await tab(previous).evaluate(link => link === document.activeElement));
     }
-    await tab(selected).focus();
+    // Keep the viewport narrow throughout. Resizing between key presses
+    // could mask a second scroll triggered by native keyboard focus.
+    await measure(previous,320);
+    const labels = await bar.getByRole('tab').allTextContents();
+    assert.equal(labels.at(-1).trim(),selected);
+    for (const [index,label] of labels.entries()) {
+      await page.keyboard.press(index === 0 ? 'Home' : 'ArrowRight');
+      await measure(label.trim(),320);
+      assert.ok(await tab(label.trim()).evaluate(link => link === document.activeElement));
+    }
   } finally {
     await page.setViewportSize(size);
     await settle();
