@@ -111,11 +111,13 @@ async function verify(originalUiVersion, viewport) {
         await player(next).waitFor();
         assert.equal(await player(next).inputValue(), answer);
         await check('POLLING');
-        assert.ok(upgrades.includes('offline'));
+        // The monitor snapshot and the server's upgrade receipts arrive on
+        // independent channels. Require both before restoring the connection.
+        await until(() => upgrades.includes('offline'), Boolean, 'blocked WebSocket upgrade');
         await controlWebSockets(server, 'reconnected', false);
         await check('WEBSOCKET');
         await until(() => receiving.has(next), Boolean, 'recovered command channel');
-        assert.ok(upgrades.includes('reconnected'));
+        await until(() => upgrades.includes('reconnected'), Boolean, 'restored WebSocket upgrade');
         assert.equal(await player(next).inputValue(), answer);
         assert.deepEqual(writes, []);
         await next.close();
