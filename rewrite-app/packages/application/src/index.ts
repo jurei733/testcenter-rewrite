@@ -580,6 +580,10 @@ type ResultExportOptions = {
 };
 
 export type WorkspaceAdminReadPort = {
+  getWorkspaceFileContext(input: {
+    tenantKey: string;
+    workspaceKey: string;
+  }): Promise<Pick<WorkspaceOverview, "tenant" | "workspace">>;
   getWorkspaceOverview(input: {
     tenantKey: string;
     workspaceKey: string;
@@ -1552,6 +1556,7 @@ export const firstSliceUseCases = {
   createWorkspace: "CreateWorkspace",
   updateWorkspace: "UpdateWorkspace",
   getWorkspaceOverview: "GetWorkspaceOverview",
+  getWorkspaceFileContext: "GetWorkspaceFileContext",
   exportWorkspaceOverviewCsv: "ExportWorkspaceOverviewCsv",
   getStudyMonitorSummary: "GetStudyMonitorSummary",
   getStudyMonitorParticipantMatrix: "GetStudyMonitorParticipantMatrix",
@@ -25374,6 +25379,11 @@ export const createFirstSliceServices = (
   };
   const workspaceFiles = createWorkspaceFileRuntime({repository, now, id: idGenerator,
     project: source => projectWorkspaceFile(source), compile: compileOriginalWorkspaceFiles});
+  const getWorkspaceFileContext: WorkspaceAdminReadPort['getWorkspaceFileContext'] = async input => {
+    const tenant = await requireTenant(repository, input.tenantKey);
+    const workspace = await requireWorkspace(repository, input.tenantKey, input.workspaceKey);
+    return {tenant, workspace};
+  };
   const requireRuntimeContentRelease = async (repo: FirstSliceRepository, releaseId: string): Promise<ContentRelease> =>
     workspaceFiles.projectRelease(await requireContentRelease(repo, releaseId));
   const listRuntimeContentReleases = async (tenantId: string, workspaceId: string): Promise<ContentRelease[]> =>
@@ -31701,13 +31711,9 @@ export const createFirstSliceServices = (
       }
     },
     workspaceAdminRead: {
+      getWorkspaceFileContext,
       async getWorkspaceOverview(input) {
-        const tenant = await requireTenant(repository, input.tenantKey);
-        const workspace = await requireWorkspace(
-          repository,
-          input.tenantKey,
-          input.workspaceKey
-        );
+        const {tenant, workspace} = await getWorkspaceFileContext(input);
         const sourcePackages = await repository.listSourcePackagesByWorkspace(
           workspace.tenantId,
           workspace.workspaceId

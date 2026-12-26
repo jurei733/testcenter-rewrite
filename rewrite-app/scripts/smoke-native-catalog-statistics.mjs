@@ -38,6 +38,12 @@ for (const version of ['19.0', '19.2']) {
       page.setDefaultTimeout(15_000);
       const errors = [], observations = [];
       page.on('pageerror', error => errors.push(error.name));
+      const overviewPath = path.slice(0, -'/files'.length);
+      const views = [];
+      page.on('request', request => {
+        const url = new URL(request.url());
+        if (url.pathname === overviewPath && request.method() === 'GET') views.push(url.searchParams.get('view'));
+      });
       try {
         const {sessionToken, numeric} = await openWorkspaceFiles(page, base, password, workspace);
         await page.getByText('Dieser Arbeitsbereich enthält noch keine Dateien!', {exact: true}).waitFor();
@@ -78,6 +84,17 @@ for (const version of ['19.0', '19.2']) {
         assert.deepEqual(view.items.map(item => item.sourcePackageId).sort(), items.map(item => item.sourcePackageId).sort());
         assert.deepEqual(view.items.map(item => item.metadata.veronaModuleType).sort(),
           ['editor', 'player', 'player', ...(modern ? ['widget'] : [])]);
+        const headers = {Authorization: 'Bearer ' + sessionToken};
+        const overview = await fetch(base + overviewPath, {headers});
+        assert.equal(overview.status, 200);
+        const {workspaceOverview: full} = await overview.json();
+        assert.ok(full.sourcePackageCount >= files.length);
+        assert.equal(typeof full.openTestRunCount, 'number');
+        const context = await fetch(base + overviewPath + '?view=original-workspace-files', {headers});
+        assert.equal(context.status, 200);
+        assert.deepEqual(await context.json(), {workspaceOverview: {tenant: full.tenant, workspace: full.workspace}});
+        assert.ok(views.length >= 3 && views.every(value => value === 'original-workspace-files'), JSON.stringify(views));
+        console.log('native_catalog_statistics=' + version + ':file-scope-matches-full-overview:passed');
         assert.deepEqual(errors, []);
         console.log('native_catalog_statistics=' + version + ':module-types-and-player-bounds:passed');
       } finally {

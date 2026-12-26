@@ -155,7 +155,7 @@ async function readUnusedFileDiagnostics(page, fileName, input) {
 async function checkDeletionRefresh(page,scope,writable,failRefresh){
  const routeFailures=createSmokeRouteFailureGate();
  const release=Promise.withResolvers();
- const overview=base+scope;
+ const overview=url=>url.origin===base && url.pathname===scope;
  const deletions=[];
  const record=request=>{
   if(request.method()==='DELETE' && new URL(request.url()).pathname===writable.workspace+'/files')deletions.push(request);

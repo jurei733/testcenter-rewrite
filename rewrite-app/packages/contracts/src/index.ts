@@ -1303,6 +1303,10 @@ export type GetWorkspaceOverviewResponse = {
   workspaceOverview: WorkspaceOverview;
 };
 
+export type GetWorkspaceFileContextResponse = {
+  workspaceOverview: Pick<WorkspaceOverview, "tenant" | "workspace">;
+};
+
 export type GetStudyMonitorSummaryResponse = {
   studyMonitorSummary: WorkspaceStudyMonitorSummary;
 };

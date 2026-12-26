@@ -130,6 +130,7 @@ import {
   type GetStudyMonitorRunResponse,
   type GetStudyMonitorUnitResponse,
   type GetStudyMonitorSummaryResponse,
+  type GetWorkspaceFileContextResponse,
   type GetWorkspaceOverviewResponse,
   type ImportParticipantRosterRequest,
   type ImportParticipantRosterResponse,
@@ -6372,6 +6373,13 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
           return;
         }
 
+        // The original file view binds the current workspace and reads its
+        // statistics from the file catalog. It needs no runtime projection.
+        if (runtime.config.originalUiVersion && url.searchParams.get('view') === 'original-workspace-files') {
+          const workspaceOverview = await services.workspaceAdminRead.getWorkspaceFileContext({tenantKey, workspaceKey});
+          sendJson<GetWorkspaceFileContextResponse>(response, 200, {workspaceOverview});
+          return;
+        }
         const workspaceOverview =
           await services.workspaceAdminRead.getWorkspaceOverview({
             tenantKey,

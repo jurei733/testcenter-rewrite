@@ -594,6 +594,16 @@ are unavailable, then selects “Erneut laden”. Both paths require exactly
 one DELETE, the retained Unit and the absence of the unreferenced file.
 The controller tests also cover the canonical API and a workspace switch.
 
+For P055, both IQB profiles request the file view of the existing
+workspace and catalog routes. The workspace request includes
+`?view=original-workspace-files`. Under the same access checks it returns
+the tenant and workspace needed by the file view, without loading every
+source, compiling releases or evaluating test timers. The catalog supplies
+the file totals. The unqualified overview and the CSV still include their
+full statistics. The test compares the workspace identity from both views
+after a real upload and reload. A separate test uses the same workspace
+key in two tenants to check isolation.
+
 ### Navigation, data tables and settings
 
 The browser checks for P034 and P035 distinguish all four navigation

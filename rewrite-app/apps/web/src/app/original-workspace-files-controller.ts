@@ -1,5 +1,5 @@
 import {productionApiRoutes, resolveRoutePath, type DeleteSourcePackagesResponse,
-  type GetWorkspaceFileCatalogResponse, type GetWorkspaceOverviewResponse,
+  type GetWorkspaceFileCatalogResponse, type GetWorkspaceFileContextResponse,
   type PublicAdminRoleAssignment, type UploadWorkspaceFileResponse,
   type OriginalWorkspaceDependencyChoice, type OriginalWorkspaceDependencyChoicesResponse,
   type ResolveOriginalWorkspaceDependencyChoiceRequest, type ResolveOriginalWorkspaceDependencyChoiceResponse} from '@testcenter-rewrite-app/contracts';
@@ -45,7 +45,7 @@ export class OriginalWorkspaceFilesController {
   files:OriginalWorkspaceFile[]=[];
   fileTypeFilter:WorkspaceFileType|''='';
   dependencySizesCalculated=false;
-  overview:WorkspaceOverview|null=null;
+  overview:Pick<WorkspaceOverview,'tenant'|'workspace'>|null=null;
   busy=false;
   problem='';
   notice:FileDeletionNotice|null=null;
@@ -238,11 +238,10 @@ export class OriginalWorkspaceFilesController {
   private async load(owner:Owner,restoreTypeFilter=false):Promise<void> {
     this.deletionRetry=undefined;
     this.clearDependencyChoices();
-    const catalogRoute = productionApiRoutes.workspace.getWorkspaceFileCatalog +
-      (this.originalVersion ? '?view=original-workspace-files' : '');
+    const view = this.originalVersion ? '?view=original-workspace-files' : '';
     const [response,catalog]=await Promise.all([
-      this.request<GetWorkspaceOverviewResponse>(owner,'GET',productionApiRoutes.workspace.getWorkspaceOverview),
-      this.request<GetWorkspaceFileCatalogResponse>(owner,'GET',catalogRoute)
+      this.request<GetWorkspaceFileContextResponse>(owner,'GET',productionApiRoutes.workspace.getWorkspaceOverview+view),
+      this.request<GetWorkspaceFileCatalogResponse>(owner,'GET',productionApiRoutes.workspace.getWorkspaceFileCatalog+view)
     ]);
     if(!this.owns(owner))return;
     if(response.workspaceOverview.tenant.tenantKey!==owner.tenantKey || response.workspaceOverview.workspace.workspaceKey!==owner.workspaceKey ||

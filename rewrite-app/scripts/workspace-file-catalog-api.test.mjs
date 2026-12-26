@@ -109,6 +109,34 @@ test('workspace file preflight and reservation both reject an intervening source
   });
 });
 
+test('the file view binds the workspace without reading releases, runs or source bodies',async()=>{
+  const base=createInMemoryFirstSliceRepository(),stamp='2026-10-22T12:00:00.000Z';
+  const unexpected=[];
+  const repository=new Proxy(base,{get(target,key){
+    if(['listSourcePackagesByWorkspace','listImportJobsByWorkspace','listContentReleasesByWorkspace',
+      'listParticipantSessionsByWorkspace','listTestRunsByWorkspace'].includes(key)){
+      return async()=>{unexpected.push(key);return [];};
+    }
+    return Reflect.get(target,key);
+  }});
+  const {workspaceAdminRead}=createFirstSliceServices({repository,xmlSchemaProfile:'legacy-compatibility'});
+  const workspaceKey='shared';
+  for(const tenantKey of ['one','two']){
+    const tenant={tenantId:'tenant-'+tenantKey,tenantKey,displayName:tenantKey,status:'active',createdAt:stamp};
+    const workspace={workspaceId:'workspace-'+tenantKey,tenantId:tenant.tenantId,workspaceKey,displayName:tenantKey,status:'active',createdAt:stamp};
+    await base.saveTenant(tenant);
+    await base.saveWorkspace({tenantKey,workspaceKey,workspace});
+    assert.deepEqual(await workspaceAdminRead.getWorkspaceFileContext({tenantKey,workspaceKey}),{tenant,workspace});
+  }
+  const first=await workspaceAdminRead.getWorkspaceFileContext({tenantKey:'one',workspaceKey});
+  assert.equal(first.workspace.workspaceId,'workspace-one');
+  await assert.rejects(workspaceAdminRead.getWorkspaceFileContext({tenantKey:'one',workspaceKey:'absent'}),
+    error=>error.errorCode==='workspace_not_found');
+  await assert.rejects(workspaceAdminRead.getWorkspaceFileContext({tenantKey:'absent',workspaceKey}),
+    error=>error.errorCode==='tenant_not_found');
+  assert.deepEqual(unexpected,[]);
+});
+
 test('a first-upload reservation rejects a changed workspace without orphan files or audit entries',async()=>{
   const base=createInMemoryFirstSliceRepository(),stamp='2026-10-22T12:00:00.000Z';
   const tenant={tenantId:'upload-tenant',tenantKey:'owned',displayName:'Owned',status:'active',createdAt:stamp};

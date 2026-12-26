@@ -467,6 +467,9 @@ export const applicationTargets = [
 
   // 6. Workspace Content Administration
   ["P055", "Workspace file browser by type",
+    unit('the file view binds the workspace without reading releases, runs or source bodies'),
+    ...['19.0', '19.2'].map(version =>
+      ui('native-catalog-statistics', 'native_catalog_statistics=' + version + ':file-scope-matches-full-overview:passed')),
     ui('original-workspace-files','native_workspace_files=each-column-selects-its-named-file-category:passed'),
     ui('original-workspace-files','native_workspace_files=active-and-focused-workspace-labels-survive-resize:passed'),
     ui("original-workspace-files", "native_workspace_files=Primar-1280:passed"),
