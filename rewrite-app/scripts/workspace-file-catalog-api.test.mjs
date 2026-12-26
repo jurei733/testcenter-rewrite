@@ -1324,15 +1324,18 @@ for(const kind of kinds)test(kind+': complete protected file catalog preserves b
         assert.deepEqual((await remove(oldPath)).did_not_exist,[oldPath]);
         assert.deepEqual((await remove(currentPath)).was_used,[currentPath]);
         const activeId=(await api(scoped+'/files')).items.find(row=>row.fileName===currentPath).sourcePackageId;
-        const repeat=async(expectedSourcePackageIds,status)=>{
+        const repeat=async(expectedSourcePackageIds,status,accept='*/*')=>{
           const response=await fetch(base+workspace+'/files',{method:'DELETE',headers:{AuthToken:writer,
-            'Content-Type':'application/json'},body:JSON.stringify({f:[oldPath,currentPath],expectedSourcePackageIds})});
+            Accept:accept,'Content-Type':'application/json'},body:JSON.stringify({f:[oldPath,currentPath],expectedSourcePackageIds})});
           assert.equal(response.status,status);
-          return status===207?response.json():response.text();
+          return status===207||accept==='application/json'?response.json():response.text();
         };
         assert.deepEqual((await repeat([null,activeId],207)).was_used,[currentPath]);
         await repeat([null],400);
-        await repeat([null,originalId],409);
+        assert.equal(await repeat([null,originalId],409),'The file selection has changed.');
+        assert.deepEqual(await repeat([null,originalId],409,'application/json'),{
+          error:'original_workspace_file_selection_stale',message:'The file selection has changed.'
+        });
         assert.deepEqual((await readiness()).blockingDependencies,blockers);
         await api(history,{confirmation:oldPath},'DELETE',409);
         await send([['before.voud','third']],201);

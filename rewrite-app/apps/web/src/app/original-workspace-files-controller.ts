@@ -361,15 +361,17 @@ export class OriginalWorkspaceFilesController {
     this.changed();
     return read;
   }
-  private discardStaleCatalog(action:string):void {
-    // A failed read cannot undo a completed write. No action may use the
-    // old file identities until the user reloads the list.
+  private discardStaleCatalog(message:string):void {
+    // Neither a failed refresh nor a stale confirmation should leave
+    // actions available for old file identities.
+    this.deletionRetry=undefined;
+    this.clearDependencyChoices();
     this.grouped.clear();
     this.files=[];
     this.selectedRowId='';
     this.overview=null;
     this.dependencySizesCalculated=false;
-    this.problem=action+' Die Dateiliste konnte nicht aktualisiert werden.';
+    this.problem=message;
   }
   async uploadNative(files:File[]):Promise<void> {
     const owner=this.owner;
@@ -402,7 +404,7 @@ export class OriginalWorkspaceFilesController {
         });
       this.nativeUploadProgress=null;
       try { await this.refreshAfterWrite(owner); }
-      catch { if(this.owns(owner))this.discardStaleCatalog('Der Upload ist abgeschlossen.'); }
+      catch { if(this.owns(owner))this.discardStaleCatalog('Der Upload ist abgeschlossen. Die Dateiliste konnte nicht aktualisiert werden.'); }
     } catch(error) {
       if(this.owns(owner)){
         this.uploads=[{name:'Upload',status:'error',message:'',validationReport:{error:[problemText(error,'Hochladen fehlgeschlagen.')]}}];
@@ -425,7 +427,7 @@ export class OriginalWorkspaceFilesController {
     return owner ? () => this.owner === owner && this.canWrite : null;
   }
   captureDeletion():{confirm:(onConflict?:NativeDeletionConflict,onReport?:(notice:FileDeletionNotice)=>void)=>Promise<boolean>;count:number}|null {
-    const owner=this.owner,files=this.selected;
+    const owner=this.owner,catalog=this.files,files=this.selected;
     const selected=files.map(file=>({sourcePackageId:file.sourcePackageId,confirmation:file.fileName}));
     const retry=files.length?undefined:this.deletionRetry;
     const nativePaths=retry?.paths ?? (owner?.workspaceNumber&&files.every(file=>this.hasNativeNamedAddress(file))
@@ -436,6 +438,7 @@ export class OriginalWorkspaceFilesController {
     return {count:retry?.paths.length ?? selected.length,confirm:async (onConflict,onReport)=>{
       if(used || !this.owns(owner) || !this.canWrite || this.busy ||
         (retry && this.deletionRetry!==retry) ||
+        this.files!==catalog ||
         this.fileTypeFilter && files.some(file=>file.fileType!==this.fileTypeFilter))return false;
       let nextRetry:typeof this.deletionRetry;
       this.deletionRetry=undefined;
@@ -443,13 +446,15 @@ export class OriginalWorkspaceFilesController {
       try {
         const messages=[];
         if(nativePath && nativePaths){
-          const body=retry?{f:nativePaths,expectedSourcePackageIds:retry.expectedSourcePackageIds}:{f:nativePaths};
+          // A second writer may replace a same-name resource even before
+          // the first confirmation. Bind the entire selection in path order.
+          const ids=retry?.expectedSourcePackageIds ?? selected.map(file=>file.sourcePackageId);
+          const body={f:nativePaths,expectedSourcePackageIds:ids};
           const report=await this.transport<OriginalWorkspaceFileDeletionReport>('DELETE',nativePath,body,owner.token);
           if(!this.owns(owner))return false;
           this.deletionReport=report;
           if(report.deleted.length)messages.push(`${report.deleted.length} Dateien erfolgreich gelöscht.`);
           if(report.was_used.length && !report.error.length && !report.not_allowed.length && !report.incorrect_path.length){
-            const ids=retry?.expectedSourcePackageIds ?? selected.map(file=>file.sourcePackageId);
             const usedPaths=new Set(report.was_used);
             nextRetry={paths:nativePaths,expectedSourcePackageIds:nativePaths.map((path,i)=>usedPaths.has(path)?ids[i]!:null)};
           }
@@ -474,7 +479,7 @@ export class OriginalWorkspaceFilesController {
           await this.refreshAfterWrite(owner);
         } catch {
           if(!this.owns(owner))return false;
-          this.discardStaleCatalog('Der Löschvorgang ist abgeschlossen.');
+          this.discardStaleCatalog('Der Löschvorgang ist abgeschlossen. Die Dateiliste konnte nicht aktualisiert werden.');
           return true;
         }
         if(this.owns(owner) && this.canWrite)this.deletionRetry=nextRetry;
@@ -482,7 +487,10 @@ export class OriginalWorkspaceFilesController {
       } catch(error){
         if(!this.owns(owner))return false;
         const failure=error as ApiErrorLike|null;
-        if(nativePath && failure?.statusCode===409 && failure.response && onConflict){
+        if(nativePath && failure?.statusCode===409 && failure.error==='original_workspace_file_selection_stale'){
+          this.deletionReport=null;
+          this.discardStaleCatalog('Die Auswahl hat sich geändert. Es wurde keine Datei gelöscht. Laden Sie die Liste neu und wählen Sie die Dateien erneut aus.');
+        }else if(nativePath && failure?.statusCode===409 && failure.response && onConflict){
           onConflict(failure,nativePath,()=>this.owns(owner));
         }else{
           this.problem=problemText(error,'Löschen fehlgeschlagen.');

@@ -592,6 +592,17 @@ no point at which both “Abmelden” buttons are exposed together.
 
 ### File deletion and catalog refresh
 
+The P062 browser check also opens the first deletion dialog for two
+resources while another writer replaces one of them. The file names and
+the corresponding source IDs travel together on the first attempt and
+on a retry. The server checks every ID before deleting the first file.
+A changed ID returns 409. Both resources must still be downloadable
+with their current bytes. The view drops the obsolete selection and
+offers “Erneut laden”. Once the list has reloaded, both rows must be
+unchecked. The test selects only the unchanged file and verifies that
+the replacement survives. A client using the original name-only request
+can still address the current file by name.
+
 For P062, select an unused file and a referenced Unit in the same workspace.
 Confirm “Löschen”. The deletion report must list one successful deletion
 and one protected file while the next workspace read is still pending.

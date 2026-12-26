@@ -46,7 +46,8 @@ export async function deleteOriginalWorkspaceFiles(
   deleteSourcePackage: ContentIntakePort['deleteSourcePackage']
 ): Promise<OriginalWorkspaceFileDeletionReport> {
   const selection = paths.map(path => selectPath(catalog, path));
-  // Check the entire retry before deleting anything. A missing path must stay absent.
+  // Check the whole selection before deleting anything. On a retry a
+  // previously removed path must still be absent.
   if (expectedSourcePackageIds && selection.some((row, i) =>
     (row.file?.sourcePackageId ?? null) !== expectedSourcePackageIds[i])) {
     throw new FirstSliceError(409, 'original_workspace_file_selection_stale', 'The file selection has changed.');

@@ -322,7 +322,8 @@ test('native deletion uses the same numeric workspace and mutation protection as
  f.controller.checkAll('Unit',true);
  assert.equal(await f.controller.captureDeletion().confirm(),true);
  const writes=f.calls.filter(call=>call.method==='DELETE'||call.method==='POST');
- assert.deepEqual(writes,[{method:'DELETE',path:'/workspace/17/files',body:{f:['Unit/owned.xml']},token:native.token}]);
+ assert.deepEqual(writes,[{method:'DELETE',path:'/workspace/17/files',
+  body:{f:['Unit/owned.xml'],expectedSourcePackageIds:['UNIT']},token:native.token}]);
  assert.deepEqual(f.controller.deletionReport,reports);
  assert.equal(f.controller.notice.message,'1 Dateien erfolgreich gelöscht.');
 });
@@ -532,7 +533,7 @@ test('native partial deletion can be confirmed again for the exact prior revisio
  assert.equal(f.controller.captureDeletion(),null);
  f.controller.checkAll('Unit',true);
  assert.equal(await f.controller.captureDeletion().confirm(),true);
- assert.deepEqual(f.calls.filter(call=>call.method==='DELETE').at(-1).body,{f:[a.fileName]});
+ assert.deepEqual(f.calls.filter(call=>call.method==='DELETE').at(-1).body,{f:[a.fileName],expectedSourcePackageIds:['UNIT']});
  const prior=f.controller.captureDeletion();
  f.controller.checkAll('Unit',true);
  assert.equal(await prior.confirm(),false);
@@ -561,6 +562,50 @@ test('a same-name rejected revision is downloaded and deleted by its exact sourc
   method:'POST',path:workspace+'/source-package-deletions',
   body:{items:[{sourcePackageId:'DRAFT',confirmation:name}]},token:native.token
  }]);
+});
+test('native first deletion binds each selected name to its revision and retires a stale selection',async()=>{
+ const native={...scope(),nativeRole:'RW',workspaceNumber:'17'};
+ const keep=file('A','Resource/keep.txt','Resource');
+ const before=file('B','Resource/replace.txt','Resource');
+ const after=file('C',before.fileName,'Resource');
+ let rows=[before,keep];
+ const {controller,calls}=fixture(call=>{
+  if(call.method!=='DELETE')return normal(call,rows);
+  throw {error:'original_workspace_file_selection_stale',statusCode:409,message:'The file selection has changed.',response:{}};
+ },native);
+ await controller.connect();
+ controller.checkAll('Resource',true);
+ const open=controller.captureDeletion();
+ rows=[after,keep];
+ assert.equal(await open.confirm(()=>assert.fail('This conflict can be corrected in the file list.')),false);
+ const writes=()=>calls.filter(call=>call.method==='DELETE');
+ assert.deepEqual(writes().map(call=>call.body),[{f:[keep.fileName,before.fileName],expectedSourcePackageIds:['A','B']}]);
+ assert.match(controller.problem,/keine Datei gelöscht/i);
+ assert.equal(controller.notice,null);
+ assert.equal(controller.canWrite,false);
+ assert.deepEqual(controller.files,[]);
+ assert.equal(controller.captureDeletion(),null);
+ await controller.refresh();
+ assert.equal(controller.canWrite,true);
+ assert.equal(controller.problem,'');
+ assert.deepEqual(controller.selected,[]);
+ assert.deepEqual(controller.files.map(row=>row.sourcePackageId),['A','C']);
+ assert.equal(await open.confirm(),false);
+ assert.equal(writes().length,1);
+});
+test('a refreshed file list retires an open deletion confirmation',async()=>{
+ for(const native of [true,false]){
+  const rows=[file('A','Unit/a.xml'),file('B','Unit/b.xml')];
+  const actor=native?{...scope(),nativeRole:'RW',workspaceNumber:'17'}:scope();
+  const {controller,calls}=fixture(call=>normal(call,rows),actor);
+  await controller.connect();
+  controller.check(controller.files[1],true);
+  const refreshed=controller.captureDeletion();
+  await controller.refresh();
+  controller.check(controller.files[1],true);
+  assert.equal(await refreshed.confirm(),false);
+  assert.ok(calls.every(call=>call.method==='GET'));
+ }
 });
 test('native deletion conflict reports server diagnostics only while the captured workspace owns the request',async()=>{
  const native={...scope(),nativeRole:'RW',workspaceNumber:'17'};

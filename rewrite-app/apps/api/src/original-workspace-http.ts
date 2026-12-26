@@ -268,7 +268,10 @@ export async function handleOriginalWorkspaceHttp(input:{request:IncomingMessage
     if(!(error instanceof FirstSliceError))throw error;
     input.header('Test-Mode','NO');input.header('Error-ID','error-'+randomUUID());
     const text=error.statusCode>=500?'Internal error.':error.message;
-    if(dependencyChoices){
+    // The file view can recover from a stale selection without leaving the
+    // workspace. Preserve the native text response for ordinary callers.
+    if(dependencyChoices || (error.errorCode==='original_workspace_file_selection_stale' &&
+        input.request.headers.accept==='application/json')){
       input.raw(error.statusCode,JSON.stringify({error:error.errorCode,message:text}),'application/json; charset=UTF-8');
       return true;
     }
