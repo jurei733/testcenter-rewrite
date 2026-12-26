@@ -970,6 +970,41 @@ selected. Only they may receive the subsequent jump commands. Use
 `npm run smoke:ui:monitor-auto-next:built` for the real browser,
 command and persistence checks.
 
+## Checking the complete release sample directories
+
+This additional migration check needs an unmodified IQB checkout for
+each tag. Preserve the file bytes and paths in `sampledata/` and
+`backend/src/workspace/WorkspaceInitializer.class.php`. Run from
+`rewrite-app` after the build and offline XML schema provisioning.
+
+```sh
+npm run parity:samples -- 19.0.0 /path/to/iqb190
+npm run parity:samples -- 19.2.0 /path/to/iqb192
+```
+
+The command verifies a digest over every path and file before reading
+the workspace mapping as data. Each run starts a private SQLite API on
+loopback, creates two workspaces and removes the temporary directory
+after shutdown. It accepts no address or credentials for another server.
+
+| IQB release | Standard | System tests | Separate ASPECT workspace | Report | Total |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 19.0.0 | 11 | 106 | 14 | 1 | 132 |
+| 19.2.0 | 11 | 130 | 14 | 1 | 156 |
+
+Both presets are uploaded to the first workspace under the filenames
+specified by the original initializer. Each catalog entry is downloaded
+and checked against its source bytes. The sample system-check report is
+imported twice. The second request must find the same report. Exactly one
+copy must appear in the overview. The complete JSON and CSV downloads
+must match the original IQB export hashes. The comparison supplies the
+recorded modification time of the original report file because the
+exports include that value separately from the date inside the report.
+
+Successful runs end with an `iqb_sample_parity` event identifying the
+source commit, file counts and report digests. This optional comparison
+is separate from the self-contained matrix and Cypress inventory.
+
 ## Mapping the original Cypress scenarios
 
 Use unmodified source directories for the IQB tags, including
