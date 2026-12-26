@@ -211,6 +211,16 @@ The first saved progress may precede the reload in the rewrite, and the
 navigation receipt may precede or follow the first timer event. The
 offline comparison tests do not start an IQB reference deployment.
 
+P064 also checks declared XML encodings through the Original 19 schema
+validator, including Latin7, ISO-IR-203, MS-ANSI, MacRoman, CP949, BIG-5,
+EUCJP, UCS-2LE, UCS-2BE and UCS-4BE. A valid import must retain the
+display label and question prompt after reopening storage. Unsupported
+byte sequences, conflicting byte order and supplementary characters
+declared as UCS-2 must fail without publishing a check. EUC-JP distinguishes
+the JIS wave dash from the full-width tilde. The unassigned CP949 pair
+`A2 E8` remains rejected even where the reference XML parser drops the
+bytes and returns an empty value.
+
 P059, P063 and P065 cover the IQB 19.2 handling of package names.
 `Archiv.iTcR.zIp` is downloaded by its actual name. A participant reads
 `Archiv/read.txt` from the current revision. A loose resource named

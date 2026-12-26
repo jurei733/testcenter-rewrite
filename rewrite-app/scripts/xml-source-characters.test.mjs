@@ -254,6 +254,63 @@ for (const kind of kinds) test(`${kind}: XML distinguishes authored U+FFFD from 
           assert.deepEqual(checks, []);
         }
       });
+      await t.test("IQB XML declaration aliases preserve labels, prompts and byte order", async () => {
+        for (const [encoding, hex, label] of [
+          ["Latin7", "52ee676120d06961756c696169", "Rīga Šiauliai"],
+          ["ISO-IR-203", "536368756c6520a4", "Schule €"],
+          ["MS-ANSI", "536368756c652080", "Schule €"],
+          ["MacRoman", "4b9a6c6e20bd20db", "Köln Ω €"],
+          ["CP949", "c7d1b1b9beee208141", "한국어 갂"],
+          ["BIG-5", "a4a4a4e520bec7aed5", "中文 學校"],
+          ["EUCJP", "b3d8b9bba1c18fa2b7", "学校〜～"],
+          ["euc-jp", "a1c1a1c2a1dda1f1a1f2a2cc", "〜‖−¢£¬"]
+        ]) {
+          const { scope, job, checks } = await importCheck(encoding, Buffer.from(hex, "hex"));
+          assert.equal(job.status, "completed", encoding + ": " + JSON.stringify(job.diagnostics));
+          assert.equal(checks.length, 1);
+          assert.equal(checks[0].displayLabel, label, encoding);
+          assert.equal(checks[0].questions[0].prompt, label, encoding);
+          retainedChecks.push({ scope, saved: checks });
+        }
+        for (const [encoding, codec, label] of [
+          ["UCS-2LE", "utf16le", "Köln Ω"],
+          ["UCS-2BE", "utf16be", "Köln 東京"],
+          ["UCS-4BE", "utf32be", "Köln 😀"]
+        ]) {
+          const { scope, job, checks } = await importCheck(encoding, Buffer.from(label), {
+            transform: bytes => iconv.encode(bytes.toString("utf8"), codec)
+          });
+          assert.equal(job.status, "completed", encoding + ": " + JSON.stringify(job.diagnostics));
+          assert.equal(checks.length, 1);
+          assert.equal(checks[0].displayLabel, label, encoding);
+          assert.equal(checks[0].questions[0].prompt, label, encoding);
+          retainedChecks.push({ scope, saved: checks });
+        }
+      });
+      await t.test("IQB XML aliases reject unmapped, truncated and contradictory text before publication", async () => {
+        for (const [encoding, hex] of [
+          ["MS-ANSI", "81"], ["CP949", "81"], ["CP949", "a2e8"], ["BIG-5", "8140"], ["big5", "a3c0"],
+          ["EUCJP", "8ff3a1"], ["EUC-JP", "8fa2"], ["EUCJP", "ada1"]
+        ]) {
+          const { job, checks } = await importCheck(encoding, Buffer.from(hex, "hex"));
+          assert.equal(job.status, "failed", encoding + " " + hex);
+          assert.ok(job.diagnostics.some(row => row.code === "source_document_xml_encoding_invalid_bytes"), encoding);
+          assert.deepEqual(checks, []);
+        }
+        for (const [encoding, codec, label, problem] of [
+          ["UCS-2LE", "utf16be", "Köln", "mismatch"],
+          ["UCS-2BE", "utf16le", "東京", "mismatch"],
+          ["UCS-2BE", "utf16be", "😀", "invalid_bytes"],
+          ["UCS-2LE", "utf16le", "😀", "invalid_bytes"]
+        ]) {
+          const { job, checks } = await importCheck(encoding, Buffer.from(label), {
+            transform: bytes => iconv.encode(bytes.toString("utf8"), codec)
+          });
+          assert.equal(job.status, "failed", encoding + " " + codec);
+          assert.ok(job.diagnostics.some(row => row.code === "source_document_xml_encoding_" + problem), encoding);
+          assert.deepEqual(checks, []);
+        }
+      });
       await t.test("ISO-2022-KR and ISO-2022-JP-2 retain labels and prompts across designations", async () => {
         const kr = "\x0eGQ1[\x0f \x0e=CGh\x0f";
         const jp2 = "\x1b$BF|K\\8l$N;n83\x1b(B";

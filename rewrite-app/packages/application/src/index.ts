@@ -3033,8 +3033,16 @@ const detectSourceTextByteEncoding = (
 
 const xmlEncodingPattern = /\bencoding\s*=\s*["']\s*([^"'\s]+)\s*["']/i;
 
-const normalizeSourceTextEncodingName = (value: string): string =>
-  value.toLowerCase().replace(/_/g, "-");
+const wideXmlAliases = new Map([
+  ["ucs-2le", "utf-16le"],
+  ["ucs-2be", "utf-16be"],
+  ["ucs-4be", "utf-32be"]
+]);
+
+const normalizeSourceTextEncodingName = (value: string): string => {
+  const name = value.toLowerCase().replace(/_/g, "-");
+  return wideXmlAliases.get(name) ?? name;
+};
 
 const readDeclaredXmlEncoding = (sourceDocument: string): string | null =>
   sourceDocument.match(/^<\?xml[ \t\r\n][\t\r\n\x20-\x7e]*?\?>/)?.[0]
@@ -3152,6 +3160,8 @@ const IBM1141_ENCODING_NAMES = [
 // cannot become XML declaration encodings by accident. UTF-7 has a separate
 // strict XML-only decoder rather than iconv-lite's permissive transport path.
 const ICONV_XML_ENCODING_NAMES = new Map<string, string>([
+  // Node's EUC-KR decoder omits the extended Hangul syllables of CP949.
+  ["cp949", "cp949"],
   ["iso-8859-10", "iso-8859-10"],
   ["iso-ir-157", "iso-8859-10"],
   ["l6", "iso-8859-10"],
@@ -9379,6 +9389,10 @@ const hasValidXmlByteSequence = (
     normalizedDeclaredEncoding ??
     "utf-8";
 
+  // The byte order is shared with UTF-16, but UCS-2 has no surrogate pairs.
+  if (declaredEncoding && /^ucs[-_]2[bl]e$/i.test(declaredEncoding) && /[\u{10000}-\u{10ffff}]/u.test(decodedSourceDocument)) {
+    return false;
+  }
   if (effectiveEncoding === "ibm037" || ISO_8859_1_ENCODING_NAMES.has(effectiveEncoding)) {
     return true;
   }

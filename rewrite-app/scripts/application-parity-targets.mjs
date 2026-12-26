@@ -444,6 +444,8 @@ export const applicationTargets = [
     unit("dependency snapshots retain published edges and see unpublished same-ID edits without timestamp changes"),
     compatibility("original Testcenter compatibility corpus assembles loose dependency files")],
   ["P064", "XML/XSD validation and reporting",
+    unit("IQB XML declaration aliases preserve labels, prompts and byte order"),
+    unit("IQB XML aliases reject unmapped, truncated and contradictory text before publication"),
     ui("original-xml-schema", "strict_first_upload=desktop:passed"),
     ui("original-xml-schema", "strict_file_replacement=desktop:passed"),
     ui("original-xml-schema", "strict_xsd=desktop:passed"),
