@@ -56,7 +56,23 @@ async function observeProfile(page, base, password, variant, ids, output, {login
   assert.equal(await cards.count(), 2);
   const selection = cards.filter({hasText:variant.label});
   const profile = nativeBrowserReply(page, 'GET', '/monitor/profile/focus', 200);
-  await selection.getByRole('button', {name:'Gruppen-Monitor Starten',exact:true}).click();
+  const path = /\/monitor\/profile\/focus$/;
+  const commands = page.locator('.toolbar-content button.control');
+  const hold = Promise.withResolvers();
+  await page.route(path, async route => {
+    await hold.promise;
+    await route.continue();
+  }, {times:1});
+  try {
+    await Promise.all([
+      page.waitForRequest(path),
+      selection.getByRole('button', {name:'Gruppen-Monitor Starten',exact:true}).click()
+    ]);
+    await page.locator('[data-cy="GM_setting_button"]').waitFor();
+    assert.equal(await commands.count(), 0, 'No command before the profile arrives');
+  } finally {
+    hold.resolve();
+  }
   const settings = await (await profile).json();
   assert.equal(settings.settings.view, variant.view);
   assert.equal(settings.settings.groupColumn, variant.group);
@@ -78,12 +94,18 @@ async function observeProfile(page, base, password, variant, ids, output, {login
   }
   await inspectActivityFilter(page);
   assert.equal(await rows.count(), 1);
+  await page.route(path, route => route.fulfill({status:503, body:'{}', contentType:'application/json'}), {times:1});
+  await page.reload();
+  await page.getByText('Das Monitorprofil konnte nicht geladen werden.', {exact:true}).waitFor();
+  assert.equal(await commands.count(), 0, 'No command after a failed profile');
+  assert.equal(await rows.count(), 0);
   await page.goto(base + '/app/group-monitor/' + groupId + '?ui=original');
   await cards.filter({hasText:'Alle anzeigen'}).getByRole('button', {name:'Gruppen-Monitor Starten',exact:true}).click();
   for (const id of Object.values(ids)) {
     await page.locator('tc-test-session[data-test-id="' + id + '"] .units.full').waitFor();
   }
   assert.equal(await rows.count(), 2);
+  assert.equal(await commands.count(), 5);
 }
 
 async function run({browser, base, password, output}, version) {
@@ -121,6 +143,7 @@ async function run({browser, base, password, output}, version) {
     for (const mode of ['no','yes']) await checkBlockProfile({base, password, open, version, mode});
     assert.deepEqual(problems, []);
     console.log('monitor_profile_upload=' + version + '-activity-equal-cancel-save-and-reopen:passed');
+    console.log('monitor_profile_upload=' + version + '-delayed-failed-and-recovered-controls:passed');
     console.log('monitor_profile_upload=' + version + '-replacement-filter-controls-and-retained-runs:passed');
   } finally {
     await Promise.all(pages.map(page => page.close()));

@@ -13,7 +13,9 @@ export async function seedBlockProfiles(upload, password) {
       block('West') + '</Units>'));
   const modes = ['yes','no'];
   await upload('aufsicht.xml', xml('Testtakers','testcenter-testtaker-xml/18.0',
-    '<Metadata/><Profiles><GroupMonitor>' + modes.map(mode =>
+    '<Metadata/><CustomTexts><CustomText key="gm_control_resume">Testbearbeitung fortsetzen</CustomText>' +
+    '<CustomText key="gm_control_pause">Testbearbeitung pausieren</CustomText></CustomTexts>' +
+    '<Profiles><GroupMonitor>' + modes.map(mode =>
       '<Profile id="next-' + mode + '" label="Weg ' + mode + '" view="full" filterPending="no" ' +
       'autoselectNextBlock="' + mode + '"/>').join('') + '</GroupMonitor></Profiles>' +
     modes.map(mode => '<Group id="WEG-' + mode + '" label="Weg ' + mode + '">' +
@@ -47,6 +49,18 @@ export async function checkBlockProfile({base, password, open, version, mode}) {
     await clock.hover({position:{x:1, y:Math.floor(box.height / 2)}});
   };
   await row.locator('.units.full').waitFor();
+  if (modern) {
+    const original = monitor.viewportSize();
+    await monitor.setViewportSize({width:920, height:390});
+    const resume = await cy(monitor, 'GM_forward_button').boundingBox();
+    const pause = await cy(monitor, 'GM_pause_button').boundingBox();
+    assert.ok(resume && pause);
+    assert.equal(pause.x, resume.x);
+    assert.ok(pause.y >= resume.y + resume.height + 15);
+    // Let Playwright scroll the short toolbar. Never confirm or end this test.
+    await cy(monitor, 'GM_end_button').click({trial:true});
+    await monitor.setViewportSize(original);
+  }
   await cy(monitor, 'GM_lock_button').hover();
   await tip.getByText(modern ? 'Test freigeben' : 'Test Freigeben', {exact:true}).waitFor();
   await monitor.mouse.move(0,0);

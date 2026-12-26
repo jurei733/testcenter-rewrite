@@ -370,8 +370,14 @@
   margin-bottom: 1em
 }
 
-.toolbar .control ~ .control {
+.toolbar-content:not(.split-identity) .control ~ .control {
   margin-left: 15px;
+}
+
+.toolbar-content.split-identity .session-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 15px;
 }
 
 .toolbar .control:disabled {

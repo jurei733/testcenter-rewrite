@@ -154,56 +154,50 @@
         }
       </div>
 
-      <div class="toolbar-section">
-        @if (!hiddenControls.has('resume')) {
-<button mat-raised-button class="control" data-cy="GM_forward_button" [disabled]="!checkedSessionCount" (click)="tsm.testCommandResume()">
-          <mat-icon svgIcon="play_arrow"></mat-icon>
-          {{customtext(('weiter'),('gm_control_resume'))}}
-        </button>
-        }
-
-        @if (!hiddenControls.has('pause')) {
-<button mat-raised-button class="control" data-cy="GM_pause_button" [disabled]="!checkedSessionCount" (click)="tsm.testCommandPause()">
-          <mat-icon svgIcon="pause"></mat-icon>
-          {{customtext(('pause'),('gm_control_pause'))}}
-        </button>
-        }
-      </div>
-
-      <div class="toolbar-section">
-        @if (!hiddenControls.has('goto')) {
-<button
-          mat-raised-button
-          class="control"
-          data-cy="GM_jump_button"
-          [disabled]="!checkedSessionCount"
-          (click)="testCommandGoto()"
-          matTooltip="{{currentlySelected?.element?.blockId ? null : (customtext(('Bitte Block auswählen'),('gm_control_goto_tooltip')))}}"
-          >
-          <mat-icon svgIcon="arrow_forward"></mat-icon>
-          {{customtext(('Springe zu'),('gm_control_goto'))}}
-          @if (currentlySelected?.element?.blockId) {
-            <span class="emph">{{customtext(('Block'),('gm_col_blockLabel'))}} {{currentlySelected?.element?.blockId}}</span>
+      @let hidden = hiddenControls();
+      @if (hidden && (!hidden.has('resume') || !hidden.has('pause'))) {
+        <div class="toolbar-section session-controls">
+          @if (!hidden.has('resume')) {
+            <button mat-raised-button class="control" data-cy="GM_forward_button"
+                    [disabled]="!checkedSessionCount" (click)="tsm.testCommandResume()">
+              <mat-icon svgIcon="play_arrow"></mat-icon>
+              {{customtext('weiter', 'gm_control_resume')}}
+            </button>
           }
-        </button>
-        }
-      </div>
+          @if (!hidden.has('pause')) {
+            <button mat-raised-button class="control" data-cy="GM_pause_button"
+                    [disabled]="!checkedSessionCount" (click)="tsm.testCommandPause()">
+              <mat-icon svgIcon="pause"></mat-icon>
+              {{customtext('pause', 'gm_control_pause')}}
+            </button>
+          }
+        </div>
+      }
 
-      <div class="toolbar-section">
-        @if (!hiddenControls.has('unlock')) {
-<button
-          mat-raised-button
-          class="control"
-          data-cy="GM_lock_button"
-          [disabled]="!checkedSessionCount"
-          (click)="unlockCommand()"
-          matTooltip="{{customtext(('Freigeben'),('gm_control_unlock_tooltip'))}}"
-          >
-          <mat-icon svgIcon="lock_open"></mat-icon>
-          {{customtext(('Test Entsperren'),('gm_control_unlock'))}}
-        </button>
-        }
-      </div>
+      @if (hidden && !hidden.has('goto')) {
+        <div class="toolbar-section">
+          <button mat-raised-button class="control" data-cy="GM_jump_button"
+                  [disabled]="!checkedSessionCount" (click)="testCommandGoto()"
+                  [matTooltip]="currentlySelected?.element?.blockId ? '' : customtext('Bitte Block auswählen', 'gm_control_goto_tooltip')">
+            <mat-icon svgIcon="arrow_forward"></mat-icon>
+            {{customtext('Springe zu', 'gm_control_goto')}}
+            @if (currentlySelected?.element?.blockId) {
+              <span class="emph">{{customtext('Block', 'gm_col_blockLabel')}} {{currentlySelected?.element?.blockId}}</span>
+            }
+          </button>
+        </div>
+      }
+
+      @if (hidden && !hidden.has('unlock')) {
+        <div class="toolbar-section">
+          <button mat-raised-button class="control" data-cy="GM_lock_button"
+                  [disabled]="!checkedSessionCount" (click)="unlockCommand()"
+                  [matTooltip]="customtext('Freigeben', 'gm_control_unlock_tooltip')">
+            <mat-icon svgIcon="lock_open"></mat-icon>
+            {{customtext('Test Entsperren', 'gm_control_unlock')}}
+          </button>
+        </div>
+      }
 
       <div id="message-panel" class="toolbar-section">
         @for (m of messages; track m) {
@@ -217,15 +211,15 @@
         }
       </div>
 
-      <div class="toolbar-section-bottom">
-        <div class="toolbar-section">
-          @if (!hiddenControls.has('finish')) {
-<button mat-raised-button class="control" data-cy="GM_end_button" (click)="finishEverythingCommand()">
-            <mat-icon svgIcon="stop"></mat-icon>{{customtext(('Testung beenden'),('gm_control_finish_everything'))}}
-          </button>
-        }
+      @if (hidden && !hidden.has('finish')) {
+        <div class="toolbar-section-bottom">
+          <div class="toolbar-section">
+            <button mat-raised-button class="control" data-cy="GM_end_button" (click)="finishEverythingCommand()">
+              <mat-icon svgIcon="stop"></mat-icon>{{customtext('Testung beenden', 'gm_control_finish_everything')}}
+            </button>
+          </div>
         </div>
-      </div>
+      }
       </div>
     </mat-drawer>
 

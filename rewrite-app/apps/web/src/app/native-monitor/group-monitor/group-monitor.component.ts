@@ -152,6 +152,7 @@ export class GroupMonitorComponent implements OnInit, OnDestroy {
       this.bs.connectionStatus$.subscribe(status => this.connectionStatus.set(status)),
       this.route.params.pipe(switchMap(params => {
         this.routeChanged$.next();
+        this.hiddenControls.set(null);
         this.tsm.disconnect();
         this.tsm.resetFilters();
         this.displayOptions = GroupMonitorComponent.defaultDisplayOptions();
@@ -167,11 +168,12 @@ export class GroupMonitorComponent implements OnInit, OnDestroy {
         const profile$: Observable<Profile | null> = profileId ? this.bs.getProfile(profileId) : of(null);
         return profile$.pipe(
           tap(profile => {
-            this.hiddenControls = new Set((profile?.settings?.hiddenControls ?? '').split(/\s+/));
             if (profile) this.applyProfile(profile);
             this.tsm.connect(params['group-name']);
+            this.hiddenControls.set(new Set((profile?.settings.hiddenControls ?? '').split(/\s+/).filter(Boolean)));
           }),
           catchError(() => {
+            this.hiddenControls.set(null);
             this.appendMessage({ level: 'error', customtext: '', text: 'Das Monitorprofil konnte nicht geladen werden.' });
             return EMPTY;
           })
@@ -591,7 +593,9 @@ export class GroupMonitorComponent implements OnInit, OnDestroy {
 
 
 
-  hiddenControls = new Set<string>();
+  // An empty set allows all commands. Until a profile is resolved there
+  // must be no controls left from the previous group, including finish.
+  readonly hiddenControls = signal<ReadonlySet<string> | null>(null);
 
   private applyProfile(p: Profile): void {
     if (isColumnOption(p.settings.blockColumn)) this.displayOptions.blockColumn = p.settings.blockColumn;

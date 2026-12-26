@@ -228,6 +228,27 @@ test('profiles cancel out-of-order work, replace filters and return to defaults 
  assert.deepEqual(f.filtersAtConnect,[['profile_filter:0'],[]]);
  f.params.next({'group-name':'A','profile-id':'last'});const last=f.profiles.get('last');f.component.ngOnDestroy();assert.equal(last.observed,false);last.next(profile({view:'full'}));assert.equal(f.component.displayOptions.view,'medium');
 });
+test('monitor commands stay hidden until the profile for the active group is ready', t => {
+  const f = componentFixture();
+  t.after(() => f.component.ngOnDestroy());
+  const {hiddenControls} = f.component;
+  assert.equal(hiddenControls(), null);
+  f.params.next({'group-name':'A'});
+  assert.equal(hiddenControls().size, 0);
+  f.params.next({'group-name':'B','profile-id':'first'});
+  const first = f.profiles.get('first');
+  assert.equal(hiddenControls(), null);
+  f.params.next({'group-name':'C','profile-id':'second'});
+  first.next(profile({hiddenControls:'pause'}));
+  assert.equal(hiddenControls(), null);
+  f.profiles.get('second').next(profile({hiddenControls:'finish  goto'}));
+  assert.deepEqual([...hiddenControls()], ['finish','goto']);
+  f.params.next({'group-name':'D','profile-id':'missing'});
+  f.profiles.get('missing').error(Error('Not available'));
+  assert.equal(hiddenControls(), null);
+  f.params.next({'group-name':'A'});
+  assert.equal(hiddenControls().size, 0);
+});
 test('a profile failure leaves the group disconnected and a later route can recover',()=>{
  const f=componentFixture();f.params.next({'group-name':'A','profile-id':'bad'});f.profiles.get('bad').error(Error('Owned failure'));assert.deepEqual(f.connected,[]);assert.equal(f.component.messages.at(-1).level,'error');f.params.next({'group-name':'B'});assert.deepEqual(f.connected,['B']);f.component.ngOnDestroy();
 });

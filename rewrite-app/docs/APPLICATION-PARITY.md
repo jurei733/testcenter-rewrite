@@ -144,6 +144,13 @@ the respective participant both before and after reload. Selecting
 `Alle anzeigen` must recover both original run IDs in full view. Run
 `npm run smoke:ui:monitor-profile-upload:built` after the build.
 
+The profile check holds the first read, releases the real request and
+later returns one controlled 503 on reload. No commands, including
+finish, may be visible during the wait or after the error. A new
+selection of `Alle anzeigen` restores all five commands. The 19.2 check
+wraps long labels onto separate lines and verifies that the end button
+can be reached by scrolling at 920 by 390 pixels.
+
 P045 also checks the activity editor on both uploads. The XML supplies
 one state with `type="equal"`. A cancelled edit must preserve just that
 state. Saving and reopening the same filter must show both selected states.
