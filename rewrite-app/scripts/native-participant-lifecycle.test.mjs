@@ -37,6 +37,14 @@ function load(file){
 }
 const tokens=load('native-tokens.ts'),{NativeHttpClient}=load('native-http-client.ts'),{CommandService}=load('test-controller/services/command.service.ts');
 
+test('a shared Booklet parser error keeps its XML diagnosis in the participant runtime', () => {
+  const {AppError} = load('app.interfaces.ts');
+  const {AppError: ParserError} = load('../native-monitor/app.interfaces.ts');
+  const error = new ParserError({type: 'xml', label: 'Invalid XML', description: 'wrong root-tag'});
+  assert.ok(error instanceof AppError);
+  assert.equal(error.description, 'wrong root-tag');
+});
+
 const memberFrom = (path, className) => {
   const file = resolve(root, path);
   const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true);

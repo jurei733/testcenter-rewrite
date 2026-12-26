@@ -177,6 +177,8 @@ export const applicationTargets = [
     unit("the native Unit host validates Verona major versions and build metadata from its own frame"),
     ui("original-player-version-error", "original_player_version_error=missing-run-hot-return-Primar-desktop-forbidden-false:passed")],
   ["P022", "Booklet loading and unit navigation",
+    unit('a shared Booklet parser error keeps its XML diagnosis in the participant runtime'),
+    ...starterAccess('test-read-recovery-invalid-booklet'),
     toolbarWidget,
     unit('only the 19.0 toolbar ignores booklet widgets on initial load and unit changes'),
     testRead('participant-423'),

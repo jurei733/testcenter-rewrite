@@ -240,7 +240,7 @@ for (const originalUiVersion of ['19.0', '19.2']) {
   await withOwnedNativeParticipantBrowser({scenario: 'starter-access-' + originalUiVersion,
     seed: fixture => seed(fixture, originalUiVersion), originalUiVersion,
     async run(fixture) {
-      if (originalUiVersion === '19.2') await exerciseTestReadErrors(fixture);
+      await exerciseTestReadErrors(fixture, originalUiVersion);
       await exerciseMonitorPreview(fixture, originalUiVersion);
       await run(fixture, originalUiVersion);
       await exerciseKeypads(fixture, originalUiVersion);

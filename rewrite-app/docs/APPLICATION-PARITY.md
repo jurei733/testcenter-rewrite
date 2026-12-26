@@ -363,6 +363,12 @@ browser with a window manager that can minimize and restore its window.
 Both checks supply the camera pixels, so physical optics and lighting need
 device testing.
 
+P022 includes a malformed Booklet after a successful Test read. The
+starter-access check substitutes only the XML in that response, then
+opens **Fehlerdetails** and verifies the parser's title and description.
+Closing the dialog must load the real task on the next read. HTTP errors
+and parser errors both belong to the run that started the request.
+
 P024 and P025 exercise the order of native Test-state deliveries. A
 second state naming a pending predecessor waits for the first request
 and its retries. The HTTP deadline includes this wait. Independent logs

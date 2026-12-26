@@ -17,7 +17,7 @@ import {NativeTerminalCompletionService} from '../../../native-terminal-completi
 import {NativeHttpClient} from '../../../native-http-client';
 import { ActivatedRoute } from '@angular/router';
 import {
-  Component, ElementRef, Inject, inject, type OnDestroy, type OnInit, type TemplateRef, ViewChild
+  Component, ElementRef, ErrorHandler, Inject, inject, type OnDestroy, type OnInit, type TemplateRef, ViewChild
 } from '@angular/core';
 import { combineLatest, Observable, Subscription } from 'rxjs';
 import {
@@ -56,6 +56,7 @@ import { ToolbarWidgetService } from '../../services/toolbar-widget.service';
 })
 export class TestControllerComponent implements OnInit, OnDestroy {
   private readonly nativeHttp=inject(NativeHttpClient);
+  private readonly runErrors = inject(ErrorHandler);
   private readonly terminalCompletions=inject(NativeTerminalCompletionService);
   private readonly ownedTestId=inject(NATIVE_RUN_TEST_ID);
   private initializationTimer:ReturnType<typeof setTimeout>|undefined;
@@ -208,7 +209,9 @@ export class TestControllerComponent implements OnInit, OnDestroy {
               console.error(err); // don't swallow error entirely for the case, rootTestlet is missing in loading
               return;
             }
-            await Promise.reject(err);
+            // RxJS does not observe an async subscriber's rejected promise.
+            // The run handler also owns parser errors raised after a successful GET.
+            this.runErrors.handleError(err);
             return;
           }
           this.startAppFocusLogging();
