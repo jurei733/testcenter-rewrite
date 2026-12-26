@@ -109,8 +109,17 @@
     </button>
   </mat-menu>
 
+  @let hideLabel = customtext('Test-Steuerung verbergen', 'gm_hide_controls_tooltip') || 'Test-Steuerung verbergen';
+  @let toggleLabel = sidenav.opened ? hideLabel : 'Test-Steuerung einblenden';
+  <button mat-icon-button [class.drawer-button-open]="sidenav.opened" [class.drawer-button-close]="!sidenav.opened"
+    [attr.inert]="isClosing ? '' : null" [attr.aria-expanded]="sidenav.opened" aria-controls="monitor-controls"
+    [matTooltip]="toggleLabel" [matTooltipPosition]="sidenav.opened ? 'above' : 'right'"
+    [attr.aria-label]="toggleLabel" (click)="sidenav.toggle()">
+    <mat-icon [svgIcon]="sidenav.opened ? 'chevron_left' : 'chevron_right'"></mat-icon>
+  </button>
+
   <mat-drawer-container [attr.inert]="isClosing ? '' : null">
-    <mat-drawer #sidenav opened="true" mode="side" class="toolbar">
+    <mat-drawer id="monitor-controls" #sidenav opened="true" mode="side" class="toolbar">
       <div class="toolbar-content" [class.split-identity]="nativeSession.hasSplitMonitorIdentity">
       <h2>{{customtext(('Test-Steuerung'),('gm_controls'))}}</h2>
 
@@ -224,7 +233,7 @@
     </mat-drawer>
 
     <mat-drawer-content>
-      <div #adminbackground class="adminbackground" (scroll)="updateScrollHint()">
+      <div #adminbackground class="adminbackground" (scroll)="updateScrollHint()" (focusin)="revealFocusedTable($event)">
 
         <div [class.monitor-header]="nativeSession.hasSplitMonitorIdentity">
           @if (nativeSession.hasSplitMonitorIdentity) {
@@ -253,13 +262,12 @@
           @if (quickFilterBoxOpen) {
             <input
               type="text"
+              #quickSearch
               placeholder="Teilnehmer suchen"
               aria-label="Teilnehmer suchen"
               [(ngModel)]="quickFilter"
               (ngModelChange)="quickFilterOnUpdateModel()"
               (focusout)="quickFilterBoxOpen = !!quickFilter"
-              [cdkTrapFocusAutoCapture]="quickFilterBoxOpen"
-              [cdkTrapFocus]="quickFilterBoxOpen"
               >
           }
 
@@ -406,24 +414,6 @@
       </div>
     </mat-drawer-content>
   </mat-drawer-container>
-
-  @if (!sidenav.opened) {
-    <button mat-icon-button class="drawer-button-close" [attr.inert]="isClosing ? '' : null"
-      matTooltip="Test-Steuerung einblenden" matTooltipPosition="right"
-      aria-label="Test-Steuerung einblenden"
-      (click)="sidenav.toggle()">
-      <mat-icon svgIcon="chevron_right"></mat-icon>
-    </button>
-  }
-
-  @if (sidenav.opened) {
-    <button mat-icon-button class="drawer-button-open" [attr.inert]="isClosing ? '' : null"
-      matTooltip="{{customtext(('Test-Steuerung verbergen'),('gm_hide_controls_tooltip'))}}" matTooltipPosition="above"
-      [attr.aria-label]="customtext('Test-Steuerung verbergen', 'gm_hide_controls_tooltip') || 'Test-Steuerung verbergen'"
-      (click)="sidenav.toggle()" >
-      <mat-icon svgIcon="chevron_left"></mat-icon>
-    </button>
-  }
 
   @if (isClosing) {
     <div id="shield"></div>

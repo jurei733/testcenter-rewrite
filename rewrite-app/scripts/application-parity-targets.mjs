@@ -437,6 +437,8 @@ export const applicationTargets = [
 
   // 4. Group Monitoring And Control
   ["P043", "Real-time session visibility by group",
+    ...['19.0', '19.2'].map(version => ui('monitor-profile-upload',
+      'monitor_profile_upload=' + version + '-visible-table-and-controls-by-keyboard:passed')),
     ...['19.0', '19.2'].flatMap(version => [1280, 390].map(width => ui('participant-presence',
       'presence_browser=' + version + '-' + width + '-disconnect-log-monitor-polling-reconnect-and-intact-answer:passed'))),
     ui('participant-presence', 'presence_api=sign-in-concurrent-streams-loss-polling-logs-and-recovery:passed'),
@@ -456,6 +458,8 @@ export const applicationTargets = [
     native("native_monitor_ui=both-claimed-profiles-open-through-restored-direct-routes:passed")],
   ["P045", "Group monitor filters",
     ...profileUpload,
+    ...['19.0', '19.2'].map(version => ui('monitor-profile-upload',
+      'monitor_profile_upload=' + version + '-leave-quick-search-and-keep-filter:passed')),
     ...['19.0', '19.2'].map(version => ui('monitor-profile-upload',
       'monitor_profile_upload=' + version + '-activity-equal-cancel-save-and-reopen:passed')),
     native("native_monitor_ui=original-quick-filter-preserves-numeric-identity:passed"),

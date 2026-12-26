@@ -5,6 +5,7 @@ import {readFile, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {monitorProfileFixture} from './monitor-profile-fixture.mjs';
 import {inspectActivityFilter} from './monitor-activity-filter.mjs';
+import {checkMonitorKeyboard} from './native-monitor-keyboard.mjs';
 import {checkBlockProfile, seedBlockProfiles} from './native-monitor-block-controls.mjs';
 import {checkAdaptiveMonitor, seedAdaptiveMonitor} from './native-monitor-adaptive-visibility.mjs';
 import {seedEntryBooklets} from './native-entry-booklets.mjs';
@@ -139,6 +140,7 @@ async function run({browser, base, password, output}, version) {
       }
       const monitor = await open();
       await observeProfile(monitor, base, password, variant, ids, output, fixture);
+      if (!index) await checkMonitorKeyboard(monitor, version, fixture.login('FIRST'));
       await monitor.close();
       observations.push(variant);
     }

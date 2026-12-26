@@ -128,6 +128,20 @@ export class GroupMonitorComponent implements OnInit, OnDestroy {
   @ViewChild('adminbackground') mainElem!: ElementRef;
   @ViewChild('sidenav', { static: true }) sidenav!: MatSidenav;
   @ViewChild('settingsControl', { read: ElementRef }) private settingsControl?: ElementRef<HTMLButtonElement>;
+  @ViewChild('quickSearch') set quickSearch(field: ElementRef<HTMLInputElement> | undefined) {
+    // The 19.0 search is an inline filter. Give it initial focus without
+    // holding Tab inside the field or restoring focus on every blur.
+    field?.nativeElement.focus({preventScroll: true});
+  }
+
+  revealFocusedTable(event: FocusEvent): void {
+    // Preserve the original side-by-side view where it fits. On phones the
+    // open drawer can leave the table with no visible area at all.
+    if (this.sidenav.opened && this.mainElem.nativeElement.clientWidth < 320 &&
+        event.target instanceof HTMLElement && event.target.matches(':focus-visible')) {
+      void this.sidenav.close();
+    }
+  }
 
   get personColumnLabel(): string {
     return this.cts.getCustomText('gm_col_personLabel', this.nativeSession.hasSplitMonitorIdentity ? 'Login' : 'Teilnehmer')!;
