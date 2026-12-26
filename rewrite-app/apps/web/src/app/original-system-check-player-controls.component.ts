@@ -1,4 +1,4 @@
-import { Component, Input } from "@angular/core";
+import { afterRenderEffect, Component, ElementRef, Input, input, viewChild, viewChildren } from "@angular/core";
 import { NgIf } from "@angular/common";
 import { MatButton } from "@angular/material/button";
 import { MatButtonToggle, MatButtonToggleGroup } from "@angular/material/button-toggle";
@@ -21,7 +21,7 @@ import { NativeMonitorIconComponent } from "./native-monitor/native-monitor-icon
         [disabled]="!view.hasPreviousPage" (click)="view.goToRelativePage(-1)">
         <i class="material-icons" aria-hidden="true">&lt;</i>
       </button>
-      <mat-button-toggle-group [value]="view.currentPageIndex" [hideSingleSelectionIndicator]="true" aria-label="Seite auswählen">
+      <mat-button-toggle-group #numbers [value]="pageIndex()" [hideSingleSelectionIndicator]="true" aria-label="Seite auswählen">
         @for (page of view.pages; track page.id; let index = $index) {
           <mat-button-toggle [matTooltip]="page.label"
             [attr.data-cy]="'page-navigation-' + index" [value]="index" (change)="view.goToPage(index)">{{ index + 1 }}</mat-button-toggle>
@@ -50,13 +50,20 @@ import { NativeMonitorIconComponent } from "./native-monitor/native-monitor-icon
     .pageNav > span { color:white; padding-right:8px; overflow-wrap:anywhere; }
     button { height:34px !important; margin-bottom:2px; }
     .pageNav > button:disabled { opacity:1; }
+    @media (min-width: 721px) {
+      .pageNav { display:flex; align-items:flex-start; width:max-content; box-sizing:border-box; }
+      .pageNav > span { line-height:34px; max-width:35%; }
+      .pageNav > button { flex-shrink:0; }
+    }
     mat-button-toggle-group {
       box-sizing:content-box;
+      min-width:0;
       height:34px;
       align-items:center;
       max-width:calc(100% - 2px);
       overflow:auto hidden;
     }
+    mat-button-toggle { flex-shrink:0; }
     mat-button-toggle.mat-button-toggle-checked { background-color:transparent; }
     /* Material's inner toggle button has no own radius or hover transform;
        do not let the Rewrite's generic capsule button clip its label. */
@@ -81,8 +88,8 @@ import { NativeMonitorIconComponent } from "./native-monitor/native-monitor-icon
         line-height:1.25;
       }
       .pageNav > button { flex:0 0 44px; min-width:44px; height:44px !important; margin:0; }
-      mat-button-toggle-group { min-width:0; height:44px; max-width:calc(100% - 106px); }
-      mat-button-toggle { flex-shrink:0; min-width:44px; }
+      mat-button-toggle-group { height:44px; max-width:calc(100% - 106px); }
+      mat-button-toggle { min-width:44px; }
     }
     @media (max-width: 480px) {
       .pageNav { flex-wrap:wrap; }
@@ -101,4 +108,28 @@ export class OriginalSystemCheckPlayerControlsComponent {
   // Material toggle also emits for an already-selected value and keyboard
   // activation; the group's change event drops these selected-page retries.
   @Input({ required: true }) view!: VeronaPlayerHostComponent;
+  readonly pageIndex = input.required<number>();
+  private readonly numbers = viewChild("numbers", {read: ElementRef<HTMLElement>});
+  private readonly buttons = viewChildren(MatButtonToggle, {read: ElementRef<HTMLElement>});
+
+  constructor() {
+    // Keep the Player's acknowledged page in view after navigation, a
+    // replacement page list or a resize. Never scroll the entire document.
+    afterRenderEffect(onCleanup => {
+      const strip = this.numbers()?.nativeElement;
+      const page = this.buttons()[this.pageIndex()]?.nativeElement;
+      if (!strip || !page) return;
+      const observer = new ResizeObserver(() => {
+        const viewport = strip.getBoundingClientRect();
+        const cell = page.getBoundingClientRect();
+        const left = viewport.left + strip.clientLeft;
+        const right = left + strip.clientWidth;
+        if (cell.left < left) strip.scrollLeft += cell.left - left;
+        else if (cell.right > right) strip.scrollLeft += cell.right - right;
+      });
+      observer.observe(strip);
+      observer.observe(page);
+      onCleanup(() => observer.disconnect());
+    });
+  }
 }

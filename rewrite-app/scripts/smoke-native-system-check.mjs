@@ -199,14 +199,16 @@ if (!isSupervisedSmokeChild(import.meta.url)) {
     });
     await page.setViewportSize(viewport);
     await playerBody.evaluate(() => {
-      const validPages = [{id: '1', label: 'First page'}, {id: '2', label: 'Second page'}];
-      const publishPage = currentPage => window.parent.postMessage({
+      const shortPages = [{id: '1', label: 'First page'}, {id: '2', label: 'Second page'}];
+      const publishPage = (currentPage, validPages = shortPages) => window.parent.postMessage({
         type: 'vopStateChangedNotification', sessionId, playerState: {currentPage, validPages}
       }, '*');
       window.addEventListener('message', ({data}) => {
         if (data?.type === 'vopPageNavigationCommand') document.body.dataset.requestedPage = data.target;
       });
       window.publishOwnedPage = publishPage;
+      window.publishLongPage = currentPage => publishPage(currentPage, Array.from({length: 24}, (_, index) =>
+        ({id: String(index + 1), label: 'Page ' + (index + 1)})));
       publishPage('1');
     });
     const forward = page.locator('[data-cy="page-navigation-forward"]');
@@ -223,6 +225,47 @@ if (!isSupervisedSmokeChild(import.meta.url)) {
     await pageButton(1).and(page.locator('[aria-checked="true"]')).waitFor();
     assert.ok(await backward.isEnabled());
     assert.ok(await forward.isDisabled());
+    await playerBody.evaluate(() => window.publishLongPage('19'));
+    await pageButton(18).and(page.locator('[aria-checked="true"]')).waitFor();
+    const expectPageVisible = async index => {
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      const controls = await page.locator('#originalSystemCheckPageNavigation').evaluate((nav, index) => {
+        const hit = el => {
+          const box = el.getBoundingClientRect();
+          return box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight &&
+            el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+        };
+        const strip = nav.querySelector('mat-button-toggle-group').getBoundingClientRect();
+        const selected = nav.querySelector('[data-cy="page-navigation-' + index + '"]');
+        const box = selected.getBoundingClientRect();
+        return {
+          previous: hit(nav.querySelector('[data-cy="page-navigation-backward"]')),
+          next: hit(nav.querySelector('[data-cy="page-navigation-forward"]')),
+          current: hit(selected) && box.left >= strip.left - 1 && box.right <= strip.right + 1,
+          wide: document.documentElement.scrollWidth > innerWidth
+        };
+      }, index);
+      assert.deepEqual(controls, {previous: true, next: true, current: true, wide: false},
+        'The acknowledged page and both arrows must be reachable at ' + page.viewportSize().width + 'px');
+    };
+    for (const width of [721, 1280, 320, 667, 390]) {
+      await page.setViewportSize({width, height: width === 667 ? 375 : 700});
+      await expectPageVisible(18);
+    }
+    await forward.click();
+    await playerFrame.locator('body[data-requested-page="20"]').waitFor();
+    assert.equal(await pageButton(18).getAttribute('aria-checked'), 'true');
+    await playerBody.evaluate(() => window.publishLongPage('20'));
+    await pageButton(19).and(page.locator('[aria-checked="true"]')).waitFor();
+    await expectPageVisible(19);
+    await playerBody.evaluate(() => window.publishLongPage('2'));
+    await pageButton(1).and(page.locator('[aria-checked="true"]')).waitFor();
+    await expectPageVisible(1);
+    await playerBody.evaluate(() => window.publishOwnedPage('2'));
+    await pageButton(23).waitFor({state: 'detached'});
+    assert.ok(await forward.isDisabled());
+    await page.setViewportSize(viewport);
+    mark('native-system-check-long-page-list-keeps-arrows-and-confirmed-page-visible-on-rotation');
     await playerFrame.getByRole('button', {name: 'Keep only the current answer'}).click();
     mark('native-system-check-opaque-player-handshake-response');
     await next('q'); await fillQuestions(); await page.screenshot({path: join(out, 'questionnaire.png')});

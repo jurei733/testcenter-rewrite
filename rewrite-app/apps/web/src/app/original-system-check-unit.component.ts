@@ -37,7 +37,7 @@ import { OriginalSystemCheckPlayerControlsComponent } from "./original-system-ch
             [pageNavigationPrompt]="view.customText('login_pagesNaviPrompt', '')" (responseChange)="view.onUnitResponse($event)"
             (viewStateChange)="unitError = player.errorMessage" />
         </div>
-        <app-original-system-check-player-controls [view]="player" />
+        <app-original-system-check-player-controls [view]="player" [pageIndex]="player.currentPageIndex" />
       } @else {
         <div class="unit-frame" [style.--frame-top.px]="frameOffset()" id="originalSystemCheckUnit">
           <p role="alert">Test-Aufgabe konnte nicht angezeigt werden: Unit oder Player ist nicht verfügbar.</p>

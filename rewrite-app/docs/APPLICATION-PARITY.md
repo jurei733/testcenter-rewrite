@@ -652,6 +652,16 @@ again after the failed replacement. The separate API for assembling a
 release from loose sources continues to require the metadata document.
 It is covered by the SQLite integration test for the full ASPECT package.
 
+P094 checks the system check navigation before the browser can scroll
+an off-screen target into view. At 320 × 700, 390 × 844 and 667 × 375
+the ASPECT page selector must fit below the Player. A separate embedded
+fixture reports 24 pages and selects page 19. At widths of 721, 1280,
+320, 667 and 390 pixels both arrows and the complete selected cell
+must remain reachable. Requesting the next page must keep page 19
+selected until the Player acknowledges page 20. A jump to page two
+and a subsequent shorter page list check the other end of the strip.
+These are browser viewport changes, with no physical device attached.
+
 P094 and P095 also exercise the three-page ASPECT sample Unit in a
 public system check. Change the text on page one, follow the button
 inside the Player to page two, select option two and use the host to
