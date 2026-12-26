@@ -30,6 +30,8 @@ export const applicationTargets = [
     unit("native direct sign-in respects its route and session owner: same document"),
     unit("native direct sign-in respects its route and session owner: route retired")],
   ["P002", "Login by username/password",
+    sqlite("password-protected participant logins use a shared persistent login sink"),
+    sqlite("Original 19 successful participant logins reset durable failure counters"),
     ui("original-session", "original_session_browser=browser-webcrypto-solves-source-five-field-login-and-replay-is-refused:passed"),
     native("native_participant_ui=actual-ui-password-work-to-native-code-input:passed")],
   ["P003", "Login by username only",
@@ -500,6 +502,8 @@ export const applicationTargets = [
 
   // 11. Super Admin And Instance Configuration
   ["P097", "Super-admin login and route separation",
+    sqlite("admin sign-in uses the original persistent login sink"),
+    sqlite("successful canonical admin sign-in clears only the earlier failures for that account"),
     ui("original-admin-login", "original_admin_login=Primar/desktop:passed"),
     ui("original-administration", "original_administration_account=source-rights-and-focus:passed"),
     ui("operator-auth", "native_operator_auth=anonymous-bookmark-and-root-has-no-implicit-native-workspace:passed"),

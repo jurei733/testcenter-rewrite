@@ -157,6 +157,14 @@ any fixture or navigation adaptations separately. Supplement the original
 specs for features such as attachments, which have no dedicated Cypress
 suite in these tags.
 
+The four original `Session-Management/login-sink` declarations have
+separate defensive coverage. The P002 and P097 integration checks require
+the persisted participant and administrator policies and their independent
+reset behaviour. P008 also checks distinct session identities and logout
+in a browser. The older 19.0 expectation of no protection for participant
+logins differs from the protected Rewrite. Passing these checks cannot
+be counted as executing those four Cypress scenarios.
+
 ## Account menu and narrow starters
 
 The additional account comparison needs the same verified Original build,
