@@ -252,15 +252,83 @@ async function exportsForDirectory(page,root) {
   console.log('native_delegation=workspace-directory-account-audit-and-empty-session-exports:passed');
 }
 
+async function batchSessionsAndPasswords(page, root, open, initial) {
+  // Both accounts belong to the disposable directory created above.
+  for (const username of directory) await open(1280, username, initial);
+  await page.bringToFront();
+  await page.goBack();
+  await root.locator('.directory[aria-busy="false"]').waitFor();
+  const details = root.locator('.batch-details');
+  if (!await details.evaluate(node => node.open)) await details.locator('summary').click();
+  const activate = async action => {
+    for (const name of directory) await details.getByRole('checkbox', {name, exact:true}).check();
+    await details.locator('#delegatedBatchAction').selectOption(action);
+  };
+  await activate('sessions');
+  const show = button(details, 'Aktive Sitzungen anzeigen');
+  await show.click();
+  const active = details.getByRole('group', {name:'Aktive Sitzungen auswählen'});
+  const sessions = active.getByRole('checkbox');
+  await sessions.nth(1).waitFor();
+  assert.equal(await sessions.count(), directory.length);
+  for (const username of directory) {
+    await active.getByRole('checkbox', {name:new RegExp('^' + username + ' ')}).check();
+  }
+  await button(active, 'Sitzungsvorschau öffnen').click();
+  const dialog = page.getByRole('alertdialog');
+  for (const name of directory) await dialog.getByText(name, {exact:false}).first().waitFor();
+  await confirm(page, 'Sitzungen widerrufen');
+  await details.getByText('2 von 2 Sitzungen widerrufen.', {exact:true}).waitFor();
+  await page.reload();
+  await root.locator('.directory[aria-busy="false"]').waitFor();
+  await details.locator('summary').click();
+  await activate('sessions');
+  await show.click();
+  await active.getByText('Keine aktiven Sitzungen gefunden.', {exact:true}).waitFor();
+  assert.equal(await sessions.count(), 0);
+  console.log('native_delegation=preview-and-revoke-two-selected-workspace-sessions:passed');
+
+  await activate('password');
+  const preview = button(details, 'Vorschau öffnen');
+  await preview.click();
+  const reset = 'Kennwörter zurücksetzen';
+  await confirm(page, 'Abbrechen');
+  const handoff = button(details, 'Kennwörter als CSV herunterladen');
+  assert.equal(await handoff.count(), 0);
+  await preview.click();
+  const text = await dialog.innerText();
+  assert.doesNotMatch(text,/north-monitor|sued-konto|south-monitor/);
+  for (const name of directory) assert.ok(text.includes(name));
+  await confirm(page, reset);
+  await details.getByText('2 erzeugte Kennwörter stehen einmalig zur Übergabe bereit.', {exact:true}).waitFor();
+  const [file] = await Promise.all([page.waitForEvent('download'), handoff.click()]);
+  try {
+    assert.equal(file.suggestedFilename(), 'admin-generated-passwords.csv');
+    // Keep only account names and a structural check. Never include a
+    // generated password in an assertion message or persistent artefact.
+    const [header, ...records] = (await readFile(await file.path(), 'utf8')).trim().split(/\r?\n/u);
+    assert.equal(header, 'adminUserId,username,generatedPassword');
+    assert.equal(records.length, directory.length);
+    assert.ok(records.every(row => /^"[^"]+","[^"]+","(?:[^"]|"")+"$/u.test(row)));
+    assert.deepEqual(records.map(row => row.split('","')[1]).sort(), [...directory].sort());
+  } finally {await file.delete();}
+  await handoff.waitFor({state:'detached'});
+  await page.reload();
+  await root.locator('.directory[aria-busy="false"]').waitFor();
+  assert.equal(await handoff.count(), 0);
+  await button(root,'north-monitor').waitFor();
+  console.log('native_delegation=cancel-and-confirm-two-password-resets-with-single-csv-handoff:passed');
+}
+
 async function run({browser, base, password, output}) {
   const pages = [];
   const problems = [];
-  const open = async (width, username) => {
+  const open = async (width, username, credential = password) => {
     const page = await browser.newPage({locale:'de-DE',viewport:{width,height:844}});
     page.setDefaultTimeout(9000);
     page.on('pageerror', error => problems.push(error.name));
     pages.push(page);
-    await signIn(page,base,username,password);
+    await signIn(page,base,username,credential);
     return page;
   };
   try {
@@ -277,6 +345,7 @@ async function run({browser, base, password, output}) {
     await accessAndRoles(page,root);
     await batch(page,root);
     await exportsForDirectory(page,root);
+    await batchSessionsAndPasswords(page,root,open,password + ' start');
     await distinguishRooms(open,output);
     assert.deepEqual(problems,[]);
   } catch (error) {

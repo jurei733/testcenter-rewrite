@@ -40,6 +40,18 @@ absent on reload. Once the Unit host publishes its label, the tab uses
 that label even if the visible toolbar uses the Booklet label. Leaving
 the Test releases the Unit subtitle.
 
+P098 and P102 follow an administrator managing two newly created accounts
+in the same workspace. The browser selects their two active sessions,
+reviews the selection and checks the directory again after revocation
+and a full reload. It cancels the password batch once, then confirms it
+for those accounts only. The test verifies the download's columns and
+account selection, removes the temporary download and checks that no
+second handoff remains. No generated password is included in the report.
+The native system administration tests separately check matching and
+mismatching reset fields, the configured minimum and the UTF-8 byte limit.
+Run `npm run smoke:ui:admin-password-policy:built` for the additional
+twelve-character minimum in the isolated server.
+
 The starter-access browser suite also checks the IQB 19.2 error dialog
 when loading a Test. The login and Test creation are real. The browser
 supplies one controlled failure for the Test read, including the normal
