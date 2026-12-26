@@ -31,7 +31,7 @@
   </a></div>
 </mat-toolbar>
 <section id="originalSystemAdministration" [attr.aria-busy]="directory.busy">
-  <nav mat-tab-nav-bar [tabPanel]="tabPanel">
+  <nav mat-tab-nav-bar appKeepTabVisible [tabPanel]="tabPanel">
     <!-- Router activation follows Material's pagination layout; section selects among the shared /ops links. -->
     @for (tab of sections; track tab.id) {
       <a #link="routerLinkActive" mat-tab-link routerLinkActive

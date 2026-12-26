@@ -4,6 +4,7 @@ import {HttpErrorResponse,HttpHeaders} from '@angular/common/http';
 import {MatButton} from '@angular/material/button';
 import {Router,RouterLink,RouterLinkActive,ActivatedRoute} from '@angular/router';
 import {MatTabNav,MatTabLink,MatTabNavPanel} from '@angular/material/tabs';
+import {OriginalTabVisibilityDirective} from './original-tab-visibility.directive';
 import {OriginalSystemCheckReportsComponent} from './original-system-check-reports.component';
 import {OriginalWorkspaceResultsComponent} from './original-workspace-results.component';
 import {OriginalOverlayStylesComponent} from './original-overlay-styles.component';
@@ -38,7 +39,7 @@ import {NativeSystemCheckInstallationService} from './native-system-check/native
 
 @Component({selector:'app-original-workspace-files',standalone:true,
  imports:[RouterLink,RouterLinkActive,MatTabNav,MatTabLink,MatTabNavPanel,OriginalSystemCheckReportsComponent,OriginalWorkspaceResultsComponent,OriginalOverlayStylesComponent,OriginalWorkspaceFileSurfaceStylesComponent,MatButton,MatCard,MatCardHeader,MatCardTitle,MatCardSubtitle,MatCardContent,MatCardActions,
-   MatCheckbox,MatAccordion,MatExpansionPanel,MatExpansionPanelHeader,MatExpansionPanelTitle,MatExpansionPanelDescription,
+   OriginalTabVisibilityDirective,MatCheckbox,MatAccordion,MatExpansionPanel,MatExpansionPanelHeader,MatExpansionPanelTitle,MatExpansionPanelDescription,
    MatProgressBar,MatProgressSpinner,MatSort,MatSortHeader,MatTable,MatColumnDef,MatHeaderCellDef,MatHeaderCell,MatCellDef,MatCell,
    MatHeaderRowDef,MatHeaderRow,MatRowDef,MatRow,MatTooltip,OriginalWorkspaceFileIconComponent,OriginalWorkspaceFileNoticeComponent,
    NgTemplateOutlet,MatDialogActions,MatDialogClose,MatDialogContent,MatDialogTitle],

@@ -2,7 +2,7 @@
 <app-original-workspace-file-surface-styles />
 <div id="originalWorkspaceFileFrame">
   <div class="workspace-files-view">
-    <nav mat-tab-nav-bar [tabPanel]="tabPanel">
+    <nav mat-tab-nav-bar appKeepTabVisible [tabPanel]="tabPanel">
       @for (link of tabs; track link.id) {
         <a mat-tab-link [routerLink]="workspaceNumber ? ['/admin',workspaceNumber,link.id] : ['/content']"
           [attr.data-cy]="link.label" [queryParams]="workspaceNumber ? {ui:'original'} : {tab:link.id}"

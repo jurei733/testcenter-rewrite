@@ -30,6 +30,7 @@ import {originalAdministrationModificationDate} from "./original-administration-
 import type {OriginalAdmin} from "./original-administration-controller";
 import type { OriginalWorkspace } from "./original-administration-controller";
 import { OriginalAdministrationSurfaceStylesComponent } from "./original-administration-surface-styles.component";
+import { OriginalTabVisibilityDirective } from "./original-tab-visibility.directive";
 import { OriginalAdministrationEditorComponent, type OriginalAdministrationEditorData } from "./original-administration-editor.component";
 import { OriginalParticipantLogoutDialogComponent } from "./original-participant-logout-dialog.component";
 import { OriginalToastService } from "./original-toast.service";
@@ -41,7 +42,7 @@ import { OriginalToastContainerComponent } from "./original-toast-container.comp
   selector:"app-original-system-administration",standalone:true,
   imports:[OriginalApplicationSettingsComponent,RouterLink,RouterLinkActive,MatButton,MatFabButton,MatIconButton,MatCheckbox,MatDivider,
     MatMenu,MatMenuTrigger,MatProgressBar,MatSort,MatSortHeader,MatTable,MatColumnDef,MatHeaderCellDef,MatHeaderCell,
-    MatCellDef,MatCell,MatHeaderRowDef,MatHeaderRow,MatRowDef,MatRow,MatTabNav,MatTabLink,MatTabNavPanel,
+    MatCellDef,MatCell,MatHeaderRowDef,MatHeaderRow,MatRowDef,MatRow,MatTabNav,MatTabLink,MatTabNavPanel,OriginalTabVisibilityDirective,
     MatToolbar,MatTooltip,OriginalOverlayStylesComponent,OriginalAdministrationIconComponent,OriginalAdministrationSurfaceStylesComponent,OriginalToastContainerComponent],
   templateUrl:"./original-system-administration.component.html",
   styleUrls:["./original-login-theme.scss","./original-system-administration.component.css"]
