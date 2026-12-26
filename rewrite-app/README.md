@@ -8,8 +8,11 @@ cache policy follows the Original file server. Replacing an image produces a
 new URL and retires the previous URL; the numeric asset ID remains stable.
 The existing response security headers also apply to these public images.
 `npm run test:application-assets` replays pinned actual Source HTTP captures
-against the stores. Two rejected-MIME error strings still have status/write
-effect coverage only; the public-image replay does not prove full UI parity.
+against the stores. The native endpoint checks the rejection wording for
+all pinned multipart cases. It distinguishes unsupported types from
+recognized image containers that fail header validation. This bounded
+diagnostic covers the recorded IQB cases. Other types can still differ
+from the installation's complete fileinfo database.
 
 Native participant and monitor views apply validated per-login `ViewSettings.theme`
 over the global audience theme. Reload restores the verified actor's theme;

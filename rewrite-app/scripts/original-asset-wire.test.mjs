@@ -17,9 +17,27 @@ assert.equal(source.sourceFilesVerifiedBeforeAndAfter,137);assert.equal(source.v
 assert.equal(source.publicFileServerHttpProven,true);assert.equal(source.sqlSeedsOrDaoStubs,false);assert.equal(source.wireRows.length,55);
 const multipart=source.rows.filter(row=>row.label.startsWith('multipart-'));assert.equal(multipart.length,21);
 const png=Buffer.from(source.wireRows[0].bodyBase64,'base64');
-// These responses already agree on status and absence of writes. Exact
-// libmagic error wording for arbitrary rejected MIME types remains open.
-const openMimeText=new Set(['multipart-plain-text-disguised-as-png','multipart-png-signature-only']);
+const imageFixture = new URL('../native-application-asset-image-http/', fixture);
+const images = JSON.parse(await readFile(new URL('inputs.json', imageFixture)));
+const observations = JSON.parse(await readFile(new URL('observations.json', imageFixture)));
+const imageManifest = JSON.parse(await readFile(new URL('manifest.json', imageFixture)));
+for (const [name, hash] of Object.entries(imageManifest.files)) {
+  assert.equal(sha(await readFile(new URL(name, imageFixture))), hash, name);
+}
+const rejected = observations.outcomes.filter(item => !item.accepted);
+assert.equal(rejected.length, 23);
+// Observed on both IQB 19.0.0 and 19.2.0 using one ordinary multipart file.
+const otherTypes = [
+  ['single byte', 'A', 'application/octet-stream'],
+  ['Unicode', 'Text ÄÖÜ', 'text/plain'],
+  ['binary', Buffer.from([0, 1, 2, 3]), 'application/octet-stream'],
+  ['HTML', '<html>Test</html>', 'text/html'],
+  ['XML', '<?xml version="1.0"?><test/>', 'text/xml'],
+  ['SVG', '<svg xmlns="http://www.w3.org/2000/svg"/>', 'image/svg+xml'],
+  ['GIF', 'GIF89a', 'image/gif'],
+  ['PDF', '%PDF-1.6\n', 'application/pdf'],
+  ['JSON', '{"a":1}', 'application/json']
+];
 const render=(template,baseline)=>{const {etag,modified:last}=baseline;return Object.fromEntries(Object.entries(template).map(([k,v])=>[k,v.replaceAll('@etag',etag).replaceAll('@modified',last).replaceAll('@past',new Date(Date.parse(last)-1000).toUTCString()).replaceAll('@future',new Date(Date.parse(last)+86400000).toUTCString()).replaceAll('@rfc850',last.replace(/^\w+, (\d+) (\w+) (\d{4}) /,(_,day,month,year)=>'Monday, '+day+'-'+month+'-'+year.slice(-2)+' ')).replaceAll('@asctime',last.replace(/^(\w+), (\d+) (\w+) (\d{4}) (.+) GMT$/,(_,day,date,month,year,time)=>day+' '+month+' '+date+' '+time+' '+year)).replaceAll('@iso',new Date(Date.parse(last)).toISOString())]));};
 function normalizedReply(headers,bytes,baseline){
  const result={...headers};if(result.etag===baseline.etag)result.etag='[asset-etag]';if(result['last-modified']===baseline.modified)result['last-modified']='[asset-modified]';
@@ -39,14 +57,38 @@ for(const kind of kinds)test(kind+': actual Source multipart and public-image HT
   const port=await raceWithSmokeDeadline(new Promise((done,reject)=>{server.once('message',m=>done(m.port));server.once('error',reject);server.once('exit',()=>reject(Error('Owned asset wire server exited before listening.')));}),20000,()=>{throw Error('Owned asset wire server startup timed out.');}),base='http://127.0.0.1:'+port;
   const login=await fetch(base+'/session/admin',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({name:'demo-admin',password:'demo-admin-password'})});assert.equal(login.status,200);token=(await login.json()).token;
   const catalog=async()=>{const r=await fetch(base+'/assets',{headers:{AuthToken:token}});assert.equal(r.status,200);return r.json();};
-  for(const expected of multipart)await t.test(expected.label+(openMimeText.has(expected.label)?' (status and write effects only; MIME wording open)':''),async()=>{
+  for(const expected of multipart)await t.test(expected.label,async()=>{
    const before=await catalog();let body,headers={AuthToken:token};
    if(expected.rawBodyBase64){body=Buffer.from(expected.rawBodyBase64,'base64');headers['content-type']=expected.rawContentType;}
    else{body=new FormData();for(const part of expected.parts){if(part.text!==undefined)body.append(part.field??'file',part.text);else body.append(part.field??'file',new Blob([Buffer.from(part.bytesBase64,'base64')],{type:part.type??'image/png'}),part.name);}}
    const r=await fetch(base+'/assets',{method:'POST',headers,body}),text=await r.text();assert.equal(r.status,expected.status,expected.label+': '+text);
    const after=await catalog();assert.equal(after.length-before.length,expected.catalogCountAfter-expected.catalogCountBefore);
-   if(r.status>=400){assert.deepEqual(after,before);if(!openMimeText.has(expected.label))assert.equal(text,expected.rawText);}
+   if(r.status>=400){assert.deepEqual(after,before);assert.equal(text,expected.rawText);}
    else{const value=JSON.parse(text);assert.equal(value.originalName,expected.value.originalName);assert.match(value.storedName,/^asset_[a-f0-9]{32}\.(?:png|webp|jpe?g)$/);}
+  });
+  for (const {label, status, probe} of rejected) await t.test('rejected image response ' + label, async () => {
+    const input = images.find(row => row.label === label);
+    const bytes = Buffer.from(input.base64, 'base64');
+    assert.equal(sha(bytes), input.sha256);
+    const before = await catalog();
+    const form = new FormData();
+    form.append('file', new Blob([bytes], {type: input.declaredMediaType}), 'owned-' + label + '.' + input.extension);
+    const response = await fetch(base + '/assets', {method: 'POST', headers: {AuthToken: token}, body: form});
+    assert.equal(response.status, status);
+    assert.deepEqual(await catalog(), before);
+    const expected = label === 'png-bad-extension' ? 'Invalid file extension: `txt`' :
+      ['image/png', 'image/jpeg', 'image/webp'].includes(probe.mimeType) ? 'File is not a valid image' :
+        'Invalid file type: `' + probe.mimeType + '`';
+    assert.equal(await response.text(), expected);
+  });
+  for (const [label, bytes, type] of otherTypes) await t.test('rejected asset type ' + label, async () => {
+    const before = await catalog();
+    const form = new FormData();
+    form.append('file', new Blob([bytes], {type: 'image/png'}), 'owned.png');
+    const response = await fetch(base + '/assets', {method: 'POST', headers: {AuthToken: token}, body: form});
+    assert.equal(response.status, 400);
+    assert.equal(await response.text(), 'Invalid file type: `' + type + '`');
+    assert.deepEqual(await catalog(), before);
   });
   for(const extension of ['png','webp','jpeg','jpg']){
    const form=new FormData();form.append('file',new Blob([png],{type:'image/png'}),'public-'+extension+'.'+extension);
