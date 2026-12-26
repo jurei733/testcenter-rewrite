@@ -7,6 +7,8 @@ const ui = (suite, marker) => ['smoke:ui:' + suite + ':built', marker];
 const native = marker => ui('native-monitor', marker);
 const directAssets = native('native_assets=same-document-direct-login-switch-updates-theme-logo-and-code-step:passed');
 const player = marker => ui('native-player-releases', marker);
+const numberedPages = ui('booklet-config',
+  'native_booklet_options=long-unit-title-and-sixteen-page-list-keep-arrows-and-active-page-visible:passed');
 const playerEnd = name => ['19.0', '19.2'].map(version =>
   ui('original-player-exit', 'native_player_end=' + version + ':' + name + ':passed'));
 const earlySample = ['19.0', '19.2'].map(version => ui('native-original-sample',
@@ -306,11 +308,13 @@ export const applicationTargets = [
     ui("adaptive-runtime", "adaptive_native=run-review:expiry:advisory:passed"),
     ui("adaptive-runtime", "adaptive_native=run-demo:expiry:advisory:passed")],
   ["P034", "Page navigation display options",
+    numberedPages,
     ui("booklet-config", "Original booklet 34 passed"),
     ui("booklet-config", "Original booklet 36 passed"),
     ui("booklet-config", "Original booklet 38 passed"),
     ui("booklet-config", "Original booklet 39 passed")],
   ["P035", "Unit navigation display options",
+    numberedPages,
     ui("booklet-config", "Original booklet 19 passed"),
     ui("booklet-config", "Original booklet 23 passed"),
     ui("booklet-config", "Original booklet 29 passed"),

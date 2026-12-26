@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {launchOwnedNativeParticipant,withOwnedNativeParticipantBrowser} from './native-participant-browser-fixture.mjs';
 import {loadCurrentOriginalBookletConfigFixture as load} from './current-original-booklet-config-smoke.mjs';
+import {checkNumberedNavigation} from './native-numbered-navigation-smoke.mjs';
 const readJson=async url=>JSON.parse(await readFile(new URL(url,import.meta.url),'utf8'));
 const manifest=await readJson('../test-fixtures/original-testcenter/corpus.json');
 const expected=await readJson('./fixtures/original-booklet-browser-options.json');
@@ -112,3 +113,4 @@ async function run({browser,base}) {
   }
 }
 await withOwnedNativeParticipantBrowser({scenario:'original-booklet-options',seed,run});
+await checkNumberedNavigation(await load(source.player));

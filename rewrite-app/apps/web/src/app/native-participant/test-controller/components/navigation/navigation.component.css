@@ -56,6 +56,8 @@
   overflow-x: auto;
   overscroll-behavior-x: contain;
   scrollbar-width: none;
+  scroll-snap-type: x mandatory;
+  font-variant-numeric: tabular-nums;
 }
 
 .label-container.list.readonly {
@@ -68,6 +70,8 @@
   width: 38px;
   min-width: max-content;
   padding-inline: 4px;
+  flex: var(--page-cell, 0 1 auto);
+  scroll-snap-align: start;
   height: 40px;
   display: flex;
   justify-content: center;

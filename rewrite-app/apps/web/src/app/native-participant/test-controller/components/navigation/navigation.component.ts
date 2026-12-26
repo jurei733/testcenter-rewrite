@@ -25,7 +25,7 @@ export class NavigationComponent implements OnChanges {
 
   maxListTabs?: number[];
   private readonly numbers = viewChild<ElementRef<HTMLElement>>('pageNumbers');
-  private readonly selectedIndex = signal(-1);
+  private readonly selection = signal({index: -1, count: 0});
 
   constructor() {
     // Keep the arrows fixed. Only the number strip may scroll, including
@@ -33,23 +33,36 @@ export class NavigationComponent implements OnChanges {
     afterRenderEffect(onCleanup => {
       const strip = this.numbers()?.nativeElement;
       if (!strip) return;
-      const index = this.selectedIndex();
-      const reveal = () => {
-        const selected = strip.children.item(index);
-        if (!selected || strip.scrollWidth <= strip.clientWidth) return;
-        const {left, right} = selected.getBoundingClientRect();
-        const bounds = strip.getBoundingClientRect();
-        if (left < bounds.left) strip.scrollLeft -= Math.ceil(bounds.left - left);
-        else if (right > bounds.right) strip.scrollLeft += Math.ceil(right - bounds.right);
-      };
-      const observer = new ResizeObserver(reveal);
+      const {index, count} = this.selection();
+      const observer = new ResizeObserver(() => this.revealPage(strip, index, count));
       observer.observe(strip);
       onCleanup(() => observer.disconnect());
     });
   }
 
+  private revealPage(strip: HTMLElement, index: number, count: number): void {
+    const last = strip.lastElementChild;
+    const width = strip.getBoundingClientRect().width;
+    if (!last || !width) return;
+
+    // Use whole cells. At an edge a clipped "12" can look like "2".
+    const text = strip.ownerDocument.createRange();
+    text.selectNodeContents(last);
+    const css = getComputedStyle(last);
+    const minimum = text.getBoundingClientRect().width + parseFloat(css.paddingLeft) +
+      parseFloat(css.paddingRight) + parseFloat(css.borderLeftWidth);
+    const slots = Math.max(1, Math.floor(width / minimum));
+    if (slots >= count) {
+      strip.style.removeProperty('--page-cell');
+      return;
+    }
+    strip.style.setProperty('--page-cell', '0 0 ' + (width / slots) + 'px');
+    const start = Math.min(count - slots, Math.max(0, index - Math.floor(slots / 2)));
+    strip.scrollLeft = start * width / slots;
+  }
+
   ngOnChanges() {
-    this.selectedIndex.set(this.navContext.currentIndex);
+    this.selection.set({index: this.navContext.currentIndex, count: this.navContext.maxIndex});
     if (this.maxListTabs?.length !== this.navContext.maxIndex) {
       this.maxListTabs = Array.from({ length: this.navContext.maxIndex }, (_, i) => i + 1);
     }

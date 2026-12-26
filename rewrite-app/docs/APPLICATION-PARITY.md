@@ -317,6 +317,15 @@ The first saved progress may precede the reload in the rewrite, and the
 navigation receipt may precede or follow the first timer event. The
 offline comparison tests do not start an IQB reference deployment.
 
+For P034 and P035, `npm run smoke:ui:booklet-config:built` adds a
+16-page Unit with an unbroken title to the 56 original booklet options.
+At 320 pixels the browser steps forward to the last page, changes
+orientation and returns through all pages before switching Unit.
+It checks both pairs of arrows, whole page numbers at the edges, the
+current page and the Player frame. The label strip follows the active
+page without scrolling the surrounding Test. A Player's own internal
+layout remains under the control of the published Player and its author.
+
 P064 compares schema diagnostics in the workspace upload dialog on
 desktop and mobile. An unsupported major version includes the declared
 version and the supported range. A known XSD for a different root
