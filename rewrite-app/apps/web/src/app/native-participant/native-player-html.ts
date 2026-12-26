@@ -12,17 +12,22 @@ const simple400Sha256 = '3d7023bc70bbaf1996480ba24feecb0fe5394dcf58a325da6b9c3e0
 const simple520Sha256 = '23177baf0020355e04c52841b61e872c62aed7c536dfa93155783d3ae1bf0727';
 const simple605Sha256 = 'bece3e969e4267a5690620b4a9b056c5245c02697628b1306dca630423a7b2d3';
 
-export type PreparedNativePlayerDocument = {html: string; restoresAuthoredPageIds: boolean};
+export type PreparedNativePlayerDocument = {html: string; restoresAuthoredPageIds: boolean; inlineCheckSnapshot?: true};
 
 export async function prepareNativePlayerHtml(html: string): Promise<string> {
-  return (await preparePlayerDocument(html, false)).html;
+  return (await preparePlayerDocument(html, 'standard')).html;
+}
+
+export function prepareInlineSystemCheck(html: string): Promise<PreparedNativePlayerDocument> {
+  return preparePlayerDocument(html, 'system-check');
 }
 
 export function prepareNativePlayerDocument(html: string): Promise<PreparedNativePlayerDocument> {
-  return preparePlayerDocument(html, true);
+  return preparePlayerDocument(html, 'participant');
 }
 
-async function preparePlayerDocument(html: string, boundRestoredPage: boolean): Promise<PreparedNativePlayerDocument> {
+async function preparePlayerDocument(html: string, context: 'standard' | 'system-check' | 'participant'): Promise<PreparedNativePlayerDocument> {
+  const boundRestoredPage = context === 'participant';
   const ordinary = {html, restoresAuthoredPageIds: false};
   const knownCode = html.includes(lottie122DownloadBase) || html.includes(eva100ReadyVersion) ||
     html.includes(simple101LegacyPage) || html.includes(simpleStartPage);
@@ -59,6 +64,9 @@ async function preparePlayerDocument(html: string, boundRestoredPage: boolean): 
     };
   }
   if (sha256 === simple400Sha256 || sha256 === simple520Sha256 || sha256 === simple605Sha256) {
+    if (sha256 === simple605Sha256 && context === 'system-check') {
+      return { html: withSimpleCheckSnapshot(html), restoresAuthoredPageIds: true, inlineCheckSnapshot: true };
+    }
     const runtime = sha256 === simple605Sha256 && boundRestoredPage ? withSimpleCommitOnChange(html) : html;
     return {
       html: boundRestoredPage ? withSimplePageBounds(runtime, simpleStartPage, 'playerConfig.startPage') : html,
@@ -66,6 +74,25 @@ async function preparePlayerDocument(html: string, boundRestoredPage: boolean): 
     };
   }
   return ordinary;
+}
+
+function withSimpleCheckSnapshot(html: string): string {
+  // The published player collects form values synchronously but defers
+  // notifications. Answer a single request on the port supplied by the
+  // parent, without giving the opaque frame any additional permissions.
+  const binding = "window.addEventListener('message', event => {Message.receive(event.data.type, event.data)}, false);";
+  return html.replace(binding, `${binding}
+  window.addEventListener('message', event => {
+    const request = event.data;
+    if (event.source !== window.parent || !sessionId || request?.type !== 'tcSimpleCheckGetState' ||
+        request.sessionId !== sessionId || typeof request.requestId !== 'string' || event.ports.length !== 1) return;
+    const port = event.ports[0];
+    try {
+      port.postMessage({sessionId, requestId: request.requestId, dataParts: Unit.getData(), unitStateDataType});
+    } finally {
+      port.close();
+    }
+  });`);
 }
 
 function withSimpleCommitOnChange(html: string): string {

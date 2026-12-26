@@ -647,7 +647,7 @@ export class SystemCheckViewComponent implements OnInit, OnDestroy {
     if (!this.canContinue || (this.native && this.nextButtonDisabled)) return;
     const next = this.steps[this.stepIndex + 1];
     if (!next) return;
-    if (this.step === "unit" && this.requiresMediaResponse) {
+    if (this.step === "unit" && (this.requiresMediaResponse || player?.canCaptureInlineCheck)) {
       void this.advanceAfterMediaResponse(next, player);
       return;
     }
@@ -668,7 +668,7 @@ export class SystemCheckViewComponent implements OnInit, OnDestroy {
         this.unitResponse = response;
         this.mediaResponseConfirmed = true;
         this.mediaResponseDiscarded = false;
-        if (await native.navigate(binding, nativeStepRoutes[step], true).catch(() => false)) return;
+        if (await native.navigate(binding, nativeStepRoutes[step], this.requiresMediaResponse).catch(() => false)) return;
         if (controller.signal.aborted || !native.current(binding)) return;
       }
       this.mediaResponseConfirmed = false;
@@ -1051,8 +1051,8 @@ export class SystemCheckViewComponent implements OnInit, OnDestroy {
 
   onUnitResponse(response: string): void {
     if (this.destroyed || (this.nativeBinding && !this.native?.current(this.nativeBinding))) return;
-    // A queued Verona notification may still arrive while navigation removes the media frame.
-    if (this.requiresMediaResponse && this.mediaResponseConfirmed) return;
+    // A queued Verona notification may still arrive while navigation removes the frame.
+    if (this.mediaResponseConfirmed) return;
     this.unitResponse = response;
   }
 

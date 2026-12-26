@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {createHash} from 'node:crypto';
+import {brotliDecompressSync} from 'node:zlib';
 import {mkdir,mkdtemp,readFile,writeFile} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
 import {createSqliteFirstSliceStorage} from '@testcenter-rewrite-app/sqlite-store';
@@ -29,7 +30,7 @@ export async function runNativeAnonymousSystemChecks({browser,out,validator,mark
  try{
   const tenant=await services.platform.createTenant({tenantKey:'owned-anonymous',displayName:'Owned anonymous'}),workspace=await services.platform.createWorkspace({tenantKey:tenant.tenantKey,workspaceKey:'owned',displayName:'Owned anonymous'});
   const scope={tenantKey:tenant.tenantKey,workspaceKey:workspace.workspaceKey},number=await repository.getOrCreateOriginalWorkspaceNumber(workspace);
-  const upload=(fileName,sourceDocument)=>services.contentIntake.uploadWorkspaceFile({...scope,fileName,sourceDocument,mediaType:'application/xml'});
+  const upload=(fileName,sourceDocument,mediaType='application/xml')=>services.contentIntake.uploadWorkspaceFile({...scope,fileName,sourceDocument,mediaType});
   const records=async()=>(await repository.listWorkspaceActivityEventsByWorkspace(tenant.tenantId,workspace.workspaceId)).filter(row=>row.eventType==='system_check_report_saved').map(row=>row.details.report);
   server=spawn(process.execPath,[resolve('scripts/native-system-check-server.mjs')],{stdio:['ignore','ignore','inherit','ipc'],env:{...process.env,FIRST_SLICE_STORE:'sqlite',FIRST_SLICE_SQLITE_FILE:file,FIRST_SLICE_BOOTSTRAP_DEMO:'false',FIRST_SLICE_OPERATOR_AUTH_REQUIRED:'true',FIRST_SLICE_XML_SCHEMA_PROFILE:'original-19',REQUIRE_LOGIN_PASSWORD:'false',FIRST_SLICE_PROOF_OF_WORK_SCOPES:'participant,second_code',FIRST_SLICE_PROOF_OF_WORK_SECRET:'owned-anonymous-system-check-proof',FIRST_SLICE_PROOF_OF_WORK_PREVIOUS_SECRET:'',FIRST_SLICE_PROOF_OF_WORK_MAX_NUMBER:'12',FIRST_SLICE_PROOF_OF_WORK_TTL_MS:'60000'}});
   const port=await raceWithSmokeDeadline(new Promise((done,reject)=>{server.once('message',message=>done(message.port));server.once('error',reject);server.once('exit',()=>reject(Error('Owned anonymous API exited.')));}),20000,()=>{throw Error('Owned anonymous API startup timed out.');});
@@ -71,8 +72,47 @@ export async function runNativeAnonymousSystemChecks({browser,out,validator,mark
   await anonymous.close();anonymous=undefined;
   await services.contentIntake.deleteSourcePackage({...scope,sourcePackageId:roster.sourcePackageId,confirmation:roster.fileName});assert.equal(await services.originalSystemCheck.mode(),false);
   anonymous=await browser.newPage({viewport:{width:1280,height:850}});observe(anonymous);await anonymous.goto(base+'/app/r/check-starter');await anonymous.getByRole('button',{name:/Owned public check/}).waitFor();await report(anonymous);await anonymous.locator('#saveSystemCheckReportButton').click();await anonymous.locator('#systemCheckSaveReportKey').fill(sourceWrongKey.reportBodies[0].body.keyPhrase);await anonymous.locator('#systemCheckSaveReportId').fill(sourceWrongKey.reportBodies[0].body.title);const wrong=anonymous.waitForResponse(response=>response.request().method()==='PUT'&&response.url().endsWith('/report'));await anonymous.locator('#systemCheckSaveReportConfirmButton').click();assert.equal((await wrong).status(),403);await anonymous.getByRole('heading',{name:'Falsches Kennwort',exact:true}).waitFor();await capture('wrong-key-error',anonymous);assert.equal((await records()).length,3);const sourceError=sourceWrongKey.ui[0].text.slice(sourceWrongKey.ui[0].text.lastIndexOf('Falsches Kennwort'));assert.equal((await anonymous.getByRole('dialog').innerText()).replace(/\s+/g,' ').trim(),sourceError.replace(/\s+/g,' ').trim());passed('wrong-key-source-dialog-does-not-save');
+  await checkImmediateSimpleAnswer(anonymous, base, upload, records);
+  passed('simple-605-last-edit-reaches-stored-report-with-immediate-next');
   assert.ok(wire.every(row=>!row.canonicalToken));assert.ok(wire.filter(row=>['/sys-check-mode','/sys-checks'].includes(row.path)).every(row=>!row.nativeToken));assert.deepEqual(errors,[]);passed('public-reads-and-native-writes-do-not-use-canonical-bearer');
   const result={success:true,browser:browser.version(),checks,wire,reportBodies:bodies,reportsPersisted:(await records()).length,errors,selfControls,actualSourceFrontendReference:true,visualParityProven:false};await writeFile(join(out,'result.json'),JSON.stringify(result,null,2)+'\n');return result;
  }catch(error){if(page)await page.screenshot({path:join(out,'failure.png')}).catch(()=>{});await writeFile(join(out,'result.json'),JSON.stringify({success:false,checks,errors:[...errors,String(error)],wire,reportBodies:bodies,visualParityProven:false},null,2)+'\n');throw error;}
  finally{await anonymous?.close();await page?.close();if(server)await stopNativeSmokeServer(server);await storage.shutdown();}
+}
+
+async function checkImmediateSimpleAnswer(page, base, upload, records) {
+  const samples = new URL('../test-fixtures/original-testcenter/', import.meta.url);
+  const player = await readFile(new URL('players/verona-player-simple-6.0.5.html.br.base64', samples), 'utf8');
+  await upload('verona-player-simple-6.0.html', brotliDecompressSync(Buffer.from(player, 'base64')).toString('utf8'), 'text/html');
+  await upload('sample.htm', await readFile(new URL('definitions/SAMPLE_UNITCONTENTS.HTM', samples), 'utf8'), 'text/html');
+  await upload('simple.xml', systemCheckXml('Unit', '<Metadata><Id>PUBLIC.UNIT</Id><Label>Simple</Label></Metadata>' +
+    '<DefinitionRef player="verona-player-simple-6.0">sample.htm</DefinitionRef>'));
+  await upload('simple-check.xml', systemCheckXml('SysCheck', '<Metadata><Id>PUBLIC.SIMPLE</Id><Label>Simple 6.0.5</Label></Metadata>' +
+    '<Config unit="PUBLIC.UNIT" skipnetwork="true" savekey="owned-key"/>'));
+  await page.goto(base + '/app/r/check-starter');
+  await page.getByRole('button', {name: /Simple 6\.0\.5/}).click();
+  await page.waitForURL(/\/w$/);
+  const next = page.locator('#syscheck-next-step');
+  await next.click();
+  await page.waitForURL(/\/u$/);
+  const frame = page.frameLocator('app-original-system-check-unit iframe');
+  await page.locator('[data-cy="page-navigation-forward"]').click();
+  const input = frame.locator('[name="required-text-field"]');
+  await input.fill('Letzte Eingabe Ω');
+  await next.click();
+  await page.waitForURL(/\/r$/);
+  await page.locator('#saveSystemCheckReportButton').click();
+  await page.locator('#systemCheckSaveReportKey').fill('owned-key');
+  await page.locator('#systemCheckSaveReportId').fill('simple-latest');
+  await page.locator('#systemCheckSaveReportConfirmButton').click();
+  await page.locator('#globalConfirmationTitle').waitFor();
+  const stored = (await records()).filter(row => row.title === 'simple-latest');
+  assert.equal(stored.length, 1);
+  const parts = stored[0].responses;
+  assert.deepEqual(parts.map(item => item.id).sort(), ['answers', 'audio']);
+  const answers = parts.find(item => item.id === 'answers');
+  assert.equal(answers.responseType, 'iqb-standard@1.3');
+  const answer = JSON.parse(answers.content).find(item => item.id === 'required-text-field');
+  assert.equal(answer.value, 'Letzte Eingabe Ω');
+  assert.equal(answer.status, 'VALUE_CHANGED');
 }

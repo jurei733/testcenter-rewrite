@@ -276,6 +276,35 @@ test('the published Simple 6.0.5 flushes a changed value before immediate adapti
   assert.equal((await prepareNativePlayerDocument(source + ' ')).html, source + ' ');
 });
 
+test('only an inline system check with the published Simple 6.0.5 answers its parent on the supplied port', async () => {
+  const {prepareNativePlayerDocument, prepareInlineSystemCheck} = load('native-player-html.ts');
+  const filename = resolve(app, 'test-fixtures/original-testcenter/players/verona-player-simple-6.0.5.html.br.base64');
+  const source = brotliDecompressSync(Buffer.from(readFileSync(filename, 'utf8'), 'base64')).toString('utf8');
+  const prepared = await prepareInlineSystemCheck(source);
+  assert.equal(prepared.inlineCheckSnapshot, true);
+  assert.equal((await prepareInlineSystemCheck(source + ' ')).html, source + ' ');
+  assert.equal((await prepareInlineSystemCheck(source + ' ')).inlineCheckSnapshot, undefined);
+  assert.doesNotMatch((await prepareNativePlayerDocument(source)).html, /tcSimpleCheckGetState/);
+
+  const start = prepared.html.lastIndexOf("window.addEventListener('message'", prepared.html.indexOf('tcSimpleCheckGetState'));
+  const end = prepared.html.indexOf('\n  });', start);
+  assert.ok(start >= 0 && end > start);
+  const replies = [], parent = {}, ports = [{postMessage: value => replies.push(value), close: () => replies.push('closed')}];
+  const data = {type: 'tcSimpleCheckGetState', sessionId: 'unit', requestId: 'one'};
+  const dataParts = {answers: 'value', audio: '[]'};
+  let handler;
+  const install = new Function('window', 'sessionId', 'Unit', 'unitStateDataType', prepared.html.slice(start, end + 6));
+  install({parent, addEventListener(type, cb) { assert.equal(type, 'message'); handler = cb; }},
+    'unit', {getData: () => dataParts}, 'verona');
+  handler({source: {}, data, ports});
+  handler({source: parent, data: {...data, sessionId: 'retired'}, ports});
+  handler({source: parent, data: {...data, type: 'tcSystemCheckGetState'}, ports});
+  handler({source: parent, data, ports: []});
+  assert.deepEqual(replies, []);
+  handler({source: parent, data, ports});
+  assert.deepEqual(replies, [{sessionId: 'unit', requestId: 'one', dataParts, unitStateDataType: 'verona'}, 'closed']);
+});
+
 test('destroying the actual owned injector retires only its Router adapter and preserves global navigation',async()=>{
  const core=await import(pathToFileURL(require.resolve('@angular/core')).href),{nativeOwnedRouter}=load('native-owned-router.ts');
  const {DefaultUrlSerializer}=await import(pathToFileURL(require.resolve('@angular/router')).href);const serializer=new DefaultUrlSerializer();
