@@ -12,6 +12,16 @@ The browser enters a scored branch, unlocks it, observes expiry, checks that
 the block is locked and verifies that no response request or saved response
 part was produced. A saving run checks the same instrumentation.
 
+P043 includes the native player and the live group monitor at desktop and
+mobile participant widths. In the 19.0 profile the zero-clock disconnect
+entry cannot supersede a newer connection state. The 19.2 profile uses
+server time for the state change, so the monitor displays the disconnect.
+Both profiles retain zero in the log. The check closes a copied tab, closes
+the editor, reopens the test with the WebSocket server unavailable, then
+observes recovery and verifies the saved response. The separate `/api/v1`
+check covers both entry methods, concurrent SSE clients, export, and the
+real 60-second lease. Run both with `npm run smoke:ui:participant-presence:built`.
+
 ## Local verification
 
 Use a clean checkout with Node 22, npm, the project's Chromium installation,

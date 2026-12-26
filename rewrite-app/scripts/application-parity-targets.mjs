@@ -208,6 +208,11 @@ export const applicationTargets = [
 
   // 4. Group Monitoring And Control
   ["P043", "Real-time session visibility by group",
+    ...['19.0', '19.2'].flatMap(version => [1280, 390].map(width => ui('participant-presence',
+      'presence_browser=' + version + '-' + width + '-disconnect-log-monitor-polling-reconnect-and-intact-answer:passed'))),
+    ui('participant-presence', 'presence_api=sign-in-concurrent-streams-loss-polling-logs-and-recovery:passed'),
+    ui('participant-presence', 'presence_api=starter-concurrent-streams-loss-polling-logs-and-recovery:passed'),
+    ui('participant-presence', 'presence_api=silent-stream-real-lease-expiry-preserves-answer:passed'),
     native("native_monitor_ui=actual-owner-native-state-write-reaches-polled-monitor:passed"),
     native("native_websocket_ui=real-socket-outage-falls-back-to-authenticated-http-with-the-same-live-player:passed"),
     native("native_websocket_ui=authenticated-polls-negotiate-fresh-websocket-leases-after-the-outage:passed")],
