@@ -637,6 +637,19 @@ returning to 1,000 the indicators are derived from the new list. The
 server resolves dependencies for runtime use and deletion independently
 of this display limit.
 
+The same catalog smoke test can run with Playwright's WebKit or Firefox.
+After the build and browser installation (`npx playwright install webkit firefox`),
+run `CATALOG_BROWSER=webkit node scripts/smoke-native-catalog-statistics.mjs`
+and repeat with `CATALOG_BROWSER=firefox`. Use `CI=true` to run headlessly.
+The default browser in the plan is Chromium. The output includes the time
+to reload the 1,000-row list and select a Unit. Compare measurements under
+the same conditions. The time includes the API request and rendering.
+
+P002 and P017 verify the light background of both native sign-in forms on
+a dark system. Their shared login wrapper limits the work needed for the
+body style when unrelated views insert many elements. In particular, keep
+the 1,000-row catalog responsive in WebKit when changing the login theme.
+
 For P062 and P063 the deletion preview and the write both resolve the
 current file graph, even if the source has never been imported. A loose
 file without any import jobs skips reading unrelated releases. An import

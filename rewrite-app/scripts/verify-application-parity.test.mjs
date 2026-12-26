@@ -93,9 +93,10 @@ test('the browser, system check and Docker markers require their own successful 
   assert.throws(() => checkOutput(image, { status: 0, log: actual }, { ...fixture, commit: 'old' }));
 });
 
-test('study navigation and the operability of the study starter require separate browser observations', () => {
+test('login appearance, starter controls and study navigation require separate browser observations', () => {
   const suite = plan.suites.find(entry => entry.command === 'smoke:ui:role-starters:built');
   const markers = ['19.0', '19.2'].flatMap(version => [
+    'participant-and-monitor-login-on-dark-system',
     'study-only-roster-preserves-profile-and-starts-without-participants',
     'monitor-group-readable-and-operable',
     'study-heading-and-home-link',
@@ -103,7 +104,7 @@ test('study navigation and the operability of the study starter require separate
     'sys-check-login-readable-and-operable'
   ].map(name => 'role_starter=' + version + '-' + name + ':passed'));
   const run = lines => checkOutput(suite, { status: 0, log: lines.join('\n') }, fixture);
-  assert.equal(run(markers).length, 10);
+  assert.equal(run(markers).length, 12);
   for (const marker of markers) {
     assert.throws(() => run(markers.filter(line => line !== marker)), /missing/);
   }

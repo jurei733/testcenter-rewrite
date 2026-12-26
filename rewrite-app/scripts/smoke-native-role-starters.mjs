@@ -54,6 +54,28 @@ async function seed({services, password}) {
   }
 }
 
+async function checkLoginSurfaces({browser, base}, version) {
+  const page = await browser.newPage({colorScheme:'dark'});
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.name));
+  try {
+    for (const path of ['native-start/login', 'group-monitor']) {
+      await page.goto(base + '/app/' + path + '?ui=original');
+      await page.getByRole('textbox', {name:'Anmeldename', exact:true}).waitFor();
+      const style = await page.evaluate(() => ({
+        scheme: getComputedStyle(document.body).colorScheme,
+        background: getComputedStyle(document.body).backgroundColor,
+        overflow: [document.documentElement, document.body].map(element => getComputedStyle(element).overflow)
+      }));
+      assert.deepEqual(style, {scheme:'light', background:'rgb(255, 255, 255)', overflow:['hidden', 'hidden']}, path);
+    }
+    assert.deepEqual(errors, []);
+    console.log('role_starter=' + version + '-participant-and-monitor-login-on-dark-system:passed');
+  } finally {
+    await page.close();
+  }
+}
+
 async function signIn(page, base, login, password) {
   await page.goto(base + '/app/');
   await page.getByRole('textbox',{name:'Anmeldename', exact:true}).fill(login);
@@ -206,6 +228,7 @@ async function run({browser, base, password, output}, version) {
 for (const originalUiVersion of ['19.0','19.2']) {
   await withOwnedNativeParticipantBrowser({scenario:'role-starters-' + originalUiVersion, seed, originalUiVersion,
     run:async fixture => {
+      await checkLoginSurfaces(fixture, originalUiVersion);
       await studyOnlyStarter(fixture, originalUiVersion);
       await run(fixture, originalUiVersion);
     }});

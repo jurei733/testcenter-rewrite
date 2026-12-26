@@ -170,7 +170,9 @@ app-root {
   height: 100%;
   overflow: hidden;
 }
-body:has(:where(app-native-monitor-entry .login-page, app-native-participant-entry .login-page)) {
+/* Both login forms own this wrapper. A body-wide :has(:where(…)) with
+   descendant selectors stalls WebKit when unrelated file rows are added. */
+body:where(:has(.native-login-host)) {
   /* Pinned Original src/theme/index.scss applies the light scheme to body. */
   color-scheme: light;
   background: white;

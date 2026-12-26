@@ -11,6 +11,7 @@ const username = 'catalog-writer';
 const path = '/api/v1/tenants/' + scope.tenantKey + '/workspaces/' + scope.workspaceKey + '/files';
 
 const workspace = {scope, label, username};
+const browserName = process.env.CATALOG_BROWSER || 'chromium';
 const seed = fixture => seedWorkspaceWriter(fixture, workspace);
 
 function resource(id, type, specVersion, model) {
@@ -57,8 +58,10 @@ async function checkUsageAtLimit({page, base, numeric, sessionToken, initialCoun
     await cell.click();
     await screen.locator('mat-row.isDependency [data-cy="size-book.xml"]').waitFor();
   };
+  const start = performance.now();
   await page.reload();
   await checkBoundary();
+  console.log('native_catalog_load=' + browserName + ':1000:reload-and-select-ms=' + Math.round(performance.now() - start));
   const upload = nativeBrowserReply(page, 'POST', endpoint + '/file');
   await page.locator('[data-cy="upload-file-select"]').setInputFiles({
     name: 'last.txt', mimeType: 'text/plain', buffer: Buffer.from('file 1001')
@@ -90,7 +93,7 @@ for (const version of ['19.0', '19.2']) {
     resource('stats-p', 'player', '6.0')
   ];
   await withOwnedNativeParticipantBrowser({
-    scenario: 'catalog-statistics-' + version, originalUiVersion: version, seed,
+    scenario: 'catalog-statistics-' + version, originalUiVersion: version, seed, browserName,
     async run({browser, base, password, output}) {
       const page = await browser.newPage({viewport: {width: 1440, height: 912}, locale: 'de-DE'});
       page.setDefaultTimeout(15_000);
