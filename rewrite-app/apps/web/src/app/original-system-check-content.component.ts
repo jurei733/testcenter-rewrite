@@ -92,7 +92,8 @@ import { OriginalSystemCheckReportComponent } from "./original-system-check-repo
     .sys-check-body { padding: 5px; }
     .welcome-cards { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
     mat-card { flex-basis: 400px; min-width: 0; max-width: 100%; }
-    .mat-mdc-card-title { margin-bottom: 10px; }
+    .mat-mdc-card-title { margin-bottom: 10px; overflow-wrap: anywhere; }
+    #systemCheckIntroText { overflow-wrap: anywhere; }
     table, tbody, tr, td { box-sizing: content-box; }
     button.mat-mdc-fab { font: revert; }
     .header:not([data-native-step]) button.mat-mdc-fab > mat-icon { height: auto; }

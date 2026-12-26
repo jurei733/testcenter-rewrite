@@ -6,6 +6,8 @@ const sqlite = name => ['test:integration:sqlite:built', name];
 const ui = (suite, marker) => ['smoke:ui:' + suite + ':built', marker];
 const native = marker => ui('native-monitor', marker);
 const player = marker => ui('native-player-releases', marker);
+const starter = role => ['19.0', '19.2'].map(version => ui('role-starters',
+  'role_starter=' + version + '-' + role + '-readable-and-operable:passed'));
 const systemCheck = name => ['smoke:ui:native-monitor:built', name, 'systemCheck'];
 
 export const applicationTargets = [
@@ -77,13 +79,16 @@ export const applicationTargets = [
     unit("run-simulation: run-bound re-entry resets through the authorized resume use case"),
     ui("adaptive-runtime", "adaptive_native=run-simulation:expiry:locked:passed")],
   ["P017", "MONITOR-GROUP",
+    ...starter('monitor-group'),
     native("native_monitor_ui=real-native-protected-login-and-profile-choice:passed"),
     ui("original-session", "original_session_browser=passwordless-real-name-step-without-work-native-passwordless-monitor:passed")],
   ["P018", "MONITOR-STUDY",
+    ...starter('monitor-study'),
     unit("study login materializes only its workspace and returns group claims without inventing own Test claims"),
     unit("sqlite: study claims and session rows follow current Testtakers membership"),
     sqlite("study monitor counts saved roster participants before sign-in")],
   ["P019", "SYS-CHECK-LOGIN",
+    ...starter('sys-check-login'),
     systemCheck("native-system-check-single-claim-login-autostart"),
     systemCheck("native-system-check-single-claim-fresh-restoration-shortcut-without-return-loop"),
     unit("a Syscheck person cannot create or own a Test or use canonical participant/admin access")],
@@ -412,6 +417,7 @@ export const applicationTargets = [
     systemCheck("native-anonymous-system-check-reloaded-private-mode-saves-without-key-dialog"),
     systemCheck("native-anonymous-system-check-anonymous-private-mode-keeps-source-error-and-no-report")],
   ["P089", "Multiple system-check definitions with starter selection",
+    ...starter('sys-check-login'),
     systemCheck("native-system-check-source-starter-selection"),
     systemCheck("native-anonymous-system-check-public-multiple-checks")],
   ["P090", "Single system-check direct start",

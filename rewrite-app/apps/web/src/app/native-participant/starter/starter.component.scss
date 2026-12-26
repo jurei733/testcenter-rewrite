@@ -10,6 +10,8 @@
 .intro .flex-column {
   display: flex;
   flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .intro {
@@ -39,10 +41,16 @@
   gap: 24px;
 }
 
-:host(.participant-chooser) {
-  .intro, .cards {
-    max-width: calc(100% - 32px);
-  }
+.intro, .cards {
+  max-width: calc(100% - 32px);
+}
+
+.cards > button.starter {
+  height: auto;
+  min-height: 40px;
+  padding-block: 8px;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 :host ::ng-deep .mat-expansion-panel-body {
