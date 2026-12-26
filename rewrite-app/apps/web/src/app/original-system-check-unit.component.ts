@@ -26,7 +26,7 @@ import { OriginalSystemCheckPlayerControlsComponent } from "./original-system-ch
         }
       </div>
       @if (unit.playerHtml && unit.unitDefinition) {
-        <div class="unit-frame" [class.is-error]="!!unitError" [style.top.px]="frameOffset()" id="originalSystemCheckUnit">
+        <div class="unit-frame" [class.is-error]="!!unitError" [style.--frame-top.px]="frameOffset()" id="originalSystemCheckUnit">
           <app-verona-player-host #player
             [originalSystemCheckUi]="true" [systemCheckResponseSnapshot]="!!view.native"
             [systemCheckMediaPlayerUrl]="view.native?.mediaDocument ? view.systemCheck?.mediaPlayerUrl ?? '' : ''"
@@ -39,7 +39,7 @@ import { OriginalSystemCheckPlayerControlsComponent } from "./original-system-ch
         </div>
         <app-original-system-check-player-controls [view]="player" />
       } @else {
-        <div class="unit-frame" [style.top.px]="frameOffset()" id="originalSystemCheckUnit">
+        <div class="unit-frame" [style.--frame-top.px]="frameOffset()" id="originalSystemCheckUnit">
           <p role="alert">Test-Aufgabe konnte nicht angezeigt werden: Unit oder Player ist nicht verfügbar.</p>
         </div>
       }
@@ -50,9 +50,22 @@ import { OriginalSystemCheckPlayerControlsComponent } from "./original-system-ch
     .unit-title h2 { font-weight:normal; text-align:center; background:white; margin:0; padding:5px; }
     .unit-title p { text-align:center; margin:0; padding:5px; }
     .mat-divider { display:block; margin:0; border-top-style:solid; border-top-color:var(--mat-divider-color, var(--mat-sys-outline-variant)); border-top-width:var(--mat-divider-width, 1px); }
-    .unit-frame { position:fixed; left:0; right:0; top:191px; bottom:0; padding:0; background:white; }
+    .unit-frame { position:fixed; left:0; right:0; top:var(--frame-top,191px); bottom:0; padding:0; background:white; }
     .unit-frame.is-error { position:static; }
     app-verona-player-host { display:block; height:100%; }
+    @media (max-width: 720px) {
+      /* Keep the title, Player and page selector in document order. On a
+         very short screen the main outlet can then scroll all three. */
+      :host { display:flex; flex-direction:column; flex:1 0 auto; }
+      .unit-title h2 { font-size:1rem; line-height:1.35; }
+      .unit-frame:not(.is-error) {
+        position:relative;
+        inset:auto;
+        flex:1 0 128px;
+        margin:0 4px 4px 0;
+      }
+      .unit-frame:not(.is-error) app-verona-player-host { position:absolute; inset:0; }
+    }
   `],
   styleUrl: "./original-login-theme.scss"
 })

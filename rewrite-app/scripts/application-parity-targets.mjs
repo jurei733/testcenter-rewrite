@@ -823,6 +823,7 @@ export const applicationTargets = [
     unit('a late inline snapshot, a cancelled request and a detached frame cannot settle the next check'),
     unit('only an inline system check with the published Simple 6.0.5 answers its parent on the supplied port'),
     systemCheck("native-anonymous-system-check-aspect-2123-player-and-host-navigation-keep-both-answers"),
+    systemCheck("native-anonymous-system-check-aspect-pages-stay-visible-below-the-player-on-narrow-and-landscape-screens"),
     systemCheck("native-anonymous-system-check-aspect-2123-immediate-next-persists-the-final-text-and-radio-selection"),
     systemCheck("native-system-check-opaque-player-handshake-response"),
     systemCheck("native-system-check-player-error-card-and-recovery"),

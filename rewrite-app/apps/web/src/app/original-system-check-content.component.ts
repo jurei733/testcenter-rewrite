@@ -83,6 +83,16 @@ import { OriginalSystemCheckReportComponent } from "./original-system-check-repo
     :host { display: block; min-width: 0; overflow: auto; color: var(--mat-sys-on-surface); }
     .header { display: flex; justify-content: center; align-items: center; gap: 15px; padding-top: 10px; }
     .header h2 { min-width: 0; overflow-wrap: anywhere; font-size: 1.5em; font-weight: bold; line-height: normal; margin: .83em 0; }
+    @media (max-width: 720px) {
+      :host:has(> app-original-system-check-unit) {
+        display: flex;
+        flex-direction: column;
+        flex: 1 0 auto;
+        overflow: visible;
+      }
+      .header[data-native-step="unit"] { padding: 6px 8px; gap: 8px; }
+      .header[data-native-step="unit"] h2 { margin: 0; font-size: 1.125rem; }
+    }
     @media (max-width: 360px) {
       .header { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; }
       .header h2 { grid-column: 1 / -1; grid-row: 1; margin: 0; }

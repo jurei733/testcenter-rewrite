@@ -117,6 +117,17 @@ const readSystemCheckUnitResponse = (
   selector: "app-system-check-view",
   standalone: true,
   imports: [OriginalSystemCheckContentComponent],
+  host: {"[class.inline-unit]": "step === 'unit'"},
+  styles: [`
+    @media (max-width: 720px) {
+      :host(.inline-unit), :host(.inline-unit) .system-check-shell {
+        display: flex;
+        flex-direction: column;
+        flex: 1 0 auto;
+        min-width: 0;
+      }
+    }
+  `],
   template: `
     <div class="stack system-check-shell original-system-check-shell">
       @if (mediaResponseDiscarded) {

@@ -150,6 +150,30 @@ async function checkImmediateAspectAnswer(page, base, upload, records, passed) {
   const input = frame.getByRole('textbox').first();
   await input.waitFor();
   await selected(0);
+  const viewport = page.viewportSize();
+  for (const [width, height] of [[320, 700], [390, 844], [667, 375]]) {
+    await page.setViewportSize({width, height});
+    await waitForFiniteDocumentAnimations(page);
+    const visible = await page.evaluate(async () => {
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const nav = document.querySelector('#originalSystemCheckPageNavigation');
+      const frame = document.querySelector('#originalSystemCheckUnit iframe').getBoundingClientRect();
+      const bar = nav.getBoundingClientRect();
+      return {
+        player: frame.height >= 100 && frame.bottom <= bar.top + 1,
+        navigation: bar.left >= 0 && bar.right <= innerWidth && bar.bottom <= innerHeight + 1,
+        buttons: [...nav.querySelectorAll('[data-cy]')].map(button => {
+          const b = button.getBoundingClientRect();
+          return b.left >= 0 && b.right <= innerWidth && b.top >= 0 && b.bottom <= innerHeight &&
+            (button.disabled || button.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)));
+        })
+      };
+    });
+    assert.deepEqual(visible, {player: true, navigation: true, buttons: [true, true, true, true, true]},
+      'All ASPECT page controls must be reachable before scrolling at ' + width + ' × ' + height);
+  }
+  passed('aspect-pages-stay-visible-below-the-player-on-narrow-and-landscape-screens');
+  await page.setViewportSize(viewport);
   await input.fill('Vorher');
   await input.press('Tab');
   await frame.getByRole('button', {name: 'Gehe zu Seite 2'}).click();

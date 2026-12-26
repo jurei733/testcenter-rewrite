@@ -16,7 +16,7 @@ import { NativeMonitorIconComponent } from "./native-monitor/native-monitor-icon
     MatCard, MatCardContent, MatCardHeader, MatCardTitle, NativeMonitorIconComponent],
   template: `
     <nav class="pageNav" id="originalSystemCheckPageNavigation" aria-label="Seitennavigation" *ngIf="!view.errorMessage">
-      <span style="color:white; padding-right:8px;">{{ view.pageNavigationPrompt }}&ngsp;</span>
+      <span>{{ view.pageNavigationPrompt }}&ngsp;</span>
       <button mat-stroked-button data-cy="page-navigation-backward" aria-label="Vorherige Seite"
         [disabled]="!view.hasPreviousPage" (click)="view.goToRelativePage(-1)">
         <i class="material-icons" aria-hidden="true">&lt;</i>
@@ -47,7 +47,7 @@ import { NativeMonitorIconComponent } from "./native-monitor/native-monitor-icon
   styles: [`
     :host { display:block; }
     .pageNav { position:absolute; right:0; bottom:0; height:45px; padding:0 30px; font-size:1.2em; background:transparent; max-width:100%; }
-    .pageNav > span { overflow-wrap:anywhere; }
+    .pageNav > span { color:white; padding-right:8px; overflow-wrap:anywhere; }
     button { height:34px !important; margin-bottom:2px; }
     .pageNav > button:disabled { opacity:1; }
     mat-button-toggle-group {
@@ -61,6 +61,33 @@ import { NativeMonitorIconComponent } from "./native-monitor/native-monitor-icon
     /* Material's inner toggle button has no own radius or hover transform;
        do not let the Rewrite's generic capsule button clip its label. */
     :host ::ng-deep .mat-button-toggle-button { border-radius:0; transform:none; }
+    @media (max-width: 720px) {
+      .pageNav {
+        position:static;
+        display:flex;
+        align-items:center;
+        justify-content:center;
+        gap:4px 8px;
+        height:auto;
+        padding:6px 8px calc(6px + env(safe-area-inset-bottom, 0px));
+        background:var(--mat-sys-surface);
+      }
+      .pageNav > span {
+        color:var(--mat-sys-on-surface);
+        padding-right:0;
+        text-align:center;
+        max-width:35%;
+        font-size:0.9375rem;
+        line-height:1.25;
+      }
+      .pageNav > button { flex:0 0 44px; min-width:44px; height:44px !important; margin:0; }
+      mat-button-toggle-group { min-width:0; height:44px; max-width:calc(100% - 106px); }
+      mat-button-toggle { flex-shrink:0; min-width:44px; }
+    }
+    @media (max-width: 480px) {
+      .pageNav { flex-wrap:wrap; }
+      .pageNav > span { flex-basis:100%; max-width:100%; }
+    }
     mat-card { width:700px; max-width:100%; margin:auto; }
     .unit-error { padding-bottom:2px; }
     .unit-error-message { display:inline-flex; align-items:center; vertical-align:middle; }
