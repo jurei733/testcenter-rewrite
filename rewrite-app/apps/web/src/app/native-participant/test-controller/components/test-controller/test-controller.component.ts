@@ -378,7 +378,6 @@ export class TestControllerComponent implements OnInit, OnDestroy {
           });
         }
         this.tcs.timers[timer.id] = 0;
-        // attention: TODO store timer as well in localStorage to prevent F5-cheating
         this.tcs.addToTestStateBuffer('TESTLETS_TIMELEFT', JSON.stringify(this.tcs.timers));
         this.timerValue = null;
         if (this.tcs.testMode.forceTimeRestrictions) {
@@ -386,10 +385,12 @@ export class TestControllerComponent implements OnInit, OnDestroy {
           if (timedTestlet) {
             this.tcs.updateSingleLock(timedTestlet, 'time', true);
           }
-          return this.tcs.setUnitNavigationRequest(
-            UnitNavigationTarget.NEXT ?? UnitNavigationTarget.END,
-            true
-          );
+          // Resolve the destination after the whole timed subtree is locked.
+          // The previous unit can be the only accessible one left.
+          const {targets} = this.tcs.getNavigationState(this.tcs.currentUnitSequenceId);
+          if (targets.next !== null) return this.tcs.setUnitNavigationRequest(UnitNavigationTarget.NEXT, true);
+          if (targets.previous !== null) return this.tcs.setUnitNavigationRequest(UnitNavigationTarget.PREVIOUS, true);
+          return this.tcs.setUnitNavigationRequest(UnitNavigationTarget.END, true);
         }
         return true;
       case MaxTimerEvent.CANCELLED:
@@ -400,7 +401,6 @@ export class TestControllerComponent implements OnInit, OnDestroy {
           });
         }
         this.tcs.timers[timer.id] = 0;
-        // attention: TODO store timer as well in localStorage to prevent F5-cheating
         this.tcs.addToTestStateBuffer('TESTLETS_TIMELEFT', JSON.stringify(this.tcs.timers));
         this.timerValue = null;
         if (this.tcs.testMode.forceTimeRestrictions) {
@@ -417,7 +417,6 @@ export class TestControllerComponent implements OnInit, OnDestroy {
         this.timerValue = timer;
         this.tcs.timers[timer.id] = timer.timeLeftSeconds / 60;
         if ((timer.timeLeftSeconds % 15) === 0) {
-          // attention: TODO store timer as well in localStorage to prevent F5-cheating
           this.tcs.addToTestStateBuffer('TESTLETS_TIMELEFT', JSON.stringify(this.tcs.timers), true);
         }
         const displayedMinutes = timer.displayedSeconds / 60;

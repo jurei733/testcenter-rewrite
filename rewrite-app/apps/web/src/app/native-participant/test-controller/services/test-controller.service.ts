@@ -637,7 +637,7 @@ export class TestControllerService {
     const publishTimer=(type:MaxTimerEvent,elapsedTicks=0)=>{
       const remaining=Math.max(0,Math.ceil((deadline-performance.now())/1000));
       const displayBalance=resumedDisplayBudget===undefined?undefined:Math.min(remaining,resumedDisplayBudget-elapsedTicks);
-      const data=new TimerData(remaining/60,testlet.id,type,displayBalance);
+      const data=new TimerData(remaining,testlet.id,type,displayBalance);
       this.visibleTimer={startedAt:clock.startedAt,expiresAt:clock.expiresAt,exitPhase:clock.exitPhase,data};
       this.timers$.next(data);
     };

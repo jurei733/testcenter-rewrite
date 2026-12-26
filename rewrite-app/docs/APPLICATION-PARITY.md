@@ -12,6 +12,16 @@ The browser enters a scored branch, unlocks it, observes expiry, checks that
 the block is locked and verifies that no response request or saved response
 part was produced. A saving run checks the same instrumentation.
 
+P027 exercises an 18-second block with two nested testlets in both IQB
+profiles. The test enters an answer, reloads the page and checks the same
+deadline and answer. Expiry must lock both nested testlets. Navigation
+prefers an accessible next unit, falls back to the previous one, and ends
+the test if neither exists. The last case runs with and without a final
+booklet lock. These choices follow IQB change `66ed7fe50`, which is newer
+than the 19.2.0 tag. The regression checks the running clock, every expiry
+reply and the persisted result. Run it on a built checkout with
+`npm run smoke:ui:native-nested-expiry:built`.
+
 P043 includes the native player and the live group monitor at desktop and
 mobile participant widths. In the 19.0 profile the zero-clock disconnect
 entry cannot supersede a newer connection state. The 19.2 profile uses

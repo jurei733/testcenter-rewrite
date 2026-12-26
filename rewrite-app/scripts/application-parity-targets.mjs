@@ -146,6 +146,8 @@ export const applicationTargets = [
     unit("only the exact Simple 1.0.1 release restores native stored answers and the authored page"),
     unit("only the exact native Simple releases fall back when a saved authored page is missing")],
   ["P027", "Timed blocks and warnings",
+    ...["19.0", "19.2"].flatMap(version => ["next", "previous", "end", "end-locked"].map(target =>
+      ui("native-nested-expiry", "native_nested_expiry=" + version + ":" + target + ":passed"))),
     ui("native-timed-lock-exit", "native_timed_lock_exit=owned-actor-persists-exact-answer-parts-and-clocks-in-the-running-block:passed"),
     ui("native-timed-lock-exit", "native_timed_lock_exit=stay-keeps-the-same-frame-answer-and-timer-without-a-transition-write:passed"),
     ui("native-timed-lock-exit", "native_timed_lock_exit=one-timer-cancel-and-termination-return-to-starter-without-a-second-dialog-or-lock:passed"),

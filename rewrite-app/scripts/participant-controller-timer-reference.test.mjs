@@ -209,7 +209,7 @@ async function nativeExpiryFixture(replies, {remainingMilliseconds=1000, savedDi
   concatMap, expand, filter, ignoreElements, take, takeUntil, tap,
   from, of, map, last, lastValueFrom, takeWhile, PRIMARY_OUTLET:'primary', BehaviorSubject,
   originalGotoKeepInheritedTimer, parseVeronaIncomingNotification, resolveVeronaNavigationRequest,
-  UnitNavigationTarget: {PAUSE:pauseTarget, NEXT:'next'},
+  UnitNavigationTarget: {PAUSE:pauseTarget, NEXT:'next', PREVIOUS:'previous', END:'end'},
   prepareNativePlayerDocument: async html => ({html: await prepareNativePlayerHtml(html), restoresAuthoredPageIds: false}),
   TestletLockTypes: ['show', 'time', 'code', 'afterLeave'], isTestlet: value => 'children' in value,
   sessionStorage: {getItem: key => savedTimers.get(key), setItem: (key, value) => savedTimers.set(key,value), removeItem: key => savedTimers.delete(key)},
@@ -267,6 +267,7 @@ for (const type of ['CANCELLED','ENDED']) {
    booklet: {units: rootTestlet, config: {silent_mode:'TRUE'}},
    testlets: {root:rootTestlet, timed, branch, nested, outside},
    timers: {timed: 0.5}, units: {1:intro, 2:unit, 3:nextUnit},
+   currentUnitSequenceId: unit.sequenceId, checkCompleteness: () => [],
    unitAliasMap: {[unit.alias]:unit.sequenceId},
    state$: new BehaviorSubject('RUNNING'), updateNavigationState() {},
    addToTestStateBuffer: (key, value) => writes.push([key, JSON.parse(value)]),
@@ -307,6 +308,38 @@ for (const type of ['CANCELLED','ENDED']) {
   } finally {
    controller.finishTimer();
   }
+ });
+}
+
+for (const [before, after, target] of [
+ [true, true, 'next'], [true, false, 'previous'], [false, false, 'end']
+]) {
+ test(`native timer expiry routes to ${target} after applying all inherited time locks`, async () => {
+  const {controller, NativeTimerRoot, TimerData, unit} = await nativeExpiryFixture([]);
+  controller.finishTimer();
+  const timed = {id: 'timed'};
+  const branch = {locked: null};
+  unit.parent = branch;
+  const navigation = [];
+  Object.assign(controller, {
+   timers: {timed: 0.2}, testlets: {timed}, currentUnitSequenceId: 2,
+   units: {
+    1: {sequenceId: 1, parent: {locked: null}, lockedAfterLeaving: !before}, 2: unit,
+    3: {sequenceId: 3, parent: branch}, 4: {sequenceId: 4, parent: {locked: null}, lockedAfterLeaving: !after}
+   },
+   checkCompleteness: () => [], shouldShowConfirmationUI: () => false,
+   addToTestStateBuffer: () => {},
+   updateSingleLock(owner, reason, value) {
+    assert.equal(owner, timed);
+    assert.deepEqual([reason, value], ['time', true]);
+    branch.locked = {through: owner, reason};
+   },
+   setUnitNavigationRequest(...args) { navigation.push(args); return Promise.resolve(true); }
+  });
+  const root = Object.assign(new NativeTimerRoot(), {tcs: controller});
+  assert.equal(await root.handleTimer(new TimerData(0, 'timed', 'ENDED')), true);
+  assert.deepEqual(navigation, [[target, true]]);
+  assert.equal(controller.timers.timed, 0);
  });
 }
 
