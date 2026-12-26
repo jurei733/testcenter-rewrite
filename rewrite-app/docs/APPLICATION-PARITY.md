@@ -660,7 +660,10 @@ P039 uses `npm run smoke:ui:native-fullscreen:built` in both 19.0 and
 app. The initial dialog and toolbar must both enter and exit native
 fullscreen in Chromium. Separate simulated cases exercise success,
 missing browser support, a rejected request and a rejected exit.
-For each entry path the player must save the answer and remain usable.
+For each entry path the menu must close and a real click must reach
+the Player. The input field, the Player's state message and the data
+part in the PUT request must all contain the exact same answer. The first
+matching response must be HTTP 201.
 After a reload, declining the prompt must preserve the last answer.
 One more check changes the configured prompt while the dialog is open.
 The standalone script still accepts an optional JSON output path for

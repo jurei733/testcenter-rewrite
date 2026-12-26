@@ -53,8 +53,14 @@ async function seed(file) {
 
 function instrumentFullscreen(mode) {
   if (window !== window.top) return;
-  const probe = window.f22Probe = { calls: [], events: [], unhandled: [], rejectExit: false };
+  const probe = window.f22Probe = { calls: [], events: [], answers: [], unhandled: [], rejectExit: false };
   document.addEventListener('fullscreenchange', () => probe.events.push(Boolean(document.fullscreenElement)));
+  window.addEventListener('message', event => {
+    if (event.source !== document.querySelector('iframe.unitHost')?.contentWindow ||
+        event.data?.type !== 'vopStateChangedNotification') return;
+    const answer = event.data.unitState?.dataParts?.answer;
+    if (typeof answer === 'string') probe.answers.push(answer);
+  });
   window.addEventListener('unhandledrejection', event => probe.unhandled.push(String(event.reason)));
   if (mode === 'missing') {
     Object.defineProperties(Element.prototype, {
@@ -218,8 +224,19 @@ async function checkScenario(browser, origin, mode, peerToken) {
         if ((parity || process.env.F22_REQUIRE_NATIVE_SUCCESS === '1') && mode === 'native') assert.equal(outcome, 'entered');
       }
       const answer = `F22 ${mode} ${action}`;
-      const save = page.waitForResponse(response => wire(response, 'PUT', `/test/${testId}/unit/${unit}/response`) && response.status() === 201 && response.request().postData()?.includes(answer));
+      const save = page.waitForResponse(response =>
+        wire(response, 'PUT', `/test/${testId}/unit/${unit}/response`) &&
+        response.request().postDataJSON().dataParts?.answer === answer);
       void save.catch(() => {});
+      const enterAnswer = async () => {
+        // A change to fullscreenElement can precede the menu closing.
+        // A real click must reach the Player in the resulting window.
+        await cy(page, 'fullscreen').waitFor({ state: 'hidden' });
+        await input.click();
+        await input.fill(answer);
+        assert.equal(await input.inputValue(), answer, `${mode}/${action}: text in the Player`);
+        await page.waitForFunction(text => window.f22Probe.answers.at(-1) === text, answer);
+      };
       if (outcome === 'entered') {
         await page.waitForFunction(() => Boolean(document.fullscreenElement));
         assert.equal(await toast.getByRole('button', { name: 'Schließen' }).count(), 0);
@@ -232,16 +249,16 @@ async function checkScenario(browser, origin, mode, peerToken) {
         }
         await toggle();
         await page.waitForFunction(() => !document.fullscreenElement);
-        await input.fill(answer);
+        await enterAnswer();
       } else {
         const text = outcome === 'missing' ? 'Vollbild ist in diesem Browser nicht verfügbar.' : 'Vollbild konnte nicht gestartet werden.';
-        assert.equal(await checkNotice(text + ' Du kannst im aktuellen Fenster weiterarbeiten.', () => input.fill(answer)), true);
+        assert.equal(await checkNotice(text + ' Du kannst im aktuellen Fenster weiterarbeiten.', enterAnswer), true);
         assert.equal((await state(page)).active, false);
       }
-      await save;
+      assert.equal((await save).status(), 201, `${mode}/${action}: response accepted`);
       assert.equal(await input.inputValue(), answer);
       assert.ok(new URL(page.url()).pathname.endsWith(path));
-      results[action] = { outcome, ariaLiveNotice: outcome !== 'entered', persistedAnswer: true };
+      results[action] = { outcome, ariaLiveNotice: outcome !== 'entered', playerReported: true, persistedAnswer: true };
     }
     const end = await state(page);
     assert.equal(end.calls.length, mode === 'missing' ? 0 : 2);
