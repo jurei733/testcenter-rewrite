@@ -116,6 +116,21 @@ export function compareBrowserStudies(iqb, rewrite) {
   return compareReports(iqb, rewrite);
 }
 
+// A rejected download may contain authored text, device information or
+// credentials. Report only fixed categories and counts after a failed run.
+export class LogCountMismatch extends Error {
+  constructor(event, before, after) {
+    const categories = ['"CONNECTION" : LOST', '"CONNECTION" : POLLING', 'CONNECTION : "WEBSOCKET"',
+      'FOCUS : "HAS"', 'FOCUS : "LOST"', 'PLAYER = LOADING', 'PLAYER = RUNNING',
+      'CONTROLLER : "LOADING"', 'CONTROLLER : "PAUSED"', 'CONTROLLER : "RUNNING"',
+      'PAGE_COUNT = 6', 'CURRENT_PAGE_ID', 'CURRENT_PAGE_NR = 1', 'CURRENT_UNIT_ID : "UNIT.SAMPLE"',
+      'PRESENTATION_PROGRESS = some', 'RESPONSE_PROGRESS = some'];
+    const category = categories.find(item => event === item) ?? (event.startsWith('LOADCOMPLETE ') ?
+      'LOADCOMPLETE' : 'other event');
+    super('Unexpected log count for ' + category + ' (IQB ' + before + ', Rewrite ' + after + ')');
+  }
+}
+
 export function compareReports(iqb, rewrite, mixed = false) {
   assert.deepEqual(iqb.checks, rewrite.checks);
   assert.deepEqual(iqb.responses, rewrite.responses);
@@ -136,8 +151,7 @@ export function compareReports(iqb, rewrite, mixed = false) {
       event === 'PLAYER = LOADING' && Math.min(before, after) >= 3;
     const repeatedPage = mixed && unit === 'UNIT.SAMPLE' && original === unit &&
       ['PAGE_COUNT = 6', 'CURRENT_PAGE_NR = 1'].includes(event) && Math.min(before, after) >= 1;
-    assert.ok(connection || repeatedLoad || repeatedPage,
-      'Unexpected difference between log exports');
+    if (!connection && !repeatedLoad && !repeatedPage) throw new LogCountMismatch(event, before, after);
     logDifferences.push({unit, original, event, iqb: before, rewrite: after});
   }
   return {

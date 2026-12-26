@@ -93,6 +93,18 @@ checking both downloads does the administrator delete the generated group's
 results and verify the empty table twice, including after reload. The
 workspace and files remain in the disposable installations.
 
+All browser comparisons bind the new workspace's numeric ID to the
+assignment write, the starter card, the route and the initially empty
+catalogue. On Rewrite, the current operator's workspace choice also
+provides the tenant and workspace keys for the catalogue request.
+
+The participant requests a reload as soon as the answer has received
+HTTP 201 on the intended test and unit. A separate state update can
+still be in flight. If the browser asks for confirmation before unloading,
+the comparison confirms only this reload and records the prompt on
+each side under `unloadPrompt`. Other dialogs during the reload fail
+the comparison. The restored text and exported answer remain mandatory.
+
 The report compares the two content hashes, response formats, complete
 unit state, and both command receipts. It parses the actual quoted UTF-8
 CSV downloads, checks timestamps, and compares log entries with duplicate

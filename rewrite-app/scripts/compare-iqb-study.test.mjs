@@ -1,11 +1,37 @@
 import assert from 'node:assert/strict';
+import {EventEmitter} from 'node:events';
 import test from 'node:test';
 import {compareStudies, identities, localApi, monitorSnapshot, prepareStudy, sortedLogCsv, validateStudyProgress} from './compare-iqb-study.mjs';
-import {compareBrowserStudies, studyBrowser, studyCsv, verifyDownload} from './compare-iqb-browser-study.mjs';
+import {compareBrowserStudies, reloadSavedAnswer, studyBrowser, studyCsv, verifyDownload} from './compare-iqb-browser-study.mjs';
 import {compareProfileObservations} from './compare-iqb-browser-profiles.mjs';
 import {verifyCommandDownload} from './compare-iqb-browser-reports.mjs';
 import {compareMonitorCommands} from './compare-iqb-browser-commands.mjs';
 import {reusePrimaryGroup, verifyGroupDetails} from './compare-iqb-group-reuse.mjs';
+
+test('a participant reload confirms at most one unload prompt and never accepts another dialog', async () => {
+  const page = new EventEmitter();
+  const handled = [];
+  const reload = async (...types) => {
+    page.reload = async options => {
+      assert.equal(options.waitUntil, 'domcontentloaded');
+      for (const type of types) page.emit('dialog', {
+        type: () => type,
+        accept: async () => {handled.push('accept ' + type);},
+        dismiss: async () => {handled.push('dismiss ' + type);}
+      });
+    };
+    try { return await reloadSavedAnswer(page); }
+    finally { assert.equal(page.listenerCount('dialog'), 0); }
+  };
+  assert.equal(await reload(), false);
+  assert.equal(await reload('beforeunload'), true);
+  await assert.rejects(reload('confirm'));
+  await assert.rejects(reload('beforeunload', 'beforeunload'));
+  assert.deepEqual(handled, ['accept beforeunload', 'dismiss confirm', 'accept beforeunload', 'dismiss beforeunload']);
+  page.reload = async () => {throw Error('interrupted');};
+  await assert.rejects(reloadSavedAnswer(page), /interrupted/);
+  assert.equal(page.listenerCount('dialog'), 0);
+});
 
 test('only the successor primary group receives the retired ID and new label', () => {
   const primary = '<Group id="next-sample_group" label="Primary Sample Group">';
@@ -195,7 +221,12 @@ test('the two monitor actions must execute once in order and other log differenc
   const result = {checks: Array.from({length: 20}, (_, i) => String(i)), responses: {state: 'complete'}, logs: verify(events)};
   const compare = (extra, change = {}) => compareBrowserStudies(result, {...result, logs: verify([...events, ...extra]), ...change});
   assert.equal(compare(['PLAYER = LOADING', 'CONNECTION : "POLLING"']).logDifferences.length, 2);
-  assert.throws(() => compare(['CONTROLLER : "PAUSED"']));
+  assert.throws(() => compare(['CONTROLLER : "PAUSED"']), {
+    message: 'Unexpected log count for CONTROLLER : "PAUSED" (IQB 1, Rewrite 2)'
+  });
+  assert.throws(() => compare(['unknown entry with private data']), {
+    message: 'Unexpected log count for other event (IQB 0, Rewrite 1)'
+  });
   assert.throws(() => compare([], {checks: result.checks.slice(1)}));
   assert.throws(() => compare([], {responses: {state: 'missing'}}));
 });

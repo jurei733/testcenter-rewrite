@@ -5,7 +5,7 @@ import {readFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {chromium, firefox, webkit} from 'playwright';
-import {verifyDownload, compareBrowserStudies} from './compare-iqb-browser-reports.mjs';
+import {verifyDownload, compareBrowserStudies, LogCountMismatch} from './compare-iqb-browser-reports.mjs';
 export {verifyDownload, compareBrowserStudies, studyCsv} from './compare-iqb-browser-reports.mjs';
 import {prepareStudy} from './compare-iqb-study.mjs';
 import {compareProfileFlow, compareProfileObservations} from './compare-iqb-browser-profiles.mjs';
@@ -15,6 +15,26 @@ import {waitForOriginalSampleResource} from './original-sample-readiness.mjs';
 const by = (page, id) => page.locator('[data-cy="' + id + '"]');
 const responseFor = (page, method, url) => page.waitForResponse(response =>
   response.request().method() === method && response.url() === url);
+
+// Only for the disposable participant tab, immediately after a confirmed
+// response save. A separate state update can still be in flight. Playwright
+// dismisses an unhandled beforeunload dialog, cancelling the requested reload.
+export async function reloadSavedAnswer(page) {
+  const dialogs = [];
+  const handle = dialog => {
+    const accept = dialogs.length === 0 && dialog.type() === 'beforeunload';
+    const reply = accept ? dialog.accept() : dialog.dismiss();
+    dialogs.push(reply.then(() => accept, () => false));
+  };
+  page.on('dialog', handle);
+  try {
+    await page.reload({waitUntil: 'domcontentloaded'});
+    assert.ok((await Promise.all(dialogs)).every(Boolean), 'Unexpected or unhandled dialog during reload');
+    return dialogs.length === 1;
+  } finally {
+    page.off('dialog', handle);
+  }
+}
 
 async function browserStudy(browser, study, side, mode, resourceSchedule) {
   const {prefix, fixture} = study;
@@ -57,7 +77,15 @@ async function browserStudy(browser, study, side, mode, resourceSchedule) {
     assert.equal(await workspace.count(), 0);
     await by(admin, 'add-workspace').click();
     await admin.locator('[formcontrolname="name"]').fill(prefix);
-    await admin.locator('[type="submit"]:visible').click();
+    const [created] = await Promise.all([
+      responseFor(admin, 'PUT', base + '/workspace'),
+      admin.locator('[type="submit"]:visible').click()
+    ]);
+    assert.equal(created.status(), 201);
+    assert.equal(created.request().postDataJSON().name, prefix);
+    const id = (await created.text()).trim();
+    assert.match(id, /^[1-9]\d*$/);
+    const filesUrl = base + '/workspace/' + id;
     await workspace.click();
     passed();
 
@@ -69,27 +97,52 @@ async function browserStudy(browser, study, side, mode, resourceSchedule) {
       await write.click();
       // The reference disables Save before its write has reached the server.
       const [grant] = await Promise.all([
-        admin.waitForResponse(response => response.request().method() === 'PATCH' &&
-          /\/workspace\/[1-9]\d*\/users$/.test(response.url())),
+        responseFor(admin, 'PATCH', filesUrl + '/users'),
         by(admin, 'save').click()
       ]);
       assert.equal(grant.status(), 200);
     }
-    await by(admin, 'logo').click();
-    const card = by(admin, 'workspace-card-' + prefix);
-    await card.locator('button').click();
-    // Firefox can render the upload input before the Angular hash navigation
-    // has reached the browser. Require both the route and the enabled control.
-    await admin.waitForURL(url => url.origin === origin &&
-      /\/admin\/[1-9]\d*\/files$/.test(rewrite ? url.pathname : url.hash));
-    await admin.waitForFunction(() => document.querySelector('[data-cy="upload-file-select"]')?.disabled === false);
-    const path = rewrite ? new URL(admin.url()).pathname : new URL(admin.url()).hash;
-    const id = path.match(/\/admin\/([1-9]\d*)\/files$/)?.[1];
-    assert.ok(id);
+    let catalogueUrl = filesUrl + '/files';
+    const [session] = await Promise.all([
+      rewrite && admin.waitForResponse(response => {
+        const url = new URL(response.url());
+        return response.request().method() === 'GET' && url.origin === origin &&
+          url.pathname === '/api/v1/admin/auth/current-session' &&
+          url.searchParams.get('view') === 'original-workspace-starter';
+      }),
+      by(admin, 'logo').click()
+    ]);
+    if (rewrite) {
+      assert.equal(session.status(), 200);
+      const choices = (await session.json()).originalWorkspaceChoices.filter(row => row.workspaceNumber === id);
+      assert.equal(choices.length, 1);
+      const {tenantKey, workspaceKey, label} = choices[0];
+      assert.equal(label, prefix);
+      catalogueUrl = base + '/api/v1/tenants/' + encodeURIComponent(tenantKey) + '/workspaces/' +
+        encodeURIComponent(workspaceKey) + '/files?view=original-workspace-files';
+    }
+    const button = by(admin, 'workspace-card-' + prefix).locator('button');
+    await button.scrollIntoViewIfNeeded();
+    const [catalogue] = await Promise.all([
+      responseFor(admin, 'GET', catalogueUrl),
+      button.click()
+    ]);
+    assert.equal(catalogue.status(), 200);
+    const initial = await catalogue.json();
+    assert.deepEqual(rewrite ? initial.items : Object.values(initial).flat(), []);
+    // Hash navigation and the file input can become visible in either order.
+    // Require the route and loaded catalogue of the workspace just created
+    // before allowing any file write, even on a long starter.
+    const expected = (rewrite ? '/app' : '#') + '/admin/' + id + '/files';
+    await admin.waitForFunction(({rewrite, expected}) =>
+      (rewrite ? window.location.pathname : window.location.hash) === expected &&
+      document.querySelector('[data-cy="upload-file-select"]')?.disabled === false, {rewrite, expected});
+    const target = new URL(admin.url());
+    assert.equal(target.origin, origin);
+    assert.equal(rewrite ? target.pathname : target.hash, expected);
     passed();
 
     step(admin, 'Upload the eleven sample files');
-    const filesUrl = base + '/workspace/' + id;
     const [upload] = await Promise.all([
       responseFor(admin, 'POST', filesUrl + '/file'),
       by(admin, 'upload-file-select').setInputFiles({
@@ -177,10 +230,11 @@ async function browserStudy(browser, study, side, mode, resourceSchedule) {
       field.fill(answer).then(() => field.press('Tab'))
     ]);
     assert.equal(saved.status(), 201);
+    assert.equal(saved.url(), base + '/test/' + testId + '/unit/UNIT.SAMPLE/response');
     passed();
 
     step(participant, 'Restore the answer after reload');
-    await participant.reload({waitUntil: 'domcontentloaded'});
+    const unloadPrompt = await reloadSavedAnswer(participant);
     await sampleReady();
     assert.equal(await field.inputValue(), answer);
     passed();
@@ -233,7 +287,7 @@ async function browserStudy(browser, study, side, mode, resourceSchedule) {
       const result = await runMonitorCommands({participant, monitor, admin, base, prefix, checks, step, passed, by,
         responseFor, field, sampleReady, answer, row, id:String(resumed), version: study.version, rewrite,
         suffix, restart, startCoded});
-      return {...result, measurements, resourceSchedule};
+      return {...result, measurements, resourceSchedule, unloadPrompt};
     }
     const reportFor = async page => {
       const group = page.locator('mat-row').filter({has: page.getByText('Primary Sample Group', {exact: true})});
@@ -296,7 +350,7 @@ async function browserStudy(browser, study, side, mode, resourceSchedule) {
     await by(admin, 'download-responses').waitFor();
     assert.equal(await group.count(), 0);
     passed();
-    return {checks, ...downloads};
+    return {checks, ...downloads, unloadPrompt};
   } catch (error) {
     throw new Error(side.name + ' / ' + phase, {cause: error});
   } finally {
@@ -331,7 +385,9 @@ async function main() {
     const comparison = compare(iqb, rewrite);
     console.log(JSON.stringify({
       version: study.version, sampleSha256: study.sampleSha256, workspace: study.prefix,
-      engine: engine.name(), browser: browser.version(), ...comparison
+      engine: engine.name(), browser: browser.version(),
+      ...(mode === '--profiles' ? {} : {unloadPrompt: {iqb: iqb.unloadPrompt, rewrite: rewrite.unloadPrompt}}),
+      ...comparison
     }, null, 2));
   } finally {
     await browser.close();
@@ -342,9 +398,10 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   main().catch(error => {
     // Limit diagnostics to the side, step and code location. Playwright errors
     // and assertion dumps can contain credentials and response bodies.
-    console.error(/^(iqb|rewrite) \/ [a-z0-9 -]+$/i.test(error.message) ? error.message : 'Browser study failed');
+    console.error(error instanceof LogCountMismatch || /^(iqb|rewrite) \/ [a-z0-9 -]+$/i.test(error.message)
+      ? error.message : 'Browser study failed');
     console.error((error.cause ?? error).stack?.split('\n')
-      .filter(line => /compare-iqb-browser-(?:study|profiles|commands|reports)\.mjs:/.test(line)).join('\n'));
+      .filter(line => /^\s+at .*compare-iqb-browser-(?:study|profiles|commands|reports)\.mjs:\d+:\d+\)?$/.test(line)).join('\n'));
     process.exitCode = 1;
   });
 }
