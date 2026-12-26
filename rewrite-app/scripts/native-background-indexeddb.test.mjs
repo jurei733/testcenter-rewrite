@@ -95,7 +95,16 @@ test('a real durable mirror registers sync while its window exists and keeps the
   const key=Object.keys(localStorage).find(key=>key.startsWith('testcenter-native-unit-journal:v1:'));
   return {key,local:localStorage.getItem(key)};
  });
- await page.waitForFunction(async()=>{const registration=await navigator.serviceWorker.ready;return(await registration.sync.getTags()).includes(TestcenterNativeSave.SYNC_TAG);});
+ const registered=await page.evaluate(async()=>{
+  const registration=await navigator.serviceWorker.ready;
+  const deadline=performance.now()+5000;
+  do {
+   if((await registration.sync.getTags()).includes(TestcenterNativeSave.SYNC_TAG))return true;
+   await new Promise(resolve=>setTimeout(resolve,25));
+  }while(performance.now()<deadline);
+  return false;
+ });
+ assert.equal(registered,true,'The live window must register a retry for the durable draft.');
  const stored=await page.evaluate(key=>rt.readRecord(key),before.key);
  assert.equal(stored.sealed,false);assert.equal(stored.document.entries.length,1);assert.equal(stored.document.entries[0].phase,'staged');
  assert.deepEqual(ownRequests(page),[],'Scheduling a future retry must not deliver or seal an active draft.');

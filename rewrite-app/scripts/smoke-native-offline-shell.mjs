@@ -85,7 +85,7 @@ try {
   const protectedTest = await context.request.get(`${base}/test/1`);
   assert.equal(protectedTest.status(), 401, 'Starting the public shell leaves native test data protected.');
   assert.match(protectedTest.headers()['cache-control'], /(?:^|,\s*)no-store(?:,|$)/u);
-  await page.waitForFunction(async () => (await navigator.serviceWorker.getRegistration())?.active?.state === 'activated');
+  await page.waitForFunction(() => navigator.serviceWorker.controller?.state === 'activated');
   assert.equal(await page.evaluate(async () => (await navigator.serviceWorker.ready).scope), `${base}/app/`);
   await page.reload({ waitUntil: 'networkidle' });
   await page.waitForFunction(() => navigator.serviceWorker.controller !== null);
