@@ -33,6 +33,12 @@ restored starter after a reload. No test may start during the switches.
 The native monitor suite includes this browser check. To run it separately
 use `npm run smoke:ui:native-assets:built`.
 
+P002 requires the sign-in header and main landmarks and a labelled welcome
+region. The scroll container itself takes focus so a keyboard user can read
+the whole introduction and tab to the name field, including in browsers
+that skip scroll containers. The 1280 × 520 check uses Page Down and End
+on the real page. It also checks that no login request was made.
+
 P004 uses number and symbol grids with five positions and the alternative
 picture grid with three. It checks all three at 1280, 900, 768, 667, 390
 and 320 pixels in both profiles. The browser checks the positions, touch

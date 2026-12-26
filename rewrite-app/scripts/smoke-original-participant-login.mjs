@@ -186,7 +186,11 @@ async function visualLogin(browser, fixture, theme, screen, width, height) {
     await page.keyboard.press('Tab');
     assert.equal(await page.evaluate(() => document.activeElement.getAttribute('aria-label')), 'Gehe zur Startseite');
     await page.keyboard.press('Tab');
-    if (await page.evaluate(() => document.activeElement.classList.contains('welcome-section'))) await page.keyboard.press('Tab');
+    const welcome = page.getByRole('main').getByRole('region');
+    assert.equal(await page.getByRole('banner').count(), 1);
+    assert.equal(await welcome.count(), 1);
+    assert.equal(await welcome.evaluate(element => element === document.activeElement), true);
+    await page.keyboard.press('Tab');
     assert.equal(await nameField(page).evaluate(input => input === document.activeElement), true);
     const geometry = await page.locator('.native-login-host').evaluate(element => {
       const footer = document.querySelector('#originalApplicationFooter');
@@ -268,6 +272,30 @@ async function visualLogin(browser, fixture, theme, screen, width, height) {
     assert.deepEqual(wire.requests, Array(3).fill('PUT /session/login'));
     await page.screenshot({ path: join(artifacts, theme + '-' + screen + '-invalid.png'), fullPage: true });
     return { theme, screen, width, height, geometry, responses: wire.responses };
+  });
+}
+
+async function scrollWelcome(browser, fixture) {
+  return withPage(browser, { viewport: { width: 1280, height: 520 } }, async (page, wire) => {
+    await openName(page, fixture.base);
+    await page.evaluate(() => document.fonts.ready);
+    const welcome = page.getByRole('main').getByRole('region');
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Tab');
+    assert.equal(await welcome.evaluate(element => element === document.activeElement &&
+      element.tabIndex === 0 && element.scrollHeight > element.clientHeight), true);
+    await page.keyboard.press('PageDown');
+    await page.waitForFunction(() => document.activeElement.scrollTop > 0);
+    await page.keyboard.press('End');
+    await page.waitForFunction(() => {
+      const { scrollHeight, scrollTop, clientHeight } = document.activeElement;
+      return Math.abs(scrollHeight - clientHeight - scrollTop) < 1;
+    });
+    await page.keyboard.press('Tab');
+    assert.equal(await nameField(page).evaluate(input => input === document.activeElement), true);
+    assert.deepEqual(wire.requests, []);
+    console.log('native_login=welcome-landmarks-keyboard-scroll-and-name-focus:passed');
+    return { welcomeKeyboardScroll: true };
   });
 }
 
@@ -492,6 +520,7 @@ try {
     const fixture = await startFixture(mode);
     try {
       if (mode === 'none') {
+        receipts.push(await scrollWelcome(browser, fixture));
         for (const theme of ['Primar', 'Sekundar', 'Erwachsene']) {
           await fixture.api('/api/v1/admin/application-settings', { themeName: theme }, 'PATCH');
           receipts.push(await insecurePassword(browser, fixture, mode, theme));

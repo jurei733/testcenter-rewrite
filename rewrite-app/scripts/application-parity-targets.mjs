@@ -49,6 +49,7 @@ export const applicationTargets = [
     unit("native direct sign-in respects its route and session owner: same document"),
     unit("native direct sign-in respects its route and session owner: route retired")],
   ["P002", "Login by username/password",
+    ui('original-login', 'native_login=welcome-landmarks-keyboard-scroll-and-name-focus:passed'),
     sqlite("password-protected participant logins use a shared persistent login sink"),
     sqlite("Original 19 successful participant logins reset durable failure counters"),
     ui("original-session", "original_session_browser=browser-webcrypto-solves-source-five-field-login-and-replay-is-refused:passed"),
