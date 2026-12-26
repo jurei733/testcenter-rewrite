@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, rename, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { Worker } from 'node:worker_threads';
+import { startSqliteWriter } from './sqlite-concurrent-writer.mjs';
 import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
 import { Pool } from 'pg';
@@ -16,25 +16,9 @@ import { createSqliteFirstSliceRepository,SQLITE_BUSY_TIMEOUT_MS } from '@testce
 import { createPostgresFirstSliceStorage } from '@testcenter-rewrite-app/postgres-store';
 
 const timestamp = '2026-10-11T00:00:00.000Z';
-// The external writer uses the same bounded lock policy as a real repository.
-// A zero-timeout COMMIT can fail during a perfectly valid short-lived reader.
-function startSqliteAnswerWriter(file,id,responses,{busyTimeout=SQLITE_BUSY_TIMEOUT_MS,commitDelay=300}={}){
-  const worker=new Worker(`const{parentPort,workerData}=require('node:worker_threads');const{DatabaseSync}=require('node:sqlite');
-    const db=new DatabaseSync(workerData.file);db.exec('PRAGMA busy_timeout='+workerData.busyTimeout);db.exec('BEGIN IMMEDIATE');
-    db.prepare('UPDATE test_runs SET unit_responses_json=? WHERE test_run_id=?').run(JSON.stringify(workerData.responses),workerData.id);parentPort.postMessage('locked');
-    parentPort.once('message',()=>setTimeout(()=>{parentPort.postMessage('committing');let result;
-      try{db.exec('COMMIT');result={committed:true};}catch(error){result={committed:false,sqliteCode:error.errcode};db.exec('ROLLBACK');}
-      db.close();parentPort.postMessage(result);parentPort.close();},workerData.commitDelay));`,{eval:true,workerData:{file,id,responses,busyTimeout,commitDelay}});
-  const pending=new Map();
-  const deferred=key=>new Promise((resolve,reject)=>pending.set(key,{resolve,reject}));
-  const ready=deferred('ready'),committing=deferred('committing'),result=deferred('result'),finished=deferred('finished');
-  worker.on('message',message=>{const key=message==='locked'?'ready':message==='committing'?'committing':'result';pending.get(key)?.resolve(message);pending.delete(key);});
-  worker.once('error',error=>{for(const item of pending.values())item.reject(error);pending.clear();});
-  worker.once('exit',code=>{const done=pending.get('finished');if(code===0)done?.resolve();else done?.reject(Error('Owned SQLite writer failed'));pending.delete('finished');for(const item of pending.values())item.reject(Error('Owned SQLite writer exited before its receipt'));pending.clear();});
-  // Some receipts arrive while the main thread is synchronously waiting for
-  // SQLite. Keep failures observed until their assertions can run.
-  for(const promise of [ready,committing,result,finished])promise.catch(()=>{});
-  return{worker,ready,committing,result,finished};
+function startSqliteAnswerWriter(file, id, responses, options) {
+  return startSqliteWriter(file, 'UPDATE test_runs SET unit_responses_json=? WHERE test_run_id=?',
+    [JSON.stringify(responses), id], options);
 }
 const kinds = ['memory', 'file', 'sqlite'];
 if (process.env.FIRST_SLICE_STORE === 'postgres') { assert.ok(process.env.FIRST_SLICE_POSTGRES_URL); kinds.push('postgres'); }

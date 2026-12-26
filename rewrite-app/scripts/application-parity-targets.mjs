@@ -182,6 +182,8 @@ export const applicationTargets = [
     native("native_participant_ui=actual-source-unit-navigation-does-not-end-the-owned-run:passed"),
     native("native_participant_ui=native-unit-navigation-passes-shared-parameters-to-the-next-owned-player:passed")],
   ["P023", "Autosave of responses",
+    unit("external SQLite commit needs a bounded wait under a real reader; zero timeout fails while production policy commits"),
+    unit("an independent SQLite worker commits an answer before the blocked mutation reads its Run"),
     unit("Simple text input without a keyup uses the same debounced report as keyboard edits"),
     ...["2.1.0", "3.0.0", "4.0", "5.2", "6.0"].map(api =>
       player("PASS official native Simple Player Verona " + api + " inserted text without keyup or blur")),
@@ -199,6 +201,8 @@ export const applicationTargets = [
     native("native_participant_ui=real-committed-Test-state-lost-ack-retries-once-without-a-duplicate-state-log:passed"),
     native("native_participant_ui=real-Test-state-and-independent-parameter-are-durable-before-the-Source-buffer-dispatches:passed")],
   ["P025", "Resume after browser reload/interruption",
+    unit("an independent SQLite worker closes the parent before activation reads it"),
+    unit("an independent SQLite worker closes the run before activation reads it"),
     ...earlySample,
     ...["5.2", "6.0"].map(api =>
       player("PASS official native Simple Player Verona " + api + " immediate reload after paging")),
