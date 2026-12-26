@@ -193,12 +193,17 @@ async function checkDeletionRefresh(page,scope,writable,failRefresh){
    assert.equal(await page.locator('[data-cy=upload-files]').isDisabled(),true);
    assert.equal(await page.locator('[data-cy=delete-files]').isDisabled(),true);
    assert.equal(await page.locator('[data-cy="files-checkbox-UNUSED.TXT"]').count(),0);
+   const retryOverview=responseFor(page,'GET',scope);
+   const retryCatalog=responseFor(page,'GET',scope+'/files');
    await page.getByRole('button',{name:'Erneut laden',exact:true}).click();
-   await filesReady(page).waitFor();
+   for(const reply of await Promise.all([retryOverview,retryCatalog]))assert.equal(reply.status(),200);
+  }
+  await page.locator('[data-cy="files-checkbox-NATIVE.UNIT"]').waitFor();
+  await filesReady(page).waitFor();
+  if(failRefresh){
    assert.equal(await page.locator('#originalWorkspaceFiles [role=alert]').count(),0);
    assert.equal(await page.locator('[data-cy=upload-files]').isEnabled(),true);
   }
-  await page.locator('[data-cy="files-checkbox-NATIVE.UNIT"]').waitFor();
   assert.equal(await page.locator('[data-cy="files-checkbox-UNUSED.TXT"]').count(),0);
   assert.equal(deletions.length,1);
  }catch(error){throw routeFailures.failure(error);}
