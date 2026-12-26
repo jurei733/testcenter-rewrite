@@ -149,7 +149,12 @@ export class TestControllerComponent implements OnInit, OnDestroy {
     // leave room for the multiline input. Measure that area even while
     // the drawer covers the viewport, so resizing cannot cause a loop.
     afterRenderEffect(onCleanup => {
-      const observer = new ResizeObserver(([area]) => this.shortDrawer.set(area.contentRect.height < 300));
+      const observer = new ResizeObserver(([{contentRect}]) => {
+        // On narrow screens Edit wraps both the heading and the extra
+        // delete action. Leave room for a five-line field above a notice.
+        const minimumHeight = contentRect.width < 480 ? 380 : 300;
+        this.shortDrawer.set(contentRect.height < minimumHeight);
+      });
       observer.observe(this.drawerHost().nativeElement);
       onCleanup(() => observer.disconnect());
     });

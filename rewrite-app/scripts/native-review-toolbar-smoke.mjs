@@ -155,7 +155,7 @@ async function run({browser,base,password,output}) {
     await page.keyboard.press('Enter');
     await by('comment-diag-delete').waitFor();
     assert.equal(await comment.inputValue(),text);
-    for (const [width,height] of [[360,740],[480,320],[568,320],[320,568]]) {
+    for (const [width,height] of [[320,772],[320,834],[320,866],[360,740],[480,320],[568,320],[320,568]]) {
       await page.setViewportSize({width,height});
       await nextFrame();
       await comment.scrollIntoViewIfNeeded();
@@ -164,7 +164,7 @@ async function run({browser,base,password,output}) {
         const field = el.getBoundingClientRect();
         return field.top >= area.top - 1 && field.bottom <= area.bottom + 1;
       });
-      assert.ok(readable,'All lines stay in view when the Delete button appears at ' + width);
+      assert.ok(readable,'All lines stay in view when the Delete button appears at ' + width + ' × ' + height);
     }
     console.log('native_booklet_options=listed-comment-opens-by-keyboard-with-edit-and-delete-controls:passed');
     await page.keyboard.press('Escape');

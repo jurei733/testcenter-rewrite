@@ -52,7 +52,7 @@ mat-radio-group {
 
 /* Edit mode adds a third action. Keep the comment readable when the
    buttons wrap and the notification takes up part of the drawer. */
-@container (height < 260px) {
+@container (height < 320px) {
   form {
     padding-block: 6px;
   }
