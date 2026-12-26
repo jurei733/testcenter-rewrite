@@ -19,6 +19,14 @@ A successful run prints the workspace name, fixture digest, checked steps, known
 
 ## What is compared
 
+The study includes twelve progress snapshots. The administration and study
+monitor must agree on every count and the last change time. Opening each
+of three booklets increments the started count before a saved state creates
+the corresponding detail row. One saved unit yields averages of 1, 0.5
+and 1/3 as more booklets open. Details keep the assignment order 1, 3, 2.
+Returning to booklet 1 must recover both earlier data parts, reuse its ID
+and leave the number of started booklets unchanged.
+
 The sample digest covers all 11 top-level study files. The separate report fixture is also pinned. Login names and group IDs receive a common random prefix on both sides. The ZIP uses current DOS timestamps because the local filesystem retains the archive timestamp and the external file service can replace it with intake time.
 
 The comparison checks the upload report and catalogue, two-stage sign-in, booklet and unit reads, partial response updates, state, logs, result totals, test details, group and study monitoring, four command deliveries with acknowledgements, lock and unlock, review and trial comments, CSV and JSON, anonymous system check submission, overview and group deletion. It checks status codes, media types and payloads. The initial operator directory and generated access tokens are excluded. The script does not retain player or operator credentials.

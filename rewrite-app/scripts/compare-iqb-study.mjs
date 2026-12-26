@@ -133,6 +133,29 @@ export function compareStudies(before, after) {
   return Object.keys(before);
 }
 
+// In the pinned sample only BOOKLET.SAMPLE-1 receives a Unit. Opening
+// another booklet changes the denominator before any test state arrives.
+export function validateStudyProgress(prefix, {opened, saved, units}, totals, study, details) {
+  const groupName = prefix + '-sample_group', groupLabel = 'Primary Sample Group';
+  assert.deepEqual(study, totals, 'Study Monitor and administration must report the same counts and time');
+  if (opened) {
+    assert.equal(totals.length, 1);
+    const lastChange = observedTime(totals[0].lastChange);
+    for (const rows of [totals, study]) rows[0].lastChange = lastChange;
+    assert.deepEqual(totals, [{groupName, groupLabel, bookletsStarted: opened,
+      numUnitsMin: opened === 1 ? units : 0, numUnitsMax: units, numUnitsTotal: units,
+      numUnitsAvg: units / opened, lastChange}], 'Incorrect group totals for the sample');
+  } else assert.deepEqual(totals, []);
+  const labels = ['Sample booklet', 'Adaptive Booklet', 'Similar Booklet to Sample 1'];
+  // Details follow the original assignment order, including empty booklets
+  // with saved state. Do not sort or collapse duplicate rows.
+  const rows = [1, 3, 2].filter(number => number <= saved).map(number => ({
+    loginName: prefix + '-test', groupName, groupLabel, code: 'xxx', nameSuffix: 'xxx',
+    bookletName: 'BOOKLET.SAMPLE-' + number, bookletLabel: labels[number - 1]
+  }));
+  assert.deepEqual(details, saved ? {[groupName]: rows} : [], 'Incorrect sample detail rows or order');
+}
+
 async function runStudy(base, password, version, prefix, fixture, reference) {
   const steps = Object.create(null);
   const started = Date.now();
@@ -196,8 +219,18 @@ async function runStudy(base, password, version, prefix, fixture, reference) {
   assert.equal(entries.length, 11);
   for (const entry of entries) entry.modificationTime = observedTime(entry.modificationTime);
   const person = await login('test');
+  const studyToken = await login('test-study-monitor');
+  const group = prefix + '-sample_group';
+  const progress = async (label, opened, saved, units) => {
+    const totals = await request(label + '-totals', ws + '/results', 'GET', 200, admin);
+    const study = await request(label + '-study', ws + '/studyresults', 'GET', 200, studyToken);
+    const details = await request(label + '-details', ws + '/responses/detailed?groups=' + group, 'GET', 200, admin);
+    validateStudyProgress(prefix, {opened, saved, units}, totals, study, details);
+  };
+  await progress('initial', 0, 0, 0);
   const booklet = {bookletName: 'BOOKLET.SAMPLE-1'};
   const number = await id('create', '/test', person, booklet);
+  await progress('created', 0, 0, 0);
   const test = '/test/' + number, unit = test + '/unit/UNIT.SAMPLE';
   const inspect = async suffix => {
     const run = await request('test' + suffix, test, 'GET', 200, person);
@@ -206,13 +239,16 @@ async function runStudy(base, password, version, prefix, fixture, reference) {
     return request('unit' + suffix, unit, 'GET', 200, person);
   };
   await inspect('');
+  await progress('opened', 1, 0, 0);
   const time = 1770000000000;
   const packet = (key, content, offset) => ({key, content, timeStamp: time + offset});
   const identity = {originalUnitId: 'UNIT.SAMPLE'};
   await request('test-state', test + '/state', 'PATCH', 200, person,
     [packet('CURRENT_UNIT_ID', 'UNIT.SAMPLE', 1), packet('CONTROLLER', 'RUNNING', 2)]);
+  await progress('first-state', 1, 1, 0);
   await request('unit-state', unit + '/state', 'PATCH', 200, person, {...identity, newState: [
     packet('PLAYER', 'RUNNING', 4), packet('PRESENTATION_PROGRESS', 'complete', 5), packet('CURRENT_PAGE_ID', '0', 6)]});
+  await progress('first-unit', 1, 1, 1);
   const a = JSON.stringify([{id: 'text', value: 'Zwei; "Wörter"\nΩ / 42', status: 'VALUE_CHANGED'}]);
   const b = JSON.stringify([{id: 'Z', value: 7}]);
   await request('answer', unit + '/response', 'PUT', 201, person, {...identity, timeStamp: time + 8,
@@ -235,7 +271,6 @@ async function runStudy(base, password, version, prefix, fixture, reference) {
   const totals = await request('results', ws + '/results', 'GET', 200, admin);
   assert.equal(totals.length, 1);
   totals[0].lastChange = observedTime(totals[0].lastChange);
-  const group = prefix + '-sample_group';
   const details = await request('details', ws + '/responses/detailed?groups=' + group, 'GET', 200, admin);
   assert.equal(details[group].length, 1);
   const report = async (label, type, name, extra = '') => {
@@ -266,7 +301,6 @@ async function runStudy(base, password, version, prefix, fixture, reference) {
     monitorSnapshot(people, tests, rows, version, prefix + '-test', number, state);
   };
   await snapshots('group-sessions', 'running');
-  const studyToken = await login('test-study-monitor');
   await snapshots('study', 'running', studyToken);
   const studyResults = await request('study-results', ws + '/studyresults', 'GET', 200, studyToken);
   for (const row of studyResults) row.lastChange = observedTime(row.lastChange);
@@ -289,6 +323,29 @@ async function runStudy(base, password, version, prefix, fixture, reference) {
     await request(action, groupPath + '/tests/' + action, 'POST', 200, groupToken, {testIds: [number]});
     await snapshots(action + '-check', action === 'lock' ? 'locked' : 'running');
   }
+  const opened = new Set([number]);
+  for (const n of [2, 3]) {
+    const other = await id('create-' + n, '/test', person, {bookletName: 'BOOKLET.SAMPLE-' + n});
+    assert.ok(!opened.has(other), 'Booklets must use distinct test IDs');
+    opened.add(other);
+    await progress('created-' + n, n - 1, n - 1, 1);
+    const path = '/test/' + other;
+    const run = await request('open-' + n, path, 'GET', 200, person);
+    assert.equal(Number(run.workspaceId), wsId);
+    run.workspaceId = '<workspace>';
+    await progress('opened-' + n, n, n - 1, 1);
+    await request('state-' + n, path + '/state', 'PATCH', 200, person, [packet('CONTROLLER', 'RUNNING', 20 + n)]);
+    await progress('saved-' + n, n, n, 1);
+  }
+  const again = await id('resume', '/test', person, booklet);
+  assert.equal(again, number, 'Returning to the first booklet must reuse the original test ID');
+  const reopened = await inspect('-reopened');
+  assert.deepEqual(reopened.dataParts, {a, b});
+  const reopenedType = reopened.unitResponseType;
+  assert.ok(['iqb-standard@1.0', 'iqb-standard@1.1'].includes(reopenedType));
+  if (!reference) assert.equal(reopenedType, 'iqb-standard@1.1');
+  delete reopened.unitResponseType;
+  await progress('reopened', 3, 3, 1);
   await logout('study', studyToken);
   await logout('monitor', groupToken);
   await logout('test', person);
@@ -407,7 +464,7 @@ async function runStudy(base, password, version, prefix, fixture, reference) {
     assert.equal(empty, '');
   }
   await logout('admin', admin);
-  return {steps, mixedType, durationMs: Date.now() - started};
+  return {steps, mixedType, reopenedType, durationMs: Date.now() - started};
 }
 
 export function sortedLogCsv(csv, count) {
@@ -437,8 +494,10 @@ async function main() {
   const passed = compareStudies(iqb.steps, local.steps);
   const differences = ['Anonymous system check save key is redacted by Rewrite'];
   if (iqb.mixedType !== local.mixedType) differences.push('Mixed unitResponseType differs on read');
+  if (iqb.reopenedType !== local.reopenedType) differences.push('Mixed unitResponseType differs after reopening');
   console.log(JSON.stringify({version, sampleSha256: samples[version], workspace: prefix, checks: passed.length, passed,
-    mixedUnitResponseType: {iqb: iqb.mixedType, rewrite: local.mixedType}, differences,
+    mixedUnitResponseType: {iqb: iqb.mixedType, rewrite: local.mixedType},
+    reopenedUnitResponseType: {iqb: iqb.reopenedType, rewrite: local.reopenedType}, differences,
     durationsMs: {iqb: iqb.durationMs, rewrite: local.durationMs}}, null, 2));
 }
 

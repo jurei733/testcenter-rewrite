@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {compareStudies, identities, localApi, monitorSnapshot, sortedLogCsv} from './compare-iqb-study.mjs';
+import {compareStudies, identities, localApi, monitorSnapshot, sortedLogCsv, validateStudyProgress} from './compare-iqb-study.mjs';
 
 test('the destructive sample comparison accepts only dedicated loopback endpoints', () => {
   assert.equal(localApi('http://127.0.0.1:8080/api/'), 'http://127.0.0.1:8080/api');
@@ -19,6 +19,27 @@ test('study comparison rejects a missing, added or changed step including header
     {first: {...example, type: 'text/plain'}}, {first: {...example, value: [{ts: 11, content: 'Ω'}]}}]) {
     assert.throws(() => compareStudies(a, different));
   }
+});
+
+test('opening a booklet, saving test state and saving a unit have distinct effects on native results', () => {
+  const totals = [{groupName: 'a-sample_group', groupLabel: 'Primary Sample Group', bookletsStarted: 2,
+    numUnitsMin: 0, numUnitsMax: 1, numUnitsTotal: 1, numUnitsAvg: 0.5, lastChange: Math.floor(Date.now()/1000)}];
+  const details = {'a-sample_group': [{loginName: 'a-test', groupName: 'a-sample_group', groupLabel: 'Primary Sample Group',
+    code: 'xxx', nameSuffix: 'xxx', bookletName: 'BOOKLET.SAMPLE-1', bookletLabel: 'Sample booklet'}]};
+  const verify = (summary, rows, study = structuredClone(summary)) =>
+    validateStudyProgress('a', {opened: 2, saved: 1, units: 1}, summary, study, rows);
+  verify(structuredClone(totals), details);
+  validateStudyProgress('a', {opened: 0, saved: 0, units: 0}, [], [], []);
+  for (const change of [{groupLabel: 'Other study'}, {lastChange: 0}, {numUnitsMin: 1}, {bookletsStarted: 1},
+    {numUnitsTotal: 2}, {numUnitsAvg: 1}, {numUnitsMax: 2}]) {
+    assert.throws(() => verify([{...totals[0], ...change}], details));
+  }
+  const [detail] = details['a-sample_group'];
+  for (const rows of [[], {}, {other: [detail]}, {'a-sample_group': [detail, detail]},
+    {'a-sample_group': [{...detail, groupLabel: 'Other study'}]}, {'a-sample_group': [{...detail, loginName: 'other'}]}]) {
+    assert.throws(() => verify(structuredClone(totals), rows));
+  }
+  assert.throws(() => verify(totals, details, [{...totals[0], lastChange: totals[0].lastChange - 1}]));
 });
 
 test('unordered log export retains counts, duplicate records, byte order mark and final line break', () => {
