@@ -44,6 +44,27 @@ const memberFrom = (path, className) => {
   return name => controller.members.find(node => node.name?.getText() === name);
 };
 
+test('only the 19.2 group monitor preview forces the Unit menu in addition to review and trial', () => {
+  const {TestMode} = load('shared/classes/test-mode.class.ts');
+  const previous = globalThis.document;
+  try {
+    for (const profile of [undefined, '19.0', '19.2', '19.0', undefined]) {
+      globalThis.document = {head: {querySelector: selector =>
+        selector === 'meta[name="testcenter-original-ui-version"]' && profile ? {content: profile} : null}};
+      const monitor = new TestMode('monitor-group');
+      assert.equal(monitor.showUnitMenu, profile === '19.2');
+      assert.equal(monitor.saveResponses, false);
+      assert.equal(monitor.receiveRemoteCommands, false);
+      for (const role of ['RUN-REVIEW', 'RUN-TRIAL']) assert.equal(new TestMode(role).showUnitMenu, true);
+      for (const role of ['MONITOR-STUDY', 'SYS-CHECK-LOGIN', 'RUN-HOT-RETURN', 'RUN-HOT-RESTART',
+        'RUN-DEMO', 'RUN-SIMULATION']) assert.equal(new TestMode(role).showUnitMenu, false);
+    }
+  } finally {
+    if (previous === undefined) delete globalThis.document;
+    else globalThis.document = previous;
+  }
+});
+
 test('native pagehide preserves only the current saving Test polling disconnect notification', () => {
   const controller = memberFrom('test-controller/components/test-controller/test-controller.component.ts', 'TestControllerComponent');
   const httpClient = memberFrom('native-http-client.ts', 'NativeHttpClient');

@@ -6,6 +6,13 @@ uses P001 through P111 in that document's order. These IDs are independent
 of the historical functional and visual ledgers. A renamed, reordered,
 added or removed requirement requires reviewing the plan.
 
+P017 and P036 open the group monitor's own preview from the starter.
+With `toolbar_show_unit_list=FALSE`, IQB 19.0 uses the forward button.
+IQB 19.2 also shows the Unit menu and the browser navigates through it.
+The profile-specific flag comes from the two releases' respective
+`definitions/testtaker/test-mode.json` files. The ordinary participant's
+menu still follows the booklet configuration.
+
 P004 uses number and symbol grids with five positions and the alternative
 picture grid with three. It checks all three at 1280, 900, 768, 667, 390
 and 320 pixels in both profiles. The browser checks the positions, touch

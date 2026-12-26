@@ -40,6 +40,16 @@ async function seed({services, password}) {
     services.contentIntake.uploadWorkspaceFile({...scope, fileName, sourceDocument, mediaType});
   await seedEntryBooklets(upload);
   await seedKeypads(upload, password);
+  await upload('preview.xml', xml('Booklet', 'testcenter-booklet-xml/18.0',
+    '<Metadata><Id>ENTRY.PREVIEW</Id><Label>Vorschau</Label></Metadata>' +
+    '<BookletConfig><Config key="toolbar_show_unit_list">FALSE</Config></BookletConfig>' +
+    '<Units><Unit id="ENTRY.UNIT" label="Einstieg"/>' +
+    '<Unit id="ENTRY.UNIT" alias="NEXT" label="Abschluss"/></Units>'));
+  await upload('preview-logins.xml', xml('Testtakers','testcenter-testtaker-xml/18.0',
+    '<Metadata/><Group id="PREVIEW" label="Vorschau">' +
+    '<Login name="entry-monitor" pw="' + password + '" mode="monitor-group"/>' +
+    '<Login name="entry-group-member" pw="' + password + '" mode="run-hot-return">' +
+    '<Booklet>ENTRY.PREVIEW</Booklet></Login></Group>'));
   const texts = '<CustomTexts>' + Object.entries(authored).map(([key, text]) =>
     '<CustomText key="' + key + '">' + text + '</CustomText>').join('') + '</CustomTexts>';
   for (const [name, window] of fixtures) {
@@ -48,6 +58,44 @@ async function seed({services, password}) {
       '<Group id="ENTRY.' + name + '" label="Gruppe ' + name + '" ' + window + '>' +
       '<Login name="entry-' + name + '" pw="' + password + '" mode="run-hot-return">' +
       '<Booklet>ENTRY.FIRST</Booklet><Booklet>ENTRY.NEXT</Booklet></Login></Group>'));
+  }
+}
+
+async function exerciseMonitorPreview({browser, base, output, password}, version) {
+  const page = await browser.newPage({viewport: {width: 1280, height: 844}, locale: 'de-DE'});
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.name));
+  page.setDefaultTimeout(12_000);
+  try {
+    await page.goto(base + '/app/');
+    await page.getByRole('textbox', {name:'Anmeldename', exact:true}).fill('entry-monitor');
+    const submit = page.locator('[data-cy="login-user"]');
+    await submit.click();
+    await page.getByLabel('Kennwort', {exact:true}).fill(password);
+    await submit.click();
+    await page.getByRole('button', {name:'Gruppen-Monitor Starten', exact:true}).waitFor();
+    const test = nativeBrowserReply(page, 'GET', path => /^\/test\/\d+$/.test(path), 200);
+    await page.locator('[data-cy="booklet-ENTRY.PREVIEW"] button').first().click();
+    assert.equal((await (await test).json()).mode, 'monitor-group');
+    const title = page.locator('[data-cy="unit-title"]');
+    await title.filter({hasText:'Einstieg'}).waitFor();
+    await page.frameLocator('iframe.unitHost').getByText('Testaufgabe').waitFor();
+    const menu = page.locator('[data-cy="unit-menu"]');
+    assert.equal(await menu.isVisible(), version === '19.2', version + ' group monitor preview menu');
+    if (version === '19.2') {
+      await menu.click();
+      await page.locator('[data-cy^="unit-menu-unitbutton-"]').filter({hasText:'Abschluss'}).click();
+    } else {
+      await page.locator('[data-cy="unit-navigation-forward"]').click();
+    }
+    await title.filter({hasText:'Abschluss'}).waitFor();
+    assert.deepEqual(errors, []);
+    console.log('starter_access=' + version + '-group-monitor-preview-and-navigation:passed');
+  } catch (error) {
+    await page.screenshot({path:join(output, 'monitor-preview-failure.png')}).catch(() => {});
+    throw error;
+  } finally {
+    await page.close();
   }
 }
 
@@ -138,6 +186,7 @@ async function run({browser, base, output, password}, version) {
 for (const originalUiVersion of ['19.0', '19.2']) {
   await withOwnedNativeParticipantBrowser({scenario: 'starter-access-' + originalUiVersion, seed, originalUiVersion,
     async run(fixture) {
+      await exerciseMonitorPreview(fixture, originalUiVersion);
       await run(fixture, originalUiVersion);
       await exerciseKeypads(fixture, originalUiVersion);
       await exerciseCodeFeedback(fixture, originalUiVersion);
