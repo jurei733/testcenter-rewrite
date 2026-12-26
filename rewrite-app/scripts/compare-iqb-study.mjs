@@ -22,7 +22,7 @@ export function localApi(address) {
   return url.href.replace(/\/$/, '');
 }
 
-async function sampleArchive(source, version, prefix) {
+async function sampleArchive(source, version, prefix, restart) {
   const directory = join(source, 'sampledata');
   const hash = createHash('sha256');
   const entries = [];
@@ -41,7 +41,12 @@ async function sampleArchive(source, version, prefix) {
       keyPhrase = doc.getElementsByTagName('Config')[0].getAttribute('savekey');
     }
     if (name === 'Testtakers.xml') {
-      const xml = bytes.toString('utf8');
+      let xml = bytes.toString('utf8');
+      if (restart) {
+        const member = '<Login mode="run-hot-return" name="test"';
+        assert.equal(xml.split(member).length,2);
+        xml = xml.replace(member, '<Login mode="run-hot-restart" name="test"');
+      }
       members = Array.from(new DOMParser().parseFromString(xml, 'application/xml').getElementsByTagName('Login'));
       bytes = Buffer.from(xml.replace(/(<Login\b[^>]* name="|<Group\b[^>]* id=")/g, '$1' + prefix + '-'));
     }
@@ -475,7 +480,7 @@ export function sortedLogCsv(csv, count) {
   return {header, ending, records: records.sort()};
 }
 
-export async function prepareStudy(args = process.argv.slice(2), environment = process.env) {
+export async function prepareStudy(args = process.argv.slice(2), environment = process.env, restart = false) {
   const {values} = parseArgs({args, options: {
     disposable: {type: 'boolean'}, source: {type: 'string'}, version: {type: 'string'},
     reference: {type: 'string'}, rewrite: {type: 'string'}
@@ -488,7 +493,7 @@ export async function prepareStudy(args = process.argv.slice(2), environment = p
   const {IQB_STUDY_PASSWORD, REWRITE_STUDY_PASSWORD} = environment;
   assert.ok(IQB_STUDY_PASSWORD && REWRITE_STUDY_PASSWORD, 'Both disposable super administrator passwords are required');
   const prefix = 'study' + randomBytes(5).toString('hex');
-  const fixture = await sampleArchive(source, version, prefix);
+  const fixture = await sampleArchive(source, version, prefix, restart);
   return {
     version, prefix, fixture, sampleSha256: samples[version],
     sides: [

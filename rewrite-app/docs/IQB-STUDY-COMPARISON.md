@@ -79,6 +79,78 @@ Other event or payload differences fail the check. The test starts typing
 after the external sample resource has rendered. Early edits require a
 separate test.
 
+## Jump, finish, unlock and reopen the same test
+
+Use the same isolated installations and browser settings. This variant
+leaves the generated group and its three answers in place.
+
+```sh
+npm run --silent compare:iqb-browser-commands -- --disposable \
+  --source /path/to/iqb-testcenter --version 19.2.0 \
+  --reference http://127.0.0.1:8080/api --rewrite http://127.0.0.1:9090
+```
+
+After the first answer, reload, pause and resume, the group monitor
+switches to the full view and moves the participant into a timed,
+code-protected block. The participant enters a second answer. A further
+jump opens another occurrence of the first unit, where the answer must
+initially be blank. The participant enters a third, distinct value.
+The monitor finishes the group, observes the lock after returning to the
+group, and releases only this test. After both pages reload, the same
+participant must see the third value when reopening the booklet.
+
+The comparison requires 26 steps. It checks the three names, the two
+physical units, the actual answers, all five data parts, the saved state,
+the timer and code events, and the five command log entries in order.
+The two jumps and termination also require three distinct acknowledgments.
+The monitor lock record must contain a positive local actor ID. The
+comparison omits the numerical value since the databases are independent.
+The reported log differences retain the number of repeated connection,
+loading and first-page notifications. Missing answers, changed command
+arguments, missing terminal or timer events and other log differences fail
+the comparison.
+
+IQB 19.0 reads the session before unlocking and broadcasts its old state
+in `MonitorController::postUnlock`. IQB 19.2 broadcasts the state returned
+by the write. The report records whether the lock disappeared within five
+seconds. Only the IQB 19.0 reference may retain the lock icon until reload.
+Both references and both Rewrite profiles must show an unlocked test
+after reload.
+
+The other remotely controllable mode is `run-hot-restart`. Run the same
+command with `compare:iqb-browser-restart` instead of
+`compare:iqb-browser-commands`. This study changes only the `test` member's
+mode in addition to the unique group and login prefixes. The source digest
+still identifies the unmodified IQB sample files. Both independent
+installations issue their own person suffix. Each monitor and each export
+must identify the participant from its own sign-in. Two additional steps
+sign in again with the same code and verify that the new session has a
+different suffix, a different test ID and an empty answer after the
+external player resource has loaded.
+
+Both command comparisons request the original files with normal browser
+timing by default. To isolate a race in the IQB sample, add
+`--after-paint` after the npm argument separator. This holds each real
+`sample_resource_package/file.text` request until the required field has
+intersected the player viewport and reached the next animation frame. A
+missing observation fails the run. The report must confirm five observed
+requests per side, or six for the restart variant. This is a separate
+timing experiment. Retain the natural run as well.
+
+The sample's original `innerHTML +=` can replace the observed form before
+the player reports that a field was displayed. A changed status in any
+answer part fails the comparison even if the answer value matches.
+To detect a defect shared by both sides, the comparison also requires
+the edited field to have status `VALUE_CHANGED` in each of the three
+units. In the new alias, the eight visible, unchanged controls on the
+first page must each have one `DISPLAYED` entry. The first unit has
+already been restored and is compared using its own saved state.
+Keep both the failed and successful results when this happens.
+In both experiments, the log comparison requires two server disconnects
+with clock value zero. IQB 19.2 can emit its server polling marker on
+one or both reconnects. Both counts are reported if they differ. Browser
+polling and WebSocket messages use separate events with browser timestamps.
+
 ## Replace a group monitor profile
 
 Run the profile study on disposable installations with the same credentials,

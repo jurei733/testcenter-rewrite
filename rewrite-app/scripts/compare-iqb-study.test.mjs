@@ -3,6 +3,8 @@ import test from 'node:test';
 import {compareStudies, identities, localApi, monitorSnapshot, prepareStudy, sortedLogCsv, validateStudyProgress} from './compare-iqb-study.mjs';
 import {compareBrowserStudies, studyBrowser, studyCsv, verifyDownload} from './compare-iqb-browser-study.mjs';
 import {compareProfileObservations} from './compare-iqb-browser-profiles.mjs';
+import {verifyCommandDownload} from './compare-iqb-browser-reports.mjs';
+import {compareMonitorCommands} from './compare-iqb-browser-commands.mjs';
 
 test('paired profile study requires both generations and both reloads with the same filters and controls', () => {
   const complete = {
@@ -126,7 +128,7 @@ test('IQB report cells preserve quotes, newlines and delimiters and reject incom
 
 test('the browser comparison requires the exact answer, both parts, timestamps and restored state', () => {
   const parts = ['answers', 'audio'].map(id => ({
-    id, content: id === 'audio' ? '{}' : JSON.stringify([{id: 'required-text-field', value: answer}]),
+    id, content: id === 'audio' ? '{}' : JSON.stringify([{id: 'required-text-field', value: answer, status: 'VALUE_CHANGED'}]),
     ts: 10, responseType: 'iqb-standard@1.3'
   }));
   const state = {RESPONSE_PROGRESS: 'some', CURRENT_PAGE_NR: '1'};
@@ -136,6 +138,8 @@ test('the browser comparison requires the exact answer, both parts, timestamps a
   ]), 'responses', 'subject', answer);
   assert.deepEqual(verify(parts), verify([...parts].reverse()));
   assert.throws(() => verify([parts[0]]));
+  const unchanged = {id: 'required-text-field', value: answer, status: 'DISPLAYED'};
+  assert.throws(() => verify([{...parts[0], content: JSON.stringify([unchanged])}, parts[1]]));
   assert.throws(() => verify(parts, {}));
   assert.throws(() => verify(parts, state, ['other', ...identity.slice(1)]));
   for (const patch of [{id: 'extra'}, {content: '[]'}, {responseType: 'other'}, {ts: 0}]) {
@@ -162,4 +166,103 @@ test('the two monitor actions must execute once in order and other log differenc
   assert.throws(() => compare(['CONTROLLER : "PAUSED"']));
   assert.throws(() => compare([], {checks: result.checks.slice(1)}));
   assert.throws(() => compare([], {responses: {state: 'missing'}}));
+});
+
+test('command exports retain both physical identities and all three separate answers', () => {
+  const part = (id, content) => ({id, ts:1000, responseType:'iqb-standard@1.3', content:JSON.stringify(content)});
+  const visible = ['text-field', 'number-field', 'date-field', 'email-field', 'range-field',
+    'radio-group', 'check-box', 'select-box'].map(id => ({id, status: 'DISPLAYED'}));
+  const sample = (name, value, timed = false, extra = name === 'an_alias' ? visible : []) => [
+    ...identity, name, timed ? name : 'UNIT.SAMPLE',
+    JSON.stringify([part('answers', [{id: timed ? 'var1' : 'required-text-field', value, status: 'VALUE_CHANGED'}, ...extra]),
+      ...(timed ? [] : [part('audio', {})])]),
+    JSON.stringify(timed ? {RESPONSE_PROGRESS:'complete', PRESENTATION_PROGRESS:'complete'}
+      : {RESPONSE_PROGRESS:'some', PRESENTATION_PROGRESS:'some', CURRENT_PAGE_NR:'1'})
+  ];
+  const first = sample('UNIT.SAMPLE', answer);
+  const timed = sample('UNIT.SAMPLE-2', 'Zeitprobe762', true);
+  const alias = sample('an_alias', 'Antwort716');
+  const verify = (rows, suffix) => verifyCommandDownload(csv([[...columns, 'responses', 'laststate'], ...rows]),
+    'responses', 'subject', answer, suffix);
+  const result = verify([first, timed, alias]);
+  assert.deepEqual(result, verify([alias, first, timed]));
+  assert.notEqual(result['UNIT.SAMPLE'].digests.answers.sha256, result.an_alias.digests.answers.sha256);
+  const wrongPhysicalUnit = [...alias];
+  wrongPhysicalUnit[5] = alias[4];
+  for (const other of [first, wrongPhysicalUnit, sample('an_alias', answer), alias.slice(0, -1), null]) {
+    assert.throws(() => verify([first, timed, other].filter(Boolean)));
+  }
+  assert.throws(() => verify([first, sample('UNIT.SAMPLE-2','Zeitprobe762'), alias]));
+  const fromAlias = fields => verify([first, timed, sample('an_alias', 'Antwort716', false, fields)]);
+  assert.throws(() => fromAlias(visible.slice(1)));
+  assert.throws(() => fromAlias([...visible, visible[1]]));
+  for (const field of visible) {
+    assert.throws(() => fromAlias(visible.map(item => item === field ? {...item, status: 'NOT_REACHED'} : item)));
+  }
+  const generated = 'xxx/a-s_07bn';
+  const fresh = [first, timed, alias].map(row => row.with(2, generated));
+  assert.deepEqual(verify(fresh, generated), result);
+  assert.throws(() => verify(fresh));
+  assert.throws(() => verify([first, ...fresh.slice(1)], generated));
+});
+
+test('mixed commands require exact receipts, locks, timer events and a live unlock from both Rewrite profiles', () => {
+  const cmd = text => 'command executed : ' + JSON.stringify(text);
+  const actions = [
+    'CONTROLLER : "RUNNING"', cmd('pause'), 'CONTROLLER : "PAUSED"', cmd('resume'),
+    cmd('goto id UNIT.SAMPLE-2 '), 'CURRENT_UNIT_ID : "UNIT.SAMPLE-2"',
+    'TESTLETS_CLEARED_CODE : "[\\"a_testlet_with_restrictions\\"]"',
+    'TESTLETS_TIMELEFT : "{\\"a_testlet_with_restrictions\\":1}"',
+    cmd('goto id an_alias '), 'TESTLETS_TIMELEFT : "{\\"a_testlet_with_restrictions\\":0}"',
+    'CURRENT_UNIT_ID : "an_alias"', 'locked by monitor : 11', 'CONTROLLER : "TERMINATED"',
+    'BOOKLETLOCKEDbyOPERATOR', cmd('terminate lock'), 'CURRENT_UNIT_ID : "an_alias"',
+    ...Array(3).fill('LOADCOMPLETE : ' + JSON.stringify(JSON.stringify({loadTime: 123})))
+  ];
+  const lines = [
+    ...actions.map(e => ['', '', e]),
+    ...Array(2).fill(['', '', '"CONNECTION" : LOST']),
+    ...Array(3).fill([...unit, 'PLAYER = LOADING']),
+    [...unit, 'RESPONSE_PROGRESS = some'],
+    ['an_alias', 'UNIT.SAMPLE', 'RESPONSE_PROGRESS = some'],
+    ['UNIT.SAMPLE-2', 'UNIT.SAMPLE-2', 'RESPONSE_PROGRESS = complete']
+  ];
+  const verify = items => verifyCommandDownload(csv([
+    [...columns, 'timestamp', 'logentry'], ...items.map(([a,b,e], i)=>
+      [...identity, a, b, e.startsWith('"CONNECTION"') ? 0 : i + 1, e])
+  ]), 'logs', 'subject', answer);
+  const logs = verify(lines);
+  assert.equal(logs.commands.length, 5);
+  for (let i=0; i<lines.length; i++) {
+    assert.throws(() => verify(lines.filter((_, n) => n !== i)));
+  }
+  assert.throws(() => verify([...lines, lines[1]]));
+  assert.throws(() => verify([...lines].reverse()));
+  const sample = {version:'19.0.0', checks:Array(26).fill('done'), responses:{}, logs, liveUnlock:true,
+    resourceSchedule:'natural', measurements:[]};
+  const old = {...sample, liveUnlock:false};
+  const result = compareMonitorCommands(old, sample);
+  assert.deepEqual(result.liveUnlock, {iqb:false, rewrite:true});
+  assert.throws(() => compareMonitorCommands(sample, old));
+  assert.throws(() => compareMonitorCommands({...old, version:'19.2.0'}, {...sample, version:'19.2.0'}));
+  assert.throws(() => compareMonitorCommands(sample, {...sample, checks:sample.checks.slice(1)}));
+  assert.throws(() => compareMonitorCommands(sample, {...sample, logs:verify([...lines, lines[12]])}));
+  const restart = {...sample, restart:true, checks:[...sample.checks, 'sign in', 'new run']};
+  assert.equal(compareMonitorCommands(restart, restart).mode, 'run-hot-restart');
+  assert.throws(() => compareMonitorCommands(restart, sample));
+  assert.throws(() => compareMonitorCommands(restart, {...restart, checks:sample.checks}));
+  const paint = {...sample, resourceSchedule:'after-paint', measurements:Array(5).fill({painted:true})};
+  assert.equal(compareMonitorCommands(paint, paint).confirmedPaintsPerSide, 5);
+  assert.throws(() => compareMonitorCommands(sample, paint));
+  for (const measurements of [[], paint.measurements.slice(1), paint.measurements.with(3, {painted:false})]) {
+    assert.throws(() => compareMonitorCommands(paint, {...paint, measurements}));
+  }
+  const reconnect = ['', '', '"CONNECTION" : POLLING'];
+  const once = {...sample, version:'19.2.0', logs:verify([...lines, reconnect])};
+  const twice = {...once, logs:verify([...lines, reconnect, reconnect])};
+  assert.deepEqual(compareMonitorCommands(once, twice).logDifferences, [
+    {unit:'', original:'', event:reconnect[2], iqb:1, rewrite:2}
+  ]);
+  assert.throws(() => compareMonitorCommands({...once, version:sample.version}, {...twice, version:sample.version}));
+  assert.throws(() => compareMonitorCommands({...once, logs}, twice));
+  assert.throws(() => verify([...lines, ['UNIT.SAMPLE', 'UNIT.SAMPLE', reconnect[2]]]));
 });

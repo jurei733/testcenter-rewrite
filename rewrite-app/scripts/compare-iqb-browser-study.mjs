@@ -1,23 +1,26 @@
 // Drives the two disposable installations through their real UI, including
 // the sample player, without injecting sessions or substituting API replies.
 import assert from 'node:assert/strict';
-import {createHash} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {chromium, firefox, webkit} from 'playwright';
+import {verifyDownload, compareBrowserStudies} from './compare-iqb-browser-reports.mjs';
+export {verifyDownload, compareBrowserStudies, studyCsv} from './compare-iqb-browser-reports.mjs';
 import {prepareStudy} from './compare-iqb-study.mjs';
 import {compareProfileFlow, compareProfileObservations} from './compare-iqb-browser-profiles.mjs';
+import {runMonitorCommands, compareMonitorCommands, releaseAfterFirstPaint} from './compare-iqb-browser-commands.mjs';
 import {waitForOriginalSampleResource} from './original-sample-readiness.mjs';
 
 const by = (page, id) => page.locator('[data-cy="' + id + '"]');
 const responseFor = (page, method, url) => page.waitForResponse(response =>
   response.request().method() === method && response.url() === url);
 
-async function browserStudy(browser, study, side, profiles) {
+async function browserStudy(browser, study, side, mode, resourceSchedule) {
   const {prefix, fixture} = study;
   const {base, password} = side;
   const rewrite = side.name === 'rewrite';
+  const restart = mode === '--restart-commands';
   const origin = new URL(base).origin;
   const contexts = [];
   const checks = [];
@@ -123,25 +126,46 @@ async function browserStudy(browser, study, side, profiles) {
       return autoStart ? {page, started} : page;
     };
 
-    if (profiles) {
+    if (mode === '--profiles') {
       return await compareProfileFlow({admin, filesUrl, base, study, signIn, step, passed, checks});
     }
 
-    const participant = await signIn('test');
-    step(participant, 'Select code and start booklet one');
-    const code = participant.locator('tc-code-input input');
-    await code.fill('xxx');
-    await code.press('Enter');
-    const booklet = by(participant, 'booklet-BOOKLET.SAMPLE-1');
-    await booklet.locator('button').click();
-    const frame = participant.frameLocator('iframe.unitHost');
-    const field = frame.locator('input[name="required-text-field"]');
-    const sampleReady = async () => {
+    const measurements = [];
+    const startCoded = async () => {
+      const page = await signIn('test');
+      if (resourceSchedule === 'after-paint') await releaseAfterFirstPaint(page, measurements);
+      step(page,'Select code and start booklet one');
+      const code = page.locator('tc-code-input input');
+      await code.fill('xxx');
+      const [person] = await Promise.all([
+        responseFor(page,'PUT',base + '/session/person'),
+        code.press('Enter')
+      ]);
+      assert.equal(person.status(),200);
+      const {displayName} = await person.json();
+      const identity = 'Primary Sample Group/' + prefix + '-test/';
+      assert.ok(displayName.startsWith(identity));
+      const suffix = displayName.slice(identity.length);
+      assert.match(suffix, restart ? /^xxx\/[a-z_0-9-]{8}$/ : /^xxx$/);
+      const [started] = await Promise.all([
+        responseFor(page,'PUT',base + '/test'),
+        by(page,'booklet-BOOKLET.SAMPLE-1').locator('button').click()
+      ]);
+      assert.equal(started.status(),201);
+      const testId = (await started.text()).trim();
+      assert.match(testId,/^[1-9]\d*$/);
+      return {page, suffix, testId};
+    };
+    const {page:participant, suffix, testId} = await startCoded();
+    const sampleReady = async (owner = participant) => {
+      const frame = owner.frameLocator('iframe.unitHost');
+      const field = frame.locator('input[name="required-text-field"]');
       await waitForOriginalSampleResource(frame,
         'This content was fetched dynamically by the player via directDownloadUrl from resource-package "sample_resource_package".');
       await field.waitFor();
+      return field;
     };
-    await sampleReady();
+    const field = await sampleReady();
     assert.equal(await field.inputValue(), '');
     passed();
 
@@ -167,10 +191,11 @@ async function browserStudy(browser, study, side, profiles) {
     const sessions = monitor.locator('tc-test-session')
       .filter({has: monitor.getByText('Sample booklet', {exact: true})});
     const row = study.version === '19.0.0'
-      ? sessions.filter({has: monitor.getByText(prefix + '-test/xxx', {exact: true})})
+      ? sessions.filter({has: monitor.getByText(prefix + '-test/' + suffix, {exact: true})})
       : sessions.filter({has: monitor.getByText(prefix + '-test', {exact: true})})
         .filter({has: monitor.getByText('xxx', {exact: true})});
     await row.waitFor();
+    if (restart && study.version === '19.2.0') await row.getByText(suffix.slice(4),{exact:true}).waitFor();
     const select = by(row, 'GM-tt-checkbox');
     if (!await select.isVisible()) await by(monitor, 'GM_control_all_tests').click();
     await select.waitFor();
@@ -187,6 +212,7 @@ async function browserStudy(browser, study, side, profiles) {
       const request = response.request().postDataJSON();
       assert.equal(request.keyword, keyword);
       assert.equal(request.testIds.length, 1);
+      assert.equal(String(request.testIds[0]),testId);
       passed();
       return request.testIds[0];
     };
@@ -203,6 +229,12 @@ async function browserStudy(browser, study, side, profiles) {
     await sampleReady();
     assert.equal(await field.inputValue(), answer);
     passed();
+    if (mode === '--commands' || restart) {
+      const result = await runMonitorCommands({participant, monitor, admin, base, prefix, checks, step, passed, by,
+        responseFor, field, sampleReady, answer, row, id:String(resumed), version: study.version, rewrite,
+        suffix, restart, startCoded});
+      return {...result, measurements, resourceSchedule};
+    }
     const reportFor = async page => {
       const group = page.locator('mat-row').filter({has: page.getByText('Primary Sample Group', {exact: true})});
       await group.waitFor();
@@ -272,109 +304,6 @@ async function browserStudy(browser, study, side, profiles) {
   }
 }
 
-// IQB reports use quoted cells throughout. A literal separator, quote or line
-// break in the player's answer belongs to the field, not to the CSV structure.
-export function studyCsv(csv) {
-  assert.ok(csv.startsWith('\uFEFF'));
-  const field = /"((?:[^"]|"")*)"(;|\r?\n|$)/y;
-  const rows = [];
-  let row = [];
-  let offset = 1;
-  while (offset < csv.length) {
-    field.lastIndex = offset;
-    const match = field.exec(csv);
-    assert.ok(match, 'Unquoted or truncated IQB report field');
-    row.push(match[1].replaceAll('""', '"'));
-    offset = field.lastIndex;
-    if (match[2] !== ';') {
-      rows.push(row);
-      row = [];
-    }
-  }
-  assert.equal(row.length, 0);
-  return rows;
-}
-
-export function verifyDownload(csv, type, prefix, answer) {
-  assert.ok(['responses', 'logs'].includes(type));
-  const [header, ...records] = studyCsv(csv);
-  assert.deepEqual(header, ['groupname', 'loginname', 'code', 'bookletname', 'unitname', 'originalUnitId',
-    ...(type === 'responses' ? ['responses', 'laststate'] : ['timestamp', 'logentry'])]);
-  assert.ok(records.length);
-  for (const record of records) {
-    assert.equal(record.length, 8);
-    assert.deepEqual(record.slice(0, 4), [prefix + '-sample_group', prefix + '-test', 'xxx', 'BOOKLET.SAMPLE-1']);
-  }
-  if (type === 'responses') {
-    assert.equal(records.length, 1);
-    const record = records[0];
-    assert.deepEqual(record.slice(4, 6), ['UNIT.SAMPLE', 'UNIT.SAMPLE']);
-    const parts = JSON.parse(record[6]);
-    assert.deepEqual(parts.map(part => part.id).sort(), ['answers', 'audio']);
-    const answers = JSON.parse(parts.find(part => part.id === 'answers').content);
-    assert.equal(answers.find(item => item.id === 'required-text-field').value, answer);
-    const state = JSON.parse(record[7]);
-    assert.equal(state.RESPONSE_PROGRESS, 'some');
-    assert.equal(state.CURRENT_PAGE_NR, '1');
-    const digests = {};
-    for (const {id, content, ts, responseType} of parts) {
-      assert.equal(responseType, 'iqb-standard@1.3');
-      assert.ok(Number.isSafeInteger(ts) && ts > 0);
-      digests[id] = {responseType, sha256: createHash('sha256').update(content).digest('hex')};
-    }
-    return {state, digests};
-  }
-  for (const record of records) assert.match(record[6], /^\d+$/);
-  const commands = records.filter(record => record[7].startsWith('command executed'))
-    .sort((a, b) => Number(a[6]) - Number(b[6])).map(record => record[7]);
-  assert.deepEqual(commands, ['command executed : "pause"', 'command executed : "resume"']);
-  const events = records.map(record => record[7]);
-  for (const entry of ['CONTROLLER : "PAUSED"', 'CONTROLLER : "RUNNING"', 'RESPONSE_PROGRESS = some']) {
-    assert.ok(events.includes(entry), 'Missing progress or controller entry');
-  }
-  const loadTimes = [];
-  const counts = new Map();
-  for (const [, , , , unit, original, , log] of records) {
-    let value = log;
-    if (log.startsWith('LOADCOMPLETE : ')) {
-      const {loadTime, ...device} = JSON.parse(JSON.parse(log.slice('LOADCOMPLETE : '.length)));
-      assert.ok(Number.isFinite(loadTime) && loadTime >= 0);
-      loadTimes.push(loadTime);
-      value = 'LOADCOMPLETE ' + JSON.stringify(device);
-    }
-    const key = JSON.stringify([unit, original, value]);
-    counts.set(key, (counts.get(key) ?? 0) + 1);
-  }
-  assert.equal(loadTimes.length, 2);
-  return {commands, total: events.length, loadTimes, counts};
-}
-
-export function compareBrowserStudies(iqb, rewrite) {
-  assert.equal(iqb.checks.length, 20);
-  assert.deepEqual(iqb.checks, rewrite.checks);
-  assert.deepEqual(iqb.responses, rewrite.responses);
-  assert.deepEqual(iqb.logs.commands, rewrite.logs.commands);
-  const logDifferences = [];
-  for (const key of new Set([...iqb.logs.counts.keys(), ...rewrite.logs.counts.keys()])) {
-    const before = iqb.logs.counts.get(key) ?? 0;
-    const after = rewrite.logs.counts.get(key) ?? 0;
-    if (before === after) continue;
-    const [unit, original, event] = JSON.parse(key);
-    assert.ok((event === 'CONNECTION : "POLLING"' && unit === '' && original === '') ||
-      (event === 'PLAYER = LOADING' && unit === 'UNIT.SAMPLE' && original === unit && Math.min(before, after) >= 3),
-    'Unexpected difference between log exports');
-    logDifferences.push({unit, original, event, iqb: before, rewrite: after});
-  }
-  return {
-    checks: iqb.checks,
-    responses: iqb.responses,
-    commands: iqb.logs.commands,
-    logRows: {iqb: iqb.logs.total, rewrite: rewrite.logs.total},
-    loadTimesMs: {iqb: iqb.logs.loadTimes, rewrite: rewrite.logs.loadTimes},
-    logDifferences
-  };
-}
-
 export function studyBrowser(name = 'chromium') {
   const engines = {chromium, firefox, webkit};
   assert.ok(Object.hasOwn(engines, name), 'Use chromium, firefox or webkit');
@@ -383,14 +312,23 @@ export function studyBrowser(name = 'chromium') {
 
 async function main() {
   const engine = studyBrowser(process.env.IQB_STUDY_BROWSER);
-  const profiles = process.argv[2] === '--profiles';
-  const study = await prepareStudy(process.argv.slice(profiles ? 3 : 2));
+  const mode = ['--profiles','--commands','--restart-commands'].includes(process.argv[2]) ? process.argv[2] : null;
+  const args = process.argv.slice(mode ? 3 : 2);
+  const paint = args.indexOf('--after-paint');
+  if (paint !== -1) {
+    assert.ok(mode === '--commands' || mode === '--restart-commands');
+    args.splice(paint, 1);
+  }
+  const schedule = paint !== -1 ? 'after-paint' : 'natural';
+  const study = await prepareStudy(args, process.env, mode === '--restart-commands');
   const browser = await engine.launch({headless: process.env.UI_SMOKE_HEADFUL === 'false'});
   try {
     const [original, candidate] = study.sides;
-    const iqb = await browserStudy(browser, study, original, profiles);
-    const rewrite = await browserStudy(browser, study, candidate, profiles);
-    const comparison = profiles ? compareProfileObservations(iqb, rewrite) : compareBrowserStudies(iqb, rewrite);
+    const iqb = await browserStudy(browser, study, original, mode, schedule);
+    const rewrite = await browserStudy(browser, study, candidate, mode, schedule);
+    const compare = mode === '--profiles' ? compareProfileObservations
+      : mode === '--commands' || mode === '--restart-commands' ? compareMonitorCommands : compareBrowserStudies;
+    const comparison = compare(iqb, rewrite);
     console.log(JSON.stringify({
       version: study.version, sampleSha256: study.sampleSha256, workspace: study.prefix,
       engine: engine.name(), browser: browser.version(), ...comparison
@@ -406,7 +344,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     // and assertion dumps can contain credentials and response bodies.
     console.error(/^(iqb|rewrite) \/ [a-z0-9 -]+$/i.test(error.message) ? error.message : 'Browser study failed');
     console.error((error.cause ?? error).stack?.split('\n')
-      .filter(line => /compare-iqb-browser-(?:study|profiles)\.mjs:/.test(line)).join('\n'));
+      .filter(line => /compare-iqb-browser-(?:study|profiles|commands|reports)\.mjs:/.test(line)).join('\n'));
     process.exitCode = 1;
   });
 }
