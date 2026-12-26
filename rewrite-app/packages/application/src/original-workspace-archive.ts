@@ -1,6 +1,7 @@
 import type {SourcePackage,WorkspaceActivityEvent} from '@testcenter-rewrite-app/domain';
 import bunzip from 'seek-bzip';
 import {FirstSliceError} from './first-slice-error.js';
+import {originalResourcePackagePrefix} from './original-resource-package.js';
 
 type Entry={fileName:string;uncompressedSize:number;modifiedAt?:string};
 export type WorkspaceArchiveOrigin={archiveFileName:string;archiveSha256:string;archiveEntryName:string;archiveEntryModifiedAt?:string};
@@ -94,6 +95,7 @@ function orderArchiveCollisions<T extends {entryName:string}>(members:T[],paths:
  * Ordinary nested ZIPs are opaque resources. Only ITCR resources have their
  * own independently bounded installation contract. Never extract to disk. */
 export function createOriginalWorkspaceArchives<E extends Entry>(deps:{
+  originalUiVersion?: '19.0' | '19.2';
   decode:(source:SourcePackage)=>{bytes:Uint8Array}|null;
   entries:(bytes:Buffer,maximumEntries:number)=>E[]|null;
   read:(bytes:Buffer,entry:E,maximumBytes:number)=>Buffer|null;
@@ -102,25 +104,39 @@ export function createOriginalWorkspaceArchives<E extends Entry>(deps:{
 }) {
   const invalid=()=>new FirstSliceError(400,'workspace_archive_invalid','The ZIP archive is invalid.');
   const oversized=()=>new FirstSliceError(413,'workspace_archive_too_large','The ZIP archive exceeds its bounded archive, member, entry or expanded-size limit.');
-  return {read(source:SourcePackage, iqbTraversal=false):Array<{entryName:string;bytes:Buffer;modifiedAt?:string}>{
+  return {read(source:SourcePackage, iqbTraversal=false){
     const decoded=deps.decode(source);if(!decoded)throw invalid();
     if(decoded.bytes.byteLength>64*1024*1024)throw oversized();
     const bytes=Buffer.from(decoded.bytes),entries=deps.entries(bytes,10_000);if(!entries)throw invalid();
-    const identities=new Set<string>(),files=new Set<string>(),paths:string[]=[];let expanded=0;
+    const identities=new Map<string,string>(),files=new Set<string>(),paths:string[]=[];let expanded=0;
+    const exact=new Set<string>(),rejectedPackages=new Set<string>();
     for(const entry of entries){
       const directory=entry.fileName.endsWith('/');if(!deps.safe(entry.fileName,directory))throw invalid();
-      const path=deps.normalize(entry.fileName),key=path.toLowerCase();if(identities.has(key))throw invalid();identities.add(key);paths.push(path);
+      const path=deps.normalize(entry.fileName),key=path.toLowerCase();
+      const previous=identities.get(key);
+      if(previous!==undefined){
+        // Keep distinct spellings of the same ITCR suffix for individual
+        // rejection reports. Neither member may reach storage. Exact duplicates,
+        // directories and any other ambiguous path still reject the container.
+        const stem=originalResourcePackagePrefix(path,'19.2');
+        if(deps.originalUiVersion!=='19.2'||directory||!files.has(key)||exact.has(path)||
+            !stem||stem.endsWith('/')||stem===path||originalResourcePackagePrefix(previous,'19.2')!==stem)throw invalid();
+        rejectedPackages.add(key);
+      }
+      exact.add(path);identities.set(key,path);paths.push(path);
       const limit=/\.itcr\.zip$/i.test(path)?64*1024*1024:20*1024*1024;
       if(!Number.isSafeInteger(entry.uncompressedSize)||entry.uncompressedSize<0)throw invalid();
       expanded+=entry.uncompressedSize;if(entry.uncompressedSize>limit||expanded>50*1024*1024)throw oversized();
       if(!directory)files.add(key);
     }
     for(const path of paths){const parts=path.toLowerCase().split('/');for(let i=1;i<parts.length;i++)if(files.has(parts.slice(0,i).join('/')))throw invalid();}
-    const members:Array<{entryName:string;bytes:Buffer;modifiedAt?:string}>=[];
+    const members:Array<{entryName:string;bytes:Buffer;modifiedAt?:string;rejectPackage?:boolean}>=[];
     for(const entry of entries){
       const directory=entry.fileName.endsWith('/'),path=deps.normalize(entry.fileName);
       const content=deps.read(bytes,entry,directory?0:/\.itcr\.zip$/i.test(path)?64*1024*1024:20*1024*1024);
-      if(content===null)throw invalid();if(!directory)members.push({entryName:path,bytes:Buffer.from(content),...(entry.modifiedAt?{modifiedAt:entry.modifiedAt}:{})});
+      if(content===null)throw invalid();if(!directory)members.push({entryName:path,bytes:Buffer.from(content),
+        ...(rejectedPackages.has(path.toLowerCase())?{rejectPackage:true}:{}),
+        ...(entry.modifiedAt?{modifiedAt:entry.modifiedAt}:{})});
     }
     return iqbTraversal ? orderArchiveCollisions(members,paths) : members;
   }};

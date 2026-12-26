@@ -19,7 +19,9 @@ import {createOriginalWorkspaceArchives,assertWorkspaceUploadName,applyWorkspace
 import {originalResourceMediaType} from './original-resource-media-type.js';
 import type {OriginalWorkspaceUploadReport} from '@testcenter-rewrite-app/domain';
 import type {WorkspaceArchiveUploadReport} from '@testcenter-rewrite-app/domain';
-import {createOriginalResourcePackages} from './original-resource-package.js';
+import {
+  createOriginalResourcePackages, indexResourceStorageNames, resourceNameConflictMessage, resourceStorageNames
+} from './original-resource-package.js';
 import {createOriginalReportTextComparator} from './original-report-collation.js';
 import {originalReviewReportCategoryKeys,projectOriginalReviewReportRows,encodeOriginalReportJson,formatOriginalResponseReport,formatOriginalUnitStateReport,
   originalLogReportColumns,projectOriginalLogReportRows,type OriginalLogReportRecord} from './original-workspace-report-wire.js';
@@ -28517,29 +28519,48 @@ export const createFirstSliceServices = (
     return {awaitingUnit:false};
   };
   const assertWorkspaceFileIdentity = (source: SourcePackage, sources: SourcePackage[], events: WorkspaceActivityEvent[],
-      excludedId?: string, project: UploadProjection = projectWorkspaceFile) => {
+      excludedId?: string, project: UploadProjection = projectWorkspaceFile, conflictingSiblings?: string[]) => {
     const identity=workspaceFileReplacementIdentity(projectWorkspaceFile(source));
-    const duplicate=selectCurrentWorkspaceFiles(sources,events).find(value=>{
-      if (value.status==='rejected' || value.sourcePackageId===excludedId) return false;
+    const name=source.fileName.split('/').at(-1)!;
+    const occupied=identity.fileType==='Resource' && dependencies.originalUiVersion==='19.2'
+      ? new Set(resourceStorageNames(name)) : null;
+    const conflicts=new Set(conflictingSiblings);
+    let duplicate: SourcePackage | undefined;
+    // Recheck stored names against the same snapshot used for the write
+    // reservation. A batch preflight alone cannot cover concurrent uploads.
+    for (const value of selectCurrentWorkspaceFiles(sources,events)) {
+      if (value.status==='rejected' || value.sourcePackageId===excludedId) continue;
       const current = project(value);
-      if (current.fileType !== identity.fileType) return false;
+      if (current.fileType !== identity.fileType) continue;
+      if (occupied) {
+        const other=current.fileName.split('/').at(-1)!;
+        if (other!==name && resourceStorageNames(other).some(path=>occupied.has(path))) conflicts.add(other);
+      }
       const existing=workspaceFileReplacementIdentity(current);
       if ('widgetModel' in identity && 'widgetModel' in existing && identity.widgetModel === existing.widgetModel &&
           identity.moduleId !== existing.moduleId) {
         throw new FirstSliceError(409,'workspace_widget_model_conflict',
           'A different widget in this workspace already provides this model.',{model:identity.widgetModel});
       }
-      return existing.fileType===identity.fileType && existing.identifier===identity.identifier;
-    });
+      if (existing.fileType===identity.fileType && existing.identifier===identity.identifier) {
+        duplicate ??= value;
+        if (!occupied) break;
+      }
+    }
+    const storageConflict=conflicts.size ? resourceNameConflictMessage(conflicts) : undefined;
     if (duplicate) throw new FirstSliceError(409,'workspace_file_identifier_duplicate',
-      'A current file of the same type already uses this identifier.',{conflictingSourcePackageId:duplicate.sourcePackageId});
+      'A current file of the same type already uses this identifier.',{conflictingSourcePackageId:duplicate.sourcePackageId,
+        ...(storageConflict ? {storageConflict} : {})});
+    if (storageConflict) throw new FirstSliceError(409,'workspace_resource_package_name_conflict',storageConflict);
   };
   const workspaceArchives=createOriginalWorkspaceArchives({decode:decodePersistedSourceDocument,
+    originalUiVersion:dependencies.originalUiVersion,
     entries:readZipEntries,read:readWorkspaceZipEntry,
     safe:isSafeRelativeArchivePath,normalize:normalizeZipEntryPath});
   type WorkspaceUploadScope = {tenantKey:string; workspaceKey:string};
-  type WorkspaceUploadMember = {entryName:string; fileName:string; bytes:Uint8Array; archiveOrigin?:WorkspaceArchiveOrigin};
+  type WorkspaceUploadMember = {entryName:string; fileName:string; bytes:Uint8Array; archiveOrigin?:WorkspaceArchiveOrigin; rejectPackage?:boolean};
   type WorkspaceUploadOptions = {archiveOrigin?:WorkspaceArchiveOrigin; authority?:OriginalWorkspaceWriteAuthority; project?:UploadProjection;
+    conflictingSiblings?:string[];
     deferAvailability?:boolean; includeXmlSyntaxDetails?:boolean; allowMissingCheckUnit?:boolean; batchReport?:{reportedUnused:boolean}};
   const encodedWorkspaceDocument = (bytes:Uint8Array, mediaType:string) =>
     'data:'+mediaType+';base64,'+Buffer.from(bytes.buffer,bytes.byteOffset,bytes.byteLength).toString('base64');
@@ -28552,6 +28573,7 @@ export const createFirstSliceServices = (
     const sha256=createHash('sha256').update(decodePersistedSourceDocument(archive)!.bytes).digest('hex');
     return {sha256,members:members.map(member=>({
       entryName:reportPrefix+member.entryName, fileName:member.entryName.split('/').at(-1)!, bytes:member.bytes,
+      rejectPackage:member.rejectPackage,
       archiveOrigin:{archiveFileName:archive.fileName,archiveSha256:sha256,archiveEntryName:member.entryName,
         ...(member.modifiedAt?{archiveEntryModifiedAt:member.modifiedAt}:{})}
     }))};
@@ -28575,6 +28597,10 @@ export const createFirstSliceServices = (
       const order=typeOrder<0||unrecognizedXml?workspaceUploadOrder.length:typeOrder;
       return{...member,index,mediaType,sourceDocument:probe.sourceDocument!,order,projected,identifier};
     }).sort((a,b)=>a.order-b.order||a.index-b.index);
+    const resourceSiblings=dependencies.originalUiVersion==='19.2' && candidates.length>1
+      ? indexResourceStorageNames(candidates.filter(row=>row.projected.fileType==='Resource').map(row=>row.fileName))
+      : undefined;
+    const firstResourceName=new Map<string,string>();
     // Original validates Resource+Unit as a category before Booklet and roster.
     // Its upload-time unused warnings describe that cache, not the final graph.
     const hasUnitUpload=candidates.some(member=>member.order===1);
@@ -28608,6 +28634,8 @@ export const createFirstSliceServices = (
     }
     const finalResourceCandidate=new Map(candidates.filter(member=>member.order===0).map(member=>[member.identifier,member]));
     for(const member of candidates){
+      const resource=member.projected.fileType==='Resource';
+      if (resource && !firstResourceName.has(member.identifier)) firstResourceName.set(member.identifier,member.fileName);
       // 19.0 reports category details on the cached winner. 19.2 validates
       // every uploaded file, including superseded members of the same ZIP.
       const archiveProfile=authority&&member.archiveOrigin&&xmlValidationContext.profile==='original-19'
@@ -28621,8 +28649,15 @@ export const createFirstSliceServices = (
         ...(/\.itcr\.zip$/i.test(member.fileName)?{archiveEntries:readZipEntries(Buffer.from(member.bytes.buffer,member.bytes.byteOffset,member.bytes.byteLength),10_000)?.length}:{})
       });
       try{
+        const conflictingSiblings=resource ? resourceSiblings?.(member.fileName) : undefined;
+        if (member.rejectPackage) {
+          if (!conflictingSiblings?.length) throw new FirstSliceError(400,'workspace_archive_invalid','The ZIP archive is invalid.');
+          throw new FirstSliceError(409,'workspace_resource_package_name_conflict',
+            resourceNameConflictMessage(new Set(conflictingSiblings)));
+        }
         const result=await uploadPhysicalWorkspaceFile({...scope,fileName:member.fileName,mediaType:member.mediaType,sourceDocument:member.sourceDocument},
           {archiveOrigin:member.archiveOrigin, authority, project, deferAvailability:true, includeXmlSyntaxDetails:true,
+            conflictingSiblings,
             allowMissingCheckUnit: !!multipart && !!authority && xmlValidationContext.profile==='original-19' &&
               /\.xml$/i.test(member.fileName),
             ...(['Resource','Unit','Booklet'].includes(member.projected.fileType)?{batchReport:{reportedUnused:unused}}:{})});
@@ -28650,6 +28685,13 @@ export const createFirstSliceServices = (
           const id=error.details&&typeof error.details==='object'&&'conflictingSourcePackageId'in error.details?error.details.conflictingSourcePackageId:null;
           const duplicate=typeof id==='string'?await repository.getSourcePackageById(id):null;
           if(duplicate)diagnostics.splice(0,diagnostics.length,`Duplicate ${member.projected.fileType}-Id: \`${member.identifier}\` (${duplicate.fileName.split('/').at(-1)})`);
+          const storageConflict=(error.details as {storageConflict?:string})?.storageConflict;
+          if (storageConflict) diagnostics.push(storageConflict);
+        } else if (error.errorCode==='workspace_resource_package_name_conflict') {
+          // Both colliding archives are rejected, but the second declaration
+          // of an ID still receives the duplicate diagnostic in the report.
+          const first=firstResourceName.get(member.identifier);
+          if (first && first!==member.fileName) diagnostics.unshift(`Duplicate Resource-Id: \`${member.identifier}\` (${first})`);
         }
         for(const message of diagnostics)appendWorkspaceFileReport(validationReport,'error',message);
         entries.push({entryName:member.entryName,fileName:member.fileName,status:'rejected',validationReport,sourcePackageId:null,message:diagnostics.join('\n')||error.message,errorCode:error.errorCode});
@@ -29033,7 +29075,7 @@ export const createFirstSliceServices = (
         importJob:result.importJob,stagedContentRelease:result.stagedContentRelease,workspaceAvailability:result.workspaceAvailability,
         ...(result.participantRosterImport ? {participantRosterImport:result.participantRosterImport} : {})};
     }
-    assertWorkspaceFileIdentity(sourcePackage,sourcePackages,activityEvents,undefined,options.project);
+    assertWorkspaceFileIdentity(sourcePackage,sourcePackages,activityEvents,undefined,options.project,options.conflictingSiblings);
     const {awaitingUnit}=checkWorkspaceFileDependencies(sourcePackage,sourcePackages,activityEvents,
       {allowMissingCheckUnit:options.allowMissingCheckUnit===true,project:options.project});
     if (file.fileType==='Testtakers') await assertTenantTesttakersIdentitiesAvailable({
@@ -29163,7 +29205,8 @@ export const createFirstSliceServices = (
     }
     if (workspaceFile) {
       try {
-        assertWorkspaceFileIdentity(replacementSourcePackage,sourcePackages,activityEvents,replacedSourcePackage.sourcePackageId,options.project);
+        assertWorkspaceFileIdentity(replacementSourcePackage,sourcePackages,activityEvents,
+          replacedSourcePackage.sourcePackageId,options.project,options.conflictingSiblings);
       } catch (error) {
         // A canonical, ID-addressed update of an existing definition keeps
         // both physical paths. Never authorize a new duplicate or a name-only

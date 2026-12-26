@@ -167,6 +167,17 @@ also checks the clock before and after the jump, including the padding
 around the icon in 19.2. The paired command study checks the jump
 receipts and the version-specific restart warning on unlock (P052).
 
+P059, P063 and P065 cover the IQB 19.2 handling of package names.
+`Archiv.iTcR.zIp` is downloaded by its actual name. A participant reads
+`Archiv/read.txt` from the current revision. A loose resource named
+`Archiv` cannot occupy that directory. Conflicts in one ZIP are rejected
+on both sides while independent files are imported. Two spellings of
+the same package suffix can receive individual errors without installing
+either package. Other ambiguous paths still reject the whole archive.
+The tests also race two uploads for the same directory. Run
+`npm run test:native-resource-packages:built` and repeat with
+`FIRST_SLICE_STORE=postgres` and a disposable `FIRST_SLICE_POSTGRES_URL`.
+
 P062 includes a return to the operator starter and immediate sign-out
 while a confirmed file deletion is in flight. The content smoke holds the
 real DELETE until both actions have been confirmed. It requires the delete

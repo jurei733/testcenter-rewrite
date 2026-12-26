@@ -160,6 +160,106 @@ for(const kind of kinds)test(kind+': installed resource archives preserve scope,
       assert.equal(Buffer.from((await own.resource('Resource/Upper.ITCR.ZIP/member.txt')).bytes).toString(),'upper suffix');
       await assert.rejects(own.resource('Resource/Upper/member.txt'),denied(404));
     });
+    const modern = createFirstSliceServices({repository, originalXmlSchemaValidator:validator,
+      xmlSchemaProfile:'original-19', originalUiVersion:'19.2'});
+    const upload = (fileName, bytes) => modern.contentIntake.uploadWorkspaceFile({...own.scope, fileName,
+      mediaType:'application/zip', sourceDocument:'data:application/zip;base64,' + bytes.toString('base64')});
+    const plain = fileName => modern.contentIntake.uploadWorkspaceFile({...own.scope, fileName,
+      mediaType:'text/plain', sourceDocument:'owned text'});
+    const member = async name => {
+      const {bytes} = await modern.originalTest.resource({groupToken:own.person.groupToken,
+        workspaceNumber:own.native.workspaceId, path:'Resource/' + name});
+      return Buffer.from(bytes);
+    };
+    await t.test(kind + ' IQB 19.2 reads package members independently of the extension case', async () => {
+      assert.equal((await member('Upper/member.txt')).toString(),'upper suffix');
+      const first = zip([['read.txt','first']]);
+      const second = zip([['read.txt','second Ω']]);
+      await upload('Archiv.iTcR.zIp', first);
+      assert.equal((await member('Archiv/read.txt')).toString(), 'first');
+      await upload('Archiv.iTcR.zIp', second);
+      assert.equal((await member('Archiv/read.txt')).toString(), 'second Ω');
+      assert.deepEqual(await member('Archiv.iTcR.zIp'), second);
+    });
+    await t.test(kind + ' IQB 19.2 reserves both names of a resource package before publishing', async () => {
+      const conflict = denied(409, 'workspace_resource_package_name_conflict');
+      await assert.rejects(plain('Upper'), conflict);
+      assert.equal((await member('Upper/member.txt')).toString(), 'upper suffix');
+      await plain('Blatt.txt');
+      await assert.rejects(upload('Blatt.txt.ITCR.ZIP',first), conflict);
+      assert.equal((await member('Blatt.txt')).toString(), 'owned text');
+      // The directory, unlike the suffix, retains its exact case.
+      await plain('upper');
+      assert.equal((await member('upper')).toString(), 'owned text');
+      await assert.rejects(upload('Upper.ITCR.ZIP.itcr.zip', first), conflict);
+      const {archiveReport} = await upload('Ersatz.zip', zip([['Upper.ITCR.ZIP',first],['Upper','text']]));
+      assert.equal(archiveReport.rejectedCount,2);
+      assert.equal(archiveReport.replacedCount,0);
+      assert.equal((await member('Upper/member.txt')).toString(),'upper suffix');
+    });
+    await t.test(kind + ' IQB 19.2 refuses both colliding ZIP members in either order and imports their sibling', async () => {
+      for (const [prefix,reverse] of [['Bild',false],['Ton',true]]) {
+        const archive = prefix + '.ITCR.ZIP';
+        const files = [[archive, first],[prefix,'text']];
+        const unrelated = prefix + '.txt';
+        const {archiveReport} = await upload('Mappe.zip', zip([...(reverse ? files.reverse() : files),[unrelated,'OK']]));
+        assert.equal(archiveReport.importedCount,1);
+        assert.equal(archiveReport.rejectedCount,2);
+        for (const [name,other] of [[prefix,archive],[archive,prefix]]) {
+          const entry = archiveReport.entries.find(row => row.fileName === name);
+          assert.equal(entry.status,'rejected');
+          assert.equal(entry.sourcePackageId,null);
+          assert.deepEqual(entry.validationReport.error,
+            ['Can not be stored together with `' + other + '`: a package also takes its file name without the extension.']);
+        }
+        assert.equal((await member(unrelated)).toString(), 'OK');
+      }
+    });
+    await t.test(kind + ' IQB 19.2 lists all resource conflicts and retains duplicate ID diagnostics', async () => {
+      const {archiveReport} = await upload('Drei.zip',zip([
+        ['Haus.ITCR.ZIP',first],['Haus.itcr.zip',first],['Haus','plain']
+      ]));
+      assert.equal(archiveReport.rejectedCount,3);
+      const failures = Object.fromEntries(archiveReport.entries.map(item=>[item.fileName,item.validationReport.error]));
+      assert.deepEqual(failures['Haus.itcr.zip'],[
+        'Duplicate Resource-Id: `HAUS.ITCR.ZIP` (Haus.ITCR.ZIP)',
+        'Can not be stored together with `Haus`, `Haus.ITCR.ZIP`: a package also takes its file name without the extension.'
+      ]);
+      assert.deepEqual(failures.Haus,[
+        'Can not be stored together with `Haus.ITCR.ZIP`, `Haus.itcr.zip`: a package also takes its file name without the extension.'
+      ]);
+      for (const name of ['Haus','Haus.itcr.zip','Haus.ITCR.ZIP']) {
+        await assert.rejects(member(name),denied(404));
+      }
+    });
+    await t.test(kind + ' IQB 19.2 retains whole-archive rejection for ambiguous paths', async () => {
+      for (const names of [
+        ['Bild.ITCR.ZIP','Bild.ITCR.ZIP'],
+        ['Fluss.ITCR.ZIP','fluss.itcr.zip'],
+        ['Ordner/Haus.itcr.zip','ordner/Haus.ITCR.ZIP'],
+        ['Text.txt','text.txt'],
+        ['Weg','Weg/Haus.itcr.zip']
+      ]) {
+        const files = names.map(name=>[name,first]);
+        await assert.rejects(upload('Mehrdeutig.zip',zip([['KeinImport.txt','Nein'],...files])),
+          denied(400,'workspace_archive_invalid'));
+      }
+      await assert.rejects(member('KeinImport.txt'),denied(404));
+    });
+    await t.test(kind + ' concurrent IQB 19.2 uploads cannot both reserve a package directory', async () => {
+      const results = await Promise.allSettled([plain('Ordner'),upload('Ordner.ITCR.ZIP',first)]);
+      assert.equal(results.filter(row=>row.status==='fulfilled').length,1);
+      const error = results.find(row=>row.status==='rejected').reason;
+      assert.equal(error.statusCode,409);
+      assert.ok(['workspace_resource_package_name_conflict','workspace_file_upload_conflict'].includes(error.errorCode));
+      if (results[0].status === 'fulfilled') {
+        assert.equal((await member('Ordner')).toString(),'owned text');
+        await assert.rejects(member('Ordner.ITCR.ZIP'),denied(404));
+      } else {
+        assert.deepEqual(await member('Ordner.ITCR.ZIP'),first);
+        await assert.rejects(member('Ordner'),denied(404));
+      }
+    });
     await t.test('reopening retains native archive access and every existing private Unit response',async()=>{
       await reopen();
       assert.equal(Buffer.from((await own.resource('Resource/GeoGebra/GeoGebra/deployggb.js')).bytes).toString(),'/* replacement Ω */');

@@ -20,6 +20,15 @@ const profileUpload = ['19.0', '19.2'].map(version => ui('monitor-profile-upload
   'monitor_profile_upload=' + version + '-replacement-filter-controls-and-retained-runs:passed'));
 const blockProfiles = ['19.0', '19.2'].flatMap(version => ['no', 'yes'].map(mode =>
   ui('monitor-profile-upload', 'monitor_profile_upload=' + version + '-goto-' + mode + '-receipt-selection-and-clock:passed')));
+const packageReads = ['memory','file','sqlite'].map(store =>
+  unit(store + ' IQB 19.2 reads package members independently of the extension case'));
+const packageNames = ['memory','file','sqlite'].flatMap(store => [
+  unit(store + ' IQB 19.2 reserves both names of a resource package before publishing'),
+  unit(store + ' IQB 19.2 refuses both colliding ZIP members in either order and imports their sibling'),
+  unit(store + ' IQB 19.2 lists all resource conflicts and retains duplicate ID diagnostics'),
+  unit(store + ' IQB 19.2 retains whole-archive rejection for ambiguous paths'),
+  unit(store + ' concurrent IQB 19.2 uploads cannot both reserve a package directory')
+]);
 const publicSettings = ui('original-administration',
   'original_settings=public-sign-in-receives-intro-logo-theme-warning-and-three-notices:passed');
 const entry = check => ui('participant-entry', 'native_participant_entry=' + check + ':passed');
@@ -381,6 +390,8 @@ export const applicationTargets = [
     unit("a native Testtakers upload uses the saved choice for the repaired Booklet"),
     unit("native roster uploads distinguish Group ID spelling and reject an exact duplicate before replacing a file")],
   ["P059", "Upload resource files",
+    ...packageReads,
+    ...packageNames,
     playerFiles,
     unit("Source filename-derived Player IDs resolve through actual live publication and participant resources"),
     unit("Unit, Player and free resource replacements use current exact bytes without publishing replacement test identities"),
@@ -405,6 +416,7 @@ export const applicationTargets = [
     sqlite("workspace dependency references block deleting a used loose source"),
     sqlite("source-package batch deletion resolves selected dependency graphs safely")],
   ["P063", "Dependency calculation between files",
+    ...packageReads,
     content('mixed-deletion-reports-and-keeps-dependent-unit'),
     studyFiles,
     unit("file lists and dependency reads retain the report shape from the upload batch"),
@@ -417,6 +429,7 @@ export const applicationTargets = [
     ui("original-xml-schema", "strict_xsd=mobile:passed"),
     unit("declaration errors retain the reference line and never expose malformed or unbounded labels")],
   ["P065", "Duplicate detection for IDs and names",
+    ...packageNames,
     content('rejected-id-change-keeps-active-booklet-bytes-and-releases-unused-id'),
     unit("same-basename ZIP Units keep one overwrite warning on the current catalog revision"),
     unit("native duplicate reports include login order, location and the count of other logins and groups"),

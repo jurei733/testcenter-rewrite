@@ -167,9 +167,10 @@ export function createOriginalTestFiles(deps:{repository:FirstSliceRepository;pr
    const[sources,events]=await Promise.all([deps.repository.listSourcePackagesByWorkspace(scope.tenantId,scope.workspaceId),deps.repository.listWorkspaceActivityEventsByWorkspace(scope.tenantId,scope.workspaceId)]);
    const current=selectCurrentWorkspaceFiles(sources,events).filter(row=>row.status!=='rejected'&&row.fileName.startsWith('Resource/'));
    const matches=current.filter(row=>row.fileName===path);
-   const packages=current.filter(row=>/\.itcr\.zip$/i.test(row.fileName)&&path.startsWith(originalResourcePackagePrefix(row.fileName)+'/'));
+   const packages=current.filter(row=>/\.itcr\.zip$/i.test(row.fileName)&&
+     path.startsWith(originalResourcePackagePrefix(row.fileName,deps.originalUiVersion)+'/'));
    if(matches.length+packages.length!==1)throw new FirstSliceError(404,'original_resource_unavailable',`File not found: \`${path}\``);
-   if(packages.length){const source=packages[0]!,prefix=originalResourcePackagePrefix(source.fileName);
+   if(packages.length){const source=packages[0]!,prefix=originalResourcePackagePrefix(source.fileName,deps.originalUiVersion);
     const bytes=deps.readPackage(source,path.slice(prefix.length+1));
     if(!bytes)throw new FirstSliceError(404,'original_resource_unavailable',`File not found: \`${path}\``);
     return{bytes,contentType:originalResourceMediaType(path)};

@@ -7,10 +7,43 @@ const memberLimit = 20 * 1024 * 1024;
 const expandedLimit = 256 * 1024 * 1024;
 const entryLimit = 10_000;
 
-// Source ResourceFile uses PHP basename($name, '.itcr.zip'): suffix removal
-// is case-sensitive even though package recognition is case-insensitive.
-export function originalResourcePackagePrefix(fileName: string): string {
+// The earlier ResourceFile used PHP basename($name, '.itcr.zip').
+// IQB 19.2 strips any casing of the suffix and preserves the exact stem.
+export function originalResourcePackagePrefix(fileName: string, version?: '19.0' | '19.2'): string {
+  if (version === '19.2') return fileName.replace(/\.itcr\.zip$/i, '');
   return fileName.endsWith('.itcr.zip') ? fileName.slice(0, -'.itcr.zip'.length) : fileName;
+}
+
+/** A package reserves its archive and the directory used for its members.
+ * Input names are physical basenames within one workspace's Resource folder. */
+export function resourceStorageNames(fileName: string): string[] {
+  const stem = originalResourcePackagePrefix(fileName, '19.2');
+  return stem && stem !== fileName ? [fileName, stem] : [fileName];
+}
+
+/** Consider siblings together so neither upload order nor ZIP traversal
+ * decides which of two incompatible files becomes live. */
+export function indexResourceStorageNames(names: Iterable<string>) {
+  const owners = new Map<string, Set<string>>();
+  for (const name of names) {
+    for (const path of resourceStorageNames(name)) {
+      const entries = owners.get(path) ?? new Set<string>();
+      entries.add(name);
+      owners.set(path, entries);
+    }
+  }
+  return (name: string): string[] => {
+    const others = new Set<string>();
+    for (const path of resourceStorageNames(name)) {
+      for (const owner of owners.get(path) ?? []) if (owner !== name) others.add(owner);
+    }
+    return [...others];
+  };
+}
+
+export function resourceNameConflictMessage(others: ReadonlySet<string>): string {
+  const names = [...others].sort().map(name => '`' + name + '`').join(', ');
+  return 'Can not be stored together with ' + names + ': a package also takes its file name without the extension.';
 }
 
 /** Keep the immutable archive, never extracted filesystem paths. A cache hit
@@ -31,7 +64,7 @@ export function createOriginalResourcePackages<E extends Entry>(deps: {
     'The resource archive exceeds its bounded archive, member, entry or expanded-size limit.');
   const open = (source: SourcePackage) => {
     if (!/\.itcr\.zip$/i.test(source.fileName) || source.sourceDocument === null ||
-        !originalResourcePackagePrefix(source.fileName).split('/').at(-1)) throw invalid();
+        !originalResourcePackagePrefix(source.fileName, '19.2').split('/').at(-1)) throw invalid();
     const key = JSON.stringify([source.tenantId, source.workspaceId, source.sourcePackageId]);
     const cached = cache.get(key);
     if (cached?.document === source.sourceDocument) {

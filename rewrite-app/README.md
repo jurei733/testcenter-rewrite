@@ -1080,6 +1080,11 @@ reached, clears a manual selection after a successful jump and shows the
 time hint across the full clock badge. The 19.0 profile keeps the manual
 selection and the earlier unlock warning. Both profiles support editing
 an activity filter with a single state in the Testtakers XML.
+When the server is pinned to 19.2, a resource package also reserves its
+directory name. For example, `Archiv.ITCR.ZIP` provides files under
+`Resource/Archiv/`. The case of the suffix is ignored. The directory
+keeps its original spelling. The 19.0 and unpinned profiles retain the
+earlier case-sensitive suffix handling.
 The selected release also controls the monitor profile
 and identity fields in both HTTP and WebSocket responses. Without a configured
 release, the native client can request the newer format with
