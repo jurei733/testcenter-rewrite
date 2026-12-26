@@ -237,6 +237,18 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-monitor-auto-next', s
       await all.focus();
       await monitor.keyboard.press('Tab');
       assert.ok(await sort.evaluate(button => button === document.activeElement));
+      assert.deepEqual(await sort.evaluate(button => {
+        const {left, right, top, width, height} = button.getBoundingClientRect();
+        return {
+          target: width >= 24 && height >= 24 ? 'ok' : [width, height],
+          opacity: getComputedStyle(button.querySelector('svg')).opacity,
+          hit: [left + 1, (left + right) / 2, right - 1].map(x => {
+            const element = document.elementFromPoint(x, top + height / 2);
+            return button.contains(element) ? 'button' : element?.className;
+          })
+        };
+      }), {target:'ok', opacity:'1', hit:['button','button','button']},
+      'The sort button stays visible on focus and clear of both adjacent controls.');
       const checkOrder = expected => monitor.waitForFunction(expectedIds =>
         JSON.stringify([...document.querySelectorAll('tc-test-session')].map(row => row.getAttribute('data-test-id'))) ===
         JSON.stringify(expectedIds), expected);

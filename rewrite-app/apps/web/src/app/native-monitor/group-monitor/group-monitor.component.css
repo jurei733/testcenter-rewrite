@@ -110,6 +110,18 @@
   animation-iteration-count: infinite;
 }
 
+/* IQB 19.0 uses a brighter stripe and accent. Keep higher contrast for
+   Live, the split identity view, focused actions and contrast preferences. */
+@media (prefers-contrast: no-preference) {
+  .adminbackground:not(:has(> .monitor-header)) .connection-status:is(.polling-fetch, .polling-sleep) {
+    background-image: linear-gradient(90deg, #009200 0%, #00c700 100%, #009200 200%);
+  }
+
+  .toolbar-content:not(.split-identity) button:enabled:not(:focus, :hover) .emph {
+    color: #b2ff59;
+  }
+}
+
 @keyframes move-gradient {
   0% {
     background-position: 0;
@@ -330,7 +342,9 @@
     padding-left: 1em;
   }
 
-  th.selection-header {
+  /* Match the full header selector so the scoped style for the sticky
+     row cannot paint scrolled columns above the selection controls. */
+  thead tr th.selection-header {
      padding-left: 5px;
      position: sticky;
      left: 0;
@@ -344,9 +358,24 @@
   }
 
   .selection-actions button {
-    width: 28px;
+    background: none;
+    border: 0;
+    color: var(--mat-sys-on-surface-variant);
+    cursor: pointer;
+    display: grid;
+    place-items: center;
+    width: 24px;
     height: 36px;
-    padding: 4px;
+    padding: 0;
+    /* Keep the same 18px column allowance as a Material sort arrow.
+       The hit area uses the adjacent cell's padding, away from the checkbox. */
+    margin-inline: 4px -10px;
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .selection-header[aria-sort="none"]:not(:hover, :focus-within) svg {
+      opacity: 0;
+    }
   }
 
 }
