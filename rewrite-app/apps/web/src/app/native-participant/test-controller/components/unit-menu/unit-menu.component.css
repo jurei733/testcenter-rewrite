@@ -11,6 +11,7 @@
   margin-bottom: 1em;
   flex: 1;
   max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .sidebar-bottom {
@@ -40,6 +41,7 @@ h3 {
 
 button {
   width: 100%;
+  white-space: normal;
   overflow: hidden;
   margin: 0.6em 0 0.6em;
   max-width: 32em;

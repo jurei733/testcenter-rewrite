@@ -325,6 +325,7 @@ export const applicationTargets = [
     ui("booklet-config", "Original booklet 33 passed")],
   ["P036", "Unit menu visibility",
     repeatedTitle,
+    ui('booklet-config','native_booklet_options=long-unit-menu-label-wraps-and-next-unit-is-selectable:passed'),
     ...starterAccess('group-monitor-preview-and-navigation'),
     unit('only the 19.2 group monitor preview forces the Unit menu in addition to review and trial'),
     ui("booklet-config", "Original booklet 42 passed"),

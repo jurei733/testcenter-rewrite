@@ -30,10 +30,12 @@
   // the Player and its controls in view while retaining all of the text.
   [tcScrollableLabel] {
     min-width: 0;
-    overflow: auto;
     overflow-wrap: anywhere;
     max-block-size: 3lh;
-    scrollbar-width: thin;
+    &[tabindex] {
+      overflow: auto;
+      scrollbar-width: thin;
+    }
     @media (max-height: 420px) { max-block-size: 1lh; }
   }
   .mdc-button.mat-tonal-button { border: 1px solid var(--mat-sys-outline-variant); }

@@ -7,7 +7,11 @@ export class ScrollableLabelDirective {
   constructor() {
     const element = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
     const update = () => {
-      if (element.scrollHeight > element.clientHeight + 1) {
+      // Firefox includes the font's descenders in scrollHeight even when
+      // a short heading fits on one line. The CSS limit is in whole lines.
+      const style = getComputedStyle(element);
+      const line = parseFloat(style.lineHeight) || parseFloat(style.fontSize);
+      if (element.scrollHeight - element.clientHeight > line / 2) {
         element.tabIndex = 0;
         element.title = element.textContent?.trim() ?? '';
       } else {

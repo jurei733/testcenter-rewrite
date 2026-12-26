@@ -124,7 +124,8 @@ async function checkTitles({browser,base,password,output}) {
         assert.equal((await caption.textContent()).trim(),repeatedTitle);
         const info = await caption.evaluate(e => ({
           readable:e.scrollWidth <= e.clientWidth + 1 && e.clientWidth > 0,
-          scrolls:e.scrollHeight > e.clientHeight + 1,tab:e.getAttribute('tabindex'),title:e.title
+          scrolls:e.scrollHeight > e.clientHeight + 1,
+          tab:e.getAttribute('tabindex'),title:e.title
         }));
         assert.ok(info.readable);
         assert.equal(info.tab,info.scrolls ? '0' : null);
@@ -135,11 +136,22 @@ async function checkTitles({browser,base,password,output}) {
           await page.keyboard.press('End');
           await page.waitForFunction(e => e.scrollTop > 0 && e.scrollTop + e.clientHeight >= e.scrollHeight - 1,
             await caption.elementHandle(), {timeout:3000});
+          await page.keyboard.press('Home');
+          await page.waitForFunction(e => e.scrollTop === 0,await caption.elementHandle(),{timeout:3000});
         }
       }
     }
     await page.screenshot({path:join(output,'long-titles-640.png')});
-    await by('unit-navigation-forward').click();
+    await page.setViewportSize({width:320,height:568});
+    await by('unit-menu').click();
+    const first = by('unit-menu-unitbutton-' + repeatedTitle);
+    await first.waitFor();
+    const menuItem = await first.evaluate(e => ({
+      text:e.textContent.trim(),fits:e.scrollWidth <= e.clientWidth + 1 && e.scrollHeight <= e.clientHeight + 1
+    }));
+    assert.deepEqual(menuItem,{text:repeatedTitle,fits:true},'The full task name must fit inside the menu item');
+    await page.screenshot({path:join(output,'long-titles-menu.png')});
+    await by('unit-menu-unitbutton-Ende').click();
     await by('unit-title').filter({hasText:'Ende'}).waitFor();
     await expectLayout(page,1);
     for (const caption of labels) {
@@ -149,6 +161,7 @@ async function checkTitles({browser,base,password,output}) {
     }
     assert.deepEqual(errors,[]);
     console.log('native_booklet_options=repeated-unit-title-scrolls-by-keyboard-with-menu-and-player-in-view:passed');
+    console.log('native_booklet_options=long-unit-menu-label-wraps-and-next-unit-is-selectable:passed');
   } finally {
     await page.close();
   }
