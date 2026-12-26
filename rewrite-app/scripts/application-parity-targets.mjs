@@ -10,8 +10,8 @@ const playerEnd = name => ['19.0', '19.2'].map(version =>
   ui('original-player-exit', 'native_player_end=' + version + ':' + name + ':passed'));
 const earlySample = ['19.0', '19.2'].map(version => ui('native-original-sample',
   'native_original_sample_package=' + version + '-early-focus-save-and-reload:passed'));
-const starter = role => ['19.0', '19.2'].map(version => ui('role-starters',
-  'role_starter=' + version + '-' + role + '-readable-and-operable:passed'));
+const starter = check => ['19.0', '19.2'].map(version => ui('role-starters',
+  'role_starter=' + version + '-' + check + ':passed'));
 const starterAccess = check => ['19.0', '19.2'].map(version => ui('starter-access',
   'starter_access=' + version + '-' + check + ':passed'));
 const profileUpload = ['19.0', '19.2'].map(version => ui('monitor-profile-upload',
@@ -108,16 +108,16 @@ export const applicationTargets = [
     unit("run-simulation: run-bound re-entry resets through the authorized resume use case"),
     ui("adaptive-runtime", "adaptive_native=run-simulation:expiry:locked:passed")],
   ["P017", "MONITOR-GROUP",
-    ...starter('monitor-group'),
+    ...starter('monitor-group-readable-and-operable'),
     native("native_monitor_ui=real-native-protected-login-and-profile-choice:passed"),
     ui("original-session", "original_session_browser=passwordless-real-name-step-without-work-native-passwordless-monitor:passed")],
   ["P018", "MONITOR-STUDY",
-    ...starter('monitor-study'),
+    ...starter('monitor-study-readable-and-operable'),
     unit("study login materializes only its workspace and returns group claims without inventing own Test claims"),
     unit("sqlite: study claims and session rows follow current Testtakers membership"),
     sqlite("study monitor counts saved roster participants before sign-in")],
   ["P019", "SYS-CHECK-LOGIN",
-    ...starter('sys-check-login'),
+    ...starter('sys-check-login-readable-and-operable'),
     systemCheck("native-system-check-single-claim-login-autostart"),
     systemCheck("native-system-check-single-claim-fresh-restoration-shortcut-without-return-loop"),
     unit("a Syscheck person cannot create or own a Test or use canonical participant/admin access")],
@@ -507,7 +507,7 @@ export const applicationTargets = [
     systemCheck("native-anonymous-system-check-reloaded-private-mode-saves-without-key-dialog"),
     systemCheck("native-anonymous-system-check-anonymous-private-mode-keeps-source-error-and-no-report")],
   ["P089", "Multiple system-check definitions with starter selection",
-    ...starter('sys-check-login'),
+    ...starter('sys-check-login-readable-and-operable'),
     systemCheck("native-system-check-source-starter-selection"),
     systemCheck("native-anonymous-system-check-public-multiple-checks")],
   ["P090", "Single system-check direct start",

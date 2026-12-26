@@ -64,6 +64,21 @@ test('the browser, system check and Docker markers require their own successful 
   assert.throws(() => checkOutput(image, { status: 0, log: actual }, { ...fixture, commit: 'old' }));
 });
 
+test('study navigation and the operability of the study starter require separate browser observations', () => {
+  const suite = plan.suites.find(entry => entry.command === 'smoke:ui:role-starters:built');
+  const markers = ['19.0', '19.2'].flatMap(version => [
+    'monitor-group-readable-and-operable',
+    'study-heading-and-home-link',
+    'monitor-study-readable-and-operable',
+    'sys-check-login-readable-and-operable'
+  ].map(name => 'role_starter=' + version + '-' + name + ':passed'));
+  const run = lines => checkOutput(suite, { status: 0, log: lines.join('\n') }, fixture);
+  assert.equal(run(markers).length, 8);
+  for (const marker of markers) {
+    assert.throws(() => run(markers.filter(line => line !== marker)), /missing/);
+  }
+});
+
 test('saved evidence stays bound to its suite, revision and complete output', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'tc-parity-observation-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
