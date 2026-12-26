@@ -764,6 +764,7 @@ export const applicationTargets = [
   ["P089", "Multiple system-check definitions with starter selection",
     ...starter('sys-check-login-readable-and-operable'),
     systemCheck("native-system-check-starter-hint-keeps-card-center-reachable-at-320"),
+    systemCheck("native-system-check-starter-scroll-cue-has-separate-space-and-retires-at-the-end"),
     systemCheck("native-system-check-source-starter-selection"),
     systemCheck("native-system-check-starter-file-order-after-login-and-reload"),
     systemCheck("native-anonymous-system-check-public-multiple-checks")],

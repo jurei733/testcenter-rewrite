@@ -617,9 +617,11 @@ refreshed session must return matching `access.sysCheck` and
 direct path. Run `npm run smoke:ui:native-system-check:built` to repeat
 the comparison on a built checkout.
 
-On a 320-pixel wide chooser, the browser aligns a real entry with
-**Unten geht es weiter**. The centre of the card must still receive
-clicks. The hint keeps its own target and can wrap at narrow widths.
+On a 320-pixel wide chooser, the browser moves a real entry to the
+bottom of the list. **Unten geht es weiter** must have its own space
+below the list and scroll the entries when clicked. It disappears at
+the end of the list and returns on scrolling back. The card must still
+receive clicks and open the selected check.
 
 P092 and P095 also use the restart fixture in this command. With the
 first packet held, both charts must show the original black grid on

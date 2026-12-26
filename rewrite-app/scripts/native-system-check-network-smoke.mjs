@@ -185,8 +185,8 @@ async function checkNetworkRestart({page, base, mark, reportBodies, requests}) {
   mark('native-system-check-network-restart-saves-current-run-only');
 }
 
-// Align a real card with the sticky hint. It must remain possible to press
-// the middle of the card without dismissing the hint or forcing the click.
+// The lowest fully visible card and the scroll control need separate hit
+// areas. A centre-only click misses cases where the label is partly covered.
 async function selectRestartCheck(page, base, mark) {
   const size = page.viewportSize();
   await page.setViewportSize({width: 320, height: 480});
@@ -194,7 +194,8 @@ async function selectRestartCheck(page, base, mark) {
     await page.goto(base + '/app/native-start');
     const choice = page.locator('[data-cy="syscheck-NETWORK.RESTART"]');
     await choice.waitFor();
-    await page.getByRole('button', {name: 'Unten geht es weiter', exact: true}).waitFor();
+    const down = page.getByRole('button', {name: 'Unten geht es weiter', exact: true});
+    await down.waitFor();
     await page.mouse.move(1, 1);
     await waitForFiniteDocumentAnimations(page);
     const reachable = await choice.evaluate(async button => {
@@ -204,17 +205,28 @@ async function selectRestartCheck(page, base, mark) {
         const rect = element.getBoundingClientRect();
         return {x: rect.left + rect.width / 2, y: rect.top + rect.height / 2};
       };
-      host.parentElement.scrollBy({top: center(button).y - center(hint).y, behavior: 'instant'});
+      const outlet = host.parentElement;
+      const bottom = outlet.getBoundingClientRect().bottom;
+      outlet.scrollBy({top: button.getBoundingClientRect().bottom - bottom + 2, behavior: 'instant'});
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       const {x, y} = center(button);
       return {
-        aligned: Math.abs(y - center(hint).y) <= 1,
-        clearance: hint.getBoundingClientRect().left >= x + 22,
+        aligned: Math.abs(button.getBoundingClientRect().bottom - bottom + 2) <= 1,
+        clearance: hint.getBoundingClientRect().top >= bottom && hint.getBoundingClientRect().bottom <= innerHeight,
         center: [-20, 0, 20].every(offset => button.contains(document.elementFromPoint(x + offset, y))),
         hint: hint.contains(document.elementFromPoint(center(hint).x, center(hint).y))
       };
     });
     assert.deepEqual(reachable, {aligned: true, clearance: true, center: true, hint: true});
+    const outlet = page.locator('.native-login-outlet');
+    const before = await outlet.evaluate(node => node.scrollTop);
+    await down.click();
+    await page.waitForFunction(top => document.querySelector('.native-login-outlet').scrollTop > top, before);
+    await outlet.evaluate(node => node.scrollTo({top: node.scrollHeight, behavior: 'instant'}));
+    await down.waitFor({state: 'detached'});
+    await outlet.evaluate(node => node.scrollTo({top: 0, behavior: 'instant'}));
+    await down.waitFor();
+    mark('native-system-check-starter-scroll-cue-has-separate-space-and-retires-at-the-end');
     await choice.click();
     await page.waitForURL(/\/w$/);
     assert.equal(page.url().split('/').at(-2), 'NETWORK.RESTART');

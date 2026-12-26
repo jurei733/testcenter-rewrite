@@ -76,17 +76,30 @@
   bottom: 24px;
   right: 24px;
   align-self: end;
-  // Keep the central 48px of each card reachable even when the last
-  // visible row sits behind the hint. Let its label wrap on narrow screens.
-  box-sizing: border-box;
-  max-width: calc(50% - 48px);
-  overflow-wrap: anywhere;
 
   display: flex;
   flex-direction: column;
   align-items: center;
 
   &:hover { transform: none; }
+}
+
+// The shared login outlet reserves this space outside the scrolling list.
+// Neither the button nor its label should cover a card on a narrow screen.
+@media (max-width: 720px) {
+  .scroll-button {
+    position: fixed;
+    bottom: calc(6px + env(safe-area-inset-bottom, 0px));
+    right: 16px;
+    flex-direction: row;
+    justify-content: center;
+    gap: 8px;
+    box-sizing: border-box;
+    min-height: 44px;
+    max-width: calc(100% - 32px);
+    padding-inline: 12px;
+    overflow-wrap: anywhere;
+  }
 }
 
 .sentinel {

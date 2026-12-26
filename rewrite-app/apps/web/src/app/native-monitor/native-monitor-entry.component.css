@@ -68,6 +68,11 @@ header mat-toolbar.compact-heading {
 
 /* The shell supplies the header/footer and a scrollable login outlet. */
 .native-login-outlet { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: auto; }
+@media (max-width: 720px) {
+  .native-login-outlet:has(> app-native-starter.has-scroll-hint) {
+    margin-bottom: calc(56px + env(safe-area-inset-bottom, 0px));
+  }
+}
 .native-login-host { flex: 1; max-height: 100%; }
 .login-page { display: flex; height: 100%; flex-direction: row; gap: 64px; color: var(--mat-sys-on-surface); }
 .welcome-section { display: flex; flex: 0 1 auto; flex-direction: column; align-items: center; width: 25%; gap: 48px; max-height: 100%; overflow: auto; box-sizing: border-box; padding: 64px 24px 20px; background: var(--mat-sys-secondary); }
