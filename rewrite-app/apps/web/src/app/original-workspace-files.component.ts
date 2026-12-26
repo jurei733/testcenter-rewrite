@@ -235,8 +235,8 @@ export class OriginalWorkspaceFilesComponent implements AfterViewInit,OnChanges,
  }
  async chooseFiles(event:Event):Promise<void> {
    const input=event.target as HTMLInputElement,files=Array.from(input.files??[]);input.value='';
-   if (!files.length || this.controller.busy) return;
-   const upload = this.workspaceNumber ? this.controller.uploadNative(files) :
+   if (!files.length || !this.controller.canSelectUpload) return;
+   const upload = this.workspaceNumber ? this.controller.chooseNativeFiles(files) :
      this.controller.upload(files.map(file=>({name:file.name,type:file.type,read:()=>new Promise<string>((done,reject)=>{
        const reader=new FileReader();reader.onload=()=>typeof reader.result==='string'?done(reader.result):reject(Error('Datei konnte nicht gelesen werden.'));
        reader.onerror=()=>reject(Error('Datei konnte nicht gelesen werden.'));reader.onabort=()=>reject(Error('Lesen abgebrochen.'));

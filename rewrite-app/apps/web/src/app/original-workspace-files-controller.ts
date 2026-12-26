@@ -57,6 +57,7 @@ export class OriginalWorkspaceFilesController {
   private deletionRetry?:{paths:string[];expectedSourcePackageIds:(string|null)[]};
   private owner:Owner|null=null;
   private uploadAbort:AbortController|null=null;
+  private catalogAfterWrite:Promise<boolean>|null=null;
   private destroyed=false;
   private sort={active:'name',direction:'asc'};
   private choiceRead=0;
@@ -158,8 +159,11 @@ export class OriginalWorkspaceFilesController {
   get hasDeletionSelection():boolean { return !!this.deletionRetry || this.selected.length>0; }
   get selected():OriginalWorkspaceFile[] { return this.files.filter(file=>file.isChecked); }
   get loadingFiles():boolean { return this.busy && this.nativeUploadProgress===null; }
+  get canSelectUpload():boolean {
+    return this.canWrite && !this.uploads.length && (!this.busy || this.catalogAfterWrite!==null);
+  }
   get canDismissUploadReport(): boolean {
-    return this.uploads.length > 0 && (!this.busy ||
+    return this.uploads.length > 0 && !this.uploads.some(row=>row.status==='queued') && (!this.busy ||
       (this.uploadAbort !== null && this.nativeUploadProgress === null));
   }
   get dependencyRowIds():string[] {
@@ -266,6 +270,7 @@ export class OriginalWorkspaceFilesController {
   }
   async connect(loadFiles=true):Promise<void> {
     this.deletionRetry=undefined;
+    this.catalogAfterWrite=null;
     this.uploadAbort?.abort();
     this.uploadAbort=null;
     const scope=this.current();this.epoch++;
@@ -326,6 +331,46 @@ export class OriginalWorkspaceFilesController {
     } catch(error){if(this.owns(owner))this.problem=problemText(error,'Dateien konnten nicht aktualisiert werden.');}
     finally{if(this.owns(owner)){this.busy=false;this.changed();}}
   }
+  // IQB accepts a new file choice as soon as the preceding report has
+  // closed. Keep one choice visible but defer sending it until both reads
+  // have succeeded and the same writable workspace is still open.
+  async chooseNativeFiles(files:File[]):Promise<void> {
+    const owner=this.owner, before=this.overview;
+    if(!owner?.workspaceNumber || !before || !files.length || !this.canSelectUpload)return;
+    const refresh=this.catalogAfterWrite;
+    if(refresh){
+      const waiting:OriginalWorkspaceUploadResult[]=files.map(file=>({name:file.name,status:'queued',message:''}));
+      this.uploads=waiting;
+      this.changed();
+      const refreshed=await refresh;
+      if(!this.owns(owner) || this.uploads!==waiting)return;
+      if(!refreshed || this.busy || !this.canWrite ||
+         this.overview?.tenant.tenantId!==before.tenant.tenantId ||
+         this.overview.workspace.workspaceId!==before.workspace.workspaceId){
+        this.uploads=waiting.map(row=>({...row,status:'error',
+          message:'Datei nicht hochgeladen. Bitte prüfen Sie den Arbeitsbereich und wählen Sie die Datei erneut aus.'}));
+        this.changed();
+        return;
+      }
+    }
+    await this.uploadNative(files);
+  }
+  private refreshAfterWrite(owner:Owner):Promise<void> {
+    const read=this.load(owner);
+    if(owner.workspaceNumber)this.catalogAfterWrite=read.then(()=>true,()=>false);
+    this.changed();
+    return read;
+  }
+  private discardStaleCatalog(action:string):void {
+    // A failed read cannot undo a completed write. No action may use the
+    // old file identities until the user reloads the list.
+    this.grouped.clear();
+    this.files=[];
+    this.selectedRowId='';
+    this.overview=null;
+    this.dependencySizesCalculated=false;
+    this.problem=action+' Die Dateiliste konnte nicht aktualisiert werden.';
+  }
   async uploadNative(files:File[]):Promise<void> {
     const owner=this.owner;
     if(!owner?.workspaceNumber || !this.owns(owner) || !this.canWrite || this.busy || !files.length)return;
@@ -356,15 +401,15 @@ export class OriginalWorkspaceFilesController {
           return {name,status:validationReport.error?.length?'error':'completed',message:'',validationReport};
         });
       this.nativeUploadProgress=null;
-      this.changed();
-      await this.load(owner);
+      try { await this.refreshAfterWrite(owner); }
+      catch { if(this.owns(owner))this.discardStaleCatalog('Der Upload ist abgeschlossen.'); }
     } catch(error) {
       if(this.owns(owner)){
         this.uploads=[{name:'Upload',status:'error',message:'',validationReport:{error:[problemText(error,'Hochladen fehlgeschlagen.')]}}];
       }
     } finally {
       this.uploadSettled();
-      if(this.owns(owner)){this.uploadAbort=null;this.nativeUploadProgress=null;this.busy=false;this.changed();}
+      if(this.owns(owner)){this.catalogAfterWrite=null;this.uploadAbort=null;this.nativeUploadProgress=null;this.busy=false;this.changed();}
     }
   }
   private cancelPendingUploads():void {
@@ -420,23 +465,16 @@ export class OriginalWorkspaceFilesController {
           if(report.errors.length)messages.push(`${report.errors.length} Dateien konnten wegen eines Fehlers nicht gelöscht werden.`);
         }
         // IQB shows the server's deletion report before refreshing the list.
-        // Keep all writes disabled until the new selection is known.
+        // The next selection may wait, but no new write starts here.
         if(messages.length){
           this.notice={message:messages.join('<br>'),action:messages.length>1?'Achtung':''};
           onReport?.(this.notice);
         }
         try {
-          await this.load(owner);
+          await this.refreshAfterWrite(owner);
         } catch {
           if(!this.owns(owner))return false;
-          // A failed read cannot undo a completed write. Do not allow another
-          // deletion or download using the outdated catalogue.
-          this.grouped.clear();
-          this.files=[];
-          this.selectedRowId='';
-          this.overview=null;
-          this.dependencySizesCalculated=false;
-          this.problem='Der Löschvorgang ist abgeschlossen. Die Dateiliste konnte nicht aktualisiert werden.';
+          this.discardStaleCatalog('Der Löschvorgang ist abgeschlossen.');
           return true;
         }
         if(this.owns(owner) && this.canWrite)this.deletionRetry=nextRetry;
@@ -451,7 +489,7 @@ export class OriginalWorkspaceFilesController {
         }
         return false;
       }
-      finally{if(this.owns(owner)){this.busy=false;this.changed();}}
+      finally{if(this.owns(owner)){this.catalogAfterWrite=null;this.busy=false;this.changed();}}
     }};
   }
   private hasNativeNamedAddress(file:OriginalWorkspaceFile):boolean {
@@ -474,6 +512,7 @@ export class OriginalWorkspaceFilesController {
   }
   destroy():void {
     this.deletionRetry=undefined;
+    this.catalogAfterWrite=null;
     this.destroyed=true;this.epoch++;this.owner=null;
     this.clearDependencyChoices();
     this.uploadAbort?.abort();this.uploadAbort=null;

@@ -171,13 +171,13 @@
       </button>
       <button #uploadButton mat-raised-button data-cy="upload-files"
         matTooltip="Dateien hochladen/aktualisieren" matTooltipPosition="above"
-        [disabled]="!controller.canWrite || controller.busy || !!controller.uploads.length"
+        [disabled]="!controller.canSelectUpload"
         (click)="hiddenfileinput.click()">
         <mat-icon originalWorkspaceFileIcon name="upload" /> Hochladen
       </button>
     </div>
     <input #hiddenfileinput type="file" name="fileforvo" multiple hidden
-      data-cy="upload-file-select" [disabled]="!controller.canWrite || controller.busy"
+      data-cy="upload-file-select" [disabled]="!controller.canSelectUpload"
       (change)="chooseFiles($event)" />
     @if (controller.uploads.length) {
       <mat-card appearance="raised">
@@ -231,6 +231,9 @@
               <h2 class="subheading-2" [class.success]="upload.status === 'completed'"
                 [class.error]="upload.status === 'error'">{{upload.name}}</h2>
               @if (upload.status === 'uploading' || upload.status === 'queued') {
+                @if (upload.status === 'queued' && workspaceNumber) {
+                  <span role="status">Die Dateiliste wird aktualisiert. Der Upload startet danach.</span>
+                }
                 <mat-progress-bar mode="indeterminate" />
               } @else {
                 <app-original-workspace-file-notice

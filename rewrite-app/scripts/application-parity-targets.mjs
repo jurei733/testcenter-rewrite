@@ -57,6 +57,13 @@ const commandHistory = unit('mixed commands require exact receipts, locks, timer
 const content = check => ui('content', 'native_content=' + check + ':passed');
 const studyFiles = content('multipart-roster-and-system-check-with-linked-booklet-and-unit-round-trip');
 const playerFiles = content('owned-workspace-multipart-upload-and-report');
+const nextUpload = [
+  unit('one file selection survives an acknowledged native write while the catalog is refreshing'),
+  unit('a pending file choice cannot cross a failed refresh, revocation or workspace change'),
+  unit('a failed catalog read keeps the acknowledged upload report and excludes stale files'),
+  ...[1280,390].map(width => ui('original-workspace-files',
+    'native_workspace_files=' + width + '-keep-next-selection-during-refresh:passed'))
+];
 const emptyGroupExports = ui('original-workspace-files',
   'native_workspace_results=empty-results-exports-and-keyboard-sort-after-last-group-delete:passed');
 const systemCheck = name => ['smoke:ui:native-monitor:built', name, 'systemCheck'];
@@ -473,6 +480,7 @@ export const applicationTargets = [
 
   // 6. Workspace Content Administration
   ["P055", "Workspace file browser by type",
+    ...nextUpload,
     unit('the file view binds the workspace without reading releases, runs or source bodies'),
     ...['19.0', '19.2'].map(version =>
       ui('native-catalog-statistics', 'native_catalog_statistics=' + version + ':file-scope-matches-full-overview:passed')),
@@ -488,6 +496,7 @@ export const applicationTargets = [
     unit("Unit, Player and free resource replacements use current exact bytes without publishing replacement test identities"),
     sqlite("source document import resolves ZIP Testcenter unit definitions")],
   ["P057", "Upload booklets",
+    ...nextUpload,
     playerFiles,
     unit("a native dependency choice repairs its persisted Booklet and creates the first native release"),
     unit("a later Booklet joins the same workspace and the same participant session"),
@@ -499,6 +508,7 @@ export const applicationTargets = [
     unit("a native Testtakers upload uses the saved choice for the repaired Booklet"),
     unit("native roster uploads distinguish Group ID spelling and reject an exact duplicate before replacing a file")],
   ["P059", "Upload resource files",
+    ...nextUpload,
     unit('Verona 3.1 widgets identify their model with or without a schema URL'),
     ...packageReads,
     ...packageNames,
@@ -518,6 +528,7 @@ export const applicationTargets = [
     unit("native numeric files, dependency requests and downloads stay inside the workspace grant"),
     unit("sqlite: complete protected file catalog preserves bytes, metadata, read-only scope and immutable history")],
   ["P062", "Delete files with dependency protection",
+    ...nextUpload,
     unit('file deletion follows only the matching imports and still protects linked sessions and runs'),
     unit('a committed file deletion reports once before the refreshed workspace is available'),
     unit('a failed refresh after deletion disables stale files and never repeats the write'),

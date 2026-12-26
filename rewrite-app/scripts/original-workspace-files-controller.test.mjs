@@ -326,6 +326,112 @@ test('native deletion uses the same numeric workspace and mutation protection as
  assert.deepEqual(f.controller.deletionReport,reports);
  assert.equal(f.controller.notice.message,'1 Dateien erfolgreich gelöscht.');
 });
+test('one file selection survives an acknowledged native write while the catalog is refreshing',async()=>{
+ for(const action of ['delete','upload']) {
+  const native={...scope(),nativeRole:'RW',workspaceNumber:'17'};
+  const refresh=pending(),entered=pending(),writes=[];
+  let blocked=false;
+  const f=fixture(call=>{
+   if(call.method==='DELETE'||call.method==='POST') {
+    writes.push(call.method==='DELETE'?'delete':call.body.get('fileforvo[]').name);
+    blocked=writes.length===1;
+    return call.method==='DELETE'
+     ?{deleted:['Unit/owned.xml'],was_used:[],not_allowed:[],did_not_exist:[],incorrect_path:[],error:[]}
+     :{[writes.at(-1)]:[]};
+   }
+   if(blocked&&call.path.endsWith('/files')){entered.resolve();return refresh.promise;}
+   return normal(call);
+  },native);
+  const c=f.controller;
+  await c.connect();
+  c.checkAll('Unit',true);
+  const first=action==='delete'?c.captureDeletion().confirm():c.uploadNative([new File(['first'],'first.txt')]);
+  await entered.promise;
+  if(action==='upload'){
+   assert.equal(c.canSelectUpload,false,'the previous report is still open');
+   assert.ok(c.clearUploads());
+  }
+  assert.equal(c.canSelectUpload,true);
+  const next=c.chooseNativeFiles([new File(['second'],'second.txt')]);
+  assert.equal(c.canSelectUpload,false);
+  assert.equal(c.uploads[0].status,'queued');
+  assert.equal(c.clearUploads(),null);
+  await c.chooseNativeFiles([new File(['third'],'third.txt')]);
+  assert.equal(writes.length,1);
+  assert.equal(c.captureDeletion(),null);
+  blocked=false;
+  refresh.resolve(normal({path:'/files'}));
+  await Promise.all([first,next]);
+  assert.deepEqual(writes,[action==='delete'?'delete':'first.txt','second.txt']);
+  assert.equal(c.uploads[0].name,'second.txt');
+  assert.equal(c.uploads[0].status,'completed');
+  assert.equal(c.busy,false);
+ }
+});
+
+test('a failed catalog read keeps the acknowledged upload report and excludes stale files',async()=>{
+ const native={...scope(),nativeRole:'RW',workspaceNumber:'17'};
+ let blocked=false;
+ const {controller,calls}=fixture(call=>{
+  if(call.method==='POST'){blocked=true;return {'saved.txt':[]};}
+  if(blocked&&call.path.endsWith('/files'))throw Error('offline');
+  return normal(call);
+ },native);
+ await controller.connect();
+ const previous=controller.files[0];
+ await controller.chooseNativeFiles([new File(['ok'],'saved.txt')]);
+ assert.equal(controller.uploads[0].name,'saved.txt');
+ assert.equal(controller.uploads[0].status,'completed');
+ assert.match(controller.problem,/Dateiliste konnte nicht aktualisiert werden/);
+ assert.equal(controller.captureDownload(previous),null);
+ assert.ok(controller.clearUploads());
+ assert.equal(controller.canSelectUpload,false);
+ await controller.chooseNativeFiles([new File(['blocked'],'stale.txt')]);
+ blocked=false;
+ await controller.refresh();
+ assert.equal(controller.canSelectUpload,true);
+ assert.equal(calls.filter(call=>call.method==='POST').length,1);
+});
+
+test('a pending file choice cannot cross a failed refresh, revocation or workspace change',async()=>{
+ for(const change of ['failure','revoked','replacement','switch','destroy']) {
+  const native={...scope(),nativeRole:'RW',workspaceNumber:'17'};
+  const refresh=pending(),entered=pending();
+  let written=false;
+  const f=fixture(call=>{
+   if(call.method==='POST'){written=true;return {'first.txt':[]};}
+   if(written&&!call.path.endsWith('/files')){entered.resolve();return refresh.promise;}
+   return normal(call);
+  },native);
+  const c=f.controller;
+  await c.connect();
+  const first=c.uploadNative([new File(['first'],'first.txt')]);
+  await entered.promise;
+  assert.ok(c.clearUploads());
+  const next=c.chooseNativeFiles([new File(['second'],'second.txt')]);
+  assert.equal(c.uploads[0].status,'queued');
+  const identity=overview();
+  if(change==='replacement') {
+   identity.workspaceOverview.workspace.workspaceId='recreated';
+   f.setScope({...native,roles:[{...role(),workspaceId:'recreated'}]});
+  }
+  if(change==='switch') {f.setScope({...native,workspaceNumber:'18'});await c.connect(false);}
+  if(change==='revoked')f.setScope({...native,nativeRole:'RO'});
+  if(change==='destroy')c.destroy();
+  if(change==='failure')refresh.reject(Error('unavailable'));
+  else refresh.resolve(identity);
+  await Promise.all([first,next]);
+  assert.equal(f.calls.filter(call=>call.method==='POST').length,1,change);
+  if(change==='switch'||change==='destroy')assert.deepEqual(c.uploads,[]);
+  else {
+   assert.equal(c.uploads[0].status,'error',change);
+   assert.equal(c.uploads[0].name,'second.txt');
+   assert.match(c.uploads[0].message,/nicht hochgeladen/i);
+  }
+  if(change==='failure')assert.equal(c.canWrite,false);
+ }
+});
+
 test('a committed file deletion reports once before the refreshed workspace is available',async()=>{
  const native={...scope(),nativeRole:'RW',workspaceNumber:'17'};
  const report={deleted:['Unit/owned.xml'],was_used:[],not_allowed:[],did_not_exist:[],incorrect_path:[],error:[]};

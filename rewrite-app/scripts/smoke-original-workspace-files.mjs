@@ -152,6 +152,89 @@ async function readUnusedFileDiagnostics(page, fileName, input) {
  if(input==='keyboard')await trigger.and(page.locator(':focus-visible')).waitFor();
 }
 
+async function checkNextFileChoice(page,scope,writable,failRefresh){
+ const name='follow-up.txt',fileSelector='[data-cy="files-checkbox-FOLLOW-UP.TXT"]';
+ const close=page.locator('[data-cy="close-upload-report"]');
+ const button=page.locator('[data-cy="upload-files"]');
+ const remove=async()=>{
+  await page.locator(fileSelector+' input').check();
+  const result=responseFor(page,'DELETE',writable.workspace+'/files');
+  await page.locator('[data-cy="delete-files"]').click();
+  await page.locator('mat-dialog-container [data-cy="dialog-confirm"]').click();
+  assert.deepEqual((await (await result).json()).deleted,['Resource/'+name]);
+ };
+ await upload(page,writable,[{name,type:'text/plain',bytes:Buffer.from('original')}]);
+ await close.click();
+ await page.locator('mat-snack-bar-container').waitFor({state:'detached'});
+ const reads=[Promise.withResolvers(),Promise.withResolvers()];
+ const overview=url=>url.origin===base && url.pathname===scope;
+ const routeFailures=createSmokeRouteFailureGate();
+ let count=0;
+ const hold=routeFailures.wrap('file selection during refresh',async route=>{
+  const barrier=reads[count++];
+  if(barrier)await barrier.promise;
+  if(barrier && failRefresh)await route.fulfill({status:503,json:{message:'Offline'}});
+  else await route.continue();
+ });
+ const writes=[];
+ const record=request=>{
+  if(request.method()==='POST' && new URL(request.url()).pathname===writable.workspace+'/file')writes.push(request);
+ };
+ const select=async text=>{
+  const chooser=page.waitForEvent('filechooser');
+  await button.click();
+  await (await chooser).setFiles({name,mimeType:'text/plain',buffer:Buffer.from(text)});
+  await page.getByRole('status').filter({hasText:'Der Upload startet danach.'}).waitFor();
+  assert.equal(await button.isDisabled(),true);
+  assert.equal(await close.count(),0);
+ };
+ page.on('request',record);
+ await page.route(overview,hold);
+ try{
+  await remove();
+  await page.locator('mat-snack-bar-container').filter({hasText:'erfolgreich gelöscht'}).waitFor();
+  for(let i=0;i<(failRefresh?1:2);i++){
+   await select('replacement '+i);
+   assert.equal(writes.length,i);
+   const next=failRefresh?null:responseFor(page,'POST',writable.workspace+'/file');
+   const refreshed=responseFor(page,'GET',scope);
+   reads[i].resolve();
+   assert.equal((await refreshed).status(),failRefresh?503:200);
+   if(!next){
+    await page.getByText(/Datei nicht hochgeladen/).waitFor();
+    await close.click();
+    assert.equal(await button.isDisabled(),true);
+    await page.getByRole('button',{name:'Erneut laden',exact:true}).click();
+    await filesReady(page).waitFor();
+    assert.equal(writes.length,0);
+    assert.equal(await page.locator(fileSelector).count(),0);
+    break;
+   }
+   const reply=await next;
+   assert.equal(reply.status(),201);
+   assert.equal(await reply.request().headerValue('AuthToken'),writable.browserToken);
+   assert.deepEqual(Object.keys(await reply.json()),[name]);
+   await page.getByText(name+' - Erfolgreich hochgeladen',{exact:true}).waitFor();
+   await close.click();
+   assert.equal(writes.length,i+1);
+  }
+  await filesReady(page).waitFor();
+  if(!failRefresh){
+   const response=await page.request.get(base+nativeFile(writable.workspace,'Resource',name),{headers:{AuthToken:writable.browserToken}});
+   assert.equal(response.status(),200);
+   assert.equal(await response.text(),'replacement 1');
+   await remove();
+   await filesReady(page).waitFor();
+  }
+  assert.equal(writes.length,failRefresh?0:2);
+ }catch(error){throw routeFailures.failure(error);}
+ finally{
+  for(const barrier of reads)barrier.resolve();
+  await page.unroute(overview,hold);
+  page.off('request',record);
+ }
+}
+
 async function checkDeletionRefresh(page,scope,writable,failRefresh){
  const routeFailures=createSmokeRouteFailureGate();
  const release=Promise.withResolvers();
@@ -356,6 +439,11 @@ async function checkNativeWorkspaceFiles(server, artifacts) {
    await checkDeletionRefresh(page,scope,writable,width===390);
    await filesReady(page).waitFor();assert.equal((await api(scope+'/files')).totalCount,6);
    console.log('native_workspace_files='+theme+'-'+width+'-delete-notice-before-refresh-and-single-write:passed');
+   if(theme==='Primar'){
+    await checkNextFileChoice(page,scope,writable,width===390);
+    assert.equal((await api(scope+'/files')).totalCount,6);
+    console.log('native_workspace_files='+width+'-keep-next-selection-during-refresh:passed');
+   }
    await page.screenshot({path:join(artifacts,key+'.png'),fullPage:true});assert.deepEqual(errors,[]);console.log('native_workspace_files='+theme+'-'+width+':passed');
   }catch(error){await page?.screenshot({path:join(artifacts,key+'-failure.png'),fullPage:true}).catch(()=>{});throw error;}
   finally{await context.close();}

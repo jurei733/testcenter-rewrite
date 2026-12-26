@@ -615,6 +615,19 @@ the store still checks the dependency revision and related records.
 When a Unit reference is missing, the resolver reads the Booklet's Unit
 metadata for the diagnostic. Resolved links need no extra XML pass.
 
+For P055, P057, P059 and P062, IQB accepts a new file selection immediately
+after a deletion notice or the close of an upload report. Examples include
+`Workspace-Admin/files.cy.ts` at lines 301 and 346 in both releases. Hold
+the next workspace read and select a file via “Hochladen”. The selection
+appears as pending. The server must receive no upload while the previous
+catalog refresh is outstanding. At 1280 pixels repeat the choice after
+dismissing the new report and verify the bytes of the second file. At
+390 pixels, fail the refresh and check the warning and the absence of a
+write, including after “Erneut laden”. Controller tests also drop the
+selection on a workspace switch, a change in the workspace identity or
+withdrawal of the write permission. A completed report must survive a
+failed refresh until dismissed.
+
 ### Navigation, data tables and settings
 
 The browser checks for P034 and P035 distinguish all four navigation
