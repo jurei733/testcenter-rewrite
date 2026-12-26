@@ -75,6 +75,12 @@ export async function runOriginalApplicationSettingsSmoke(page,api,{artifacts}){
   }
  } finally {await page.setViewportSize(initialSize);}
  console.log('original_settings=both-settings-labels-fit-at-320:passed');
+ for (const [notice,name] of [['data-protect','Datenschutz'],['accessibility','Barrierefreiheit'],['imprint','Impressum']]) {
+  const field=root.getByRole('textbox',{name,exact:true});
+  assert.equal(await field.count(),1,name+' must name a single field');
+  assert.equal(await field.getAttribute('data-cy'),'admin-setting-'+notice);
+ }
+ console.log('original_settings=legal-notices-have-distinct-accessible-names:passed');
  const saveSettings=async (button,key)=>{
   await page.bringToFront();await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
   const response=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/v1/admin/original-interface/application-settings'&&response.request().method()==='PATCH');

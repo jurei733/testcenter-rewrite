@@ -24,6 +24,7 @@ export class NavigationComponent implements OnChanges {
   @Output() back: EventEmitter<void> = new EventEmitter<void>();
   @Output() forward: EventEmitter<void> = new EventEmitter<void>();
   @Input() dataCy?: string;
+  @Input() level: 'Aufgabe' | 'Teilaufgabe' = 'Aufgabe';
 
   maxListTabs?: number[];
   private readonly numbers = viewChild<ElementRef<HTMLElement>>('pageNumbers');

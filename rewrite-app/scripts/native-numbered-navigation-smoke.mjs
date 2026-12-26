@@ -79,6 +79,19 @@ async function run({browser,base,password,output}) {
     await launchOwnedNativeParticipant(page,base,actor,password,book);
     await by('page-navigation-list-15').waitFor();
     assert.equal((await by('unit-navigation-label').innerText()).trim(),label);
+    const main = page.getByRole('main');
+    assert.equal(await main.count(),1);
+    for (const [name,control] of [
+      ['Zurück zur vorherigen Aufgabe','unit-navigation-backward'],
+      ['Weiter zur nächsten Aufgabe','unit-navigation-forward'],
+      ['Zurück zur vorherigen Teilaufgabe','page-navigation-backward'],
+      ['Weiter zur nächsten Teilaufgabe','page-navigation-forward']
+    ]) {
+      const arrow = main.getByRole('button',{name,exact:true});
+      assert.equal(await arrow.count(),1,name);
+      assert.equal(await arrow.getAttribute('data-cy'),control);
+    }
+    console.log('native_booklet_options=named-directions-distinguish-unit-and-page-in-the-main-landmark:passed');
     await page.evaluate(() => document.fonts.ready);
     await expectLayout(page,1);
     for (let n = 2; n <= 16; n++) {

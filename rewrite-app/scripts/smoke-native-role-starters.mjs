@@ -63,7 +63,11 @@ async function signIn(page, base, login, password) {
   const signed = nativeBrowserReply(page, 'PUT', '/session', 200);
   await submit.click();
   await signed;
-  return page.locator('app-native-starter');
+  const starter = page.locator('app-native-starter');
+  await starter.waitFor();
+  assert.equal(await page.getByRole('main').count(), 1);
+  assert.equal(await starter.getAttribute('role'), 'main');
+  return starter;
 }
 
 async function studyOnlyStarter({browser, base, password}, version) {

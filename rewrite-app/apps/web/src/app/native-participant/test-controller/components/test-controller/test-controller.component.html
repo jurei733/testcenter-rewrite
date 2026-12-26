@@ -28,7 +28,7 @@
   @if (tcs.booklet?.config?.navbar_page_label !== 'HIDDEN' && (pageNavContext.maxIndex > 0) && !isLoading) {
     <tc-navigation-control [navContext]="pageNavContext"
                            [disabled]="isPaused"
-                           dataCy="page-navigation"
+                           dataCy="page-navigation" level="Teilaufgabe"
                            (back)="gotoPreviousPage()"
                            (forward)="gotoNextPage()">
     </tc-navigation-control>

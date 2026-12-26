@@ -51,6 +51,7 @@ import { ToolbarWidgetService } from '../../services/toolbar-widget.service';
 
 @Component({
   templateUrl: './test-controller.component.html',
+  host: {role: 'main'},
   styleUrls: ['./test-controller.component.css'],
   standalone: true,
   imports:[ScrollableLabelDirective,CalculatorPeekComponent,ToastContainerComponent,AsyncPipe,NgIf,RouterOutlet,NativeRunOutletDirective,MatButton,MatIconButton,MatMenu,MatMenuTrigger,MatTooltip,MatSidenav,MatSidenavContainer,MatSidenavContent,NativeMonitorIconComponent,UnitMenuComponent,NavigationComponent,DebugPaneComponent,LoadingProgressComponent,ReviewPanelComponent],
