@@ -21,7 +21,7 @@ export async function checkPlayerLoading(page, start) {
         const status = await progress.evaluate(element => {
           const viewport = element.parentElement.getBoundingClientRect();
           const bar = element.querySelector('[role=progressbar]');
-          const outside = [...element.children].filter(child => {
+          const outside = [...element.querySelectorAll('h2, img, mat-progress-bar, p')].filter(child => {
             const rect = child.getBoundingClientRect();
             return rect.width < 1 || rect.height < 1 || rect.top < viewport.top - 1 ||
               rect.bottom > viewport.bottom + 1 || rect.left < viewport.left - 1 || rect.right > viewport.right + 1;
