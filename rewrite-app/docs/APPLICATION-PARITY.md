@@ -572,6 +572,30 @@ to the trigger without signing out. Check the focus indicator before
 opening and after closing. The separate visual comparison checks the
 account layout against the original menu and the starter underneath.
 
+Choose “Abmelden” in the account dialog. The closing panel must become
+inert before the confirmation appears. After “Abbrechen”, focus returns
+to the account button. The starter and monitor suites observe changes
+throughout the transition. They require both actions in sequence, with
+no point at which both “Abmelden” buttons are exposed together.
+
+### File deletion and catalog refresh
+
+For P062, select an unused file and a referenced Unit in the same workspace.
+Confirm “Löschen”. The deletion report must list one successful deletion
+and one protected file while the next workspace read is still pending.
+Keep writing disabled until that read succeeds. This matches the order in
+IQB's `workspace-admin/files/files.component.ts` and avoids making the
+notice depend on the duration of a second server operation.
+
+The workspace files browser test holds the read in each of the three
+themes. At 1280 pixels the read completes normally. At 390 pixels the
+test returns 503 for just the overview, checks that the obsolete entries
+are unavailable, then selects “Erneut laden”. Both paths require exactly
+one DELETE, the retained Unit and the absence of the unreferenced file.
+The controller tests also cover the canonical API and a workspace switch.
+
+### Navigation, data tables and settings
+
 The browser checks for P034 and P035 distinguish all four navigation
 arrows by their accessible names in the main content area. P055 checks
 that each file table identifies the category affected by its selection

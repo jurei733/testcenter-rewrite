@@ -509,6 +509,12 @@ export const applicationTargets = [
     unit("native numeric files, dependency requests and downloads stay inside the workspace grant"),
     unit("sqlite: complete protected file catalog preserves bytes, metadata, read-only scope and immutable history")],
   ["P062", "Delete files with dependency protection",
+    unit('a committed file deletion reports once before the refreshed workspace is available'),
+    unit('a failed refresh after deletion disables stale files and never repeats the write'),
+    unit('a delayed deletion cannot notify another workspace'),
+    ...['Primar', 'Sekundar', 'Erwachsene'].flatMap(theme => [1280, 390].map(width =>
+      ui('original-workspace-files', 'native_workspace_files=' + theme + '-' + width +
+        '-delete-notice-before-refresh-and-single-write:passed'))),
     content('confirmed-file-deletion-completes-before-sign-out-from-starter'),
     content('mixed-deletion-reports-and-keeps-dependent-unit'),
     content('co-selected-dependant-and-dependency-are-both-deleted'),

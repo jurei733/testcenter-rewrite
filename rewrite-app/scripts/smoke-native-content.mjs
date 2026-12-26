@@ -195,13 +195,13 @@ try {
     const body = await response.json();
     assert.deepEqual(body.deleted.sort(), [...deleted].sort());
     assert.deepEqual(body.was_used, used);
+    if (used.length) await page.getByText(/1 Dateien werden von anderen verwendet und wurden nicht gelöscht/).waitFor();
     await readyCatalog.waitFor();
   };
   await select('owned-unit.xml');
   await select('owned-disposable.txt');
   await deleteSelection([paths[1], paths[3]], [paths[1]], [paths[3]]);
   assert.deepEqual(await catalog(), [paths[0], paths[2], paths[3]]);
-  await page.getByText(/1 Dateien werden von anderen verwendet und wurden nicht gelöscht/).waitFor();
   mark('mixed-deletion-reports-and-keeps-dependent-unit');
   await select('owned-unit.xml');
   await select('owned-booklet.xml');

@@ -81,6 +81,7 @@ export class OriginalWorkspaceFilesComponent implements AfterViewInit,OnChanges,
    !!(this.router.currentNavigation()??this.router.lastSuccessfulNavigation())?.previousNavigation;
  resultsRole:''|'RO'|'RW'='';
  private readonly snacks=inject(MatSnackBar);
+ private deletionNotice?:ReturnType<MatSnackBar['open']>;
  private readonly systemCheckInstallation=inject(NativeSystemCheckInstallationService);
  private destroyed=false;
  private activeFileUpload:Promise<void>|null=null;
@@ -143,9 +144,12 @@ export class OriginalWorkspaceFilesComponent implements AfterViewInit,OnChanges,
  }
  ngOnChanges():void {this.diagnosticsDialog?.close();this.dependencyDialog?.close();this.deletion?.close(false);this.deletionError?.close();this.resultsRole='';this.connectFilesTab();}
  private connectFilesTab():void {
+   this.deletionNotice?.dismiss();
+   this.deletionNotice=undefined;
    void this.controller.connect(!this.workspaceNumber || this.tab==='files');
  }
  ngOnDestroy():void {
+   this.deletionNotice?.dismiss();
    this.destroyed=true;this.routeChanges.unsubscribe();this.diagnosticsDialog?.close();this.dependencyDialog?.close();this.deletion?.close(false);this.deletionError?.close();
    this.controller.destroy();this.header.title.set('Verwaltung');
  }
@@ -273,10 +277,13 @@ export class OriginalWorkspaceFilesComponent implements AfterViewInit,OnChanges,
        confirmLabel:'Löschen',cancelLabel:'Abbrechen',safeMode:false}});
    this.deletion.afterClosed().subscribe(async accepted=>{
      this.deletion=null;if(!accepted || this.destroyed)return;
-     if(await captured.confirm((error,path,current)=>this.showDeletionConflict(error,path,current)) && !this.destroyed && this.controller.notice){
-       const {message,action}=this.controller.notice;
-       this.snacks.open(message,action,{duration:1000,panelClass:'original-workspace-report-snackbar'});
-     }
+     await captured.confirm(
+       (error,path,current)=>this.showDeletionConflict(error,path,current),
+       ({message,action})=>{
+         if(this.destroyed || this.tab!=='files')return;
+         this.deletionNotice=this.snacks.open(message,action,{duration:1000,panelClass:'original-workspace-report-snackbar'});
+       }
+     );
    });
  }
 

@@ -21,6 +21,7 @@ export type OriginalWorkspaceDependencyChoiceAction = {
   save:(choice:OriginalWorkspaceDependencyChoice,selectedSourcePackageId:string)=>Promise<boolean>;
 };
 type NativeDeletionConflict = (error:ApiErrorLike,path:string,current:()=>boolean)=>void;
+type FileDeletionNotice = {message:string;action:string};
 type Owner = Pick<OriginalWorkspaceFilesScope,'token'|'tenantKey'|'workspaceKey'|'workspaceNumber'|'adminUserId'> & {epoch:number};
 type FileTypePreferences = Pick<Storage,'getItem'|'setItem'|'removeItem'>;
 const sameScope = (a:Owner,b:OriginalWorkspaceFilesScope):boolean =>
@@ -47,7 +48,7 @@ export class OriginalWorkspaceFilesController {
   overview:WorkspaceOverview|null=null;
   busy=false;
   problem='';
-  notice:{message:string;action:string}|null=null;
+  notice:FileDeletionNotice|null=null;
   uploads:OriginalWorkspaceUploadResult[]=[];
   nativeUploadProgress:number|null=null;
   selectedRowId='';
@@ -379,7 +380,7 @@ export class OriginalWorkspaceFilesController {
     this.changed();
     return owner ? () => this.owner === owner && this.canWrite : null;
   }
-  captureDeletion():{confirm:(onConflict?:NativeDeletionConflict)=>Promise<boolean>;count:number}|null {
+  captureDeletion():{confirm:(onConflict?:NativeDeletionConflict,onReport?:(notice:FileDeletionNotice)=>void)=>Promise<boolean>;count:number}|null {
     const owner=this.owner,files=this.selected;
     const selected=files.map(file=>({sourcePackageId:file.sourcePackageId,confirmation:file.fileName}));
     const retry=files.length?undefined:this.deletionRetry;
@@ -388,7 +389,7 @@ export class OriginalWorkspaceFilesController {
     if(!owner || !this.owns(owner) || !this.canWrite || this.busy || (!selected.length && !retry))return null;
     const nativePath=nativePaths?'/workspace/'+encodeURIComponent(owner.workspaceNumber!)+'/files':null;
     let used=false;
-    return {count:retry?.paths.length ?? selected.length,confirm:async onConflict=>{
+    return {count:retry?.paths.length ?? selected.length,confirm:async (onConflict,onReport)=>{
       if(used || !this.owns(owner) || !this.canWrite || this.busy ||
         (retry && this.deletionRetry!==retry) ||
         this.fileTypeFilter && files.some(file=>file.fileType!==this.fileTypeFilter))return false;
@@ -419,8 +420,26 @@ export class OriginalWorkspaceFilesController {
           if(report.didNotExist.length)messages.push(`${report.didNotExist.length} Dateien existieren nicht mehr.`);
           if(report.errors.length)messages.push(`${report.errors.length} Dateien konnten wegen eines Fehlers nicht gelöscht werden.`);
         }
-        if(messages.length)this.notice={message:messages.join('<br>'),action:messages.length>1?'Achtung':''};
-        await this.load(owner);
+        // IQB shows the server's deletion report before refreshing the list.
+        // Keep all writes disabled until the new selection is known.
+        if(messages.length){
+          this.notice={message:messages.join('<br>'),action:messages.length>1?'Achtung':''};
+          onReport?.(this.notice);
+        }
+        try {
+          await this.load(owner);
+        } catch {
+          if(!this.owns(owner))return false;
+          // A failed read cannot undo a completed write. Do not allow another
+          // deletion or download using the outdated catalogue.
+          this.grouped.clear();
+          this.files=[];
+          this.selectedRowId='';
+          this.overview=null;
+          this.dependencySizesCalculated=false;
+          this.problem='Der Löschvorgang ist abgeschlossen. Die Dateiliste konnte nicht aktualisiert werden.';
+          return true;
+        }
         if(this.owns(owner) && this.canWrite)this.deletionRetry=nextRetry;
         return true;
       } catch(error){

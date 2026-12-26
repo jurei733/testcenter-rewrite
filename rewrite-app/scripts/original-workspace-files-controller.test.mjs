@@ -326,6 +326,79 @@ test('native deletion uses the same numeric workspace and mutation protection as
  assert.deepEqual(f.controller.deletionReport,reports);
  assert.equal(f.controller.notice.message,'1 Dateien erfolgreich gelöscht.');
 });
+test('a committed file deletion reports once before the refreshed workspace is available',async()=>{
+ const native={...scope(),nativeRole:'RW',workspaceNumber:'17'};
+ const report={deleted:['Unit/owned.xml'],was_used:[],not_allowed:[],did_not_exist:[],incorrect_path:[],error:[]};
+ const entered=pending(),refresh=pending(),notices=[];
+ let written=false;
+ const {controller,calls}=fixture(call=>{
+  if(call.method==='DELETE'){written=true;return report;}
+  if(written && !call.path.endsWith('/files')){entered.resolve();return refresh.promise;}
+  return normal(call,written?[]:[file()]);
+ },native);
+ await controller.connect();
+ controller.checkAll('Unit',true);
+ const confirmation=controller.captureDeletion();
+ const finished=confirmation.confirm(undefined,notice=>notices.push(notice));
+ await entered.promise;
+ assert.deepEqual(notices,[{message:'1 Dateien erfolgreich gelöscht.',action:''}]);
+ assert.equal(controller.busy,true);
+ assert.equal(controller.captureDeletion(),null);
+ assert.equal(await confirmation.confirm(),false);
+ refresh.resolve(overview());
+ assert.equal(await finished,true);
+ assert.equal(controller.busy,false);
+ assert.deepEqual(controller.files,[]);
+ assert.equal(notices.length,1);
+ assert.equal(calls.filter(call=>call.method==='DELETE').length,1);
+});
+test('a failed refresh after deletion disables stale files and never repeats the write',async()=>{
+ for(const native of [true,false]){
+  let written=false,blocked=true;
+  const notices=[],conflicts=[];
+  const {controller,calls}=fixture(call=>{
+   if(call.method!=='GET'){
+    written=true;
+    return native?{deleted:['Unit/owned.xml'],was_used:[],not_allowed:[],did_not_exist:[],incorrect_path:[],error:[]}:
+     {report:{...emptyReport(),deleted:[{sourcePackageId:'UNIT',fileName:'Unit/owned.xml'}]}};
+   }
+   if(written && blocked && call.path.endsWith('/files'))throw {statusCode:409,message:'refresh conflict',response:{}};
+   return normal(call,written?[]:[file()]);
+  },native?{...scope(),nativeRole:'RW',workspaceNumber:'17'}:scope());
+  await controller.connect();
+  const old=controller.files[0];
+  controller.checkAll('Unit',true);
+  assert.equal(await controller.captureDeletion().confirm(error=>conflicts.push(error),notice=>notices.push(notice)),true);
+  assert.deepEqual(notices,[{message:'1 Dateien erfolgreich gelöscht.',action:''}]);
+  assert.deepEqual(conflicts,[]);
+  assert.match(controller.problem,/Dateiliste konnte nicht aktualisiert werden/);
+  assert.equal(controller.busy,false);
+  assert.equal(controller.canWrite,false);
+  assert.equal(controller.captureDeletion(),null);
+  assert.equal(controller.captureDownload(old),null);
+  assert.deepEqual(controller.rows('Unit'),[]);
+  blocked=false;
+  await controller.refresh();
+  assert.equal(controller.problem,'');
+  assert.equal(controller.canWrite,true);
+  assert.deepEqual(controller.files,[]);
+  assert.equal(calls.filter(call=>call.method!=='GET').length,1);
+ }
+});
+test('a delayed deletion cannot notify another workspace',async()=>{
+ const result=pending(),notices=[];
+ const {controller,setScope,calls}=fixture(call=>call.method==='DELETE'?result.promise:normal(call),
+  {...scope(),nativeRole:'RW',workspaceNumber:'17'});
+ await controller.connect();
+ controller.checkAll('Unit',true);
+ const confirmation=controller.captureDeletion().confirm(undefined,notice=>notices.push(notice));
+ setScope(scope('other'));
+ result.resolve({deleted:['Unit/owned.xml'],was_used:[],not_allowed:[],did_not_exist:[],incorrect_path:[],error:[]});
+ assert.equal(await confirmation,false);
+ assert.deepEqual(notices,[]);
+ assert.equal(controller.notice,null);
+ assert.equal(calls.length,3);
+});
 test('native partial deletion can be confirmed again for the exact prior revisions only',async()=>{
  const native={...scope(),nativeRole:'RW',workspaceNumber:'17'};
  const a=file('UNIT','Unit/owned.xml'),b=file('FREE','Resource/free.bin','Resource');
