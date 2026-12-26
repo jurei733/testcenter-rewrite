@@ -54,6 +54,7 @@ export const applicationTargets = [
   // 1. Participant Access And Session Lifecycle
   ["P001", "Login by direct link",
     directAssets,
+    ui('original-login', 'native_login=direct-code-one-person-one-start-and-same-run-after-reload:passed'),
     ui("json-roster", "native_json_roster=protected-json-tsv-xml,scoped-native-modes,source-bookmarks,exact-run-ownership:passed"),
     unit("native direct sign-in respects its route and session owner: active"),
     unit("native direct sign-in respects its route and session owner: same document"),
@@ -69,6 +70,7 @@ export const applicationTargets = [
     ui("original-session", "original_session_browser=passwordless-real-name-step-without-work-native-passwordless-no-code:passed"),
     unit("uncoded and PHP-falsy zero logins directly return persons; empty passwords are checked exactly")],
   ["P004", "Two-step login with extra code",
+    ui('original-login', 'native_login=direct-code-one-person-one-start-and-same-run-after-reload:passed'),
     ...starterAccess("numeric-symbol-and-picture-keypads"),
     ...starterAccess("code-feedback-and-resubmission"),
     ui("original-session", "original_session_browser=native-raw-code-is-not-trimmed-by-challenge-processing:passed"),

@@ -135,6 +135,7 @@ async function startFixture(mode) {
       actor('owned-native-keypad', book('123'), false, keypad(3)) +
       actor('owned-native-symbol-retry', book(validRetryCode), false, keypad(validRetryCode.length)) +
       actor('owned-native-direct', book('')) +
+      actor('owned-direct-code', book('123')) +
       actor('owned-native-fragment', book('')) +
       '</Group>') });
     return { base, insecure, child, api };
@@ -468,6 +469,36 @@ async function legacyDirectLifecycle(browser, fixture) {
   });
 }
 
+async function directCodeLogin(browser, fixture) {
+  const actor = 'owned-direct-code';
+  return withPage(browser, {}, async (page, wire) => {
+    const login = responseFor(page, 'PUT', '/session/login', 200);
+    await page.goto(fixture.base + '/#/' + actor);
+    const pending = await (await login).json();
+    assert.deepEqual(pending.flags, ['codeRequired']);
+    assert.deepEqual(pending.claims, {});
+    await codeField(page).waitFor();
+    assert.equal(new URL(page.url()).hash, '');
+    assert.deepEqual(wire.starts, []);
+    await codeField(page).fill('123');
+    const accepted = responseFor(page, 'PUT', '/session/person', 200);
+    await codeButton(page).click();
+    const person = await (await accepted).json();
+    await proveSession(page, fixture, person, actor);
+    assert.deepEqual(person.claims.test.map(claim => claim.id), ['OWNED.LOGIN.BOOK']);
+    await page.waitForURL(/\/app\/native-test\/[1-9]\d*\/u\/1$/u);
+    await page.frameLocator('iframe').locator('main[data-started=true]').waitFor();
+    const current = page.url();
+    await page.reload();
+    await page.frameLocator('iframe').locator('main[data-started=true]').waitFor();
+    assert.equal(page.url(), current);
+    assert.deepEqual(wire.requests, ['PUT /session/login', 'PUT /session/person']);
+    assert.deepEqual(wire.starts, ['OWNED.LOGIN.BOOK']);
+    console.log('native_login=direct-code-one-person-one-start-and-same-run-after-reload:passed');
+    return {directCode: true, oneStart: true, sameRunAfterReload: true};
+  });
+}
+
 async function secureSymbolRetry(browser, fixture) {
   return withPage(browser, {}, async (page, wire) => {
     const actor = 'owned-native-symbol-retry';
@@ -532,6 +563,7 @@ try {
         }
         receipts.push(await sameDocumentDirectLogin(browser, fixture));
         receipts.push(await legacyDirectLifecycle(browser, fixture));
+        receipts.push(await directCodeLogin(browser, fixture));
       } else if (mode === 'both') {
         receipts.push(await insecurePassword(browser, fixture, mode, 'Primar'));
       }
