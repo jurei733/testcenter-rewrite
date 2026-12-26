@@ -151,7 +151,8 @@ const settings=(await native('GET',productionApiRoutes.system.getApplicationSett
      await page.locator('.login-section input[type=password]').fill(password);
      await page.locator('[data-cy=login-user]').click();
     }
-    const account=page.locator('[data-cy=header] button.account-button'),menu=page.getByRole('menu');
+    const account=page.locator('[data-cy=header] button.account-button');
+    const menu=side==='source'||selfControl ? page.getByRole('menu') : page.getByRole('dialog',{name:'Nutzerinformationen',exact:true});
     await account.waitFor();
     await page.getByRole('heading',{name:'Übersicht',exact:true}).waitFor();
     await account.click();await menu.waitFor();

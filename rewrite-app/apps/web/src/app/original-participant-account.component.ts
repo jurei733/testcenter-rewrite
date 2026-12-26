@@ -2,6 +2,7 @@ import { Component, inject, Injector, type OnDestroy } from "@angular/core";
 import { MatButton, MatIconButton } from "@angular/material/button";
 import { MatDivider } from "@angular/material/divider";
 import { MatMenu, MatMenuTrigger } from "@angular/material/menu";
+import { AccountDialogDirective } from "./account-dialog.directive";
 import type { MatDialogRef } from "@angular/material/dialog";
 import { AppShellFacade } from "./app-shell.facade";
 import { ParticipantViewFacade } from "./participant-view.facade";
@@ -13,12 +14,12 @@ import { parseJsonDocument, readStringValue } from "./rewrite-app-shell.readers"
 @Component({
   selector: "app-original-participant-account",
   standalone: true,
-  imports: [MatButton, MatIconButton, MatDivider, MatMenu, MatMenuTrigger, OriginalOverlayStylesComponent],
+  imports: [MatButton, MatIconButton, MatDivider, MatMenu, MatMenuTrigger, AccountDialogDirective, OriginalOverlayStylesComponent],
   template: `
     <app-original-overlay-styles />
     @if (view.isParticipantStarter) {
       <button matIconButton id="originalParticipantAccountButton" class="account-button"
-        aria-label="Nutzerinformationen" [matMenuTriggerFor]="accountMenu"
+        aria-label="Nutzerinformationen" appAccountDialog [matMenuTriggerFor]="accountMenu"
         #trigger="matMenuTrigger" data-cy="account-button">
         <svg viewBox="0 -960 960 960" aria-hidden="true"><path d="M367-527q-47-47-47-113t47-113q47-47 113-47t113 47q47 47 47 113t-47 113q-47 47-113 47t-113-47ZM160-160v-112q0-34 17.5-62.5T224-378q62-31 126-46.5T480-440q66 0 130 15.5T736-378q29 15 46.5 43.5T800-272v112H160Zm80-80h480v-32q0-11-5.5-20T700-306q-54-27-109-40.5T480-360q-56 0-111 13.5T260-306q-9 5-14.5 14t-5.5 20v32Zm296.5-343.5Q560-607 560-640t-23.5-56.5Q513-720 480-720t-56.5 23.5Q400-673 400-640t23.5 56.5Q447-560 480-560t56.5-23.5ZM480-640Zm0 400Z"/></svg>
       </button>

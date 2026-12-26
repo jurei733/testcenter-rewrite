@@ -2,15 +2,16 @@ import { Component, input, output } from "@angular/core";
 import { MatButton, MatIconButton } from "@angular/material/button";
 import { MatDivider } from "@angular/material/divider";
 import { MatMenu, MatMenuTrigger } from "@angular/material/menu";
+import { AccountDialogDirective } from "./account-dialog.directive";
 import type { OriginalAccessSet } from "@testcenter-rewrite-app/contracts/original-session";
 import { NativeMonitorIconComponent } from "./native-monitor/native-monitor-icon.component";
 
 @Component({
   selector: "app-native-account-menu",
   standalone: true,
-  imports: [MatButton, MatIconButton, MatDivider, MatMenu, MatMenuTrigger, NativeMonitorIconComponent],
+  imports: [MatButton, MatIconButton, MatDivider, MatMenu, MatMenuTrigger, AccountDialogDirective, NativeMonitorIconComponent],
   template: `
-    <button matIconButton class="account-button" [matMenuTriggerFor]="menu" #trigger="matMenuTrigger"
+    <button matIconButton class="account-button" appAccountDialog [matMenuTriggerFor]="menu" #trigger="matMenuTrigger"
       data-cy="account-button" aria-label="Nutzerinformationen">
       <mat-icon svgIcon="person" />
     </button>

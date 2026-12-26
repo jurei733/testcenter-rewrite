@@ -3,7 +3,7 @@
 <mat-toolbar data-cy="header" id="originalAdministrationHeader">
   <div class="side">
     <button matIconButton id="originalAdministrationAccountButton" class="account-button"
-      aria-label="Nutzerinformationen" [matMenuTriggerFor]="accountMenu" #account="matMenuTrigger" data-cy="account-button">
+      aria-label="Nutzerinformationen" appAccountDialog [matMenuTriggerFor]="accountMenu" #account="matMenuTrigger" data-cy="account-button">
       <mat-icon originalAdministrationIcon name="person" />
     </button>
     <mat-menu #accountMenu="matMenu" class="original-native-account-menu">

@@ -5,6 +5,7 @@ import { MatCheckbox } from "@angular/material/checkbox";
 import { MatDialog, type MatDialogRef } from "@angular/material/dialog";
 import { MatDivider } from "@angular/material/divider";
 import { MatMenu, MatMenuTrigger } from "@angular/material/menu";
+import { AccountDialogDirective } from "./account-dialog.directive";
 import { MatProgressBar } from "@angular/material/progress-bar";
 import { MatSort, MatSortHeader, type Sort } from "@angular/material/sort";
 import { MatSnackBar } from "@angular/material/snack-bar";
@@ -41,7 +42,7 @@ import { OriginalToastContainerComponent } from "./original-toast-container.comp
 @Component({
   selector:"app-original-system-administration",standalone:true,
   imports:[OriginalApplicationSettingsComponent,RouterLink,RouterLinkActive,MatButton,MatFabButton,MatIconButton,MatCheckbox,MatDivider,
-    MatMenu,MatMenuTrigger,MatProgressBar,MatSort,MatSortHeader,MatTable,MatColumnDef,MatHeaderCellDef,MatHeaderCell,
+    MatMenu,MatMenuTrigger, AccountDialogDirective,MatProgressBar,MatSort,MatSortHeader,MatTable,MatColumnDef,MatHeaderCellDef,MatHeaderCell,
     MatCellDef,MatCell,MatHeaderRowDef,MatHeaderRow,MatRowDef,MatRow,MatTabNav,MatTabLink,MatTabNavPanel,OriginalTabVisibilityDirective,
     MatToolbar,MatTooltip,OriginalOverlayStylesComponent,OriginalAdministrationIconComponent,OriginalAdministrationSurfaceStylesComponent,OriginalToastContainerComponent],
   templateUrl:"./original-system-administration.component.html",

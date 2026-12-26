@@ -70,7 +70,7 @@ async function checkStarterAccountMenu(page, trigger, menu) {
     const opening = await trigger.evaluateHandle(button => {
       let firstVisible;
       const observer = new MutationObserver(() => {
-        const panel = document.querySelector('[role="menu"].original-native-account-menu');
+        const panel = document.querySelector('.original-native-account-menu');
         if (!firstVisible && panel?.getClientRects().length) {
           firstVisible = {
             expanded: button.getAttribute('aria-expanded'),
@@ -85,6 +85,15 @@ async function checkStarterAccountMenu(page, trigger, menu) {
       await trigger.press(key);
       await menu.waitFor();
       assert.deepEqual(await opening.evaluate(observed => observed.read()), {expanded: 'true', controlsMenu: true});
+      const dialog=page.getByRole('dialog',{name:'Nutzerinformationen',exact:true});
+      await dialog.waitFor();
+      assert.equal(await trigger.getAttribute('aria-haspopup'),'dialog');
+      assert.ok(await dialog.evaluate(panel => panel === document.activeElement));
+      for (const [step,label] of [['Tab','Nutzerinformationen schließen'],['Tab','Abmelden'],['Shift+Tab','Nutzerinformationen schließen']]) {
+        await page.keyboard.press(step);
+        const control=dialog.getByRole('button',{name:label,exact:true});
+        assert.ok(await control.evaluate(button => button === document.activeElement),label);
+      }
       await page.keyboard.press('Escape');
       await menu.waitFor({state: 'detached'});
       assert.equal(await trigger.getAttribute('aria-expanded'), 'false');
