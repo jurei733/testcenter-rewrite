@@ -11,6 +11,8 @@
     "packages/*"
   ],
   "scripts": {
+    "parity:application": "node scripts/verify-application-parity.mjs",
+    "test:application-parity": "node --test scripts/verify-application-parity.test.mjs",
     "build": "npm run build:core && npm run provision:xml-schemas:built && npm run build:web",
     "provision:xml-schemas": "npm run build:core && npm run provision:xml-schemas:built",
     "provision:xml-schemas:built": "node ./scripts/provision-xml-schemas.mjs",

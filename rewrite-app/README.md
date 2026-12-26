@@ -780,6 +780,7 @@ rewrite-app/
 
 ## Verification
 
+Use the [application regression plan](docs/APPLICATION-PARITY.md) to run and validate the named checks for all 111 v1 parity targets on one clean revision.
 Run the [paired sample study](docs/IQB-STUDY-COMPARISON.md) to compare a disposable local IQB release and a running Rewrite build over HTTP.
 
 Use Node.js 22 LTS. The checked-in Dockerfile, GitHub Actions workflow, `.node-version`, and `.nvmrc` all target Node 22 so local runs match CI and the production container baseline.

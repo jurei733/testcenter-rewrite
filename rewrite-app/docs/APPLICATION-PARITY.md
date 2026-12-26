@@ -1,0 +1,69 @@
+# Application parity checks
+
+The [source feature matrix](../../rewrite-feature-matrix.md) defines 111
+`v1 parity` requirements. [The executable plan](../scripts/application-parity-targets.mjs)
+uses P001 through P111 in that document's order. These IDs are independent
+of the historical functional and visual ledgers. A renamed, reordered,
+added or removed requirement requires reviewing the plan.
+
+Each row requires specific observations from the Rewrite. For example, P016
+checks transient evaluation of incomplete work and the real simulation timer.
+The browser enters a scored branch, unlocks it, observes expiry, checks that
+the block is locked and verifies that no response request or saved response
+part was produced. A saving run checks the same instrumentation.
+
+## Local verification
+
+Use a clean checkout with Node 22, npm, the project's Chromium installation,
+the XML schemas and browser fixtures used by CI, and a running Docker engine.
+Run from `rewrite-app`. Use a disposable checkout with local test defaults.
+The storage tests create and reset local fixtures. The Docker smoke builds a
+uniquely tagged local image and starts a temporary container. Its log records
+the image tag. Browser artifacts and raw logs can contain local test data.
+Keep the evidence directory private and outside the checkout.
+
+```sh
+npm ci
+npx playwright install chromium
+npm run test:application-parity
+npm run --silent parity:application -- plan
+evidence="$(mktemp -d)/application"
+npm run parity:application -- run "$evidence"
+npm run --silent parity:application -- report "$evidence" > "$evidence/summary.json"
+```
+
+`plan` lists the requirements, command names and exact expected observations
+without running them. `run` creates a fresh directory and runs the suites in
+order, starting with the static checks and application build. The native
+monitor suite also runs the participant, WebSocket and system check browsers.
+The workspace files suite includes the system check reports and results views.
+The worker restart test requires the full Chromium browser.
+
+After an interruption, inspect the failed attempt's `output.log`. Use
+`npm run parity:application -- resume "$evidence"` on the same clean checkout
+with its build products still present. Successful receipts are reread and
+checked. An unsuccessful attempt remains in its own directory. Start a
+fresh run after any source change.
+
+`report` checks the recorded commit, schema and plan, rereads the logs and
+the system check browser result, verifies their digests and requires every
+named observation. A missing receipt, a nonzero exit, incomplete TAP results
+or a missing browser marker fails verification. The JSON maps each row's
+check IDs to the corresponding command and observation. It contains no raw
+browser requests. The local receipts are intended for repeatable development
+checks and do not provide a signed attestation.
+
+## Interpreting a passing run
+
+The result covers the named checks on that revision. Additional comparisons
+with the tagged IQB releases remain necessary. Use the
+[paired study](IQB-STUDY-COMPARISON.md) for shared data, monitor actions,
+exports and deletion, and record the precise release, inputs and any observed
+behavioural differences. Keep the two original version profiles separate.
+Retain data-protection differences explicitly, including cases where a
+reference build drops an edit or returns a protected value.
+
+The 26 `v1 improved` items, broader visual comparisons, PostgreSQL and
+deployment qualification, and acceptance by domain reviewers have separate
+criteria. The regression count alone cannot establish equivalence in those
+areas or certify a release.
