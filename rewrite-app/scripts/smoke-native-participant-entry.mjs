@@ -11,6 +11,7 @@ import {chromium} from 'playwright';
 import {readNativeSmokeResponse, stopNativeSmokeServer} from './native-monitor-smoke-io.mjs';
 import {createServerRequestFailureGate} from './server-request-failure-gate.mjs';
 import {checkToolbarWidget, uploadToolbarWidget} from './native-toolbar-widget.mjs';
+import {checkPlayerLoading} from './native-player-loading.mjs';
 
 const app = resolve(process.env.UI_SMOKE_FRONTEND_ROOT || '.');
 await access(join(app, 'dist/apps/web/browser/index.html'));
@@ -158,7 +159,8 @@ parent.postMessage({type:'vopReadyNotification', metadata:{specVersion:'6.0'}}, 
   const leaveDialog = target => target.getByRole('dialog').filter({hasText: 'Sicher, dass du den Test beenden möchtest?'});
 
   const returnPage = await newPage('hot-return');
-  const retained = await start(returnPage, 'owned-return', returnBooklet);
+  const retained = await checkPlayerLoading(returnPage, () => start(returnPage, 'owned-return', returnBooklet));
+  mark('held-player-visible-loading-progress-portrait-landscape-and-desktop');
   const draft = 'Owned autosaved draft Ω  ';
   await answer(returnPage).fill(draft);
   assert.equal((await data(retained.id, retained.actor)).dataParts?.owned, undefined);

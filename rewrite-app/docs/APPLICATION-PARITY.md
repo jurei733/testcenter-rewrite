@@ -19,6 +19,17 @@ when there is no Player to hold. The same row checks that an existing
 frame stays inert until the route settles, including cancelled and
 overlapping navigations.
 
+The participant-entry browser also holds the first real Player file request
+while inspecting the loading screen at 1280×800, 390×844, 320×568 and
+640×320. The heading, progress indicator, illustration and percentage must
+fit in the area below the toolbar. The value of the named progress bar must
+match the visible percentage. After release the same run must open its Unit.
+The compact layout keeps the illustration inside the bar at both ends.
+IQB 19.0 and 19.2 can clip the heading and percentage on short screens.
+The `verona-loading` and `participant-auto-start` commands run this full
+native entry sequence. The `participant-confirmation` command also checks
+authored exit and logout text through the starter-access scenarios.
+
 The starter-access browser suite also checks the IQB 19.2 error dialog
 when loading a Test. The login and Test creation are real. The browser
 supplies one controlled failure for the Test read, including the normal
