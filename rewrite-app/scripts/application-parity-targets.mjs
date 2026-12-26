@@ -8,11 +8,15 @@ const native = marker => ui('native-monitor', marker);
 const player = marker => ui('native-player-releases', marker);
 const starter = role => ['19.0', '19.2'].map(version => ui('role-starters',
   'role_starter=' + version + '-' + role + '-readable-and-operable:passed'));
+const starterAccess = check => ['19.0', '19.2'].map(version => ui('starter-access',
+  'starter_access=' + version + '-' + check + ':passed'));
+const entry = check => ui('participant-entry', 'native_participant_entry=' + check + ':passed');
 const systemCheck = name => ['smoke:ui:native-monitor:built', name, 'systemCheck'];
 
 export const applicationTargets = [
   // 1. Participant Access And Session Lifecycle
   ["P001", "Login by direct link",
+    ui("json-roster", "native_json_roster=protected-json-tsv-xml,scoped-native-modes,source-bookmarks,exact-run-ownership:passed"),
     unit("native direct sign-in respects its route and session owner: active"),
     unit("native direct sign-in respects its route and session owner: same document"),
     unit("native direct sign-in respects its route and session owner: route retired")],
@@ -36,6 +40,7 @@ export const applicationTargets = [
     unit("run-hot-return: native Starter entry reads its authorized roster without starting or resetting a Run (existing)"),
     native("native_participant_ui=actual-source-unit-return-restores-native-saved-answer:passed")],
   ["P007", "Valid-from / valid-to / valid-for access windows",
+    ...starterAccess('early-expired-relative-and-active'),
     unit("expired with correct password matches actual Source DAO and issues no capabilities"),
     unit("scheduled with correct password matches actual Source DAO and issues no capabilities"),
     unit("native reusable people retain first expiry; always-new people receive a fresh relative window")],
@@ -48,6 +53,7 @@ export const applicationTargets = [
     ui("browser-warning", "native_browser_warning=chrome-at-inclusive-original-minimum:passed"),
     ui("browser-warning", "native_browser_warning=historical-warning-is-local-and-does-not-block-real-sign-ins:passed")],
   ["P010", "Custom per-login text overrides",
+    ...starterAccess('starter-exit-and-logout-texts-follow-the-current-login'),
     unit("participant custom-text scopes follow original global-login-booklet precedence"),
     unit("applies Original Testtakers custom texts to every participant login"),
     unit("IQB 19.2 uses authored end and leave labels for both exit dialogs without changing the decision")],
@@ -59,14 +65,17 @@ export const applicationTargets = [
     unit("native Review denies run-demo without changing its counter or Unit"),
     ui("adaptive-runtime", "adaptive_native=run-demo:expiry:advisory:passed")],
   ["P012", "RUN-HOT-RETURN",
+    entry('protected-single-booklet-auto-start-cancel-or-confirm-leave-flush-and-manual-same-run-resume'),
     unit("run-hot-return: native Starter entry reads its authorized roster without starting or resetting a Run (existing)"),
     unit("native reusable people retain first expiry; always-new people receive a fresh relative window"),
     unit("native Review denies run-hot-return without changing its counter or Unit")],
   ["P013", "RUN-HOT-RESTART",
+    entry('protected-fresh-hot-restart-creates-a-different-run-with-empty-player-state'),
     unit("always-new people persist two independent Source-shaped plain/code-prefixed suffixes"),
     unit("a fresh always-new suffix collision allocates another person instead of aliasing or overwriting its winner"),
     unit("native Review denies run-hot-restart without changing its counter or Unit")],
   ["P014", "RUN-REVIEW",
+    ui("original-review", "native_participant_review=native-review-review-390-task-comment-persists-on-the-exact-native-int64-review-id:passed"),
     unit("native Review accepts the real run-review capability"),
     unit("run-review: run-bound re-entry resets through the authorized resume use case")],
   ["P015", "RUN-TRIAL",
