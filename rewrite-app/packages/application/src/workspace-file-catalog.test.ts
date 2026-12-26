@@ -81,6 +81,31 @@ const fixture = () => [
 ];
 const byId = (catalog: ReturnType<typeof buildWorkspaceFileCatalog>, id: string) => catalog.items.find(item => item.sourcePackageId === id)!;
 
+test('native schema reports keep known types and missing definitions without echoing unrecognized locations', () => {
+  const tag = '<Unit xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="';
+  const makeUnit = (url:string) => file('example', 'Unit', 200, '<?xml version="1.0"?>\n<!-- before\nthe root -->\n' +
+    tag + url + '"><DefinitionRef player="example@1.0">Missing.voud</DefinitionRef></Unit>');
+  const unit = makeUnit('unrecognized/local/path');
+  const error = {errorCode:'workspace_file_validation_failed',message:'rejected',details:{diagnostics:[
+    {severity:'error',code:'testcenter_xml_schema_reference_invalid',message:'rejected'}
+  ]}};
+  const unitReferences = buildWorkspaceFileCatalog([unit]).items[0]!.unresolvedReferences;
+  const invalid = 'XSD schema URL could not be resolved. Expected a schema URL like ' +
+    '`https://w3id.org/iqb/spec/unit-xml/<version>` with major version 17 to 17.';
+  assert.deepEqual(workspaceFileReportErrors(unit,error,{unitReferences}), [
+    invalid, 'Resource `Missing.voud` not found'
+  ]);
+  const resource = file('def','Resource',80,null,{fileName:'Missing.voud',resourceIdentifier:'Missing.voud'});
+  const withFile = buildWorkspaceFileCatalog([unit,resource]).items.find(item => item.fileType === 'Unit')!;
+  assert.deepEqual(workspaceFileReportErrors(unit,error,{unitReferences:withFile.unresolvedReferences}),[invalid]);
+  // A known foreign root uses the line number in the re-serialized XML.
+  const foreign = makeUnit('https://w3id.org/iqb/spec/testcenter-syscheck-xml/18.0');
+  assert.deepEqual(workspaceFileReportErrors(foreign,error),[
+    'Different xsd root-tag. Expected: `SysCheck` ',
+    "Error [1845] in line 4: Element 'Unit': No matching global declaration available for the validation root."
+  ]);
+});
+
 test('complete grouped file metadata follows the pinned Source recursive size distinctions', () => {
   const catalog = buildWorkspaceFileCatalog(fixture());
   assert.equal(catalog.totalCount, 6); assert.equal(catalog.dependencySizesCalculated, true);
@@ -112,7 +137,7 @@ test('Testtakers import reports missing Booklets for each code and the group mon
     '<Login name="monitor" mode="monitor-group" pw="set"/></Group>'));
   const unresolvedReferences = buildWorkspaceFileCatalog([roster]).items[0]!.unresolvedReferences;
   const error = {errorCode: 'workspace_file_dependencies_unresolved', message: '', details: {unresolvedReferences}};
-  assert.deepEqual(workspaceFileReportErrors(roster, error, true), [
+  assert.deepEqual(workspaceFileReportErrors(roster, error, {requireLoginPassword:true}), [
     'Booklet `FIRST` not found for login `test`', 'Booklet `ALL` not found for login `test`',
     'Booklet `FIRST` not found for login `test`', 'Booklet `ALL` not found for login `test`',
     'Login `test` has no password, but passwords are required on this instance',

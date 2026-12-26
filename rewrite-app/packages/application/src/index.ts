@@ -247,7 +247,8 @@ import {
   type OriginalSystemCheckSections
 } from "./original-system-check-report-wire.js";
 import { selectOriginalSavedUnitKeys, originalReviewUnitEventTypes } from "./original-saved-unit-projection.js";
-import { inspectOriginalXmlSchemaReference } from "./original-xml-schema.js";
+import { getTestcenterXmlSchemaLocation, inspectOriginalXmlSchemaReference,
+  testcenterXmlSchemaInstanceNamespace } from "./original-xml-schema.js";
 import type {
   OriginalXmlRoot, OriginalXmlSchemaValidator, XmlSchemaProfile
 } from "./original-xml-schema.js";
@@ -11515,15 +11516,6 @@ const testcenterBookletAggregateSourceNames = [
   "Value",
   "Score"
 ] as const;
-
-const testcenterXmlSchemaInstanceNamespace =
-  "http://www.w3.org/2001/XMLSchema-instance";
-
-const getTestcenterXmlSchemaLocation = (root: XmlElement): string =>
-  root.getAttributeNS(
-    testcenterXmlSchemaInstanceNamespace,
-    "noNamespaceSchemaLocation"
-  ) || root.getAttribute("xsi:noNamespaceSchemaLocation") || "";
 
 // Original 19 accepts VariablesRef in its Unit XSD but does not resolve it
 // as a workspace file. Its booklet evaluates variables from Player responses.
@@ -28694,7 +28686,13 @@ export const createFirstSliceServices = (
           && (error.details as {diagnostics?:ImportJobDiagnostic[]}|undefined)?.diagnostics?.some(
             diagnostic=>diagnostic.code==='source_document_xml_malformed');
         const validationReport=malformedXml?{}:readValidationReport();
-        const diagnostics=workspaceFileReportErrors(member.projected,error,requireLoginPassword,multipart ? member.bytes : undefined);
+        const diagnostics=workspaceFileReportErrors(member.projected,error,{
+          requireLoginPassword,
+          ...(multipart ? {multipartBytes:member.bytes} : {}),
+          ...(authority && member.projected.fileType === 'Unit' ? {
+            unitReferences: categoryFiles.get(member.projected.sourcePackageId)?.unresolvedReferences ?? []
+          } : {})
+        });
         if(error.errorCode==='workspace_file_identifier_duplicate'){
           const id=error.details&&typeof error.details==='object'&&'conflictingSourcePackageId'in error.details?error.details.conflictingSourcePackageId:null;
           const duplicate=typeof id==='string'?await repository.getSourcePackageById(id):null;

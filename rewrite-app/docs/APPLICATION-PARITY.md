@@ -317,6 +317,14 @@ The first saved progress may precede the reload in the rewrite, and the
 navigation receipt may precede or follow the first timer event. The
 offline comparison tests do not start an IQB reference deployment.
 
+P064 compares schema diagnostics in the workspace upload dialog on
+desktop and mobile. An unsupported major version includes the declared
+version and the supported range. A known XSD for a different root
+identifies that mismatch. For a Unit with an invalid schema, the report
+also names a missing DefinitionRef. A present definition is excluded
+from the errors. Rejected files leave both catalog and activity unchanged.
+Run `npm run smoke:ui:original-xml-schema:built` after building.
+
 P064 also checks declared XML encodings through the Original 19 schema
 validator, including Latin7, ISO-IR-203, MS-ANSI, MacRoman, CP949, BIG-5,
 EUCJP, UCS-2LE, UCS-2BE and UCS-4BE. A valid import must retain the
