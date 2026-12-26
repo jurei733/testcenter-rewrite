@@ -168,6 +168,7 @@
     "smoke:ui:monitor-bulk:built": "node ./scripts/smoke-native-monitor-bulk.mjs",
     "smoke:ui:monitor-auto-next": "npm run build && node ./scripts/smoke-native-monitor-auto-next.mjs",
     "smoke:ui:monitor-auto-next:built": "node ./scripts/smoke-native-monitor-auto-next.mjs",
+    "smoke:ui:monitor-timed-goto:built": "node ./scripts/smoke-native-monitor-timed-goto.mjs",
     "smoke:ui:monitor-booklet-errors": "npm run build && node ./scripts/smoke-native-monitor-booklet-errors.mjs",
     "smoke:ui:monitor-booklet-errors:built": "node ./scripts/smoke-native-monitor-booklet-errors.mjs",
     "smoke:ui:monitor-finish-all": "npm run build && node ./scripts/smoke-native-monitor-finish-all.mjs",

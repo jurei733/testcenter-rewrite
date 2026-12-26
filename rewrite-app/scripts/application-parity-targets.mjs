@@ -222,6 +222,7 @@ export const applicationTargets = [
     unit("only the exact Simple 1.0.1 release restores native stored answers and the authored page"),
     unit("only the exact native Simple releases fall back when a saved authored page is missing")],
   ["P027", "Timed blocks and warnings",
+    ui("monitor-timed-goto", "native_monitor_timed_goto=expired-before-poll-reopens-only-the-visible-target-for-sixty-seconds:passed"),
     ...["19.0", "19.2"].flatMap(version => ["next", "previous", "end", "end-locked"].map(target =>
       ui("native-nested-expiry", "native_nested_expiry=" + version + ":" + target + ":passed"))),
     ui("native-timed-lock-exit", "native_timed_lock_exit=owned-actor-persists-exact-answer-parts-and-clocks-in-the-running-block:passed"),
@@ -354,6 +355,8 @@ export const applicationTargets = [
   ["P050", "Go-to block / remote navigation command",
     commandHistory,
     ...blockProfiles,
+    ui("monitor-timed-goto", "native_monitor_timed_goto=expired-before-poll-reopens-only-the-visible-target-for-sixty-seconds:passed"),
+    ui("monitor-auto-next", "native_monitor_auto_next=accepted-targets-advance-with-a-durable-two-minute-grant:passed"),
     unit('IQB 19.2 clears a manual Goto after success and names its original destination'),
     unit('a late IQB 19.2 Goto never clears the newer manual selection'),
     unit('Goto reports the actual destinations and does not dispatch a hidden adaptive block'),

@@ -190,7 +190,7 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-monitor-auto-next', s
       if (await autoAll.getAttribute('aria-checked') === 'true' && await autoAll.isEnabled()) await autoAll.click();
       for (const actor of [a, b, decoy]) await block(actor, 2).waitFor();
       for (const actor of selected) {
-        await block(actor, 3).locator('[svgicon=timer_off]').waitFor();
+        await block(actor, 3).locator('mat-icon[data-mat-icon-name=timer_off] svg').waitFor();
         const box = row(actor).getByRole('checkbox');
         if (await box.isChecked()) await box.uncheck();
       }
@@ -352,6 +352,7 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-monitor-auto-next', s
       Object.assign(report, {passed: true, steps: [middle, timed], sameSpecies: ids(selected.map(actor => actor.id)),
         differentSpecies: decoy.id, foreign: outsider.id, maxMinutes: 3, grantedSeconds: 120, durableGoTo: final.commands});
       console.log('native-monitor-auto-next passed ' + output);
+      console.log('native_monitor_auto_next=accepted-targets-advance-with-a-durable-two-minute-grant:passed');
     } catch (error) {
       Object.assign(report, {stage, error: String(error), url: activePage?.url(), errors});
       if (activePage) await activePage.screenshot({path: join(output, 'failure.png')}).catch(() => {});

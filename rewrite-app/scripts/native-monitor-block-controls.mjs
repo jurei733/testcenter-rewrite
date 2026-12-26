@@ -66,6 +66,7 @@ export async function checkBlockProfile({base, password, open, version, mode}) {
   await monitor.mouse.move(0,0);
   // Hover the left padding outside the icon, as well as the icon itself.
   const unstarted = tip.filter({hasText:'Zeitgesteuerter Block: 7 Minute(n)'});
+  await clock.locator('mat-icon[data-mat-icon-name=timer] svg').waitFor();
   if (modern) {
     await hoverClockEdge();
     await unstarted.waitFor();

@@ -190,6 +190,17 @@ also checks the clock before and after the jump, including the padding
 around the icon in 19.2. The paired command study checks the jump
 receipts and the version-specific restart warning on unlock (P052).
 
+The P027 and P050 browser check `smoke:ui:monitor-timed-goto:built`
+holds a real poll after a 69-second nested block expires. The monitor
+must still show a running clock. A fresh read before confirmation and
+another before dispatch must identify the expired block. Only the
+visible target receives a one-minute grant. The test verifies its
+acknowledgement and the persisted clock, then checks the other person's
+unchanged state. `smoke:ui:monitor-auto-next:built` separately exercises
+advancing selections and a two-minute grant. Clock assertions inspect
+the SVG rendered for the current icon because a bound Angular input
+does not leave a static `svgIcon` attribute in the DOM.
+
 P048–P052 and P068 check the paired report comparator with both valid
 and reordered rows. The live `compare:iqb-browser-commands` and
 `compare:iqb-browser-restart` runs also require a 16-step participant

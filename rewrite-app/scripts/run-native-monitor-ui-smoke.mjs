@@ -282,7 +282,7 @@ try{
   await native('PATCH','/test/'+id+'/state',people[index].token,[{key:'TESTLETS_TIMELEFT',content:JSON.stringify({B1:0}),timeStamp:260}]);
  }
  for(const id of [firstId,secondId]){
-  await page.locator('tc-test-session[data-test-id="'+id+'"] [svgicon=timer_off]').first().waitFor({timeout:15000});
+  await page.locator('tc-test-session[data-test-id="'+id+'"] mat-icon[data-mat-icon-name=timer_off] svg').first().waitFor({timeout:15000});
  }
  await page.locator('tc-test-session[data-test-id="'+firstId+'"] [data-cy=gm-testlet-select]').first().click();
  const beforeGoto=wire.length;await page.locator('[data-cy=GM_jump_button]').click();await page.locator('#setTimer').waitFor();await page.getByRole('dialog').getByRole('button',{name:'Abbrechen',exact:true}).click();await page.locator('mat-dialog-container').waitFor({state:'detached'});assert.ok(!wire.slice(beforeGoto).some(r=>r.method==='PUT'&&r.path==='/monitor/command'));check('native-goto-time-confirmation-cancel-sends-no-command');
