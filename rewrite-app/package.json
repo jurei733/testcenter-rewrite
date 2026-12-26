@@ -314,6 +314,7 @@
     "ci:browser:quick:participant:built": "npm run smoke:ui:original-player-exit:built && npm run smoke:ui:original-exit-completeness:built && npm run smoke:ui:original-starter-advisories:built && npm run smoke:ui:original-runtime-error:built && npm run smoke:ui:original-runtime-error-contract:built && npm run smoke:ui:original-player-version-error:built && npm run smoke:ui:original-paused-exit:built && npm run smoke:ui:participant-debug:built && npm run smoke:ui:original-starter:built && npm run smoke:ui:participant-variant:built && npm run smoke:ui:participant-entry:built && npm run smoke:ui:participant-review:built",
     "ci:browser:quick:content:built": "npm run smoke:ui:content:built && npm run smoke:ui:json-roster:built && npm run smoke:ui:verona-player:built && npm run smoke:ui:ib-player:built && npm run smoke:ui:activation-roster-warnings:built",
     "smoke:ui:original-administration:built": "node scripts/smoke-original-administration.mjs",
+    "smoke:ui:original-administration-190:built": "FIRST_SLICE_ORIGINAL_UI_VERSION=19.0 node scripts/smoke-original-administration.mjs",
     "smoke:ui:original-administration": "npm run build && npm run smoke:ui:original-administration:built",
     "smoke:ui:native-assets": "npm run build && npm run smoke:ui:native-assets:built",
     "smoke:ui:native-assets:built": "node scripts/smoke-native-assets.mjs",

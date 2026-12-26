@@ -299,6 +299,14 @@ saves must produce four matching settings audit events. The command
 administration and the two welcome text fields in place of the old
 single-page operator demo and its separate HTML intro field.
 
+P104 also runs `npm run smoke:ui:original-administration-190:built`.
+The 19.0 editor uses all 102 labels and defaults from the release, including
+the warning displayed after an unlock. Its reset button must use the 19.0
+default. The ordinary editor retains the 127 fields from the pinned 19.2
+development snapshot, including the two starter search fields added after
+the 19.2.0 tag. The browser checks that the long monitor text keys do not
+overlap the input and reset control at 320 and 390 pixels.
+
 P105 and P106 exercise concurrent edits to the general settings and image
 assignments. Saving a title leaves another editor's theme, warning and
 precise deadline intact. The image editor supplies the full snapshot of

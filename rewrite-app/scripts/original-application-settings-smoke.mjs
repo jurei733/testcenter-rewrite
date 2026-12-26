@@ -86,7 +86,11 @@ export async function runOriginalApplicationSettingsSmoke(page,api,{artifacts}){
  await writeFile(join(artifacts,'settings-measurements.json'),JSON.stringify(captures,null,2));
  await api('/api/v1/admin/application-settings',before,'PATCH');await page.setViewportSize({width:1280,height:844});await page.reload({waitUntil:'domcontentloaded'});await root.waitFor();
  assert.equal(await root.locator('[data-original-text-group]').count(),4);
- assert.equal(await root.locator('textarea[data-custom-text-key]').count(),127);
+ const profile190 = process.env.FIRST_SLICE_ORIGINAL_UI_VERSION?.trim() === '19.0';
+ const expectedCount = profile190 ? 102 : 127;
+ assert.equal(await root.locator('textarea[data-custom-text-key]').count(),expectedCount);
+ const warning = root.locator('[data-custom-text-key="gm_control_unlock_success_warning"]');
+ assert.equal(await warning.count(),profile190 ? 1 : 0);
  assert.equal(await page.locator('#applicationSettingsCard').count(),0,'Original settings must render the German controls.');
  const audit = async () => {
   const {items} = await api('/api/v1/admin/audit-events?eventType=application_settings_updated');
@@ -132,15 +136,41 @@ export async function runOriginalApplicationSettingsSmoke(page,api,{artifacts}){
  assert.equal((await api('/api/v1/system/application-settings')).applicationSettings.customTexts.login_subtitle,'Testauswahl');
  const monitor = root.locator('[data-original-text-group="gm"]');
  await monitor.locator('mat-expansion-panel-header').click();
+ const longKey = profile190 ? warning : monitor.locator('[data-custom-text-key="gm_control_goto_unlock_blocks_confirm_headline"]');
+ await longKey.waitFor();
+ await waitForFiniteDocumentAnimations(page);
+ const desktop = page.viewportSize();
+ try {
+  for (const width of [390,320]) {
+   await page.setViewportSize({width,height:844});
+   await longKey.focus();
+   await longKey.scrollIntoViewIfNeeded();
+   await page.evaluate(() => document.fonts.ready);
+   const usable = await longKey.evaluate(field => {
+    const row = field.closest('.custom-text-row');
+    const name = row.querySelector('em');
+    const label = name.getBoundingClientRect();
+    const value = field.getBoundingClientRect();
+    const reset = row.querySelector('button').getBoundingClientRect();
+    return document.activeElement === field && name.scrollWidth <= name.clientWidth + 1 &&
+      label.bottom <= value.top && value.width >= 90 && value.left >= 0 &&
+      value.right <= reset.left && reset.width >= 40 && reset.right <= innerWidth;
+   });
+   assert.ok(usable,'The long monitor key, text area and reset action fit at ' + width);
+  }
+ } finally { await page.setViewportSize(desktop); }
+ console.log('original_settings=monitor-text-label-field-and-reset-fit-at-390-and-320:passed');
+ if (profile190) await warning.fill('Nach der Freigabe prüfen Ω.\nDie Aufgabe erneut öffnen.');
  await monitor.locator('[data-custom-text-key="gm_menu_filter"]').fill('Ansicht in Raum 2 filtern');
  await saveSettings(monitor.getByRole('button',{name:'Speichern',exact:true}));
  const savedTexts = (await api('/api/v1/system/application-settings')).applicationSettings.customTexts;
  assert.equal(savedTexts.gm_menu_filter,'Ansicht in Raum 2 filtern');
+ if (profile190) assert.equal(savedTexts.gm_control_unlock_success_warning,'Nach der Freigabe prüfen Ω.\nDie Aufgabe erneut öffnen.');
  assert.equal(savedTexts.login_sidepanel_title,welcomeTitle);
  assert.equal(savedTexts.login_sidepanel_subtitle,welcomeText);
  assert.equal(await audit(), prior + 4);
  console.log('original_settings=reset-and-four-distinct-settings-saves-have-four-audit-events:passed');
- console.log('original_settings=all-127-source-fields-authored-whitespace-empty-default-and-separate-save:passed');
+ console.log('original_settings=all-'+expectedCount+'-source-fields-authored-whitespace-empty-default-and-separate-save:passed');
  await root.getByRole('tab',{name:'Bildersetzungen',exact:true}).click();
  const filename='original-owned-settings.png',bytes=await readFile(resolve('dist/apps/web/browser/assets/images/bird-character.png'));
  await root.locator('#originalSettingsAssetFile').setInputFiles({name:filename,mimeType:'image/png',buffer:bytes});

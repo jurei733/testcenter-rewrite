@@ -12,7 +12,11 @@ const load=(file,bindings={})=>{
 };
 const textBytes=readFileSync(new URL('../apps/web/src/app/native-participant/shared/objects/custom-texts.json',import.meta.url));
 const customTextDefaults=JSON.parse(textBytes);
-const {originalSettingsCustomTextCatalog:catalog}=load('original-settings-catalog.ts',{customTextDefaults});
+const {nativeMonitorDefaultTexts}=load('native-monitor/native-monitor-default-texts.ts');
+const catalogFor=version=>load('original-settings-catalog.ts',{
+ customTextDefaults,nativeMonitorDefaultTexts,originalUiVersion:()=>version
+}).originalSettingsCustomTextCatalog;
+const catalog=catalogFor('19.2');
 const {originalNoticeDefaults}=load('original-notice-defaults.ts');
 const {OriginalApplicationSettingsController:Controller,originalWarningExpiration,originalWarningDay}=load('original-application-settings-controller.ts',{
  productionApiRoutes,defaultApplicationSettings,originalSettingsCustomTextCatalog:catalog,originalNoticeDefaults
@@ -33,7 +37,22 @@ test('the 19.2 settings editor retains all 127 upstream labels, defaults and the
  // definitions/testtaker/custom-texts.json at iqb-berlin/testcenter b6a9777.
  assert.equal(createHash('sha256').update(textBytes).digest('hex'),'d21bb253a789c48d1964578a37daa465fcb2bc3ffb336193c021d9ec72f87235');
  assert.equal(catalog.length,127);
+ assert.deepEqual(catalogFor(undefined),catalog);
  assert.deepEqual(catalog,Object.entries(customTextDefaults).map(([key,value])=>({key,label:value.label,defaultValue:value.defaultvalue,group:key.split('_')[0]})));
+});
+test('the 19.0 settings editor retains all 102 labels, defaults and the unlock warning in source order',()=>{
+ const entries=catalogFor('19.0');
+ // JSON of the projected entries in definitions/testtaker/custom-texts.json
+ // at iqb-berlin/testcenter 19.0.0 (c35cff81383949b4664e0fdffa3ba1154d144d9d).
+ assert.equal(entries.length,102);
+ assert.equal(createHash('sha256').update(JSON.stringify(entries)).digest('hex'),
+  '397273e513d3d8c2f202ec291c8a9af897ffead6e259d754b4e0a4fd47c48aca');
+ const key='gm_control_unlock_success_warning';
+ assert.equal(entries.find(entry=>entry.key===key).defaultValue,nativeMonitorDefaultTexts[key]);
+ assert.equal(entries.find(entry=>entry.key==='gm_col_personLabel').defaultValue,'Teilnehmer');
+ assert.equal(catalog.some(entry=>entry.key===key),false);
+ assert.equal(catalog.find(entry=>entry.key==='gm_col_personLabel').defaultValue,'Login');
+ assert.deepEqual(catalogFor('19.2'),catalog);
 });
 test('separate custom-text save preserves the latest title, warning, unknown overrides and unsaved general fields',async()=>{
  const f=fixture();await f.controller.connect('owned');f.controller.general.appTitle='Unsaved local';

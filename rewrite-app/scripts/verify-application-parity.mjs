@@ -87,6 +87,9 @@ async function observe(suite, directory, build) {
     UI_SMOKE_ARTIFACT_DIR: join(folder, 'browser')
   };
   delete env.FIRST_SLICE_POSTGRES_URL;
+  // Each browser job selects its own profile. A shell pinned to the older
+  // deployment must not silently run the ordinary 127-field suite as 19.0.
+  delete env.FIRST_SLICE_ORIGINAL_UI_VERSION;
   if (suite.command === docker) {
     const tag = 'tc-parity-' + randomUUID();
     Object.assign(env, {
