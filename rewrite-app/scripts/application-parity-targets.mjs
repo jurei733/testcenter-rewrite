@@ -140,6 +140,8 @@ export const applicationTargets = [
     native("native_participant_ui=native-unit-navigation-passes-shared-parameters-to-the-next-owned-player:passed")],
   ["P023", "Autosave of responses",
     ...earlySample,
+    ...['19.0', '19.2'].map(version => ui('native-original-sample',
+      'native_original_sample_package=' + version + '-eight-visible-inputs-and-changed-answer:passed')),
     native("native_participant_ui=actual-player-state-reaches-real-native-response-write:passed"),
     native("native_participant_ui=actual-source-unit-return-restores-native-saved-answer:passed"),
     ui("native-worker-restart", "native_participant_ui=native-Source-Starter-reconciles-the-real-large-GeoGebra-worker-receipt-and-restores-its-edited-point:passed")],

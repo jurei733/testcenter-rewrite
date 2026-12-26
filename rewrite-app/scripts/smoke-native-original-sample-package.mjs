@@ -94,6 +94,25 @@ function answers(unit) {
   return JSON.parse(unit.dataParts?.answers ?? '[]');
 }
 
+// Simple 6.0.5 observes the original inputs. Replacing them on a fast
+// resource response can leave the visible fields marked NOT_REACHED.
+async function checkVisibleFields(frame, stored) {
+  const expected = ['text-field','number-field','date-field','email-field','range-field',
+    'radio-group','check-box','select-box'];
+  const visible = await frame.locator('input,select').evaluateAll((fields, names) =>
+    [...new Set(fields.filter(field => {
+      const box = field.getBoundingClientRect();
+      return names.includes(field.name) && box.width && box.height && box.top < innerHeight &&
+        box.left < innerWidth && box.right > 0 && box.bottom > 0;
+    }).map(field => field.name))], expected);
+  assert.deepEqual(visible.sort(), expected.sort());
+  for (const id of expected) {
+    assert.equal(stored.find(item => item.id === id)?.status, 'DISPLAYED', id);
+  }
+  assert.equal(stored.find(item => item.id === 'required-text-field')?.status, 'VALUE_CHANGED');
+  return visible;
+}
+
 const result = {
   sourceCommit: originalCommit,
   corpusCommit: source.sourceCommit,
@@ -156,6 +175,7 @@ await withOwnedNativeParticipantBrowser({scenario:'native-original-sample-packag
       assert.ok(await (await saved).request().headerValue('authtoken') === entry.token, 'Only the current participant saves the answer.');
       const persisted = answers(await read(unitPath, entry.token));
       assert.ok(persisted.some(value => value.id === 'required-text-field' && value.value === answer));
+      result.phases.visibleFields = await checkVisibleFields(frame, persisted);
       assert.ok(!answers(await read(unitPath + '/alias/' + alias, entry.token))
         .some(value => value.id === 'required-text-field' && value.value === answer), 'The authored alias cannot share the first appearance answer.');
       result.phases.save = {status:201, sameDefinitionAliasUnchanged:true};
@@ -232,14 +252,16 @@ for (const originalUiVersion of ['19.0', '19.2']) {
         assert.equal(response.status(), 201);
         const stored = answers(await read(path, entry.token));
         assert.equal(stored.find(item => item.id === 'required-text-field')?.value, value);
+        const visibleFields = await checkVisibleFields(frame, stored);
         await page.reload({waitUntil:'domcontentloaded'});
         await waitForOriginalSampleResource(frame, memberText);
         assert.equal(await field.inputValue(), value);
         await writeFile(join(output, 'result.json'), JSON.stringify({
           originalUiVersion, player: source.player.sha256, definition: source.definition.sha256,
-          retainedFocus: true, exactAnswer: true, status: response.status()
+          visibleFields, retainedFocus: true, exactAnswer: true, status: response.status()
         }, null, 2) + '\n');
         console.log('native_original_sample_package=' + originalUiVersion + '-early-focus-save-and-reload:passed');
+        console.log('native_original_sample_package=' + originalUiVersion + '-eight-visible-inputs-and-changed-answer:passed');
       } finally {
         hold.resolve();
         await context.close();

@@ -47,6 +47,11 @@ the live resource request, types before delivery and checks focus, value,
 continued typing, storage and reload. A separate fresh browser repeats
 the ordinary flow. Use `npm run smoke:ui:native-original-sample:built`.
 
+The same check compares the actual viewport with the persisted player
+data. The eight visible, unchanged controls on the first page must be
+`DISPLAYED` and the edited input must remain `VALUE_CHANGED`. This catches
+lost input observers even if the answer text survives a resource append.
+
 P027 exercises an 18-second block with two nested testlets in both IQB
 profiles. The test enters an answer, reloads the page and checks the same
 deadline and answer. Expiry must lock both nested testlets. Navigation
