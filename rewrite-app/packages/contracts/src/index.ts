@@ -985,6 +985,8 @@ export type UpdateApplicationSettingsRequest = {
 export type PatchOriginalApplicationSettingsRequest = Partial<UpdateApplicationSettingsRequest> & {
   /** Full set of selected slots by stable asset ID. Send instead of assetAssignments. */
   assetAssignmentIds?: ApplicationSettings["assetAssignments"];
+  /** Assignment snapshot read by the editor. A changed selection causes a 409 without a write. */
+  expectedAssetAssignmentIds?: ApplicationSettings["assetAssignments"];
 };
 
 export type UploadApplicationAssetRequest = {

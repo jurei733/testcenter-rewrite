@@ -43,6 +43,7 @@ export class OriginalApplicationSettingsController {
   customTextValues:Record<string,string>={};
   readonly customTextChanges=new Map<string,string>();
   assignmentIds:ApplicationSettings["assetAssignments"]={};
+  private assignmentBaseline:ApplicationSettings["assetAssignments"]={};
   assets:ApplicationAssetSummary[]=[];
   assignmentsReady = false;
   ready=false;busy=false;problem="";notice="";
@@ -66,13 +67,14 @@ export class OriginalApplicationSettingsController {
       const code=typeof error==="object"&&error!==null&&"error"in error?String(error.error):"";
       this.problem=code==="application_asset_in_use"?"Das Bild ist noch zugeordnet. Bitte entfernen Sie zuerst seine Zuordnungen."
         :code==="application_asset_assignment_stale"?"Ein ausgewähltes Bild wurde inzwischen entfernt. Laden Sie die Einstellungen neu und wählen Sie die Bilder erneut aus."
+        :code==="application_asset_assignments_changed"?"Die Zuordnungen wurden inzwischen geändert. Laden Sie die Einstellungen neu und prüfen Sie die aktuelle Auswahl."
         :"Die Einstellungen konnten nicht gespeichert oder geladen werden. Bitte prüfen Sie die Eingaben und versuchen Sie es erneut.";
     }return false;}
     finally{if(this.owns(owner)){this.busy=false;this.changed();}}
   }
   async connect(token:string):Promise<boolean>{
     this.epoch++;this.token=token;this.busy=false;this.ready=false;this.problem="";this.notice="";
-    this.settings=clone(defaultApplicationSettings);this.resetGeneral();this.resetCustomValues();this.assignmentIds={};this.assets=[];this.assignmentsReady=false;
+    this.settings=clone(defaultApplicationSettings);this.resetGeneral();this.resetCustomValues();this.assignmentIds={};this.assignmentBaseline={};this.assets=[];this.assignmentsReady=false;
     return this.run(async owner=>{
       const settings=await this.readSettings(owner);this.settings=clone(settings);this.resetGeneral();this.resetCustomValues();
       this.ready=true;this.accept(settings);this.changed();
@@ -80,7 +82,7 @@ export class OriginalApplicationSettingsController {
     });
   }
   destroy():void{this.destroyed=true;this.epoch++;this.token="";this.busy=false;this.ready=false;
-    this.settings=clone(defaultApplicationSettings);this.resetGeneral();this.resetCustomValues();this.assets=[];this.assignmentIds={};this.assignmentsReady=false;}
+    this.settings=clone(defaultApplicationSettings);this.resetGeneral();this.resetCustomValues();this.assets=[];this.assignmentIds={};this.assignmentBaseline={};this.assignmentsReady=false;}
   private async readSettings(owner:Owner):Promise<ApplicationSettings>{
     return (await this.request<GetApplicationSettingsResponse>(owner,"GET",productionApiRoutes.system.getApplicationSettings)).applicationSettings;
   }
@@ -89,6 +91,7 @@ export class OriginalApplicationSettingsController {
     if (!snapshot.assetAssignmentIds) throw new Error("Missing asset assignments.");
     this.assets = snapshot.items;
     this.assignmentIds = clone(snapshot.assetAssignmentIds);
+    this.assignmentBaseline = clone(snapshot.assetAssignmentIds);
     this.assignmentsReady = true;
     return snapshot.applicationSettings;
   }
@@ -141,7 +144,11 @@ export class OriginalApplicationSettingsController {
   async saveAssignments():Promise<boolean>{
     if (!this.assignmentsReady) return false;
     const assetAssignmentIds=clone(this.assignmentIds);
-    return this.run(async owner=>{await this.patch(owner,{assetAssignmentIds});},"Zuordnungen aktualisiert");
+    const expectedAssetAssignmentIds=clone(this.assignmentBaseline);
+    return this.run(async owner=>{
+      await this.patch(owner,{assetAssignmentIds,expectedAssetAssignmentIds});
+      if(this.owns(owner))this.assignmentBaseline=assetAssignmentIds;
+    },"Zuordnungen aktualisiert");
   }
   async uploadAsset(read:()=>Promise<UploadApplicationAssetRequest>):Promise<boolean>{
     return this.run(async owner=>{

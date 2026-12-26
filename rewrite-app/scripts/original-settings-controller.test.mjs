@@ -127,7 +127,10 @@ test('general and assignment writes leave the other editor maps out of their rep
  const f=fixture();await f.controller.connect('owned');f.controller.general.appTitle='Saved';assert.equal(await f.controller.saveGeneral(),true);
  const general=f.calls.find(c=>c.method==='PATCH').body;assert.equal(Object.hasOwn(general,'customTexts'),false);assert.equal(Object.hasOwn(general,'assetAssignments'),false);
  f.controller.setAssignment('logo','asset:owned');await f.controller.saveAssignments();const body=f.calls.filter(c=>c.method==='PATCH').at(-1).body;
- assert.deepEqual(body,{assetAssignmentIds:{logo:'asset:owned'}});
+ assert.deepEqual(body,{assetAssignmentIds:{logo:'asset:owned'},expectedAssetAssignmentIds:{}});
+ f.controller.setAssignment('logo',undefined);
+ assert.equal(await f.controller.saveAssignments(),true);
+ assert.deepEqual(f.calls.at(-1).body,{assetAssignmentIds:{},expectedAssetAssignmentIds:{logo:'asset:owned'}});
 });
 test('a same-name catalog refresh keeps the selected asset ID and a stale save requires a new selection',async()=>{
  const previous={applicationAssetId:'asset:old',originalName:'shared.png'};
@@ -151,13 +154,14 @@ test('a same-name catalog refresh keeps the selected asset ID and a stale save r
  assert.equal(await f.controller.saveAssignments(),false);
  assert.match(f.controller.problem,/inzwischen entfernt/);
  assert.deepEqual(f.calls.filter(call=>call.method==='PATCH').map(call=>call.body),[
-  {assetAssignmentIds:{logo:previous.applicationAssetId,loginIllustration:illustration.applicationAssetId}}
+  {assetAssignmentIds:{logo:previous.applicationAssetId,loginIllustration:illustration.applicationAssetId},
+   expectedAssetAssignmentIds:{logo:previous.applicationAssetId}}
  ]);
  assert.equal(await f.controller.connect('owned'),true);
  assert.deepEqual(f.controller.assignmentIds,{});
  f.controller.setAssignment('logo',replacement.applicationAssetId);
  assert.equal(await f.controller.saveAssignments(),true);
- assert.deepEqual(f.calls.at(-1).body,{assetAssignmentIds:{logo:replacement.applicationAssetId}});
+ assert.deepEqual(f.calls.at(-1).body,{assetAssignmentIds:{logo:replacement.applicationAssetId},expectedAssetAssignmentIds:{}});
 });
 test('a failed assignment snapshot never allows an empty replacement save',async()=>{
  const f=fixture((call,server)=>{

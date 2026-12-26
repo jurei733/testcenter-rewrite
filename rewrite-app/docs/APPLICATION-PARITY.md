@@ -40,6 +40,18 @@ range on all reported module versions. IQB 19.2 applies that range only
 to players. An editor or widget can still have its own validation errors.
 The unqualified catalogue continues to use its original response shape.
 
+P105 and P106 exercise concurrent edits to the general settings and image
+assignments. Saving a title leaves another editor's theme, warning and
+precise deadline intact. The image editor supplies the full snapshot of
+stable asset IDs it originally read as `expectedAssetAssignmentIds` with
+its replacement `assetAssignmentIds`. A conflicting replacement returns 409
+and leaves the winner's selection unchanged. Clients omitting the optional
+snapshot retain the existing replacement semantics. The browser checks the
+German conflict message and the selection after reload. The protected API
+test submits two writes from the same snapshot and checks that exactly one
+succeeds on each store. Changes to the same general setting still follow
+the order in which the server applies the edits.
+
 ## Mapping the original Cypress scenarios
 
 Use unmodified source directories for the IQB tags, including

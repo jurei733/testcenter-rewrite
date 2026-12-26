@@ -528,6 +528,7 @@ export const applicationTargets = [
     unit("rejected asset type SVG"),
     ui("original-administration", "original_settings=general-reset-save-policy-local-expiration-and-live-theme:passed"),
     ui("original-administration", "original_settings=real-image-upload-eight-slots-legacy-guard-native-cascade-and-no-reupload-resurrection:passed"),
+    ui("original-administration", "original_settings=assignment-conflict-keeps-remote-selection-across-reload:passed"),
     ui("original-administration", "original_settings=longest-image-name-keeps-removal-and-assignment-reachable-at-four-widths:passed"),
     sqlite("native public system config projects bootstrap settings and safe notice HTML")],
 

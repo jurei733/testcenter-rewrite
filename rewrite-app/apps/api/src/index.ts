@@ -5518,7 +5518,8 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
           };
         const applicationSettings = originalPatch
           ? await services.applicationSettings.patchOriginalApplicationSettings({
-              ...fields, assetAssignmentIds: body.assetAssignmentIds
+              ...fields, assetAssignmentIds: body.assetAssignmentIds,
+              expectedAssetAssignmentIds: body.expectedAssetAssignmentIds
             })
           : await services.applicationSettings.updateApplicationSettings({...fields,appTitle:(body as UpdateApplicationSettingsRequest).appTitle});
         sendJson<UpdateApplicationSettingsResponse>(response, 200, {

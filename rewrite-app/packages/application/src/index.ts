@@ -1449,6 +1449,7 @@ export type ApplicationSettingsPort = {
   patchOriginalApplicationSettings(input: Partial<Omit<Parameters<ApplicationSettingsPort["updateApplicationSettings"]>[0], "sessionToken">> & {
     sessionToken: string;
     assetAssignmentIds?: ApplicationSettings["assetAssignments"];
+    expectedAssetAssignmentIds?: ApplicationSettings["assetAssignments"];
   }): Promise<ApplicationSettings>;
   patchNativeSystemConfig(input: {
     token: string;
@@ -5995,7 +5996,8 @@ const normalizeGlobalWarningExpiration = (value: unknown): string | null => {
 };
 
 type ApplicationSettingsPatch = Omit<
-  Parameters<ApplicationSettingsPort["patchOriginalApplicationSettings"]>[0], "sessionToken" | "customTexts" | "assetAssignmentIds"
+  Parameters<ApplicationSettingsPort["patchOriginalApplicationSettings"]>[0],
+  "sessionToken" | "customTexts" | "assetAssignmentIds" | "expectedAssetAssignmentIds"
 > & { customTexts?: unknown };
 
 const nativeAppConfigTextKeys = [
@@ -28256,7 +28258,8 @@ export const createFirstSliceServices = (
     sessionToken: string,
     patchFields: (previous: ApplicationSettings) => ApplicationSettingsPatch,
     mode: "replace" | "patch" | "native-patch" = "replace",
-    assetAssignmentIds?: ApplicationSettings["assetAssignments"]
+    assetAssignmentIds?: ApplicationSettings["assetAssignments"],
+    expectedAssetAssignmentIds?: ApplicationSettings["assetAssignments"]
   ): Promise<ApplicationSettings> => {
     const currentSession = await requireActiveAdminSession(
       repository,
@@ -28270,13 +28273,28 @@ export const createFirstSliceServices = (
       const previousSettings = previous ?? defaultApplicationSettings;
       const input = patchFields(previousSettings);
       let assignments = input.assetAssignments;
+      if (expectedAssetAssignmentIds !== undefined && assetAssignmentIds === undefined) {
+        throw new FirstSliceError(400, "application_asset_assignment_invalid", "An assignment snapshot requires selected asset IDs.");
+      }
       if (assetAssignmentIds !== undefined) {
         if (assignments !== undefined) {
           throw new FirstSliceError(400, "application_asset_assignment_invalid", "Use asset IDs or names for an assignment update.");
         }
         if (!catalog) throw new Error("Missing application asset catalog boundary.");
         // Resolve IDs while holding the same write boundary as deletion and upload.
-        assignments = resolveApplicationAssetAssignmentIds(assetAssignmentIds, catalog.map(row => row.asset));
+        const assets = catalog.map(row => row.asset);
+        assignments = resolveApplicationAssetAssignmentIds(assetAssignmentIds, assets);
+        if (expectedAssetAssignmentIds !== undefined) {
+          // Compare under the same lock as the replacement. Unrelated setting
+          // changes and a different slot order do not invalidate this editor.
+          const expected = resolveApplicationAssetAssignmentIds(expectedAssetAssignmentIds, assets);
+          const current = previousSettings.assetAssignments;
+          if (Object.keys(current).length !== Object.keys(expected).length ||
+            Object.entries(expected).some(([slot, name]) =>
+              !Object.hasOwn(current, slot) || current[slot as keyof typeof current] !== name)) {
+            throw new FirstSliceError(409, "application_asset_assignments_changed", "The application asset assignments have changed.");
+          }
+        }
       }
       const updatedSettings: ApplicationSettings = {
         appTitle: originalPatch && input.appTitle === undefined ? previousSettings.appTitle : normalizeApplicationTitle(input.appTitle),
@@ -29906,8 +29924,8 @@ export const createFirstSliceServices = (
         return applicationAsset;
       },
       updateApplicationSettings: input => updateApplicationSettings(input.sessionToken, () => input),
-      patchOriginalApplicationSettings: ({sessionToken, assetAssignmentIds, ...patch}) =>
-        updateApplicationSettings(sessionToken, () => patch, "patch", assetAssignmentIds),
+      patchOriginalApplicationSettings: ({sessionToken, assetAssignmentIds, expectedAssetAssignmentIds, ...patch}) =>
+        updateApplicationSettings(sessionToken, () => patch, "patch", assetAssignmentIds, expectedAssetAssignmentIds),
       async patchNativeSystemConfig({ token, category, body }) {
         await updateApplicationSettings(token, previous => category === "app"
           ? nativeAppConfigPatch(body, previous, participantAccessTimeZone)
