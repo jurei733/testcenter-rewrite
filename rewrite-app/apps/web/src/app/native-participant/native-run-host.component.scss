@@ -44,6 +44,16 @@ header mat-toolbar {
 .side { display: flex; align-items: center; min-width: 0; }
 .center { justify-self: center; max-width: 100%; }
 .center h1 { margin: 0; overflow-wrap: anywhere; text-align: center; white-space: normal; }
+@media (width > 600px) {
+  // Keep the grid's limit for long titles. The Original centers the rendered
+  // title with a transform, preserving half of a fractional layout unit.
+  .center {
+    justify-self: start;
+    position: relative;
+    left: 50%;
+    transform: translateX(-50%);
+  }
+}
 .logo a, .logo img { height: 100%; }
 header .logo { justify-content: flex-end; }
 header .logo a { display: flex; align-items: center; height: 48px; max-width: 100%; }
