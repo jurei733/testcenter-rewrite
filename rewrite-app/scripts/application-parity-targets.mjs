@@ -99,6 +99,7 @@ export const applicationTargets = [
     unit("scheduled with correct password matches actual Source DAO and issues no capabilities"),
     unit("native reusable people retain first expiry; always-new people receive a fresh relative window")],
   ["P008", "Separate admin and participant sessions",
+    ui('original-workspace-files','native_workspace_starter_keyboard_account_state=passed'),
     unit('native Test rejection reports only the status to its active view before retiring the actor'),
     unit('a late native Test rejection cannot replace the next actor with an expired-session dialog'),
     unit("actual Source directory and same-name participant/Admin sessions keep their own identities"),
@@ -465,6 +466,7 @@ export const applicationTargets = [
 
   // 6. Workspace Content Administration
   ["P055", "Workspace file browser by type",
+    ui('original-workspace-files','native_workspace_files=each-column-selects-its-named-file-category:passed'),
     ui('original-workspace-files','native_workspace_files=active-and-focused-workspace-labels-survive-resize:passed'),
     ui("original-workspace-files", "native_workspace_files=Primar-1280:passed"),
     ui("original-workspace-files", "native_workspace_files=Primar-390:passed"),

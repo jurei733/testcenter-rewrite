@@ -191,6 +191,19 @@ async function checkNativeWorkspaceFiles(server, artifacts) {
     await page.locator('[data-cy="close-upload-report"]').click();
    }
    // Native upload activates the original content and roster without a staged release action.
+   const selectors=page.locator('mat-header-cell.checkboxcell');
+   await selectors.first().waitFor();
+   const names=await selectors.evaluateAll(headers=>headers.map(header=>({
+    heading:header.getAttribute('aria-label'),
+    action:header.querySelector('input[type=checkbox]')?.getAttribute('aria-label')
+   })));
+   assert.ok(names.length>=2);
+   assert.equal(new Set(names.map(x=>x.action)).size,names.length);
+   for(const {heading,action} of names) {
+    assert.match(heading,/^Auswahl für .+/);
+    assert.equal(action,'Alle Dateien der Kategorie „'+heading.slice('Auswahl für '.length)+'“ auswählen');
+   }
+   if(theme==='Primar' && width===1280)console.log('native_workspace_files=each-column-selects-its-named-file-category:passed');
    const initialCatalog=await api(scope+'/files');
    assert.deepEqual(initialCatalog.items.map(item=>item.fileName).sort(),
     ['Booklet/shared.xml','Resource/empty.bin','Resource/player.html','SysCheck/check.xml','Testtakers/people.xml','Unit/shared.xml']);

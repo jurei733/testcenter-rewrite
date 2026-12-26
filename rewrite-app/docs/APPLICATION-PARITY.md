@@ -560,6 +560,32 @@ On the settings page both “Allgemein” and
 “Bildersetzungen” must fit at 320 pixels. The original workspace
 comparison still checks the separate desktop and mobile paint criteria.
 
+### Account details and keyboard access
+
+For P008, focus “Nutzerinformationen” on the workspace overview and open
+it once with Enter and once with Space. The account information has a
+description list and buttons. In the IQB releases the first Tab closes
+the menu and skips both actions. In the Rewrite the same overlay opens
+as a named dialog with focus inside. Tab reaches “Nutzerinformationen
+schließen”, then “Abmelden”. Shift+Tab goes back. Escape returns focus
+to the trigger without signing out. Check the focus indicator before
+opening and after closing. The separate visual comparison checks the
+account layout against the original menu and the starter underneath.
+
+The browser checks for P034 and P035 distinguish all four navigation
+arrows by their accessible names in the main content area. P055 checks
+that each file table identifies the category affected by its selection
+checkbox. P106 matches “Datenschutz”, “Barrierefreiheit” and “Impressum”
+to the respective text boxes in both settings profiles.
+
+In the monitor's multi-booklet scenario, select two of three visible
+tests using the same target block. Tab from “Alle Tests markieren” to
+“Nach Auswahl sortieren”. Press Enter twice and check the row order
+and sort direction after each press. The same two tests must remain
+selected. Only they may receive the subsequent jump commands. Use
+`npm run smoke:ui:monitor-auto-next:built` for the real browser,
+command and persistence checks.
+
 ## Mapping the original Cypress scenarios
 
 Use unmodified source directories for the IQB tags, including
