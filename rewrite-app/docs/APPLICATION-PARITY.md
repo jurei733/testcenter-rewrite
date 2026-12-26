@@ -652,6 +652,24 @@ again after the failed replacement. The separate API for assembling a
 release from loose sources continues to require the metadata document.
 It is covered by the SQLite integration test for the full ASPECT package.
 
+P094 and P095 also exercise the three-page ASPECT sample Unit in a
+public system check. Change the text on page one, follow the button
+inside the Player to page two, select option two and use the host to
+visit pages three, two and one. Edit the text again and immediately
+continue to the report. The saved SQLite report must contain both
+the last text and the radio selection. The fixture uses the IQB
+19.x XML checksum and the unmodified 2.12.3 Player and definition.
+
+ASPECT defers its regular notifications. The inline check therefore
+requests the current three response parts over a one-use message port
+before navigation. This applies only to the exact 2.12.3, 2.12.6 and
+3.1.2 distributions identified in `native-player-html.ts`. Locally
+altered Players, participant runs and other versions do not receive
+the check adapter. Unit tests use both 2.12.x fixtures. For 3.1.2,
+repeat the comparison separately with the 19.2.0 sample files
+`system-test/resources/iqb-player-aspect-3.1.2.html` and
+`system-test/load-player/aspect/CY-AspectUnit-001.{xml,voud}`.
+
 P089 checks the public directory and the chooser for an authenticated
 system check. The fixture uploads `syscheck.xml`, `syscheck-unit.xml` and
 `flow-check.xml` in the reverse of their directory order, alongside seven

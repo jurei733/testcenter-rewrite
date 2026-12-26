@@ -11,6 +11,12 @@ const simple210Sha256 = '95343e3c9a9855da177f805b81a3b1a43136b4c9ca6f7a1c87a43cd
 const simple400Sha256 = '3d7023bc70bbaf1996480ba24feecb0fe5394dcf58a325da6b9c3e07cac35f6b';
 const simple520Sha256 = '23177baf0020355e04c52841b61e872c62aed7c536dfa93155783d3ae1bf0727';
 const simple605Sha256 = 'bece3e969e4267a5690620b4a9b056c5245c02697628b1306dca630423a7b2d3';
+const aspectCheckState = 'this.mediaPlayerService.mediaStatusChanged,this.unitStateService.pagePresented';
+const aspectCheckInitializers = new Map([
+  ['9a65e1cfbeddbea1222d3f88afe57d69d075189809b80a5dcff26bbc710a1dd5', 'Pn'], // 2.12.3
+  ['147563ed3129f03aa6d204b2a8195c0da9caa2c5f6a2fc6581abdc1b76403bb8', 'Pn'], // 2.12.6
+  ['0572e1e302ba465a1ad03514bd8c38201903b9934ce70d1656bc790af86ed27d', 'Un'] // 3.1.2
+]);
 const externalSampleSha256 = '532310b1f4bf1eab6eaaa1603962a39566919b5669974f7b1a7dc2de4316d202';
 const externalSampleAppend = 'document.querySelector("#unit").innerHTML += await res.text();';
 
@@ -44,11 +50,17 @@ async function preparePlayerDocument(
   const boundRestoredPage = context === 'participant';
   const ordinary = {html, restoresAuthoredPageIds: false};
   const knownCode = html.includes(lottie122DownloadBase) || html.includes(eva100ReadyVersion) ||
-    html.includes(simple101LegacyPage) || html.includes(simpleStartPage);
+    html.includes(simple101LegacyPage) || html.includes(simpleStartPage) ||
+    (context === 'system-check' && html.includes(aspectCheckState));
   if (!knownCode || !globalThis.crypto?.subtle) {
     return ordinary;
   }
   const sha256 = await digestText(html);
+  const aspectInit = context === 'system-check' && aspectCheckInitializers.get(sha256);
+  if (aspectInit) {
+    const prepared = withAspectCheckSnapshot(html, aspectInit);
+    return prepared === html ? ordinary : {...ordinary, html: prepared, inlineCheckSnapshot: true};
+  }
 
   if (sha256 === lottie122Sha256) {
     // Lottie 1.2.2 reads its parent's origin before fetching avatar.json.
@@ -93,6 +105,33 @@ async function preparePlayerDocument(
   return ordinary;
 }
 
+function withAspectCheckSnapshot(html: string, initializer: string): string {
+  // The ASPECT UnitStateDirective defers its notifications by 100 ms.
+  // Read the same three stores before navigation can destroy the Unit.
+  const binding = initializer + '(' + aspectCheckState;
+  return html.replace('ngOnInit(){' + binding, `ngOnInit(){
+    const checkSnapshot = event => {
+      const request = event.data;
+      const sessionId = this.veronaPostService.sessionID;
+      if (event.source !== window.parent || !sessionId || request?.type !== 'tcInlineCheckGetState' ||
+          request.sessionId !== sessionId || typeof request.requestId !== 'string' || event.ports.length !== 1) return;
+      const port = event.ports[0];
+      try {
+        const dataParts = {
+          stateVariableCodes: JSON.stringify(this.stateVariableStateService.getResponses()),
+          elementCodes: JSON.stringify(this.unitStateService.getResponses()),
+          geometryVariableCodes: JSON.stringify(this.geometryVariableStateService.getResponses())
+        };
+        port.postMessage({sessionId, requestId: request.requestId, dataParts, unitStateDataType: 'iqb-standard@1.0'});
+      } finally {
+        port.close();
+      }
+    };
+    window.addEventListener('message', checkSnapshot);
+    this.ngUnsubscribe.subscribe(() => window.removeEventListener('message', checkSnapshot));
+    ${binding}`);
+}
+
 function withSimpleCheckSnapshot(html: string): string {
   // The published player collects form values synchronously but defers
   // notifications. Answer a single request on the port supplied by the
@@ -100,7 +139,7 @@ function withSimpleCheckSnapshot(html: string): string {
   return html.replace(simpleMessageBinding, `${simpleMessageBinding}
   window.addEventListener('message', event => {
     const request = event.data;
-    if (event.source !== window.parent || !sessionId || request?.type !== 'tcSimpleCheckGetState' ||
+    if (event.source !== window.parent || !sessionId || request?.type !== 'tcInlineCheckGetState' ||
         request.sessionId !== sessionId || typeof request.requestId !== 'string' || event.ports.length !== 1) return;
     const port = event.ports[0];
     try {

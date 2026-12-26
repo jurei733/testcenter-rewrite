@@ -74,6 +74,7 @@ export async function runNativeAnonymousSystemChecks({browser,out,validator,mark
   anonymous=await browser.newPage({viewport:{width:1280,height:850}});observe(anonymous);await anonymous.goto(base+'/app/r/check-starter');await anonymous.getByRole('button',{name:/Owned public check/}).waitFor();await report(anonymous);await anonymous.locator('#saveSystemCheckReportButton').click();await anonymous.locator('#systemCheckSaveReportKey').fill(sourceWrongKey.reportBodies[0].body.keyPhrase);await anonymous.locator('#systemCheckSaveReportId').fill(sourceWrongKey.reportBodies[0].body.title);const wrong=anonymous.waitForResponse(response=>response.request().method()==='PUT'&&response.url().endsWith('/report'));await anonymous.locator('#systemCheckSaveReportConfirmButton').click();assert.equal((await wrong).status(),403);await anonymous.getByRole('heading',{name:'Falsches Kennwort',exact:true}).waitFor();await capture('wrong-key-error',anonymous);assert.equal((await records()).length,3);const sourceError=sourceWrongKey.ui[0].text.slice(sourceWrongKey.ui[0].text.lastIndexOf('Falsches Kennwort'));assert.equal((await anonymous.getByRole('dialog').innerText()).replace(/\s+/g,' ').trim(),sourceError.replace(/\s+/g,' ').trim());passed('wrong-key-source-dialog-does-not-save');
   await checkImmediateSimpleAnswer(anonymous, base, upload, records);
   passed('simple-605-last-edit-reaches-stored-report-with-immediate-next');
+  await checkImmediateAspectAnswer(anonymous, base, upload, records, passed);
   assert.ok(wire.every(row=>!row.canonicalToken));assert.ok(wire.filter(row=>['/sys-check-mode','/sys-checks'].includes(row.path)).every(row=>!row.nativeToken));assert.deepEqual(errors,[]);passed('public-reads-and-native-writes-do-not-use-canonical-bearer');
   const result={success:true,browser:browser.version(),checks,wire,reportBodies:bodies,reportsPersisted:(await records()).length,errors,selfControls,actualSourceFrontendReference:true,visualParityProven:false};await writeFile(join(out,'result.json'),JSON.stringify(result,null,2)+'\n');return result;
  }catch(error){if(page)await page.screenshot({path:join(out,'failure.png')}).catch(()=>{});await writeFile(join(out,'result.json'),JSON.stringify({success:false,checks,errors:[...errors,String(error)],wire,reportBodies:bodies,visualParityProven:false},null,2)+'\n');throw error;}
@@ -115,4 +116,71 @@ async function checkImmediateSimpleAnswer(page, base, upload, records) {
   const answer = JSON.parse(answers.content).find(item => item.id === 'required-text-field');
   assert.equal(answer.value, 'Letzte Eingabe Ω');
   assert.equal(answer.status, 'VALUE_CHANGED');
+}
+
+async function checkImmediateAspectAnswer(page, base, upload, records, passed) {
+  const samples = new URL('../test-fixtures/original-testcenter/', import.meta.url);
+  const bytes = async path => Buffer.from(await readFile(new URL(path + '.base64', samples), 'utf8'), 'base64');
+  const player = brotliDecompressSync(await bytes('players/iqb-player-aspect-2.12.3.html.br')).toString('utf8');
+  await upload('iqb-player-aspect-2.12.3.html', player, 'text/html');
+  await upload('testcenter-sample1.voud', (await bytes('definitions/aspect-current-testcenter-sample1.voud')).toString('utf8'), 'application/json');
+  // Both 19.x releases use the 17.6 schema and a trailing newline for
+  // this Unit. Keep the pinned definition and the rest of the XML intact.
+  const unit = (await bytes('units/aspect-current-testcenter-sample1.xml')).toString('utf8').replace(
+    ' xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/iqb-berlin/testcenter/17.4.1/definitions/vo_Unit.xsd"',
+    '\n      xsi:noNamespaceSchemaLocation="https://w3id.org/iqb/spec/unit-xml/17.6"'
+  ) + '\n';
+  assert.equal(createHash('sha256').update(unit).digest('hex'), '21f11fed7b8bff2504677c09f5b0035740f57201d842a5483e8ecf781592606c');
+  await upload('testcenter-sample1.xml', unit);
+  await upload('aspect-check.xml', systemCheckXml('SysCheck', '<Metadata><Id>PUBLIC.ASPECT</Id><Label>ASPECT 2.12.3</Label></Metadata>' +
+    '<Config unit="testcenter-sample1" skipnetwork="true" savekey="owned-key"/>'));
+  await page.goto(base + '/app/r/check-starter');
+  await page.getByRole('button', {name: /ASPECT 2\.12\.3/}).click();
+  await page.waitForURL(/\/w$/);
+  const next = page.locator('#syscheck-next-step');
+  await next.click();
+  await page.waitForURL(/\/u$/);
+  const frame = page.frameLocator('app-original-system-check-unit iframe');
+  const pageButton = n => page.locator('[data-cy="page-navigation-' + n + '"]');
+  const selected = async n => {
+    await page.locator('[data-cy="page-navigation-' + n + '"].mat-button-toggle-checked').waitFor();
+    assert.equal(await pageButton('backward').isDisabled(), n === 0);
+    assert.equal(await pageButton('forward').isDisabled(), n === 2);
+  };
+  const input = frame.getByRole('textbox').first();
+  await input.waitFor();
+  await selected(0);
+  await input.fill('Vorher');
+  await input.press('Tab');
+  await frame.getByRole('button', {name: 'Gehe zu Seite 2'}).click();
+  await selected(1);
+  await frame.getByText('Option 2', {exact: true}).click();
+  await frame.locator('input[type="radio"]:checked').waitFor();
+  await pageButton('forward').click();
+  await selected(2);
+  await pageButton('backward').click();
+  await selected(1);
+  assert.equal(await frame.locator('input[type="radio"]').nth(1).isChecked(), true);
+  await pageButton(0).click();
+  await selected(0);
+  await input.waitFor();
+  assert.equal(await input.inputValue(), 'Vorher');
+  passed('aspect-2123-player-and-host-navigation-keep-both-answers');
+  await input.fill('Letzte Eingabe Ω');
+  await next.click();
+  await page.waitForURL(/\/r$/);
+  await page.locator('#saveSystemCheckReportButton').click();
+  await page.locator('#systemCheckSaveReportKey').fill('owned-key');
+  await page.locator('#systemCheckSaveReportId').fill('aspect-latest');
+  await page.locator('#systemCheckSaveReportConfirmButton').click();
+  await page.locator('#globalConfirmationTitle').waitFor();
+  const stored = (await records()).filter(row => row.title === 'aspect-latest');
+  assert.equal(stored.length, 1);
+  const parts = stored[0].responses;
+  assert.deepEqual(parts.map(item => item.id).sort(), ['elementCodes', 'geometryVariableCodes', 'stateVariableCodes']);
+  assert.ok(parts.every(item => item.responseType === 'iqb-standard@1.0'));
+  const codes = JSON.parse(parts.find(item => item.id === 'elementCodes').content);
+  const changed = codes.filter(code => code.status === 'VALUE_CHANGED').map(code => [code.id, code.value]);
+  assert.deepEqual(changed, [['text-field_1', 'Letzte Eingabe Ω'], ['radio_1', 2]]);
+  passed('aspect-2123-immediate-next-persists-the-final-text-and-radio-selection');
 }

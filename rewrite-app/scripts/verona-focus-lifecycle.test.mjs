@@ -54,7 +54,7 @@ test('a late inline snapshot, a cancelled request and a detached frame cannot se
  assert.equal(await host.captureSystemCheckState(controller.signal),null);
  assert.equal(calls.length,1);
  const [request,target,ports]=calls[0];
- assert.equal(request.type,'tcSimpleCheckGetState');
+ assert.equal(request.type,'tcInlineCheckGetState');
  assert.equal(target,'*');
  assert.equal(ports[0],channels[0].port2);
  controller.abort();

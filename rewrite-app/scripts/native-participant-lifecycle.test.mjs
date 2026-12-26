@@ -527,6 +527,56 @@ test('the published Simple 6.0.5 flushes a changed value before immediate adapti
   assert.equal((await prepareNativePlayerDocument(source + ' ')).html, source + ' ');
 });
 
+for (const version of ['2.12.3', '2.12.6']) {
+  test('the ASPECT ' + version + ' system check reads current answers only from its mounted Unit', async () => {
+    const {prepareNativePlayerDocument, prepareNativePlayerHtml, prepareInlineSystemCheck} = load('native-player-html.ts');
+    const filename = resolve(app, 'test-fixtures/original-testcenter/players/iqb-player-aspect-' + version + '.html.br.base64');
+    const source = brotliDecompressSync(Buffer.from(readFileSync(filename, 'utf8'), 'base64')).toString('utf8');
+    const prepared = await prepareInlineSystemCheck(source);
+    assert.equal(prepared.inlineCheckSnapshot, true);
+    assert.equal((await prepareNativePlayerDocument(source)).html, source);
+    assert.equal(await prepareNativePlayerHtml(source), source);
+    const altered = await prepareInlineSystemCheck(source + ' ');
+    assert.equal(altered.inlineCheckSnapshot, undefined);
+    assert.equal(altered.html, source + ' ');
+
+    const start = prepared.html.indexOf('const checkSnapshot =');
+    const end = prepared.html.indexOf('this.mediaPlayerService.mediaStatusChanged', start);
+    assert.ok(start >= 0 && end > start);
+    const injected = prepared.html.slice(start, prepared.html.lastIndexOf(';', end) + 1);
+    const parent = {}, replies = [];
+    let destroy, handler;
+    const frame = {
+      parent,
+      addEventListener(type, cb) { assert.equal(type, 'message'); handler = cb; },
+      removeEventListener(type, cb) { assert.equal(type, 'message'); assert.equal(handler, cb); handler = null; }
+    };
+    const responses = [];
+    new Function('window', injected).call({
+      ngUnsubscribe: {subscribe: cb => {destroy = cb;}},
+      veronaPostService: {sessionID: 'active'},
+      stateVariableStateService: {getResponses: () => []},
+      geometryVariableStateService: {getResponses: () => [{id: 'point'}]},
+      unitStateService: {getResponses: () => responses}
+    }, frame);
+    const ports = [{postMessage: value => replies.push(value), close: () => replies.push('closed')}];
+    const data = {type: 'tcInlineCheckGetState', sessionId: 'active', requestId: 'capture'};
+    handler({source: {}, data, ports});
+    handler({source: parent, data: {...data, sessionId: 'previous'}, ports});
+    handler({source: parent, data: {...data, type: 'tcSystemCheckGetState'}, ports});
+    handler({source: parent, data, ports: []});
+    assert.deepEqual(replies, []);
+    responses.push({value: 'latest'});
+    handler({source: parent, data, ports});
+    assert.deepEqual(replies, [{
+      sessionId: 'active', requestId: 'capture', unitStateDataType: 'iqb-standard@1.0',
+      dataParts: {stateVariableCodes: '[]', elementCodes: JSON.stringify(responses), geometryVariableCodes: '[{"id":"point"}]'}
+    }, 'closed']);
+    destroy();
+    assert.equal(handler, null);
+  });
+}
+
 test('only an inline system check with the published Simple 6.0.5 answers its parent on the supplied port', async () => {
   const {prepareNativePlayerDocument, prepareInlineSystemCheck} = load('native-player-html.ts');
   const filename = resolve(app, 'test-fixtures/original-testcenter/players/verona-player-simple-6.0.5.html.br.base64');
@@ -535,13 +585,13 @@ test('only an inline system check with the published Simple 6.0.5 answers its pa
   assert.equal(prepared.inlineCheckSnapshot, true);
   assert.equal((await prepareInlineSystemCheck(source + ' ')).html, source + ' ');
   assert.equal((await prepareInlineSystemCheck(source + ' ')).inlineCheckSnapshot, undefined);
-  assert.doesNotMatch((await prepareNativePlayerDocument(source)).html, /tcSimpleCheckGetState/);
+  assert.doesNotMatch((await prepareNativePlayerDocument(source)).html, /tcInlineCheckGetState/);
 
-  const start = prepared.html.lastIndexOf("window.addEventListener('message'", prepared.html.indexOf('tcSimpleCheckGetState'));
+  const start = prepared.html.lastIndexOf("window.addEventListener('message'", prepared.html.indexOf('tcInlineCheckGetState'));
   const end = prepared.html.indexOf('\n  });', start);
   assert.ok(start >= 0 && end > start);
   const replies = [], parent = {}, ports = [{postMessage: value => replies.push(value), close: () => replies.push('closed')}];
-  const data = {type: 'tcSimpleCheckGetState', sessionId: 'unit', requestId: 'one'};
+  const data = {type: 'tcInlineCheckGetState', sessionId: 'unit', requestId: 'one'};
   const dataParts = {answers: 'value', audio: '[]'};
   let handler;
   const install = new Function('window', 'sessionId', 'Unit', 'unitStateDataType', prepared.html.slice(start, end + 6));

@@ -567,7 +567,7 @@ export class VeronaPlayerHostComponent
             if (event.data && this.systemCheckStateRequest?.finish === finish) this.acceptSystemCheckState(event.data);
           };
           channel.port1.onmessageerror = abort;
-          target.postMessage({ type: "tcSimpleCheckGetState", sessionId: this.frameSessionId, requestId: id }, "*", [channel.port2]);
+          target.postMessage({ type: "tcInlineCheckGetState", sessionId: this.frameSessionId, requestId: id }, "*", [channel.port2]);
         }
       } catch {
         channel?.port2.close();

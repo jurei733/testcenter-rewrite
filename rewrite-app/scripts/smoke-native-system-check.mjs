@@ -48,6 +48,7 @@ if (!isSupervisedSmokeChild(import.meta.url)) {
           const keep = document.querySelector("button");
           addEventListener("message", event => {
             if (event.data?.type !== "vopStartCommand") return;
+            window.ownedSystemCheckPlayerConfig = event.data.playerConfig;
             sessionId = event.data.sessionId;
             document.body.dataset.definitionType = event.data.unitDefinitionType ?? "unspecified";
             input.disabled = false;
@@ -103,9 +104,6 @@ if (!isSupervisedSmokeChild(import.meta.url)) {
       return 4 * height;
     });
     assert.ok(initialNotesHeight > 0);
-    await page.addInitScript(() => window.addEventListener('message', ({data}) => {
-      if (data?.type === 'vopStartCommand') window.ownedSystemCheckPlayerConfig = data.playerConfig;
-    }));
     page.on('pageerror', error => errors.push(String(error)));
     page.on('request', request => {
       const path = new URL(request.url()).pathname, headers = request.headers();
