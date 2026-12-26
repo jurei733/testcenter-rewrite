@@ -331,6 +331,31 @@ async function runNativeOperatorAuth(scopedPostgresUrl){
  assert.deepEqual(errors,[]);
  await second.screenshot({path:join(artifacts,'signed-out.png')});
  mark('native-logout-cancel-and-confirm-isolate-other-valid-sessions');
+ const voluntary=await fresh(390);
+ page=voluntary;
+ const ownToken=await signInNativeAdmin(voluntary,base,operatorName,password);
+ await starter(voluntary).waitFor();
+ const by=key=>voluntary.locator('[data-cy="'+key+'"]');
+ await by('change-password').click();await waitForMaterialDialog(voluntary);
+ await by('newPasswordForm-used-pw').fill(password);
+ const changedPassword='Updated-voluntary-password-4!';
+ await by('newPasswordForm-new-pw').fill(changedPassword);
+ await by('newPasswordForm-confirm-pw').fill(changedPassword);
+ const change=voluntary.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).pathname==='/api/v1/admin/auth/password');
+ void change.catch(()=>{});
+ await by('newPasswordForm-submit').click();
+ assert.equal((await change).status(),200);
+ await assertNoSession(ownToken);await state(browserRoot);
+ await by('toast-text-0').filter({hasText:'Kennwort erfolgreich geändert. Sie werden abgemeldet.'}).waitFor();
+ await by('toast-action-0').click();
+ await by('login-admin-form').waitFor();
+ assert.equal(new URL(voluntary.url()).pathname,'/app/native-start/login');
+ await voluntary.reload({waitUntil:'domcontentloaded'});await by('login-admin-form').waitFor();
+ assert.equal(await by('toast-text-0').count(),0);
+ const freshToken=await signInNativeAdmin(voluntary,base,operatorName,changedPassword);
+ await starter(voluntary).waitFor();await state(freshToken);
+ assert.deepEqual(errors,[]);
+ mark('voluntary-password-change-confirms-once-and-returns-to-login');
  await writeFile(join(artifacts,'results.json'),JSON.stringify({verified:true,browserVersion:browser.version(),markers,roleScopes:scopes.map(scope=>({tenant:scope.tenantKey,workspace:scope.workspaceKey,number:scope.number})),
   singleRevocation:true,successfulBulkRevocations:batch.adminSessions.length,exactAuditEvents:audit.length,rootExclusionStatus:409,
   scopedCanonicalWriteDenial:refusal.error,logoutTransports:{browserCanonical:200,sourceNative:205},

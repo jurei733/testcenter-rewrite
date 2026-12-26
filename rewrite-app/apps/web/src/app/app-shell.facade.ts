@@ -15,6 +15,7 @@ import { parseJsonDocument, readStringValue } from "./rewrite-app-shell.readers"
 import { RewriteAppUiStateService } from "./rewrite-app-ui-state.service";
 import { RewriteAppOperatorAccessService } from "./rewrite-app-operator-access.service";
 import { AdminPasswordChangeService } from "./admin-password-change.service";
+import { ownPasswordChanged } from "./native-participant/original-participant-bookmark";
 import { RewriteAppShellPersistenceService } from "./rewrite-app-shell-persistence.service";
 
 const localDemoParticipantLink = buildParticipantEntryUrl(
@@ -118,10 +119,17 @@ export class AppShellFacade {
     currentPassword: string,
     password: string
   ): Promise<void> {
-    await this.adminPasswordChange.changePassword({
-      currentPassword,
-      password
-    });
+    if (this.signingOutOriginalOperator()) return;
+    const origin = this.router.url;
+    this.signingOutOriginalOperator.set(true);
+    try {
+      const changed = await this.adminPasswordChange.changePassword({currentPassword, password});
+      if (changed && !this.hasAdminSession && this.router.url === origin && !this.router.currentNavigation()) {
+        await this.router.navigateByUrl("/native-start/login", { replaceUrl: true, info: ownPasswordChanged });
+      }
+    } finally {
+      this.signingOutOriginalOperator.set(false);
+    }
   }
 
   async signOutRequiredAdmin(): Promise<void> {

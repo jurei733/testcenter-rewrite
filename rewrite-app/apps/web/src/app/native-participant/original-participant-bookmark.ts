@@ -1,3 +1,6 @@
+/** Transient navigation info only. Never encode a password result in a URL or history state. */
+export const ownPasswordChanged = Symbol('ownPasswordChanged');
+
 /** The serving process can pin release-specific presentation for the whole page. */
 export function originalUiVersion(): '19.0' | '19.2' | undefined {
   const version = globalThis.document?.head?.querySelector<HTMLMetaElement>('meta[name="testcenter-original-ui-version"]')?.content;

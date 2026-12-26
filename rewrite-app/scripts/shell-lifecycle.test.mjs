@@ -154,7 +154,8 @@ for (const [action, expectedPath] of [
     const pending = action === "sign-out" ? service.signOut() : service.changePassword({password: "fixture-replacement"});
     ops.adminSessionToken = "replacement-session";
     reply.resolve({adminSession: {adminSessionId: "revoked-first"}});
-    await pending;
+    const completed = await pending;
+    if (action === "password change") assert.equal(completed, false, "A stale result cannot announce success to a new operator.");
     assert.deepEqual(ops, {adminSessionToken: "replacement-session", adminSessionView: "Current account"});
   });
 }

@@ -23,10 +23,10 @@ export class AdminPasswordChangeService {
   async changePassword(input: {
     password: string;
     currentPassword?: string;
-  }): Promise<void> {
+  }): Promise<boolean> {
     const sessionToken = this.uiState.ops.adminSessionToken.trim();
     if (!sessionToken) {
-      return;
+      return false;
     }
     const payload = await this.requestState.request<ChangeAdminPasswordResponse>(
       "Change Admin Password",
@@ -42,7 +42,7 @@ export class AdminPasswordChangeService {
     );
 
     if (this.uiState.ops.adminSessionToken.trim() !== sessionToken) {
-      return;
+      return false;
     }
     this.uiState.ops.adminSessionView = prettyPrintJson(
       payload,
@@ -54,6 +54,7 @@ export class AdminPasswordChangeService {
       `${payload.adminUser.username} changed their password and ${payload.revokedAdminSessionIds.length} active session(s) were revoked.`
     );
     this.persistence.persistShellState();
+    return true;
   }
 
   async signOut(): Promise<void> {

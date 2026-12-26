@@ -21,3 +21,16 @@ import { OriginalToastService } from "./original-toast.service";
 export class OriginalToastContainerComponent {
   readonly messages = inject(OriginalToastService);
 }
+
+@Component({
+  selector: "app-password-changed-notice",
+  standalone: true,
+  imports: [OriginalToastContainerComponent],
+  providers: [OriginalToastService],
+  template: "<app-original-toast-container />"
+})
+export class PasswordChangedNoticeComponent {
+  constructor() {
+    inject(OriginalToastService).show("Kennwort erfolgreich geändert. Sie werden abgemeldet.");
+  }
+}

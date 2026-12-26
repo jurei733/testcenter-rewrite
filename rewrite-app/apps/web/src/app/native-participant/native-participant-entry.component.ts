@@ -35,14 +35,15 @@ import {NativeBackgroundService} from './native-background.service';
 import {CustomtextService} from './shared/services/customtext/customtext.service';
 import {NativePublicHeaderService} from '../native-public-header.service';
 import type {CodeInputType} from './app.interfaces';
-import {originalParticipantBookmark,originalParticipantReturnPath} from './original-participant-bookmark';
+import {originalParticipantBookmark,originalParticipantReturnPath,ownPasswordChanged} from './original-participant-bookmark';
+import {PasswordChangedNoticeComponent} from '../original-toast-container.component';
 
 function isEmptyStarter(access:OriginalAccessSet|null):boolean {
  return !!access&&!access.flags.includes('codeRequired')&&Object.keys(access.claims).length===0;
 }
 
 @Component({selector:'app-native-participant-entry',standalone:true,
- imports:[FormsModule,RouterLink,OriginalFooterComponent,NativeLoginBrowserNoticeComponent,NativeLoginNoticeCardComponent,AlertComponent,MatToolbar,MatTooltip,MatInput,MatFormField,MatLabel,MatSuffix,MatButton,MatIconButton,NativeAccountMenuComponent,MatIcon,OriginalOverlayStylesComponent,NativeStarterComponent,NativeCodeLoginComponent,MatCard,MatCardActions,MatCardContent,MatCardHeader,MatCardTitle],
+ imports:[PasswordChangedNoticeComponent,FormsModule,RouterLink,OriginalFooterComponent,NativeLoginBrowserNoticeComponent,NativeLoginNoticeCardComponent,AlertComponent,MatToolbar,MatTooltip,MatInput,MatFormField,MatLabel,MatSuffix,MatButton,MatIconButton,NativeAccountMenuComponent,MatIcon,OriginalOverlayStylesComponent,NativeStarterComponent,NativeCodeLoginComponent,MatCard,MatCardActions,MatCardContent,MatCardHeader,MatCardTitle],
  providers:[NativeLoginFailureService,AssetService,CustomtextService,NativeTestStarterService],styleUrls:['../native-monitor/native-monitor-entry.component.css','../original-login-theme.scss'],
  styles:`
   .missing-route { display: flex; justify-content: center; color: var(--mat-sys-on-surface); }
@@ -70,6 +71,7 @@ function isEmptyStarter(access:OriginalAccessSet|null):boolean {
  @else if(startingTest()){<p role="status">Test wird geöffnet …</p>}
  @else if(directLoginName){}
  @else if(explicitLogin||!session.access()){
+ @if(showPasswordNotice){@defer (when true) {<app-password-changed-notice />}}
  @let welcome = loginWelcome;
  <div class="native-login-outlet"><div class="native-login-host"><div class="login-page"><div class="welcome-section"><img [src]="settings.assetUrl('loginIllustration')" alt=""/><div><p class="heading">{{welcome.title}}</p><p>{{welcome.subtitle}}</p></div></div>
  <div class="login-section">@if(!passwordStep()){<form (ngSubmit)="submit()"><h2>Anmeldenamen eingeben</h2><mat-form-field appearance="outline"><mat-label>Anmeldename</mat-label><input matInput name="name" [(ngModel)]="name" required minlength="3" autocomplete="username" autocapitalize="off" /></mat-form-field>@if(loginProblem()){<tc-alert [attr.data-cy]="'login-problem:'+loginProblemCode()" [level]="loginProblemLevel()" [text]="loginProblem()" />}<button matButton="filled" class="login-submit" type="submit" data-cy="login-user" [disabled]="session.busy()||name.trim().length<3">@if(!passwordStep()){<mat-icon svgIcon="chevron_right" />}{{passwordStep()?'Anmelden':'Weiter'}}</button>@if(session.busy()){<p role="status">Sicherheitsprüfung …</p>}</form>}@else{<form (ngSubmit)="submit()"><div class="password-headline"><button matIconButton type="button" (click)="passwordStep.set(false);password=''" aria-label="Zurück"><mat-icon svgIcon="chevron_left" /></button><h2>Kennwort eingeben</h2></div><mat-form-field appearance="outline"><mat-label>Kennwort</mat-label><input matInput name="password" autofocus (keyup)="passwordKeyUp($event)" [(ngModel)]="password" [type]="showPassword?'text':'password'" autocomplete="current-password"/><button mat-icon-button matSuffix type="button" aria-label="Kennwort anzeigen" [attr.aria-pressed]="showPassword" (click)="showPassword=!showPassword"><mat-icon svgIcon="visibility" /></button></mat-form-field>@if(loginProblem()){<tc-alert [attr.data-cy]="'login-problem:'+loginProblemCode()" [level]="loginProblemLevel()" [text]="loginProblem()" />}@if(session.passwordTransportUnavailable){<tc-alert data-cy="login-insecure-context" level="error" [text]="session.insecureContextMessage" />}<button matButton="filled" class="login-submit" type="submit" data-cy="login-user" [disabled]="session.busy()||name.trim().length<3||session.passwordTransportUnavailable">@if(!passwordStep()){<mat-icon svgIcon="chevron_right" />}{{passwordStep()?'Anmelden':'Weiter'}}</button>@if(session.busy()){<p role="status">Sicherheitsprüfung …</p>}</form>}
@@ -94,6 +96,7 @@ export class NativeParticipantEntryComponent {
  private readonly starterHome = viewChild<ElementRef<HTMLAnchorElement>>('starterHome');
  readonly directLoginName=this.route?.data.directLogin===true?this.route.queryParamMap.get('name'):null;
  readonly explicitLogin=this.route?.data.explicitLogin===true;
+ readonly showPasswordNotice=this.explicitLogin&&this.starterNavigationInfo===ownPasswordChanged;
  readonly missingRoute=this.route?.data.notFound===true?this.route.queryParamMap.get('path')??'':null;
  private readonly legacyEntry=this.route?.data.legacyEntry;
  private get logoDestination(): string {
