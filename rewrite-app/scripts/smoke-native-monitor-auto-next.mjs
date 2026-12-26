@@ -229,14 +229,26 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-monitor-auto-next', s
       await block(a, 2).click();
       await block(a, 2).click();
       await jump.getByText('Block 2', {exact: true}).waitFor();
-      const sort = monitor.getByRole('columnheader',{name:'Status',exact:true}).getByRole('button',{name:'Status',exact:true});
+      const header = monitor.getByRole('columnheader',{name:'Auswahl',exact:true});
+      const all = header.getByRole('checkbox',{name:'Alle Tests markieren',exact:true});
+      const sort = header.getByRole('button',{name:'Nach Auswahl sortieren',exact:true});
+      assert.equal(await monitor.getByRole('columnheader',{name:'Status',exact:true}).getByRole('button',{name:'Status',exact:true}).count(),1);
+      assert.equal(await sort.getByRole('checkbox').count(),0);
+      await all.focus();
+      await monitor.keyboard.press('Tab');
+      assert.ok(await sort.evaluate(button => button === document.activeElement));
       const checkOrder = expected => monitor.waitForFunction(expectedIds =>
         JSON.stringify([...document.querySelectorAll('tc-test-session')].map(row => row.getAttribute('data-test-id'))) ===
         JSON.stringify(expectedIds), expected);
       await sort.press('Enter');
       await checkOrder([a.id, b.id, decoy.id]);
+      assert.equal(await header.getAttribute('aria-sort'),'ascending');
+      await checkSelection(cohort);
       await sort.press('Enter');
       await checkOrder([decoy.id, a.id, b.id]);
+      assert.equal(await header.getAttribute('aria-sort'),'descending');
+      await checkSelection(cohort);
+      console.log('native_monitor_auto_next=selection-and-keyboard-sorting-are-independent:passed');
 
       const dispatch = async (step, description, click) => {
         const produced = selected.map(actor => monitor.waitForResponse(response => {

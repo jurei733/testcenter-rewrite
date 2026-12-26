@@ -264,6 +264,10 @@ export class GroupMonitorComponent implements OnInit, OnDestroy {
     this.tsm.sortBy$?.next(sort);
   }
 
+  sortBySelection(sort: MatSort): void {
+    sort.sort({id: '_checked', start: 'asc', disableClear: false});
+  }
+
   setDisplayOption(option: TestViewDisplayOptionKey, value: TestViewDisplayOptions[TestViewDisplayOptionKey]): void {
     if (Object.keys(this.displayOptions).includes(option)) {
       (this.displayOptions as {

@@ -203,7 +203,7 @@
 }
 
 .emph {
-  color: #b2ff59;
+  color: #285d14;
   font-style: italic;
   text-transform: uppercase;
 }
@@ -330,13 +330,24 @@
     padding-left: 1em;
   }
 
-  th[mat-sort-header="_checked"] {
+  th.selection-header {
      padding-left: 5px;
      position: sticky;
      left: 0;
      z-index: 3;
      background: white;
    }
+
+  .selection-actions {
+    display: flex;
+    align-items: center;
+  }
+
+  .selection-actions button {
+    width: 28px;
+    height: 36px;
+    padding: 4px;
+  }
 
 }
 

@@ -430,6 +430,7 @@ export const applicationTargets = [
     ...blockProfiles,
     ui("monitor-timed-goto", "native_monitor_timed_goto=expired-before-poll-reopens-only-the-visible-target-for-sixty-seconds:passed"),
     ui("monitor-auto-next", "native_monitor_auto_next=accepted-targets-advance-with-a-durable-two-minute-grant:passed"),
+    ui("monitor-auto-next", "native_monitor_auto_next=selection-and-keyboard-sorting-are-independent:passed"),
     unit('IQB 19.2 clears a manual Goto after success and names its original destination'),
     unit('a late IQB 19.2 Goto never clears the newer manual selection'),
     unit('Goto reports the actual destinations and does not dispatch a hidden adaptive block'),

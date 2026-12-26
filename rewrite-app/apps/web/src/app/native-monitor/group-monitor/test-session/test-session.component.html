@@ -2,6 +2,7 @@
   <td class="selected">
     @if (testSession.data.testId) {
       <mat-checkbox
+        [aria-label]="'Test von ' + testSession.data.personLabel + ' auswählen'"
         (change)="toggleCheckbox($event)"
         (contextmenu)="invertSelection()"
         [attr.data-cy]="'GM-tt-checkbox'"
