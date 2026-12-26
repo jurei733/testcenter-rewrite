@@ -6,6 +6,8 @@ import {nativeBrowserReply, nativeFixtureXml as xml, withOwnedNativeParticipantB
 
 const suffix = 'VergleichsarbeitmitlangemNamenohneTrennstellen'.repeat(2);
 const scope = {tenantKey:'starter-owner', workspaceKey:'starter-workspace'};
+const studyOnly = {tenantKey:scope.tenantKey, workspaceKey:'study-only'};
+const studyLogin = 'owned-study-only';
 const roles = [
   {mode:'monitor-group', search:'Lerngruppe', button:'Gruppen-Monitor Starten', path:'/app/group-monitor/'},
   {mode:'monitor-study', search:'Erhebung', button:'Studien-Monitor Starten', path:'/app/study-monitor/'},
@@ -25,6 +27,66 @@ async function seed({services, password}) {
   const logins = roles.map(({mode}) => '<Login name="owned-' + mode + '" pw="' + password + '" mode="' + mode + '"/>');
   await upload('people.xml', xml('Testtakers','testcenter-testtaker-xml/18.0',
     '<Metadata/><Group id="STARTER.A" label="Lerngruppe' + suffix + '">' + logins.join('') + '</Group>'));
+
+  await services.platform.createWorkspace({...studyOnly, displayName:'Nur Studienübersicht'});
+  const rosterText = xml('Testtakers','testcenter-testtaker-xml/18.0',
+    '<Metadata/><CustomTexts><CustomText key="gm_headline">Eigene Übersicht</CustomText></CustomTexts>' +
+    '<Profiles><GroupMonitor><Profile id="all" label="Alle Tests" view="small"/></GroupMonitor></Profiles>' +
+    '<Group id="OPERATORS" label="Aufsicht" validFor="30">' +
+    '<Login mode="monitor-study" name="' + studyLogin + '" pw="' + password + '"><Profile id="all"/></Login>' +
+    '</Group>');
+  const imported = await services.workspaceAdminRead.importParticipantRoster({...studyOnly, rosterText});
+  assert.equal(imported.importedCount, 0);
+  assert.equal(imported.updatedCount, 0);
+  for (const result of [imported, await services.workspaceAdminRead.listParticipantRoster(studyOnly)]) {
+    assert.equal(JSON.stringify(result).includes(password), false);
+    assert.deepEqual(result.items, []);
+    assert.equal(result.operationalLoginCandidates.length, 1);
+    const [candidate] = result.operationalLoginCandidates;
+    assert.equal(candidate.loginKey, studyLogin);
+    assert.equal(candidate.loginMode, 'monitor-study');
+    assert.equal(candidate.passwordRequired, true);
+    assert.equal(candidate.validForMinutes, 30);
+    assert.equal(candidate.groupKey, 'OPERATORS');
+    assert.deepEqual(candidate.profileIds, ['all']);
+    assert.deepEqual(candidate.monitorProfiles.map(profile => profile.profileId), ['all']);
+    assert.equal(candidate.customTexts.gm_headline, 'Eigene Übersicht');
+  }
+}
+
+async function signIn(page, base, login, password) {
+  await page.goto(base + '/app/');
+  await page.getByRole('textbox',{name:'Anmeldename', exact:true}).fill(login);
+  const submit = page.locator('[data-cy=login-user]');
+  await submit.click();
+  await page.getByLabel('Kennwort',{exact:true}).fill(password);
+  const signed = nativeBrowserReply(page, 'PUT', '/session', 200);
+  await submit.click();
+  await signed;
+  return page.locator('app-native-starter');
+}
+
+async function studyOnlyStarter({browser, base, password}, version) {
+  const page = await browser.newPage({viewport:{width:320,height:568},locale:'de-DE'});
+  const errors = [];
+  page.setDefaultTimeout(12_000);
+  page.on('pageerror', error => errors.push(error.name));
+  try {
+    const starter = await signIn(page, base, studyLogin, password);
+    const action = starter.getByRole('button',{name:'Studien-Monitor Starten',exact:true});
+    await action.waitFor();
+    assert.equal(await starter.locator('tc-test-card').count(), 1);
+    assert.match(await starter.innerText(), /Nur Studienübersicht/);
+    await action.click();
+    await page.waitForURL(url => url.pathname.startsWith('/app/study-monitor/'));
+    await page.getByRole('heading', {name:'Studienmonitor', exact:true}).waitFor();
+    assert.equal(await page.evaluate(secret => [localStorage,sessionStorage].some(storage =>
+      Object.values(storage).some(value => value.includes(secret))), password), false);
+    assert.deepEqual(errors, []);
+    console.log('role_starter=' + version + '-study-only-roster-preserves-profile-and-starts-without-participants:passed');
+  } finally {
+    await page.close();
+  }
 }
 
 async function geometry(starter) {
@@ -60,15 +122,7 @@ async function run({browser, base, password, output}, version) {
     page.setDefaultTimeout(12_000);
     page.on('pageerror', error => errors.push(error.name));
     try {
-      await page.goto(base + '/app/');
-      await page.getByRole('textbox',{name:'Anmeldename', exact:true}).fill('owned-' + mode);
-      const submit = page.locator('[data-cy=login-user]');
-      await submit.click();
-      await page.getByLabel('Kennwort',{exact:true}).fill(password);
-      const signed = nativeBrowserReply(page, 'PUT', '/session', 200);
-      await submit.click();
-      await signed;
-      const starter = page.locator('app-native-starter');
+      const starter = await signIn(page, base, 'owned-' + mode, password);
       const action = starter.getByRole('button',{name:button, exact:true});
       await action.waitFor();
       const filter = starter.getByRole('searchbox');
@@ -147,5 +201,8 @@ async function run({browser, base, password, output}, version) {
 
 for (const originalUiVersion of ['19.0','19.2']) {
   await withOwnedNativeParticipantBrowser({scenario:'role-starters-' + originalUiVersion, seed, originalUiVersion,
-    run:fixture => run(fixture, originalUiVersion)});
+    run:async fixture => {
+      await studyOnlyStarter(fixture, originalUiVersion);
+      await run(fixture, originalUiVersion);
+    }});
 }

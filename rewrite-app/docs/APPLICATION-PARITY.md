@@ -72,6 +72,15 @@ The client rereads the fields before sending the changes. This guard
 does not provide an atomic compare-and-swap between GET and PATCH.
 These controls belong to the Rewrite's delegated administration.
 
+For P053, `npm run smoke:ui:operational-only-roster:built` uses a separate
+workspace with a single study monitor Login in an Original Testtakers
+document. Import and directory listing must expose exactly one operational
+candidate with its profile, validity and wording, and zero participants.
+The browser signs in with that Login, sees one study card and opens the
+study monitor on both UI versions. The SQLite HTTP test also covers the
+migration response for two different operational roles. The old shell's
+local draft and migration preview are outside this workflow.
+
 The starter-access browser suite also checks the IQB 19.2 error dialog
 when loading a Test. The login and Test creation are real. The browser
 supplies one controlled failure for the Test read, including the normal

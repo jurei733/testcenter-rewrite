@@ -12,6 +12,13 @@ const { scripts } = JSON.parse(readFileSync(new URL('../package.json', import.me
 const plan = buildPlan(matrix, scripts);
 const fixture = { commit: 'a'.repeat(40), schema: 86 };
 
+test('all advertised UI checks use current screens, including commands that build first', () => {
+  const retired = Object.entries(scripts).filter(([name, command]) =>
+    (name === 'smoke:ui' || name.startsWith('smoke:ui:')) && /\bsmoke-ui\.mjs\b/.test(command)
+  ).map(([name]) => name);
+  assert.deepEqual(retired, []);
+});
+
 test('every v1 parity requirement is bound to an existing command and at least one named observation', () => {
   const keys = new Set(plan.suites.flatMap(s => s.checks.map(check => check.key)));
   assert.equal(plan.rows.length, 111);
@@ -67,13 +74,14 @@ test('the browser, system check and Docker markers require their own successful 
 test('study navigation and the operability of the study starter require separate browser observations', () => {
   const suite = plan.suites.find(entry => entry.command === 'smoke:ui:role-starters:built');
   const markers = ['19.0', '19.2'].flatMap(version => [
+    'study-only-roster-preserves-profile-and-starts-without-participants',
     'monitor-group-readable-and-operable',
     'study-heading-and-home-link',
     'monitor-study-readable-and-operable',
     'sys-check-login-readable-and-operable'
   ].map(name => 'role_starter=' + version + '-' + name + ':passed'));
   const run = lines => checkOutput(suite, { status: 0, log: lines.join('\n') }, fixture);
-  assert.equal(run(markers).length, 8);
+  assert.equal(run(markers).length, 10);
   for (const marker of markers) {
     assert.throws(() => run(markers.filter(line => line !== marker)), /missing/);
   }

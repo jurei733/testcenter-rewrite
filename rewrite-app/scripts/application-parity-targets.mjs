@@ -426,6 +426,8 @@ export const applicationTargets = [
 
   // 5. Study Monitoring
   ["P053", "Workspace-level study monitor",
+    sqlite("workspace participant roster accepts operational-only Testtakers as migration input"),
+    ...starter('study-only-roster-preserves-profile-and-starts-without-participants'),
     ...starter('study-heading-and-home-link'),
     unit("study login materializes only its workspace and returns group claims without inventing own Test claims"),
     unit("sqlite: study claims and session rows follow current Testtakers membership"),
