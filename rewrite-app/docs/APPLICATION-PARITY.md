@@ -563,6 +563,14 @@ the comparison on a built checkout.
 For P055, P099 and P104, open the workspace Tests tab or system Settings
 at desktop width and resize through 320, 390, 568 and 768 pixels. The
 selected label must remain readable between the pagination buttons.
+At 320 pixels, increase the letter spacing of the first label and
+restore it without resizing. This reproduces the layout change when
+the bundled font arrives after the initial render. The last label must
+remain visible through both changes. For P072 the browser also opens
+the original Tests bookmark in a workspace without sessions. The full
+empty-list notice must fit the panel without horizontal scrolling at
+320, 390, 568 and 1280 pixels.
+
 Move focus one tab to the left without activating it and repeat the
 resize. The focused label must stay visible while the selected route
 stays unchanged. At a constant width of 320 pixels press Home and use

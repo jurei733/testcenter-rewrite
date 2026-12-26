@@ -58,6 +58,7 @@ export async function runOriginalApplicationSettingsSmoke(page,api,{artifacts}){
  await page.locator('[data-cy="superadmin-tabs:settings"]').click();
  const root=page.locator('#originalApplicationSettings[aria-busy="false"]');await root.waitFor();
  await checkTabRotation(page,'Einstellungen','Arbeitsbereiche');
+ console.log('original_settings=preceding-label-width-keeps-active-settings-tab-visible:passed');
  console.log('original_settings=active-and-focused-administration-labels-survive-resize:passed');
  const initialSize=page.viewportSize();
  try {

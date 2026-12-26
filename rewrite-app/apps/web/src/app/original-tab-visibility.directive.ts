@@ -1,8 +1,8 @@
 import { afterNextRender, DestroyRef, Directive, ElementRef, inject } from '@angular/core';
 import { MatTabNav } from '@angular/material/tabs';
 
-/** Material paginates when a link is activated. A resize can add both
- * pagination controls without changing the active link or its position. */
+/** Keep the focused or selected tab in view when the viewport changes
+ * or when a late font changes the widths of the links before it. */
 @Directive({selector: 'nav[mat-tab-nav-bar][appKeepTabVisible]'})
 export class OriginalTabVisibilityDirective {
   constructor() {
@@ -29,6 +29,9 @@ export class OriginalTabVisibilityDirective {
         }
       });
       observer.observe(viewport);
+      // Both navigation bars have a fixed set of links. Observing just the
+      // viewport misses a font swap when the pagination arrows already fit.
+      viewport.querySelectorAll('a[mat-tab-link]').forEach(tab => observer.observe(tab));
       destroy.onDestroy(() => observer.disconnect());
     });
   }

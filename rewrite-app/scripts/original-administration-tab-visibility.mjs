@@ -30,6 +30,22 @@ export async function checkTabRotation(page, selected, previous) {
   try {
     await page.evaluate(() => document.fonts.ready);
     await measure(selected,1280);
+    await measure(selected,320);
+    // A replacement font can widen a preceding tab after pagination.
+    // Vary its text metrics independently of the viewport and selection.
+    const first = bar.getByRole('tab').first();
+    const before = await first.boundingBox();
+    const spacing = await page.addStyleTag({content:
+      'nav[appKeepTabVisible] a[mat-tab-link]:first-child h2 { letter-spacing: 8px; }'
+    });
+    try {
+      await settle();
+      assert.ok((await first.boundingBox()).width > before.width + 30);
+      await measure(selected,320);
+    } finally {
+      await spacing.evaluate(node => node.remove());
+    }
+    await measure(selected,320);
     for (const width of [320,390,568,768,1280]) await measure(selected,width);
     await tab(selected).focus();
     await page.keyboard.press('ArrowLeft');

@@ -12,6 +12,12 @@
   margin-top: 0.7em;
 }
 
+/* Only a populated table needs room for its four columns. */
+.tests-view .testslist:has(.no-data-message) {
+  flex-shrink: 1;
+  min-width: 0;
+}
+
 .tests-view mat-expansion-panel {
   overflow: visible;
 }

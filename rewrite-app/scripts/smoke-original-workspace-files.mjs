@@ -221,9 +221,31 @@ async function checkFirstDeletionAfterReplacement(){
   await filesReady(page).waitFor();
   assert.deepEqual(await catalog(),{'Resource/replace.txt':changed['Resource/replace.txt']});
   console.log('native_workspace_files=first-confirmation-keeps-a-concurrent-replacement-and-its-batch:passed');
+  await checkEmptyTestsBookmark(page,a.number);
  } finally {
   await Promise.all([first.close(),second.close()]);
  }
+}
+
+async function checkEmptyTestsBookmark(page,number){
+ await page.setViewportSize({width:320,height:844});
+ await page.goto(base+'/#/admin/'+number+'/tests',{waitUntil:'domcontentloaded'});
+ const notice=page.getByText('Keine Test-Sessions gefunden.',{exact:true});
+ await notice.waitFor();
+ await page.getByRole('tab',{name:'Tests löschen',selected:true,exact:true}).waitFor();
+ assert.equal(new URL(page.url()).pathname,'/app/admin/'+number+'/tests');
+ for(const width of [320,390,568,1280]){
+  await page.setViewportSize({width,height:844});
+  await page.evaluate(()=>document.fonts.ready);
+  const visible=await notice.evaluate(text=>{
+    const panel=text.closest('mat-tab-nav-panel');
+    const rect=text.getBoundingClientRect(),clip=panel.getBoundingClientRect();
+    return rect.width>0 && rect.left>=clip.left && rect.right<=clip.right &&
+      panel.scrollWidth<=panel.clientWidth+1;
+  });
+  assert.ok(visible,'The empty tests notice must fit the tab panel at '+width+'px');
+ }
+ console.log('native_workspace_files=empty-tests-bookmark-fits-at-four-widths:passed');
 }
 
 async function checkNextFileChoice(page,scope,writable,failRefresh){
@@ -709,6 +731,7 @@ async function checkNativeWorkspaceFiles(server, artifacts) {
       await selectedTab('Tests löschen').waitFor();
       await readPage.locator('#originalWorkspaceTests[aria-busy="false"]').waitFor();
       await checkTabRotation(readPage,'Tests löschen','Ergebnisse/Antworten');
+      console.log('native_workspace_files=preceding-label-width-keeps-active-tests-tab-visible:passed');
       console.log('native_workspace_files=active-and-focused-workspace-labels-survive-resize:passed');
       await readPage.goBack();
       await selectedTab('Ergebnisse/Antworten').waitFor();
