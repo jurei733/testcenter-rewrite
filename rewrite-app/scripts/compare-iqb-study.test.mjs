@@ -2,6 +2,28 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {compareStudies, identities, localApi, monitorSnapshot, prepareStudy, sortedLogCsv, validateStudyProgress} from './compare-iqb-study.mjs';
 import {compareBrowserStudies, studyBrowser, studyCsv, verifyDownload} from './compare-iqb-browser-study.mjs';
+import {compareProfileObservations} from './compare-iqb-browser-profiles.mjs';
+
+test('paired profile study requires both generations and both reloads with the same filters and controls', () => {
+  const complete = {
+    checks: Array.from({length:20}, (_, i) => 'step ' + i),
+    observations: ['initial', 'reload'].flatMap(phase => [
+      {phase, view:'small', visible:'FIRST', pause:1, finish:0, group:0},
+      {phase, view:'medium', visible:'NEXT', pause:0, finish:1, group:1}
+    ])
+  };
+  assert.deepEqual(compareProfileObservations(complete, structuredClone(complete)), complete);
+  for (const key of ['checks','observations']) {
+    const partial = structuredClone(complete);
+    partial[key].pop();
+    assert.throws(() => compareProfileObservations(partial, partial));
+  }
+  for (const key of Object.keys(complete.observations[0])) {
+    const mismatch = structuredClone(complete);
+    mismatch.observations.at(-1)[key] = null;
+    assert.throws(() => compareProfileObservations(complete, mismatch));
+  }
+});
 
 test('browser study defaults to Chromium and only accepts the named Playwright engines', () => {
   assert.equal(studyBrowser().name(), 'chromium');

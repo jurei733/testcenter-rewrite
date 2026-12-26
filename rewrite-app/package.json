@@ -21,6 +21,7 @@
     "build:web": "architect rewrite-app-web:build",
     "compare:iqb-study": "node ./scripts/compare-iqb-study.mjs",
     "compare:iqb-browser-study": "node ./scripts/compare-iqb-browser-study.mjs",
+    "compare:iqb-browser-profiles": "node ./scripts/compare-iqb-browser-study.mjs --profiles",
     "export:original-openapi": "node ./scripts/export-original-openapi.mjs",
     "ci": "npm run typecheck && npm run test:unit && npm run build && npm run test:compatibility:built && npm run test:integration && npm run smoke:startup:sqlite && FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/preflight-ci.sqlite npm run db:migrate:sqlite:built && FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/preflight-ci.sqlite RUNTIME_PREFLIGHT_REQUIRE_BUILD_METADATA=false npm run preflight:runtime:built && npm run smoke:shutdown:sqlite && npm run smoke:ui && npm run smoke:ui:operator-auth && npm run smoke:local-demo",
     "ci:static": "npm run typecheck && npm run test:unit && npm run build && FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/preflight-ci-static.sqlite npm run db:migrate:sqlite:built && FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/preflight-ci-static.sqlite RUNTIME_PREFLIGHT_REQUIRE_BUILD_METADATA=false npm run preflight:runtime:built",

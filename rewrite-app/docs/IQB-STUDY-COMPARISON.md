@@ -78,3 +78,26 @@ resume. Both sides must record the initial load, reload and resume.
 Other event or payload differences fail the check. The test starts typing
 after the external sample resource has rendered. Early edits require a
 separate test.
+
+## Replace a group monitor profile
+
+Run the profile study on disposable installations with the same credentials,
+source and browser settings. This creates a separate sample workspace,
+adds a twelfth file and leaves two test runs there for inspection.
+
+```sh
+npm run --silent compare:iqb-browser-profiles -- --disposable \
+  --source /path/to/iqb-testcenter --version 19.2.0 \
+  --reference http://127.0.0.1:8080/api --rewrite http://127.0.0.1:9090
+```
+
+The workspace administrator uploads a Testtakers XML file. Two participants
+open different sample booklets. The monitor selects the small profile and
+reloads it. Only the first participant is visible. Selecting “Alle anzeigen”
+must show both original run IDs in full view. The administrator replaces
+the XML under the same name. On the next sign-in, the same profile ID
+must show the second participant, a visible group column and medium view,
+also after reload. The 19.2 fixture additionally switches which command
+is hidden. The profile IDs, group, participants and two started booklets
+must remain the same. The comparison checks the profile settings, the
+visible controls, both rendered rows and the monitor's own live snapshot.

@@ -7,13 +7,14 @@ import {resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {chromium, firefox, webkit} from 'playwright';
 import {prepareStudy} from './compare-iqb-study.mjs';
+import {compareProfileFlow, compareProfileObservations} from './compare-iqb-browser-profiles.mjs';
 import {waitForOriginalSampleResource} from './original-sample-readiness.mjs';
 
 const by = (page, id) => page.locator('[data-cy="' + id + '"]');
 const responseFor = (page, method, url) => page.waitForResponse(response =>
   response.request().method() === method && response.url() === url);
 
-async function browserStudy(browser, study, side) {
+async function browserStudy(browser, study, side, profiles) {
   const {prefix, fixture} = study;
   const {base, password} = side;
   const rewrite = side.name === 'rewrite';
@@ -98,10 +99,9 @@ async function browserStudy(browser, study, side) {
     assert.equal(await admin.locator('[data-cy^="files-checkbox-"]').count(), 11);
     passed();
 
-    const signIn = async name => {
+    const signIn = async (name, member = fixture.login(name), autoStart = false) => {
       const page = await open();
       step(page, 'Sign in ' + name);
-      const member = fixture.login(name);
       await page.goto(origin + (rewrite ? '/app/native-start/login' : '/#/r/login'));
       assert.equal(new URL(page.url()).origin, origin);
       await page.locator(rewrite ? 'input[name="name"]' : '[formcontrolname="name"]').fill(member.name);
@@ -112,14 +112,20 @@ async function browserStudy(browser, study, side) {
         ]);
         assert.equal(response.status(), expected);
       };
+      const started = autoStart ? responseFor(page, 'PUT', base + '/test') : undefined;
+      void started?.catch(() => {});
       await submit(member.password ? 400 : 200);
       if (member.password) {
         await page.locator(rewrite ? 'input[name="password"]' : '[formcontrolname="pw"]').fill(member.password);
         await submit(200);
       }
       passed();
-      return page;
+      return autoStart ? {page, started} : page;
     };
+
+    if (profiles) {
+      return await compareProfileFlow({admin, filesUrl, base, study, signIn, step, passed, checks});
+    }
 
     const participant = await signIn('test');
     step(participant, 'Select code and start booklet one');
@@ -377,13 +383,14 @@ export function studyBrowser(name = 'chromium') {
 
 async function main() {
   const engine = studyBrowser(process.env.IQB_STUDY_BROWSER);
-  const study = await prepareStudy();
+  const profiles = process.argv[2] === '--profiles';
+  const study = await prepareStudy(process.argv.slice(profiles ? 3 : 2));
   const browser = await engine.launch({headless: process.env.UI_SMOKE_HEADFUL === 'false'});
   try {
     const [original, candidate] = study.sides;
-    const iqb = await browserStudy(browser, study, original);
-    const rewrite = await browserStudy(browser, study, candidate);
-    const comparison = compareBrowserStudies(iqb, rewrite);
+    const iqb = await browserStudy(browser, study, original, profiles);
+    const rewrite = await browserStudy(browser, study, candidate, profiles);
+    const comparison = profiles ? compareProfileObservations(iqb, rewrite) : compareBrowserStudies(iqb, rewrite);
     console.log(JSON.stringify({
       version: study.version, sampleSha256: study.sampleSha256, workspace: study.prefix,
       engine: engine.name(), browser: browser.version(), ...comparison
@@ -399,7 +406,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     // and assertion dumps can contain credentials and response bodies.
     console.error(/^(iqb|rewrite) \/ [a-z0-9 -]+$/i.test(error.message) ? error.message : 'Browser study failed');
     console.error((error.cause ?? error).stack?.split('\n')
-      .filter(line => line.includes('compare-iqb-browser-study.mjs:')).join('\n'));
+      .filter(line => /compare-iqb-browser-(?:study|profiles)\.mjs:/.test(line)).join('\n'));
     process.exitCode = 1;
   });
 }
