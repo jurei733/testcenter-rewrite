@@ -21,6 +21,16 @@ reach its boundaries. At 320 pixels wide, each line of the full name
 must fit within the menu button's rounded corners. Selecting the second
 task removes the extra tab stops and any text from the previous Unit.
 
+The [timed trial](../scripts/native-review-toolbar-smoke.mjs) combines
+P015, P027, P036–P038 and P074. It enables the calculator, comments,
+progress, timer, full-screen and reload actions on one six-page task.
+The title and tools must remain visible together at eight sizes. When
+only a short strip is left for the Player, the review form can use the
+viewport. The browser types once, rotates the display, resizes to desktop
+and back, saves the Unit comment and opens it again through the list.
+The test uses the same independent calculator fixture as the widget
+tests. It runs with `npm run smoke:ui:booklet-config:built`.
+
 P022 covers navigation before an outlet has mounted its Unit component.
 The guard must consult the leave check with the actual destination even
 when there is no Player to hold. The same row checks that an existing

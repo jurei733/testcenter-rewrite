@@ -125,3 +125,9 @@ mat-sidenav {
   max-width: 90%;
   width: unset;
 }
+
+/* Match the Material backdrop to the fixed drawer. Controls underneath
+   the review form must not receive clicks until it has closed. */
+:host ::ng-deep .full-review > .mat-drawer-backdrop {
+  position: fixed;
+}

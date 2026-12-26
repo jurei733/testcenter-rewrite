@@ -102,8 +102,10 @@
   </div>
 }
 
-<mat-sidenav-container>
+@let fullReview = sideNavContent === 'review-form' && shortDrawer();
+<mat-sidenav-container [class.full-review]="fullReview">
   <mat-sidenav #sidenav mode="over" position="end" opened="false"
+               [fixedInViewport]="fullReview"
                [autoFocus]="sideNavContent === 'review-form' ? 'dialog' : true"
                (opened)="focusReview(sidenav)" (closed)="restoreReviewFocus(sidenav)">
     @if (sideNavContent === 'review-form') {

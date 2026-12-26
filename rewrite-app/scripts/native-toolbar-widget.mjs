@@ -4,7 +4,7 @@ import {until} from './native-live-monitor-fixture.mjs';
 
 // A small independent Verona widget. Show the start parameters and restored
 // journal in the frame and publish one calculation, including its preview.
-export async function uploadToolbarWidget({upload, xml}) {
+export async function uploadCalculator(upload) {
   const metadata = {id: 'owned-widget', type: 'WIDGET', model: 'CALCULATOR', version: '1.2.0',
     specVersion: '1.0', metadataVersion: '3.1', name: [{lang: 'de', value: 'Rechner'}]};
   await upload('owned-widget-1.2.html', `<!doctype html><html>
@@ -29,6 +29,10 @@ export async function uploadToolbarWidget({upload, xml}) {
   });
   parent.postMessage({type:'vowReadyNotification'}, '*');
 </script></body></html>`, 'text/html');
+}
+
+export async function uploadToolbarWidget({upload, xml}) {
+  await uploadCalculator(upload);
   await upload('second-unit.xml', xml('Unit', 'unit-xml/17.6', `<Metadata><Id>OWNED.SECOND</Id>
     <Label>Second</Label></Metadata><Definition player="owned-entry-player@6.0.4">Second</Definition>`));
   await upload('widget-booklet.xml', xml('Booklet', 'testcenter-booklet-xml/18.1', `

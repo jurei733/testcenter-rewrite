@@ -18,7 +18,8 @@ import {NativeTerminalCompletionService} from '../../../native-terminal-completi
 import {NativeHttpClient} from '../../../native-http-client';
 import { ActivatedRoute } from '@angular/router';
 import {
-  Component, ElementRef, ErrorHandler, Inject, inject, type OnDestroy, type OnInit, type TemplateRef, ViewChild
+  afterRenderEffect, Component, ElementRef, ErrorHandler, Inject, inject, type OnDestroy, type OnInit,
+  signal, type TemplateRef, ViewChild, viewChild
 } from '@angular/core';
 import { combineLatest, Observable, Subscription } from 'rxjs';
 import {
@@ -81,6 +82,8 @@ export class TestControllerComponent implements OnInit, OnDestroy {
 
   debugPane = false;
   sideNavContent: 'unit-menu' | 'review-form' = 'unit-menu';
+  protected readonly shortDrawer = signal(false);
+  private readonly drawerHost = viewChild.required(MatSidenavContainer, {read: ElementRef});
 
   protected openReview(drawer: MatSidenav): void {
     this.sideNavContent = 'review-form';
@@ -141,7 +144,16 @@ export class TestControllerComponent implements OnInit, OnDestroy {
               private headerService: HeaderService,
               public pageService: PageService,
               private apiService: VeronaAPIService,
-              private messageService: MessageService, public toolbarWidgets: ToolbarWidgetService) { }
+              private messageService: MessageService, public toolbarWidgets: ToolbarWidgetService) {
+    // The form fits in the Player area only if its header and action row
+    // leave room for the multiline input. Measure that area even while
+    // the drawer covers the viewport, so resizing cannot cause a loop.
+    afterRenderEffect(onCleanup => {
+      const observer = new ResizeObserver(([area]) => this.shortDrawer.set(area.contentRect.height < 300));
+      observer.observe(this.drawerHost().nativeElement);
+      onCleanup(() => observer.disconnect());
+    });
+  }
 
   // Whether there is currently nothing ready to show to the testee yet: either the test itself is
   // still (re)loading, or - once routed to a unit - that unit's own block resources are still

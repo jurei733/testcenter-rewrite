@@ -11,6 +11,10 @@ const numberedPages = ui('booklet-config',
   'native_booklet_options=long-unit-title-and-sixteen-page-list-keep-arrows-and-active-page-visible:passed');
 const repeatedTitle = ui('booklet-config',
   'native_booklet_options=repeated-unit-title-scrolls-by-keyboard-with-menu-and-player-in-view:passed');
+const timedToolbar = ui('booklet-config',
+  'native_booklet_options=trial-title-time-calculator-comments-progress-and-menu-fit-together:passed');
+const shortReview = ui('booklet-config',
+  'native_booklet_options=trial-comment-survives-rotation-saves-and-reopens-while-timer-runs:passed');
 const playerEnd = name => ['19.0', '19.2'].map(version =>
   ui('original-player-exit', 'native_player_end=' + version + ':' + name + ':passed'));
 const earlySample = ['19.0', '19.2'].map(version => ui('native-original-sample',
@@ -137,6 +141,7 @@ export const applicationTargets = [
     unit("native Review accepts the real run-review capability"),
     unit("run-review: run-bound re-entry resets through the authorized resume use case")],
   ["P015", "RUN-TRIAL",
+    shortReview,
     unit("native Review accepts the real run-trial capability"),
     ui("original-review", "native_participant_review=native-review-trial-1280-real-actor-enters-the-native-review-form:passed"),
     ui("original-review", "native_participant_review=native-review-trial-1280-task-comment-persists-on-the-exact-native-int64-review-id:passed")],
@@ -269,6 +274,7 @@ export const applicationTargets = [
     unit("only the exact Simple 1.0.1 release restores native stored answers and the authored page"),
     unit("only the exact native Simple releases fall back when a saved authored page is missing")],
   ["P027", "Timed blocks and warnings",
+    timedToolbar,
     sqlite("original Testcenter compatibility corpus imports and starts the current Speedtest system-test graph"),
     ...['19.0','19.2'].map(version => ui('native-speedtest',
       'native_speedtest=' + version + '-three-timed-blocks-21-answers-and-restored-instructions:passed')),
@@ -324,6 +330,7 @@ export const applicationTargets = [
     ui("booklet-config", "Original booklet 32 passed"),
     ui("booklet-config", "Original booklet 33 passed")],
   ["P036", "Unit menu visibility",
+    timedToolbar,
     repeatedTitle,
     ui('booklet-config','native_booklet_options=long-unit-menu-label-wraps-and-next-unit-is-selectable:passed'),
     ...starterAccess('group-monitor-preview-and-navigation'),
@@ -331,12 +338,14 @@ export const applicationTargets = [
     ui("booklet-config", "Original booklet 42 passed"),
     ui("booklet-config", "Original booklet 43 passed")],
   ["P037", "Unit title visibility",
+    timedToolbar,
     repeatedTitle,
     ui("booklet-config", "Original booklet 40 passed"),
     ui("booklet-config", "Original booklet 41 passed"),
     ui("booklet-config", "Original booklet 52 passed"),
     ui("booklet-config", "Original booklet 53 passed")],
   ["P038", "Screen header modes",
+    timedToolbar,
     repeatedTitle,
     ui("booklet-config", "Original booklet 11 passed"),
     ui("booklet-config", "Original booklet 13 passed"),
@@ -577,6 +586,7 @@ export const applicationTargets = [
     ui("original-review", "native_participant_review=native-review-review-390-real-actor-enters-the-native-review-form:passed"),
     ui("monitor-detail-review", "native_monitor_detail_review=native-review-mode-owns-its-comment-without-saving-or-borrowing-a-trial-response:passed")],
   ["P074", "Unit-level reviews",
+    shortReview,
     ui("original-review", "native_participant_review=native-review-trial-1280-task-comment-persists-on-the-exact-native-int64-review-id:passed"),
     ui("original-review", "native_participant_review=native-review-review-390-task-comment-persists-on-the-exact-native-int64-review-id:passed"),
     ui("monitor-detail-review", "native_monitor_detail_review=selected-unit-comment-stays-separate-from-first-unit-and-booklet:passed")],

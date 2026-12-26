@@ -1,0 +1,148 @@
+import assert from 'node:assert/strict';
+import {join} from 'node:path';
+import {waitForFiniteDocumentAnimations} from './finite-animation-ready.mjs';
+import {launchOwnedNativeParticipant, nativeBrowserReply, nativeFixtureXml as xml, withOwnedNativeParticipantBrowser}
+  from './native-participant-browser-fixture.mjs';
+import {uploadCalculator} from './native-toolbar-widget.mjs';
+
+const scope = {tenantKey:'tools',workspaceKey:'trial'};
+const actor = 'toolbar-trial';
+const book = 'TOOLBAR.TRIAL';
+const title = 'Station 12 – Lesen und Schreiben, Unterschiede zwischen den beiden Textsorten';
+
+async function seed({services,password},player) {
+  await services.platform.createTenant({tenantKey:scope.tenantKey,displayName:'Übung'});
+  await services.platform.createWorkspace({...scope,displayName:'Aufgaben'});
+  const put = (fileName,sourceDocument,mediaType='application/xml') =>
+    services.contentIntake.uploadWorkspaceFile({...scope,fileName,sourceDocument,mediaType});
+  await put('verona-player-simple-6.0.html',player.toString('utf8'),'text/html');
+  await uploadCalculator(put);
+  const pages = Array.from({length:6}, (_,i) =>
+    '<fieldset><legend>Teil ' + (i + 1) + '</legend><p>Aufgabe ' + (i + 1) + '</p></fieldset>').join('');
+  await put('Pages.xml',xml('Unit','unit-xml/17.6',
+    '<Metadata><Id>PAGES</Id><Label>Übung</Label></Metadata>' +
+    '<Definition player="verona-player-simple@6.0" type="verona-player-simple-6.0"><![CDATA[' +
+    pages + ']]></Definition>'));
+  const published = await put('Trial.xml',xml('Booklet','testcenter-booklet-xml/18.1',
+    '<Metadata><Id>' + book + '</Id><Label>Erprobung</Label></Metadata>' +
+    '<BookletConfig><Config key="navbar_page_label">LIST</Config><Config key="navbar_unit_label">INDEX</Config>' +
+    '<Config key="navbar_forward_button">DYNAMIC</Config><Config key="navbar_backward_button">DYNAMIC</Config>' +
+    '<Config key="toolbar_show_reload_button">TRUE</Config><Config key="toolbar_show_fullscreen_button">TRUE</Config>' +
+    '<Config key="toolbar_unit_label">LABEL</Config><Config key="toolbar_show_time_left">TRUE</Config>' +
+    '<Config key="toolbar_show_unit_list">TRUE</Config></BookletConfig>' +
+    '<Widgets><Widget id="calc" model="CALCULATOR"><Parameter key="JOURNAL_LINES">2</Parameter></Widget></Widgets>' +
+    '<Units widgets="calc"><Testlet id="clock" label="Bereich"><Restrictions>' +
+    '<TimeMax minutes="10" leave="confirm"/></Restrictions><Unit id="PAGES" label="' + title + '"/>' +
+    '<Unit id="PAGES" label="Letzte" alias="NEXT"/></Testlet></Units>'));
+  assert.equal(published.workspaceAvailability.status,'available');
+  await put('People.xml',xml('Testtakers','testcenter-testtaker-xml/18.3',
+    '<Metadata/><Group id="TRIALS" label="Gruppe">' +
+    '<Login mode="run-trial" name="' + actor + '" pw="' + password + '"><Booklet>' +
+    book + '</Booklet></Login></Group>'));
+}
+
+async function run({browser,base,password,output}) {
+  const page = await browser.newPage({viewport:{width:1280,height:900}});
+  page.setDefaultTimeout(12000);
+  const by = id => page.locator('[data-cy="' + id + '"]');
+  const errors = [];
+  page.on('pageerror',error => errors.push(error.message));
+  const nextFrame = () => page.evaluate(() => new Promise(resolve =>
+    requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const settle = async opened => {
+    await page.waitForFunction(show => !!document.querySelector('mat-sidenav.mat-drawer-opened') === show,opened);
+    await waitForFiniteDocumentAnimations(page);
+    await nextFrame();
+  };
+  const open = async () => {
+    await by('send-comments').click();
+    await settle(true);
+  };
+  try {
+    const {id} = await launchOwnedNativeParticipant(page,base,actor,password,book);
+    await by('time-value').waitFor();
+    await by('page-navigation-list-5').waitFor();
+    await by('toolbar-widget').waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    for (const [width,height] of [[1280,900],[768,844],[640,320],[601,844],[600,844],[568,320],[390,844],[320,568]]) {
+      await page.setViewportSize({width,height});
+      await nextFrame();
+      const bounds = await by('unit-screenheader').evaluate(el => {
+        const elements = [...el.querySelectorAll('p,button')];
+        const player = document.querySelector('iframe.unitHost').getBoundingClientRect();
+        const problems = elements.filter(node => {
+          const box = node.getBoundingClientRect();
+          return box.width < (node.dataset.cy === 'unit-title' ? 65 : 35) || box.height < 15 ||
+            box.left < -0.5 || box.right > innerWidth + 0.5 || box.bottom > player.top + 0.5 ||
+            box.top < 0 || node.scrollWidth > node.clientWidth + 1 && node.tagName === 'P';
+        }).map(node => node.dataset.cy ?? node.className);
+        return {count:elements.length,problems,
+          visible:player.height >= 90 && player.bottom <= innerHeight+1 && document.documentElement.scrollWidth <= innerWidth};
+      });
+      assert.deepEqual(bounds,{count:6,problems:[],visible:true},'Timed toolbar at ' + width + ' × ' + height);
+    }
+    console.log('native_booklet_options=trial-title-time-calculator-comments-progress-and-menu-fit-together:passed');
+    await page.locator('.toolbar-header .menu-button').click();
+    await by('reloadPage').waitFor();
+    await by('fullscreen').waitFor();
+    await page.keyboard.press('Escape');
+    await by('fullscreen').waitFor({state:'hidden'});
+    await by('toolbar-widget').click();
+    await page.frameLocator('.widget-window iframe').getByText('2 / leer',{exact:true}).waitFor();
+    await page.locator('.widget-window button[mat-dialog-close]').click();
+    await page.locator('.widget-window').waitFor({state:'detached'});
+
+    await open();
+    const comment = by('comment-diag-comment');
+    const text = 'Kleine Ansicht Ω';
+    await by('comment-diag-reviewer').fill('Redaktion');
+    await by('comment-diag-currentUnit').locator('input[type=radio]').check();
+    let entered = false;
+    for (const [width,height] of [[320,568],[568,320],[1280,900],[320,568]]) {
+      await page.setViewportSize({width,height});
+      await nextFrame();
+      await comment.scrollIntoViewIfNeeded();
+      const area = await comment.evaluate(el => {
+        const scroll = el.closest('.scrollable-area').getBoundingClientRect();
+        const field = el.getBoundingClientRect();
+        const drawer = el.closest('mat-sidenav').getBoundingClientRect();
+        const frame = document.querySelector('iframe.unitHost').getBoundingClientRect();
+        const backdrop = document.querySelector('.mat-drawer-backdrop').getBoundingClientRect();
+        return {
+          fits:scroll.height >= field.height && field.top >= scroll.top - 1 && field.bottom <= scroll.bottom + 1,
+          aligned:Math.abs(drawer.top - (innerWidth === 1280 ? frame.top : 0)) <= 1 &&
+            Math.abs(drawer.top - backdrop.top) <= 1 && drawer.bottom <= innerHeight + 1
+        };
+      });
+      assert.deepEqual(area,{fits:true,aligned:true},'Readable review form at ' + width + ' × ' + height);
+      await comment.click();
+      if (!entered) {
+        await page.keyboard.insertText(text);
+        entered = true;
+      }
+      assert.equal(await comment.inputValue(),text);
+      await page.screenshot({path:join(output,'trial-comment-' + width + '.png')});
+    }
+    await by('comment-diag-priority1').locator('input').check();
+    const saved = nativeBrowserReply(page,'PUT','/test/' + id + '/unit/PAGES/review');
+    await by('comment-diag-submit').click();
+    assert.equal((await saved).status(),201);
+    await settle(false);
+    await open();
+    await by('comment-toolbar-show-list').click();
+    await by('comment-list-unit-comments').filter({hasText:text}).waitFor();
+    await page.keyboard.press('Escape');
+    await settle(false);
+    await by('time-value').waitFor();
+    assert.equal(await by('unit-title').textContent(), title);
+    assert.deepEqual(errors,[]);
+    console.log('native_booklet_options=trial-comment-survives-rotation-saves-and-reopens-while-timer-runs:passed');
+  } finally {
+    await page.close();
+  }
+}
+
+export function checkReviewToolbar(player) {
+  return withOwnedNativeParticipantBrowser({scenario:'trial-toolbar',originalUiVersion:'19.2',
+    seed:fixture => seed(fixture,player),run});
+}
