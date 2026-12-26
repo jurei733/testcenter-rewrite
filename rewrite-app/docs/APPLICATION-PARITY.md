@@ -52,6 +52,16 @@ mismatching reset fields, the configured minimum and the UTF-8 byte limit.
 Run `npm run smoke:ui:admin-password-policy:built` for the additional
 twelve-character minimum in the isolated server.
 
+The delegated activity page uses the same server filters for the account
+selection and its CSV. The two controls filter by the effective access
+window and whether a password change is pending. A new search clears
+the selected account and its audit. A failed search disables the CSV
+until a fresh directory is available. The limit of 500 applies to both
+requests. The export evaluates the filters at download time. Run
+`npm run smoke:ui:admin-lifecycle-filters:built` to compare the names and
+order-independent membership in five combinations, including an empty
+result, and to check recovery after an interrupted request.
+
 The starter-access browser suite also checks the IQB 19.2 error dialog
 when loading a Test. The login and Test creation are real. The browser
 supplies one controlled failure for the Test read, including the normal

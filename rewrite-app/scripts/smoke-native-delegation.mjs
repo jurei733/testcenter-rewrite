@@ -320,6 +320,74 @@ async function batchSessionsAndPasswords(page, root, open, initial) {
   console.log('native_delegation=cancel-and-confirm-two-password-resets-with-single-csv-handoff:passed');
 }
 
+async function filteredExports(page, root) {
+  const year = new Date().getFullYear();
+  for (const [index, boundary] of ['Start', 'End'].entries()) {
+    await selectAccount(root, directory[index]);
+    await root.locator('.account-actions summary').click();
+    const time = String(year + (index ? -1 : 1)) + '-01-01T10:00';
+    await root.locator('#delegatedAccess' + boundary).fill(time);
+    await button(root, 'Zugangsfenster speichern').click();
+    await confirm(page, 'Ändern');
+    await root.getByText('Zugangsfenster gespeichert.', {exact:true}).waitFor();
+  }
+  await root.getByRole('link', {name:'Aktivität und Exporte'}).click();
+  const activity = page.locator('main.activity-page');
+  const account = activity.locator('#activity-account');
+  await account.selectOption({label:directory[0]});
+  const select = async (control, value) => {
+    const read = page.waitForResponse(r => r.request().method() === 'GET' &&
+      new URL(r.url()).pathname === '/api/v1/admin/users');
+    if (control) await field(activity,control).selectOption(value);
+    else await button(activity,'Filter zurücksetzen').click();
+    assert.equal((await read).status(), 200);
+    await activity.locator('section[aria-labelledby="account-audit"][aria-busy="false"]').waitFor();
+    assert.equal(await account.inputValue(), '');
+    assert.ok(await button(activity,'Kontoprotokoll als CSV').isDisabled());
+  };
+  const compare = async (names, access, change) => {
+    const expected = [...names].sort();
+    assert.deepEqual((await account.locator('option').allTextContents()).slice(1).sort(), expected);
+    const [download, request] = await Promise.all([
+      page.waitForEvent('download'),
+      page.waitForRequest(r => new URL(r.url()).pathname === '/api/v1/admin/users.csv'),
+      button(activity,'Konten als CSV').click()
+    ]);
+    try {
+      const filters = new URL(request.url()).searchParams;
+      assert.equal(filters.get('accessStatus'), access || null);
+      assert.equal(filters.get('passwordChangeRequired'), change || null);
+      assert.equal(filters.get('tenantKey'), 'north');
+      assert.equal(filters.get('workspaceKey'), 'room');
+      const csv = (await readFile(await download.path(),'utf8')).trim().split(/\r?\n/u);
+      assert.equal(csv[0].startsWith('"adminUserId","username"'), true);
+      assert.deepEqual(csv.slice(1).map(row => row.split('","')[1]).sort(), expected);
+    } finally {await download.delete();}
+    assert.equal(await field(activity,'Zugangsfenster').inputValue(), access);
+    assert.equal(await field(activity,'Kennwortwechsel').inputValue(), change);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+  };
+  await select('Zugangsfenster', 'scheduled');
+  await select('Kennwortwechsel', 'true');
+  await compare([directory[0]], 'scheduled', 'true');
+  await select('Zugangsfenster', 'expired');
+  await compare([directory[1]], 'expired', 'true');
+  await select('Kennwortwechsel', 'false');
+  await compare([], 'expired', 'false');
+  await select('Zugangsfenster', 'available');
+  await compare(['north-monitor'], 'available', 'false');
+  const failed = url => url.pathname === '/api/v1/admin/users' && url.searchParams.get('accessStatus') === 'scheduled';
+  await page.route(failed, route => route.fulfill({status:503, json:{error:'unavailable'}}));
+  await field(activity,'Zugangsfenster').selectOption('scheduled');
+  await activity.getByRole('alert').waitFor();
+  assert.ok(await button(activity,'Konten als CSV').isDisabled());
+  assert.equal(await account.locator('option').count(), 1);
+  await page.unroute(failed);
+  await select();
+  await compare([...directory,'north-monitor'], '', '');
+  console.log('native_delegation=scheduled-expired-available-and-pending-password-filter-the-same-directory-csv:passed');
+}
+
 async function run({browser, base, password, output}) {
   const pages = [];
   const problems = [];
@@ -346,6 +414,7 @@ async function run({browser, base, password, output}) {
     await batch(page,root);
     await exportsForDirectory(page,root);
     await batchSessionsAndPasswords(page,root,open,password + ' start');
+    await filteredExports(page,root);
     await distinguishRooms(open,output);
     assert.deepEqual(problems,[]);
   } catch (error) {

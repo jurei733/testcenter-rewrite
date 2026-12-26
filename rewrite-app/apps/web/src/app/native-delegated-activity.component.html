@@ -30,6 +30,33 @@
 
     <section aria-labelledby="account-audit" [attr.aria-busy]="loading() || auditLoading()">
       <h3 id="account-audit">Kontoprotokoll</h3>
+      <div class="actions" role="group" aria-label="Konten für Auswahl und CSV filtern">
+        <div class="account-field">
+          <label for="activity-access">Zugangsfenster</label>
+          <select id="activity-access" #windowChoice [value]="windowFilter()" [disabled]="loading() || downloading()"
+            (change)="filterAccounts(windowChoice.value, changeFilter())">
+            <option value="">Alle Zeiträume</option>
+            <option value="available">Aktuell gültig</option>
+            <option value="scheduled">Noch nicht gültig</option>
+            <option value="expired">Abgelaufen</option>
+          </select>
+        </div>
+        <div class="account-field">
+          <label for="activity-change">Kennwortwechsel</label>
+          <select id="activity-change" #changeChoice [value]="changeFilter()" [disabled]="loading() || downloading()"
+            (change)="filterAccounts(windowFilter(), changeChoice.value)">
+            <option value="">Alle Konten</option>
+            <option value="true">Ausstehend</option>
+            <option value="false">Nicht erforderlich</option>
+          </select>
+        </div>
+        <button matButton type="button" [disabled]="loading() || downloading() || !(windowFilter() || changeFilter())"
+          (click)="filterAccounts('', '')">Filter zurücksetzen</button>
+      </div>
+      @if (directoryReady()) {
+        <p role="status">{{ targets().length === 1 ? '1 Konto' : targets().length + ' Konten' }} in der Auswahl.
+          Dieselben Filter gelten für den CSV-Export. Es werden höchstens 500 Konten angezeigt und exportiert.</p>
+      }
       <div class="actions">
         <div class="account-field">
           <label for="activity-account">Konto</label>
@@ -39,7 +66,7 @@
             @for (target of targets(); track target.id) { <option [value]="target.id">{{ target.label }}</option> }
           </select>
         </div>
-        <button matButton type="button" [disabled]="loading() || downloading()" (click)="downloadDirectory()">
+        <button matButton type="button" [disabled]="!directoryReady() || downloading()" (click)="downloadDirectory()">
           Konten als CSV
         </button>
         <button matButton="tonal" type="button" [disabled]="!selection() || auditLoading() || downloading()" (click)="downloadAudit()">

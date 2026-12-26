@@ -666,6 +666,7 @@ export const applicationTargets = [
     ui("operator-auth", "native_operator_auth=anonymous-bookmark-and-root-has-no-implicit-native-workspace:passed"),
     unit("actual Source Admin AccessSets retain empty claims, numeric user IDs and nullable participant fields")],
   ["P098", "User management",
+    ui('native-delegation', 'native_delegation=scheduled-expired-available-and-pending-password-filter-the-same-directory-csv:passed'),
     ui('native-delegation', 'native_delegation=preview-and-revoke-two-selected-workspace-sessions:passed'),
     ui("native-delegation", "native_delegation=tenant-selection-create-reload-search-and-cancel:passed"),
     ui("native-delegation", "native_delegation=access-window-assign-remove-and-retain-original-role:passed"),
