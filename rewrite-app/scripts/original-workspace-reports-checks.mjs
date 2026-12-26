@@ -172,7 +172,12 @@ export async function verifyOriginalWorkspaceReportHttp(t,{base,proof,tokens}){
   }
   assert.equal((await post('response',{groupKeys:keys},{query:'?dataIds='})).status,400);
   assert.equal((await post('response',{groupKeys:keys},{media:'text/plain'})).status,415);
-  assert.equal((await post('sys-check',{groupKeys:keys})).status,405);
+  // Both routes accept POST, but a group selection must never select checks
+  // (or vice versa). Other report types remain GET-only.
+  assert.equal((await post('sys-check',{groupKeys:keys})).status,400);
+  assert.equal((await post('response',{checkIds:keys})).status,400);
+  assert.equal((await post('sys-check',{checkIds:keys,groupKeys:keys})).status,400);
+  assert.equal((await post('unknown-owned',{groupKeys:keys})).status,405);
  });
  await t.test('actual native report HTTP preserves explicit RO/RW grants, Source media and zero-byte selected empties',async()=>{
   for(const [token,status]of [[null,401],[tokens.reader,200],[tokens.writer,200],[tokens.root,404],[tokens.foreign,404],['invalid-owned-token',403],['',401],[proof.owner.token,403]]){
