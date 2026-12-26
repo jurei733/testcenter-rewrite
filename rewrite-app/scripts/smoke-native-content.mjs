@@ -119,20 +119,29 @@ try {
   assert.deepEqual(await catalog(), []);
   await page.getByText('Dieser Arbeitsbereich enthält noch keine Dateien!', { exact: true }).waitFor();
 
-  const sent = pending(page, 'POST', workspace + '/file');
-  await cy(page, 'upload-file-select').setInputFiles(initial);
-  const uploaded = await sent;
-  assert.equal(uploaded.status(), 201);
-  assert.equal(await uploaded.request().headerValue('AuthToken'), writer);
-  assert.match(await uploaded.request().headerValue('content-type'), /^multipart\/form-data; boundary=/);
-  const files = await uploaded.json();
-  assert.deepEqual(Object.keys(files).map(path => path.split('/').at(-1)).sort(), initial.map(item => item.name).sort());
-  assert.equal(Object.values(files).flatMap(info => info.error ?? []).length, 0);
-  const uploadReport = cy(page, 'upload-report');
-  await cy(page, 'close-upload-report').waitFor();
-  for (const { name } of initial) assert.ok((await uploadReport.innerText()).includes(name), name);
-  await cy(page, 'close-upload-report').click();
-  await readyCatalog.waitFor();
+  const upload = async (batch, {status = 201, message} = {}) => {
+    const sent = pending(page, 'POST', workspace + '/file');
+    await cy(page, 'upload-file-select').setInputFiles(batch);
+    const uploaded = await sent;
+    assert.equal(uploaded.status(), status);
+    assert.equal(await uploaded.request().headerValue('AuthToken'), writer);
+    assert.match(await uploaded.request().headerValue('content-type'), /^multipart\/form-data; boundary=/);
+    const files = await uploaded.json();
+    assert.deepEqual(Object.keys(files).map(path => path.split('/').at(-1)).sort(), batch.map(item => item.name).sort());
+    const errors = Object.values(files).flatMap(info => info.error ?? []);
+    assert.equal(errors.length === 0, status === 201, JSON.stringify(errors));
+    await cy(page, 'close-upload-report').waitFor();
+    const reportText = await cy(page, 'upload-report').innerText();
+    for (const { name } of batch) assert.ok(reportText.includes(name), name);
+    if (message) {
+      assert.match(reportText, message);
+      assert.match(JSON.stringify(files), message);
+    }
+    if (status === 207) assert.match(reportText, /Abgelehnt/);
+    await cy(page, 'close-upload-report').click();
+    await readyCatalog.waitFor();
+  };
+  await upload(initial);
   mark('owned-workspace-multipart-upload-and-report');
 
   const paths = ['Booklet/owned-booklet.xml', 'Resource/owned-disposable.txt', 'Resource/owned-player.html', 'Unit/owned-unit.xml'];
@@ -180,6 +189,42 @@ try {
   await deleteSelection([paths[0], paths[3]], [paths[0], paths[3]], []);
   assert.deepEqual(await catalog(), [paths[2]]);
   mark('co-selected-dependant-and-dependency-are-both-deleted');
+
+  const roster = file('owned-roster.xml', 'application/xml', xml('Testtakers', 'testcenter-testtaker-xml/18.0',
+    '<Metadata/><Group id="OWNED.GROUP" label="Lerngruppe Ω"><Login name="owned-reader" mode="run-hot-return">' +
+    '<Booklet>OWNED.BOOK</Booklet></Login></Group>'));
+  const check = file('owned-check.xml', 'application/xml', xml('SysCheck', 'testcenter-syscheck-xml/18.0',
+    '<Metadata><Id>OWNED.CHECK</Id><Label>Prüfung Ω</Label></Metadata><Config unit="OWNED.UNIT" skipnetwork="true">' +
+    '<Q id="device" type="string" prompt="Gerätename"/></Config>'));
+  await upload([initial[1], initial[2], roster, check]);
+  const expectedFiles = [paths[0], paths[2], 'SysCheck/' + check.name, 'Testtakers/' + roster.name, paths[3]];
+  assert.deepEqual(await catalog(), expectedFiles);
+  for (const item of [roster, check]) {
+    const download = page.waitForEvent('download');
+    void download.catch(() => {});
+    await cy(page, item.name).click();
+    const artifact = await download;
+    assert.equal(artifact.suggestedFilename(), item.name);
+    assert.deepEqual(await readFile(await artifact.path()), item.buffer);
+  }
+  mark('multipart-roster-and-system-check-with-linked-booklet-and-unit-round-trip');
+
+  await upload([initial[2]], {message: /overwritten/});
+  const changedId = booklet.replace('OWNED.BOOK', 'OWNED.ALTERNATE');
+  await upload([file(initial[2].name, 'application/xml', changedId)], {status: 207, message: /did already exist/});
+  await upload([file('duplicate.xml', 'application/xml', booklet)], {status: 207, message: /Duplicate Booklet-Id/});
+  await page.reload({waitUntil: 'domcontentloaded'});
+  await readyCatalog.waitFor();
+  await cy(page, 'files-checkbox-OWNED.BOOK').waitFor();
+  assert.deepEqual(await catalog(), expectedFiles);
+  const original = page.waitForEvent('download');
+  void original.catch(() => {});
+  await cy(page, initial[2].name).click();
+  assert.deepEqual(await readFile(await (await original).path()), initial[2].buffer);
+  // Rejected replacement must not reserve the alternate ID in the catalogue.
+  await upload([file('alternate.xml', 'application/xml', changedId)]);
+  assert.deepEqual(await catalog(), ['Booklet/alternate.xml', ...expectedFiles]);
+  mark('rejected-id-change-keeps-active-booklet-bytes-and-releases-unused-id');
   assert.deepEqual(report.browserErrors, []);
   if (artifacts) await page.screenshot({ path: join(artifacts, 'native-workspace-files.png') });
   await browser.close();
