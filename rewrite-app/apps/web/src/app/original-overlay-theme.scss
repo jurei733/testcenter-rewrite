@@ -35,6 +35,9 @@
   @include theme.apply();
 }
 
+// Scrolling the review form can move a field underneath a fading target
+// hint. Leave visible target hints hoverable and release clicks on hide.
+.cdk-overlay-pane:has(.native-review-target-tooltip.mat-mdc-tooltip-hide),
 .cdk-overlay-pane:has(.native-review-toolbar-tooltip),
 .native-review-toolbar-tooltip {
   pointer-events: none;

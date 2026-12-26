@@ -28,7 +28,8 @@ The title and tools must remain visible together at eight sizes. When
 only a short strip is left for the Player, the review form can use the
 viewport. The browser types once, rotates the display, resizes to desktop
 and back, saves the Unit comment and opens it again through the list.
-After saving, it immediately reopens the form with the confirmation
+When a Unit hint disappears, it must stop intercepting clicks before
+its animation ends. After saving, the test immediately reopens the form with the confirmation
 still visible. Both action buttons must fit above the notice. For P076,
 Tab then Enter opens the saved comment. The text must remain readable
 even when the delete button needs another line.

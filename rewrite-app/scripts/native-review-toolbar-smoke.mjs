@@ -97,6 +97,31 @@ async function run({browser,base,password,output}) {
     const text = 'Kleine Ansicht Ω';
     await by('comment-diag-reviewer').fill('Redaktion');
     await by('comment-diag-currentUnit').locator('input[type=radio]').check();
+    await by('comment-diag-currentUnit').hover();
+    const tip = page.locator('.mat-mdc-tooltip').filter({hasText:'PAGES'});
+    await tip.waitFor();
+    await waitForFiniteDocumentAnimations(page);
+    // Sample on the actual change of state. Waiting for the animation to
+    // finish first would miss the short interval in which the hint can
+    // intercept clicks in the textarea after scrolling or rotating.
+    const hiding = await tip.evaluateHandle(el => {
+      const state = {observed:false,covered:false};
+      const observer = new MutationObserver(() => {
+        if (!el.classList.contains('mat-mdc-tooltip-hide')) return;
+        observer.disconnect();
+        state.observed = true;
+        const box = el.getBoundingClientRect();
+        const at = document.elementFromPoint(box.x + box.width/2, box.y + box.height/2);
+        state.covered = !!at?.closest('.mat-mdc-tooltip-panel');
+      });
+      observer.observe(el,{attributes:true,attributeFilter:['class']});
+      return state;
+    });
+    await page.mouse.move(1,1);
+    await tip.waitFor({state:'detached'});
+    assert.deepEqual(await hiding.jsonValue(),{observed:true,covered:false},'A disappearing Unit hint must release the pointer');
+    await hiding.dispose();
+    console.log('native_booklet_options=closing-review-target-hint-releases-the-pointer-before-removal:passed');
     let entered = false;
     for (const [width,height] of [[320,568],[568,320],[1280,900],[320,568]]) {
       await page.setViewportSize({width,height});
