@@ -42,6 +42,18 @@ for(const kind of kinds)test(`${kind}: native directory, exact creation and pass
    assert.deepEqual(JSON.parse(await services.originalAdminDirectory.listWorkspaces({token:root.token})),source('root-workspaces').value);
    await assert.rejects(services.originalAdminDirectory.createUser({token:root.token,name:'OWNEDÄDMIN',password}),code('original_admin_name_conflict'));
   });
+  await t.test('the operator sign-in form resolves native mixed-case names to the same account and reset requirement',async()=>{
+   const native = await repository.getAdminUserByUsername('OwnedÄdmin');
+   assert.ok(native);
+   for (const username of ['OwnedÄdmin','ownedädmin',' OWNEDA\u0308DMIN ']) {
+    const signed = await services.adminAuth.signIn({username,password});
+    assert.equal(signed.adminUser.adminUserId,native.adminUserId);
+    assert.equal(signed.adminUser.username,'OwnedÄdmin');
+    assert.equal(signed.adminUser.passwordChangeRequired,true);
+    assert.deepEqual(signed.roleAssignments,[]);
+    assert.equal((await services.originalAdminSession.read({token:signed.adminSession.token})).id,'2');
+   }
+  });
   await t.test('regular capabilities cannot project directory or another actor password metadata',async()=>{
    await assert.rejects(services.originalAdminDirectory.listUsers({token}),code('original_super_admin_required'));
    await assert.rejects(services.originalAdminDirectory.listWorkspaces({token}),code('original_super_admin_required'));

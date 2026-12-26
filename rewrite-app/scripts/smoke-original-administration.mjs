@@ -181,14 +181,40 @@ try{
   console.log("original_administration=workspace-name-only-create-in-owned-container:passed");
   await page.locator('[data-cy="superadmin-tabs:users"]').click();
   await page.locator('[data-cy="add-user"]').click();await waitForMaterialDialog(page);
-  await page.locator("#originalAdministrationName").fill("aaa-new-original-admin");
+  const createdName="aaa-New-Original-Admin";
+  await page.locator("#originalAdministrationName").fill(createdName);
   await page.locator("#originalAdministrationPassword").fill("New-original-password-9!");
   await checkNativeNameInputBoundary(page,'create-user');await checkNativePasswordInputBoundary(page,'create-user');
   await page.locator("#originalAdministrationEditorSave").click();await page.locator("mat-dialog-container").waitFor({state:"detached"});
-  const created=(await api("/api/v1/admin/users")).items.find(item=>item.adminUser.username==="aaa-new-original-admin");assert.ok(created);
+  const created=(await api("/api/v1/admin/users")).items.find(item=>item.adminUser.username===createdName);assert.ok(created);
   const createdNativeId=adminNumber(created.adminUser.adminUserId);
   assert.equal(await page.locator('.directory-list [data-admin-id]').first().getAttribute('data-admin-id'),createdNativeId,
     "The new administrator must precede the signed-in operator by Source name order.");
+  const newcomer=await browser.newContext({serviceWorkers:"block"});
+  try {
+    const form=await newcomer.newPage();
+    await form.goto(base+"/app/ops?ui=original");
+    await form.locator("#adminUsername").fill(createdName.toLowerCase());
+    await form.locator("#adminPassword").fill("New-original-password-9!");
+    const signingIn=form.waitForResponse(response=>new URL(response.url()).pathname==="/api/v1/admin/auth/sign-in");
+    await form.locator("#adminSignInButton").click();
+    const response=await signingIn;
+    assert.equal(response.status(),200);
+    const {adminUser,roleAssignments}=await response.json();
+    assert.equal(adminUser.adminUserId,created.adminUser.adminUserId);
+    assert.equal(adminUser.username,createdName);
+    assert.deepEqual(roleAssignments,[]);
+    const prompt=form.getByRole("dialog").filter({hasText:"Ihr Kennwort wurde vom Administrator zurückgesetzt"});
+    await prompt.waitFor();
+    const signOut=form.waitForResponse(r=>r.request().method()==="DELETE"&&new URL(r.url()).pathname==="/session");
+    await prompt.locator('[data-cy="dialog-cancel"]').click();
+    assert.equal((await signOut).status(),205);
+    await form.locator('[data-cy="login-admin-form"]').waitFor();
+    console.log("original_administration=mixed-case-account-sign-in-and-required-change-cancellation:passed");
+  } finally {
+    await newcomer.close();
+    await page.bringToFront();
+  }
   await page.locator(`[data-admin-id="${createdNativeId}"]`).click();
   const unsavedCreatedAccess=page.locator(`[data-cy="workspace-${alphaNativeId}-role-ro"] input`);
   await unsavedCreatedAccess.check();

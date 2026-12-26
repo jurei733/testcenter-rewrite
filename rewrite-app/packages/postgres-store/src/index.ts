@@ -2579,6 +2579,13 @@ const createRepositoryFromPool = (pool: Pool): FirstSliceRepository => {
     async mutateOriginalAdminSession(selector,transform) {
       return mutateOriginalAdminSession(pool, {user:mapAdminUser,session:mapAdminSession,role:mapAdminRoleAssignment,attempt:mapAdminLoginAttempt,workspace:mapWorkspace,tenant:mapTenant}, selector,transform);
     },
+    async listAdminIdentities() {
+      return many(
+        "SELECT admin_user_id, username FROM admin_users",
+        [],
+        row => row ? { adminUserId: String(row.admin_user_id), username: String(row.username) } : null
+      );
+    },
     async listAdminUsers() {
       return many(
         `SELECT admin_user_id, username, display_name, password_hash, password_change_required, status, custom_texts_json, valid_from, valid_to, valid_for_minutes, first_signed_in_at, created_at

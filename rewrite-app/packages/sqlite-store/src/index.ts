@@ -2632,6 +2632,12 @@ export const createSqliteFirstSliceStorage = (
     async mutateOriginalAdminSession(selector,transform) {
       return mutateOriginalAdminSession(database, {user:mapAdminUser,session:mapAdminSession,role:mapAdminRoleAssignment,attempt:mapAdminLoginAttempt,workspace:mapWorkspace,tenant:mapTenant}, selector,transform);
     },
+    async listAdminIdentities() {
+      return database.prepare("SELECT admin_user_id, username FROM admin_users").all().map(row => ({
+        adminUserId: String(row.admin_user_id),
+        username: String(row.username)
+      }));
+    },
     async listAdminUsers() {
       const rows = database
         .prepare(

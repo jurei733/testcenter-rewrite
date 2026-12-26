@@ -139,7 +139,7 @@ export {validateOriginalAdminDeletionEffect} from './original-admin-deletion.js'
 export {validateOriginalWorkspaceDeletionEffect} from './original-workspace-deletion.js';
 export {deleteWorkspaceCollections,workspaceDeletionScopeExists} from './workspace-deletion-collections.js';
 export type {OriginalDirectoryFile,OriginalDirectoryFileEvent,OriginalAdminDirectoryPort} from './original-admin-directory.js';
-import {createOriginalAdminSessionPort} from './original-admin-session.js';
+import {createOriginalAdminSessionPort, findOriginalAdminIdentity, originalAdminFailureBucket} from './original-admin-session.js';
 export {assertOriginalAdminNameAvailable,originalAdminMetadataAllowed,selectOriginalAdminIdentity,originalAdminFailureBucket,prepareOriginalAdminNumber,originalAdminNumber,formatOriginalAdminAccessSet} from './original-admin-session.js';
 export type {OriginalAdminNumber,OriginalAdminSelector,OriginalAdminSessionSnapshot,OriginalAdminSessionEffect,OriginalAdminSessionRepository,OriginalAdminSessionPort} from './original-admin-session.js';
 export {mutateOriginalAdminCollections} from './original-admin-collection.js';
@@ -1667,6 +1667,7 @@ export type FirstSliceRepository = import('./original-system-check.js').Original
   saveAttachmentFile(attachmentFile: AttachmentFile): Promise<void>;
   deleteAttachmentFile(attachmentFileId: string): Promise<boolean>;
   listAdminUsers(): Promise<AdminUser[]>;
+  listAdminIdentities?(): Promise<Pick<AdminUser, "adminUserId" | "username">[]>;
   getAdminUserById(adminUserId: string): Promise<AdminUser | null>;
   getAdminUserByUsername(username: string): Promise<AdminUser | null>;
   getAdminLoginAttempt(username: string): Promise<AdminLoginAttempt | null>;
@@ -30193,8 +30194,14 @@ export const createFirstSliceServices = (
         };
       },
       async signIn(input) {
-        const username = normalizeAdminUsername(input.username);
+        const submitted = normalizeAdminUsername(input.username);
         const password = requireAdminCredentialsPassword(input.password);
+        // Native user creation preserves the entered spelling. The sign-in
+        // form and /session/admin must agree on identity and failure counts,
+        // including names with more than one Unicode representation.
+        const identities = await (repository.listAdminIdentities?.() ?? repository.listAdminUsers());
+        const identity = findOriginalAdminIdentity(identities, submitted);
+        const username = originalAdminFailureBucket(identity?.username ?? submitted);
         const timestamp = now();
         const loginAttempt = await repository.getAdminLoginAttempt(username);
         const loginAttemptExpiresAtMs = Date.parse(loginAttempt?.expiresAt ?? "");
@@ -30209,10 +30216,9 @@ export const createFirstSliceServices = (
             1,
             Math.ceil((loginAttemptExpiresAtMs - timestampMs) / 1_000)
           );
-          const adminUser = await repository.getAdminUserByUsername(username);
           await recordAdminAuditEvent({
             eventType: "admin_sign_in_failed",
-            subjectAdminUserId: adminUser?.adminUserId ?? null,
+            subjectAdminUserId: identity?.adminUserId ?? null,
             summary: `Admin sign-in rate limited for '${username}'.`,
             details: {
               username,
@@ -30232,7 +30238,8 @@ export const createFirstSliceServices = (
           );
         }
 
-        const adminUser = await repository.getAdminUserByUsername(username);
+        const selected = identity ? await repository.getAdminUserById(identity.adminUserId) : null;
+        const adminUser = selected && selected.username === identity?.username ? selected : null;
         const signInFailureReason = !adminUser
           ? "admin_user_not_found"
           : adminUser.status !== "active"
