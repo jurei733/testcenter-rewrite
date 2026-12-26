@@ -290,10 +290,33 @@ export class TestControllerComponent implements OnInit, OnDestroy {
     });
   }
 
-  reload() {
-    this.sharedBs.clearCache('cache').subscribe();
-    // @ts-ignore: force reload with 'true' only works for firefox so far, that's why we clear cache manually
-    setTimeout(() => { window.location.reload(true); }, 100);
+  private readonly reloadScope = new AbortController();
+  private reloading = false;
+
+  async reload(): Promise<void> {
+    const channel = this.apiService.channel;
+    const player = channel.ownedLease();
+    const current = () => this.nativeHttp.isCurrent && !this.reloadScope.signal.aborted
+      && this.tcs.testId === this.ownedTestId && channel.ownedLease() === player;
+    if (this.reloading || !current()) return;
+    this.reloading = true;
+    const release = channel.hold();
+    try {
+      const refresh = this.sharedBs.refreshShell(this.reloadScope.signal);
+      const reported = channel.prepareUnitMove();
+      if (reported && !await reported) return;
+      if (!current()) return;
+      // Include responses from the last focused field before the page goes
+      // away. A new task, expired session or failed local write cancels this
+      // request, so a late reply cannot reload somebody else's test.
+      await Promise.all([refresh, this.tcs.closeAllBuffers('reload', 'saved')]);
+      if (current() && !this.nativeHttp.hasUnsecuredUnitWrites) window.location.reload();
+    } catch (error) {
+      if (current()) this.runErrors.handleError(error);
+    } finally {
+      release();
+      this.reloading = false;
+    }
   }
 
   private startAppFocusLogging() {
@@ -438,6 +461,7 @@ export class TestControllerComponent implements OnInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
+    this.reloadScope.abort();
     this.unregisterConnectionLoss?.();
     if(this.initializationTimer!==undefined)clearTimeout(this.initializationTimer);
     Object.keys(this.subscriptions)

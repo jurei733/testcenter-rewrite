@@ -64,6 +64,19 @@ const cacheShellFromNetwork = async () => {
 };
 
 let shellRefresh = Promise.resolve();
+let requestedRefresh;
+// A manual reload may have the same HTML and different cached assets.
+// Share one refresh across tabs and serialize it with navigation updates.
+const refreshShellOnRequest = () => {
+  if (!requestedRefresh) {
+    requestedRefresh = shellRefresh.then(cacheShellFromNetwork)
+      .then(() => true, () => false)
+      .finally(() => { requestedRefresh = undefined; });
+    shellRefresh = requestedRefresh;
+  }
+  return requestedRefresh;
+};
+
 const refreshShellAfterNavigation = response => {
   if (!isAppShellResponse(response)) return;
   const navigationHtml = response.clone().text();
@@ -305,6 +318,14 @@ const drainParticipantBackgroundSaves = async ({
 self.addEventListener("message", event => {
   const message = event.data;
   if (!message || typeof message !== "object") {
+    return;
+  }
+
+  if (message.type === "testcenter-refresh-shell-v1") {
+    const port = event.ports?.[0];
+    if (port && event.source?.url?.startsWith(APP_SHELL_URL)) {
+      event.waitUntil(refreshShellOnRequest().then(updated => port.postMessage(updated)));
+    }
     return;
   }
 

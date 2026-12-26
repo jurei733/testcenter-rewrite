@@ -225,6 +225,10 @@ export const applicationTargets = [
     native("native_participant_ui=real-committed-Test-state-lost-ack-retries-once-without-a-duplicate-state-log:passed"),
     native("native_participant_ui=real-Test-state-and-independent-parameter-are-durable-before-the-Source-buffer-dispatches:passed")],
   ["P025", "Resume after browser reload/interruption",
+    unit('manual reload uses the current player report and save receipt only once and cancels on retirement'),
+    unit('participant shell refresh accepts only its own worker and handles missing, retired and older workers'),
+    unit('explicit participant reload refreshes unchanged shell assets and preserves the offline copy on failure'),
+    player('PASS Neu laden refreshes the shell, preserves independent caches and restores the last edit'),
     ...["2.1.0", "3.0.0", "4.0", "5.2", "6.0"].map(api =>
       player("PASS official native Simple Player Verona " + api + " focused edit survives immediate browser reload")),
     clearShared,

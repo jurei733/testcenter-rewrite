@@ -178,10 +178,11 @@ const shellWorker = fetch => {
       skipWaiting() {}
     }
   });
-  const dispatch = (type, request) => {
+  const dispatch = (type, request, event = {}) => {
     let response;
     const work = [];
     listeners.get(type)({
+      ...event,
       request,
       respondWith(value) { response = value; },
       waitUntil(value) { work.push(value); }
@@ -190,6 +191,14 @@ const shellWorker = fetch => {
   };
   return {
     install: () => dispatch("install").finished,
+    refresh: async (source = shellScope + 'native-test/5/u/1') => {
+      const replies = [];
+      await dispatch('message', undefined, {
+        source: {url: source}, data: {type: 'testcenter-refresh-shell-v1'},
+        ports: [{postMessage: value => replies.push(value)}]
+      }).finished;
+      return replies;
+    },
     request: (path, mode = "navigate", destination = "document") =>
       dispatch("fetch", { url: new URL(path, shellScope).href, method: "GET", mode, destination }),
     cached: path => cache.match(new URL(path, shellScope).href)
@@ -200,6 +209,37 @@ const shellHtml = release =>
   `<!doctype html><link href="styles-${release}.css"><script src="main-${release}.js"></script>`;
 const shellResponse = (release, headers = {}) => new Response(shellHtml(release), {
   headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-cache", ...headers }
+});
+
+test('explicit participant reload refreshes unchanged shell assets and preserves the offline copy on failure', async () => {
+  const paths = [];
+  let version = 'old';
+  const worker = shellWorker(async (input, options) => {
+    const url = new URL(input.url ?? input);
+    paths.push(url.pathname);
+    if (version === 'offline') throw Error('offline');
+    assert.equal(options.cache, 'reload');
+    if (url.pathname === '/app/') return shellResponse(1);
+    if (version === 'incomplete' && url.pathname.endsWith('.js')) return new Response('', {status: 503});
+    return new Response(version);
+  });
+  await worker.install();
+  paths.length = 0;
+  assert.deepEqual(await worker.refresh('https://testcenter.example/other/'), []);
+  assert.deepEqual(paths, []);
+  version = 'fresh';
+  assert.deepEqual(await worker.refresh(), [true]);
+  assert.deepEqual(paths.sort(), ['/app/', '/app/main-1.js', '/app/styles-1.css']);
+  for (version of ['offline', 'incomplete']) {
+    assert.deepEqual(await worker.refresh(), [false]);
+    assert.equal(await (await worker.cached('./')).text(), shellHtml(1));
+    for (const file of ['main-1.js', 'styles-1.css']) {
+      assert.equal(await (await worker.cached(file)).text(), 'fresh');
+    }
+  }
+  version = 'restored';
+  assert.deepEqual(await worker.refresh(), [true]);
+  assert.equal(await (await worker.cached('styles-1.css')).text(), 'restored');
 });
 
 test("an unchanged worker refreshes the canonical offline shell and its assets after navigation", { timeout: 5_000 }, async () => {

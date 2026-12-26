@@ -76,7 +76,9 @@ async function seed({services, password}) {
   const published = await upload('Booklet.xml', xml('Booklet', 'testcenter-booklet-xml/18.0',
     '<Metadata><Id>' + booklet + '</Id><Label>Official Verona ' + major + ' Player</Label></Metadata>' +
     '<BookletConfig><Config key="paging_mode">separate</Config><Config key="restore_current_page_on_return">ON</Config>' +
-    '<Config key="unit_responses_buffer_time">250</Config></BookletConfig><Units>' +
+    '<Config key="unit_responses_buffer_time">250</Config>' +
+    (major === '6' ? '<Config key="toolbar_show_reload_button">TRUE</Config>' : '') +
+    '</BookletConfig><Units>' +
     '<Unit id="' + first + '" label="Protocol first unit"/><Unit id="' + second + '" label="Protocol second unit"/></Units>'));
   assert.equal(published.workspaceAvailability.status, 'available');
   await services.workspaceAdminRead.importParticipantRoster({...scope, rosterText: xml('Testtakers',
@@ -263,6 +265,43 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-simple-api-' + major,
         stored: answerFrom((await readUnit()).dataParts)};
       assert.deepEqual(proof.immediateReload, {displayed: 'AΩβ', stored: 'AΩβ'});
       console.log('PASS official native Simple Player Verona ' + api + ' focused edit survives immediate browser reload');
+
+      if (major === '6') {
+        await page.waitForFunction(() => !!navigator.serviceWorker.controller);
+        const fixture = await page.evaluate(async () => {
+          const names = (await caches.keys()).filter(name => name.startsWith('testcenter-rewrite-app-shell-'));
+          if (names.length !== 1) throw Error('Expected the active application cache in this fresh context.');
+          const styles = document.querySelector('link[rel=stylesheet][href^=styles]').href;
+          const cache = await caches.open(names[0]);
+          const original = await (await cache.match(styles)).text();
+          const stale = original + '\n:root {--tc-test-sentinel: stale}';
+          await cache.put(styles, new Response(stale, {headers: {'Content-Type':'text/css'}}));
+          if (await (await cache.match(styles)).text() !== stale) throw Error('Stale stylesheet fixture failed.');
+          const independent = new URL('independent.txt',document.baseURI).href;
+          await (await caches.open('test-independent')).put(independent,new Response('untouched'));
+          return {name:names[0],styles,independent};
+        });
+        await answerInput.focus();
+        await answerInput.press('End');
+        const receipt = savedValue('AΩβλ');
+        await page.keyboard.insertText('λ');
+        await page.locator('[data-cy=toolbar-right] button.menu-button').click();
+        const reload = page.waitForEvent('framenavigated', {predicate: target => target === page.mainFrame()});
+        await page.locator('[data-cy=reloadPage]').click();
+        await reload;
+        await awaitUnit(1, firstLegend);
+        assert.equal((await receipt).status(), 201);
+        const fresh = await page.evaluate(async ({name,styles,independent}) => ({
+          marker:getComputedStyle(document.documentElement).getPropertyValue('--tc-test-sentinel'),
+          stale:(await (await (await caches.open(name)).match(styles)).text()).includes('--tc-test-sentinel'),
+          independent:await (await (await caches.open('test-independent')).match(independent)).text()
+        }), fixture);
+        assert.deepEqual(fresh,{marker:'',stale:false,independent:'untouched'});
+        assert.equal(await answerInput.inputValue(), 'AΩβλ');
+        assert.equal(answerFrom((await readUnit()).dataParts), 'AΩβλ');
+        proof.menuReload = fresh;
+        console.log('PASS Neu laden refreshes the shell, preserves independent caches and restores the last edit');
+      }
 
       await answerInput.selectText();
       const pending = savedValue(answer);

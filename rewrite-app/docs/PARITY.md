@@ -42,6 +42,13 @@ fixtures retained only `AΩ` in the previous build. After reporting the
 player's own delta on trusted input, both the restored field and the
 Unit read returned `AΩβ` in all five cases.
 
+P025 covers the menu's `Neu laden` action separately from a browser
+reload. The button waits for the current Player and its save receipt.
+The application worker fetches its own offline shell and entry assets
+again even if the HTML matches. The browser test replaces a cached
+stylesheet in a disposable context. It verifies the complete new answer,
+the refreshed stylesheet and an untouched independent cache.
+
 ### Exact second November runner variant (2026-11-03)
 
 Current-head run 41640942834 correctly rejected actual `20261101.114.1` before

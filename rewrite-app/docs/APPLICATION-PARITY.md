@@ -135,6 +135,16 @@ limited to the five recorded Simple releases. It cannot cover a shutdown
 before the browser delivers the message or edits an unknown player keeps
 to itself.
 
+The `Neu laden` menu entry also asks the current player for outstanding
+changes and waits for save completion. A retired session or replaced
+player cancels the reload. The application worker refreshes the shell
+and its referenced entry assets even when the document is unchanged.
+An older worker can delay the request by up to 1.5 seconds. An unavailable
+shell or incomplete download leaves the existing offline copy in place.
+This keeps the refresh local to the application. The IQB 19.0
+`POST /clear-cache` endpoint, which could also target other site data,
+is absent from IQB 19.2 and from both Rewrite profiles.
+
 P026 checks returning to a page, switching pages and units immediately
 and reloading as soon as the page controls change. The last two cases
 use Simple 5.2.0 and 6.0.5. Both report their own state immediately on

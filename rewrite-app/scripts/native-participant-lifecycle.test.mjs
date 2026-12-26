@@ -73,6 +73,92 @@ test('only the 19.2 group monitor preview forces the Unit menu in addition to re
   }
 });
 
+test('manual reload uses the current player report and save receipt only once and cancels on retirement', async () => {
+  const member = memberFrom('test-controller/components/test-controller/test-controller.component.ts', 'TestControllerComponent');
+  const code = ts.transpileModule('class Controller {' + member('reload').getText() + '}',
+    {compilerOptions: {target:ts.ScriptTarget.ES2022}}).outputText;
+  assert.match(member('ngOnDestroy').getText(), /this\.reloadScope\.abort\(\)/);
+  for (const action of ['reload', 'replace', 'retire', 'destroy', 'unsecured', 'cancel', 'failure']) {
+    const calls = [];
+    const view = {location:{reload: () => calls.push('reload')}};
+    const controller = new Function('window', code + '\nreturn new Controller();')(view);
+    const save = Promise.withResolvers(), report = Promise.withResolvers(), cache = Promise.withResolvers();
+    let player = {};
+    const channel = {
+      ownedLease: () => player,
+      hold: () => { calls.push('hold'); return () => calls.push('release'); },
+      prepareUnitMove: () => report.promise
+    };
+    Object.assign(controller, {
+      reloadScope:new AbortController(), ownedTestId:'5', nativeHttp:{isCurrent:true},
+      apiService:{channel}, sharedBs:{refreshShell: () => cache.promise},
+      runErrors:{handleError: error => calls.push(error.message)},
+      tcs:{testId:'5', closeAllBuffers: (reason, state) => { calls.push([reason, state]); return save.promise; }}
+    });
+    const result = controller.reload();
+    await controller.reload();
+    assert.deepEqual(calls, ['hold']);
+    report.resolve(action !== 'cancel');
+    await Promise.resolve();
+    if (action === 'cancel') {
+      await result;
+      assert.deepEqual(calls, ['hold','release']);
+      continue;
+    }
+    assert.deepEqual(calls, ['hold', ['reload', 'saved']]);
+    if (action === 'replace') player = {};
+    if (action === 'retire') controller.nativeHttp.isCurrent = false;
+    if (action === 'destroy') controller.reloadScope.abort();
+    if (action === 'unsecured') controller.nativeHttp.hasUnsecuredUnitWrites = true;
+    if (action === 'failure') save.reject(Error('save failed'));
+    else save.resolve();
+    await Promise.resolve();
+    assert.equal(calls.includes('reload'), false);
+    cache.resolve(false);
+    await result;
+    const outcome = action === 'reload' ? ['reload'] : action === 'failure' ? ['save failed'] : [];
+    assert.deepEqual(calls, ['hold', ['reload', 'saved'], ...outcome, 'release']);
+    assert.equal(controller.reloading, false);
+  }
+});
+
+test('participant shell refresh accepts only its own worker and handles missing, retired and older workers', async () => {
+  const refresh = memberFrom('native-shared-backend.service.ts', 'NativeSharedBackendService')('refreshShell');
+  const code = ts.transpileModule('class Backend {' + refresh.getText() + '}',
+    {compilerOptions: {target:ts.ScriptTarget.ES2022}}).outputText;
+  const {appShellServiceWorkerScript} = load('../app-shell-service-worker.ts');
+  const baseURI = 'https://testcenter.example/app/';
+  const navigator = {serviceWorker:{controller:null}};
+  let timeout;
+  const backend = new Function('navigator','document','appShellServiceWorkerScript','setTimeout',
+    code + '\nreturn new Backend();')(navigator,{baseURI},appShellServiceWorkerScript,callback => { timeout = callback; });
+  const owner = new AbortController();
+  assert.equal(await backend.refreshShell(owner.signal), false);
+  let attempts = 0;
+  const worker = {scriptURL:baseURI + 'other.js',postMessage: (data, [port]) => {
+    attempts++;
+    assert.deepEqual(data,{type:'testcenter-refresh-shell-v1'});
+    port.postMessage(true);
+  }};
+  navigator.serviceWorker.controller = worker;
+  assert.equal(await backend.refreshShell(owner.signal), false);
+  assert.equal(attempts, 0);
+  worker.scriptURL = new URL(appShellServiceWorkerScript, baseURI).href;
+  assert.equal(await backend.refreshShell(owner.signal), true);
+  assert.equal(attempts, 1);
+  worker.postMessage = () => { throw Error('worker has stopped'); };
+  assert.equal(await backend.refreshShell(owner.signal), false);
+  worker.postMessage = () => { attempts++; };
+  const obsolete = backend.refreshShell(owner.signal);
+  timeout();
+  assert.equal(await obsolete, false);
+  const retired = backend.refreshShell(owner.signal);
+  owner.abort();
+  assert.equal(await retired, false);
+  assert.equal(await backend.refreshShell(owner.signal), false);
+  assert.equal(attempts, 3);
+});
+
 test('native pagehide preserves only the current saving Test polling disconnect notification', () => {
   const controller = memberFrom('test-controller/components/test-controller/test-controller.component.ts', 'TestControllerComponent');
   const httpClient = memberFrom('native-http-client.ts', 'NativeHttpClient');
