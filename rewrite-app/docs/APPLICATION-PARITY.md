@@ -138,9 +138,13 @@ it, then submits a complete code. The three assigned booklets must appear
 after a single person request. Run `npm run smoke:ui:starter-access:built`.
 
 P028 follows each of these three logins into the same six locked blocks.
-A compatible code must keep the participant's keypad. The browser also
-enters words, mismatched lengths and digits absent from the chosen grid
-in a text field. Each block must present its own prompt, accept the
+A compatible code must keep the participant's keypad. Shorter release
+words use fewer slots. In IQB's review booklet TC-2c, the participant
+has a four-position symbol keypad and the block requires three symbols.
+The host test checks the slot count. The browser also uses five-position
+logins with three-position blocks, checks the intermediate selections
+and waits for the task after the third key. Letters, longer words and
+missing digits use a text field. Each block must present its own prompt, accept the
 specified word and open its unit. The one-character block word is valid
 under the booklet schema. The two-character minimum on the login form
 stays in place. This covers the conflict in IQB's ASPECT booklet1.xml,

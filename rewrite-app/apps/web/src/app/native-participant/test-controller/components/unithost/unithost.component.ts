@@ -69,13 +69,22 @@ export class UnithostComponent implements OnInit, OnDestroy {
   clearCode: string = '';
 
   private loginInputMode: CodeInputType = 'text-field';
-  codeInputLength: number | undefined; // only used for keypad input
+  private loginInputLength: number | undefined;
   codeInputErrorText: string = '';
 
+  private get releaseWord(): string | undefined {
+    return this.tcs.currentUnit?.parent.locked?.through.restrictions.codeToEnter?.code;
+  }
+
+  get codeInputLength(): number | undefined {
+    // The keypad submits on its last slot. IQB booklet TC-2c needs three
+    // symbols even though the login is configured for four.
+    return this.releaseWord?.length || this.loginInputLength;
+  }
+
   get codeInputMode(): CodeInputType {
-    const lock = this.tcs.currentUnit?.parent.locked;
-    const word = lock?.through.restrictions.codeToEnter?.code;
-    return word ? blockInputMode(this.loginInputMode, this.codeInputLength, word) : this.loginInputMode;
+    const word = this.releaseWord;
+    return word ? blockInputMode(this.loginInputMode, this.loginInputLength, word) : this.loginInputMode;
   }
 
   private readonly fileServerUrl=inject(NATIVE_FILE_SERVER_URL);
@@ -116,7 +125,7 @@ export class UnithostComponent implements OnInit, OnDestroy {
     });
     const authData = this.mds.getAuthData();
     this.loginInputMode = authData?.viewSettings.codeInput?.type || 'text-field';
-    this.codeInputLength = authData?.viewSettings.codeInput?.length;
+    this.loginInputLength = authData?.viewSettings.codeInput?.length;
   }
 
   holdPlayer():()=>void{return this.apiService.channel.hold();}

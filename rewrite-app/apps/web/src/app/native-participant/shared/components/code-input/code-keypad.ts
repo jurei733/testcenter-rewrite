@@ -26,8 +26,9 @@ export function keypadIcons(mode: CodeInputType) {
 }
 
 export function blockInputMode(mode: CodeInputType, length: number | undefined, word: string): CodeInputType {
-  // The keypad submits automatically at the login length. A booklet may require a different word.
-  if (mode === 'text-field' || word.length !== length) return 'text-field';
+  // A shorter booklet word can use the same keypad with fewer slots.
+  // Longer words and letters still need a field the user can finish.
+  if (mode === 'text-field' || !word || length === undefined || word.length > length) return 'text-field';
   const keys = keypadIcons(mode);
   return Array.from(word).every(character => Object.hasOwn(keys, character)) ? mode : 'text-field';
 }

@@ -1077,7 +1077,7 @@ test('block release words use the login keypad only when every position can be e
     ['keypad-symbols-alt', '654321']
   ]) {
     assert.equal(blockInputMode(mode, word.length, word), mode);
-    for (const length of [undefined, word.length - 1, word.length + 1]) {
+    for (const length of [undefined, word.length - 1]) {
       assert.equal(blockInputMode(mode, length, word), 'text-field');
     }
     for (const prompt of ['sample', 'Ö', '901', 'a123', '1 2', '1.2']) {
@@ -1087,6 +1087,26 @@ test('block release words use the login keypad only when every position can be e
   assert.equal(blockInputMode('text-field', 3, '123'), 'text-field');
   assert.equal(blockInputMode('keypad-symbols-alt', 3, '127'), 'text-field');
   assert.equal(blockInputMode('keypad-symbols', 3, '127'), 'keypad-symbols');
+});
+
+test('a shorter release word keeps the configured keys with exactly one slot per required symbol', () => {
+  const {blockInputMode} = load('shared/components/code-input/code-keypad.ts');
+  for (const mode of ['keypad-numbers', 'keypad-symbols', 'keypad-symbols-alt']) {
+    assert.equal(blockInputMode(mode, 4, '123'), mode);
+    assert.equal(blockInputMode(mode, 5, '2'), mode);
+    assert.equal(blockInputMode(mode, 4, '120'), 'text-field');
+    assert.equal(blockInputMode(mode, 4, ''), 'text-field');
+    const host = Object.create(UnithostComponent.prototype);
+    host.tcs = { currentUnit: { parent: { locked: { through: { restrictions: { codeToEnter: { code: '123' } } } } } } };
+    host.loginInputMode = mode;
+    host.loginInputLength = 4;
+    assert.equal(host.codeInputMode, mode);
+    assert.equal(host.codeInputLength, 3);
+    host.tcs.currentUnit.parent.locked.through.restrictions.codeToEnter.code = '1234';
+    assert.equal(host.codeInputLength, 4);
+    host.tcs.currentUnit.parent.locked.through.restrictions.codeToEnter.code = 'sample';
+    assert.equal(host.codeInputMode, 'text-field');
+  }
 });
 
 function unitHost(){

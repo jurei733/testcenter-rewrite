@@ -41,14 +41,13 @@ async function exerciseLocks(page, type, output) {
   const task = page.frameLocator('iframe.unitHost').getByText('Testaufgabe');
   const lock = page.locator('tc-code-input.unit-lock-code');
   const pictures = type === 'keypad-symbols-alt';
-  const keypadWord = pictures ? '123' : '12345';
   await setViewport(page, 1280, 800);
   await page.locator('[data-cy="booklet-ENTRY.LOCKS"] button').first().click();
   await task.waitFor();
   for (const [i, word] of blocks.entries()) {
     await page.locator('[data-cy="unit-navigation-forward"]').click();
     await lock.getByText('Bitte Karte ' + i + ' verwenden.', {exact: true}).waitFor();
-    const keypad = word === keypadWord;
+    const keypad = pictures ? word === '123' : ['12345', '123', '789'].includes(word);
     const field = lock.locator('input[data-cy="code-input"]');
     const keys = lock.locator('button[data-cy^="code-btn-"]');
     const evidence = type + ' block ' + i;
@@ -74,7 +73,13 @@ async function exerciseLocks(page, type, output) {
     assert.equal(await keys.count(), keypad ? (pictures ? 6 : 9) : 0, evidence + ' keys');
     if (keypad) {
       assert.equal(await lock.locator('fieldset button').count(), word.length);
-      for (const digit of word) await lock.locator('[data-cy="code-btn-' + digit + '"]').click();
+      for (const [position, digit] of Array.from(word).entries()) {
+        await lock.locator('[data-cy="code-btn-' + digit + '"]').click();
+        if (position + 1 < word.length) {
+          await lock.locator('fieldset .filled').nth(position).waitFor();
+          assert.equal(await lock.locator('fieldset .filled').count(), position + 1, evidence);
+        }
+      }
     } else {
       const next = lock.getByRole('button', {name:'Weiter', exact:true});
       assert.equal(await next.isDisabled(), true);
@@ -188,6 +193,7 @@ export async function exerciseKeypads({browser, base, password, output}, version
   assert.deepEqual(problems, []);
   console.log('starter_access=' + version + '-numeric-symbol-and-picture-keypads:passed');
   console.log('starter_access=' + version + '-booklet-words-with-login-keypads:passed');
+  console.log('starter_access=' + version + '-shorter-block-word-submits-on-its-final-key:passed');
 }
 
 // Render a controlled rejection for a valid fixture value. This part tests the
