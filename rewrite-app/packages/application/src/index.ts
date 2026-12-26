@@ -17563,8 +17563,13 @@ const collectLooseSourcePackageDependencyReferences = (
       else if (literalResourceNames && element.textContent) references.add(element.textContent);
       else addReference(xmlElementText(element));
     };
-    const metadata = xmlChildrenNamed(root, "Metadata")[0];
-    addReference(xmlElementText(xmlChildrenNamed(metadata, "Reference")[0]));
+    // IQB's native Unit relations do not include Metadata/Reference.
+    // Only the explicit source-package import assembles that companion
+    // document. Runtime dependencies below still apply to both paths.
+    if (!originalFileIds) {
+      const metadata = xmlChildrenNamed(root, "Metadata")[0];
+      addReference(xmlElementText(xmlChildrenNamed(metadata, "Reference")[0]));
+    }
     const definition =
       xmlChildrenNamed(root, "DefinitionRef")[0] ??
       xmlChildrenNamed(root, "Definition")[0];

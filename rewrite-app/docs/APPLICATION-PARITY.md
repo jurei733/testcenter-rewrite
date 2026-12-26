@@ -640,6 +640,18 @@ retains the pause. Confirming a permanent lock shows **Fertig**. The
 normal mode and uses the confirmation in silent mode. Every **Weiter**
 path must restore the pause.
 
+P056, P057, P060, P063 and P094 distinguish a Unit's optional
+`Metadata/Reference` from its playback dependencies. In IQB 19.0 and
+19.2, `XMLFileUnit::checkIfResourcesExist` checks the definition, coding
+scheme and player resources. A native upload with a valid Unit and
+Player can be used by a SysCheck and a Booklet even if the separate
+metadata document is absent. A missing definition still blocks the
+Unit, including a replacement and a definition whose name is also used
+for the metadata. The checks read the original player and definition
+again after the failed replacement. The separate API for assembling a
+release from loose sources continues to require the metadata document.
+It is covered by the SQLite integration test for the full ASPECT package.
+
 P089 checks the public directory and the chooser for an authenticated
 system check. The fixture uploads `syscheck.xml`, `syscheck-unit.xml` and
 `flow-check.xml` in the reverse of their directory order, alongside seven

@@ -422,6 +422,57 @@ for(const kind of kinds)for(const version of ['19.0','19.2'])test(kind+': native
     for(const [name,bytes] of expected)assert.deepEqual(await current(name),bytes);
   },version));
 
+for(const kind of kinds)test(kind+': native Unit metadata is optional for SysChecks and Booklets but the definition is required',async()=>
+  withCatalogServer(kind,'original-19',async({base,api,user,player,restart})=>{
+    const workspaceKey='external-unit-metadata';
+    const target='/api/v1/tenants/demo-tenant/workspaces/'+workspaceKey;
+    await api('/api/v1/tenants/demo-tenant/workspaces',{workspaceKey,displayName:'External metadata'},'POST',201);
+    const writer=await user('metadata-writer','workspace_admin','read_write',workspaceKey);
+    const admin=await fetch(base+target+'/original-administration',{headers:{AuthToken:writer}});
+    assert.equal(admin.status,200);
+    const {workspaceId}=await admin.json();
+    const path='/workspace/'+workspaceId;
+    const doc=(type,spec,id,body,reference='')=>'<'+type+' xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" '+
+      'xsi:noNamespaceSchemaLocation="https://w3id.org/iqb/spec/'+spec+'">'+
+      '<Metadata><Id>'+id+'</Id><Label>External metadata</Label>'+reference+'</Metadata>'+body+'</'+type+'>';
+    const unit=doc('Unit','unit-xml/17.6','META.UNIT',
+      '<DefinitionRef player="catalog-player@1.2.9">task.voud</DefinitionRef>', '<Reference>task.vomd</Reference>');
+    const check=doc('SysCheck','testcenter-syscheck-xml/18.0','META.CHECK','<Config unit="META.UNIT" skipnetwork="true"/>');
+    const booklet=doc('Booklet','testcenter-booklet-xml/18.0','META.BOOK','<Units><Unit id="META.UNIT" label="Task"/></Units>');
+    const send=async(rows,expected)=>{
+      const body=new FormData();
+      for(const [name,value]of rows)body.append('fileforvo[]',new Blob([value]),name);
+      const response=await fetch(base+path+'/file',{method:'POST',headers:{AuthToken:writer},body});
+      const text=await response.text();
+      assert.equal(response.status,expected,text);
+      return JSON.parse(text);
+    };
+    const definition='{"type":"probe"}';
+    await send([['catalog-player-1.2.9.html',player]],201);
+    await send([['unit.xml',unit]],207);
+    await send([['unit.xml',unit.replace('task.voud','task.vomd')]],207);
+    assert.equal((await api(target+'/files')).totalCount,1);
+    await send([['task.voud',definition],['unit.xml',unit],['check.xml',check],['booklet.xml',booklet]],201);
+    if(kind!=='memory')base=await restart();
+    const fetchUnit=async()=>{
+      const reply=await fetch(base+path+'/sys-check/META.CHECK/unit-and-player');
+      assert.equal(reply.status,200);
+      const result=await reply.json();
+      assert.equal(result.def,definition);
+      assert.equal(result.player,player);
+    };
+    await fetchUnit();
+    await send([['unit.xml',unit.replace('task.voud','missing.voud')]],207);
+    await fetchUnit();
+    const files=await api(target+'/files');
+    assert.equal(files.totalCount,5);
+    for(const name of ['Booklet/booklet.xml','SysCheck/check.xml']){
+      const file=files.items.find(row=>row.fileName===name);
+      assert.deepEqual(file.unresolvedReferences,[]);
+      assert.deepEqual(file.dependencies.map(d=>d.relationship).sort(),['containsUnit','isDefinedBy','usesPlayer']);
+    }
+  }));
+
 for(const kind of kinds)test(kind+': native SysCheck may arrive before its Unit without making missing content usable',async()=>
   withCatalogServer(kind,'original-19',async({base,api,user,player,restart})=>{
     const workspaceKey='pending-check';

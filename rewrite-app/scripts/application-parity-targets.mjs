@@ -4,6 +4,10 @@ const unit = name => ['ci:static', name];
 const compatibility = name => ['test:compatibility:built', name];
 const sqlite = name => ['test:integration:sqlite:built', name];
 const ui = (suite, marker) => ['smoke:ui:' + suite + ':built', marker];
+const nativeUnitMetadata = ['memory', 'file', 'sqlite'].map(store =>
+  unit(store + ': native Unit metadata is optional for SysChecks and Booklets but the definition is required'));
+const pendingSysCheckUnit = ['memory', 'file', 'sqlite'].map(store =>
+  unit(store + ': native SysCheck may arrive before its Unit without making missing content usable'));
 const selectedCheckReports = [
   unit("protected HTTP exports bind repeated Check selections across CSV, JSON, statistics and read-only scope"),
   unit("native Systemcheck report overview and exports use current workspace rights and hide the save key"),
@@ -551,11 +555,13 @@ export const applicationTargets = [
     sqlite("workspace files are classified by original Testcenter type"),
     unit("native file type preferences keep the full catalog, isolate accounts and discard hidden deletion selections")],
   ["P056", "Upload units",
+    ...nativeUnitMetadata,
     playerFiles,
     unit("native multipart uploads validate in dependency order and keep exact bytes"),
     unit("Unit, Player and free resource replacements use current exact bytes without publishing replacement test identities"),
     sqlite("source document import resolves ZIP Testcenter unit definitions")],
   ["P057", "Upload booklets",
+    ...nativeUnitMetadata,
     ...nextUpload,
     playerFiles,
     unit("a native dependency choice repairs its persisted Booklet and creates the first native release"),
@@ -577,6 +583,8 @@ export const applicationTargets = [
     unit("Unit, Player and free resource replacements use current exact bytes without publishing replacement test identities"),
     compatibility("original Testcenter compatibility corpus retains separately uploaded Verona resources in workspace dependency snapshots")],
   ["P060", "Upload system-check definitions",
+    ...nativeUnitMetadata,
+    ...pendingSysCheckUnit,
     studyFiles,
     unit("SysCheck prologs preserve catalog identity and uploaded bytes in loose files and ZIPs"),
     unit("a Syscheck resolves current definitions while its choices retain metadata only"),
@@ -608,6 +616,9 @@ export const applicationTargets = [
     sqlite("workspace dependency references block deleting a used loose source"),
     sqlite("source-package batch deletion resolves selected dependency graphs safely")],
   ["P063", "Dependency calculation between files",
+    ...nativeUnitMetadata,
+    ...pendingSysCheckUnit,
+    sqlite("original Testcenter compatibility corpus assembles complete loose Aspect metadata references"),
     ...fileUsage,
     unit('file deletion follows only the matching imports and still protects linked sessions and runs'),
     ...packageReads,
@@ -806,6 +817,8 @@ export const applicationTargets = [
     systemCheck("native-system-check-lists-only-unanswered-required-prompts-after-each-return"),
     systemCheck("native-system-check-questionnaire-report-native-put-persistence")],
   ["P094", "Embedded unit/player check",
+    ...nativeUnitMetadata,
+    ...pendingSysCheckUnit,
     systemCheck("native-system-check-opaque-player-handshake-response"),
     systemCheck("native-system-check-player-error-card-and-recovery"),
     systemCheck("native-anonymous-system-check-simple-605-last-edit-reaches-stored-report-with-immediate-next")],
