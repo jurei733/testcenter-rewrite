@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "typescript";
+import { Subject } from "rxjs";
 import { productionApiRoutes, resolveRoutePath } from "@testcenter-rewrite-app/contracts";
 
 // Execute the production entry method, not a copied decision algorithm.
@@ -23,7 +24,7 @@ const { outputText } = ts.transpileModule(`export const createEntryHost = (produ
 const { createEntryHost } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
 const EntryHost = createEntryHost(productionApiRoutes, resolveRoutePath, value => JSON.stringify(value));
 
-for (const outcome of ["active", "route retired", "access replaced"]) {
+for (const outcome of ["active", "same document", "route retired", "access replaced"]) {
   test(`native direct sign-in respects its route and session owner: ${outcome}`, async () => {
     const directLogin = nativeStarterMethod("native-participant-entry", "openDirectLogin")();
     const view = new AbortController();
@@ -33,6 +34,7 @@ for (const outcome of ["active", "route retired", "access replaced"]) {
     const calls = [];
     const host = {
       view,
+      initialNavigation: outcome !== "same document",
       session: {
         loginParticipant(name, password, signal) {
           calls.push(["login", name, password, signal]);
@@ -50,9 +52,10 @@ for (const outcome of ["active", "route retired", "access replaced"]) {
     if (outcome === "access replaced") current = Object.freeze({});
     pending.resolve(access);
     await completing;
+    const starter = ["starter", ["/native-start"], { replaceUrl: true }];
     assert.deepEqual(calls.slice(1), outcome === "active" ? [
-      ["test", access, true], ["check", access, true], ["starter", ["/native-start"], { replaceUrl: true }]
-    ] : []);
+      ["test", access, true], ["check", access, true], starter
+    ] : outcome === "same document" ? [starter] : []);
   });
 }
 
@@ -569,11 +572,13 @@ test('native confirmed leave preserves keyboard intent through the replacement S
   const {outputText} = ts.transpileModule(`class Host { ${methods.join('\n')} }; return Host;`, {
     compilerOptions: {target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.None}
   });
-  const Host = new Function('lastValueFrom','UnitNavigationTarget',outputText)(async value=>value,{PAUSE:'PAUSE'});
-  const fixture = info => {
+  const createHost = new Function('lastValueFrom','UnitNavigationTarget','originalUiVersion','Subject',outputText);
+  const fixture = (info, version = '19.2') => {
+    const Host = createHost(async value=>value,{PAUSE:'PAUSE'},()=>version,Subject);
     const host = new Host();
     const navigations = [];
     const firstDrain = Promise.withResolvers();
+    const draining = Promise.withResolvers();
     let state = 'RUNNING';
     let drains = 0;
     let currentInfo = info;
@@ -583,30 +588,54 @@ test('native confirmed leave preserves keyboard intent through the replacement S
         navigate:(...args)=>{navigations.push(args);return Promise.resolve(true);}
       },
       state$:{getValue:()=>state,next:value=>{state=value;}},
+      testMode:{saveResponses:true},
       canDeactivateUnit:()=>true,
-      closeAllBuffers:()=>drains++===0?firstDrain.promise:Promise.resolve(),
+      closeAllBuffers:()=>{
+        if (drains++ !== 0) return Promise.resolve();
+        draining.resolve();
+        return firstDrain.promise;
+      },
       booklet:{config:{lock_test_on_termination:'OFF'}},
       cts:{restoreDefault(){}}
     });
-    return {host,navigations,replaceInfo:value=>{currentInfo=value;},release:firstDrain.resolve};
+    return {host,navigations,replaceInfo:value=>{currentInfo=value;},draining:draining.promise,release:firstDrain.resolve};
   };
   const info = {starterHomeFocusOwner:new AbortController().signal};
   const keyboard = fixture(info);
   const leaving = keyboard.host.terminateConfirmedLeave();
   keyboard.replaceInfo(undefined);
+  await keyboard.draining;
+  assert.equal(keyboard.host.terminalSave, undefined);
   keyboard.release();
   await leaving;
+  assert.equal(keyboard.host.terminalSave, undefined);
   assert.deepEqual(keyboard.navigations,[[['/r/starter'],{state:{force:true},info}]]);
 
-  const other = fixture({unrelated:'different navigation intent'});
+  const other = fixture({unrelated:'different navigation intent'}, '19.0');
   const pointerLeave = other.host.terminateConfirmedLeave();
+  await other.draining;
+  assert.equal(other.host.terminalSave, undefined);
   other.release();
   await pointerLeave;
   assert.deepEqual(other.navigations,[[['/r/starter'],{state:{force:true}}]]);
 
   const remote = fixture(info);
   const terminating = remote.host.terminateTest('remote',true);
+  await remote.draining;
+  const saving = remote.host.terminalSave;
+  assert.ok(saving instanceof Subject);
+  assert.equal(saving.isStopped, false);
   remote.release();
   await terminating;
+  assert.equal(saving.isStopped, true);
+  assert.equal(remote.host.terminalSave, undefined);
   assert.deepEqual(remote.navigations,[[['/r/starter'],{state:{force:true}}]]);
+
+  const legacy = fixture(info, '19.0');
+  const legacyTermination = legacy.host.terminateTest('remote',true);
+  await legacy.draining;
+  assert.equal(legacy.host.terminalSave, undefined);
+  legacy.release();
+  await legacyTermination;
+  assert.deepEqual(legacy.navigations,remote.navigations);
 });
