@@ -1,5 +1,6 @@
 import {waitForFiniteDocumentAnimations} from './finite-animation-ready.mjs';
 import {waitForMaterialTabs} from './material-tab-ready.mjs';
+import {checkTabRotation} from './original-administration-tab-visibility.mjs';
 import assert from 'node:assert/strict';
 import {readFile,writeFile} from 'node:fs/promises';
 import {resolve,join} from 'node:path';
@@ -56,6 +57,24 @@ export async function runOriginalApplicationSettingsSmoke(page,api,{artifacts}){
  const before=(await api('/api/v1/system/application-settings')).applicationSettings;
  await page.locator('[data-cy="superadmin-tabs:settings"]').click();
  const root=page.locator('#originalApplicationSettings[aria-busy="false"]');await root.waitFor();
+ await checkTabRotation(page,'Einstellungen','Arbeitsbereiche');
+ console.log('original_settings=active-and-focused-administration-labels-survive-resize:passed');
+ const initialSize=page.viewportSize();
+ try {
+  await page.setViewportSize({width:320,height:568});
+  await waitForMaterialTabs(page);
+  await waitForFiniteDocumentAnimations(page);
+  for(const name of ['Allgemein','Bildersetzungen']){
+   const tab=root.getByRole('tab',{name,exact:true});
+   const complete=await tab.evaluate(el=>{
+    const clip=el.closest('.mat-mdc-tab-label-container').getBoundingClientRect();
+    const label=el.querySelector('h3').getBoundingClientRect();
+    return label.left>=clip.left-1 && label.right<=clip.right+1 && label.width>0;
+   });
+   assert.ok(complete,'Both settings tabs need to be readable at width 320: '+name);
+  }
+ } finally {await page.setViewportSize(initialSize);}
+ console.log('original_settings=both-settings-labels-fit-at-320:passed');
  const saveSettings=async (button,key)=>{
   await page.bringToFront();await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
   const response=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/v1/admin/original-interface/application-settings'&&response.request().method()==='PATCH');

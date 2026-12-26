@@ -546,6 +546,17 @@ refreshed session must return matching `access.sysCheck` and
 direct path. Run `npm run smoke:ui:native-system-check:built` to repeat
 the comparison on a built checkout.
 
+### Tab labels after resizing
+
+For P055, P099 and P104, open the workspace Tests tab or system Settings
+at desktop width and resize through 320, 390, 568 and 768 pixels. The
+selected label must remain readable between the pagination buttons.
+Move focus one tab to the left without activating it and repeat the
+resize. The focused label must stay visible while the selected route
+stays unchanged. On the settings page both “Allgemein” and
+“Bildersetzungen” must fit at 320 pixels. The original workspace
+comparison still checks the separate desktop and mobile paint criteria.
+
 ## Mapping the original Cypress scenarios
 
 Use unmodified source directories for the IQB tags, including

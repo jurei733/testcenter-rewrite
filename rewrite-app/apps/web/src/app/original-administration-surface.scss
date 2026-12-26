@@ -23,4 +23,12 @@
   .mdc-tab__text-label, .mdc-tab__content {
     box-sizing:content-box;
   }
+
+  // Both settings labels fit without pagination when their horizontal
+  // padding yields to the text on small screens.
+  @media (max-width: 374px) {
+    #originalApplicationSettings .mat-mdc-tab {
+      padding-inline: 8px;
+    }
+  }
 }

@@ -8,6 +8,7 @@ import {chromium} from 'playwright';
 import {raceWithSmokeDeadline} from './smoke-deadline.mjs';
 import {waitForMaterialDialog} from './material-dialog-ready.mjs';
 import {checkOriginalAccountKeyboardFocus} from './original-account-keyboard-focus.mjs';
+import {checkTabRotation} from './original-administration-tab-visibility.mjs';
 import {stopNativeSmokeServer} from './native-monitor-smoke-io.mjs';
 import {createSmokeRouteFailureGate} from './smoke-route-failure-gate.mjs';
 
@@ -457,6 +458,8 @@ async function checkNativeWorkspaceFiles(server, artifacts) {
       await readPage.waitForURL(url=>url.pathname==='/app/admin/'+readable.number+'/tests');
       await selectedTab('Tests löschen').waitFor();
       await readPage.locator('#originalWorkspaceTests[aria-busy="false"]').waitFor();
+      await checkTabRotation(readPage,'Tests löschen','Ergebnisse/Antworten');
+      console.log('native_workspace_files=active-and-focused-workspace-labels-survive-resize:passed');
       await readPage.goBack();
       await selectedTab('Ergebnisse/Antworten').waitFor();
       await readPage.locator('#originalWorkspaceResults[aria-busy="false"]').waitFor();

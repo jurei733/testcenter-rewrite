@@ -462,6 +462,7 @@ export const applicationTargets = [
 
   // 6. Workspace Content Administration
   ["P055", "Workspace file browser by type",
+    ui('original-workspace-files','native_workspace_files=active-and-focused-workspace-labels-survive-resize:passed'),
     ui("original-workspace-files", "native_workspace_files=Primar-1280:passed"),
     ui("original-workspace-files", "native_workspace_files=Primar-390:passed"),
     sqlite("workspace files are classified by original Testcenter type"),
@@ -710,6 +711,7 @@ export const applicationTargets = [
     ui("original-administration", "original_administration=mixed-case-account-sign-in-and-required-change-cancellation:passed"),
     ui("original-administration", "original_administration=real-user-create-step-up-promotion-and-delete:passed")],
   ["P099", "Workspace management",
+    ui('original-administration','original_settings=active-and-focused-administration-labels-survive-resize:passed'),
     ui("original-administration", "original_administration=rename-workspace-native-unicode-name-boundary-no-rejected-write:passed"),
     ui("original-administration", "original_administration=confirmed-workspace-delete-cascades-membership:passed"),
     ui("original-administration", "original_administration=workspace-name-only-create-in-owned-container:passed")],
@@ -738,6 +740,7 @@ export const applicationTargets = [
     ui("original-administration", "original_administration=missing-password-renderer-keeps-server-gate-and-safe-signout:passed"),
     unit("retiring the native forced password dialog clears the old form before closing and revokes only its own renewal")],
   ["P104", "Live custom text editing",
+    ui('original-administration','original_settings=both-settings-labels-fit-at-320:passed'),
     publicSettings,
     unit('the 19.0 settings editor retains all 102 labels, defaults and the unlock warning in source order'),
     unit('the 19.2 settings editor retains all 127 upstream labels, defaults and their order'),
