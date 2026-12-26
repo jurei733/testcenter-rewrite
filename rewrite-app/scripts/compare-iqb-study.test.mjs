@@ -5,6 +5,38 @@ import {compareBrowserStudies, studyBrowser, studyCsv, verifyDownload} from './c
 import {compareProfileObservations} from './compare-iqb-browser-profiles.mjs';
 import {verifyCommandDownload} from './compare-iqb-browser-reports.mjs';
 import {compareMonitorCommands} from './compare-iqb-browser-commands.mjs';
+import {reusePrimaryGroup, verifyGroupDetails} from './compare-iqb-group-reuse.mjs';
+
+test('only the successor primary group receives the retired ID and new label', () => {
+  const primary = '<Group id="next-sample_group" label="Primary Sample Group">';
+  const rest = '<Login name="next-test"/></Group><Group id="next-review_group"/>';
+  assert.equal(reusePrimaryGroup(primary + rest, 'next', 'retired'),
+    '<Group id="retired-sample_group" label="Second Sample Group">' + rest);
+  for (const xml of [rest, primary + primary, primary.replace('Primary', 'New'), primary.replace('next', 'other')]) {
+    assert.throws(() => reusePrimaryGroup(xml, 'next', 'retired'));
+  }
+});
+
+test('a reused group ID cannot multiply details or change their ownership in either Rewrite workspace', () => {
+  const rows = ['first', 'third', 'second'].map(bookletName => ({
+    loginName: 'alpha', groupName: 'group', groupLabel: 'A', bookletName
+  }));
+  const paired = rows.flatMap(row => [{...row, groupLabel: 'B'}, {...row}]);
+  const inspect = (actual, iqb) => verifyGroupDetails(actual, rows, 'B', iqb);
+  assert.deepEqual(inspect(rows, false), {observed: 3, own: 3});
+  assert.deepEqual(inspect(paired, true), {observed: 6, own: 3});
+  assert.deepEqual(inspect([paired[1], paired[0], ...paired.slice(2)], true), {observed: 6, own: 3});
+  assert.throws(() => inspect(paired, false));
+  assert.throws(() => inspect(rows, true));
+  for (const [cases, iqb] of [[rows, false], [paired, true]]) {
+    for (const field of Object.keys(rows[0])) {
+      assert.throws(() => inspect(cases.with(0, {...cases[0], [field]: 'wrong'}), iqb));
+    }
+    assert.throws(() => inspect(cases.slice(1), iqb));
+    assert.throws(() => inspect(cases.toReversed(), iqb));
+    assert.throws(() => inspect(cases.with(1, cases[0]), iqb));
+  }
+});
 
 test('paired profile study requires both generations and both reloads with the same filters and controls', () => {
   const complete = {

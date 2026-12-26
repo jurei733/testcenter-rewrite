@@ -38,6 +38,31 @@ The comparison checks the upload report and catalogue, two-stage sign-in, bookle
 
 This is an HTTP integration check. Player interaction, layout, background recovery, browser WebSocket delivery, physical devices, production rollout and domain acceptance require separate evidence.
 
+## Reuse a group name after retiring a roster
+
+Use the same two dedicated installations and arguments with
+`npm run --silent compare:iqb-group-reuse -- --disposable …`.
+This extends the HTTP study. Before removing its results, the administrator
+removes the first workspace's sample Testtakers file. A second workspace
+receives a new sample archive with unique logins. Its primary group reuses
+the first group's ID with a different label. The first participant has
+three started booklets and the second has one. Their answers, content
+types, timestamps and login names are distinct.
+
+The original `AdminDAO::getTestSessionsWithState` matches group names
+without the workspace ID. While both result sets exist, the tagged
+references return six and two detail rows, one per booklet and label.
+Rewrite must return exactly three and one with their respective labels.
+The comparison verifies every field and the booklet order before reporting
+the observed row counts separately. It checks the complete totals and
+answer exports from both workspaces.
+
+The final deletion is restricted to the first workspace and this generated
+group. The test checks the remaining details, then rereads the second
+workspace. The one expected row, totals, last modification time and answer
+must remain intact. The second workspace and its test remain available
+for inspection.
+
 ## Browser study
 
 Use the same prerequisites and environment variables as for the HTTP

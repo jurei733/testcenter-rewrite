@@ -133,6 +133,13 @@ test submits two writes from the same snapshot and checks that exactly one
 succeeds on each store. Changes to the same general setting still follow
 the order in which the server applies the edits.
 
+For P054, P067, P071 and P072, use the additional
+[group reuse comparison](IQB-STUDY-COMPARISON.md#reuse-a-group-name-after-retiring-a-roster)
+against each IQB release. This is separate from the local regression
+checks. The test removes the first roster, reuses its group ID under
+a different label and checks both workspaces before and after the
+first result set is deleted.
+
 ## Mapping the original Cypress scenarios
 
 Use unmodified source directories for the IQB tags, including

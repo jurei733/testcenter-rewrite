@@ -8,6 +8,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {isDeepStrictEqual, parseArgs} from 'node:util';
 import {DOMParser} from '@xmldom/xmldom';
 import {workspaceZip} from './workspace-zip-fixture.mjs';
+import {reusePrimaryGroup, stageGroupReuse} from './compare-iqb-group-reuse.mjs';
 
 const samples = {
   '19.0.0': '36c12720ed5c8ce5b01c04e9d05f979fa6b170c18880260a2ef254ea28c7cd22',
@@ -22,7 +23,7 @@ export function localApi(address) {
   return url.href.replace(/\/$/, '');
 }
 
-async function sampleArchive(source, version, prefix, restart) {
+async function sampleArchive(source, version, prefix, restart, previous) {
   const directory = join(source, 'sampledata');
   const hash = createHash('sha256');
   const entries = [];
@@ -48,7 +49,8 @@ async function sampleArchive(source, version, prefix, restart) {
         xml = xml.replace(member, '<Login mode="run-hot-restart" name="test"');
       }
       members = Array.from(new DOMParser().parseFromString(xml, 'application/xml').getElementsByTagName('Login'));
-      bytes = Buffer.from(xml.replace(/(<Login\b[^>]* name="|<Group\b[^>]* id=")/g, '$1' + prefix + '-'));
+      const renamed = xml.replace(/(<Login\b[^>]* name="|<Group\b[^>]* id=")/g, '$1' + prefix + '-');
+      bytes = Buffer.from(previous ? reusePrimaryGroup(renamed, prefix, previous) : renamed);
     }
     entries.push([name.endsWith('.xml') ? 'SAMPLE_' + name.toUpperCase() : name, bytes, {dosDate, dosTime}]);
   }
@@ -161,7 +163,7 @@ export function validateStudyProgress(prefix, {opened, saved, units}, totals, st
   assert.deepEqual(details, saved ? {[groupName]: rows} : [], 'Incorrect sample detail rows or order');
 }
 
-async function runStudy(base, password, version, prefix, fixture, reference) {
+async function runStudy(base, password, version, prefix, fixture, reference, next) {
   const steps = Object.create(null);
   const started = Date.now();
   const request = async (label, path, method, status, token, body, accept) => {
@@ -184,9 +186,9 @@ async function runStudy(base, password, version, prefix, fixture, reference) {
     steps[label].value = '<generated>';
     return value;
   };
-  const login = async name => {
-    const label = 'auth-' + name;
-    let access = await request(label, '/session/login', 'PUT', 200, null, fixture.login(name));
+  const login = async (name, sample = fixture, phase = '') => {
+    const label = phase + 'auth-' + name;
+    let access = await request(label, '/session/login', 'PUT', 200, null, sample.login(name));
     const normalize = value => {
       assert.ok(value.token && value.groupToken);
       const token = value.token;
@@ -210,19 +212,23 @@ async function runStudy(base, password, version, prefix, fixture, reference) {
   const admin = auth.token;
   // Installations have different existing workspaces. Do not retain operator data.
   delete steps.admin;
-  const wsId = await id('workspace', '/workspace', admin, {name: prefix});
-  const ws = '/workspace/' + wsId;
   const users = await request('directory', '/users', 'GET', 200, admin);
   const user = positive(Number(users.find(row => row.name === 'super').id));
   delete steps.directory;
-  await request('grant', ws + '/users', 'PATCH', 200, admin, {u: [{id: user, role: 'RW'}]});
-  const payload = new FormData();
-  payload.set('fileforvo', fixture.archive, 'SAMPLE.zip');
-  await request('upload', ws + '/file', 'POST', 201, admin, payload);
-  const catalog = await request('files', ws + '/files', 'GET', 200, admin);
-  const entries = Object.values(catalog).flat();
-  assert.equal(entries.length, 11);
-  for (const entry of entries) entry.modificationTime = observedTime(entry.modificationTime);
+  const openWorkspace = async (name, sample, phase = '') => {
+    const path = '/workspace/' + await id(phase + 'workspace', '/workspace', admin, {name});
+    await request(phase + 'grant', path + '/users', 'PATCH', 200, admin, {u: [{id: user, role: 'RW'}]});
+    const payload = new FormData();
+    payload.set('fileforvo', sample.archive, 'SAMPLE.zip');
+    await request(phase + 'upload', path + '/file', 'POST', 201, admin, payload);
+    const catalog = await request(phase + 'files', path + '/files', 'GET', 200, admin);
+    const entries = Object.values(catalog).flat();
+    assert.equal(entries.length, 11);
+    for (const entry of entries) entry.modificationTime = observedTime(entry.modificationTime);
+    return path;
+  };
+  const ws = await openWorkspace(prefix, fixture);
+  const wsId = Number(ws.slice('/workspace/'.length));
   const person = await login('test');
   const studyToken = await login('test-study-monitor');
   const group = prefix + '-sample_group';
@@ -459,6 +465,8 @@ async function runStudy(base, password, version, prefix, fixture, reference) {
     field.value = '<' + field.id + '>';
     steps['sys-csv'].value = steps['sys-csv'].value.replace(quoted, '"' + field.value + '"');
   }
+  const retained = next && await stageGroupReuse({request, id, login, logout, openWorkspace,
+    admin, ws, group, next, reference, observedTime, opened, steps});
   await request('delete-group', ws + '/responses', 'DELETE', 200, admin, {groups: [group]});
   const remaining = await request('retained-groups', ws + '/results', 'GET', 200, admin);
   assert.ok(!remaining.some(row => row.groupName === group));
@@ -468,8 +476,9 @@ async function runStudy(base, password, version, prefix, fixture, reference) {
       'GET', 200, admin, undefined, 'application/json');
     assert.equal(empty, '');
   }
+  const detailCounts = retained && await retained();
   await logout('admin', admin);
-  return {steps, mixedType, reopenedType, durationMs: Date.now() - started};
+  return {steps, mixedType, reopenedType, detailCounts, durationMs: Date.now() - started};
 }
 
 export function sortedLogCsv(csv, count) {
@@ -480,7 +489,7 @@ export function sortedLogCsv(csv, count) {
   return {header, ending, records: records.sort()};
 }
 
-export async function prepareStudy(args = process.argv.slice(2), environment = process.env, restart = false) {
+export async function prepareStudy(args = process.argv.slice(2), environment = process.env, restart = false, reuse = false) {
   const {values} = parseArgs({args, options: {
     disposable: {type: 'boolean'}, source: {type: 'string'}, version: {type: 'string'},
     reference: {type: 'string'}, rewrite: {type: 'string'}
@@ -494,8 +503,10 @@ export async function prepareStudy(args = process.argv.slice(2), environment = p
   assert.ok(IQB_STUDY_PASSWORD && REWRITE_STUDY_PASSWORD, 'Both disposable super administrator passwords are required');
   const prefix = 'study' + randomBytes(5).toString('hex');
   const fixture = await sampleArchive(source, version, prefix, restart);
+  const next = reuse ? {prefix: prefix + 'b',
+    fixture: await sampleArchive(source, version, prefix + 'b', false, prefix)} : undefined;
   return {
-    version, prefix, fixture, sampleSha256: samples[version],
+    version, prefix, fixture, next, sampleSha256: samples[version],
     sides: [
       {name: 'iqb', base: reference, password: IQB_STUDY_PASSWORD},
       {name: 'rewrite', base: rewrite, password: REWRITE_STUDY_PASSWORD}
@@ -504,14 +515,18 @@ export async function prepareStudy(args = process.argv.slice(2), environment = p
 }
 
 async function main() {
-  const {version, prefix, fixture, sides: [original, candidate]} = await prepareStudy();
-  const iqb = await runStudy(original.base, original.password, version, prefix, fixture, true);
-  const local = await runStudy(candidate.base, candidate.password, version, prefix, fixture, false);
+  const reuse = process.argv[2] === '--reuse-group';
+  const {version, prefix, fixture, next, sides: [original, candidate]} =
+    await prepareStudy(process.argv.slice(reuse ? 3 : 2), process.env, false, reuse);
+  const iqb = await runStudy(original.base, original.password, version, prefix, fixture, true, next);
+  const local = await runStudy(candidate.base, candidate.password, version, prefix, fixture, false, next);
   const passed = compareStudies(iqb.steps, local.steps);
   const differences = ['Anonymous system check save key is redacted by Rewrite'];
+  if (reuse) differences.push('Only the IQB reference lists each saved booklet under both group labels before deletion');
   if (iqb.mixedType !== local.mixedType) differences.push('Mixed unitResponseType differs on read');
   if (iqb.reopenedType !== local.reopenedType) differences.push('Mixed unitResponseType differs after reopening');
   console.log(JSON.stringify({version, sampleSha256: samples[version], workspace: prefix, checks: passed.length, passed,
+    ...(reuse ? {secondWorkspace: next.prefix, detailCounts: {iqb: iqb.detailCounts, rewrite: local.detailCounts}} : {}),
     mixedUnitResponseType: {iqb: iqb.mixedType, rewrite: local.mixedType},
     reopenedUnitResponseType: {iqb: iqb.reopenedType, rewrite: local.reopenedType}, differences,
     durationsMs: {iqb: iqb.durationMs, rewrite: local.durationMs}}, null, 2));
@@ -522,7 +537,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     // Don't render a failed response, token or account in a retained log.
     console.error(error instanceof assert.AssertionError && !error.generatedMessage
       ? error.message.slice(0, 170) : 'Unexpected response, identity or comparison input');
-    console.error(error.stack?.split('\n').filter(line => line.includes('compare-iqb-study.mjs:')).join('\n'));
+    console.error(error.stack?.split('\n').filter(line =>
+      /^\s+at /.test(line) && /compare-iqb-(study|group-reuse)\.mjs:/.test(line)).join('\n'));
     process.exitCode = 1;
   });
 }

@@ -20,6 +20,7 @@
     "build:core": "tsc -b packages/domain packages/contracts packages/application packages/memory-store packages/file-store packages/sqlite-store packages/postgres-store apps/api",
     "build:web": "architect rewrite-app-web:build",
     "compare:iqb-study": "node ./scripts/compare-iqb-study.mjs",
+    "compare:iqb-group-reuse": "node ./scripts/compare-iqb-study.mjs --reuse-group",
     "compare:iqb-browser-study": "node ./scripts/compare-iqb-browser-study.mjs",
     "compare:iqb-browser-profiles": "node ./scripts/compare-iqb-browser-study.mjs --profiles",
     "compare:iqb-browser-commands": "node ./scripts/compare-iqb-browser-study.mjs --commands",
