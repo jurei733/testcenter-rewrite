@@ -161,6 +161,7 @@ parent.postMessage({type:'vopReadyNotification', metadata:{specVersion:'6.0'}}, 
   const returnPage = await newPage('hot-return');
   const retained = await checkPlayerLoading(returnPage, () => start(returnPage, 'owned-return', returnBooklet));
   mark('held-player-visible-loading-progress-portrait-landscape-and-desktop');
+  assert.equal(await returnPage.title(), 'IQB-Testcenter | Owned unit');
   const draft = 'Owned autosaved draft Ω  ';
   await answer(returnPage).fill(draft);
   assert.equal((await data(retained.id, retained.actor)).dataParts?.owned, undefined);
@@ -174,6 +175,8 @@ parent.postMessage({type:'vopReadyNotification', metadata:{specVersion:'6.0'}}, 
   await leaveDialog(returnPage).getByRole('button', {name: 'Bestätigen', exact: true}).click();
   assert.equal((await saved).status(), 201);
   await cardLabel(returnPage, returnBooklet, 'Weiter');
+  assert.equal(await returnPage.title(), 'IQB-Testcenter | Testauswahl');
+  mark('login-opening-unit-and-return-to-starter-update-the-tab-title');
   assert.equal((await data(retained.id, retained.actor)).dataParts.owned, draft);
   assert.equal(await returnPage.locator('iframe.unitHost').count(), 0);
   await returnPage.reload();

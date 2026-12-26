@@ -30,6 +30,16 @@ The `verona-loading` and `participant-auto-start` commands run this full
 native entry sequence. The `participant-confirmation` command also checks
 authored exit and logout text through the starter-access scenarios.
 
+The loading caption depends on how the participant arrived. A first
+navigation through a short link has no preceding sign-in heading. An
+automatic start from the sign-in form retains “Anmelden” until the Unit
+opens. After a selection the Starter clears its header, while the
+browser tab retains the chooser's subtitle during loading. The transient
+information belongs to one Test and one current access scope. It is
+absent on reload. Once the Unit host publishes its label, the tab uses
+that label even if the visible toolbar uses the Booklet label. Leaving
+the Test releases the Unit subtitle.
+
 The starter-access browser suite also checks the IQB 19.2 error dialog
 when loading a Test. The login and Test creation are real. The browser
 supplies one controlled failure for the Test read, including the normal

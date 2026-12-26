@@ -183,6 +183,7 @@ export const applicationTargets = [
     unit("the native Unit host validates Verona major versions and build metadata from its own frame"),
     ui("original-player-version-error", "original_player_version_error=missing-run-hot-return-Primar-desktop-forbidden-false:passed")],
   ["P022", "Booklet loading and unit navigation",
+    entry('login-opening-unit-and-return-to-starter-update-the-tab-title'),
     entry('held-player-visible-loading-progress-portrait-landscape-and-desktop'),
     unit('native unit deactivation without a mounted outlet still performs the leave check'),
     unit('actual native leave guard retains the frame inert through saving and restores it unchanged on Stay'),

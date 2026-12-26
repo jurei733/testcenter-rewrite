@@ -1,6 +1,17 @@
 import {Injectable,inject,signal} from '@angular/core';
 import {NativeMonitorSessionService} from '../native-monitor/native-session.service';
 
+/** Only this in-document navigation may carry the previous view's caption.
+ * Angular's transient navigation info stays out of bookmarks and history. */
+export class NativeTestOpening {
+ constructor(
+  readonly testId: string,
+  readonly scope: AbortSignal,
+  readonly header: 'Anmelden' | '',
+  readonly subtitle: string
+ ) {}
+}
+
 /** A card names a Booklet. Only the native server creates/resumes its Test ID. */
 @Injectable()
 export class NativeTestStarterService {

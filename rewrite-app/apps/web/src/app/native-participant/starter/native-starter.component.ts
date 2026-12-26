@@ -5,7 +5,7 @@ import {Router} from '@angular/router';
 import {MatAccordion,MatExpansionPanel,MatExpansionPanelHeader,MatExpansionPanelTitle} from '@angular/material/expansion';
 import {NativeMonitorSessionService} from '../../native-monitor/native-session.service';
 import type {OriginalTestGroupMonitorAccess} from '@testcenter-rewrite-app/contracts/original-session';
-import {NativeTestStarterService} from '../native-test-starter.service';
+import {NativeTestOpening,NativeTestStarterService} from '../native-test-starter.service';
 import {TestCardComponent} from './test-card.component';
 import {MatButton} from '@angular/material/button';
 import {OriginalToastService} from '../../original-toast.service';
@@ -57,6 +57,7 @@ export class NativeStarterComponent implements AfterViewInit {
  readonly problem=signal('');readonly showScrollButton=signal(false);
  private verifyTimer:ReturnType<typeof setTimeout>|undefined;
  private releaseTab:(()=>void)|undefined;
+ private starterSubtitle='';
  private readonly retire=()=>{if(this.verifyTimer!==undefined)clearTimeout(this.verifyTimer);this.verifyTimer=undefined;this.releaseTab?.();this.releaseTab=undefined;this.owner.abort();this.starter.ngOnDestroy();this.toast.ngOnDestroy();this.element.nativeElement.replaceChildren();};
  constructor(){
   this.scope.addEventListener('abort',this.retire,{once:true});
@@ -71,7 +72,8 @@ export class NativeStarterComponent implements AfterViewInit {
   if(key){
    // Source takes the chooser subtitle once the verified access arrives.
    const configured=this.settings.loaded()?(this.settings.settings().customTexts[key]??customTextDefaults[key].defaultvalue):'';
-   this.releaseTab=this.settings.claimTabSubtitle(access?.customTexts[key]??configured);
+   this.starterSubtitle=access?.customTexts[key]??configured;
+   this.releaseTab=this.settings.claimTabSubtitle(this.starterSubtitle);
   }
   this.scheduleAccessCheck();
  }
@@ -108,7 +110,16 @@ export class NativeStarterComponent implements AfterViewInit {
  get visibility(){const settings=this.session.access()?.viewSettings;if(settings&&!Array.isArray(settings)&&'monitorBookletVisibility'in settings){const v=settings.monitorBookletVisibility;if(v==='collapsed'||v==='hidden')return v;}return 'visible';}
  groupLabel(group:OriginalTestGroupMonitorAccess){return Array.isArray(group.flags)?'':group.flags.subLabel;}
  groupDisabled(group:OriginalTestGroupMonitorAccess){return !Array.isArray(group.flags)&&!!(group.flags.scheduled||group.flags.expired);}
- async start(bookletName:string){if(!this.current)return;this.problem.set('');try{const id=await this.starter.start(bookletName,this.owner.signal);if(this.current)await this.router.navigate(['/native-test',id]);}catch(error){if(this.current)this.problem.set(error instanceof Error?error.message:'Problem beim Start.');}}
+ async start(bookletName:string){
+  if(!this.current)return;
+  this.problem.set('');
+  try{
+   const id=await this.starter.start(bookletName,this.owner.signal);
+   if(this.current)await this.router.navigate(['/native-test',id],{
+    info:new NativeTestOpening(id,this.scope,'',this.starterSubtitle)
+   });
+  }catch(error){if(this.current)this.problem.set(error instanceof Error?error.message:'Problem beim Start.');}
+ }
  async downloadReview(){
   if(!this.current)return;
   try{

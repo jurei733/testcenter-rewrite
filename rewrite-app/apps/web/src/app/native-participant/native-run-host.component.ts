@@ -43,6 +43,7 @@ export class NativeRunHostComponent implements AfterViewInit {
  private readonly failures = inject(NativeLoginFailureService);
  private rejection?: {testId: string; status: number; message: string};
  private readonly route=inject(ActivatedRoute);private readonly children=inject(ChildrenOutletContexts);private readonly router=inject(Router);
+ private opening=this.router.getCurrentNavigation()?.extras.info;
  constructor(){
   this.assets.activate(this.view.signal);inject(NativeThemeContext).activate(this.view.signal);inject(NativeBackgroundService);
   inject(InterfaceModeService).select('original');this.route.paramMap.pipe(takeUntilDestroyed()).subscribe(p=>this.testId.set(p.get('t')??''));
@@ -75,7 +76,9 @@ export class NativeRunHostComponent implements AfterViewInit {
    const ctx=this.ownedContext;if(ctx?.current&&ctx.testId===id)return;
    this.problem.set('');
    try {
-    const run = this.runtime.mount(id, this.slot, this.route, this.children);
+    const opening = this.opening;
+    this.opening = undefined;
+    const run = this.runtime.mount(id, this.slot, this.route, this.children, opening);
     this.ownedContext = run;
     if (this.session.uiVersion === '19.2') {
      run.injector.get(NativeHttpClient).sessionRejected$.subscribe(status => {

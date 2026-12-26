@@ -13,6 +13,8 @@ export async function checkPlayerLoading(page, start) {
     try {
       await page.waitForRequest(request => player(new URL(request.url())));
       await progress.getByRole('heading', {name: heading, exact: true}).waitFor();
+      assert.equal(await page.title(), 'IQB-Testcenter | Anmelden');
+      assert.equal((await page.locator('[data-cy="header"] h1').innerText()).trim(), 'Anmelden');
       await progress.locator('img').evaluate(image => image.decode());
       await page.evaluate(() => document.fonts.ready.then(() => undefined));
       for (const [width, height] of [[1280, 800], [390, 844], [320, 568], [640, 320]]) {

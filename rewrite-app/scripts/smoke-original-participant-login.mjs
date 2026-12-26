@@ -479,6 +479,8 @@ async function directCodeLogin(browser, fixture) {
     assert.deepEqual(pending.claims, {});
     await codeField(page).waitFor();
     assert.equal(new URL(page.url()).hash, '');
+    assert.equal(await page.title(), 'IQB-Testcenter');
+    assert.equal(await page.locator('[data-cy="header"] h1').count(), 0);
     assert.deepEqual(wire.starts, []);
     await codeField(page).fill('123');
     const accepted = responseFor(page, 'PUT', '/session/person', 200);
@@ -489,9 +491,11 @@ async function directCodeLogin(browser, fixture) {
     await page.waitForURL(/\/app\/native-test\/[1-9]\d*\/u\/1$/u);
     await page.frameLocator('iframe').locator('main[data-started=true]').waitFor();
     const current = page.url();
+    assert.equal(await page.title(), 'IQB-Testcenter | Owned unit');
     await page.reload();
     await page.frameLocator('iframe').locator('main[data-started=true]').waitFor();
     assert.equal(page.url(), current);
+    assert.equal(await page.title(), 'IQB-Testcenter | Owned unit');
     assert.deepEqual(wire.requests, ['PUT /session/login', 'PUT /session/person']);
     assert.deepEqual(wire.starts, ['OWNED.LOGIN.BOOK']);
     console.log('native_login=direct-code-one-person-one-start-and-same-run-after-reload:passed');

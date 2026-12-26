@@ -27,7 +27,7 @@ import {NativeLoginFailureService} from '../native-login-failure.service';
 import {OriginalParticipantLogoutDialogComponent} from '../original-participant-logout-dialog.component';
 import {ErrorDialogComponent,type TerminalRuntimeErrorHandoff} from './shared/components/dialog/error-dialog.component';
 import {NativeStarterComponent} from './starter/native-starter.component';
-import {NativeTestStarterService} from './native-test-starter.service';
+import {NativeTestOpening,NativeTestStarterService} from './native-test-starter.service';
 import {NativeCodeLoginComponent} from './native-code-login.component';
 import {AssetService} from './shared/services/asset.service';
 import {NativeTerminalCompletionService} from './native-terminal-completion.service';
@@ -189,6 +189,8 @@ export class NativeParticipantEntryComponent {
  }
  private updatePublicHeader(access:OriginalAccessSet|null){
   if(this.view.signal.aborted)return;
+  // An initial short link never visited the name form in this document.
+  if(this.initialNavigation&&this.directLoginName&&!access)return;
   if(!access){this.clearStarterHeader=undefined;this.publicHeader.setTitle('Anmelden');}
   else if(!this.showCode)this.clearStarterHeader=this.publicHeader.setTitle('Übersicht');
   else{this.clearStarterHeader?.();this.clearStarterHeader=undefined;}
@@ -222,7 +224,7 @@ export class NativeParticipantEntryComponent {
    if(!this.view.signal.aborted)this.startingCheck.set(false);
   }
  }
- private async startSingleTest(access:OriginalAccessSet,replaceUrl=false){
+ private async startSingleTest(access:OriginalAccessSet,replaceUrl=false,fromLogin=false){
   const tests=access.claims.test;
   if(access.flags.includes('codeRequired')||tests?.length!==1||Object.keys(access.claims).length!==1||this.singleActor===access.token)return;
   this.singleActor=access.token;
@@ -231,7 +233,8 @@ export class NativeParticipantEntryComponent {
   try{
    const id=await this.testStarter.start(tests[0]!.id,this.view.signal);
    if(!this.view.signal.aborted&&!scope.aborted&&scope===this.session.accessSignal){
-    await this.router.navigate(['/native-test',id],{replaceUrl});
+    const info=fromLogin?new NativeTestOpening(id,scope,'Anmelden','Anmelden'):undefined;
+    await this.router.navigate(['/native-test',id],{replaceUrl,info});
    }
   }catch{
    // A failed automatic start leaves the signed-in user at the chooser.
@@ -295,7 +298,7 @@ export class NativeParticipantEntryComponent {
    }
    return;
   }
-  await this.startSingleTest(access);
+  await this.startSingleTest(access,false,true);
   await this.startSingleCheck(access);
   // A new starter document refreshes on construction. Recheck the same
   // participant when the chooser opens in the existing login document.
@@ -329,13 +332,14 @@ export class NativeParticipantEntryComponent {
   }this.problem.set(error instanceof Error?error.message:'Problem bei der Anmeldung.');}}
  async code(value:string){
   if(this.session.busy()||this.startingTest()||this.session.personTransportUnavailable)return;
+  const fromLogin=this.entryTabSubtitle?.value==='Anmelden';
   this.problem.set('');
   this.codeProblem.set('');
   try{
    const access=await this.session.person(value,this.view.signal);
    if(this.view.signal.aborted||this.session.access()!==access)return;
    this.bindTexts(access.customTexts);
-   await this.startSingleTest(access);
+   await this.startSingleTest(access,false,fromLogin);
   }catch(error){
    if(this.view.signal.aborted||(error instanceof Error&&error.name==='AbortError'))return;
    this.session.problem.set('');
