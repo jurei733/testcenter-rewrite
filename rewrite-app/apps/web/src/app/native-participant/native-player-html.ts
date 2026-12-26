@@ -139,7 +139,22 @@ function simpleParticipant(html: string): PreparedNativePlayerDocument {
 ${simpleReportDelta}
     window.parent.postMessage({type: 'tcSimpleInputFlushed', sessionId, requestId: request.requestId}, '*');
   });`);
-  return {html: runtime, restoresAuthoredPageIds: true, flushSimpleInput: true};
+  return {html: withSimpleTextInput(runtime), restoresAuthoredPageIds: true, flushSimpleInput: true};
+}
+
+function withSimpleTextInput(html: string): string {
+  // Insertions can arrive without a keyup and remain focused until a timer
+  // expires. Keep one shared keyboard debounce and the original per-release
+  // answer status logic. Checkbox and select events still use change.
+  const keyup = /PlayerUI\.addEventListener\('keyup', PlayerUI\.itemElements,\s+(Time\.debounce\(Message\.send\.vopStateChangedNotification, parseInt\(playerSettings\.debounceKeyboardEvents\), 10\))\s+\);/;
+  return html.replace(keyup, `const reportTextEdit = $1;
+  PlayerUI.addEventListener('keyup', PlayerUI.itemElements, reportTextEdit);
+  PlayerUI.addEventListener('input', PlayerUI.itemElements, event => {
+    if (!event.isTrusted || event.isComposing || typeof event.inputType !== 'string') return;
+    Answers.setStatusChanged?.(event);
+    PlayerUI.markElementTouched?.(event.target);
+    reportTextEdit();
+  });`);
 }
 
 function withSimplePageReport(html: string): string {

@@ -146,6 +146,9 @@ export const applicationTargets = [
     native("native_participant_ui=actual-source-unit-navigation-does-not-end-the-owned-run:passed"),
     native("native_participant_ui=native-unit-navigation-passes-shared-parameters-to-the-next-owned-player:passed")],
   ["P023", "Autosave of responses",
+    unit("Simple text input without a keyup uses the same debounced report as keyboard edits"),
+    ...["2.1.0", "3.0.0", "4.0", "5.2", "6.0"].map(api =>
+      player("PASS official native Simple Player Verona " + api + " inserted text without keyup or blur")),
     unit("only the five verified Simple participant releases report their own delta before confirming navigation"),
     unit("a Simple unit switch waits for the final input even if the click precedes its message"),
     ui("adaptive-runtime", "adaptive_native=both-inputs-saved-after-immediate-branch:passed"),

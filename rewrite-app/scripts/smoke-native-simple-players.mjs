@@ -223,12 +223,39 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-simple-api-' + major,
       proof.ready = await awaitUnit(1, firstLegend);
       proof.starts = {initial: await currentStart()};
       assert.equal(await frame.getByText(firstLegend, {exact: true}).isVisible(), true);
-      const pending = page.waitForResponse(response => {
-        const request = response.request();
-        return request.method() === 'PUT' && new URL(response.url()).pathname === unitPath + '/response' &&
-          answerFrom(request.postDataJSON().dataParts) === answer;
+      const savedValue = value => {
+        const reply = page.waitForResponse(response => {
+          const request = response.request();
+          return request.method() === 'PUT' && new URL(response.url()).pathname === unitPath + '/response' &&
+            answerFrom(request.postDataJSON().dataParts) === value;
+        }, {timeout: 12_000});
+        void reply.catch(() => {});
+        return reply;
+      };
+      // Start from a confirmed edit. A delayed initial report must not
+      // accidentally include a subsequent edit without a keyup.
+      const typed = savedValue('A');
+      await answerInput.pressSequentially('A');
+      assert.equal((await typed).status(), 201);
+      await answerInput.evaluate(field => {
+        window.ownedEdits = [];
+        for (const type of ['input', 'change', 'blur', 'keyup']) {
+          field.addEventListener(type, event => window.ownedEdits.push([type, event.isTrusted]));
+        }
       });
-      void pending.catch(() => {});
+      const inserted = savedValue('AΩ');
+      await page.keyboard.insertText('Ω');
+      assert.equal(await answerInput.inputValue(), 'AΩ');
+      assert.equal((await inserted).status(), 201);
+      assert.equal(answerFrom((await readUnit()).dataParts), 'AΩ');
+      proof.inserted = await answerInput.evaluate(field => ({
+        focused: document.activeElement === field, events: window.ownedEdits
+      }));
+      assert.deepEqual(proof.inserted, {focused: true, events: [['input', true]]});
+      console.log('PASS official native Simple Player Verona ' + api + ' inserted text without keyup or blur');
+
+      await answerInput.selectText();
+      const pending = savedValue(answer);
       await answerInput.pressSequentially(answer);
       const saved = await pending;
       assert.equal(saved.status(), 201);

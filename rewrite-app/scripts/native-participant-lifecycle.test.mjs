@@ -215,15 +215,20 @@ test('only the exact native Simple 2.1.0 release receives structured Verona 3 an
   assert.deepEqual(selectPart({dataParts: {all: 'invalid'}}, 'answers'), {});
 });
 
+const simpleVersions = ['1.0.1', '2.1.0', '4.0.0', '5.2.0', '6.0.5'];
+function publishedSimple(version) {
+  const prefix = version === '6.0.5' ? 'verona-player-simple-' : 'verona-simple-player-';
+  const path = resolve(app, 'test-fixtures/original-testcenter/players/' + prefix + version + '.html.br.base64');
+  return brotliDecompressSync(Buffer.from(readFileSync(path, 'utf8'), 'base64')).toString('utf8');
+}
+
 test('only the exact native Simple releases fall back when a saved authored page is missing', async () => {
   const {prepareNativePlayerDocument, prepareNativePlayerHtml} = load('native-player-html.ts');
   const players = resolve(app, 'test-fixtures/original-testcenter/players');
   const previous = readFileSync(resolve(players, 'verona-player-simple-6.0.html'), 'utf8');
   assert.deepEqual(await prepareNativePlayerDocument(previous), {html: previous, restoresAuthoredPageIds: false});
-  for (const version of ['1.0.1', '2.1.0', '4.0.0', '5.2.0', '6.0.5']) {
-    const prefix = version === '6.0.5' ? 'verona-player-simple-' : 'verona-simple-player-';
-    const filename = resolve(players, prefix + version + '.html.br.base64');
-    const html = brotliDecompressSync(Buffer.from(readFileSync(filename, 'utf8'), 'base64')).toString('utf8');
+  for (const version of simpleVersions) {
+    const html = publishedSimple(version);
     const prepared = await prepareNativePlayerDocument(html);
     assert.equal(prepared.restoresAuthoredPageIds, true);
     const start = prepared.html.indexOf('const restoredPage = Number(');
@@ -301,10 +306,8 @@ test('only the pinned Simple 5.2 and 6.0.5 participant documents report a page c
 
 test('only the five verified Simple participant releases report their own delta before confirming navigation', async () => {
   const {prepareNativePlayerDocument, prepareNativePlayerHtml, prepareInlineSystemCheck} = load('native-player-html.ts');
-  for (const version of ['1.0.1', '2.1.0', '4.0.0', '5.2.0', '6.0.5']) {
-    const prefix = version === '6.0.5' ? 'verona-player-simple-' : 'verona-simple-player-';
-    const path = resolve(app, 'test-fixtures/original-testcenter/players/' + prefix + version + '.html.br.base64');
-    const source = brotliDecompressSync(Buffer.from(readFileSync(path, 'utf8'), 'base64')).toString('utf8');
+  for (const version of simpleVersions) {
+    const source = publishedSimple(version);
     const doc = await prepareNativePlayerDocument(source);
     assert.equal(doc.flushSimpleInput, true, version);
     const start = doc.html.indexOf("window.addEventListener('message', event => {\n    const request = event.data;");
@@ -329,6 +332,45 @@ test('only the five verified Simple participant releases report their own delta 
     assert.deepEqual(sent.slice(2), [reply]);
     for (const other of [await prepareNativePlayerHtml(source), (await prepareInlineSystemCheck(source)).html,
       (await prepareNativePlayerDocument(source + ' ')).html]) assert.doesNotMatch(other, /tcSimpleFlushInput/);
+  }
+});
+
+test('Simple text input without a keyup uses the same debounced report as keyboard edits', async () => {
+  const {prepareNativePlayerDocument, prepareNativePlayerHtml, prepareInlineSystemCheck} = load('native-player-html.ts');
+  for (const version of simpleVersions) {
+    const source = publishedSimple(version);
+    const {html} = await prepareNativePlayerDocument(source);
+    const start = html.indexOf('const reportTextEdit = Time.debounce(');
+    const end = html.indexOf('\n  });', start);
+    assert.ok(start >= 0 && end > start, version);
+    const calls = [], handlers = {};
+    const install = new Function('PlayerUI', 'Answers', 'Time', 'Message', 'playerSettings', html.slice(start, end + 6));
+    const send = () => calls.push('report');
+    const ui = {itemElements: 'items', addEventListener(type, selector, fn) {
+      assert.equal(selector, 'items');
+      handlers[type] = fn;
+    }};
+    const answers = {};
+    if (version === '1.0.1') ui.markElementTouched = el => calls.push(el.id);
+    if (['5.2.0', '6.0.5'].includes(version)) answers.setStatusChanged = e => calls.push(e.target.id);
+    let registrations = 0;
+    install(ui, answers, {debounce(fn, timeout) {
+      assert.equal(fn, send);
+      assert.equal(timeout, 100);
+      registrations += 1;
+      return send;
+    }}, {send: {vopStateChangedNotification: send}}, {debounceKeyboardEvents: 100});
+    assert.equal(registrations, 1);
+    const input = {isTrusted: true, inputType: 'insertText', target: {id: 'item'}};
+    for (const other of [{isTrusted: false}, {isComposing: true}, {inputType: undefined}]) {
+      handlers.input({...input, ...other});
+    }
+    assert.deepEqual(calls, []);
+    handlers.input(input);
+    handlers.keyup({});
+    assert.deepEqual(calls, ['2.1.0', '4.0.0'].includes(version) ? ['report', 'report'] : ['item', 'report', 'report']);
+    for (const other of [await prepareNativePlayerHtml(source), (await prepareInlineSystemCheck(source)).html,
+      (await prepareNativePlayerDocument(source + ' ')).html]) assert.doesNotMatch(other, /reportTextEdit/);
   }
 });
 

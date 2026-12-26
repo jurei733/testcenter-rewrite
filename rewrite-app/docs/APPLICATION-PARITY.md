@@ -67,6 +67,14 @@ no response data. A replaced frame or superseded move cancels the wait.
 Forced navigation retains priority. A silent player can hold navigation
 for at most 1.25 seconds, after which only received data can be used.
 
+P023 also starts with a confirmed keyboard edit and inserts another
+character while the field keeps focus. The browser observes one trusted
+`input` event without a `keyup`, `change` or `blur`. All five Simple releases
+must report the new value and return it through the unit API. The
+participant frame uses the same debounced function for text input and
+keyboard events. This matters when an input method inserts text and the
+block expires before the field loses focus.
+
 P026 checks returning to a page, switching pages and units immediately
 and reloading as soon as the page controls change. The last two cases
 use Simple 5.2.0 and 6.0.5. Both report their own state immediately on
