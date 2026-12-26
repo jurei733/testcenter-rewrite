@@ -901,6 +901,11 @@ export const applicationTargets = [
   ["P110", "Dockerized deployment",
     ["smoke:docker:runtime", "Docker runtime smoke passed for build {commit} schema={schema}"]],
   ["P111", "Health/status endpoint for services",
+    unit("the real File API reports writer failure with health available and recovers after permissions are restored"),
+    unit("the real File API checks a separately non-writable package directory before the first import"),
+    unit("the actual SQLite API rejects a read-only live writer and becomes ready after recovery"),
+    unit("the actual SQLite API cannot declare a replacement path ready for its former connection"),
+    unit("the actual API shutdown releases its live SQLite connection exactly once"),
     sqlite("native public version and service status follow the running server"),
     sqlite("native system reads retain release-specific browser lists and public routes")]
 ];

@@ -1807,6 +1807,7 @@ For runtime probes:
 
 - `/healthz` is a liveness check
 - `/readyz` is a storage-aware readiness check
+  - On PostgreSQL it checks that the current connection permits writes and has insert and update privileges on `test_runs`. Missing tables and read-only connections return HTTP 503 with `storage_not_ready`. The probe does not modify any runs. An actual write may still fail for other reasons such as insufficient disk space.
 - `/metrics` returns JSON runtime metrics including normalized request counts by route, route latency summaries, and process memory
 - `/metrics/prometheus` exposes the same runtime counters in Prometheus text format
 - `/diagnostics/runtime` returns recent in-process operational events together with build, storage, and memory context

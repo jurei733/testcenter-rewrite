@@ -4630,7 +4630,16 @@ export const createPostgresFirstSliceStorage = async (
   return {
     repository: createRepositoryFromPool(pool),
     readinessCheck: async (): Promise<void> => {
-      await pool.query("SELECT 1");
+      // A standby or a read-only session can still answer SELECT 1. Check
+      // the active writer's view of the run table without issuing a write.
+      const { rows } = await pool.query<{ writable: boolean | null }>(`
+        SELECT current_setting('transaction_read_only') = 'off'
+          AND has_table_privilege(to_regclass('test_runs'), 'INSERT')
+          AND has_table_privilege(to_regclass('test_runs'), 'UPDATE') AS writable
+      `);
+      if (rows[0]?.writable !== true) {
+        throw new Error("PostgreSQL test run storage is not writable.");
+      }
     },
     shutdown
   };

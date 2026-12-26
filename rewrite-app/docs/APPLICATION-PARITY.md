@@ -987,6 +987,20 @@ check IDs to the corresponding command and observation. It contains no raw
 browser requests. The local receipts are intended for repeatable development
 checks and do not provide a signed attestation.
 
+## P111 and storage probes
+
+The local plan checks the public version and service-status contract as
+well as File and SQLite writer failures, recovery and shutdown. Separately,
+with a PostgreSQL test database configured in `FIRST_SLICE_POSTGRES_URL`,
+run `node --test scripts/api-postgres-readiness.test.mjs` after the build.
+This also runs in `npm run test:integration:postgres:built`. It creates a
+temporary schema and changes only the test connection's settings. A
+read-only connection rejects an empty UPDATE. Losing access to the schema
+also prevents saving. Each condition must yield HTTP 503 at `/readyz`,
+followed by HTTP 200 on recovery. The process must stay live and the IQB
+service status must continue to report the configured services throughout.
+This probe cannot establish disk capacity or future write success.
+
 ## Interpreting a passing run
 
 The result covers the named checks on that revision. Additional comparisons
