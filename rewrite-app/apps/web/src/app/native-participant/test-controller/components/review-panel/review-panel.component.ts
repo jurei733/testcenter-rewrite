@@ -1,6 +1,7 @@
 import {
-  Component, ElementRef, EventEmitter, type OnDestroy, type OnInit, Output, ViewChild
+  afterRenderEffect, Component, ElementRef, EventEmitter, inject, type OnDestroy, type OnInit, Output, ViewChild
 } from '@angular/core';
+import { NativeOwnedSnackBar } from '../../../native-owned-overlays';
 import { skip, Subscription } from 'rxjs';
 import { distinctUntilChanged } from 'rxjs/operators';
 import {NativeMonitorIconComponent as MatIcon} from '../../../../native-monitor/native-monitor-icon.component';
@@ -54,6 +55,7 @@ import { type Review } from '../../interfaces/test-controller.interfaces';
   `,
   styles: `
     :host {
+      box-sizing: border-box;
       display: flex;
       flex-direction: column;
       height: 100%;
@@ -93,7 +95,34 @@ export class ReviewPanelComponent implements OnInit, OnDestroy {
   private isUnitDataDirty: boolean = false;
   private unitChangeSubscription: Subscription | null = null;
 
-  constructor(private tcs: TestControllerService, private element: ElementRef<HTMLElement>) {}
+  constructor(private tcs: TestControllerService, private element: ElementRef<HTMLElement>) {
+    const notices = inject(NativeOwnedSnackBar);
+    const panel = element.nativeElement;
+    // Keep Save and Close above this run's notifications. A timer message
+    // can wrap onto several lines and its height changes on rotation.
+    afterRenderEffect(onCleanup => {
+      const notice = notices.currentNotice();
+      const view = panel.ownerDocument.defaultView;
+      if (!notice || !view) return;
+      const fit = () => {
+        const bounds = panel.getBoundingClientRect();
+        const message = notice.getBoundingClientRect();
+        // The end drawer can still be entering from the right.
+        const overlap = message.right > view.innerWidth - bounds.width && message.bottom > bounds.top;
+        const gap = overlap ? Math.min(bounds.height - 230, bounds.bottom - message.top) : 0;
+        panel.style.paddingBottom = Math.max(0, Math.ceil(gap)) + 'px';
+      };
+      const observer = new ResizeObserver(fit);
+      observer.observe(panel, {box: 'border-box'});
+      observer.observe(notice);
+      view.addEventListener('resize', fit);
+      onCleanup(() => {
+        view.removeEventListener('resize', fit);
+        observer.disconnect();
+        panel.style.removeProperty('padding-bottom');
+      });
+    });
+  }
 
   containsFocus(): boolean {
     const panel = this.element.nativeElement;

@@ -28,6 +28,8 @@ The title and tools must remain visible together at eight sizes. When
 only a short strip is left for the Player, the review form can use the
 viewport. The browser types once, rotates the display, resizes to desktop
 and back, saves the Unit comment and opens it again through the list.
+After saving, it immediately reopens the form with the confirmation
+still visible. Both action buttons must fit above the notice.
 The test uses the same independent calculator fixture as the widget
 tests. It runs with `npm run smoke:ui:booklet-config:built`.
 

@@ -128,7 +128,24 @@ async function run({browser,base,password,output}) {
     await by('comment-diag-submit').click();
     assert.equal((await saved).status(),201);
     await settle(false);
+    const notice = page.locator('.snackbar-comment-saved');
+    await notice.waitFor();
     await open();
+    assert.equal(await comment.inputValue(),'');
+    await comment.fill('Weiterer Entwurf');
+    await nextFrame();
+    const clear = await notice.evaluate(message => {
+      const top = message.getBoundingClientRect().top;
+      return ['comment-diag-close','comment-diag-submit'].map(id => {
+        const button = document.querySelector('[data-cy="' + id + '"]');
+        const box = button.getBoundingClientRect();
+        return !button.disabled && box.bottom <= top && button.contains(document.elementFromPoint(
+          box.x + box.width / 2, box.y + box.height / 2));
+      });
+    });
+    assert.deepEqual(clear,[true,true],'Review actions stay above the save notification');
+    await comment.fill('');
+    console.log('native_booklet_options=immediate-comment-reopen-keeps-actions-above-save-notice:passed');
     await by('comment-toolbar-show-list').click();
     await by('comment-list-unit-comments').filter({hasText:text}).waitFor();
     await page.keyboard.press('Escape');

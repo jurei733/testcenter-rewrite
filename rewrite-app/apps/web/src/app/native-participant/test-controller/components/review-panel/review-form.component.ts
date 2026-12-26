@@ -10,7 +10,7 @@ import { MatButton } from '@angular/material/button';
 import { MatCheckbox } from '@angular/material/checkbox';
 import { MatFormField, MatInput, MatLabel } from '@angular/material/input';
 import { MatRadioButton, MatRadioGroup } from '@angular/material/radio';
-import { MatSnackBar } from '@angular/material/snack-bar';
+import { NativeOwnedSnackBar as MatSnackBar } from '../../../native-owned-overlays';
 import { MatTooltip } from '@angular/material/tooltip';
 import { EMPTY, finalize, switchMap } from 'rxjs';
 import { MainDataService } from '../../../shared/services/maindata/maindata.service';
