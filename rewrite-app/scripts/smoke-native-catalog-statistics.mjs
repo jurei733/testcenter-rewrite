@@ -3,6 +3,7 @@ import {join} from 'node:path';
 import {writeFile} from 'node:fs/promises';
 import {nativeBrowserReply, withOwnedNativeParticipantBrowser} from './native-participant-browser-fixture.mjs';
 import {openWorkspaceFiles, seedWorkspaceWriter} from './native-workspace-writer.mjs';
+import {workspaceZip} from './workspace-zip-fixture.mjs';
 
 const scope = {tenantKey: 'catalog-counts', workspaceKey: 'modules'};
 const label = 'Modulstatistik';
@@ -21,6 +22,63 @@ function resource(id, type, specVersion, model) {
   const html = '<html><head><meta charset="UTF-8"><script type="application/ld+json">' + metadata +
     '</script></head></html>';
   return {name: id + '-1.0.html', mimeType: 'text/html', buffer: Buffer.from(html)};
+}
+
+async function checkUsageAtLimit({page, base, numeric, sessionToken, initialCount}) {
+  const definition = (kind, schema, body) => '<' + kind +
+    ' xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://w3id.org/iqb/spec/' +
+    schema + '">' + body + '</' + kind + '>';
+  const unit = definition('Unit', 'unit-xml/17.6',
+    '<Metadata><Id>SIZE.UNIT</Id><Label>Aufgabe</Label></Metadata><Definition player="stats-p@1.0.0">test</Definition>');
+  const book = definition('Booklet', 'testcenter-booklet-xml/18.0',
+    '<Metadata><Id>SIZE.BOOK</Id><Label>Heft</Label></Metadata><Units><Unit id="SIZE.UNIT" label="Aufgabe"/></Units>');
+  const fixtures = [['size-unit.xml', unit], ['size-book.xml', book]];
+  while (fixtures.length + initialCount < 1000) fixtures.push(['extra-' + fixtures.length + '.txt', 'unused']);
+  const endpoint = '/workspace/' + numeric;
+  const seed = await page.request.post(base + endpoint + '/file', {
+    headers: {AuthToken: sessionToken}, timeout: 120_000,
+    multipart: {fileforvo: {name: 'limit.zip', mimeType: 'application/zip', buffer: workspaceZip(fixtures)}}
+  });
+  assert.equal(seed.status(), 201);
+  const screen = page.locator('#originalWorkspaceFiles');
+  const rows = screen.locator('mat-row');
+  const row = name => rows.filter({has: page.locator('[data-cy="' + name + '"]')});
+  const unknown = screen.getByText('Die Verwendung der Dateien wurde nicht berechnet.', {exact: false});
+  const warning = /is never used\./;
+  const checkBoundary = async () => {
+    await row('size-unit.xml').waitFor();
+    await page.locator('#originalWorkspaceFiles[aria-busy="false"]').waitFor();
+    assert.equal(await rows.count(), 1000);
+    assert.equal(await unknown.count(), 0);
+    assert.doesNotMatch(await row('size-unit.xml').textContent(), warning);
+    assert.match(await row('extra-2.txt').textContent(), warning);
+    const cell = row('size-unit.xml').locator('.mat-column-size');
+    assert.match(await cell.innerText(), /[0-9] B$/);
+    await cell.click();
+    await screen.locator('mat-row.isDependency [data-cy="size-book.xml"]').waitFor();
+  };
+  await page.reload();
+  await checkBoundary();
+  const upload = nativeBrowserReply(page, 'POST', endpoint + '/file');
+  await page.locator('[data-cy="upload-file-select"]').setInputFiles({
+    name: 'last.txt', mimeType: 'text/plain', buffer: Buffer.from('file 1001')
+  });
+  assert.equal((await upload).status(), 201);
+  await page.locator('[data-cy="close-upload-report"]').click();
+  await unknown.waitFor();
+  assert.equal(await rows.count(), 1001);
+  assert.equal(await rows.filter({hasText: warning}).count(), 0);
+  assert.equal((await row('size-unit.xml').locator('.mat-column-size').innerText()).trim(), 'nicht berechnet');
+  assert.equal(await screen.locator('mat-row.isDependency').count(), 0);
+  await row('last.txt').locator('mat-checkbox input').check();
+  await page.locator('[data-cy="delete-files"]').click();
+  const deletion = nativeBrowserReply(page, 'DELETE', endpoint + '/files');
+  await page.locator('mat-dialog-container [data-cy="dialog-confirm"]').click();
+  const result = await deletion;
+  assert.equal(result.status(), 207);
+  assert.deepEqual((await result.json()).deleted, ['Resource/last.txt']);
+  await unknown.waitFor({state: 'detached'});
+  await checkBoundary();
 }
 
 for (const version of ['19.0', '19.2']) {
@@ -97,6 +155,9 @@ for (const version of ['19.0', '19.2']) {
         console.log('native_catalog_statistics=' + version + ':file-scope-matches-full-overview:passed');
         assert.deepEqual(errors, []);
         console.log('native_catalog_statistics=' + version + ':module-types-and-player-bounds:passed');
+        await checkUsageAtLimit({page, base, numeric, sessionToken, initialCount: files.length});
+        assert.deepEqual(errors, []);
+        console.log('native_catalog_statistics=' + version + ':file-usage-at-1000-1001-and-back:passed');
       } finally {
         await writeFile(join(output, 'statistics.json'), JSON.stringify({observations, errors}, null, 2) + '\n');
         await page.close();

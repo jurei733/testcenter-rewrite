@@ -62,6 +62,13 @@ const commandHistory = unit('mixed commands require exact receipts, locks, timer
 const content = check => ui('content', 'native_content=' + check + ':passed');
 const studyFiles = content('multipart-roster-and-system-check-with-linked-booklet-and-unit-round-trip');
 const playerFiles = content('owned-workspace-multipart-upload-and-report');
+const fileUsage = [
+  unit('a skipped dependency calculation never marks a file as unused and a fresh list restores the indicators'),
+  unit('exact Source 1,000-file boundary computes sizes; 1,001 files remain fully listed with uncomputed sizes'),
+  unit('runtime dependency resolution remains complete above the file-view size threshold'),
+  ...['19.0', '19.2'].map(version => ui('native-catalog-statistics',
+    'native_catalog_statistics=' + version + ':file-usage-at-1000-1001-and-back:passed'))
+];
 const nextUpload = [
   unit('one file selection survives an acknowledged native write while the catalog is refreshing'),
   unit('a pending file choice cannot cross a failed refresh, revocation or workspace change'),
@@ -487,6 +494,7 @@ export const applicationTargets = [
 
   // 6. Workspace Content Administration
   ["P055", "Workspace file browser by type",
+    ...fileUsage,
     ...nextUpload,
     unit('the file view binds the workspace without reading releases, runs or source bodies'),
     ...['19.0', '19.2'].map(version =>
@@ -535,6 +543,7 @@ export const applicationTargets = [
     unit("native numeric files, dependency requests and downloads stay inside the workspace grant"),
     unit("sqlite: complete protected file catalog preserves bytes, metadata, read-only scope and immutable history")],
   ["P062", "Delete files with dependency protection",
+    ...fileUsage,
     ...nextUpload,
     unit('native first deletion binds each selected name to its revision and retires a stale selection'),
     unit('a refreshed file list retires an open deletion confirmation'),
@@ -554,6 +563,7 @@ export const applicationTargets = [
     sqlite("workspace dependency references block deleting a used loose source"),
     sqlite("source-package batch deletion resolves selected dependency graphs safely")],
   ["P063", "Dependency calculation between files",
+    ...fileUsage,
     unit('file deletion follows only the matching imports and still protects linked sessions and runs'),
     ...packageReads,
     content('mixed-deletion-reports-and-keeps-dependent-unit'),
@@ -580,6 +590,7 @@ export const applicationTargets = [
     unit("deleting a replacement frees all active roster names without reactivating historical files"),
     unit("native roster uploads distinguish Group ID spelling and reject an exact duplicate before replacing a file")],
   ["P066", "Workspace statistics from imported files",
+    ...fileUsage,
     content('file-type-totals-and-participant-counts-follow-import-delete-and-reload'),
     ...["19.0", "19.2"].map(version =>
       ui("native-catalog-statistics", "native_catalog_statistics=" + version + ":module-types-and-player-bounds:passed")),

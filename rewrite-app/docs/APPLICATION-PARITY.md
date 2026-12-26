@@ -627,6 +627,16 @@ full statistics. The test compares the workspace identity from both views
 after a real upload and reload. A separate test uses the same workspace
 key in two tenants to check isolation.
 
+P055, P062, P063 and P066 check the file list at 1,000 entries, after
+adding one more file and after deleting that file. At 1,000 the browser
+distinguishes an unused resource from a referenced Unit and highlights
+the Booklet using the Unit. With 1,001 files the list skips size and
+dependency calculations. The Rewrite explains this once and suppresses
+the misleading unused indicators seen in IQB 19.0.0 and 19.2.0. After
+returning to 1,000 the indicators are derived from the new list. The
+server resolves dependencies for runtime use and deletion independently
+of this display limit.
+
 For P062 and P063 the deletion preview and the write both resolve the
 current file graph, even if the source has never been imported. A loose
 file without any import jobs skips reading unrelated releases. An import

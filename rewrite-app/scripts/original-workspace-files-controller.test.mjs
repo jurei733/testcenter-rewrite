@@ -293,15 +293,51 @@ for(const status of ['failed','conflict'])test('a saved file with unavailable ru
  assert.match(f.controller.uploads[0].message,/Bereitstellung/);assert.ok(!JSON.stringify(f.controller.uploads).includes('private raw'));
  assert.equal(f.controller.files.length,1);assert.equal(f.controller.problem,'');
 });
+test('a skipped dependency calculation never marks a file as unused and a fresh list restores the indicators',async()=>{
+ const unit=file('UNIT','Unit/sample.xml');
+ const link={sourcePackageId:unit.sourcePackageId,fileName:unit.fileName,relationship:'containsUnit'};
+ const book=file('BOOK','Booklet/sample.xml','Booklet',[link,link]);
+ const resource=file('FREE','Resource/free.txt','Resource');
+ const check=file('CHECK','SysCheck/check.xml','SysCheck',[link]);
+ let calculated=true;
+ const {controller}=fixture(call=>{
+  if(!call.path.endsWith('/files'))return normal(call);
+  const rows=[unit,book,resource,check];
+  return {dependencySizesCalculated:calculated,totalCount:rows.length,
+   items:calculated?rows:rows.map(row=>({...row,dependencies:[],totalSizeBytes:null}))};
+ });
+ await controller.connect();
+ const byId=id=>controller.files.find(item=>item.sourcePackageId===id);
+ const assertCalculated=()=>{
+  assert.equal(controller.isUnused(byId('UNIT')),false);
+  assert.equal(controller.isUnused(byId('FREE')),true);
+  assert.equal(controller.isUnused(byId('CHECK')),false);
+  controller.selectRow(byId('UNIT'));
+  assert.deepEqual([...controller.dependencyRowIds].sort(),['BOOK','CHECK']);
+  controller.setSort('name','desc');
+  assert.deepEqual([...controller.dependencyRowIds].sort(),['BOOK','CHECK']);
+ };
+ assertCalculated();
+ calculated=false;
+ await controller.refresh();
+ for(const row of controller.files)assert.equal(controller.isUnused(row),false);
+ controller.selectRow(byId('UNIT'));
+ assert.deepEqual([...controller.dependencyRowIds],[]);
+ calculated=true;
+ await controller.refresh();
+ assertCalculated();
+ controller.destroy();
+ assert.deepEqual([...controller.dependencyRowIds],[]);
+});
 test('selection, reverse dependency highlighting and sort retain source-package identities despite identical basenames',async()=>{
  const rows=[file('UNIT','Unit/shared.xml'),file('BOOK','Booklet/shared.xml','Booklet',[{sourcePackageId:'UNIT',fileName:'Unit/shared.xml',relationship:'containsUnit'}]),
   file('UNRELATED','Booklet/unrelated.xml','Booklet',[{sourcePackageId:'OTHER',fileName:'Unit/shared.xml',relationship:'containsUnit'}])];
  const f=fixture(call=>normal(call,rows));await f.controller.connect();const unit=f.controller.files.find(file=>file.sourcePackageId==='UNIT');
- assert.equal(unit.name,'shared.xml');f.controller.selectRow(unit);assert.deepEqual(f.controller.dependencyRowIds,['BOOK']);
+ assert.equal(unit.name,'shared.xml');f.controller.selectRow(unit);assert.deepEqual([...f.controller.dependencyRowIds],['BOOK']);
  f.controller.checkAll('Booklet',true);assert.deepEqual(f.controller.selected.map(file=>file.sourcePackageId).sort(),['BOOK','UNRELATED']);
  f.controller.setSort('name','desc');assert.deepEqual(f.controller.selected.map(file=>file.sourcePackageId).sort(),['BOOK','UNRELATED']);
  f.controller.check({...unit},true);assert.equal(unit.isChecked,false,'A retained foreign row must not select a current file.');
- f.controller.selectRow(unit);assert.deepEqual(f.controller.dependencyRowIds,[]);
+ f.controller.selectRow(unit);assert.deepEqual([...f.controller.dependencyRowIds],[]);
 });
 test('confirmation captures exact original IDs/filenames, retains partial outcomes and is single-use',async()=>{
  const rows=[file(),file('RESOURCE','Resource/raw.txt','Resource')];let posted;
