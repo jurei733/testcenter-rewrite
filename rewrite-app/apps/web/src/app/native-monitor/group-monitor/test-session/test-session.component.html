@@ -195,7 +195,8 @@
         >·
       </span>
     }
-    @if (isTestlet(testletOrUnit)) {
+    <!-- IQB 19.0 applies Show only in the full view. 19.2 also filters the medium view. -->
+    @if (isTestlet(testletOrUnit) && (uiVersion !== '19.2' || testletVisible(testSession, testletOrUnit))) {
       <span
         class="testlet"
         matTooltip="{{testletOrUnit.label}}"
@@ -280,9 +281,9 @@
   @if (testlet.restrictions?.timeMax; as timeMax) {
     @let left = testSession.timeLeft?.[testlet.id];
     @let tooltip = clockTooltip(left, timeMax.minutes);
-    <span class="unit restriction" [matTooltip]="fullClockTooltip ? tooltip : ''" matTooltipPosition="above">
+    <span class="unit restriction" [matTooltip]="uiVersion === '19.2' ? tooltip : ''" matTooltipPosition="above">
       <mat-icon [svgIcon]="left != null && left <= 0 ? 'timer_off' : 'timer'"
-        [matTooltip]="fullClockTooltip ? '' : tooltip" matTooltipPosition="above"></mat-icon>
+        [matTooltip]="uiVersion === '19.2' ? '' : tooltip" matTooltipPosition="above"></mat-icon>
     </span>
   }
 </ng-template>

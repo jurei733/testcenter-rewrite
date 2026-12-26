@@ -19,6 +19,8 @@ const testRead = scenario => ui('starter-access',
   'starter_access=19.2-test-read-recovery-' + scenario + ':passed');
 const profileUpload = ['19.0', '19.2'].map(version => ui('monitor-profile-upload',
   'monitor_profile_upload=' + version + '-replacement-filter-controls-and-retained-runs:passed'));
+const adaptiveMonitor = ['19.0', '19.2'].map(version => ui('monitor-profile-upload',
+  'monitor_profile_upload=' + version + '-adaptive-block-visibility-in-live-medium-and-full-views:passed'));
 const blockProfiles = ['19.0', '19.2'].flatMap(version => ['no', 'yes'].map(mode =>
   ui('monitor-profile-upload', 'monitor_profile_upload=' + version + '-goto-' + mode + '-receipt-selection-and-clock:passed')));
 const packageReads = ['memory','file','sqlite'].map(store =>
@@ -254,6 +256,7 @@ export const applicationTargets = [
     unit("all Resume entry paths skip a leave-locked current Unit without restarting its timer"),
     ui("adaptive-runtime", "adaptive_native=auto-branch-code-incomplete-leave-lock:passed")],
   ["P032", "Adaptive booklet progression",
+    ...adaptiveMonitor,
     ui("adaptive-runtime", "adaptive_native=both-inputs-saved-after-immediate-branch:passed"),
     compatibility("original Testcenter compatibility corpus executes the current adaptive package and all official routes"),
     compatibility("original Testcenter compatibility corpus composes current adaptive routing with runtime restrictions"),
@@ -342,6 +345,7 @@ export const applicationTargets = [
     native("native_monitor_ui=real-scoped-filter-dialog-edits-and-reapplies-custom-filter:passed"),
     unit("monitor profiles apply original exclusion and inverted inclusion filters")],
   ["P046", "View modes: small/medium/full",
+    ...adaptiveMonitor,
     native("native_monitor_ui=activity-menu-switches-both-real-rows-between-small-medium-and-full:passed")],
   ["P047", "Column configuration",
     ...profileUpload,

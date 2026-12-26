@@ -181,6 +181,15 @@ selection of `Alle anzeigen` restores all five commands. The 19.2 check
 wraps long labels onto separate lines and verifies that the end button
 can be reached by scrolling at 920 by 390 pixels.
 
+P032 and P046 exercise an optional block in the group monitor. IQB
+19.0 applies the booklet's `Show` rule in full view only. IQB 19.2
+also applies it in medium view. The profile browser checks the
+default state, sets the participant's `BOOKLET_STATES` through the Test
+API and observes the live display with the block enabled and disabled.
+Switching between the two views must preserve that state. The paired
+check uses the unstarted Adaptive Booklet from the IQB sample files,
+where the default for the bonus block is `no`.
+
 P045 also checks the activity editor on both uploads. The XML supplies
 one state with `type="equal"`. A cancelled edit must preserve just that
 state. Saving and reopening the same filter must show both selected states.

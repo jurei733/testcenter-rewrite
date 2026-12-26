@@ -6,6 +6,7 @@ import {join} from 'node:path';
 import {monitorProfileFixture} from './monitor-profile-fixture.mjs';
 import {inspectActivityFilter} from './monitor-activity-filter.mjs';
 import {checkBlockProfile, seedBlockProfiles} from './native-monitor-block-controls.mjs';
+import {checkAdaptiveMonitor, seedAdaptiveMonitor} from './native-monitor-adaptive-visibility.mjs';
 import {seedEntryBooklets} from './native-entry-booklets.mjs';
 import {
   launchOwnedNativeParticipant, nativeBrowserReply, withOwnedNativeParticipantBrowser
@@ -22,6 +23,7 @@ async function seed({services, password}) {
     services.contentIntake.uploadWorkspaceFile({...workspace.scope, fileName, sourceDocument, mediaType});
   await seedEntryBooklets(upload);
   await seedBlockProfiles(upload, password);
+  await seedAdaptiveMonitor(upload, password);
 }
 
 async function saveProfile(page, access, buffer) {
@@ -141,6 +143,7 @@ async function run({browser, base, password, output}, version) {
       observations.push(variant);
     }
     for (const mode of ['no','yes']) await checkBlockProfile({base, password, open, version, mode});
+    await checkAdaptiveMonitor({base, password, open, version});
     assert.deepEqual(problems, []);
     console.log('monitor_profile_upload=' + version + '-activity-equal-cancel-save-and-reopen:passed');
     console.log('monitor_profile_upload=' + version + '-delayed-failed-and-recovered-controls:passed');
