@@ -4,6 +4,8 @@
 
   .form {
     width: 50%;
+    // Let long feedback wrap inside its column without resizing the field.
+    min-width: 0;
 
     &.full-width {
       width: 100%;

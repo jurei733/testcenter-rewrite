@@ -59,9 +59,14 @@ export class CustomtextService {
   }
 
   private resolve(key: string, globalTexts: Texts): string | null {
-    if (Object.hasOwn(this.bookletTexts, key)) return this.bookletTexts[key];
-    if (Object.hasOwn(this.loginTexts, key)) return this.loginTexts[key];
-    if (Object.hasOwn(globalTexts, key)) return globalTexts[key];
+    for (const layer of [this.bookletTexts, this.loginTexts, globalTexts]) {
+      if (Object.hasOwn(layer, key)) return layer[key];
+      // The IQB form reads Heading, while its settings and XML definitions
+      // offer Title. An existing Heading keeps priority in the same scope.
+      if (key === 'login_codeInputErrorHeading' && Object.hasOwn(layer, 'login_codeInputErrorTitle')) {
+        return layer.login_codeInputErrorTitle;
+      }
+    }
     return Object.hasOwn(customTextDefaults, key) ? customTextDefaults[key].defaultvalue : null;
   }
 

@@ -66,6 +66,30 @@
   }
 }
 
+// A custom message may need more than the remaining half-page width.
+// Keep both the image and the message in the normal flow so the form can
+// grow and the login outlet can scroll a long message into view.
+@media (width >= 900px) and (height >= 500px) {
+  :host(:not(.unit-lock-code)) .companion {
+    width: 100%;
+    height: auto;
+    min-height: 210px;
+    flex-shrink: 0;
+    gap: 1px;
+    align-items: flex-start;
+
+    .companion-image {
+      flex: 0 0 165px;
+    }
+
+    .companion-speech-bubble {
+      position: relative;
+      left: auto;
+      min-width: 0;
+    }
+  }
+}
+
 @media (max-width: 720px) {
   :host(.unit-lock-code) tc-code-text-field-form {
     width: 100%;

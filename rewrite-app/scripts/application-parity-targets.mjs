@@ -61,6 +61,8 @@ export const applicationTargets = [
     ui("browser-warning", "native_browser_warning=historical-warning-is-local-and-does-not-block-real-sign-ins:passed")],
   ["P010", "Custom per-login text overrides",
     ...starterAccess('starter-exit-and-logout-texts-follow-the-current-login'),
+    ...starterAccess('code-feedback-and-resubmission'),
+    unit("native code feedback accepts the settings title and keeps the original heading within each text scope"),
     unit("participant custom-text scopes follow original global-login-booklet precedence"),
     unit("applies Original Testtakers custom texts to every participant login"),
     unit("IQB 19.2 uses authored end and leave labels for both exit dialogs without changing the decision")],

@@ -8,17 +8,23 @@ const keypads = [
   ['keypad-symbols', '12345', 'Stern'],
   ['keypad-symbols-alt', '123', 'Apfel']
 ];
-const fields = [...keypads, ['text-field', 'Beta']];
+const textField = ['text-field', 'Beta'];
+const customTitle = 'Bitte Eingabe prüfen';
+const customBody = 'Vergleiche den Code auf deiner Karte mit deiner Eingabe und versuche es noch einmal.';
 const viewports = [[1280,800],[900,650],[768,1024],[667,375],[390,844],[320,568]];
 
 export async function seedKeypads(upload, password) {
-  const members = fields.map(([type, code]) =>
+  const member = ([type, code]) =>
     '<Login name="entry-' + type + '" pw="' + password + '" mode="run-hot-return">' +
     ['FIRST', 'NEXT'].map(id => '<Booklet codes="' + code + '">ENTRY.' + id + '</Booklet>').join('') +
     (type === 'text-field' ? '' : '<ViewSettings><codeInput><type>' + type + '</type><length>' + code.length +
-    '</length></codeInput></ViewSettings>') + '</Login>').join('');
+    '</length></codeInput></ViewSettings>') + '</Login>';
   await upload('keypads.xml', xml('Testtakers', 'testcenter-testtaker-xml/18.0',
-    '<Metadata/><Group id="ENTRY.KEYPADS" label="Codes">' + members + '</Group>'));
+    '<Metadata/><Group id="ENTRY.KEYPADS" label="Codes">' + keypads.map(member).join('') + '</Group>'));
+  await upload('textfield.xml', xml('Testtakers', 'testcenter-testtaker-xml/18.0',
+    '<Metadata/><CustomTexts><CustomText key="login_codeInputErrorTitle">' + customTitle + '</CustomText>' +
+    '<CustomText key="login_codeInputErrorBody">' + customBody + '</CustomText></CustomTexts>' +
+    '<Group id="ENTRY.FIELD" label="Text">' + member(textField) + '</Group>'));
 }
 
 async function openField(page, base, type, password) {
@@ -129,7 +135,7 @@ export async function exerciseKeypads({browser, base, password, output}, version
 export async function exerciseCodeFeedback({browser, base, password, output}, version) {
   const layouts = [];
   const problems = [];
-  for (const [type, code] of fields) {
+  for (const [type, code] of [...keypads, textField]) {
     const page = await browser.newPage({locale:'de-DE', serviceWorkers:'block'});
     page.on('pageerror', error => problems.push(type + ' ' + error.name));
     try {
@@ -146,6 +152,9 @@ export async function exerciseCodeFeedback({browser, base, password, output}, ve
           await field.fill(code);
         } else problems.push('Missing text clear name');
       }
+      await setViewport(page, 900, 650);
+      const form = host.locator('.form');
+      const initial = await form.boundingBox();
       await page.route(base + '/session/person', route => route.fulfill({status:400, json:{}}), {times:1});
       const submit = async () => {
         if (text) await field.press('Enter');
@@ -156,8 +165,14 @@ export async function exerciseCodeFeedback({browser, base, password, output}, ve
       await rejected;
       const bubble = host.getByRole('alert').filter({has:page.locator('[data-cy="login-code-problem"]')});
       await bubble.waitFor();
-      assert.match(await bubble.innerText(), /Ups, falscher Code!/);
-      assert.match(await bubble.innerText(), /Versuche es noch einmal/);
+      const current = await form.boundingBox();
+      if (Math.abs(current.width - initial.width) > 1 || Math.abs(current.x - initial.x) > 1) {
+        problems.push(type + ' feedback resized form from ' + initial.width + ' to ' + current.width);
+      }
+      const title = await bubble.locator('[data-cy="login-code-problem"]').innerText();
+      const body = await bubble.locator('[data-cy="login-code-problem-instruction"]').innerText();
+      if (title.trim() !== (text ? customTitle : 'Ups, falscher Code!')) problems.push(type + ' unexpected heading');
+      assert.equal(body.trim(), text ? customBody : 'Versuche es noch einmal.');
       if (await page.getByRole('main').count() !== 1 || await host.getByRole('main').count() !== 1) {
         problems.push(type + ' missing or duplicate main');
       }

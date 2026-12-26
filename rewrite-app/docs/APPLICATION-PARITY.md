@@ -23,6 +23,14 @@ widths the alert moves below the input, without a decorative tail. This
 follows the IQB accessibility and error display changes in 35c7a4d45,
 b6a9777cd and 0a9340f33.
 
+P010 includes an authored, multi-line prompt at the 900-pixel two-column
+boundary. Its appearance must leave the form width unchanged. Both IQB
+tags expose `login_codeInputErrorTitle` in the settings but their template
+uses `login_codeInputErrorHeading`. Rewrite accepts both. At each level
+(booklet, login, global) the original Heading has priority, including an
+explicitly empty value, then Title. Clearing the current scope reveals
+the next level.
+
 Each row requires specific observations from the Rewrite. For example, P016
 checks transient evaluation of incomplete work and the real simulation timer.
 The browser enters a scored branch, unlocks it, observes expiry, checks that
