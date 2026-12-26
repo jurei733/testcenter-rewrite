@@ -238,14 +238,25 @@ if (!isSupervisedSmokeChild(import.meta.url)) {
         const strip = nav.querySelector('mat-button-toggle-group').getBoundingClientRect();
         const selected = nav.querySelector('[data-cy="page-navigation-' + index + '"]');
         const box = selected.getBoundingClientRect();
+        const prev = nav.querySelector('[data-cy="page-navigation-backward"]');
+        const next = nav.querySelector('[data-cy="page-navigation-forward"]');
+        const fullyVisible = [...nav.querySelectorAll('mat-button-toggle')].every(button => {
+          const b = button.getBoundingClientRect();
+          return b.right <= strip.left + 2 || b.left >= strip.right - 2 ||
+            (b.left >= strip.left - 1 && b.right <= strip.right + 1);
+        });
         return {
-          previous: hit(nav.querySelector('[data-cy="page-navigation-backward"]')),
-          next: hit(nav.querySelector('[data-cy="page-navigation-forward"]')),
+          previous: hit(prev), next: hit(next),
           current: hit(selected) && box.left >= strip.left - 1 && box.right <= strip.right + 1,
+          wholeNumbers: fullyVisible,
+          // A hovered action is lifted by one pixel in the shared button theme.
+          oneRow: Math.abs(prev.getBoundingClientRect().top - next.getBoundingClientRect().top) <= 1,
+          clear: document.querySelector('#originalSystemCheckUnit iframe').getBoundingClientRect().bottom <=
+            nav.getBoundingClientRect().top + 1,
           wide: document.documentElement.scrollWidth > innerWidth
         };
       }, index);
-      assert.deepEqual(controls, {previous: true, next: true, current: true, wide: false},
+      assert.deepEqual(controls, {previous: true, next: true, current: true, wholeNumbers: true, oneRow: true, clear: true, wide: false},
         'The acknowledged page and both arrows must be reachable at ' + page.viewportSize().width + 'px');
     };
     for (const width of [721, 1280, 320, 667, 390]) {

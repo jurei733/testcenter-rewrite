@@ -50,7 +50,7 @@ import { OriginalSystemCheckPlayerControlsComponent } from "./original-system-ch
     .unit-title h2 { font-weight:normal; text-align:center; background:white; margin:0; padding:5px; }
     .unit-title p { text-align:center; margin:0; padding:5px; }
     .mat-divider { display:block; margin:0; border-top-style:solid; border-top-color:var(--mat-divider-color, var(--mat-sys-outline-variant)); border-top-width:var(--mat-divider-width, 1px); }
-    .unit-frame { position:fixed; left:0; right:0; top:var(--frame-top,191px); bottom:0; padding:0; background:white; }
+    .unit-frame { position:fixed; left:0; right:0; top:var(--frame-top,191px); bottom:45px; padding:0; background:white; }
     .unit-frame.is-error { position:static; }
     app-verona-player-host { display:block; height:100%; }
     @media (max-width: 720px) {

@@ -656,8 +656,9 @@ P094 checks the system check navigation before the browser can scroll
 an off-screen target into view. At 320 × 700, 390 × 844 and 667 × 375
 the ASPECT page selector must fit below the Player. A separate embedded
 fixture reports 24 pages and selects page 19. At widths of 721, 1280,
-320, 667 and 390 pixels both arrows and the complete selected cell
-must remain reachable. Requesting the next page must keep page 19
+320, 667 and 390 pixels the arrows must remain reachable on a single
+row, below the Player. Each visible number must fit in full so that a
+clipped 15 cannot be mistaken for 5. Requesting the next page must keep page 19
 selected until the Player acknowledges page 20. A jump to page two
 and a subsequent shorter page list check the other end of the strip.
 These are browser viewport changes, with no physical device attached.
