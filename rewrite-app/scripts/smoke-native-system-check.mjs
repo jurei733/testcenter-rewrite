@@ -11,7 +11,7 @@ import {prepareOriginalXmlSchemaValidator} from '../packages/application/dist/pa
 import {setupNativeSystemCheck, systemCheckXml, systemCheckRoster} from './native-system-check-fixture.mjs';
 import {prepareNativeNetworkChecks, runNativeNetworkChecks, sourceNetwork} from './native-system-check-network-smoke.mjs';
 import {isSupervisedSmokeChild, runSupervisedSmoke, reportSmokePhase} from './supervised-smoke.mjs';
-import {raceWithSmokeDeadline} from './smoke-deadline.mjs';
+import {raceWithSmokeDeadline, waitForViewportPaint} from './smoke-deadline.mjs';
 import {runNativeAnonymousSystemChecks} from './native-system-check-anonymous-smoke.mjs';
 import {runNativeSystemCheckUploadChecks} from './native-system-check-upload-smoke.mjs';
 import {runNativeSystemCheckHeaderChecks} from './native-system-check-header-smoke.mjs';
@@ -239,7 +239,7 @@ if (!isSupervisedSmokeChild(import.meta.url)) {
     await playerBody.evaluate(() => window.publishLongPage('19'));
     await pageButton(18).and(page.locator('[aria-checked="true"]')).waitFor();
     const expectPageVisible = async index => {
-      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      await waitForViewportPaint(page);
       const controls = await page.locator('#originalSystemCheckPageNavigation').evaluate((nav, index) => {
         const hit = el => {
           const box = el.getBoundingClientRect();

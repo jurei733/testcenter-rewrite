@@ -10,6 +10,7 @@ import {systemCheckXml} from './native-system-check-fixture.mjs';
 import {raceWithSmokeDeadline} from './smoke-deadline.mjs';
 import {stopNativeSmokeServer} from './native-monitor-smoke-io.mjs';
 import {waitForFiniteDocumentAnimations} from './finite-animation-ready.mjs';
+import {waitForViewportPaint} from './smoke-deadline.mjs';
 import {compareScreenshots} from './exact-rgba-comparison.mjs';
 
 const fixture=new URL('../test-fixtures/original-testcenter/source-workspace-results/native-syscheck-anonymous-ui/',import.meta.url);
@@ -158,8 +159,8 @@ async function checkImmediateAspectAnswer(page, base, upload, records, passed) {
   for (const [width, height] of [[320, 700], [390, 844], [667, 375]]) {
     await page.setViewportSize({width, height});
     await waitForFiniteDocumentAnimations(page);
-    const visible = await page.evaluate(async () => {
-      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    await waitForViewportPaint(page);
+    const visible = await page.evaluate(() => {
       const nav = document.querySelector('#originalSystemCheckPageNavigation');
       const frame = document.querySelector('#originalSystemCheckUnit iframe').getBoundingClientRect();
       const bar = nav.getBoundingClientRect();

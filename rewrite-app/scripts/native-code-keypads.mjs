@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {nativeBrowserReply, nativeFixtureXml as xml} from './native-participant-browser-fixture.mjs';
+import {waitForViewportPaint} from './smoke-deadline.mjs';
 
 const keypads = [
   ['keypad-numbers', '12345', '1'],
@@ -99,10 +100,7 @@ async function openField(page, base, type, password) {
 
 async function setViewport(page, width, height) {
   await page.setViewportSize({width,height});
-  await page.evaluate(async () => {
-    await document.fonts.ready;
-    await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
-  });
+  await waitForViewportPaint(page);
 }
 
 export async function exerciseKeypads({browser, base, password, output}, version) {
