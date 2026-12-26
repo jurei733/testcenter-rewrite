@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {waitForMaterialDialog} from './material-dialog-ready.mjs';
-import {exerciseKeypads, seedKeypads} from './native-code-keypads.mjs';
+import {exerciseCodeFeedback, exerciseKeypads, seedKeypads} from './native-code-keypads.mjs';
 import {nativeBrowserReply, nativeFixtureXml as xml, withOwnedNativeParticipantBrowser}
   from './native-participant-browser-fixture.mjs';
 
@@ -152,5 +152,6 @@ for (const originalUiVersion of ['19.0', '19.2']) {
     async run(fixture) {
       await run(fixture, originalUiVersion);
       await exerciseKeypads(fixture, originalUiVersion);
+      await exerciseCodeFeedback(fixture, originalUiVersion);
     }});
 }

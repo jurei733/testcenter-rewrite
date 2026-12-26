@@ -13,6 +13,16 @@ targets, keypad images and header, enters one symbol by keyboard, removes
 it, then submits a complete code. The two assigned booklets must appear
 after a single person request. Run `npm run smoke:ui:starter-access:built`.
 
+The same suite also exercises feedback in the three keypads and the
+ordinary Code text field. For this layout check only, the browser returns
+a single synthetic 400 for a valid fixture value before submitting the
+same value to the real server. Each mode must keep the instructions, form,
+buttons and alert inside the available width. The test checks the main
+landmark, the named clear button, the white bubble and its border. At small
+widths the alert moves below the input, without a decorative tail. This
+follows the IQB accessibility and error display changes in 35c7a4d45,
+b6a9777cd and 0a9340f33.
+
 Each row requires specific observations from the Rewrite. For example, P016
 checks transient evaluation of incomplete work and the real simulation timer.
 The browser enters a scored branch, unlocks it, observes expiry, checks that

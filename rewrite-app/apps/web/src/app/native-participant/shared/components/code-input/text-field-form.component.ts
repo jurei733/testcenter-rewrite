@@ -31,7 +31,7 @@ import {
         <mat-label>Code</mat-label>
         <input matInput formControlName="code" autocapitalize="off" data-cy="code-input">
         @if (codeinputform.get('code')?.value) {
-          <button type="button" matIconButton matSuffix (click)="clearInput()">
+          <button type="button" matIconButton matSuffix aria-label="Code löschen" (click)="clearInput()">
             <mat-icon svgIcon="cancel"></mat-icon>
           </button>
         }

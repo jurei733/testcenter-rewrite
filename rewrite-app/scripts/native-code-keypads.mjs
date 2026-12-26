@@ -8,15 +8,35 @@ const keypads = [
   ['keypad-symbols', '12345', 'Stern'],
   ['keypad-symbols-alt', '123', 'Apfel']
 ];
+const fields = [...keypads, ['text-field', 'Beta']];
+const viewports = [[1280,800],[900,650],[768,1024],[667,375],[390,844],[320,568]];
 
 export async function seedKeypads(upload, password) {
-  const members = keypads.map(([type, code]) =>
+  const members = fields.map(([type, code]) =>
     '<Login name="entry-' + type + '" pw="' + password + '" mode="run-hot-return">' +
     ['FIRST', 'NEXT'].map(id => '<Booklet codes="' + code + '">ENTRY.' + id + '</Booklet>').join('') +
-    '<ViewSettings><codeInput><type>' + type + '</type><length>' + code.length +
-    '</length></codeInput></ViewSettings></Login>').join('');
+    (type === 'text-field' ? '' : '<ViewSettings><codeInput><type>' + type + '</type><length>' + code.length +
+    '</length></codeInput></ViewSettings>') + '</Login>').join('');
   await upload('keypads.xml', xml('Testtakers', 'testcenter-testtaker-xml/18.0',
     '<Metadata/><Group id="ENTRY.KEYPADS" label="Codes">' + members + '</Group>'));
+}
+
+async function openField(page, base, type, password) {
+  await page.goto(base + '/app/');
+  await page.getByRole('textbox', {name:'Anmeldename', exact:true}).fill('entry-' + type);
+  const login = page.locator('[data-cy="login-user"]');
+  await login.click();
+  await page.getByLabel('Kennwort', {exact:true}).fill(password);
+  await login.click();
+  await page.locator('app-native-code-login').waitFor();
+}
+
+async function setViewport(page, width, height) {
+  await page.setViewportSize({width,height});
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+  });
 }
 
 export async function exerciseKeypads({browser, base, password, output}, version) {
@@ -34,11 +54,7 @@ export async function exerciseKeypads({browser, base, password, output}, version
       if (request.method() === 'PUT' && new URL(request.url()).pathname === '/session/person') attempts.push(request);
     });
     try {
-      await page.goto(base + '/app/');
-      await page.getByRole('textbox', {name:'Anmeldename', exact:true}).fill('entry-' + type);
-      await cy('login-user').click();
-      await page.getByLabel('Kennwort', {exact:true}).fill(password);
-      await cy('login-user').click();
+      await openField(page, base, type, password);
       await key(1).waitFor();
       assert.equal(await keypad.locator('fieldset button').count(), code.length);
       const grid = keypad.locator('.button-grid');
@@ -50,12 +66,8 @@ export async function exerciseKeypads({browser, base, password, output}, version
       await key(1).press('Enter');
       await keypad.locator('fieldset .filled').waitFor();
       await keypad.evaluate(root => Promise.all(Array.from(root.querySelectorAll('img'), img => img.decode())));
-      for (const [width, height] of [[1280,800],[900,650],[768,1024],[667,375],[390,844],[320,568]]) {
-        await page.setViewportSize({width,height});
-        await page.evaluate(async () => {
-          await document.fonts.ready;
-          await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
-        });
+      for (const [width, height] of viewports) {
+        await setViewport(page, width, height);
         const layout = await keypad.evaluate(root => {
           const outside = [];
           const covered = [];
@@ -110,4 +122,91 @@ export async function exerciseKeypads({browser, base, password, output}, version
   }
   assert.deepEqual(problems, []);
   console.log('starter_access=' + version + '-numeric-symbol-and-picture-keypads:passed');
+}
+
+// Render a controlled rejection for a valid fixture value. This part tests the
+// layout of feedback independently from the real sign-in above.
+export async function exerciseCodeFeedback({browser, base, password, output}, version) {
+  const layouts = [];
+  const problems = [];
+  for (const [type, code] of fields) {
+    const page = await browser.newPage({locale:'de-DE', serviceWorkers:'block'});
+    page.on('pageerror', error => problems.push(type + ' ' + error.name));
+    try {
+      await openField(page, base, type, password);
+      const host = page.locator('app-native-code-login');
+      const field = host.getByRole('textbox', {name:'Code', exact:true});
+      const text = type === 'text-field';
+      if (text) {
+        await field.fill(code);
+        const clear = host.getByRole('button', {name:'Code löschen', exact:true});
+        if (await clear.count() === 1) {
+          await clear.click();
+          assert.equal(await field.inputValue(), '');
+          await field.fill(code);
+        } else problems.push('Missing text clear name');
+      }
+      await page.route(base + '/session/person', route => route.fulfill({status:400, json:{}}), {times:1});
+      const submit = async () => {
+        if (text) await field.press('Enter');
+        else for (const digit of code) await host.locator('[data-cy="code-btn-' + digit + '"]').click();
+      };
+      const rejected = nativeBrowserReply(page, 'PUT', '/session/person', 400);
+      await submit();
+      await rejected;
+      const bubble = host.getByRole('alert').filter({has:page.locator('[data-cy="login-code-problem"]')});
+      await bubble.waitFor();
+      assert.match(await bubble.innerText(), /Ups, falscher Code!/);
+      assert.match(await bubble.innerText(), /Versuche es noch einmal/);
+      if (await page.getByRole('main').count() !== 1 || await host.getByRole('main').count() !== 1) {
+        problems.push(type + ' missing or duplicate main');
+      }
+      for (const [width, height] of viewports) {
+        await setViewport(page, width, height);
+        await bubble.scrollIntoViewIfNeeded();
+        const layout = await bubble.evaluate(alert => {
+          const root = alert.closest('.form');
+          const bounds = root.getBoundingClientRect();
+          const outside = [];
+          for (const node of root.querySelectorAll('button, input, mat-form-field, .intro-text, [role=alert], [role=alert] p')) {
+            const rect = node.getBoundingClientRect();
+            if (rect.left < Math.max(0, bounds.left) - .5 || rect.right > Math.min(innerWidth, bounds.right) + .5) {
+              outside.push(node.dataset.cy ?? node.tagName);
+            }
+          }
+          const style = getComputedStyle(alert);
+          const box = alert.getBoundingClientRect();
+          const visible = box.top >= -.5 && box.bottom <= innerHeight + .5 &&
+            alert.contains(document.elementFromPoint(box.left + box.width/2, box.top + box.height/2));
+          const arrow = alert.querySelector('svg');
+          const tail = getComputedStyle(arrow);
+          const paint = style.backgroundColor === 'rgb(255, 255, 255)' && style.borderWidth === '3px' &&
+            (tail.display === 'none' || (tail.fill === style.backgroundColor &&
+              tail.stroke === style.borderColor && tail.strokeWidth === style.borderWidth));
+          const outlet = root.closest('.native-login-outlet');
+          const overflow = Math.max(outlet.scrollWidth - outlet.clientWidth,
+            document.documentElement.scrollWidth - innerWidth);
+          return {outside, visible, paint, overflow};
+        });
+        layouts.push({type, width, height, ...layout});
+        if (!layout.visible || !layout.paint || layout.outside.length || layout.overflow > 0) {
+          problems.push(type + ' ' + width + ' ' + JSON.stringify(layout));
+        }
+        if ([1280,320].includes(width)) {
+          await page.screenshot({path:join(output,type + '-feedback-' + width + '.png'),fullPage:true});
+        }
+      }
+      if (text) await field.fill(code);
+      const accepted = nativeBrowserReply(page, 'PUT', '/session/person', 200);
+      await submit();
+      await accepted;
+      await page.locator('[data-cy="booklet-ENTRY.FIRST"]').waitFor();
+      await page.locator('[data-cy="booklet-ENTRY.NEXT"]').waitFor();
+    } finally {
+      await writeFile(join(output,'code-feedback.json'), JSON.stringify({version, layouts, problems}, null, 2) + '\n');
+      await page.close();
+    }
+  }
+  assert.deepEqual(problems, []);
+  console.log('starter_access=' + version + '-code-feedback-and-resubmission:passed');
 }

@@ -252,7 +252,7 @@ async function visualLogin(browser, fixture, theme, screen, width, height) {
     await show.waitFor();
     assert.equal(await secret.getAttribute('type'), 'password');
     await page.screenshot({ path: join(artifacts, theme + '-' + screen + '-password.png') });
-    await page.getByRole('button', { name: 'Zurück', exact: true }).click();
+    await page.getByRole('button', { name: 'Zurück zum Anmeldenamen', exact: true }).click();
     await nameField(page).waitFor();
     assert.equal(await nameField(page).inputValue(), actor);
     await nameProbe(page, actor, 400);
