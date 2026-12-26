@@ -64,8 +64,10 @@
 
 .list-item {
   border-left: 1px solid var(--mat-sys-primary);
-  width: 37px;
-  min-width: 19px;
+  box-sizing: border-box;
+  width: 38px;
+  min-width: max-content;
+  padding-inline: 4px;
   height: 40px;
   display: flex;
   justify-content: center;

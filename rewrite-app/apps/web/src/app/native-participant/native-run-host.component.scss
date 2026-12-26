@@ -83,3 +83,11 @@ header .logo img { max-width: 100%; object-fit: contain; }
     object-fit: contain;
   }
 }
+
+@media (max-height: 420px) {
+  header mat-toolbar {
+    min-height: 48px;
+    padding-block: 4px;
+  }
+  header .logo a { height: 40px; }
+}
