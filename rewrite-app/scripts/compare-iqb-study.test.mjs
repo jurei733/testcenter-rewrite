@@ -220,6 +220,13 @@ test('the two monitor actions must execute once in order and other log differenc
   assert.throws(() => verify([...events, events[4]]));
   const result = {checks: Array.from({length: 20}, (_, i) => String(i)), responses: {state: 'complete'}, logs: verify(events)};
   const compare = (extra, change = {}) => compareBrowserStudies(result, {...result, logs: verify([...events, ...extra]), ...change});
+  assert.throws(() => compare([]), 'A paired study cannot omit the bookmark checks on both sides');
+  for (const tab of ['files', 'results', 'syscheck', 'tests', 'users', 'workspaces', 'settings']) {
+    result.checks.push('Sign-in required for ' + tab, 'Open bookmark for ' + tab, 'Reload bookmark for ' + tab);
+  }
+  const wrongTab = {...result, checks: result.checks.with(-1, 'Reload bookmark for users')};
+  assert.throws(() => compareBrowserStudies(wrongTab, wrongTab));
+  assert.throws(() => compare([], wrongTab));
   assert.equal(compare(['PLAYER = LOADING', 'CONNECTION : "POLLING"']).logDifferences.length, 2);
   assert.throws(() => compare(['CONTROLLER : "PAUSED"']), {
     message: 'Unexpected log count for CONTROLLER : "PAUSED" (IQB 1, Rewrite 2)'

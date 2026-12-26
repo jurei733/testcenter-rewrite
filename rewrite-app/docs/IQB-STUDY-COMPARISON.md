@@ -81,7 +81,7 @@ npm run --silent compare:iqb-browser-study -- --disposable \
   --reference http://127.0.0.1:8080/api --rewrite http://127.0.0.1:9090
 ```
 
-The check uses four separate browser contexts and real HTTP and WebSocket
+The study uses four separate browser contexts and real HTTP and WebSocket
 services. The administrator creates a workspace, grants write access and
 imports the same eleven files via the file picker. A participant signs in
 with a code, fills in the original Simple player and reloads. The group
@@ -92,6 +92,16 @@ one answered unit. Each CSV action must clear the selection. Only after
 checking both downloads does the administrator delete the generated group's
 results and verify the empty table twice, including after reload. The
 workspace and files remain in the disposable installations.
+
+The final 21 checks cover seven IQB bookmarks. A fifth, anonymous context
+opens each link and must see the login screen. The administrator opens
+the same link in a fresh document, then reloads the destination. Both
+loads must activate the requested tab and render its content. The four
+workspace tabs must show the name and write access of the new workspace.
+The files tab must still list all eleven samples. Users, workspaces and
+settings must open in the system administration. Both sides start with
+`/#/admin/<id>/<view>` or `/#/superadmin/<view>`. The Rewrite then uses its
+own application routes. The report lists all 41 steps in order.
 
 All browser comparisons bind the new workspace's numeric ID to the
 assignment write, the starter card, the route and the initially empty

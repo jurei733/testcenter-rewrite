@@ -112,7 +112,10 @@ function readLogs(records, actions, pageLoads) {
 }
 
 export function compareBrowserStudies(iqb, rewrite) {
-  assert.equal(iqb.checks.length, 20);
+  const bookmarks = ['files', 'results', 'syscheck', 'tests', 'users', 'workspaces', 'settings']
+    .flatMap(view => ['Sign-in required for ', 'Open bookmark for ', 'Reload bookmark for ']
+      .map(action => action + view));
+  assert.deepEqual(iqb.checks.slice(20), bookmarks);
   return compareReports(iqb, rewrite);
 }
 

@@ -16,6 +16,50 @@ const by = (page, id) => page.locator('[data-cy="' + id + '"]');
 const responseFor = (page, method, url) => page.waitForResponse(response =>
   response.request().method() === method && response.url() === url);
 
+// Use the original bookmark on both sides. A reload must preserve the view
+// even when the Rewrite has replaced the hash with its application route.
+async function checkAdministrationBookmarks({admin, visitor, origin, id, prefix, step, passed}) {
+  const views = [
+    ['files', 'Dateien', 'files-checkbox-SAMPLE_TESTTAKERS.XML'],
+    ['results', 'Ergebnisse/Antworten', 'download-responses'],
+    ['syscheck', 'Systemcheck Berichte', 'download-button'],
+    ['tests', 'Tests löschen'],
+    ['users', 'superadmin-tabs:users', 'add-user'],
+    ['workspaces', 'superadmin-tabs:workspaces', 'add-workspace'],
+    ['settings', 'superadmin-tabs:settings', 'admin-setting-warningfield']
+  ];
+  for (const [view, tab, marker] of views) {
+    const system = tab.startsWith('superadmin-tabs:');
+    const path = system ? '/superadmin/' : '/admin/' + id + '/';
+    const target = origin + '/#' + path + view;
+    const navigate = async page => {
+      await page.goto('about:blank');
+      await page.goto(target);
+      assert.equal(new URL(page.url()).origin, origin);
+    };
+    step(visitor, 'Sign-in required for ' + view);
+    await navigate(visitor);
+    await by(visitor, 'login-user').waitFor();
+    assert.equal(await by(visitor, tab).count(), 0);
+    passed();
+
+    for (const action of ['Open', 'Reload']) {
+      step(admin, action + ' bookmark for ' + view);
+      if (action === 'Open') await navigate(admin);
+      else await admin.reload({waitUntil: 'domcontentloaded'});
+      const selected = admin.locator('[role="tab"][aria-selected="true"]');
+      await by(admin, tab).and(selected).waitFor();
+      const control = marker ? by(admin, marker) : admin.getByRole('button', {name: /Löschen/});
+      await control.first().waitFor({state: 'attached'});
+      assert.equal(new URL(admin.url()).origin, origin);
+      assert.equal((await admin.locator('h1').first().innerText()).trim(),
+        system ? 'Systemverwaltung' : 'Verwaltung "' + prefix + '" (RW)');
+      if (view === 'files') assert.equal(await admin.locator('[data-cy^="files-checkbox-"]').count(), 11);
+      passed();
+    }
+  }
+}
+
 // Only for the disposable participant tab, immediately after a confirmed
 // response save. A separate state update can still be in flight. Playwright
 // dismisses an unhandled beforeunload dialog, cancelling the requested reload.
@@ -350,6 +394,7 @@ async function browserStudy(browser, study, side, mode, resourceSchedule) {
     await by(admin, 'download-responses').waitFor();
     assert.equal(await group.count(), 0);
     passed();
+    await checkAdministrationBookmarks({admin, visitor: await open(), origin, id, prefix, step, passed});
     return {checks, ...downloads, unloadPrompt};
   } catch (error) {
     throw new Error(side.name + ' / ' + phase, {cause: error});
