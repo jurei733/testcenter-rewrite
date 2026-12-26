@@ -46,20 +46,52 @@ export function buildPlan(markdown, scripts, targets = applicationTargets) {
     .filter(command => suites.has(command)).map(command => ({ command, checks: [...suites.get(command).values()] })) };
 }
 
+// The pinned Node runner writes one plan and summary per process. ci:static
+// runs the three test:unit:built groups and the separate frontend suite.
+// An earlier process's pass count cannot certify a later, truncated report.
+function passedTapCases(command, lines) {
+  const expected = command === 'ci:static' ? 4 : 1;
+  const names = new Set();
+  const invalid = () => { throw Error('Incomplete TAP run for ' + command); };
+  let reports = 0;
+  let current;
+  for (const [index, line] of lines.entries()) {
+    if (line === 'TAP version 13') {
+      if (current) invalid();
+      current = { topLevel: 0, total: 0 };
+      continue;
+    }
+    if (/^\s*(?:not ok \d+ |Bail out!)|^# (?:fail|cancelled|skipped|todo) [1-9]/.test(line)) invalid();
+    const pass = /^(\s*)ok (\d+) - (.+)$/.exec(line);
+    if (pass) {
+      if (!current || / # (?:SKIP|TODO)\b/i.test(pass[3])) invalid();
+      if (!pass[1]) {
+        current.topLevel++;
+        if (Number(pass[2]) !== current.topLevel) invalid();
+      }
+      current.total++;
+      names.add(pass[3]);
+      continue;
+    }
+    const plan = /^1\.\.(\d+)$/.exec(line);
+    if (!plan) continue;
+    if (!current || !current.topLevel || current.topLevel !== Number(plan[1])) invalid();
+    const summary = lines.slice(index + 1, index + 9).join('\n');
+    const counts = /^# tests ([1-9]\d*)\n# suites (\d+)\n# pass (\d+)\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms \d+(?:\.\d+)?$/.exec(summary);
+    if (!counts || counts[1] !== counts[3] || Number(counts[1]) + Number(counts[2]) !== current.total) invalid();
+    reports++;
+    current = undefined;
+  }
+  if (current || reports !== expected) invalid();
+  return names;
+}
+
 // Match actual TAP passes, complete browser markers and the native check's
 // structured result. Source strings, aggregate counts and skipped tests do not qualify.
 export function checkOutput(suite, { status, log, systemCheck }, build) {
   if (status !== 0) throw Error(suite.command + ' did not exit successfully.');
   const lines = log.split(/\r?\n/);
-  const isTap = tap.includes(suite.command);
-  if (isTap && (!lines.some(line => /^# pass [1-9]\d*$/.test(line)) ||
-      lines.some(line => /^\s*not ok \d+ |^# (?:fail|cancelled|skipped|todo) [1-9]/.test(line)))) {
-    throw Error('Incomplete TAP run for ' + suite.command);
-  }
-  const passed = new Set(isTap ? lines.flatMap(line => {
-    const match = /^\s*ok \d+ - (.+)$/.exec(line);
-    return match ? [match[1]] : [];
-  }) : lines);
+  const passed = tap.includes(suite.command) ? passedTapCases(suite.command, lines) : new Set(lines);
   const checks = systemCheck?.success === true && Array.isArray(systemCheck.checks) ? new Set(systemCheck.checks) : new Set();
   const missing = suite.checks.filter(({ name, source }) => {
     if (source === 'systemCheck') return !checks.has(name);
@@ -119,9 +151,16 @@ async function observe(suite, directory, build) {
 
 export async function readObservation(suite, directory, build, record) {
   const prefix = suite.command.replaceAll(':', '-') + '-';
-  if (record.commit !== build.commit || record.command !== suite.command ||
+  if (record.commit !== build.commit || record.command !== suite.command || typeof record.folder !== 'string' ||
       !record.folder.startsWith(prefix) || !/^[\w-]+$/.test(record.folder)) throw Error('Mismatched evidence for ' + suite.command);
   const folder = join(directory, record.folder);
+  const attempt = await readJson(join(folder, 'attempt.json'));
+  const fields = ['commit','command','folder','status','startedAt','elapsedMs'];
+  if (fields.some(field => attempt?.[field] !== record[field]) ||
+      !Number.isSafeInteger(record.elapsedMs) || record.elapsedMs <= 0 ||
+      !Number.isFinite(Date.parse(record.startedAt)) || new Date(record.startedAt).toISOString() !== record.startedAt) {
+    throw Error('Mismatched attempt for ' + suite.command);
+  }
   const log = await readFile(join(folder, 'output.log'), 'utf8');
   const rawChecks = suite.checks.some(c => c.source === 'systemCheck') && record.status === 0
     ? await readFile(join(folder, 'browser', 'native-system-check', 'result.json'), 'utf8') : '';

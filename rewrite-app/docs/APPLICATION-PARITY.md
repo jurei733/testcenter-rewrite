@@ -668,9 +668,13 @@ with its build products still present. Successful receipts are reread and
 checked. An unsuccessful attempt remains in its own directory. Start a
 fresh run after any source change.
 
-`report` checks the recorded commit, schema and plan, rereads the logs and
-the system check browser result, verifies their digests and requires every
-named observation. A missing receipt, a nonzero exit, incomplete TAP results
+`report` checks the recorded commit, schema and plan. The start, elapsed
+time, command, folder and exit status in the receipt must match the attempt
+on disk. The verifier rereads the logs and the system check browser result,
+verifies their digests and requires every named observation. Each Node
+test process must have a complete TAP plan with matching top-level and
+nested counts. This includes all four processes in `ci:static`.
+A missing receipt, a nonzero exit, incomplete TAP results
 or a missing browser marker fails verification. The JSON maps each row's
 check IDs to the corresponding command and observation. It contains no raw
 browser requests. The local receipts are intended for repeatable development

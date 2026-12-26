@@ -41,17 +41,39 @@ test('missing, new, renamed, reordered and untested requirements break the plan'
   assert.throws(() => buildPlan(matrix, {}, applicationTargets), /Unknown suite/);
 });
 
+const tapReport = name => [
+  'TAP version 13', '    ok 1 - ' + name, 'ok 1 - parent', '1..1',
+  '# tests 1', '# suites 1', '# pass 1', '# fail 0', '# cancelled 0',
+  '# skipped 0', '# todo 0', '# duration_ms 12.5', ''
+].join('\n');
+
 test('an unexecuted name, a skipped test, a failure and an incomplete process never count', () => {
-  const suite = { command: 'ci:static', checks: [{ name: 'exact case', key: 'id' }] };
-  const log = 'ok 4 - exact case\n# pass 1\n# skipped 0\n';
+  const suite = { command: 'test:compatibility:built', checks: [{ name: 'exact case', key: 'id' }] };
+  const log = tapReport('exact case');
   assert.deepEqual(checkOutput(suite, { status: 0, log }, fixture), ['id']);
-  for (const change of ['# Subtest: exact case', 'ok 4 - exact case later', 'ok 4 - exact case # SKIP', 'not ok 4 - exact case']) {
-    assert.throws(() => checkOutput(suite, { status: 0, log: log.replace('ok 4 - exact case', change) }, fixture));
+  for (const change of ['# Subtest: exact case', 'ok 1 - exact case later', 'ok 1 - exact case # SKIP', 'not ok 1 - exact case']) {
+    assert.throws(() => checkOutput(suite, { status: 0, log: log.replace('ok 1 - exact case', change) }, fixture));
   }
   for (const tail of ['# fail 1', '# skipped 1', '# cancelled 1', '# todo 1']) {
     assert.throws(() => checkOutput(suite, { status: 0, log: log + tail }, fixture));
   }
   for (const status of [null, 1, undefined]) assert.throws(() => checkOutput(suite, { status, log }, fixture));
+});
+
+test('each of the four static test processes requires its own complete TAP report', () => {
+  const suite = { command: 'ci:static', checks: [{ name: 'exact case', key: 'id' }] };
+  const last = tapReport('exact case');
+  const prefix = tapReport('other').repeat(3);
+  const run = log => checkOutput(suite, { status: 0, log }, fixture);
+  assert.deepEqual(run(prefix + last), ['id']);
+  for (const changed of [
+    last, prefix + last.split('1..1')[0], last + prefix.slice(0, -12),
+    prefix + last.replace('1..1','1..2'), prefix + last.replace('ok 1 - parent','ok 2 - parent'),
+    prefix + last.replace('# tests 1','# tests 2'), prefix + last.replace('# suites 1','# suites 0'),
+    prefix + last.replace('# fail 0\n',''), prefix + last.replace('# pass 1','# pass 2'),
+    prefix + last.replace('TAP version 13',''), prefix + last + 'ok 1 - extra\n',
+    prefix + tapReport('other') + 'ok 1 - exact case\n'
+  ]) assert.throws(() => run(changed));
 });
 
 test('the browser, system check and Docker markers require their own successful source and build', () => {
@@ -93,10 +115,13 @@ test('saved evidence stays bound to its suite, revision and complete output', as
   const suite = { command: 'smoke:ui:native-monitor:built', checks: [
     { name: 'passed', key: 'a' }, { name: 'saved', source: 'systemCheck', key: 'b' }
   ] };
-  const record = { commit: fixture.commit, command: suite.command, status: 0, folder: 'smoke-ui-native-monitor-built-sample' };
+  const record = { commit: fixture.commit, command: suite.command, status: 0, folder: 'smoke-ui-native-monitor-built-sample',
+    startedAt:'2026-12-26T12:00:00.000Z', elapsedMs:1200 };
   const folder = join(directory, record.folder);
   const file = join(folder, 'browser/native-system-check/result.json');
   await mkdir(join(folder, 'browser/native-system-check'), { recursive: true });
+  const attempt = join(folder, 'attempt.json');
+  await writeFile(attempt, JSON.stringify(record));
   await writeFile(join(folder, 'output.log'), 'passed\n');
   await writeFile(file, JSON.stringify({ success: true, checks: ['saved'] }));
   const read = overrides => readObservation(suite, directory, fixture, { ...record, ...overrides });
@@ -107,6 +132,14 @@ test('saved evidence stays bound to its suite, revision and complete output', as
   await assert.rejects(read({ commit: 'old' }), /Mismatched/);
   await assert.rejects(read({ command: 'ci:static' }), /Mismatched/);
   await assert.rejects(read({ folder: record.folder + '/../other' }), /Mismatched/);
+  await assert.rejects(read({ elapsedMs: 1201 }), /Mismatched/);
+  await assert.rejects(read({ startedAt: undefined }), /Mismatched/);
+  const {digest, ...original} = record;
+  for (const change of [{status:1},{command:'ci:static'},{folder:'stale'},{elapsedMs:-1},{startedAt:'invalid'}]) {
+    await writeFile(attempt, JSON.stringify({...original,...change}));
+    await assert.rejects(read(), /Mismatched/);
+  }
+  await writeFile(attempt, JSON.stringify(original));
   await writeFile(file, JSON.stringify({ success: true, checks: ['saved', 'other'] }));
   await assert.rejects(read(), /changed/);
 });
