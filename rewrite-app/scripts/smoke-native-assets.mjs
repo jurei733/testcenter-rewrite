@@ -100,12 +100,54 @@ try{
  await upload('booklet.xml',xml('Booklet','<Metadata><Id>OWNED.ASSET.BOOK</Id><Label>Owned Theme Book</Label></Metadata><Units><Unit id="OWNED.ASSET.UNIT" label="Owned asset Unit"/></Units>'));
  const themeLogins=[null,'Primar','Sekundar','Erwachsene'].map(theme=>'<Login name="owned-theme-'+(theme??'global').toLowerCase()+'" pw="owned-assets-password" mode="run-hot-return"><Booklet codes="c1">OWNED.ASSET.BOOK</Booklet><Booklet codes="c1">OWNED.ASSET.BOOK2</Booklet>'+(theme==='Primar'?'<AssetAssignments>'+assignment('logo',assets[2])+'</AssetAssignments>':'')+(theme?'<ViewSettings><theme>'+theme+'</theme></ViewSettings>':'')+'</Login>').join('');
  const monitorLogin='<Login name="owned-theme-monitor" pw="owned-assets-password" mode="monitor-group"><Profile id="full"/><AssetAssignments>'+assignment('logo',assets[2])+'</AssetAssignments><ViewSettings><theme>Primar</theme></ViewSettings></Login>';
- const themeRoster=roster.replace('<Group id=', '<Profiles><GroupMonitor><Profile id="full" label="Owned" view="full"/></GroupMonitor></Profiles><Group id=').replace('</Group>',themeLogins+monitorLogin+'</Group>').replace('label="Owned asset UI"','label="Owned Theme Group"');await upload('people.xml',themeRoster);await api('POST',prefix+'/participant-roster',{rosterText:themeRoster},false,201);
+ const direct = [
+   {name:'direct-primary', theme:'Primar', logo:assets[2]},
+   {name:'direct-secondary', theme:'Sekundar', logo:assets[1]},
+   {name:'direct-code', theme:'Sekundar', logo:assets[2], code:true}
+ ];
+ const directLogins = direct.map(({name,theme,logo,code}) => {
+   const opening = code ? '<Booklet codes="c1">' : '<Booklet>';
+   const books = ['OWNED.ASSET.BOOK','OWNED.ASSET.BOOK2'].map(id => opening + id + '</Booklet>').join('');
+   const custom = logo === assets[1] ? '' : '<AssetAssignments>' + assignment('logo',logo) + '</AssetAssignments>';
+   return '<Login name="' + name + '" mode="run-hot-return">' + books + custom +
+     '<ViewSettings><theme>' + theme + '</theme></ViewSettings></Login>';
+ }).join('');
+ const themeRoster=roster.replace('<Group id=', '<Profiles><GroupMonitor><Profile id="full" label="Owned" view="full"/></GroupMonitor></Profiles><Group id=').replace('</Group>',themeLogins+monitorLogin+directLogins+'</Group>').replace('label="Owned asset UI"','label="Owned Theme Group"');await upload('people.xml',themeRoster);await api('POST',prefix+'/participant-roster',{rosterText:themeRoster},false,201);
  const themeReady=async(page,theme,asset,code=false)=>{
   await page.waitForFunction(({theme,url,code})=>{const logo=document.querySelector('header .logo img'),illustration=document.querySelector('app-native-code-login .illustration img');return document.documentElement.dataset.applicationTheme===theme&&logo instanceof HTMLImageElement&&logo.complete&&logo.naturalWidth===1&&logo.src===url&&(!code||illustration instanceof HTMLImageElement&&illustration.complete&&illustration.naturalWidth>0&&new URL(illustration.src).pathname.endsWith('/code-input-illustration-'+(theme==='Sekundar'?'teens':'kids')+'.png'));},{theme,url:base+'/'+asset.url,code});
   await page.evaluate(()=>document.fonts.ready);
   return page.locator('header mat-toolbar').evaluate(n=>({headerColor:getComputedStyle(n).backgroundColor,theme:document.documentElement.dataset.applicationTheme}));
  };
+ reportSmokePhase('native-assets-direct-login-switch');
+ const directPage = await browser.newPage({locale:'de-DE'});
+ directPage.setDefaultTimeout(10_000);
+ directPage.on('pageerror',error => errors.push(error.name));
+ try {
+   const documents = [], starts = [];
+   directPage.on('request', request => {
+     if (request.isNavigationRequest() && request.frame() === directPage.mainFrame()) documents.push(request.resourceType());
+     if (request.method() === 'PUT' && request.url() === base + '/test') starts.push(true);
+   });
+   for (const [index, actor] of [...direct,direct[0]].entries()) {
+     const [reply] = await Promise.all([
+       directPage.waitForResponse(item => item.url() === base + '/session/login' && item.request().method() === 'PUT'),
+       index === 0 ? directPage.goto(base + '/app/#/' + actor.name)
+         : directPage.evaluate(name => { location.hash = '/' + name; },actor.name)
+     ]);
+     assert.equal(reply.status(),200);
+     assert.equal((await reply.json()).loginName,actor.name);
+     await directPage.waitForURL(base + '/app/native-start');
+     await directPage.locator(actor.code ? 'tc-code-input input' : 'tc-test-card').first().waitFor();
+     await themeReady(directPage,actor.theme,actor.logo,actor.code);
+     assert.equal(await directPage.locator('tc-test-card').count(),actor.code ? 0 : 2);
+   }
+   assert.deepEqual(documents,['document']);
+   assert.deepEqual(starts,[]);
+   await directPage.reload();
+   await directPage.locator('tc-test-card').first().waitFor();
+   await themeReady(directPage,direct[0].theme,direct[0].logo);
+   console.log('native_assets=same-document-direct-login-switch-updates-theme-logo-and-code-step:passed');
+ } finally { await directPage.close(); }
  for(const globalTheme of ['Primar','Sekundar','Erwachsene']){
   await api('PATCH','/api/v1/admin/original-interface/application-settings',{themeName:globalTheme},false);
   for(const loginTheme of [null,'Primar','Sekundar','Erwachsene'])for(const width of [390,1280]){

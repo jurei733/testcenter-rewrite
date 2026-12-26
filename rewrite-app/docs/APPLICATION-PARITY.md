@@ -24,6 +24,15 @@ the supervisor to the chooser. The browser distinguishes the authored
 participant texts from operator guidance. These checks cover presentation
 and recovery, while the independent lock and access tests cover enforcement.
 
+P001 and P106 follow four direct logins in the same document. The
+participant changes from a primary theme with a personal logo to a
+secondary theme with the group logo, then a code screen with the personal
+logo and finally the first starter. The browser checks the login replies,
+the displayed theme, the loaded image, the available booklets and the
+restored starter after a reload. No test may start during the switches.
+The native monitor suite includes this browser check. To run it separately
+use `npm run smoke:ui:native-assets:built`.
+
 P004 uses number and symbol grids with five positions and the alternative
 picture grid with three. It checks all three at 1280, 900, 768, 667, 390
 and 320 pixels in both profiles. The browser checks the positions, touch
@@ -174,6 +183,12 @@ P059, P063 and P065 cover the IQB 19.2 handling of package names.
 on both sides while independent files are imported. Two spellings of
 the same package suffix can receive individual errors without installing
 either package. Other ambiguous paths still reject the whole archive.
+For conflicting spellings the additional duplicate ID message identifies
+the first ZIP member in the rewrite. IQB 19.2 reads the extracted files
+with `readdir`, so a filesystem can choose a different first member.
+The same files are rejected. IQB 19.0 can lose the download when the
+suffix contains uppercase letters. The rewrite keeps the original file
+and retains the legacy directory naming in that profile.
 The tests also race two uploads for the same directory. Run
 `npm run test:native-resource-packages:built` and repeat with
 `FIRST_SLICE_STORE=postgres` and a disposable `FIRST_SLICE_POSTGRES_URL`.

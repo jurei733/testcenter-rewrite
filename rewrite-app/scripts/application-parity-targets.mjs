@@ -5,6 +5,7 @@ const compatibility = name => ['test:compatibility:built', name];
 const sqlite = name => ['test:integration:sqlite:built', name];
 const ui = (suite, marker) => ['smoke:ui:' + suite + ':built', marker];
 const native = marker => ui('native-monitor', marker);
+const directAssets = native('native_assets=same-document-direct-login-switch-updates-theme-logo-and-code-step:passed');
 const player = marker => ui('native-player-releases', marker);
 const playerEnd = name => ['19.0', '19.2'].map(version =>
   ui('original-player-exit', 'native_player_end=' + version + ':' + name + ':passed'));
@@ -42,6 +43,7 @@ const systemCheck = name => ['smoke:ui:native-monitor:built', name, 'systemCheck
 export const applicationTargets = [
   // 1. Participant Access And Session Lifecycle
   ["P001", "Login by direct link",
+    directAssets,
     ui("json-roster", "native_json_roster=protected-json-tsv-xml,scoped-native-modes,source-bookmarks,exact-run-ownership:passed"),
     unit("native direct sign-in respects its route and session owner: active"),
     unit("native direct sign-in respects its route and session owner: same document"),
@@ -633,6 +635,7 @@ export const applicationTargets = [
     ui("browser-warning", "native_browser_warning=application-warning-uses-the-login-card-and-stays-plain-text:passed"),
     sqlite("native public system config projects bootstrap settings and safe notice HTML")],
   ["P106", "App title, intro, legal notice, logo",
+    directAssets,
     publicSettings,
     ui("original-administration", "original_settings=title-edit-keeps-concurrent-theme-warning-and-deadline:passed"),
     unit("multipart-plain-text-disguised-as-png"),

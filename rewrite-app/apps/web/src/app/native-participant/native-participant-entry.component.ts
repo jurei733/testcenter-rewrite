@@ -241,10 +241,12 @@ export class NativeParticipantEntryComponent {
   this.textScope?.removeEventListener('abort',this.clearTexts);this.clearTexts();this.textScope=scope;
   if(!scope.aborted){this.cts.addCustomTexts(texts);scope.addEventListener('abort',this.clearTexts,{once:true});}
  }
- // A fragment link on the already open sign-in page does not bootstrap the
- // application again. Accept only the same direct names as the initial URL.
+ // A direct link can be followed from the sign-in page, the starter or
+ // the code form. Run the normal login flow again so that the new actor
+ // gets their own claims, theme and asset assignments.
  private openOriginalLoginFragment():void {
-  if(this.view.signal.aborted||this.session.access()||this.session.restoring()||this.session.busy()||
+  if(this.view.signal.aborted||this.session.restoring()||this.session.busy()||
+     (this.session.access()&&this.session.purpose()!=='participant')||
      this.missingRoute!==null||this.directLoginName)return;
   const destination=originalParticipantBookmark(window.location.hash);
   if(destination?.startsWith('/native-start/direct?'))void this.router.navigateByUrl(destination,{replaceUrl:true});
