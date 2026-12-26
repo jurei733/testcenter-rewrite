@@ -653,7 +653,8 @@ release from loose sources continues to require the metadata document.
 It is covered by the SQLite integration test for the full ASPECT package.
 
 P094 checks the system check navigation before the browser can scroll
-an off-screen target into view. At 320 × 700, 390 × 844 and 667 × 375
+an off-screen target into view. The complete Player frame including both
+borders must already fit before the first resize. At 320 × 700, 390 × 844 and 667 × 375
 the ASPECT page selector must fit below the Player. A separate embedded
 fixture reports 24 pages and selects page 19. At widths of 721, 1280,
 320, 667 and 390 pixels the arrows must remain reachable on a single

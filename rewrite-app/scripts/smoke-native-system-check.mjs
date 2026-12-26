@@ -189,6 +189,17 @@ if (!isSupervisedSmokeChild(import.meta.url)) {
     const sandbox = await page.locator('app-original-system-check-unit iframe').getAttribute('sandbox');
     assert.ok(sandbox.includes('allow-scripts')); assert.ok(!sandbox.includes('allow-same-origin'));
     const viewport = page.viewportSize();
+    const fitsBeforeResize = await page.locator('#originalSystemCheckUnit iframe').evaluate(frame => {
+      const box = frame.getBoundingClientRect();
+      const nav = document.querySelector('#originalSystemCheckPageNavigation').getBoundingClientRect();
+      return {
+        right: box.right - innerWidth,
+        bottom: box.bottom - nav.top
+      };
+    });
+    assert.ok(fitsBeforeResize.right <= 1 && fitsBeforeResize.bottom <= 1,
+      'Initial Player frame overflow in pixels ' + JSON.stringify(fitsBeforeResize));
+    mark('native-system-check-first-frame-fits-above-page-navigation-before-resizing');
     await page.setViewportSize({width: 390, height: 844});
     await page.waitForFunction(() => {
       const host = document.querySelector('#originalSystemCheckUnit');
