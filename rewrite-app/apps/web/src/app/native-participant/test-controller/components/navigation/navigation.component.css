@@ -1,8 +1,12 @@
 :host {
   display: flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .nav-button {
+  flex: none;
   background: var(--mat-sys-primary);
   color: var(--mat-sys-on-primary);
 }
@@ -23,12 +27,14 @@
   display: flex;
   align-items: center;
   box-sizing: border-box;
-  height: 40px;
+  min-width: 0;
+  min-height: 40px;
   border: 1px solid var(--theme-gray-80);
 }
 
 .label-container .label {
   padding: 0 8px;
+  overflow-wrap: anywhere;
 }
 
 .label-container.readonly {
@@ -36,7 +42,20 @@
 }
 
 .label-container.list {
+  height: 40px;
   border-radius: 0;
+}
+
+.label-container.list .label {
+  flex: none;
+}
+
+.page-numbers {
+  display: flex;
+  min-width: 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
 }
 
 .label-container.list.readonly {
@@ -46,6 +65,7 @@
 .list-item {
   border-left: 1px solid var(--mat-sys-primary);
   width: 37px;
+  min-width: 19px;
   height: 40px;
   display: flex;
   justify-content: center;

@@ -19,9 +19,13 @@
   </div>
 
   @if (navContext.labelMode === 'LIST') {
-    @for (item of maxListTabs; track item) {
-      <div class="list-item" [attr.data-cy]="dataCy + '-list-' + $index" [class.selected]="navContext.currentIndex === $index">{{item}}</div>
-    }
+    <div #pageNumbers class="page-numbers">
+      @for (item of maxListTabs; track item) {
+        <div class="list-item" [attr.data-cy]="dataCy + '-list-' + $index"
+             [attr.aria-current]="navContext.currentIndex === $index ? 'page' : null"
+             [class.selected]="navContext.currentIndex === $index">{{item}}</div>
+      }
+    </div>
   }
 </div>
 

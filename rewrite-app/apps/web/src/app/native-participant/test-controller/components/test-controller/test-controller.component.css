@@ -8,6 +8,8 @@
   background-color: var(--mat-sys-secondary);
   padding: 8px 24px;
   gap: 12px;
+  flex-wrap: wrap;
+  align-items: center;
 }
 
 .nav-header:empty {
@@ -54,11 +56,14 @@
   flex-wrap: wrap;
 }
 
-@media (max-width: 600px) {
+@media (max-width: 480px) {
   .nav-header {
-    flex-wrap: wrap;
+    padding-inline: 8px;
+    gap: 8px;
   }
+}
 
+@media (max-width: 600px) {
   .toolbar-header {
     flex-wrap: wrap;
   }
