@@ -389,6 +389,13 @@ observes recovery and verifies the saved response. The separate `/api/v1`
 check covers both entry methods, concurrent SSE clients, export, and the
 real 60-second lease. Run both with `npm run smoke:ui:participant-presence:built`.
 
+P046 and P047 use the settings button to change the activity view three
+times and toggle the group column twice. The monitor smoke records actual
+button rectangles during opening animations and at pointer down, verifies
+the ten pressed menu items in order and checks both live rows after each
+choice. The original theme retains the fade without scaling the controls
+between pointer down and release.
+
 P044, P045, P047, P058 and P061 include an end-to-end change to the
 monitor profiles in an uploaded Testtakers file. A workspace writer
 uploads two successive versions of the same XML, reopens the file page
