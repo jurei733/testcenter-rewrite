@@ -71,14 +71,76 @@ async function assertResultsIconSpacing(target,expectedMargin){
  assert.deepEqual(margins,Array(5).fill(expectedMargin));
 }
 
+const resultColumns = [
+ ['bookletsStarted', 'Testhefte gestartet', ['2', '1']],
+ ['numUnitsMin', 'Aufgaben min', ['1', '1']],
+ ['numUnitsMax', 'Aufgaben max', ['1', '1']],
+ ['numUnitsAvg', 'Aufgaben Mittelwert', ['1.0', '1.0']],
+ ['lastChange', 'Letzte Testzeit', null],
+];
+
+async function assertResultActions(results, role, selected, width) {
+ const controls = await results.locator('.flex-row button[data-cy]').evaluateAll(buttons => buttons.map(button => {
+  const box = button.getBoundingClientRect();
+  const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+  const range = document.createRange();
+  range.selectNodeContents(button.querySelector('.mdc-button__label'));
+  const text = [...range.getClientRects()].filter(rect => rect.width && rect.height);
+  return {action:button.dataset.cy, disabled:button.disabled,
+   reachable:box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight &&
+    (button.disabled || button.contains(hit)),
+   fits:text.length > 0 && text.every(rect => rect.left >= box.left - 1 && rect.right <= box.right + 1 &&
+    rect.top >= box.top - 1 && rect.bottom <= box.bottom + 1)};
+ }));
+ assert.deepEqual(controls, ['download-responses','download-logs','download-comments-newFormat','download-comments','delete-files']
+  .map(action => ({action, disabled:!selected || (role === 'RO' && action === 'delete-files'), reachable:true, fits:true})),
+  width+'px: all export and deletion actions');
+}
+
+async function focusResultColumn(page, list, column, width) {
+ await page.keyboard.press('Tab');
+ await page.waitForFunction(column => {
+  const region = document.querySelector('#originalWorkspaceResults .results-table-scroll');
+  const header = region.querySelector('mat-header-cell.mat-column-' + column);
+  const left = region.querySelector('mat-header-cell.mat-column-' + (column === 'groupName' ? 'selectCheckbox' : 'groupName'));
+  const box = header.getBoundingClientRect();
+  const viewport = region.clientWidth ? region : region.querySelector('mat-table');
+  return header.contains(document.activeElement) && document.activeElement.matches(':focus-visible') &&
+   box.left >= left.getBoundingClientRect().right - 1 && box.right <= viewport.getBoundingClientRect().left + viewport.clientWidth + 1;
+ }, column);
+ const cells = await list.locator(':is(mat-header-cell, mat-cell).mat-column-' + column).evaluateAll(elements => elements.map(cell => {
+  const box = cell.getBoundingClientRect();
+  const text = document.createRange();
+  text.selectNodeContents(cell);
+  const pieces = [...text.getClientRects()].filter(rect => rect.width && rect.height);
+  return {text:cell.textContent.trim(), fullyVisible:pieces.length > 0 && pieces.every(rect =>
+   rect.left >= box.left - 1 && rect.right <= box.right + 1 && rect.top >= box.top - 1 && rect.bottom <= box.bottom + 1)};
+ }));
+ assert.ok(cells.length && cells.every(cell => cell.fullyVisible), width+'px: '+column+' is clipped');
+ return cells.map(cell => cell.text);
+}
+
+async function assertResultsWidths(page, rowCount, widths) {
+ const results = page.locator('#originalWorkspaceResults[aria-busy="false"]');
+ const list = results.getByRole('region', {name:'Ergebnisgruppen'});
+ await results.waitFor();
+ assert.equal(await results.locator('mat-row').count(), rowCount);
+ for (const width of widths) {
+  await page.setViewportSize({width,height:844});
+  await page.evaluate(() => document.fonts.ready);
+  await assertResultActions(results, 'RW', false, width);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+  await list.locator('mat-header-cell input[type="checkbox"]').focus();
+  await focusResultColumn(page, list, 'groupName', width);
+  for (const [column,label] of resultColumns) {
+   const cells = await focusResultColumn(page, list, column, width);
+   assert.equal(cells.length, rowCount + 1);
+   assert.equal(cells[0], label);
+  }
+ }
+}
+
 async function assertMobileResultsLayout(browser, expected) {
- const columns = [
-  ['bookletsStarted', 'Testhefte gestartet', ['2', '1']],
-  ['numUnitsMin', 'Aufgaben min', ['1', '1']],
-  ['numUnitsMax', 'Aufgaben max', ['1', '1']],
-  ['numUnitsAvg', 'Aufgaben Mittelwert', ['1.0', '1.0']],
-  ['lastChange', 'Letzte Testzeit', null],
- ];
  for (const [width, role] of [[320, 'RW'], [390, 'RO']]) {
   const context = await browser.newContext({viewport:{width,height:844}, locale:'de-DE', timezoneId:'Europe/Berlin'});
   const evidence = 'mobile-results-' + width + '-' + role;
@@ -97,30 +159,11 @@ async function assertMobileResultsLayout(browser, expected) {
 
    await list.focus();
    await mobile.keyboard.press('Tab');
-   await mobile.keyboard.press('Tab');
-   assert.ok(await list.locator('mat-header-cell.mat-column-groupName').evaluate(cell => cell.contains(document.activeElement)));
-   for (const [column, label, values] of columns) {
-    await mobile.keyboard.press('Tab');
-    await mobile.waitForFunction(column => {
-     const region = document.querySelector('#originalWorkspaceResults .results-table-scroll');
-     const header = region.querySelector('mat-header-cell.mat-column-' + column);
-     const sticky = region.querySelector('mat-header-cell.mat-column-groupName').getBoundingClientRect();
-     const range = header.getBoundingClientRect();
-     return header.contains(document.activeElement) && document.activeElement.matches(':focus-visible') &&
-      range.left >= sticky.right - 1 && range.right <= region.getBoundingClientRect().left + region.clientWidth + 1;
-    }, column);
-    const cells = await list.locator(':is(mat-header-cell, mat-cell).mat-column-' + column).evaluateAll(elements => elements.map(cell => {
-     const box = cell.getBoundingClientRect();
-     const text = document.createRange();
-     text.selectNodeContents(cell);
-     const pieces = [...text.getClientRects()].filter(rect => rect.width && rect.height);
-     return {text:cell.textContent.trim(), fullyVisible:pieces.length > 0 && pieces.every(rect =>
-      rect.left >= box.left - 1 && rect.right <= box.right + 1 && rect.top >= box.top - 1 && rect.bottom <= box.bottom + 1)};
-    }));
-    assert.equal(cells.length, 3);
-    assert.ok(cells.every(cell => cell.fullyVisible), `${width}px: ${label} is clipped`);
-    assert.equal(cells[0].text, label);
-    const data = cells.slice(1).map(cell => cell.text);
+   await focusResultColumn(mobile, list, 'groupName', width);
+   for (const [column, label, values] of resultColumns) {
+    const [header,...data] = await focusResultColumn(mobile, list, column, width);
+    assert.equal(header, label);
+    assert.equal(data.length, 2);
     if (values) assert.deepEqual(data, values);
     else for (const time of data) assert.match(time, /^\d{2}\.\d{2}\.\d{4} \d{2}:\d{2}$/);
     assert.deepEqual(await identityPositions(), atStart, `${width}px: the group and selection columns must stay visible`);
@@ -133,15 +176,7 @@ async function assertMobileResultsLayout(browser, expected) {
    const lastExport = results.locator('[data-cy="download-comments"]');
    await lastExport.and(mobile.locator(':enabled')).waitFor();
    assert.equal(await group.isChecked(), true);
-   const controls = await results.locator('.flex-row button[data-cy]').evaluateAll(buttons => buttons.map(button => {
-    const rect = button.getBoundingClientRect();
-    const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
-    return {action:button.dataset.cy, disabled:button.disabled,
-     reachable:rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight &&
-      (button.disabled || button.contains(hit))};
-   }));
-   assert.deepEqual(controls, ['download-responses','download-logs','download-comments-newFormat','download-comments','delete-files']
-    .map(action => ({action, disabled:role === 'RO' && action === 'delete-files', reachable:true})));
+   await assertResultActions(results, role, true, width);
    await mobile.screenshot({path:join(artifacts,evidence+'-selected.png')});
    const downloaded = mobile.waitForEvent('download');
    await lastExport.press('Enter');
@@ -313,6 +348,15 @@ try{
   await tab('Ergebnisse/Antworten');await selectGroup('Ergebnisgruppe B');await page.locator('[data-cy="delete-files"]').click();await waitForMaterialDialog(page);
   await page.locator('[data-cy="dialog-confirm"]').click();await page.waitForFunction(()=>document.querySelectorAll('#originalWorkspaceResults mat-row').length===1);
   const remaining=JSON.parse((await native('/workspace/'+workspaceId+'/results')).bytes);assert.deepEqual(remaining.map(r=>r.groupName),['OWNED.RESULT.A']);mark('actual-selected-group-delete');
+  await assertResultsWidths(page, 1, [600,667,719,720,768,900,1280]);
+  await selectGroup('Ergebnisgruppe A');
+  await page.locator('[data-cy="delete-files"]').click();
+  await waitForMaterialDialog(page);
+  await page.locator('[data-cy="dialog-confirm"]').click();
+  await page.locator('#originalWorkspaceResults mat-row').waitFor({state:'detached'});
+  assert.deepEqual(JSON.parse((await native('/workspace/'+workspaceId+'/results')).bytes),[]);
+  await assertResultsWidths(page, 0, [320,390,599,600,667,719,720,768,900,1280]);
+  mark('empty-results-exports-and-keyboard-sort-after-last-group-delete');
  }finally{await write.close();}
  assert.deepEqual(errors,[]);assert.ok(wire.length>0);assert.ok(wire.every(r=>r.native&&!r.canonical));
  await writeFile(join(artifacts,'results.json'),JSON.stringify({verified:true,markers,nativeRequests:wire,sourceOfData:'real application services and native HTTP; owned SQLite; no route DTO stubs',fullOriginalParityProven:false},null,2));

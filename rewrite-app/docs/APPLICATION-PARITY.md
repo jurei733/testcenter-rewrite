@@ -101,6 +101,13 @@ range on all reported module versions. IQB 19.2 applies that range only
 to players. An editor or widget can still have its own validation errors.
 The unqualified catalogue continues to use its original response shape.
 
+P067–P069 and P071 exercise the export bar and the six sortable columns
+with a remaining group and after deleting the last group. In the compact
+layout the selection and group stay pinned during horizontal scrolling.
+The same layout applies with zero rows. The desktop layout starts at
+720 CSS pixels. The browser checks that the buttons fit, keyboard focus
+reveals each heading, and the empty table cannot export or delete data.
+
 P098, P100, P107 and P108 also exercise the Rewrite's delegated account
 management in `npm run smoke:ui:native-delegation:built`. The two tenants
 and their workspaces deliberately have the same display names. An operator

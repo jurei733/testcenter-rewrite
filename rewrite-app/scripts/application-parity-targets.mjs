@@ -20,6 +20,8 @@ const entry = check => ui('participant-entry', 'native_participant_entry=' + che
 const content = check => ui('content', 'native_content=' + check + ':passed');
 const studyFiles = content('multipart-roster-and-system-check-with-linked-booklet-and-unit-round-trip');
 const playerFiles = content('owned-workspace-multipart-upload-and-report');
+const emptyGroupExports = ui('original-workspace-files',
+  'native_workspace_results=empty-results-exports-and-keyboard-sort-after-last-group-delete:passed');
 const systemCheck = name => ['smoke:ui:native-monitor:built', name, 'systemCheck'];
 
 export const applicationTargets = [
@@ -372,14 +374,17 @@ export const applicationTargets = [
 
   // 7. Data Collection And Exports
   ["P067", "Response export CSV",
+    emptyGroupExports,
     unit("responses raw CSV and raw JSON bytes"),
     ui("original-workspace-files", "native_workspace_results=four-downloads-two-tabs-cancel-reload-Primar-1280-RW:passed"),
     ui("delete-group-results", "native_group_deletion=four-browser-csvs-and-protected-selected-zip:passed")],
   ["P068", "Log export CSV",
+    emptyGroupExports,
     unit("logs raw CSV and raw JSON bytes"),
     unit("Original 19 CSV preserves delimiters, newlines and literal backslash quotes in logs"),
     ui("original-workspace-files", "native_workspace_results=four-downloads-two-tabs-cancel-reload-Primar-1280-RW:passed")],
   ["P069", "Review export CSV",
+    emptyGroupExports,
     unit("reviews-legacy raw CSV and raw JSON bytes"),
     unit("reviews-enhanced raw CSV and raw JSON bytes"),
     ui("original-workspace-files", "native_workspace_results=four-downloads-two-tabs-cancel-reload-Primar-1280-RW:passed")],
@@ -388,6 +393,7 @@ export const applicationTargets = [
     ui("original-workspace-files", "native_syscheck_reports=Primar-1280:passed"),
     ui("original-workspace-files", "native_syscheck_reports=Primar-390:passed")],
   ["P071", "Group-level deletion of collected results",
+    emptyGroupExports,
     ui("delete-group-results", "native_group_deletion=snapshots-include-all-runs-and-foreign-same-group-names:passed"),
     ui("delete-group-results", "native_group_deletion=same-name-groups-retain-exact-native-rows-after-deletion:passed"),
     ui("delete-group-results", "native_group_deletion=read-only-and-exact-workspace-tenant-boundaries:passed"),

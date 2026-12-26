@@ -19,8 +19,6 @@ import {createOriginalWorkspaceResultsTransport} from './original-workspace-resu
 import {RewriteAppUiStateService} from './rewrite-app-ui-state.service';
 import {downloadBlobFile} from './download-text-file';
 
-const compactGroupLabelLength = 24;
-
 @Component({selector:'app-original-workspace-results',standalone:true,
  providers:[OriginalToastService],
  imports:[CommonModule,MatButton,MatCheckbox,MatDialogActions,MatDialogClose,MatDialogContent,MatDialogTitle,
@@ -46,7 +44,6 @@ export class OriginalWorkspaceResultsComponent implements OnChanges,OnDestroy {
  @ViewChild('mixedDeletionDialog') private mixedDeletionDialog?:TemplateRef<unknown>;
  private deletion:MatDialogRef<unknown, boolean|string>|null=null;
  typedMixedWorkspaceKey='';
- hasLongGroupLabel=false;
  readonly resultDataSource=new MatTableDataSource<OriginalResultRow>([]);
  readonly displayedColumns=['selectCheckbox','groupName','bookletsStarted','numUnitsMin','numUnitsMax','numUnitsAvg','lastChange'];
  readonly groupDataSources=new Map<string,MatTableDataSource<OriginalTestRow>>();
@@ -54,8 +51,6 @@ export class OriginalWorkspaceResultsComponent implements OnChanges,OnDestroy {
   ()=>({token:this.state.ops.adminSessionToken.trim(),tenantKey:this.tenantKey,workspaceKey:this.workspaceKey,view:this.view}),
   ()=>{if(!this.destroyed){
    this.resultDataSource.data=this.controller.rows;
-   this.hasLongGroupLabel=this.view==='results' &&
-    this.controller.rows.some(row=>row.groupLabel.length>compactGroupLabelLength);
    const names=new Set(this.controller.groups.map(g=>g.name));for(const key of this.groupDataSources.keys())if(!names.has(key))this.groupDataSources.delete(key);
    for(const group of this.controller.groups){let source=this.groupDataSources.get(group.name);if(!source){source=new MatTableDataSource<OriginalTestRow>([]);this.groupDataSources.set(group.name,source);}source.data=group.rows;}
    this.roleChange.emit(this.controller.role);this.changed.markForCheck();
