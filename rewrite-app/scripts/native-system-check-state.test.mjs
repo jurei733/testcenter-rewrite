@@ -172,6 +172,7 @@ test('native directory keeps exact int64 identity, ordered duplicates and arbitr
 // orders. The opener is a code capability; all requests/dialog ownership stays
 // with the document, including an early fallback and later routed registration.
 const rootCore=await import('@angular/core');
+const httpError=await import(errorUrl);
 const rootSource=await readFile(new URL('../apps/web/src/app/bootstrap-root.component.ts',import.meta.url),'utf8');
 const rootCode=ts.transpileModule(rootSource,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,experimentalDecorators:true}}).outputText;
 function rootFixture(t,pathname='/app/r/check-starter',online=true,settings={loaded:()=>true}){
@@ -186,7 +187,7 @@ function rootFixture(t,pathname='/app/r/check-starter',online=true,settings={loa
   if(spec==='@angular/core')return {...rootCore,Component:()=>value=>value,Injector:'injector',inject:key=>bindings[key],effect:callback=>{effects.push(callback);callback();}};
   if(spec==='@angular/router')return {Router:'router',RouterOutlet:class{},NavigationEnd:class{},NavigationStart:class{}};
   if(spec==='@angular/core/rxjs-interop')return {takeUntilDestroyed:()=>{}};
-  if(spec.endsWith('native-http-error'))return {NativeMonitorHttpError:class extends Error{constructor(status,message,response){super(message);this.status=status;this.response=response;}}};
+  if(spec.endsWith('native-http-error'))return httpError;
   if(spec.endsWith('application-settings.service'))return {ApplicationSettingsService:'settings'};
   if(spec.endsWith('bug-report-dialog.component'))return {BugReportDialogComponent:class{}};
   if(spec.endsWith('bug-report.service'))return {BugReportService:'bugReports'};
@@ -231,6 +232,33 @@ test('a destroyed document cannot display a pending fallback or a subsequently r
 test('a genuinely new mode failure replaces the old dialog once under the same document owner',t=>{
  const f=rootFixture(t),first=Error('first failure'),second=Error('second failure');f.register();f.problem(first);f.problem(second);
  assert.equal(f.opens.length,2);assert.deepEqual(f.closed,[first]);assert.equal(f.opens[0].owner,f.opens[1].owner);assert.equal(f.opens[1].error,second);
+});
+test('a disconnected run owns the retry action without a second transport dialog',async t=>{
+ const f=rootFixture(t,'/app/native-test/1/u/1');
+ const error=new TypeError('Network unavailable');
+ f.problem(error);
+ f.component.interruptedRun.set(true);
+ f.problem(error);
+ f.fallback.resolve({openNativeSystemCheckInstallationError:f.open});
+ await settleRoot();
+ assert.equal(f.opens.length,0);
+ f.register();
+ f.problem(new httpError.NativeMonitorHttpError(503,'Unavailable'));
+ assert.equal(f.opens.length,0);
+ const invalid=new Error('Unexpected public configuration');
+ f.problem(invalid);
+ assert.equal(f.opens.length,1);
+ assert.equal(f.opens[0].error,invalid);
+});
+test('opening the reconnect view retires an already visible network dialog',t=>{
+ const f=rootFixture(t,'/app/native-test/1');
+ const error=new TypeError('Network unavailable');
+ f.register();f.problem(error);
+ assert.equal(f.opens.length,1);
+ f.component.interruptedRun.set(true);f.problem(error);
+ assert.deepEqual(f.closed,[error]);
+ f.component.interruptedRun.set(false);f.problem(error);
+ assert.equal(f.opens.length,2);
 });
 test('an offline participant entry defers the mode error and refreshes it when it reconnects',t=>{
  const f=rootFixture(t,'/app/native-start/login',false);

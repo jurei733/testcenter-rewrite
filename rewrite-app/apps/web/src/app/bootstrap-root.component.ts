@@ -2,7 +2,7 @@ import {Component,Injector,effect,inject,signal,untracked} from '@angular/core';
 import {Router,RouterOutlet,NavigationEnd,NavigationStart} from '@angular/router';
 import {takeUntilDestroyed} from '@angular/core/rxjs-interop';
 import {ApplicationSettingsService} from './application-settings.service';
-import {NativeMonitorHttpError} from './native-monitor/native-http-error';
+import {NativeMonitorHttpError, nativeConnectionUnavailable} from './native-monitor/native-http-error';
 import type {ApiErrorLike} from './rewrite-app-api.service';
 import {BugReportDialogComponent} from './bug-report-dialog.component';
 import {BugReportService} from './bug-report.service';
@@ -12,7 +12,8 @@ import {NativeErrorPresenterService,type NativeErrorPresenter} from './native-er
 
 @Component({selector:'app-root',standalone:true,imports:[RouterOutlet,BugReportDialogComponent],
  template:`@if(participantEntryView()&&!online()){<section class="offline-shell-banner" role="status" aria-live="polite"><strong>Offline</strong><span>Die Oberfläche ist verfügbar. Für Anmeldung, Testinhalte und Speichern ist eine Internetverbindung erforderlich.</span></section>}
- <router-outlet />
+ <router-outlet #outlet="outlet" (activate)="interruptedRun.set(outlet.activatedRouteData['interruptedRun'] === true)"
+    (deactivate)="interruptedRun.set(false)" />
  @if (!nativeTestView()) {
   @defer (when bugReports.isOpen()) { <app-bug-report-dialog /> }
  }`,
@@ -22,6 +23,7 @@ export class BootstrapRootComponent {
  readonly bugReports=inject(BugReportService);
  readonly nativeTestView=signal(this.isNativeTestPath(location.pathname.replace(/^\/app(?=\/|$)/, '')));
  readonly participantEntryView=signal(this.isParticipantEntryPath(location.pathname.replace(/^\/app(?=\/|$)/, '')));
+ readonly interruptedRun=signal(false);
  private readonly errors=inject(NativeErrorPresenterService);
  private readonly router=inject(Router);
  private readonly installation=inject(NativeSystemCheckInstallationService);
@@ -70,12 +72,14 @@ export class BootstrapRootComponent {
   void this.loadPublicSettings();
   effect(()=>{
    const problem=this.startupProblem(),presenter=this.errors.presenter();
-   if(problem instanceof TypeError&&this.participantEntryView()&&!this.online()){
-    if(problem===this.presentedInstallationProblem){
-     this.closeInstallationError?.();
-     this.closeInstallationError=undefined;
-     this.presentedInstallationProblem=undefined;
-    }
+   if((problem instanceof TypeError&&this.participantEntryView()&&!this.online())||
+      (this.interruptedRun()&&nativeConnectionUnavailable(problem))){
+    // The reconnect view owns the same transport failure. A startup
+    // dialog, including one still loading, would cover its retry action.
+    this.errorRevision++;
+    this.closeInstallationError?.();
+    this.closeInstallationError=undefined;
+    this.presentedInstallationProblem=undefined;
     return;
    }
    if(problem&&problem!==this.dismissedInstallationProblem&&problem!==this.presentedInstallationProblem){

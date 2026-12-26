@@ -148,6 +148,53 @@ test('only an acknowledged native sign-in updates the last role for the old over
  assert.equal(originalStarterRole(),'native');
 },'saved-monitor'));
 
+test('a disconnected participant reload keeps the run bookmark without granting access',()=>fixture(async values=>{
+ const location=globalThis.location;
+ try {
+  for(const path of ['/app/native-test/1/u/3','/app/native-test/1','/app/native-test/1/status']) {
+   globalThis.location=new URL('https://example.test'+path);
+   for(const failure of [new TypeError('Network unavailable'),new DOMException('Timed out','TimeoutError'),503]) {
+    values.set(storageKey,'saved');values.set(storageKey+'-purpose','participant');
+    globalThis.fetch=async()=>{if(typeof failure==='number')return response('Unavailable',failure);throw failure;};
+    const interrupted=new NativeMonitorSessionService();
+    await settle();
+    assert.equal(interrupted.access(),null);
+    assert.equal(interrupted.restoring(),false);
+    assert.equal(interrupted.canRetryParticipantRestore,true);
+    assert.equal(values.get(storageKey),'saved');
+    assert.equal(values.get(storageKey+'-purpose'),'participant');
+    globalThis.fetch=async()=>response(participant('saved'));
+    const reopened=new NativeMonitorSessionService();await settle();
+    assert.equal(reopened.canRetryParticipantRestore,false);
+    assert.equal(reopened.access()?.token,'saved');
+    await interrupted.logout();
+    assert.equal(interrupted.canRetryParticipantRestore,false);
+    assert.equal(values.has(storageKey),false);
+   }
+  }
+ } finally {if(location===undefined)delete globalThis.location;else globalThis.location=location;}
+}));
+
+test('only an interrupted participant run can retry and server rejections still clear the bookmark',()=>fixture(async values=>{
+ const location=globalThis.location;
+ try {
+  for(const [path,purpose,status] of [
+   ['native-test/1','monitor',0],['native-start','participant',0],
+   ['native-test/1','participant',401],['native-test/1/u/2','participant',403],
+   ['native-test/1','participant',404],['native-test/1','participant',200]
+  ]) {
+   globalThis.location=new URL('https://example.test/app/'+path);
+   values.set(storageKey,'saved');values.set(storageKey+'-purpose',purpose);
+   globalThis.fetch=async()=>{if(!status)throw new TypeError('Unavailable');return response('Invalid',status);};
+   const session=new NativeMonitorSessionService();await settle();
+   assert.equal(session.access(),null);
+   assert.equal(session.canRetryParticipantRestore,false);
+   assert.equal(values.has(storageKey),false);
+   assert.equal(!!session.takeRestoreRejection(),[401,403].includes(status));
+  }
+ } finally {if(location===undefined)delete globalThis.location;else globalThis.location=location;}
+}));
+
 test('an invalid restored session reports only its error ID once and removes the credential',()=>fixture(async values=>{
  globalThis.fetch=async()=>new Response('private revoked credential', {status:403,headers:{'error-id':'owned-error'}});
  const session=new NativeMonitorSessionService();

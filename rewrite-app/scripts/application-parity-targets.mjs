@@ -293,6 +293,12 @@ export const applicationTargets = [
     native("native_participant_ui=real-Test-state-and-independent-parameter-are-durable-before-the-Source-buffer-dispatches:passed")],
   ["P025", "Resume after browser reload/interruption",
     ...radioAnswers,
+    unit('a disconnected participant reload keeps the run bookmark without granting access'),
+    unit('only an interrupted participant run can retry and server rejections still clear the bookmark'),
+    unit('a disconnected run owns the retry action without a second transport dialog'),
+    unit('opening the reconnect view retires an already visible network dialog'),
+    ...["19.0", "19.2"].flatMap(profile => ["online-event", "manual-retry", "session-deadline"].map(trigger =>
+      ui("adaptive-runtime", "adaptive_native=" + profile + ":interrupted-reload-" + trigger + ":passed"))),
     unit('manual reload uses the current player report and save receipt only once and cancels on retirement'),
     unit('participant shell refresh accepts only its own worker and handles missing, retired and older workers'),
     unit('explicit participant reload refreshes unchanged shell assets and preserves the offline copy on failure'),

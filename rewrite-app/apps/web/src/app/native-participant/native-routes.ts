@@ -1,5 +1,5 @@
 import {inject} from '@angular/core';
-import {Router,type Routes,type CanActivateFn,type CanDeactivateFn} from '@angular/router';
+import {Router,type Routes,type CanActivateFn,type CanDeactivateFn,type CanMatchFn} from '@angular/router';
 import {firstValueFrom,isObservable} from 'rxjs';
 import {afterNativeSessionRestore} from '../native-monitor/native-session-route.guard';
 import {NativeMonitorSessionService} from '../native-monitor/native-session.service';
@@ -7,6 +7,7 @@ import {legacyBookmarkQueryKey} from './original-participant-bookmark';
 import {NativeRunRuntime,validNativeTestId} from './native-run-runtime.service';
 import type {NativeRunContext} from './native-run-context';
 import {NativeRunHostComponent} from './native-run-host.component';
+import {NativeRunReconnectComponent} from './native-run-reconnect.component';
 import {UnithostComponent} from './test-controller/components/unithost/unithost.component';
 import {TestStatusComponent} from './test-controller/components/test-status/test-status.component';
 import {UnitActivateGuard} from './test-controller/routing/unit-activate.guard';
@@ -22,6 +23,11 @@ function ownedGuard(ctx:NativeRunContext,run:()=>unknown,retiredResult:boolean):
   Promise.resolve(isObservable(result)?firstValueFrom(result):result).then(value=>resolve(ctx.current?value:retiredResult),error=>ctx.current?reject(error):resolve(retiredResult)).finally(()=>ctx.signal.removeEventListener('abort',abort));
  });
 }
+const interruptedRun:CanMatchFn=(_route,segments)=>{
+ if(!validNativeTestId(segments[0]?.path??''))return false;
+ const session=inject(NativeMonitorSessionService);
+ return afterNativeSessionRestore(session,()=>session.canRetryParticipantRestore);
+};
 const access:CanActivateFn=route=>{
  const session=inject(NativeMonitorSessionService),router=inject(Router);
  return afterNativeSessionRestore(session,()=>{
@@ -45,6 +51,7 @@ const runExit:CanDeactivateFn<NativeRunHostComponent>=(component,route,state,nex
 };
 export const nativeParticipantRoutes:Routes=[
  {path:'status',pathMatch:'full',canActivate:[access],loadComponent:()=>import('./native-standalone-test-status.component').then(module=>module.NativeStandaloneTestStatusComponent)},
+ {path:'**',canMatch:[interruptedRun],component:NativeRunReconnectComponent,data:{interruptedRun:true}},
  {path:':t',component:NativeRunHostComponent,canActivate:[access],canDeactivate:[runExit],children:[
  {path:'',pathMatch:'full',children:[]},
  {path:'status',component:TestStatusComponent},

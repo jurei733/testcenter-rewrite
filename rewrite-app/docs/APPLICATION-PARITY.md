@@ -300,6 +300,35 @@ fall back to the current shell cache on a network or server failure.
 P025 also runs `smoke:ui:offline-shell:built` to check offline startup
 and online recovery with a registered worker.
 
+For an active participant test, the adaptive browser check disconnects
+the owned server from all clients, including the Service Worker. The
+participant edits a response while disconnected. After a failed PUT the
+test reloads the document from the worker. The original address must
+remain visible with a public retry screen and no player or login form.
+An interrupted session read on this route leaves the previous bookmark
+in place. A fresh server check must succeed before a test can open.
+An explicit denial still retires the bookmark. The test verifies both
+the automatic return and “Erneut versuchen” while the browser still
+reports a network connection. A transport error during the public system
+check must leave that button usable.
+
+On return, the test verifies the exact answer on the server. It clicks
+at the previously measured field position and adds a space with the
+keyboard. The active player and the next PUT must contain the entire
+restored value plus the space. The edit must survive a second reload.
+Run `npm run smoke:ui:adaptive-runtime:built` for both profiles. The
+standard Chromium run also puts the browser offline before reloading.
+The optional Firefox run exercises the same case, including recovery
+when the local online flag changes without an event. In Playwright
+WebKit the offline switch can abort navigation before the worker gets
+the request. Its separate `online-after-reload` scenario disconnects
+the server first and changes the device flag on the retry screen.
+These cases require an installed worker, browser storage, the same
+participant and a valid session. They cover a reload in saving mode.
+One more case holds the session read until its real 20-second deadline.
+The router must allow the request to finish and show the retry screen.
+The browser retries and verifies the exact address and retained input.
+
 P026 checks returning to a page, switching pages and units immediately
 and reloading as soon as the page controls change. The last two cases
 use Simple 5.2.0 and 6.0.5. Both report their own state immediately on
