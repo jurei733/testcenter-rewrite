@@ -657,6 +657,23 @@ in a browser. The older 19.0 expectation of no protection for participant
 logins differs from the protected Rewrite. Passing these checks cannot
 be counted as executing those four Cypress scenarios.
 
+### Demo completion warnings
+
+The original assertion in `Test-Controller/demo.cy.ts:226` expects another
+warning when leaving Aufgabe2 to return to Aufgabe1. In both IQB releases,
+the Player has already reported complete presentation and response for
+Aufgabe2. Neither application displays another warning. Record the original
+assertion as failed even when the following independent checks pass.
+
+`smoke:ui:original-exit-completeness:built` also runs
+[demo navigation](../scripts/smoke-native-demo-navigation.mjs) in both
+profiles with the original 1e and 1f Booklets. The check reads the Player's
+progress events and records the rendered warnings. For `ON` and `ALWAYS`,
+advancing from incomplete Aufgabe1 issues a warning about both presentation
+and response. After dismissing it, returning from complete Aufgabe2 is
+silent. In a separate session, returning from incomplete Aufgabe1 warns
+only with `ALWAYS`. All eight branches must pass for P011, P029 and P030.
+
 ## Account menu and narrow starters
 
 The additional account comparison needs the same verified Original build,

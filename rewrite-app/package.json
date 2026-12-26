@@ -278,7 +278,7 @@
     "stop:compose:postgres:production": "REWRITE_APP_PRODUCTION_BOUNDARY=true node ./scripts/compose-postgres.mjs down",
     "reset:local": "node ./scripts/reset-local-state.mjs",
     "smoke:ui:original-starter-advisories:built": "node ./scripts/smoke-original-starter-advisories.mjs",
-    "smoke:ui:original-exit-completeness:built": "node ./scripts/smoke-original-exit-completeness.mjs",
+    "smoke:ui:original-exit-completeness:built": "node ./scripts/smoke-original-exit-completeness.mjs && node ./scripts/smoke-native-demo-navigation.mjs",
     "smoke:ui:native-timed-lock-exit:built": "node ./scripts/smoke-native-timed-lock-exit.mjs",
     "smoke:ui:native-nested-expiry:built": "node ./scripts/smoke-native-nested-expiry.mjs",
     "smoke:ui:native-original-sample:built": "node ./scripts/smoke-native-original-sample-package.mjs",

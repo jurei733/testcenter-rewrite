@@ -7,6 +7,9 @@ const ui = (suite, marker) => ['smoke:ui:' + suite + ':built', marker];
 const native = marker => ui('native-monitor', marker);
 const directAssets = native('native_assets=same-document-direct-login-switch-updates-theme-logo-and-code-step:passed');
 const player = marker => ui('native-player-releases', marker);
+const demoNavigation = ['19.0', '19.2'].flatMap(version =>
+  ['ON', 'ALWAYS'].flatMap(mode => ['incomplete', 'complete'].map(state =>
+    ui('original-exit-completeness', 'native_demo_navigation=' + version + ':' + mode + ':' + state + ':passed'))));
 const numberedPages = ui('booklet-config',
   'native_booklet_options=long-unit-title-and-sixteen-page-list-keep-arrows-and-active-page-visible:passed');
 const repeatedTitle = ui('booklet-config',
@@ -124,6 +127,7 @@ export const applicationTargets = [
 
   // 2. Execution Modes
   ["P011", "RUN-DEMO",
+    ...demoNavigation,
     unit("run-demo: run-bound re-entry resets through the authorized resume use case"),
     unit("run-demo: native Starter entry reads its authorized roster without starting or resetting a Run (existing)"),
     unit("native Review denies run-demo without changing its counter or Unit"),
@@ -294,10 +298,12 @@ export const applicationTargets = [
     compatibility("original Testcenter compatibility corpus preserves nested timer, code, and completeness precedence"),
     ui("adaptive-runtime", "adaptive_native=auto-branch-code-incomplete-leave-lock:passed")],
   ["P029", "Navigation restrictions on incomplete presentation",
+    ...demoNavigation,
     ui("original-exit-completeness", "original_exit_completeness=Primar-desktop-header-none-presentation:passed"),
     unit("booklet/forbidden/presentation: confirmations cannot bypass missing completion"),
     sqlite("original Testlet completeness restrictions override BookletConfig by dimension")],
   ["P030", "Navigation restrictions on incomplete response",
+    ...demoNavigation,
     ...playerEnd('simulation'),
     ui("original-exit-completeness", "original_exit_completeness=Primar-desktop-header-none-response:passed"),
     unit("booklet/forbidden/response: confirmations cannot bypass missing completion"),
