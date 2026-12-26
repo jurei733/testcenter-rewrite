@@ -41,6 +41,16 @@
   gap: 24px;
 }
 
+.cards > h2 {
+  font-size: 1.17em;
+  margin-block: 1em;
+}
+
+.cards > h2.tool-title {
+  font-size: 1em;
+  margin-block: 1.33em;
+}
+
 .intro, .cards {
   max-width: calc(100% - 32px);
 }

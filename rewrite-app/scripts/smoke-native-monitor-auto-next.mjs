@@ -229,7 +229,7 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-monitor-auto-next', s
       await block(a, 2).click();
       await block(a, 2).click();
       await jump.getByText('Block 2', {exact: true}).waitFor();
-      const sort = monitor.locator('thead td').first().getByRole('button');
+      const sort = monitor.getByRole('columnheader',{name:'Status',exact:true}).getByRole('button',{name:'Status',exact:true});
       const checkOrder = expected => monitor.waitForFunction(expectedIds =>
         JSON.stringify([...document.querySelectorAll('tc-test-session')].map(row => row.getAttribute('data-test-id'))) ===
         JSON.stringify(expectedIds), expected);

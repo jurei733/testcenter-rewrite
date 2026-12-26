@@ -175,11 +175,12 @@ mat-cell:first-of-type, mat-header-cell:first-of-type, mat-footer-cell:first-of-
 
 .supported-versions {
   margin-top: 1em;
-  color: gray;
+  color: #707070;
 }
 
-.supported-versions h4 {
-  margin-bottom: 0.3em;
+.supported-versions h3 {
+  font-size: 1em;
+  margin: 1.33em 0 0.3em;
 }
 
 :host { display:block; min-width:0; color:var(--mat-sys-on-surface); background:white; font:16px 'Nunito Sans',sans-serif; }

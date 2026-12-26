@@ -254,6 +254,7 @@
             <input
               type="text"
               placeholder="Teilnehmer suchen"
+              aria-label="Teilnehmer suchen"
               [(ngModel)]="quickFilter"
               (ngModelChange)="quickFilterOnUpdateModel()"
               (focusout)="quickFilterBoxOpen = !!quickFilter"
@@ -265,6 +266,7 @@
           <button
             class="search-button"
             data-cy="GM_search_button"
+            [attr.aria-label]="customtext('Suche Teilnehmer', 'gm_search_testtaker') || 'Suche Teilnehmer'"
             mat-icon-button
             (click)="quickFilterBoxOpen = !quickFilterBoxOpen"
             matTooltip="{{customtext(('Suche Teilnehmer'),('gm_search_testtaker'))}}"
@@ -277,6 +279,7 @@
             #settingsControl
             class="settings-button"
             data-cy="GM_setting_button"
+            [attr.aria-label]="customtext('Ansicht', 'gm_settings_tooltip') || 'Ansicht'"
             mat-icon-button
             [matMenuTriggerFor]="rootMenu"
             matTooltip="{{customtext(('Ansicht'),('gm_settings_tooltip'))}}"
@@ -293,6 +296,7 @@
             <button
               mat-icon-button
               (click)="scrollDown()"
+              [attr.aria-label]="customtext('Ganz nach unten', 'gm_scroll_down') || 'Ganz nach unten'"
               matTooltip="{{customtext(('Ganz nach unten'),('gm_scroll_down'))}}"
               matTooltipPosition="above"
               >
@@ -306,57 +310,59 @@
             <thead>
               <tr class="mat-sort-container">
                 @if (displayOptions.manualChecking) {
-                  <td mat-sort-header="_checked">
+                  <th scope="col" mat-sort-header="_checked">
                     @if (checkedStats(); as checkedStats) {
                       <mat-checkbox
+                        aria-label="Alle Tests markieren"
                         (click)="$event.stopPropagation()"
                         (change)="toggleCheckAll($event)"
                         [checked]="checkedStats.allChecked"
                         (contextmenu)="invertChecked($event)"
                       ></mat-checkbox>
                     }
-                  </td>
+                  </th>
                 }
-                <td mat-sort-header="_superState">
+                <th scope="col" mat-sort-header="_superState">
+                  <span class="cdk-visually-hidden">Status</span>
                   <mat-icon svgIcon="person"></mat-icon>
-                </td>
+                </th>
                 @if (displayOptions.groupColumn === 'show') {
-                  <td mat-sort-header="groupLabel">
+                  <th scope="col" mat-sort-header="groupLabel">
                     {{customtext(('Gruppe'),('gm_col_groupName'))}}
-                  </td>
+                  </th>
                 }
-                <td mat-sort-header="personLabel">
+                <th scope="col" mat-sort-header="personLabel">
                   {{personColumnLabel}}
-                </td>
+                </th>
                 @if (nativeSession.hasSplitMonitorIdentity) {
-                  <td>{{customtext('Code','gm_col_code')}}</td>
-                  <td>{{customtext('Suffix','gm_col_nameSuffix')}}</td>
+                  <th scope="col">{{customtext('Code','gm_col_code')}}</th>
+                  <th scope="col">{{customtext('Suffix','gm_col_nameSuffix')}}</th>
                 }
                 @if (displayOptions.bookletColumn === 'show') {
-                  <td mat-sort-header="bookletName">
+                  <th scope="col" mat-sort-header="bookletName">
                     {{customtext(('Testheft'),('gm_col_bookletLabel'))}}
-                  </td>
+                  </th>
                 }
                 @if (displayOptions.blockColumn === 'show') {
-                  <td mat-sort-header="_currentBlock">
+                  <th scope="col" mat-sort-header="_currentBlock">
                     {{customtext(('Block'),('gm_col_blockLabel'))}}
-                  </td>
+                  </th>
                 }
-                <td mat-sort-header="timestamp">
+                <th scope="col" mat-sort-header="timestamp">
                   {{customtext(('Aktivität'),('gm_col_state'))}}
-                </td>
+                </th>
                 @if (displayOptions.unitColumn === 'show') {
-                  <td mat-sort-header="_currentUnit">
+                  <th scope="col" mat-sort-header="_currentUnit">
                     {{customtext(('Aufgabe'),('gm_col_unitLabel'))}}
-                  </td>
+                  </th>
                 }
 
                 @for (bookletState of entries((bookletStates)); track bookletState) {
                   @if (displayOptions.bookletStatesColumns.includes(bookletState.key)) {
-                    <td
+                    <th scope="col"
                       mat-sort-header="bookletState:{{bookletState.key}}">
                       {{ bookletState.value }}
-                    </td>
+                    </th>
                   }
                 }
               </tr>
@@ -390,6 +396,7 @@
   @if (!sidenav.opened) {
     <button mat-icon-button class="drawer-button-close" [attr.inert]="isClosing ? '' : null"
       matTooltip="Test-Steuerung einblenden" matTooltipPosition="right"
+      aria-label="Test-Steuerung einblenden"
       (click)="sidenav.toggle()">
       <mat-icon svgIcon="chevron_right"></mat-icon>
     </button>
@@ -398,6 +405,7 @@
   @if (sidenav.opened) {
     <button mat-icon-button class="drawer-button-open" [attr.inert]="isClosing ? '' : null"
       matTooltip="{{customtext(('Test-Steuerung verbergen'),('gm_hide_controls_tooltip'))}}" matTooltipPosition="above"
+      [attr.aria-label]="customtext('Test-Steuerung verbergen', 'gm_hide_controls_tooltip') || 'Test-Steuerung verbergen'"
       (click)="sidenav.toggle()" >
       <mat-icon svgIcon="chevron_left"></mat-icon>
     </button>

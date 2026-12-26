@@ -10,7 +10,7 @@
           [routerLinkActiveOptions]="tabRouteMatch" [active]="rla.isActive && tab === link.id"><h2>{{link.label}}</h2></a>
       }
     </nav>
-    <mat-tab-nav-panel #tabPanel>
+    <mat-tab-nav-panel #tabPanel [attr.tabindex]="tab === 'tests' ? 0 : null">
     @if (tab === 'results' || tab === 'tests') {
       @defer (when true) {
         <app-original-workspace-results [sessionToken]="sessionToken" [tenantKey]="tenantKey" [workspaceKey]="workspaceKey"
@@ -54,8 +54,9 @@
             <mat-table matSort [dataSource]="controller.rows(type)"
               [trackBy]="trackFile" (matSortChange)="sort($event)">
               <ng-container matColumnDef="checked">
-                <mat-header-cell *matHeaderCellDef class="checkboxcell">
+                <mat-header-cell *matHeaderCellDef class="checkboxcell" [attr.aria-label]="'Auswahl für ' + labels[type]">
                   <mat-checkbox [attr.data-cy]="'files-checkAll-'+type"
+                    [aria-label]="'Alle Dateien der Kategorie „' + labels[type] + '“ auswählen'"
                     [disabled]="controller.loadingFiles"
                     (change)="controller.checkAll(type,$event.checked)" />
                 </mat-header-cell>
@@ -272,7 +273,7 @@
       }
     }
     <div class="supported-versions">
-      <h4>Unterstützte Hauptversionen</h4>
+      <h3>Unterstützte Hauptversionen</h3>
       @for (entry of versions; track entry.label) {
         <div>{{entry.label}}: {{entry.versions}}</div>
       }

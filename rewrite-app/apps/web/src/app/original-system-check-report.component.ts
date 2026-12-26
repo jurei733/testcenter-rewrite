@@ -64,7 +64,7 @@ import { OriginalSystemCheckSaveReportComponent } from "./original-system-check-
     #saveSystemCheckReportButton:disabled { opacity:1; }
     ul li { word-break:break-all; margin:3px; }
     #systemCheckReportQuestionnaire > ul { margin-block-end: 0; }
-    .warning-text { color:red; font-weight:bold; }
+    .warning-text { color:var(--mat-sys-error, #b00020); font-weight:bold; }
     @media (max-width:820px) {
       .native-report mat-card-actions { flex-wrap:wrap; }
       .native-report h2 { overflow-wrap:anywhere; }

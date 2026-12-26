@@ -58,6 +58,7 @@ import { MessageService } from '../shared/services/message.service';
 
 @Component({
   selector: 'tc-group-monitor',
+  host: {role: 'main'},
   templateUrl: './group-monitor.component.html',
   styleUrls: [
     './group-monitor.component.css'
