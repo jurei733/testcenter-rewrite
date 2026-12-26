@@ -11,6 +11,27 @@ const types=new Set(['vopReadyNotification','vopStateChangedNotification','vopUn
 /** One opaque, actor/run-owned channel. No ambient window or alias-only trust. */
 export class NativePlayerChannel {
  private lease:NativePlayerLease|undefined;
+ private pendingPage?: {target: string; settled: Promise<boolean>; finish: (continueMove: boolean) => void};
+ get pendingPageNavigation(): Promise<boolean> | undefined {
+  return this.pendingPage?.settled;
+ }
+ // Some players debounce their state even after a host page command. Allow
+ // that report to reach the unit buffer before an immediate unit change.
+ // A silent player must not strand the participant or invent a saved page.
+ private expectPage(lease: NativePlayerLease, target: string): void {
+  this.pendingPage?.finish(false);
+  let resolve!: (owned: boolean) => void;
+  const promise = new Promise<boolean>(done => { resolve = done; });
+  const finish = (continueMove: boolean) => {
+   if (this.pendingPage?.settled !== promise) return;
+   this.pendingPage = undefined;
+   clearTimeout(deadline);
+   resolve(continueMove && this.isCurrent(lease));
+  };
+  // The shipped Simple 5.2 player batches page reports for a full second.
+  const deadline = setTimeout(() => finish(true), 1_250);
+  this.pendingPage = {target, settled: promise, finish};
+ }
  private readonly lifetimes=new WeakMap<NativePlayerLease,AbortController>();
  private readonly holds=new WeakMap<NativePlayerLease,{previous:boolean;tokens:Set<symbol>}>();
  private runHolds=0;
@@ -38,6 +59,14 @@ export class NativePlayerChannel {
     if(typeof message['hasFocus']!=='boolean'||(message['sessionId']!==undefined&&message['sessionId']!==lease.nonce))return;
    }else if(message['sessionId']!==lease.nonce)return;
   }
+  if (message['type'] === 'vopStateChangedNotification' && this.pendingPage) {
+   const page = message['playerState']?.currentPage;
+   if ((typeof page === 'string' || typeof page === 'number') && String(page) === this.pendingPage.target) {
+    // The host consumes the accepted notification synchronously. Awaiters
+    // resume in a microtask, after the page and answer have been recorded.
+    this.pendingPage.finish(true);
+   }
+  }
   return {lease,message:{...message,sessionId:lease.alias}};
  }
  beginReady(lease:NativePlayerLease):boolean{if(!this.isCurrent(lease)||lease.state!=='waiting')return false;lease.state='preparing';return true;}
@@ -47,6 +76,9 @@ export class NativePlayerChannel {
   const data=message as Record<string,unknown>;if(data['sessionId']!==lease.alias)return;
   // Opaque sandbox origins require '*'; the target is the bound private frame.
   lease.frame.contentWindow!.postMessage({...data,sessionId:lease.nonce},'*');
+  if (data['type'] === 'vopPageNavigationCommand' && typeof data['target'] === 'string') {
+   this.expectPage(lease, data['target']);
+  }
  }
  hold():()=>void{
   const lease=this.lease;if(!lease||!this.isCurrent(lease))return()=>{};
@@ -65,6 +97,7 @@ export class NativePlayerChannel {
  }
  clear(expected?:NativePlayerLease):void{
   if(expected&&this.lease!==expected)return;
+  this.pendingPage?.finish(false);
   this.releaseRunFrame?.();this.releaseRunFrame=undefined;
   const lease=this.lease;this.lease=undefined;
   if(lease){lease.state='retired';lease.frame.remove();this.lifetimes.get(lease)?.abort();this.lifetimes.delete(lease);}

@@ -188,13 +188,17 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-simple-api-' + major,
         assert.equal(ready.version, api);
         return ready;
       };
-      const nextPage = async () => {
+      const pageReceipt = number => {
         const paged = page.waitForResponse(response => {
           const request = response.request();
           return request.method() === 'PATCH' && new URL(response.url()).pathname === unitPath + '/state' &&
-            request.postDataJSON().newState.some(entry => entry.key === 'CURRENT_PAGE_NR' && entry.content === '2');
+            request.postDataJSON().newState.some(entry => entry.key === 'CURRENT_PAGE_NR' && entry.content === number);
         });
         void paged.catch(() => {});
+        return paged;
+      };
+      const nextPage = async () => {
+        const paged = pageReceipt('2');
         // Verona 5 and 6 delegate separate-mode page navigation to the host toolbar.
         const forward = Number(major) >= 5 ? page.locator('button[data-cy="page-navigation-forward"]:enabled') :
           frame.locator('button#next-page:enabled');
@@ -283,6 +287,44 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-simple-api-' + major,
           assert.deepEqual(current.dataParts, before.dataParts);
           assert.equal(current.nativeClocks.partClocks[part], packet.timeStamp);
         }
+      }
+      if (Number(major) >= 5) {
+        // Issue both host commands in one browser task. Waiting for the
+        // player's page report here would hide a premature iframe removal.
+        proof.rapidSwitch = [];
+        for (const [direction, number, legend] of [
+          ['backward', '1', firstLegend], ['forward', '2', pageTwoLegend]
+        ]) {
+          const change = '[data-cy="page-navigation-' + direction + '"]';
+          const advance = '[data-cy="unit-navigation-forward"]';
+          for (const selector of [change, advance]) await page.locator(selector + ':enabled').waitFor();
+          const paged = pageReceipt(number);
+          await page.evaluate(([change, advance]) => {
+            document.querySelector(change).click();
+            document.querySelector(advance).click();
+          }, [change, advance]);
+          await awaitUnit(2, secondLegend);
+          await frame.locator('#prev-unit').click();
+          await awaitUnit(1, firstLegend);
+          const start = await currentStart();
+          assert.equal(start.configPage, number);
+          await frame.getByText(legend, {exact: true}).waitFor();
+          assert.equal(await answerInput.inputValue(), answer);
+          assert.equal((await paged).status(), 200);
+          assert.equal((await readUnit()).state.CURRENT_PAGE_NR, number);
+          proof.rapidSwitch.push(start.configPage);
+        }
+        assert.deepEqual(proof.rapidSwitch, ['1', '2']);
+        await page.reload();
+        await awaitUnit(1, firstLegend);
+        proof.starts.reloadedAfterRapidSwitch = await currentStart();
+        assert.equal(proof.starts.reloadedAfterRapidSwitch.configPage, '2');
+        await frame.getByText(pageTwoLegend, {exact: true}).waitFor();
+        assert.equal(await answerInput.inputValue(), answer);
+        const current = await readUnit();
+        assert.deepEqual(current.dataParts, before.dataParts);
+        assert.equal(current.nativeClocks.partClocks[part], packet.timeStamp);
+        console.log('PASS official native Simple Player Verona ' + api + ' rapid page and Unit switches');
       }
       const beforeReplacement = await readUnit();
       assert.equal(beforeReplacement.state.CURRENT_PAGE_NR, '2');

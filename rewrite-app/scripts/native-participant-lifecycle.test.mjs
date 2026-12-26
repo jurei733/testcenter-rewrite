@@ -911,6 +911,102 @@ test('native Source toast stacking keeps independent dismissals and retires with
 
 const {TestControllerService:NativeController}=load('test-controller/services/test-controller.service.ts');
 
+test('returning to the originally restored page persists its number, index and changed page count together', () => {
+  const saved = {CURRENT_PAGE_NR: '2', CURRENT_PAGE_ID: '1', PAGE_COUNT: '2'};
+  const unit = {id: 'first', alias: 'A', state: {...saved}};
+  const captured = [], buffered = [];
+  const controller = Object.assign(Object.create(NativeController.prototype), {
+    getUnit: () => unit, testMode: {saveResponses: true},
+    nativeHttp: {captureUnitState: (_alias, _id, state) => captured.push(state)},
+    unitStateBuffer$: {next: entry => buffered.push(entry.state)}
+  });
+  const report = state => controller.AddToUnitStateBuffer(1, Object.entries(state).map(
+    ([key, content]) => ({key, content, timeStamp: 100 + captured.length})
+  ));
+  const newer = {CURRENT_PAGE_NR: 'summary', CURRENT_PAGE_ID: '0', PAGE_COUNT: '3'};
+  report(newer);
+  report(newer);
+  report(saved);
+  assert.deepEqual(captured.map(entries => Object.fromEntries(entries.map(({key, content}) => [key, content]))),
+    [newer, saved]);
+  assert.deepEqual(buffered, captured);
+  assert.deepEqual(unit.state, saved);
+});
+
+function pageBeforeUnit(t) {
+  t.mock.timers.enable({apis: ['setTimeout']});
+  const f = playerChannel(), calls = [];
+  assert.ok(f.channel.beginReady(f.lease));
+  assert.ok(f.channel.completeReady(f.lease));
+  const controller = Object.assign(Object.create(NativeController.prototype), {
+    nativePlayer: {channel: f.channel}, nativeHttp: {isCurrent: true},
+    booklet: {config: {restore_current_page_on_return: 'ON'}},
+    closeAllBuffers: async () => { calls.push('flush'); return {targets: {next: 2, previous: 1}}; },
+    router: {navigate: async ([target]) => { calls.push(target.split('/').at(-1)); return true; }}
+  });
+  const page = target => f.channel.send({type: 'vopPageNavigationCommand', sessionId: f.lease.alias, target});
+  const report = (currentPage, sessionId = f.lease.nonce) => f.channel.receive(f.event({
+    type: 'vopStateChangedNotification', sessionId, playerState: {currentPage}
+  }));
+  const move = (target = '#next', force = false) => controller.setUnitNavigationRequest(target, force);
+  return {...f, page, report, move, calls};
+}
+
+test('a quick unit switch flushes after the current player reports its requested page', async t => {
+  const f = pageBeforeUnit(t);
+  f.page('2');
+  const next = f.move();
+  f.report('1');
+  f.report('2', 'other');
+  await Promise.resolve();
+  assert.deepEqual(f.calls, []);
+  f.report('2');
+  assert.equal(await next, true);
+  assert.deepEqual(f.calls, ['flush', '2']);
+  assert.equal(await f.move('#previous'), true);
+  assert.deepEqual(f.calls, ['flush', '2', 'flush', '1']);
+});
+
+test('a silent player cannot indefinitely hold unit navigation or supply an assumed page', async t => {
+  const f = pageBeforeUnit(t);
+  f.page('next-section');
+  const next = f.move();
+  t.mock.timers.tick(1_249);
+  await Promise.resolve();
+  assert.deepEqual(f.calls, []);
+  t.mock.timers.tick(1);
+  assert.equal(await next, true);
+  assert.deepEqual(f.calls, ['flush', '2']);
+  assert.equal(f.sent.length, 1);
+});
+
+test('a newer page, unit request or forced move supersedes an unconfirmed unit switch', async t => {
+  const f = pageBeforeUnit(t);
+  f.page('2');
+  const supersededPage = f.move();
+  f.page('3');
+  assert.equal(await supersededPage, false);
+  const first = f.move(), second = f.move('#previous');
+  f.report('3');
+  assert.deepEqual(await Promise.all([first, second]), [false, true]);
+  assert.deepEqual(f.calls, ['flush', '1']);
+  f.page('4');
+  const pending = f.move();
+  assert.equal(await f.move('#previous', true), true);
+  f.report('4');
+  assert.equal(await pending, false);
+  assert.deepEqual(f.calls, ['flush', '1', 'flush', '1']);
+});
+
+test('retiring a frame during a page change cancels its pending move even if the alias is reused', async t => {
+  const f = pageBeforeUnit(t);
+  f.page('2');
+  const pending = f.move();
+  f.channel.bind({...f.frame}, f.lease.alias, () => true);
+  assert.equal(await pending, false);
+  assert.deepEqual(f.calls, []);
+});
+
 test('only an unforced IQB 19.2 player end enters the regular guarded return to the starter',async()=>{
  const oldDocument=globalThis.document;
  try{
@@ -918,7 +1014,7 @@ test('only an unforced IQB 19.2 player end enters the regular guarded return to 
    globalThis.document={head:{querySelector:selector=>selector==='meta[name="testcenter-original-ui-version"]'&&content?{content}:null}};
    const calls=[];
    const controller=Object.assign(Object.create(NativeController.prototype),{
-    booklet:{config:{lock_test_on_termination:'ON'}},
+    booklet:{config:{lock_test_on_termination:'ON'}},nativePlayer:{channel:{}},
     router:{navigate(...args){calls.push(['navigate',...args]);return Promise.resolve(false);}},
     terminateTest(...args){calls.push(['terminate',...args]);return Promise.resolve(true);}
    });

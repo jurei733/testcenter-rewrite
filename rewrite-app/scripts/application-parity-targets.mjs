@@ -162,6 +162,13 @@ export const applicationTargets = [
     native("native_participant_ui=native-deep-link-reload-restores-shared-parameters-from-real-storage:passed"),
     ui("native-worker-restart", "native_participant_ui=native-real-GeoGebra-worker-termination-restarts-and-delivers-with-zero-actor-pages:passed")],
   ["P026", "Last-page restore on return",
+    ...["5.2", "6.0"].map(api =>
+      player("PASS official native Simple Player Verona " + api + " rapid page and Unit switches")),
+    unit("a quick unit switch flushes after the current player reports its requested page"),
+    unit("returning to the originally restored page persists its number, index and changed page count together"),
+    unit("a silent player cannot indefinitely hold unit navigation or supply an assumed page"),
+    unit("a newer page, unit request or forced move supersedes an unconfirmed unit switch"),
+    unit("retiring a frame during a page change cancels its pending move even if the alias is reused"),
     ...["2.1.0", "3.0.0", "4.0", "5.2", "6.0"].map(api =>
       player("PASS official native Simple Player Verona " + api + " save, Unit navigation, reload and replaced Unit")),
     unit("only the current verified Simple Player receives its authored page when restoration is enabled"),

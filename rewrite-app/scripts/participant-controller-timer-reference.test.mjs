@@ -218,7 +218,8 @@ async function nativeExpiryFixture(replies, {remainingMilliseconds=1000, savedDi
  const unit = {alias: 'owned-unit', sequenceId: 2, parent: {timerId: 'timed', locks: {afterLeave: false}}};
  const events = [], expirations = [], entries = [];
  Object.assign(controller, {
-  nativeCurrent: true, currentUnit: unit, testMode: {forceTimeRestrictions: true}, pausedTimerKey,resumedTimerKey,
+  nativeCurrent: true, nativePlayer: {channel: {}}, currentUnit: unit,
+  testMode: {forceTimeRestrictions: true}, pausedTimerKey,resumedTimerKey,
   currentTimerId: '', timerRefreshId: 0, timerIntervalSubscription: null, timers$: new Subject(), owned: subscribe => subscribe(), mds: {},
   bs: {timer: (_id, alias, action, {gotoCommandId,pausedDisplay}={}) => {
    if (action === 'enter') {

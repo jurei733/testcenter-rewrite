@@ -9,6 +9,7 @@ import {
 } from 'rxjs';
 import { Injectable, inject } from '@angular/core';
 import {NativeHttpClient} from '../../native-http-client';
+import { VeronaAPIService } from './verona-api.service';
 import {originalUiVersion} from '../../original-participant-bookmark';
 import {NATIVE_RUN_TEST_ID} from '../../native-tokens';
 import {rememberStarterNotice} from '../../native-starter-notices';
@@ -87,6 +88,8 @@ interface PausedTimerDisplay {
 })
 export class TestControllerService {
   readonly simplePlayerPages = new WeakMap<Unit, string>();
+  private readonly nativePlayer = inject(VeronaAPIService);
+  private pendingUnitMove?: symbol;
   private readonly nativeHttp=inject(NativeHttpClient);
   private readonly nativeTestId=inject(NATIVE_RUN_TEST_ID);
   private readonly pausedTimerKey=`testcenter:native-paused-timer:${this.nativeTestId}`;
@@ -460,8 +463,10 @@ export class TestControllerService {
         unit.state.PRESENTATION_PROGRESS = value;
       }
 
-      if (stateKey === 'CURRENT_PAGE_ID') {
-        unit.state.CURRENT_PAGE_ID = value;
+      // Compare subsequent reports with the last captured page, not the
+      // snapshot loaded from the server at the beginning of this session.
+      if (stateKey === 'CURRENT_PAGE_ID' || stateKey === 'CURRENT_PAGE_NR' || stateKey === 'PAGE_COUNT') {
+        unit.state[stateKey] = value;
       }
     };
 
@@ -887,6 +892,16 @@ export class TestControllerService {
         label: 'Kein Booklet gefunden.',
         description: ''
       });
+    }
+    this.pendingUnitMove = undefined;
+    const pendingPage = this.nativePlayer.channel.pendingPageNavigation;
+    if (pendingPage && !force && navString !== UnitNavigationTarget.ERROR && navString !== UnitNavigationTarget.PAUSE) {
+      const move = Symbol();
+      this.pendingUnitMove = move;
+      const stillOwned = await pendingPage;
+      if (this.pendingUnitMove !== move) return false;
+      this.pendingUnitMove = undefined;
+      if (!stillOwned || !this.nativeCurrent) return false;
     }
     let navigation: NavigationState;
     switch (navString) {
