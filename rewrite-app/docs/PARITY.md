@@ -18,6 +18,13 @@ check covers the rendered choices and both lists in the refreshed session.
 The physical order observed in IQB is a compatibility target for these
 fixtures. The original database query does not specify an `ORDER BY`.
 
+The P024/P025 comparison also delays a real first Test-state request by
+6.9 seconds during exit. Previously the next writes could use up all their
+retries on HTTP 425 before the first request reached the server. The
+participant now waits for an in-flight predecessor before dispatching its
+successor. This leaves the existing retry limits, revision checks and
+local journal in place.
+
 ### Exact second November runner variant (2026-11-03)
 
 Current-head run 41640942834 correctly rejected actual `20261101.114.1` before

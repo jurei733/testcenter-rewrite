@@ -42,6 +42,7 @@ export class NativeHttpClient {
  private readonly onOnline=()=>{void this.retryPendingUnits();};
  private journalPreparation?:Promise<void>;
  private testJournal?:NativeTestJournal;
+ private readonly pendingTestStates=new Map<string,Promise<void>>();
  private testStateBase?:NativeTestStateBase;
  private connectionPage?:string;
  private connectionRecovery?:{page:string;ready:Subject<void>};
@@ -236,6 +237,23 @@ export class NativeHttpClient {
    const testWrite=method==='PATCH'&&url.pathname===`/test/${this.runTestId}/state`||method==='PUT'&&url.pathname===`/test/${this.runTestId}/log`;
    const deliveryId=options.nativeDeliveryId??(testWrite?crypto.randomUUID():undefined);
    const stateBaseHeader=options.nativeStateBase?JSON.stringify(options.nativeStateBase):undefined;
+   // A Test-state packet names its predecessor. Sending both at once can
+   // exhaust every 425 retry before a slow first write even reaches the API.
+   // Keep the original deadline, frozen bytes and server-side revision check.
+   const stateId=testWrite&&method==='PATCH'&&stateBaseHeader?deliveryId:undefined;
+   const predecessor=stateId&&options.nativeStateBase.previousDeliveryId
+    ?this.pendingTestStates.get(options.nativeStateBase.previousDeliveryId):undefined;
+   let releaseState:(()=>void)|undefined;
+   if(stateId){
+    let finish!:()=>void;
+    const pending=new Promise<void>(resolve=>{finish=resolve;});
+    this.pendingTestStates.set(stateId,pending);
+    releaseState=()=>{
+     if(this.pendingTestStates.get(stateId)===pending)this.pendingTestStates.delete(stateId);
+     finish();
+    };
+    operation.addEventListener('abort',releaseState,{once:true});
+   }
    const commandBase=method==='PATCH'&&/^\/test\/[^/]+\/command\/[^/]+\/executed$/.test(url.pathname)&&!!this.testJournal;
    const current=()=>!subscriber.closed&&!signal.aborted&&scope===this.session.accessSignal;
    const retire=()=>subscriber.complete();signal.addEventListener('abort',retire,{once:true});
@@ -245,6 +263,10 @@ export class NativeHttpClient {
     if(operation.aborted)cancel();else operation.addEventListener('abort',cancel,{once:true});
    });
    void (async()=>{
+    if(predecessor){
+     await predecessor;
+     if(!current())return;
+    }
     for(let attempt=0;;attempt++){
      try{
       operation.throwIfAborted();
@@ -318,7 +340,11 @@ export class NativeHttpClient {
     if(method==='GET'&&url.pathname===`/test/${this.runTestId}`&&!this.unitJournal)this.background?.releaseUnits(this.runTestId);
     subscriber.error(this.ownError(error));this.notify();
    });
-   return()=>{signal.removeEventListener('abort',retire);abort.abort();};
+   return()=>{
+    signal.removeEventListener('abort',retire);
+    if(releaseState){operation.removeEventListener('abort',releaseState);releaseState();}
+    abort.abort();
+   };
   });
  }
 }

@@ -363,6 +363,15 @@ browser with a window manager that can minimize and restore its window.
 Both checks supply the camera pixels, so physical optics and lighting need
 device testing.
 
+P024 and P025 exercise the order of native Test-state deliveries. A
+second state naming a pending predecessor waits for the first request
+and its retries. The HTTP deadline includes this wait. Independent logs
+can still be delivered. A separate case retires the browser owner while
+the second write is queued and verifies that the next owner can restore
+both packets with their original IDs. Use
+`node --test scripts/native-participant-lifecycle.test.mjs` to run the
+transport tests.
+
 P089 checks the public directory and the chooser for an authenticated
 system check. The fixture uploads `syscheck.xml`, `syscheck-unit.xml` and
 `flow-check.xml` in the reverse of their directory order, alongside seven

@@ -698,6 +698,80 @@ function testJournalStorage(t){
 }
 const nativeBase={version:1,revision:0,controlEpoch:0};
 const stateAck=(superseded=false)=>new Response('',{headers:{'X-Native-State-Result':JSON.stringify({version:1,revision:1,controlEpoch:1,superseded})}});
+async function heldTestState(t) {
+ const f=testJournalStorage(t);session();
+ const client=new NativeHttpClient();
+ t.after(()=>client.ngOnDestroy());
+ const sent=[],replies=[],logs=[],attempts=new rx.Subject();
+ globalThis.fetch=async (url,options)=>{
+  if (options.method==='GET') return new Response('{"workspaceId":1}',{headers:{'X-Native-State-Base':JSON.stringify(nativeBase)}});
+  if (String(url).endsWith('/log')) { logs.push(options.body);return new Response(''); }
+  assert.equal(options.method,'PATCH');
+  sent.push({body:JSON.parse(options.body),id:options.headers['X-Native-Delivery-Id'],base:JSON.parse(options.headers['X-Native-State-Base'])});
+  return new Promise(resolve=>{replies.push(resolve);attempts.next(sent.length);});
+ };
+ await rx.firstValueFrom(client.get('/test/1',{nativeStateProtocol:true}));
+ await client.prepareJournals(true);
+ const write=n=>{
+  const entries=[{key:'CURRENT_UNIT_ID',content:'Unit '+n,timeStamp:n}];
+  client.captureTestState(entries);
+  return client.testWrite('state','1',entries);
+ };
+ return {client,storage:f.storage,sent,replies,logs,write,attempts};
+}
+test('dependent native Test state waits for the previous receipt while independent logs continue',async t=>{
+ const {client,storage,sent,replies,logs,write}=await heldTestState(t);
+ const complete=[1,2,3].map(n=>rx.firstValueFrom(write(n),{defaultValue:null}));
+ await rx.firstValueFrom(client.testWrite('log','1',[{key:'FOCUS',content:'HAS',timeStamp:4}]));
+ await turn();
+ assert.equal(logs.length,1);
+ for (let i=0;i<3;i++) {
+  assert.equal(sent.length,i+1,'A successor must not exhaust its retries while its predecessor is still in flight.');
+  assert.deepEqual(sent[i].body,[{key:'CURRENT_UNIT_ID',content:'Unit '+(i+1),timeStamp:i+1}]);
+  assert.equal(sent[i].base.previousDeliveryId,sent[i-1]?.id);
+  replies[i](stateAck());await complete[i];await turn();
+ }
+ assert.equal(new Set(sent.map(x=>x.id)).size,3);
+ assert.equal(storage.length,0);
+});
+test('a transient retry keeps the original Test-state delivery ahead of its successor',async t=>{
+ const {storage,sent,replies,write,attempts}=await heldTestState(t);
+ const first=rx.firstValueFrom(write(1),{defaultValue:null});
+ const second=rx.firstValueFrom(write(2),{defaultValue:null});
+ await turn();
+ const retry=rx.firstValueFrom(attempts.pipe(ops.timeout(3000)));
+ replies[0](new Response('',{status:503}));
+ assert.equal(await retry,2);
+ assert.equal(sent.length,2);
+ assert.deepEqual(sent[0],sent[1]);
+ replies[1](stateAck());await first;await turn();
+ assert.equal(sent.length,3);
+ assert.equal(sent[2].base.previousDeliveryId,sent[1].id);
+ replies[2](stateAck());await second;
+ assert.equal(storage.length,0);
+});
+test('retiring a native Test leaves a queued successor unsent and recoverable',async t=>{
+ const {client,storage,sent,replies,write}=await heldTestState(t);
+ const first=write(1).subscribe(),next=write(2).subscribe();
+ await turn();
+ client.ngOnDestroy();
+ assert.ok(first.closed&&next.closed);
+ replies[0](stateAck());await turn();
+ assert.equal(sent.length,1);
+ assert.ok(storage.length>0);
+ const resumed=new NativeHttpClient();t.after(()=>resumed.ngOnDestroy());
+ await rx.firstValueFrom(resumed.get('/test/1',{nativeStateProtocol:true}));
+ const recovery=resumed.prepareJournals(true);
+ await turn();
+ assert.equal(sent.length,2);
+ assert.deepEqual(sent[1],sent[0]);
+ replies[1](stateAck());await turn();
+ assert.equal(sent.length,3);
+ assert.equal(sent[2].base.previousDeliveryId,sent[1].id);
+ assert.equal(sent[2].body[0].content,'Unit 2');
+ replies[2](stateAck());assert.equal(await recovery,true);
+ assert.equal(storage.length,0);
+});
 test('actual native transport recovers pre-buffer Test state with the original base and predecessor before accepting new input',async t=>{
  const f=testJournalStorage(t);session();let currentBase=nativeBase;const calls=[];
  globalThis.fetch=async(url,options)=>{calls.push({url:String(url),headers:options.headers,body:options.body});return options.method==='GET'?new Response('{"workspaceId":1}',{headers:{'X-Native-State-Base':JSON.stringify(currentBase)}}):stateAck();};
