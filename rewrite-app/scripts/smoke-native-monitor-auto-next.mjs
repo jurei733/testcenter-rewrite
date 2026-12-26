@@ -241,10 +241,14 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-monitor-auto-next', s
         JSON.stringify([...document.querySelectorAll('tc-test-session')].map(row => row.getAttribute('data-test-id'))) ===
         JSON.stringify(expectedIds), expected);
       await sort.press('Enter');
+      // The initial name order can already match the first selection sort.
+      // Wait for that sort to render before reading the order or sending Enter again.
+      await header.and(monitor.locator('[aria-sort=ascending]')).waitFor();
       await checkOrder([a.id, b.id, decoy.id]);
       assert.equal(await header.getAttribute('aria-sort'),'ascending');
       await checkSelection(cohort);
       await sort.press('Enter');
+      await header.and(monitor.locator('[aria-sort=descending]')).waitFor();
       await checkOrder([decoy.id, a.id, b.id]);
       assert.equal(await header.getAttribute('aria-sort'),'descending');
       await checkSelection(cohort);
