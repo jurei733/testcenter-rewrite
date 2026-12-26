@@ -73,7 +73,7 @@
   <mat-progress-bar mode="indeterminate" *ngIf="!resultDataSource"></mat-progress-bar>
 
   <div class="results-table-scroll" role="region" aria-label="Ergebnisgruppen" tabindex="0"
-       (focusin)="revealResultsSortHeader($event)">
+       (focusin)="revealGroupStatistic($event)">
   <mat-table [dataSource]="resultDataSource" matSort>
     <ng-container matColumnDef="selectCheckbox">
       <mat-header-cell *matHeaderCellDef [style.max-width.px]="70">

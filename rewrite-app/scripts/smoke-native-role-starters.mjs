@@ -101,7 +101,26 @@ async function run({browser, base, password, output}, version) {
       await action.click();
       await page.waitForURL(url => url.pathname.startsWith(path));
       if (mode === 'monitor-group') await page.locator('tc-group-monitor').waitFor();
-      if (mode === 'monitor-study') await page.getByRole('heading', {name:'Studienmonitor', exact:true}).waitFor();
+      if (mode === 'monitor-study') {
+        const title = page.getByRole('heading', {name:'Studienmonitor', exact:true});
+        await title.waitFor();
+        const logo = page.getByRole('link', {name:'Gehe zur Startseite'}).locator('img');
+        await logo.evaluate(image => image.decode());
+        await page.evaluate(() => document.fonts.ready);
+        for (const width of viewports) {
+          await page.setViewportSize({width,height:844});
+          const label = await title.boundingBox();
+          const image = await logo.boundingBox();
+          const bar = await page.locator('app-native-study-monitor mat-toolbar').boundingBox();
+          assert.ok(label.x >= 0 && label.x + label.width <= image.x && image.x + image.width <= width &&
+            image.y >= bar.y && image.y + image.height <= bar.y + bar.height,
+            'The study heading and home link must fit without overlapping at ' + width + 'px');
+          assert.equal(await title.evaluate(node => node.scrollWidth <= node.clientWidth + 1),true);
+          if (width >= 390) assert.ok(Math.abs(label.x + label.width / 2 - width / 2) <= 1,
+            'Center the study heading at ' + width + 'px ' + JSON.stringify({label,image}));
+        }
+        console.log('role_starter=' + version + '-study-heading-and-home-link:passed');
+      }
       if (mode === 'sys-check-login') {
         const next = page.locator('#syscheck-next-step:enabled');
         await next.waitFor();

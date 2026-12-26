@@ -293,10 +293,12 @@ export const applicationTargets = [
 
   // 5. Study Monitoring
   ["P053", "Workspace-level study monitor",
+    ...starter('study-heading-and-home-link'),
     unit("study login materializes only its workspace and returns group claims without inventing own Test claims"),
     unit("sqlite: study claims and session rows follow current Testtakers membership"),
     ui("monitor-detail-review", "native_monitor_detail_review=native-study-monitor-keeps-aggregate-workspace-scope-without-a-private-review-link:passed")],
   ["P054", "Aggregated group progress metrics",
+    ui("monitor-detail-review", "native_monitor_detail_review=native-study-monitor-keyboard-exposes-every-aggregate-alongside-its-group:passed"),
     sqlite("study monitor counts saved roster participants before sign-in"),
     unit("study aggregate publication requires the same current permission after the inventory read"),
     ui("monitor-detail-review", "native_monitor_detail_review=native-study-monitor-keeps-aggregate-workspace-scope-without-a-private-review-link:passed")],

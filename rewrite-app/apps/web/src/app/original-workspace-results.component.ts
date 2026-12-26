@@ -18,6 +18,7 @@ import {OriginalWorkspaceResultsController,type AnswerRow,type OriginalResultsVi
 import {createOriginalWorkspaceResultsTransport} from './original-workspace-results-http';
 import {RewriteAppUiStateService} from './rewrite-app-ui-state.service';
 import {downloadBlobFile} from './download-text-file';
+import {revealGroupStatistic} from './reveal-group-statistic';
 
 @Component({selector:'app-original-workspace-results',standalone:true,
  providers:[OriginalToastService],
@@ -100,18 +101,7 @@ export class OriginalWorkspaceResultsComponent implements OnChanges,OnDestroy {
  setTableSorting(sort:Sort):void{
   this.controller.setTestSort(sort.active,sort.direction);
  }
- revealResultsSortHeader(event:FocusEvent):void {
-  const scroller=event.currentTarget;
-  const target=event.target;
-  if(!(scroller instanceof HTMLElement)||scroller.scrollWidth<=scroller.clientWidth||
-   !(target instanceof HTMLElement)||!target.matches(':focus-visible'))return;
-  const header=target.closest('mat-header-cell[mat-sort-header]:not(.mat-column-groupName)');
-  if(!header)return;
-  // Chrome can leave a partly visible sort control at the edge of the scrollport.
-  requestAnimationFrame(()=>{
-   if(target.ownerDocument.activeElement===target)header.scrollIntoView({block:'nearest',inline:'nearest'});
-  });
- }
+ protected readonly revealGroupStatistic = revealGroupStatistic;
  downloadResponsesCSV():void{void this.download('response');}
  downloadLogsCSV():void{void this.download('log');}
  downloadReviewsCSV():void{void this.download('review');}

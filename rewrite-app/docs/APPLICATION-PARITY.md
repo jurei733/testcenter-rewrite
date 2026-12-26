@@ -93,6 +93,12 @@ never inherits it. After ten seconds a stalled request yields to sign-out.
 The server still checks permissions at write time. A file can therefore
 remain in place after a timeout or external revocation.
 
+P053 checks that the heading and link to the start page in the study
+monitor remain separate at seven widths in both profiles. P054 checks
+a real result row. At 320, 390 and 720 pixels each sort control must be
+reachable with Tab and Shift+Tab. The focused heading, its value and the
+group name must remain visible together.
+
 P066 checks the file counters for each import type and the number of
 participants after upload, deletion and reload. The native file list
 requests `?view=original-workspace-files` on the protected catalogue to
