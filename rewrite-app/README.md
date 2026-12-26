@@ -1268,6 +1268,13 @@ If you already built the image and only want to rerun the container smoke, use:
 DOCKER_IMAGE_TAG=testcenter-rewrite-app:smoke npm run smoke:docker:runtime:built
 ```
 
+The runtime smoke reads the commit and build time from the image. If
+`APP_BUILD_SHA` or `APP_BUILD_TIMESTAMP` is set, the image must already
+contain that value. It starts the inspected image by ID on a local port,
+checks the manifest, version, readiness, health and web shell, then restarts
+the same container. SQLite must retain every migration and its application
+time. A name conflict leaves the existing container untouched.
+
 ## Current Live Flow
 
 The first production workspace now serves a small in-memory HTTP baseline with:

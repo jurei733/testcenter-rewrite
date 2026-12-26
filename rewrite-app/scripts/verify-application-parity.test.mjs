@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { applicationTargets } from './application-parity-targets.mjs';
+import { readImageBuild, verifyMigrations } from './docker-runtime-observation.mjs';
 import { buildPlan, checkOutput, readObservation } from './verify-application-parity.mjs';
 
 const matrix = readFileSync(new URL('../../rewrite-feature-matrix.md', import.meta.url), 'utf8');
@@ -87,10 +88,42 @@ test('the browser, system check and Docker markers require their own successful 
   assert.throws(() => checkOutput(suite, { status: 0, log }, fixture));
   assert.throws(() => checkOutput(suite, { status: 0, log, systemCheck: { ...systemCheck, success: false } }, fixture));
   const image = plan.suites.find(entry => entry.command === 'smoke:docker:runtime');
-  const actual = 'Docker runtime smoke passed for build ' + fixture.commit + ' schema=86';
-  assert.equal(checkOutput(image, { status: 0, log: actual }, fixture).length, 1);
+  const lines = [
+    'Docker image and manifest agree on build ' + fixture.commit,
+    'Docker restart retained schema=86 and its migration history',
+    'Docker runtime smoke passed for build ' + fixture.commit + ' schema=86'
+  ];
+  const actual = lines.join('\n');
+  assert.equal(checkOutput(image, { status: 0, log: actual }, fixture).length, 3);
+  for (const omitted of lines) {
+    const log = lines.filter(line => line !== omitted).join('\n');
+    assert.throws(() => checkOutput(image, { status: 0, log }, fixture), /missing/);
+  }
   assert.throws(() => checkOutput(image, { status: 0, log: actual }, { ...fixture, schema: 87 }));
   assert.throws(() => checkOutput(image, { status: 0, log: actual }, { ...fixture, commit: 'old' }));
+});
+
+test('Docker smoke reads the image build even when the caller supplied no expected metadata', () => {
+  const id = 'sha256:' + 'b'.repeat(64);
+  const timestamp = '2026-03-19T13:26:09Z';
+  const env = ['PORT=4310', 'APP_BUILD_SHA=abc9921', 'APP_BUILD_TIMESTAMP=' + timestamp];
+  const inspect = (entries, expected) => readImageBuild({ Id: id, Config: { Env: entries } }, expected);
+  assert.deepEqual(inspect(env), { id, commit: 'abc9921', timestamp });
+  assert.deepEqual(inspect(env, { APP_BUILD_SHA: 'abc9921', APP_BUILD_TIMESTAMP: timestamp }), inspect(env));
+  assert.throws(() => inspect(env, { APP_BUILD_SHA: 'deadbee' }), /requested APP_BUILD_SHA/);
+  assert.throws(() => inspect(env, { APP_BUILD_TIMESTAMP: 'unknown' }), /requested APP_BUILD_TIMESTAMP/);
+  assert.throws(() => inspect(env.slice(0, -1)), /ambiguous.*TIMESTAMP/);
+  assert.throws(() => inspect([...env, 'APP_BUILD_SHA=other']), /ambiguous.*SHA/);
+  assert.throws(() => readImageBuild({ Id: 'tag:local', Config: { Env: env } }), /inspection/);
+});
+
+test('Docker smoke requires consecutive SQLite migrations with application times', () => {
+  const first = { version: 1, name: 'first', applied_at: '2026-03-19T13:26:09Z' };
+  const second = { ...first, version: 2, name: 'second' };
+  verifyMigrations([first, second], 2);
+  for (const history of [[second], [second, first], [first, first], [first, { ...second, applied_at: '' }]]) {
+    assert.throws(() => verifyMigrations(history, 2), /migration history/);
+  }
 });
 
 test('login appearance, starter controls and study navigation require separate browser observations', () => {

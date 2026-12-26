@@ -1115,6 +1115,28 @@ check IDs to the corresponding command and observation. It contains no raw
 browser requests. The local receipts are intended for repeatable development
 checks and do not provide a signed attestation.
 
+## P110 and the Docker image
+
+`npm run smoke:docker:runtime` builds an image and checks the metadata
+stored in it. The application plan supplies the expected commit and
+timestamp as build arguments. During the check the container inherits
+both values from the immutable image ID. Passing the expected values
+again to the running container could mask a stale image.
+
+The public version, manifest, readiness, health, HTML, headers and
+unprivileged runtime user must agree on first start and after restart.
+The history read from SQLite must still have the same ordered versions,
+names and timestamps. This checks a restart with the same filesystem.
+Replacing the container and recovering a separate database are different
+operations. The application plan also includes the SQLite integration
+test for production transport settings and idempotent bootstrap.
+
+An independent negative control uses `npm run smoke:docker:runtime:built`
+with `DOCKER_IMAGE_TAG` set to the just-built image and `APP_BUILD_SHA` set
+to a different revision. It must exit unsuccessfully before creating a
+container. Repeat with the correct revision but a different build time.
+With both values correct, all three Docker observations must be present.
+
 ## P111 and storage probes
 
 The local plan checks the public version and service-status contract as
