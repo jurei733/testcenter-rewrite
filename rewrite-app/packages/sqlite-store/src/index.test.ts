@@ -129,6 +129,40 @@ test("SQLite reads live Testtakers bytes and lineage without unrelated or retire
   }
 });
 
+test("SQLite booklet labels follow mixed-case XML replacements without retaining historical bytes", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "sqlite-booklet-labels-"));
+  const scope = { tenantId: "tenant", workspaceId: "workspace" };
+  const now = "2026-09-07T00:00:00.000Z";
+  try {
+    const repository = createSqliteFirstSliceRepository(join(directory, "labels.sqlite"));
+    const put = (id: string, text: string, status: SourcePackage["status"] = "accepted") =>
+      repository.saveSourcePackage({...scope, sourcePackageId:id, uploadedAt:now, status,
+        fileName:"standalone.XmL", mediaType:"application/xml", contentStructure:null, sourceDocument:text});
+    const event = (id: string, subjectId: string, eventType: WorkspaceActivityEvent["eventType"],
+      details: WorkspaceActivityEvent["details"] = {}) => repository.saveWorkspaceActivityEvent({
+      ...scope, activityEventId:id, eventType, actorId:null, subjectType:"source_package",
+      subjectId, summary:id, occurredAt:now, details
+    });
+    const read = async () => {
+      const { sourcePackages } = await repository.readWorkspaceFileSnapshot!(scope.tenantId, scope.workspaceId, "booklet-labels");
+      return Object.fromEntries(sourcePackages.map(s => [s.sourcePackageId, s.sourceDocument]));
+    };
+    await put("before", "original");
+    await put("after", "attempt", "rejected");
+    await event("change", "before", "source_package_replaced",
+      {replacementMode:"workspace_file", replacementSourcePackageId:"after"});
+    assert.deepEqual(await read(), {before:"original", after:null});
+    await put("after", "changed");
+    assert.deepEqual(await read(), {before:null, after:"changed"});
+    await put("after", "updated");
+    assert.deepEqual(await read(), {before:null, after:"updated"});
+    await event("removed", "after", "workspace_file_removed");
+    assert.deepEqual(await read(), {before:null, after:null});
+  } finally {
+    await rm(directory, { recursive:true, force:true });
+  }
+});
+
 test("SQLite loads current runtime bytes from one snapshot and keeps retired and generated files as lineage only", async () => {
   const directory = await mkdtemp(join(tmpdir(), "sqlite-runtime-files-"));
   const scope = { tenantId: "tenant", workspaceId: "workspace" };

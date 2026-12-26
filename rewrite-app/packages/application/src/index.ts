@@ -148,8 +148,8 @@ import {createOriginalPersonNameSuffix,OriginalPersonIdentityConflictError} from
 export {prepareOriginalParticipantSession,createOriginalPersonNameSuffix,resolveOriginalPerson,assertOriginalPersonUnique,projectOriginalPersonSessions,projectOriginalPersonRuns,projectOriginalLoginMode,withOriginalTestRunMode,OriginalPersonIdentityConflictError} from './original-person-identity.js';
 import {createWorkspaceFileRuntime, type WorkspaceFileAvailability} from "./workspace-file-runtime.js";
 import {appendWorkspaceSourceRows} from "./workspace-file-revision.js";
-import {readWorkspaceFileSnapshot} from "./workspace-file-snapshot.js";
-export {workspaceSnapshotDocumentIds} from "./workspace-file-snapshot.js";
+import {isBookletCandidate, readWorkspaceFileSnapshot, type WorkspaceSnapshotDocuments} from "./workspace-file-snapshot.js";
+export {workspaceSnapshotDocumentIds, type WorkspaceSnapshotDocuments} from "./workspace-file-snapshot.js";
 export { originalParticipantGroupKeysEqual, prepareOriginalParticipantGroup } from "./original-participant-group.js";
 export {prepareOriginalLoginBinding, type OriginalLoginBindingInput} from './original-login-binding.js';
 export {prepareOriginalSessionToken, selectOriginalSessionToken, originalSessionTokenKey, hashOriginalSessionToken,
@@ -1739,7 +1739,7 @@ export type FirstSliceRepository = import('./original-system-check.js').Original
   getSourcePackageById(sourcePackageId: string): Promise<SourcePackage | null>;
   /** One snapshot of file lineage plus only the documents required by the
    * indicated projection. Not a source of historical archives or write data. */
-  readWorkspaceFileSnapshot?(tenantId: string, workspaceId: string, documents: 'runtime' | 'testtakers'): Promise<{
+  readWorkspaceFileSnapshot?(tenantId: string, workspaceId: string, documents: WorkspaceSnapshotDocuments): Promise<{
     sourcePackages: SourcePackage[]; activityEvents: WorkspaceActivityEvent[];
   }>;
   listSourcePackagesByWorkspace(
@@ -34708,10 +34708,10 @@ export const createFirstSliceServices = (
       },
       assignments: (entry, code) => selectOriginalParticipantAssignments(getOriginalParticipantBookletAssignments(entry), code),
       async bookletLabels(scope) {
-        const {sourcePackages: sources, activityEvents: events} = await readWorkspaceFileSnapshot(repository, scope, 'runtime');
+        const {sourcePackages: sources, activityEvents: events} = await readWorkspaceFileSnapshot(repository, scope, 'booklet-labels');
         const catalog = buildWorkspaceFileCatalog(selectCurrentWorkspaceFiles(sources, events)
-          .filter(source => source.status !== 'rejected').map(projectWorkspaceFile));
-        return new Map(catalog.items.filter(file => file.fileType === 'Booklet').map(file => [file.metadata.identifier, file.metadata.label]));
+          .filter(isBookletCandidate).map(projectWorkspaceFile).filter(file => file.fileType === 'Booklet'));
+        return new Map(catalog.items.map(file => [file.metadata.identifier, file.metadata.label]));
       }
     }),
     participantRuntime: {

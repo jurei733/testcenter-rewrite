@@ -116,6 +116,33 @@ for (const kind of kinds) test(`${kind}: native AccessSets and sealed ALTCHA pre
       assert.equal(parent.contentReleaseId, null); assert.deepEqual(await repository.listTestRunsByParticipantSessionId(parent.participantSessionId), []);
       assert.deepEqual(await repository.listContentReleasesByWorkspace(...Object.values(ids)), retiredReleases);
     });
+    await t.test('repeated participant authorization reads current booklet XML without loading player or archive bytes', async () => {
+      if (!repository.readWorkspaceFileSnapshot) {
+        assert.deepEqual((await services.originalSession.read({token:person.token})).claims.test,person.claims.test);
+        return;
+      }
+      let checked = 0;
+      const observed = new Proxy(repository, {get(target,key) {
+        if (key === 'readWorkspaceFileSnapshot') return async (tenantId, workspaceId, documents) => {
+          const result = await target.readWorkspaceFileSnapshot(tenantId, workspaceId, documents);
+          if (documents !== 'testtakers') {
+            const files = result.sourcePackages;
+            assert.ok(files.some(row => /\.html$/i.test(row.fileName)));
+            assert.ok(files.filter(row => !/\.xml$/i.test(row.fileName)).every(row =>
+              row.sourceDocument === null && row.contentStructure === null));
+            assert.ok(files.some(row => /booklet\.xml$/i.test(row.fileName) && row.sourceDocument));
+            ++checked;
+          }
+          return result;
+        };
+        const value = Reflect.get(target,key); return typeof value === 'function' ? value.bind(target) : value;
+      }});
+      const reader = createFirstSliceServices({repository:observed, originalXmlSchemaValidator:validator}).originalSession;
+      for (let i=0; i<2; ++i) {
+        assert.deepEqual((await reader.read({token:person.token})).claims.test,person.claims.test);
+      }
+      assert.equal(checked,2);
+    });
     await t.test('immediate code spelling and stored first suffix stay distinct after reentry', async () => {
       const previous = person.token;
       person = await services.originalSession.person({loginToken: login.token, code: 'SHARED'});

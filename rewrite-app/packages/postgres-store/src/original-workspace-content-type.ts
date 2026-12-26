@@ -1,5 +1,5 @@
 import type {Pool,PoolClient} from 'pg';
-import {workspaceSnapshotDocumentIds,readOriginalPhysicalTesttakers,deriveOriginalWorkspaceContentType,repairedOriginalWorkspaceContentType,projectOriginalWorkspaceFile,type OriginalSystemCheckDirectorySnapshot} from '@testcenter-rewrite-app/application';
+import {workspaceSnapshotDocumentIds,readOriginalPhysicalTesttakers,deriveOriginalWorkspaceContentType,repairedOriginalWorkspaceContentType,projectOriginalWorkspaceFile,type OriginalSystemCheckDirectorySnapshot,type WorkspaceSnapshotDocuments} from '@testcenter-rewrite-app/application';
 import type {SourcePackage,WorkspaceActivityEvent} from '@testcenter-rewrite-app/domain';
 type Row=Record<string,unknown>;
 export type ContentMappers={source:(row:Row|undefined)=>SourcePackage|null;event:(row:Row|undefined)=>WorkspaceActivityEvent|null};
@@ -14,7 +14,7 @@ export async function readOriginalStudyMonitorFiles(db: PoolClient, map: Content
 }
 
 export async function readWorkspaceFileSnapshot(db: PoolClient, map: ContentMappers,
- tenantId: string, workspaceId: string, documents: 'runtime' | 'testtakers' | 'roster-history') {
+ tenantId: string, workspaceId: string, documents: WorkspaceSnapshotDocuments | 'roster-history') {
  const eventFilter = documents === 'runtime' ? '' : `AND event_type IN ('source_package_created','source_package_replaced','source_package_assembled','source_package_deleted','workspace_file_removed',
      'import_job_failed','import_job_completed')`;
  const catalog = {
