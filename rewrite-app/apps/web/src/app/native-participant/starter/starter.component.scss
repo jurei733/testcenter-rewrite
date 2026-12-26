@@ -72,10 +72,11 @@
 .scroll-button {
   // The Source uses a plain browser button, even inside the themed Starter.
   all: revert;
-  position: sticky;
+  // Keep the hint out of the list's scroll height. Removing a sticky button
+  // when the sentinel appears can move the last card during a click.
+  position: fixed;
   bottom: 24px;
   right: 24px;
-  align-self: end;
 
   display: flex;
   flex-direction: column;
@@ -88,7 +89,6 @@
 // Neither the button nor its label should cover a card on a narrow screen.
 @media (max-width: 720px) {
   .scroll-button {
-    position: fixed;
     bottom: calc(6px + env(safe-area-inset-bottom, 0px));
     right: 16px;
     flex-direction: row;

@@ -223,18 +223,27 @@ async function selectRestartCheck(page, base, mark) {
     await down.click();
     await page.waitForFunction(top => document.querySelector('.native-login-outlet').scrollTop > top, before);
     const last = page.locator('.native-login-outlet .cards button.starter').last();
-    const end = await last.evaluate(button => {
-      const scroller = button.closest('.native-login-outlet');
-      scroller.scrollTo({top: scroller.scrollHeight, behavior: 'instant'});
-      return button.getBoundingClientRect().top;
-    });
-    await down.waitFor({state: 'detached'});
-    assert.equal(await last.evaluate(button => button.getBoundingClientRect().top), end,
-      'Removing the hint must keep the last card under the pointer');
-    await outlet.evaluate(node => node.scrollTo({top: 0, behavior: 'instant'}));
+    for (const width of [320, 721, 1280]) {
+      if (width !== 320) {
+        await page.setViewportSize({width, height: 480});
+        await down.waitFor();
+      }
+      const end = await last.evaluate(button => {
+        const scroller = button.closest('.native-login-outlet');
+        scroller.scrollTo({top: scroller.scrollHeight, behavior: 'instant'});
+        return button.getBoundingClientRect().top;
+      });
+      await down.waitFor({state: 'detached'});
+      assert.equal(await last.evaluate(button => button.getBoundingClientRect().top), end,
+        'Removing the hint must keep the last card under the pointer at width ' + width);
+      await outlet.evaluate(node => node.scrollTo({top: 0, behavior: 'instant'}));
+      await down.waitFor();
+    }
+    await page.setViewportSize({width: 320, height: 480});
     await down.waitFor();
     mark('native-system-check-starter-scroll-cue-has-separate-space-and-retires-at-the-end');
     mark('native-system-check-starter-last-visible-card-keeps-position-when-hint-disappears');
+    mark('native-system-check-starter-last-card-stays-under-pointer-at-721-and-1280');
     await choice.click();
     await page.waitForURL(/\/w$/);
     assert.equal(page.url().split('/').at(-2), 'NETWORK.RESTART');

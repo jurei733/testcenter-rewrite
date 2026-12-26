@@ -778,6 +778,7 @@ export const applicationTargets = [
     systemCheck("native-system-check-starter-hint-keeps-card-center-reachable-at-320"),
     systemCheck("native-system-check-starter-scroll-cue-has-separate-space-and-retires-at-the-end"),
     systemCheck("native-system-check-starter-last-visible-card-keeps-position-when-hint-disappears"),
+    systemCheck("native-system-check-starter-last-card-stays-under-pointer-at-721-and-1280"),
     systemCheck("native-system-check-source-starter-selection"),
     systemCheck("native-system-check-starter-file-order-after-login-and-reload"),
     systemCheck("native-anonymous-system-check-public-multiple-checks")],
