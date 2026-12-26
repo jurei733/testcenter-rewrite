@@ -281,6 +281,8 @@ try {
   const bookletKey = adaptivePackage.booklet.bookletKey;
   const expiryScenarios = [
     { mode: "run-hot-return", nextUnit: "Finish Unit", locked: true },
+    { mode: "run-simulation", nextUnit: "Finish Unit", locked: true },
+    { mode: "run-demo", nextUnit: "Ⓒ Professional Unit", locked: false },
     { mode: "run-review", nextUnit: "Ⓒ Professional Unit", locked: false }
   ];
   await sendJson(`${baseUrl}/api/v1/tenants/${tenantKey}/workspaces`, {
@@ -353,7 +355,11 @@ try {
         'FROM original_test_numbers n JOIN test_runs t ON t.test_run_id=n.test_run_id WHERE n.test_number=?'
       ).get(id);
       assert.ok(row, "Native adaptive run must exist.");
-      return { runId: row.runId, state: JSON.parse(row.state), timers: JSON.parse(row.timers ?? "{}") };
+      const { parts } = database.prepare(
+        "SELECT coalesce(sum(json_array_length(unit_json, '$.parts')), 0) AS parts " +
+        "FROM original_native_units WHERE test_run_id=?"
+      ).get(row.runId);
+      return { runId: row.runId, state: JSON.parse(row.state), timers: JSON.parse(row.timers ?? "{}"), parts };
     } finally { database.close(); }
   };
   const enterProfessional = async (target, id) => {
@@ -447,24 +453,31 @@ try {
     const context = await browser.newContext();
     try {
       const learner = await context.newPage();
+      const saves = [];
+      learner.on("request", request => {
+        if (request.method() === "PUT" && new URL(request.url()).pathname.endsWith("/response")) saves.push(request);
+      });
       const id = await start(learner, "adaptive-" + mode, expiringBookletKey);
       await player(learner).locator("#var3").waitFor();
-      if (mode === "run-review") {
+      if (mode === "run-review" || mode === "run-demo") {
         await menu(learner).click();
+        await unitButton(learner, "Ⓐ Beginner Unit").waitFor();
         await learner.locator('[data-cy="select-booklet-state:level"]').click();
         await learner.locator('[data-cy="select-booklet-state:level:professional"]').click();
         await unitButton(learner, "Ⓒ Professional Unit").waitFor();
+        assert.equal(await unitButton(learner, "Ⓐ Beginner Unit").count(), 0);
         await menu(learner).click();
       } else {
         await routeByScore(learner);
         await menu(learner).click();
         await unitButton(learner, "Ⓒ Professional Unit").waitFor();
+        assert.equal(await learner.locator('[data-cy="select-booklet-state:level"]').count(), 0);
         await menu(learner).click();
       }
       const entered = await enterProfessional(learner, id);
       assert.equal(Date.parse(entered.expiresAt) - Date.parse(entered.startedAt), 12_000);
       const expiry = clockReply(learner, id, "expire");
-      if (locked) {
+      if (mode === "run-hot-return") {
         const resume = clockReply(learner, id, "enter");
         await learner.reload();
         await currentTitle(learner, "Ⓒ Professional Unit").waitFor();
@@ -476,11 +489,17 @@ try {
       assert.equal((await expiry).status(), 200);
       await time(learner).waitFor({ state: "hidden", timeout: 22_000 });
       await currentTitle(learner, nextUnit).waitFor();
-      const { timers } = readState(id);
+      const { timers, parts } = readState(id);
       assert.equal(timers["stage1-professional"].status, "expired");
       assert.deepEqual(Object.keys(timers), ["stage1-professional"]);
       await menu(learner).click();
       assert.equal(await unitButton(learner, "Ⓒ Professional Unit").isDisabled(), locked);
+      if (mode === "run-hot-return") {
+        assert.ok(saves.length > 0 && parts > 0);
+      } else {
+        assert.equal(saves.length, 0, mode + " must keep answers local");
+        assert.equal(parts, 0, mode + " must not produce response parts");
+      }
       console.log("adaptive_native=" + mode + ":expiry:" + (locked ? "locked" : "advisory") + ":passed");
     } finally {
       await context.close();
