@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
+import ts from "typescript";
 
 // Evaluate the shipped classic worker, then exercise its real drain function
 // with deterministic storage/network boundaries. No duplicate retry algorithm.
@@ -191,6 +192,10 @@ const shellWorker = fetch => {
   };
   return {
     install: () => dispatch("install").finished,
+    prepare: (files, origin = shellScope + 'native-test/5/u/1') =>
+      dispatch('message', undefined, {
+        source: {url: origin}, data: {type: 'testcenter-prepare-run-chunks-v1', files}
+      }).finished,
     refresh: async (source = shellScope + 'native-test/5/u/1') => {
       const replies = [];
       await dispatch('message', undefined, {
@@ -209,6 +214,39 @@ const shellHtml = release =>
   `<!doctype html><link href="styles-${release}.css"><script src="main-${release}.js"></script>`;
 const shellResponse = (release, headers = {}) => new Response(shellHtml(release), {
   headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-cache", ...headers }
+});
+
+test('shell installation includes nested static chunks and local UI fonts before the first offline reload', async () => {
+  const contents = {
+    'main-BGHRSA15.js': 'import{a}from"./chunk-ABCDEF01.js";import("./chunk-DYNAMIC1.js");',
+    'chunk-ABCDEF01.js': 'import"./chunk-ABCDEF02.js";import"./chunk-ABCDEF01.js";',
+    'chunk-ABCDEF02.js': 'import"./chunk-ABCDEF01.js";import"./chunk-EXTERNAL.js?v=1";',
+    'styles-BGHRSA15.css': [
+      'url("./media/nunito-sans-v19-latin-regular-PWGHWAQ3.woff2")',
+      'url("/app/assets/fonts/nunitosans/nunito-sans-v19-latin-700.woff2")',
+      'url(https://other.example/app/media/nunito-sans-v19-latin-regular-PWGHWAQ3.woff2)',
+      'url(./media/unrelated.woff2)', 'url(./session)', 'url(./other.js)'
+    ].join(' '),
+    'media/nunito-sans-v19-latin-regular-PWGHWAQ3.woff2': 'regular',
+    'assets/fonts/nunitosans/nunito-sans-v19-latin-700.woff2': 'bold'
+  };
+  const requested = [];
+  let unavailable = false;
+  const worker = shellWorker(async url => {
+    assert.ok(url.startsWith(shellScope));
+    if (url === shellScope) return shellResponse('BGHRSA15');
+    const name = url.slice(shellScope.length);
+    requested.push(name);
+    if (unavailable && name === 'chunk-ABCDEF02.js') return new Response('', {status: 503});
+    return new Response(unavailable ? 'next' + contents[name] : contents[name]);
+  });
+  await worker.install();
+  assert.deepEqual(requested.sort(), Object.keys(contents).sort());
+  unavailable = true;
+  assert.deepEqual(await worker.refresh(), [false]);
+  for (const [file, body] of Object.entries(contents)) {
+    assert.equal(await (await worker.cached(file)).text(), body);
+  }
 });
 
 test('explicit participant reload refreshes unchanged shell assets and preserves the offline copy on failure', async () => {
@@ -339,4 +377,109 @@ test("protected responses and embedded navigations cannot refresh or receive the
   assert.equal(worker.request("native-start", "navigate", "iframe").response, undefined);
   assert.deepEqual(requests, ["/app/", "/app/styles-1.css", "/app/main-1.js", "/app/private", "/app/vary"]);
   assert.equal(await (await worker.cached("./")).text(), shellHtml(1));
+});
+
+const assetSource = ts.transpileModule(readFileSync(
+  new URL("../apps/web/src/app/native-participant/native-run-assets.ts", import.meta.url), "utf8"
+), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText;
+const base = "https://testcenter.example/app/";
+const script = "service-worker.js?v=3";
+const chunk = id => base + "chunk-" + String(id).padStart(8, "0") + ".js";
+const scriptWorker = () => ({ scriptURL: base + script });
+const tick = () => new Promise(resolve => setImmediate(resolve));
+function runAssets(navigator, entries = []) {
+  const exports = {};
+  runInNewContext(assetSource, {
+    exports, URL, navigator, document: { baseURI: base },
+    performance: { getEntriesByType(type) { assert.equal(type, "resource"); return entries; } }
+  });
+  return exports;
+}
+
+test("first participant reload copies only unhandled build chunks in the application directory", () => {
+  const { firstRunChunks } = runAssets({});
+  const local = base + "chunk-R2U6STOV.js";
+  const urls = [
+    local, local, chunk(1), chunk(1) + "?v=1", chunk(1) + "#part",
+    local.replace("example", "other"), local.replace("/app/", "/app/images/"),
+    local.replace("/app/", "/"), local.replace("R2", "r2"), local.replace(".js", ".js.map"),
+    local.replace(".js", "a.js"), local.replace("OV.js", ".js"),
+    base + "images/private.png", base + "service-worker.js", base + "session"
+  ];
+  const entries = urls.map(name => ({ name, workerStart: 0 }));
+  entries.push({name: chunk(2), workerStart: 1});
+  assert.deepEqual([...firstRunChunks(base, entries)], ["chunk-R2U6STOV.js", "chunk-00000001.js"]);
+});
+
+test("first participant reload sends only build filenames to its own worker while the view is active", () => {
+  const workers = new EventTarget();
+  const messages = [];
+  const {prepareNativeRunAssets: prepare} = runAssets({ serviceWorker: workers },
+    [{name: chunk(1)}, {name: base + "other.js"}, {name: "https://other.example/app/chunk-AAAABBBB.js"}]);
+  const owner = new AbortController();
+  prepare(script, owner.signal);
+  workers.controller = {scriptURL: base + "other.js", postMessage: value => messages.push(value)};
+  workers.dispatchEvent(new Event("controllerchange"));
+  assert.equal(messages.length, 0);
+  workers.controller = {...scriptWorker(), postMessage: value => messages.push(value)};
+  workers.dispatchEvent(new Event("controllerchange"));
+  assert.equal(messages.length, 1);
+  assert.equal(messages[0].type, "testcenter-prepare-run-chunks-v1");
+  assert.deepEqual([...messages[0].files], ["chunk-00000001.js"]);
+  owner.abort();
+  workers.dispatchEvent(new Event("controllerchange"));
+  assert.equal(messages.length, 1);
+});
+
+test("first participant reload leaves transfers with the worker and keeps earlier copies after a failure", async () => {
+  const requested = [];
+  const files = Array.from({length: 7}, (_, id) => chunk(id).slice(base.length));
+  let failure = true;
+  let finish;
+  const gate = new Promise(resolve => {finish = resolve;});
+  const javascript = {"Content-Type": "application/javascript; charset=utf-8"};
+  const worker = shellWorker(async (url, init) => {
+    requested.push({url, init});
+    await gate;
+    if (failure && url === chunk(1)) throw new TypeError("disconnected");
+    if (failure && url === chunk(2)) return new Response("<html>", {headers: {"Content-Type": "text/html"}});
+    if (failure && url === chunk(3)) return new Response("", {headers: {...javascript, "Cache-Control":"no-store"}});
+    return new Response("script", {headers: javascript});
+  });
+  await worker.prepare(files, "https://other.example/app/");
+  await worker.prepare("invalid");
+  assert.equal(requested.length, 0);
+  const completed = worker.prepare([...files, ...files, "session", "../chunk-ABCDEF01.js",
+    "chunk-ABCDEF01.js?query", chunk(3), {}, null, "/api/v1/test"]);
+  await tick();
+  assert.equal(requested.length, 4);
+  finish();
+  await completed;
+  assert.deepEqual(requested.map(item => item.url).sort(), files.map(file => base + file));
+  for (const {init} of requested) {
+    assert.equal(init.mode, "same-origin");
+    assert.equal(init.credentials, "omit");
+    assert.equal(init.redirect, "error");
+    assert.equal(init.cache, "force-cache");
+  }
+  assert.equal(await (await worker.cached(files[0])).text(), "script");
+  for (const index of [1,2,3]) assert.equal(await worker.cached(files[index]), undefined);
+  failure = false;
+  requested.length = 0;
+  await worker.prepare(files);
+  assert.deepEqual(requested.map(item => item.url).sort(), files.slice(1,4).map(file => base + file));
+  for (const file of files) assert.equal(await (await worker.cached(file)).text(), "script");
+});
+
+test("a missing or blocked worker leaves the participant online", () => {
+  const owner = new AbortController();
+  const retired = new EventTarget();
+  retired.controller = {...scriptWorker(), postMessage() { throw new DOMException("retired"); }};
+  for (const environment of [{}, {get serviceWorker() {throw new DOMException("disabled", "SecurityError");}},
+    {serviceWorker: retired}]) {
+    const {prepareNativeRunAssets: prepare} = runAssets(environment, [{name: chunk(1)}]);
+    assert.doesNotThrow(() => prepare(script, owner.signal));
+    assert.doesNotThrow(() => retired.dispatchEvent(new Event("controllerchange")));
+  }
+  owner.abort();
 });

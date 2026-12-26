@@ -175,6 +175,32 @@ test('a disconnected participant reload keeps the run bookmark without granting 
  } finally {if(location===undefined)delete globalThis.location;else globalThis.location=location;}
 }));
 
+test('a session timeout reported as AbortError still offers recovery without confusing an unrelated abort',t=>fixture(async values=>{
+ const location=globalThis.location;
+ let deadline;
+ t.mock.method(AbortSignal,'timeout',ms=>{
+  assert.equal(ms,20000);
+  deadline=new AbortController();
+  return deadline.signal;
+ });
+ try {
+  globalThis.location=new URL('https://example.test/app/native-test/1/u/1');
+  for(const phase of ['fetch','text','unrelated']) {
+   values.set(storageKey,'saved');values.set(storageKey+'-purpose','participant');
+   const fail=async()=>{
+    if(phase!=='unrelated')deadline.abort(new DOMException('Timed out','TimeoutError'));
+    throw new DOMException('Stopped','AbortError');
+   };
+   globalThis.fetch=async()=>phase==='text'?{ok:true,status:200,text:fail}:fail();
+   const session=new NativeMonitorSessionService();await settle();
+   assert.equal(session.access(),null);
+   assert.equal(session.restoring(),false);
+   assert.equal(session.canRetryParticipantRestore,phase!=='unrelated',phase);
+   assert.equal(values.has(storageKey),phase!=='unrelated');
+  }
+ } finally {if(location===undefined)delete globalThis.location;else globalThis.location=location;}
+}));
+
 test('only an interrupted participant run can retry and server rejections still clear the bookmark',()=>fixture(async values=>{
  const location=globalThis.location;
  try {

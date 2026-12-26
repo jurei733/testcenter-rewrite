@@ -230,9 +230,12 @@ The same command checks P032 with an additional local Player fixture in
 each profile. It returns an IQB response array with spaces before the
 colons, then one with a Unicode escape in the variable ID. Both encode
 the tracked variable `points`. A value of 8 must open Bonus and 2 must
-open Basis. Returning to the decision task and reloading must restore
-the original text after each choice. The transport must keep the bytes
-of each answer unchanged when it reads the value for the branch.
+open Basis. Each branch uses the same Unit under a different alias.
+It must open with an empty input. The test enters an opposite score
+there and checks the stored answer and active alias. Returning to
+the decision task and reloading must restore the original decision
+and preserve the separate branch answer. The transport must keep the
+bytes of each answer unchanged when it reads the value for the branch.
 
 The controller test also submits three Units together. Changes from
 both tracked Units must be applied before evaluating the branch once.
@@ -300,6 +303,20 @@ fall back to the current shell cache on a network or server failure.
 P025 also runs `smoke:ui:offline-shell:built` to check offline startup
 and online recovery with a registered worker.
 
+On the first visit a document can import modules before the worker
+controls the page. The worker follows static imports between the
+build's hashed entry modules and caches the UI fonts in the app
+stylesheet. It skips dynamic imports. The host of an active run sends
+its own worker the filenames of the additional JavaScript chunks
+already loaded without a worker. It stops sending when the view is
+destroyed. The worker validates the filenames, copies only missing
+local chunks without credentials and finishes transfers independently
+of a reload. Blocked storage or a failed copy leaves the online test
+usable. Offline recovery requires the worker and the cached files.
+The browser checks each required cache entry before interrupting the
+first reload. A second participant uses a fresh browser context to
+choose both branches and exercise subsequent interruptions.
+
 For an active participant test, the adaptive browser check disconnects
 the owned server from all clients, including the Service Worker. The
 participant edits a response while disconnected. After a failed PUT the
@@ -328,6 +345,9 @@ participant and a valid session. They cover a reload in saving mode.
 One more case holds the session read until its real 20-second deadline.
 The router must allow the request to finish and show the retry screen.
 The browser retries and verifies the exact address and retained input.
+When WebKit reports an AbortError for an expired request, the session
+service uses the deadline's reason only if that deadline actually
+aborted the combined signal. An ordinary cancellation remains distinct.
 
 P026 checks returning to a page, switching pages and units immediately
 and reloading as soon as the page controls change. The last two cases

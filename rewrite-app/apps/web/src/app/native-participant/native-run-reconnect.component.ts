@@ -8,13 +8,15 @@ import {MatButtonModule} from '@angular/material/button';
   standalone: true,
   imports: [MatButtonModule],
   host: {'(window:online)': 'retry()'},
-  template: '<main>' +
-    '<h1>Verbindung unterbrochen</h1>' +
-    '<p role="status">Die Sitzung konnte nicht geprüft werden. ' +
-      'Sobald Ihr Gerät wieder online ist, versucht die Anwendung, den Test fortzusetzen.</p>' +
-    '<button matButton="filled" type="button" (click)="retry()">Erneut versuchen</button>' +
-    '</main>',
-  styles: 'main{padding:24px;max-width:36rem;margin:10vh auto;overflow-wrap:anywhere}'
+  template: `
+    <main>
+      <h1>Verbindung unterbrochen</h1>
+      <p role="status">Die Sitzung konnte nicht geprüft werden.
+        Sobald das Gerät wieder online ist, versucht das Testcenter, den Test fortzusetzen.</p>
+      <button matButton="filled" type="button" (click)="retry()">Erneut versuchen</button>
+    </main>
+  `,
+  styleUrl: './native-run-reconnect.component.scss'
 })
 export class NativeRunReconnectComponent implements OnDestroy {
   // Firefox can report an online connection after a reload without

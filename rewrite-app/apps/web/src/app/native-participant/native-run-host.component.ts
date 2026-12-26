@@ -1,4 +1,6 @@
 import {ScrollableLabelDirective} from './scrollable-label.directive';
+import {appShellServiceWorkerScript} from '../app-shell-service-worker';
+import {prepareNativeRunAssets} from './native-run-assets';
 import {NativeThemeContext} from '../native-theme-context.service';
 import {NativeAssetContext} from '../native-asset-context.service';
 import {NgTemplateOutlet} from '@angular/common';
@@ -95,7 +97,10 @@ export class NativeRunHostComponent implements AfterViewInit {
   });});
  }
  get header(){const ctx=this.runtime.active();return ctx?.current?ctx.injector.get(HeaderService):null;}
- ngAfterViewInit(){this.ready.set(true);}
+ ngAfterViewInit(){
+  this.ready.set(true);
+  prepareNativeRunAssets(appShellServiceWorkerScript,this.view.signal);
+ }
  ngOnDestroy(){this.view.abort();this.ownedContext?.destroy();}
  preserveRunOnModifiedLogoClick(event: MouseEvent): void {
   if (event.button !== 0 || !(event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) ||

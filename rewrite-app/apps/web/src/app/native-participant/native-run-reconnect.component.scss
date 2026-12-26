@@ -1,0 +1,40 @@
+@use '../original-material-theme' as theme;
+
+:host {
+  @include theme.apply();
+  display: block;
+  color-scheme: light;
+  color: var(--mat-sys-on-surface);
+  background: var(--mat-sys-surface);
+}
+
+main {
+  max-width: 38rem;
+  margin: clamp(0px, 8vh, 72px) auto 0;
+  padding: clamp(16px, 4vw, 32px);
+  overflow-wrap: anywhere;
+}
+
+h1 {
+  margin: 0;
+  font: var(--mat-sys-headline-medium);
+  font-family: 'Nunito Sans', sans-serif;
+  font-weight: 600;
+  letter-spacing: normal;
+}
+
+p {
+  margin: 16px 0 24px;
+  font: var(--mat-sys-body-large);
+  font-family: 'Nunito Sans', sans-serif;
+  line-height: 1.5;
+}
+
+button {
+  min-height: 44px;
+}
+
+button:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -5px;
+}

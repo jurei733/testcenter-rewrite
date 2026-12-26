@@ -7,6 +7,7 @@ const heldAcks=new Map();
 // The browser's offline switch can leave a service worker connected.
 // In the owned reload test, disconnect every client at the server as well.
 let disconnected = false;
+let stallNextRestore = false;
 server.prependListener('connection', socket => {
   if (disconnected) socket.destroy();
 });
@@ -14,6 +15,15 @@ server.prependListener('connection', socket => {
 // acknowledge a command or commit a business effect behind the browser's back.
 server.on('request',(request,response)=>{
  const path=new URL(request.url,'http://owned.invalid').pathname;
+ if (stallNextRestore && request.method === 'GET' && path === '/session') {
+  stallNextRestore = false;
+  request.resume();
+  process.send?.({nativeSessionStalledAt: Date.now()});
+  // The actual browser deadline must fire before this cleanup limit.
+  const cleanup = setTimeout(() => response.destroy(), 45000);
+  response.once('close', () => clearTimeout(cleanup));
+  return;
+ }
  if(request.method==='PATCH'&&/^\/test\/[^/]+\/command\/[^/]+\/executed$/.test(path)){
   const record={phase:ackPhase,path,hasNativeToken:!!request.headers.authtoken};response.once('finish',()=>process.send?.({nativeWsAck:{...record,status:response.statusCode}}));
   if(ackPhase){
@@ -34,6 +44,10 @@ server.on('request',(request,response)=>{
   response.once('finish',()=>process.send?.({nativeWsPoll:{phase,path,status:response.statusCode}}));
 });
 process.on('message',message=>{
+ if (message?.nativeStallSession === true) {
+  stallNextRestore = true;
+  process.send?.({nativeStallReady: true});
+ }
  if (typeof message?.nativeDisconnected === 'boolean') {
   disconnected = message.nativeDisconnected;
   if (disconnected) {
