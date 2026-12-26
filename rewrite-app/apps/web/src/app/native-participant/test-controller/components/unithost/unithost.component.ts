@@ -535,7 +535,7 @@ export class UnithostComponent implements OnInit, OnDestroy {
       this.tcs.addToTestStateBuffer('CURRENT_UNIT_ID', unit.alias);
       this.waitForReopenedTimer = false;
     }
-    const player = await prepareNativePlayerDocument(this.tcs.getPlayer(unit.playerFileName));
+    const player = await prepareNativePlayerDocument(this.tcs.getPlayer(unit.playerFileName), unit.definition);
     if(!ownsEntry())return;
     this.ownsGoto = undefined;
     this.refreshTimer = undefined;

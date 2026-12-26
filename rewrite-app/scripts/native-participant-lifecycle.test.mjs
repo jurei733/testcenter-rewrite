@@ -246,6 +246,30 @@ test('only the exact native Simple releases fall back when a saved authored page
   }
 });
 
+test('only the pinned Simple 6.0.5 and IQB sample definition preserve live inputs on external append', async () => {
+  const {prepareNativePlayerDocument, prepareInlineSystemCheck} = load('native-player-html.ts');
+  const fixture = resolve(app, 'test-fixtures/original-testcenter');
+  const file = resolve(fixture, 'players/verona-player-simple-6.0.5.html.br.base64');
+  const player = brotliDecompressSync(Buffer.from(readFileSync(file, 'utf8'), 'base64')).toString('utf8');
+  const definition = readFileSync(resolve(fixture, 'definitions/SAMPLE_UNITCONTENTS.HTM'), 'utf8');
+  const original = 'document.querySelector("#unit").innerHTML += await res.text();';
+  const append = 'document.querySelector("#unit").insertAdjacentHTML("beforeend", await res.text());';
+  assert.ok(definition.includes(original));
+  const {html} = await prepareNativePlayerDocument(player, definition);
+  const setUnit = html.slice(html.indexOf('_setUnit = unitDef =>'), html.indexOf('_setPlayerConfig = newPlayerConfig =>'));
+  let actual;
+  const document = {querySelector: () => ({append: content => {actual = content;}}),
+    createRange: () => ({createContextualFragment: content => content})};
+  new Function('document', 'Pages', 'definition', 'let ' + setUnit + '\n_setUnit(definition);')(
+    document, {get() {}}, definition);
+  assert.equal(actual === definition.replace(original, append), true);
+  const standard = await prepareNativePlayerDocument(player);
+  assert.deepEqual(await prepareNativePlayerDocument(player, definition + ' '), standard);
+  assert.deepEqual(await prepareNativePlayerDocument(player, definition.replace(original, '')), standard);
+  assert.equal((await prepareNativePlayerDocument(player + ' ', definition)).html, player + ' ');
+  assert.equal((await prepareInlineSystemCheck(player)).html.includes('unitDef.replace('), false);
+});
+
 test('the published Simple 6.0.5 flushes a changed value before immediate adaptive navigation', async () => {
   const {prepareNativePlayerDocument, prepareNativePlayerHtml} = load('native-player-html.ts');
   const filename = resolve(app, 'test-fixtures/original-testcenter/players/verona-player-simple-6.0.5.html.br.base64');

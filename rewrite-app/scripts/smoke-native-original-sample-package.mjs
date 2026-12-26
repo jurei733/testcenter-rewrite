@@ -193,3 +193,57 @@ await withOwnedNativeParticipantBrowser({scenario:'native-original-sample-packag
     }
   }
 });
+
+// The sample unit requests extra content asynchronously. Hold only that
+// request while the user types, then let the actual resource service answer.
+for (const originalUiVersion of ['19.0', '19.2']) {
+  await withOwnedNativeParticipantBrowser({
+    scenario: 'native-original-sample-early-' + originalUiVersion, seed, originalUiVersion,
+    async run({browser, base, password, output, read}) {
+      const context = await browser.newContext({viewport:{width:1280, height:900}});
+      const page = await context.newPage();
+      const hold = Promise.withResolvers();
+      try {
+        const requested = page.waitForRequest(request => new URL(request.url()).pathname.endsWith(memberPath));
+        void requested.catch(() => {});
+        await page.route('**' + memberPath, async route => {
+          await hold.promise;
+          await route.continue();
+        }, {times: 1});
+        const entry = await launchOwnedNativeParticipant(page, base, user, password, booklet);
+        await requested;
+        const frame = page.frameLocator('iframe.unitHost');
+        const field = frame.locator(requiredField);
+        const firstEdit = 'Early sample ' + originalUiVersion + ' Ω';
+        await field.fill(firstEdit);
+        assert.equal(await field.inputValue(), firstEdit);
+        assert.equal(await frame.locator('#unit').filter({hasText: memberText.trim()}).count(), 0);
+        hold.resolve();
+        await waitForOriginalSampleResource(frame, memberText);
+        assert.equal(await field.inputValue(), firstEdit);
+        assert.ok(await field.evaluate(node => document.activeElement === node), 'The active field must keep focus.');
+        const value = firstEdit + ' saved';
+        const path = '/test/' + entry.id + '/unit/' + unitName;
+        const [response] = await Promise.all([
+          page.waitForResponse(item => item.request().method() === 'PUT' &&
+            new URL(item.url()).pathname === path + '/response' && item.request().postData()?.includes(' saved')),
+          field.press('End').then(() => field.pressSequentially(' saved')).then(() => field.press('Tab'))
+        ]);
+        assert.equal(response.status(), 201);
+        const stored = answers(await read(path, entry.token));
+        assert.equal(stored.find(item => item.id === 'required-text-field')?.value, value);
+        await page.reload({waitUntil:'domcontentloaded'});
+        await waitForOriginalSampleResource(frame, memberText);
+        assert.equal(await field.inputValue(), value);
+        await writeFile(join(output, 'result.json'), JSON.stringify({
+          originalUiVersion, player: source.player.sha256, definition: source.definition.sha256,
+          retainedFocus: true, exactAnswer: true, status: response.status()
+        }, null, 2) + '\n');
+        console.log('native_original_sample_package=' + originalUiVersion + '-early-focus-save-and-reload:passed');
+      } finally {
+        hold.resolve();
+        await context.close();
+      }
+    }
+  });
+}

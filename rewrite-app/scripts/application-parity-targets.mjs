@@ -6,6 +6,8 @@ const sqlite = name => ['test:integration:sqlite:built', name];
 const ui = (suite, marker) => ['smoke:ui:' + suite + ':built', marker];
 const native = marker => ui('native-monitor', marker);
 const player = marker => ui('native-player-releases', marker);
+const earlySample = ['19.0', '19.2'].map(version => ui('native-original-sample',
+  'native_original_sample_package=' + version + '-early-focus-save-and-reload:passed'));
 const starter = role => ['19.0', '19.2'].map(version => ui('role-starters',
   'role_starter=' + version + '-' + role + '-readable-and-operable:passed'));
 const starterAccess = check => ['19.0', '19.2'].map(version => ui('starter-access',
@@ -127,6 +129,7 @@ export const applicationTargets = [
     native("native_participant_ui=actual-source-unit-navigation-does-not-end-the-owned-run:passed"),
     native("native_participant_ui=native-unit-navigation-passes-shared-parameters-to-the-next-owned-player:passed")],
   ["P023", "Autosave of responses",
+    ...earlySample,
     native("native_participant_ui=actual-player-state-reaches-real-native-response-write:passed"),
     native("native_participant_ui=actual-source-unit-return-restores-native-saved-answer:passed"),
     ui("native-worker-restart", "native_participant_ui=native-Source-Starter-reconciles-the-real-large-GeoGebra-worker-receipt-and-restores-its-edited-point:passed")],
@@ -135,6 +138,8 @@ export const applicationTargets = [
     native("native_participant_ui=real-committed-Test-state-lost-ack-retries-once-without-a-duplicate-state-log:passed"),
     native("native_participant_ui=real-Test-state-and-independent-parameter-are-durable-before-the-Source-buffer-dispatches:passed")],
   ["P025", "Resume after browser reload/interruption",
+    ...earlySample,
+    ui("native-original-sample", "native_original_sample_package=external-resource-and-fresh-answer-resume:passed"),
     native("native_participant_ui=hard-reload-recovers-independent-Test-state-and-history-without-rewinding-newer-peer-navigation:passed"),
     native("native_participant_ui=actual-native-deep-link-reload-restores-session-and-saved-answer:passed"),
     native("native_participant_ui=native-deep-link-reload-restores-shared-parameters-from-real-storage:passed"),

@@ -12,6 +12,16 @@ The browser enters a scored branch, unlocks it, observes expiry, checks that
 the block is locked and verifies that no response request or saved response
 part was produced. A saving run checks the same instrumentation.
 
+P023 and P025 include the exact IQB sample definition and the Simple 6.0.5
+player shipped in both tags. Their external resource normally replaces
+the whole form, discarding an edit made while the file is in flight.
+For this pair of SHA-256 digests only, the participant host adapts the
+player's rendering step to append the resource without replacing the form.
+Neither stored file nor the Verona start message changes. The test holds
+the live resource request, types before delivery and checks focus, value,
+continued typing, storage and reload. A separate fresh browser repeats
+the ordinary flow. Use `npm run smoke:ui:native-original-sample:built`.
+
 P027 exercises an 18-second block with two nested testlets in both IQB
 profiles. The test enters an answer, reloads the page and checks the same
 deadline and answer. Expiry must lock both nested testlets. Navigation

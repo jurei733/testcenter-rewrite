@@ -11,6 +11,8 @@ const simple210Sha256 = '95343e3c9a9855da177f805b81a3b1a43136b4c9ca6f7a1c87a43cd
 const simple400Sha256 = '3d7023bc70bbaf1996480ba24feecb0fe5394dcf58a325da6b9c3e07cac35f6b';
 const simple520Sha256 = '23177baf0020355e04c52841b61e872c62aed7c536dfa93155783d3ae1bf0727';
 const simple605Sha256 = 'bece3e969e4267a5690620b4a9b056c5245c02697628b1306dca630423a7b2d3';
+const externalSampleSha256 = '532310b1f4bf1eab6eaaa1603962a39566919b5669974f7b1a7dc2de4316d202';
+const externalSampleAppend = 'document.querySelector("#unit").innerHTML += await res.text();';
 
 export type PreparedNativePlayerDocument = {html: string; restoresAuthoredPageIds: boolean; inlineCheckSnapshot?: true};
 
@@ -22,11 +24,18 @@ export function prepareInlineSystemCheck(html: string): Promise<PreparedNativePl
   return preparePlayerDocument(html, 'system-check');
 }
 
-export function prepareNativePlayerDocument(html: string): Promise<PreparedNativePlayerDocument> {
-  return preparePlayerDocument(html, 'participant');
+export function prepareNativePlayerDocument(html: string, definition?: string): Promise<PreparedNativePlayerDocument> {
+  return preparePlayerDocument(html, 'participant', definition);
 }
 
-async function preparePlayerDocument(html: string, context: 'standard' | 'system-check' | 'participant'): Promise<PreparedNativePlayerDocument> {
+async function digestText(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+async function preparePlayerDocument(
+  html: string, context: 'standard' | 'system-check' | 'participant', definition?: string
+): Promise<PreparedNativePlayerDocument> {
   const boundRestoredPage = context === 'participant';
   const ordinary = {html, restoresAuthoredPageIds: false};
   const knownCode = html.includes(lottie122DownloadBase) || html.includes(eva100ReadyVersion) ||
@@ -34,8 +43,7 @@ async function preparePlayerDocument(html: string, context: 'standard' | 'system
   if (!knownCode || !globalThis.crypto?.subtle) {
     return ordinary;
   }
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(html));
-  const sha256 = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+  const sha256 = await digestText(html);
 
   if (sha256 === lottie122Sha256) {
     // Lottie 1.2.2 reads its parent's origin before fetching avatar.json.
@@ -67,7 +75,13 @@ async function preparePlayerDocument(html: string, context: 'standard' | 'system
     if (sha256 === simple605Sha256 && context === 'system-check') {
       return { html: withSimpleCheckSnapshot(html), restoresAuthoredPageIds: true, inlineCheckSnapshot: true };
     }
-    const runtime = sha256 === simple605Sha256 && boundRestoredPage ? withSimpleCommitOnChange(html) : html;
+    let runtime = html;
+    if (sha256 === simple605Sha256 && boundRestoredPage) {
+      runtime = withSimpleCommitOnChange(html);
+      if (definition?.includes(externalSampleAppend) && await digestText(definition) === externalSampleSha256) {
+        runtime = withSimpleSampleAppend(runtime);
+      }
+    }
     return {
       html: boundRestoredPage ? withSimplePageBounds(runtime, simpleStartPage, 'playerConfig.startPage') : html,
       restoresAuthoredPageIds: true
@@ -93,6 +107,16 @@ function withSimpleCheckSnapshot(html: string): string {
       port.close();
     }
   });`);
+}
+
+function withSimpleSampleAppend(html: string): string {
+  // The IQB example fetches one extra resource after the form is live.
+  // Replacing the whole unit drops focus, listeners and unsaved form values.
+  // Adapt just this pair at render time, keeping both source files and the
+  // Verona start message intact.
+  const append = 'document.querySelector("#unit").insertAdjacentHTML("beforeend", await res.text());';
+  return html.replace('createContextualFragment(unitDef)',
+    'createContextualFragment(unitDef.replace(' + JSON.stringify(externalSampleAppend) + ', ' + JSON.stringify(append) + '))');
 }
 
 function withSimpleCommitOnChange(html: string): string {
