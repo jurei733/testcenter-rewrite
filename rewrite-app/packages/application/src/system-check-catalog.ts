@@ -8,7 +8,7 @@ import type {
 } from "@testcenter-rewrite-app/domain";
 import { FirstSliceError } from "./first-slice-error.js";
 import type { FirstSliceRepository } from "./ports/repository-contracts.js";
-import type { projectOriginalWorkspaceFile } from "./index.js";
+import type { projectOriginalWorkspaceFile } from "./source/workspace-file-projection.js";
 import { buildWorkspaceFileCatalog, selectCurrentWorkspaceFiles } from "./workspace-file-catalog.js";
 import type { createWorkspaceFileRuntime } from "./workspace-file-runtime.js";
 import { requireWorkspace } from "./workspace-scope.js";
