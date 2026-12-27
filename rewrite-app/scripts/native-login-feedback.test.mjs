@@ -385,7 +385,7 @@ test('destroyed login error presenter cannot be reactivated by a later callback'
 for(const [globalTheme,effectiveTheme]of [['Erwachsene','Primar'],['Primar','Sekundar']])test('participant logout follows authored '+effectiveTheme+' rather than global '+globalTheme,()=>{
  const Entry=entries.find(([name])=>name==='participant')[1],f=fixture(Entry),options=[],closed=new rx.Subject();
  Object.assign(bindings.get('ApplicationSettingsService'),{settings:()=>({themeName:globalTheme}),effectiveThemeName:()=>effectiveTheme});
- bindings.get('MatDialog').open=(_component,config)=>{options.push(config);return {afterClosed:()=>closed,close(){}};};
+ bindings.get('MatDialog').open=(_component,config)=>{options.push(config);return {beforeClosed:()=>new rx.Subject(),afterClosed:()=>closed,close(){}};};
  f.component.logout();assert.equal(options[0].panelClass,'original-participant-logout-dialog');assert.equal(options[0].data.safeMode,effectiveTheme==='Primar');f.component.ngOnDestroy();assert.equal(closed.observed,false);
 });
 for(const replacement of ['actor','view',null])test('code-login logo logout cannot expose a late error after '+String(replacement)+' retirement',async()=>{
@@ -406,6 +406,53 @@ for(const role of ['testGroupMonitor','workspaceAdmin','superAdmin'])test('gener
  const Entry=entries.find(([name])=>name==='participant')[1],f=fixture(Entry),options=[],closed=new rx.Subject();
  Object.assign(bindings.get('ApplicationSettingsService'),{settings:()=>({themeName:'Erwachsene'}),effectiveThemeName:()=> 'Primar'});
  f.session.access.set({token:'owned-monitor',flags:[],claims:{[role]:[]}});
- bindings.get('MatDialog').open=(_component,config)=>{options.push(config);return {afterClosed:()=>closed,close(){}};};
+ bindings.get('MatDialog').open=(_component,config)=>{options.push(config);return {beforeClosed:()=>new rx.Subject(),afterClosed:()=>closed,close(){}};};
  f.component.logout();assert.equal(options[0].data.safeMode,false);assert.equal(options[0].panelClass,'original-participant-logout-dialog');f.component.ngOnDestroy();assert.equal(closed.observed,false);
+});
+
+function starterSignOut() {
+ const Entry=entries.find(([name])=>name==='participant')[1];
+ const {component,session}=fixture(Entry);
+ const closing=new rx.Subject(),closed=new rx.Subject(),calls=[];
+ const generation=new AbortController();
+ session.accessSignal=generation.signal;
+ session.access.set({token:'owned-monitor',flags:[],claims:{testGroupMonitor:[]}});
+ session.logout=async()=>{
+  calls.push('logout');
+  session.access.set(null);
+  session.accessSignal=new AbortController().signal;
+  generation.abort();
+ };
+ let closes=0;
+ bindings.get('MatDialog').open=()=>({
+  beforeClosed:()=>closing,afterClosed:()=>closed,close(){closes++;}
+ });
+ component.logout();
+ return {component,session,closing,closed,calls,get closes(){return closes;}};
+}
+test('the starter commits logout once before a cached monitor can replace the view',()=>{
+ const f=starterSignOut();
+ f.closing.next(true);
+ assert.deepEqual(f.calls,['logout']);
+ assert.equal(f.closes,0);
+ f.component.ngOnDestroy();
+ f.closing.next(true);
+ f.closed.next(true);
+ assert.deepEqual(f.calls,['logout']);
+ assert.equal(f.closing.observed,false);
+ assert.equal(f.closed.observed,false);
+});
+test('starter cancellation, replacement and teardown cannot sign out a later user',()=>{
+ for(const phase of ['cancel','replace','destroy']){
+  const f=starterSignOut();
+  if(phase==='cancel')f.closing.next(false);
+  if(phase==='replace')f.session.accessSignal=new AbortController().signal;
+  if(phase==='destroy')f.component.ngOnDestroy();
+  f.closing.next(true);
+  f.closed.next(true);
+  assert.deepEqual(f.calls,[]);
+  f.component.ngOnDestroy();
+  assert.equal(f.closing.observed,false);
+  assert.equal(f.closed.observed,false);
+ }
 });

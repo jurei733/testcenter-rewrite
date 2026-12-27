@@ -380,9 +380,39 @@ export class NativeParticipantEntryComponent {
     }
   });
  }
- logout(){if(this.logoutCleanup||this.view.signal.aborted)return;const claims=this.session.access()?.claims,isOperator=['superAdmin','workspaceAdmin','testGroupMonitor'].some(key=>!!claims&&Object.hasOwn(claims,key));const scope=this.session.accessSignal,ref=this.dialog.open(OriginalParticipantLogoutDialogComponent,{panelClass:'original-participant-logout-dialog',data:{customTexts:this.session.access()?.customTexts,safeMode:!isOperator&&this.settings.effectiveThemeName()==='Primar'},autoFocus:'dialog'}),subscriptions=new Subscription();
-  const retire=()=>{subscriptions.unsubscribe();ref.componentRef?.location.nativeElement.remove();ref.close();if(this.logoutCleanup===retire)this.logoutCleanup=undefined;};this.logoutCleanup=retire;subscriptions.add(fromEvent(scope,'abort').subscribe(retire));
-  subscriptions.add(ref.afterClosed().pipe(take(1)).subscribe(result=>{retire();if(result&&!this.view.signal.aborted&&scope===this.session.accessSignal&&!scope.aborted){void this.session.logout().catch(error=>{if(!this.view.signal.aborted&&!this.session.access())this.problem.set(String(error));});}}));
+ logout(){
+  const scope=this.session.accessSignal;
+  if(this.logoutCleanup||this.view.signal.aborted||scope.aborted)return;
+  const claims=this.session.access()?.claims;
+  const isOperator=['superAdmin','workspaceAdmin','testGroupMonitor'].some(key=>!!claims&&Object.hasOwn(claims,key));
+  const ref=this.dialog.open(OriginalParticipantLogoutDialogComponent,{
+   panelClass:'original-participant-logout-dialog',
+   data:{customTexts:this.session.access()?.customTexts,safeMode:!isOperator&&this.settings.effectiveThemeName()==='Primar'},
+   autoFocus:'dialog'
+  });
+  const subscriptions=new Subscription();
+  let closing=false;
+  const release=()=>{
+   subscriptions.unsubscribe();
+   if(this.logoutCleanup===retire)this.logoutCleanup=undefined;
+  };
+  const retire=()=>{
+   release();
+   ref.componentRef?.location.nativeElement.remove();
+   if(!closing)ref.close();
+  };
+  this.logoutCleanup=retire;
+  subscriptions.add(fromEvent(scope,'abort').subscribe(retire));
+  // A cached destination can replace the starter while the dialog is still fading out.
+  subscriptions.add(ref.beforeClosed().pipe(take(1)).subscribe(result=>{
+   closing=true;
+   if(result!==true||this.view.signal.aborted||scope!==this.session.accessSignal||scope.aborted)return;
+   const pending=this.session.logout(),clearedScope=this.session.accessSignal;
+   void pending.catch(error=>{
+    if(!this.view.signal.aborted&&this.session.accessSignal===clearedScope&&!this.session.access())this.problem.set(String(error));
+   });
+  }));
+  subscriptions.add(ref.afterClosed().pipe(take(1)).subscribe(release));
  }
  ngOnDestroy(){this.view.abort();this.clearStarterHeader?.();this.entryTabSubtitle?.release();this.logoutCleanup?.();this.textScope?.removeEventListener('abort',this.clearTexts);this.clearTexts();}
 }

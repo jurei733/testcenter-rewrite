@@ -140,6 +140,49 @@ async function geometry(starter) {
   });
 }
 
+async function checkGroupLogout(page, base, action, token, version) {
+  assert.ok(typeof token === 'string' && token.length > 0);
+  const sessionStatus = async () => {
+    const response = await page.request.get(base + '/session', {headers: {AuthToken:token}});
+    try { return response.status(); } finally { await response.dispose(); }
+  };
+  const logoutRequests = [];
+  page.on('request', request => {
+    if (new URL(request.url()).pathname === '/session' && request.method() === 'DELETE') {
+      logoutRequests.push(request.headers().authtoken === token);
+    }
+  });
+  await page.setViewportSize({width:1280, height:844});
+  for (const confirm of [false, true]) {
+    // The second monitor entry uses the already loaded route. Its navigation
+    // can finish before the closing dialog's animation ends.
+    await page.goBack();
+    await action.waitFor();
+    assert.equal(await sessionStatus(), 200);
+    await page.locator('[data-cy=header] button.account-button').click();
+    await page.locator('[data-cy=logout-button]').click();
+    const decision = page.locator(confirm ? '[data-cy=dialog-confirm]' : '[data-cy=dialog-cancel]');
+    const gone = confirm ? nativeBrowserReply(page, 'DELETE', '/session') : undefined;
+    const reopen = await action.elementHandle();
+    await decision.click();
+    await reopen.evaluate(button => button.click());
+    await reopen.dispose();
+    if (!confirm) {
+      await page.locator('tc-group-monitor').waitFor();
+      assert.equal(await sessionStatus(), 200);
+      assert.deepEqual(logoutRequests, []);
+    } else {
+      assert.equal((await gone).status(), 205);
+      await page.locator('[data-cy=login-user]').waitFor();
+      await page.reload();
+      await page.locator('[data-cy=login-user]').waitFor();
+      assert.equal(await sessionStatus(), 403);
+      assert.deepEqual(logoutRequests, [true]);
+    }
+  }
+  console.log('role_starter=' + version + '-logout-survives-immediate-monitor-reopen:passed');
+}
+
 async function run({browser, base, password, output}, version) {
   const viewports = [320,390,599,600,715,720,1280];
   const evidence = [], errors = [];
@@ -148,6 +191,7 @@ async function run({browser, base, password, output}, version) {
     page.setDefaultTimeout(12_000);
     page.on('pageerror', error => errors.push(error.name));
     try {
+      const login = mode === 'monitor-group' ? nativeBrowserReply(page, 'PUT', '/session', 200) : undefined;
       const starter = await signIn(page, base, 'owned-' + mode, password);
       const action = starter.getByRole('button',{name:button, exact:true});
       await action.waitFor();
@@ -180,7 +224,10 @@ async function run({browser, base, password, output}, version) {
       await page.setViewportSize({width:320,height:844});
       await action.click();
       await page.waitForURL(url => url.pathname.startsWith(path));
-      if (mode === 'monitor-group') await page.locator('tc-group-monitor').waitFor();
+      if (mode === 'monitor-group') {
+        await page.locator('tc-group-monitor').waitFor();
+        await checkGroupLogout(page, base, action, (await (await login).json()).token, version);
+      }
       if (mode === 'monitor-study') {
         const title = page.getByRole('heading', {name:'Studienmonitor', exact:true});
         await title.waitFor();

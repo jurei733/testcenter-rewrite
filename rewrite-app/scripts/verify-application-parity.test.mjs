@@ -144,12 +144,13 @@ test('login appearance, starter controls and study navigation require separate b
     'participant-and-monitor-login-on-dark-system',
     'study-only-roster-preserves-profile-and-starts-without-participants',
     'monitor-group-readable-and-operable',
+    'logout-survives-immediate-monitor-reopen',
     'study-heading-and-home-link',
     'monitor-study-readable-and-operable',
     'sys-check-login-readable-and-operable'
   ].map(name => 'role_starter=' + version + '-' + name + ':passed'));
   const run = lines => checkOutput(suite, { status: 0, log: lines.join('\n') }, fixture);
-  assert.equal(run(markers).length, 12);
+  assert.equal(run(markers).length, 14);
   for (const marker of markers) {
     assert.throws(() => run(markers.filter(line => line !== marker)), /missing/);
   }
