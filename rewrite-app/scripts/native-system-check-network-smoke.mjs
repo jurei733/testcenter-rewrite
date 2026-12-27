@@ -109,8 +109,9 @@ async function checkNetworkRestart({page, base, mark, reportBodies, requests}) {
   const download = [8191,16384,65536,65537], upload = [4096,32767,65536];
   const rounds = sizes => [...sizes, ...sizes, ...sizes];
   const downloads = rounds(download), uploads = rounds(upload).map(size => -size);
-  for (const step of ['short', 'server', 'receipt', 'recovered', 'again']) {
+  for (const step of ['short', 'server', 'receipt', 'recovered', 'iqb-receipt', 'again']) {
     const first = requests.length;
+    const textReceipts = [];
     const held = Promise.withResolvers();
     const intercept = async route => {
       const request = route.request();
@@ -121,6 +122,13 @@ async function checkNetworkRestart({page, base, mark, reportBodies, requests}) {
       if (request.url().includes('/16384&') && step === 'server') return route.fulfill({status: 503, body: ''});
       if (request.method() === 'POST' && request.postDataBuffer()?.length === 4096 && step === 'receipt') {
         return route.fulfill({status: 200, json: {packageReceivedSize: 4095}});
+      }
+      if (request.method() === 'POST' && step === 'iqb-receipt') {
+        // The PHP applications return CONTENT_LENGTH as a decimal string.
+        // Replay that representation using the actual size of each packet.
+        const size = String(request.postDataBuffer().length);
+        textReceipts.push(size);
+        return route.fulfill({status: 200, json: {requestTime: Date.now() / 1000, packageReceivedSize: size}});
       }
       await route.continue();
     };
@@ -158,6 +166,7 @@ async function checkNetworkRestart({page, base, mark, reportBodies, requests}) {
         ? -packet.bodyBytes : Number(packet.path.split('/').pop().split('&')[0]));
       assert.deepEqual(lengths, step === 'receipt' ? [...downloads, ...uploads.slice(0,3)] :
         failed ? download : [...downloads, ...uploads]);
+      if (step === 'iqb-receipt') assert.deepEqual(textReceipts, rounds(upload).map(String));
       if (step === 'again') {
         await restart.hover();
         assert.equal(await restart.evaluate(button => getComputedStyle(button).transform), 'none');

@@ -851,6 +851,7 @@ export const applicationTargets = [
     systemCheck("native-system-check-network-restart-server"),
     systemCheck("native-system-check-network-restart-receipt"),
     systemCheck("native-system-check-network-restart-recovered"),
+    systemCheck("native-system-check-network-restart-iqb-receipt"),
     systemCheck("native-system-check-network-restart-again"),
     systemCheck("native-system-check-source-network-default"),
     systemCheck("native-system-check-source-network-small"),

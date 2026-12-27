@@ -853,6 +853,12 @@ run then sends three rounds in each direction and reports **gut**.
 The restart button must remain still under the pointer. The final
 report must contain a single set of results from the latest run.
 
+The published OpenAPI schema and the Rewrite use a number for
+`packageReceivedSize`. Both IQB servers return the same byte count as
+a decimal string. A separate restart answers all nine uploads with
+the string form and the measured request body length. Both forms
+must produce the same successful network rating.
+
 The two IQB releases keep earlier samples inside the open view.
 With two configured repetitions, the first measurement uses 21 packets
 and a restart after success uses seven. The Rewrite deliberately clears
