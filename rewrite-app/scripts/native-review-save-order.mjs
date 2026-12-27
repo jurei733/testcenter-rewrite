@@ -65,12 +65,48 @@ async function checkUnconfirmedSave(page, path, newer) {
   }
 }
 
+// A radio can change and the form can submit within a single frame.
+// Check the browser state on reopening as well as the actual stored values.
+async function checkImmediateSave(page, base, unit, token) {
+  const text = page.locator('[data-cy=comment-diag-comment]');
+  const priority = page.locator('[data-cy=comment-diag-priority1] input');
+  const category = page.locator('[data-cy=comment-diag-cat-tech] input');
+  await page.locator('tc-review-panel').evaluate(panel => {
+    panel.querySelector('[data-cy=comment-diag-priority1] input').click();
+    panel.querySelector('[data-cy=comment-toolbar-new-comment]').click();
+  });
+  for (const [index, value] of [1, 1, 0].entries()) {
+    const entry = 'Direkt gespeichert ' + index;
+    await text.fill(entry);
+    assert.equal(await priority.isChecked(), false);
+    assert.equal(await category.isChecked(), false);
+    const [reply] = await Promise.all([
+      nativeBrowserReply(page, 'PUT', unit + '/review'),
+      page.locator('tc-review-form').evaluate((form, select) => {
+        if (select) {
+          form.querySelector('[data-cy=comment-diag-cat-tech] input').click();
+          form.querySelector('[data-cy=comment-diag-priority1] input').click();
+        }
+        form.querySelector('[data-cy=comment-diag-submit]').click();
+      }, value)
+    ]);
+    assert.equal(reply.status(), 201);
+    assert.equal(reply.request().postDataJSON().priority, value);
+    const list = await page.request.get(base + unit + '/reviews', {headers: {AuthToken: token}});
+    assert.equal(list.status(), 200);
+    const saved = (await list.json()).filter(row => row.entry === entry);
+    assert.deepEqual(saved.map(row => [row.priority, row.categories]), [[value, value ? 'tech' : '']]);
+    await page.locator('tc-review-panel').waitFor({state: 'hidden'});
+    if (index < 2) await page.locator('[data-cy=send-comments]').click();
+  }
+}
+
 export async function checkReviewSaveOrder({browser, base, password, errors, mark}) {
   const page = await browser.newPage({viewport: {width: 1280, height: 840}, locale: 'de-DE'});
   page.setDefaultTimeout(20000);
   page.on('pageerror', error => errors.push(String(error)));
   try {
-    const {id} = await launchOwnedNativeParticipant(page, base, 'review-order', password, 'OWNED.BROWSER');
+    const {id, token} = await launchOwnedNativeParticipant(page, base, 'review-order', password, 'OWNED.BROWSER');
     const test = '/test/' + id;
     const unit = test + '/unit/OWNED.UNIT';
     const reviewer = page.locator('[data-cy=comment-diag-reviewer]');
@@ -117,6 +153,9 @@ export async function checkReviewSaveOrder({browser, base, password, errors, mar
     await checkUnconfirmedSave(page, unit + '/review', '');
     await checkUnconfirmedSave(page, unit + '/review', 'Aktueller Entwurf');
     mark('unconfirmed-save-preserves-the-current-editor-without-reload');
+
+    await checkImmediateSave(page, base, unit, token);
+    mark('immediate-save-clears-priority-and-category-before-reuse');
   } finally {
     await page.close();
   }

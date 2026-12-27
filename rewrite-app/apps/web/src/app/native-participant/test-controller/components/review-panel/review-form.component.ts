@@ -1,5 +1,5 @@
 import {
-  Component, DestroyRef, ElementRef, EventEmitter, Output, ViewChild, inject
+  ChangeDetectorRef, Component, DestroyRef, ElementRef, EventEmitter, Output, ViewChild, inject
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import {
@@ -45,6 +45,7 @@ export class ReviewFormComponent {
   @ViewChild('fields') private fields!: ElementRef<HTMLDivElement>;
   @ViewChild('reviewer') private reviewer!: ElementRef<HTMLInputElement>;
   private readonly destroyRef = inject(DestroyRef);
+  private readonly changeDetector = inject(ChangeDetectorRef);
   private deletingReview = false;
   private draftVersion = 0;
 
@@ -115,15 +116,21 @@ export class ReviewFormComponent {
     });
   }
 
+  private resetDraft(values: Record<string, unknown> = {}): void {
+    // The browser checks a radio immediately. If the author saves or starts
+    // another comment before the next render, Angular still remembers it
+    // as unchecked and can skip clearing the native input on reset.
+    this.changeDetector.detectChanges();
+    this.formDir.resetForm({...this.REVIEW_FORM_DEFAULTS, ...values});
+  }
+
   newReview(): void {
     this.draftVersion++;
     this.showFirstField();
     this.updateUnitRefs();
     this.isEditMode = false;
     this.editedReview = undefined;
-    this.formDir.reset({
-      ...this.REVIEW_FORM_DEFAULTS
-    });
+    this.resetDraft();
   }
 
   editReview(review: Review) {
@@ -156,7 +163,7 @@ export class ReviewFormComponent {
     // Its receipt must never clear the next comment or change its target.
     const version = ++this.draftVersion;
     if (!editing) {
-      this.formDir.resetForm({
+      this.resetDraft({
         reviewer: result.reviewer,
         target: result.target,
         targetLabel: result.targetLabel

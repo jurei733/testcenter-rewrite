@@ -66,6 +66,14 @@ must keep the form usable without reloading. The notice asks the
 author to check the list before submitting again, since a missing
 receipt does not establish whether the server committed a write.
 
+The same test selects a priority and starts a new comment within one
+browser frame. It then selects "dringend/kritisch" and "Technisches"
+and immediately submits, twice in succession. A third entry leaves both
+choices empty. The next editor must always start with cleared controls.
+The test verifies priorities 1, 1 and 0 in the requests and checks both
+priority and category in the stored comments. This covers a fast reset
+that could leave the radio visibly selected while sending priority 0.
+
 The booklet chooser and the system check chooser share the Starter.
 At 1024 pixels and above, the booklet chooser keeps the original sticky
 scroll hint beside the cards, including its effect on the scroll range
