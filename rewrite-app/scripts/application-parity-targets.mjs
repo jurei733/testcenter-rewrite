@@ -1,16 +1,18 @@
 // One entry per v1 parity row in ../../rewrite-feature-matrix.md, in source order.
 // Marker text is exact. A successful process by itself never satisfies a row.
 const unit = name => ['ci:static', name];
+const ui = (suite, marker) => ['smoke:ui:' + suite + ':built', marker];
 const pollingRecovery = [
   unit('19.2 advances only the connection field and records one zero-clock row per loss and recovery'),
   unit('19.2 reports polling exactly once per real transition in either reload order'),
   unit('a 19.2 reload can announce polling before a slow command read without changing other field revisions'),
   unit('a 19.2 polling packet with another superseded field still asks for a reload'),
-  unit('polling recovery advances only future CONNECTION entries, even inside a grouped delivery')
+  unit('polling recovery advances only future CONNECTION entries, even inside a grouped delivery'),
+  ...['state', 'commands'].map(first => ui('participant-presence',
+    'presence_browser=19.2-' + first + '-first-live-monitor-and-intact-answer:passed'))
 ];
 const compatibility = name => ['test:compatibility:built', name];
 const sqlite = name => ['test:integration:sqlite:built', name];
-const ui = (suite, marker) => ['smoke:ui:' + suite + ':built', marker];
 const nativeUnitMetadata = ['memory', 'file', 'sqlite'].map(store =>
   unit(store + ': native Unit metadata is optional for SysChecks and Booklets but the definition is required'));
 const pendingSysCheckUnit = ['memory', 'file', 'sqlite'].map(store =>

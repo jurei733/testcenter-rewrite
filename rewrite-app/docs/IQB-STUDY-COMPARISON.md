@@ -126,6 +126,25 @@ Other event or payload differences fail the check. The test starts typing
 after the external sample resource has rendered. Early edits require a
 separate test.
 
+On 19.2, preserve a failed comparison if the number of server-side
+`"CONNECTION" : POLLING` records differs. Check the first command read and
+the first `POLLING` update after the restored test reported `LOST`. The
+server logs a transition at timestamp zero when the command read restores
+the connection. If the state update has already restored it, there is no
+further transition. The two independent browsers can reach the server
+in different orders. Keep the two event counts and the request order
+alongside the result of any repeat.
+
+`npm run smoke:ui:participant-presence:built` exercises both request
+orders on a fresh Rewrite fixture. It checks persistence, the live group
+monitor row and the saved answer. When investigating a late state update,
+also check the group monitor after resume. In IQB 19.2, a delayed
+`POLLING` update can arrive after `WEBSOCKET` and replace the displayed
+status even though the socket delivers commands. A pause can also be
+included in the first HTTP response before the live channel takes over.
+Compare the delivered commands and their acknowledgements across both
+transports.
+
 ## Jump, finish, unlock and reopen the same test
 
 Use the same isolated installations and browser settings. This variant

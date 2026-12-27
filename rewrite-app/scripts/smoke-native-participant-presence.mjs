@@ -6,6 +6,7 @@ import {launchOwnedNativeParticipant, nativeBrowserReply, withOwnedNativePartici
   from './native-participant-browser-fixture.mjs';
 import {own, booklet, units, answer, groupPath, seed, launchMonitor, controlWebSockets, until}
   from './native-live-monitor-fixture.mjs';
+import {recoverPolling} from './native-polling-order-smoke.mjs';
 
 async function verify(originalUiVersion, viewport) {
   const scenario = 'native-participant-presence-' + originalUiVersion + '-' + viewport.width;
@@ -50,10 +51,11 @@ async function verify(originalUiVersion, viewport) {
           transitions.push(mode);
           if (mode === 'LOST') await row.screenshot({path:join(output, 'lost.png')});
         };
-        const losses = () => db.prepare(
+        const connectionLog = mode => db.prepare(
           'SELECT timestamp FROM participant_test_logs JOIN original_test_numbers USING(test_run_id) ' +
           'WHERE test_number = ? AND log_key = ? AND log_content = ?'
-        ).all(actor.id, '"CONNECTION"', 'LOST').map(row => row.timestamp);
+        ).all(actor.id, '"CONNECTION"', mode).map(row => row.timestamp);
+        const losses = () => connectionLog('LOST');
         const checkDisconnect = async count => {
           await until(losses, rows => rows.length >= count, 'a persisted disconnect log');
           // 19.0 writes a zero-clock patch, which cannot replace a newer
@@ -120,12 +122,26 @@ async function verify(originalUiVersion, viewport) {
         await until(() => upgrades.includes('reconnected'), Boolean, 'restored WebSocket upgrade');
         assert.equal(await player(next).inputValue(), answer);
         assert.deepEqual(writes, []);
+        const reopened = originalUiVersion === '19.2' ? await open(next) : undefined;
         await next.close();
         await checkDisconnect(2);
+        let recovery;
+        if (reopened) {
+          reopened.on('request', observeWrite);
+          recovery = await recoverPolling({page:reopened, url, test, session:run,
+            first:viewport.width === 1280 ? 'state' : 'commands', pollingLog:() => connectionLog('POLLING')});
+          await check('WEBSOCKET');
+          await until(() => receiving.has(reopened), Boolean, 'live channel after reopening');
+          assert.equal(await player(reopened).inputValue(), answer);
+          assert.deepEqual(writes, []);
+          await reopened.close();
+          await checkDisconnect(3);
+        }
         assert.deepEqual((await read(unit, actor.token)).dataParts, persisted);
         assert.deepEqual(errors, []);
         await writeFile(join(output, 'result.json'), JSON.stringify(
-          {originalUiVersion, viewport, transitions, disconnectClocks:losses(), upgrades, errors}) + '\n');
+          {originalUiVersion, viewport, transitions, disconnectClocks:losses(), upgrades, recovery, errors}) + '\n');
+        if (recovery) console.log('presence_browser=19.2-' + recovery.first + '-first-live-monitor-and-intact-answer:passed');
         console.log('presence_browser=' + originalUiVersion + '-' + viewport.width +
           '-disconnect-log-monitor-polling-reconnect-and-intact-answer:passed');
       } catch (error) {

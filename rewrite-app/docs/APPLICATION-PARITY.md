@@ -485,6 +485,16 @@ different field and stale acknowledgements. Run
 after building. See [connection recovery](ORIGINAL-SESSION.md) for the
 distinction between a reload and a disconnect within the current page.
 
+The 19.2 participant presence smoke also reopens the test after the
+previous tab has closed. It waits for the real command read and the
+initial state write in the browser, then releases one request at a time.
+The desktop case sends the state first. The narrow viewport sends the
+command read first. Both require the correct number of server transitions,
+the acknowledgement for the page's state packet, the live group monitor
+row, a working command channel and the original saved answer without
+another response upload. The browser test controls only the order of the
+two requests. All replies come from the production API using SQLite.
+
 P046 and P047 use the settings button to change the activity view three
 times and toggle the group column twice. The monitor smoke records actual
 button rectangles during opening animations and at pointer down, verifies
