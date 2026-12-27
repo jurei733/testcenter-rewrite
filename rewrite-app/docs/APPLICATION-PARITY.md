@@ -39,6 +39,14 @@ Back retains the draft. New clears it and removes the delete action.
 The test uses the same independent calculator fixture as the widget
 tests. It runs with `npm run smoke:ui:booklet-config:built`.
 
+The [review browser test](../scripts/native-participant-review-smoke.mjs)
+also deletes a booklet comment and immediately presses “Schließen” on
+the list. Run `npm run smoke:ui:original-review:built` at the supplied
+1280 and 390 pixel sizes. While the deletion confirmation replaces the
+previous notice, the button must remain under the pointer. Releasing
+the mouse closes the panel. The remaining Unit comment must still be
+available in the list and the exported reports.
+
 The booklet chooser and the system check chooser share the Starter.
 At 1024 pixels and above, the booklet chooser keeps the original sticky
 scroll hint beside the cards, including its effect on the scroll range

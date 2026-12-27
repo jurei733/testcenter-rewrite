@@ -101,20 +101,27 @@ export class ReviewPanelComponent implements OnInit, OnDestroy {
     // Keep Save and Close above this run's notifications. A timer message
     // can wrap onto several lines and its height changes on rotation.
     afterRenderEffect(onCleanup => {
-      const notice = notices.currentNotice();
+      const messages = notices.noticePanels();
       const view = panel.ownerDocument.defaultView;
-      if (!notice || !view) return;
+      if (!messages.length || !view) return;
       const fit = () => {
         const bounds = panel.getBoundingClientRect();
-        const message = notice.getBoundingClientRect();
-        // The end drawer can still be entering from the right.
-        const overlap = message.right > view.innerWidth - bounds.width && message.bottom > bounds.top;
-        const gap = overlap ? Math.min(bounds.height - 230, bounds.bottom - message.top) : 0;
+        // Use the unscaled overlay pane, including its margins. During the
+        // entrance animation the notification itself is still growing.
+        let gap = 0;
+        for (const message of messages) {
+          const box = (message.closest('.cdk-overlay-pane') ?? message).getBoundingClientRect();
+          // The end drawer can still be entering from the right.
+          if (box.right > view.innerWidth - bounds.width && box.bottom > bounds.top) {
+            gap = Math.max(gap, Math.min(bounds.height - 230, bounds.bottom - box.top));
+          }
+        }
         panel.style.paddingBottom = Math.max(0, Math.ceil(gap)) + 'px';
       };
+      fit();
       const observer = new ResizeObserver(fit);
       observer.observe(panel, {box: 'border-box'});
-      observer.observe(notice);
+      for (const message of messages) observer.observe(message);
       view.addEventListener('resize', fit);
       onCleanup(() => {
         view.removeEventListener('resize', fit);

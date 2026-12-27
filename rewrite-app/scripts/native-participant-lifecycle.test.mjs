@@ -1685,22 +1685,24 @@ test('actor retirement cannot close or release a replacement dialog and drops la
 test('native snackbar retirement removes only its private panel and never dismisses globally',()=>{
  const ui=overlayUi(),a=overlays(ui);a.snack.open('A private','',{panelClass:'source-class'});const b=overlays(ui);b.snack.open('B private');a.owner.abort();assert.equal(ui.snacks[0].element.removed,true);assert.equal(ui.snacks[0].dismisses,1);assert.equal(ui.snacks[1].element.removed,false);assert.equal(ui.snacks[1].dismisses,0);assert.ok(ui.snacks[0].config.panelClass.includes('source-class'));assert.equal(a.snack.open('late'),undefined);assert.equal(ui.snacks.length,2);a.snack.ngOnDestroy();b.owner.abort();b.snack.ngOnDestroy();
 });
-test('review layout follows only the visible snackbar of its active run',()=>{
+test('review layout reserves the incoming snackbar before the previous notice releases its space',()=>{
  const f=overlays(),notice=f.snack;
  const first=notice.open('Timer');
- assert.equal(notice.currentNotice(),null);
+ assert.deepEqual(notice.noticePanels(),[first.element]);
  first.show();
- assert.equal(notice.currentNotice(),first.element);
+ assert.deepEqual(notice.noticePanels(),[first.element]);
  const saved=notice.open('Saved');
- saved.show();
+ assert.deepEqual(notice.noticePanels(),[first.element,saved.element]);
  first.dismiss();
- assert.equal(notice.currentNotice(),saved.element);
+ assert.deepEqual(notice.noticePanels(),[saved.element]);
+ saved.show();
+ assert.deepEqual(notice.noticePanels(),[saved.element]);
  saved.dismiss();
- assert.equal(notice.currentNotice(),null);
+ assert.deepEqual(notice.noticePanels(),[]);
  const pending=notice.open('Pending');
  f.owner.abort();
  pending.show();
- assert.equal(notice.currentNotice(),null);
+ assert.deepEqual(notice.noticePanels(),[]);
  assert.equal(pending.dismisses,1);
  notice.ngOnDestroy();
 });

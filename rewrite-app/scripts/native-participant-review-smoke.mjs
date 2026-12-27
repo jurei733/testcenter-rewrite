@@ -211,11 +211,30 @@ export async function runNativeParticipantReviewSmoke({browser,base,password,out
    await deleteButton.click();
    await confirmation.getByRole('button',{name:'Kommentar löschen',exact:true}).click();
    assert.equal((await wholeDelete).status(),204);
+   await shownList();await page.waitForFunction(()=>document.querySelectorAll('tc-review-panel [data-cy=comment-list-booklet-comments]').length===0);assert.equal(await panel.locator('[data-cy=comment-list-booklet-comments]').count(),0);
+   // The deletion notice may still be replacing the saved notice. A press
+   // that begins on Close must reach the same control on release.
+   const closeList = panel.getByRole('button', {name:'Schließen', exact:true});
+   const hit = () => closeList.evaluate(button => {
+    const {x,y,width,height} = button.getBoundingClientRect();
+    const point = {x:x+width/2,y:y+height/2};
+    return {...point, reachable:button.contains(document.elementFromPoint(point.x,point.y))};
+   });
+   const pressed = await hit();
+   assert.ok(pressed.reachable, 'Close must be reachable as soon as the deleted comment leaves the list.');
+   await page.mouse.move(pressed.x,pressed.y);
+   await page.mouse.down();
+   try {
+    await page.locator('.snackbar-comment-deleted').waitFor();
+    await waitForFiniteDocumentAnimations(page);
+    assert.deepEqual(await hit(),pressed,'Replacing a review notice must not move Close under the pointer.');
+   } finally {await page.mouse.up();}
+   await closed();
+   mark(prefix+'-close-stays-reachable-through-deletion-notice');
    await checkRevision(false);
    mark(prefix+'-booklet-review-revisions-keep-unit-and-export-current-categories');
-   await shownList();await page.waitForFunction(()=>document.querySelectorAll('tc-review-panel [data-cy=comment-list-booklet-comments]').length===0);assert.equal(await panel.locator('[data-cy=comment-list-booklet-comments]').count(),0);
    mark(prefix+'-booklet-create-edit-delete-and-protected-json-csv-export-complete');
-   await panel.getByRole('button',{name:'Schließen',exact:true}).click();await closed();await page.locator('[data-cy=unit-navigation-backward]').click();await page.waitForURL(/\/u\/1(?:\?|$)/);
+   await page.locator('[data-cy=unit-navigation-backward]').click();await page.waitForURL(/\/u\/1(?:\?|$)/);
    await open();await showList();await panel.locator('[data-cy=comment-list-unit-comments]').filter({hasText:edited}).click();
    const deleted=page.waitForResponse(response=>new URL(response.url()).pathname===unit+'/review/'+id&&response.request().method()==='DELETE');
    void deleted.catch(()=>{});
