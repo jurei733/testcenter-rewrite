@@ -1,11 +1,43 @@
 import type {OriginalAdminTestSession} from '@testcenter-rewrite-app/contracts';
 import type {OriginalLoginBinding,OriginalParticipantGroup,ParticipantSession,TestRun} from '@testcenter-rewrite-app/domain';
 import type { FirstSliceRepository } from './ports/repository-contracts.js';
-import {prepareOriginalTestSelection} from './original-test-deletion.js';
 import type {OriginalTestNumberRecord} from './original-test-number.js';
 import {FirstSliceError} from './first-slice-error.js';
 import {compareOriginalParticipantGroupKeys,originalParticipantGroupKeysEqual} from './original-participant-group.js';
 import {originalPhpMap} from './original-test-state.js';
+
+export type OriginalTestSelection = {
+  loginName: string;
+  code: string;
+  nameSuffix: string;
+  bookletName: string;
+};
+
+const invalid = () =>
+  new FirstSliceError(
+    400,
+    'original_test_selection_invalid',
+    'personSessions must be a non-empty array of Test selections with Login and Booklet names.'
+  );
+
+/** No Test PUT name normalization or trimming: these are stored identities. */
+export function prepareOriginalTestSelection(value: unknown): OriginalTestSelection[] {
+  if (!Array.isArray(value) || !value.length) throw invalid();
+  return value.map(row => {
+    if (
+      !row ||
+      typeof row !== 'object' ||
+      Array.isArray(row) ||
+      typeof row.loginName !== 'string' ||
+      typeof row.bookletName !== 'string'
+    )
+      throw invalid();
+    const code = row.code ?? '',
+      nameSuffix = row.nameSuffix ?? '';
+    if (typeof code !== 'string' || typeof nameSuffix !== 'string') throw invalid();
+    return { loginName: row.loginName, code, nameSuffix, bookletName: row.bookletName };
+  });
+}
 
 type Scope={tenantId:string;workspaceId:string};
 type Person=Pick<ParticipantSession,'participantSessionId'|'tenantId'|'workspaceId'|'contentReleaseId'|'originalLoginKey'|'originalNameSuffix'|'participantCode'|'groupKey'>;
