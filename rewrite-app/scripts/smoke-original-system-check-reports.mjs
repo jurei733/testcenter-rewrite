@@ -323,14 +323,19 @@ try{
   assert.equal((await openReports(page,paths,signed.auth)).length,many.length+2);
   const panel=surface(page);
   await panel.locator('mat-header-row input[type=checkbox]').check();
+  // The header updates before Angular renders the row selection. An early
+  // uncheck() can silently skip a row whose checkbox is still unchecked.
+  const checkedRows=panel.locator('mat-row input[type=checkbox]:checked');
+  await checkedRows.nth(many.length+1).waitFor({state:'attached'});
+  assert.equal(await checkedRows.count(),many.length+2);
   for(const name of ['Alpha Ω','Gamma']){
    await panel.locator('mat-row').filter({hasText:name}).locator('input[type=checkbox]').uncheck();
   }
-  assert.equal(await panel.locator('mat-row input[type=checkbox]:checked').count(),many.length);
+  assert.equal(await checkedRows.count(),many.length);
   const csv=(await downloadSelected(page,paths,signed.auth,many,join(artifacts,'long-selection.csv'),'POST')).toString('utf8');
   assert.ok(!csv.includes('owned-title-')&&!csv.includes('Private unselected column'));
   for(const i of many.keys())assert.ok(csv.includes('"station-title-'+i+'"'));
-  assert.equal(await panel.locator('mat-row input[type=checkbox]:checked').count(),0);
+  assert.equal(await checkedRows.count(),0);
   console.log('native_syscheck_reports_long_read_only_selection=passed');
  }finally{await bulk.close();}
 }finally{
