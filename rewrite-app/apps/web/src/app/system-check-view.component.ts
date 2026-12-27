@@ -280,7 +280,7 @@ export class SystemCheckViewComponent implements OnInit, OnDestroy {
   private destroyed = false;
   unitResponse = "";
   reportTitle = "System Check Report";
-  private pendingReport?: { check: NativeSystemCheck; payload: SaveSystemCheckReportRequest };
+  private pendingReport?: { check: NativeSystemCheck; payload: SaveSystemCheckReportRequest; exitRequested?: boolean };
   get reportSaveDialogOpen(): boolean { return !!this.pendingReport; }
   systemCheckUsername = "";
   systemCheckPassword = "";
@@ -1094,33 +1094,45 @@ export class SystemCheckViewComponent implements OnInit, OnDestroy {
     if (this.busy) {
       return;
     }
+    // A click can reach the report while the save dialog is still fading out.
+    // Wait for its decision before dropping the route and the captured answers.
+    if (this.native && this.pendingReport) {
+      this.pendingReport.exitRequested = true;
+      return;
+    }
     this.pendingReport = undefined;
     if (this.native) await this.native.exit();
     else await this.router.navigate(["/home"]);
   }
 
-  closeReportSaveDialog(): void {
+  private takeReportDecision() {
+    const pending = this.pendingReport;
     this.pendingReport = undefined;
-    globalThis.queueMicrotask(() => {
+    if (!pending || pending.check !== this.systemCheck || this.isSystemCheckSession || this.destroyed) return;
+    if (this.native && (!this.nativeBinding || !this.native.current(this.nativeBinding))) return;
+    if (!pending.exitRequested) globalThis.queueMicrotask(() => {
       globalThis.document
         ?.querySelector<HTMLButtonElement>("#saveSystemCheckReportButton")
         ?.focus();
     });
+    return pending;
+  }
+
+  closeReportSaveDialog(): void {
+    if (this.takeReportDecision()?.exitRequested) void this.cancelSystemCheckReport();
   }
 
   submitAnonymousReport(result: SystemCheckSaveReportDialogResult): void {
-    const pending = this.pendingReport;
+    const pending = this.takeReportDecision();
     if (!pending) return;
-    this.closeReportSaveDialog();
-    if (pending.check !== this.systemCheck || this.isSystemCheckSession || this.destroyed) return;
-    void this.saveReport({ ...pending.payload, title: result.title, keyPhrase: result.key });
+    void this.saveReport({ ...pending.payload, title: result.title, keyPhrase: result.key }, pending.exitRequested);
   }
 
   reloadNativeSystemCheck(): void {
     window.location.reload();
   }
 
-  private async saveReport(confirmed?: SaveSystemCheckReportRequest): Promise<void> {
+  private async saveReport(confirmed?: SaveSystemCheckReportRequest, exitAfterSave = false): Promise<void> {
     const check = this.systemCheck;
     if (!check || this.mediaReloadRequired || (this.requiresMediaResponse && !this.mediaResponseConfirmed)) return;
     if (!confirmed && this.step !== "report") return;
@@ -1131,7 +1143,7 @@ export class SystemCheckViewComponent implements OnInit, OnDestroy {
         const payload = confirmed ?? this.reportPayload();
         if (this.native!.directReports) delete payload.title;
         try {
-          await this.native!.save(binding, payload, check.mediaIdentity);
+          await this.native!.save(binding, payload, check.mediaIdentity, exitAfterSave);
         } catch (error) {
           if (!check.mediaIdentity || !isSystemCheckMediaSaveConflict(error)) throw error;
           if (!this.native!.current(binding)) return;

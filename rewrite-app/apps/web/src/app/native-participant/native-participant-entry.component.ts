@@ -11,7 +11,7 @@ import {MatFormField,MatLabel,MatSuffix} from '@angular/material/form-field';
 import {MatButton,MatIconButton} from '@angular/material/button';
 import {MatCard,MatCardActions,MatCardContent,MatCardHeader,MatCardTitle} from '@angular/material/card';
 import {NativeAccountMenuComponent} from '../native-account-menu.component';
-import {MatDialog} from '@angular/material/dialog';
+import {MatDialog,type MatDialogRef} from '@angular/material/dialog';
 import {Subscription,fromEvent,skip,take,takeUntil} from 'rxjs';
 import {NativeMonitorSessionService,NativeMonitorHttpError} from '../native-monitor/native-session.service';
 import {NativeMonitorIconComponent as MatIcon} from '../native-monitor/native-monitor-icon.component';
@@ -35,7 +35,8 @@ import {NativeBackgroundService} from './native-background.service';
 import {CustomtextService} from './shared/services/customtext/customtext.service';
 import {NativePublicHeaderService} from '../native-public-header.service';
 import type {CodeInputType} from './app.interfaces';
-import {originalParticipantBookmark,originalParticipantReturnPath,ownPasswordChanged} from './original-participant-bookmark';
+import {originalParticipantBookmark,originalParticipantReturnPath,ownPasswordChanged,SavedReportNotice} from './original-participant-bookmark';
+import {openSavedReportDialog} from '../original-system-check-saved-dialog.component';
 import {PasswordChangedNoticeComponent} from '../original-toast-container.component';
 
 function isEmptyStarter(access:OriginalAccessSet|null):boolean {
@@ -151,8 +152,24 @@ export class NativeParticipantEntryComponent {
   });
   this.restoreStarterHomeFocus(this.starterNavigationInfo);
   this.restoreTerminalRuntimeError(this.starterNavigationInfo);
+  this.restoreSavedReport(this.starterNavigationInfo);
   if(this.directLoginName)void this.openDirectLogin(this.directLoginName);
   else if(this.missingRoute===null&&!this.explicitLogin&&this.session.access()&&!this.showCode)void this.refreshStarter();
+ }
+ private bindStarterNotice<T,R>(owner: AbortSignal,ref: MatDialogRef<T,R>): void {
+  const scope=AbortSignal.any([owner,this.view.signal]);
+  const retire=()=>{ref.componentRef?.location.nativeElement.remove();ref.close();};
+  if(scope.aborted||owner!==this.session.accessSignal){retire();return;}
+  scope.addEventListener('abort',retire,{once:true});
+  ref.afterClosed().pipe(take(1)).subscribe(()=>scope.removeEventListener('abort',retire));
+ }
+ private restoreSavedReport(info: unknown): void {
+  if (!(info instanceof SavedReportNotice)) return;
+  afterNextRender(()=>{
+   if(this.view.signal.aborted||info.actor.aborted||info.actor!==this.session.accessSignal)return;
+   const ref=openSavedReportDialog(this.dialog,this.settings.effectiveThemeName()==='Primar');
+   this.bindStarterNotice(info.actor,ref);
+  });
  }
  private restoreTerminalRuntimeError(info: unknown): void {
   if (!info || typeof info !== 'object' || !('runtimeErrorNotice' in info) || !('runtimeErrorOwner' in info)) return;
@@ -169,11 +186,7 @@ export class NativeParticipantEntryComponent {
     data:{notice,reload:()=>{if(current())globalThis.location.reload();}},
     panelClass:'original-participant-error-dialog',disableClose:true,autoFocus:'dialog'
    });
-   const scope=AbortSignal.any([owner,this.view.signal]);
-   const retire=()=>{ref.componentRef?.location.nativeElement.remove();ref.close();};
-   scope.addEventListener('abort',retire,{once:true});
-   ref.afterClosed().pipe(take(1)).subscribe(()=>scope.removeEventListener('abort',retire));
-   if(!current())retire();
+   this.bindStarterNotice(owner,ref);
   });
  }
  private restoreStarterHomeFocus(info: unknown): void {

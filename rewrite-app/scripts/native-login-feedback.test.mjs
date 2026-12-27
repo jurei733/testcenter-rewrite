@@ -456,3 +456,28 @@ test('starter cancellation, replacement and teardown cannot sign out a later use
   assert.equal(f.closed.observed,false);
  }
 });
+
+test('starter notices close once on session or view replacement and never migrate to a later user',()=>{
+ const Entry=entries.find(([name])=>name==='participant')[1];
+ for(const transition of ['session','view','stale','dismissed']){
+  const {component,session}=fixture(Entry);
+  const owner=new AbortController(),closed=new rx.Subject();
+  session.accessSignal=transition==='stale'?new AbortController().signal:owner.signal;
+  let closes=0,removed=0;
+  component.bindStarterNotice(owner.signal,{
+   afterClosed:()=>closed,
+   componentRef:{location:{nativeElement:{remove(){removed++;}}}},
+   close(){closes++;closed.next();}
+  });
+  assert.equal(closes,transition==='stale'?1:0);
+  if(transition==='dismissed')closed.next();
+  if(transition==='view')component.ngOnDestroy();
+  else owner.abort();
+  assert.equal(closes,transition==='dismissed'?0:1);
+  assert.equal(removed,closes);
+  assert.equal(closed.observed,false);
+  owner.abort();
+  if(transition!=='view')component.ngOnDestroy();
+  assert.equal(closes,transition==='dismissed'?0:1);
+ }
+});

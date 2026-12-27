@@ -33,6 +33,18 @@ export class OriginalSystemCheckSavedDialogComponent {
   readonly data = inject<SavedReportCopy>(MAT_DIALOG_DATA);
 }
 
+export function openSavedReportDialog(dialogs: MatDialog, safeMode: boolean) {
+  return dialogs.open(OriginalSystemCheckSavedDialogComponent, {
+    panelClass: "original-system-check-saved-dialog", autoFocus: "dialog",
+    ariaLabelledBy: "globalConfirmationTitle", ariaDescribedBy: "globalConfirmationMessage",
+    data: {
+      title: "Bericht gespeichert",
+      message: "Der Bericht wurde erfolgreich gespeichert. Sie werden nach der Bestätigung weitergeleitet.",
+      safeMode
+    }
+  });
+}
+
 @Component({ selector: "app-original-system-check-saved-dialog-launcher", standalone: true, template: "" })
 export class OriginalSystemCheckSavedDialogLauncherComponent implements OnInit, OnDestroy {
   @Input() title = "";

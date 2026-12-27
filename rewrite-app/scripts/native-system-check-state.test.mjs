@@ -332,7 +332,7 @@ async function reportView() {
   const component = file.statements.find(node => ts.isClassDeclaration(node) && node.name.text === 'SystemCheckViewComponent');
   const parser = file.statements.find(node => ts.isVariableStatement(node) &&
     node.declarationList.declarations.some(declaration => declaration.name.getText(file) === 'readSystemCheckUnitResponse'));
-  const members = ['startReportSave', 'closeReportSaveDialog', 'submitAnonymousReport', 'saveReport', 'reportPayload',
+  const members = ['cancelSystemCheckReport', 'startReportSave', 'takeReportDecision', 'closeReportSaveDialog', 'submitAnonymousReport', 'saveReport', 'reportPayload',
     'run', 'canSaveReport', 'isSystemCheckSession', 'requiresMediaResponse', 'requiredQuestionsAnswered',
     'unansweredRequiredQuestions', 'questionnaireEntries', 'reportSaveDialogOpen'];
   const source = parser.getText(file) + '\nexport class ReportView {\n' +
@@ -391,5 +391,36 @@ test('a cancelled or stale system check cannot submit an earlier report to a new
     view.submitAnonymousReport({title: 'Prior report', key: 'owned-key'});
     assert.equal(view.reportSaveDialogOpen, false);
     assert.deepEqual(sent, []);
+  }
+});
+
+test('exit during a report decision waits for confirmation or cancellation and respects the original owner', async () => {
+  for (const decision of ['confirm', 'cancel', 'stale confirm', 'stale cancel', 'changed check']) {
+    const {view, binding, sent} = await reportView();
+    let exits = 0;
+    view.native.exit = async () => { exits++; };
+    view.native.save = async (actor, body, media, exit) => sent.push({actor, body, media, exit});
+    view.startReportSave();
+    await view.cancelSystemCheckReport();
+    assert.equal(exits, 0);
+    assert.equal(view.reportSaveDialogOpen, true);
+    if (decision.startsWith('stale')) binding.owner.abort();
+    if (decision === 'changed check') view.systemCheck = {...view.systemCheck};
+    if (decision.endsWith('cancel')) view.closeReportSaveDialog();
+    else view.submitAnonymousReport({title: 'Confirmed', key: 'owned-key'});
+    await Promise.resolve();
+    assert.equal(view.reportSaveDialogOpen, false);
+    assert.equal(exits, decision === 'cancel' ? 1 : 0);
+    assert.equal(sent.length, decision === 'confirm' ? 1 : 0);
+    if (sent.length) {
+      assert.equal(sent[0].actor, binding);
+      assert.equal(sent[0].exit, true);
+      assert.equal(sent[0].body.title, 'Confirmed');
+      assert.equal(sent[0].body.questionnaire[0].value, 'Schule 42');
+    }
+    view.closeReportSaveDialog();
+    view.submitAnonymousReport({title: 'Duplicate', key: 'owned-key'});
+    assert.equal(exits, decision === 'cancel' ? 1 : 0);
+    assert.equal(sent.length, decision === 'confirm' ? 1 : 0);
   }
 });

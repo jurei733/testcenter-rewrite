@@ -1,6 +1,11 @@
 /** Transient navigation info only. Never encode a password result in a URL or history state. */
 export const ownPasswordChanged = Symbol('ownPasswordChanged');
 
+/** In-memory receipt for the active session. Contains no answers, key or report identifier. */
+export class SavedReportNotice {
+  constructor(readonly actor: AbortSignal) {}
+}
+
 /** The serving process can pin release-specific presentation for the whole page. */
 export function originalUiVersion(): '19.0' | '19.2' | undefined {
   const version = globalThis.document?.head?.querySelector<HTMLMetaElement>('meta[name="testcenter-original-ui-version"]')?.content;
