@@ -15,3 +15,28 @@ export function originalOpaqueWorkspaceRole(roles:Array<Pick<AdminRoleAssignment
  const role=roles.find(r=>r.role==='native_workspace_opaque'&&r.adminUserId===adminUserId&&r.tenantId===scope.tenantId&&r.workspaceId===scope.workspaceId);
  return role?originalWorkspaceRoleValue(role):null;
 }
+
+export type OriginalWorkspaceAdministrationScope = {
+  tenantId: string;
+  workspaceId: string;
+  tenantKey: string;
+  workspaceKey: string;
+};
+
+export function originalExplicitWorkspaceAccess(
+  roles: Array<
+    Pick<AdminRoleAssignment, 'adminUserId' | 'role' | 'tenantId' | 'workspaceId' | 'accessMode'>
+  >,
+  adminUserId: string,
+  scope: OriginalWorkspaceAdministrationScope
+): 'RO' | 'RW' | null {
+  const selected = roles.filter(
+    r =>
+      r.adminUserId === adminUserId &&
+      r.role === 'workspace_admin' &&
+      r.tenantId === scope.tenantId &&
+      r.workspaceId === scope.workspaceId
+  );
+  if (selected.some(r => r.accessMode === undefined || r.accessMode === 'read_write')) return 'RW';
+  return selected.some(r => r.accessMode === 'read_only') ? 'RO' : null;
+}

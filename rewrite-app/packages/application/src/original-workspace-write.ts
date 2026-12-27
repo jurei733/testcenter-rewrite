@@ -1,8 +1,7 @@
 import type {AdminUser,AdminSession,AdminRoleAssignment,Tenant,Workspace} from '@testcenter-rewrite-app/domain';
 import {FirstSliceError} from './first-slice-error.js';
 import {originalAdminMetadataAllowed} from './original-admin-session.js';
-import {originalExplicitWorkspaceAccess} from './original-workspace-administration.js';
-import {originalOpaqueWorkspaceRole} from './original-workspace-role.js';
+import { originalExplicitWorkspaceAccess, originalOpaqueWorkspaceRole } from './original-workspace-role.js';
 
 /** Server-owned authorization travels to the actual durable deletion boundary.
  * The clock is evaluated there, after any writer/row-lock wait. */
