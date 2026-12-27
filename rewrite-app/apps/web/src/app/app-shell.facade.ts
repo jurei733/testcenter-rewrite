@@ -145,7 +145,7 @@ export class AppShellFacade {
     const owner = this.uiState.adminSessionOwnerGeneration();
     this.signingOutOriginalOperator.set(true);
     try {
-      const deletion = this.uiState.waitForFileDeletions();
+      const deletion = this.uiState.waitForConfirmedDeletions();
       if (deletion) await deletion;
       if (this.uiState.adminSessionOwnerGeneration() !== owner) return;
       await this.signOutAdmin();

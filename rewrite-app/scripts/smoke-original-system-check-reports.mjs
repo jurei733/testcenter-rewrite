@@ -338,6 +338,51 @@ try{
   assert.equal(await checkedRows.count(),0);
   console.log('native_syscheck_reports_long_read_only_selection=passed');
  }finally{await bulk.close();}
+ const leaving=await browser.newContext({viewport:{width:1280,height:844}});
+ try{
+  const signed=await open(leaving);page=signed.page;
+  const paths=await visitWorkspace(page,label);
+  const previous=await openReports(page,paths,signed.auth);
+  await select(page,'Gamma');
+  await page.locator('[data-cy="delete-systemcheck-reports"]').click();
+  await waitForMaterialDialog(page);
+  // Hold a real delete across navigation. Signing out must not revoke
+  // the current operator's permission while the request is in flight.
+  const gate=Promise.withResolvers();
+  const exit='/api/v1/admin/auth/sign-out';
+  const order=[];
+  page.on('request',r=>{if(r.method()==='POST'&&new URL(r.url()).pathname===exit)order.push('sign-out');});
+  page.on('response',r=>{if(r.request().method()==='DELETE'&&new URL(r.url()).pathname===paths.delete)order.push('deleted');});
+  await page.route(base+paths.delete,async route=>{
+   if(route.request().method()==='DELETE')await gate.promise;
+   await route.continue();
+  });
+  const deleted=responseFor(page,'DELETE',paths.delete);
+  const leavingSession=responseFor(page,'POST',exit);
+  try{
+   await page.locator('[data-cy="dialog-confirm"]').click();
+   await page.locator('[data-cy="logo"]').click();
+   await page.waitForURL(url=>url.pathname==='/app/operator-start');
+   await page.locator('[data-cy="account-button"]').click();
+   await page.locator('[data-cy="logout-button"]').click();
+   await waitForMaterialDialog(page);
+   await page.locator('#originalParticipantLogoutConfirmButton').click();
+   await Promise.race([page.locator('#originalOperatorStarterHeader[aria-busy="true"]').waitFor(),leavingSession]);
+  }finally{gate.resolve();}
+  const reply=await deleted;
+  assert.equal(reply.status(),207);
+  assert.deepEqual((await reply.json()).deleted,['CHECK.C']);
+  assert.equal((await leavingSession).status(),200);
+  assert.deepEqual(order,['deleted','sign-out']);
+  await page.waitForURL(url=>url.pathname==='/app/native-start/login');
+  await page.close();
+  const renewed=await open(leaving);page=renewed.page;
+  const reopened=await visitWorkspace(page,label);
+  const remaining=await openReports(page,reopened,renewed.auth);
+  assert.equal(remaining.length,previous.length-1);
+  assert.deepEqual(remaining,previous.filter(item=>item.id!=='CHECK.C'));
+  console.log('native_syscheck_reports_confirmed_delete_survives_immediate_return_to_starter=passed');
+ }finally{await leaving.close();}
 }finally{
  try {await browser?.close();}
  finally {

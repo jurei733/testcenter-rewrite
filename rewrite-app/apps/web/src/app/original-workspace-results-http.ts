@@ -17,7 +17,11 @@ export function createOriginalWorkspaceResultsTransport(fetcher:typeof fetch=glo
   if(!token||!allowed&&!canonical)throw Error('Ungültige Anfrage der Ergebnisverwaltung.');
   const archive=path.endsWith('/original-results.zip');
   const accept=binary?(archive?'application/zip':'text/csv'):'application/json';
-  owner.throwIfAborted();const signal=AbortSignal.any([owner,AbortSignal.timeout(30000)]);
+  owner.throwIfAborted();
+  // Retire reads with their view. Once confirmed, a deletion can already
+  // be committed on the server and still needs its bounded response.
+  const deadline=AbortSignal.timeout(30000);
+  const signal=method==='DELETE'?deadline:AbortSignal.any([owner,deadline]);
   const response=await fetcher(path,{method,signal,cache:'no-store',credentials:'omit',redirect:'error',
    headers:{...(canonical?{Authorization:'Bearer '+token}:{AuthToken:token}),Accept:accept,...body===undefined?{}:{'Content-Type':'application/json'}},
    ...body===undefined?{}:{body:JSON.stringify(body)}});

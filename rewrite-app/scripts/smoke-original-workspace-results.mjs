@@ -400,6 +400,37 @@ try{
   assert.deepEqual((await native('/workspace/'+workspaceId+'/report/response?dataIds=OWNED.RESULT.B',writerToken,'GET',undefined,'text/csv')).bytes,retained.bytes);
   await page.reload({waitUntil:'domcontentloaded'});await page.locator('#originalWorkspaceTests[aria-busy="false"]').waitFor();assert.equal(await page.locator('#originalWorkspaceTests mat-row').count(),3);
   mark('actual-selected-test-delete-retains-other-group-and-survives-reload');
+  // Return to the starter without waiting for the dialog animation or
+  // the server. Reopen the tab only after the actual deletion response.
+  async function confirmAndReturn(suffix,view) {
+    const endpoint=base+'/workspace/'+workspaceId+suffix;
+    const gate=Promise.withResolvers();
+    const pause=async route=>{
+      if(route.request().method()==='DELETE')await gate.promise;
+      await route.continue();
+    };
+    await page.route(endpoint,pause);
+    const deleted=page.waitForResponse(r=>r.request().method()==='DELETE'&&r.url()===endpoint);
+    void deleted.catch(()=>{});
+    try{
+      await page.locator('[data-cy="dialog-confirm"]').click();
+      await page.locator('[data-cy="logo"]').click();
+      await page.waitForURL(url=>url.pathname==='/app/operator-start');
+    }finally{gate.resolve();}
+    assert.equal((await deleted).status(),200);
+    await page.unroute(endpoint,pause);
+    await page.locator('[data-cy="workspace-card-'+workspaceLabel+'"] button').click();
+    await page.locator('#originalWorkspaceFiles[aria-busy="false"]').waitFor();
+    await tab(view);
+  }
+  await page.locator('#originalWorkspaceTests mat-row').filter({hasText:'Testheft B Ω'}).locator('input').check();
+  await page.locator('#originalWorkspaceTests .sidebar button').click();
+  await waitForMaterialDialog(page);
+  await confirmAndReturn('/responses/detailed','Tests löschen');
+  assert.equal(await page.locator('#originalWorkspaceTests mat-row').count(),2);
+  assert.equal(await page.locator('#originalWorkspaceTests mat-row').filter({hasText:'Testheft B Ω'}).count(),0);
+  assert.deepEqual((await native('/workspace/'+workspaceId+'/report/response?dataIds=OWNED.RESULT.B',writerToken,'GET',undefined,'text/csv')).bytes,retained.bytes);
+  mark('confirmed-test-deletion-survives-immediate-return-to-starter');
   await tab('Ergebnisse/Antworten');await selectGroup('Ergebnisgruppe B');await page.locator('[data-cy="delete-files"]').click();await waitForMaterialDialog(page);
   await page.locator('[data-cy="dialog-confirm"]').click();await page.waitForFunction(()=>document.querySelectorAll('#originalWorkspaceResults mat-row').length===1);
   const remaining=JSON.parse((await native('/workspace/'+workspaceId+'/results')).bytes);assert.deepEqual(remaining.map(r=>r.groupName),['OWNED.RESULT.A']);mark('actual-selected-group-delete');
@@ -407,9 +438,10 @@ try{
   await selectGroup('Ergebnisgruppe A');
   await page.locator('[data-cy="delete-files"]').click();
   await waitForMaterialDialog(page);
-  await page.locator('[data-cy="dialog-confirm"]').click();
+  await confirmAndReturn('/responses','Ergebnisse/Antworten');
   await page.locator('#originalWorkspaceResults mat-row').waitFor({state:'detached'});
   assert.deepEqual(JSON.parse((await native('/workspace/'+workspaceId+'/results')).bytes),[]);
+  mark('confirmed-group-deletion-survives-immediate-return-to-starter');
   await assertResultsWidths(page, 0, [320,390,599,600,667,719,720,768,900,1280]);
   mark('empty-results-exports-and-keyboard-sort-after-last-group-delete');
   await checkLiteralGroupDownloads();

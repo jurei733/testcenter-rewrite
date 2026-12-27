@@ -21,7 +21,7 @@ export class RewriteAppUiStateService {
   private readonly adminSessionGeneration = signal(0);
   readonly adminSessionOwnerGeneration = this.adminSessionGeneration.asReadonly();
   private adminSessionOwnerToken = "";
-  private readonly fileDeletions = new Set<Promise<unknown>>();
+  private readonly confirmedDeletions = new Set<Promise<unknown>>();
   private readonly deletionWaiters = new Set<() => void>();
   private readonly originalAccountRightsVisible = signal(false);
   readonly showOriginalAccountRights = this.originalAccountRightsVisible.asReadonly();
@@ -63,20 +63,20 @@ export class RewriteAppUiStateService {
     this.originalAccountRightsVisible.set(false);
   }
 
-  // The files component can be destroyed on the way to the starter. Keep
+  // A workspace tab can be destroyed on the way to the starter. Keep
   // only the requests already submitted by this operator, never a token,
   // a pending confirmation, the catalogue refresh or an automatic retry.
-  trackFileDeletion<T>(request: Promise<T>): Promise<T> {
-    this.fileDeletions.add(request);
+  trackConfirmedDeletion<T>(request: Promise<T>): Promise<T> {
+    this.confirmedDeletions.add(request);
     return request.finally(() => {
-      if (this.fileDeletions.delete(request) && !this.fileDeletions.size) {
+      if (this.confirmedDeletions.delete(request) && !this.confirmedDeletions.size) {
         this.releaseDeletionWaiters();
       }
     });
   }
 
-  waitForFileDeletions(): Promise<void> | undefined {
-    if (!this.fileDeletions.size) return;
+  waitForConfirmedDeletions(): Promise<void> | undefined {
+    if (!this.confirmedDeletions.size) return;
     return new Promise(resolve => {
       const finish = () => {
         clearTimeout(timer);
@@ -96,7 +96,7 @@ export class RewriteAppUiStateService {
   private updateAdminSessionOwner(): void {
     const token = this.ops.adminSessionToken;
     if (token === this.adminSessionOwnerToken) return;
-    this.fileDeletions.clear();
+    this.confirmedDeletions.clear();
     this.releaseDeletionWaiters();
     this.adminSessionOwnerToken = token;
     this.adminSessionGeneration.update(generation => generation + 1);

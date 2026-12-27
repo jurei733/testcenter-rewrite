@@ -647,6 +647,20 @@ never inherits it. After ten seconds a stalled request yields to sign-out.
 The server still checks permissions at write time. A file can therefore
 remain in place after a timeout or external revocation.
 
+P071, P072 and P096 repeat the immediate return with a selected result
+group, a single test session and a system check report. Each test delays
+the outgoing DELETE until the starter opens. For the report, sign-out is
+also confirmed before the request is released. The tests compare the
+remaining records on re-entry and check the response from the server.
+Run `npm run smoke:ui:original-workspace-files:built` after the build to
+exercise all three flows.
+
+Pending reads are cancelled on navigation. A result deletion that has
+already been submitted retains its 30-second network deadline. The
+10-second limit for delaying sign-out is independent. A retired view
+cannot confirm another write or display a late response. A selection
+with mixed result sources still requires the exact workspace key.
+
 P053 checks that the heading and link to the start page in the study
 monitor remain separate at seven widths in both profiles. P054 checks
 a real result row. At 320, 390 and 720 pixels each sort control must be

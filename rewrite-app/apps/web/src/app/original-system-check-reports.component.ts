@@ -56,9 +56,12 @@ export class OriginalSystemCheckReportsComponent implements OnChanges,OnDestroy 
  private reportError:MatDialogRef<NativeLoginErrorDialogComponent>|null=null;
  readonly data=new MatTableDataSource<SystemCheckTableRow>([]);
  readonly columns=['selectCheckbox','syscheckLabel','number','details-os','details-browser'];
- readonly controller=new OriginalSystemCheckReportsController(<T>(method:string,path:string,body:unknown,token:string)=>path.startsWith('/workspace/')?
-  this.api.send<T>(method,path,body,{AuthToken:token}).then(result=>result.payload):
-  this.request.request<T>('Systemcheck Berichte',method,path,body,{quiet:true,headers:{authorization:'Bearer '+token}}),
+ readonly controller=new OriginalSystemCheckReportsController(<T>(method:string,path:string,body:unknown,token:string)=>{
+  const reply=path.startsWith('/workspace/')?
+   this.api.send<T>(method,path,body,{AuthToken:token}).then(result=>result.payload):
+   this.request.request<T>('Systemcheck Berichte',method,path,body,{quiet:true,headers:{authorization:'Bearer '+token}});
+  return method==='DELETE'?this.state.trackConfirmedDeletion(reply):reply;
+ },
   ()=>({token:this.state.ops.adminSessionToken.trim(),tenantKey:this.tenantKey,workspaceKey:this.workspaceKey,
     workspaceNumber:this.workspaceNumber,nativeRole:this.nativeRole}),
   ()=>{if(!this.destroyed){this.data.data=this.controller.rows;this.changed.markForCheck();}},
@@ -91,8 +94,10 @@ export class OriginalSystemCheckReportsComponent implements OnChanges,OnDestroy 
   this.deletion=this.dialogs.open(OriginalParticipantConfirmationDialogComponent,{panelClass:'original-participant-confirmation-dialog',autoFocus:'dialog',
    data:{title:'Löschen von Berichten',message:prompt+'gelöscht. Fortsetzen?',confirmLabel:'Berichtsdaten löschen',cancelLabel:'Abbrechen',
     safeMode:false}});
-  this.deletion.afterClosed().subscribe(async accepted=>{
-   this.deletion=null;if(!accepted || this.destroyed)return;
+  const dialog=this.deletion;
+  dialog.afterClosed().subscribe(()=>{if(this.deletion===dialog)this.deletion=null;});
+  dialog.beforeClosed().subscribe(async accepted=>{
+   if(accepted!==true || this.destroyed || this.deletion!==dialog)return;
    await captured.confirm((message,action)=>{
     if(!this.destroyed && captured.current())this.snacks.open(message,action,{
       duration:1000,...(this.workspaceNumber?{panelClass:'original-workspace-report-snackbar'}:{})

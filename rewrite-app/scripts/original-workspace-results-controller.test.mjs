@@ -395,3 +395,55 @@ test('one Original Test sort applies to every group and survives deletion refres
  f.setScope({view:'results'});await f.c.connect();f.setScope({view:'tests'});await f.c.connect();
  assert.deepEqual(f.c.groups.map(g=>g.rows.map(({checked,...r})=>r)),Object.values(sessions),'Leaving and reopening the Tests tab starts with native order.');
 });
+test('committed result deletions keep their deadline across navigation and reject stale confirmations',async()=>{
+ for(const [path,body,json]of [
+  ['/workspace/1/responses',{groups:['A']},false],
+  ['/workspace/1/responses/detailed',{personSessions:[{loginName:'A'}]},false],
+  ['/api/v1/tenants/t/workspaces/w/results/groups',{groupKeys:['A'],confirmation:'w'},true]
+ ]){
+  const started=held(),reply=held(),owner=new AbortController();
+  const transport=createOriginalWorkspaceResultsTransport(async(url,init)=>{
+   assert.equal(url,path);assert.equal(init.method,'DELETE');
+   started.resolve(init.signal);return reply.promise;
+  });
+  const result=transport('DELETE',path,body,'owned',owner.signal);
+  const sent=await started.promise;
+  owner.abort();
+  const payload={deletion:{deletedTestRunCount:1}};
+  reply.resolve(json?Response.json(payload):new Response(null,{status:200}));
+  assert.deepEqual(await result,json?payload:undefined);
+  assert.notEqual(sent,owner.signal);assert.equal(sent.aborted,false);
+  let requested=false;
+  const fresh=createOriginalWorkspaceResultsTransport(async()=>{requested=true;return Response.json(payload);});
+  await assert.rejects(fresh('DELETE',path,body,'owned',owner.signal),{name:'AbortError'});
+  assert.equal(requested,false);
+ }
+});
+test('leaving a result view still aborts pending reads',async()=>{
+ const started=held(),reply=held(),owner=new AbortController();
+ const transport=createOriginalWorkspaceResultsTransport(async(url,init)=>{
+  started.resolve(init.signal);return reply.promise;
+ });
+ const reading=transport('GET','/workspace/1/results',undefined,'owned',owner.signal);
+ const sent=await started.promise;
+ owner.abort();assert.equal(sent.aborted,true);
+ reply.resolve(Response.json([]));
+ await assert.rejects(reading,{name:'AbortError'});
+});
+test('a submitted result deletion still expires after thirty seconds',async()=>{
+ const deadline=new AbortController(),owner=new AbortController();
+ const signal={
+  any:AbortSignal.any.bind(AbortSignal),
+  timeout:ms=>{assert.equal(ms,30000);return deadline.signal;}
+ };
+ const {createOriginalWorkspaceResultsTransport:make}=load('original-workspace-results-http.ts',{AbortSignal:signal});
+ const pending=held();
+ const transport=make(async(path,options)=>{
+  options.signal.addEventListener('abort',()=>pending.reject(options.signal.reason),{once:true});
+  return pending.promise;
+ });
+ const deletion=transport('DELETE','/workspace/1/responses',{groups:['A']},'owned',owner.signal);
+ owner.abort();
+ deadline.abort(new DOMException('Timed out','TimeoutError'));
+ await assert.rejects(deletion,{name:'TimeoutError'});
+});

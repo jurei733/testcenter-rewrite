@@ -222,7 +222,7 @@ test("admin owner generations publish token replacement and restored state witho
   assert.equal(state.renderVersion(), 0);
 });
 
-async function fileOperator() {
+async function workspaceOperator() {
   const state = await operatorState();
   state.setAdminSessionToken("fixture-writer");
   const text = readFileSync(new URL("../apps/web/src/app/app-shell.facade.ts", import.meta.url), "utf8");
@@ -245,10 +245,10 @@ async function fileOperator() {
 }
 
 test("operator sign-out waits for every confirmed deletion including a rejected one", async () => {
-  const {state, actions, shell} = await fileOperator();
+  const {state, actions, shell} = await workspaceOperator();
   const first = deferred(), second = deferred();
-  const saved = state.trackFileDeletion(first.promise);
-  const failure = assert.rejects(state.trackFileDeletion(second.promise), /conflict/);
+  const saved = state.trackConfirmedDeletion(first.promise);
+  const failure = assert.rejects(state.trackConfirmedDeletion(second.promise), /conflict/);
   const exiting = shell.signOutOriginalOperator();
   await shell.signOutOriginalOperator();
   second.reject(new Error("conflict"));
@@ -258,20 +258,20 @@ test("operator sign-out waits for every confirmed deletion including a rejected 
   assert.equal(await saved, "original response");
   await exiting;
   assert.deepEqual(actions, ["sign-out", "/native-start/login"]);
-  assert.equal(state.waitForFileDeletions(), undefined);
+  assert.equal(state.waitForConfirmedDeletions(), undefined);
   assert.equal(shell.signingOutOriginalOperator(), false);
 });
 
 test("a replacement operator never inherits a pending deletion or a queued sign-out", async () => {
-  const {state, actions, shell} = await fileOperator();
+  const {state, actions, shell} = await workspaceOperator();
   const old = deferred(), current = deferred();
-  const stale = state.trackFileDeletion(old.promise);
+  const stale = state.trackConfirmedDeletion(old.promise);
   const exiting = shell.signOutOriginalOperator();
   state.setAdminSessionToken("fixture-replacement");
   await exiting;
   assert.deepEqual(actions, []);
-  assert.equal(state.waitForFileDeletions(), undefined);
-  const fresh = state.trackFileDeletion(current.promise);
+  assert.equal(state.waitForConfirmedDeletions(), undefined);
+  const fresh = state.trackConfirmedDeletion(current.promise);
   const leaving = shell.signOutOriginalOperator();
   old.resolve();
   await stale;
@@ -282,11 +282,11 @@ test("a replacement operator never inherits a pending deletion or a queued sign-
   assert.deepEqual(actions, ["sign-out", "/native-start/login"]);
 });
 
-test("a stalled file deletion cannot delay operator sign-out beyond ten seconds", async t => {
-  const {state, actions, shell} = await fileOperator();
+test("a stalled deletion cannot delay operator sign-out beyond ten seconds", async t => {
+  const {state, actions, shell} = await workspaceOperator();
   t.mock.timers.enable({apis: ["setTimeout"]});
   const request = deferred();
-  const tracked = state.trackFileDeletion(request.promise);
+  const tracked = state.trackConfirmedDeletion(request.promise);
   const exiting = shell.signOutOriginalOperator();
   t.mock.timers.tick(9999);
   await flush();
@@ -296,7 +296,7 @@ test("a stalled file deletion cannot delay operator sign-out beyond ten seconds"
   assert.deepEqual(actions, ["sign-out", "/native-start/login"]);
   request.resolve();
   await tracked;
-  assert.equal(state.waitForFileDeletions(), undefined);
+  assert.equal(state.waitForConfirmedDeletions(), undefined);
 });
 
 test("retiring the native forced password dialog clears the old form before closing and revokes only its own renewal", () => {

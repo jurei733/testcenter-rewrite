@@ -48,7 +48,11 @@ export class OriginalWorkspaceResultsComponent implements OnChanges,OnDestroy {
  readonly resultDataSource=new MatTableDataSource<OriginalResultRow>([]);
  readonly displayedColumns=['selectCheckbox','groupName','bookletsStarted','numUnitsMin','numUnitsMax','numUnitsAvg','lastChange'];
  readonly groupDataSources=new Map<string,MatTableDataSource<OriginalTestRow>>();
- readonly controller=new OriginalWorkspaceResultsController(createOriginalWorkspaceResultsTransport(),
+ private readonly transport=createOriginalWorkspaceResultsTransport();
+ readonly controller=new OriginalWorkspaceResultsController((method,...args)=>{
+  const reply=this.transport(method,...args);
+  return method==='DELETE'?this.state.trackConfirmedDeletion(reply):reply;
+ },
   ()=>({token:this.state.ops.adminSessionToken.trim(),tenantKey:this.tenantKey,workspaceKey:this.workspaceKey,view:this.view}),
   ()=>{if(!this.destroyed){
    this.resultDataSource.data=this.controller.rows;
@@ -135,9 +139,10 @@ export class OriginalWorkspaceResultsComponent implements OnChanges,OnDestroy {
     data:{title:groups?'Löschen von Gruppendaten':'Löschen von Test-Sessions',message,confirmLabel:groups?'Gruppendaten löschen':'Löschen',
      cancelLabel:'Abbrechen',safeMode:false}});
   }
-  this.deletion.afterClosed().subscribe(async accepted=>{
-   this.deletion=null;
-   if(this.destroyed||!captured.current()||(mixed?accepted!==captured.workspaceKey:accepted!==true))return;
+  const dialog=this.deletion;
+  dialog.afterClosed().subscribe(()=>{if(this.deletion===dialog)this.deletion=null;});
+  dialog.beforeClosed().subscribe(async accepted=>{
+   if(this.destroyed||this.deletion!==dialog||!captured.current()||(mixed?accepted!==captured.workspaceKey:accepted!==true))return;
    const outcome=await captured.confirm(typeof accepted==='string'?accepted:undefined);
    if(this.destroyed)return;
    const panelClass='original-workspace-report-snackbar';
