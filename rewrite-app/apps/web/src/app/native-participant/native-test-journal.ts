@@ -6,6 +6,11 @@ type Document = {version: 1; actor: string; testId: string; entries: Entry[]; re
 export type NativeTestDelivery = Readonly<Entry & {bucket: string}>;
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const maxEntries = 10_000, maxChars = 4_500_000;
+// Keep a small allocation for ordinary controller updates while a packet
+// is outstanding. JSON permits trailing whitespace. Only the local copy
+// can use it, so wire bytes, mirrors, receipts and the schema stay unchanged.
+const initialTestBlock = 4096;
+const quotaExceeded = (error:unknown) => error instanceof DOMException && error.name === 'QuotaExceededError';
 const failure = () => new Error('Der Testzustand konnte nicht lokal gesichert werden. Bitte diesen Tab geöffnet lassen und den Speicher prüfen.');
 const integer = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
 export function parseNativeTestStateBase(input: unknown): NativeTestStateBase {
@@ -87,17 +92,28 @@ export class NativeTestJournal {
   }
   return {storage:this.storage,text:local};
  }
- private persist(key:string, text:string|null):void {
+ private persist(key:string, text:string|null, available:number):void {
   const current = this.stored(key);
   let storage = current.storage;
   try {
    if (text === null) storage.removeItem(key);
-   else storage.setItem(key,text);
+   else {
+    const size = key === this.ownBucket && storage === this.storage
+     ? Math.min(initialTestBlock,available) : 0;
+    if (size > text.length) {
+     try { storage.setItem(key,text.padEnd(size)); }
+     catch (error) {
+      // Lack of room for the reserve must never prevent the compact write.
+      if (!quotaExceeded(error)) throw error;
+      storage.setItem(key,text);
+     }
+    } else storage.setItem(key,text);
+   }
   } catch (error) {
    // Only a new, empty bucket owned by this document may use tab storage.
    // A previous packet must stay at its original location through its ACK.
    if (key !== this.ownBucket || current.text !== null || !this.tabStorage || text === null ||
-       !(error instanceof DOMException) || error.name !== 'QuotaExceededError') throw failure();
+       !quotaExceeded(error)) throw failure();
    storage = this.tabStorage;
    try { storage.setItem(key,text); } catch { throw failure(); }
   }
@@ -137,7 +153,7 @@ export class NativeTestJournal {
    if(other.startsWith(this.prefix)) { const peer=JSON.parse(value);if(!Array.isArray(peer?.entries))throw failure();count+=peer.entries.length; }
   }
   if(chars>maxChars||count>maxEntries)throw failure();
-  this.persist(key,doc.entries.length ? serialized : null);
+  this.persist(key,doc.entries.length ? serialized : null,maxChars-chars+serialized.length);
   this.revisions.set(key,revision);this.mirror?.(key,serialized);
  }
  captureState(entries: unknown[], now=Date.now()): void {

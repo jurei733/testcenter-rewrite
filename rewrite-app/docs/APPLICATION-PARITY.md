@@ -346,6 +346,17 @@ exhausts sessionStorage too before disconnecting. The memory-only
 answer must remain protected until a successful retry. Closing a tab
 forcibly while the answer exists only in memory can still lose it.
 
+Another case fills localStorage while the first Test state is awaiting
+a receipt. The adaptive route must be queued with the earlier state
+intact, survive both directions of navigation and reopen with the
+confirmed answer. The active Test journal allows up to 4,096 characters
+for an ordinary small local snapshot, including trailing JSON whitespace
+for growth. This space counts toward the shared journal budget. The
+compact write is still attempted when the larger allocation cannot fit.
+The mirror, background handoff and outgoing packets retain their compact
+form. A later update larger than the available space can still fail.
+The prior durable bytes must remain intact and the failure visible.
+
 Run `node --test scripts/native-test-journal.test.mjs scripts/native-participant-lifecycle.test.mjs`
 for the journal and transport controls. These cover the same-tab reload,
 the original causal order, a second failed retry, an active peer, prior

@@ -107,7 +107,7 @@ const largeReportSelection = [
 const systemCheck = name => ['smoke:ui:native-monitor:built', name, 'systemCheck'];
 const background = name => ['smoke:ui:native-monitor:built', name, 'background'];
 const quotaRecovery = ['19.0', '19.2'].flatMap(profile =>
-  ['quota-online-reload-and-branch', 'quota-offline-retry-and-branch', 'quota-both-stores-offline']
+  ['quota-online-reload-and-branch', 'quota-during-first-state', 'quota-offline-retry-and-branch', 'quota-both-stores-offline']
     .map(scenario => ui('adaptive-runtime', 'adaptive_native=' + profile + ':' + scenario + ':passed')));
 
 export const applicationTargets = [
@@ -307,6 +307,9 @@ export const applicationTargets = [
     unit('a stream of early Unit logs needs only one initialization per alias'),
     ...quotaRecovery,
     unit('quota on a new Test journal keeps its packets in this tab across reload and preserves causal order'),
+    ...['staged','ready'].map(phase=>unit('a '+phase+' first Test state can grow to include the adaptive route after local space runs out')),
+    unit('a small Test state still uses remaining durable space and an oversized update cannot damage it'),
+    unit('Test-state growth space respects the shared journal budget and leaves another actor untouched'),
     unit('a Test journal never replaces a durable packet or masks other storage errors with tab storage'),
     unit('a Test journal rejects conflicting copies and retains tab data if a write or an ACK fails'),
     unit('tab checkpoints protect the page and retry the exact failed state before its successor'),

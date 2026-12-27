@@ -12,6 +12,7 @@ const actor = 'adaptive-forms';
 const firstVisit = 'first-visit';
 const quota = 'quota-visit';
 const onlineQuota = 'online-quota';
+const growingQuota = 'growing-quota';
 const extraFull = 'both-full';
 const unit = 'FORMATTED.UNIT';
 
@@ -56,7 +57,7 @@ async function seed({services, password}) {
   assert.equal(book.workspaceAvailability.status, 'available', JSON.stringify(book.workspaceAvailability));
   await put('Group.xml', xml('Testtakers', 'testcenter-testtaker-xml/18.0',
     '<Metadata/><Group id="format" label="Gruppe">' +
-    [actor, firstVisit, quota, onlineQuota, extraFull].map(name => '<Login mode="run-hot-return" name="' + name + '" pw="' +
+    [actor, firstVisit, quota, onlineQuota, growingQuota, extraFull].map(name => '<Login mode="run-hot-return" name="' + name + '" pw="' +
       password + '"><Booklet>' + booklet + '</Booklet></Login>').join('') + '</Group>'));
 }
 
@@ -273,6 +274,50 @@ async function checkOnlineStorage({page, decision, id, token, read}) {
   }
 }
 
+async function checkGrowingStorage({page, decision, id, token, read, opening}) {
+  const content = JSON.stringify([{id: 'points', status: 'VALUE_CHANGED', value: 8}]);
+  const stage = '/test/' + id + '/state';
+  const seen = await until(() => opening.seen, Boolean, 'first state request');
+  assert.equal(new URL(seen.url()).pathname, stage);
+  const initialId = seen.headers()['x-native-delivery-id'];
+  assert.ok(initialId);
+  await decision.click();
+  await page.waitForFunction(() => !Object.keys(localStorage).some(k => k.startsWith('testcenter-native-unit-journal:')));
+  const free = await fillStorage(page);
+  try {
+    const saved = nativeBrowserReply(page, 'PUT', '/test/' + id + '/unit/result/response');
+    await decision.fill(content);
+    assert.equal((await saved).status(), 201);
+    const queued = await page.waitForFunction(first => {
+      if (document.querySelector('app-error')) return 'unexpected error';
+      const entries = Object.keys(localStorage).filter(k => k.startsWith('testcenter-native-test-journal:'))
+        .flatMap(k => JSON.parse(localStorage.getItem(k)).entries);
+      return entries.some(row => row.id === first && row.phase === 'ready') &&
+        entries.some(row => row.kind === 'state' && row.phase === 'ready' &&
+          JSON.parse(row.payload).some(state => state.key === 'BOOKLET_STATES'));
+    }, initialId);
+    assert.equal(await queued.jsonValue(), true, 'both the first state and the adaptive choice must remain queued');
+    await queued.dispose();
+    opening.release.resolve();
+    await until(() => read('/test/' + id, token), result =>
+      JSON.parse(result.laststate.BOOKLET_STATES ?? '{}').route === 'bonus', 'choice after the first state receipt');
+    await page.locator('[data-cy="unit-navigation-forward"]').click();
+    await page.locator('iframe.unitHost[title="Bonus"]').waitFor();
+    await page.locator('[data-cy="unit-navigation-backward"]').click();
+    await decision.waitFor();
+    assert.equal(await decision.inputValue(), content);
+    assert.equal(await page.locator('app-error').count(), 0);
+    await page.waitForFunction(() => [localStorage, sessionStorage].every(s =>
+      !Object.keys(s).some(k => /^testcenter-native-(test|unit)-journal:/.test(k))));
+    await page.reload();
+    await decision.waitFor();
+    assert.equal(await decision.inputValue(), content);
+    assert.equal(await page.locator('app-error').count(), 0);
+  } finally {
+    await free();
+  }
+}
+
 async function checkExhausted(run) {
   const release = await fillStorage(run.page, 'sessionStorage');
   try { await checkFullStorage(run); } finally { await release(); }
@@ -415,7 +460,15 @@ async function startRun({browser, base, password, server, read}, user, originalU
   const page = await browser.newPage();
   page.setDefaultTimeout(15000);
   const observer = observeOfflineErrors(page, browserName);
+  const opening = user === growingQuota ? {seen: null, release: Promise.withResolvers()} : null;
   try {
+    if (opening) {
+      await page.route(/\/test\/\d+\/state$/, async route => {
+        opening.seen = route.request();
+        await opening.release.promise;
+        await route.continue();
+      }, {times: 1});
+    }
     await page.addInitScript(() => {
       if (window !== window.top) return;
       window.adaptivePlayerReady = false;
@@ -432,9 +485,10 @@ async function startRun({browser, base, password, server, read}, user, originalU
       originalUiVersion);
     const decision = page.frameLocator('iframe.unitHost[title="Entscheidung"]').locator('#demoPlayerAnswer:enabled');
     await checkFirstLoad(page, decision);
-    await check({page, decision, server, id, token, read, observer}, originalUiVersion, browserName);
+    await check({page, decision, server, id, token, read, observer, opening}, originalUiVersion, browserName);
     assert.deepEqual(observer.errors.map(error => error.name), [], 'no unexpected errors during offline and branch changes');
   } finally {
+    opening?.release.resolve();
     await page.close();
   }
 }
@@ -453,6 +507,8 @@ export async function checkAdaptiveResponses(originalUiVersion, browserName = 'c
       if (browserName === 'chromium') {
         await startRun(fixture, onlineQuota, originalUiVersion, browserName, checkOnlineStorage);
         console.log('adaptive_native=' + originalUiVersion + ':quota-online-reload-and-branch:passed');
+        await startRun(fixture, growingQuota, originalUiVersion, browserName, checkGrowingStorage);
+        console.log('adaptive_native=' + originalUiVersion + ':quota-during-first-state:passed');
         await startRun(fixture, quota, originalUiVersion, browserName, checkFullStorage);
         console.log('adaptive_native=' + originalUiVersion + ':quota-offline-retry-and-branch:passed');
         await startRun(fixture, extraFull, originalUiVersion, browserName, checkExhausted);
