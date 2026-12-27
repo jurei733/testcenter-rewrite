@@ -1,6 +1,6 @@
 import {applyWorkspaceDefinitions,workspaceDefinitionChoices} from './workspace-definition-choice.js';
 import {originalUnitParentMatches,type OriginalUnitInput} from './original-unit-record.js';
-import {parseOriginalTestName} from './original-test.js';
+import {parseOriginalTestName, type OriginalBookletFiles} from './original-test.js';
 import {applyWorkspaceArchiveTimestamps} from './original-workspace-archive.js';
 import type {SourcePackage,WorkspaceFileCatalog} from '@testcenter-rewrite-app/domain';
 import type { FirstSliceRepository } from './ports/repository-contracts.js';
@@ -14,7 +14,7 @@ import {readWorkspaceFileSnapshot, type WorkspaceFileReader} from './workspace-f
 import {DOMParser,type Element} from '@xmldom/xmldom';
 import {normalizeWorkspacePlayerResourceId} from './workspace-file-catalog.js';
 type Scope={tenantId:string;workspaceId:string};
-export type OriginalBookletFiles={xml:string;widgets?:Record<string,{path:string;label:string}>;resources:Record<string,Record<string,string[]>>};
+export type {OriginalBookletFiles} from './original-test.js';
 
 function originalReviewLabelKey(alias:string):string|bigint {
   if(!/^(?:0|-?[1-9]\d{0,18})$/.test(alias))return alias;

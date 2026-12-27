@@ -1,7 +1,6 @@
 import { DOMParser } from "@xmldom/xmldom";
 import type { Document as XmlDocument, Element as XmlElement } from "@xmldom/xmldom";
 import { createHash } from "node:crypto";
-import type { TestcenterFileIdentity } from "../source/testcenter-identity.js";
 import type { TesttakersRosterStructure } from "./testtakers-json-input.js";
 import { readTesttakersJsonRosterDocument } from "./testtakers-json.js";
 import { xmlChildrenNamed, xmlElementLocalName, xmlElementText } from "../xml/elements.js";
@@ -71,9 +70,15 @@ export const readTesttakersRosterStructure = (
   return { groups };
 };
 
+type TesttakersRosterIdentity = {
+  fileType: "Testtakers";
+  id: string;
+  source: "roster";
+};
+
 const createTesttakersRosterIdentity = (
   rosterStructure: TesttakersRosterStructure | null
-): TestcenterFileIdentity | null => {
+): TesttakersRosterIdentity | null => {
   if (!rosterStructure) {
     return null;
   }
@@ -96,12 +101,12 @@ const createTesttakersRosterIdentity = (
 
 export const readTesttakersRosterIdentity = (
   sourceDocument: string
-): TestcenterFileIdentity | null =>
+): TesttakersRosterIdentity | null =>
   createTesttakersRosterIdentity(readTesttakersRosterStructure(sourceDocument));
 
 export const readTesttakersJsonRosterIdentity = (
   sourceDocument: string
-): TestcenterFileIdentity | null =>
+): TesttakersRosterIdentity | null =>
   createTesttakersRosterIdentity(
     readTesttakersJsonRosterDocument(sourceDocument)?.structure ?? null
   );

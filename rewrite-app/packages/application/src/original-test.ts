@@ -8,7 +8,6 @@ import {parseOriginalTestStatePatch,applyOriginalTestStatePatch,assertOriginalTe
 import {encodeOriginalReportJson} from './original-workspace-report-wire.js';
 import {readOriginalTestLockFields,parseOriginalTestLockLog,parseOriginalTestLogEntries} from './original-test-log-json.js';
 import {hashOriginalSessionToken} from './original-session-token.js';
-import type {OriginalBookletFiles} from './original-test-files.js';
 import {assertOriginalTestUnlocked as unlocked,findOriginalTestRosterEntry,hashOriginalNativeConnectionPage,parseOriginalNativeTestNumber,readOriginalTestPerson,resolveOriginalOwnedTest,resolveOriginalOwnedTestScope} from './original-test-access.js';
 import {defaultParticipantExecutionMode,participantExecutionModeDefinitions,type OriginalNativeTestletTimer,type ParticipantExecutionMode} from '@testcenter-rewrite-app/domain';
 import {originalTestDelivery,prepareOriginalNativeDelivery} from './original-native-delivery.js';
@@ -29,6 +28,12 @@ function orderedName(input:string):{name:string;fileId:string;states:Map<string,
   return {fileId, name: fileId + (states.size ? '#' + [...states].map(([key, value]) => `${key}:${value}`).join(';') : ''), states};
 }
 export function parseOriginalTestName(input:string):{name:string;fileId:string;states:Record<string,string>}{const parsed=orderedName(input);return{...parsed,states:Object.fromEntries(parsed.states)};}
+export type OriginalBookletFiles = {
+  xml: string;
+  widgets?: Record<string, { path: string; label: string }>;
+  resources: Record<string, Record<string, string[]>>;
+};
+
 export type OriginalTestRead=OriginalBookletFiles&{mode:ParticipantExecutionMode|NonNullable<ParticipantSession['originalOperationalMode']>;laststate:Record<string,unknown>;firstStart:boolean;workspaceId:string;presetBookletStates:Map<string,string>;nativeStateBase?:OriginalNativeStateWriteBase;nativeResumePending?:true;nativeGotoPending?:{unitAlias:string;minutes?:number};nativeConnectionPage?:string};
 export function formatOriginalTestReadJson(value:OriginalTestRead):string{
  const resources=Object.entries(value.resources);
