@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { workspaceLookup, workspaceStamp } from "./workspace-lookup.fixture.js";
 import { createWorkspaceUploads } from "./workspace-uploads.js";
 
 const input = { tenantKey: "study", workspaceKey: "workspace", fileName: "set.zip", sourceDocument: "", mediaType: " " };
@@ -7,23 +8,14 @@ const unexpected = (): never => assert.fail("Unexpected archive expansion or fil
 
 function fixture() {
   const calls: string[] = [];
-  const common = { tenantId: "tenant", displayName: "label", createdAt: "2026-03-01T10:00:00.000Z" };
   const uploads = createWorkspaceUploads({
     repository: {
-      async getTenantByKey(tenantKey) {
-        calls.push("tenant");
-        return { ...common, tenantKey, status: "active" };
-      },
-      async getWorkspaceByScope(tenantKey, workspaceKey) {
-        calls.push("workspace " + workspaceKey);
-        assert.equal(tenantKey, input.tenantKey);
-        return workspaceKey === input.workspaceKey ? { ...common, workspaceId: "space", workspaceKey, status: "active" } : null;
-      },
+      ...workspaceLookup(input, calls),
       getSourcePackageById: unexpected,
       listSourcePackagesByWorkspace: unexpected,
       listWorkspaceActivityEventsByWorkspace: unexpected
     },
-    now: () => common.createdAt,
+    now: () => workspaceStamp,
     dependencies: { originalUiVersion: "19.2" },
     xmlValidationContext: { profile: "original-19" },
     requireLoginPassword: false,

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { workspaceLookup } from "./workspace-lookup.fixture.js";
 import { createMonitorControl } from "./monitor-control.js";
 
 const scope = { tenantKey: "study", workspaceKey: "workspace" };
@@ -7,18 +8,9 @@ const unexpected = (): never => assert.fail("Unexpected run change, receipt or l
 
 function fixture() {
   const calls: string[] = [];
-  const common = { tenantId: "tenant", displayName: "label", createdAt: "2026-03-01T10:00:00.000Z" };
   const monitor = createMonitorControl({
     repository: {
-      async getTenantByKey(tenantKey) {
-        calls.push("tenant");
-        return { ...common, tenantKey, status: "active" };
-      },
-      async getWorkspaceByScope(tenantKey, workspaceKey) {
-        calls.push("workspace " + workspaceKey);
-        assert.equal(tenantKey, scope.tenantKey);
-        return workspaceKey === scope.workspaceKey ? { ...common, workspaceId: "space", workspaceKey, status: "active" } : null;
-      },
+      ...workspaceLookup(scope, calls),
       async getTestRunById(testRunId) {
         calls.push("run " + testRunId);
         return null;

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { workspaceLookup } from "./workspace-lookup.fixture.js";
 import { createWorkspaceResponseRead } from "./workspace-response-read.js";
 
 const scope = { tenantKey: "study", workspaceKey: "workspace" };
@@ -7,18 +8,9 @@ const unexpected = (): never => assert.fail("Unexpected history or release looku
 
 function fixture() {
   const calls: string[] = [];
-  const common = { tenantId: "tenant", displayName: "label", createdAt: "2026-03-01T10:00:00.000Z" };
   const reports = createWorkspaceResponseRead({
     repository: {
-      async getTenantByKey(tenantKey) {
-        calls.push("tenant");
-        return { ...common, tenantKey, status: "active" };
-      },
-      async getWorkspaceByScope(tenantKey, workspaceKey) {
-        calls.push("workspace " + workspaceKey);
-        assert.equal(tenantKey, scope.tenantKey);
-        return workspaceKey === scope.workspaceKey ? { ...common, workspaceId: "space", workspaceKey, status: "active" } : null;
-      },
+      ...workspaceLookup(scope, calls),
       async getOriginalGroupResultInventory(tenantId, workspaceId) {
         calls.push("inventory " + tenantId + "/" + workspaceId);
         return { people: [], bindings: [], groups: [], runs: [], reviews: [], events: [] };
