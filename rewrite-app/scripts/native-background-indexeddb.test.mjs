@@ -239,6 +239,123 @@ test('a receipt scan started inside foreground recovery cannot steal the real Un
  });assert.deepEqual(result,['exact pending answer'],'Receipt reconciliation must not make a recoverable document look like a live peer tab');
 });
 
+test('a full IndexedDB leaves foreground recovery locked and the previous local answer intact', async t => {
+  const browserContext = await browser.newContext();
+  t.after(() => browserContext.close());
+  const page = await browserContext.newPage();
+  await page.goto(base);
+  const cdp = await browserContext.newCDPSession(page);
+  await page.evaluate(async () => {
+    const cache = await caches.open('quota-fixture');
+    await cache.put('./example', new Response(new Uint8Array(256 * 1024)));
+  });
+  try {
+    await cdp.send('Storage.overrideQuotaForOrigin', { origin: base, quotaSize: 1024 });
+    const result = await page.evaluate(async () => {
+      const owner = new AbortController();
+      const token = 'owned-capacity-' + crypto.randomUUID();
+      const testId = '197';
+      const rt = TestcenterNativeSave.createRuntime({ indexedDB, crypto, locks: navigator.locks, fetch, origin: location.origin });
+      const actor = await rt.actorHash(token);
+      const open = extra => NativeUnitJournal.open({ token, testId, storage: localStorage, locks: navigator.locks, crypto, ...extra });
+      const previous = await open({});
+      previous.captureResponse('FIRST', 'ORIGINAL', { owned: 'first answer' }, 'owned');
+      previous.close();
+      const denial = await rt.authorize(token).then(() => null, error => error.name);
+      const context = new NativeBridge.NativeBackgroundContext(rt, token, owner.signal);
+      try {
+        await context.ready;
+        await context.holdUnits(testId, owner.signal);
+        const held = [], values = [];
+        await context.recover(testId, async () => {
+          const locks = await navigator.locks.query();
+          for (const name of [TestcenterNativeSave.unitLock(actor, testId), TestcenterNativeSave.runLock(actor, testId)]) {
+            held.push(locks.held.some(lock => lock.name === name));
+          }
+          const next = await open({ mirror: context.mirror, seal: context.seal });
+          values.push(...next.snapshot('FIRST').map(row => JSON.parse(row.payload).dataParts.owned));
+          next.captureResponse('NEXT', 'ORIGINAL', { owned: 'new answer' }, 'owned');
+          next.close();
+          return false;
+        });
+        await context.settled();
+        await context.recover(testId, async () => {
+          const restored = await open({});
+          for (const alias of ['FIRST', 'NEXT']) {
+            values.push(...restored.snapshot(alias).map(row => JSON.parse(row.payload).dataParts.owned));
+          }
+          restored.close();
+          return false;
+        });
+        return { denial, held, values };
+      } finally {
+        owner.abort();
+      }
+    });
+    assert.deepEqual(result, {
+      denial: 'QuotaExceededError', held: [true, true], values: ['first answer', 'first answer', 'new answer']
+    });
+  } finally {
+    await cdp.send('Storage.overrideQuotaForOrigin', { origin: base });
+    await cdp.detach();
+  }
+});
+
+test('quota failures still reconcile readable receipts and leave a new grant with the foreground', async t => {
+  const page = await pageFixture(t);
+  const observed = await page.evaluate(async () => {
+    const text = JSON.stringify(documentFor([make('RECEIVED')]));
+    localStorage.setItem(bucket, text);
+    await rt.putSnapshot(bucket, text, true);
+    await sendWorker({ action: 'drain' });
+    const posted = [];
+    Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: {
+      controller: null, addEventListener() {}, removeEventListener() {},
+      ready: Promise.resolve({ active: { postMessage: message => posted.push(message.action) } })
+    } });
+    const full = async () => { throw new DOMException('Storage full', 'QuotaExceededError'); };
+    const rows = [];
+    for (const action of ['authorize', 'putSnapshot']) {
+      localStorage.setItem(bucket, text);
+      const owner = new AbortController();
+      const context = new NativeBridge.NativeBackgroundContext({ ...rt, [action]: full }, token, owner.signal);
+      try {
+        await context.ready;
+        const ran = await context.recover('9007199254740993', async () => true);
+        rows.push({ ran, local: localStorage.getItem(bucket) });
+      } finally {
+        owner.abort();
+      }
+    }
+    return { rows, posted };
+  });
+  assert.deepEqual(observed.rows, [{ ran: true, local: null }, { ran: true, local: null }]);
+  assert.ok(observed.posted.every(action => action === 'retire'));
+  assert.deepEqual(ownRequests(page).filter(row => row.path.includes('/unit/RECEIVED/')).map(row => [row.method, row.path]), [
+    ['PATCH', '/test/9007199254740993/unit/RECEIVED/state'],
+    ['PUT', '/test/9007199254740993/unit/RECEIVED/response']
+  ]);
+});
+
+test('other background failures still stop foreground recovery', async t => {
+  const page = await pageFixture(t);
+  const result = await page.evaluate(async () => {
+    const owner = new AbortController();
+    const error = new DOMException('Storage denied', 'SecurityError');
+    const api = { ...rt, authorize: async () => { throw error; } };
+    const context = new NativeBridge.NativeBackgroundContext(api, token, owner.signal);
+    let ran = false;
+    try {
+      const failed = await context.recover('197', async () => { ran = true; return false; })
+        .then(() => false, reason => reason === error);
+      return { failed, ran };
+    } finally {
+      owner.abort();
+    }
+  });
+  assert.deepEqual(result, { failed: true, ran: false });
+});
+
 test('closing an opted-in capacity view seals only secured bytes and never promotes its201st in-memory response',async t=>{
  const page=await pageFixture(t);const result=await page.evaluate(async()=>{
   const owner=new AbortController(),view=new AbortController(),context=NativeBridge.nativeBackground(token,owner.signal);await context.ready;await context.holdUnits('9007199254740993',view.signal);
