@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { DOMParser } from "@xmldom/xmldom";
+import { validateSysCheckDocument } from "./xml/system-check.js";
 import { validateTesttakersDocument } from "./xml/testtakers/document.js";
-import type { XmlValidationInput } from "./xml/validation-input.js";
+import type { XmlValidationInput, XmlValidationWithMetadata } from "./xml/validation-input.js";
 
 function documentInput(source: string, schema: string): XmlValidationInput {
   const root = new DOMParser().parseFromString(source, "application/xml").documentElement;
@@ -13,6 +14,15 @@ function documentInput(source: string, schema: string): XmlValidationInput {
     sourceFileName: root.nodeName + ".xml",
     diagnostics: []
   };
+}
+
+function withMetadata(tag: string, schema: string, content: string): XmlValidationWithMetadata {
+  const metadataId = "MAINT." + tag.toUpperCase();
+  const header = "<Metadata><Id>" + metadataId + "</Id><Label>Owned Ω</Label></Metadata>";
+  const input = documentInput("<" + tag + ">" + header + content + "</" + tag + ">", schema);
+  const metadata = input.root.getElementsByTagName("Metadata").item(0);
+  assert.ok(metadata);
+  return { ...input, metadata, metadataId };
 }
 
 const roster = `<Testtakers>
@@ -55,5 +65,20 @@ test("profile, group and login reference errors are reported in that order", () 
     "testcenter_xml_monitor_profile_setting_invalid",
     "testcenter_xml_group_access_boundary_invalid",
     "testcenter_xml_monitor_profile_reference_missing"
+  ]);
+});
+
+test("system checks validate the configuration before its questions", () => {
+  const validate = (config: string) => {
+    const input = withMetadata("SysCheck", "testcenter-syscheck-xml/18.0", config);
+    validateSysCheckDocument(input);
+    return input.diagnostics.map(item => item.code);
+  };
+  const config = '<Config skipnetwork="true"><Q id="owned" type="string" prompt="Owned"/></Config>';
+  assert.deepEqual(validate(config), []);
+  assert.deepEqual(validate(config.replace("true", "maybe").replace('type="string"', 'type="none" extra="x"')), [
+    "testcenter_xml_syscheck_skip_network_invalid",
+    "testcenter_xml_syscheck_attribute_invalid",
+    "testcenter_xml_syscheck_question_type_invalid"
   ]);
 });

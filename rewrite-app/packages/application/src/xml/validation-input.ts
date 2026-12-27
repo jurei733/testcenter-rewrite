@@ -8,3 +8,8 @@ export type XmlValidationInput = {
   schemaLocation: string;
   diagnostics: ImportJobDiagnostic[];
 };
+
+export type XmlValidationWithMetadata = XmlValidationInput & {
+  metadata: XmlElement | undefined;
+  metadataId: string;
+};
