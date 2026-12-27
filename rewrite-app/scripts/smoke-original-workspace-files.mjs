@@ -8,6 +8,7 @@ import {chromium} from 'playwright';
 import {raceWithSmokeDeadline} from './smoke-deadline.mjs';
 import {waitForMaterialDialog} from './material-dialog-ready.mjs';
 import {checkOriginalAccountKeyboardFocus} from './original-account-keyboard-focus.mjs';
+import {checkTabRotation} from './original-administration-tab-visibility.mjs';
 import {stopNativeSmokeServer} from './native-monitor-smoke-io.mjs';
 import {createSmokeRouteFailureGate} from './smoke-route-failure-gate.mjs';
 
@@ -69,7 +70,7 @@ async function checkStarterAccountMenu(page, trigger, menu) {
     const opening = await trigger.evaluateHandle(button => {
       let firstVisible;
       const observer = new MutationObserver(() => {
-        const panel = document.querySelector('[role="menu"].original-native-account-menu');
+        const panel = document.querySelector('.original-native-account-menu');
         if (!firstVisible && panel?.getClientRects().length) {
           firstVisible = {
             expanded: button.getAttribute('aria-expanded'),
@@ -84,6 +85,15 @@ async function checkStarterAccountMenu(page, trigger, menu) {
       await trigger.press(key);
       await menu.waitFor();
       assert.deepEqual(await opening.evaluate(observed => observed.read()), {expanded: 'true', controlsMenu: true});
+      const dialog=page.getByRole('dialog',{name:'Nutzerinformationen',exact:true});
+      await dialog.waitFor();
+      assert.equal(await trigger.getAttribute('aria-haspopup'),'dialog');
+      assert.ok(await dialog.evaluate(panel => panel === document.activeElement));
+      for (const [step,label] of [['Tab','Nutzerinformationen schließen'],['Tab','Abmelden'],['Shift+Tab','Nutzerinformationen schließen']]) {
+        await page.keyboard.press(step);
+        const control=dialog.getByRole('button',{name:label,exact:true});
+        assert.ok(await control.evaluate(button => button === document.activeElement),label);
+      }
       await page.keyboard.press('Escape');
       await menu.waitFor({state: 'detached'});
       assert.equal(await trigger.getAttribute('aria-expanded'), 'false');
@@ -142,6 +152,256 @@ async function readUnusedFileDiagnostics(page, fileName, input) {
  if(input==='keyboard')await trigger.and(page.locator(':focus-visible')).waitFor();
 }
 
+// Two different operators can see the same name even though the bytes
+// changed after one of them opened the confirmation dialog.
+async function checkFirstDeletionAfterReplacement(){
+ const key='native-files-first-confirmation',label='Geteilte Dateiliste';
+ const scope='/api/v1/tenants/demo-tenant/workspaces/'+key;
+ await api('/api/v1/tenants/demo-tenant/workspaces',{workspaceKey:key,displayName:label},'POST',201);
+ const first=await browser.newContext({locale:'de-DE'});
+ const second=await browser.newContext({locale:'de-DE'});
+ try {
+  const a=await signIn(first,label,await createOperator(key,'first-'+key,'read_write'));
+  const {page}=a;
+  const file=(name,text)=>({name,type:'text/plain',bytes:Buffer.from(text)});
+  const fixed=file('keep.txt','unchanged'),original=file('replace.txt','first version');
+  await upload(page,a,[fixed,original]);
+  await page.locator('[data-cy="close-upload-report"]').click();
+  const catalog=async()=>Object.fromEntries((await api(scope+'/files')).items.map(item=>[item.fileName,item.sourcePackageId]));
+  const before=await catalog();
+  assert.deepEqual(Object.keys(before).sort(),['Resource/keep.txt','Resource/replace.txt']);
+  const check=async name=>page.locator('[data-cy="files-checkbox-'+name.toUpperCase()+'"] input').check();
+  await check(fixed.name);
+  await check(original.name);
+  await page.locator('[data-cy="delete-files"]').click();
+  const confirm=page.locator('mat-dialog-container [data-cy="dialog-confirm"]');
+  await confirm.waitFor();
+  const b=await signIn(second,label,await createOperator(key,'second-'+key,'read_write'));
+  assert.equal(a.workspace,b.workspace);
+  assert.notEqual(a.browserToken,b.browserToken);
+  await upload(b.page,b,[file(original.name,'second version')]);
+  const changed=await catalog();
+  assert.equal(changed['Resource/keep.txt'],before['Resource/keep.txt']);
+  assert.ok(changed['Resource/replace.txt'] && changed['Resource/replace.txt']!==before['Resource/replace.txt']);
+  const deletion=responseFor(page,'DELETE',a.workspace+'/files');
+  await confirm.click();
+  const reply=await deletion;
+  const remaining=await catalog();
+  console.log('native_workspace_files_first_confirmation_http='+reply.status()+' retained='+Object.keys(remaining).length);
+  assert.equal(reply.status(),409);
+  assert.equal((await reply.json()).error,'original_workspace_file_selection_stale');
+  assert.deepEqual(remaining,changed);
+  const request=reply.request().postDataJSON();
+  assert.deepEqual([...request.f].sort(),Object.keys(before).sort());
+  assert.deepEqual(request.expectedSourcePackageIds,request.f.map(path=>before[path]));
+  await page.getByRole('alert').filter({hasText:'Es wurde keine Datei gelöscht.'}).waitFor();
+  const remove=page.locator('[data-cy="delete-files"]');
+  assert.equal(await remove.isDisabled(),true);
+  assert.equal(await page.locator('#originalWorkspaceFiles mat-row').count(),0);
+  const refreshed=responseFor(page,'GET',scope+'/files');
+  await page.getByRole('button',{name:'Erneut laden',exact:true}).click();
+  assert.equal((await refreshed).status(),200);
+  await page.locator('[data-cy="files-checkbox-REPLACE.TXT"]').waitFor();
+  await filesReady(page).waitFor();
+  assert.equal(await page.locator('#originalWorkspaceFiles mat-row').count(),2);
+  assert.equal(await page.locator('#originalWorkspaceFiles input:checked').count(),0);
+  assert.equal(await remove.isDisabled(),true);
+  for(const [name,text] of [[fixed.name,'unchanged'],[original.name,'second version']]){
+   const bytes=await b.page.request.get(base+nativeFile(b.workspace,'Resource',name),{headers:{AuthToken:b.browserToken}});
+   assert.equal(bytes.status(),200);
+   assert.equal(await bytes.text(),text);
+  }
+  await check(fixed.name);
+  await remove.click();
+  const retry=responseFor(page,'DELETE',a.workspace+'/files');
+  await confirm.click();
+  const again=await retry;
+  assert.equal(again.status(),207);
+  assert.deepEqual((await again.json()).deleted,['Resource/keep.txt']);
+  await filesReady(page).waitFor();
+  assert.deepEqual(await catalog(),{'Resource/replace.txt':changed['Resource/replace.txt']});
+  console.log('native_workspace_files=first-confirmation-keeps-a-concurrent-replacement-and-its-batch:passed');
+  await checkEmptyTestsBookmark(page,a.number);
+ } finally {
+  await Promise.all([first.close(),second.close()]);
+ }
+}
+
+async function checkEmptyTestsBookmark(page,number){
+ await page.setViewportSize({width:320,height:844});
+ await page.goto(base+'/#/admin/'+number+'/tests',{waitUntil:'domcontentloaded'});
+ const notice=page.getByText('Keine Test-Sessions gefunden.',{exact:true});
+ await notice.waitFor();
+ await page.getByRole('tab',{name:'Tests löschen',selected:true,exact:true}).waitFor();
+ assert.equal(new URL(page.url()).pathname,'/app/admin/'+number+'/tests');
+ for(const width of [320,390,568,1280]){
+  await page.setViewportSize({width,height:844});
+  await page.evaluate(()=>document.fonts.ready);
+  const visible=await notice.evaluate(text=>{
+    const panel=text.closest('mat-tab-nav-panel');
+    const rect=text.getBoundingClientRect(),clip=panel.getBoundingClientRect();
+    return rect.width>0 && rect.left>=clip.left && rect.right<=clip.right &&
+      panel.scrollWidth<=panel.clientWidth+1;
+  });
+  assert.ok(visible,'The empty tests notice must fit the tab panel at '+width+'px');
+ }
+ console.log('native_workspace_files=empty-tests-bookmark-fits-at-four-widths:passed');
+}
+
+async function checkNextFileChoice(page,scope,writable,failRefresh){
+ const name='follow-up.txt',fileSelector='[data-cy="files-checkbox-FOLLOW-UP.TXT"]';
+ const close=page.locator('[data-cy="close-upload-report"]');
+ const button=page.locator('[data-cy="upload-files"]');
+ const remove=async()=>{
+  await page.locator(fileSelector+' input').check();
+  const result=responseFor(page,'DELETE',writable.workspace+'/files');
+  await page.locator('[data-cy="delete-files"]').click();
+  await page.locator('mat-dialog-container [data-cy="dialog-confirm"]').click();
+  assert.deepEqual((await (await result).json()).deleted,['Resource/'+name]);
+ };
+ await upload(page,writable,[{name,type:'text/plain',bytes:Buffer.from('original')}]);
+ await close.click();
+ await page.locator('mat-snack-bar-container').waitFor({state:'detached'});
+ // The failed refresh has only one queued upload. The user's retry must
+ // reach the server rather than waiting on a second, unused test barrier.
+ const reads=Array.from({length:failRefresh?1:2},()=>Promise.withResolvers());
+ const overview=url=>url.origin===base && url.pathname===scope;
+ const routeFailures=createSmokeRouteFailureGate();
+ let count=0;
+ const hold=routeFailures.wrap('file selection during refresh',async route=>{
+  const barrier=reads[count++];
+  if(barrier)await barrier.promise;
+  if(barrier && failRefresh)await route.fulfill({status:503,json:{message:'Offline'}});
+  else await route.continue();
+ });
+ const writes=[];
+ const record=request=>{
+  if(request.method()==='POST' && new URL(request.url()).pathname===writable.workspace+'/file')writes.push(request);
+ };
+ const select=async text=>{
+  const chooser=page.waitForEvent('filechooser');
+  await button.click();
+  await (await chooser).setFiles({name,mimeType:'text/plain',buffer:Buffer.from(text)});
+  await page.getByRole('status').filter({hasText:'Der Upload startet danach.'}).waitFor();
+  assert.equal(await button.isDisabled(),true);
+  assert.equal(await close.count(),0);
+ };
+ page.on('request',record);
+ await page.route(overview,hold);
+ try{
+  await remove();
+  await page.locator('mat-snack-bar-container').filter({hasText:'erfolgreich gelöscht'}).waitFor();
+  for(let i=0;i<reads.length;i++){
+   await select('replacement '+i);
+   assert.equal(writes.length,i);
+   const next=failRefresh?null:responseFor(page,'POST',writable.workspace+'/file');
+   const refreshed=responseFor(page,'GET',scope);
+   reads[i].resolve();
+   assert.equal((await refreshed).status(),failRefresh?503:200);
+   if(!next){
+    await page.getByText(/Datei nicht hochgeladen/).waitFor();
+    await close.click();
+    assert.equal(await button.isDisabled(),true);
+    const retry=responseFor(page,'GET',scope);
+    await page.getByRole('button',{name:'Erneut laden',exact:true}).click();
+    assert.equal((await retry).status(),200);
+    await filesReady(page).waitFor();
+    assert.equal(await button.isEnabled(),true);
+    assert.equal(await page.getByRole('alert').count(),0);
+    assert.equal(writes.length,0);
+    assert.equal(await page.locator(fileSelector).count(),0);
+    break;
+   }
+   const reply=await next;
+   assert.equal(reply.status(),201);
+   assert.equal(await reply.request().headerValue('AuthToken'),writable.browserToken);
+   assert.deepEqual(Object.keys(await reply.json()),[name]);
+   await page.getByText(name+' - Erfolgreich hochgeladen',{exact:true}).waitFor();
+   await close.click();
+   assert.equal(writes.length,i+1);
+  }
+  await filesReady(page).waitFor();
+  if(!failRefresh){
+   const response=await page.request.get(base+nativeFile(writable.workspace,'Resource',name),{headers:{AuthToken:writable.browserToken}});
+   assert.equal(response.status(),200);
+   assert.equal(await response.text(),'replacement 1');
+   await remove();
+   await filesReady(page).waitFor();
+  }
+  assert.equal(writes.length,failRefresh?0:2);
+ }catch(error){throw routeFailures.failure(error);}
+ finally{
+  for(const barrier of reads)barrier.resolve();
+  await page.unroute(overview,hold);
+  page.off('request',record);
+ }
+}
+
+async function checkDeletionRefresh(page,scope,writable,failRefresh){
+ const routeFailures=createSmokeRouteFailureGate();
+ const release=Promise.withResolvers();
+ const overview=url=>url.origin===base && url.pathname===scope;
+ const deletions=[];
+ const record=request=>{
+  if(request.method()==='DELETE' && new URL(request.url()).pathname===writable.workspace+'/files')deletions.push(request);
+ };
+ page.on('request',record);
+ const hold=routeFailures.wrap('workspace overview after deletion',async route=>{
+  assert.equal(route.request().method(),'GET');
+  await release.promise;
+  if(failRefresh)await route.fulfill({status:503,json:{message:'Overview temporarily unavailable'}});
+  else await route.continue();
+ });
+ await page.route(overview,hold);
+ try {
+  const deleted=responseFor(page,'DELETE',writable.workspace+'/files');
+  await page.locator('[data-cy="delete-files"]').click();
+  await page.locator('mat-dialog-container [data-cy="dialog-confirm"]').click();
+  const deletion=await deleted;assert.equal(deletion.status(),207);
+  assert.equal(await deletion.request().headerValue('AuthToken'),writable.browserToken);
+  assert.deepEqual(deletion.request().postDataJSON().f.sort(),['Resource/unused.txt','Unit/shared.xml']);
+  const report=await deletion.json();
+  assert.deepEqual(report.deleted,['Resource/unused.txt']);assert.deepEqual(report.was_used,['Unit/shared.xml']);
+  assert.deepEqual(report.not_allowed,[]);
+  const notice=page.locator('mat-snack-bar-container').filter({hasText:'1 Dateien erfolgreich gelöscht.'});
+  await notice.waitFor({timeout:5000});
+  assert.match(await notice.innerText(),/1 Dateien werden von anderen verwendet/);
+  assert.equal(await page.locator('#originalWorkspaceFiles').getAttribute('aria-busy'),'true');
+  assert.equal(await page.locator('[data-cy=delete-files]').isDisabled(),true);
+  const refreshed=responseFor(page,'GET',scope);
+  release.resolve();
+  assert.equal((await refreshed).status(),failRefresh?503:200);
+  await filesReady(page).waitFor();
+  await page.unroute(overview,hold);
+  if(failRefresh){
+   await page.getByRole('alert').filter({hasText:'Dateiliste konnte nicht aktualisiert werden'}).waitFor();
+   assert.equal(await page.locator('[data-cy=upload-files]').isDisabled(),true);
+   assert.equal(await page.locator('[data-cy=delete-files]').isDisabled(),true);
+   assert.equal(await page.locator('[data-cy="files-checkbox-UNUSED.TXT"]').count(),0);
+   const retryOverview=responseFor(page,'GET',scope);
+   const retryCatalog=responseFor(page,'GET',scope+'/files');
+   await page.getByRole('button',{name:'Erneut laden',exact:true}).click();
+   for(const reply of await Promise.all([retryOverview,retryCatalog]))assert.equal(reply.status(),200);
+  }
+  await page.locator('[data-cy="files-checkbox-NATIVE.UNIT"]').waitFor();
+  await filesReady(page).waitFor();
+  if(failRefresh){
+   assert.equal(await page.locator('#originalWorkspaceFiles [role=alert]').count(),0);
+   assert.equal(await page.locator('[data-cy=upload-files]').isEnabled(),true);
+  }
+  assert.equal(await page.locator('[data-cy="files-checkbox-UNUSED.TXT"]').count(),0);
+  assert.equal(deletions.length,1);
+ }catch(error){throw routeFailures.failure(error);}
+ finally{
+  release.resolve();
+  routeFailures.beginCleanup();
+  await page.unroute(overview,hold);
+  await routeFailures.settle();
+  page.off('request',record);
+ }
+ routeFailures.assertHealthy();
+}
+
 async function checkNativeWorkspaceFiles(server, artifacts) {
  const port=await raceWithSmokeDeadline(new Promise((done,reject)=>{server.once('message',message=>done(message.port));server.once('error',reject);
   server.once('exit',()=>reject(Error('Owned native-files API exited before readiness.')));}),20000,()=>{throw Error('Owned native-files API did not start.');});
@@ -160,6 +420,7 @@ async function checkNativeWorkspaceFiles(server, artifacts) {
    const response=await unauthenticated.request.get(base+'/api/v1/admin/auth/current-session?view=original-workspace-starter');
    assert.equal(response.status(),401);
  } finally {await unauthenticated.close();}
+ await checkFirstDeletionAfterReplacement();
  for(const theme of ['Primar','Sekundar','Erwachsene'])for(const width of [1280,390]) {
   const key='native-files-'+theme.toLowerCase()+'-'+width,scope='/api/v1/tenants/demo-tenant/workspaces/'+key;
   const label='Eigener Arbeitsbereich '+width;
@@ -181,6 +442,19 @@ async function checkNativeWorkspaceFiles(server, artifacts) {
     await page.locator('[data-cy="close-upload-report"]').click();
    }
    // Native upload activates the original content and roster without a staged release action.
+   const selectors=page.locator('mat-header-cell.checkboxcell');
+   await selectors.first().waitFor();
+   const names=await selectors.evaluateAll(headers=>headers.map(header=>({
+    heading:header.getAttribute('aria-label'),
+    action:header.querySelector('input[type=checkbox]')?.getAttribute('aria-label')
+   })));
+   assert.ok(names.length>=2);
+   assert.equal(new Set(names.map(x=>x.action)).size,names.length);
+   for(const {heading,action} of names) {
+    assert.match(heading,/^Auswahl für .+/);
+    assert.equal(action,'Alle Dateien der Kategorie „'+heading.slice('Auswahl für '.length)+'“ auswählen');
+   }
+   if(theme==='Primar' && width===1280)console.log('native_workspace_files=each-column-selects-its-named-file-category:passed');
    const initialCatalog=await api(scope+'/files');
    assert.deepEqual(initialCatalog.items.map(item=>item.fileName).sort(),
     ['Booklet/shared.xml','Resource/empty.bin','Resource/player.html','SysCheck/check.xml','Testtakers/people.xml','Unit/shared.xml']);
@@ -265,15 +539,14 @@ async function checkNativeWorkspaceFiles(server, artifacts) {
    await dialog.waitFor({state:'detached'});
    assert.ok(await deleteFiles.evaluate(button=>button===document.activeElement));
    assert.equal(await page.locator('#originalWorkspaceFiles input:checked').count(),2);
-   const deleted=responseFor(page,'DELETE',writable.workspace+'/files');
-   await page.locator('[data-cy="delete-files"]').click();await page.locator('mat-dialog-container [data-cy="dialog-confirm"]').click();
-   const deletion=await deleted;assert.equal(deletion.status(),207);
-   assert.equal(await deletion.request().headerValue('AuthToken'),writable.browserToken);
-   assert.deepEqual(deletion.request().postDataJSON().f.sort(),['Resource/unused.txt','Unit/shared.xml']);
-   const report=await deletion.json();
-   assert.deepEqual(report.deleted,['Resource/unused.txt']);assert.deepEqual(report.was_used,['Unit/shared.xml']);
-   assert.deepEqual(report.not_allowed,[]);
+   await checkDeletionRefresh(page,scope,writable,width===390);
    await filesReady(page).waitFor();assert.equal((await api(scope+'/files')).totalCount,6);
+   console.log('native_workspace_files='+theme+'-'+width+'-delete-notice-before-refresh-and-single-write:passed');
+   if(theme==='Primar'){
+    await checkNextFileChoice(page,scope,writable,width===390);
+    assert.equal((await api(scope+'/files')).totalCount,6);
+    console.log('native_workspace_files='+width+'-keep-next-selection-during-refresh:passed');
+   }
    await page.screenshot({path:join(artifacts,key+'.png'),fullPage:true});assert.deepEqual(errors,[]);console.log('native_workspace_files='+theme+'-'+width+':passed');
   }catch(error){await page?.screenshot({path:join(artifacts,key+'-failure.png'),fullPage:true}).catch(()=>{});throw error;}
   finally{await context.close();}
@@ -457,6 +730,9 @@ async function checkNativeWorkspaceFiles(server, artifacts) {
       await readPage.waitForURL(url=>url.pathname==='/app/admin/'+readable.number+'/tests');
       await selectedTab('Tests löschen').waitFor();
       await readPage.locator('#originalWorkspaceTests[aria-busy="false"]').waitFor();
+      await checkTabRotation(readPage,'Tests löschen','Ergebnisse/Antworten');
+      console.log('native_workspace_files=preceding-label-width-keeps-active-tests-tab-visible:passed');
+      console.log('native_workspace_files=active-and-focused-workspace-labels-survive-resize:passed');
       await readPage.goBack();
       await selectedTab('Ergebnisse/Antworten').waitFor();
       await readPage.locator('#originalWorkspaceResults[aria-busy="false"]').waitFor();

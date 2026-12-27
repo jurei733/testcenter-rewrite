@@ -36,6 +36,18 @@ export const originalTestcenterSupportedBrowsers = Object.freeze([
   "safari 27.1"
 ]);
 
+// IQB 19.0.0 (c35cff81), definitions/browsers.json. Keep the public config
+// and the first, pre-login render on the same release policy.
+const browsers190 = Object.freeze([
+  "chrome 154", "chrome 153", "edge 154", "edge 153",
+  "firefox 157", "firefox 156", "firefox 140",
+  "ios_saf 27.0", "ios_saf 26.6", "safari 27", "safari 26.6"
+]);
+
+export function originalBrowsersForRelease(version?: string): readonly string[] {
+  return version === "19.0" ? browsers190 : originalTestcenterSupportedBrowsers;
+}
+
 const browserFamilyLabels: Readonly<Record<string, string>> = {
   chrome: "Chrome",
   edge: "Edge",

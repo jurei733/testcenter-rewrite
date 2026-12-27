@@ -2,7 +2,7 @@ import {commitOriginalStudyMonitorRegistration, recordOriginalStudyMonitorLegacy
 import type {OriginalNativeUnit} from '@testcenter-rewrite-app/domain';
 import {originalAttachmentHistoryProjector} from '@testcenter-rewrite-app/application';
 import {readOriginalAttachmentMetadata, readOriginalAttachmentTestNumbers} from './original-attachment-files.js';
-import {readOriginalWorkspaceContentFiles, readOriginalStudyMonitorFiles, readPhysicalRosterRevision,refreshOriginalWorkspaceContentType,repairOriginalWorkspaceContentTypes,readOriginalSystemCheckDirectory} from './original-workspace-content-type.js';
+import {readOriginalWorkspaceContentFiles, readOriginalStudyMonitorFiles, readWorkspaceFileSnapshot, readPhysicalRosterRevision,refreshOriginalWorkspaceContentType,repairOriginalWorkspaceContentTypes,readOriginalSystemCheckDirectory} from './original-workspace-content-type.js';
 import {guardOriginalWorkspaceWrite} from './original-workspace-write.js';
 import {originalWorkspaceFileMutationLifetimeMs} from '@testcenter-rewrite-app/application';
 import {transactOriginalSystemCheck} from './original-system-check.js';
@@ -2414,6 +2414,18 @@ export const createSqliteFirstSliceStorage = (
   const repository: FirstSliceRepository = {
     ...createOriginalCommandRepository(database),
     ...createOriginalMonitorRepository(database, {source: mapSourcePackage, event: mapWorkspaceActivityEvent}),
+    async readWorkspaceFileSnapshot(tenantId, workspaceId, documents) {
+      database.exec('BEGIN');
+      try {
+        const files = readWorkspaceFileSnapshot(database,
+          {source: mapSourcePackage, event: mapWorkspaceActivityEvent}, tenantId, workspaceId, documents);
+        database.exec('COMMIT');
+        return files;
+      } catch (error) {
+        database.exec('ROLLBACK');
+        throw error;
+      }
+    },
     async materializeOriginalStudyMonitor(actor, registration) {
       return withAssetWrite(() => {
         const mappers = {source: mapSourcePackage, event: mapWorkspaceActivityEvent};
@@ -2619,6 +2631,12 @@ export const createSqliteFirstSliceStorage = (
     },
     async mutateOriginalAdminSession(selector,transform) {
       return mutateOriginalAdminSession(database, {user:mapAdminUser,session:mapAdminSession,role:mapAdminRoleAssignment,attempt:mapAdminLoginAttempt,workspace:mapWorkspace,tenant:mapTenant}, selector,transform);
+    },
+    async listAdminIdentities() {
+      return database.prepare("SELECT admin_user_id, username FROM admin_users").all().map(row => ({
+        adminUserId: String(row.admin_user_id),
+        username: String(row.username)
+      }));
     },
     async listAdminUsers() {
       const rows = database

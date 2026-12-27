@@ -2,12 +2,16 @@
   flex: 1;
   display: flex;
   flex-direction: column;
+  min-height: 0;
+  min-width: 0;
 }
 
 .nav-header {
   background-color: var(--mat-sys-secondary);
   padding: 8px 24px;
   gap: 12px;
+  flex-wrap: wrap;
+  align-items: center;
 }
 
 .nav-header:empty {
@@ -38,6 +42,8 @@
 .toolbar-header .toolbar-right {
   margin-left: auto;
   display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
   align-items: center;
   color: var(--mat-sys-primary);
 }
@@ -50,27 +56,33 @@
   margin-right: 20px;
 }
 
-.toolbar-header:has(.toolbar-timer) .toolbar-right {
-  flex-wrap: wrap;
+/* Reserve space for the title even if the calculator, timer, comments and
+   task menu are all enabled. Let the buttons wrap as complete controls. */
+.toolbar-header > p {
+  flex: 1 0 7rem;
 }
 
-@media (max-width: 600px) {
+@media (max-width: 480px) {
   .nav-header {
-    flex-wrap: wrap;
+    padding-inline: 8px;
+    gap: 8px;
   }
+}
 
+@media (max-height: 420px) {
+  .nav-header {
+    padding: 4px 8px;
+    gap: 4px 8px;
+  }
+}
+
+@media (max-width: 600px) and (height > 420px), (max-width: 499px) {
   .toolbar-header {
     flex-wrap: wrap;
   }
 
   .toolbar-header > p {
-    min-width: 0;
-    overflow-wrap: anywhere;
-  }
-
-  .toolbar-header .toolbar-right {
-    min-width: 0;
-    flex-wrap: wrap;
+    flex: 0 1 auto;
   }
 
   .toolbar-header:has(.toolbar-timer) {
@@ -88,8 +100,16 @@
   }
 }
 
+@media (max-height: 420px), (max-width: 480px) {
+  .toolbar-header:has(.toolbar-timer, .toolbar-right button + button) {
+    padding-inline: 8px;
+    font-size: 16px;
+  }
+}
+
 .mat-drawer-container {
   flex: 1;
+  min-height: 0;
 }
 
 .loading-overlay {
@@ -104,4 +124,10 @@
 mat-sidenav {
   max-width: 90%;
   width: unset;
+}
+
+/* Match the Material backdrop to the fixed drawer. Controls underneath
+   the review form must not receive clicks until it has closed. */
+:host ::ng-deep .full-review > .mat-drawer-backdrop {
+  position: fixed;
 }

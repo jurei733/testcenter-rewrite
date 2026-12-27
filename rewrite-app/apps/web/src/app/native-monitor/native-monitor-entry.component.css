@@ -68,6 +68,18 @@ header mat-toolbar.compact-heading {
 
 /* The shell supplies the header/footer and a scrollable login outlet. */
 .native-login-outlet { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: auto; }
+@media (max-width: 720px) {
+  .native-login-outlet:has(> app-native-starter) {
+    --scroll-hint-space: calc(56px + env(safe-area-inset-bottom, 0px));
+    /* Preserve the scroll range when the hint disappears. Otherwise the
+       card under the pointer can move between pointerdown and pointerup. */
+    padding-bottom: var(--scroll-hint-space);
+  }
+  .native-login-outlet:has(> app-native-starter.has-scroll-hint) {
+    padding-bottom: 0;
+    margin-bottom: var(--scroll-hint-space);
+  }
+}
 .native-login-host { flex: 1; max-height: 100%; }
 .login-page { display: flex; height: 100%; flex-direction: row; gap: 64px; color: var(--mat-sys-on-surface); }
 .welcome-section { display: flex; flex: 0 1 auto; flex-direction: column; align-items: center; width: 25%; gap: 48px; max-height: 100%; overflow: auto; box-sizing: border-box; padding: 64px 24px 20px; background: var(--mat-sys-secondary); }
@@ -162,7 +174,7 @@ header mat-toolbar.compact-heading {
 }
 
 @media (width < 390px) {
-  :host:has(.login-page) header mat-toolbar {
+  :host:has(.login-page, app-native-code-login) header mat-toolbar {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
     align-items: center;
@@ -170,19 +182,19 @@ header mat-toolbar.compact-heading {
     padding-inline: 12px;
   }
 
-  :host:has(.login-page) header .center {
+  :host:has(.login-page, app-native-code-login) header .center {
     position: static;
     transform: none;
   }
 
-  :host:has(.login-page) header .logo {
+  :host:has(.login-page, app-native-code-login) header .logo {
     min-width: 0;
     width: 100%;
     justify-content: flex-end;
   }
 
-  :host:has(.login-page) header .logo a,
-  :host:has(.login-page) header .logo img {
+  :host:has(.login-page, app-native-code-login) header .logo a,
+  :host:has(.login-page, app-native-code-login) header .logo img {
     display: block;
     max-width: 100%;
     object-fit: contain;

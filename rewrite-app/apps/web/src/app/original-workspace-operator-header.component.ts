@@ -3,6 +3,7 @@ import { MatButton, MatIconButton } from "@angular/material/button";
 import { MatDialog, MatDialogRef } from "@angular/material/dialog";
 import { MatDivider } from "@angular/material/divider";
 import { MatMenu, MatMenuTrigger } from "@angular/material/menu";
+import { AccountDialogDirective } from "./account-dialog.directive";
 import { MatToolbar } from "@angular/material/toolbar";
 import { MatTooltip } from "@angular/material/tooltip";
 import { RouterLink } from "@angular/router";
@@ -21,7 +22,7 @@ export class OriginalWorkspaceOperatorHeaderState {
 @Component({
   selector: "app-original-workspace-operator-header",
   imports: [
-    RouterLink, MatToolbar, MatButton, MatIconButton, MatDivider, MatMenu, MatMenuTrigger,
+    RouterLink, MatToolbar, MatButton, MatIconButton, MatDivider, MatMenu, MatMenuTrigger, AccountDialogDirective,
     MatTooltip, OriginalWorkspaceFileIconComponent
   ],
   templateUrl: "./original-workspace-operator-header.component.html",

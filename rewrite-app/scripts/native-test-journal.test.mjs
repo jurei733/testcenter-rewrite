@@ -148,3 +148,176 @@ test('a delayed command ACK cannot move future journal entries back to an older 
  assert.equal(recovered.payload, packet.payload);
  assert.deepEqual(recovered.base, packet.base);
 });
+
+function exhaust(storage) {
+  const write = storage.setItem;
+  storage.setItem = () => { throw new DOMException('Full test storage', 'QuotaExceededError'); };
+  return () => { storage.setItem = write; };
+}
+
+test('quota on a new Test journal keeps its packets in this tab across reload and preserves causal order',async t=>{
+  const tab = fixture(), sealed = [];
+  const f = fixture({tabStorage:tab.storage, seal:(key,text)=>sealed.push([key,JSON.parse(text)])});
+  t.after(()=>f.close());
+  const a = await f.open(), restore = exhaust(f.storage);
+  a.captureState(state('a'));
+  const first = a.freeze('state',state('a'));
+  a.captureState(state('b'));
+  const second = a.freeze('state',state('b'));
+  const log = a.freeze('log',[{key:'test',content:'x',timeStamp:123}]);
+  assert.equal(first.bucket,second.bucket);
+  assert.equal(second.base.previousDeliveryId,first.id);
+  assert.equal(a.hasTabOnlyWrites,true);
+  assert.equal(f.storage.length,0);
+  assert.equal(tab.storage.length,1);
+  assert.ok(!JSON.stringify([...tab.values]).includes('private-capability-never-persist'));
+  const peer = await f.open();
+  assert.deepEqual(peer.recoveries(),[]);
+  assert.equal(peer.hasTabOnlyWrites,false);
+  peer.close();
+  a.close();
+  assert.equal(sealed.length,1);
+  assert.equal(sealed[0][1].entries.length,3);
+  await turn();
+  const other = await f.open('other');
+  assert.deepEqual(other.recoveries(),[]);
+  other.close();
+  const b = await f.open();
+  assert.equal(b.hasTabOnlyWrites,true);
+  const ready = b.recoveries();
+  assert.ok(ready.findIndex(p=>p.id===first.id)<ready.findIndex(p=>p.id===second.id));
+  for (const original of [first,second,log]) {
+    const packet=ready.find(p=>p.id===original.id);
+    assert.deepEqual(packet,original);
+  }
+  restore();
+  b.acknowledge(first);
+  assert.equal(b.hasTabOnlyWrites,true);
+  assert.equal(f.storage.length,0,'a live packet never changes its storage location');
+  b.acknowledge(second);
+  b.acknowledge(log);
+  assert.equal(b.hasTabOnlyWrites,false);
+  assert.equal(tab.storage.length,0);
+  b.captureState(state('c'));
+  assert.equal(f.storage.length,1,'the next new packet prefers durable storage again');
+  assert.equal(tab.storage.length,0);
+});
+
+test('a Test journal never replaces a durable packet or masks other storage errors with tab storage',async t=>{
+  const tab = fixture(), f = fixture({tabStorage:tab.storage});
+  t.after(()=>f.close());
+  const a = await f.open();
+  a.captureState(state('retained'));
+  const prior = [...f.values];
+  const restore = exhaust(f.storage);
+  assert.throws(()=>a.captureState(state('later')), /nicht lokal/);
+  assert.throws(()=>a.freeze('state',state('retained')), /nicht lokal/);
+  assert.deepEqual([...f.values],prior);
+  assert.equal(tab.storage.length,0);
+  const b = await f.open();
+  const release = exhaust(tab.storage);
+  assert.throws(()=>b.captureState(state('no space')), /nicht lokal/);
+  assert.equal(b.hasTabOnlyWrites,false);
+  release();
+  restore();
+  f.storage.failing=true;
+  assert.throws(()=>b.captureState(state('disabled')), /nicht lokal/);
+  f.storage.setItem=()=>{throw new DOMException('Not permitted','SecurityError');};
+  assert.throws(()=>b.freeze('log',[]), /nicht lokal/);
+  assert.equal(tab.storage.length,0);
+  assert.deepEqual([...f.values],prior);
+});
+
+test('a Test journal rejects conflicting copies and retains tab data if a write or an ACK fails',async t=>{
+  const tab = fixture(), f = fixture({tabStorage:tab.storage});
+  t.after(()=>f.close());
+  const a = await f.open();
+  exhaust(f.storage);
+  a.captureState(state('kept'));
+  const packet = a.freeze('state',state('kept'));
+  const original = [...tab.values];
+  tab.storage.failing=true;
+  assert.throws(()=>a.captureState(state('lost')), /nicht lokal/);
+  assert.throws(()=>a.acknowledge(packet), /nicht lokal/);
+  assert.equal(a.hasTabOnlyWrites,true);
+  assert.deepEqual([...tab.values],original);
+  tab.storage.failing=false;
+  a.close();
+  await turn();
+  f.values.set(packet.bucket,tab.storage.getItem(packet.bucket));
+  await assert.rejects(f.open(), /nicht lokal/);
+  assert.deepEqual([...tab.values],original);
+  assert.deepEqual([...f.values],original);
+});
+
+function capGrowth(storage) {
+  const write=storage.setItem;
+  storage.setItem=(key,value)=>{
+    if (value.length>(storage.getItem(key)?.length??0)) throw new DOMException('Full','QuotaExceededError');
+    write.call(storage,key,value);
+  };
+  return ()=>{ storage.setItem=write; };
+}
+for(const phase of ['staged','ready'])test('a '+phase+' first Test state can grow to include the adaptive route after local space runs out',async t=>{
+  const tab=fixture(),mirrors=[],f=fixture({tabStorage:tab.storage,mirror:(_key,text)=>mirrors.push(text)});
+  t.after(()=>f.close());
+  const a=await f.open(),location=state('result'),choice=[{key:'BOOKLET_STATES',content:'{"route":"bonus"}',timeStamp:125}];
+  a.captureState(location);
+  const first=phase==='ready'?a.freeze('state',location):null;
+  const before=[...f.values][0],restore=capGrowth(f.storage);
+  a.captureState(choice);
+  const second=a.freeze('state',first?choice:[...location,...choice]);
+  assert.equal(second.bucket,before[0]);
+  assert.equal(second.base.previousDeliveryId,first?.id);
+  assert.deepEqual(JSON.parse(second.payload),first?choice:[...location,...choice]);
+  assert.equal(f.storage.length,1);
+  assert.ok(f.storage.getItem(second.bucket).length<=before[1].length);
+  assert.equal(tab.storage.length,0);
+  assert.ok(mirrors.every(text=>JSON.stringify(JSON.parse(text))===text));
+  if(first) a.acknowledge(first);
+  a.close();
+  await turn();
+  const resumed=await f.open(),[packet]=resumed.recoveries();
+  assert.deepEqual(packet,second);
+  resumed.acknowledge(packet);
+  assert.equal(f.storage.length,0);
+  restore();
+});
+
+test('a small Test state still uses remaining durable space and an oversized update cannot damage it',async t=>{
+  const tab=fixture(),f=fixture({tabStorage:tab.storage});
+  t.after(()=>f.close());
+  const write=f.storage.setItem;
+  f.storage.setItem=(key,value)=>{
+    if(value.length>800)throw new DOMException('Short of space','QuotaExceededError');
+    write.call(f.storage,key,value);
+  };
+  const a=await f.open();
+  a.captureState(state('intro'));
+  const prior=[...f.values];
+  assert.equal(prior.length,1);
+  assert.equal(tab.storage.length,0);
+  assert.throws(()=>a.captureState(state('x'.repeat(8000))),/nicht lokal/);
+  assert.deepEqual([...f.values],prior);
+  assert.equal(tab.storage.length,0);
+  const packet=a.freeze('state',state('intro'));
+  a.acknowledge(packet);
+  assert.equal(f.storage.length,0);
+});
+
+test('Test-state growth space respects the shared journal budget and leaves another actor untouched',async t=>{
+  const f=fixture();
+  t.after(()=>f.close());
+  const peer=await f.open('other-actor');
+  peer.captureState(state('a'.repeat(4_498_000)));
+  const [key,prior]=[...f.values][0];
+  const a=await f.open();
+  a.captureState(state('intro'));
+  const packet=a.freeze('state',state('intro'));
+  assert.ok(f.storage.getItem(packet.bucket).length<4096);
+  assert.ok(f.storage.getItem(packet.bucket).length+prior.length<=4_500_000);
+  assert.equal(f.storage.getItem(key),prior);
+  a.acknowledge(packet);
+  assert.equal(f.storage.length,1);
+  assert.equal(f.storage.getItem(key),prior);
+});

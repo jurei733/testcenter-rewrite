@@ -4,6 +4,8 @@
 
   .form {
     width: 50%;
+    // Let long feedback wrap inside its column without resizing the field.
+    min-width: 0;
 
     &.full-width {
       width: 100%;
@@ -137,57 +139,14 @@
       }
     }
   }
-
-  #{$host} .form.full-width ::ng-deep {
-    .alt-design.selected-values {
-      gap: 8px;
-      margin-bottom: 16px;
-
-      .spacer {
-        display: none;
-      }
-
-      fieldset {
-        flex-wrap: wrap;
-        justify-content: center;
-        gap: 8px;
-        min-inline-size: 0;
-        padding: 0;
-        margin: 0;
-      }
-
-      fieldset button.mat-mdc-fab {
-        width: 52px;
-        height: 52px;
-      }
-
-      .delete-button {
-        flex: 0 0 auto;
-      }
-    }
-
-    .alt-design.button-grid {
-      gap: 12px;
-
-      button.mat-mdc-fab {
-        width: 60px;
-        height: 60px;
-        box-shadow: 3px 2px 4px gray;
-      }
-    }
-
-    .alt-design.selected-values img,
-    .alt-design.button-grid button.mat-mdc-fab img {
-      width: 40px;
-      height: 40px;
-    }
-  }
 }
 
-@media (600px <= width < 900px), (height < 500px) {
+@media (width < 900px), (height < 500px) {
   @include compact-code-layout(':host');
 }
 
-@media (width < 600px) and (height >= 500px) {
-  @include compact-code-layout(':host(:not(.text-field))');
+@media (width < 600px) {
+  :host .illustration {
+    display: none;
+  }
 }

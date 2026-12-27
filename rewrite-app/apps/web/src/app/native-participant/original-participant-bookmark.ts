@@ -1,3 +1,11 @@
+/** Transient navigation info only. Never encode a password result in a URL or history state. */
+export const ownPasswordChanged = Symbol('ownPasswordChanged');
+
+/** In-memory receipt for the active session. Contains no answers, key or report identifier. */
+export class SavedReportNotice {
+  constructor(readonly actor: AbortSignal) {}
+}
+
 /** The serving process can pin release-specific presentation for the whole page. */
 export function originalUiVersion(): '19.0' | '19.2' | undefined {
   const version = globalThis.document?.head?.querySelector<HTMLMetaElement>('meta[name="testcenter-original-ui-version"]')?.content;
@@ -102,6 +110,13 @@ export function takeOriginalResultsEntryFromOperatorTab(): boolean {
 export function originalResultsHashDestination(hash: string): string | null {
   const destination = originalParticipantBookmark(hash);
   return destination && originalResultsPath.test(destination) ? destination + '&ui=original' : null;
+}
+
+export function originalRunUnitDestination(hash: string, testId: string): string | null {
+  const path = originalParticipantBookmark(hash)?.split('?', 1)[0];
+  if (!path) return null;
+  const unit = /^\/native-test\/([1-9]\d*)\/u\/[1-9]\d*$/.exec(path);
+  return unit?.[1] === testId ? path : null;
 }
 
 function protectedDestination(path: string): string | null {

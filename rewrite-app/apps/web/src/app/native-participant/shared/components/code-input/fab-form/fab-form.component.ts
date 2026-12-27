@@ -5,6 +5,7 @@ import {KeyValuePipe} from '@angular/common';
 import {NativeMonitorIconComponent as MatIconModule} from '../../../../../native-monitor/native-monitor-icon.component';
 import {MatFabButton} from '@angular/material/button';
 import { type CodeInputType } from '../../../../app.interfaces';
+import { keypadIcons } from '../code-keypad';
 
 @Component({
   selector: 'tc-code-keypad-form',
@@ -19,39 +20,27 @@ export class FabFormComponent implements OnInit {
   @Output() submitCode = new EventEmitter<string>();
   @Output() clearInput = new EventEmitter<void>();
 
-  readonly buttonIcons: { [key: number]: string } = {
-    1: 'star',
-    2: 'favorite',
-    3: 'crop_square',
-    4: 'bedtime',
-    5: 'sentiment_satisfied',
-    6: 'cloud',
-    7: 'filter_vintage',
-    8: 'wb_sunny',
-    9: 'change_history'
-  };
+  activeIconSet = keypadIcons(this.visualMode);
+  private readonly symbols = ['Stern', 'Herz', 'Quadrat', 'Mond', 'Smiley', 'Wolke', 'Blume', 'Sonne', 'Dreieck'];
+  private readonly pictures = ['Apfel', 'Haus', 'Tasse', 'Sonne', 'Buch', 'Auge'];
 
-  readonly altButtonIcons: { [key: number]: string } = {
-    1: 'assets/icons/code_input_alt/apple.png',
-    2: 'assets/icons/code_input_alt/house.png',
-    3: 'assets/icons/code_input_alt/cup.png',
-    4: 'assets/icons/code_input_alt/sun.png',
-    5: 'assets/icons/code_input_alt/book.png',
-    6: 'assets/icons/code_input_alt/eye.png'
-  };
-
-  activeIconSet: { [key: number]: string } = this.buttonIcons;
+  keyLabel(key: string | number): string {
+    if (this.visualMode === 'keypad-numbers') return String(key);
+    const labels = this.visualMode === 'keypad-symbols-alt' ? this.pictures : this.symbols;
+    return labels[Number(key) - 1] ?? String(key);
+  }
 
   selectedValues: WritableSignal<(number | null)[]> = signal<(number | null)[]>([]);
   activeValueIndex: Signal<number> = computed(() => this.selectedValues().indexOf(null));
 
 
   ngOnInit(): void {
-    this.activeIconSet = this.visualMode === 'keypad-symbols-alt' ? this.altButtonIcons : this.buttonIcons;
+    this.activeIconSet = keypadIcons(this.visualMode);
     this.selectedValues = signal<(number | null)[]>(Array(this.length).fill(null));
   }
 
   onSelect(selectedValue: string): void {
+    if (this.disabled || this.activeValueIndex() < 0) return;
     if (this.selectedValues().every(val => val === null)) {
       this.clearInput.emit();
     }
@@ -67,6 +56,7 @@ export class FabFormComponent implements OnInit {
   }
 
   removeLastInput(): void {
+    if (this.disabled) return;
     this.selectedValues.update(selectedValues => {
       const copy = [...selectedValues];
       const lastIndex = copy.indexOf(null);

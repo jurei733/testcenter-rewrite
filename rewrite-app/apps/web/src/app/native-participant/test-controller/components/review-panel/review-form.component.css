@@ -1,6 +1,7 @@
 :host {
   min-height: 0;
   flex: 1;
+  container-type: size;
 }
 
 form {
@@ -47,4 +48,20 @@ mat-radio-group {
   display: flex;
   flex-wrap: wrap;
   gap: 20px;
+}
+
+/* Edit mode adds a third action. Keep the comment readable when the
+   buttons wrap and the notification takes up part of the drawer. */
+@container (height < 320px) {
+  form {
+    padding-block: 6px;
+  }
+
+  .action-buttons {
+    gap: 4px;
+  }
+
+  .action-buttons button {
+    padding-inline: 8px;
+  }
 }

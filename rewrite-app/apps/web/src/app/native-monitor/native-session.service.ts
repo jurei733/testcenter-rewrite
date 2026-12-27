@@ -1,11 +1,17 @@
 import {Injectable,signal} from '@angular/core';
 import type {OriginalAccessSet,OriginalWorkChallenge} from '@testcenter-rewrite-app/contracts/original-session';
 import {OriginalStarterSessionRejection,nativeSessionStorageKey as key,nativeSessionPurposeKey as purposeKey,originalUiVersion,rememberOriginalStarterRole} from '../native-participant/original-participant-bookmark';
-import {NativeMonitorHttpError} from './native-http-error';
+import {NativeMonitorHttpError, nativeConnectionUnavailable} from './native-http-error';
 export {NativeMonitorHttpError} from './native-http-error';
 const finishKey=key+'-unfinished-finish';
 export const systemCheckDraftStorageKey='testcenter-native-system-check-document-draft';
 type NativeSessionPurpose='monitor'|'participant';
+function interruptedParticipantRun(purpose:NativeSessionPurpose,error:unknown):boolean{
+ // A server rejection, malformed response or a different entry page keeps
+ // the normal sign-in behaviour. Only a run that lost its connection can retry.
+ if(purpose!=='participant'||!/^\/app\/native-test\/[1-9]\d*(?:\/u\/[1-9]\d*|\/status)?\/?$/.test(globalThis.location?.pathname??''))return false;
+ return nativeConnectionUnavailable(error);
+}
 type CredentialRequest={kind:'login';name:string;password?:string}|{kind:'person';code:string;token:string};
 const allows=(access:OriginalAccessSet,purpose:NativeSessionPurpose)=>!!access.token&&!!access.claims&&
  (purpose==='monitor'?!!access.claims.testGroupMonitor?.length:Array.isArray(access.flags));
@@ -26,6 +32,8 @@ export class NativeMonitorSessionService {
  private readonly finishTargets=new Map<string,string[]>();
  private loginController:AbortController|null=null;
  private restoringToken:string|null=null;
+ private interrupted=false;
+ get canRetryParticipantRestore(){return this.interrupted;}
  private accessController=new AbortController();
  private readonly unprotectedPersonOnHttp=signal(false);
  private participantProofScopes:readonly string[]=[];
@@ -57,15 +65,26 @@ export class NativeMonitorSessionService {
  }
  private async restore(token:string,purpose:NativeSessionPurpose){
   const revision=this.revision;this.restoringToken=token;this.restoring.set(true);
-  try{const access=await this.json<OriginalAccessSet>('GET','/session',undefined,token);if(revision===this.revision)this.set(access,purpose);}
+  let received=false;
+  try{
+   const access=await this.json<OriginalAccessSet>('GET','/session',undefined,token);
+   received=true;
+   if(revision===this.revision)this.set(access,purpose);
+  }
   catch(error){
    if(revision!==this.revision)return;
+   if(!received&&interruptedParticipantRun(purpose,error)){
+    // Keep only the existing bookmark. A fresh document must obtain
+    // a successful /session response before it can mount a Test.
+    this.interrupted=true;
+    return;
+   }
    this.clear(token);
    if(error instanceof NativeMonitorHttpError&&(error.status===401||error.status===403)){
     this.restoreRejection=new OriginalStarterSessionRejection(error.response?.errorId??null);
    }
   }
-  finally{if(revision===this.revision){this.restoringToken=null;this.restoring.set(false);}}
+  finally{if(revision===this.revision){if(!this.interrupted)this.restoringToken=null;this.restoring.set(false);}}
  }
  takeRestoreRejection():OriginalStarterSessionRejection|undefined{
   const rejection=this.restoreRejection;
@@ -86,6 +105,7 @@ export class NativeMonitorSessionService {
  }
  private async authenticate(request:CredentialRequest,purpose:NativeSessionPurpose,owner?:AbortSignal):Promise<OriginalAccessSet>{
   owner?.throwIfAborted();
+  if(this.interrupted)this.clear(this.restoringToken);
   if(request.kind==='person'?this.personTransportUnavailable:request.password&&this.passwordTransportUnavailable){
    throw new Error(this.insecureContextMessage);
   }
@@ -187,7 +207,7 @@ export class NativeMonitorSessionService {
   }catch{}
   for(const group of this.finishTargets.keys())if(!access.claims.testGroupMonitor?.some(claim=>claim.id===group))this.rememberFinishTargets(group,[]);
  }
- clear(expectedStoredToken?:string|null){this.restoringToken=null;this.restoreRejection=undefined;this.finishTargets.clear();try{sessionStorage.removeItem(finishKey);sessionStorage.removeItem(systemCheckDraftStorageKey);}catch{}this.loginController?.abort();this.loginController=null;this.renewAccessScope();this.revision++;this.restoring.set(false);this.busy.set(false);this.access.set(null);this.purpose.set('monitor');try{
+ clear(expectedStoredToken?:string|null){this.interrupted=false;this.restoringToken=null;this.restoreRejection=undefined;this.finishTargets.clear();try{sessionStorage.removeItem(finishKey);sessionStorage.removeItem(systemCheckDraftStorageKey);}catch{}this.loginController?.abort();this.loginController=null;this.renewAccessScope();this.revision++;this.restoring.set(false);this.busy.set(false);this.access.set(null);this.purpose.set('monitor');try{
   if(expectedStoredToken===undefined||localStorage.getItem(key)===expectedStoredToken){
    localStorage.removeItem(key);localStorage.removeItem(purposeKey);
   }
@@ -209,26 +229,37 @@ export class NativeMonitorSessionService {
    'application/json',false,undefined,rejected);
  }
  private async readText(method:string,path:string,body:unknown,token:string,rawBody:boolean,signal?:AbortSignal,scope?:AbortSignal,invalidate=true,subscribeToken?:(value:string|null)=>void,accept='application/json',preserveBom=false,deliveryId?:string,snapshotRejected?:(status:401|403,owner:AbortSignal)=>void):Promise<string>{
-  const signals=[AbortSignal.timeout(20000),...(signal?[signal]:[]),...(scope?[scope]:[])];
-  const response=await fetch(path,{method,headers:{Accept:accept,...(this.uiVersion==='19.0'?{}:{'X-Testcenter-Client-Version':'19.2+'}),...(token?{AuthToken:token}:{}),...(body===undefined?{}:{'Content-Type':'application/json'}),...(deliveryId?{'X-Native-Delivery-Id':deliveryId}:{})},...(body===undefined?{}:{body:rawBody?String(body):JSON.stringify(body)}),signal:AbortSignal.any(signals),cache:'no-store',credentials:'omit',redirect:'error'});
-  const status=response.status;
-  if(snapshotRejected&&(status===401||status===403)){
-   void response.body?.cancel().catch(()=>{});
-   signal?.throwIfAborted();
-   scope?.throwIfAborted();
-   if(token&&token===this.access()?.token){
-    // The anonymous view receives only the status, after retiring the old access.
-    this.clear(token);
-    snapshotRejected(status,this.accessSignal);
+  const deadline=AbortSignal.timeout(20000);
+  const requestSignal=AbortSignal.any([deadline,...(signal?[signal]:[]),...(scope?[scope]:[])]);
+  try {
+   const response=await fetch(path,{method,headers:{Accept:accept,...(this.uiVersion==='19.0'?{}:{'X-Testcenter-Client-Version':'19.2+'}),...(token?{AuthToken:token}:{}),...(body===undefined?{}:{'Content-Type':'application/json'}),...(deliveryId?{'X-Native-Delivery-Id':deliveryId}:{})},...(body===undefined?{}:{body:rawBody?String(body):JSON.stringify(body)}),signal:requestSignal,cache:'no-store',credentials:'omit',redirect:'error'});
+   const status=response.status;
+   if(snapshotRejected&&(status===401||status===403)){
+    void response.body?.cancel().catch(()=>{});
+    signal?.throwIfAborted();
+    scope?.throwIfAborted();
+    if(token&&token===this.access()?.token){
+     // The anonymous view receives only the status, after retiring the old access.
+     this.clear(token);
+     snapshotRejected(status,this.accessSignal);
+    }
+    throw new NativeMonitorHttpError(status,'');
    }
-   throw new NativeMonitorHttpError(status,'');
+   // Response.text() removes the Source CSV's UTF-8 BOM. Preserve it when
+   // recreating that file; ordinary JSON/error text keeps its existing decoder.
+   const text=preserveBom?new TextDecoder('utf-8',{ignoreBOM:true}).decode(await response.arrayBuffer()):await response.text();
+   scope?.throwIfAborted();if(!response.ok){
+    if(invalidate&&[401,403].includes(response.status)&&token&&token===this.access()?.token)this.clear(token);
+    throw new NativeMonitorHttpError(response.status,token?text.replaceAll(token,'[redacted]'):text,{url:response.url,statusText:response.statusText,errorId:response.headers.get('error-id'),testMode:response.headers.get('test-mode')});
+   }subscribeToken?.(response.headers.get('SubscribeToken'));return text;
+  }catch(error){
+   // WebKit can reject either fetch or body consumption with AbortError
+   // even when the signal that ended the request records TimeoutError.
+   if(error instanceof DOMException&&error.name==='AbortError'&&deadline.aborted&&requestSignal.reason===deadline.reason){
+    throw deadline.reason;
+   }
+   throw error;
   }
-  // Response.text() removes the Source CSV's UTF-8 BOM. Preserve it when
-  // recreating that file; ordinary JSON/error text keeps its existing decoder.
-  const text=preserveBom?new TextDecoder('utf-8',{ignoreBOM:true}).decode(await response.arrayBuffer()):await response.text();scope?.throwIfAborted();if(!response.ok){
-   if(invalidate&&[401,403].includes(response.status)&&token&&token===this.access()?.token)this.clear(token);
-   throw new NativeMonitorHttpError(response.status,token?text.replaceAll(token,'[redacted]'):text,{url:response.url,statusText:response.statusText,errorId:response.headers.get('error-id'),testMode:response.headers.get('test-mode')});
-  }subscribeToken?.(response.headers.get('SubscribeToken'));return text;
  }
  async json<T>(method:string,path:string,body?:unknown,token=this.access()?.token??''):Promise<T>{return JSON.parse(await this.text(method,path,body,token)) as T;}
 }

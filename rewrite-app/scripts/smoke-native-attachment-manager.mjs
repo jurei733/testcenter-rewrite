@@ -11,6 +11,7 @@ import QRCode from 'qrcode';
 import {bindNativeSmokeServerOwner,stopNativeSmokeServer} from './native-monitor-smoke-io.mjs';
 import {raceWithSmokeDeadline} from './smoke-deadline.mjs';
 import {createSmokeRouteFailureGate} from './smoke-route-failure-gate.mjs';
+import {checkSortedAttachments} from './native-attachment-sort-smoke.mjs';
 import {scopePath,pathFor,listPath,matchRow,seedAttachmentWorkspace,onWire,signInAttachmentActor,storedAttachmentFile} from './native-attachment-smoke-fixture.mjs';
 
 const frontendRoot=resolve(process.env.UI_SMOKE_FRONTEND_ROOT||'.');
@@ -249,6 +250,8 @@ try{
  await page.locator('#attachmentQrImageInput').setInputFiles({name:'blank.png',mimeType:'image/png',buffer:await QRCode.toBuffer('blank',{width:224,color:{dark:'#ffffffff',light:'#ffffffff'}})});
  await page.getByText('No QR code was found in that image.',{exact:true}).waitFor();
  assert.equal(await page.locator('#attachmentCaptureTarget').count(),0);
+ assert.equal(await page.locator('#attachmentCaptureCode').inputValue(),'');
+ assert.equal(await page.locator('#resolveAttachmentCodeButton').isDisabled(),true);
  await page.locator('#attachmentQrImageInput:enabled').setInputFiles({name:'invalid.png',mimeType:'image/png',buffer:Buffer.from('not an image')});
  await page.waitForFunction(()=>{
   const notice=document.querySelector('#attachmentCaptureStatus[role="alert"]');
@@ -258,6 +261,15 @@ try{
  const invert=await QRCode.toBuffer(manager.photo.attachmentId,{width:256,color:{dark:'#ffffffff',light:'#000000ff'}});
  await scan(page,invert,manager.photo.attachmentId);
  mark('unknown-unsupported-and-invalid-qr-recover-with-real-inverted-code');
+
+ const manualCode=page.locator('#attachmentCaptureCode');
+ await page.locator('#attachmentCaptureFileInput:enabled').waitFor();
+ await manualCode.fill(matchRow(await rows(manager),'second-photo').attachmentId);
+ await page.locator('#attachmentCaptureTarget').waitFor({state:'detached'});
+ assert.equal(await page.locator('#attachmentCaptureFileInput,#uploadCapturedAttachmentButton').count(),0);
+ await scan(page,invert,manager.photo.attachmentId);
+ assert.equal(await manualCode.inputValue(),manager.photo.attachmentId);
+ mark('editing-or-failing-to-scan-a-code-retires-previous-target');
 
  await page.locator('#attachmentCaptureFileInput:enabled').setInputFiles({name:fileName,mimeType:'image/png',buffer:originalUnit});
  await page.waitForFunction(()=>document.querySelector('#attachmentCapturePreview')?.naturalWidth===224);
@@ -425,6 +437,11 @@ try{
  assert.deepEqual(await rows(foreign),foreignOriginal);assert.deepEqual(await rows(reader),readOnlyOriginal);
  assert.deepEqual(errors,[]);
  mark('retired-actor-preview-and-mobile-read-only-remain-isolated');
+ page=await browser.newPage({viewport:{width:1450,height:950},locale:'de-DE'});
+ page.setDefaultTimeout(15000);
+ page.on('pageerror',error=>errors.push(String(error)));
+ await checkSortedAttachments(page,{base,seed,native,multipart,rows,signIn,photos:[plainPhoto,foreignPhoto,originalUnit],downloadFile,mark});
+ assert.deepEqual(errors,[]);
  await writeFile(join(artifacts,'results.json'),JSON.stringify({verified:true,markers,ownedPng:{bytes:originalUnit.length,sha256:digest(originalUnit)},
   cameraPng:{bytes:cameraPng.length,sha256:digest(cameraPng),dimensions},retiredWorkers:workers.length,scopedFileDelete:{deletedFileId:uploadedId,retainedFileId:cameraId},
   fullLiveFacingOrOsVisibilityProven:false,fullOriginalParityProven:false},null,2));

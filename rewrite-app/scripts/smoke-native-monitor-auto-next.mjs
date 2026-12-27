@@ -190,7 +190,7 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-monitor-auto-next', s
       if (await autoAll.getAttribute('aria-checked') === 'true' && await autoAll.isEnabled()) await autoAll.click();
       for (const actor of [a, b, decoy]) await block(actor, 2).waitFor();
       for (const actor of selected) {
-        await block(actor, 3).locator('[svgicon=timer_off]').waitFor();
+        await block(actor, 3).locator('mat-icon[data-mat-icon-name=timer_off] svg').waitFor();
         const box = row(actor).getByRole('checkbox');
         if (await box.isChecked()) await box.uncheck();
       }
@@ -229,14 +229,42 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-monitor-auto-next', s
       await block(a, 2).click();
       await block(a, 2).click();
       await jump.getByText('Block 2', {exact: true}).waitFor();
-      const sort = monitor.locator('thead td').first().getByRole('button');
+      const header = monitor.getByRole('columnheader',{name:'Auswahl',exact:true});
+      const all = header.getByRole('checkbox',{name:'Alle Tests markieren',exact:true});
+      const sort = header.getByRole('button',{name:'Nach Auswahl sortieren',exact:true});
+      assert.equal(await monitor.getByRole('columnheader',{name:'Status',exact:true}).getByRole('button',{name:'Status',exact:true}).count(),1);
+      assert.equal(await sort.getByRole('checkbox').count(),0);
+      await all.focus();
+      await monitor.keyboard.press('Tab');
+      assert.ok(await sort.evaluate(button => button === document.activeElement));
+      assert.deepEqual(await sort.evaluate(button => {
+        const {left, right, top, width, height} = button.getBoundingClientRect();
+        return {
+          target: width >= 24 && height >= 24 ? 'ok' : [width, height],
+          opacity: getComputedStyle(button.querySelector('svg')).opacity,
+          hit: [left + 1, (left + right) / 2, right - 1].map(x => {
+            const element = document.elementFromPoint(x, top + height / 2);
+            return button.contains(element) ? 'button' : element?.className;
+          })
+        };
+      }), {target:'ok', opacity:'1', hit:['button','button','button']},
+      'The sort button stays visible on focus and clear of both adjacent controls.');
       const checkOrder = expected => monitor.waitForFunction(expectedIds =>
         JSON.stringify([...document.querySelectorAll('tc-test-session')].map(row => row.getAttribute('data-test-id'))) ===
         JSON.stringify(expectedIds), expected);
       await sort.press('Enter');
+      // The initial name order can already match the first selection sort.
+      // Wait for that sort to render before reading the order or sending Enter again.
+      await header.and(monitor.locator('[aria-sort=ascending]')).waitFor();
       await checkOrder([a.id, b.id, decoy.id]);
+      assert.equal(await header.getAttribute('aria-sort'),'ascending');
+      await checkSelection(cohort);
       await sort.press('Enter');
+      await header.and(monitor.locator('[aria-sort=descending]')).waitFor();
       await checkOrder([decoy.id, a.id, b.id]);
+      assert.equal(await header.getAttribute('aria-sort'),'descending');
+      await checkSelection(cohort);
+      console.log('native_monitor_auto_next=selection-and-keyboard-sorting-are-independent:passed');
 
       const dispatch = async (step, description, click) => {
         const produced = selected.map(actor => monitor.waitForResponse(response => {
@@ -352,6 +380,7 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-monitor-auto-next', s
       Object.assign(report, {passed: true, steps: [middle, timed], sameSpecies: ids(selected.map(actor => actor.id)),
         differentSpecies: decoy.id, foreign: outsider.id, maxMinutes: 3, grantedSeconds: 120, durableGoTo: final.commands});
       console.log('native-monitor-auto-next passed ' + output);
+      console.log('native_monitor_auto_next=accepted-targets-advance-with-a-durable-two-minute-grant:passed');
     } catch (error) {
       Object.assign(report, {stage, error: String(error), url: activePage?.url(), errors});
       if (activePage) await activePage.screenshot({path: join(output, 'failure.png')}).catch(() => {});

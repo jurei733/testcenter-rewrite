@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {monitorVisualRuntimeMaterial} from './native-monitor-visual-runtime.mjs';
 import {narrowLoginPaintRegions,readLoginFooterVersion} from './native-login-footer-paint.mjs';
+import {reopenMeasuredAccount,compareAccountStarters,checkAccountPaint} from './native-account-reference.mjs';
 
 import {createRequire} from 'node:module';
 import {spawn,execFileSync} from 'node:child_process';
@@ -12,7 +13,12 @@ import {resolve,join,extname,relative} from 'node:path';
 import {pathToFileURL} from 'node:url';
 const app=process.cwd(),selfControl=process.argv[2]==='source-self-control',entry=process.env.NATIVE_LOGIN_ENTRY??'monitor';assert.ok(['monitor','participant'].includes(entry));
 assert.ok(process.argv[2]===undefined||selfControl||process.argv[2]==='rewrite','Expected source-self-control or rewrite');
-const loginState=process.env.NATIVE_LOGIN_SCENE??'empty';assert.ok(['empty','name-filled','password','password-filled','password-visible','password-back','password-error','password-rate-limit','password-expired','password-scheduled','password-server-error','account'].includes(loginState));const rejectionStatus=({'password-error':400,'password-rate-limit':429,'password-expired':410,'password-scheduled':401,'password-server-error':500})[loginState];const scene='native-login-'+entry+'-'+loginState;assert.ok(process.argv.length<=3,'Unexpected native login visual arguments');
+const loginState=process.env.NATIVE_LOGIN_SCENE??'empty';assert.ok(['empty','name-filled','password','password-filled','password-visible','password-back','password-error','password-rate-limit','password-expired','password-scheduled','password-server-error','account'].includes(loginState));const rejectionStatus=({'password-error':400,'password-rate-limit':429,'password-expired':410,'password-scheduled':401,'password-server-error':500})[loginState];const scene='native-login-'+entry+'-'+loginState;
+const measureAccount = process.argv[3] === '--compare-starter';
+assert.ok(process.argv.length <= 3 || (process.argv.length === 4 && measureAccount && loginState === 'account'),
+  'Unexpected native login visual arguments');
+if (measureAccount) assert.equal(process.env.FIRST_SLICE_ORIGINAL_UI_VERSION, '19.0',
+  'Pair the pinned account reference with its 19.0 starter');
 assert.ok(process.env.UI_SMOKE_ARTIFACT_DIR&&process.env.ORIGINAL_BROWSER_REFERENCE_ROOT);
 const out=resolve(process.env.UI_SMOKE_ARTIFACT_DIR),root=await realpath(process.env.ORIGINAL_BROWSER_REFERENCE_ROOT);
 assert.ok(relative(app,out).startsWith('..'),'Visual evidence must stay outside the source checkout');
@@ -124,7 +130,10 @@ const settings=(await native('GET',productionApiRoutes.system.getApplicationSett
  if(process.env.GITHUB_ACTIONS==='true'){const bundle=JSON.parse(await readFile(join(process.env.RUNNER_TEMP,'browser-system/manifest.json'),'utf8'));const reference=monitorVisualRuntimeMaterial(bundle);assert.equal(browser.version(),reference.material.browserVersion);await writeFile(join(out,'runtime-reference.json'),JSON.stringify({bundleVersion:bundle.version,bundleContext:bundle.context,oracleContext:reference.context,materialSha256:reference.materialSha256},null,2));}
  const comparisons={};const now=Date.now();
  const narrowLoginLayouts = {};
+ const accountStarters = {};
  for(const [screen,width,height]of [['desktop',1280,720],['mobile',390,844]]){
+  const starters = {};
+  let backdrop;
   const verifyResponsiveLayout = screen === 'mobile' && !selfControl && loginState !== 'account';
   const captures={},animationSpecs={};
   for(const side of ['source','rewrite']){
@@ -142,7 +151,8 @@ const settings=(await native('GET',productionApiRoutes.system.getApplicationSett
      await page.locator('.login-section input[type=password]').fill(password);
      await page.locator('[data-cy=login-user]').click();
     }
-    const account=page.locator('[data-cy=header] button.account-button'),menu=page.getByRole('menu');
+    const account=page.locator('[data-cy=header] button.account-button');
+    const menu=side==='source'||selfControl ? page.getByRole('menu') : page.getByRole('dialog',{name:'Nutzerinformationen',exact:true});
     await account.waitFor();
     await page.getByRole('heading',{name:'Übersicht',exact:true}).waitFor();
     await account.click();await menu.waitFor();
@@ -152,7 +162,17 @@ const settings=(await native('GET',productionApiRoutes.system.getApplicationSett
      ...(entry==='monitor'?['Beobachtung/Prüfung einer Testgruppe']:[]),'Rewrite']);
     await menu.locator('.heading button').click();await menu.waitFor({state:'hidden'});
     await page.waitForFunction(()=>document.activeElement?.matches('[data-cy=header] button.account-button'));
-    await account.click();await menu.waitFor();
+    if (measureAccount) {
+     starters[side] = await reopenMeasuredAccount({page,account,menu,original:side==='source'||selfControl,
+       path:join(out,screen+'-'+side)});
+     if (side === 'rewrite') {
+      const paired = await compareAccountStarters(page, starters);
+      accountStarters[screen] = paired.observation;
+      backdrop = paired.backdrop;
+     }
+    } else {
+     await account.click();await menu.waitFor();
+    }
    }else if(loginState!=='empty'){
     await page.locator('.login-section form input').first().fill(['password-error','password-rate-limit','password-expired','password-scheduled','password-server-error'].includes(loginState)?'owned-error-'+screen+'-'+side:name);
     if(loginState.startsWith('password')){
@@ -186,7 +206,7 @@ const settings=(await native('GET',productionApiRoutes.system.getApplicationSett
     await writeFile(join(out,screen+'-'+side+'-'+phase+'.json'),JSON.stringify({geometry:capture.geometry,diagnostics:(await inspectLayout()).diagnostics,paint:capture.paintDiagnostics,animationSpec,phase},null,2));console.log('captured='+screen+'-'+side+'-'+phase);
     if(side==='rewrite'&&captures.source[phase]) {
      const regions = verifyResponsiveLayout ? narrowLoginPaintRegions(narrowLoginLayouts.source,narrowLoginLayouts.rewrite,width) : undefined;
-     comparisons[screen][phase]=await compareScreenshots(page,captures.source[phase],capture.bytes,regions);
+     comparisons[screen][phase]=await compareScreenshots(page,captures.source[phase],capture.bytes,regions,backdrop);
     }
    }
    if(loginState==='account'){
@@ -225,7 +245,7 @@ const settings=(await native('GET',productionApiRoutes.system.getApplicationSett
  const dirty=execFileSync('git',['-C',app,'status','--porcelain'],{encoding:'utf8'}).trim();
  assert.equal(dirty, '', 'Candidate must remain clean');
  await writeFile(join(out,'login-observations.json'), JSON.stringify({
-   errors, unknown, requests, comparisons, captureFailures, surfaces, sourceHashes, manifest, nativeErrorInput
+   errors, unknown, requests, comparisons, captureFailures, surfaces, sourceHashes, manifest, nativeErrorInput, accountStarters
  },null,2));
  assert.deepEqual(errors, []);
  assert.deepEqual(unknown, []);
@@ -241,10 +261,11 @@ const settings=(await native('GET',productionApiRoutes.system.getApplicationSett
  assert.equal(Object.values(comparisons.mobile).length, 4);
  assert.ok(Object.values(comparisons.desktop).every(value => value.differingPixels === 0),
    'All four desktop viewports must match exactly');
- if (selfControl || loginState === 'account') {
+ if (measureAccount) checkAccountPaint(comparisons, accountStarters, selfControl);
+ if (selfControl || (loginState === 'account' && !measureAccount)) {
    assert.ok(Object.values(comparisons.mobile).every(value => value.differingPixels === 0),
      'Original self-controls and authenticated mobile account viewports must match exactly');
- } else {
+ } else if (loginState !== 'account') {
    await writeFile(join(out, 'narrow-login-layout.json'), JSON.stringify(narrowLoginLayouts, null, 2));
    const {source, rewrite} = narrowLoginLayouts;
    assert.ok(rewrite.stacked && rewrite.formVisible && rewrite.inputVisible && rewrite.formBeforeWelcome,
@@ -261,7 +282,9 @@ const settings=(await native('GET',productionApiRoutes.system.getApplicationSett
  await writeFile(join(out,'result.json'),JSON.stringify({
    success:true,
    exactParity:frames.every(frame=>frame.differingPixels===0),
-   mobileAcceptance:selfControl||loginState==='account'?'exact-viewport':'readable-stacked-login-and-complete-version-with-exact-surrounding-paint',
+   mobileAcceptance:measureAccount&&!selfControl?'measured-starter-and-exact-opaque-account-menu':
+     selfControl||loginState==='account'?'exact-viewport':'readable-stacked-login-and-complete-version-with-exact-surrounding-paint',
+   ...(measureAccount ? {accountStarters} : {}),
    browser:browser.version(), scene, nativeErrorInput, launchArgs:[],
    diagnosticOnly:process.env.GITHUB_ACTIONS!=='true', nativeLinuxMeasurement:process.env.GITHUB_ACTIONS==='true',
    candidate:{head:process.env.GITHUB_SHA,sourceHashes,dirty,

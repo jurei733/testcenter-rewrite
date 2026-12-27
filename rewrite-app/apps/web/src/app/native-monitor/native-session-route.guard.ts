@@ -2,14 +2,17 @@ import {inject} from '@angular/core';
 import {toObservable} from '@angular/core/rxjs-interop';
 import {Router,type CanActivateFn} from '@angular/router';
 import type {OriginalAccessSet} from '@testcenter-rewrite-app/contracts/original-session';
-import {filter,firstValueFrom,isObservable,map,take,timeout,type Observable} from 'rxjs';
+import {filter,firstValueFrom,isObservable,map,take,type Observable} from 'rxjs';
 import {legacyBookmarkQueryKey} from '../native-participant/original-participant-bookmark';
 import {HeaderService} from './shared/services/header.service';
 import {NativeMonitorSessionService} from './native-session.service';
 
 export function afterNativeSessionRestore<T>(session:NativeMonitorSessionService,decide:()=>T):T|Observable<T>{
+ // The session request owns its 20 s deadline and always ends restoration.
+ // A second timer here can cancel navigation just before the failure reaches
+ // the signal, leaving an empty document instead of the retry or login view.
  return session.restoring()
-  ?toObservable(session.restoring).pipe(filter(value=>!value),take(1),timeout(20000),map(decide))
+  ?toObservable(session.restoring).pipe(filter(value=>!value),take(1),map(decide))
   :decide();
 }
 

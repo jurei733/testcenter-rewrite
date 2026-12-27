@@ -101,3 +101,11 @@ export const originalRouteList: readonly OriginalRoute[] = Object.freeze([
   "[POST] /asset-assignments",
   "[GET] /asset-assignments"
 ] as const);
+
+// 19.0 serves uploaded images as static files. Its API does not advertise
+// the explicit public image endpoint introduced in 19.2.
+const routes190 = Object.freeze(originalRouteList.filter(route => route !== "[GET] /public/uploaded_assets/{name}"));
+
+export function originalRoutesForRelease(version?: string): readonly OriginalRoute[] {
+  return version === "19.0" ? routes190 : originalRouteList;
+}

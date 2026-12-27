@@ -9,8 +9,11 @@ import {
 } from 'rxjs';
 import { Injectable, inject } from '@angular/core';
 import {NativeHttpClient} from '../../native-http-client';
+import { VeronaAPIService } from './verona-api.service';
 import {originalUiVersion} from '../../original-participant-bookmark';
+import {nativeRunErrorHelp} from '../../native-run-error-help';
 import {NATIVE_RUN_TEST_ID} from '../../native-tokens';
+import {rememberStarterNotice} from '../../native-starter-notices';
 import { PRIMARY_OUTLET, Router } from '@angular/router';
 import { NativeOwnedDialog as MatDialog } from '../../native-owned-overlays';
 import { CodingSchemeFactory } from '@iqb/responses';
@@ -86,6 +89,8 @@ interface PausedTimerDisplay {
 })
 export class TestControllerService {
   readonly simplePlayerPages = new WeakMap<Unit, string>();
+  private readonly nativePlayer = inject(VeronaAPIService);
+  private pendingUnitMove?: symbol;
   private readonly nativeHttp=inject(NativeHttpClient);
   private readonly nativeTestId=inject(NATIVE_RUN_TEST_ID);
   private readonly pausedTimerKey=`testcenter:native-paused-timer:${this.nativeTestId}`;
@@ -128,6 +133,8 @@ export class TestControllerService {
 
   testId = '';
   readonly state$ = new BehaviorSubject<TestControllerState>('INIT');
+  private terminalSave?: Subject<void>;
+  get terminalSave$() { return this.terminalSave?.asObservable(); }
   workspaceId = '';
   totalLoadingProgress = 0;
   readonly unitContentReady$ = new BehaviorSubject<boolean>(false);
@@ -162,6 +169,7 @@ export class TestControllerService {
   timers$ = new Subject<TimerData>();
   timers: KeyValuePairNumber = {}; // TODO remove the redundancy with timers$
   currentTimerId = '';
+  private pendingTimerEntry?: { unit: Unit; ready: Promise<boolean>; ownsEntry: () => boolean };
   private timerUnitAlias?: string;
   private visibleTimer?: { startedAt: string; expiresAt: string | null; exitPhase?: string; data: TimerData };
   private timerRefreshId = 0;
@@ -222,13 +230,20 @@ export class TestControllerService {
       const toast=this.messageService.openSnackbar(text,'Erneut speichern',0);this.recoveryToast=toast;
       this.nativeSubscriptions.add(toast.afterDismissed$.subscribe(()=>{
         if(this.recoveryToast===toast)this.recoveryToast=undefined;if(!this.nativeCurrent)return;
-        if(this.nativeHttp.hasUnsecuredUnitWrites)void this.closeAllBuffers('retry unsecured native response').then(()=>this.nativeHttp.retryPendingUnits());
-        else void this.nativeHttp.retryPendingUnits();
+        void this.retryPendingAnswers();
       }));
     }));
     this.setupUnitDataPartsBuffer();
     this.setupUnitStateBuffer();
     this.setupTestStateBuffer();
+  }
+
+  async retryPendingAnswers(): Promise<void> {
+    if (!this.nativeCurrent) return;
+    if (this.nativeHttp.hasUnsecuredUnitWrites || this.nativeHttp.hasPendingTabTestWrites) {
+      await this.closeAllBuffers('retry unsecured native response');
+    }
+    if (this.nativeCurrent) await this.nativeHttp.retryPendingUnits();
   }
 
   setupUnitDataPartsBuffer(): void {
@@ -246,36 +261,38 @@ export class TestControllerService {
         let trackedVariablesChanged = false;
         buffer
           .forEach(changedDataPartsPerUnit => {
-            trackedVariablesChanged = this.updateVariables(
+            const changed = this.updateVariables(
               this.unitAliasMap[changedDataPartsPerUnit.unitAlias],
               changedDataPartsPerUnit.unitStateDataType,
               changedDataPartsPerUnit.dataParts
             );
+            if (changed) trackedVariablesChanged = true;
           });
 
-        if (trackedVariablesChanged) {
-          this.evaluateConditions();
-        }
-
-        this.reportBufferEvent({ type: 'unitData', event: 'closed', id: closingId });
-
-        if (this.testMode.saveResponses) {
-          this.owned(() => forkJoin(
-            buffer.map(changedDataPartsPerUnit => this.bs.updateDataParts(
-              this.testId,
-              changedDataPartsPerUnit.unitAlias,
-              this.units[this.unitAliasMap[changedDataPartsPerUnit.unitAlias]].id,
-              changedDataPartsPerUnit.dataParts,
-              changedDataPartsPerUnit.unitStateDataType
-            ))
-          )
-            .subscribe({
-              complete: () => this.reportBufferEvent({ type: 'unitData', event: 'saved', id: closingId })
-            }));
-        } else {
-          this.reportBufferEvent({ type: 'unitData', event: 'saved', id: closingId });
+        try {
+          if (trackedVariablesChanged) this.evaluateConditions();
+        } finally {
+          // A full Test-state journal can reject the derived BOOKLET_STATES.
+          // Keep the error visible but still dispatch the captured Unit answer.
+          this.dispatchUnitAnswers(buffer, closingId);
         }
       }));
+  }
+
+  private dispatchUnitAnswers(buffer: UnitDataParts[], closingId: string): void {
+    this.reportBufferEvent({ type: 'unitData', event: 'closed', id: closingId });
+    const saved = () => this.reportBufferEvent({ type: 'unitData', event: 'saved', id: closingId });
+    if (!this.testMode.saveResponses) {
+      saved();
+      return;
+    }
+    this.owned(() => forkJoin(buffer.map(entry => this.bs.updateDataParts(
+      this.testId,
+      entry.unitAlias,
+      this.units[this.unitAliasMap[entry.unitAlias]].id,
+      entry.dataParts,
+      entry.unitStateDataType
+    ))).subscribe({ complete: saved }));
   }
 
   private createClosingSignal(
@@ -456,8 +473,10 @@ export class TestControllerService {
         unit.state.PRESENTATION_PROGRESS = value;
       }
 
-      if (stateKey === 'CURRENT_PAGE_ID') {
-        unit.state.CURRENT_PAGE_ID = value;
+      // Compare subsequent reports with the last captured page, not the
+      // snapshot loaded from the server at the beginning of this session.
+      if (stateKey === 'CURRENT_PAGE_ID' || stateKey === 'CURRENT_PAGE_NR' || stateKey === 'PAGE_COUNT') {
+        unit.state[stateKey] = value;
       }
     };
 
@@ -580,7 +599,16 @@ export class TestControllerService {
     this.updateSingleLock(testlet, 'time', false);
   }
 
-  async startTimer(testlet: Testlet, unit: Unit, changedUnit: boolean, ownsEntry: () => boolean, gotoCommandId?: string): Promise<boolean> {
+  startTimer(testlet: Testlet, unit: Unit, changedUnit: boolean, ownsEntry: () => boolean, gotoCommandId?: string): Promise<boolean> {
+    const ready = this.enterTimer(testlet, unit, changedUnit, ownsEntry, gotoCommandId);
+    const entry = { unit, ready, ownsEntry };
+    this.pendingTimerEntry = entry;
+    return ready.finally(() => {
+      if (this.pendingTimerEntry === entry) this.pendingTimerEntry = undefined;
+    });
+  }
+
+  private async enterTimer(testlet: Testlet, unit: Unit, changedUnit: boolean, ownsEntry: () => boolean, gotoCommandId?: string): Promise<boolean> {
     const current=()=>this.nativeCurrent&&this.currentUnit===unit&&ownsEntry();
     const active = this.visibleTimer;
     const saved = active?.data.id === testlet.id
@@ -624,7 +652,7 @@ export class TestControllerService {
     const publishTimer=(type:MaxTimerEvent,elapsedTicks=0)=>{
       const remaining=Math.max(0,Math.ceil((deadline-performance.now())/1000));
       const displayBalance=resumedDisplayBudget===undefined?undefined:Math.min(remaining,resumedDisplayBudget-elapsedTicks);
-      const data=new TimerData(remaining/60,testlet.id,type,displayBalance);
+      const data=new TimerData(remaining,testlet.id,type,displayBalance);
       this.visibleTimer={startedAt:clock.startedAt,expiresAt:clock.expiresAt,exitPhase:clock.exitPhase,data};
       this.timers$.next(data);
     };
@@ -786,9 +814,17 @@ export class TestControllerService {
     const navigationSuccessful = await lastValueFrom(this.canDeactivateUnit('/r/starter', force));
     if (!(navigationSuccessful || force)) return true;
 
-    this.state$.next((this.state$.getValue() === 'PAUSED') ? 'TERMINATED_PAUSED' : 'TERMINATED');
-    // todo race condition: between state$.next() and the subsequent closingBufferListener, the automatic test_state_buffer_time could already flush the testState. This is handled by complete() instead of next() but could be improved overall.
-    await this.closeAllBuffers(`terminateTest:${logEntryKey}`, 'saved');
+    // IQB 19.2 records LOST on the server when the socket closes. Let the
+    // last in-flight CONNECTION write finish before that newer event.
+    const saving = originalUiVersion() === '19.2' && this.testMode.saveResponses ? new Subject<void>() : undefined;
+    this.terminalSave = saving;
+    try {
+      this.state$.next((this.state$.getValue() === 'PAUSED') ? 'TERMINATED_PAUSED' : 'TERMINATED');
+      await this.closeAllBuffers(`terminateTest:${logEntryKey}`, 'saved');
+    } finally {
+      if (this.terminalSave === saving) this.terminalSave = undefined;
+      saving?.complete();
+    }
 
     if (lockTest) {
       await lastValueFrom(this.bs.lockTest(this.testId, Date.now(), logEntryKey));
@@ -867,11 +903,22 @@ export class TestControllerService {
         description: ''
       });
     }
+    this.pendingUnitMove = undefined;
+    const pendingPlayer = !force && navString !== UnitNavigationTarget.ERROR && navString !== UnitNavigationTarget.PAUSE
+      ? this.nativePlayer.channel.prepareUnitMove() : undefined;
+    if (pendingPlayer) {
+      const move = Symbol();
+      this.pendingUnitMove = move;
+      const stillOwned = await pendingPlayer;
+      if (this.pendingUnitMove !== move) return false;
+      this.pendingUnitMove = undefined;
+      if (!stillOwned || !this.nativeCurrent) return false;
+    }
     let navigation: NavigationState;
     switch (navString) {
     case UnitNavigationTarget.ERROR:
       navigation = await this.closeAllBuffers(`setUnitNavigationRequest(${navString} NEXT`);
-      this.messageService.showErrorDialog(this.cts.getCustomText('booklet_errormessage'));
+      this.showRunError();
       return false;
     case UnitNavigationTarget.PAUSE:
       navigation = await this.closeAllBuffers(`setUnitNavigationRequest(${navString} NEXT`);
@@ -924,13 +971,21 @@ export class TestControllerService {
     }
   }
 
+  private showRunError(): void {
+    const message = originalUiVersion() === '19.2'
+      ? nativeRunErrorHelp(this.mds.getAuthData()?.claims, this.mds.appError?.type === 'session',
+        key => this.cts.getCustomText(key))
+      : this.cts.getCustomText('booklet_errormessage');
+    this.messageService.showErrorDialog(message);
+  }
+
   errorOut(): void {
     if(!this.nativeCurrent||this.state$.getValue()==='ERROR')return;
     this.totalLoadingProgress = 0;
     this.state$.next('ERROR');
     if(this.booklet)void this.setUnitNavigationRequest(UnitNavigationTarget.ERROR);
-    // A locked Test read fails before the Original can open the Booklet error dialog.
-    else if(this.mds.appError?.code!==423)this.messageService.showErrorDialog(this.cts.getCustomText('booklet_errormessage'));
+    // IQB 19.2 also explains a lock encountered before the Booklet loads.
+    else if (originalUiVersion() === '19.2' || this.mds.appError?.code !== 423) this.showRunError();
   }
 
   pause(): Promise<boolean> {
@@ -1106,30 +1161,27 @@ export class TestControllerService {
       return false;
     }
 
-    const filterRegex = new RegExp(
-      trackedVariables
-        .map(varn => `"id":\\s*"${varn.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"`)
-        .join('|')
-    );
-
     let somethingChanged = false;
     Object.values(dataParts)
       .forEach(dataPart => {
-        if (!dataPart.match(filterRegex)) {
-          // for the sake of performance we check the appearance of the tracked variable in the chunk before JSON.parse
-          // see commit message for details
+        // Only response arrays contribute to the branch. Keep the original
+        // text for storage, including other Player data in the same report.
+        if (!/^\s*\[/.test(dataPart)) return;
+        let data: unknown;
+        try {
+          data = JSON.parse(dataPart);
+        } catch {
           return;
         }
-        const data = JSON.parse(dataPart);
         if (!Array.isArray(data)) {
           return;
         }
         data
           .forEach(variable => {
-            if (!isIQBVariable(variable)) {
+            if (variable === null || !isIQBVariable(variable)) {
               return;
             }
-            if (typeof this.units[sequenceId].variables[variable.id] === 'undefined') {
+            if (!Object.hasOwn(this.units[sequenceId].variables, variable.id)) {
               // variable is not tracked
               return;
             }
@@ -1344,12 +1396,13 @@ export class TestControllerService {
         return result.infoDialog ?
           this.messageService.showInfoDialog(result.infoDialog).pipe(map(() => false)) :
           of(false);
-      case 'confirm':
+      case 'confirm': {
+        const authored = originalUiVersion() === '19.2';
         return this.messageService.showConfirmDialog({
-          title: alsoEndsTest ? 'Sicher, dass du den Test beenden möchtest?' : result.title,
+          title: alsoEndsTest ? this.endTestTitle() : result.title,
           content: result.content,
-          confirmText: 'Hier bleiben',
-          cancelText: 'Trotzdem weiter'
+          confirmText: authored ? this.cts.getCustomText('booklet_stayButtonLabel') : 'Hier bleiben',
+          cancelText: authored ? this.cts.getCustomText('booklet_warningLeaveCancelButtonLabel') : 'Trotzdem weiter'
         }).pipe(
           concatMap(async cdresult => {
             if (cdresult !== false) {
@@ -1372,9 +1425,15 @@ export class TestControllerService {
             return true;
           })
         );
+      }
       default:
         return of(true);
     }
+  }
+
+  private endTestTitle(): string {
+    return originalUiVersion() === '19.2' ? this.cts.getCustomText('booklet_warningEndTestTitle') :
+      'Sicher, dass du den Test beenden möchtest?';
   }
 
   canDeactivateUnit(nextStateUrl: string, ignoreRouterState?: boolean): Observable<boolean> {
@@ -1408,7 +1467,21 @@ export class TestControllerService {
       return of(true);
     }
 
+    // The title and logo can already be visible while the server is starting
+    // the timer. A missing currentTimerId during that request is not permission
+    // to skip the block's exit rules. Forced operator actions stay immediate.
+    const pending = this.pendingTimerEntry;
+    if (pending?.unit === currentUnit) {
+      return from(pending.ready.catch(() => false)).pipe(
+        concatMap(entered => entered && this.nativeCurrent && this.currentUnit === currentUnit && pending.ownsEntry()
+          ? this.canDeactivateUnit(nextStateUrl, false)
+          : of(false))
+      );
+    }
+
     const alsoEndsTest = this.willAlsoEndTest(nextStateUrl);
+    const starterNavigation = !this.testMode.saveResponses && segments?.[0]?.path === 'native-start'
+      ? this.router.getCurrentNavigation?.()?.id : undefined;
 
     return from([
       this.checkAndSolveCompleteness.bind(this),
@@ -1420,7 +1493,13 @@ export class TestControllerService {
         // show each check's own FYI toast (`result.notify`) as it flows through, in order - not
         // just the last one's, since an earlier check's "allow" can carry a notice even when a
         // later check goes on to decide the final outcome
-        tap(result => { if (result.kind !== 'confirm' && result.notify) this.ms.showSnackbar(result.notify); }),
+        tap(result => {
+          if (result.kind === 'confirm' || !result.notify) return;
+          this.ms.showSnackbar(result.notify);
+          if (result.kind === 'allow' && starterNavigation !== undefined && this.nativeCurrent) {
+            rememberStarterNotice(this.nativeHttp.ownerScope, starterNavigation, result.notify);
+          }
+        }),
         takeWhile(result => result.kind === 'allow', true),
         last(),
         concatMap(result => this.resolveLeaveCheckResult(result, alsoEndsTest))
@@ -1437,9 +1516,15 @@ export class TestControllerService {
     if (segments?.[0]?.path === 'native-test' && segments[1]?.path === this.nativeTestId) {
       return false; // still inside the running test, not actually exiting it
     }
-    const testStatus = this.state$.getValue();
-    const ignorePause = this.shouldShowConfirmationUI();
-    return (testStatus === 'RUNNING') || (testStatus === 'PAUSED' && !ignorePause);
+    return this.isOngoingForExit();
+  }
+
+  private isOngoingForExit(): boolean {
+    const status = this.state$.getValue();
+    // IQB 19.2 applies the same end-of-test decision to active and paused
+    // sessions. Both guards must agree, including for a combined dialog.
+    return status === 'RUNNING' || (status === 'PAUSED' &&
+      (originalUiVersion() === '19.2' || !this.shouldShowConfirmationUI()));
   }
 
   // Both UnitDeactivateGuard and TestControllerDeactivateGuard call this - instead of
@@ -1453,8 +1538,15 @@ export class TestControllerService {
   private pendingUnitDeactivationCheck: { navigationId: number; result$: Observable<boolean> } | null = null;
 
   getUnitDeactivationCheck(nextStateUrl: string): Observable<boolean> {
-    if(this.nativeHttp.hasUnsecuredUnitWrites)return of(false);
     const navigationId = this.router.getCurrentNavigation()?.id ?? -1;
+    if (this.nativeHttp.hasUnsecuredUnitWrites) {
+      const current = this.currentUnit;
+      return this.nativeHttp.waitForActiveUnitWrites().pipe(concatMap(saved =>
+        saved && this.nativeCurrent && this.currentUnit === current &&
+        (this.router.getCurrentNavigation()?.id ?? -1) === navigationId
+          ? this.getUnitDeactivationCheck(nextStateUrl) : of(false)
+      ));
+    }
     if (!this.pendingUnitDeactivationCheck || this.pendingUnitDeactivationCheck.navigationId !== navigationId) {
       this.pendingUnitDeactivationCheck = {
         navigationId,
@@ -1479,9 +1571,8 @@ export class TestControllerService {
 
   async confirmEndTestIfNeeded(): Promise<boolean> {
     if (this.testMode.saveResponses) {
-      const testStatus: TestControllerState = this.state$.getValue();
-      const showConfirmationUI = this.shouldShowConfirmationUI();
-      if ((testStatus === 'RUNNING') || (testStatus === 'PAUSED' && !showConfirmationUI)) {
+      if (this.isOngoingForExit()) {
+        const showConfirmationUI = this.shouldShowConfirmationUI();
         // this whole inner block mimics setUnitNavigationRequest(PAUSE), without manually triggering router.navigate()
         // in order to correctly return a redirect, instead of hacking (router.navigate + return false)
         if (!this.booklet) {
@@ -1495,7 +1586,7 @@ export class TestControllerService {
           this.booklet.config.lock_test_on_termination === 'OFF';
         const isLeaveConfirmed = silentExit || await firstValueFrom(
           this.messageService.showConfirmDialog({
-            title: 'Sicher, dass du den Test beenden möchtest?',
+            title: this.endTestTitle(),
             content: ''
           })
         );
@@ -1518,7 +1609,8 @@ export class TestControllerService {
     let hasChanged = false;
 
     parameters.forEach(param => {
-      if (param.key && param.value) {
+      if (typeof param?.key === 'string' && param.key && typeof param.value === 'string' &&
+        (param.value !== '' || originalUiVersion() !== '19.0')) {
         hasChanged = this.addSharedParameter(param.key, param.value) || hasChanged;
       }
     });

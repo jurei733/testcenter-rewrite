@@ -23,6 +23,7 @@ import { FabFormComponent } from './fab-form/fab-form.component';
 export class CodeInputComponent implements OnChanges {
   @Input() problemText = '';
   @Input() inputType: CodeInputType = 'text-field';
+  @Input() minimumLength = 2;
   @Input() length: number | undefined; // only used for keypad input
   @Input() disabled: boolean = false;
   @Input() buttonLabel: string = 'Anmelden';

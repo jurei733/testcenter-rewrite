@@ -1,15 +1,13 @@
 import {readExpectedSchemaVersion} from './smoke-schema-version.mjs';
-import { createServer } from "node:net";
+import { readImageBuild, verifyMigrations } from "./docker-runtime-observation.mjs";
+import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 
 const imageTag = process.env.DOCKER_IMAGE_TAG ?? "testcenter-rewrite-app:smoke";
 const containerName =
   process.env.DOCKER_SMOKE_CONTAINER_NAME ??
-  `rewrite-app-docker-smoke-${process.pid}`;
-const buildSha = process.env.APP_BUILD_SHA ?? "local-docker";
-const buildTimestamp = process.env.APP_BUILD_TIMESTAMP ?? "unknown";
-
+  `rewrite-app-docker-smoke-${randomUUID()}`;
 const run = (command, args, options = {}) =>
   new Promise((resolvePromise, reject) => {
     const child = spawn(command, args, {
@@ -29,7 +27,7 @@ const run = (command, args, options = {}) =>
       });
     }
     child.once("error", reject);
-    child.once("exit", code => {
+    child.once("close", code => {
       if (code === 0) {
         resolvePromise(options.capture ? stdout.trim() : undefined);
         return;
@@ -44,35 +42,11 @@ const run = (command, args, options = {}) =>
     });
   });
 
-const findOpenPort = () =>
-  new Promise((resolvePromise, reject) => {
-    const server = createServer();
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => {
-      const address = server.address();
-      server.close(() => {
-        if (!address || typeof address === "string") {
-          reject(new Error("Could not resolve an open TCP port."));
-          return;
-        }
-        resolvePromise(address.port);
-      });
-    });
-  });
-
 const readExpectedSqliteSchemaVersion = () => readExpectedSchemaVersion(
   new URL("../packages/sqlite-store/src/index.ts", import.meta.url)
 );
 
-const fetchWithTimeout = async (url, timeoutMs = 5_000) => {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    return await fetch(url, { signal: controller.signal });
-  } finally {
-    clearTimeout(timeout);
-  }
-};
+const fetchWithTimeout = url => fetch(url, { signal: AbortSignal.timeout(5_000) });
 
 const pollJson = async url => {
   const deadline = Date.now() + 45_000;
@@ -95,7 +69,7 @@ const pollJson = async url => {
 };
 
 const fetchText = async url => {
-  const response = await fetch(url);
+  const response = await fetchWithTimeout(url);
   const body = await response.text();
   if (!response.ok) {
     throw new Error(`Unexpected status ${response.status} for ${url}: ${body}`);
@@ -120,52 +94,15 @@ const expectHeader = (response, headerName, expectedValue) => {
   }
 };
 
-const dumpContainerLogs = async () => {
-  await run("docker", ["logs", containerName]).catch(() => undefined);
-};
-
-const removeContainer = async () => {
-  await run("docker", ["rm", "-f", containerName], { capture: true }).catch(
-    () => undefined
-  );
-};
-
+const docker = (...args) => run("docker", args, { capture: true });
 const expectedSchemaVersion = await readExpectedSqliteSchemaVersion();
-const hostPort = await findOpenPort();
-const baseUrl = `http://127.0.0.1:${hostPort}`;
+const inspection = await docker("image", "inspect", "--format", "{{json .}}", imageTag);
+const image = readImageBuild(JSON.parse(inspection), process.env);
 
-try {
-  await removeContainer();
-  process.stdout.write(
-    `Starting Docker runtime smoke image=${imageTag} port=${hostPort} container=${containerName}\n`
-  );
-  await run("docker", [
-    "run",
-    "-d",
-    "--name",
-    containerName,
-    "-p",
-    `127.0.0.1:${hostPort}:4310`,
-    "-e",
-    "PORT=4310",
-    "-e",
-    "FIRST_SLICE_STORE=sqlite",
-    "-e",
-    "FIRST_SLICE_SQLITE_FILE=/tmp/rewrite-app-smoke.sqlite",
-    "-e",
-    "FIRST_SLICE_OPERATOR_AUTH_REQUIRED=true",
-    "-e",
-    "FIRST_SLICE_BOOTSTRAP_DEMO=true",
-    "-e",
-    `APP_BUILD_SHA=${buildSha}`,
-    "-e",
-    `APP_BUILD_TIMESTAMP=${buildTimestamp}`,
-    imageTag,
-    "sh",
-    "-c",
-    "npm run db:migrate:sqlite:built && node apps/api/dist/apps/api/src/index.js"
-  ], { capture: true });
-
+const checkRuntime = async id => {
+  const address = await docker("port", id, "4310/tcp");
+  if (!/^127\.0\.0\.1:\d+$/.test(address)) throw new Error("Missing local Docker port.");
+  const baseUrl = "http://" + address;
   const readiness = await pollJson(`${baseUrl}/readyz`);
   const manifest = await pollJson(`${baseUrl}/manifest`);
   const { response: appResponse, body: appHtml } = await fetchText(
@@ -173,7 +110,7 @@ try {
   );
   const apiContainerUser = await run(
     "docker",
-    ["inspect", containerName, "--format", "{{.Config.User}}"],
+    ["inspect", id, "--format", "{{.Config.User}}"],
     { capture: true }
   );
 
@@ -191,8 +128,8 @@ try {
     manifest.storage?.schemaVersion,
     expectedSchemaVersion
   );
-  expectEqual("manifest.build.commitSha", manifest.build?.commitSha, buildSha);
-  expectEqual("manifest.build.builtAt", manifest.build?.builtAt, buildTimestamp);
+  expectEqual("manifest.build.commitSha", manifest.build?.commitSha, image.commit);
+  expectEqual("manifest.build.builtAt", manifest.build?.builtAt, image.timestamp);
   expectEqual("apiContainer.user", apiContainerUser, "node");
 
   const contentType = appResponse.headers.get("content-type") ?? "";
@@ -211,12 +148,48 @@ try {
     throw new Error("Expected /app HTML to contain the Angular root marker.");
   }
 
-  process.stdout.write(
-    `Docker runtime smoke passed for build ${buildSha} schema=${expectedSchemaVersion}\n`
-  );
+  const health = await pollJson(`${baseUrl}/healthz`);
+  expectEqual("health.status", health.status, "ok");
+  const release = await pollJson(`${baseUrl}/version`);
+  const revision = /^[0-9a-f]{7,40}$/i.test(image.commit) ? " " + image.commit.slice(0, 12) : "";
+  expectEqual("version", release.version, "Rewrite" + revision);
+
+  // Compare the actual migration receipts, including their application times.
+  // Empty storage initialized on every start could still report the same version.
+  const history = await docker("exec", id, "node", "-e", `
+    const { DatabaseSync } = require("node:sqlite");
+    const db = new DatabaseSync(process.env.FIRST_SLICE_SQLITE_FILE, { readOnly: true });
+    const rows = db.prepare("SELECT version, name, applied_at FROM schema_migrations ORDER BY version").all();
+    db.close();
+    process.stdout.write(JSON.stringify(rows));
+  `);
+  verifyMigrations(JSON.parse(history), expectedSchemaVersion);
+  return history;
+};
+
+// Pin the exact inspected image. Never delete a container found by name.
+const id = await docker(
+  "create", "--name", containerName, "-p", "127.0.0.1::4310",
+  "-e", "PORT=4310", "-e", "FIRST_SLICE_STORE=sqlite",
+  "-e", "FIRST_SLICE_SQLITE_FILE=/tmp/rewrite-app-smoke.sqlite",
+  "-e", "FIRST_SLICE_OPERATOR_AUTH_REQUIRED=true", "-e", "FIRST_SLICE_BOOTSTRAP_DEMO=true",
+  image.id, "sh", "-c",
+  "npm run db:migrate:sqlite:built && exec node apps/api/dist/apps/api/src/index.js"
+);
+if (!/^[0-9a-f]{64}$/.test(id)) throw new Error("Could not resolve the Docker smoke container ID.");
+try {
+  console.log(`Starting Docker runtime smoke image=${imageTag} id=${image.id} container=${containerName}`);
+  await docker("start", id);
+  const history = await checkRuntime(id);
+  console.log(`Docker image and manifest agree on build ${image.commit}`);
+  await docker("restart", id);
+  const restarted = await checkRuntime(id);
+  if (restarted !== history) throw new Error("Docker restart changed the SQLite migration history.");
+  console.log(`Docker restart retained schema=${expectedSchemaVersion} and its migration history`);
+  console.log(`Docker runtime smoke passed for build ${image.commit} schema=${expectedSchemaVersion}`);
 } catch (error) {
-  await dumpContainerLogs();
+  await run("docker", ["logs", id]).catch(() => undefined);
   throw error;
 } finally {
-  await removeContainer();
+  await docker("rm", "-f", id);
 }

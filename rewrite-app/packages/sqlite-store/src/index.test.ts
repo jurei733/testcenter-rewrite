@@ -87,6 +87,120 @@ for (const lock of ["reader", "writer"] as const) {
   });
 }
 
+test("SQLite reads live Testtakers bytes and lineage without unrelated or retired file contents", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "sqlite-roster-"));
+  const scope = { tenantId: "tenant", workspaceId: "workspace" };
+  const now = "2026-09-07T00:00:00.000Z";
+  const source = (id: string, fileName: string, text: string): SourcePackage => ({
+    ...scope, sourcePackageId: id, fileName, sourceDocument: text, status: "accepted",
+    uploadedAt: now, mediaType: "application/xml", contentStructure: null
+  });
+  const event = (id: string, sourceId: string, eventType: WorkspaceActivityEvent["eventType"],
+    details: WorkspaceActivityEvent["details"]): WorkspaceActivityEvent => ({
+    ...scope, activityEventId: id, eventType, actorId: null, subjectType: "source_package",
+    subjectId: sourceId, summary: id, occurredAt: now, details
+  });
+  try {
+    const repository = createSqliteFirstSliceRepository(join(directory, "roster.sqlite"));
+    const name = "Testtakers/roster.xml";
+    const created = (id: string, fileName: string) => repository.saveWorkspaceActivityEvent(
+      event("create-" + id, id, "source_package_created", {fileName, intakeMode: "workspace_file"}));
+    const read = () => repository.readWorkspaceFileSnapshot!(scope.tenantId, scope.workspaceId, "testtakers");
+    const contents = async () => Object.fromEntries((await read()).sourcePackages
+      .map(row => [row.sourcePackageId, row.sourceDocument]));
+    await repository.saveSourcePackage(source("asset", "Resource/player.html", "large-player".repeat(8192)));
+    await created("asset", "Resource/player.html");
+    await repository.saveSourcePackage(source("roster", name, "original"));
+    await created("roster", name);
+    await repository.saveSourcePackage({...source("elsewhere", name, "private"), workspaceId: "other"});
+    assert.deepEqual(await contents(), {asset: null, roster: "original"});
+    await repository.saveSourcePackage(source("roster", name, "edited"));
+    assert.deepEqual(await contents(), {asset: null, roster: "edited"});
+    await repository.saveSourcePackage(source("successor", name, "replacement"));
+    await repository.saveWorkspaceActivityEvent(event("replace", "roster", "source_package_replaced",
+      {replacementMode: "workspace_file", replacementSourcePackageId: "successor"}));
+    assert.deepEqual(await contents(), {asset: null, roster: null, successor: "replacement"});
+    await repository.saveWorkspaceActivityEvent(event("remove", "successor", "workspace_file_removed", {}));
+    assert.deepEqual(await contents(), {asset: null, roster: null, successor: null});
+    assert.equal((await read()).activityEvents.length, 4);
+    assert.equal((await repository.getSourcePackageById("asset"))?.sourceDocument?.length, 12 * 8192);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("SQLite booklet labels follow mixed-case XML replacements without retaining historical bytes", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "sqlite-booklet-labels-"));
+  const scope = { tenantId: "tenant", workspaceId: "workspace" };
+  const now = "2026-09-07T00:00:00.000Z";
+  try {
+    const repository = createSqliteFirstSliceRepository(join(directory, "labels.sqlite"));
+    const put = (id: string, text: string, status: SourcePackage["status"] = "accepted") =>
+      repository.saveSourcePackage({...scope, sourcePackageId:id, uploadedAt:now, status,
+        fileName:"standalone.XmL", mediaType:"application/xml", contentStructure:null, sourceDocument:text});
+    const event = (id: string, subjectId: string, eventType: WorkspaceActivityEvent["eventType"],
+      details: WorkspaceActivityEvent["details"] = {}) => repository.saveWorkspaceActivityEvent({
+      ...scope, activityEventId:id, eventType, actorId:null, subjectType:"source_package",
+      subjectId, summary:id, occurredAt:now, details
+    });
+    const read = async () => {
+      const { sourcePackages } = await repository.readWorkspaceFileSnapshot!(scope.tenantId, scope.workspaceId, "booklet-labels");
+      return Object.fromEntries(sourcePackages.map(s => [s.sourcePackageId, s.sourceDocument]));
+    };
+    await put("before", "original");
+    await put("after", "attempt", "rejected");
+    await event("change", "before", "source_package_replaced",
+      {replacementMode:"workspace_file", replacementSourcePackageId:"after"});
+    assert.deepEqual(await read(), {before:"original", after:null});
+    await put("after", "changed");
+    assert.deepEqual(await read(), {before:null, after:"changed"});
+    await put("after", "updated");
+    assert.deepEqual(await read(), {before:null, after:"updated"});
+    await event("removed", "after", "workspace_file_removed");
+    assert.deepEqual(await read(), {before:null, after:null});
+  } finally {
+    await rm(directory, { recursive:true, force:true });
+  }
+});
+
+test("SQLite loads current runtime bytes from one snapshot and keeps retired and generated files as lineage only", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "sqlite-runtime-files-"));
+  const scope = { tenantId: "tenant", workspaceId: "workspace" };
+  const now = "2026-09-07T00:00:00.000Z";
+  try {
+    const repository = createSqliteFirstSliceRepository(join(directory, "runtime.sqlite"));
+    const put = (id: string, text: string, status: SourcePackage["status"] = "accepted", workspaceId = scope.workspaceId) =>
+      repository.saveSourcePackage({...scope, workspaceId, sourcePackageId:id, uploadedAt:now, status,
+        fileName:"Resource/" + id + ".html", mediaType:"text/html", contentStructure:null, sourceDocument:text});
+    const event = (id: string, subjectId: string, eventType: WorkspaceActivityEvent["eventType"],
+      details: WorkspaceActivityEvent["details"] = {}) => repository.saveWorkspaceActivityEvent({
+      ...scope, activityEventId:id, eventType, actorId:null, subjectType:"source_package",
+      subjectId, summary:id, occurredAt:now, details
+    });
+    const read = async () => {
+      const { sourcePackages } = await repository.readWorkspaceFileSnapshot!(scope.tenantId, scope.workspaceId, "runtime");
+      return Object.fromEntries(sourcePackages.map(s => [s.sourcePackageId, s.sourceDocument]));
+    };
+    await put("foreign", "unrelated", "accepted", "other");
+    await put("archive", "large".repeat(8192));
+    await event("generated", "archive", "source_package_assembled");
+    await put("before", "original");
+    await put("after", "attempt", "rejected");
+    await event("change", "before", "source_package_replaced",
+      {replacementMode:"workspace_file", replacementSourcePackageId:"after"});
+    assert.deepEqual(await read(), {archive:null, before:"original", after:"attempt"});
+    await put("after", "changed");
+    assert.deepEqual(await read(), {archive:null, before:null, after:"changed"});
+    await put("after", "updated");
+    assert.deepEqual(await read(), {archive:null, before:null, after:"updated"});
+    await event("removed", "after", "workspace_file_removed");
+    assert.deepEqual(await read(), {archive:null, before:null, after:null});
+    assert.equal((await repository.getSourcePackageById("archive"))?.sourceDocument?.length, 5*8192);
+  } finally {
+    await rm(directory, { recursive:true, force:true });
+  }
+});
+
 test("SQLite atomically reserves only one workspace dependency snapshot per revision", async () => {
   const tempDirectory = await mkdtemp(join(tmpdir(), "sqlite-snapshot-race-"));
   const databasePath = join(tempDirectory, "snapshot-race.sqlite");

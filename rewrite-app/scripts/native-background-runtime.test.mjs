@@ -112,3 +112,34 @@ test('foreground Unit handoff aborts only the captured actor/run Unit delivery a
  f.runtime.yieldUnits(actor,testId);assert.match((await pending).message,/remain queued/);assert.equal(signal.aborted,true);assert.deepEqual(f.records.get(value.bucket).document.entries,[entry]);assert.deepEqual(f.acks,[]);
  await f.run(()=>ok());assert.deepEqual(f.acks,[entry.id]);assert.equal(f.sent.filter(row=>row.options.method==='PUT').at(-1).options.body,entry.payload);
 });
+
+test('a sealed Unit log is initialized before delivery and kept on an unconfirmed start',async()=>{
+ const log={id:randomUUID(),kind:'log',unitAlias:'A',originalUnitId:'ORIGINAL',queuedAt:7,phase:'ready',
+  payload:JSON.stringify({logEntries:[{key:'DEMO_ANSWER_CHANGED',timeStamp:7,content:'early'}],originalUnitId:'ORIGINAL'})};
+ const value=record([log]),f=fixture([value]);
+ await assert.rejects(f.run(()=>ok(503)),/remain queued/);
+ assert.equal(f.sent.length,1);
+ assert.ok(f.sent[0].url.endsWith('/unit/A/state'));
+ assert.deepEqual(JSON.parse(f.sent[0].options.body),{newState:[],originalUnitId:'ORIGINAL'});
+ assert.equal(f.records.get(value.bucket).document.entries.length,1);
+ assert.deepEqual(f.acks,[]);
+ await f.run(()=>ok());
+ assert.deepEqual(f.sent.map(row=>row.url.split('/').at(-1)),['state','state','log']);
+ assert.ok(f.sent.every(row=>row.options.headers['X-Native-Delivery-Id']===log.id));
+ assert.equal(f.sent[2].options.body,log.payload);
+ assert.deepEqual(f.acks,[log.id]);
+});
+
+test('a stream of early Unit logs needs only one initialization per alias',async()=>{
+ const entries=['A','A','B','B'].map((unitAlias,queuedAt)=>({
+  id:randomUUID(),kind:'log',unitAlias,originalUnitId:'ORIGINAL',queuedAt,phase:'ready',
+  payload:JSON.stringify({logEntries:[{key:'typed',timeStamp:queuedAt,content:'sample'}],originalUnitId:'ORIGINAL'})
+ }));
+ const f=fixture([record(entries)]);
+ await f.run(()=>ok());
+ for(const alias of ['A','B']){
+  const sent=f.sent.filter(row=>row.url.includes('/unit/'+alias+'/'));
+  assert.deepEqual(sent.map(row=>row.url.split('/').at(-1)),['state','log','log']);
+ }
+ assert.deepEqual(f.acks.slice().sort(),entries.map(row=>row.id).sort());
+});

@@ -22,14 +22,44 @@ function load(relative){
   if(spec.endsWith('app.interfaces'))return load('native-participant/app.interfaces.ts');
   if(spec.endsWith('native-login-problem'))return load('native-login-problem.ts');
   if(spec.endsWith('native-login-welcome-text'))return load('native-login-welcome-text.ts');
+  if(spec.endsWith('original-participant-bookmark'))return load('native-participant/original-participant-bookmark.ts');
+  if(spec.endsWith('shared/objects/customTextDefaults'))return {customTextDefaults:JSON.parse(
+   readFileSync(new URL('../apps/web/src/app/native-participant/shared/objects/custom-texts.json',import.meta.url),'utf8'))};
   if(spec.endsWith('native-session.service'))return {NativeMonitorSessionService:imports.NativeMonitorSessionService,NativeMonitorHttpError:HttpError};
   return imports;
  },BrowserAnchorElement);return exports;
 }
 const {NativePublicHeaderService}=load('native-public-header.service.ts');
+test('starter and logout texts honor 19.2 login overrides, reset to global values and keep the 19.0 wording',()=>{
+ const previous=globalThis.document;
+ const {resolveNativeEntryTexts}=load('native-entry-texts.ts');
+ try{
+  const global={login_starterGreeting:'Global',login_starterPrompt:'Los!',login_logoutDialogTitle:'Ende?',
+   login_logoutDialogText:'Erste Zeile\nZweite Zeile',login_logoutDialogConfirmButtonLabel:'Ja',booklet_stayButtonLabel:'Nein'};
+  const actor={login_starterGreeting:'Willkommen Ω',login_logoutDialogConfirmButtonLabel:'Schließen',booklet_stayButtonLabel:'Weiter'};
+  globalThis.document={head:{querySelector:()=>({content:'19.2'})}};
+  assert.deepEqual(resolveNativeEntryTexts(global,actor),{greeting:'Willkommen Ω',prompt:'Los!',title:'Ende?',
+   message:'Erste Zeile\nZweite Zeile',confirm:'Schließen',cancel:'Weiter'});
+  assert.deepEqual(resolveNativeEntryTexts(global),{greeting:'Global',prompt:'Los!',title:'Ende?',
+   message:'Erste Zeile\nZweite Zeile',confirm:'Ja',cancel:'Nein'});
+  assert.equal(resolveNativeEntryTexts(global,{login_starterPrompt:''}).prompt,'');
+  globalThis.document={head:{querySelector:()=>({content:'19.0'})}};
+  assert.deepEqual(resolveNativeEntryTexts(global,actor),{greeting:'Schön, dass du da bist!',
+   prompt:'Komm, wir legen los. Wähle einen Teil aus.',title:'Sicher, dass du dich abmelden möchtest?',
+   message:null,confirm:'Abmelden',cancel:'Hier bleiben'});
+ }finally{if(previous===undefined)delete globalThis.document;else globalThis.document=previous;}
+});
 const {isExplicitOriginalAdminLogin,originalMissingRouteBookmark,originalParticipantBookmark,originalParticipantReturnPath,
- originalResultsHashDestination,prepareOriginalResultsEntry,rememberOriginalOperatorTab,takeOriginalResultsEntryFromOperatorTab
+ originalResultsHashDestination,originalRunUnitDestination,prepareOriginalResultsEntry,rememberOriginalOperatorTab,takeOriginalResultsEntryFromOperatorTab
 }=load('native-participant/original-participant-bookmark.ts');
+test('In-document IQB navigation is scoped to a unit in the current test',()=>{
+ assert.equal(originalRunUnitDestination('#/t/54/u/4','54'),'/native-test/54/u/4');
+ assert.equal(originalRunUnitDestination('#/t/54/u/1/?extra=1','54'),'/native-test/54/u/1');
+ for(const bookmark of ['#/t/540/u/4','#/t/54/u/0','#/t/54/u/-1','#/t/54/u/2/other',
+  '#/t/54/u/4%2F5','#/t/54/status','#/t/54','#/r/login','#/admin/54/results','#/SM-4']){
+  assert.equal(originalRunUnitDestination(bookmark,'54'),null,bookmark);
+ }
+});
 test('Original participant bookmarks distinguish direct logins, explicit returns and reserved routes',()=>{
  assert.equal(originalParticipantBookmark('#/r/login'),'/native-start/login');
  assert.equal(originalParticipantBookmark('#/r/login/%2Fr%2Fstarter'),'/native-start/login?returnTo=%2Fr%2Fstarter');
@@ -146,7 +176,7 @@ function fixture(Entry,snapshot){
  const scope=new AbortController(),problem$=new rx.BehaviorSubject('');
  const failures=[];
  const session={access:core.signal(null),busy:core.signal(false),restoring:core.signal(false),problem:core.signal(''),accessSignal:scope.signal,prepareParticipantLogin:async()=>{}};
- bindings=new Map(Object.entries({NativeMonitorSessionService:session,NativeAssetContext:{activate:owner=>owner.throwIfAborted()},NativeThemeContext:{activate:owner=>owner.throwIfAborted()},ApplicationSettingsService:{settings:()=>({appTitle:'Owned'}),claimTabSubtitle:()=>()=>{}},HeaderService:{},BackendService:{problem$,requestFailure$:new rx.Subject()},ChangeDetectorRef:{markForCheck(){}},Router:{events:new rx.Subject(),getCurrentNavigation:()=>null,navigate:async()=>true},ActivatedRoute:{firstChild:null,snapshot},MatDialog:{},InterfaceModeService:{select(){}},MainDataService:{appTitle$:new rx.BehaviorSubject('')},CustomtextService:{restoreDefault(){},addCustomTexts(){}},NativeTerminalCompletionService:{},NativeLoginFailureService:{show:async(error,owner)=>failures.push({error,owner})}}));
+ bindings=new Map(Object.entries({NativeMonitorSessionService:session,NativeAssetContext:{activate:owner=>owner.throwIfAborted()},NativeThemeContext:{activate:owner=>owner.throwIfAborted()},ApplicationSettingsService:{settings:()=>({appTitle:'Owned'}),claimTabSubtitle:()=>()=>{}},HeaderService:{},BackendService:{problem$,requestFailure$:new rx.Subject()},ChangeDetectorRef:{markForCheck(){}},Router:{events:new rx.Subject(),getCurrentNavigation:()=>null,navigate:async()=>true},ActivatedRoute:{firstChild:null,snapshot,fragment:rx.of(null)},MatDialog:{},InterfaceModeService:{select(){}},MainDataService:{appTitle$:new rx.BehaviorSubject('')},CustomtextService:{restoreDefault(){},addCustomTexts(){}},NativeTerminalCompletionService:{},NativeLoginFailureService:{show:async(error,owner)=>failures.push({error,owner})}}));
  bindings.set('NativePublicHeaderService',new NativePublicHeaderService());
  bindings.set('NativeBackgroundService',{});
  bindings.set('NativeTestStarterService',{});
@@ -355,7 +385,7 @@ test('destroyed login error presenter cannot be reactivated by a later callback'
 for(const [globalTheme,effectiveTheme]of [['Erwachsene','Primar'],['Primar','Sekundar']])test('participant logout follows authored '+effectiveTheme+' rather than global '+globalTheme,()=>{
  const Entry=entries.find(([name])=>name==='participant')[1],f=fixture(Entry),options=[],closed=new rx.Subject();
  Object.assign(bindings.get('ApplicationSettingsService'),{settings:()=>({themeName:globalTheme}),effectiveThemeName:()=>effectiveTheme});
- bindings.get('MatDialog').open=(_component,config)=>{options.push(config);return {afterClosed:()=>closed,close(){}};};
+ bindings.get('MatDialog').open=(_component,config)=>{options.push(config);return {beforeClosed:()=>new rx.Subject(),afterClosed:()=>closed,close(){}};};
  f.component.logout();assert.equal(options[0].panelClass,'original-participant-logout-dialog');assert.equal(options[0].data.safeMode,effectiveTheme==='Primar');f.component.ngOnDestroy();assert.equal(closed.observed,false);
 });
 for(const replacement of ['actor','view',null])test('code-login logo logout cannot expose a late error after '+String(replacement)+' retirement',async()=>{
@@ -376,6 +406,78 @@ for(const role of ['testGroupMonitor','workspaceAdmin','superAdmin'])test('gener
  const Entry=entries.find(([name])=>name==='participant')[1],f=fixture(Entry),options=[],closed=new rx.Subject();
  Object.assign(bindings.get('ApplicationSettingsService'),{settings:()=>({themeName:'Erwachsene'}),effectiveThemeName:()=> 'Primar'});
  f.session.access.set({token:'owned-monitor',flags:[],claims:{[role]:[]}});
- bindings.get('MatDialog').open=(_component,config)=>{options.push(config);return {afterClosed:()=>closed,close(){}};};
+ bindings.get('MatDialog').open=(_component,config)=>{options.push(config);return {beforeClosed:()=>new rx.Subject(),afterClosed:()=>closed,close(){}};};
  f.component.logout();assert.equal(options[0].data.safeMode,false);assert.equal(options[0].panelClass,'original-participant-logout-dialog');f.component.ngOnDestroy();assert.equal(closed.observed,false);
+});
+
+function starterSignOut() {
+ const Entry=entries.find(([name])=>name==='participant')[1];
+ const {component,session}=fixture(Entry);
+ const closing=new rx.Subject(),closed=new rx.Subject(),calls=[];
+ const generation=new AbortController();
+ session.accessSignal=generation.signal;
+ session.access.set({token:'owned-monitor',flags:[],claims:{testGroupMonitor:[]}});
+ session.logout=async()=>{
+  calls.push('logout');
+  session.access.set(null);
+  session.accessSignal=new AbortController().signal;
+  generation.abort();
+ };
+ let closes=0;
+ bindings.get('MatDialog').open=()=>({
+  beforeClosed:()=>closing,afterClosed:()=>closed,close(){closes++;}
+ });
+ component.logout();
+ return {component,session,closing,closed,calls,get closes(){return closes;}};
+}
+test('the starter commits logout once before a cached monitor can replace the view',()=>{
+ const f=starterSignOut();
+ f.closing.next(true);
+ assert.deepEqual(f.calls,['logout']);
+ assert.equal(f.closes,0);
+ f.component.ngOnDestroy();
+ f.closing.next(true);
+ f.closed.next(true);
+ assert.deepEqual(f.calls,['logout']);
+ assert.equal(f.closing.observed,false);
+ assert.equal(f.closed.observed,false);
+});
+test('starter cancellation, replacement and teardown cannot sign out a later user',()=>{
+ for(const phase of ['cancel','replace','destroy']){
+  const f=starterSignOut();
+  if(phase==='cancel')f.closing.next(false);
+  if(phase==='replace')f.session.accessSignal=new AbortController().signal;
+  if(phase==='destroy')f.component.ngOnDestroy();
+  f.closing.next(true);
+  f.closed.next(true);
+  assert.deepEqual(f.calls,[]);
+  f.component.ngOnDestroy();
+  assert.equal(f.closing.observed,false);
+  assert.equal(f.closed.observed,false);
+ }
+});
+
+test('starter notices close once on session or view replacement and never migrate to a later user',()=>{
+ const Entry=entries.find(([name])=>name==='participant')[1];
+ for(const transition of ['session','view','stale','dismissed']){
+  const {component,session}=fixture(Entry);
+  const owner=new AbortController(),closed=new rx.Subject();
+  session.accessSignal=transition==='stale'?new AbortController().signal:owner.signal;
+  let closes=0,removed=0;
+  component.bindStarterNotice(owner.signal,{
+   afterClosed:()=>closed,
+   componentRef:{location:{nativeElement:{remove(){removed++;}}}},
+   close(){closes++;closed.next();}
+  });
+  assert.equal(closes,transition==='stale'?1:0);
+  if(transition==='dismissed')closed.next();
+  if(transition==='view')component.ngOnDestroy();
+  else owner.abort();
+  assert.equal(closes,transition==='dismissed'?0:1);
+  assert.equal(removed,closes);
+  assert.equal(closed.observed,false);
+  owner.abort();
+  if(transition!=='view')component.ngOnDestroy();
+  assert.equal(closes,transition==='dismissed'?0:1);
+ }
 });

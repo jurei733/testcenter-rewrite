@@ -8,7 +8,7 @@ import type { AfterViewInit, OnChanges } from "@angular/core";
 @Component({
   selector: "app-original-system-check-speed-chart", standalone: true,
   template: `<canvas #chart height="240" role="img" [attr.aria-label]="label"
-    style="border: 1px solid silver; margin: 2px; width: 100%;"></canvas>`,
+    style="box-sizing: content-box; border: 1px solid silver; margin: 2px; width: 100%;"></canvas>`,
   styles: [":host { display: block; min-width: 0; }"]
 })
 export class OriginalSystemCheckSpeedChartComponent implements AfterViewInit, OnChanges {
@@ -44,6 +44,8 @@ export class OriginalSystemCheckSpeedChartComponent implements AfterViewInit, On
     context.clearRect(0, 0, canvas.width, canvas.height);
     context.lineWidth = 1;
     context.fillStyle = "black";
+    // IQB's network view passes empty axis and grid colors to the chart.
+    // Canvas ignores those invalid assignments and retains the reset color.
     context.strokeStyle = "black";
     context.font = "10px sans-serif";
     for (const size of [...new Set(numericSizes)]) {
@@ -56,7 +58,6 @@ export class OriginalSystemCheckSpeedChartComponent implements AfterViewInit, On
       context.beginPath(); context.moveTo(x(size), 0); context.lineTo(x(size), canvas.height); context.stroke();
     }
     for (let value = 0, index = 1; value < maxY; value += yStep, index += 1) {
-      context.strokeStyle = this.native ? value === 0 ? "red" : "silver" : "black";
       context.fillText(index < 10 ? `${value / 1000} sec` : " ", 4, y(value));
       context.beginPath(); context.moveTo(0, y(value)); context.lineTo(canvas.width, y(value)); context.stroke();
     }

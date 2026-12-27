@@ -29,9 +29,9 @@ import {
     <form [formGroup]="codeinputform" (ngSubmit)="submitCode.emit(codeinputform.value.code)">
       <mat-form-field appearance="outline">
         <mat-label>Code</mat-label>
-        <input matInput formControlName="code" autocapitalize="off" data-cy="code-input">
+        <input matInput formControlName="code" autocapitalize="off" data-cy="code-input" [minlength]="minimumLength">
         @if (codeinputform.get('code')?.value) {
-          <button type="button" matIconButton matSuffix (click)="clearInput()">
+          <button type="button" matIconButton matSuffix aria-label="Code löschen" (click)="clearInput()">
             <mat-icon svgIcon="cancel"></mat-icon>
           </button>
         }
@@ -59,6 +59,7 @@ import {
   `
 })
 export class TextFieldFormComponent {
+  @Input() minimumLength = 2;
   @Input() buttonLabel: string = 'Anmelden';
   @Input() disabled: boolean = false;
   @Output() submitCode = new EventEmitter<string>();
@@ -66,7 +67,7 @@ export class TextFieldFormComponent {
   codeinputform = new FormGroup({
     code: new FormControl('', {
       nonNullable: true,
-      validators: [Validators.required, Validators.minLength(2)]
+      validators: [Validators.required]
     })
   });
 

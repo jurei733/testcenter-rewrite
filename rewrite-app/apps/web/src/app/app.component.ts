@@ -201,10 +201,11 @@ export class AppComponent implements OnInit, OnDestroy {
     this.ownAdminPasswordError = "";
     this.ownAdminPasswordDialogOpen = true;
     try {
-      const { OriginalRequiredPasswordDialogComponent } = await import('./original-required-password-flow.component');
+      const { OriginalRequiredPasswordDialogComponent, ownPasswordDialogOptions } =
+        await import('./original-required-password-flow.component');
       if (!current()) return;
       this.ownPasswordDialog = this.dialogs.open(OriginalRequiredPasswordDialogComponent, {
-        panelClass: 'original-required-password-dialog', width: '600px', data: this.app.operatorAccountUsername
+        ...ownPasswordDialogOptions, data: this.app.operatorAccountUsername
       });
       const password = await firstValueFrom(this.ownPasswordDialog.afterClosed());
       if (password && current()) await this.app.changeOwnAdminPassword(password.oldPassword, password.p);

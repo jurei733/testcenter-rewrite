@@ -23,6 +23,12 @@ import { RewriteAppUiStateService } from "./rewrite-app-ui-state.service";
 
 type PasswordChange = { oldPassword: string; p: string };
 
+// Set the initial focus when the fields appear. Moving it after the opening
+// animation can send the next keystroke back to the current password field.
+export const ownPasswordDialogOptions = {
+  panelClass: "original-required-password-dialog", width: "600px", delayFocusTrap: false
+};
+
 // Adapted from Original NewPasswordComponent, see assets/ORIGINAL-UI-LICENSE.txt.
 @Component({
   selector: "app-original-required-password-dialog",
@@ -149,7 +155,7 @@ export class OriginalRequiredPasswordFlowComponent implements AfterViewInit, OnD
       if (access?.token !== this.token) throw new Error("Die Sitzung hat sich geändert.");
       const form = this.dialogs.open<OriginalRequiredPasswordDialogComponent, string, PasswordChange>(
         OriginalRequiredPasswordDialogComponent, {
-          panelClass: "original-required-password-dialog", width: "600px", data: access.displayName ?? this.login
+          ...ownPasswordDialogOptions, data: access.displayName ?? this.login
         });
       this.dialog = form;
       const password = await firstValueFrom(form.afterClosed());

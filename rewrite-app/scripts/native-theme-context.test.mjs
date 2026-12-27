@@ -89,3 +89,27 @@ test('tab captions follow late public settings and a retired route cannot erase 
  assert.equal(document.title,'Configured');
  owner.abort();
 });
+
+test('a delayed public settings read cannot undo a newer title or maintenance notice',async()=>{
+ for(const newer of ['public read','editor save']){
+  const {settings}=fixture();
+  const delayed=Promise.withResolvers();
+  let calls=0;
+  const newerSettings={...domain.defaultApplicationSettings,appTitle:'New title',globalWarningText:'Current notice',globalWarningExpiresAt:null};
+  bindings.get(Api).send=async(method,path)=>{
+   assert.equal(method,'GET');
+   assert.equal(path,contracts.productionApiRoutes.system.getApplicationSettings);
+   if(++calls===1)return delayed.promise;
+   return {payload:{applicationSettings:newerSettings}};
+  };
+  const old=settings.load();
+  if(newer==='public read')await settings.load();
+  else settings.applyServerSettings(newerSettings);
+  delayed.resolve({payload:{applicationSettings:{...domain.defaultApplicationSettings,appTitle:'Old title'}}});
+  assert.equal((await old).appTitle,'New title');
+  assert.equal(settings.settings().appTitle,'New title');
+  assert.equal(settings.activeWarningText(),'Current notice');
+  assert.equal(globalThis.document.title,'New title');
+  assert.equal(settings.lastError(),null);
+ }
+});

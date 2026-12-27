@@ -4,6 +4,7 @@ import {HttpErrorResponse,HttpHeaders} from '@angular/common/http';
 import {MatButton} from '@angular/material/button';
 import {Router,RouterLink,RouterLinkActive,ActivatedRoute} from '@angular/router';
 import {MatTabNav,MatTabLink,MatTabNavPanel} from '@angular/material/tabs';
+import {OriginalTabVisibilityDirective} from './original-tab-visibility.directive';
 import {OriginalSystemCheckReportsComponent} from './original-system-check-reports.component';
 import {OriginalWorkspaceResultsComponent} from './original-workspace-results.component';
 import {OriginalOverlayStylesComponent} from './original-overlay-styles.component';
@@ -38,7 +39,7 @@ import {NativeSystemCheckInstallationService} from './native-system-check/native
 
 @Component({selector:'app-original-workspace-files',standalone:true,
  imports:[RouterLink,RouterLinkActive,MatTabNav,MatTabLink,MatTabNavPanel,OriginalSystemCheckReportsComponent,OriginalWorkspaceResultsComponent,OriginalOverlayStylesComponent,OriginalWorkspaceFileSurfaceStylesComponent,MatButton,MatCard,MatCardHeader,MatCardTitle,MatCardSubtitle,MatCardContent,MatCardActions,
-   MatCheckbox,MatAccordion,MatExpansionPanel,MatExpansionPanelHeader,MatExpansionPanelTitle,MatExpansionPanelDescription,
+   OriginalTabVisibilityDirective,MatCheckbox,MatAccordion,MatExpansionPanel,MatExpansionPanelHeader,MatExpansionPanelTitle,MatExpansionPanelDescription,
    MatProgressBar,MatProgressSpinner,MatSort,MatSortHeader,MatTable,MatColumnDef,MatHeaderCellDef,MatHeaderCell,MatCellDef,MatCell,
    MatHeaderRowDef,MatHeaderRow,MatRowDef,MatRow,MatTooltip,OriginalWorkspaceFileIconComponent,OriginalWorkspaceFileNoticeComponent,
    NgTemplateOutlet,MatDialogActions,MatDialogClose,MatDialogContent,MatDialogTitle],
@@ -80,6 +81,7 @@ export class OriginalWorkspaceFilesComponent implements AfterViewInit,OnChanges,
    !!(this.router.currentNavigation()??this.router.lastSuccessfulNavigation())?.previousNavigation;
  resultsRole:''|'RO'|'RW'='';
  private readonly snacks=inject(MatSnackBar);
+ private deletionNotice?:ReturnType<MatSnackBar['open']>;
  private readonly systemCheckInstallation=inject(NativeSystemCheckInstallationService);
  private destroyed=false;
  private activeFileUpload:Promise<void>|null=null;
@@ -87,16 +89,19 @@ export class OriginalWorkspaceFilesComponent implements AfterViewInit,OnChanges,
  private dependencyDialog:MatDialogRef<OriginalWorkspaceDependencyChoiceDialogComponent>|null=null;
  private deletion:MatDialogRef<OriginalParticipantConfirmationDialogComponent>|null=null;
  private deletionError:MatDialogRef<NativeLoginErrorDialogComponent>|null=null;
+ private readonly originalVersion=originalUiVersion();
  readonly controller=new OriginalWorkspaceFilesController(<T>(method:string,path:string,body:unknown,token:string,
    upload?:OriginalWorkspaceUploadTransfer)=>{
    if(upload && body instanceof FormData)return this.api.uploadMultipart<T>(path,body,{AuthToken:token},upload);
-   return path.startsWith('/workspace/') ? this.api.send<T>(method,path,body,{AuthToken:token}).then(result=>result.payload) :
+   const request = path.startsWith('/workspace/') ? this.api.send<T>(method,path,body,{AuthToken:token}).then(result=>result.payload) :
      this.request.request<T>('Dateiverwaltung',method,path,body,{quiet:true,headers:{authorization:'Bearer '+token}});
+   return method === 'DELETE' || (method === 'POST' && path.endsWith('/source-package-deletions'))
+     ? this.state.trackConfirmedDeletion(request) : request;
  },
    ()=>({token:this.state.ops.adminSessionToken.trim(),tenantKey:this.tenantKey,workspaceKey:this.workspaceKey,roles:this.access.roleAssignments,
      nativeRole:this.nativeRole,workspaceNumber:this.workspaceNumber,adminUserId:this.access.adminUserId}),
    ()=>{if(!this.destroyed){this.header.title.set(this.title);this.changed.markForCheck();}},
-   ()=>{void this.systemCheckInstallation.refresh();},originalUiVersion()?null:undefined);
+   ()=>{void this.systemCheckInstallation.refresh();},this.originalVersion?null:undefined,this.originalVersion);
  private readonly routeChanges=combineLatest([this.route.paramMap,this.route.queryParamMap]).subscribe(([params,query])=>{
    const workspaceNumber=params.get('workspaceNumber')??'';
    const value=workspaceNumber?params.get('workspaceTab'):query.get('tab');
@@ -139,9 +144,12 @@ export class OriginalWorkspaceFilesComponent implements AfterViewInit,OnChanges,
  }
  ngOnChanges():void {this.diagnosticsDialog?.close();this.dependencyDialog?.close();this.deletion?.close(false);this.deletionError?.close();this.resultsRole='';this.connectFilesTab();}
  private connectFilesTab():void {
+   this.deletionNotice?.dismiss();
+   this.deletionNotice=undefined;
    void this.controller.connect(!this.workspaceNumber || this.tab==='files');
  }
  ngOnDestroy():void {
+   this.deletionNotice?.dismiss();
    this.destroyed=true;this.routeChanges.unsubscribe();this.diagnosticsDialog?.close();this.dependencyDialog?.close();this.deletion?.close(false);this.deletionError?.close();
    this.controller.destroy();this.header.title.set('Verwaltung');
  }
@@ -199,6 +207,8 @@ export class OriginalWorkspaceFilesComponent implements AfterViewInit,OnChanges,
  }
  errors(file:OriginalWorkspaceFile):string[] {
    const errors=this.fileErrors(file);
+   // Since IQB 19.2, widgets and editors use independent Verona API ranges.
+   if(this.controller.originalVersion==='19.2' && file.metadata.veronaModuleType!=='player')return errors;
    const major=Number.parseInt(file.metadata.veronaVersion??'',10);
    if(Number.isFinite(major) && (major<2 || major>6))errors.push(`Verona Version \`${major}\` is not supported (only versions between \`2\` and \`6\`)`);
    return errors;
@@ -225,8 +235,8 @@ export class OriginalWorkspaceFilesComponent implements AfterViewInit,OnChanges,
  }
  async chooseFiles(event:Event):Promise<void> {
    const input=event.target as HTMLInputElement,files=Array.from(input.files??[]);input.value='';
-   if (!files.length || this.controller.busy) return;
-   const upload = this.workspaceNumber ? this.controller.uploadNative(files) :
+   if (!files.length || !this.controller.canSelectUpload) return;
+   const upload = this.workspaceNumber ? this.controller.chooseNativeFiles(files) :
      this.controller.upload(files.map(file=>({name:file.name,type:file.type,read:()=>new Promise<string>((done,reject)=>{
        const reader=new FileReader();reader.onload=()=>typeof reader.result==='string'?done(reader.result):reject(Error('Datei konnte nicht gelesen werden.'));
        reader.onerror=()=>reject(Error('Datei konnte nicht gelesen werden.'));reader.onabort=()=>reject(Error('Lesen abgebrochen.'));
@@ -265,12 +275,20 @@ export class OriginalWorkspaceFilesComponent implements AfterViewInit,OnChanges,
    this.deletion=this.dialogs.open(OriginalParticipantConfirmationDialogComponent,{panelClass:'original-participant-confirmation-dialog',autoFocus:'dialog',
      data:{title:'Löschen von Dateien',message:`Sie haben ${plural?captured.count:'eine'} Datei${plural?'en':''} ausgewählt. Soll${plural?'en':''} diese gelöscht werden?`,
        confirmLabel:'Löschen',cancelLabel:'Abbrechen',safeMode:false}});
-   this.deletion.afterClosed().subscribe(async accepted=>{
-     this.deletion=null;if(!accepted || this.destroyed)return;
-     if(await captured.confirm((error,path,current)=>this.showDeletionConflict(error,path,current)) && !this.destroyed && this.controller.notice){
-       const {message,action}=this.controller.notice;
-       this.snacks.open(message,action,{duration:1000,panelClass:'original-workspace-report-snackbar'});
-     }
+   // The logo becomes clickable during the exit animation. Register an
+   // accepted write while the current workspace still owns the selection.
+   // Keep the dialog guard until Material has removed the overlay.
+   const dialog=this.deletion;
+   dialog.afterClosed().subscribe(()=>{if(this.deletion===dialog)this.deletion=null;});
+   dialog.beforeClosed().subscribe(async accepted=>{
+     if(accepted!==true || this.destroyed || this.deletion!==dialog)return;
+     await captured.confirm(
+       (error,path,current)=>this.showDeletionConflict(error,path,current),
+       ({message,action})=>{
+         if(this.destroyed || this.tab!=='files')return;
+         this.deletionNotice=this.snacks.open(message,action,{duration:1000,panelClass:'original-workspace-report-snackbar'});
+       }
+     );
    });
  }
 

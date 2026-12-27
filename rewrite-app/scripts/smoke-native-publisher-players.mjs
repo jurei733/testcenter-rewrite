@@ -251,3 +251,4 @@ for (const {row,index} of fixtures) {
   assert.ok(row.rendered && row.persisted && row.sameRun, row.family);
   if (index !== 11) assert.equal(row.visibleRestore, true, row.family);
 }
+console.log('PASS all eleven publisher fixtures rendered and persisted in their original run');

@@ -3,6 +3,7 @@ import { readFile, mkdir, writeFile, rename, unlink, stat } from "node:fs/promis
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { ParseOption, XmlDocument, XmlValidateError, XsdValidator } from "libxml2-wasm";
+import type { Element as XmlElement } from "@xmldom/xmldom";
 
 export type OriginalXmlRoot = "Booklet" | "Unit" | "Testtakers" | "SysCheck";
 export type XmlSchemaProfile = "original-19" | "legacy-compatibility";
@@ -33,6 +34,22 @@ const schemas = [
 ] as const;
 export const originalXmlSchemaVersions = schemas.map(({ root, version }) => ({ root, version }));
 
+export const testcenterXmlSchemaInstanceNamespace = "http://www.w3.org/2001/XMLSchema-instance";
+export const getTestcenterXmlSchemaLocation = (root: XmlElement): string =>
+  root.getAttributeNS(testcenterXmlSchemaInstanceNamespace, "noNamespaceSchemaLocation") ||
+  root.getAttribute("xsi:noNamespaceSchemaLocation") || "";
+
+// Only known repositories are eligible for validation or a named schema
+// in the upload report. An arbitrary location stays local to the document.
+export function parseOriginalXmlSchemaReference(reference: string) {
+  const match = /^https?:\/\/w3id\.org\/iqb\/spec\/([a-z-]+-xml)\/(([0-9]+)\.[0-9]+)$/u.exec(reference);
+  if (!match) return undefined;
+  const roots = Object.keys(originalXmlSchemaPolicy) as OriginalXmlRoot[];
+  const root = roots.find(key => originalXmlSchemaPolicy[key].repo === match[1]);
+  if (!root) return undefined;
+  return {root, version: match[2]!, major: Number(match[3])};
+}
+
 export type XmlSchemaProblem = { code: string; message: string };
 type Schema = typeof schemas[number];
 const problem = (code: string, message: string): XmlSchemaProblem => ({ code, message });
@@ -41,15 +58,15 @@ export const inspectOriginalXmlSchemaReference = (
 ): { schema: Schema } | XmlSchemaProblem => {
   const policy = originalXmlSchemaPolicy[root];
   if (!reference) return problem("testcenter_xml_schema_reference_missing", `Original Testcenter ${root} requires an XSD reference.`);
-  const match = /^https?:\/\/w3id\.org\/iqb\/spec\/([a-z-]+-xml)\/([0-9]+)\.([0-9]+)$/u.exec(reference);
-  if (!match || match[1] !== policy.repo) {
+  const declared = parseOriginalXmlSchemaReference(reference);
+  if (declared?.root !== root) {
     return problem("testcenter_xml_schema_reference_invalid", `Original Testcenter ${root} requires http(s)://w3id.org/iqb/spec/${policy.repo}/<major>.<minor>.`);
   }
-  const major = Number(match[2]);
+  const major = declared.major;
   if (major < policy.min || major > policy.max) {
     return problem("testcenter_xml_schema_version_unsupported", `Original Testcenter ${root} supports major versions ${policy.min} to ${policy.max}.`);
   }
-  const schema = schemas.find(item => item.root === root && item.version === `${match[2]}.${match[3]}`);
+  const schema = schemas.find(item => item.root === root && item.version === declared.version);
   return schema ? { schema } : problem("testcenter_xml_schema_version_unavailable", `The declared ${root} schema version is not in the pinned published specification set.`);
 };
 

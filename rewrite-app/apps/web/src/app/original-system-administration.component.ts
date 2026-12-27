@@ -5,6 +5,7 @@ import { MatCheckbox } from "@angular/material/checkbox";
 import { MatDialog, type MatDialogRef } from "@angular/material/dialog";
 import { MatDivider } from "@angular/material/divider";
 import { MatMenu, MatMenuTrigger } from "@angular/material/menu";
+import { AccountDialogDirective } from "./account-dialog.directive";
 import { MatProgressBar } from "@angular/material/progress-bar";
 import { MatSort, MatSortHeader, type Sort } from "@angular/material/sort";
 import { MatSnackBar } from "@angular/material/snack-bar";
@@ -30,6 +31,7 @@ import {originalAdministrationModificationDate} from "./original-administration-
 import type {OriginalAdmin} from "./original-administration-controller";
 import type { OriginalWorkspace } from "./original-administration-controller";
 import { OriginalAdministrationSurfaceStylesComponent } from "./original-administration-surface-styles.component";
+import { OriginalTabVisibilityDirective } from "./original-tab-visibility.directive";
 import { OriginalAdministrationEditorComponent, type OriginalAdministrationEditorData } from "./original-administration-editor.component";
 import { OriginalParticipantLogoutDialogComponent } from "./original-participant-logout-dialog.component";
 import { OriginalToastService } from "./original-toast.service";
@@ -40,8 +42,8 @@ import { OriginalToastContainerComponent } from "./original-toast-container.comp
 @Component({
   selector:"app-original-system-administration",standalone:true,
   imports:[OriginalApplicationSettingsComponent,RouterLink,RouterLinkActive,MatButton,MatFabButton,MatIconButton,MatCheckbox,MatDivider,
-    MatMenu,MatMenuTrigger,MatProgressBar,MatSort,MatSortHeader,MatTable,MatColumnDef,MatHeaderCellDef,MatHeaderCell,
-    MatCellDef,MatCell,MatHeaderRowDef,MatHeaderRow,MatRowDef,MatRow,MatTabNav,MatTabLink,MatTabNavPanel,
+    MatMenu,MatMenuTrigger, AccountDialogDirective,MatProgressBar,MatSort,MatSortHeader,MatTable,MatColumnDef,MatHeaderCellDef,MatHeaderCell,
+    MatCellDef,MatCell,MatHeaderRowDef,MatHeaderRow,MatRowDef,MatRow,MatTabNav,MatTabLink,MatTabNavPanel,OriginalTabVisibilityDirective,
     MatToolbar,MatTooltip,OriginalOverlayStylesComponent,OriginalAdministrationIconComponent,OriginalAdministrationSurfaceStylesComponent,OriginalToastContainerComponent],
   templateUrl:"./original-system-administration.component.html",
   styleUrls:["./original-login-theme.scss","./original-system-administration.component.css"]
@@ -245,17 +247,22 @@ export class OriginalSystemAdministrationComponent implements OnChanges, OnDestr
     this.confirmationId=null;
   }
   confirmLogout(trigger: MatMenuTrigger): void {
-    if(this.destroyed || this.directory.busy || this.logout)return;
-    const token=this.connectedToken;trigger.closeMenu();
+    if(this.destroyed || this.directory.busy || this.logout || this.app.originalOperatorSigningOut())return;
+    const token=this.connectedToken,owner=this.state.adminSessionOwnerGeneration();
+    trigger.closeMenu();
     this.logout=this.dialogs.open(OriginalParticipantLogoutDialogComponent,{
       panelClass:"original-participant-logout-dialog",data:{safeMode:false},
       autoFocus:"dialog",restoreFocus:true,ariaLabelledBy:"originalParticipantLogoutTitle",ariaDescribedBy:"originalParticipantLogoutMessage"
     });
-    this.logout.afterClosed().subscribe(accepted=>{
-      this.logout=null;
-      if(accepted && !this.destroyed && this.connectedToken===token && this.sessionToken.trim()===token) {
-        void this.app.signOutOriginalOperator();
-      }
+    // The starter link can be activated before the close animation ends.
+    // Submit the decision while this view still owns the operator session.
+    const dialog=this.logout;
+    dialog.afterClosed().subscribe(()=>{if(this.logout===dialog)this.logout=null;});
+    dialog.beforeClosed().subscribe(accepted=>{
+      if(accepted!==true || this.destroyed || this.logout!==dialog ||
+        this.state.adminSessionOwnerGeneration()!==owner || !token || this.connectedToken!==token ||
+        this.sessionToken.trim()!==token || this.state.ops.adminSessionToken.trim()!==token)return;
+      void this.app.signOutOriginalOperator();
     });
   }
   ngOnDestroy(): void {

@@ -9,13 +9,14 @@ import { OriginalSystemCheckQuestionnaireComponent } from "./original-system-che
 import { OriginalSystemCheckNetworkComponent } from "./original-system-check-network.component";
 import { OriginalSystemCheckUnitComponent } from "./original-system-check-unit.component";
 import { OriginalSystemCheckReportComponent } from "./original-system-check-report.component";
+import { OriginalSystemCheckSaveReportComponent } from "./original-system-check-save-report.component";
 
 // Adapted from IQB Testcenter 19 sys-check/welcome and sys-check.component (MIT).
 // See assets/ORIGINAL-UI-LICENSE.txt. The shared controller owns every step,
 // measurement and response; this surface does not create another check state.
 @Component({
   selector: "app-original-system-check-content", standalone: true,
-  imports: [NgFor, NgIf, MatFabButton, MatCard, MatCardContent, MatCardHeader, MatCardTitle, MatTooltip, NativeMonitorIconComponent, OriginalSystemCheckQuestionnaireComponent, OriginalSystemCheckNetworkComponent, OriginalSystemCheckUnitComponent, OriginalSystemCheckReportComponent],
+  imports: [NgFor, NgIf, MatFabButton, MatCard, MatCardContent, MatCardHeader, MatCardTitle, MatTooltip, NativeMonitorIconComponent, OriginalSystemCheckQuestionnaireComponent, OriginalSystemCheckNetworkComponent, OriginalSystemCheckUnitComponent, OriginalSystemCheckReportComponent, OriginalSystemCheckSaveReportComponent],
   template: `
     @if (view.systemCheck || (view.native && view.canUseSystemChecks)) {
       @let confirmationOpen = view.native?.savedReportConfirmationOpen() ?? false;
@@ -54,6 +55,18 @@ import { OriginalSystemCheckReportComponent } from "./original-system-check-repo
           <app-original-system-check-report [view]="view" />
         }
       }
+      <!-- The decision belongs to this check even when Back removes the report card during the dialog animation. -->
+      @defer (when view.reportSaveDialogOpen) {
+        @if (view.reportSaveDialogOpen) {
+          <app-original-system-check-save-report
+            [owner]="view.nativeOwner"
+            [sourceValues]="!!view.nativeOwner"
+            [aboutPassword]="view.customText('syscheck_report_aboutPassword', 'Nur berechtigten Personen ist das Speichern erlaubt. Bitte geben Sie unten das Systemcheck-Kennwort ein, das Sie von der Projektleitung erhalten haben!')"
+            [aboutReportId]="view.customText('syscheck_report_aboutReportId', 'Die ermittelten bzw. eingegebenen Informationen werden in der Datenbank so gespeichert, dass eine zusammenfassende Auswertung für eine bestimmte Studie möglich ist. Um den Bericht einem bestimmten Projekt oder einer Studie zuordnen zu können, geben Sie bitte einen kurzen Text ein, der dann als Titel für den Bericht verwendet wird!')"
+            [reportIdLabel]="view.customText('syscheck_report_id', 'Schul-ID')"
+            (cancel)="view.closeReportSaveDialog()" (save)="view.submitAnonymousReport($event)" />
+        }
+      }
       <div class="sys-check-body" *ngIf="view.step === 'welcome'" id="originalSystemCheckWelcome">
         <div class="welcome-cards">
           <mat-card appearance="raised">
@@ -83,6 +96,16 @@ import { OriginalSystemCheckReportComponent } from "./original-system-check-repo
     :host { display: block; min-width: 0; overflow: auto; color: var(--mat-sys-on-surface); }
     .header { display: flex; justify-content: center; align-items: center; gap: 15px; padding-top: 10px; }
     .header h2 { min-width: 0; overflow-wrap: anywhere; font-size: 1.5em; font-weight: bold; line-height: normal; margin: .83em 0; }
+    @media (max-width: 720px) {
+      :host:has(> app-original-system-check-unit) {
+        display: flex;
+        flex-direction: column;
+        flex: 1 0 auto;
+        overflow: visible;
+      }
+      .header[data-native-step="unit"] { padding: 6px 8px; gap: 8px; }
+      .header[data-native-step="unit"] h2 { margin: 0; font-size: 1.125rem; }
+    }
     @media (max-width: 360px) {
       .header { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; }
       .header h2 { grid-column: 1 / -1; grid-row: 1; margin: 0; }
@@ -92,7 +115,8 @@ import { OriginalSystemCheckReportComponent } from "./original-system-check-repo
     .sys-check-body { padding: 5px; }
     .welcome-cards { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
     mat-card { flex-basis: 400px; min-width: 0; max-width: 100%; }
-    .mat-mdc-card-title { margin-bottom: 10px; }
+    .mat-mdc-card-title { margin-bottom: 10px; overflow-wrap: anywhere; }
+    #systemCheckIntroText { overflow-wrap: anywhere; }
     table, tbody, tr, td { box-sizing: content-box; }
     button.mat-mdc-fab { font: revert; }
     .header:not([data-native-step]) button.mat-mdc-fab > mat-icon { height: auto; }

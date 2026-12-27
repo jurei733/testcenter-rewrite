@@ -9,6 +9,22 @@ export const compareOriginalParticipantGroupKeys = (left: string, right: string)
 export const originalParticipantGroupKeysEqual = (left: string, right: string): boolean =>
   compareOriginalParticipantGroupKeys(left, right) === 0;
 
+/** Match one selection against many stored keys with the original collation. */
+export function createOriginalGroupKeyMatcher(selection: ReadonlySet<string>): (groupKey: string) => boolean {
+  const keys = [...selection].sort(compareOriginalParticipantGroupKeys);
+  return groupKey => {
+    let low = 0, high = keys.length - 1;
+    while (low <= high) {
+      const middle = (low + high) >>> 1;
+      const comparison = compareOriginalParticipantGroupKeys(keys[middle]!, groupKey);
+      if (comparison === 0) return true;
+      if (comparison < 0) low = middle + 1;
+      else high = middle - 1;
+    }
+    return false;
+  };
+}
+
 export const prepareOriginalParticipantGroup = (input: {
   tenantId: string;
   workspaceId: string;

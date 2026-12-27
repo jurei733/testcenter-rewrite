@@ -92,6 +92,40 @@ for(const kind of kinds)test(kind+': protected HTTP asset cascade preserves unre
   assert.deepEqual((await api(patchPath,{assetAssignmentIds:{}},'PATCH')).applicationSettings.assetAssignments,{});
   assert.deepEqual((await api(patchPath,{assetAssignments:{logo:fresh.originalName}},'PATCH')).applicationSettings.assetAssignments,{logo:fresh.originalName});
 
+  // Two editors share an initial snapshot. Deletion did not invalidate either
+  // image ID, so resolving IDs alone cannot detect the stale second editor.
+  const expectedAssetAssignmentIds={logo:fresh.applicationAssetId};
+  const current={loginIllustration:other.applicationAssetId,logo:fresh.applicationAssetId};
+  const save=await api(patchPath,{assetAssignmentIds:current,expectedAssetAssignmentIds},'PATCH');
+  const conflict=await api(patchPath,{assetAssignmentIds:{},expectedAssetAssignmentIds,appTitle:'Losing edit'},'PATCH',409);
+  assert.equal(conflict.error,'application_asset_assignments_changed');
+  assert.deepEqual((await api(editorPath)).applicationSettings,save.applicationSettings);
+  assert.deepEqual((await api(editorPath)).assetAssignmentIds,current);
+  assert.equal((await api(patchPath,{expectedAssetAssignmentIds:current},'PATCH',400)).error,'application_asset_assignment_invalid');
+  assert.equal((await api(patchPath,{assetAssignmentIds:{},expectedAssetAssignmentIds:null},'PATCH',400)).error,'application_asset_assignment_invalid');
+  assert.equal((await api(patchPath,{assetAssignmentIds:{},expectedAssetAssignmentIds:{logo:asset.applicationAssetId}},'PATCH',409)).error,'application_asset_assignment_stale');
+  const sameSize={logo:other.applicationAssetId,loginIllustration:fresh.applicationAssetId};
+  assert.equal((await api(patchPath,{assetAssignmentIds:{},expectedAssetAssignmentIds:sameSize},'PATCH',409)).error,'application_asset_assignments_changed');
+  const reversed={logo:fresh.applicationAssetId,loginIllustration:other.applicationAssetId};
+  assert.deepEqual((await api(patchPath,{assetAssignmentIds:{},expectedAssetAssignmentIds:reversed},'PATCH')).applicationSettings.assetAssignments,{});
+  assert.equal((await api(patchPath,{assetAssignmentIds:current,expectedAssetAssignmentIds:current},'PATCH',409)).error,'application_asset_assignments_changed');
+  assert.deepEqual((await api(editorPath)).assetAssignmentIds,{});
+
+  const competition=await Promise.all([current,sameSize].map(async assetAssignmentIds=>{
+   const response=await fetch(base+patchPath,{
+    method:'PATCH',headers:{authorization:'Bearer '+token,'content-type':'application/json'},
+    body:JSON.stringify({assetAssignmentIds,expectedAssetAssignmentIds:{}})
+   });
+   return {status:response.status,body:await response.json(),assetAssignmentIds};
+  }));
+  const [winner,loser]=competition.sort((a,b)=>a.status-b.status);
+  assert.equal(winner.status,200);
+  assert.equal(loser.status,409);
+  assert.equal(loser.body.error,'application_asset_assignments_changed');
+  const final=await api(editorPath);
+  assert.deepEqual(final.assetAssignmentIds,winner.assetAssignmentIds);
+  assert.deepEqual(final.applicationSettings,winner.body.applicationSettings);
+
  }finally{
   if(server){const closed=new Promise(done=>server.once('close',done));server.kill('SIGTERM');await raceWithSmokeDeadline(closed,10000,()=>{server.kill('SIGKILL');throw Error('Owned API shutdown timed out.');});}
   if(pool){await pool.query('DROP SCHEMA "'+schema+'" CASCADE');await pool.end();}await rm(folder,{recursive:true,force:true});

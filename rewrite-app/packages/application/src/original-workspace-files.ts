@@ -12,7 +12,7 @@ type FileDigest = {
   id: string;
   report: WorkspaceFileValidationReport | [];
   dependencies: Dependency[];
-  info: {label: string; description: string; testtakers?: number; veronaModuleType?: string; veronaVersion?: string; version?: string};
+  info: {label: string; description: string; testtakers?: number; veronaModuleType?: string; veronaVersion?: string; version?: string; veronaModel?: string};
 };
 
 export function readOriginalWorkspaceFileSelection(value: unknown): Set<string> {
@@ -89,7 +89,8 @@ export function projectOriginalWorkspaceFileDigests(catalog: WorkspaceFileCatalo
         ...(metadata.participantCount === null ? {} : {testtakers: metadata.participantCount}),
         ...(metadata.veronaModuleType === undefined ? {} : {veronaModuleType: metadata.veronaModuleType}),
         ...(metadata.veronaVersion === null ? {} : {veronaVersion: metadata.veronaVersion}),
-        ...(metadata.moduleVersion === null ? {} : {version: metadata.moduleVersion})
+        ...(metadata.moduleVersion === null ? {} : {version: metadata.moduleVersion}),
+        ...(metadata.veronaModel === undefined ? {} : {veronaModel: metadata.veronaModel})
       }
     });
   }

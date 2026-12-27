@@ -1,10 +1,20 @@
-// Original Testcenter's libxml accepts these declaration names. Its CP936 and
-// CP950 byte mappings differ from Node's WHATWG GBK and Big5 decoders.
+// Both IQB releases use libxml. Some labels are absent from WHATWG and
+// some name a smaller repertoire than the corresponding ICU decoder.
 const decoderNames = new Map([
   ["cp932", "windows-31j"],
   ["cp936", "gbk"],
   ["cp950", "big5"],
-  ["latin9", "iso-8859-15"]
+  ["latin9", "iso-8859-15"],
+  ["latin7", "iso-8859-13"],
+  ["iso-ir-203", "iso-8859-15"],
+  ["macroman", "macintosh"],
+  ["big-5", "big5"],
+  ["big5", "big5"],
+  ["ms-ansi", "windows-1252"],
+  ["windows-1252", "windows-1252"],
+  ["cp1252", "windows-1252"],
+  ["eucjp", "euc-jp"],
+  ["euc-jp", "euc-jp"]
 ]);
 
 export const isLegacyXmlEncodingAlias = (name: string): boolean => decoderNames.has(name);
@@ -125,12 +135,59 @@ const aliasedMappings = new Map([
   ["cp950", expandMappings(cp950, true)]
 ]);
 
+const isOriginalBig5 = (bytes: Buffer): boolean => {
+  for (let i = 0; i < bytes.length; i++) {
+    const lead = bytes[i];
+    if (lead <= 0x80) continue;
+    if (lead < 0xa1 || lead > 0xf9 || i + 1 === bytes.length) return false;
+    const tail = bytes[++i];
+    if (!validTrail(tail, true) || (lead === 0xa3 && tail >= 0xc0 && tail !== 0xe1)) return false;
+  }
+  return true;
+};
+
+// Keep the two-byte wave dash distinct from the full-width tilde in
+// JIS X 0212 (8F A2 B7). Replacing characters after decoding loses this.
+const jisSymbols = new Map([
+  [0xa1c1, "〜"], [0xa1c2, "‖"], [0xa1dd, "−"],
+  [0xa1f1, "¢"], [0xa1f2, "£"], [0xa2cc, "¬"]
+]);
+
+const decodeOriginalEucJp = (bytes: Buffer, decoder: TextDecoder): string | null => {
+  let start = 0;
+  let text = "";
+  for (let i = 0; i < bytes.length; i++) {
+    const lead = bytes[i];
+    if (lead < 0xa0 && lead !== 0x8e && lead !== 0x8f) continue;
+    if (i + 1 === bytes.length) return null;
+    const second = bytes[i + 1];
+    if (lead === 0x8f) {
+      if (i + 2 >= bytes.length || second >= 0xf3) return null;
+      i += 2;
+      continue;
+    }
+    if (lead === 0xad || lead > 0xf4 || (lead === 0x8e && second > 0xdf)) return null;
+    const symbol = jisSymbols.get((lead << 8) | second);
+    if (symbol) {
+      text += decoder.decode(bytes.subarray(start, i)) + symbol;
+      start = i + 2;
+    }
+    i++;
+  }
+  return text + decoder.decode(bytes.subarray(start));
+};
+
 export const decodeLegacyXmlEncodingAlias = (bytes: Buffer, name: string): string | null => {
   const decoderName = decoderNames.get(name);
   if (!decoderName) return null;
   const decoder = new TextDecoder(decoderName, { fatal: true });
   const mappings = aliasedMappings.get(name);
   try {
+    if (decoderName === "big5" && !isOriginalBig5(bytes)) return null;
+    if (decoderName === "euc-jp") return decodeOriginalEucJp(bytes, decoder);
+    if (decoderName === "windows-1252" && [0x81, 0x8d, 0x8f, 0x90, 0x9d].some(b => bytes.includes(b))) {
+      return null;
+    }
     if (!mappings) return decoder.decode(bytes);
 
     let result = "";

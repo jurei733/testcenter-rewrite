@@ -8,6 +8,7 @@ import {pathToFileURL} from 'node:url';
 import {chromium} from 'playwright';
 import QRCode from 'qrcode';
 import {createAttachmentQrCameraVideo} from './attachment-camera-fixture.mjs';
+import {verifyMobileAttachmentUpload} from './mobile-attachment-upload.mjs';
 import {listPath,matchRow,onWire,pathFor,seedAttachmentWorkspace,signInAttachmentActor,storedAttachmentFile} from './native-attachment-smoke-fixture.mjs';
 import {bindNativeSmokeServerOwner,stopNativeSmokeServer} from './native-monitor-smoke-io.mjs';
 import {raceWithSmokeDeadline} from './smoke-deadline.mjs';
@@ -213,10 +214,18 @@ try{
  assert.deepEqual(await readFile(await downloaded.path()),captured);
  assert.deepEqual(errors,[]);
  mark('same-owned-image-download-after-overview-reload');
+ page.on('worker',watchWorker);
+ const mobile=await verifyMobileAttachmentUpload({page,base,route,target,readRows:()=>rows(manager),artifacts});
+ const retried=await native(uploadPath+'/'+encodeURIComponent(mobile.id),token);
+ assert.deepEqual(Buffer.from(await retried.arrayBuffer()),mobile.expected);
+ page.off('worker',watchWorker);
+ await raceWithSmokeDeadline(Promise.all(workers),5000,()=>{throw Error('Mobile QR workers survived leaving the capture route.');});
+ assert.deepEqual(errors,[]);
+ mark('mobile-review-failed-upload-retry-and-visible-receipt');
  await writeFile(join(artifacts,'results.json'),JSON.stringify({verified:true,facing,markers,fixture:{name:filmName,bytes:fixture.length,sha256:sha(fixture)},
   actualSelectedDevices:camera.streams.map(({labels,...stream})=>({...stream,labels:labels.map(label=>basename(label))})),scanFramePositions:camera.scanFramePositions,
   geometry,image:{bytes:captured.length,sha256:sha(captured)},retiredWorkers:workers.length,onlyOwnedAttachmentId:target.attachmentId,
-  oldOsVisibilityGateReplaced:false},null,2));
+  mobileWidths:mobile.widths,oldOsVisibilityGateReplaced:false},null,2));
 }catch(error){
  await page?.screenshot({path:join(failureArtifacts,'failure.png')}).catch(()=>{});
  await writeFile(join(failureArtifacts,'failure.json'),JSON.stringify({error:String(error),facing,markers,url:page?.url(),pageErrors:errors},null,2)).catch(()=>{});

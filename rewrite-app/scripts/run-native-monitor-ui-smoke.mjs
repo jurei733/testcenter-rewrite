@@ -1,4 +1,5 @@
 import {verifyNativeFinishBusy} from './native-monitor-finish-busy-smoke.mjs';
+import {openAccountLogout} from './original-account-keyboard-focus.mjs';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {mkdir,mkdtemp,writeFile} from 'node:fs/promises';
@@ -47,8 +48,7 @@ const chooseMonitor=async target=>{
   const response=await refreshed;assert.equal(response.status(),200);await response.finished();
   await page.locator('tc-test-card[data-cy^="gm-card-"]').first().waitFor();
   assert.equal(await page.locator('[data-cy=header] h1').innerText(),'Übersicht');
-  await page.locator('[data-cy=account-button]').click();await page.locator('[data-cy=logout-button]').click();
-  await page.locator('[data-cy=dialog-confirm]').waitFor();
+  await openAccountLogout(page);
  };
  const check=name=>{markers.push(name);console.log('native_monitor_ui='+name+':passed');reportSmokePhase(name);};
 try{
@@ -149,6 +149,56 @@ try{
  await native('PATCH','/test/'+firstId+'/lock',people[0].token,{timeStamp:250,message:'Owned browser lock'});await page.locator('tc-test-session.locked').first().waitFor({timeout:15000});const unlocked=page.waitForResponse(r=>new URL(r.url()).pathname.endsWith('/tests/unlock'));await page.locator('[data-cy=GM_lock_button]').click();assert.equal((await unlocked).status(),200);await page.locator('tc-test-session.locked').waitFor({state:'detached',timeout:15000});check('native-selected-unlock-without-canonical-session');
  const quick=page.getByRole('searchbox');await quick.fill('alpha');await page.waitForFunction(()=>document.querySelectorAll('tc-test-session').length===1);assert.equal(await page.locator('tc-test-session').getAttribute('data-test-id'),firstId);await quick.fill('');await page.waitForFunction(()=>document.querySelectorAll('tc-test-session').length===2);check('original-quick-filter-preserves-numeric-identity');
  const settings=page.locator('[data-cy=GM_setting_button]');
+ const sessionRows=[firstId,secondId].map(id=>page.locator('tc-test-session[data-test-id="'+id+'"]'));
+ // A scaling menu can move the requested item between pointer down and
+ // release. Observe the actual buttons during opening and at each press.
+ const hitAreas=await page.evaluateHandle(()=>{
+  const owner=new AbortController();
+  const samples=[];
+  const observe=event=>{
+   const panel=event.target.closest('.original-native-monitor-menu .mat-mdc-menu-panel');
+   if(!panel)return;
+   const button=event.type==='pointerdown'?event.target.closest('button[data-cy]'):panel.querySelector('button[data-cy]');
+   if(!button)return;
+   const rect=button.getBoundingClientRect();
+   samples.push({event:event.type,name:button.dataset.cy,width:rect.width,height:rect.height,
+    layoutWidth:button.offsetWidth,layoutHeight:button.offsetHeight});
+  };
+  for(const type of ['animationstart','pointerdown'])document.addEventListener(type,observe,{capture:true,signal:owner.signal});
+  return ()=>{owner.abort();return samples;};
+ });
+ const chooseSetting=async (submenu,item)=>{
+  await settings.click();
+  await page.locator('[data-cy=GM_'+submenu+'_button]').click();
+  await page.locator('[data-cy=GM_'+item+']').click();
+  await page.locator('[data-cy=GM_'+submenu+'_button]').waitFor({state:'detached'});
+ };
+ for(const [option,view] of [['short','small'],['medium','medium'],['full','full']]){
+  await chooseSetting('activity','display_option_'+option);
+  for(const row of sessionRows){
+   await row.locator('.units.'+view).waitFor();
+   assert.equal(await row.locator('.units').count(),1);
+  }
+ }
+ check('activity-menu-switches-both-real-rows-between-small-medium-and-full');
+ for(const row of sessionRows)assert.equal(await row.locator('td.group').innerText(),'Owned Monitor Group');
+ await chooseSetting('columns','column_group_button');
+ for(const row of sessionRows)await row.locator('td.group').waitFor({state:'detached'});
+ await chooseSetting('columns','column_group_button');
+ for(const row of sessionRows)assert.equal(await row.locator('td.group').innerText(),'Owned Monitor Group');
+ check('columns-menu-hides-and-restores-the-profile-group-on-both-real-rows');
+ const samples=await hitAreas.evaluate(finish=>finish());
+ await hitAreas.dispose();
+ assert.deepEqual(samples.filter(item=>item.event==='pointerdown').map(item=>item.name),[
+  'GM_activity_button','GM_display_option_short','GM_activity_button','GM_display_option_medium',
+  'GM_activity_button','GM_display_option_full','GM_columns_button','GM_column_group_button',
+  'GM_columns_button','GM_column_group_button'
+ ]);
+ for(const item of samples){
+  assert.ok(item.width>0&&item.height>0&&Math.abs(item.width-item.layoutWidth)<1&&
+   Math.abs(item.height-item.layoutHeight)<1,'Monitor menu hit area changed: '+JSON.stringify(item));
+ }
+ check('menu-hit-areas-stay-at-layout-size-through-opening-and-pointer-down');
  const addFilter=page.locator('[data-cy=GM_add_filter_button]');
  const openFilters=async()=>{if(!await page.locator('[data-cy=GM_filter_button]').isVisible())await settings.click();await page.locator('[data-cy=GM_filter_button]').hover();await addFilter.waitFor();};
  let filterDialog=page.getByRole('dialog');
@@ -261,7 +311,7 @@ try{
   await native('PATCH','/test/'+id+'/state',people[index].token,[{key:'TESTLETS_TIMELEFT',content:JSON.stringify({B1:0}),timeStamp:260}]);
  }
  for(const id of [firstId,secondId]){
-  await page.locator('tc-test-session[data-test-id="'+id+'"] [svgicon=timer_off]').first().waitFor({timeout:15000});
+  await page.locator('tc-test-session[data-test-id="'+id+'"] mat-icon[data-mat-icon-name=timer_off] svg').first().waitFor({timeout:15000});
  }
  await page.locator('tc-test-session[data-test-id="'+firstId+'"] [data-cy=gm-testlet-select]').first().click();
  const beforeGoto=wire.length;await page.locator('[data-cy=GM_jump_button]').click();await page.locator('#setTimer').waitFor();await page.getByRole('dialog').getByRole('button',{name:'Abbrechen',exact:true}).click();await page.locator('mat-dialog-container').waitFor({state:'detached'});assert.ok(!wire.slice(beforeGoto).some(r=>r.method==='PUT'&&r.path==='/monitor/command'));check('native-goto-time-confirmation-cancel-sends-no-command');

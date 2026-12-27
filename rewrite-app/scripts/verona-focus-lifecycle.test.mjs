@@ -17,7 +17,7 @@ const source=readFileSync(new URL('../apps/web/src/app/verona-player-host.compon
 const code=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,experimentalDecorators:true}}).outputText;
 const decorator=()=>()=>{};
 const core={Component:decorator,Input:decorator,Output:decorator,HostListener:decorator,ViewChild:decorator,ViewEncapsulation:{None:0}};
-function fixture(prepareNativePlayerHtml = async html => html){
+function fixture(prepareNativePlayerHtml = async html => html, globals = {}){
  let focused=true,hidden=false;const exports={};
  const document={hasFocus:()=>focused,get hidden(){return hidden;}};
  runInNewContext(code,{exports,require:name=>{
@@ -29,11 +29,59 @@ function fixture(prepareNativePlayerHtml = async html => html){
   if(name==='./native-participant/native-player-html')return {prepareNativePlayerHtml};
   if(name==='./original-player-navigation.component')return {OriginalPlayerNavigationComponent:class{}};
   throw Error(`Unexpected host dependency: ${name}`);
- },document,Date,setTimeout:(...args)=>setTimeout(...args),clearTimeout:(...args)=>clearTimeout(...args)});
+ },document,Date,setTimeout:(...args)=>setTimeout(...args),clearTimeout:(...args)=>clearTimeout(...args),...globals});
  const host=Object.create(exports.VeronaPlayerHostComponent.prototype),entries=[];
  Object.assign(host,{status:'running',lastFocusLogContent:'HAS',focusLogTimeout:null,testLogEntries:{emit:batch=>entries.push(...batch)}});
  return{host,entries,focus:value=>focused=value,visible:value=>hidden=!value};
 }
+test('a late inline snapshot, a cancelled request and a detached frame cannot settle the next check',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']});
+ let sequence=0;
+ const channels=[], calls=[];
+ class Channel {
+  constructor(){channels.push(this);}
+  port1={close:()=>{this.closed=true;}};
+  port2={close:()=>{this.peerClosed=true;}};
+ }
+ const {host}=fixture(undefined,{MessageChannel:Channel,window:{crypto:{randomUUID:()=>String(++sequence)}},Object});
+ const controller=new AbortController();
+ host.frame={contentWindow:{postMessage:(...args)=>calls.push(args)}};
+ Object.assign(host,{systemCheckResponseSnapshot:true,frameSessionId:'unit'});
+ assert.equal(await host.captureSystemCheckState(controller.signal),null);
+ assert.equal(calls.length,0);
+ host.inlineCheckSnapshot=true;
+ const first=host.captureSystemCheckState(controller.signal);
+ assert.equal(await host.captureSystemCheckState(controller.signal),null);
+ assert.equal(calls.length,1);
+ const [request,target,ports]=calls[0];
+ assert.equal(request.type,'tcInlineCheckGetState');
+ assert.equal(target,'*');
+ assert.equal(ports[0],channels[0].port2);
+ controller.abort();
+ assert.equal(await first,null);
+ assert.equal(channels[0].closed,true);
+ const signal=new AbortController().signal;
+ const second=host.captureSystemCheckState(signal);
+ const data={sessionId:'unit',requestId:'2',dataParts:{answers:'latest'},unitStateDataType:'verona'};
+ channels[0].port1.onmessage({data});
+ channels[0].port1.onmessageerror();
+ channels[1].port1.onmessage({data:{...data,sessionId:'retired'}});
+ channels[1].port1.onmessage({data:{...data,dataParts:{answers:1}}});
+ assert.equal(host.systemCheckStateRequest?.id,'2');
+ channels[1].port1.onmessage({data});
+ const {dataParts,unitStateDataType}=data;
+ assert.equal(await second,contracts.serializeVeronaUnitResponse({unitState:{dataParts,unitStateDataType}}));
+ assert.equal(channels[1].closed,true);
+ const timedOut=host.captureSystemCheckState(signal);
+ t.mock.timers.tick(4000);
+ assert.equal(await timedOut,null);
+ assert.equal(channels[2].closed,true);
+ host.frame.contentWindow.postMessage=()=>{throw new Error('detached');};
+ assert.equal(await host.captureSystemCheckState(signal),null);
+ assert.equal(channels[3].closed,true);
+ assert.equal(channels[3].peerClosed,true);
+ assert.equal(host.systemCheckStateRequest,undefined);
+});
 test('a later application blur supersedes a pending player-focus hint',t=>{
  t.mock.timers.enable({apis:['setTimeout']});const f=fixture();
  f.host.scheduleFocusLog(true);f.focus(false);f.host.onWindowBlur();

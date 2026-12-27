@@ -2,7 +2,7 @@ import {commitOriginalStudyMonitorRegistrationAsync, recordOriginalStudyMonitorL
 import type {OriginalNativeUnit} from '@testcenter-rewrite-app/domain';
 import {originalAttachmentHistoryProjector} from '@testcenter-rewrite-app/application';
 import {readOriginalAttachmentMetadata, readOriginalAttachmentTestNumbers} from './original-attachment-files.js';
-import {readOriginalWorkspaceContentFiles, readOriginalStudyMonitorFiles, readPhysicalRosterRevision,refreshOriginalWorkspaceContentType,repairOriginalWorkspaceContentTypes,readOriginalSystemCheckDirectory} from './original-workspace-content-type.js';
+import {readOriginalWorkspaceContentFiles, readOriginalStudyMonitorFiles, readWorkspaceFileSnapshot, readPhysicalRosterRevision,refreshOriginalWorkspaceContentType,repairOriginalWorkspaceContentTypes,readOriginalSystemCheckDirectory} from './original-workspace-content-type.js';
 import {guardOriginalWorkspaceWrite} from './original-workspace-write.js';
 import {originalWorkspaceFileMutationLifetimeMs,type OriginalWorkspaceWriteAuthority} from '@testcenter-rewrite-app/application';
 import {transactOriginalSystemCheck} from './original-system-check.js';
@@ -2345,6 +2345,21 @@ const createRepositoryFromPool = (pool: Pool): FirstSliceRepository => {
   return {
     ...createOriginalCommandRepository(pool),
     ...createOriginalMonitorRepository(pool, {source: mapSourcePackage, event: mapWorkspaceActivityEvent}),
+    async readWorkspaceFileSnapshot(tenantId, workspaceId, documents) {
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+        const files = await readWorkspaceFileSnapshot(client,
+          {source: mapSourcePackage, event: mapWorkspaceActivityEvent}, tenantId, workspaceId, documents);
+        await client.query('COMMIT');
+        return files;
+      } catch (error) {
+        await client.query('ROLLBACK');
+        throw error;
+      } finally {
+        client.release();
+      }
+    },
     async materializeOriginalStudyMonitor(actor, registration) {
       const client = await pool.connect();
       try {
@@ -2563,6 +2578,13 @@ const createRepositoryFromPool = (pool: Pool): FirstSliceRepository => {
     },
     async mutateOriginalAdminSession(selector,transform) {
       return mutateOriginalAdminSession(pool, {user:mapAdminUser,session:mapAdminSession,role:mapAdminRoleAssignment,attempt:mapAdminLoginAttempt,workspace:mapWorkspace,tenant:mapTenant}, selector,transform);
+    },
+    async listAdminIdentities() {
+      return many(
+        "SELECT admin_user_id, username FROM admin_users",
+        [],
+        row => row ? { adminUserId: String(row.admin_user_id), username: String(row.username) } : null
+      );
     },
     async listAdminUsers() {
       return many(
@@ -4608,7 +4630,16 @@ export const createPostgresFirstSliceStorage = async (
   return {
     repository: createRepositoryFromPool(pool),
     readinessCheck: async (): Promise<void> => {
-      await pool.query("SELECT 1");
+      // A standby or a read-only session can still answer SELECT 1. Check
+      // the active writer's view of the run table without issuing a write.
+      const { rows } = await pool.query<{ writable: boolean | null }>(`
+        SELECT current_setting('transaction_read_only') = 'off'
+          AND has_table_privilege(to_regclass('test_runs'), 'INSERT')
+          AND has_table_privilege(to_regclass('test_runs'), 'UPDATE') AS writable
+      `);
+      if (rows[0]?.writable !== true) {
+        throw new Error("PostgreSQL test run storage is not writable.");
+      }
     },
     shutdown
   };

@@ -1,5 +1,29 @@
 # Original Testcenter compatibility corpus
 
+## Demo navigation warnings
+
+`booklets/CY_Bklt_TC-1e.xml.base64` and `booklets/CY_Bklt_TC-1f.xml.base64`
+preserve the exact bytes (including mixed indentation) of the XML files
+from `sampledata/system-test/test-controller` in IQB Testcenter releases
+19.0.0 (`c35cff81383949b4664e0fdffa3ba1154d144d9d`) and 19.2.0
+(`1f3a866639a9d6cf0d52a767c85892692e546f4a`), MIT. The
+[browser check](../../scripts/smoke-native-demo-navigation.mjs) verifies
+both XML digests and reuses the Simple Player and five Units from
+`currentOriginalBookletConfigPackage`. Each branch uses a fresh demo login.
+
+## Speedtest with timed blocks
+
+`units/19.0.0/CY-SpeedUnit-001.xml` and `CY-SpeedUnit-002.xml` come from
+`sampledata/system-test/load-player/speed` in IQB Testcenter release
+19.0.0 (`c35cff81383949b4664e0fdffa3ba1154d144d9d`, MIT).
+Release 19.2.0 ships identical Unit XML documents. The other five files
+of the 19.0.0 directory match the corpus entry `currentOriginalSpeedPackage`.
+The [browser check](../../scripts/smoke-native-speedtest.mjs) verifies
+all seven digests before upload. Preserve the earlier Unit fixtures for
+the separate source-package import tests.
+
+## Pinned sources
+
 These fixtures are pinned from IQB Testcenter commit
 `284a4ffcd9452d56dddd51939707ac7f646c3da7` (2026-04-20). Their source
 paths and executable expectations are declared in `corpus.json`. Newer

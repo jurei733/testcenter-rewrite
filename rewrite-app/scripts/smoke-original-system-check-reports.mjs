@@ -51,8 +51,8 @@ async function nativeResponse(path,auth,{method='GET',accept='application/json',
  return fetch(base+path,{method,signal:AbortSignal.timeout(15000),headers:{AuthToken:auth,Accept:accept,
   ...(body===undefined?{}:{'content-type':'application/json'})},...(body===undefined?{}:{body:JSON.stringify(body)})});
 }
-async function downloadSelected(page,paths,auth,ids,destination){
- const requested=responseFor(page,'GET',paths.download),received=page.waitForEvent('download');
+async function downloadSelected(page,paths,auth,ids,destination,method='GET'){
+ const requested=responseFor(page,method,paths.download),received=page.waitForEvent('download');
  void received.catch(()=>{});
  await page.locator('[data-cy="download-button"]').click();
  const [reply,download]=await Promise.all([requested,received]);
@@ -61,9 +61,15 @@ async function downloadSelected(page,paths,auth,ids,destination){
  assert.equal(await reply.request().headerValue('Accept'),'text/csv');
  assert.equal(await reply.headerValue('content-type'),'text/csv;charset=UTF-8');
  const query=new URL(reply.url()).searchParams;
- assert.deepEqual([...query.keys()],['dataIds','useNewVersion']);
- assert.equal(query.get('useNewVersion'),'false');
- assert.deepEqual(query.get('dataIds').split(',').sort(),ids.toSorted());
+ if(method==='POST'){
+  assert.equal(query.size,0);
+  assert.equal(await reply.request().headerValue('content-type'),'application/json');
+  assert.deepEqual(reply.request().postDataJSON().checkIds.sort(),ids.toSorted());
+ }else{
+  assert.deepEqual([...query.keys()],['dataIds','useNewVersion']);
+  assert.equal(query.get('useNewVersion'),'false');
+  assert.deepEqual(query.get('dataIds').split(',').sort(),ids.toSorted());
+ }
  assert.equal(download.suggestedFilename(),'iqb-testcenter-syscheckreports.csv');
  await download.saveAs(destination);
  const bytes=await readFile(destination);
@@ -113,10 +119,13 @@ try{
  base='http://127.0.0.1:'+port;token=(await api('/api/v1/admin/auth/sign-in',{username:'demo-admin',password:'demo-admin-password'})).sessionToken;
  await api('/api/v1/tenants/demo-tenant/workspaces',{workspaceKey:key,displayName:label},'POST',201);
  await api('/api/v1/tenants/demo-tenant/workspaces',{workspaceKey:key+'-empty',displayName:emptyLabel},'POST',201);
- for(const [id,label]of [['CHECK.A','Alpha Ω'],['CHECK.B','Beta'],['CHECK.C','Gamma']]){
+ async function createCheck(id,label){
   const xml=`<SysCheck xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://w3id.org/iqb/spec/testcenter-syscheck-xml/18.0"><Metadata><Id>${id}</Id><Label>${label}</Label></Metadata><Config savekey="owned-native-reports-key" skipnetwork="true"/></SysCheck>`;
   const uploaded=await api(scope+'/files',{fileName:id+'.xml',mediaType:'application/xml',sourceDocument:xml},'POST',201);
   assert.equal(uploaded.sourcePackage.status,'accepted');
+ }
+ for(const [id,label]of [['CHECK.A','Alpha Ω'],['CHECK.B','Beta'],['CHECK.C','Gamma']]){
+  await createCheck(id,label);
  }
  for(let i=0;i<505;i++){
   const id=i<501?'CHECK.A':i<504?'CHECK.B':'CHECK.C';
@@ -298,6 +307,82 @@ try{
   assert.deepEqual(requests,[paths.overview]);
   console.log('native_syscheck_reports_missing_bundle_recovery=passed');
  }finally{await missing.close();}
+ // Make the selection too long for the browser's normal query budget but
+ // short enough to independently reproduce the same CSV with one local GET.
+ const many=Array.from({length:44},(_,i)=>'CHECK.'+'MEDIENRAUM.'.repeat(9)+i);
+ assert.ok(queryFor(many).toString().length>4096);
+ for(const [i,checkId] of many.entries()){
+  await createCheck(checkId,'Messplatz '+i);
+  await api(scope+'/system-check-reports/import',{fileName:'station-'+i+'.json',
+   report:{checkId,checkLabel:'Messplatz '+i,title:'station-title-'+i,responses:{answer:'Messung '+i}}},'POST',201);
+ }
+ const bulk=await browser.newContext({viewport:{width:390,height:844}});
+ try{
+  const signed=await open(bulk,'owned-reports-reader');page=signed.page;
+  const paths=await visitWorkspace(page,label);
+  assert.equal((await openReports(page,paths,signed.auth)).length,many.length+2);
+  const panel=surface(page);
+  await panel.locator('mat-header-row input[type=checkbox]').check();
+  // The header updates before Angular renders the row selection. An early
+  // uncheck() can silently skip a row whose checkbox is still unchecked.
+  const checkedRows=panel.locator('mat-row input[type=checkbox]:checked');
+  await checkedRows.nth(many.length+1).waitFor({state:'attached'});
+  assert.equal(await checkedRows.count(),many.length+2);
+  for(const name of ['Alpha Ω','Gamma']){
+   await panel.locator('mat-row').filter({hasText:name}).locator('input[type=checkbox]').uncheck();
+  }
+  assert.equal(await checkedRows.count(),many.length);
+  const csv=(await downloadSelected(page,paths,signed.auth,many,join(artifacts,'long-selection.csv'),'POST')).toString('utf8');
+  assert.ok(!csv.includes('owned-title-')&&!csv.includes('Private unselected column'));
+  for(const i of many.keys())assert.ok(csv.includes('"station-title-'+i+'"'));
+  assert.equal(await checkedRows.count(),0);
+  console.log('native_syscheck_reports_long_read_only_selection=passed');
+ }finally{await bulk.close();}
+ const leaving=await browser.newContext({viewport:{width:1280,height:844}});
+ try{
+  const signed=await open(leaving);page=signed.page;
+  const paths=await visitWorkspace(page,label);
+  const previous=await openReports(page,paths,signed.auth);
+  await select(page,'Gamma');
+  await page.locator('[data-cy="delete-systemcheck-reports"]').click();
+  await waitForMaterialDialog(page);
+  // Hold a real delete across navigation. Signing out must not revoke
+  // the current operator's permission while the request is in flight.
+  const gate=Promise.withResolvers();
+  const exit='/api/v1/admin/auth/sign-out';
+  const order=[];
+  page.on('request',r=>{if(r.method()==='POST'&&new URL(r.url()).pathname===exit)order.push('sign-out');});
+  page.on('response',r=>{if(r.request().method()==='DELETE'&&new URL(r.url()).pathname===paths.delete)order.push('deleted');});
+  await page.route(base+paths.delete,async route=>{
+   if(route.request().method()==='DELETE')await gate.promise;
+   await route.continue();
+  });
+  const deleted=responseFor(page,'DELETE',paths.delete);
+  const leavingSession=responseFor(page,'POST',exit);
+  try{
+   await page.locator('[data-cy="dialog-confirm"]').click();
+   await page.locator('[data-cy="logo"]').click();
+   await page.waitForURL(url=>url.pathname==='/app/operator-start');
+   await page.locator('[data-cy="account-button"]').click();
+   await page.locator('[data-cy="logout-button"]').click();
+   await waitForMaterialDialog(page);
+   await page.locator('#originalParticipantLogoutConfirmButton').click();
+   await Promise.race([page.locator('#originalOperatorStarterHeader[aria-busy="true"]').waitFor(),leavingSession]);
+  }finally{gate.resolve();}
+  const reply=await deleted;
+  assert.equal(reply.status(),207);
+  assert.deepEqual((await reply.json()).deleted,['CHECK.C']);
+  assert.equal((await leavingSession).status(),200);
+  assert.deepEqual(order,['deleted','sign-out']);
+  await page.waitForURL(url=>url.pathname==='/app/native-start/login');
+  await page.close();
+  const renewed=await open(leaving);page=renewed.page;
+  const reopened=await visitWorkspace(page,label);
+  const remaining=await openReports(page,reopened,renewed.auth);
+  assert.equal(remaining.length,previous.length-1);
+  assert.deepEqual(remaining,previous.filter(item=>item.id!=='CHECK.C'));
+  console.log('native_syscheck_reports_confirmed_delete_survives_immediate_return_to_starter=passed');
+ }finally{await leaving.close();}
 }finally{
  try {await browser?.close();}
  finally {

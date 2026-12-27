@@ -7,7 +7,45 @@ import { createHash } from "node:crypto";
 import { verifyOriginalBuild, verifyOriginalDirectorySource, originalDirectoryReference, verifyOriginalAdministrationSource, verifyOriginalSettingsSource, verifyOriginalAssetDeletionSource, verifyOriginalSettingsPatchSource, originalBrowserSource, originalReferenceTasks, originalCaptureEnvironment } from "./original-browser-reference.mjs";
 import { qualifyStarterViewport, starterResponsiveRegions } from "./native-starter-reference-fixture.mjs";
 import { compareExactRgba } from "./exact-rgba-comparison.mjs";
+import { qualifySettingsViewport } from "./original-settings-viewport.mjs";
 const digest = text => createHash("sha256").update(text).digest("hex");
+
+test("Settings keep the complete viewport comparison when Original needs one page to show its active tab", () => {
+  const activeTab = {label: "Einstellungen", left: 170, right: 305, viewport: {left: 61, right: 329}};
+  const content = {headings: ["Anwendung"]};
+  const visible = {activeTab, pageWidth: 390, clipped: [], content};
+  const hidden = {...visible, activeTab: {...activeTab, left: 197, right: 332}, clipped: ["header"]};
+  const tabs = ["Admins", "Arbeitsbereiche", "Einstellungen"]
+    .map((text, index) => ({text, inNav: true, selected: String(index === 2), x: 100 * index - 54}));
+  const snapshot = {
+    width: 390, differingPixels: 75, outsideExpectedRegions: 20,
+    geometry: {source: {readability: hidden}, rewrite: {tabs, readability: visible}},
+    pagedSource: {geometry: {tabs: [...tabs, {text: "Allgemein", inNav: false, y: -928}], readability: {...visible, clipped: ["header"]}},
+      fromInitial: {differingPixels: 20, outsideExpectedRegions: 0}, toRewrite: {outsideExpectedRegions: 0}}
+  };
+  assert.equal(qualifySettingsViewport(snapshot).originalTabClipped, true);
+  for (const change of [
+    c => { delete c.pagedSource; },
+    c => { c.width = 1280; },
+    c => { c.pagedSource.fromInitial.differingPixels++; },
+    c => { c.pagedSource.fromInitial.outsideExpectedRegions++; },
+    c => { c.pagedSource.toRewrite.outsideExpectedRegions++; },
+    c => { c.pagedSource.geometry.tabs = []; },
+    c => { c.geometry.rewrite.readability.content = {}; },
+    c => { c.geometry.rewrite.readability.activeTab = hidden.activeTab; },
+    c => { c.geometry.source.readability.activeTab = activeTab; }
+  ]) {
+    const changed = structuredClone(snapshot);
+    change(changed);
+    assert.throws(() => qualifySettingsViewport(changed), assert.AssertionError);
+  }
+  const unpaged = structuredClone(snapshot);
+  delete unpaged.pagedSource;
+  unpaged.geometry.source.readability.activeTab = activeTab;
+  unpaged.outsideExpectedRegions = 0;
+  assert.equal(qualifySettingsViewport(unpaged).originalTabClipped, false);
+  assert.equal(qualifySettingsViewport({...unpaged, width: 1280, differingPixels: 0}).mode, "exact");
+});
 
 test("Starter accepts only readable narrow layouts when the Source clips its controls", () => {
   const clipped = {left: -147, right: 537, top: 104, clientWidth: 684, scrollWidth: 684};

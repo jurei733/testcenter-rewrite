@@ -116,7 +116,7 @@
 .asset-slot-row > p { width:150px; }
 .asset-assignments { display:flex; flex-direction:column; gap:10px; }
 .custom-text-row { display:flex; align-items:center; margin-bottom:10px; }
-.custom-text-label { display:flex; flex-direction:column; width:40%; }
+.custom-text-label { display:flex; flex-direction:column; width:40%; overflow-wrap:anywhere; }
 .custom-text-label em { font-size:smaller; }
 .custom-text-value { width:50%; }
 .custom-text-default { width:10%; }
@@ -163,6 +163,26 @@ mat-form-field { box-sizing:content-box; }
 }
 
 @media (max-width: 720px) {
+  .custom-text-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 44px;
+    gap: 8px;
+  }
+
+  .custom-text-label {
+    grid-column: 1 / -1;
+    width: auto;
+  }
+
+  .custom-text-value {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .custom-text-default {
+    width: 44px;
+  }
+
   .form-grid {
     grid-template-columns: minmax(0, 1fr);
   }

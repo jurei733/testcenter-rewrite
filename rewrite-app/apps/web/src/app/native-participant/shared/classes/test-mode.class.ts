@@ -1,5 +1,6 @@
 import { TestModeData } from '../../../native-monitor/common/test-mode-data.class';
 import { AppError } from '../../app.interfaces';
+import { originalUiVersion } from '../../original-participant-bookmark';
 
 export class TestMode extends TestModeData {
   readonly modeId: keyof typeof TestModeData.modes = 'RUN-DEMO';
@@ -24,6 +25,11 @@ export class TestMode extends TestModeData {
         }
       });
 
+    // IQB 19.2 enables the Unit menu in the group monitor's own preview.
+    // Keep the generated 19.0 defaults intact for all other mode instances.
+    if (mode === 'MONITOR-GROUP' && originalUiVersion() === '19.2') {
+      this.showUnitMenu = true;
+    }
     this.modeId = mode;
     this.modeLabel = TestModeData.labels[mode];
   }

@@ -4,10 +4,26 @@ import {bindNativeSmokeServerOwner} from './native-monitor-smoke-io.mjs';
 const server=await createProductionApiServer(),sockets=new Set();let blocked=false,phase='online',ackPhase='',ackFailures=0;
 const [apiRequest,...otherRequests]=server.listeners('request');assert.equal(typeof apiRequest,'function');assert.deepEqual(otherRequests,[]);server.removeListener('request',apiRequest);
 const heldAcks=new Map();
+// The browser's offline switch can leave a service worker connected.
+// In the owned reload test, disconnect every client at the server as well.
+let disconnected = false;
+let stallNextRestore = false;
+server.prependListener('connection', socket => {
+  if (disconnected) socket.destroy();
+});
 // Fail or hold before entering the real API handler, so an injected 503 cannot
 // acknowledge a command or commit a business effect behind the browser's back.
 server.on('request',(request,response)=>{
  const path=new URL(request.url,'http://owned.invalid').pathname;
+ if (stallNextRestore && request.method === 'GET' && path === '/session') {
+  stallNextRestore = false;
+  request.resume();
+  process.send?.({nativeSessionStalledAt: Date.now()});
+  // The actual browser deadline must fire before this cleanup limit.
+  const cleanup = setTimeout(() => response.destroy(), 45000);
+  response.once('close', () => clearTimeout(cleanup));
+  return;
+ }
  if(request.method==='PATCH'&&/^\/test\/[^/]+\/command\/[^/]+\/executed$/.test(path)){
   const record={phase:ackPhase,path,hasNativeToken:!!request.headers.authtoken};response.once('finish',()=>process.send?.({nativeWsAck:{...record,status:response.statusCode}}));
   if(ackPhase){
@@ -28,6 +44,18 @@ server.on('request',(request,response)=>{
   response.once('finish',()=>process.send?.({nativeWsPoll:{phase,path,status:response.statusCode}}));
 });
 process.on('message',message=>{
+ if (message?.nativeStallSession === true) {
+  stallNextRestore = true;
+  process.send?.({nativeStallReady: true});
+ }
+ if (typeof message?.nativeDisconnected === 'boolean') {
+  disconnected = message.nativeDisconnected;
+  if (disconnected) {
+   server.closeAllConnections();
+   for (const socket of sockets) socket.destroy();
+  }
+  process.send?.({nativeDisconnectedReady: disconnected});
+ }
  if(message?.nativeWsAckFault){ackPhase=message.nativeWsAckFault.phase;ackFailures=message.nativeWsAckFault.failures;assert.ok(Number.isSafeInteger(ackFailures)&&ackFailures>=0);process.send?.({nativeWsAckFaultReady:ackPhase});}
  if(message?.nativeWsAckRelease){const value=heldAcks.get(message.nativeWsAckRelease);heldAcks.delete(message.nativeWsAckRelease);ackPhase='';ackFailures=0;if(value&&!value.response.destroyed&&!value.request.aborted)apiRequest.call(server,value.request,value.response);process.send?.({nativeWsAckReleased:message.nativeWsAckRelease,released:!!value});}
  if(message?.nativeWsControl){const control=message.nativeWsControl;blocked=control.blocked;phase=control.phase;const dropped=control.drop?sockets.size:0;if(control.drop)for(const socket of sockets)socket.destroy();process.send?.({nativeWsControlReady:phase,dropped});}

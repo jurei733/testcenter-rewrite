@@ -2,6 +2,7 @@
   <td class="selected">
     @if (testSession.data.testId) {
       <mat-checkbox
+        [aria-label]="'Test von ' + testSession.data.personLabel + ' auswählen'"
         (change)="toggleCheckbox($event)"
         (contextmenu)="invertSelection()"
         [attr.data-cy]="'GM-tt-checkbox'"
@@ -195,7 +196,8 @@
         >·
       </span>
     }
-    @if (isTestlet(testletOrUnit)) {
+    <!-- IQB 19.0 applies Show only in the full view. 19.2 also filters the medium view. -->
+    @if (isTestlet(testletOrUnit) && (uiVersion !== '19.2' || testletVisible(testSession, testletOrUnit))) {
       <span
         class="testlet"
         matTooltip="{{testletOrUnit.label}}"
@@ -278,33 +280,11 @@
   }
 
   @if (testlet.restrictions?.timeMax; as timeMax) {
-    <span
-      class="unit restriction"
-      >
-      @if ((testSession.timeLeft && testSession.timeLeft.hasOwnProperty(testlet.id))) {
-        @if (testSession.timeLeft[testlet.id] === 0) {
-          <mat-icon
-            svgIcon="timer_off"
-            matTooltip="{{customtext(('Zeit abgelaufen'),('gm_timeup_tooltip'))}}"
-          matTooltipPosition="above"></mat-icon>
-        }
-        @if (testSession.timeLeft[testlet.id] < 0) {
-          <mat-icon
-            svgIcon="timer_off"
-            matTooltip="{{customtext(('Verbleibende Zeit: %s/%s'),('gm_timeleft_tooltip'),(testSession.timeLeft[testlet.id]*-1),(timeMax.minutes))}}"
-          matTooltipPosition="above"></mat-icon>
-        }
-        @if (testSession.timeLeft[testlet.id] > 0) {
-          <mat-icon
-            svgIcon="timer"
-            matTooltip="{{customtext(('Verbleibende Zeit: %s/%s'),('gm_timeleft_tooltip'),(testSession.timeLeft[testlet.id]),(timeMax.minutes))}}"
-          matTooltipPosition="above"></mat-icon>
-        }
-      } @else {
-        <mat-icon svgIcon="timer"
-          matTooltip="{{customtext(('Zeitgesteuerter Block: %s Minute(n)'),('gm_timemax_tooltip'),(timeMax.minutes))}}"
-        matTooltipPosition="above"></mat-icon>
-      }
+    @let left = testSession.timeLeft?.[testlet.id];
+    @let tooltip = clockTooltip(left, timeMax.minutes);
+    <span class="unit restriction" [matTooltip]="uiVersion === '19.2' ? tooltip : ''" matTooltipPosition="above">
+      <mat-icon [svgIcon]="left != null && left <= 0 ? 'timer_off' : 'timer'"
+        [matTooltip]="uiVersion === '19.2' ? '' : tooltip" matTooltipPosition="above"></mat-icon>
     </span>
   }
 </ng-template>

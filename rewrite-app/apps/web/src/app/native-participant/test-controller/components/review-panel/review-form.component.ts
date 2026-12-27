@@ -1,5 +1,5 @@
 import {
-  Component, DestroyRef, EventEmitter, Output, ViewChild, inject
+  ChangeDetectorRef, Component, DestroyRef, ElementRef, EventEmitter, Output, ViewChild, inject
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import {
@@ -10,7 +10,7 @@ import { MatButton } from '@angular/material/button';
 import { MatCheckbox } from '@angular/material/checkbox';
 import { MatFormField, MatInput, MatLabel } from '@angular/material/input';
 import { MatRadioButton, MatRadioGroup } from '@angular/material/radio';
-import { MatSnackBar } from '@angular/material/snack-bar';
+import { NativeOwnedSnackBar as MatSnackBar } from '../../../native-owned-overlays';
 import { MatTooltip } from '@angular/material/tooltip';
 import { EMPTY, finalize, switchMap } from 'rxjs';
 import { MainDataService } from '../../../shared/services/maindata/maindata.service';
@@ -42,8 +42,12 @@ export class ReviewFormComponent {
   @Output() delete = new EventEmitter<void>();
   @Output() close = new EventEmitter<void>();
   @ViewChild(FormGroupDirective) private formDir!: FormGroupDirective;
+  @ViewChild('fields') private fields!: ElementRef<HTMLDivElement>;
+  @ViewChild('reviewer') private reviewer!: ElementRef<HTMLInputElement>;
   private readonly destroyRef = inject(DestroyRef);
+  private readonly changeDetector = inject(ChangeDetectorRef);
   private deletingReview = false;
+  private draftVersion = 0;
 
   reviewForm: FormGroup;
   isEditMode = false;
@@ -83,6 +87,17 @@ export class ReviewFormComponent {
     });
   }
 
+  showFirstField(): void {
+    // Keep scrolling local to the form. The drawer and the Player behind
+    // it must stay in place when focus returns to the reviewer.
+    this.fields.nativeElement.scrollTop = 0;
+  }
+
+  focusReviewer(): void {
+    this.showFirstField();
+    this.reviewer.nativeElement.focus({preventScroll: true});
+  }
+
   updateUnitRefs(): void {
     this.unitTitle = this.tcs.currentUnit?.label;
     this.unitAlias = this.tcs.currentUnit?.alias;
@@ -101,16 +116,25 @@ export class ReviewFormComponent {
     });
   }
 
+  private resetDraft(values: Record<string, unknown> = {}): void {
+    // The browser checks a radio immediately. If the author saves or starts
+    // another comment before the next render, Angular still remembers it
+    // as unchecked and can skip clearing the native input on reset.
+    this.changeDetector.detectChanges();
+    this.formDir.resetForm({...this.REVIEW_FORM_DEFAULTS, ...values});
+  }
+
   newReview(): void {
+    this.draftVersion++;
+    this.showFirstField();
     this.updateUnitRefs();
     this.isEditMode = false;
     this.editedReview = undefined;
-    this.formDir.reset({
-      ...this.REVIEW_FORM_DEFAULTS
-    });
+    this.resetDraft();
   }
 
   editReview(review: Review) {
+    this.draftVersion++;
     this.updateFormData(review);
     this.isEditMode = true;
     this.isUnitTarget = isUnitReview(review);
@@ -118,49 +142,58 @@ export class ReviewFormComponent {
   }
 
   saveReview(): void {
+    if (this.reviewForm.invalid || !this.reviewForm.dirty) return;
     const result = this.reviewForm.value;
-    // PAGE_NR seems to be broken and is always null
-    const currentPageIndex = this.tcs.currentUnit?.state.CURRENT_PAGE_ID;
-    if (!this.editedReview) {
-      this.backendService.saveReview(
-        this.tcs.testId,
-        (result.target === 'unit' || result.target === 'task') ? (this.unitAlias as string) : null,
-        (result.target === 'task') ? Number(currentPageIndex) || null : null,
-        (result.target === 'task') ? result.targetLabel : null,
-        result.priority,
-        this.getSelectedCategories(),
-        result.entry,
-        result.reviewer || null,
-        UserAgentService.outputWithOs(),
-        this.tcs.currentUnit?.id || ''
-      ).subscribe(() => {
-        this.snackBar.open('Kommentar gespeichert', '', {
-          duration: 5000,
-          panelClass: ['snackbar-comment-saved']
-        });
-        this.formDir.resetForm({
-          reviewer: this.reviewForm.get('reviewer')?.value,
-          target: this.reviewForm.get('target')?.value,
-          targetLabel: this.reviewForm.get('targetLabel')?.value
-        });
-      });
-    } else {
-      this.backendService.updateReview(
-        this.tcs.testId,
-        (result.target === 'unit' || result.target === 'task') ? (this.unitAlias as string) : null,
-        this.editedReview.id,
-        result.priority,
-        this.getSelectedCategories(),
-        result.entry,
-        result.reviewer || null,
-        (this.reviewForm.value.target === 'task') ? result.targetLabel : null
-      ).subscribe(() => {
-        this.snackBar.open('Kommentar geändert', '', {
-          duration: 5000,
-          panelClass: ['snackbar-comment-saved']
-        });
+    const { testId, currentUnit } = this.tcs;
+    const editing = this.editedReview;
+    const unitAlias = result.target === 'unit' || result.target === 'task' ? this.unitAlias as string : null;
+    const pageLabel = result.target === 'task' ? result.targetLabel : null;
+    const categories = this.getSelectedCategories();
+    const request = editing
+      ? this.backendService.updateReview(
+        testId, unitAlias, editing.id, result.priority, categories, result.entry, result.reviewer || null, pageLabel
+      )
+      : this.backendService.saveReview(
+        testId, unitAlias, result.target === 'task' ? Number(currentUnit?.state.CURRENT_PAGE_ID) || null : null,
+        pageLabel, result.priority, categories, result.entry, result.reviewer || null,
+        UserAgentService.outputWithOs(), currentUnit?.id || ''
+      );
+
+    // The drawer can reopen while the previous request is still in flight.
+    // Its receipt must never clear the next comment or change its target.
+    const version = ++this.draftVersion;
+    if (!editing) {
+      this.resetDraft({
+        reviewer: result.reviewer,
+        target: result.target,
+        targetLabel: result.targetLabel
       });
     }
+    request.subscribe({
+      next: () => {
+        this.snackBar.open(editing ? 'Kommentar geändert' : 'Kommentar gespeichert', '', {
+          duration: 5000,
+          panelClass: ['snackbar-comment-saved']
+        });
+      },
+      error: () => {
+        if (!this.mainDataService.http.isCurrent || this.tcs.testId !== testId) return;
+        const restore = !editing && !this.destroyRef.destroyed && this.draftVersion === version &&
+          this.tcs.currentUnit === currentUnit && this.reviewForm.pristine;
+        if (restore) {
+          this.formDir.resetForm(result);
+          this.reviewForm.markAsDirty();
+        }
+        // A lost receipt need not mean a lost write. Keep the current editor
+        // intact and let the author check the list before submitting again.
+        this.messageService.showInfoDialog({
+          title: 'Speicherung nicht bestätigt',
+          content: restore
+            ? 'Der Kommentar steht wieder im Eingabefeld. Bitte prüfen Sie vor dem erneuten Speichern die Kommentarübersicht.'
+            : `Bitte prüfen Sie in der Kommentarübersicht, ob dieser Text gespeichert wurde. „${result.entry}“`
+        });
+      }
+    });
     this.close.emit();
   }
 

@@ -2,8 +2,8 @@ import {NATIVE_BACKEND_URL,NATIVE_FILE_SERVER_URL} from '../../native-tokens';
 import { Inject, Injectable , inject } from '@angular/core';
 import { type HttpEvent, HttpEventType, type HttpResponse } from '@angular/common/http';
 import {NativeHttpClient as HttpClient} from '../../native-http-client';
-import { Observable, Subscription } from 'rxjs';
-import { filter, map } from 'rxjs/operators';
+import { Observable, Subject, Subscription } from 'rxjs';
+import { filter, map, startWith, switchMap, tap } from 'rxjs/operators';
 import {
   type UnitData, type TestData, type StateReportEntry, type LoadingFile,
   type KeyValuePairString, type UnitStateUpdate, type TestStateUpdate, type Review, type UnitReview, type BookletReview
@@ -34,9 +34,17 @@ export class BackendService {
     private mds: MainDataService
   ) { }
 
-  getReviews(testId: string, unitAlias: string | null): Observable<BookletReview[] | UnitReview[]> {
-    return this.http.get<BookletReview[] | UnitReview[]>(
-      `${this.backendUrl}test/${testId}${unitAlias ? `/unit/${unitAlias}` : ''}/reviews`);
+  private readonly reviewSaved = new Subject<{ testId: string; unitAlias: string | null }>();
+
+  watchReviews(testId: string, unitAlias: string | null): Observable<BookletReview[] | UnitReview[]> {
+    // The list can open before an earlier save has reached the server.
+    // Replace any older read on receipt, scoped to this test and target.
+    const url = `${this.backendUrl}test/${testId}${unitAlias ? `/unit/${unitAlias}` : ''}/reviews`;
+    return this.reviewSaved.pipe(
+      filter(saved => saved.testId === testId && saved.unitAlias === unitAlias),
+      startWith(null),
+      switchMap(() => this.http.get<BookletReview[] | UnitReview[]>(url))
+    );
   }
 
   deleteReview(testId: string, unitAlias: string | null, reviewID: string): Observable<void> {
@@ -61,7 +69,7 @@ export class BackendService {
       {
         priority, categories, entry, reviewer, page, pagelabel, userAgent, originalUnitId
       }
-    );
+    ).pipe(tap(() => this.reviewSaved.next({ testId, unitAlias })));
   }
 
   updateReview(testId: string, unitAlias: string | null, reviewID: string, priority: number,
@@ -71,7 +79,7 @@ export class BackendService {
       {
         priority, categories, entry, reviewer, pagelabel
       }
-    );
+    ).pipe(tap(() => this.reviewSaved.next({ testId, unitAlias })));
   }
 
   getTestData(testId: string, initialPage = false): Observable<TestData> {

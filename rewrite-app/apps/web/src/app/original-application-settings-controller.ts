@@ -6,7 +6,7 @@ import { productionApiRoutes, type ApplicationAssetSummary, type GetApplicationS
 import { defaultApplicationSettings, type ApplicationAssetSlotName, type ApplicationSettings } from "@testcenter-rewrite-app/domain";
 import type { OriginalAdministrationTransport } from "./original-administration-controller";
 import { originalSettingsCustomTextCatalog } from "./original-settings-catalog";
-import { originalNoticeDefaults, type OriginalNoticeKey } from "./original-notice-defaults";
+import { originalNoticeDefaults } from "./original-notice-defaults";
 
 export type OriginalGeneralSettings = Pick<ApplicationSettings,
   "appTitle"|"legalNoticeHtml"|"privacyNotice"|"accessibilityNotice"|"themeName"> & {
@@ -17,6 +17,21 @@ const clone = <T>(value:T):T => structuredClone(value);
 const assignmentEditorPath = productionApiRoutes.admin.applicationAssets + "?includeAssignments=true";
 export const originalWarningDay = (date:Date):string => [date.getFullYear(),
   String(date.getMonth()+1).padStart(2,"0"),String(date.getDate()).padStart(2,"0")].join("-");
+// Native Date.parse may swap day and month for German input. Parse date-only
+// values in the local calendar, including ISO, so the warning hour stays local.
+export function parseOriginalWarningDate(value:unknown):Date|undefined {
+  if(typeof value!=="string")return undefined;
+  const text=value.trim();
+  const german=/^(\d{1,2})\.(\d{1,2})\.(\d{4})$/.exec(text);
+  const parts=german?[german[3],german[2],german[1]]:/^(\d{4})-(\d{2})-(\d{2})$/.exec(text)?.slice(1);
+  if(!parts){
+    if(/^[\d.]+$/.test(text)&&text.includes("."))return new Date(NaN);
+    return undefined;
+  }
+  const year=Number(parts[0]),month=Number(parts[1]),day=Number(parts[2]);
+  const date=new Date(year,month-1,day);
+  return date.getFullYear()===year&&date.getMonth()+1===month&&date.getDate()===day?date:new Date(NaN);
+}
 export const originalWarningExpiration = (day:string,hour:string):string|null => {
   if(!day)return null;
   const [year,month,date]=day.split("-").map(Number),value=new Date(year!,month!-1,date!,Number(hour||0));
@@ -43,20 +58,28 @@ export class OriginalApplicationSettingsController {
   customTextValues:Record<string,string>={};
   readonly customTextChanges=new Map<string,string>();
   assignmentIds:ApplicationSettings["assetAssignments"]={};
+  private assignmentBaseline:ApplicationSettings["assetAssignments"]={};
   assets:ApplicationAssetSummary[]=[];
   assignmentsReady = false;
   ready=false;busy=false;problem="";notice="";
   private epoch=0;private token="";private destroyed=false;
   constructor(private readonly transport:OriginalAdministrationTransport,
     private readonly currentSession:()=>string,private readonly accept:(settings:ApplicationSettings)=>void,
-    private readonly changed:()=>void){}
+    private readonly changed:()=>void,
+    private readonly refreshPublicSettings:()=>void){}
   private owns(owner:Owner):boolean {
     return !this.destroyed&&owner.epoch===this.epoch&&!!owner.token&&owner.token===this.token&&owner.token===this.currentSession();
   }
   private async request<T>(owner:Owner,method:string,path:string,body?:unknown):Promise<T>{
     if(!this.owns(owner))throw Error("Administrator session changed.");
     const result=await this.transport<T>(method,path,body,owner.token);
-    if(!this.owns(owner))throw Error("Administrator session changed.");return result;
+    if(!this.owns(owner)){
+      // The write succeeded after this editor closed. Only the public endpoint
+      // may supply settings to the next view, never the previous session's reply.
+      if(method==="PATCH")this.refreshPublicSettings();
+      throw Error("Administrator session changed.");
+    }
+    return result;
   }
   private async run(action:(owner:Owner)=>Promise<void>,notice=""):Promise<boolean>{
     const owner={epoch:this.epoch,token:this.token};if(this.busy||!this.owns(owner))return false;
@@ -66,13 +89,14 @@ export class OriginalApplicationSettingsController {
       const code=typeof error==="object"&&error!==null&&"error"in error?String(error.error):"";
       this.problem=code==="application_asset_in_use"?"Das Bild ist noch zugeordnet. Bitte entfernen Sie zuerst seine Zuordnungen."
         :code==="application_asset_assignment_stale"?"Ein ausgewähltes Bild wurde inzwischen entfernt. Laden Sie die Einstellungen neu und wählen Sie die Bilder erneut aus."
+        :code==="application_asset_assignments_changed"?"Die Zuordnungen wurden inzwischen geändert. Laden Sie die Einstellungen neu und prüfen Sie die aktuelle Auswahl."
         :"Die Einstellungen konnten nicht gespeichert oder geladen werden. Bitte prüfen Sie die Eingaben und versuchen Sie es erneut.";
     }return false;}
     finally{if(this.owns(owner)){this.busy=false;this.changed();}}
   }
   async connect(token:string):Promise<boolean>{
     this.epoch++;this.token=token;this.busy=false;this.ready=false;this.problem="";this.notice="";
-    this.settings=clone(defaultApplicationSettings);this.resetGeneral();this.resetCustomValues();this.assignmentIds={};this.assets=[];this.assignmentsReady=false;
+    this.settings=clone(defaultApplicationSettings);this.resetGeneral();this.resetCustomValues();this.assignmentIds={};this.assignmentBaseline={};this.assets=[];this.assignmentsReady=false;
     return this.run(async owner=>{
       const settings=await this.readSettings(owner);this.settings=clone(settings);this.resetGeneral();this.resetCustomValues();
       this.ready=true;this.accept(settings);this.changed();
@@ -80,7 +104,7 @@ export class OriginalApplicationSettingsController {
     });
   }
   destroy():void{this.destroyed=true;this.epoch++;this.token="";this.busy=false;this.ready=false;
-    this.settings=clone(defaultApplicationSettings);this.resetGeneral();this.resetCustomValues();this.assets=[];this.assignmentIds={};this.assignmentsReady=false;}
+    this.settings=clone(defaultApplicationSettings);this.resetGeneral();this.resetCustomValues();this.assets=[];this.assignmentIds={};this.assignmentBaseline={};this.assignmentsReady=false;}
   private async readSettings(owner:Owner):Promise<ApplicationSettings>{
     return (await this.request<GetApplicationSettingsResponse>(owner,"GET",productionApiRoutes.system.getApplicationSettings)).applicationSettings;
   }
@@ -89,6 +113,7 @@ export class OriginalApplicationSettingsController {
     if (!snapshot.assetAssignmentIds) throw new Error("Missing asset assignments.");
     this.assets = snapshot.items;
     this.assignmentIds = clone(snapshot.assetAssignmentIds);
+    this.assignmentBaseline = clone(snapshot.assetAssignmentIds);
     this.assignmentsReady = true;
     return snapshot.applicationSettings;
   }
@@ -103,12 +128,14 @@ export class OriginalApplicationSettingsController {
     const draft=clone(this.general);
     return this.run(async owner=>{
       const {warningDay,warningHour,...fields}=draft;
-      const changes:PatchOriginalApplicationSettingsRequest={...fields,
-        globalWarningExpiresAt:originalWarningExpiration(warningDay,warningHour)};
-      // Display defaults belong to the editor. Only send a notice when it was
-      // edited, including an explicit clear, so unrelated saves preserve it.
-      for(const key of Object.keys(originalNoticeDefaults) as OriginalNoticeKey[]){
+      const changes:PatchOriginalApplicationSettingsRequest={...fields};
+      // The form shows defaults and only the local hour of the warning deadline.
+      // Leave untouched values at their current server precision and revision.
+      for(const key of Object.keys(fields) as (keyof typeof fields)[]){
         if(fields[key]===this.generalBaseline[key])delete changes[key];
+      }
+      if(warningDay!==this.generalBaseline.warningDay||warningHour!==this.generalBaseline.warningHour){
+        changes.globalWarningExpiresAt=originalWarningExpiration(warningDay,warningHour);
       }
       await this.patch(owner,changes);
       this.resetGeneral();
@@ -139,7 +166,11 @@ export class OriginalApplicationSettingsController {
   async saveAssignments():Promise<boolean>{
     if (!this.assignmentsReady) return false;
     const assetAssignmentIds=clone(this.assignmentIds);
-    return this.run(async owner=>{await this.patch(owner,{assetAssignmentIds});},"Zuordnungen aktualisiert");
+    const expectedAssetAssignmentIds=clone(this.assignmentBaseline);
+    return this.run(async owner=>{
+      await this.patch(owner,{assetAssignmentIds,expectedAssetAssignmentIds});
+      if(this.owns(owner))this.assignmentBaseline=assetAssignmentIds;
+    },"Zuordnungen aktualisiert");
   }
   async uploadAsset(read:()=>Promise<UploadApplicationAssetRequest>):Promise<boolean>{
     return this.run(async owner=>{

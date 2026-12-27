@@ -90,7 +90,7 @@
 }
 
 .connection-status.ws-offline {
-  background: orange;
+  background: #985600;
 }
 
 .connection-status.ws-online {
@@ -102,12 +102,24 @@
 .connection-status.polling-fetch,
 .connection-status.polling-sleep {
   position: relative;
-  background-image: linear-gradient(90deg, rgba(0, 146, 0, 1) 0%, rgba(0, 199, 0, 1) 100%, rgba(0, 146, 0, 1) 200%);
+  background-image: linear-gradient(90deg, #006600 0%, #008000 100%, #006600 200%);
   background-repeat: repeat-x;
   background-position: 0;
   animation-name: move-gradient;
   animation-duration: 5s;
   animation-iteration-count: infinite;
+}
+
+/* IQB 19.0 uses a brighter stripe and accent. Keep higher contrast for
+   Live, the split identity view, focused actions and contrast preferences. */
+@media (prefers-contrast: no-preference) {
+  .adminbackground:not(:has(> .monitor-header)) .connection-status:is(.polling-fetch, .polling-sleep) {
+    background-image: linear-gradient(90deg, #009200 0%, #00c700 100%, #009200 200%);
+  }
+
+  .toolbar-content:not(.split-identity) button:enabled:not(:focus, :hover) .emph {
+    color: #b2ff59;
+  }
 }
 
 @keyframes move-gradient {
@@ -121,13 +133,13 @@
 
 @keyframes pulse {
   0% {
-    background: rgba(0, 199, 0, 1);
+    background: #008000;
   }
   50% {
-    background: rgba(0, 146, 0, 1);
+    background: #006600;
   }
   100% {
-    background: rgba(0, 199, 0, 1);
+    background: #008000;
   }
 }
 
@@ -203,7 +215,7 @@
 }
 
 .emph {
-  color: #b2ff59;
+  color: #285d14;
   font-style: italic;
   text-transform: uppercase;
 }
@@ -315,7 +327,9 @@
   display: table;
   width: 100%;
 
-  thead tr td {
+  thead tr th {
+    font-weight: inherit;
+    text-align: inherit;
     position: sticky;
     top: 0;
     z-index: 2;
@@ -324,17 +338,45 @@
     padding-bottom: 10px;
   }
 
-  td {
+  th, td {
     padding-left: 1em;
   }
 
-  td[mat-sort-header="_checked"] {
+  /* Match the full header selector so the scoped style for the sticky
+     row cannot paint scrolled columns above the selection controls. */
+  thead tr th.selection-header {
      padding-left: 5px;
      position: sticky;
      left: 0;
      z-index: 3;
      background: white;
    }
+
+  .selection-actions {
+    display: flex;
+    align-items: center;
+  }
+
+  .selection-actions button {
+    background: none;
+    border: 0;
+    color: var(--mat-sys-on-surface-variant);
+    cursor: pointer;
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 36px;
+    padding: 0;
+    /* Keep the same 18px column allowance as a Material sort arrow.
+       The hit area uses the adjacent cell's padding, away from the checkbox. */
+    margin-inline: 4px -10px;
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .selection-header[aria-sort="none"]:not(:hover, :focus-within) svg {
+      opacity: 0;
+    }
+  }
 
 }
 
@@ -370,8 +412,14 @@
   margin-bottom: 1em
 }
 
-.toolbar .control ~ .control {
+.toolbar-content:not(.split-identity) .control ~ .control {
   margin-left: 15px;
+}
+
+.toolbar-content.split-identity .session-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 15px;
 }
 
 .toolbar .control:disabled {

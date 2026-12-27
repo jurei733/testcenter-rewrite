@@ -1,10 +1,11 @@
 import {DOMParser, type Element} from '@xmldom/xmldom';
-import {inspectOriginalHtmlResource} from './original-resource-metadata.js';
-import type {WorkspaceFileValidationReport} from '@testcenter-rewrite-app/domain';
+import {inspectOriginalHtmlResource,type NativeCatalogVersion} from './original-resource-metadata.js';
+import type {WorkspaceCatalogFile, WorkspaceFileValidationReport} from '@testcenter-rewrite-app/domain';
 import {normalizeWorkspacePlayerResourceId,workspaceBookletUnitIds,type WorkspaceCatalogInput} from './workspace-file-catalog.js';
 import {collectOriginalParticipantAssignments} from './original-participant-assignments.js';
 import {parseOriginalTestName} from './original-test.js';
-import {originalXmlSchemaPolicy} from './original-xml-schema.js';
+import {getTestcenterXmlSchemaLocation, originalXmlSchemaPolicy, originalXmlSchemaVersions,
+  parseOriginalXmlSchemaReference} from './original-xml-schema.js';
 
 /** Source File::report keeps four messages and an aggregate in position five. */
 export function appendWorkspaceFileReport(report:WorkspaceFileValidationReport,level:'error'|'warning'|'info',message:string):void {
@@ -19,14 +20,14 @@ export function workspaceFileOverwriteWarning(fileName: string): string {
   return `File of name \`${name}\` did already exist and was overwritten.`;
 }
 
-export function readWorkspaceFileReport(input:WorkspaceCatalogInput,{unused=false,archiveEntries,reportAttachments=true}:{
-  unused?:boolean;archiveEntries?:number;reportAttachments?:boolean
+export function readWorkspaceFileReport(input:WorkspaceCatalogInput,{unused=false,archiveEntries,reportAttachments=true,nativeCatalogVersion}:{
+  unused?:boolean;archiveEntries?:number;reportAttachments?:boolean;nativeCatalogVersion?:NativeCatalogVersion
 }={}):WorkspaceFileValidationReport {
   const report:WorkspaceFileValidationReport={};
   const add=(level:'error'|'warning'|'info',message:string)=>appendWorkspaceFileReport(report,level,message);
   const name=input.fileName.split('/').at(-1)!;
   if(input.fileType==='Resource'&&/\.html$/i.test(name)){
-    const parsed=inspectOriginalHtmlResource(input.fileName,input.sourceText??'',input.sourceBytes);
+    const parsed=inspectOriginalHtmlResource(input.fileName,input.sourceText??'',input.sourceBytes,nativeCatalogVersion);
     for(const message of parsed.errors)add('error',message);
     for(const message of parsed.warnings)add('warning',message);
     for(const message of parsed.info)add('info',message);
@@ -117,25 +118,90 @@ function rejectedEncodingMessage(bytes: Uint8Array, code: string): string | unde
   return undefined;
 }
 
+export type OriginalRosterDuplicate = {
+  kind: 'login' | 'group';
+  value: string;
+  fileName: string;
+  workspaceName?: string;
+};
+
+// IQB validates the re-serialized document. Its declaration consumes line
+// one and it preserves prologue comments and processing instructions.
+function originalRootLine(root: Element): number {
+  let line = 2;
+  for (let node = root.previousSibling; node; node = node.previousSibling) {
+    if (node.nodeType === node.COMMENT_NODE ||
+        (node.nodeType === node.PROCESSING_INSTRUCTION_NODE && node.nodeName !== 'xml')) {
+      line += (node.nodeValue ?? '').split(/\r\n?|\n/u).length;
+    }
+  }
+  return line;
+}
+
+function schemaReferenceErrors(input: WorkspaceCatalogInput, code: string): string[] | undefined {
+  const type = input.fileType;
+  if (type === 'Resource' || type === 'Package') return undefined;
+  const policy = originalXmlSchemaPolicy[type];
+  const expected = 'Expected a schema URL like `https://w3id.org/iqb/spec/' + policy.repo +
+    '/<version>` with major version ' + policy.min + ' to ' + policy.max + '.';
+  if (code === 'testcenter_xml_schema_reference_missing') return ['File has no link to XSD-schema. ' + expected];
+  if (code !== 'testcenter_xml_schema_reference_invalid' && code !== 'testcenter_xml_schema_version_unsupported') {
+    return undefined;
+  }
+  if (!input.sourceText || /<!DOCTYPE\b/iu.test(input.sourceText)) return undefined;
+  let root: Element | null;
+  try {
+    root = new DOMParser({onError() {}}).parseFromString(input.sourceText,'application/xml').documentElement;
+  } catch { return undefined; }
+  if (root?.nodeName !== type) return undefined;
+  const declared = parseOriginalXmlSchemaReference(getTestcenterXmlSchemaLocation(root));
+  if (!declared) return ['XSD schema URL could not be resolved. ' + expected];
+  if (declared.root !== type) {
+    const messages = ['Different xsd root-tag. Expected: `' + declared.root + '` '];
+    if (originalXmlSchemaVersions.some(item => item.root === declared.root && item.version === declared.version)) {
+      messages.push(`Error [1845] in line ${originalRootLine(root)}: Element '${type}': ` +
+        'No matching global declaration available for the validation root.');
+    }
+    return messages;
+  }
+  if (code === 'testcenter_xml_schema_version_unsupported' && declared.version.length <= 32) {
+    return [`XSD schema version \`${declared.version}\` of \`${policy.repo}\` is not supported. ` +
+      `Supported major versions: ${policy.min} to ${policy.max}.`];
+  }
+  return undefined;
+}
+
+type ReportContext = {
+  requireLoginPassword?: boolean;
+  multipartBytes?: Uint8Array;
+  unitReferences?: WorkspaceCatalogFile['unresolvedReferences'];
+};
+
 /** Translate native intake failures with a measured Source equivalent. Existing
  * validation codes/gates remain authoritative; no raw parser or roster data is
  * added to the separate catalog read model. */
 export function workspaceFileReportErrors(input:WorkspaceCatalogInput,error:{errorCode:string;message:string;details?:unknown},
-    requireLoginPassword = false, multipartBytes?: Uint8Array):string[]{
+    {requireLoginPassword = false, multipartBytes, unitReferences}: ReportContext = {}):string[]{
   const details=error.details as {diagnostics?:Array<{severity:string;code:string;message:string}>;unresolvedReferences?:Array<{reference:string;fileType:string;relationship:string}>}|undefined;
-  if(error.errorCode==='source_package_testtakers_group_duplicate'){
-    const duplicate=error.details as {groupId:string;conflictingFileName:string;conflictingWorkspaceName?:string;sameWorkspace:boolean}|undefined;
-    if(duplicate?.conflictingWorkspaceName!==undefined){
-      const workspace=duplicate.sameWorkspace?'':`on workspace \`${duplicate.conflictingWorkspaceName}\` `;
-      const file=duplicate.conflictingFileName.split('/').at(-1);
-      return [`Duplicate group: \`${duplicate.groupId}\` - also ${workspace}in file \`${file}\``];
-    }
+  if (error.errorCode === 'source_package_testtakers_group_duplicate' ||
+      error.errorCode === 'source_package_testtakers_login_duplicate') {
+    const duplicates = (error.details as {nativeDuplicates?: OriginalRosterDuplicate[]} | undefined)?.nativeDuplicates;
+    if (duplicates?.length) return duplicates.map(({kind, value, fileName, workspaceName}) => {
+      const workspace = workspaceName === undefined ? '' : `on workspace \`${workspaceName}\` `;
+      return `Duplicate ${kind}: \`${value}\` - also ${workspace}in file \`${fileName}\``;
+    });
   }
   const diagnostics=details?.diagnostics?.filter(row=>row.severity==='error');
   if(error.errorCode==='source_package_file_name_too_long')return['Filename too long!'];
-  if(diagnostics?.some(row=>row.code==='testcenter_xml_schema_reference_missing')){
-    const type=input.fileType as keyof typeof originalXmlSchemaPolicy,policy=originalXmlSchemaPolicy[type];
-    if(policy)return[`File has no link to XSD-schema. Expected a schema URL like \`https://w3id.org/iqb/spec/${policy.repo}/<version>\` with major version ${policy.min} to ${policy.max}.`];
+  for (const diagnostic of diagnostics ?? []) {
+    const messages = schemaReferenceErrors(input, diagnostic.code);
+    if (!messages) continue;
+    // XMLFileUnit still checks DefinitionRef for an invalid schema. The
+    // other dependencies require a valid Unit. Use this upload's catalog.
+    const missing = unitReferences?.find(item =>
+      item.relationship === 'isDefinedBy' && !item.candidateSourcePackageIds.length);
+    if (input.fileType === 'Unit' && missing) messages.push('Resource `' + missing.reference + '` not found');
+    return messages;
   }
   if(diagnostics?.some(row=>row.code==='testcenter_xml_root_invalid')&&input.sourceText){
     try{const document=new DOMParser({onError(){}}).parseFromString(input.sourceText,'application/xml');return[`Invalid root-tag: \`${document.documentElement?.nodeName??''}\``];}catch{}

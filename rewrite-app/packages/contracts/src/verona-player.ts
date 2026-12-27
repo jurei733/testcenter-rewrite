@@ -283,10 +283,10 @@ export const normalizeVeronaSharedParameters = (
   for (const entry of value) {
     const record = asRecord(entry);
     const key = typeof record?.key === "string" ? record.key.trim() : "";
-    const parameterValue =
-      typeof record?.value === "string" ? record.value : "";
-    if (key && parameterValue) {
-      normalized.set(key, parameterValue);
+    // An empty string clears an earlier selection. Missing values and
+    // non-strings are malformed and must leave the previous value alone.
+    if (key && typeof record?.value === "string") {
+      normalized.set(key, record.value);
     }
   }
   return Array.from(normalized, ([key, parameterValue]) => ({

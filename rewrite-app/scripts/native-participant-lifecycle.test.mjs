@@ -37,12 +37,127 @@ function load(file){
 }
 const tokens=load('native-tokens.ts'),{NativeHttpClient}=load('native-http-client.ts'),{CommandService}=load('test-controller/services/command.service.ts');
 
+test('a shared Booklet parser error keeps its XML diagnosis in the participant runtime', () => {
+  const {AppError} = load('app.interfaces.ts');
+  const {AppError: ParserError} = load('../native-monitor/app.interfaces.ts');
+  const error = new ParserError({type: 'xml', label: 'Invalid XML', description: 'wrong root-tag'});
+  assert.ok(error instanceof AppError);
+  assert.equal(error.description, 'wrong root-tag');
+});
+
 const memberFrom = (path, className) => {
   const file = resolve(root, path);
   const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true);
   const controller = source.statements.find(node => ts.isClassDeclaration(node) && node.name.text === className);
   return name => controller.members.find(node => node.name?.getText() === name);
 };
+
+test('only the 19.2 group monitor preview forces the Unit menu in addition to review and trial', () => {
+  const {TestMode} = load('shared/classes/test-mode.class.ts');
+  const previous = globalThis.document;
+  try {
+    for (const profile of [undefined, '19.0', '19.2', '19.0', undefined]) {
+      globalThis.document = {head: {querySelector: selector =>
+        selector === 'meta[name="testcenter-original-ui-version"]' && profile ? {content: profile} : null}};
+      const monitor = new TestMode('monitor-group');
+      assert.equal(monitor.showUnitMenu, profile === '19.2');
+      assert.equal(monitor.saveResponses, false);
+      assert.equal(monitor.receiveRemoteCommands, false);
+      for (const role of ['RUN-REVIEW', 'RUN-TRIAL']) assert.equal(new TestMode(role).showUnitMenu, true);
+      for (const role of ['MONITOR-STUDY', 'SYS-CHECK-LOGIN', 'RUN-HOT-RETURN', 'RUN-HOT-RESTART',
+        'RUN-DEMO', 'RUN-SIMULATION']) assert.equal(new TestMode(role).showUnitMenu, false);
+    }
+  } finally {
+    if (previous === undefined) delete globalThis.document;
+    else globalThis.document = previous;
+  }
+});
+
+test('manual reload uses the current player report and save receipt only once and cancels on retirement', async () => {
+  const member = memberFrom('test-controller/components/test-controller/test-controller.component.ts', 'TestControllerComponent');
+  const code = ts.transpileModule('class Controller {' + member('reload').getText() + '}',
+    {compilerOptions: {target:ts.ScriptTarget.ES2022}}).outputText;
+  assert.match(member('ngOnDestroy').getText(), /this\.reloadScope\.abort\(\)/);
+  for (const action of ['reload', 'replace', 'retire', 'destroy', 'unsecured', 'cancel', 'failure']) {
+    const calls = [];
+    const view = {location:{reload: () => calls.push('reload')}};
+    const controller = new Function('window', code + '\nreturn new Controller();')(view);
+    const save = Promise.withResolvers(), report = Promise.withResolvers(), cache = Promise.withResolvers();
+    let player = {};
+    const channel = {
+      ownedLease: () => player,
+      hold: () => { calls.push('hold'); return () => calls.push('release'); },
+      prepareUnitMove: () => report.promise
+    };
+    Object.assign(controller, {
+      reloadScope:new AbortController(), ownedTestId:'5', nativeHttp:{isCurrent:true},
+      apiService:{channel}, sharedBs:{refreshShell: () => cache.promise},
+      runErrors:{handleError: error => calls.push(error.message)},
+      tcs:{testId:'5', closeAllBuffers: (reason, state) => { calls.push([reason, state]); return save.promise; }}
+    });
+    const result = controller.reload();
+    await controller.reload();
+    assert.deepEqual(calls, ['hold']);
+    report.resolve(action !== 'cancel');
+    await Promise.resolve();
+    if (action === 'cancel') {
+      await result;
+      assert.deepEqual(calls, ['hold','release']);
+      continue;
+    }
+    assert.deepEqual(calls, ['hold', ['reload', 'saved']]);
+    if (action === 'replace') player = {};
+    if (action === 'retire') controller.nativeHttp.isCurrent = false;
+    if (action === 'destroy') controller.reloadScope.abort();
+    if (action === 'unsecured') controller.nativeHttp.hasUnsecuredUnitWrites = true;
+    if (action === 'failure') save.reject(Error('save failed'));
+    else save.resolve();
+    await Promise.resolve();
+    assert.equal(calls.includes('reload'), false);
+    cache.resolve(false);
+    await result;
+    const outcome = action === 'reload' ? ['reload'] : action === 'failure' ? ['save failed'] : [];
+    assert.deepEqual(calls, ['hold', ['reload', 'saved'], ...outcome, 'release']);
+    assert.equal(controller.reloading, false);
+  }
+});
+
+test('participant shell refresh accepts only its own worker and handles missing, retired and older workers', async () => {
+  const refresh = memberFrom('native-shared-backend.service.ts', 'NativeSharedBackendService')('refreshShell');
+  const code = ts.transpileModule('class Backend {' + refresh.getText() + '}',
+    {compilerOptions: {target:ts.ScriptTarget.ES2022}}).outputText;
+  const {appShellServiceWorkerScript} = load('../app-shell-service-worker.ts');
+  const baseURI = 'https://testcenter.example/app/';
+  const navigator = {serviceWorker:{controller:null}};
+  let timeout;
+  const backend = new Function('navigator','document','appShellServiceWorkerScript','setTimeout',
+    code + '\nreturn new Backend();')(navigator,{baseURI},appShellServiceWorkerScript,callback => { timeout = callback; });
+  const owner = new AbortController();
+  assert.equal(await backend.refreshShell(owner.signal), false);
+  let attempts = 0;
+  const worker = {scriptURL:baseURI + 'other.js',postMessage: (data, [port]) => {
+    attempts++;
+    assert.deepEqual(data,{type:'testcenter-refresh-shell-v1'});
+    port.postMessage(true);
+  }};
+  navigator.serviceWorker.controller = worker;
+  assert.equal(await backend.refreshShell(owner.signal), false);
+  assert.equal(attempts, 0);
+  worker.scriptURL = new URL(appShellServiceWorkerScript, baseURI).href;
+  assert.equal(await backend.refreshShell(owner.signal), true);
+  assert.equal(attempts, 1);
+  worker.postMessage = () => { throw Error('worker has stopped'); };
+  assert.equal(await backend.refreshShell(owner.signal), false);
+  worker.postMessage = () => { attempts++; };
+  const obsolete = backend.refreshShell(owner.signal);
+  timeout();
+  assert.equal(await obsolete, false);
+  const retired = backend.refreshShell(owner.signal);
+  owner.abort();
+  assert.equal(await retired, false);
+  assert.equal(await backend.refreshShell(owner.signal), false);
+  assert.equal(attempts, 3);
+});
 
 test('native pagehide preserves only the current saving Test polling disconnect notification', () => {
   const controller = memberFrom('test-controller/components/test-controller/test-controller.component.ts', 'TestControllerComponent');
@@ -215,15 +330,20 @@ test('only the exact native Simple 2.1.0 release receives structured Verona 3 an
   assert.deepEqual(selectPart({dataParts: {all: 'invalid'}}, 'answers'), {});
 });
 
+const simpleVersions = ['1.0.1', '2.1.0', '4.0.0', '5.2.0', '6.0.5'];
+function publishedSimple(version) {
+  const prefix = version === '6.0.5' ? 'verona-player-simple-' : 'verona-simple-player-';
+  const path = resolve(app, 'test-fixtures/original-testcenter/players/' + prefix + version + '.html.br.base64');
+  return brotliDecompressSync(Buffer.from(readFileSync(path, 'utf8'), 'base64')).toString('utf8');
+}
+
 test('only the exact native Simple releases fall back when a saved authored page is missing', async () => {
   const {prepareNativePlayerDocument, prepareNativePlayerHtml} = load('native-player-html.ts');
   const players = resolve(app, 'test-fixtures/original-testcenter/players');
   const previous = readFileSync(resolve(players, 'verona-player-simple-6.0.html'), 'utf8');
   assert.deepEqual(await prepareNativePlayerDocument(previous), {html: previous, restoresAuthoredPageIds: false});
-  for (const version of ['1.0.1', '2.1.0', '4.0.0', '5.2.0', '6.0.5']) {
-    const prefix = version === '6.0.5' ? 'verona-player-simple-' : 'verona-simple-player-';
-    const filename = resolve(players, prefix + version + '.html.br.base64');
-    const html = brotliDecompressSync(Buffer.from(readFileSync(filename, 'utf8'), 'base64')).toString('utf8');
+  for (const version of simpleVersions) {
+    const html = publishedSimple(version);
     const prepared = await prepareNativePlayerDocument(html);
     assert.equal(prepared.restoresAuthoredPageIds, true);
     const start = prepared.html.indexOf('const restoredPage = Number(');
@@ -245,6 +365,247 @@ test('only the exact native Simple releases fall back when a saved authored page
     assert.deepEqual(await prepareNativePlayerDocument(altered), {html: altered, restoresAuthoredPageIds: false});
   }
 });
+
+test('only the pinned Simple 6.0.5 and IQB sample definition preserve live inputs on external append', async () => {
+  const {prepareNativePlayerDocument, prepareInlineSystemCheck} = load('native-player-html.ts');
+  const fixture = resolve(app, 'test-fixtures/original-testcenter');
+  const file = resolve(fixture, 'players/verona-player-simple-6.0.5.html.br.base64');
+  const player = brotliDecompressSync(Buffer.from(readFileSync(file, 'utf8'), 'base64')).toString('utf8');
+  const definition = readFileSync(resolve(fixture, 'definitions/SAMPLE_UNITCONTENTS.HTM'), 'utf8');
+  const original = 'document.querySelector("#unit").innerHTML += await res.text();';
+  const append = 'document.querySelector("#unit").insertAdjacentHTML("beforeend", await res.text());';
+  assert.ok(definition.includes(original));
+  const {html} = await prepareNativePlayerDocument(player, definition);
+  const setUnit = html.slice(html.indexOf('_setUnit = unitDef =>'), html.indexOf('_setPlayerConfig = newPlayerConfig =>'));
+  let actual;
+  const document = {querySelector: () => ({append: content => {actual = content;}}),
+    createRange: () => ({createContextualFragment: content => content})};
+  new Function('document', 'Pages', 'definition', 'let ' + setUnit + '\n_setUnit(definition);')(
+    document, {get() {}}, definition);
+  assert.equal(actual === definition.replace(original, append), true);
+  const standard = await prepareNativePlayerDocument(player);
+  assert.deepEqual(await prepareNativePlayerDocument(player, definition + ' '), standard);
+  assert.deepEqual(await prepareNativePlayerDocument(player, definition.replace(original, '')), standard);
+  assert.equal((await prepareNativePlayerDocument(player + ' ', definition)).html, player + ' ');
+  assert.equal((await prepareInlineSystemCheck(player)).html.includes('unitDef.replace('), false);
+});
+
+test('only the pinned Simple 5.2 and 6.0.5 participant documents report a page command immediately after navigation', async () => {
+  const {prepareNativePlayerDocument, prepareNativePlayerHtml, prepareInlineSystemCheck} = load('native-player-html.ts');
+  for (const filename of ['verona-simple-player-5.2.0', 'verona-player-simple-6.0.5']) {
+    const path = resolve(app, 'test-fixtures/original-testcenter/players/' + filename + '.html.br.base64');
+    const source = brotliDecompressSync(Buffer.from(readFileSync(path, 'utf8'), 'base64')).toString('utf8');
+    const {html} = await prepareNativePlayerDocument(source);
+    const start = html.indexOf('document.addEventListener("vopPageNavigationCommand"');
+    const end = html.indexOf('document.addEventListener("vopNavigationDeniedNotification"', start);
+    assert.ok(start >= 0 && end > start);
+    const events = [], callbacks = [], delta = {playerState: {currentPage: '2'}};
+    let message = delta;
+    const register = new Function('document', 'Pages', 'Message', html.slice(start, end));
+    register({addEventListener: (type, listener) => {
+      assert.equal(type, 'vopPageNavigationCommand');
+      callbacks.push(listener);
+    }}, {goto: page => events.push(page)}, {
+      send: {_createStateMsg: () => message, _send: value => events.push(value)}
+    });
+    for (const listener of callbacks) listener({detail: {target: '2'}});
+    assert.deepEqual(events, ['2', delta]);
+    message = {};
+    for (const listener of callbacks) listener({detail: {target: '2'}});
+    assert.deepEqual(events, ['2', delta, '2']);
+    assert.equal(await prepareNativePlayerHtml(source), source);
+    assert.equal((await prepareNativePlayerDocument(source + ' ')).html, source + ' ');
+    assert.equal((await prepareInlineSystemCheck(source)).html.split('document.addEventListener("vopPageNavigationCommand"').length, 2);
+  }
+});
+
+test('only the five verified Simple participant releases report their own delta before confirming navigation', async () => {
+  const {prepareNativePlayerDocument, prepareNativePlayerHtml, prepareInlineSystemCheck} = load('native-player-html.ts');
+  for (const version of simpleVersions) {
+    const source = publishedSimple(version);
+    const doc = await prepareNativePlayerDocument(source);
+    assert.equal(doc.flushSimpleInput, true, version);
+    const start = doc.html.indexOf("window.addEventListener('message', event => {\n    const request = event.data;");
+    const end = doc.html.indexOf('\n  });', start);
+    assert.ok(start >= 0 && end > start, version);
+    const sent = [], parent = {postMessage: (m, origin) => {assert.equal(origin, '*'); sent.push(m);}};
+    let receive, delta = {unitState: {dataParts: {answers: 'last'}}};
+    const install = new Function('window', 'Message', 'sessionId', doc.html.slice(start, end + 6));
+    install({parent, addEventListener: (type, f) => {assert.equal(type, 'message'); receive = f;}},
+      {send: {_createStateMsg: () => delta, _send: msg => sent.push(msg)}}, 'current');
+    const request = {type: 'tcSimpleFlushInput', sessionId: 'current', requestId: 'request'};
+    const reply = {type: 'tcSimpleInputFlushed', sessionId: 'current', requestId: 'request'};
+    receive({source: {}, data: request});
+    for (const change of [{sessionId: 'old'}, {requestId: 7}, {type: 'vopStartCommand'}]) {
+      receive({source: parent, data: {...request, ...change}});
+    }
+    assert.deepEqual(sent, []);
+    receive({source: parent, data: request});
+    assert.deepEqual(sent, [delta, reply]);
+    delta = {};
+    receive({source: parent, data: request});
+    assert.deepEqual(sent.slice(2), [reply]);
+    for (const other of [await prepareNativePlayerHtml(source), (await prepareInlineSystemCheck(source)).html,
+      (await prepareNativePlayerDocument(source + ' ')).html]) assert.doesNotMatch(other, /tcSimpleFlushInput/);
+  }
+});
+
+test('Simple text input without a keyup uses the same debounced report as keyboard edits', async () => {
+  const {prepareNativePlayerDocument, prepareNativePlayerHtml, prepareInlineSystemCheck} = load('native-player-html.ts');
+  for (const version of simpleVersions) {
+    const source = publishedSimple(version);
+    const {html} = await prepareNativePlayerDocument(source);
+    const start = html.indexOf('const reportTextEdit = Time.debounce(');
+    const end = html.indexOf('\n  });', start);
+    assert.ok(start >= 0 && end > start, version);
+    const calls = [], handlers = {};
+    const install = new Function('PlayerUI', 'Answers', 'Time', 'Message', 'playerSettings', html.slice(start, end + 6));
+    const send = () => calls.push('report');
+    const ui = {itemElements: 'items', addEventListener(type, selector, fn) {
+      assert.equal(selector, 'items');
+      handlers[type] = fn;
+    }};
+    const answers = {};
+    if (version === '1.0.1') ui.markElementTouched = el => calls.push(el.id);
+    if (['5.2.0', '6.0.5'].includes(version)) answers.setStatusChanged = e => calls.push(e.target.id);
+    let registrations = 0;
+    const sent = [], delta = {unitState: {dataParts: {answers: '["β"]'}}};
+    let current = delta;
+    install(ui, answers, {debounce(fn, timeout) {
+      assert.equal(fn, send);
+      assert.equal(timeout, 100);
+      registrations += 1;
+      return send;
+    }}, {send: {vopStateChangedNotification: send, _createStateMsg: () => current,
+      _send: message => sent.push(message)}}, {debounceKeyboardEvents: 100});
+    assert.equal(registrations, 1);
+    const input = {isTrusted: true, inputType: 'insertText', target: {id: 'item'}};
+    for (const other of [{isTrusted: false}, {isComposing: true}, {inputType: undefined}]) {
+      handlers.input({...input, ...other});
+    }
+    assert.deepEqual(calls, []);
+    assert.deepEqual(sent, []);
+    handlers.input(input);
+    assert.deepEqual(sent, [delta], version);
+    handlers.keyup({});
+    assert.deepEqual(calls, ['2.1.0', '4.0.0'].includes(version) ? ['report', 'report'] : ['item', 'report', 'report']);
+    current = {};
+    handlers.input(input);
+    assert.deepEqual(sent, [delta], version);
+    for (const other of [await prepareNativePlayerHtml(source), (await prepareInlineSystemCheck(source)).html,
+      (await prepareNativePlayerDocument(source + ' ')).html]) assert.doesNotMatch(other, /reportTextEdit/);
+  }
+});
+
+test('the published Simple 6.0.5 flushes a changed value before immediate adaptive navigation', async () => {
+  const {prepareNativePlayerDocument, prepareNativePlayerHtml} = load('native-player-html.ts');
+  const filename = resolve(app, 'test-fixtures/original-testcenter/players/verona-player-simple-6.0.5.html.br.base64');
+  const source = brotliDecompressSync(Buffer.from(readFileSync(filename, 'utf8'), 'base64')).toString('utf8');
+  const {html} = await prepareNativePlayerDocument(source);
+  const start = html.indexOf("PlayerUI.addEventListener('change', PlayerUI.itemElements, Answers.setStatusChanged);");
+  const end = html.indexOf("PlayerUI.addEventListener('programmaticallyChange'", start);
+  assert.ok(start >= 0 && end > start);
+  const callbacks = [], events = [], changed = {unitState: {dataParts: {all: 'a'}}};
+  let state = changed;
+  const binding = new Function('PlayerUI', 'Answers', 'Message', html.slice(start, end));
+  binding({
+    itemElements: 'fields',
+    addEventListener(type, selector, fn) {
+      assert.equal(type, 'change');
+      assert.equal(selector, 'fields');
+      callbacks.push(fn);
+    }
+  }, {setStatusChanged: () => events.push('changed')}, {
+    send: {_createStateMsg: () => state, _send: value => events.push(value)}
+  });
+  callbacks.forEach(callback => callback());
+  assert.deepEqual(events, ['changed', changed]);
+  state = {};
+  callbacks.forEach(callback => callback());
+  assert.deepEqual(events, ['changed', changed, 'changed']);
+  assert.equal(await prepareNativePlayerHtml(source), source);
+  assert.equal((await prepareNativePlayerDocument(source + ' ')).html, source + ' ');
+});
+
+for (const version of ['2.12.3', '2.12.6']) {
+  test('the ASPECT ' + version + ' system check reads current answers only from its mounted Unit', async () => {
+    const {prepareNativePlayerDocument, prepareNativePlayerHtml, prepareInlineSystemCheck} = load('native-player-html.ts');
+    const filename = resolve(app, 'test-fixtures/original-testcenter/players/iqb-player-aspect-' + version + '.html.br.base64');
+    const source = brotliDecompressSync(Buffer.from(readFileSync(filename, 'utf8'), 'base64')).toString('utf8');
+    const prepared = await prepareInlineSystemCheck(source);
+    assert.equal(prepared.inlineCheckSnapshot, true);
+    assert.equal((await prepareNativePlayerDocument(source)).html, source);
+    assert.equal(await prepareNativePlayerHtml(source), source);
+    const altered = await prepareInlineSystemCheck(source + ' ');
+    assert.equal(altered.inlineCheckSnapshot, undefined);
+    assert.equal(altered.html, source + ' ');
+
+    const start = prepared.html.indexOf('const checkSnapshot =');
+    const end = prepared.html.indexOf('this.mediaPlayerService.mediaStatusChanged', start);
+    assert.ok(start >= 0 && end > start);
+    const injected = prepared.html.slice(start, prepared.html.lastIndexOf(';', end) + 1);
+    const parent = {}, replies = [];
+    let destroy, handler;
+    const frame = {
+      parent,
+      addEventListener(type, cb) { assert.equal(type, 'message'); handler = cb; },
+      removeEventListener(type, cb) { assert.equal(type, 'message'); assert.equal(handler, cb); handler = null; }
+    };
+    const responses = [];
+    new Function('window', injected).call({
+      ngUnsubscribe: {subscribe: cb => {destroy = cb;}},
+      veronaPostService: {sessionID: 'active'},
+      stateVariableStateService: {getResponses: () => []},
+      geometryVariableStateService: {getResponses: () => [{id: 'point'}]},
+      unitStateService: {getResponses: () => responses}
+    }, frame);
+    const ports = [{postMessage: value => replies.push(value), close: () => replies.push('closed')}];
+    const data = {type: 'tcInlineCheckGetState', sessionId: 'active', requestId: 'capture'};
+    handler({source: {}, data, ports});
+    handler({source: parent, data: {...data, sessionId: 'previous'}, ports});
+    handler({source: parent, data: {...data, type: 'tcSystemCheckGetState'}, ports});
+    handler({source: parent, data, ports: []});
+    assert.deepEqual(replies, []);
+    responses.push({value: 'latest'});
+    handler({source: parent, data, ports});
+    assert.deepEqual(replies, [{
+      sessionId: 'active', requestId: 'capture', unitStateDataType: 'iqb-standard@1.0',
+      dataParts: {stateVariableCodes: '[]', elementCodes: JSON.stringify(responses), geometryVariableCodes: '[{"id":"point"}]'}
+    }, 'closed']);
+    destroy();
+    assert.equal(handler, null);
+  });
+}
+
+test('only an inline system check with the published Simple 6.0.5 answers its parent on the supplied port', async () => {
+  const {prepareNativePlayerDocument, prepareInlineSystemCheck} = load('native-player-html.ts');
+  const filename = resolve(app, 'test-fixtures/original-testcenter/players/verona-player-simple-6.0.5.html.br.base64');
+  const source = brotliDecompressSync(Buffer.from(readFileSync(filename, 'utf8'), 'base64')).toString('utf8');
+  const prepared = await prepareInlineSystemCheck(source);
+  assert.equal(prepared.inlineCheckSnapshot, true);
+  assert.equal((await prepareInlineSystemCheck(source + ' ')).html, source + ' ');
+  assert.equal((await prepareInlineSystemCheck(source + ' ')).inlineCheckSnapshot, undefined);
+  assert.doesNotMatch((await prepareNativePlayerDocument(source)).html, /tcInlineCheckGetState/);
+
+  const start = prepared.html.lastIndexOf("window.addEventListener('message'", prepared.html.indexOf('tcInlineCheckGetState'));
+  const end = prepared.html.indexOf('\n  });', start);
+  assert.ok(start >= 0 && end > start);
+  const replies = [], parent = {}, ports = [{postMessage: value => replies.push(value), close: () => replies.push('closed')}];
+  const data = {type: 'tcInlineCheckGetState', sessionId: 'unit', requestId: 'one'};
+  const dataParts = {answers: 'value', audio: '[]'};
+  let handler;
+  const install = new Function('window', 'sessionId', 'Unit', 'unitStateDataType', prepared.html.slice(start, end + 6));
+  install({parent, addEventListener(type, cb) { assert.equal(type, 'message'); handler = cb; }},
+    'unit', {getData: () => dataParts}, 'verona');
+  handler({source: {}, data, ports});
+  handler({source: parent, data: {...data, sessionId: 'retired'}, ports});
+  handler({source: parent, data: {...data, type: 'tcSystemCheckGetState'}, ports});
+  handler({source: parent, data, ports: []});
+  assert.deepEqual(replies, []);
+  handler({source: parent, data, ports});
+  assert.deepEqual(replies, [{sessionId: 'unit', requestId: 'one', dataParts, unitStateDataType: 'verona'}, 'closed']);
+});
+
 test('destroying the actual owned injector retires only its Router adapter and preserves global navigation',async()=>{
  const core=await import(pathToFileURL(require.resolve('@angular/core')).href),{nativeOwnedRouter}=load('native-owned-router.ts');
  const {DefaultUrlSerializer}=await import(pathToFileURL(require.resolve('@angular/router')).href);const serializer=new DefaultUrlSerializer();
@@ -262,6 +623,34 @@ bindings.set(tokens.NATIVE_ERROR_RECEIVER,null);
 const {CustomtextService:NativeTexts}=load('shared/services/customtext/customtext.service.ts');
 const globalSettings=signal({customTexts:{}});
 bindings.set(Settings,{settings:globalSettings});
+test('native code feedback accepts the settings title and keeps the original heading within each text scope',()=>{
+ session();
+ const title='login_codeInputErrorTitle';
+ const heading='login_codeInputErrorHeading';
+ globalSettings.set({customTexts:{[title]:'Global title'}});
+ const texts=new NativeTexts();
+ const observed=texts.getCustomText$(heading);
+ assert.equal(observed.value,'Global title');
+ globalSettings.set({customTexts:{[title]:'Global title',[heading]:'Global heading'}});
+ publishSettings();
+ assert.equal(observed.value,'Global heading');
+ texts.addCustomTexts({[title]:'Login title'});
+ assert.equal(observed.value,'Login title');
+ texts.addCustomTexts({[heading]:'Legacy login'});
+ assert.equal(observed.value,'Legacy login');
+ texts.setBookletTexts({[title]:'Block title'});
+ assert.equal(observed.value,'Block title');
+ texts.setBookletTexts({[title]:''});
+ assert.equal(observed.value,'');
+ texts.restoreDefault(false);
+ assert.equal(observed.value,'Legacy login');
+ texts.restoreDefault(true);
+ assert.equal(observed.value,'Global heading');
+ globalSettings.set({customTexts:{}});
+ publishSettings();
+ assert.equal(observed.value,null);
+ texts.ngOnDestroy();
+});
 test('native custom text follows global, login and active Booklet scopes on the same subscription',()=>{
  session();
  globalSettings.set({customTexts:{}});
@@ -387,6 +776,51 @@ test('native resource progress counts actual UTF8 bytes and returns unmodified t
  await new Promise((done,reject)=>client.get('/file/cap/ws_1/resource',{observe:'events',reportProgress:true,responseType:'text'}).subscribe({next:v=>events.push(v),error:reject,complete:done}));
  assert.deepEqual(events.slice(0,-1).map(v=>[v.type,v.loaded,v.total]),[[3,1,3],[3,3,3]]);assert.equal(events.at(-1).body,'äx');assert.equal(events.at(-1).type,4);
 });
+test('IQB 19.2 Test errors choose the current participant text or operator guidance by claim', () => {
+  const {nativeRunErrorHelp} = load('native-run-error-help.ts');
+  for (const expired of [true, false]) {
+    const key = expired ? 'booklet_sessionerrormessage' : 'booklet_errormessage';
+    const claims = {test: []};
+    assert.equal(nativeRunErrorHelp(claims, expired, text => text), key);
+    for (const role of ['workspaceAdmin', 'superAdmin', 'testGroupMonitor', 'studyMonitor', 'attachmentManager']) {
+      const operator = {...claims, [role]: []};
+      const help = nativeRunErrorHelp(operator, expired, () => assert.fail('Operator used a participant text'));
+      assert.match(help, expired ? /Die Sitzung ist nicht mehr gültig/ : /unterbrochene Internetverbindung/);
+      assert.equal(nativeRunErrorHelp(undefined, expired, () => assert.fail('Anonymous actor used a participant text')), help);
+    }
+  }
+});
+
+test('native Test rejection reports only the status to its active view before retiring the actor', async t => {
+  const owner = session(), client = new NativeHttpClient();
+  t.after(() => client.ngOnDestroy());
+  const notices = [];
+  client.sessionRejected$.subscribe({
+    next: status => notices.push([status, client.isCurrent]),
+    complete: () => notices.push('complete')
+  });
+  globalThis.fetch = async () => new Response('Do not pass through a private payload', {status: 403});
+  client.get('/test/1').subscribe();
+  await settle();
+  assert.deepEqual(notices, [[403, true], 'complete']);
+  assert.equal(owner.access(), null);
+});
+
+test('a late native Test rejection cannot replace the next actor with an expired-session dialog', async t => {
+  const owner = session(), client = new NativeHttpClient();
+  t.after(() => client.ngOnDestroy());
+  const notices = [];
+  client.sessionRejected$.subscribe(status => notices.push(status));
+  let release;
+  globalThis.fetch = () => new Promise(resolve => { release = resolve; });
+  client.get('/test/1').subscribe();
+  owner.replace();
+  release(new Response('', {status: 403}));
+  await settle();
+  assert.deepEqual(notices, []);
+  assert.equal(owner.access().token, 'actor-B');
+});
+
 test('native 401 retires the actor even with an empty response body',async()=>{
  const owner=session(),client=new NativeHttpClient();globalThis.fetch=async()=>new Response('',{status:401});let completed=false;client.get('/test/1/commands').subscribe({complete:()=>completed=true});await settle();await settle();assert.equal(owner.access(),null);assert.equal(completed,true);
 });
@@ -395,6 +829,7 @@ test('actual native transport keeps a newer pre-buffer draft when an older write
  Object.defineProperty(globalThis,'localStorage',{configurable:true,value:f.storage});Object.defineProperty(globalThis,'navigator',{configurable:true,value:{locks:f.manager}});
  t.after(()=>{if(priorStorage)Object.defineProperty(globalThis,'localStorage',priorStorage);else delete globalThis.localStorage;if(priorNavigator)Object.defineProperty(globalThis,'navigator',priorNavigator);else delete globalThis.navigator;});
  session();const client=new NativeHttpClient();await client.prepareUnitJournal(true);let release;const requests=[];
+ await openSavedUnit(client,'UNIT_A');
  globalThis.fetch=async(url,options)=>{requests.push({url:String(url),headers:options.headers,payload:options.body});return new Promise(done=>{release=done;});};
  client.captureUnitResponse('UNIT_A','ORIGINAL',{answer:'old'},'owned');
  const done=rx.firstValueFrom(client.unitWrite('response','1','UNIT_A',{timeStamp:111,dataParts:{answer:'old'},responseType:'owned',originalUnitId:'ORIGINAL'}));await turn();
@@ -414,8 +849,339 @@ function testJournalStorage(t){
  Object.defineProperty(globalThis,'localStorage',{configurable:true,value:f.storage});Object.defineProperty(globalThis,'navigator',{configurable:true,value:{locks:f.manager}});
  t.after(()=>{f.close();if(priorStorage)Object.defineProperty(globalThis,'localStorage',priorStorage);else delete globalThis.localStorage;if(priorNavigator)Object.defineProperty(globalThis,'navigator',priorNavigator);else delete globalThis.navigator;});return f;
 }
+const openingState = {newState:[{key:'PLAYER',content:'LOADING',timeStamp:1}],originalUnitId:'ORIGINAL'};
+// Set up an already open Unit for controls that hold a response itself.
+async function openSavedUnit(client,alias){
+ let opened=0;
+ globalThis.fetch=async (url,options)=>{
+  assert.equal(new URL(url).pathname,'/test/1/unit/'+alias+'/state');
+  assert.equal(options.method,'PATCH');
+  assert.deepEqual(JSON.parse(options.body),openingState);
+  opened++;
+  return new Response('',{status:200});
+ };
+ await rx.firstValueFrom(client.unitWrite('state','1',alias,openingState));
+ assert.equal(opened,1);
+}
+const earlyPlayerLog = {logEntries:[{key:'DEMO_ANSWER_CHANGED',content:'typed',timeStamp:2}],originalUnitId:'ORIGINAL'};
+const earlyPlayerAnswer = {timeStamp:3,dataParts:{answer:'erste Antwort Ω'},responseType:'owned',originalUnitId:'ORIGINAL'};
+
+async function heldUnitStart(t) {
+ const f=testJournalStorage(t),owner=session(),client=new NativeHttpClient();
+ t.after(()=>client.ngOnDestroy());
+ await client.prepareUnitJournal(true);
+ await client.retryPendingUnits();
+ const first=Promise.withResolvers(),sent=[];
+ globalThis.fetch=async (url,options)=>{
+  const path=new URL(url).pathname;
+  sent.push({path,body:JSON.parse(options.body),id:options.headers['X-Native-Delivery-Id'],token:options.headers.AuthToken});
+  if(sent.length===1)return first.promise;
+  return new Response('',{status:options.method==='PATCH'?200:201});
+ };
+ const send=(kind,body,alias='A')=>client.unitWrite(kind,'1',alias,body);
+ const deliver=(...args)=>rx.firstValueFrom(send(...args));
+ const paths=()=>sent.map(p=>p.path.replace('/test/1/unit/',''));
+ return {f,client,owner,first,sent,send,deliver,paths};
+}
+
+test('a first Unit state receipt precedes early Player logs and answers without serializing other Units or later edits',async t=>{
+ const {f,first,sent,deliver,paths}=await heldUnitStart(t);
+ const opening=deliver('state',openingState);
+ const log=deliver('log',earlyPlayerLog),answer=deliver('response',earlyPlayerAnswer);
+ await deliver('state',openingState,'B');
+ await deliver('log',earlyPlayerLog,'B');
+ assert.deepEqual(paths(),['A/state','B/state','B/log']);
+ assert.notEqual(f.storage.length,0);
+ first.resolve(new Response('',{status:200}));
+ await Promise.all([opening,log,answer]);
+ assert.deepEqual(paths(),['A/state','B/state','B/log','A/log','A/response']);
+ assert.deepEqual(sent[3].body,earlyPlayerLog);
+ assert.deepEqual(sent[4].body,earlyPlayerAnswer);
+ assert.equal(new Set(sent.map(p=>p.id)).size,5);
+ assert.equal(f.storage.length,0);
+ const next=Promise.withResolvers(),fetchNow=globalThis.fetch;
+ globalThis.fetch=(url,options)=>options.method==='PATCH'?next.promise:fetchNow(url,options);
+ const pending=deliver('state',{...openingState,newState:[]});
+ await deliver('log',earlyPlayerLog);
+ assert.equal(paths().at(-1),'A/log');
+ next.resolve(new Response('',{status:200}));
+ await pending;
+});
+
+for(const head of ['log','response'])test('a Player '+head+' before any Unit state safely initializes the target once',async t=>{
+ const {f,first,sent,deliver,paths}=await heldUnitStart(t);
+ const next=head==='log'?'response':'log';
+ const body=kind=>kind==='log'?earlyPlayerLog:earlyPlayerAnswer;
+ const started=deliver(head,body(head));
+ const joined=deliver(next,body(next));
+ await turn();
+ assert.deepEqual(paths(),['A/state']);
+ assert.deepEqual(sent[0].body,{newState:[],originalUnitId:'ORIGINAL'});
+ first.resolve(new Response('',{status:200}));
+ await Promise.all([started,joined]);
+ assert.deepEqual(paths().slice(1).sort(),['A/log','A/response']);
+ const packet=sent.find(p=>p.path.endsWith('/'+head));
+ assert.equal(packet.id,sent[0].id);
+ assert.deepEqual(packet.body,body(head));
+ assert.equal(f.storage.length,0);
+});
+
+test('a cancelled first Unit request releases an independent log without acknowledging the cancelled state',async t=>{
+ const {f,first,sent,send,deliver,paths,client}=await heldUnitStart(t);
+ const opening=send('state',openingState).subscribe();
+ const log=deliver('log',earlyPlayerLog);
+ await turn();
+ assert.deepEqual(paths(),['A/state']);
+ opening.unsubscribe();
+ await log;
+ assert.deepEqual(paths(),['A/state','A/state','A/log']);
+ assert.deepEqual(sent[1].body,{newState:[],originalUnitId:'ORIGINAL'});
+ assert.equal(sent[1].id,sent[2].id);
+ assert.notEqual(sent[0].id,sent[2].id);
+ first.resolve(new Response('',{status:200}));
+ await turn();
+ assert.notEqual(f.storage.length,0);
+ await client.retryPendingUnits();
+ assert.equal(paths().at(-1),'A/state');
+ assert.equal(sent.at(-1).id,sent[0].id);
+ assert.equal(f.storage.length,0);
+});
+
+test('a failed Unit start cannot release early writes until an explicit retry saves the target',async t=>{
+ const {f,first,sent,send,paths,client}=await heldUnitStart(t);
+ t.mock.timers.enable({apis:['setTimeout']});
+ f.storage.failing=true;
+ let completed=0,failed=0;
+ const recorded={complete:()=>completed++,error:()=>failed++};
+ let online=false;
+ const transport=globalThis.fetch;
+ globalThis.fetch=async (url,options)=>{
+  const firstTry=!sent.length;
+  const result=transport(url,options);
+  return online||firstTry?result:new Response('',{status:503});
+ };
+ send('state',openingState).subscribe(recorded);
+ send('log',earlyPlayerLog).subscribe(recorded);
+ send('response',earlyPlayerAnswer).subscribe(recorded);
+ first.resolve(new Response('',{status:503}));
+ await turn();
+ for(const delay of [50,500,1000,2000]){t.mock.timers.tick(delay);await turn();}
+ assert.deepEqual(paths(),Array(5).fill('A/state'));
+ assert.equal(completed,0);
+ assert.equal(failed,0);
+ assert.equal(client.hasUnsecuredUnitWrites,true);
+ f.storage.failing=false;
+ online=true;
+ await client.retryPendingUnits();
+ assert.equal(sent[5].id,sent[0].id);
+ assert.deepEqual(sent[5].body,openingState);
+ assert.equal(paths().slice(5).filter(p=>p.endsWith('/state')).length,2,'Only the saved state and the original response preflight are needed');
+ assert.deepEqual(paths().filter(p=>!p.endsWith('/state')).sort(),['A/log','A/response']);
+ assert.equal(completed,3);
+ assert.equal(failed,0);
+ assert.equal(client.hasUnsecuredUnitWrites,false);
+ assert.equal(f.storage.length,0);
+});
+
+test('a retired actor cancels waiting Player writes and a fresh client restores the still-pending log',async t=>{
+ const {f,first,sent,send,paths,owner}=await heldUnitStart(t);
+ send('log',earlyPlayerLog).subscribe();
+ const unready=send('response',earlyPlayerAnswer).subscribe();
+ unready.unsubscribe();
+ await turn();
+ assert.deepEqual(paths(),['A/state']);
+ owner.replace();
+ first.resolve(new Response('',{status:200}));
+ await turn();
+ assert.deepEqual(paths(),['A/state']);
+ assert.notEqual(f.storage.length,0);
+ session();
+ const resumed=new NativeHttpClient();
+ t.after(()=>resumed.ngOnDestroy());
+ await resumed.prepareUnitJournal(true);
+ await resumed.retryPendingUnits();
+ const retained=sent.find(p=>p.path.endsWith('/log'));
+ assert.equal(retained.id,sent[0].id);
+ assert.deepEqual(retained.body,earlyPlayerLog);
+ assert.ok(sent.slice(1,sent.indexOf(retained)).some(p=>p.path.endsWith('/state')&&p.id===retained.id));
+ assert.ok(sent.every(p=>p.token==='actor-A'));
+ assert.equal(f.storage.length,0);
+});
 const nativeBase={version:1,revision:0,controlEpoch:0};
 const stateAck=(superseded=false)=>new Response('',{headers:{'X-Native-State-Result':JSON.stringify({version:1,revision:1,controlEpoch:1,superseded})}});
+async function heldTestState(t) {
+ const f=testJournalStorage(t);session();
+ const client=new NativeHttpClient();
+ t.after(()=>client.ngOnDestroy());
+ const sent=[],replies=[],logs=[],attempts=new rx.Subject();
+ globalThis.fetch=async (url,options)=>{
+  if (options.method==='GET') return new Response('{"workspaceId":1}',{headers:{'X-Native-State-Base':JSON.stringify(nativeBase)}});
+  if (String(url).endsWith('/log')) { logs.push(options.body);return new Response(''); }
+  assert.equal(options.method,'PATCH');
+  sent.push({body:JSON.parse(options.body),id:options.headers['X-Native-Delivery-Id'],base:JSON.parse(options.headers['X-Native-State-Base'])});
+  return new Promise(resolve=>{replies.push(resolve);attempts.next(sent.length);});
+ };
+ await rx.firstValueFrom(client.get('/test/1',{nativeStateProtocol:true}));
+ await client.prepareJournals(true);
+ const write=n=>{
+  const entries=[{key:'CURRENT_UNIT_ID',content:'Unit '+n,timeStamp:n}];
+  client.captureTestState(entries);
+  return client.testWrite('state','1',entries);
+ };
+ return {client,storage:f.storage,sent,replies,logs,write,attempts};
+}
+async function tabTestFixture(t) {
+ const tab = nativeUnitJournalFixture();
+ const main = globalThis.window;
+ t.after(() => { tab.close(); globalThis.window = main; });
+ globalThis.window = Object.assign(new EventTarget(), {sessionStorage:tab.storage});
+ const fixture = await heldTestState(t);
+ fixture.storage.setItem = () => { throw new DOMException('Full','QuotaExceededError'); };
+ const guarded = () => {
+  const event = new Event('beforeunload',{cancelable:true});
+  Object.defineProperty(event,'returnValue',{writable:true,value:true});
+  return !window.dispatchEvent(event);
+ };
+ return {...fixture,tab:tab.storage,guarded};
+}
+
+test('tab checkpoints protect the page and retry the exact failed state before its successor',async t=>{
+ const {client,tab,sent,replies,write,guarded} = await tabTestFixture(t);
+ assert.equal(guarded(),false);
+ const staged = write(1);
+ assert.equal(guarded(),true);
+ assert.equal(client.hasPendingTabTestWrites,true);
+ const first = staged.subscribe();
+ const second = write(2).subscribe();
+ await turn();
+ assert.equal(sent.length,1);
+ await client.retryPendingUnits();
+ assert.equal(sent.length,1,'an active send owns its retry schedule');
+ second.unsubscribe();
+ first.unsubscribe();
+ await turn();
+ const retry = client.retryPendingUnits();
+ await turn();
+ assert.equal(sent.length,2);
+ assert.deepEqual(sent[1],sent[0]);
+ assert.equal(guarded(),true);
+ replies[1](stateAck());
+ await turn();
+ assert.equal(sent.length,3);
+ assert.equal(sent[2].base.previousDeliveryId,sent[1].id);
+ assert.equal(sent[2].body[0].content,'Unit 2');
+ assert.equal(guarded(),true);
+ replies[2](stateAck());
+ await retry;
+ assert.equal(guarded(),false);
+ assert.equal(client.hasPendingTabTestWrites,false);
+ assert.equal(tab.length,0);
+ replies[0](stateAck());
+});
+
+test('a tab checkpoint stays guarded after another outage and never crosses a retired view',async t=>{
+ const {client,tab,sent,replies,write,guarded} = await tabTestFixture(t);
+ const first = write(1).subscribe();
+ await turn();
+ first.unsubscribe();
+ const before = [...tab.values];
+ const retry = client.retryPendingUnits();
+ await turn();
+ assert.equal(sent.length,2);
+ replies[1](new Response('',{status:503}));
+ await retry;
+ assert.equal(sent.length,2);
+ assert.equal(guarded(),true);
+ assert.deepEqual([...tab.values],before);
+ client.ngOnDestroy();
+ assert.equal(guarded(),false);
+ await client.retryPendingUnits();
+ assert.equal(sent.length,2);
+ replies[0](stateAck());
+ await turn();
+ assert.deepEqual([...tab.values],before);
+});
+
+test('a damaged tab checkpoint leaves the original bytes intact and does not block Unit recovery',async t=>{
+ const {client,tab,sent,replies,write,guarded} = await tabTestFixture(t);
+ const first = write(1).subscribe();
+ await turn();
+ first.unsubscribe();
+ const [key] = tab.values.keys();
+ tab.setItem(key,'not a checkpoint');
+ const errors=[];
+ client.receiveError=error=>errors.push(error);
+ let restored=0;
+ const retry=client.unitJournal.retryPersistence.bind(client.unitJournal);
+ client.unitJournal.retryPersistence=()=>{restored++;retry();};
+ await client.retryPendingUnits();
+ assert.equal(restored,1);
+ assert.equal(errors.length,1);
+ assert.doesNotMatch(errors[0].message,/not a checkpoint/);
+ assert.equal(sent.length,1);
+ assert.equal(guarded(),true);
+ assert.equal(tab.getItem(key),'not a checkpoint');
+ replies[0](stateAck());
+});
+
+test('dependent native Test state waits for the previous receipt while independent logs continue',async t=>{
+ const {client,storage,sent,replies,logs,write}=await heldTestState(t);
+ const complete=[1,2,3].map(n=>rx.firstValueFrom(write(n),{defaultValue:null}));
+ await rx.firstValueFrom(client.testWrite('log','1',[{key:'FOCUS',content:'HAS',timeStamp:4}]));
+ await turn();
+ assert.equal(logs.length,1);
+ for (let i=0;i<3;i++) {
+  assert.equal(sent.length,i+1,'A successor must not exhaust its retries while its predecessor is still in flight.');
+  assert.deepEqual(sent[i].body,[{key:'CURRENT_UNIT_ID',content:'Unit '+(i+1),timeStamp:i+1}]);
+  assert.equal(sent[i].base.previousDeliveryId,sent[i-1]?.id);
+  replies[i](stateAck());await complete[i];await turn();
+ }
+ assert.equal(new Set(sent.map(x=>x.id)).size,3);
+ assert.equal(storage.length,0);
+});
+test('a transient retry keeps the original Test-state delivery ahead of its successor',async t=>{
+ const {storage,sent,replies,write,attempts}=await heldTestState(t);
+ const first=rx.firstValueFrom(write(1),{defaultValue:null});
+ const second=rx.firstValueFrom(write(2),{defaultValue:null});
+ await turn();
+ const retry=rx.firstValueFrom(attempts.pipe(ops.timeout(3000)));
+ replies[0](new Response('',{status:503}));
+ assert.equal(await retry,2);
+ assert.equal(sent.length,2);
+ assert.deepEqual(sent[0],sent[1]);
+ replies[1](stateAck());await first;await turn();
+ assert.equal(sent.length,3);
+ assert.equal(sent[2].base.previousDeliveryId,sent[1].id);
+ replies[2](stateAck());await second;
+ assert.equal(storage.length,0);
+});
+test('retiring a native Test leaves a queued successor unsent and recoverable',async t=>{
+ const {client,storage,sent,replies,write,attempts}=await heldTestState(t);
+ const first=write(1).subscribe(),next=write(2).subscribe();
+ await turn();
+ client.ngOnDestroy();
+ assert.ok(first.closed&&next.closed);
+ replies[0](stateAck());await turn();
+ assert.equal(sent.length,1);
+ assert.ok(storage.length>0);
+ const resumed=new NativeHttpClient();t.after(()=>resumed.ngOnDestroy());
+ await rx.firstValueFrom(resumed.get('/test/1',{nativeStateProtocol:true}));
+ // Reopening acquires the previous journal asynchronously. Observe the
+ // actual requests instead of estimating how many event-loop turns it takes.
+ const restored=rx.firstValueFrom(attempts.pipe(ops.timeout(3000)));
+ const recovery=resumed.prepareJournals(true);
+ assert.equal(await restored,2);
+ assert.equal(sent.length,2);
+ assert.deepEqual(sent[1],sent[0]);
+ const successor=rx.firstValueFrom(attempts.pipe(ops.timeout(3000)));
+ replies[1](stateAck());
+ assert.equal(await successor,3);
+ assert.equal(sent.length,3);
+ assert.equal(sent[2].base.previousDeliveryId,sent[1].id);
+ assert.equal(sent[2].body[0].content,'Unit 2');
+ replies[2](stateAck());assert.equal(await recovery,true);
+ assert.equal(storage.length,0);
+});
 test('actual native transport recovers pre-buffer Test state with the original base and predecessor before accepting new input',async t=>{
  const f=testJournalStorage(t);session();let currentBase=nativeBase;const calls=[];
  globalThis.fetch=async(url,options)=>{calls.push({url:String(url),headers:options.headers,body:options.body});return options.method==='GET'?new Response('{"workspaceId":1}',{headers:{'X-Native-State-Base':JSON.stringify(currentBase)}}):stateAck();};
@@ -431,6 +1197,63 @@ test('a superseded normal state is acknowledged locally and raises one reload er
  const f=testJournalStorage(t);session();let writes=0;globalThis.fetch=async(_url,options)=>options.method==='GET'?new Response('{"workspaceId":1}',{headers:{'X-Native-State-Base':JSON.stringify(nativeBase)}}):(writes++,stateAck(true));
  const client=new NativeHttpClient();t.after(()=>client.ngOnDestroy());await rx.firstValueFrom(client.get('/test/1',{nativeStateProtocol:true}));await client.prepareJournals(true);
  client.captureTestState([{key:'CONTROLLER',content:'RUNNING',timeStamp:1}]);await assert.rejects(rx.firstValueFrom(client.testWrite('state','1',[{key:'CONTROLLER',content:'RUNNING',timeStamp:1}])),error=>error.code===409&&error.description.includes('neu laden'));assert.equal(writes,1);assert.equal(f.storage.length,0);
+});
+async function openDisconnectedPage(t, confirmed) {
+ testJournalStorage(t);session();
+ const previous=globalThis.document;
+ globalThis.document={head:{querySelector:name=>name==='meta[name="testcenter-original-ui-version"]'?{content:'19.2'}:null}};
+ t.after(()=>{globalThis.document=previous;});
+ const client=new NativeHttpClient(),page='3805bb3d-a6aa-46e7-9c19-f98025ade003';
+ t.after(()=>client.ngOnDestroy());
+ const requests=[],arrived=Promise.withResolvers(),release=Promise.withResolvers();
+ t.after(()=>release.resolve());
+ globalThis.fetch=async (url,options)=>{
+  const path=new URL(url).pathname;
+  requests.push({path,headers:options.headers});
+  if(path==='/test/1')return new Response('{"workspaceId":1,"laststate":{"CONNECTION":"LOST"}}',{headers:{
+   'X-Native-State-Base':JSON.stringify(nativeBase),'X-Native-Connection-Page':page}});
+  if(path==='/test/1/commands'){
+   arrived.resolve();await release.promise;
+   return new Response('[]',{headers:{'X-Native-Connection-Revision':'1'}});
+  }
+  assert.equal(path,'/test/1/state');
+  return new Response('',{headers:{'X-Native-State-Result':JSON.stringify({
+   ...nativeBase,revision:1,superseded:true,...(confirmed?{pollingConfirmed:true}:{})})}});
+ };
+ await rx.firstValueFrom(client.get('/test/1',{nativeStateProtocol:true,nativeConnectionPage:true}));
+ await client.prepareJournals(true);
+ return {client,page,requests,arrived,release};
+}
+test('a 19.2 reload can announce polling before a slow command read without changing other field revisions',async t=>{
+ const {client,page,requests,arrived,release}=await openDisconnectedPage(t,true);
+ const status=new rx.BehaviorSubject('polling'),seen=[];
+ const subscription=client.afterConnectionRecovery(status).subscribe(x=>seen.push(x));t.after(()=>subscription.unsubscribe());
+ assert.deepEqual(seen,['polling']);
+ const poll=rx.firstValueFrom(client.get('/test/1/commands'));await arrived.promise;
+ assert.equal(requests.at(-1).headers['X-Native-Connection-Page'],page);
+ const packet=[{key:'CONNECTION',content:'POLLING',timeStamp:20},{key:'CURRENT_UNIT_ID',content:'1',timeStamp:21}];
+ client.captureTestState(packet);
+ status.next('ws-online');
+ assert.deepEqual(seen,['polling']);
+ release.resolve();await poll;
+ assert.deepEqual(seen,['polling','ws-online']);
+ await rx.firstValueFrom(client.testWrite('state','1',packet));
+ assert.equal(requests.at(-1).headers['X-Native-Connection-Page'],page);
+ assert.deepEqual(JSON.parse(requests.at(-1).headers['X-Native-State-Base']),nativeBase);
+ // A later stale event remains an error even if the same confirmation is repeated.
+ const later=[{key:'CURRENT_UNIT_ID',content:'2',timeStamp:22}];
+ client.captureTestState(later);
+ await assert.rejects(rx.firstValueFrom(client.testWrite('state','1',later)),error=>error.code===409);
+ assert.equal(requests.at(-1).headers['X-Native-Connection-Page'],undefined);
+ status.next('ws-offline');
+ assert.deepEqual(seen,['polling','ws-online'],'an in-page disconnect must still wait for the next command read');
+});
+test('a 19.2 polling packet with another superseded field still asks for a reload',async t=>{
+ const {client,page,requests}=await openDisconnectedPage(t,false);
+ const packet=[{key:'CONNECTION',content:'POLLING',timeStamp:20},{key:'CURRENT_UNIT_ID',content:'old',timeStamp:21}];
+ client.captureTestState(packet);
+ await assert.rejects(rx.firstValueFrom(client.testWrite('state','1',packet)),error=>error.code===409);
+ assert.equal(requests.at(-1).headers['X-Native-Connection-Page'],page);
 });
 test('a real command ACK changes only future event contexts and obsolete earlier entries do not block command completion',async t=>{
  const f=testJournalStorage(t);session();const calls=[],newBase={version:1,revision:7,controlEpoch:5};
@@ -561,6 +1384,46 @@ test('a delayed old native view cleanup cannot retire the replacement frame leas
 });
 angular.Component=()=>value=>value;angular.ViewChild=()=>()=>{};
 const {VeronaAPIService}=load('test-controller/services/verona-api.service.ts'),{UnithostComponent}=load('test-controller/components/unithost/unithost.component.ts');
+test('block release words use the login keypad only when every position can be entered', () => {
+  const {blockInputMode} = load('shared/components/code-input/code-keypad.ts');
+  for (const [mode, word] of [
+    ['keypad-numbers', '987654321'],
+    ['keypad-symbols', '123456789'],
+    ['keypad-symbols-alt', '654321']
+  ]) {
+    assert.equal(blockInputMode(mode, word.length, word), mode);
+    for (const length of [undefined, word.length - 1]) {
+      assert.equal(blockInputMode(mode, length, word), 'text-field');
+    }
+    for (const prompt of ['sample', 'Ö', '901', 'a123', '1 2', '1.2']) {
+      assert.equal(blockInputMode(mode, prompt.length, prompt), 'text-field');
+    }
+  }
+  assert.equal(blockInputMode('text-field', 3, '123'), 'text-field');
+  assert.equal(blockInputMode('keypad-symbols-alt', 3, '127'), 'text-field');
+  assert.equal(blockInputMode('keypad-symbols', 3, '127'), 'keypad-symbols');
+});
+
+test('a shorter release word keeps the configured keys with exactly one slot per required symbol', () => {
+  const {blockInputMode} = load('shared/components/code-input/code-keypad.ts');
+  for (const mode of ['keypad-numbers', 'keypad-symbols', 'keypad-symbols-alt']) {
+    assert.equal(blockInputMode(mode, 4, '123'), mode);
+    assert.equal(blockInputMode(mode, 5, '2'), mode);
+    assert.equal(blockInputMode(mode, 4, '120'), 'text-field');
+    assert.equal(blockInputMode(mode, 4, ''), 'text-field');
+    const host = Object.create(UnithostComponent.prototype);
+    host.tcs = { currentUnit: { parent: { locked: { through: { restrictions: { codeToEnter: { code: '123' } } } } } } };
+    host.loginInputMode = mode;
+    host.loginInputLength = 4;
+    assert.equal(host.codeInputMode, mode);
+    assert.equal(host.codeInputLength, 3);
+    host.tcs.currentUnit.parent.locked.through.restrictions.codeToEnter.code = '1234';
+    assert.equal(host.codeInputLength, 4);
+    host.tcs.currentUnit.parent.locked.through.restrictions.codeToEnter.code = 'sample';
+    assert.equal(host.codeInputMode, 'text-field');
+  }
+});
+
 function unitHost(){
  bindings.set(navigationTypes.Router,{currentNavigation:()=>null,lastSuccessfulNavigation:()=>null});
  const owner=new AbortController(),client={accessSignal:owner.signal,get isCurrent(){return !owner.signal.aborted;}},sent=[];bindings.set(NativeHttpClient,client);bindings.set(tokens.NATIVE_FILE_SERVER_URL,'/');const api=new VeronaAPIService();
@@ -685,6 +1548,19 @@ test('destroying the actual Unit host before its deferred initialization prevent
 });
 const {UnitDeactivateGuard}=load('test-controller/routing/unit-deactivate.guard.ts');
 function leaving(){const f=playerChannel(),pending=new rx.Subject(),events=new rx.Subject();let id=7;const client={ownError:error=>error,accessSignal:f.owner.signal,get isCurrent(){return !f.owner.signal.aborted;}},tcs={booklet:{config:{}},getUnitDeactivationCheck:()=>pending},router={currentNavigation:()=>({id,trigger:'imperative'}),events};bindings.set(NativeHttpClient,client);return{...f,pending,events,tcs,router,guard:new UnitDeactivateGuard(tcs,router),component:{holdPlayer:()=>f.channel.hold()},nextNavigation:()=>id++};}
+test('native unit deactivation without a mounted outlet still performs the leave check', async () => {
+ for (const allow of [false, true]) {
+  const f = leaving();
+  const targets = [];
+  f.tcs.getUnitDeactivationCheck = url => { targets.push(url); return rx.of(allow); };
+  const result = f.guard.canDeactivate(null, {}, {}, {url: '/native-test/1/status'});
+  assert.equal(await rx.firstValueFrom(result), allow);
+  assert.deepEqual(targets, ['/native-test/1/status']);
+  f.events.next(new navigationTypes.NavigationEnd(7));
+  assert.equal(f.events.observers.length, 0);
+  f.channel.destroy();
+ }
+});
 test('actual native leave guard retains the frame inert through saving and restores it unchanged on Stay',()=>{
  const f=leaving(),before=f.frame;let result;f.guard.canDeactivate(f.component,{}, {},{url:'/native-test/1/u/2'}).subscribe(v=>result=v);assert.equal(f.frame.inert,true);assert.equal(f.frame.isConnected,true);assert.equal(result,undefined);f.pending.next(false);assert.equal(result,false);assert.equal(f.frame,before);assert.equal(f.frame.inert,false);assert.equal(f.frame.isConnected,true);assert.equal(f.events.observers.length,0);f.channel.destroy();
 });
@@ -744,8 +1620,26 @@ function overlayUi(){
  const dialogs=[],snacks=[],nodes=new Map();
  const parentDialog={open(component,config){const closed=new rx.Subject(),element={removed:false,remove(){this.removed=true;}},ref={id:dialogs.length,config,element,closes:0,disposes:0,detects:0,afterClosed:()=>closed,close(value){this.closes++;closed.next(value);closed.complete();},componentRef:{location:{nativeElement:element},changeDetectorRef:{detectChanges(){ref.detects++;}}}};dialogs.push(ref);return ref;}};
  const cdkDialog={getDialogById(id){const ref=dialogs[id];return ref&&{overlayRef:{dispose(){ref.disposes++;ref.element.remove();ref.close();}}};}};
- const parentSnack={open(message,action,config){const dismissed=new rx.Subject(),panel=config.panelClass.at(-1),element={removed:false,remove(){this.removed=true;nodes.delete(panel);}},ref={message,config,element,dismisses:0,afterDismissed:()=>dismissed,dismiss(){this.dismisses++;dismissed.next();dismissed.complete();}};snacks.push(ref);nodes.set(panel,element);return ref;},dismiss(){throw Error('Unowned global dismissal');}};
- return{dialogs,snacks,parentDialog,cdkDialog,parentSnack,document:{querySelectorAll(selector){return nodes.has(selector.slice(1))?[nodes.get(selector.slice(1))]:[];}}};
+ const parentSnack={
+  open(message,action,config){
+   const opened=new rx.Subject(),dismissed=new rx.Subject(),panel=config.panelClass.at(-1);
+   const element={
+    classList:{contains:name=>config.panelClass.includes(name)},removed:false,
+    remove(){this.removed=true;nodes.delete(panel);}
+   };
+   const ref={
+    message,config,element,dismisses:0,afterOpened:()=>opened,afterDismissed:()=>dismissed,
+    show(){opened.next();opened.complete();},
+    dismiss(){this.dismisses++;dismissed.next();dismissed.complete();}
+   };
+   snacks.push(ref);nodes.set(panel,element);return ref;
+  },
+  dismiss(){throw Error('Unowned global dismissal');}
+ };
+ return{dialogs,snacks,parentDialog,cdkDialog,parentSnack,document:{
+  querySelector(selector){return nodes.get(selector.slice(1))??null;},
+  querySelectorAll(selector){return nodes.has(selector.slice(1))?[nodes.get(selector.slice(1))]:[];}
+ }};
 }
 function overlays(ui=overlayUi()){
  const f=playerChannel(),client={ownError:error=>error,accessSignal:f.owner.signal,get isCurrent(){return !f.owner.signal.aborted;}},injector={owned:true};
@@ -791,6 +1685,27 @@ test('actor retirement cannot close or release a replacement dialog and drops la
 test('native snackbar retirement removes only its private panel and never dismisses globally',()=>{
  const ui=overlayUi(),a=overlays(ui);a.snack.open('A private','',{panelClass:'source-class'});const b=overlays(ui);b.snack.open('B private');a.owner.abort();assert.equal(ui.snacks[0].element.removed,true);assert.equal(ui.snacks[0].dismisses,1);assert.equal(ui.snacks[1].element.removed,false);assert.equal(ui.snacks[1].dismisses,0);assert.ok(ui.snacks[0].config.panelClass.includes('source-class'));assert.equal(a.snack.open('late'),undefined);assert.equal(ui.snacks.length,2);a.snack.ngOnDestroy();b.owner.abort();b.snack.ngOnDestroy();
 });
+test('review layout reserves the incoming snackbar before the previous notice releases its space',()=>{
+ const f=overlays(),notice=f.snack;
+ const first=notice.open('Timer');
+ assert.deepEqual(notice.noticePanels(),[first.element]);
+ first.show();
+ assert.deepEqual(notice.noticePanels(),[first.element]);
+ const saved=notice.open('Saved');
+ assert.deepEqual(notice.noticePanels(),[first.element,saved.element]);
+ first.dismiss();
+ assert.deepEqual(notice.noticePanels(),[saved.element]);
+ saved.show();
+ assert.deepEqual(notice.noticePanels(),[saved.element]);
+ saved.dismiss();
+ assert.deepEqual(notice.noticePanels(),[]);
+ const pending=notice.open('Pending');
+ f.owner.abort();
+ pending.show();
+ assert.deepEqual(notice.noticePanels(),[]);
+ assert.equal(pending.dismisses,1);
+ notice.ngOnDestroy();
+});
 const {ToastService}=load('shared/services/toast.service.ts');
 test('native Source toast stacking keeps independent dismissals and retires without a fake user action',t=>{
  t.mock.timers.enable({apis:['setTimeout']});const f=overlays(),toast=new ToastService(),values=[],completed=[];toast.showSnackbar('A one','close',100).subscribe({next:()=>values.push(1),complete:()=>completed.push(1)});toast.showSnackbar('A two','close',200).subscribe({next:()=>values.push(2),complete:()=>completed.push(2)});assert.equal(toast.toasts().length,2);
@@ -799,6 +1714,172 @@ test('native Source toast stacking keeps independent dismissals and retires with
 
 const {TestControllerService:NativeController}=load('test-controller/services/test-controller.service.ts');
 
+test('returning to the originally restored page persists its number, index and changed page count together', () => {
+  const saved = {CURRENT_PAGE_NR: '2', CURRENT_PAGE_ID: '1', PAGE_COUNT: '2'};
+  const unit = {id: 'first', alias: 'A', state: {...saved}};
+  const captured = [], buffered = [];
+  const controller = Object.assign(Object.create(NativeController.prototype), {
+    getUnit: () => unit, testMode: {saveResponses: true},
+    nativeHttp: {captureUnitState: (_alias, _id, state) => captured.push(state)},
+    unitStateBuffer$: {next: entry => buffered.push(entry.state)}
+  });
+  const report = state => controller.AddToUnitStateBuffer(1, Object.entries(state).map(
+    ([key, content]) => ({key, content, timeStamp: 100 + captured.length})
+  ));
+  const newer = {CURRENT_PAGE_NR: 'summary', CURRENT_PAGE_ID: '0', PAGE_COUNT: '3'};
+  report(newer);
+  report(newer);
+  report(saved);
+  assert.deepEqual(captured.map(entries => Object.fromEntries(entries.map(({key, content}) => [key, content]))),
+    [newer, saved]);
+  assert.deepEqual(buffered, captured);
+  assert.deepEqual(unit.state, saved);
+});
+
+function pageBeforeUnit(t, simple = false) {
+  t.mock.timers.enable({apis: ['setTimeout']});
+  const f = playerChannel(), calls = [];
+  if (simple) {
+    f.lease = f.channel.bind({...f.frame}, f.lease.alias, () => true,
+      {restoresAuthoredPageIds: true, flushSimpleInput: true});
+  }
+  assert.ok(f.channel.beginReady(f.lease));
+  assert.ok(f.channel.completeReady(f.lease));
+  const controller = Object.assign(Object.create(NativeController.prototype), {
+    nativePlayer: {channel: f.channel}, nativeHttp: {isCurrent: true},
+    booklet: {config: {restore_current_page_on_return: 'ON'}},
+    closeAllBuffers: async () => { calls.push('flush'); return {targets: {next: 2, previous: 1}}; },
+    router: {navigate: async ([target]) => { calls.push(target.split('/').at(-1)); return true; }}
+  });
+  const page = target => f.channel.send({type: 'vopPageNavigationCommand', sessionId: f.lease.alias, target});
+  const report = (currentPage, sessionId = f.lease.nonce) => f.channel.receive(f.event({
+    type: 'vopStateChangedNotification', sessionId, playerState: {currentPage}
+  }));
+  const move = (target = '#next', force = false) => controller.setUnitNavigationRequest(target, force);
+  return {...f, page, report, move, calls};
+}
+
+function inputReply(f, request, changes = {}, envelope = {}) {
+  assert.equal(request.type, 'tcSimpleFlushInput');
+  assert.equal(request.sessionId, f.lease.nonce);
+  assert.equal(typeof request.requestId, 'string');
+  const reply = {...request, type: 'tcSimpleInputFlushed', ...changes};
+  assert.equal(f.channel.receive(f.event(reply, envelope)), undefined);
+}
+
+test('a Simple unit switch waits for the final input even if the click precedes its message', async t => {
+  const f = pageBeforeUnit(t, true);
+  const next = f.move();
+  const request = f.sent.at(-1).data;
+  for (const envelope of [{source: {}}, {origin: 'https://other.invalid'}]) inputReply(f, request, {}, envelope);
+  for (const changes of [{sessionId: 'old'}, {requestId: 'stale'}]) inputReply(f, request, changes);
+  const response = f.channel.receive(f.event({type: 'vopStateChangedNotification', sessionId: f.lease.nonce,
+    unitState: {dataParts: {answers: 'second edit'}}}));
+  assert.equal(response.message.unitState.dataParts.answers, 'second edit');
+  await Promise.resolve();
+  assert.deepEqual(f.calls, []);
+  inputReply(f, request);
+  assert.equal(await next, true);
+  assert.deepEqual(f.calls, ['flush', '2']);
+  const previous = f.move('#previous');
+  inputReply(f, request);
+  await Promise.resolve();
+  assert.deepEqual(f.calls, ['flush', '2']);
+  inputReply(f, f.sent.at(-1).data);
+  assert.equal(await previous, true);
+  assert.deepEqual(f.calls, ['flush', '2', 'flush', '1']);
+});
+
+test('a Simple unit switch needs both the page report and the final input from the same frame', async t => {
+  const f = pageBeforeUnit(t, true);
+  f.page('2');
+  const first = f.move();
+  inputReply(f, f.sent.at(-1).data);
+  await Promise.resolve();
+  assert.deepEqual(f.calls, []);
+  f.report('2');
+  assert.equal(await first, true);
+  const stale = f.move();
+  const current = f.move('#previous');
+  inputReply(f, f.sent.at(-1).data);
+  assert.deepEqual(await Promise.all([stale, current]), [false, true]);
+  const retired = f.move();
+  f.channel.clear();
+  assert.equal(await retired, false);
+  assert.deepEqual(f.calls, ['flush', '2', 'flush', '1']);
+});
+
+test('a forced move supersedes an input request and a silent frame cannot trap the participant', async t => {
+  const f = pageBeforeUnit(t, true);
+  const next = f.move();
+  assert.equal(await f.move('#previous', true), true);
+  assert.equal(f.sent.length, 1);
+  inputReply(f, f.sent[0].data);
+  assert.equal(await next, false);
+  const silent = f.move();
+  t.mock.timers.tick(1_249);
+  await Promise.resolve();
+  assert.deepEqual(f.calls, ['flush', '1']);
+  t.mock.timers.tick(1);
+  assert.equal(await silent, true);
+  assert.deepEqual(f.calls, ['flush', '1', 'flush', '2']);
+});
+
+test('a quick unit switch flushes after the current player reports its requested page', async t => {
+  const f = pageBeforeUnit(t);
+  f.page('2');
+  const next = f.move();
+  f.report('1');
+  f.report('2', 'other');
+  await Promise.resolve();
+  assert.deepEqual(f.calls, []);
+  f.report('2');
+  assert.equal(await next, true);
+  assert.deepEqual(f.calls, ['flush', '2']);
+  assert.equal(await f.move('#previous'), true);
+  assert.deepEqual(f.calls, ['flush', '2', 'flush', '1']);
+});
+
+test('a silent player cannot indefinitely hold unit navigation or supply an assumed page', async t => {
+  const f = pageBeforeUnit(t);
+  f.page('next-section');
+  const next = f.move();
+  t.mock.timers.tick(1_249);
+  await Promise.resolve();
+  assert.deepEqual(f.calls, []);
+  t.mock.timers.tick(1);
+  assert.equal(await next, true);
+  assert.deepEqual(f.calls, ['flush', '2']);
+  assert.equal(f.sent.length, 1);
+});
+
+test('a newer page, unit request or forced move supersedes an unconfirmed unit switch', async t => {
+  const f = pageBeforeUnit(t);
+  f.page('2');
+  const supersededPage = f.move();
+  f.page('3');
+  assert.equal(await supersededPage, false);
+  const first = f.move(), second = f.move('#previous');
+  f.report('3');
+  assert.deepEqual(await Promise.all([first, second]), [false, true]);
+  assert.deepEqual(f.calls, ['flush', '1']);
+  f.page('4');
+  const pending = f.move();
+  assert.equal(await f.move('#previous', true), true);
+  f.report('4');
+  assert.equal(await pending, false);
+  assert.deepEqual(f.calls, ['flush', '1', 'flush', '1']);
+});
+
+test('retiring a frame during a page change cancels its pending move even if the alias is reused', async t => {
+  const f = pageBeforeUnit(t);
+  f.page('2');
+  const pending = f.move();
+  f.channel.bind({...f.frame}, f.lease.alias, () => true);
+  assert.equal(await pending, false);
+  assert.deepEqual(f.calls, []);
+});
+
 test('only an unforced IQB 19.2 player end enters the regular guarded return to the starter',async()=>{
  const oldDocument=globalThis.document;
  try{
@@ -806,7 +1887,7 @@ test('only an unforced IQB 19.2 player end enters the regular guarded return to 
    globalThis.document={head:{querySelector:selector=>selector==='meta[name="testcenter-original-ui-version"]'&&content?{content}:null}};
    const calls=[];
    const controller=Object.assign(Object.create(NativeController.prototype),{
-    booklet:{config:{lock_test_on_termination:'ON'}},
+    booklet:{config:{lock_test_on_termination:'ON'}},nativePlayer:{channel:{prepareUnitMove: () => undefined}},
     router:{navigate(...args){calls.push(['navigate',...args]);return Promise.resolve(false);}},
     terminateTest(...args){calls.push(['terminate',...args]);return Promise.resolve(true);}
    });
@@ -814,6 +1895,32 @@ test('only an unforced IQB 19.2 player end enters the regular guarded return to 
    assert.deepEqual(calls,ask?[['navigate',['/r/starter']]]:[['terminate',force?'BOOKLETLOCKEDforced':'BOOKLETLOCKEDbyTESTEE',force,true]]);
   }
  }finally{if(oldDocument===undefined)delete globalThis.document;else globalThis.document=oldDocument;}
+});
+test('IQB 19.2 uses authored end and leave labels for both exit dialogs without changing the decision',async()=>{
+ const previous=globalThis.document;
+ try{
+  for(const version of ['19.0','19.2']){
+   globalThis.document={head:{querySelector:()=>({content:version})}};
+   const labels={booklet_warningEndTestTitle:'Befragung beenden?',booklet_stayButtonLabel:'Weiterarbeiten',
+    booklet_warningLeaveCancelButtonLabel:'Abschnitt verlassen'};
+   const dialogs=[];
+   const controller=Object.assign(Object.create(NativeController.prototype),{
+    state$:new rx.BehaviorSubject('RUNNING'),testMode:{saveResponses:true},booklet:{config:{}},
+    cts:{getCustomText:key=>labels[key]},
+    messageService:{showConfirmDialog(dialog){dialogs.push(dialog);return rx.of(!!dialog.confirmText);}}
+   });
+   assert.equal(await controller.confirmEndTestIfNeeded(),false);
+   const leave={kind:'confirm',title:'Abschnitt wechseln?',content:'Dieser Abschnitt wird gesperrt.'};
+   for(const endsTest of [true,false]){
+    assert.equal(await rx.firstValueFrom(controller.resolveLeaveCheckResult(leave,endsTest)),false);
+   }
+   const authored=version==='19.2';
+   const title=authored?labels.booklet_warningEndTestTitle:'Sicher, dass du den Test beenden möchtest?';
+   const buttons={confirmText:authored?'Weiterarbeiten':'Hier bleiben',cancelText:authored?'Abschnitt verlassen':'Trotzdem weiter'};
+   assert.deepEqual(dialogs,[{title,content:''},{title,content:leave.content,...buttons},
+    {title:leave.title,content:leave.content,...buttons}]);
+  }
+ }finally{if(previous===undefined)delete globalThis.document;else globalThis.document=previous;}
 });
 test('only re-enterable silent IQB 19.2 tests skip the final exit prompt and still flush first',async()=>{
  const oldDocument=globalThis.document;
@@ -834,7 +1941,7 @@ test('only re-enterable silent IQB 19.2 tests skip the final exit prompt and sti
     messageService:{showConfirmDialog(){calls.push('ask');return rx.of(false);}},
     async closeAllBuffers(){calls.push('flush');},
     async terminateTest(reason,force,locked){calls.push([reason,force,locked]);},
-    cts:{restoreDefault(){calls.push('restore');}}
+    cts:{getCustomText:key=>key,restoreDefault(){calls.push('restore');}}
    });
    assert.equal(await controller.confirmEndTestIfNeeded(),!ask,JSON.stringify([profile,silent,lock,force]));
    assert.deepEqual(calls,ask?['ask']:['flush',['BOOKLETLOCKEDbyTESTEE',true,false],'restore']);
@@ -847,6 +1954,42 @@ test('only re-enterable silent IQB 19.2 tests skip the final exit prompt and sti
    }
   }
  }finally{if(oldDocument===undefined)delete globalThis.document;else globalThis.document=oldDocument;}
+});
+test('a paused native Test follows its profile for exit confirmation, cancellation and lock', async () => {
+  const oldDocument = globalThis.document;
+  try {
+    for (const profile of ['19.0', '19.2']) for (const silent of [false, true]) for (const locked of [false, true]) {
+      globalThis.document = {head: {querySelector: () => ({content: profile})}};
+      const actions = [];
+      let accepted = false;
+      const controller = Object.assign(Object.create(NativeController.prototype), {
+        state$: new rx.BehaviorSubject('PAUSED'),
+        testMode: {saveResponses: true, forceTimeRestrictions: true},
+        booklet: {config: {silent_mode: silent ? 'TRUE' : 'FALSE', lock_test_on_termination: locked ? 'ON' : 'OFF'}},
+        router: {parseUrl: () => ({root: {children: {}}}), getCurrentNavigation: () => null},
+        messageService: {showConfirmDialog() { actions.push('ask'); return rx.of(accepted); }},
+        async closeAllBuffers() { actions.push('flush'); },
+        async terminateTest(reason, force, lock) { actions.push([reason, force, lock]); },
+        cts: {getCustomText: key => key, restoreDefault() { actions.push('restore'); }}
+      });
+      const end = profile === '19.2' || silent;
+      const ask = profile === '19.2' ? !silent || locked : silent;
+      assert.equal(controller.willAlsoEndTest('/native-start'), end);
+      if (ask) {
+        assert.equal(await controller.confirmEndTestIfNeeded(), false);
+        assert.deepEqual(actions, ['ask']);
+        assert.equal(controller.state$.value, 'PAUSED');
+        actions.length = 0;
+      }
+      accepted = true;
+      assert.equal(await controller.confirmEndTestIfNeeded(), true);
+      assert.deepEqual(actions, end ? [
+        ...(ask ? ['ask'] : []), 'flush', ['BOOKLETLOCKEDbyTESTEE', true, locked], 'restore'
+      ] : []);
+    }
+  } finally {
+    if (oldDocument === undefined) delete globalThis.document; else globalThis.document = oldDocument;
+  }
 });
 test('only the 19.0 toolbar ignores booklet widgets on initial load and unit changes',()=>{
  const field=memberFrom('test-controller/services/toolbar-widget.service.ts','ToolbarWidgetService')('widgets');
@@ -910,6 +2053,29 @@ test('native shared parameters persist a changed value and leave unchanged value
   assert.deepEqual(writes, [['SHARED_PARAMETERS', expected]]);
   assert.equal(configChanges, 1);
 });
+test('IQB 19.2 lets a Verona Player clear a shared value without clearing other keys', () => {
+  const oldDocument = globalThis.document;
+  try {
+    for (const profile of ['19.0', '19.2', undefined]) {
+      globalThis.document = {head: {querySelector: () => ({content: profile})}};
+      const events = [];
+      const controller = Object.assign(Object.create(NativeController.prototype), {
+        sharedParameters: [{key:'avatar',value:'blue'}, {key:'selection',value:'Wörterbuch'}],
+        addToTestStateBuffer(key, value) { events.push([key, JSON.parse(value)]); },
+        configChanged$: {next() { events.push('config'); }}
+      });
+      controller.addSharedParameters([{key: 'selection'}, {key: '', value: 'ignored'}, {key: 'selection', value: 123}]);
+      assert.deepEqual(events, []);
+      controller.addSharedParameters([{key: 'selection', value: ''}]);
+      controller.addSharedParameters([{key: 'selection', value: ''}]);
+      const expected = [{key:'avatar',value:'blue'}, {key:'selection',value:profile === '19.0' ? 'Wörterbuch' : ''}];
+      assert.deepEqual(controller.sharedParameters, expected);
+      assert.deepEqual(events, profile === '19.0' ? [] : [['SHARED_PARAMETERS', expected], 'config']);
+    }
+  } finally {
+    if (oldDocument === undefined) delete globalThis.document; else globalThis.document = oldDocument;
+  }
+});
 function nativeBuffers(){
  bindings.set(tokens.NATIVE_RUN_TEST_ID,'9223372036854775807');
  const f=overlays(),requests={unitData:new rx.Subject(),unitState:new rx.Subject(),testState:new rx.Subject()},calls=[];
@@ -919,6 +2085,83 @@ function nativeBuffers(){
  const controller=new NativeController({},backend,{}, {},{}, {},{});controller.testId='9223372036854775807';controller.testMode={saveResponses:true};controller.units={1:{id:'original-unit',alias:'UNIT_A'}};controller.unitAliasMap={UNIT_A:1};controller.updateVariables=()=>false;
  const finish=()=>{controller.ngOnDestroy();f.owner.abort();f.dialog.ngOnDestroy();f.snack.ngOnDestroy();};
  return{...f,controller,requests,calls,capturedTestStates,finish,enqueue(){controller.unitDataPartsBuffer$.next({unitAlias:'UNIT_A',dataParts:{answer:'raw Ω'},unitStateDataType:'native'});controller.unitStateBuffer$.next({testId:controller.testId,unitAlias:'UNIT_A',state:[{key:'PRESENTATION',content:'complete',timeStamp:11}]});controller.addToTestStateBuffer('FOCUS','HAS');}};
+}
+test('a failed branch checkpoint still sends the original answer and waits for its receipt', async () => {
+  const {controller, calls, requests, finish} = nativeBuffers();
+  const checkpoint = new Error('test state quota');
+  const previous = rx.config.onUnhandledError;
+  const errors = [];
+  rx.config.onUnhandledError = error => errors.push(error);
+  const events = [];
+  const subscription = controller.bufferFlushEventsOnClose$.subscribe(event => {
+    if (event.type === 'unitData') events.push([event.id, event.event]);
+  });
+  try {
+    controller.updateVariables = () => true;
+    controller.evaluateConditions = () => { throw checkpoint; };
+    const dataParts = {answer: '[{"id":"points","status":"VALUE_CHANGED","value":8}]'};
+    controller.unitDataPartsBuffer$.next({
+      testId: controller.testId, unitAlias: 'UNIT_A', dataParts, unitStateDataType: 'iqb-standard@1.0'
+    });
+    controller.bufferClosed$.next('answer');
+    await new Promise(done => setTimeout(done, 10));
+    assert.deepEqual(errors, [checkpoint], 'the checkpoint error must still reach the run');
+    assert.deepEqual(calls, [['unitData', controller.testId, 'UNIT_A', 'original-unit', dataParts, 'iqb-standard@1.0']]);
+    assert.deepEqual(events, [['answer', 'closed']]);
+    requests.unitData.next(null);
+    requests.unitData.complete();
+    assert.deepEqual(events, [['answer', 'closed'], ['answer', 'saved']]);
+  } finally {
+    rx.config.onUnhandledError = previous;
+    subscription.unsubscribe();
+    finish();
+  }
+});
+for(const status of ['RUNNING','PAUSED'])for(const outcome of ['saved','failed','retired']){
+ test(`19.2 stops accepting commands but retains the connection until the ${status} terminal save is ${outcome}`,async()=>{
+  const previous=globalThis.document,scope=new AbortController(),events=[];
+  globalThis.document={head:{querySelector:()=>({content:'19.2'})}};
+  let release;
+  const receipt=new Promise(done=>{release=done;});
+  const controller=Object.assign(Object.create(NativeController.prototype),{
+   testId:'1',state$:new rx.BehaviorSubject('INIT'),testMode:{saveResponses:true,receiveRemoteCommands:true},
+   canDeactivateUnit:()=>rx.of(true),
+   async closeAllBuffers(reason,stage){
+    events.push(stage);await receipt;
+    if(outcome!=='saved')throw Error('no receipt');
+   },
+   bs:{lockTest(){events.push('lock');return rx.of(true);}},
+   router:{navigate(){events.push('starter');return true;}}
+  });
+  const client={accessSignal:scope.signal,get isCurrent(){return !scope.signal.aborted;},
+   patch(){events.push('ack');return rx.of(null);}};
+  for(const [key,value]of [[NativeHttpClient,client],[Tcs,controller],[tokens.NATIVE_RUN_TEST_ID,'1'],
+   [tokens.NATIVE_PRODUCTION,true],[tokens.NATIVE_BACKEND_URL,'/'],[tokens.NATIVE_BROADCASTER_URL,'']])bindings.set(key,value);
+  const service=new CommandService(),packets=new rx.Subject();
+  service.observeEndpointAndChannel=()=>packets;
+  service.cutConnection=()=>events.push('disconnect');
+  try{
+   controller.state$.next(status);
+   const end=controller.terminateTest('BOOKLETLOCKEDbyTESTEE',true,true);
+   await settle();
+   packets.next([{id:'1',keyword:'pause',arguments:[],timestamp:1}]);
+   assert.deepEqual(events,['saved']);
+   assert.equal(controller.state$.value,status==='RUNNING'?'TERMINATED':'TERMINATED_PAUSED');
+   if(outcome==='retired'){scope.abort();assert.ok(events.includes('disconnect'));}
+   release();
+   if(outcome==='saved'){
+    assert.equal(await end,true);
+    assert.deepEqual(events,['saved','disconnect','lock','starter']);
+   }else{
+    await assert.rejects(end,/no receipt/);
+    assert.ok(events.includes('disconnect'));
+    assert.ok(!events.some(step=>['lock','starter','ack'].includes(step)));
+   }
+  }finally{
+   service.ngOnDestroy();
+   if(previous===undefined)delete globalThis.document;else globalThis.document=previous;
+  }
+ });
 }
 test('a failed pre-buffer capture leaves the actual controller cache and Subject unchanged',()=>{
  const f=nativeBuffers();try{const before=structuredClone(f.controller.testState),events=[];f.controller.testStateBuffer$.subscribe(event=>events.push(event));
@@ -965,6 +2208,50 @@ test('native resume after a paused reload returns to the stored Unit before a pl
   assert.equal(await controller.resume(),false);
   assert.equal(controller.state$.getValue(),'PAUSED');
  }finally{f.finish();}
+});
+test('starter notices belong to one navigation and participant and expire with the original toast', () => {
+  const {rememberStarterNotice, takeStarterNotices} = load('native-starter-notices.ts');
+  const first = new AbortController(), other = new AbortController();
+  rememberStarterNotice(first.signal, 5, 'first', 100);
+  rememberStarterNotice(first.signal, 5, 'second', 200);
+  assert.deepEqual(takeStarterNotices(other.signal, 5, 400), []);
+  assert.deepEqual(takeStarterNotices(first.signal, 5, 400), [
+    {text: 'first', remaining: 4700}, {text: 'second', remaining: 4800}
+  ]);
+  assert.deepEqual(takeStarterNotices(first.signal, 5, 400), []);
+  rememberStarterNotice(first.signal, 6, 'cancelled', 500);
+  assert.deepEqual(takeStarterNotices(first.signal, 7, 510), []);
+  rememberStarterNotice(first.signal, 8, 'expired', 1000);
+  assert.deepEqual(takeStarterNotices(first.signal, 8, 6000), []);
+  rememberStarterNotice(first.signal, 9, 'retired', 1000);
+  first.abort();
+  assert.deepEqual(takeStarterNotices(first.signal, 9, 1001), []);
+});
+test('the demo timed-block preview survives run disposal on return to the same starter', async () => {
+  const {DefaultUrlSerializer} = await import(pathToFileURL(require.resolve('@angular/router')).href);
+  const {takeStarterNotices} = load('native-starter-notices.ts');
+  navigationTypes.PRIMARY_OUTLET = 'primary';
+  const f = nativeBuffers(), participant = new AbortController();
+  try {
+    const parser = new DefaultUrlSerializer(), notices = [];
+    f.controller.router = {parseUrl: url => parser.parse(url), getCurrentNavigation: () => ({id: 44})};
+    f.controller.nativeHttp.ownerScope = participant.signal;
+    f.controller.ms = {showSnackbar: text => notices.push(text)};
+    f.controller.testMode = {saveResponses: false, forceTimeRestrictions: false};
+    const timed = {id: 'timed', timerId: 'timed', locked: null, restrictions: {timeMax: {minutes: 1}}};
+    f.controller.testlets = {timed};
+    f.controller.units = {1: {sequenceId: 1, parent: timed, state: {}}};
+    f.controller.currentUnitSequenceId = 1;
+    f.controller.currentTimerId = 'timed';
+    f.controller.prepareTimedBlockExit = action => async () => action === 'interrupt';
+    f.controller.state$.next('RUNNING');
+    assert.equal(await rx.firstValueFrom(f.controller.getUnitDeactivationCheck('/native-start')), true);
+    assert.equal(await rx.firstValueFrom(f.controller.getUnitDeactivationCheck('/native-start')), true);
+    assert.equal(notices.length, 1);
+    assert.match(notices[0], /zeitbegrenzten Blocks/);
+    f.owner.abort();
+    assert.deepEqual(takeStarterNotices(participant.signal, 44).map(value => value.text), notices);
+  } finally { f.finish(); }
 });
 test('native TimeMax permits movement inside its block and refuses to leave through another run',async()=>{
  const {DefaultUrlSerializer}=await import(pathToFileURL(require.resolve('@angular/router')).href);
@@ -1248,11 +2535,55 @@ test('a Unit GET captured before recovery ACK still restores its pending answer;
  const next=await rx.firstValueFrom(client.get('/test/1/unit/ORIGINAL/alias/A',{nativeUnitRead:{alias:'A',originalUnitId:'ORIGINAL'}}));assert.equal(next.dataParts.answer,'newer remote');assert.equal(next.unitResponseType,'remote/type');
 });
 
+for (const outcome of ['confirmed','new-navigation','new-input','cancelled','retired']) {
+ test('a navigation during an in-flight tab-only Unit save waits for its own receipt: '+outcome,async t=>{
+  const f = testJournalStorage(t);
+  session();
+  const client = new NativeHttpClient();
+  t.after(()=>client.ngOnDestroy());
+  await client.prepareUnitJournal(true);
+  await openSavedUnit(client,'A');
+  f.storage.setItem=()=>{throw new DOMException('Full','QuotaExceededError');};
+  const dataParts={answer:'new'};
+  client.captureUnitResponse('A','ORIGINAL',dataParts,'owned/type');
+  let release, navigationId=9;
+  const checks=[];
+  globalThis.fetch=()=>new Promise(resolve=>{release=resolve;});
+  const controller=Object.assign(Object.create(NativeController.prototype),{
+   nativeHttp:client,units:{1:{alias:'A'}},_currentUnitSequenceId:1,
+   router:{getCurrentNavigation:()=>({id:navigationId})},
+   canDeactivateUnit:target=>{checks.push(target);return rx.of(true);}
+  });
+  const to='/native-test/1/u/2';
+  assert.equal(await rx.firstValueFrom(controller.getUnitDeactivationCheck(to)),false,'staged input must stay put');
+  navigationId++;
+  const active=client.unitWrite('response','1','A',{
+   originalUnitId:'ORIGINAL',timeStamp:20,dataParts,responseType:'owned/type'
+  }).subscribe();
+  await turn();
+  assert.equal(typeof release,'function');
+  const observed=[];
+  const guard=controller.getUnitDeactivationCheck(to).subscribe(v=>observed.push(v));
+  const other=controller.getUnitDeactivationCheck(to).subscribe(v=>observed.push(v));
+  assert.deepEqual(observed,[]);
+  if(outcome==='cancelled'){guard.unsubscribe();other.unsubscribe();}
+  if(outcome==='new-navigation')navigationId++;
+  if(outcome==='retired')client.ngOnDestroy();
+  if(outcome==='new-input')client.captureUnitResponse('A','ORIGINAL',{answer:'later'},'owned/type');
+  release(new Response('',{status:201}));
+  await turn();
+  assert.deepEqual(observed,outcome==='cancelled'?[]:[outcome==='confirmed',outcome==='confirmed']);
+  assert.deepEqual(checks,outcome==='confirmed'?[to]:[]);
+  active.unsubscribe();
+ });
+}
+
 test('the real native transport keeps an unsecured failed packet pending until explicit retry ACK and storage cleanup',async t=>{
  const f=nativeUnitJournalFixture();t.after(()=>f.close());const priorStorage=Object.getOwnPropertyDescriptor(globalThis,'localStorage'),priorNavigator=Object.getOwnPropertyDescriptor(globalThis,'navigator');
  Object.defineProperty(globalThis,'localStorage',{configurable:true,value:f.storage});Object.defineProperty(globalThis,'navigator',{configurable:true,value:{locks:f.manager}});
  t.after(()=>{if(priorStorage)Object.defineProperty(globalThis,'localStorage',priorStorage);else delete globalThis.localStorage;if(priorNavigator)Object.defineProperty(globalThis,'navigator',priorNavigator);else delete globalThis.navigator;});
  t.mock.timers.enable({apis:['setTimeout']});session();const client=new NativeHttpClient();t.after(()=>client.ngOnDestroy());await client.prepareUnitJournal(true);let offline=true,completed=0,failed=0;const sent=[];
+ await openSavedUnit(client,'A');
  globalThis.fetch=async(url,options)=>{sent.push({url:String(url),options});return new Response('',{status:options.method==='PATCH'?200:offline?503:201});};
  f.storage.failing=true;client.captureUnitResponse('A','ORIGINAL',{answer:'keep current Ω'},'owned/type');assert.equal(client.hasUnsecuredUnitWrites,true);
  const body={originalUnitId:'ORIGINAL',timeStamp:200,dataParts:{answer:'keep current Ω'},responseType:'owned/type'};client.unitWrite('response','1','A',body).subscribe({complete:()=>completed++,error:()=>failed++});await settle();
@@ -1268,6 +2599,7 @@ test('restored local storage before retry must still deliver the previously unse
  Object.defineProperty(globalThis,'localStorage',{configurable:true,value:f.storage});Object.defineProperty(globalThis,'navigator',{configurable:true,value:{locks:f.manager}});
  t.after(()=>{if(priorStorage)Object.defineProperty(globalThis,'localStorage',priorStorage);else delete globalThis.localStorage;if(priorNavigator)Object.defineProperty(globalThis,'navigator',priorNavigator);else delete globalThis.navigator;});
  t.mock.timers.enable({apis:['setTimeout']});session();const client=new NativeHttpClient();t.after(()=>client.ngOnDestroy());await client.prepareUnitJournal(true);let offline=true,completed=0;const sent=[];
+ await openSavedUnit(client,'A');
  globalThis.fetch=async(url,options)=>{sent.push({url:String(url),options});return new Response('',{status:options.method==='PATCH'?200:offline?503:201});};f.storage.failing=true;
  client.captureUnitResponse('A','ORIGINAL',{answer:'still deliver'},'owned');client.unitWrite('response','1','A',{originalUnitId:'ORIGINAL',timeStamp:200,dataParts:{answer:'still deliver'},responseType:'owned'}).subscribe({complete:()=>completed++});await settle();for(const delay of [50,500,1000,2000]){t.mock.timers.tick(delay);await settle();await settle();}assert.equal(completed,0);
  offline=false;f.storage.failing=false;await client.retryPendingUnits();assert.equal(completed,1,'Persisting a ready packet must not remove it from the explicit retry');assert.equal(sent.filter(row=>row.options.method==='PUT').length,6);assert.equal(f.storage.length,0);
@@ -1284,4 +2616,77 @@ for(const storageRestored of [false,true])test(`an unsecured current Unit retrie
  const offset=sent.length;offline=false;f.storage.failing=!storageRestored;await client.retryPendingUnits();assert.equal(completed,1);const delivered=sent.slice(offset).filter(row=>row.options.method==='PUT');assert.ok(delivered[0].url.endsWith('/unit/LIVE/response'));
  if(storageRestored){assert.deepEqual(delivered.map(row=>row.url.split('/').at(-2)),['LIVE','OLDER_A','OLDER_B']);assert.equal(f.storage.length,0);}
  else{assert.deepEqual([...f.storage.values],before,'An unrelated storage failure must preserve every abandoned packet');f.storage.failing=false;await client.retryPendingUnits();assert.equal(f.storage.length,0);}
+});
+
+test('a later untracked Unit in the same response buffer cannot cancel an adaptive branch', () => {
+  const {controller, calls, finish} = nativeBuffers();
+  try {
+    delete controller.updateVariables;
+    const unfilled = {id: 'var1', status: 'UNSET', value: null};
+    const state = {
+      current: 'base',
+      options: [
+        {id: 'advanced', conditions: [{
+          source: {type: 'Value', unitAlias: 'UNIT_A', variable: 'var1', default: ''},
+          expression: {type: 'equal', value: 'ready'}
+        }]},
+        {id: 'base', conditions: []}
+      ]
+    };
+    controller.booklet = {states: {branch: state}, config: {}};
+    controller.units = {
+      1: {id: 'A', alias: 'UNIT_A', variables: {var1: unfilled}, scheme: []},
+      2: {id: 'B', alias: 'UNIT_B', variables: {var2: {...unfilled, id: 'var2'}}, scheme: []},
+      3: {id: 'C', alias: 'UNIT_C', variables: {}, scheme: []}
+    };
+    controller.unitAliasMap = {UNIT_A: 1, UNIT_B: 2, UNIT_C: 3};
+    const branches = [];
+    controller.onStateOptionChanged = () => branches.push(state.current);
+    const send = (unitAlias, id, value) => controller.unitDataPartsBuffer$.next({
+      testId: controller.testId, unitAlias, unitStateDataType: 'iqb-standard@1.0',
+      dataParts: {page: JSON.stringify([{id, status: 'VALUE_CHANGED', value}])}
+    });
+    send('UNIT_A', 'var1', 'ready');
+    send('UNIT_B', 'var2', 'also updated');
+    send('UNIT_C', 'other', 'ordinary text');
+    controller.bufferClosed$.next('first');
+    assert.equal(controller.units[2].variables.var2.value, 'also updated');
+    assert.deepEqual(branches, ['advanced']);
+    assert.deepEqual(calls.filter(([kind]) => kind === 'unitData').map(call => call[2]), ['UNIT_A', 'UNIT_B', 'UNIT_C']);
+    send('UNIT_A', 'var1', 'ready');
+    send('UNIT_B', 'var2', 'also updated');
+    controller.bufferClosed$.next('unchanged');
+    assert.deepEqual(branches, ['advanced']);
+    send('UNIT_A', 'var1', 'back');
+    controller.bufferClosed$.next('last');
+    assert.deepEqual(branches, ['advanced', 'base']);
+  } finally {
+    finish();
+  }
+});
+
+test('adaptive variables accept equivalent IQB JSON formatting and escaped identifiers', () => {
+  const {controller, finish} = nativeBuffers();
+  try {
+    delete controller.updateVariables;
+    controller.mds = {appConfig: {iqbStandardResponseTypeMin: 1, iqbStandardResponseTypeMax: 5}};
+    const variable = {id: 'var1', status: 'UNSET', value: null};
+    controller.units[1] = {variables: {var1: variable}, scheme: []};
+    const report = (page, version = 'iqb-standard@1.0') => controller.updateVariables(1, version, {page});
+    const spaced = '[{ "id" : "var1", "status" : "VALUE_CHANGED", "value" : "a" }]';
+    const escaped = '[{"id":"var\\u0031","status":"VALUE_CHANGED","value":"b"}]';
+    assert.equal(report(spaced, 'iqb-standard@6.0'), false);
+    assert.equal(controller.updateVariables(1, 'iqb-standard@1.0', {
+      label: '[page 1]', help: '[null]', page: spaced
+    }), true);
+    assert.equal(controller.units[1].variables.var1.value, 'a');
+    assert.equal(report(escaped), true);
+    assert.equal(controller.units[1].variables.var1.value, 'b');
+    assert.equal(report(escaped), false);
+    assert.equal(report('{"id":"var1","status":"VALUE_CHANGED","value":"x"}'), false);
+    assert.equal(report('[{"id":"other","status":"VALUE_CHANGED","value":"x"}]'), false);
+    assert.deepEqual(Object.keys(controller.units[1].variables), ['var1']);
+  } finally {
+    finish();
+  }
 });

@@ -57,14 +57,17 @@
           <h4> Name der Anwendung </h4>
           <mat-form-field appearance="fill"><input matInput name="appTitle" placeholder="Name" data-cy="admin-setting-app-name"
             [(ngModel)]="controller.general.appTitle" [disabled]="controller.busy" maxlength="120" /></mat-form-field>
-          <h4> Datenschutz </h4>
+          <h4 id="privacyHeading"> Datenschutz </h4>
           <mat-form-field appearance="fill"><textarea matInput cdkTextareaAutosize cdkAutosizeMinRows="6" name="privacy" data-cy="admin-setting-data-protect"
+            aria-labelledby="privacyHeading"
             [(ngModel)]="controller.general.privacyNotice" [disabled]="controller.busy"></textarea></mat-form-field>
-          <h4> Barrierefreiheit </h4>
+          <h4 id="accessibilityHeading"> Barrierefreiheit </h4>
           <mat-form-field appearance="fill"><textarea matInput cdkTextareaAutosize cdkAutosizeMinRows="6" name="accessibility" data-cy="admin-setting-accessibility"
+            aria-labelledby="accessibilityHeading"
             [(ngModel)]="controller.general.accessibilityNotice" [disabled]="controller.busy"></textarea></mat-form-field>
-          <h4> Impressum </h4>
+          <h4 id="legalHeading"> Impressum </h4>
           <mat-form-field appearance="fill"><textarea matInput cdkTextareaAutosize cdkAutosizeMinRows="6" name="legal" data-cy="admin-setting-imprint"
+            aria-labelledby="legalHeading"
             [(ngModel)]="controller.general.legalNoticeHtml" [disabled]="controller.busy"></textarea></mat-form-field>
           <h4> Theming </h4>
           <div><h4>Theme</h4>

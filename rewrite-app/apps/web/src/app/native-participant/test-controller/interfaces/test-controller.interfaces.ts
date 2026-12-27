@@ -103,8 +103,8 @@ export type UnitState = {
   PRESENTATION_PROGRESS?: VeronaProgress;
   RESPONSE_PROGRESS?: VeronaProgress;
   CURRENT_PAGE_ID?: string;
-  CURRENT_PAGE_NR?: number;
-  PAGE_COUNT?: number;
+  CURRENT_PAGE_NR?: string | number;
+  PAGE_COUNT?: string | number;
   PLAYER?: string;
 };
 

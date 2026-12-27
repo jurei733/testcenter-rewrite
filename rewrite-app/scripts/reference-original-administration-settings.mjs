@@ -8,6 +8,7 @@ import {pathToFileURL} from 'node:url';
 import {chromium} from 'playwright';
 import {originalBrowserSource, verifyOriginalBuild} from './original-browser-reference.mjs';
 import {waitForMaterialTabs} from './material-tab-ready.mjs';
+import {qualifySettingsViewport, settingsTabClipped} from './original-settings-viewport.mjs';
 import {raceWithSmokeDeadline} from './smoke-deadline.mjs';
 import {compareScreenshots} from './exact-rgba-comparison.mjs';
 import {captureStableViewport} from './stable-viewport-capture.mjs';
@@ -51,17 +52,6 @@ const repaintImages={}, repaintComparisons={}, sourcePaintEvidence={};
 const options = width => ({viewport: {width, height: 844}, deviceScaleFactor: 1,
   locale: 'de-DE', timezoneId: 'Europe/Berlin', colorScheme: 'light'});
 
-function qualifySettingsViewport(comparison, source, rewrite) {
-  if (!comparison.differingPixels) return {mode: 'exact'};
-  assert.equal(comparison.width, 390, 'The full settings viewport must match Source at desktop width.');
-  assert.equal(comparison.outsideExpectedRegions, 0, 'Settings must preserve pixels outside the adjusted title and panel.');
-  assert.deepEqual(rewrite.content, source.content, 'Responsive settings must preserve text, controls and saved values.');
-  assert.equal(rewrite.pageWidth, comparison.width, 'Responsive settings must not scroll horizontally.');
-  assert.ok(source.clipped.length, 'A responsive difference requires actual clipping in the Original.');
-  assert.deepEqual(rewrite.clipped, [], 'Every label, control and header title must fit on narrow screens.');
-  return {mode: 'responsive', originalClipping: source.clipped};
-}
-
 async function capture(page, kind, theme, width) {
   await page.locator('[data-cy="admin-setting-app-name"]').waitFor();
   for (const [name, tab] of [['general', 'Allgemein'], ['images', 'Bildersetzungen']]) {
@@ -70,6 +60,11 @@ async function capture(page, kind, theme, width) {
       await page.reload({waitUntil: 'networkidle'}); await page.locator('[data-cy="admin-setting-app-name"]').waitFor();
     }
     await page.getByRole('tab', {name: tab, exact: true}).click(); await waitForMaterialTabs(page);
+    if (kind === 'source-paged') {
+      await page.evaluate(() => document.fonts.ready);
+      const arrow = page.locator('nav.mat-mdc-tab-header .mat-mdc-tab-header-pagination-after');
+      await arrow.click();
+    }
     for (const position of ['initial', 'bottom']) {
     if (position === 'bottom') {
       const panel = page.locator('mat-tab-nav-panel'); await panel.hover({position: {x: 1, y: 1}}); await page.mouse.wheel(0, 10000);
@@ -77,6 +72,12 @@ async function capture(page, kind, theme, width) {
         const panel = document.querySelector('mat-tab-nav-panel');
         return panel.scrollTop + panel.clientHeight >= panel.scrollHeight - 1;
       });
+      // Overlay scrollbars on macOS stay fully painted for several frames
+      // before fading. They have no DOM animation or scrollend event for
+      // the fade. Keep all pixels and the normal stable-frame checks.
+      if (await panel.evaluate(el => el.scrollHeight > el.clientHeight && el.clientWidth === el.offsetWidth)) {
+        await page.waitForTimeout(1500);
+      }
     }
     await page.evaluate(() => document.fonts.ready);
     await page.waitForFunction(() => document.getAnimations()
@@ -152,7 +153,12 @@ async function capture(page, kind, theme, width) {
           const label = select.closest('mat-form-field').querySelector('.mdc-floating-label');
           if (label && outside(readText(label), label.getBoundingClientRect())) clipped.push('select: ' + text(label));
         }
-        return {pageWidth: document.documentElement.scrollWidth, clipped,
+        const nav = document.querySelector('nav.mat-mdc-tab-header');
+        const viewport = nav.querySelector('.mat-mdc-tab-link-container').getBoundingClientRect();
+        const selected = nav.querySelector('[aria-selected="true"] h2');
+        const {left, right} = readText(selected);
+        const activeTab = {label: text(selected), left, right, viewport: {left: viewport.left, right: viewport.right}};
+        return {pageWidth: document.documentElement.scrollWidth, clipped, activeTab, nav: region(nav.getBoundingClientRect()),
           responsiveRegions: [region(titleText, 2), region(panelBounds)], content: {
           title: text(title), headings: headings.map(text), assetLabels: assetLabels.map(text),
           expandableLabels: [...body.querySelectorAll('mat-panel-title')].map(text),
@@ -184,7 +190,7 @@ async function capture(page, kind, theme, width) {
         }),
         themes: [...document.querySelectorAll('.theme-config,.theme-config mat-radio-button,.theme-config label,.theme-config .theme-preview,.theme-config p')].map(read),
         tabs: [...document.querySelectorAll('[role="tab"]')].map(element => {
-          const rect = element.getBoundingClientRect(); return {text: element.textContent.trim(),
+          const rect = element.getBoundingClientRect(); return {text: element.textContent.trim(), inNav: !!element.closest('nav.mat-mdc-tab-header'),
             selected: element.getAttribute('aria-selected'), x: rect.x, y: rect.y, width: rect.width, height: rect.height};
         }), upload: upload ? {button: read(upload), icon: read(upload.querySelector('mat-icon')),
           label: read(upload.querySelector('.mdc-button__label'))} : null};
@@ -193,6 +199,15 @@ async function capture(page, kind, theme, width) {
       join(artifacts, kind + '-' + key + '.png'));
     await writeFile(join(artifacts, kind + '-' + key + '.json'), JSON.stringify({...geometry, paintDiagnostics}, null, 2));
     (states[key] ??= {})[kind] = {geometry, bytes};
+    if (kind === 'source-paged') {
+      const {source, rewrite} = states[key];
+      const before = source.geometry.readability;
+      assert.deepEqual(geometry.readability.nav, before.nav);
+      comparisons[key].pagedSource = {geometry,
+        fromInitial: await compareScreenshots(page, source.bytes, bytes, [before.nav]),
+        toRewrite: await compareScreenshots(page, bytes, rewrite.bytes,
+          [...before.responsiveRegions, ...rewrite.geometry.readability.responsiveRegions])};
+    }
     if (kind === 'rewrite') {
       assert.ok(states[key].source, 'A real Source screenshot is required first.');
       const source = states[key].source;
@@ -316,9 +331,14 @@ try {
       });
       const current = await context.newPage(); await current.bringToFront();
       current.on('pageerror', error => errors.push({url: current.url(), theme, width, error: String(error)}));
-      for (const kind of ['source', 'rewrite', 'source-repeat']) {
+      for (const kind of ['source', 'rewrite', 'source-repeat', 'source-paged']) {
+        if (kind === 'source-paged' && (width !== 390 ||
+            !settingsTabClipped(states[theme + '-390-general-initial'].source.geometry.readability))) continue;
         const previousOrigin = await current.evaluate(() => performance.timeOrigin);
-        await current.goto(kind === 'rewrite' ? base + '/app/ops?ui=original&adminSection=settings' : sourceBase + '/#/superadmin/settings', {waitUntil: 'networkidle'});
+        // The extra Source capture follows its repeat at the same hash.
+        // A hash navigation alone would reuse the previous document.
+        if (kind === 'source-paged') await current.reload({waitUntil: 'networkidle'});
+        else await current.goto(kind === 'rewrite' ? base + '/app/ops?ui=original&adminSection=settings' : sourceBase + '/#/superadmin/settings', {waitUntil: 'networkidle'});
         const actualOrigin = await current.evaluate(() => performance.timeOrigin);
         assert.notEqual(actualOrigin, previousOrigin, 'Each build/repeated Source phase requires an actual new document.');
         documentDiagnostics.push({theme, width, kind, previousOrigin, actualOrigin});
@@ -349,8 +369,7 @@ try {
   for (const [key, state] of Object.entries(states)) {
     assert.ok(state.source && state.rewrite, 'Every case requires actual Source and actual Rewrite screenshots.');
     assert.ok(comparisons[key], 'Every Source pair must be compared.');
-    comparisons[key].qualification = qualifySettingsViewport(comparisons[key],
-      state.source.geometry.readability, state.rewrite.geometry.readability);
+    comparisons[key].qualification = qualifySettingsViewport(comparisons[key]);
   }
   assert.deepEqual(errors, []); assert.deepEqual(unknown, []);
   assert.deepEqual(Object.entries(referenceReproducibility).filter(([, value]) => value.differingPixels).map(([key, value]) => ({key, ...value})), [],

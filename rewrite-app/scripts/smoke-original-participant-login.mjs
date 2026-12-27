@@ -135,6 +135,8 @@ async function startFixture(mode) {
       actor('owned-native-keypad', book('123'), false, keypad(3)) +
       actor('owned-native-symbol-retry', book(validRetryCode), false, keypad(validRetryCode.length)) +
       actor('owned-native-direct', book('')) +
+      actor('owned-direct-code', book('123')) +
+      actor('owned-native-fragment', book('')) +
       '</Group>') });
     return { base, insecure, child, api };
   } catch (error) {
@@ -185,7 +187,14 @@ async function visualLogin(browser, fixture, theme, screen, width, height) {
     await page.keyboard.press('Tab');
     assert.equal(await page.evaluate(() => document.activeElement.getAttribute('aria-label')), 'Gehe zur Startseite');
     await page.keyboard.press('Tab');
-    if (await page.evaluate(() => document.activeElement.classList.contains('welcome-section'))) await page.keyboard.press('Tab');
+    const welcome = page.getByRole('main').getByRole('region');
+    assert.equal(await page.getByRole('banner').count(), 1);
+    assert.equal(await welcome.count(), 1);
+    assert.equal(await welcome.evaluate(element => element.tabIndex), width < 900 ? -1 : 0);
+    if (width >= 900) {
+      assert.equal(await welcome.evaluate(element => element === document.activeElement), true);
+      await page.keyboard.press('Tab');
+    }
     assert.equal(await nameField(page).evaluate(input => input === document.activeElement), true);
     const geometry = await page.locator('.native-login-host').evaluate(element => {
       const footer = document.querySelector('#originalApplicationFooter');
@@ -251,7 +260,7 @@ async function visualLogin(browser, fixture, theme, screen, width, height) {
     await show.waitFor();
     assert.equal(await secret.getAttribute('type'), 'password');
     await page.screenshot({ path: join(artifacts, theme + '-' + screen + '-password.png') });
-    await page.getByRole('button', { name: 'Zurück', exact: true }).click();
+    await page.getByRole('button', { name: 'Zurück zum Anmeldenamen', exact: true }).click();
     await nameField(page).waitFor();
     assert.equal(await nameField(page).inputValue(), actor);
     await nameProbe(page, actor, 400);
@@ -267,6 +276,43 @@ async function visualLogin(browser, fixture, theme, screen, width, height) {
     assert.deepEqual(wire.requests, Array(3).fill('PUT /session/login'));
     await page.screenshot({ path: join(artifacts, theme + '-' + screen + '-invalid.png'), fullPage: true });
     return { theme, screen, width, height, geometry, responses: wire.responses };
+  });
+}
+
+async function scrollWelcome(browser, fixture) {
+  return withPage(browser, { viewport: { width: 1280, height: 520 } }, async (page, wire) => {
+    await openName(page, fixture.base);
+    await page.evaluate(() => document.fonts.ready);
+    const welcome = page.getByRole('main').getByRole('region');
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Tab');
+    assert.equal(await welcome.evaluate(element => element === document.activeElement &&
+      element.tabIndex === 0 && element.scrollHeight > element.clientHeight), true);
+    await page.keyboard.press('PageDown');
+    await page.waitForFunction(() => document.activeElement.scrollTop > 0);
+    await page.keyboard.press('End');
+    await page.waitForFunction(() => {
+      const { scrollHeight, scrollTop, clientHeight } = document.activeElement;
+      return Math.abs(scrollHeight - clientHeight - scrollTop) < 1;
+    });
+    await page.keyboard.press('Tab');
+    assert.equal(await nameField(page).evaluate(input => input === document.activeElement), true);
+    for (const width of [899, 900, 390, 1280]) {
+      await page.setViewportSize({width, height: 520});
+      const logo = page.getByRole('link', {name: 'Gehe zur Startseite', exact: true});
+      await logo.focus();
+      await page.waitForFunction(expected => document.querySelector('.welcome-section').tabIndex === expected,
+        width < 900 ? -1 : 0);
+      await page.keyboard.press('Tab');
+      if (width >= 900) {
+        assert.ok(await welcome.evaluate(element => element === document.activeElement));
+        await page.keyboard.press('Tab');
+      }
+      assert.ok(await nameField(page).evaluate(input => input === document.activeElement));
+    }
+    assert.deepEqual(wire.requests, []);
+    console.log('native_login=welcome-landmarks-keyboard-scroll-and-name-focus:passed');
+    return { welcomeKeyboardScroll: true };
   });
 }
 
@@ -386,6 +432,26 @@ async function insecureCode(browser, fixture, mode, keypad) {
   });
 }
 
+async function sameDocumentDirectLogin(browser, fixture) {
+  return withPage(browser, {}, async (page, wire) => {
+    await openName(page, fixture.base, '/#/r/login');
+    const admitted = responseFor(page, 'PUT', '/session/login', 200);
+    const navigation = await page.goto(page.url() + '#/owned-native-fragment');
+    assert.equal(navigation, null, 'Only the fragment changes in the already running document');
+    const enrolled = await (await admitted).json();
+    await proveSession(page, fixture, enrolled, 'owned-native-fragment');
+    const card = page.locator('[data-cy="booklet-OWNED.LOGIN.BOOK"] button');
+    await card.waitFor();
+    assert.equal(new URL(page.url()).hash, '');
+    assert.deepEqual(wire.requests, ['PUT /session/login']);
+    assert.deepEqual(wire.starts, [], 'IQB waits for a click when the login is a later navigation');
+    await card.click();
+    await page.frameLocator('iframe').locator('main[data-started=true]').waitFor();
+    assert.deepEqual(wire.starts, ['OWNED.LOGIN.BOOK']);
+    return { sameDocumentDirect: true, explicitStart: true };
+  });
+}
+
 async function legacyDirectLifecycle(browser, fixture) {
   return withPage(browser, {}, async (page, wire) => {
     // Removed chooser preferences must not prefill or authenticate native login.
@@ -416,6 +482,40 @@ async function legacyDirectLifecycle(browser, fixture) {
     await openName(page, fixture.base, '/app/#/r/login');
     assert.equal(await page.evaluate(() => localStorage.getItem('testcenter-native-monitor-session')), null);
     return { direct: true, sameRunAfterReload: true, revocationStatus: revoked.status };
+  });
+}
+
+async function directCodeLogin(browser, fixture) {
+  const actor = 'owned-direct-code';
+  return withPage(browser, {}, async (page, wire) => {
+    const login = responseFor(page, 'PUT', '/session/login', 200);
+    await page.goto(fixture.base + '/#/' + actor);
+    const pending = await (await login).json();
+    assert.deepEqual(pending.flags, ['codeRequired']);
+    assert.deepEqual(pending.claims, {});
+    await codeField(page).waitFor();
+    assert.equal(new URL(page.url()).hash, '');
+    assert.equal(await page.title(), 'IQB-Testcenter');
+    assert.equal(await page.locator('[data-cy="header"] h1').count(), 0);
+    assert.deepEqual(wire.starts, []);
+    await codeField(page).fill('123');
+    const accepted = responseFor(page, 'PUT', '/session/person', 200);
+    await codeButton(page).click();
+    const person = await (await accepted).json();
+    await proveSession(page, fixture, person, actor);
+    assert.deepEqual(person.claims.test.map(claim => claim.id), ['OWNED.LOGIN.BOOK']);
+    await page.waitForURL(/\/app\/native-test\/[1-9]\d*\/u\/1$/u);
+    await page.frameLocator('iframe').locator('main[data-started=true]').waitFor();
+    const current = page.url();
+    assert.equal(await page.title(), 'IQB-Testcenter | Owned unit');
+    await page.reload();
+    await page.frameLocator('iframe').locator('main[data-started=true]').waitFor();
+    assert.equal(page.url(), current);
+    assert.equal(await page.title(), 'IQB-Testcenter | Owned unit');
+    assert.deepEqual(wire.requests, ['PUT /session/login', 'PUT /session/person']);
+    assert.deepEqual(wire.starts, ['OWNED.LOGIN.BOOK']);
+    console.log('native_login=direct-code-one-person-one-start-and-same-run-after-reload:passed');
+    return {directCode: true, oneStart: true, sameRunAfterReload: true};
   });
 }
 
@@ -471,6 +571,7 @@ try {
     const fixture = await startFixture(mode);
     try {
       if (mode === 'none') {
+        receipts.push(await scrollWelcome(browser, fixture));
         for (const theme of ['Primar', 'Sekundar', 'Erwachsene']) {
           await fixture.api('/api/v1/admin/application-settings', { themeName: theme }, 'PATCH');
           receipts.push(await insecurePassword(browser, fixture, mode, theme));
@@ -480,7 +581,9 @@ try {
             receipts.push(await visualLogin(browser, fixture, theme, screen, width, height));
           }
         }
+        receipts.push(await sameDocumentDirectLogin(browser, fixture));
         receipts.push(await legacyDirectLifecycle(browser, fixture));
+        receipts.push(await directCodeLogin(browser, fixture));
       } else if (mode === 'both') {
         receipts.push(await insecurePassword(browser, fixture, mode, 'Primar'));
       }

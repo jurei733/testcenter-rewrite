@@ -19,7 +19,7 @@ export async function prepareMonitorVisualScene(page,scene,screen) {
     await page.locator('[data-cy=GM_activity_button]').hover();await page.locator('[data-cy=GM_display_option_full]').click();
     await page.waitForFunction(()=>!document.querySelector('.mat-mdc-menu-panel'),{},{timeout:2000});await finite();
     await page.locator('tc-test-session [data-cy=gm-testlet-select]').first().waitFor();
-    await page.locator('tc-test-session [svgicon=timer_off]').first().waitFor();
+    await page.locator('tc-test-session mat-icon[data-mat-icon-name=timer_off] svg').first().waitFor();
     if(screen==='mobile'){
       await page.locator('.drawer-button-open').click();
       await page.waitForFunction(()=>{const drawer=document.querySelector('.mat-drawer');return drawer&&getComputedStyle(drawer).visibility==='hidden'&&!drawer.classList.contains('mat-drawer-opened');});await finite();

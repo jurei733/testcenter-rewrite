@@ -49,7 +49,8 @@ export type OriginalTestPort = {
     exitPhase?:string;
     exitSuperseded?:true;
   }>;
-  patchState(input:{token:string;testNumber:string;patch:unknown;deliveryId?:unknown;stateBase?:unknown}):Promise<OriginalNativeStateWriteResult|void>;
+  patchState(input:{token:string;testNumber:string;patch:unknown;deliveryId?:unknown;stateBase?:unknown;
+    nativeConnectionPage?:unknown}):Promise<(OriginalNativeStateWriteResult & {pollingConfirmed?:true})|void>;
   resource(input:{groupToken:string;workspaceNumber:string;path:string}):Promise<{bytes:Uint8Array;contentType:string}>;
 };
 const unavailable = () => new FirstSliceError(409, 'original_test_history_unknown', 'The Original Test identity is unavailable.');
@@ -108,6 +109,7 @@ export async function createOriginalPersonTest(input:OriginalTestCreationContext
 
 export function createOriginalTestPort(input: {
   auth: OriginalAuthenticationPort; repository: FirstSliceRepository; now: () => string; id: () => string;
+  useServerConnectionTime?: boolean;
   readBooklet:(person:ParticipantSession,fileId:string)=>Promise<OriginalBookletFiles>;
   readResource:(scope:{tenantId:string;workspaceId:string},path:string)=>Promise<{bytes:Uint8Array;contentType:string}>;
   currentBooklet: (person: ParticipantSession, fileId: string) => Promise<{contentReleaseId: string; booklet: ContentReleaseBookletEntry}>;
@@ -353,7 +355,7 @@ export function createOriginalTestPort(input: {
         ...(nativeStateProtocol==='1'&&guard?{nativeStateBase:{version:1 as const,revision:guard.revision,controlEpoch:guard.controlEpoch}}:{}),
         ...(nativeResumePending?{nativeResumePending:true as const}:{}),...(nativeGotoPending?{nativeGotoPending}:{})};
     },
-    async patchState({token,testNumber:raw,patch,deliveryId,stateBase}){
+    async patchState({token,testNumber:raw,patch,deliveryId,stateBase,nativeConnectionPage}){
       const{run,testNumber}=await owned(token,raw);const entries=parseOriginalTestStatePatch(patch),base=parseOriginalNativeStateWriteBase(stateBase);
       if(base&&(deliveryId===undefined||base.previousDeliveryId===deliveryId))throw new FirstSliceError(400,'original_state_base_invalid','A causal state packet requires its own native delivery identity.');
       const delivery=originalTestDelivery({id:deliveryId,kind:'state',scope:{...run,testNumber},entries:base?{entries,base}:entries,now:input.now});
@@ -375,6 +377,18 @@ export function createOriginalTestPort(input: {
         return{...(base&&!writeResult?.appliedKeys.length?{testRun:context.testRun}:{testRun:{...context.testRun,updatedAt:timestamp},originalTestState:values,originalResultModifiedAt:timestamp}),
           originalNativeStateKeys:applicable.filter(entry=>entry.timeStamp>0).map(entry=>entry.key),testLogs,activityEvents:[],...(receipt?{progressDelivery:receipt}:{})};});
       if(!result)throw forbidden(raw);
+      // On a 19.2 reload the command poll and the page's first POLLING
+      // update race. The winner owns the revision. Confirm only an identical
+      // value for the same page, without changing the saved delivery receipt,
+      // rebasing any field, or hiding a second conflict.
+      if(input.useServerConnectionTime && delivery && writeResult?.supersededKeys.length===1 &&
+         writeResult.supersededKeys[0]==='CONNECTION' && result.testRun.originalTestState?.CONNECTION==='POLLING' &&
+         typeof nativeConnectionPage==='string' && nativeConnectionPage.length===36 &&
+         result.testRun.originalResultState?.nativeConnectionPageHash===hashOriginalNativeConnectionPage(token,nativeConnectionPage)){
+        const connection=entries.filter(entry=>entry.key==='CONNECTION');
+        if(connection.length===1 && connection[0]!.content==='POLLING' && connection[0]!.timeStamp>0)
+          return {...writeResult,pollingConfirmed:true};
+      }
       return writeResult;
     },
     async requireOwner({token,testNumber}){await resolveOriginalOwnedTestScope(input,token,testNumber);},

@@ -21,8 +21,12 @@ export function nativeBrowserReply(page, method, path, status) {
 }
 
 export async function launchOwnedNativeParticipant(page, base, user, password, booklet) {
-  const started = nativeBrowserReply(page, 'PUT', '/test');
   await page.goto(base + '/app/');
+  return signInOwnedNativeParticipant(page, user, password, booklet);
+}
+
+export async function signInOwnedNativeParticipant(page, user, password, booklet) {
+  const started = nativeBrowserReply(page, 'PUT', '/test');
   await page.getByRole('textbox', {name: 'Anmeldename', exact: true}).fill(user);
   const submit = page.locator('[data-cy=login-user]');
   await submit.click();
@@ -52,11 +56,12 @@ export async function withOwnedNativeParticipantBrowser(options) {
     runOwnedNativeParticipantBrowser({...options, postgresUrl}));
 }
 
-async function runOwnedNativeParticipantBrowser({scenario, seed, run, nativeWebSocket = false, postgresUrl}) {
+async function runOwnedNativeParticipantBrowser({scenario, seed, run, nativeWebSocket = false, postgresUrl, originalUiVersion, browserName = 'chromium'}) {
   const app = resolve(process.env.UI_SMOKE_FRONTEND_ROOT || '.');
   await access(join(app, 'dist/apps/web/browser/index.html'));
   const require = createRequire(join(app, 'package.json'));
-  const {chromium} = require('playwright');
+  if (!['chromium', 'firefox', 'webkit'].includes(browserName)) throw new Error('Unsupported browser: ' + browserName);
+  const engine = require('playwright')[browserName];
   const {createFirstSliceServices, prepareOriginalXmlSchemaValidator} =
     await import(pathToFileURL(require.resolve('@testcenter-rewrite-app/application')).href);
   const scratch = await mkdtemp(join(tmpdir(), 'owned-' + scenario + '-'));
@@ -95,6 +100,7 @@ async function runOwnedNativeParticipantBrowser({scenario, seed, run, nativeWebS
     `];
     server = spawn(process.execPath, argumentsForServer, {cwd: app, env: {...process.env, ...storeEnvironment,
       FIRST_SLICE_BOOTSTRAP_DEMO: 'false', FIRST_SLICE_OPERATOR_AUTH_REQUIRED: 'true', REQUIRE_LOGIN_PASSWORD: 'false',
+      ...(originalUiVersion ? { FIRST_SLICE_ORIGINAL_UI_VERSION: originalUiVersion } : {}),
       FIRST_SLICE_XML_SCHEMA_PROFILE: 'original-19', FIRST_SLICE_XML_SCHEMA_CACHE: schemaCache, FIRST_SLICE_XML_SCHEMA_DOWNLOAD: 'false',
       FIRST_SLICE_PROOF_OF_WORK_SCOPES: 'participant', FIRST_SLICE_PROOF_OF_WORK_SECRET: randomBytes(32).toString('hex'),
       FIRST_SLICE_PROOF_OF_WORK_PREVIOUS_SECRET: '', FIRST_SLICE_PROOF_OF_WORK_MAX_NUMBER: '12',
@@ -113,7 +119,8 @@ async function runOwnedNativeParticipantBrowser({scenario, seed, run, nativeWebS
       assert.equal(response.status, status, path);
       return response.ok ? JSON.parse(response.text) : undefined;
     };
-    browser = await chromium.launch({channel: process.env.UI_SMOKE_BROWSER_CHANNEL?.trim() || undefined,
+    browser = await engine.launch({
+      channel: browserName === 'chromium' ? process.env.UI_SMOKE_BROWSER_CHANNEL?.trim() || undefined : undefined,
       headless: process.env.CI === 'true' && process.env.UI_SMOKE_HEADFUL !== 'true'});
     await run({browser, base, password, output, read, storageKind: storeEnvironment.FIRST_SLICE_STORE,
       ...(postgresUrl ? {} : {sqliteFile}),

@@ -473,6 +473,28 @@ describe("parseParticipantRosterText", () => {
     );
   });
 
+  it("retains the authored IQB booklet visibility on participants with or without a code", () => {
+    const roster = (settings: string, root = "Testtakers", withCode = false) => parseParticipantRosterText(
+      '<?xml version="1.0"?><' + root + '><Group id="room"><Login mode="run-hot-return" name="visitor">' +
+      (withCode ? '<Booklet codes="xxx yyy">DEMO</Booklet>' : '<Booklet>DEMO</Booklet>') +
+      settings + '</Login></Group></' + root + '>'
+    )[0]?.viewSettings;
+    for (const visibility of ["visible", "collapsed", "hidden"]) {
+      assert.deepEqual(roster('<ViewSettings><theme>Primar</theme><codeInput><type>text-field</type>' +
+        '<length>3</length></codeInput><monitorBookletVisibility>' + visibility +
+        '</monitorBookletVisibility></ViewSettings>', "Testtakers", true), {
+        theme: "Primar",
+        codeInput: { type: "text-field", length: 3 },
+        monitorBookletVisibility: visibility
+      });
+      assert.deepEqual(roster('<ViewSettings monitorBookletVisibility="' + visibility + '"/>'),
+        {monitorBookletVisibility: visibility});
+    }
+    assert.equal(roster(""), undefined);
+    assert.deepEqual(roster('<ViewSettings/><monitorBookletVisibility>hidden</monitorBookletVisibility>'), {});
+    assert.deepEqual(roster('<ViewSettings monitorBookletVisibility="hidden"/>', "Participants"), {});
+  });
+
   it("normalizes leading-plus xs:integer code-input lengths", () => {
     const [participant] = parseParticipantRosterText(
       [

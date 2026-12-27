@@ -11,8 +11,8 @@ import {MatFormField,MatLabel,MatSuffix} from '@angular/material/form-field';
 import {MatButton,MatIconButton} from '@angular/material/button';
 import {MatCard,MatCardActions,MatCardContent,MatCardHeader,MatCardTitle} from '@angular/material/card';
 import {NativeAccountMenuComponent} from '../native-account-menu.component';
-import {MatDialog} from '@angular/material/dialog';
-import {Subscription,fromEvent,take} from 'rxjs';
+import {MatDialog,type MatDialogRef} from '@angular/material/dialog';
+import {Subscription,fromEvent,skip,take,takeUntil} from 'rxjs';
 import {NativeMonitorSessionService,NativeMonitorHttpError} from '../native-monitor/native-session.service';
 import {NativeMonitorIconComponent as MatIcon} from '../native-monitor/native-monitor-icon.component';
 import {ApplicationSettingsService} from '../application-settings.service';
@@ -23,11 +23,12 @@ import {NativeLoginBrowserNoticeComponent,NativeLoginNoticeCardComponent} from '
 import {AlertComponent} from '../native-monitor/shared/components/alert/alert.component';
 import {nativeLoginProblemText} from '../native-login-problem';
 import {resolveNativeLoginWelcomeText} from '../native-login-welcome-text';
+import {NativeLoginWelcomeDirective} from '../native-login-welcome.directive';
 import {NativeLoginFailureService} from '../native-login-failure.service';
 import {OriginalParticipantLogoutDialogComponent} from '../original-participant-logout-dialog.component';
 import {ErrorDialogComponent,type TerminalRuntimeErrorHandoff} from './shared/components/dialog/error-dialog.component';
 import {NativeStarterComponent} from './starter/native-starter.component';
-import {NativeTestStarterService} from './native-test-starter.service';
+import {NativeTestOpening,NativeTestStarterService} from './native-test-starter.service';
 import {NativeCodeLoginComponent} from './native-code-login.component';
 import {AssetService} from './shared/services/asset.service';
 import {NativeTerminalCompletionService} from './native-terminal-completion.service';
@@ -35,14 +36,16 @@ import {NativeBackgroundService} from './native-background.service';
 import {CustomtextService} from './shared/services/customtext/customtext.service';
 import {NativePublicHeaderService} from '../native-public-header.service';
 import type {CodeInputType} from './app.interfaces';
-import {originalParticipantReturnPath} from './original-participant-bookmark';
+import {originalParticipantBookmark,originalParticipantReturnPath,ownPasswordChanged,SavedReportNotice} from './original-participant-bookmark';
+import {openSavedReportDialog} from '../original-system-check-saved-dialog.component';
+import {PasswordChangedNoticeComponent} from '../original-toast-container.component';
 
 function isEmptyStarter(access:OriginalAccessSet|null):boolean {
  return !!access&&!access.flags.includes('codeRequired')&&Object.keys(access.claims).length===0;
 }
 
 @Component({selector:'app-native-participant-entry',standalone:true,
- imports:[FormsModule,RouterLink,OriginalFooterComponent,NativeLoginBrowserNoticeComponent,NativeLoginNoticeCardComponent,AlertComponent,MatToolbar,MatTooltip,MatInput,MatFormField,MatLabel,MatSuffix,MatButton,MatIconButton,NativeAccountMenuComponent,MatIcon,OriginalOverlayStylesComponent,NativeStarterComponent,NativeCodeLoginComponent,MatCard,MatCardActions,MatCardContent,MatCardHeader,MatCardTitle],
+ imports:[NativeLoginWelcomeDirective,PasswordChangedNoticeComponent,FormsModule,RouterLink,OriginalFooterComponent,NativeLoginBrowserNoticeComponent,NativeLoginNoticeCardComponent,AlertComponent,MatToolbar,MatTooltip,MatInput,MatFormField,MatLabel,MatSuffix,MatButton,MatIconButton,NativeAccountMenuComponent,MatIcon,OriginalOverlayStylesComponent,NativeStarterComponent,NativeCodeLoginComponent,MatCard,MatCardActions,MatCardContent,MatCardHeader,MatCardTitle],
  providers:[NativeLoginFailureService,AssetService,CustomtextService,NativeTestStarterService],styleUrls:['../native-monitor/native-monitor-entry.component.css','../original-login-theme.scss'],
  styles:`
   .missing-route { display: flex; justify-content: center; color: var(--mat-sys-on-surface); }
@@ -70,9 +73,14 @@ function isEmptyStarter(access:OriginalAccessSet|null):boolean {
  @else if(startingTest()){<p role="status">Test wird geöffnet …</p>}
  @else if(directLoginName){}
  @else if(explicitLogin||!session.access()){
+ @if(showPasswordNotice){@defer (when true) {<app-password-changed-notice />}}
  @let welcome = loginWelcome;
- <div class="native-login-outlet"><div class="native-login-host"><div class="login-page"><div class="welcome-section"><img [src]="settings.assetUrl('loginIllustration')" alt=""/><div><p class="heading">{{welcome.title}}</p><p>{{welcome.subtitle}}</p></div></div>
- <div class="login-section">@if(!passwordStep()){<form (ngSubmit)="submit()"><h2>Anmeldenamen eingeben</h2><mat-form-field appearance="outline"><mat-label>Anmeldename</mat-label><input matInput name="name" [(ngModel)]="name" required minlength="3" autocomplete="username" autocapitalize="off" /></mat-form-field>@if(loginProblem()){<tc-alert [attr.data-cy]="'login-problem:'+loginProblemCode()" [level]="loginProblemLevel()" [text]="loginProblem()" />}<button matButton="filled" class="login-submit" type="submit" data-cy="login-user" [disabled]="session.busy()||name.trim().length<3">@if(!passwordStep()){<mat-icon svgIcon="chevron_right" />}{{passwordStep()?'Anmelden':'Weiter'}}</button>@if(session.busy()){<p role="status">Sicherheitsprüfung …</p>}</form>}@else{<form (ngSubmit)="submit()"><div class="password-headline"><button matIconButton type="button" (click)="passwordStep.set(false);password=''" aria-label="Zurück"><mat-icon svgIcon="chevron_left" /></button><h2>Kennwort eingeben</h2></div><mat-form-field appearance="outline"><mat-label>Kennwort</mat-label><input matInput name="password" autofocus (keyup)="passwordKeyUp($event)" [(ngModel)]="password" [type]="showPassword?'text':'password'" autocomplete="current-password"/><button mat-icon-button matSuffix type="button" aria-label="Kennwort anzeigen" [attr.aria-pressed]="showPassword" (click)="showPassword=!showPassword"><mat-icon svgIcon="visibility" /></button></mat-form-field>@if(loginProblem()){<tc-alert [attr.data-cy]="'login-problem:'+loginProblemCode()" [level]="loginProblemLevel()" [text]="loginProblem()" />}@if(session.passwordTransportUnavailable){<tc-alert data-cy="login-insecure-context" level="error" [text]="session.insecureContextMessage" />}<button matButton="filled" class="login-submit" type="submit" data-cy="login-user" [disabled]="session.busy()||name.trim().length<3||session.passwordTransportUnavailable">@if(!passwordStep()){<mat-icon svgIcon="chevron_right" />}{{passwordStep()?'Anmelden':'Weiter'}}</button>@if(session.busy()){<p role="status">Sicherheitsprüfung …</p>}</form>}
+ <div class="native-login-outlet"><div class="native-login-host"><div class="login-page" role="main">
+ <div class="welcome-section" role="region" aria-labelledby="welcome-heading" appLoginWelcome>
+  <img [src]="settings.assetUrl('loginIllustration')" alt=""/>
+  <div><p class="heading" id="welcome-heading">{{welcome.title}}</p><p>{{welcome.subtitle}}</p></div>
+ </div>
+ <div class="login-section">@if(!passwordStep()){<form (ngSubmit)="submit()"><h2>Anmeldenamen eingeben</h2><mat-form-field appearance="outline"><mat-label>Anmeldename</mat-label><input matInput name="name" [(ngModel)]="name" required minlength="3" autocomplete="username" autocapitalize="off" /></mat-form-field>@if(loginProblem()){<tc-alert [attr.data-cy]="'login-problem:'+loginProblemCode()" [level]="loginProblemLevel()" [text]="loginProblem()" />}<button matButton="filled" class="login-submit" type="submit" data-cy="login-user" [disabled]="session.busy()||name.trim().length<3">@if(!passwordStep()){<mat-icon svgIcon="chevron_right" />}{{passwordStep()?'Anmelden':'Weiter'}}</button>@if(session.busy()){<p role="status">Sicherheitsprüfung …</p>}</form>}@else{<form (ngSubmit)="submit()"><div class="password-headline"><button matIconButton type="button" (click)="passwordStep.set(false);password=''" aria-label="Zurück zum Anmeldenamen"><mat-icon svgIcon="chevron_left" /></button><h2>Kennwort eingeben</h2></div><mat-form-field appearance="outline"><mat-label>Kennwort</mat-label><input matInput name="password" autofocus (keyup)="passwordKeyUp($event)" [(ngModel)]="password" [type]="showPassword?'text':'password'" autocomplete="current-password"/><button mat-icon-button matSuffix type="button" aria-label="Kennwort anzeigen" [attr.aria-pressed]="showPassword" (click)="showPassword=!showPassword"><mat-icon svgIcon="visibility" /></button></mat-form-field>@if(loginProblem()){<tc-alert [attr.data-cy]="'login-problem:'+loginProblemCode()" [level]="loginProblemLevel()" [text]="loginProblem()" />}@if(session.passwordTransportUnavailable){<tc-alert data-cy="login-insecure-context" level="error" [text]="session.insecureContextMessage" />}<button matButton="filled" class="login-submit" type="submit" data-cy="login-user" [disabled]="session.busy()||name.trim().length<3||session.passwordTransportUnavailable">@if(!passwordStep()){<mat-icon svgIcon="chevron_right" />}{{passwordStep()?'Anmelden':'Weiter'}}</button>@if(session.busy()){<p role="status">Sicherheitsprüfung …</p>}</form>}
  @if(settings.activeWarningText();as warning){<app-native-login-notice-card [message]="warning" [announce]="true" />}
  <app-native-login-browser-notice /><div class="button-section"><button matButton="tonal" type="button" routerLink="/ops" data-cy="login-admin-form">Adminbereich</button></div></div></div></div></div>
  }@else if(showCode){<div class="native-login-outlet"><app-native-code-login [inputType]="codeInputType" [length]="codeLength" [disabled]="session.busy()||session.personTransportUnavailable" [problemText]="codeProblem()" [transportProblem]="session.personTransportUnavailable?session.insecureContextMessage:''" (submitCode)="code($event)" /></div>}
@@ -94,6 +102,7 @@ export class NativeParticipantEntryComponent {
  private readonly starterHome = viewChild<ElementRef<HTMLAnchorElement>>('starterHome');
  readonly directLoginName=this.route?.data.directLogin===true?this.route.queryParamMap.get('name'):null;
  readonly explicitLogin=this.route?.data.explicitLogin===true;
+ readonly showPasswordNotice=this.explicitLogin&&this.starterNavigationInfo===ownPasswordChanged;
  readonly missingRoute=this.route?.data.notFound===true?this.route.queryParamMap.get('path')??'':null;
  private readonly legacyEntry=this.route?.data.legacyEntry;
  private get logoDestination(): string {
@@ -125,6 +134,11 @@ export class NativeParticipantEntryComponent {
   inject(NativeThemeContext).activate(this.view.signal);
   inject(NativeBackgroundService);
   inject(InterfaceModeService).select('original');
+  // React to the router's completed fragment update. A window hashchange
+  // handler races the router's own history navigation to the same URL.
+  this.activeRoute.fragment.pipe(skip(1),takeUntil(fromEvent(this.view.signal,'abort'))).subscribe(fragment=>{
+   if(fragment)queueMicrotask(()=>this.openOriginalLoginFragment());
+  });
   effect(()=>{
    if(this.missingRoute!==null)return;
    const access=this.session.access(),restoring=this.session.restoring(),pending=restoring||this.session.busy();
@@ -139,8 +153,24 @@ export class NativeParticipantEntryComponent {
   });
   this.restoreStarterHomeFocus(this.starterNavigationInfo);
   this.restoreTerminalRuntimeError(this.starterNavigationInfo);
+  this.restoreSavedReport(this.starterNavigationInfo);
   if(this.directLoginName)void this.openDirectLogin(this.directLoginName);
   else if(this.missingRoute===null&&!this.explicitLogin&&this.session.access()&&!this.showCode)void this.refreshStarter();
+ }
+ private bindStarterNotice<T,R>(owner: AbortSignal,ref: MatDialogRef<T,R>): void {
+  const scope=AbortSignal.any([owner,this.view.signal]);
+  const retire=()=>{ref.componentRef?.location.nativeElement.remove();ref.close();};
+  if(scope.aborted||owner!==this.session.accessSignal){retire();return;}
+  scope.addEventListener('abort',retire,{once:true});
+  ref.afterClosed().pipe(take(1)).subscribe(()=>scope.removeEventListener('abort',retire));
+ }
+ private restoreSavedReport(info: unknown): void {
+  if (!(info instanceof SavedReportNotice)) return;
+  afterNextRender(()=>{
+   if(this.view.signal.aborted||info.actor.aborted||info.actor!==this.session.accessSignal)return;
+   const ref=openSavedReportDialog(this.dialog,this.settings.effectiveThemeName()==='Primar');
+   this.bindStarterNotice(info.actor,ref);
+  });
  }
  private restoreTerminalRuntimeError(info: unknown): void {
   if (!info || typeof info !== 'object' || !('runtimeErrorNotice' in info) || !('runtimeErrorOwner' in info)) return;
@@ -157,11 +187,7 @@ export class NativeParticipantEntryComponent {
     data:{notice,reload:()=>{if(current())globalThis.location.reload();}},
     panelClass:'original-participant-error-dialog',disableClose:true,autoFocus:'dialog'
    });
-   const scope=AbortSignal.any([owner,this.view.signal]);
-   const retire=()=>{ref.componentRef?.location.nativeElement.remove();ref.close();};
-   scope.addEventListener('abort',retire,{once:true});
-   ref.afterClosed().pipe(take(1)).subscribe(()=>scope.removeEventListener('abort',retire));
-   if(!current())retire();
+   this.bindStarterNotice(owner,ref);
   });
  }
  private restoreStarterHomeFocus(info: unknown): void {
@@ -177,6 +203,8 @@ export class NativeParticipantEntryComponent {
  }
  private updatePublicHeader(access:OriginalAccessSet|null){
   if(this.view.signal.aborted)return;
+  // An initial short link never visited the name form in this document.
+  if(this.initialNavigation&&this.directLoginName&&!access)return;
   if(!access){this.clearStarterHeader=undefined;this.publicHeader.setTitle('Anmelden');}
   else if(!this.showCode)this.clearStarterHeader=this.publicHeader.setTitle('Übersicht');
   else{this.clearStarterHeader?.();this.clearStarterHeader=undefined;}
@@ -210,7 +238,7 @@ export class NativeParticipantEntryComponent {
    if(!this.view.signal.aborted)this.startingCheck.set(false);
   }
  }
- private async startSingleTest(access:OriginalAccessSet,replaceUrl=false){
+ private async startSingleTest(access:OriginalAccessSet,replaceUrl=false,fromLogin=false){
   const tests=access.claims.test;
   if(access.flags.includes('codeRequired')||tests?.length!==1||Object.keys(access.claims).length!==1||this.singleActor===access.token)return;
   this.singleActor=access.token;
@@ -219,7 +247,8 @@ export class NativeParticipantEntryComponent {
   try{
    const id=await this.testStarter.start(tests[0]!.id,this.view.signal);
    if(!this.view.signal.aborted&&!scope.aborted&&scope===this.session.accessSignal){
-    await this.router.navigate(['/native-test',id],{replaceUrl});
+    const info=fromLogin?new NativeTestOpening(id,scope,'Anmelden','Anmelden'):undefined;
+    await this.router.navigate(['/native-test',id],{replaceUrl,info});
    }
   }catch{
    // A failed automatic start leaves the signed-in user at the chooser.
@@ -233,12 +262,26 @@ export class NativeParticipantEntryComponent {
   this.textScope?.removeEventListener('abort',this.clearTexts);this.clearTexts();this.textScope=scope;
   if(!scope.aborted){this.cts.addCustomTexts(texts);scope.addEventListener('abort',this.clearTexts,{once:true});}
  }
+ // A direct link can be followed from the sign-in page, the starter or
+ // the code form. Run the normal login flow again so that the new actor
+ // gets their own claims, theme and asset assignments.
+ private openOriginalLoginFragment():void {
+  if(this.view.signal.aborted||this.session.restoring()||this.session.busy()||
+     (this.session.access()&&this.session.purpose()!=='participant')||
+     this.missingRoute!==null||this.directLoginName)return;
+  const destination=originalParticipantBookmark(window.location.hash);
+  if(destination?.startsWith('/native-start/direct?'))void this.router.navigateByUrl(destination,{replaceUrl:true});
+ }
  private async openDirectLogin(name:string):Promise<void>{
   try{
    const access=await this.session.loginParticipant(name,undefined,this.view.signal);
    if(this.view.signal.aborted||this.session.access()!==access)return;
-   await this.startSingleTest(access,true);
-   await this.startSingleCheck(access,true);
+   // IQB's dispatcher starts a sole test or check on the first navigation.
+   // A link followed in the same document opens the starter instead.
+   if(this.initialNavigation){
+    await this.startSingleTest(access,true);
+    await this.startSingleCheck(access,true);
+   }
    if(!this.view.signal.aborted&&this.session.access()===access){
     await this.router.navigate(['/native-start'],{replaceUrl:true});
    }
@@ -269,7 +312,7 @@ export class NativeParticipantEntryComponent {
    }
    return;
   }
-  await this.startSingleTest(access);
+  await this.startSingleTest(access,false,true);
   await this.startSingleCheck(access);
   // A new starter document refreshes on construction. Recheck the same
   // participant when the chooser opens in the existing login document.
@@ -303,13 +346,14 @@ export class NativeParticipantEntryComponent {
   }this.problem.set(error instanceof Error?error.message:'Problem bei der Anmeldung.');}}
  async code(value:string){
   if(this.session.busy()||this.startingTest()||this.session.personTransportUnavailable)return;
+  const fromLogin=this.entryTabSubtitle?.value==='Anmelden';
   this.problem.set('');
   this.codeProblem.set('');
   try{
    const access=await this.session.person(value,this.view.signal);
    if(this.view.signal.aborted||this.session.access()!==access)return;
    this.bindTexts(access.customTexts);
-   await this.startSingleTest(access);
+   await this.startSingleTest(access,false,fromLogin);
   }catch(error){
    if(this.view.signal.aborted||(error instanceof Error&&error.name==='AbortError'))return;
    this.session.problem.set('');
@@ -350,9 +394,39 @@ export class NativeParticipantEntryComponent {
     }
   });
  }
- logout(){if(this.logoutCleanup||this.view.signal.aborted)return;const claims=this.session.access()?.claims,isOperator=['superAdmin','workspaceAdmin','testGroupMonitor'].some(key=>!!claims&&Object.hasOwn(claims,key));const scope=this.session.accessSignal,ref=this.dialog.open(OriginalParticipantLogoutDialogComponent,{panelClass:'original-participant-logout-dialog',data:{safeMode:!isOperator&&this.settings.effectiveThemeName()==='Primar'},autoFocus:'dialog'}),subscriptions=new Subscription();
-  const retire=()=>{subscriptions.unsubscribe();ref.componentRef?.location.nativeElement.remove();ref.close();if(this.logoutCleanup===retire)this.logoutCleanup=undefined;};this.logoutCleanup=retire;subscriptions.add(fromEvent(scope,'abort').subscribe(retire));
-  subscriptions.add(ref.afterClosed().pipe(take(1)).subscribe(result=>{retire();if(result&&!this.view.signal.aborted&&scope===this.session.accessSignal&&!scope.aborted){void this.session.logout().catch(error=>{if(!this.view.signal.aborted&&!this.session.access())this.problem.set(String(error));});}}));
+ logout(){
+  const scope=this.session.accessSignal;
+  if(this.logoutCleanup||this.view.signal.aborted||scope.aborted)return;
+  const claims=this.session.access()?.claims;
+  const isOperator=['superAdmin','workspaceAdmin','testGroupMonitor'].some(key=>!!claims&&Object.hasOwn(claims,key));
+  const ref=this.dialog.open(OriginalParticipantLogoutDialogComponent,{
+   panelClass:'original-participant-logout-dialog',
+   data:{customTexts:this.session.access()?.customTexts,safeMode:!isOperator&&this.settings.effectiveThemeName()==='Primar'},
+   autoFocus:'dialog'
+  });
+  const subscriptions=new Subscription();
+  let closing=false;
+  const release=()=>{
+   subscriptions.unsubscribe();
+   if(this.logoutCleanup===retire)this.logoutCleanup=undefined;
+  };
+  const retire=()=>{
+   release();
+   ref.componentRef?.location.nativeElement.remove();
+   if(!closing)ref.close();
+  };
+  this.logoutCleanup=retire;
+  subscriptions.add(fromEvent(scope,'abort').subscribe(retire));
+  // A cached destination can replace the starter while the dialog is still fading out.
+  subscriptions.add(ref.beforeClosed().pipe(take(1)).subscribe(result=>{
+   closing=true;
+   if(result!==true||this.view.signal.aborted||scope!==this.session.accessSignal||scope.aborted)return;
+   const pending=this.session.logout(),clearedScope=this.session.accessSignal;
+   void pending.catch(error=>{
+    if(!this.view.signal.aborted&&this.session.accessSignal===clearedScope&&!this.session.access())this.problem.set(String(error));
+   });
+  }));
+  subscriptions.add(ref.afterClosed().pipe(take(1)).subscribe(release));
  }
  ngOnDestroy(){this.view.abort();this.clearStarterHeader?.();this.entryTabSubtitle?.release();this.logoutCleanup?.();this.textScope?.removeEventListener('abort',this.clearTexts);this.clearTexts();}
 }

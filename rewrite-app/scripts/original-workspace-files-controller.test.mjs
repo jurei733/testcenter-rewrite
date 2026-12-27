@@ -293,15 +293,51 @@ for(const status of ['failed','conflict'])test('a saved file with unavailable ru
  assert.match(f.controller.uploads[0].message,/Bereitstellung/);assert.ok(!JSON.stringify(f.controller.uploads).includes('private raw'));
  assert.equal(f.controller.files.length,1);assert.equal(f.controller.problem,'');
 });
+test('a skipped dependency calculation never marks a file as unused and a fresh list restores the indicators',async()=>{
+ const unit=file('UNIT','Unit/sample.xml');
+ const link={sourcePackageId:unit.sourcePackageId,fileName:unit.fileName,relationship:'containsUnit'};
+ const book=file('BOOK','Booklet/sample.xml','Booklet',[link,link]);
+ const resource=file('FREE','Resource/free.txt','Resource');
+ const check=file('CHECK','SysCheck/check.xml','SysCheck',[link]);
+ let calculated=true;
+ const {controller}=fixture(call=>{
+  if(!call.path.endsWith('/files'))return normal(call);
+  const rows=[unit,book,resource,check];
+  return {dependencySizesCalculated:calculated,totalCount:rows.length,
+   items:calculated?rows:rows.map(row=>({...row,dependencies:[],totalSizeBytes:null}))};
+ });
+ await controller.connect();
+ const byId=id=>controller.files.find(item=>item.sourcePackageId===id);
+ const assertCalculated=()=>{
+  assert.equal(controller.isUnused(byId('UNIT')),false);
+  assert.equal(controller.isUnused(byId('FREE')),true);
+  assert.equal(controller.isUnused(byId('CHECK')),false);
+  controller.selectRow(byId('UNIT'));
+  assert.deepEqual([...controller.dependencyRowIds].sort(),['BOOK','CHECK']);
+  controller.setSort('name','desc');
+  assert.deepEqual([...controller.dependencyRowIds].sort(),['BOOK','CHECK']);
+ };
+ assertCalculated();
+ calculated=false;
+ await controller.refresh();
+ for(const row of controller.files)assert.equal(controller.isUnused(row),false);
+ controller.selectRow(byId('UNIT'));
+ assert.deepEqual([...controller.dependencyRowIds],[]);
+ calculated=true;
+ await controller.refresh();
+ assertCalculated();
+ controller.destroy();
+ assert.deepEqual([...controller.dependencyRowIds],[]);
+});
 test('selection, reverse dependency highlighting and sort retain source-package identities despite identical basenames',async()=>{
  const rows=[file('UNIT','Unit/shared.xml'),file('BOOK','Booklet/shared.xml','Booklet',[{sourcePackageId:'UNIT',fileName:'Unit/shared.xml',relationship:'containsUnit'}]),
   file('UNRELATED','Booklet/unrelated.xml','Booklet',[{sourcePackageId:'OTHER',fileName:'Unit/shared.xml',relationship:'containsUnit'}])];
  const f=fixture(call=>normal(call,rows));await f.controller.connect();const unit=f.controller.files.find(file=>file.sourcePackageId==='UNIT');
- assert.equal(unit.name,'shared.xml');f.controller.selectRow(unit);assert.deepEqual(f.controller.dependencyRowIds,['BOOK']);
+ assert.equal(unit.name,'shared.xml');f.controller.selectRow(unit);assert.deepEqual([...f.controller.dependencyRowIds],['BOOK']);
  f.controller.checkAll('Booklet',true);assert.deepEqual(f.controller.selected.map(file=>file.sourcePackageId).sort(),['BOOK','UNRELATED']);
  f.controller.setSort('name','desc');assert.deepEqual(f.controller.selected.map(file=>file.sourcePackageId).sort(),['BOOK','UNRELATED']);
  f.controller.check({...unit},true);assert.equal(unit.isChecked,false,'A retained foreign row must not select a current file.');
- f.controller.selectRow(unit);assert.deepEqual(f.controller.dependencyRowIds,[]);
+ f.controller.selectRow(unit);assert.deepEqual([...f.controller.dependencyRowIds],[]);
 });
 test('confirmation captures exact original IDs/filenames, retains partial outcomes and is single-use',async()=>{
  const rows=[file(),file('RESOURCE','Resource/raw.txt','Resource')];let posted;
@@ -322,9 +358,189 @@ test('native deletion uses the same numeric workspace and mutation protection as
  f.controller.checkAll('Unit',true);
  assert.equal(await f.controller.captureDeletion().confirm(),true);
  const writes=f.calls.filter(call=>call.method==='DELETE'||call.method==='POST');
- assert.deepEqual(writes,[{method:'DELETE',path:'/workspace/17/files',body:{f:['Unit/owned.xml']},token:native.token}]);
+ assert.deepEqual(writes,[{method:'DELETE',path:'/workspace/17/files',
+  body:{f:['Unit/owned.xml'],expectedSourcePackageIds:['UNIT']},token:native.token}]);
  assert.deepEqual(f.controller.deletionReport,reports);
  assert.equal(f.controller.notice.message,'1 Dateien erfolgreich gelöscht.');
+});
+test('one file selection survives an acknowledged native write while the catalog is refreshing',async()=>{
+ for(const action of ['delete','upload']) {
+  const native={...scope(),nativeRole:'RW',workspaceNumber:'17'};
+  const refresh=pending(),entered=pending(),writes=[];
+  let blocked=false;
+  const f=fixture(call=>{
+   if(call.method==='DELETE'||call.method==='POST') {
+    writes.push(call.method==='DELETE'?'delete':call.body.get('fileforvo[]').name);
+    blocked=writes.length===1;
+    return call.method==='DELETE'
+     ?{deleted:['Unit/owned.xml'],was_used:[],not_allowed:[],did_not_exist:[],incorrect_path:[],error:[]}
+     :{[writes.at(-1)]:[]};
+   }
+   if(blocked&&call.path.endsWith('/files')){entered.resolve();return refresh.promise;}
+   return normal(call);
+  },native);
+  const c=f.controller;
+  await c.connect();
+  c.checkAll('Unit',true);
+  const first=action==='delete'?c.captureDeletion().confirm():c.uploadNative([new File(['first'],'first.txt')]);
+  await entered.promise;
+  if(action==='upload'){
+   assert.equal(c.canSelectUpload,false,'the previous report is still open');
+   assert.ok(c.clearUploads());
+  }
+  assert.equal(c.canSelectUpload,true);
+  const next=c.chooseNativeFiles([new File(['second'],'second.txt')]);
+  assert.equal(c.canSelectUpload,false);
+  assert.equal(c.uploads[0].status,'queued');
+  assert.equal(c.clearUploads(),null);
+  await c.chooseNativeFiles([new File(['third'],'third.txt')]);
+  assert.equal(writes.length,1);
+  assert.equal(c.captureDeletion(),null);
+  blocked=false;
+  refresh.resolve(normal({path:'/files'}));
+  await Promise.all([first,next]);
+  assert.deepEqual(writes,[action==='delete'?'delete':'first.txt','second.txt']);
+  assert.equal(c.uploads[0].name,'second.txt');
+  assert.equal(c.uploads[0].status,'completed');
+  assert.equal(c.busy,false);
+ }
+});
+
+test('a failed catalog read keeps the acknowledged upload report and excludes stale files',async()=>{
+ const native={...scope(),nativeRole:'RW',workspaceNumber:'17'};
+ let blocked=false;
+ const {controller,calls}=fixture(call=>{
+  if(call.method==='POST'){blocked=true;return {'saved.txt':[]};}
+  if(blocked&&call.path.endsWith('/files'))throw Error('offline');
+  return normal(call);
+ },native);
+ await controller.connect();
+ const previous=controller.files[0];
+ await controller.chooseNativeFiles([new File(['ok'],'saved.txt')]);
+ assert.equal(controller.uploads[0].name,'saved.txt');
+ assert.equal(controller.uploads[0].status,'completed');
+ assert.match(controller.problem,/Dateiliste konnte nicht aktualisiert werden/);
+ assert.equal(controller.captureDownload(previous),null);
+ assert.ok(controller.clearUploads());
+ assert.equal(controller.canSelectUpload,false);
+ await controller.chooseNativeFiles([new File(['blocked'],'stale.txt')]);
+ blocked=false;
+ await controller.refresh();
+ assert.equal(controller.canSelectUpload,true);
+ assert.equal(calls.filter(call=>call.method==='POST').length,1);
+});
+
+test('a pending file choice cannot cross a failed refresh, revocation or workspace change',async()=>{
+ for(const change of ['failure','revoked','replacement','switch','destroy']) {
+  const native={...scope(),nativeRole:'RW',workspaceNumber:'17'};
+  const refresh=pending(),entered=pending();
+  let written=false;
+  const f=fixture(call=>{
+   if(call.method==='POST'){written=true;return {'first.txt':[]};}
+   if(written&&!call.path.endsWith('/files')){entered.resolve();return refresh.promise;}
+   return normal(call);
+  },native);
+  const c=f.controller;
+  await c.connect();
+  const first=c.uploadNative([new File(['first'],'first.txt')]);
+  await entered.promise;
+  assert.ok(c.clearUploads());
+  const next=c.chooseNativeFiles([new File(['second'],'second.txt')]);
+  assert.equal(c.uploads[0].status,'queued');
+  const identity=overview();
+  if(change==='replacement') {
+   identity.workspaceOverview.workspace.workspaceId='recreated';
+   f.setScope({...native,roles:[{...role(),workspaceId:'recreated'}]});
+  }
+  if(change==='switch') {f.setScope({...native,workspaceNumber:'18'});await c.connect(false);}
+  if(change==='revoked')f.setScope({...native,nativeRole:'RO'});
+  if(change==='destroy')c.destroy();
+  if(change==='failure')refresh.reject(Error('unavailable'));
+  else refresh.resolve(identity);
+  await Promise.all([first,next]);
+  assert.equal(f.calls.filter(call=>call.method==='POST').length,1,change);
+  if(change==='switch'||change==='destroy')assert.deepEqual(c.uploads,[]);
+  else {
+   assert.equal(c.uploads[0].status,'error',change);
+   assert.equal(c.uploads[0].name,'second.txt');
+   assert.match(c.uploads[0].message,/nicht hochgeladen/i);
+  }
+  if(change==='failure')assert.equal(c.canWrite,false);
+ }
+});
+
+test('a committed file deletion reports once before the refreshed workspace is available',async()=>{
+ const native={...scope(),nativeRole:'RW',workspaceNumber:'17'};
+ const report={deleted:['Unit/owned.xml'],was_used:[],not_allowed:[],did_not_exist:[],incorrect_path:[],error:[]};
+ const entered=pending(),refresh=pending(),notices=[];
+ let written=false;
+ const {controller,calls}=fixture(call=>{
+  if(call.method==='DELETE'){written=true;return report;}
+  if(written && !call.path.endsWith('/files')){entered.resolve();return refresh.promise;}
+  return normal(call,written?[]:[file()]);
+ },native);
+ await controller.connect();
+ controller.checkAll('Unit',true);
+ const confirmation=controller.captureDeletion();
+ const finished=confirmation.confirm(undefined,notice=>notices.push(notice));
+ await entered.promise;
+ assert.deepEqual(notices,[{message:'1 Dateien erfolgreich gelöscht.',action:''}]);
+ assert.equal(controller.busy,true);
+ assert.equal(controller.captureDeletion(),null);
+ assert.equal(await confirmation.confirm(),false);
+ refresh.resolve(overview());
+ assert.equal(await finished,true);
+ assert.equal(controller.busy,false);
+ assert.deepEqual(controller.files,[]);
+ assert.equal(notices.length,1);
+ assert.equal(calls.filter(call=>call.method==='DELETE').length,1);
+});
+test('a failed refresh after deletion disables stale files and never repeats the write',async()=>{
+ for(const native of [true,false]){
+  let written=false,blocked=true;
+  const notices=[],conflicts=[];
+  const {controller,calls}=fixture(call=>{
+   if(call.method!=='GET'){
+    written=true;
+    return native?{deleted:['Unit/owned.xml'],was_used:[],not_allowed:[],did_not_exist:[],incorrect_path:[],error:[]}:
+     {report:{...emptyReport(),deleted:[{sourcePackageId:'UNIT',fileName:'Unit/owned.xml'}]}};
+   }
+   if(written && blocked && call.path.endsWith('/files'))throw {statusCode:409,message:'refresh conflict',response:{}};
+   return normal(call,written?[]:[file()]);
+  },native?{...scope(),nativeRole:'RW',workspaceNumber:'17'}:scope());
+  await controller.connect();
+  const old=controller.files[0];
+  controller.checkAll('Unit',true);
+  assert.equal(await controller.captureDeletion().confirm(error=>conflicts.push(error),notice=>notices.push(notice)),true);
+  assert.deepEqual(notices,[{message:'1 Dateien erfolgreich gelöscht.',action:''}]);
+  assert.deepEqual(conflicts,[]);
+  assert.match(controller.problem,/Dateiliste konnte nicht aktualisiert werden/);
+  assert.equal(controller.busy,false);
+  assert.equal(controller.canWrite,false);
+  assert.equal(controller.captureDeletion(),null);
+  assert.equal(controller.captureDownload(old),null);
+  assert.deepEqual(controller.rows('Unit'),[]);
+  blocked=false;
+  await controller.refresh();
+  assert.equal(controller.problem,'');
+  assert.equal(controller.canWrite,true);
+  assert.deepEqual(controller.files,[]);
+  assert.equal(calls.filter(call=>call.method!=='GET').length,1);
+ }
+});
+test('a delayed deletion cannot notify another workspace',async()=>{
+ const result=pending(),notices=[];
+ const {controller,setScope,calls}=fixture(call=>call.method==='DELETE'?result.promise:normal(call),
+  {...scope(),nativeRole:'RW',workspaceNumber:'17'});
+ await controller.connect();
+ controller.checkAll('Unit',true);
+ const confirmation=controller.captureDeletion().confirm(undefined,notice=>notices.push(notice));
+ setScope(scope('other'));
+ result.resolve({deleted:['Unit/owned.xml'],was_used:[],not_allowed:[],did_not_exist:[],incorrect_path:[],error:[]});
+ assert.equal(await confirmation,false);
+ assert.deepEqual(notices,[]);
+ assert.equal(controller.notice,null);
+ assert.equal(calls.length,3);
 });
 test('native partial deletion can be confirmed again for the exact prior revisions only',async()=>{
  const native={...scope(),nativeRole:'RW',workspaceNumber:'17'};
@@ -353,7 +569,7 @@ test('native partial deletion can be confirmed again for the exact prior revisio
  assert.equal(f.controller.captureDeletion(),null);
  f.controller.checkAll('Unit',true);
  assert.equal(await f.controller.captureDeletion().confirm(),true);
- assert.deepEqual(f.calls.filter(call=>call.method==='DELETE').at(-1).body,{f:[a.fileName]});
+ assert.deepEqual(f.calls.filter(call=>call.method==='DELETE').at(-1).body,{f:[a.fileName],expectedSourcePackageIds:['UNIT']});
  const prior=f.controller.captureDeletion();
  f.controller.checkAll('Unit',true);
  assert.equal(await prior.confirm(),false);
@@ -382,6 +598,50 @@ test('a same-name rejected revision is downloaded and deleted by its exact sourc
   method:'POST',path:workspace+'/source-package-deletions',
   body:{items:[{sourcePackageId:'DRAFT',confirmation:name}]},token:native.token
  }]);
+});
+test('native first deletion binds each selected name to its revision and retires a stale selection',async()=>{
+ const native={...scope(),nativeRole:'RW',workspaceNumber:'17'};
+ const keep=file('A','Resource/keep.txt','Resource');
+ const before=file('B','Resource/replace.txt','Resource');
+ const after=file('C',before.fileName,'Resource');
+ let rows=[before,keep];
+ const {controller,calls}=fixture(call=>{
+  if(call.method!=='DELETE')return normal(call,rows);
+  throw {error:'original_workspace_file_selection_stale',statusCode:409,message:'The file selection has changed.',response:{}};
+ },native);
+ await controller.connect();
+ controller.checkAll('Resource',true);
+ const open=controller.captureDeletion();
+ rows=[after,keep];
+ assert.equal(await open.confirm(()=>assert.fail('This conflict can be corrected in the file list.')),false);
+ const writes=()=>calls.filter(call=>call.method==='DELETE');
+ assert.deepEqual(writes().map(call=>call.body),[{f:[keep.fileName,before.fileName],expectedSourcePackageIds:['A','B']}]);
+ assert.match(controller.problem,/keine Datei gelöscht/i);
+ assert.equal(controller.notice,null);
+ assert.equal(controller.canWrite,false);
+ assert.deepEqual(controller.files,[]);
+ assert.equal(controller.captureDeletion(),null);
+ await controller.refresh();
+ assert.equal(controller.canWrite,true);
+ assert.equal(controller.problem,'');
+ assert.deepEqual(controller.selected,[]);
+ assert.deepEqual(controller.files.map(row=>row.sourcePackageId),['A','C']);
+ assert.equal(await open.confirm(),false);
+ assert.equal(writes().length,1);
+});
+test('a refreshed file list retires an open deletion confirmation',async()=>{
+ for(const native of [true,false]){
+  const rows=[file('A','Unit/a.xml'),file('B','Unit/b.xml')];
+  const actor=native?{...scope(),nativeRole:'RW',workspaceNumber:'17'}:scope();
+  const {controller,calls}=fixture(call=>normal(call,rows),actor);
+  await controller.connect();
+  controller.check(controller.files[1],true);
+  const refreshed=controller.captureDeletion();
+  await controller.refresh();
+  controller.check(controller.files[1],true);
+  assert.equal(await refreshed.confirm(),false);
+  assert.ok(calls.every(call=>call.method==='GET'));
+ }
 });
 test('native deletion conflict reports server diagnostics only while the captured workspace owns the request',async()=>{
  const native={...scope(),nativeRole:'RW',workspaceNumber:'17'};

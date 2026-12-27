@@ -109,8 +109,17 @@
     </button>
   </mat-menu>
 
+  @let hideLabel = customtext('Test-Steuerung verbergen', 'gm_hide_controls_tooltip') || 'Test-Steuerung verbergen';
+  @let toggleLabel = sidenav.opened ? hideLabel : 'Test-Steuerung einblenden';
+  <button mat-icon-button [class.drawer-button-open]="sidenav.opened" [class.drawer-button-close]="!sidenav.opened"
+    [attr.inert]="isClosing ? '' : null" [attr.aria-expanded]="sidenav.opened" aria-controls="monitor-controls"
+    [matTooltip]="toggleLabel" [matTooltipPosition]="sidenav.opened ? 'above' : 'right'"
+    [attr.aria-label]="toggleLabel" (click)="sidenav.toggle()">
+    <mat-icon [svgIcon]="sidenav.opened ? 'chevron_left' : 'chevron_right'"></mat-icon>
+  </button>
+
   <mat-drawer-container [attr.inert]="isClosing ? '' : null">
-    <mat-drawer #sidenav opened="true" mode="side" class="toolbar">
+    <mat-drawer id="monitor-controls" #sidenav opened="true" mode="side" class="toolbar">
       <div class="toolbar-content" [class.split-identity]="nativeSession.hasSplitMonitorIdentity">
       <h2>{{customtext(('Test-Steuerung'),('gm_controls'))}}</h2>
 
@@ -154,56 +163,50 @@
         }
       </div>
 
-      <div class="toolbar-section">
-        @if (!hiddenControls.has('resume')) {
-<button mat-raised-button class="control" data-cy="GM_forward_button" [disabled]="!checkedSessionCount" (click)="tsm.testCommandResume()">
-          <mat-icon svgIcon="play_arrow"></mat-icon>
-          {{customtext(('weiter'),('gm_control_resume'))}}
-        </button>
-        }
-
-        @if (!hiddenControls.has('pause')) {
-<button mat-raised-button class="control" data-cy="GM_pause_button" [disabled]="!checkedSessionCount" (click)="tsm.testCommandPause()">
-          <mat-icon svgIcon="pause"></mat-icon>
-          {{customtext(('pause'),('gm_control_pause'))}}
-        </button>
-        }
-      </div>
-
-      <div class="toolbar-section">
-        @if (!hiddenControls.has('goto')) {
-<button
-          mat-raised-button
-          class="control"
-          data-cy="GM_jump_button"
-          [disabled]="!checkedSessionCount"
-          (click)="testCommandGoto()"
-          matTooltip="{{currentlySelected?.element?.blockId ? null : (customtext(('Bitte Block auswählen'),('gm_control_goto_tooltip')))}}"
-          >
-          <mat-icon svgIcon="arrow_forward"></mat-icon>
-          {{customtext(('Springe zu'),('gm_control_goto'))}}
-          @if (currentlySelected?.element?.blockId) {
-            <span class="emph">{{customtext(('Block'),('gm_col_blockLabel'))}} {{currentlySelected?.element?.blockId}}</span>
+      @let hidden = hiddenControls();
+      @if (hidden && (!hidden.has('resume') || !hidden.has('pause'))) {
+        <div class="toolbar-section session-controls">
+          @if (!hidden.has('resume')) {
+            <button mat-raised-button class="control" data-cy="GM_forward_button"
+                    [disabled]="!checkedSessionCount" (click)="tsm.testCommandResume()">
+              <mat-icon svgIcon="play_arrow"></mat-icon>
+              {{customtext('weiter', 'gm_control_resume')}}
+            </button>
           }
-        </button>
-        }
-      </div>
+          @if (!hidden.has('pause')) {
+            <button mat-raised-button class="control" data-cy="GM_pause_button"
+                    [disabled]="!checkedSessionCount" (click)="tsm.testCommandPause()">
+              <mat-icon svgIcon="pause"></mat-icon>
+              {{customtext('pause', 'gm_control_pause')}}
+            </button>
+          }
+        </div>
+      }
 
-      <div class="toolbar-section">
-        @if (!hiddenControls.has('unlock')) {
-<button
-          mat-raised-button
-          class="control"
-          data-cy="GM_lock_button"
-          [disabled]="!checkedSessionCount"
-          (click)="unlockCommand()"
-          matTooltip="{{customtext(('Freigeben'),('gm_control_unlock_tooltip'))}}"
-          >
-          <mat-icon svgIcon="lock_open"></mat-icon>
-          {{customtext(('Test Entsperren'),('gm_control_unlock'))}}
-        </button>
-        }
-      </div>
+      @if (hidden && !hidden.has('goto')) {
+        <div class="toolbar-section">
+          <button mat-raised-button class="control" data-cy="GM_jump_button"
+                  [disabled]="!checkedSessionCount" (click)="testCommandGoto()"
+                  [matTooltip]="currentlySelected?.element?.blockId ? '' : customtext('Bitte Block auswählen', 'gm_control_goto_tooltip')">
+            <mat-icon svgIcon="arrow_forward"></mat-icon>
+            {{customtext('Springe zu', 'gm_control_goto')}}
+            @if (currentlySelected?.element?.blockId) {
+              <span class="emph">{{customtext('Block', 'gm_col_blockLabel')}} {{currentlySelected?.element?.blockId}}</span>
+            }
+          </button>
+        </div>
+      }
+
+      @if (hidden && !hidden.has('unlock')) {
+        <div class="toolbar-section">
+          <button mat-raised-button class="control" data-cy="GM_lock_button"
+                  [disabled]="!checkedSessionCount" (click)="unlockCommand()"
+                  [matTooltip]="customtext('Freigeben', 'gm_control_unlock_tooltip')">
+            <mat-icon svgIcon="lock_open"></mat-icon>
+            {{customtext('Test Entsperren', 'gm_control_unlock')}}
+          </button>
+        </div>
+      }
 
       <div id="message-panel" class="toolbar-section">
         @for (m of messages; track m) {
@@ -217,20 +220,20 @@
         }
       </div>
 
-      <div class="toolbar-section-bottom">
-        <div class="toolbar-section">
-          @if (!hiddenControls.has('finish')) {
-<button mat-raised-button class="control" data-cy="GM_end_button" (click)="finishEverythingCommand()">
-            <mat-icon svgIcon="stop"></mat-icon>{{customtext(('Testung beenden'),('gm_control_finish_everything'))}}
-          </button>
-        }
+      @if (hidden && !hidden.has('finish')) {
+        <div class="toolbar-section-bottom">
+          <div class="toolbar-section">
+            <button mat-raised-button class="control" data-cy="GM_end_button" (click)="finishEverythingCommand()">
+              <mat-icon svgIcon="stop"></mat-icon>{{customtext('Testung beenden', 'gm_control_finish_everything')}}
+            </button>
+          </div>
         </div>
-      </div>
+      }
       </div>
     </mat-drawer>
 
     <mat-drawer-content>
-      <div #adminbackground class="adminbackground" (scroll)="updateScrollHint()">
+      <div #adminbackground class="adminbackground" (scroll)="updateScrollHint()" (focusin)="revealFocusedTable($event)">
 
         <div [class.monitor-header]="nativeSession.hasSplitMonitorIdentity">
           @if (nativeSession.hasSplitMonitorIdentity) {
@@ -259,18 +262,19 @@
           @if (quickFilterBoxOpen) {
             <input
               type="text"
+              #quickSearch
               placeholder="Teilnehmer suchen"
+              aria-label="Teilnehmer suchen"
               [(ngModel)]="quickFilter"
               (ngModelChange)="quickFilterOnUpdateModel()"
               (focusout)="quickFilterBoxOpen = !!quickFilter"
-              [cdkTrapFocusAutoCapture]="quickFilterBoxOpen"
-              [cdkTrapFocus]="quickFilterBoxOpen"
               >
           }
 
           <button
             class="search-button"
             data-cy="GM_search_button"
+            [attr.aria-label]="customtext('Suche Teilnehmer', 'gm_search_testtaker') || 'Suche Teilnehmer'"
             mat-icon-button
             (click)="quickFilterBoxOpen = !quickFilterBoxOpen"
             matTooltip="{{customtext(('Suche Teilnehmer'),('gm_search_testtaker'))}}"
@@ -283,6 +287,7 @@
             #settingsControl
             class="settings-button"
             data-cy="GM_setting_button"
+            [attr.aria-label]="customtext('Ansicht', 'gm_settings_tooltip') || 'Ansicht'"
             mat-icon-button
             [matMenuTriggerFor]="rootMenu"
             matTooltip="{{customtext(('Ansicht'),('gm_settings_tooltip'))}}"
@@ -299,6 +304,7 @@
             <button
               mat-icon-button
               (click)="scrollDown()"
+              [attr.aria-label]="customtext('Ganz nach unten', 'gm_scroll_down') || 'Ganz nach unten'"
               matTooltip="{{customtext(('Ganz nach unten'),('gm_scroll_down'))}}"
               matTooltipPosition="above"
               >
@@ -308,61 +314,77 @@
         }
 
         <div class="test-session-table-wrapper">
-          <table class="test-session-table" matSort matSortActive="personLabel" matSortDirection="asc" (matSortChange)="setTableSorting($event)">
+          <table class="test-session-table" matSort #tableSort="matSort" matSortActive="personLabel" matSortDirection="asc" (matSortChange)="setTableSorting($event)">
             <thead>
               <tr class="mat-sort-container">
                 @if (displayOptions.manualChecking) {
-                  <td mat-sort-header="_checked">
-                    @if (checkedStats(); as checkedStats) {
-                      <mat-checkbox
-                        (click)="$event.stopPropagation()"
-                        (change)="toggleCheckAll($event)"
-                        [checked]="checkedStats.allChecked"
-                        (contextmenu)="invertChecked($event)"
-                      ></mat-checkbox>
-                    }
-                  </td>
+                  @let direction = tableSort.active === '_checked' ? tableSort.direction : '';
+                  <th scope="col" class="selection-header" aria-label="Auswahl"
+                      [attr.aria-sort]="direction === 'asc' ? 'ascending' : direction === 'desc' ? 'descending' : 'none'">
+                    <div class="selection-actions">
+                      @if (checkedStats(); as checkedStats) {
+                        <mat-checkbox
+                          aria-label="Alle Tests markieren"
+                          (change)="toggleCheckAll($event)"
+                          [checked]="checkedStats.allChecked"
+                          (contextmenu)="invertChecked($event)"
+                        ></mat-checkbox>
+                      }
+                      <button type="button" aria-label="Nach Auswahl sortieren"
+                              matTooltip="Nach Auswahl sortieren" (click)="sortBySelection(tableSort)">
+                        <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
+                          @if (direction) {
+                            <path [attr.transform]="direction === 'desc' ? 'rotate(180 12 12)' : null"
+                                  d="M11 20V7l-5 5-1.4-1.4L12 3.2l7.4 7.4L18 12l-5-5v13z"/>
+                          } @else {
+                            <path d="M7 10l5-6 5 6H7zm0 4h10l-5 6z"/>
+                          }
+                        </svg>
+                      </button>
+                    </div>
+                  </th>
                 }
-                <td mat-sort-header="_superState">
+                <th scope="col" mat-sort-header="_superState">
+                  <span class="cdk-visually-hidden">Status</span>
                   <mat-icon svgIcon="person"></mat-icon>
-                </td>
+                </th>
                 @if (displayOptions.groupColumn === 'show') {
-                  <td mat-sort-header="groupLabel">
+                  <th scope="col" mat-sort-header="groupLabel">
                     {{customtext(('Gruppe'),('gm_col_groupName'))}}
-                  </td>
+                  </th>
                 }
-                <td mat-sort-header="personLabel">
+                <th scope="col" mat-sort-header="personLabel">
                   {{personColumnLabel}}
-                </td>
+                </th>
                 @if (nativeSession.hasSplitMonitorIdentity) {
-                  <td>{{customtext('Code','gm_col_code')}}</td>
-                  <td>{{customtext('Suffix','gm_col_nameSuffix')}}</td>
+                  <th scope="col">{{customtext('Code','gm_col_code')}}</th>
+                  <th scope="col">{{customtext('Suffix','gm_col_nameSuffix')}}</th>
                 }
                 @if (displayOptions.bookletColumn === 'show') {
-                  <td mat-sort-header="bookletName">
+                  <th scope="col" mat-sort-header="bookletName">
                     {{customtext(('Testheft'),('gm_col_bookletLabel'))}}
-                  </td>
+                  </th>
                 }
                 @if (displayOptions.blockColumn === 'show') {
-                  <td mat-sort-header="_currentBlock">
+                  <th scope="col" mat-sort-header="_currentBlock">
                     {{customtext(('Block'),('gm_col_blockLabel'))}}
-                  </td>
+                  </th>
                 }
-                <td mat-sort-header="timestamp">
+                <th scope="col" mat-sort-header="timestamp">
                   {{customtext(('Aktivität'),('gm_col_state'))}}
-                </td>
+                </th>
                 @if (displayOptions.unitColumn === 'show') {
-                  <td mat-sort-header="_currentUnit">
+                  <th scope="col" mat-sort-header="_currentUnit">
                     {{customtext(('Aufgabe'),('gm_col_unitLabel'))}}
-                  </td>
+                  </th>
                 }
 
                 @for (bookletState of entries((bookletStates)); track bookletState) {
                   @if (displayOptions.bookletStatesColumns.includes(bookletState.key)) {
-                    <td
+                    <th scope="col"
                       mat-sort-header="bookletState:{{bookletState.key}}">
                       {{ bookletState.value }}
-                    </td>
+                    </th>
                   }
                 }
               </tr>
@@ -373,6 +395,7 @@
                 [class]="session.state"
                 [testSession]="session"
                 [splitIdentity]="nativeSession.hasSplitMonitorIdentity"
+                [uiVersion]="nativeSession.uiVersion"
                 [class.split-identity]="nativeSession.hasSplitMonitorIdentity"
                 [displayOptions]="displayOptions"
                 [marked]="CurrentlyMarked"
@@ -391,22 +414,6 @@
       </div>
     </mat-drawer-content>
   </mat-drawer-container>
-
-  @if (!sidenav.opened) {
-    <button mat-icon-button class="drawer-button-close" [attr.inert]="isClosing ? '' : null"
-      matTooltip="Test-Steuerung einblenden" matTooltipPosition="right"
-      (click)="sidenav.toggle()">
-      <mat-icon svgIcon="chevron_right"></mat-icon>
-    </button>
-  }
-
-  @if (sidenav.opened) {
-    <button mat-icon-button class="drawer-button-open" [attr.inert]="isClosing ? '' : null"
-      matTooltip="{{customtext(('Test-Steuerung verbergen'),('gm_hide_controls_tooltip'))}}" matTooltipPosition="above"
-      (click)="sidenav.toggle()" >
-      <mat-icon svgIcon="chevron_left"></mat-icon>
-    </button>
-  }
 
   @if (isClosing) {
     <div id="shield"></div>

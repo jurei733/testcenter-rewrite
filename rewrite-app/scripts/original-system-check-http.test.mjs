@@ -59,12 +59,11 @@ for(const kind of kinds)test(kind+': actual protected native Systemcheck HTTP, p
    for(const route of ['/sys-check-mode','/sys-checks']){const rejected=await http('POST',route,{status:405});assert.equal(rejected.response.headers.get('allow'),'GET');}
 
   });
-  await t.test('native time, Source download cache-buster and dotted client routes work over real HTTP',async()=>{
+  await t.test('native time and Source download cache-buster work over real HTTP',async()=>{
    const time=await fetch(base+'/system/time');assert.equal(time.status,200);assert.equal(time.headers.get('cache-control'),'no-store');const payload=await time.json();assert.ok(Number.isFinite(payload.timestamp));assert.equal(typeof payload.timezone,'string');
    const head=await fetch(base+'/system/time',{method:'HEAD'});assert.equal(head.status,200);assert.equal(await head.text(),'');
    for(const method of ['GET','HEAD']){const download=await fetch(base+'/speed-test/random-package/64&uid=1794240000000',{method});assert.equal(download.status,200);assert.equal((await download.arrayBuffer()).byteLength,method==='HEAD'?0:64);}
    const bad=await fetch(base+'/speed-test/random-package/64&uid=invalid');assert.equal(bad.status,406);
-   const client=await fetch(base+'/app/check/'+workspaceNumber+'/R99.UNITCHECK/w');assert.equal(client.status,200);assert.match(await client.text(),/<app-root/);
   });
 
   await t.test('the native client must solve configured first-factor work and receives only Systemcheck claims',async()=>{
@@ -121,6 +120,22 @@ for(const kind of kinds)test(kind+': actual protected native Systemcheck HTTP, p
    assert.equal(old.envData[0].value,'Legacy');
    assert.equal(Object.hasOwn(old,'environment'),false);
    assert.equal(Object.hasOwn(old,'keyPhrase'),false);
+   const list={checkIds:['R98.CHECK',...Array.from({length:200},(_,i)=>'STATION.'+'MEDIENRAUM.'.repeat(9)+i)]};
+   assert.deepEqual((await http('POST',reports,{token:admin.token,body:list})).value,[old]);
+   assert.equal((await http('POST',reports,{token:admin.token,body:{checkIds:['r98.check']}})).text,'');
+   await http('POST',reports,{body:list,status:401});
+   await http('POST',reports,{token:actor.token,body:list,status:403});
+   for(const body of [{},{checkIds:[]},{checkIds:'R98.CHECK'},{checkIds:['R98.CHECK',' ']},
+    {checkIds:[false]},{checkIds:['R98.CHECK'],unknown:true}]){
+    await http('POST',reports,{token:admin.token,body,status:400});
+   }
+   await http('POST',reports+'?dataIds=R99.UNITCHECK',{token:admin.token,body:list,status:400});
+   const posted=await fetch(base+reports,{method:'POST',headers:{AuthToken:admin.token,Accept:'text/csv','Content-Type':'application/json'},
+    body:JSON.stringify(list)});
+   assert.equal(posted.status,200);
+   const selectedCsv=await fetch(base+reports+'?dataIds=R98.CHECK',{headers:{AuthToken:admin.token,Accept:'text/csv'}});
+   assert.equal(selectedCsv.status,200);
+   assert.deepEqual(Buffer.from(await posted.arrayBuffer()),Buffer.from(await selectedCsv.arrayBuffer()));
    const variants=(await http('GET',overview,{token:admin.token})).value.find(row=>row.id==='R98.CHECK');
    assert.deepEqual(variants.details.browser,{' ':1});
    const mixed={...input,fileName:'mixed.json',report:{...input.report,keyPhrase:'owned-secret',

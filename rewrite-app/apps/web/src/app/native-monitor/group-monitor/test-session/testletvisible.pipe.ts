@@ -7,7 +7,7 @@ export class TestletvisiblePipe {
     if (!testlet.restrictions.show) return true;
     const current = (session.bookletStates && session.bookletStates[testlet.restrictions.show.if]) ?
       session.bookletStates[testlet.restrictions.show.if] :
-      session.booklet.states[testlet.restrictions.show.if].default;
+      session.booklet.states[testlet.restrictions.show.if]?.default;
     return current === testlet.restrictions.show.is;
   }
 }

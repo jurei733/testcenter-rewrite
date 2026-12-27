@@ -229,7 +229,8 @@ export class NativeController {
     snackBar: { open: text => notices.push(text) }
   });
   const tick = async (seconds, visible, expectedNotices, displayBalance) => {
-    await controller.handleTimer(new TimerData(seconds / 60, "block", "STEP", displayBalance));
+    await controller.handleTimer(new TimerData(seconds, "block", "STEP", displayBalance));
+    assert.equal(controller.timerValue.timeLeftSeconds, seconds);
     assert.equal(controller.timerValue.timeLeftString, visible);
     assert.equal(controller.tcs.timers.block, seconds / 60);
     assert.deepEqual(notices, expectedNotices);

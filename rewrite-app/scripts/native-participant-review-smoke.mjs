@@ -3,6 +3,22 @@ import {join} from 'node:path';
 import {writeFile} from 'node:fs/promises';
 import {waitForFiniteDocumentAnimations} from './finite-animation-ready.mjs';
 
+// Participant CSV uses a column for each category still present. A missing
+// page is an unquoted null. An empty Unit for a booklet is a quoted string.
+function checkReviewBytes(csv, records, categories) {
+ const columns = ['groupname','loginname','code','bookletname','unitname','priority',
+  ...categories.map(key => 'category_' + key), 'reviewtime','page','pagelabel',
+  'originalUnitId','userAgent','reviewer','entry','unitlabel','bookletlabel'];
+ const quoted = value => value == null ? '' : '"' + String(value).replaceAll('"','""') + '"';
+ const lines = [columns.map(quoted).join(';')];
+ for (const record of records) {
+  assert.deepEqual(Object.keys(record), columns);
+  lines.push(columns.map(key => quoted(typeof record[key] === 'boolean' ?
+   String(record[key]).toUpperCase() : record[key])).join(';'));
+ }
+ assert.equal(csv, '\uFEFF' + lines.join('\n'));
+}
+
 /** Actual native Trial/Review entry, original components and production API.
  * No intercepted responses, component state assignment or forced clicks. */
 export async function runNativeParticipantReviewSmoke({browser,base,password,out,mark,errors}){
@@ -45,7 +61,29 @@ export async function runNativeParticipantReviewSmoke({browser,base,password,out
    await page.locator('[data-cy="booklet-OWNED.BROWSER"]').getByRole('button',{name:'Starten',exact:true}).click();await page.waitForURL(/\/native-test\/[0-9]+(?:\/|$)/);
    await page.frameLocator('iframe').getByRole('textbox',{name:'Owned answer'}).waitFor();
    const test=/\/native-test\/([0-9]+)/.exec(new URL(page.url()).pathname)?.[1];assert.ok(test);const root='/test/'+test,unit=root+'/unit/OWNED.UNIT';
-   await open();await page.evaluate(()=>document.fonts.ready);
+   const trigger=page.locator('[data-cy=send-comments]');
+   const reviewer=panel.locator('[data-cy=comment-diag-reviewer]');
+   // Material skips the opening transition during the first render. Exercise
+   // real typing across its end once the drawer supports animated entry.
+   await page.locator('mat-sidenav-container.mat-drawer-transition').waitFor();
+   await trigger.click();
+   await comment.waitFor({state:'attached'});
+   const authorBefore='Frueh';
+   await reviewer.pressSequentially(authorBefore,{delay:14});
+   const early='Kommentar beim Oeffnen vollstaendig';
+   await comment.pressSequentially(early,{delay:16});
+   await settled();
+   assert.equal(await comment.inputValue(),early,'Opening the drawer must not redirect typed text into the reviewer name.');
+   assert.equal(await reviewer.inputValue(),authorBefore);
+   assert.ok(await comment.evaluate(node=>node===document.activeElement));
+   await comment.fill('');await reviewer.fill('');
+   await page.keyboard.press('Escape');
+   await closed();
+   await trigger.and(page.locator(':focus')).waitFor();
+   await open();
+   await reviewer.and(page.locator(':focus')).waitFor();
+   mark(prefix+'-early-comment-keeps-focus-and-complete-text');
+   await page.evaluate(()=>document.fonts.ready);
    if(width===390){
     for(const label of ['Neuer Kommentar','Kommentarübersicht']){
      const button=panel.getByRole('button',{name:label,exact:true});
@@ -112,6 +150,26 @@ export async function runNativeParticipantReviewSmoke({browser,base,password,out
    }
    const csv=await page.request.get(base+'/reviews/export',{headers:{AuthToken:identity.token,Accept:'text/csv'}});assert.equal(csv.status(),200);
    const csvText=await csv.text();
+   checkReviewBytes(csvText, exported, ['content','tech']);
+   const originalUnit=exported.find(row => row.unitname==='OWNED.UNIT');
+   const changedText=whole+' edited; "zweite Fassung"\nZeile 2';
+   const checkRevision = async present => {
+    const report = async accept => {
+     const response=await page.request.get(base+'/reviews/export',{headers:{AuthToken:identity.token,Accept:accept}});
+     assert.equal(response.status(),200);
+     return accept==='text/csv' ? response.text() : response.json();
+    };
+    const records=await report('application/json');
+    assert.equal(records.length,present ? 2 : 1);
+    checkReviewBytes(await report('text/csv'),records,present ? ['content','design','tech'] : ['content','tech']);
+    const first=records.find(row=>row.unitname==='OWNED.UNIT');
+    assert.deepEqual(first, present ? {...originalUnit,category_design:false} : originalUnit);
+    if (present) {
+     const book=records.find(row=>row.unitname==='');
+     assert.deepEqual([book.loginname,book.entry,book.priority,book.category_content,book.category_design,book.category_tech],
+      [identity.loginName,changedText,3,true,true,false]);
+    }
+   };
    assert.match(csvText,/^\uFEFF"groupname";"loginname";"code";/u);assert.ok(csvText.includes('"'+identity.loginName+'"'));
    assert.ok(csvText.includes('"'+whole+'"'));assert.match(csvText,/"category_content"/u);assert.match(csvText,/"category_tech"/u);
    if(mode==='review'){
@@ -126,22 +184,26 @@ export async function runNativeParticipantReviewSmoke({browser,base,password,out
    }
    await open();await showList();await panel.locator('[data-cy=comment-list-booklet-comments]').filter({hasText:whole}).click();await comment.waitFor();
    assert.equal(await panel.locator('[data-cy=comment-diag-currentUnit] input[type=radio]').isDisabled(),true);
-   await comment.fill(whole+' edited');
+   await panel.locator('[data-cy=comment-diag-priority3] input[type=radio]').check();
+   await panel.locator('[data-cy=comment-diag-cat-tech] input[type=checkbox]').uncheck();
+   await panel.locator('[data-cy=comment-diag-cat-design] input[type=checkbox]').check();
+   await comment.fill(changedText);
    const wholePatch=page.waitForResponse(response=>new URL(response.url()).pathname===root+'/review/'+wholeId&&response.request().method()==='PATCH');void wholePatch.catch(()=>{});await panel.locator('[data-cy=comment-diag-submit]').click();assert.equal((await wholePatch).status(),200);await closed();
-   await open();await showList();await panel.locator('[data-cy=comment-list-booklet-comments]').filter({hasText:whole+' edited'}).click();
+   await checkRevision(true);
+   await open();await showList();await panel.locator('[data-cy=comment-list-booklet-comments]').filter({hasText:changedText}).click();
    const deleteButton=panel.locator('[data-cy=comment-diag-delete]');
    const confirmation=page.getByRole('dialog',{name:'Kommentar löschen?'});
    const deleteRequests=[];
    const watchDelete=request=>{if(request.method()==='DELETE'&&new URL(request.url()).pathname===root+'/review/'+wholeId)deleteRequests.push(request);};
    page.on('request',watchDelete);
    await panel.getByRole('heading',{name:'Kommentar bearbeiten',exact:true}).waitFor();
-   assert.equal(await comment.inputValue(),whole+' edited');
+   assert.equal(await comment.inputValue(),changedText);
    await deleteButton.press('Enter');
    await confirmation.waitFor();
    await confirmation.getByRole('button',{name:'Kommentar behalten',exact:true}).click();
    await confirmation.waitFor({state:'hidden'});
    await page.waitForFunction(()=>document.activeElement?.getAttribute('data-cy')==='comment-diag-delete');
-   assert.equal(await comment.inputValue(),whole+' edited');
+   assert.equal(await comment.inputValue(),changedText);
    assert.deepEqual(deleteRequests,[]);
    page.off('request',watchDelete);
    const wholeDelete=page.waitForResponse(response=>new URL(response.url()).pathname===root+'/review/'+wholeId&&response.request().method()==='DELETE');
@@ -150,8 +212,29 @@ export async function runNativeParticipantReviewSmoke({browser,base,password,out
    await confirmation.getByRole('button',{name:'Kommentar löschen',exact:true}).click();
    assert.equal((await wholeDelete).status(),204);
    await shownList();await page.waitForFunction(()=>document.querySelectorAll('tc-review-panel [data-cy=comment-list-booklet-comments]').length===0);assert.equal(await panel.locator('[data-cy=comment-list-booklet-comments]').count(),0);
+   // The deletion notice may still be replacing the saved notice. A press
+   // that begins on Close must reach the same control on release.
+   const closeList = panel.getByRole('button', {name:'Schließen', exact:true});
+   const hit = () => closeList.evaluate(button => {
+    const {x,y,width,height} = button.getBoundingClientRect();
+    const point = {x:x+width/2,y:y+height/2};
+    return {...point, reachable:button.contains(document.elementFromPoint(point.x,point.y))};
+   });
+   const pressed = await hit();
+   assert.ok(pressed.reachable, 'Close must be reachable as soon as the deleted comment leaves the list.');
+   await page.mouse.move(pressed.x,pressed.y);
+   await page.mouse.down();
+   try {
+    await page.locator('.snackbar-comment-deleted').waitFor();
+    await waitForFiniteDocumentAnimations(page);
+    assert.deepEqual(await hit(),pressed,'Replacing a review notice must not move Close under the pointer.');
+   } finally {await page.mouse.up();}
+   await closed();
+   mark(prefix+'-close-stays-reachable-through-deletion-notice');
+   await checkRevision(false);
+   mark(prefix+'-booklet-review-revisions-keep-unit-and-export-current-categories');
    mark(prefix+'-booklet-create-edit-delete-and-protected-json-csv-export-complete');
-   await panel.getByRole('button',{name:'Schließen',exact:true}).click();await closed();await page.locator('[data-cy=unit-navigation-backward]').click();await page.waitForURL(/\/u\/1(?:\?|$)/);
+   await page.locator('[data-cy=unit-navigation-backward]').click();await page.waitForURL(/\/u\/1(?:\?|$)/);
    await open();await showList();await panel.locator('[data-cy=comment-list-unit-comments]').filter({hasText:edited}).click();
    const deleted=page.waitForResponse(response=>new URL(response.url()).pathname===unit+'/review/'+id&&response.request().method()==='DELETE');
    void deleted.catch(()=>{});

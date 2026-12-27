@@ -58,6 +58,7 @@ import { MessageService } from '../shared/services/message.service';
 
 @Component({
   selector: 'tc-group-monitor',
+  host: {role: 'main'},
   templateUrl: './group-monitor.component.html',
   styleUrls: [
     './group-monitor.component.css'
@@ -127,6 +128,20 @@ export class GroupMonitorComponent implements OnInit, OnDestroy {
   @ViewChild('adminbackground') mainElem!: ElementRef;
   @ViewChild('sidenav', { static: true }) sidenav!: MatSidenav;
   @ViewChild('settingsControl', { read: ElementRef }) private settingsControl?: ElementRef<HTMLButtonElement>;
+  @ViewChild('quickSearch') set quickSearch(field: ElementRef<HTMLInputElement> | undefined) {
+    // The 19.0 search is an inline filter. Give it initial focus without
+    // holding Tab inside the field or restoring focus on every blur.
+    field?.nativeElement.focus({preventScroll: true});
+  }
+
+  revealFocusedTable(event: FocusEvent): void {
+    // Preserve the original side-by-side view where it fits. On phones the
+    // open drawer can leave the table with no visible area at all.
+    if (this.sidenav.opened && this.mainElem.nativeElement.clientWidth < 320 &&
+        event.target instanceof HTMLElement && event.target.matches(':focus-visible')) {
+      void this.sidenav.close();
+    }
+  }
 
   get personColumnLabel(): string {
     return this.cts.getCustomText('gm_col_personLabel', this.nativeSession.hasSplitMonitorIdentity ? 'Login' : 'Teilnehmer')!;
@@ -152,6 +167,7 @@ export class GroupMonitorComponent implements OnInit, OnDestroy {
       this.bs.connectionStatus$.subscribe(status => this.connectionStatus.set(status)),
       this.route.params.pipe(switchMap(params => {
         this.routeChanged$.next();
+        this.hiddenControls.set(null);
         this.tsm.disconnect();
         this.tsm.resetFilters();
         this.displayOptions = GroupMonitorComponent.defaultDisplayOptions();
@@ -167,11 +183,12 @@ export class GroupMonitorComponent implements OnInit, OnDestroy {
         const profile$: Observable<Profile | null> = profileId ? this.bs.getProfile(profileId) : of(null);
         return profile$.pipe(
           tap(profile => {
-            this.hiddenControls = new Set((profile?.settings?.hiddenControls ?? '').split(/\s+/));
             if (profile) this.applyProfile(profile);
             this.tsm.connect(params['group-name']);
+            this.hiddenControls.set(new Set((profile?.settings.hiddenControls ?? '').split(/\s+/).filter(Boolean)));
           }),
           catchError(() => {
+            this.hiddenControls.set(null);
             this.appendMessage({ level: 'error', customtext: '', text: 'Das Monitorprofil konnte nicht geladen werden.' });
             return EMPTY;
           })
@@ -195,8 +212,11 @@ export class GroupMonitorComponent implements OnInit, OnDestroy {
   }
 
   private commandResponseToMessage(commandResponse: CommandResponse): UIMessage {
-    const command = this.cts.getCustomText(`gm_control_${commandResponse.commandType}`) || commandResponse.commandType;
-    const successWarning = this.cts.getCustomText(`gm_control_${commandResponse.commandType}_success_warning`) || '';
+    const modern = this.nativeSession.uiVersion === '19.2';
+    let command = this.cts.getCustomText(`gm_control_${commandResponse.commandType}`) || commandResponse.commandType;
+    if (modern && commandResponse.commandType === 'goto' && commandResponse.blockId) {
+      command += ` ${this.cts.getCustomText('gm_col_blockLabel') || 'Block'} ${commandResponse.blockId}`;
+    }
     if (!commandResponse.testIds.length) {
       return {
         level: 'warning',
@@ -205,11 +225,14 @@ export class GroupMonitorComponent implements OnInit, OnDestroy {
         replacements: [command, commandResponse.testIds.length.toString(10)]
       };
     }
+    const successWarning = modern ? '' : this.cts.getCustomText(`gm_control_${commandResponse.commandType}_success_warning`) || '';
+    const replacements = [command, commandResponse.testIds.length.toString(10)];
+    if (!modern) replacements.push(successWarning);
     return {
       level: successWarning ? 'warning' : 'info',
-      text: '`%s` an `%s` tests gesendet! %s',
+      text: modern ? '`%s` an `%s` tests gesendet!' : '`%s` an `%s` tests gesendet! %s',
       customtext: 'gm_message_command_sent_n_sessions',
-      replacements: [command, commandResponse.testIds.length.toString(10), successWarning]
+      replacements
     };
   }
 
@@ -253,6 +276,10 @@ export class GroupMonitorComponent implements OnInit, OnDestroy {
       return;
     }
     this.tsm.sortBy$?.next(sort);
+  }
+
+  sortBySelection(sort: MatSort): void {
+    sort.sort({id: '_checked', start: 'asc', disableClear: false});
   }
 
   setDisplayOption(option: TestViewDisplayOptionKey, value: TestViewDisplayOptions[TestViewDisplayOptionKey]): void {
@@ -437,7 +464,10 @@ export class GroupMonitorComponent implements OnInit, OnDestroy {
   }
 
   private selectNextBlock(): void {
-    if (!this.displayOptions.autoselectNextBlock) return;
+    if (!this.displayOptions.autoselectNextBlock) {
+      if (this.nativeSession.uiVersion === '19.2') this.currentlySelected = null;
+      return;
+    }
     if (!this.currentlySelected) return;
     if (!isBooklet(this.currentlySelected.originSession.booklet)) return;
     this.currentlySelected = {
@@ -582,7 +612,9 @@ export class GroupMonitorComponent implements OnInit, OnDestroy {
 
 
 
-  hiddenControls = new Set<string>();
+  // An empty set allows all commands. Until a profile is resolved there
+  // must be no controls left from the previous group, including finish.
+  readonly hiddenControls = signal<ReadonlySet<string> | null>(null);
 
   private applyProfile(p: Profile): void {
     if (isColumnOption(p.settings.blockColumn)) this.displayOptions.blockColumn = p.settings.blockColumn;

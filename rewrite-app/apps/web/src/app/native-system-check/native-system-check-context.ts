@@ -7,7 +7,8 @@ import {redactBugReportText, type SaveSystemCheckReportRequest} from '@testcente
 import type { SystemCheckQuestion, SystemCheckReportEntry, SystemCheckSpeedParameters, WorkspaceSystemCheck } from '@testcenter-rewrite-app/domain';
 import { NativeMonitorSessionService, NativeMonitorHttpError } from '../native-monitor/native-session.service';
 import { ApplicationSettingsService } from '../application-settings.service';
-import { OriginalSystemCheckSavedDialogComponent } from '../original-system-check-saved-dialog.component';
+import { openSavedReportDialog } from '../original-system-check-saved-dialog.component';
+import { SavedReportNotice } from '../native-participant/original-participant-bookmark';
 import type {NativeNetworkConfig, NativeNetworkSpeed} from './native-system-check-network';
 import {NativeSystemCheckInstallationService} from './native-system-check-installation.service';
 import {NativeLoginFailureService} from '../native-login-failure.service';
@@ -311,7 +312,7 @@ export class NativeSystemCheckContext {
     return this.router.navigate(['/native-start'], {replaceUrl: replace});
   }
 
-  async save(binding: NativeSystemCheckBinding, body: SaveSystemCheckReportRequest, mediaIdentity?: string): Promise<void> {
+  async save(binding: NativeSystemCheckBinding, body: SaveSystemCheckReportRequest, mediaIdentity?: string, exitAfterSave = false): Promise<void> {
     try{await this.request(binding, 'PUT', '/report', mediaIdentity ? {...body, mediaIdentity} : body);}
     catch(error){
       if (mediaIdentity && isSystemCheckMediaSaveConflict(error)) throw error;
@@ -321,12 +322,12 @@ export class NativeSystemCheckContext {
     }
     if (binding.historyRun) discardSystemCheckHistory(binding.historyRun);
     if (!this.current(binding)) return;
-    const ref = this.dialogs.open(OriginalSystemCheckSavedDialogComponent, {
-      panelClass: 'original-system-check-saved-dialog', autoFocus: 'dialog',
-      ariaLabelledBy: 'globalConfirmationTitle', ariaDescribedBy: 'globalConfirmationMessage',
-      data: {title: 'Bericht gespeichert', message: 'Der Bericht wurde erfolgreich gespeichert. Sie werden nach der Bestätigung weitergeleitet.',
-        safeMode: this.settings.effectiveThemeName() === 'Primar'}
-    });
+    if (exitAfterSave) {
+      // Only a successful PUT can hand the acknowledgement to the starter.
+      await this.router.navigate(['/native-start'], {info: new SavedReportNotice(binding.actor)});
+      return;
+    }
+    const ref = openSavedReportDialog(this.dialogs, this.settings.effectiveThemeName() === 'Primar');
     const retire = () => { ref.componentRef?.location.nativeElement.remove(); ref.close(); };
     this.savedReportOwner.set(binding);
     binding.owner.signal.addEventListener('abort', retire, {once: true});

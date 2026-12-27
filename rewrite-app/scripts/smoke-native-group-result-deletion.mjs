@@ -29,6 +29,7 @@ const services=createFirstSliceServices({repository:storage.repository,
 const password='Owned-group-delete-changed-9!';
 const selected='OWNED.DELETE.SELECTED',retained='OWNED.DELETE.RETAINED';
 const selectedLabel='Zu löschende Gruppe Ω',retainedLabel='Unberührte Gruppe Ω';
+const selectedGroupLabel=index=>index===0?selectedLabel:'Andere Lerngruppe '+index+' Ω';
 const target={tenantKey:'delete-group-a',workspaceKey:'shared-results',displayName:'Eigene Gruppenergebnisse Ω'};
 const otherWorkspaces=[
  {tenantKey:target.tenantKey,workspaceKey:'other-results',displayName:'Andere Studie Ω'},
@@ -54,7 +55,7 @@ async function seed(scope,index,reviewBody){
  const group=(id,label,logins)=>`<Group id="${id}" label="${label}">${logins.map(login=>`<Login name="${login}" mode="run-trial"><Booklet>OWNED.DELETE.A</Booklet><Booklet>OWNED.DELETE.B</Booklet></Login>`).join('')}</Group>`;
  const users=index===0?[`owned-delete-${index}-first`,`owned-delete-${index}-second`]:[`owned-delete-${index}-first`];
  const keep=`owned-delete-${index}-keep`;
- await services.workspaceAdminRead.importParticipantRoster({...scope,rosterText:xml('Testtakers','<Metadata/>'+group(selected,selectedLabel,users)+(index===0?group(retained,retainedLabel,[keep]):''))});
+ await services.workspaceAdminRead.importParticipantRoster({...scope,rosterText:xml('Testtakers','<Metadata/>'+group(selected,selectedGroupLabel(index),users)+(index===0?group(retained,retainedLabel,[keep]):''))});
  const run=async(login,booklets)=>{
   const actor=await services.originalSession.login({name:login,password:''});
   const testNumbers=[];
@@ -99,6 +100,43 @@ const snapshotOptions={nativeResponses:true};
 const snapshotGroup=(scope,group)=>captureResultGroupSnapshot(readJson,workspacePath(scope),group,snapshotOptions);
 const readNative=async(path,token)=> (await request(path,{token,native:true})).json();
 const writeGroup=(scope,token,status)=>request(nativePath(scope)+'/responses',{token,native:true,method:'DELETE',body:{groups:[selected]},status});
+
+async function nativeSelectedResults(index, cohort) {
+ const path = nativePath(scopes[index]);
+ const token = index === 0 ? readerToken : foreignToken;
+ const get = suffix => readNative(path + suffix, token);
+ const results = await get('/results');
+ const details = await get('/responses/detailed');
+ const groups = [...(index === 0 ? [retained] : []), ...(cohort.length ? [selected] : [])].sort();
+ assert.deepEqual(results.map(row => row.groupName).sort(), groups);
+ assert.deepEqual(Object.keys(details).sort(), groups);
+ const summary = results.filter(row => row.groupName === selected);
+ if (index === 0) {
+  assert.deepEqual(details[retained].map(row => [row.loginName, row.groupLabel]), [['owned-delete-0-keep', retainedLabel]]);
+ }
+ if (!cohort.length) {
+  assert.deepEqual(summary, []);
+  assert.equal(details[selected], undefined);
+  return;
+ }
+ const answers = await get('/report/response?dataIds=' + selected);
+ const groupLabel = selectedGroupLabel(index);
+ const bookletsStarted = cohort.reduce((sum, participant) => sum + participant.testNumbers.length, 0);
+ const numUnitsTotal = cohort.length;
+ assert.equal(summary.length, 1);
+ const {lastChange, ...counts} = summary[0];
+ assert.ok(Number.isSafeInteger(lastChange) && lastChange > 0);
+ assert.deepEqual(counts, {groupName: selected, groupLabel, bookletsStarted,
+  numUnitsMin: bookletsStarted === numUnitsTotal ? 1 : 0, numUnitsMax: 1,
+  numUnitsTotal, numUnitsAvg: numUnitsTotal / bookletsStarted});
+ const expected = cohort.flatMap(({login, testNumbers}) => testNumbers.map((_, n) =>
+  [login, 'OWNED.DELETE.' + (n === 0 ? 'A' : 'B'), selected, groupLabel]));
+ const actual = details[selected].map(row => [row.loginName, row.bookletName, row.groupName, row.groupLabel]);
+ assert.deepEqual(actual.sort(), expected.sort(), 'Each test must have exactly one detail row with its own group label');
+ assert.deepEqual(answers.map(row => [row.loginname, row.bookletname, row.groupname, row.responses[0].content]).sort(),
+  cohort.map(({login}) => [login, 'OWNED.DELETE.A', selected, JSON.stringify({answer:'Owned response ' + login + ' A Ω'})]).sort());
+ return {summary, details, answers};
+}
 
 async function openResults(context,username){
  const view=await context.newPage();view.setDefaultTimeout(15000);
@@ -351,6 +389,8 @@ try{
  const storedBefore=storedGroupCounts(target,selectedSnapshot);
  assert.deepEqual(storedBefore,{groups:1,logins:2,people:2,tests:3,testNumbers:3,nativeUnits:2,reviews:2,logs:selectedSnapshot.summary.testLogCount});
  mark('snapshots-include-all-runs-and-foreign-same-group-names');
+ const nativeBefore = await Promise.all(seeded.map(({cohort}, index) => nativeSelectedResults(index, cohort)));
+ mark('same-name-groups-have-distinct-totals-details-and-answers');
 
  browser=await chromium.launch({channel:process.env.UI_SMOKE_BROWSER_CHANNEL||(process.env.CI==='true'?undefined:'chrome'),
   headless:process.env.CI==='true'&&process.env.UI_SMOKE_HEADFUL!=='true'});
@@ -438,6 +478,11 @@ try{
  await page.locator('#originalWorkspaceResults[aria-busy="false"]').waitFor();
  assert.equal(await groupRow(page,selectedLabel).count(),0);
  await groupRow(page,retainedLabel).waitFor();
+ await nativeSelectedResults(0, []);
+ for (let index = 1; index < scopes.length; index++) {
+  assert.deepEqual(await nativeSelectedResults(index, seeded[index].cohort), nativeBefore[index]);
+ }
+ mark('same-name-groups-retain-exact-native-rows-after-deletion');
  for(const snapshot of retainedSnapshots)await assertResultGroupRetained(readJson,snapshot,snapshotOptions);
  for(const fixture of seeded){
   const keep=fixture.preserved;

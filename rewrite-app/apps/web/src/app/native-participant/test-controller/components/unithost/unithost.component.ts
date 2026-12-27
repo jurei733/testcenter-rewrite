@@ -16,6 +16,7 @@ import { CustomtextPipe, CustomtextService, MainDataService } from '../../../sha
 import { AppError, type AuthData, type CodeInputType } from '../../../app.interfaces';
 import { ThemeService } from '../../../shared/services/theme.service';
 import { CodeInputComponent } from '../../../shared/components/code-input/code-input.component';
+import { blockInputMode } from '../../../shared/components/code-input/code-keypad';
 import { TestControllerService } from '../../services/test-controller.service';
 import { BackendService } from '../../services/backend.service';
 import { type NavigationState, type Unit, type UnitEntryNavigation, isEqualNavigation } from '../../interfaces/test-controller.interfaces';
@@ -67,9 +68,24 @@ export class UnithostComponent implements OnInit, OnDestroy {
   private initialization:ReturnType<typeof setTimeout>|undefined;
   clearCode: string = '';
 
-  codeInputMode: CodeInputType = 'text-field';
-  codeInputLength: number | undefined; // only used for keypad input
+  private loginInputMode: CodeInputType = 'text-field';
+  private loginInputLength: number | undefined;
   codeInputErrorText: string = '';
+
+  private get releaseWord(): string | undefined {
+    return this.tcs.currentUnit?.parent.locked?.through.restrictions.codeToEnter?.code;
+  }
+
+  get codeInputLength(): number | undefined {
+    // The keypad submits on its last slot. IQB booklet TC-2c needs three
+    // symbols even though the login is configured for four.
+    return this.releaseWord?.length || this.loginInputLength;
+  }
+
+  get codeInputMode(): CodeInputType {
+    const word = this.releaseWord;
+    return word ? blockInputMode(this.loginInputMode, this.loginInputLength, word) : this.loginInputMode;
+  }
 
   private readonly fileServerUrl=inject(NATIVE_FILE_SERVER_URL);
   private readonly router=inject(Router);
@@ -108,8 +124,8 @@ export class UnithostComponent implements OnInit, OnDestroy {
         .subscribe(navigationState => this.updatePlayerConfig(navigationState));
     });
     const authData = this.mds.getAuthData();
-    this.codeInputMode = authData?.viewSettings.codeInput?.type || 'text-field';
-    this.codeInputLength = authData?.viewSettings.codeInput?.length;
+    this.loginInputMode = authData?.viewSettings.codeInput?.type || 'text-field';
+    this.loginInputLength = authData?.viewSettings.codeInput?.length;
   }
 
   holdPlayer():()=>void{return this.apiService.channel.hold();}
@@ -535,7 +551,7 @@ export class UnithostComponent implements OnInit, OnDestroy {
       this.tcs.addToTestStateBuffer('CURRENT_UNIT_ID', unit.alias);
       this.waitForReopenedTimer = false;
     }
-    const player = await prepareNativePlayerDocument(this.tcs.getPlayer(unit.playerFileName));
+    const player = await prepareNativePlayerDocument(this.tcs.getPlayer(unit.playerFileName), unit.definition);
     if(!ownsEntry())return;
     this.ownsGoto = undefined;
     this.refreshTimer = undefined;
@@ -571,7 +587,7 @@ export class UnithostComponent implements OnInit, OnDestroy {
     this.iFrameHostElement.nativeElement.appendChild(this.iFrameItemplayer);
     const unit=this.tcs.currentUnit;
     this.playerLease = this.apiService.channel.bind(this.iFrameItemplayer, unit.alias,
-      () => !this.destroyed && this.tcs.currentUnit === unit, player.restoresAuthoredPageIds);
+      () => !this.destroyed && this.tcs.currentUnit === unit, player);
     this.iFrameItemplayer.setAttribute('srcdoc', player.html);
   }
 

@@ -30,7 +30,10 @@ export async function verifyOriginalWorkspaceReports(t,{services,repository,scop
   for(const accept of ['','*/*','text/plain','text/csv;q=0,application/json','application/json,text/csv'])assert.equal(originalReportFormat(accept),accept.startsWith('text/csv')?'csv':'json');
   assert.equal(originalReportQuery(new URLSearchParams('dataIds%5B%5D=x'),'dataIds'),null);assert.equal(originalReportQuery(new URLSearchParams('dataIds%5B%5D=x&dataIds=y'),'dataIds'),'y');
   await assert.rejects(report('response',{dataIds:null}),e=>e.statusCode===500);
-  await assert.rejects(report('response',{dataIds:Array.from({length:101},(_,i)=>'g'+i).join(',')}),e=>e.statusCode===400);
+  const maximum=Array.from({length:5000},(_,i)=>'g'+i);
+  assert.equal((await report('response',{dataIds:maximum.join(',')})).body,'');
+  await assert.rejects(report('response',{dataIds:[...maximum,'extra'].join(',')}),
+    e=>e.statusCode===400&&e.errorCode==='result_archive_group_limit_exceeded');
   assertOriginalReportRowCount(50000);assert.throws(()=>assertOriginalReportRowCount(50001),e=>e.statusCode===413);
  });
  await t.test('real native Unit writes reproduce Source197 response JSON/CSV and all literal dataIds filters',async()=>{
@@ -69,6 +72,20 @@ export async function verifyOriginalWorkspaceReports(t,{services,repository,scop
   await upload('a.xml',booklet('OWNED.ADM.A','Changed current report label β'));
   assert.ok((await report('review',{useNewVersion:true})).body.includes('Changed current report label'));assert.ok(!(await report('review')).body.includes('Changed current report label'));
   const units=JSON.parse((await report('response')).body);assert.ok(units.filter(r=>r.originalUnitId==='FIRST.REVIEW.ID').every(r=>r.laststate===null&&r.responses.length===0));
+ });
+ await t.test(kind+': native reports filter more than 100 groups without widening the selection',async()=>{
+  const missing=Array.from({length:100},(_,i)=>'unused-'+i);
+  for(const [type,useNewVersion] of [['response',false],['log',false],['review',false],['review',true]]){
+   for(const accept of ['text/csv','application/json']){
+    const read=dataIds=>report(type,{dataIds,accept,useNewVersion});
+    const onlyOwner=await read('OWNED.ADM.ZULU');
+    assert.ok(onlyOwner.body.includes(type==='review'?trialName:ownerName));
+    assert.ok(!onlyOwner.body.includes(peerName));
+    assert.deepEqual(await read([...missing,'owned.adm.zulu'].join(',')),onlyOwner);
+    assert.deepEqual(await read(['OWNED.REPORT.OTHER',...missing,'owned.adm.zulu'].join(',')),await read(''));
+    assert.equal((await read([...missing,'owned.adm.zulü'].join(','))).body,'');
+   }
+  }
  });
  await t.test('SQL native downloads avoid full private Run decoding and log/comment reads avoid Unit payload decoding',async()=>{
   const privateRun='Owned private report Run '+randomUUID(),privateUnit='Owned private report Unit '+randomUUID();
@@ -124,7 +141,44 @@ export async function verifyOriginalWorkspaceReports(t,{services,repository,scop
 }
 
 export async function verifyOriginalWorkspaceReportHttp(t,{base,proof,tokens}){
+ const post=async(type,body,{token=tokens.reader,accept='application/json',query='',media='application/json'}={})=>{
+  const r=await fetch(base+'/workspace/'+proof.number+'/report/'+type+query,{
+   method:'POST',headers:{...(token===null?{}:{AuthToken:token}),Accept:accept,'Content-Type':media},
+   body:JSON.stringify(body),signal:AbortSignal.timeout(15000)
+  });
+  return {status:r.status,body:await r.text(),contentType:r.headers.get('content-type'),cache:r.headers.get('cache-control')};
+ };
  const get=async(type,{token=tokens.reader,query='',accept='application/json'}={})=>{const r=await fetch(base+'/workspace/'+proof.number+'/report/'+type+query,{headers:{...(token===null?{}:{AuthToken:token}),Accept:accept},signal:AbortSignal.timeout(15000)});return {status:r.status,body:await r.text(),contentType:r.headers.get('content-type'),cache:r.headers.get('cache-control')};};
+ await t.test('native report POST accepts explicit group lists without splitting commas or widening empty selections',async()=>{
+  const keys=['OWNED.REPORT.OTHER'];
+  const long=Array.from({length:96},(_,i)=>'北'.repeat(22)+'-'+i);
+  for(const [type,enhanced]of [['response',false],['log',false],['review',false],['review',true]]){
+   for(const accept of ['text/csv','application/json']){
+    const single=await get(type,{accept,query:'?dataIds=OWNED.REPORT.OTHER&useNewVersion='+enhanced});
+    assert.equal(single.status,200);
+    assert.deepEqual(await post(type,{groupKeys:[...long,...keys],useNewVersion:enhanced},{accept}),single);
+    const empty=await post(type,{groupKeys:['OWNED.REPORT.OTHER,OWNED.ADM.ZULU'],useNewVersion:enhanced},{accept});
+    assert.equal(empty.status,200);assert.equal(empty.body,'');
+   }
+  }
+  for(const [token,status]of [[null,401],[tokens.reader,200],[tokens.writer,200],[tokens.foreign,404],[proof.owner.token,403]]){
+   const reply=await post('response',{groupKeys:keys},{token});
+   assert.equal(reply.status,status);assert.equal(reply.cache,'private, no-store');
+  }
+  for(const body of [null,{},[],{groupKeys:null},{groupKeys:'A'},{groupKeys:[]},{groupKeys:['']},{groupKeys:['   ']},
+   {groupKeys:['A',1]},{groupKeys:keys,useNewVersion:'false'},{groupKeys:keys,dataIds:''},
+   {groupKeys:Array.from({length:5001},(_,i)=>'g'+i)}]){
+   assert.equal((await post('response',body)).status,400);
+  }
+  assert.equal((await post('response',{groupKeys:keys},{query:'?dataIds='})).status,400);
+  assert.equal((await post('response',{groupKeys:keys},{media:'text/plain'})).status,415);
+  // Both routes accept POST, but a group selection must never select checks
+  // (or vice versa). Other report types remain GET-only.
+  assert.equal((await post('sys-check',{groupKeys:keys})).status,400);
+  assert.equal((await post('response',{checkIds:keys})).status,400);
+  assert.equal((await post('sys-check',{checkIds:keys,groupKeys:keys})).status,400);
+  assert.equal((await post('unknown-owned',{groupKeys:keys})).status,405);
+ });
  await t.test('actual native report HTTP preserves explicit RO/RW grants, Source media and zero-byte selected empties',async()=>{
   for(const [token,status]of [[null,401],[tokens.reader,200],[tokens.writer,200],[tokens.root,404],[tokens.foreign,404],['invalid-owned-token',403],['',401],[proof.owner.token,403]]){
    const r=await get('response',{token});assert.equal(r.status,status);assert.equal(r.cache,'private, no-store');if(status===200)assert.equal(r.body,(await proof.report('response')).body);
@@ -133,6 +187,11 @@ export async function verifyOriginalWorkspaceReportHttp(t,{base,proof,tokens}){
   assert.equal((await get('review')).status,409);assert.equal((await get('review',{query:'?dataIds=OWNED.REPORT.OTHER&useNewVersion=true'})).status,200);
   assert.equal((await get('review',{query:'?dataIds=OWNED.REPORT.OTHER&useNewVersion=TRUE'})).body,(await proof.report('review',{dataIds:'OWNED.REPORT.OTHER'})).body);
   assert.equal((await get('unknown-owned')).status,404);assert.equal((await get('response',{query:'?dataIds%5B%5D=OWNED.ADM.ZULU'})).status,500);
-  assert.equal((await get('response',{query:'?dataIds='+encodeURIComponent(Array.from({length:101},(_,i)=>'g'+i).join(','))})).status,400);
+  const selected=['owned.report.other',...Array.from({length:100},(_,i)=>'g'+i)];
+  for(const type of ['response','log','review']){
+   const actual=await get(type,{query:'?dataIds='+encodeURIComponent(selected.join(','))});
+   assert.equal(actual.status,200);
+   assert.equal(actual.body,(await get(type,{query:'?dataIds=OWNED.REPORT.OTHER'})).body);
+  }
  });
 }

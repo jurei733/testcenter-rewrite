@@ -18,7 +18,7 @@ export class NativeLoginFailureService implements OnDestroy {
  private close:(()=>void)|undefined;
  constructor(){inject(NativeErrorPresenterService).register(openNativeSystemCheckInstallationError);}
  async show(error:NativeMonitorHttpError|AppError,view:AbortSignal,copy?:{label:string;description:string},
-  context?:{login?:string;returnPath?:string;anonymous?:true;direct?:true;plainDescription?:boolean}):Promise<void>{
+  context?:{login?:string;returnPath?:string;anonymous?:true;direct?:true;plainDescription?:boolean;message?:string}):Promise<void>{
   const scope=this.session.accessSignal;
   if(this.destroyed||view.aborted||scope.aborted)return;
   this.close?.();
@@ -52,7 +52,7 @@ export class NativeLoginFailureService implements OnDestroy {
     ? 'Es ist ein Fehler aufgetreten. Eine mögliche Ursache ist eine unterbrochene Internetverbindung. Tritt der Fehler nach dem Neuladen erneut auf, kann die zuständige Administration weiterhelfen.'
     : undefined;
    ref=this.dialogs.open(NativeLoginErrorDialogComponent,{panelClass:'original-native-login-error-dialog',disableClose:true,autoFocus:'dialog',
-    data:{error:mapped,message,url:context?.anonymous?'':redactBugReportText(window.location.href),timestamp:Date.now(),
+    data:{error:mapped,message:context?.message ?? message,url:context?.anonymous?'':redactBugReportText(window.location.href),timestamp:Date.now(),
     login:context?.anonymous?undefined:context?.login,plainDescription:context?.plainDescription,reload:()=>{
      if(!current())return;
      retire();

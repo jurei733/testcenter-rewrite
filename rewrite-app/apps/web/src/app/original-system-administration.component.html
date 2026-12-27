@@ -3,7 +3,7 @@
 <mat-toolbar data-cy="header" id="originalAdministrationHeader">
   <div class="side">
     <button matIconButton id="originalAdministrationAccountButton" class="account-button"
-      aria-label="Nutzerinformationen" [matMenuTriggerFor]="accountMenu" #account="matMenuTrigger" data-cy="account-button">
+      aria-label="Nutzerinformationen" appAccountDialog [matMenuTriggerFor]="accountMenu" #account="matMenuTrigger" data-cy="account-button">
       <mat-icon originalAdministrationIcon name="person" />
     </button>
     <mat-menu #accountMenu="matMenu" class="original-native-account-menu">
@@ -31,7 +31,7 @@
   </a></div>
 </mat-toolbar>
 <section id="originalSystemAdministration" [attr.aria-busy]="directory.busy">
-  <nav mat-tab-nav-bar [tabPanel]="tabPanel">
+  <nav mat-tab-nav-bar appKeepTabVisible [tabPanel]="tabPanel">
     <!-- Router activation follows Material's pagination layout; section selects among the shared /ops links. -->
     @for (tab of sections; track tab.id) {
       <a #link="routerLinkActive" mat-tab-link routerLinkActive

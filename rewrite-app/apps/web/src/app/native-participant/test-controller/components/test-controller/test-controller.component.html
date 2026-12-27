@@ -28,7 +28,7 @@
   @if (tcs.booklet?.config?.navbar_page_label !== 'HIDDEN' && (pageNavContext.maxIndex > 0) && !isLoading) {
     <tc-navigation-control [navContext]="pageNavContext"
                            [disabled]="isPaused"
-                           dataCy="page-navigation"
+                           dataCy="page-navigation" level="Teilaufgabe"
                            (back)="gotoPreviousPage()"
                            (forward)="gotoNextPage()">
     </tc-navigation-control>
@@ -47,7 +47,7 @@
 @if (!isLoading) {
   <div class="toolbar-header flex-row" data-cy="unit-screenheader">
     @if (tcs.booklet?.config?.toolbar_unit_label !== 'HIDDEN') {
-      <p data-cy="unit-title">{{toolbarUnitLabel}}</p>
+      <p data-cy="unit-title" tcScrollableLabel>{{toolbarUnitLabel}}</p>
     }
 
     <div class="toolbar-right" data-cy="toolbar-right">
@@ -63,8 +63,8 @@
       }
 
       @if (tcs.testMode.canReview) {
-        <button mat-button matTooltip="Kommentar verfassen" data-cy="send-comments"
-                (click)="sideNavContent = 'review-form'; sidenav.toggle()">
+        <button #reviewTrigger mat-button matTooltip="Kommentar verfassen" data-cy="send-comments"
+                (click)="openReview(sidenav)">
           <mat-icon svgIcon="rate_review"></mat-icon>
           Kommentare
         </button>
@@ -102,10 +102,14 @@
   </div>
 }
 
-<mat-sidenav-container>
-  <mat-sidenav #sidenav mode="over" position="end" opened="false" (openedStart)="reviewComponent?.onOpen()">
+@let fullReview = sideNavContent === 'review-form' && shortDrawer();
+<mat-sidenav-container [class.full-review]="fullReview">
+  <mat-sidenav #sidenav mode="over" position="end" opened="false"
+               [fixedInViewport]="fullReview"
+               [autoFocus]="sideNavContent === 'review-form' ? 'dialog' : true"
+               (opened)="focusReview(sidenav)" (closed)="restoreReviewFocus(sidenav)">
     @if (sideNavContent === 'review-form') {
-      <tc-review-panel (close)="sidenav.close()"></tc-review-panel>
+      <tc-review-panel (close)="closeReview(sidenav)"></tc-review-panel>
     } @else {
       <tc-unit-menu (close)="sidenav.close()"></tc-unit-menu>
     }

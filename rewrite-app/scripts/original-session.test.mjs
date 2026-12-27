@@ -116,6 +116,33 @@ for (const kind of kinds) test(`${kind}: native AccessSets and sealed ALTCHA pre
       assert.equal(parent.contentReleaseId, null); assert.deepEqual(await repository.listTestRunsByParticipantSessionId(parent.participantSessionId), []);
       assert.deepEqual(await repository.listContentReleasesByWorkspace(...Object.values(ids)), retiredReleases);
     });
+    await t.test('repeated participant authorization reads current booklet XML without loading player or archive bytes', async () => {
+      if (!repository.readWorkspaceFileSnapshot) {
+        assert.deepEqual((await services.originalSession.read({token:person.token})).claims.test,person.claims.test);
+        return;
+      }
+      let checked = 0;
+      const observed = new Proxy(repository, {get(target,key) {
+        if (key === 'readWorkspaceFileSnapshot') return async (tenantId, workspaceId, documents) => {
+          const result = await target.readWorkspaceFileSnapshot(tenantId, workspaceId, documents);
+          if (documents !== 'testtakers') {
+            const files = result.sourcePackages;
+            assert.ok(files.some(row => /\.html$/i.test(row.fileName)));
+            assert.ok(files.filter(row => !/\.xml$/i.test(row.fileName)).every(row =>
+              row.sourceDocument === null && row.contentStructure === null));
+            assert.ok(files.some(row => /booklet\.xml$/i.test(row.fileName) && row.sourceDocument));
+            ++checked;
+          }
+          return result;
+        };
+        const value = Reflect.get(target,key); return typeof value === 'function' ? value.bind(target) : value;
+      }});
+      const reader = createFirstSliceServices({repository:observed, originalXmlSchemaValidator:validator}).originalSession;
+      for (let i=0; i<2; ++i) {
+        assert.deepEqual((await reader.read({token:person.token})).claims.test,person.claims.test);
+      }
+      assert.equal(checked,2);
+    });
     await t.test('immediate code spelling and stored first suffix stay distinct after reentry', async () => {
       const previous = person.token;
       person = await services.originalSession.person({loginToken: login.token, code: 'SHARED'});
@@ -350,7 +377,10 @@ test(`real ${process.env.FIRST_SLICE_STORE === 'postgres' ? 'PostgreSQL' : 'SQLi
       assert.deepEqual(await repository.listOriginalLoginBindingsByWorkspace(tenant.tenantId, workspace.workspaceId), []);
     });
     await t.test('real protected Login/person requests match Source AccessSets and the exact five-field solver', async () => {
-      login = (await request('PUT', '/session', {body: loginSolution})).value; sameAccessSet(login, sourceLogin);
+      const signedIn = await request('PUT', '/session', {body: loginSolution});
+      assert.equal(signedIn.headers.get('content-type'), 'application/json');
+      assert.equal(signedIn.text.includes('\n'), false);
+      login = signedIn.value; sameAccessSet(login, sourceLogin);
       await request('PUT', '/session', {body: loginSolution, status: 409});
       assert.deepEqual((await request('GET', '/session', {token: login.token})).value, login);
       await request('POST', '/session/person/challenge', {body: {code: 'Shared'}, status: 401});
@@ -360,7 +390,10 @@ test(`real ${process.env.FIRST_SLICE_STORE === 'postgres' ? 'PostgreSQL' : 'SQLi
       assert.equal(JSON.stringify(challenge).includes('sHaReD'), false); personSolution = solve(challenge);
       await request('PUT', '/session', {body: personSolution, status: 401});
       person = (await request('PUT', '/session', {token: login.token, body: personSolution})).value; sameAccessSet(person, sourcePerson);
-      assert.deepEqual((await request('GET', '/session', {token: person.token})).value, person);
+      const sessionReply = await request('GET', '/session', {token: person.token});
+      assert.equal(sessionReply.headers.get('content-type'), 'application/json');
+      assert.equal(sessionReply.text.includes('\\/'), true);
+      assert.deepEqual(sessionReply.value, person);
       await request('POST', '/session/person/challenge', {token: person.token, body: {code: 'Shared'}, status: 403});
     });
     await t.test('person work is one-use and cannot cross another valid Login; rejected peers cannot burn the valid ticket', async () => {
@@ -556,7 +589,8 @@ test('protected passwordless Source HTTP permits the empty-secret name step and 
       const expected = rows.get(label), actual = await request(label.startsWith('proof-') ? '/session' : '/session/login', body);
       assert.equal(actual.status, expected.status);
       if (actual.status >= 400) {assert.equal(actual.text, expected.value); assert.equal(actual.headers.get('content-type'), expected.contentType); assert.equal(actual.headers.get('test-mode'), 'NO');}
-      else {assert.deepEqual(actual.value.flags, expected.value.flags); assert.equal(actual.value.loginName, expected.value.loginName);
+      else {assert.equal(actual.headers.get('content-type'), expected.contentType);
+        assert.deepEqual(actual.value.flags, expected.value.flags); assert.equal(actual.value.loginName, expected.value.loginName);
         assert.equal(actual.value.displayName, expected.value.displayName); assert.equal(actual.value.groupLabel, expected.value.groupLabel);
         assert.deepEqual(Object.keys(actual.value).sort(), Object.keys(expected.value).sort()); assert.match(actual.value.token, /^[a-z0-9_-]{24}$/);
         assert.equal(actual.value.pwSetByAdmin, null); assert.equal(actual.headers.get('error-id'), null);

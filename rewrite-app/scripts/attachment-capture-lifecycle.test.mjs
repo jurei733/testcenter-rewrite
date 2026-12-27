@@ -237,6 +237,41 @@ test("manual target replacement discards a photo associated with the earlier tar
   assert.equal(c.attachment.attachmentId, "second"); assert.equal(c.captureBlob, null);
 });
 
+test("editing a checked attachment code retires its target before the next lookup", async () => {
+  const f = fixture(), c = f.component;
+  const first = image("previous-sheet");
+  c.setCapture(first, "old.png");
+  c.editAttachmentCode(" first ");
+  assert.equal(c.captureBlob, first);
+  assert.equal(c.canCaptureTarget, true);
+  c.editAttachmentCode("second");
+  assert.equal(c.attachmentCode, "second");
+  assert.equal(c.attachment, null);
+  assert.equal(c.captureBlob, null);
+  assert.equal(c.capturePreviewUrl, null);
+  c.selectCaptureFile({target: {files: [image("late-photo")], value: "late.png"}});
+  assert.equal(c.captureBlob, null);
+  await c.uploadCapture();
+  assert.deepEqual(f.uploads, []);
+  const pending = c.resolveCode(); f.lookup.resolve(target("second")); await pending;
+  assert.equal(c.attachment.attachmentId, "second");
+  assert.equal(c.captureBlob, null);
+});
+
+test("an unreadable QR image cannot offer the previous participant code for reuse", async () => {
+  const f = fixture(), c = f.component;
+  const pending = c.scanQrImage({target: {files: [image("no-qr")], value: "sheet.png"}});
+  const whileReading = c.attachmentCode;
+  f.qr.reject("No QR code found");
+  await pending;
+  assert.equal(whileReading, "");
+  assert.equal(c.attachmentCode, "");
+  assert.equal(c.attachment, null);
+  assert.equal(c.statusIsError, true);
+  await c.resolveCode();
+  assert.deepEqual(f.lookups, []);
+});
+
 test("automatic QR lookup keeps its newly captured photo for the resolved target", async () => {
   const f = fixture(), c = f.component;
   c.attachment = null; c.attachmentCode = "";
@@ -248,12 +283,13 @@ test("automatic QR lookup keeps its newly captured photo for the resolved target
   c.clearCapture();
 });
 
-for (const change of ["target", "operator", "workspace", "tenant", "destroy", "retake"]) {
+for (const change of ["target", "code", "operator", "workspace", "tenant", "destroy", "retake"]) {
   test(`upload does not begin after ${change} while reading the photo bytes`, async () => {
     const f = fixture(), c = f.component, bytes = deferred();
     c.captureBlob = { type: "image/png", arrayBuffer: () => bytes.promise }; c.captureFileName = "first.png";
     const pending = c.uploadCapture();
     if (change === "target") c.attachment = target("second");
+    if (change === "code") c.attachmentCode = "second";
     if (change === "operator") c.uiState.ops.adminSessionToken = "other-own-token";
     if (change === "workspace") c.uiState.workspace.workspaceKey = "other-own-workspace";
     if (change === "tenant") c.uiState.workspace.tenantKey = "other-own-tenant";

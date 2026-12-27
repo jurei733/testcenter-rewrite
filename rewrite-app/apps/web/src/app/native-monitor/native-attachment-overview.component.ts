@@ -99,6 +99,9 @@ import {NativeMonitorIconComponent} from './native-monitor-icon.component';
                   <img class="preview" [src]="file.url" alt="Vorschau des Aufgabenanhangs" />
                 </div>
               }
+            } @else if (previewProblem()) {
+              <p role="alert">{{ previewProblem() }}</p>
+              <button mat-raised-button (click)="loadPreview(item)">Vorschau erneut laden</button>
             }
           }
           <div class="toolbar-section">
@@ -108,7 +111,7 @@ import {NativeMonitorIconComponent} from './native-monitor-icon.component';
               </button>
             }
             @if (canManage() && item.attachmentFileIds.length) {
-              <button mat-raised-button class="control" [disabled]="busy()" (click)="remove(item)">
+              <button mat-raised-button class="control" [disabled]="busy() || loadingList() || !selectedFile()" (click)="remove(item)">
                 <mat-icon svgIcon="delete" /> {{ text('am_button_delete_attachment') }}
               </button>
             }
@@ -145,7 +148,11 @@ import {NativeMonitorIconComponent} from './native-monitor-icon.component';
             }
           </div>
           @if (problem(); as error) {<p role="alert">{{ error }}</p>}
-          <table mat-table [dataSource]="table" matSort class="attachment-table">
+          @if (listProblem(); as error) {
+            <p role="alert">{{ error }}</p>
+            <button mat-raised-button [disabled]="busy()" (click)="refresh()">Liste erneut laden</button>
+          }
+          <table mat-table [dataSource]="table" [trackBy]="trackAttachment" matSort class="attachment-table">
             @for (column of columns; track column.key) {
               <ng-container [matColumnDef]="column.key">
                 <th mat-header-cell *matHeaderCellDef mat-sort-header>{{ column.label }}</th>
@@ -183,10 +190,14 @@ export class NativeAttachmentOverviewComponent {
     {key: 'attachmentType', label: 'Typ'}, {key: 'lastModified', label: 'Letzte Änderung'}] as const;
   readonly keys = this.columns.map(column => column.key);
   readonly table = new MatTableDataSource<OriginalAttachment>();
+  readonly trackAttachment = (_index: number, item: OriginalAttachment) => item.attachmentId;
   readonly selected = signal<OriginalAttachment | null>(null);
   readonly fileIndex = signal(0);
   readonly selectedFile = signal<{url: string; name: string} | null>(null);
   readonly problem = signal('');
+  readonly listProblem = signal('');
+  readonly loadingList = signal(false);
+  readonly previewProblem = signal('');
   readonly busy = signal(false);
   readonly hasCapture = signal(false);
   readonly sidebarOpen = signal(true);
@@ -213,13 +224,13 @@ export class NativeAttachmentOverviewComponent {
     effect(() => {
       const access = this.context.access();
       untracked(() => {
-        this.imageRevision++;
         this.returnFocus = undefined;
         this.table.data = [];
         this.hasCapture.set(false);
-        this.selected.set(null);
-        this.clearPreview();
+        this.clearSelection();
         this.problem.set('');
+        this.listProblem.set('');
+        this.loadingList.set(false);
         this.busy.set(false);
         if (access) void this.refresh();
       });
@@ -237,26 +248,47 @@ export class NativeAttachmentOverviewComponent {
     const file = this.selectedFile();
     if (file) URL.revokeObjectURL(file.url);
     this.selectedFile.set(null);
+    this.previewProblem.set('');
   }
-  private fail(error: unknown) {
+  private fail(error: unknown, target = this.problem) {
     if (!this.destroyed && !(error instanceof DOMException && error.name === 'AbortError')) {
-      this.problem.set(error instanceof Error ? error.message : 'Die Anhänge konnten nicht geladen werden.');
+      target.set(error instanceof Error ? error.message : 'Die Anhänge konnten nicht geladen werden.');
     }
   }
-  private async refresh() {
+  async refresh() {
+    if (this.loadingList()) return;
     const isCurrent = this.context.captureRequestOwner();
+    this.loadingList.set(true);
+    this.listProblem.set('');
     try {
       const rows = await this.context.list();
       if (this.destroyed || !isCurrent()) return;
       this.table.data = rows;
       this.hasCapture.set(rows.some(row => row.attachmentType === 'capture-image'));
-    } catch (error) { if (isCurrent()) this.fail(error); }
+      const current = this.selected();
+      if (!current) return;
+      const updated = rows.find(row => row.attachmentId === current.attachmentId);
+      const fileId = current.attachmentFileIds[this.fileIndex()];
+      const index = updated?.attachmentFileIds.indexOf(fileId) ?? -1;
+      // Reordering must never retarget the visible preview or its delete button.
+      if (!updated || (fileId && index < 0)) {
+        this.clearSelection();
+      } else {
+        this.selected.set(updated);
+        this.fileIndex.set(Math.max(0, index));
+        if (!fileId && updated.attachmentFileIds.length) void this.loadPreview(updated);
+      }
+    } catch (error) { if (isCurrent()) this.fail(error, this.listProblem); }
+    finally { if (isCurrent()) this.loadingList.set(false); }
   }
-  openTools() {
+  private clearSelection() {
     this.imageRevision++;
-    this.returnFocus = undefined;
     this.selected.set(null);
     this.clearPreview();
+  }
+  openTools() {
+    this.returnFocus = undefined;
+    this.clearSelection();
     this.sidebarOpen.set(true);
   }
   select(item: OriginalAttachment, control?: HTMLButtonElement) {
@@ -299,7 +331,8 @@ export class NativeAttachmentOverviewComponent {
     this.fileIndex.set(index);
     void this.loadPreview(item);
   }
-  private async loadPreview(item: OriginalAttachment) {
+  async loadPreview(item: OriginalAttachment) {
+    if (item !== this.selected()) return;
     const fileId = item.attachmentFileIds[this.fileIndex()];
     const revision = ++this.imageRevision;
     this.clearPreview();
@@ -310,21 +343,24 @@ export class NativeAttachmentOverviewComponent {
       if (!this.destroyed && isCurrent() && revision === this.imageRevision) {
         this.selectedFile.set({url: URL.createObjectURL(file.blob), name: file.name});
       }
-    } catch (error) { if (isCurrent() && revision === this.imageRevision) this.fail(error); }
+    } catch (error) { if (isCurrent() && revision === this.imageRevision) this.fail(error, this.previewProblem); }
   }
   async remove(item: OriginalAttachment) {
     const fileId = item.attachmentFileIds[this.fileIndex()];
-    if (!fileId || this.busy()) return;
+    if (!fileId || this.busy() || this.loadingList() || item !== this.selected() || !this.selectedFile()) return;
     const isCurrent = this.context.captureRequestOwner();
     this.busy.set(true);
+    this.problem.set('');
     try {
       await this.context.delete(item.attachmentId, fileId);
       if (this.destroyed || !isCurrent()) return;
-      if (this.selected()?.attachmentId === item.attachmentId) {
-        this.imageRevision++;
-        this.selected.set(null);
-        this.clearPreview();
-      }
+      // The confirmed deletion stands even when reloading the list is slow or fails.
+      this.table.data = this.table.data.map(row => {
+        if (row.attachmentId !== item.attachmentId) return row;
+        const attachmentFileIds = row.attachmentFileIds.filter(id => id !== fileId);
+        return {...row, attachmentFileIds, dataType: attachmentFileIds.length ? 'image' : 'missing', lastModified: null};
+      });
+      if (this.selected()?.attachmentId === item.attachmentId) this.clearSelection();
       await this.refresh();
       if (!this.destroyed && isCurrent()) this.snackBar.open('Anhang gelöscht!', 'Ok.', {duration: 3000});
     } catch (error) { if (isCurrent()) this.fail(error); }
@@ -332,6 +368,7 @@ export class NativeAttachmentOverviewComponent {
   }
   async download(id?: string) {
     const isCurrent = this.context.captureRequestOwner();
+    this.problem.set('');
     try {
       const label = attachmentTextValue(this.settings.settings().customTexts, this.context.customTexts, 'am_page_template_label');
       const blob = await this.context.pages(id, label);

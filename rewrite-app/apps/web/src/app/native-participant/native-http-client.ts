@@ -1,6 +1,6 @@
 import {NATIVE_RUN_TEST_ID,NATIVE_RENDER_NOTIFY,NATIVE_ERROR_RECEIVER} from './native-tokens';
 import {Injectable,inject} from '@angular/core';
-import {Observable,BehaviorSubject,Subject,firstValueFrom,map,of,switchMap,type Subscriber,type Subscription} from 'rxjs';
+import {Observable,BehaviorSubject,Subject,EMPTY,finalize,firstValueFrom,map,of,switchMap,tap,type Subscriber,type Subscription} from 'rxjs';
 import {originalUiVersion} from './original-participant-bookmark';
 import {NativeUnitJournal,type NativeUnitDelivery} from './native-unit-journal';
 import {NativeTestJournal,parseNativeTestStateBase,type NativeTestStateBase,type NativeTestDelivery} from './native-test-journal';
@@ -19,7 +19,7 @@ export class NativeHttpClient {
  private readonly runTestId=inject(NATIVE_RUN_TEST_ID);
  private readonly notify=inject(NATIVE_RENDER_NOTIFY,{optional:true})??(()=>{});
  private readonly receiveError=inject(NATIVE_ERROR_RECEIVER,{optional:true});
- private readonly ownerScope=this.session.accessSignal;
+ readonly ownerScope=this.session.accessSignal;
  private readonly lifetime=new AbortController();
  readonly accessSignal=AbortSignal.any([this.ownerScope,this.lifetime.signal]);
  private credential=this.session.access()?.token;
@@ -29,10 +29,45 @@ export class NativeHttpClient {
  private unitJournal?:NativeUnitJournal;
  private readonly unitWaiters=new Map<string,Set<Subscriber<any>>>();
  private readonly unitRequests=new Map<string,Subscription>();
+ private readonly savedUnits = new Set<string>();
+ private readonly startingUnits = new Map<string,Subject<void>>();
  private readonly unitStorageUnsecured=new BehaviorSubject(false);
+ private readonly tabTestPending=new BehaviorSubject(false);
+ private readonly sessionRejected = new Subject<number>();
+ readonly sessionRejected$ = this.sessionRejected.asObservable();
  readonly unitStorageUnsecured$=this.unitStorageUnsecured.asObservable();
+ readonly tabTestPending$=this.tabTestPending.asObservable();
+ get hasPendingTabTestWrites(){return this.tabTestPending.value;}
+ private updateTestStorage(): void {
+  // A prior document's recovery finishes before the controller starts.
+  // Only current packets can be retried from its active error dialog.
+  const pending = this.testJournal?.hasOwnTabWrites ?? false;
+  if(this.isCurrent && pending !== this.tabTestPending.value) this.tabTestPending.next(pending);
+ }
  get hasUnsecuredUnitWrites(){return this.unitJournal?.hasUnsecured??false;}
- private readonly beforeUnload=(event:BeforeUnloadEvent)=>{if(this.isCurrent&&this.hasUnsecuredUnitWrites){event.preventDefault();event.returnValue='';}};
+ waitForActiveUnitWrites(): Observable<boolean> {
+  // A full store also affects the brief interval between dispatching an
+  // initial Unit state and receiving its HTTP receipt. Wait only for requests
+  // already in flight. A later manual retry must never trigger navigation.
+  return new Observable(subscriber => {
+   const active = [...this.unitRequests.values()];
+   const check = () => {
+    if (subscriber.closed) return;
+    if (this.isCurrent && this.hasUnsecuredUnitWrites && active.some(request => !request.closed)) return;
+    subscriber.next(this.isCurrent && !this.hasUnsecuredUnitWrites);
+    subscriber.complete();
+   };
+   for (const request of active) request.add(check);
+   check();
+   return () => { for (const request of active) request.remove(check); };
+  });
+ }
+ private readonly beforeUnload=(event:BeforeUnloadEvent)=>{
+  if(this.isCurrent&&(this.hasUnsecuredUnitWrites||this.testJournal?.hasTabOnlyWrites)){
+   event.preventDefault();
+   event.returnValue='';
+  }
+ };
  private unitRecovery?:Promise<void>;
  private unitRecoveryRequested=0;
  private readonly unitRecoveryPending=new BehaviorSubject(false);
@@ -40,13 +75,19 @@ export class NativeHttpClient {
  private readonly onOnline=()=>{void this.retryPendingUnits();};
  private journalPreparation?:Promise<void>;
  private testJournal?:NativeTestJournal;
+ private readonly pendingTestDeliveries=new Map<string,Promise<void>>();
  private testStateBase?:NativeTestStateBase;
  private connectionPage?:string;
- private connectionRecovery?:{page:string;ready:Subject<void>};
+ private connectionRecovery?:{page:string;ready:Subject<void>;initial?:true};
+ private openingPoll?:{page:string;deliveryId?:string};
  afterConnectionRecovery<T extends string>(status:Observable<T>):Observable<T>{
   return status.pipe(switchMap(value=>{
    if(value==='ws-offline'&&this.connectionPage&&this.testJournal&&originalUiVersion()==='19.2')
     this.connectionRecovery??={page:this.connectionPage,ready:new Subject<void>()};
+   // A freshly opened page already has the authenticated base for LOST.
+   // Let its initial POLLING announcement race the command read, as in IQB.
+   // In-page disconnects and later WEBSOCKET updates still wait for the poll.
+   if(this.connectionRecovery?.initial && value!=='ws-online')return of(value);
    return this.connectionRecovery?this.connectionRecovery.ready.pipe(map(()=>value)):of(value);
   }));
  }
@@ -57,11 +98,12 @@ export class NativeHttpClient {
  verifyAccess(owner:AbortSignal){return this.session.verifyAccess(owner);}
  get isCurrent(){return !!this.credential&&!this.accessSignal.aborted&&this.ownerScope===this.session.accessSignal;}
  private retire=()=>{
+  this.sessionRejected.complete();
   this.unitJournal?.close();this.unitJournal=undefined;
   if(!this.releasedTestJournal){this.releasedTestJournal=true;this.releaseTestJournal();}
   if(this.ownerScope.aborted){this.testJournal?.close();this.testJournal=undefined;}
-  this.connectionRecovery?.ready.complete();this.connectionRecovery=undefined;
-  this.unitRecoveryPending.complete();this.unitStorageUnsecured.complete();this.credential=undefined;this.connectionPage=undefined;this.shouldNotifyConnectionLoss=undefined;this.lifetime.abort();
+  this.connectionRecovery?.ready.complete();this.connectionRecovery=undefined;this.openingPoll=undefined;
+  this.unitRecoveryPending.complete();this.unitStorageUnsecured.complete();this.tabTestPending.complete();this.credential=undefined;this.connectionPage=undefined;this.shouldNotifyConnectionLoss=undefined;this.lifetime.abort();
   for(const request of this.unitRequests.values())request.unsubscribe();this.unitRequests.clear();
   for(const waiters of this.unitWaiters.values())for(const subscriber of waiters)subscriber.complete();this.unitWaiters.clear();
  };
@@ -80,7 +122,7 @@ export class NativeHttpClient {
  private notifyConnectionLost():void{
   const token=this.credential,pageId=this.connectionPage;
   if(!this.isCurrent||!token||!pageId)return;
-  this.connectionPage=undefined;
+  this.connectionPage=undefined;this.openingPoll=undefined;
   // Capture the current scope synchronously. Page retirement aborts ordinary
   // native requests, so this one small keepalive intentionally has no signal.
   void fetch(new URL(`/test/${this.runTestId}/connection-lost`,location.origin),{
@@ -104,7 +146,10 @@ export class NativeHttpClient {
  }
  private async recoverTestJournal():Promise<boolean>{
   if(!this.isCurrent||!this.credential||!this.testStateBase)throw Error('Native Test-state base unavailable.');
-  const journal=await NativeTestJournal.open({token:this.credential,testId:this.runTestId,base:this.testStateBase,storage:localStorage,locks:navigator.locks,crypto,mirror:this.background?.mirror,seal:this.background?.seal});
+  let tabStorage: Storage | undefined;
+  try { tabStorage=window.sessionStorage; } catch { /* Local storage remains the primary store. */ }
+  const journal=await NativeTestJournal.open({token:this.credential,testId:this.runTestId,base:this.testStateBase,
+   storage:localStorage,tabStorage,locks:navigator.locks,crypto,mirror:this.background?.mirror,seal:this.background?.seal});
   if(!this.isCurrent){journal.close();throw Error('Native run retired.');}
   this.testJournal=journal;let recoveredState=false;
   for(const entry of journal.recoveries()){
@@ -122,18 +167,32 @@ export class NativeHttpClient {
  captureTestState(state:unknown[]):void{
   if(!this.isCurrent||!this.testJournal)throw this.ownError(Error('Lokale Testsicherung ist noch nicht bereit.'));
   try{this.testJournal.captureState(state);
+   this.updateTestStorage();
    for(const row of state)if(row&&typeof row==='object'&&'key'in row&&row.key==='CURRENT_UNIT_ID'&&'content'in row&&typeof row.content==='string'){this.preferredUnitAlias=row.content;this.background?.preferUnit(this.runTestId,row.content);}
   }catch(error){throw this.ownError(error);}
  }
  testWrite<T>(kind:'state'|'log',testId:string,body:unknown[],periodicTimerCheckpoint=false):Observable<T>{
   if(testId!==this.runTestId||!this.isCurrent)return new Observable(subscriber=>subscriber.error(this.ownError(Error('Native request outside its authenticated scope.'))));
   if(!this.testJournal)return this.request(kind==='state'?'PATCH':'PUT',`/test/${testId}/${kind}`,body);
-  try{const journal=this.testJournal;return this.sendTestDelivery(journal,journal.freeze(kind,body),periodicTimerCheckpoint);}
+  try{
+   const journal=this.testJournal,packet=journal.freeze(kind,body);
+   if(kind==='state' && this.openingPoll && !this.openingPoll.deliveryId){
+    const connections=body.filter((row):row is {key:'CONNECTION';content?:unknown}=>
+     typeof row==='object' && row!==null && 'key' in row && row.key==='CONNECTION');
+    if(connections.length){
+     if(connections.length===1 && connections[0]!.content==='POLLING')this.openingPoll.deliveryId=packet.id;
+     else this.openingPoll=undefined;
+    }
+   }
+   this.updateTestStorage();
+   return this.sendTestDelivery(journal,packet,periodicTimerCheckpoint);
+  }
   catch(error){return new Observable(subscriber=>subscriber.error(this.ownError(error)));}
  }
- private sendTestDelivery<T>(journal:NativeTestJournal,entry:NativeTestDelivery,ignoreSupersededState=false):Observable<T>{
+ private sendTestDelivery<T>(journal:NativeTestJournal,entry:NativeTestDelivery,ignoreSupersededState=false,once=false):Observable<T>{
+  const opening=this.openingPoll?.deliveryId===entry.id?this.openingPoll:undefined;
   return this.request(entry.kind==='state'?'PATCH':'PUT',`/test/${this.runTestId}/${entry.kind}`,undefined,
-   {nativePayload:entry.payload,nativeDeliveryId:entry.id,nativeStateBase:entry.base,nativeAccepted:(headers:Headers)=>{
+   {nativePayload:entry.payload,nativeDeliveryId:entry.id,nativeStateBase:entry.base,nativePollingPage:opening?.page,nativeNoRetry:once,nativeAccepted:(headers:Headers)=>{
     let superseded=false;
     if(entry.kind==='state'){
      const result=JSON.parse(headers.get('x-native-state-result')??'null');
@@ -144,12 +203,41 @@ export class NativeHttpClient {
      const connectionPacket=entry.base?.segments&&originalUiVersion()==='19.2'&&
       JSON.parse(entry.payload).some((value:{key?:unknown})=>value?.key==='CONNECTION');
      superseded=connectionPacket?result.superseded:result.currentSuperseded??result.superseded;
+     if(opening && opening===this.openingPoll && this.connectionPage===opening.page){
+      if(result.superseded && result.pollingConfirmed===true)superseded=false;
+      this.openingPoll=undefined;
+     }
     }
     journal.acknowledge(entry);
+    this.updateTestStorage();
     // A standalone periodic checkpoint may cross a monitor lock. The server
     // rejects the stale bytes, then the current page can receive Terminate.
     if(superseded&&!ignoreSupersededState)throw new NativeStateSupersededError();
    }});
+ }
+ private async retryTabDeliveries(): Promise<void> {
+  const journal = this.testJournal;
+  if (!journal?.hasTabOnlyWrites) return;
+  // Only retry frozen packets. An active HTTP request owns its retry
+  // schedule, and a staged checkpoint still belongs to the controller.
+  let packets: NativeTestDelivery[];
+  try { packets = journal.readyTabDeliveries(); }
+  catch {
+   // A parser exception can include private Test-state bytes. Leave that
+   // checkpoint in place and let the independent Unit recovery continue.
+   if (this.isCurrent) this.receiveError?.(new Error('Der Testverlauf in diesem Tab konnte nicht gelesen werden.'));
+   return;
+  }
+  for (const packet of packets) {
+   if (!this.isCurrent || this.testJournal !== journal) return;
+   if (this.pendingTestDeliveries.has(packet.id)) continue;
+   try { await firstValueFrom(this.sendTestDelivery(journal,packet,false,true)); }
+   catch (error) {
+    if (this.isCurrent && error instanceof NativeStateSupersededError) this.receiveError?.(error);
+    // Keep unacknowledged packets for the next retry or same-tab reload.
+    return;
+   }
+  }
  }
  private async recoverUnitJournal():Promise<void>{
   if(!this.isCurrent||!this.credential)throw Error('Native run retired.');
@@ -164,12 +252,16 @@ export class NativeHttpClient {
   return this.unitRecovery??=(async()=>{for(;;){
    const requested=this.unitRecoveryRequested,journal=this.unitJournal;
    if(!this.isCurrent||!journal)return;
+   if(this.testJournal?.hasOwnTabWrites)await this.retryTabDeliveries();
+   if(!this.isCurrent||journal!==this.unitJournal)return;
    const blocked=new Set<string>();let failed=false;
    try{journal.retryPersistence();let abandoned:NativeUnitDelivery[]=[];try{abandoned=journal.recoveries(this.preferredUnitAlias);}catch{failed=true;}for(const entry of [...abandoned,...journal.readyOwnDeliveries(this.preferredUnitAlias)].sort((a,b)=>Number(b.unitAlias===this.preferredUnitAlias)-Number(a.unitAlias===this.preferredUnitAlias)||(a.kind==='state'?0:1)-(b.kind==='state'?0:1)||a.queuedAt-b.queuedAt)){
     if(!this.isCurrent)return;if(blocked.has(entry.unitAlias)||this.unitRequests.has(entry.id))continue;
     const base=`/test/${this.runTestId}/unit/${encodeURIComponent(entry.unitAlias)}`;
     try{
-     if(entry.kind==='response')await firstValueFrom(this.request('PATCH',base+'/state',{newState:[],originalUnitId:entry.originalUnitId},{nativeDeliveryId:entry.id,nativeNoRetry:true}));
+     if(entry.kind==='response'||(entry.kind==='log'&&!this.savedUnits.has(entry.unitAlias))){
+      await firstValueFrom(this.request('PATCH',base+'/state',{newState:[],originalUnitId:entry.originalUnitId},{nativeDeliveryId:entry.id,nativeNoRetry:true}));
+     }
      await firstValueFrom(this.request(entry.kind==='state'?'PATCH':'PUT',base+'/'+entry.kind,undefined,
       {nativePayload:entry.payload,nativeDeliveryId:entry.id,nativeNoRetry:true,nativeAccepted:()=>this.unitAccepted(journal,entry)}));
     }catch{if(!this.isCurrent)return;failed=true;blocked.add(entry.unitAlias);}
@@ -187,6 +279,43 @@ export class NativeHttpClient {
   if(!this.isCurrent||!this.unitJournal)throw this.ownError(new Error('Lokale Antwortsicherung ist noch nicht bereit.'));
   try{this.unitJournal.captureState(unitAlias,originalUnitId,state);}catch(error){throw this.ownError(error);}
  }
+ // Both a log and a response need a persisted Unit. The Player can emit
+ // either while its initial state is in flight or still in the state buffer.
+ // Keep the frozen packet in the journal until its own PUT is acknowledged.
+ private startingUnit(alias:string, request:Observable<unknown>):Observable<unknown> {
+  if(this.savedUnits.has(alias)||this.startingUnits.has(alias))return request;
+  const pending=new Subject<void>();
+  this.startingUnits.set(alias,pending);
+  return request.pipe(
+   tap({error:error=>pending.error(error)}),
+   finalize(()=>{
+    // A cancelled start is not a receipt. A waiting, still-owned packet
+    // may establish the target itself, using its own durable identity.
+    if(this.startingUnits.get(alias)!==pending)return;
+    this.startingUnits.delete(alias);
+    pending.next();
+    pending.complete();
+   })
+  );
+ }
+ private markUnitSaved(alias:string):void {
+  this.savedUnits.add(alias);
+  const pending=this.startingUnits.get(alias);
+  this.startingUnits.delete(alias);
+  pending?.next();
+  pending?.complete();
+ }
+ private ensureUnit(entry:NativeUnitDelivery):Observable<unknown> {
+  if(!this.isCurrent)return EMPTY;
+  const alias=entry.unitAlias;
+  if(this.savedUnits.has(alias))return of(null);
+  const pending=this.startingUnits.get(alias);
+  if(pending)return pending.pipe(switchMap(()=>this.ensureUnit(entry)));
+  const path=`/test/${this.runTestId}/unit/${encodeURIComponent(alias)}/state`;
+  return this.startingUnit(alias,this.request('PATCH',path,{newState:[],originalUnitId:entry.originalUnitId},{
+   nativeDeliveryId:entry.id,nativeAccepted:()=>this.markUnitSaved(alias)
+  }));
+ }
  unitWrite<T>(kind:NativeUnitDelivery['kind'],testId:string,unitAlias:string,body:Record<string,unknown>):Observable<T>{
   if(testId!==this.runTestId||!this.isCurrent)return new Observable(subscriber=>subscriber.error(this.ownError(new Error('Native request outside its authenticated scope.'))));
   const path=`/test/${this.runTestId}/unit/${encodeURIComponent(unitAlias)}/${kind}`;
@@ -196,7 +325,9 @@ export class NativeHttpClient {
    return new Observable(subscriber=>{
     let waiters=this.unitWaiters.get(entry.id);if(!waiters){waiters=new Set();this.unitWaiters.set(entry.id,waiters);}waiters.add(subscriber);
     if(!this.unitRequests.has(entry.id)){
-     const request=this.request(kind==='state'?'PATCH':'PUT',path,undefined,{nativePayload:entry.payload,nativeDeliveryId:entry.id,nativeAccepted:()=>this.unitAccepted(journal,entry)}).subscribe({
+     const send=this.request(kind==='state'?'PATCH':'PUT',path,undefined,{nativePayload:entry.payload,nativeDeliveryId:entry.id,nativeAccepted:()=>this.unitAccepted(journal,entry)});
+     const delivery=kind==='state'?this.startingUnit(unitAlias,send):this.ensureUnit(entry).pipe(switchMap(()=>send));
+     const request=delivery.subscribe({
       error:error=>{this.unitRequests.delete(entry.id);if(this.isCurrent&&journal.hasUnsecured){this.unitStorageUnsecured.next(true);this.notify();return;}this.failUnit(entry.id,error);},
       complete:()=>this.unitRequests.delete(entry.id)
      });if(!request.closed)this.unitRequests.set(entry.id,request);
@@ -206,6 +337,7 @@ export class NativeHttpClient {
   }catch(error){return new Observable(subscriber=>subscriber.error(this.ownError(error)));}
  }
  private unitAccepted(journal:NativeUnitJournal,entry:NativeUnitDelivery):void{
+  this.markUnitSaved(entry.unitAlias);
   journal.acknowledge(entry);const waiters=this.unitWaiters.get(entry.id);this.unitWaiters.delete(entry.id);this.unitRequests.delete(entry.id);
   for(const subscriber of waiters??[]){subscriber.next(null);subscriber.complete();}
  }
@@ -233,6 +365,23 @@ export class NativeHttpClient {
    const testWrite=method==='PATCH'&&url.pathname===`/test/${this.runTestId}/state`||method==='PUT'&&url.pathname===`/test/${this.runTestId}/log`;
    const deliveryId=options.nativeDeliveryId??(testWrite?crypto.randomUUID():undefined);
    const stateBaseHeader=options.nativeStateBase?JSON.stringify(options.nativeStateBase):undefined;
+   // A Test-state packet names its predecessor. Sending both at once can
+   // exhaust every 425 retry before a slow first write even reaches the API.
+   // Keep the original deadline, frozen bytes and server-side revision check.
+   const packetId=testWrite&&options.nativeDeliveryId?deliveryId:undefined;
+   const predecessor=packetId&&options.nativeStateBase?.previousDeliveryId
+    ?this.pendingTestDeliveries.get(options.nativeStateBase.previousDeliveryId):undefined;
+   let releaseState:(()=>void)|undefined;
+   if(packetId){
+    let finish!:()=>void;
+    const pending=new Promise<void>(resolve=>{finish=resolve;});
+    this.pendingTestDeliveries.set(packetId,pending);
+    releaseState=()=>{
+     if(this.pendingTestDeliveries.get(packetId)===pending)this.pendingTestDeliveries.delete(packetId);
+     finish();
+    };
+    operation.addEventListener('abort',releaseState,{once:true});
+   }
    const commandBase=method==='PATCH'&&/^\/test\/[^/]+\/command\/[^/]+\/executed$/.test(url.pathname)&&!!this.testJournal;
    const current=()=>!subscriber.closed&&!signal.aborted&&scope===this.session.accessSignal;
    const retire=()=>subscriber.complete();signal.addEventListener('abort',retire,{once:true});
@@ -242,6 +391,10 @@ export class NativeHttpClient {
     if(operation.aborted)cancel();else operation.addEventListener('abort',cancel,{once:true});
    });
    void (async()=>{
+    if(predecessor){
+     await predecessor;
+     if(!current())return;
+    }
     for(let attempt=0;;attempt++){
      try{
       operation.throwIfAborted();
@@ -250,7 +403,8 @@ export class NativeHttpClient {
       const requestConnectionPage=connectionPage&&attempt===0;
       const response=await fetch(url,{method,cache:'no-store',credentials:'omit',redirect:'error',signal:operation,headers:{AuthToken:token,...(payload===undefined?{}:{'Content-Type':'application/json'}),...(deliveryId?{'X-Native-Delivery-Id':deliveryId}:{}),
        ...(unitRead?{'X-Native-Unit-Protocol':'1'}:{}),...(options.nativeStateProtocol||commandBase?{'X-Native-State-Protocol':'1'}:{}),...(stateBaseHeader?{'X-Native-State-Base':stateBaseHeader}:{}),
-       ...(requestConnectionPage?{'X-Native-Connection-Page':'1'}:recovery?{'X-Native-Connection-Page':recovery.page}:{})},...(payload===undefined?{}:{body:payload})});
+       ...(requestConnectionPage?{'X-Native-Connection-Page':'1'}:recovery?{'X-Native-Connection-Page':recovery.page}:
+        options.nativePollingPage?{'X-Native-Connection-Page':options.nativePollingPage}:{})},...(payload===undefined?{}:{body:payload})});
       let text:string;
       if(response.ok&&response.body&&options.observe==='events'&&options.reportProgress){
        const reader=response.body.getReader(),decoder=new TextDecoder(),chunks:string[]=[];
@@ -261,7 +415,13 @@ export class NativeHttpClient {
       if(!current())return;
       const headers:Record<string,string>={};response.headers.forEach((v,k)=>headers[k]=v);
       if(!response.ok){
-       if(nativeRetryExcludedStatus.some(code=>code===response.status)){this.session.clear();return;}
+       if(nativeRetryExcludedStatus.some(code=>code===response.status)){
+        // The view can select its local help text while its claims still exist.
+        // No response text, credentials or actor data leave this client.
+        this.sessionRejected.next(response.status);
+        if (scope === this.session.accessSignal) this.session.clear(token);
+        return;
+       }
        let errorBody:unknown=text.replaceAll(token,'[redacted]');
        if(options.responseType!=='text'){try{errorBody=JSON.parse(errorBody as string);}catch{}}
        const safeUrl=url.href.replace(/(\/file\/)[^/]+/,'$1[resource-capability]');
@@ -282,15 +442,18 @@ export class NativeHttpClient {
       if(requestConnectionPage){
        const receipt=response.headers.get('x-native-connection-page');
        this.connectionPage=receipt&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(receipt)?receipt:undefined;
-       if(this.connectionPage&&originalUiVersion()==='19.2'&&(value as {laststate?:{CONNECTION?:unknown}}|null)?.laststate?.CONNECTION==='LOST')
-        this.connectionRecovery={page:this.connectionPage,ready:new Subject<void>()};
+       this.openingPoll=undefined;
+       if(this.connectionPage&&originalUiVersion()==='19.2'&&(value as {laststate?:{CONNECTION?:unknown}}|null)?.laststate?.CONNECTION==='LOST'){
+        this.openingPoll={page:this.connectionPage};
+        this.connectionRecovery={page:this.connectionPage,ready:new Subject<void>(),initial:true};
+       }
       }
       if(recovery&&recovery===this.connectionRecovery&&recovery.page===this.connectionPage){
        const revision=response.headers.get('x-native-connection-revision');
        if(!revision||!/^[0-9]+$/.test(revision)||!this.testJournal)throw new NativeStateSupersededError();
        this.testJournal.useConnectionRevision(Number(revision));
-       // Only connection logging waits for the server's first successful
-       // poll. No pending state delivery is rewritten or acknowledged here.
+       // Only future connection updates use the poll revision. No pending
+       // state delivery is rewritten or acknowledged here.
        this.connectionRecovery=undefined;
        recovery.ready.next();recovery.ready.complete();
       }
@@ -309,7 +472,11 @@ export class NativeHttpClient {
     if(method==='GET'&&url.pathname===`/test/${this.runTestId}`&&!this.unitJournal)this.background?.releaseUnits(this.runTestId);
     subscriber.error(this.ownError(error));this.notify();
    });
-   return()=>{signal.removeEventListener('abort',retire);abort.abort();};
+   return()=>{
+    signal.removeEventListener('abort',retire);
+    if(releaseState){operation.removeEventListener('abort',releaseState);releaseState();}
+    abort.abort();
+   };
   });
  }
 }

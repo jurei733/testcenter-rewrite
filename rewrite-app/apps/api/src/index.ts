@@ -4,11 +4,11 @@ import {handleOriginalSystemCheckHttp,originalSystemCheckRouteLabel} from './ori
 import { parseSystemCheckMedia, systemCheckMediaPermissionsPolicy } from "./system-check-media.js";
 import { verifySystemCheckMediaIngress } from "./system-check-media-ingress.js";
 import { originalSystemReadPath, originalSystemVersion, projectOriginalSystemConfig } from "./original-system-config.js";
-import { originalRouteList } from "./original-route-list.js";
+import { originalRoutesForRelease } from "./original-route-list.js";
 import { parsePublicNativeApiBaseUrl } from "./public-native-api-base-url.js";
 import {handleOriginalAdminHttp,originalAdminRouteLabel} from './original-admin-http.js';
-import {handleOriginalWorkspaceHttp,originalWorkspaceRouteLabel} from './original-workspace-http.js';
-import {formatOriginalTestAdministrationJson} from '@testcenter-rewrite-app/application';
+import {handleOriginalWorkspaceHttp,originalWorkspaceRouteLabel,selectedSystemCheckIds} from './original-workspace-http.js';
+import {encodeOriginalReportJson, formatOriginalTestAdministrationJson} from '@testcenter-rewrite-app/application';
 import {handleOriginalReviewHttp,originalReviewRouteLabel} from './original-review-http.js';
 import {NativeBroadcaster} from './native-broadcaster.js';
 import {handleOriginalMonitorHttp,originalMonitorRouteLabel} from './original-monitor-http.js';
@@ -130,6 +130,7 @@ import {
   type GetStudyMonitorRunResponse,
   type GetStudyMonitorUnitResponse,
   type GetStudyMonitorSummaryResponse,
+  type GetWorkspaceFileContextResponse,
   type GetWorkspaceOverviewResponse,
   type ImportParticipantRosterRequest,
   type ImportParticipantRosterResponse,
@@ -1422,6 +1423,12 @@ const sendJson = <T>(
   endResponse(response, JSON.stringify(body, null, 2));
 };
 
+const sendOriginalJson = (response: ServerResponse, body: unknown, statusCode = 200): void => {
+  const json = encodeOriginalReportJson(body);
+  response.writeHead(statusCode, { ...securityHeaders, "content-type": "application/json" });
+  endResponse(response, json);
+};
+
 const headResponses = new WeakSet<ServerResponse>();
 
 const endResponse = (response: ServerResponse, body?: string | Buffer): void => {
@@ -2496,9 +2503,6 @@ const resultExportRoutes = [
   ["reviews.csv", reviewCsvExportPattern, productionApiRoutes.workspace.exportReviewCsv],
   ["original-results.zip", originalResultArchiveExportPattern, productionApiRoutes.workspace.exportOriginalResultArchive]
 ] as const;
-const isSelectedResultExport = (method: string, pathname: string): boolean =>
-  method === "POST" && resultExportRoutes.some(([, pattern]) => pattern.test(pathname));
-
 const detailedResponsesPattern = createRoutePattern(
   productionApiRoutes.workspace.listDetailedResponses
 );
@@ -2555,6 +2559,9 @@ const systemCheckReportImportPattern = createRoutePattern(
 const systemCheckReportCsvExportPattern = createRoutePattern(
   productionApiRoutes.workspace.exportSystemCheckReportsCsv
 );
+const isSelectedResultExport = (method: string, pathname: string): boolean =>
+  method === "POST" && (systemCheckReportCsvExportPattern.test(pathname) ||
+    resultExportRoutes.some(([, pattern]) => pattern.test(pathname)));
 const systemCheckReportJsonExportPattern = createRoutePattern(
   productionApiRoutes.workspace.exportSystemCheckReportsJson
 );
@@ -2764,6 +2771,7 @@ const workspaceScopedOperatorRouteChecks: Array<[string, RegExp]> = [
   ["DELETE", systemCheckReportListPattern],
   ["POST", systemCheckReportImportPattern],
   ["GET", systemCheckReportCsvExportPattern],
+  ["POST", systemCheckReportCsvExportPattern],
   ["GET", systemCheckReportJsonExportPattern],
   ["GET", systemCheckReportExportPattern],
   ["GET", monitorOpenRunsPattern],
@@ -3921,6 +3929,11 @@ const resolveMetricsRouteLabel = (method: string, pathname: string): string => {
       productionApiRoutes.workspace.exportSystemCheckReportsCsv
     ],
     [
+      "POST",
+      systemCheckReportCsvExportPattern,
+      productionApiRoutes.workspace.exportSystemCheckReportsCsv
+    ],
+    [
       "GET",
       systemCheckReportJsonExportPattern,
       productionApiRoutes.workspace.exportSystemCheckReportsJson
@@ -4771,7 +4784,7 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
         "max-age=31536000; includeSubDomains"
       );
     }
-    response.once('finish',()=>{if(response.statusCode<400&&!['GET','HEAD','OPTIONS'].includes(method))broadcaster?.wake();});
+    response.once('finish',()=>{if(response.statusCode<400&&!['GET','HEAD','OPTIONS'].includes(method))broadcaster?.wake(routeLabel);});
     metrics.activeRequests += 1;
     metrics.totalRequests += 1;
     incrementCounter(metrics.requestCountsByMethod, method);
@@ -4895,16 +4908,16 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
           return;
         }
         if (systemRead === "/list/routes") {
-          sendJson(response, 200, originalRouteList);
+          sendOriginalJson(response, originalRoutesForRelease(runtime.config.originalUiVersion));
           return;
         }
         if (systemRead === "/version" || systemRead === "/api/") {
-          sendJson(response, 200, {version: originalSystemVersion(runtime.build.commitSha)});
+          sendOriginalJson(response, {version: originalSystemVersion(runtime.build.commitSha)});
           return;
         }
         if (systemRead === "/system/status") {
           // File delivery is local. There is no separate file service or Redis file cache.
-          sendJson(response, 200, {
+          sendOriginalJson(response, {
             broadcastingService: broadcaster ? "on" : "off",
             fileService: "off",
             cacheService: "off"
@@ -4913,8 +4926,9 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
         }
         // The native client supplies its own defaults until settings have been saved.
         const settings = await runtime.repository.getApplicationSettings();
-        sendJson(response, 200, projectOriginalSystemConfig({
+        sendOriginalJson(response, projectOriginalSystemConfig({
           request, pathname, settings, commitSha: runtime.build.commitSha,
+          originalUiVersion: runtime.config.originalUiVersion,
           publicNativeApiBaseUrl: runtime.config.publicNativeApiBaseUrl,
           challengeScopes: runtime.config.proofOfWork.enabledScopes,
           passwordPolicy: runtime.config.adminPasswordPolicy,
@@ -4928,10 +4942,12 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
         (pathname === productionApiRoutes.system.getTime || pathname === "/system/time")
       ) {
         response.setHeader("cache-control", "no-store");
-        sendJson<GetSystemTimeResponse>(response, 200, {
-          timestamp: Date.now(),
-          timezone: runtime.config.participantAccessTimeZone
-        });
+        const time: GetSystemTimeResponse = {
+          timezone: runtime.config.participantAccessTimeZone,
+          timestamp: Date.now()
+        };
+        if (pathname === "/system/time") sendOriginalJson(response, time);
+        else sendJson(response, 200, time);
         return;
       }
 
@@ -5200,8 +5216,16 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
           'cache-control': 'private, no-store'
         })
       }))return;
-      const subscribe=broadcaster?async(target:Parameters<NativeBroadcaster['issue']>[0],credential:string)=>{const ticket=await broadcaster.issue(target,credential,request.headers['x-testcenter-client-version'] === '19.2+');if(ticket&&!response.destroyed&&!response.headersSent)response.setHeader('SubscribeToken',ticket);}:undefined;
-      if (await handleOriginalMonitorHttp({request,requestId,pathname,searchParams:url.searchParams,services,subscribe,readBody:(allowEmpty=false,decode)=>readJsonBody<unknown>(request,runtime.config.maxJsonBodyBytes,allowEmpty,decode),header:(name,value)=>response.setHeader(name,value),
+      // Both IQB releases use the server's monitor format. Only an unpinned
+      // Rewrite deployment negotiates that format with the native client.
+      const modernMonitor = runtime.config.originalUiVersion === undefined
+        ? request.headers['x-testcenter-client-version'] === '19.2+'
+        : runtime.config.originalUiVersion === '19.2';
+      const subscribe = broadcaster ? async (target: Parameters<NativeBroadcaster['issue']>[0], credential: string) => {
+        const ticket = await broadcaster.issue(target, credential, modernMonitor);
+        if (ticket && !response.destroyed && !response.headersSent) response.setHeader('SubscribeToken', ticket);
+      } : undefined;
+      if (await handleOriginalMonitorHttp({request,requestId,pathname,searchParams:url.searchParams,services,subscribe,modernMonitor,readBody:(allowEmpty=false,decode)=>readJsonBody<unknown>(request,runtime.config.maxJsonBodyBytes,allowEmpty,decode),header:(name,value)=>response.setHeader(name,value),
         timeZone: runtime.config.participantAccessTimeZone,
         raw:(status,text,contentType)=>{response.writeHead(status,{'content-type':contentType});response.end(text);}})) return;
       if(await handleOriginalReviewHttp({request,pathname,services,
@@ -5264,7 +5288,7 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
             response.writeHead(205, {...securityHeaders, "content-type": "text/html; charset=UTF-8", "content-length": "0"});
             response.end();
           }
-          else sendJson(response, status, value);
+          else sendOriginalJson(response, value, status);
         }})) return;
 
       if (
@@ -5501,7 +5525,8 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
           };
         const applicationSettings = originalPatch
           ? await services.applicationSettings.patchOriginalApplicationSettings({
-              ...fields, assetAssignmentIds: body.assetAssignmentIds
+              ...fields, assetAssignmentIds: body.assetAssignmentIds,
+              expectedAssetAssignmentIds: body.expectedAssetAssignmentIds
             })
           : await services.applicationSettings.updateApplicationSettings({...fields,appTitle:(body as UpdateApplicationSettingsRequest).appTitle});
         sendJson<UpdateApplicationSettingsResponse>(response, 200, {
@@ -6354,6 +6379,13 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
           return;
         }
 
+        // The original file view binds the current workspace and reads its
+        // statistics from the file catalog. It needs no runtime projection.
+        if (runtime.config.originalUiVersion && url.searchParams.get('view') === 'original-workspace-files') {
+          const workspaceOverview = await services.workspaceAdminRead.getWorkspaceFileContext({tenantKey, workspaceKey});
+          sendJson<GetWorkspaceFileContextResponse>(response, 200, {workspaceOverview});
+          return;
+        }
         const workspaceOverview =
           await services.workspaceAdminRead.getWorkspaceOverview({
             tenantKey,
@@ -6993,7 +7025,13 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
         if (!tenantKey || !workspaceKey) {
           sendError(response, 400, 'invalid_workspace_scope', 'tenantKey and workspaceKey are required.'); return;
         }
-        const catalog = await services.workspaceAdminRead.getWorkspaceFileCatalog({tenantKey, workspaceKey});
+        // Keep the unqualified catalogue stable for API clients. The native
+        // Files screen needs the same versioned module types as /workspace/N/files.
+        const nativeFiles = runtime.config.originalUiVersion &&
+          url.searchParams.get('view') === 'original-workspace-files';
+        const catalog = await services.workspaceAdminRead.getWorkspaceFileCatalog({
+          tenantKey, workspaceKey, ...(nativeFiles ? {original: {includeDependencies: false}} : {})
+        });
         sendJson<GetWorkspaceFileCatalogResponse>(response, 200, catalog); return;
       }
       if (request.method === 'POST' && workspaceFileCatalogMatch?.groups) {
@@ -8785,8 +8823,9 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
         return;
       }
 
+      const postedCheckSelection = request.method === "POST" && !!systemCheckReportCsvExportMatch?.groups;
       if (
-        request.method === "GET" &&
+        (request.method === "GET" || postedCheckSelection) &&
         (systemCheckReportListMatch?.groups ||
           systemCheckReportCsvExportMatch?.groups ||
           systemCheckReportJsonExportMatch?.groups ||
@@ -8808,7 +8847,13 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
           );
           return;
         }
-        const selectedChecks = parseSystemCheckReportQuery(url, response);
+        if (postedCheckSelection && url.searchParams.size) {
+          sendError(response, 400, "system_check_report_query_invalid", "Supply the check selection in the request body only.");
+          return;
+        }
+        const selectedChecks: ReturnType<typeof parseSystemCheckReportQuery> = postedCheckSelection
+          ? { ok: true, checkIds: selectedSystemCheckIds(await readRequestJsonBody<unknown>()) }
+          : parseSystemCheckReportQuery(url, response);
         if (!selectedChecks.ok) return;
         const limitValue = url.searchParams.get("limit")?.trim();
         const limit = limitValue ? Number.parseInt(limitValue, 10) : undefined;
@@ -8833,6 +8878,7 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
               workspaceKey,
               checkId: selectedChecks.checkId,
               checkIds: selectedChecks.checkIds,
+              verifyCurrentAccess: verifyCurrentWorkspaceReadAccess(runtime, request, tenantKey, workspaceKey),
               limit
             });
           sendCsv(

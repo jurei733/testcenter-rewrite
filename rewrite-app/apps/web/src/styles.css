@@ -98,6 +98,13 @@
   box-sizing: border-box;
 }
 
+/* Material moves its tab list with translateX. A second native scroll on
+   keyboard focus can move the label past the opposite edge in WebKit. */
+nav[appKeepTabVisible] .mat-mdc-tab-link-container {
+  min-width: 0;
+  overflow: clip;
+}
+
 html,
 body {
   min-height: 100%;
@@ -163,7 +170,9 @@ app-root {
   height: 100%;
   overflow: hidden;
 }
-body:has(:where(app-native-monitor-entry .login-page, app-native-participant-entry .login-page)) {
+/* Both login forms own this wrapper. A body-wide :has(:where(…)) with
+   descendant selectors stalls WebKit when unrelated file rows are added. */
+body:where(:has(.native-login-host)) {
   /* Pinned Original src/theme/index.scss applies the light scheme to body. */
   color-scheme: light;
   background: white;

@@ -1,5 +1,6 @@
 import { originalSystemCheckCustomTextDefaults, originalSystemCheckCustomTextKeys } from "@testcenter-rewrite-app/contracts/system-check-custom-texts";
 import { Injectable, inject } from "@angular/core";
+import { checkAccountTexts } from "./admin-account-texts";
 
 import type {
   ApplicationAssetSummary,
@@ -594,31 +595,7 @@ export class OpsViewFacade {
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
       return null;
     }
-    const entries = Object.entries(parsed);
-    if (entries.length > 250) {
-      return null;
-    }
-    const encoder = new TextEncoder();
-    const normalized: Array<[string, string]> = [];
-    let totalBytes = 0;
-    for (const [rawKey, rawValue] of entries) {
-      const key = rawKey.trim();
-      if (
-        !/^[A-Za-z_][A-Za-z0-9_.-]*$/.test(key) ||
-        key.length > 120 ||
-        typeof rawValue !== "string"
-      ) {
-        return null;
-      }
-      const text = rawValue;
-      const valueBytes = encoder.encode(text).byteLength;
-      totalBytes += encoder.encode(key).byteLength + valueBytes;
-      if (valueBytes > 10_000 || totalBytes > 250_000) {
-        return null;
-      }
-      normalized.push([key, text]);
-    }
-    return Object.fromEntries(normalized);
+    return checkAccountTexts(Object.entries(parsed)).texts ?? null;
   }
 
   get isAssigningMonitorRole(): boolean {

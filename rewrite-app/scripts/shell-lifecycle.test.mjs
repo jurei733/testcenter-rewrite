@@ -154,7 +154,8 @@ for (const [action, expectedPath] of [
     const pending = action === "sign-out" ? service.signOut() : service.changePassword({password: "fixture-replacement"});
     ops.adminSessionToken = "replacement-session";
     reply.resolve({adminSession: {adminSessionId: "revoked-first"}});
-    await pending;
+    const completed = await pending;
+    if (action === "password change") assert.equal(completed, false, "A stale result cannot announce success to a new operator.");
     assert.deepEqual(ops, {adminSessionToken: "replacement-session", adminSessionView: "Current account"});
   });
 }
@@ -178,8 +179,8 @@ test("the native forced password dialog tracks the reactive owner number without
   assert.deepEqual(flow.inputs, []);
 });
 
-test("admin owner generations publish token replacement and restored state without a route or activity change", async () => {
-  const {computed, signal} = await import("@angular/core");
+async function operatorState() {
+  const {signal} = await import("@angular/core");
   const source = readFileSync(new URL("../apps/web/src/app/rewrite-app-ui-state.service.ts", import.meta.url), "utf8");
   const {outputText} = ts.transpileModule(source, {
     compilerOptions: {target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, experimentalDecorators: true}
@@ -197,7 +198,12 @@ test("admin owner generations publish token replacement and restored state witho
     }
   };
   new Function("exports", "require", outputText)(exports, name => modules[name] ?? {});
-  const state = new exports.RewriteAppUiStateService();
+  return new exports.RewriteAppUiStateService();
+}
+
+test("admin owner generations publish token replacement and restored state without a route or activity change", async () => {
+  const {computed} = await import("@angular/core");
+  const state = await operatorState();
   const viewKey = computed(() => [state.adminSessionOwnerGeneration()]);
   assert.deepEqual(viewKey(), [0]);
   state.setAdminSessionToken("fixture-old");
@@ -214,6 +220,137 @@ test("admin owner generations publish token replacement and restored state witho
   state.setAdminSessionToken("");
   assert.deepEqual(viewKey(), [4]);
   assert.equal(state.renderVersion(), 0);
+});
+
+async function workspaceOperator() {
+  const state = await operatorState();
+  state.setAdminSessionToken("fixture-writer");
+  const text = readFileSync(new URL("../apps/web/src/app/app-shell.facade.ts", import.meta.url), "utf8");
+  const source = ts.createSourceFile("facade.ts", text, ts.ScriptTarget.Latest, true);
+  const facade = source.statements.find(item => ts.isClassDeclaration(item) && item.name.text === "AppShellFacade");
+  const method = facade.members.find(item => item.name?.getText(source) === "signOutOriginalOperator");
+  const {outputText} = ts.transpileModule("export class Shell {" + method.getText(source) + "}", {
+    compilerOptions: {target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS}
+  });
+  const exports = {};
+  new Function("exports", outputText)(exports);
+  const actions = [];
+  const {signal} = await import("@angular/core");
+  const shell = Object.assign(new exports.Shell(), {
+    uiState: state, signingOutOriginalOperator: signal(false),
+    signOutAdmin: async () => { actions.push("sign-out"); state.setAdminSessionToken(""); },
+    router: {navigateByUrl: path => actions.push(path)}
+  });
+  return {state, actions, shell};
+}
+
+async function administrationLogout() {
+  const {Subject} = await import("rxjs");
+  const state = await operatorState();
+  state.setAdminSessionToken("fixture-admin");
+  const text = readFileSync(new URL("../apps/web/src/app/original-system-administration.component.ts", import.meta.url), "utf8");
+  const source = ts.createSourceFile("administration.ts", text, ts.ScriptTarget.Latest, true);
+  const admin = source.statements.find(item => ts.isClassDeclaration(item) && item.name.text === "OriginalSystemAdministrationComponent");
+  const method = admin.members.find(item => item.name?.getText(source) === "confirmLogout");
+  const {outputText} = ts.transpileModule("export class Admin {" + method.getText(source) + "}", {
+    compilerOptions: {target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS}
+  });
+  const exports = {};
+  new Function("exports", "OriginalParticipantLogoutDialogComponent", outputText)(exports, class {});
+  const closing = new Subject(), closed = new Subject(), decisions = [];
+  const dialog = {beforeClosed: () => closing, afterClosed: () => closed};
+  const view = Object.assign(new exports.Admin(), {
+    state, connectedToken:"fixture-admin", sessionToken:"fixture-admin", directory:{busy:false},
+    dialogs:{open: () => dialog},
+    app:{signOutOriginalOperator: () => decisions.push("logout"), originalOperatorSigningOut: () => false}
+  });
+  view.confirmLogout({closeMenu() {}});
+  return {view, state, dialog, closing, closed, decisions};
+}
+
+test("system administration accepts logout before the view leaves and releases the dialog only after closing", async () => {
+  const {view, dialog, closing, closed, decisions} = await administrationLogout();
+  closing.next(true);
+  assert.deepEqual(decisions, ["logout"]);
+  assert.equal(view.logout, dialog);
+  view.destroyed = true;
+  closed.next(true);
+  assert.deepEqual(decisions, ["logout"]);
+  assert.equal(view.logout, null);
+});
+
+test("a cancelled, replaced or retired administration dialog never signs out another session", async () => {
+  for (const reason of ["cancel", "dismiss", "destroy", "new-session", "restored-session", "replaced-dialog"]) {
+    const {view, state, closing, closed, decisions} = await administrationLogout();
+    const answer = reason === "cancel" ? false : reason === "dismiss" ? undefined : true;
+    if (reason === "destroy") view.destroyed = true;
+    if (reason === "new-session") state.setAdminSessionToken("fixture-next");
+    if (reason === "restored-session") {
+      state.setAdminSessionToken("");
+      state.setAdminSessionToken("fixture-admin");
+    }
+    if (reason === "replaced-dialog") view.logout = {};
+    const current = view.logout;
+    closing.next(answer);
+    closed.next(answer);
+    assert.deepEqual(decisions, [], reason);
+    assert.equal(view.logout, reason === "replaced-dialog" ? current : null);
+  }
+});
+
+test("operator sign-out waits for every confirmed deletion including a rejected one", async () => {
+  const {state, actions, shell} = await workspaceOperator();
+  const first = deferred(), second = deferred();
+  const saved = state.trackConfirmedDeletion(first.promise);
+  const failure = assert.rejects(state.trackConfirmedDeletion(second.promise), /conflict/);
+  const exiting = shell.signOutOriginalOperator();
+  await shell.signOutOriginalOperator();
+  second.reject(new Error("conflict"));
+  await failure;
+  assert.deepEqual(actions, []);
+  first.resolve("original response");
+  assert.equal(await saved, "original response");
+  await exiting;
+  assert.deepEqual(actions, ["sign-out", "/native-start/login"]);
+  assert.equal(state.waitForConfirmedDeletions(), undefined);
+  assert.equal(shell.signingOutOriginalOperator(), false);
+});
+
+test("a replacement operator never inherits a pending deletion or a queued sign-out", async () => {
+  const {state, actions, shell} = await workspaceOperator();
+  const old = deferred(), current = deferred();
+  const stale = state.trackConfirmedDeletion(old.promise);
+  const exiting = shell.signOutOriginalOperator();
+  state.setAdminSessionToken("fixture-replacement");
+  await exiting;
+  assert.deepEqual(actions, []);
+  assert.equal(state.waitForConfirmedDeletions(), undefined);
+  const fresh = state.trackConfirmedDeletion(current.promise);
+  const leaving = shell.signOutOriginalOperator();
+  old.resolve();
+  await stale;
+  assert.deepEqual(actions, []);
+  current.resolve();
+  await fresh;
+  await leaving;
+  assert.deepEqual(actions, ["sign-out", "/native-start/login"]);
+});
+
+test("a stalled deletion cannot delay operator sign-out beyond ten seconds", async t => {
+  const {state, actions, shell} = await workspaceOperator();
+  t.mock.timers.enable({apis: ["setTimeout"]});
+  const request = deferred();
+  const tracked = state.trackConfirmedDeletion(request.promise);
+  const exiting = shell.signOutOriginalOperator();
+  t.mock.timers.tick(9999);
+  await flush();
+  assert.deepEqual(actions, []);
+  t.mock.timers.tick(1);
+  await exiting;
+  assert.deepEqual(actions, ["sign-out", "/native-start/login"]);
+  request.resolve();
+  await tracked;
+  assert.equal(state.waitForConfirmedDeletions(), undefined);
 });
 
 test("retiring the native forced password dialog clears the old form before closing and revokes only its own renewal", () => {

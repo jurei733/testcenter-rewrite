@@ -18,6 +18,7 @@ export function originalMonitorRouteLabel(method: string, pathname: string): str
   return pathname === '/monitor/test-sessions' ? method + ' /monitor/test-sessions' : groupPath.test(pathname) ? method + ' /monitor/group/:groupName/test-sessions' : profilePath.test(pathname) ? method + ' /monitor/profile/:profileId' : bookletPath.test(pathname) ? method + ' /booklet/:bookletName' : null;
 }
 export async function handleOriginalMonitorHttp(input: {request: IncomingMessage; requestId: string; pathname: string; searchParams: URLSearchParams; services: FirstSliceServices; timeZone: string;
+  modernMonitor: boolean;
   readBody: (allowEmpty?:boolean,decode?:(payload:Uint8Array)=>unknown)=>Promise<unknown>;
   subscribe?:(target:{channel:'test-sessions';groupKey?:string},credential:string)=>Promise<void>;
   header: (name: string, value: string) => void; raw: (status: number, text: string, contentType: string) => void}): Promise<boolean> {
@@ -67,7 +68,7 @@ export async function handleOriginalMonitorHttp(input: {request: IncomingMessage
       else {
         const value=await input.services.originalMonitor.profile({token,profileId:identifier});
         // IQB 19.2 serializes an omitted hiddenControls attribute as an empty string.
-        const sent=input.request.headers['x-testcenter-client-version']==='19.2+' && value.settings.hiddenControls===undefined
+        const sent=input.modernMonitor && value.settings.hiddenControls===undefined
           ? {...value,settings:{...value.settings,hiddenControls:''}} : value;
         input.raw(200,encodeOriginalReportJson(sent),'application/json');
       }
@@ -76,7 +77,7 @@ export async function handleOriginalMonitorHttp(input: {request: IncomingMessage
     let groupKey: string | undefined;
     const match = groupPath.exec(input.pathname);
     if (match) {try {groupKey = decodeURIComponent(match[1]!);} catch {throw new FirstSliceError(400, 'original_monitor_path_invalid', 'Invalid path.');}}
-    const snapshot=await input.services.originalMonitor.sessions({token,groupKey,includeIdentityFields:input.request.headers['x-testcenter-client-version'] === '19.2+'});
+    const snapshot=await input.services.originalMonitor.sessions({token,groupKey,includeIdentityFields:input.modernMonitor});
     await input.subscribe?.({channel:'test-sessions',groupKey},token);
     input.raw(200,snapshot,'application/json');
   } catch (error) {

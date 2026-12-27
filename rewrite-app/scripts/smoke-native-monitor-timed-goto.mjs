@@ -159,7 +159,11 @@ await withOwnedNativeParticipantBrowser({scenario:'native-monitor-timed-goto',se
       const before=persisted(sqliteFile);
       assert.equal(before.tests.find(test=>test.id===target.id).result.nativeTestletTimers[inner].status,'expired');
       assert.deepEqual(before.commands,[]);
-      assert.equal(await row(target).locator('[svgicon="timer_off"]').count(),0,'the browser has not applied the held ordinary poll');
+      // The clock is bound dynamically. Angular reflects its current value on the rendered icon.
+      assert.equal(await row(target).locator('mat-icon[data-mat-icon-name=timer] svg').first().isVisible(),true,
+        'the last visible clock is still running while the ordinary poll is held');
+      assert.equal(await row(target).locator('mat-icon[data-mat-icon-name=timer_off]').count(),0,
+        'the browser has not applied the held ordinary poll');
       const dialog=monitor.getByRole('dialog');
       const timerInput=dialog.locator('#setTimer');
       const issued=nativeBrowserReply(monitor,'PUT',commandPath);
@@ -195,6 +199,7 @@ await withOwnedNativeParticipantBrowser({scenario:'native-monitor-timed-goto',se
       report.clock={authorSeconds:clock.durationSeconds,replacementSeconds:clock.remainingSeconds};
       report.controlUnchanged=true;
       report.passed=true;
+      console.log('native_monitor_timed_goto=expired-before-poll-reopens-only-the-visible-target-for-sixty-seconds:passed');
     } catch (error) {
       report.phase=phase;
       report.error=String(error).replaceAll(password,'[credential]');

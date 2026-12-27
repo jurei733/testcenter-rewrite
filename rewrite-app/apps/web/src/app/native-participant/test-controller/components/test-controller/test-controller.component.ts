@@ -1,3 +1,4 @@
+import {ScrollableLabelDirective} from '../../../scrollable-label.directive';
 import {ToastContainerComponent} from '../../../shared/components/toast/toast-container.component';
 import {AsyncPipe,NgIf} from '@angular/common';
 import {RouterOutlet} from '@angular/router';
@@ -17,8 +18,9 @@ import {NativeTerminalCompletionService} from '../../../native-terminal-completi
 import {NativeHttpClient} from '../../../native-http-client';
 import { ActivatedRoute } from '@angular/router';
 import {
-  Component, Inject, type OnDestroy, type OnInit, type TemplateRef, ViewChild
-, inject } from '@angular/core';
+  afterRenderEffect, Component, ElementRef, ErrorHandler, Inject, inject, type OnDestroy, type OnInit,
+  signal, type TemplateRef, ViewChild, viewChild
+} from '@angular/core';
 import { combineLatest, Observable, Subscription } from 'rxjs';
 import {
   debounceTime, distinctUntilChanged, filter, map
@@ -49,17 +51,20 @@ import { ToolbarWidgetService } from '../../services/toolbar-widget.service';
 
 @Component({
   templateUrl: './test-controller.component.html',
+  host: {role: 'main'},
   styleUrls: ['./test-controller.component.css'],
   standalone: true,
-  imports:[CalculatorPeekComponent,ToastContainerComponent,AsyncPipe,NgIf,RouterOutlet,NativeRunOutletDirective,MatButton,MatIconButton,MatMenu,MatMenuTrigger,MatTooltip,MatSidenav,MatSidenavContainer,MatSidenavContent,NativeMonitorIconComponent,UnitMenuComponent,NavigationComponent,DebugPaneComponent,LoadingProgressComponent,ReviewPanelComponent],
+  imports:[ScrollableLabelDirective,CalculatorPeekComponent,ToastContainerComponent,AsyncPipe,NgIf,RouterOutlet,NativeRunOutletDirective,MatButton,MatIconButton,MatMenu,MatMenuTrigger,MatTooltip,MatSidenav,MatSidenavContainer,MatSidenavContent,NativeMonitorIconComponent,UnitMenuComponent,NavigationComponent,DebugPaneComponent,LoadingProgressComponent,ReviewPanelComponent],
   providers: [WidgetRuntimeService, ToolbarWidgetService]
 })
 export class TestControllerComponent implements OnInit, OnDestroy {
   private readonly nativeHttp=inject(NativeHttpClient);
+  private readonly runErrors = inject(ErrorHandler);
   private readonly terminalCompletions=inject(NativeTerminalCompletionService);
   private readonly ownedTestId=inject(NATIVE_RUN_TEST_ID);
   private initializationTimer:ReturnType<typeof setTimeout>|undefined;
   @ViewChild(ReviewPanelComponent) reviewComponent?: ReviewPanelComponent;
+  @ViewChild('reviewTrigger', {read: ElementRef}) private reviewTrigger?: ElementRef<HTMLButtonElement>;
   @ViewChild('fullscreenPrompt', { static: true }) private fullscreenPrompt!: TemplateRef<unknown>;
   protected readonly fullscreenPromptText$ = this.cts.getCustomText$('booklet_requestFullscreen');
 
@@ -78,6 +83,47 @@ export class TestControllerComponent implements OnInit, OnDestroy {
 
   debugPane = false;
   sideNavContent: 'unit-menu' | 'review-form' = 'unit-menu';
+  protected readonly shortDrawer = signal(false);
+  private readonly drawerHost = viewChild.required(MatSidenavContainer, {read: ElementRef});
+  private reviewOpening?: ReturnType<MatSidenav['open']>;
+
+  protected openReview(drawer: MatSidenav): void {
+    this.sideNavContent = 'review-form';
+    // A new panel initializes its own form and list. Reset an existing
+    // panel synchronously, before the next unit can receive any input.
+    this.reviewComponent?.onOpen();
+    this.reviewOpening = drawer.open();
+  }
+
+  protected async closeReview(drawer: MatSidenav): Promise<void> {
+    // Saving can finish before the first frame of the opening transition.
+    // Reversing it then can leave a closed drawer visible and focusable.
+    const opening = this.reviewOpening;
+    await opening;
+    if (opening === this.reviewOpening && this.sideNavContent === 'review-form' && drawer.opened) {
+      await drawer.close();
+    }
+  }
+
+  protected focusReview(drawer: MatSidenav): void {
+    // Material normally applies initial focus after the transition, even
+    // when the user has already started typing in a different control.
+    const trigger = this.reviewTrigger?.nativeElement;
+    if (!drawer.opened || !trigger || this.sideNavContent !== 'review-form') return;
+    const doc = trigger.ownerDocument;
+    if (doc.activeElement === trigger || doc.activeElement === doc.body) {
+      this.reviewComponent?.focusInitialField();
+    }
+  }
+
+  protected restoreReviewFocus(drawer: MatSidenav): void {
+    const trigger = this.reviewTrigger?.nativeElement;
+    if (drawer.opened || !trigger || this.sideNavContent !== 'review-form') return;
+    const doc = trigger.ownerDocument;
+    if (doc.activeElement === doc.body || this.reviewComponent?.containsFocus()) {
+      trigger.focus({preventScroll: true});
+    }
+  }
 
   currentUnit: Unit | null = null;
   toolbarUnitLabel = '';
@@ -110,7 +156,21 @@ export class TestControllerComponent implements OnInit, OnDestroy {
               private headerService: HeaderService,
               public pageService: PageService,
               private apiService: VeronaAPIService,
-              private messageService: MessageService, public toolbarWidgets: ToolbarWidgetService) { }
+              private messageService: MessageService, public toolbarWidgets: ToolbarWidgetService) {
+    // The form fits in the Player area only if its header and action row
+    // leave room for the multiline input. Measure that area even while
+    // the drawer covers the viewport, so resizing cannot cause a loop.
+    afterRenderEffect(onCleanup => {
+      const observer = new ResizeObserver(([{contentRect}]) => {
+        // On narrow screens Edit wraps both the heading and the extra
+        // delete action. Leave room for a five-line field above a notice.
+        const minimumHeight = contentRect.width < 480 ? 380 : 300;
+        this.shortDrawer.set(contentRect.height < minimumHeight);
+      });
+      observer.observe(this.drawerHost().nativeElement);
+      onCleanup(() => observer.disconnect());
+    });
+  }
 
   // Whether there is currently nothing ready to show to the testee yet: either the test itself is
   // still (re)loading, or - once routed to a unit - that unit's own block resources are still
@@ -179,7 +239,9 @@ export class TestControllerComponent implements OnInit, OnDestroy {
               console.error(err); // don't swallow error entirely for the case, rootTestlet is missing in loading
               return;
             }
-            await Promise.reject(err);
+            // RxJS does not observe an async subscriber's rejected promise.
+            // The run handler also owns parser errors raised after a successful GET.
+            this.runErrors.handleError(err);
             return;
           }
           this.startAppFocusLogging();
@@ -258,10 +320,33 @@ export class TestControllerComponent implements OnInit, OnDestroy {
     });
   }
 
-  reload() {
-    this.sharedBs.clearCache('cache').subscribe();
-    // @ts-ignore: force reload with 'true' only works for firefox so far, that's why we clear cache manually
-    setTimeout(() => { window.location.reload(true); }, 100);
+  private readonly reloadScope = new AbortController();
+  private reloading = false;
+
+  async reload(): Promise<void> {
+    const channel = this.apiService.channel;
+    const player = channel.ownedLease();
+    const current = () => this.nativeHttp.isCurrent && !this.reloadScope.signal.aborted
+      && this.tcs.testId === this.ownedTestId && channel.ownedLease() === player;
+    if (this.reloading || !current()) return;
+    this.reloading = true;
+    const release = channel.hold();
+    try {
+      const refresh = this.sharedBs.refreshShell(this.reloadScope.signal);
+      const reported = channel.prepareUnitMove();
+      if (reported && !await reported) return;
+      if (!current()) return;
+      // Include responses from the last focused field before the page goes
+      // away. A new task, expired session or failed local write cancels this
+      // request, so a late reply cannot reload somebody else's test.
+      await Promise.all([refresh, this.tcs.closeAllBuffers('reload', 'saved')]);
+      if (current() && !this.nativeHttp.hasUnsecuredUnitWrites) window.location.reload();
+    } catch (error) {
+      if (current()) this.runErrors.handleError(error);
+    } finally {
+      release();
+      this.reloading = false;
+    }
   }
 
   private startAppFocusLogging() {
@@ -295,6 +380,7 @@ export class TestControllerComponent implements OnInit, OnDestroy {
         distinctUntilChanged()
       )
       .subscribe(isWsConnected => {
+        if (this.tcs.terminalSave$) return;
         this.tcs.addToTestStateBuffer('CONNECTION', isWsConnected ? 'WEBSOCKET' : 'POLLING');
       });
   }
@@ -348,7 +434,6 @@ export class TestControllerComponent implements OnInit, OnDestroy {
           });
         }
         this.tcs.timers[timer.id] = 0;
-        // attention: TODO store timer as well in localStorage to prevent F5-cheating
         this.tcs.addToTestStateBuffer('TESTLETS_TIMELEFT', JSON.stringify(this.tcs.timers));
         this.timerValue = null;
         if (this.tcs.testMode.forceTimeRestrictions) {
@@ -356,10 +441,12 @@ export class TestControllerComponent implements OnInit, OnDestroy {
           if (timedTestlet) {
             this.tcs.updateSingleLock(timedTestlet, 'time', true);
           }
-          return this.tcs.setUnitNavigationRequest(
-            UnitNavigationTarget.NEXT ?? UnitNavigationTarget.END,
-            true
-          );
+          // Resolve the destination after the whole timed subtree is locked.
+          // The previous unit can be the only accessible one left.
+          const {targets} = this.tcs.getNavigationState(this.tcs.currentUnitSequenceId);
+          if (targets.next !== null) return this.tcs.setUnitNavigationRequest(UnitNavigationTarget.NEXT, true);
+          if (targets.previous !== null) return this.tcs.setUnitNavigationRequest(UnitNavigationTarget.PREVIOUS, true);
+          return this.tcs.setUnitNavigationRequest(UnitNavigationTarget.END, true);
         }
         return true;
       case MaxTimerEvent.CANCELLED:
@@ -370,7 +457,6 @@ export class TestControllerComponent implements OnInit, OnDestroy {
           });
         }
         this.tcs.timers[timer.id] = 0;
-        // attention: TODO store timer as well in localStorage to prevent F5-cheating
         this.tcs.addToTestStateBuffer('TESTLETS_TIMELEFT', JSON.stringify(this.tcs.timers));
         this.timerValue = null;
         if (this.tcs.testMode.forceTimeRestrictions) {
@@ -387,7 +473,6 @@ export class TestControllerComponent implements OnInit, OnDestroy {
         this.timerValue = timer;
         this.tcs.timers[timer.id] = timer.timeLeftSeconds / 60;
         if ((timer.timeLeftSeconds % 15) === 0) {
-          // attention: TODO store timer as well in localStorage to prevent F5-cheating
           this.tcs.addToTestStateBuffer('TESTLETS_TIMELEFT', JSON.stringify(this.tcs.timers), true);
         }
         const displayedMinutes = timer.displayedSeconds / 60;
@@ -406,6 +491,7 @@ export class TestControllerComponent implements OnInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
+    this.reloadScope.abort();
     this.unregisterConnectionLoss?.();
     if(this.initializationTimer!==undefined)clearTimeout(this.initializationTimer);
     Object.keys(this.subscriptions)

@@ -1,4 +1,5 @@
 import { ChangeDetectorRef,Component, inject, type OnInit } from '@angular/core';
+import { AsyncPipe } from '@angular/common';
 import type { AppError } from '../../../app.interfaces';
 import { TestControllerService } from '../../../test-controller';
 import { MainDataService } from '../../services/maindata/maindata.service';
@@ -9,6 +10,7 @@ import UAParser from 'ua-parser-js';
 import { MatButton } from '@angular/material/button';
 import {NativeMonitorIconComponent as MatIcon} from '../../../../native-monitor/native-monitor-icon.component';
 import {originalErrorTimestamp} from '../../../../original-error-timestamp';
+import {originalUiVersion} from '../../../original-participant-bookmark';
 import {copyBugReportText, downloadBugReportText} from '../../../../bug-report-file';
 import {VeronaAPIService} from '../../../test-controller/services/verona-api.service';
 import {buildNativeRunBugReport, nativeRunReportUrl, redactRunDiagnostic} from '../../../native-run-bug-report';
@@ -44,6 +46,7 @@ function rememberError(history: PreviousError[], error: DialogError | null): voi
 @Component({
   selector: 'app-error',
   imports: [
+    AsyncPipe,
     MatDialogTitle,
     MatExpansionPanel,
     MatExpansionPanelHeader,
@@ -54,12 +57,30 @@ function rememberError(history: PreviousError[], error: DialogError | null): voi
     MatDialogActions
   ],
   template: `
+    @let unsecured = unsecured$ | async;
+    @let pendingState = pendingState$ | async;
     <h2 mat-dialog-title><mat-icon [svgIcon]="'error'"></mat-icon>{{error?.label}}</h2>
     <mat-dialog-content>
       @if (error?.errorId) {
         <p><b>Error-Id:</b> {{error?.errorId}} {{error?.testMode ? '(test-mode: ' + error?.testMode + ')' : ''}}</p>
       }
-      @if (errorMessage) {
+      @if (unsecured) {
+        <p role="alert">
+          Die Antwort ist noch nicht sicher gespeichert. Bitte diesen Tab geöffnet lassen.
+          Prüfen Sie die Internetverbindung und den freien Speicherplatz.
+        </p>
+        @if (retryFailed) {
+          <p role="status">Die Antwort konnte noch nicht gesichert werden. Versuchen Sie es erneut.</p>
+        }
+      } @else if (pendingState) {
+        <p role="alert">
+          Der Testverlauf ist nur in diesem Tab gesichert. Bitte diesen Tab geöffnet lassen,
+          bis der Testverlauf übertragen wurde.
+        </p>
+        @if (retryFailed) {
+          <p role="status">Die Übertragung ist noch nicht abgeschlossen. Versuchen Sie es erneut.</p>
+        }
+      } @else if (errorMessage) {
         <p style="white-space: pre-wrap">
           {{ errorMessage }}
         </p>
@@ -101,12 +122,12 @@ function rememberError(history: PreviousError[], error: DialogError | null): voi
         <p><b>Browser: </b>{{browser?.browser?.name}} {{browser?.browser?.version}}</p>
         <p><b>Betriebssystem: </b>{{browser?.os?.name}} {{browser?.os?.version}}</p>
         <p><b>Gerät: </b>{{browser?.device?.type}} {{browser?.device?.vendor}} {{browser?.device?.model}}</p>
-        <p><b>Booklet: </b>{{bookletName}}</p>
+        @if (!modern) { <p><b>Booklet: </b>{{bookletName}}</p> }
         <p><b>Login: </b>{{loginName}}</p>
-        <p><b>Mode: </b>{{modeLabel}}</p>
+        @if (!modern) { <p><b>Mode: </b>{{modeLabel}}</p> }
         <p>{{error?.details}}</p>
 
-        @if (errorBuffer.length) {
+        @if (!modern && errorBuffer.length) {
           <p><b>Weitere Fehler:</b></p>
           <div>
             @for (err of errorBuffer; track $index) {
@@ -136,9 +157,15 @@ function rememberError(history: PreviousError[], error: DialogError | null): voi
       </mat-expansion-panel>
     </mat-dialog-content>
     <mat-dialog-actions>
-      <button mat-raised-button (click)="onClose()" data-cy="close">
-        Schließen und neu laden
-      </button>
+      @if (unsecured || pendingState || saving) {
+        <button mat-raised-button type="button" (click)="retryAnswer()" [disabled]="saving">
+          {{ saving ? 'Antwort wird gespeichert …' : 'Erneut speichern' }}
+        </button>
+      } @else {
+        <button mat-raised-button (click)="onClose()" data-cy="close">
+          Schließen und neu laden
+        </button>
+      }
     </mat-dialog-actions>
   `,
   styles: `
@@ -161,11 +188,16 @@ function rememberError(history: PreviousError[], error: DialogError | null): voi
   `
 })
 export class ErrorDialogComponent implements OnInit {
+  protected readonly modern = originalUiVersion() === '19.2';
   private readonly detector=inject(ChangeDetectorRef);
   private readonly data = inject<string | TerminalErrorDialogData | null>(MAT_DIALOG_DATA);
   protected readonly terminal = typeof this.data === 'object' && this.data !== null ? this.data : undefined;
   private readonly tcs = this.terminal ? undefined : inject(TestControllerService);
   private readonly mainDataService = this.terminal ? undefined : inject(MainDataService);
+  protected readonly unsecured$ = this.mainDataService?.http.unitStorageUnsecured$;
+  protected readonly pendingState$ = this.mainDataService?.http.tabTestPending$;
+  protected saving = false;
+  protected retryFailed = false;
   private readonly lease = this.terminal || this.mainDataService?.appError?.type === 'verona_player_runtime_error' ?
     undefined : inject(VeronaAPIService).channel.ownedLease();
   readonly errorMessage = typeof this.data === 'string' ? this.data : this.terminal?.notice.message ?? '';
@@ -305,11 +337,32 @@ export class ErrorDialogComponent implements OnInit {
     this.url = '';
   };
 
+  private get pendingSave(): boolean {
+    const http = this.mainDataService?.http;
+    return !!http && (http.hasUnsecuredUnitWrites || http.hasPendingTabTestWrites);
+  }
+
+  protected async retryAnswer(): Promise<void> {
+    if (this.saving || !this.reportIsOwned || !this.tcs || !this.pendingSave) return;
+    this.saving = true;
+    this.retryFailed = false;
+    try {
+      await this.tcs.retryPendingAnswers();
+    } finally {
+      this.saving = false;
+      if (this.reportIsOwned) {
+        this.retryFailed = this.pendingSave;
+        this.detector.markForCheck();
+      }
+    }
+  }
+
   protected onClose() {
     if (this.terminal) {
       this.terminal.reload();
       return;
     }
+    if (this.saving || this.pendingSave) return;
     const resetAuthData = this.error?.type === 'session';
     this.mainDataService!.reloadPage(resetAuthData);
   }

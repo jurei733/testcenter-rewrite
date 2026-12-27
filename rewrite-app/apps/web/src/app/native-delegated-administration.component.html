@@ -65,7 +65,12 @@
           @for (selected of [activeSelection]; track selected) {
           <section aria-labelledby="delegatedAccount">
             <h3 id="delegatedAccount">{{ selected.item.adminUser.username }}</h3>
+            @if (selected.item.adminUser.displayName !== selected.item.adminUser.username) {
+              <p>{{ selected.item.adminUser.displayName }}</p>
+            }
             <p>Kontostatus: {{ selected.item.adminUser.status === "active" ? "Aktiv" : "Gesperrt" }}</p>
+            <app-native-delegated-profile [account]="selected.item.adminUser" [busy]="busy()"
+              (submitted)="saveProfile(selected, $event)" />
             <details class="account-actions">
               <summary>Konto verwalten</summary>
               <button matButton="tonal" type="button" [disabled]="busy()" (click)="changeStatus(selected)">

@@ -244,6 +244,11 @@ try{
  assert.equal(await page.evaluate(()=>document.querySelector('iframe')===window.__ownedIframe&&window.__ownedIframe.isConnected&&window.__ownedIframe.inert),true);assert.equal(await input.inputValue(),'Owned native UI Ω');mark('actual-source-exit-dialog-holds-the-same-live-player');
  await page.locator('[data-cy=dialog-cancel]').click();await page.locator('[data-cy=dialog-cancel]').waitFor({state:'hidden'});await page.waitForFunction(()=>document.querySelector('iframe')===window.__ownedIframe&&!window.__ownedIframe.inert);
  assert.equal(await input.inputValue(),'Owned native UI Ω');
+ await page.goto(page.url().split('#')[0]+'#/t/9007199254740993/u/4',{waitUntil:'commit'});
+ await page.locator('[data-cy="toast-text-0"]').filter({hasText:'Navigation zu Aufgabe 4 nicht möglich'}).waitFor();
+ assert.equal(await page.evaluate(()=>document.querySelector('iframe')===window.__ownedIframe&&window.__ownedIframe.isConnected),true);
+ assert.equal(await input.inputValue(),'Owned native UI Ω');
+ mark('active-iqb-hash-link-checks-the-unit-without-resetting-the-player');
  const savedAfterCancel=page.waitForResponse(r=>/\/test\/9007199254740993\/unit\/OWNED.UNIT\/response$/.test(new URL(r.url()).pathname)&&r.request().method()==='PUT'&&r.status()===201);
  await input.fill('Owned retained after Stay Ω');await savedAfterCancel;mark('actual-source-cancel-preserves-iframe-input-and-next-native-save');
  await page.locator('[data-cy=unit-navigation-forward]').click();await page.waitForURL(/\/native-test\/9007199254740993\/u\/2(?:\?|$)/);await input.waitFor();await page.frameLocator('iframe').locator('body[data-started=true]').waitFor();assert.equal(await page.locator('[data-cy=dialog-confirm]').count(),0);mark('actual-source-unit-navigation-does-not-end-the-owned-run');
@@ -269,7 +274,21 @@ try{
  assert.deepEqual(errors,[]);await configure('exhausted-save',5);await input.fill('Owned failed save is not acknowledged');await page.locator('app-error').waitFor();const exhausted=await receipts('exhausted-save',5);assert.deepEqual(exhausted.map(r=>r.status),[503,503,503,503,503]);assert.equal(new Set(exhausted.map(r=>r.body)).size,1);
  await page.locator('app-error').getByText('Fehlerdetails',{exact:true}).click();await page.locator('app-error').getByText('Fehlerbericht: Der Server ist augenblicklich nicht erreichbar',{exact:true}).waitFor();assert.ok((await page.locator('app-error').innerText()).includes('Owned Native Booklet'));assert.equal(await page.locator('iframe').evaluate(frame=>frame.inert),true);const ownedErrorEvents=await page.evaluate(()=>window.__ownedErrorEvents);assert.ok(ownedErrorEvents.length>=1);assert.ok(ownedErrorEvents.every(e=>e.code===503&&e.label==='Der Server ist augenblicklich nicht erreichbar'));mark('exhausted-real-response-failures-open-only-the-scoped-Source-error-dialog');
  await configure('recovered-after-exhaustion',0);await page.locator('app-error [data-cy=close]').click();await page.waitForURL(/\/native-test\/9007199254740993\/u\/1(?:\?|$)/);await input.waitFor();await page.frameLocator('iframe').locator('body[data-started=true]').waitFor();assert.equal(await input.inputValue(),'Owned failed save is not acknowledged');assert.equal(await page.locator('app-error').count(),0);mark('error-reload-recovers-and-acknowledges-the-retained-failed-delivery');
- await configure('unavailable-test-read',5,'test-read');await page.reload();await page.locator('app-error').waitFor();const unavailable=await receipts('unavailable-test-read',5);assert.deepEqual(unavailable.map(r=>[r.method,r.status]),Array.from({length:5},()=>['GET',503]));const loadingErrors=await page.evaluate(()=>window.__ownedErrorEvents);assert.ok(loadingErrors.length>=1);assert.ok(loadingErrors.every(e=>e.code===503&&e.label==='Der Server ist augenblicklich nicht erreichbar'));assert.equal(await page.locator('app-error').count(),1);mark('failed-real-test-load-shows-owned-error-without-a-secondary-missing-booklet-error');
+ await configure('unavailable-test-read',5,'test-read');
+ await page.reload();
+ const loadError = page.locator('app-error');
+ const unavailableLabel = 'Der Server ist augenblicklich nicht erreichbar';
+ await loadError.locator('h2').filter({hasText:unavailableLabel}).waitFor();
+ const unavailable = await receipts('unavailable-test-read',5);
+ assert.deepEqual(unavailable.map(r=>[r.method,r.status]),Array.from({length:5},()=>['GET',503]));
+ await loadError.getByText('Fehlerdetails', {exact:true}).click();
+ await loadError.getByText('Fehlerbericht: ' + unavailableLabel, {exact:true}).waitFor();
+ assert.doesNotMatch(await loadError.innerText(), /Weitere Fehler:|MissingBookletError/);
+ assert.equal(await loadError.count(),1);
+ // Load failures go directly to the owning run's ErrorHandler. A rejected
+ // subscriber promise would now report the same error a second time.
+ assert.deepEqual(await page.evaluate(()=>window.__ownedErrorEvents), []);
+ mark('failed-real-test-load-shows-owned-error-without-a-secondary-missing-booklet-error');
  await configure('test-read-recovered',0,'test-read');await page.locator('app-error [data-cy=close]').click();await page.waitForURL(/\/native-test\/9007199254740993\/u\/1(?:\?|$)/);await input.waitFor();await page.frameLocator('iframe').locator('body[data-started=true]').waitFor();assert.equal(await input.inputValue(),'Owned failed save is not acknowledged');mark('failed-test-load-recovery-preserves-the-real-saved-response');
  await configure('actor-retirement',1,'overlap');await page.evaluate(()=>{window.__actorAIframe=document.querySelector('iframe');});await input.fill('Actor A pending private Ω');await serverEvent('nativeHeld','actor-retirement');
  const actorAToken=await page.evaluate(()=>localStorage.getItem('testcenter-native-monitor-session'));assert.ok(actorAToken);const revoked=await fetch(base+'/session',{method:'DELETE',headers:{AuthToken:actorAToken}});assert.ok(revoked.ok);await page.getByRole('button',{name:'Anmelden',exact:true}).waitFor();await serverEvent('nativeHeldCancelled','actor-retirement');assert.equal(await page.locator('iframe').count(),0);assert.equal(await page.evaluate(()=>window.__actorAIframe.isConnected),false);mark('real-actor-revocation-aborts-the-old-retry-and-removes-its-private-player');
@@ -344,7 +363,7 @@ try{
  monitor=await browser.newPage({viewport:{width:1280,height:850}});monitor.setDefaultTimeout(20000);monitor.on('pageerror',error=>errors.push('monitor: '+String(error)));
  monitor.on('request',r=>{if(new URL(r.url()).pathname==='/monitor/command')monitorWire.push({method:r.method(),body:r.postData(),hasNativeToken:!!r.headers().authtoken});});
  await monitor.goto(base+'/app/group-monitor/OWNED.AUTH?ui=original');await monitor.locator('input[name=name]').fill('native-monitor');await monitor.locator('[data-cy=login-user]').click();await monitor.locator('input[name=password]').fill(password);await monitor.locator('[data-cy=login-user]').click();await monitor.locator('[data-cy=gm-card-0]').getByRole('button',{name:'Gruppen-Monitor Starten',exact:true}).click();await monitor.waitForURL(/\/group-monitor\/OWNED.AUTH\/full(?:\?|$)/);
- const timedRow=monitor.locator('tc-test-session[data-test-id="9007199254740995"]');await timedRow.locator('[svgicon=timer_off]').waitFor();
+ const timedRow=monitor.locator('tc-test-session[data-test-id="9007199254740995"]');await timedRow.locator('mat-icon[data-mat-icon-name=timer_off] svg').waitFor();
  const allToggle=monitor.locator('[data-cy=GM_control_all_tests]').getByRole('switch');await allToggle.waitFor();if(await allToggle.getAttribute('aria-checked')==='true'&&await allToggle.isEnabled())await allToggle.click();
  for(const box of await monitor.locator('[data-cy=GM-tt-checkbox] input').all())if(await box.isEnabled())await box.uncheck();await timedRow.getByRole('checkbox').check();
  assert.equal(await timedRow.locator('[data-cy=gm-testlet-select]').count(),2);await timedRow.locator('[data-cy=gm-testlet-select]').nth(1).click();

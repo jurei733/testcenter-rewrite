@@ -174,6 +174,46 @@ test('native Results reports and deletion keep the order of group selection',asy
  assert.ok(f.c.rows.every(row=>!row.checked));
  assert.deepEqual(f.c.selectedGroups,[]);
 });
+test('native reports preserve literal commas and long group selections in a bounded JSON request',async()=>{
+ const names=['Küste','Land','Küste,Land','A + Ω'];
+ const downloads=[];
+ const http=createOriginalWorkspaceResultsTransport(async(path,options)=>{
+  downloads.push({path,options});
+  return new Response('Prüfdaten',{status:200,headers:{'Content-Type':'text/csv'}});
+ });
+ const groups=Array.from({length:96},(_,i)=>'Verbund-'+'北'.repeat(22)+'-'+i);
+ for(const [items,selected]of [[names,[2]],[names,[3,2]],[groups,groups.map((_,i)=>i).slice(1)]]){
+  const f=fixture(call=>call.csv?http(call.method,call.path,call.body,call.token,call.signal,true):items.map(id=>row(id)),'results','RO');
+  await f.c.connect();
+  for(const [type,enhanced]of [['response',false],['log',false],['review',false],['review',true]]){
+   for(const i of selected)f.c.check(f.c.rows[i],true);
+   const chosen=selected.map(i=>f.c.rows[i].groupName);
+   const file=await f.c.download(type,enhanced);
+   assert.equal(await file?.blob.text(),'Prüfdaten');
+   assert.equal(file.canonical,false);
+   const {path,options}=downloads.at(-1);
+   assert.equal(path,'/workspace/9007199254740993/report/'+type);
+   assert.equal(options.method,'POST');
+   assert.equal(options.headers.AuthToken,'owned-session');
+   assert.equal(options.headers.Authorization,undefined);
+   assert.equal(options.headers.Accept,'text/csv');
+   assert.equal(options.headers['Content-Type'],'application/json');
+   assert.deepEqual(JSON.parse(options.body),{groupKeys:chosen,useNewVersion:enhanced});
+   assert.equal(f.c.selectedCount,0);
+  }
+ }
+ assert.equal(downloads.length,12);
+});
+test('native report selections with commas still discard a late download on a workspace switch',async()=>{
+ const pending=held(),f=fixture(call=>call.csv?pending.promise:[row('Küste,Land')]);
+ await f.c.connect();
+ f.c.checkAll(true);
+ const download=f.c.download('response');
+ assert.equal(f.calls.at(-1).method,'POST');
+ f.setScope({workspaceKey:'other'});
+ pending.resolve(new Blob(['old']));
+ assert.equal(await download,null);
+});
 test('combined Results keep one selection and export only exact selected group keys',async()=>{
  const f=fixture(call=>call.csv?new Blob(['owned data']):resultView([row('A, Test'),row('B'),row('Control')],true));
  await f.c.connect();
@@ -354,4 +394,75 @@ test('one Original Test sort applies to every group and survives deletion refres
  f.setScope({workspaceKey:'new'});await f.c.connect();assert.deepEqual(f.c.groups.map(g=>g.rows.map(r=>r.loginName)),expected.map(g=>g.rows.map(r=>r.loginName)));
  f.setScope({view:'results'});await f.c.connect();f.setScope({view:'tests'});await f.c.connect();
  assert.deepEqual(f.c.groups.map(g=>g.rows.map(({checked,...r})=>r)),Object.values(sessions),'Leaving and reopening the Tests tab starts with native order.');
+});
+test('committed result deletions keep their deadline across navigation and reject stale confirmations',async()=>{
+ for(const [path,body,json]of [
+  ['/workspace/1/responses',{groups:['A']},false],
+  ['/workspace/1/responses/detailed',{personSessions:[{loginName:'A'}]},false],
+  ['/api/v1/tenants/t/workspaces/w/results/groups',{groupKeys:['A'],confirmation:'w'},true]
+ ]){
+  const started=held(),reply=held(),owner=new AbortController();
+  const transport=createOriginalWorkspaceResultsTransport(async(url,init)=>{
+   assert.equal(url,path);assert.equal(init.method,'DELETE');
+   started.resolve(init.signal);return reply.promise;
+  });
+  const result=transport('DELETE',path,body,'owned',owner.signal);
+  const sent=await started.promise;
+  owner.abort();
+  const payload={deletion:{deletedTestRunCount:1}};
+  reply.resolve(json?Response.json(payload):new Response(null,{status:200}));
+  assert.deepEqual(await result,json?payload:undefined);
+  assert.notEqual(sent,owner.signal);assert.equal(sent.aborted,false);
+  let requested=false;
+  const fresh=createOriginalWorkspaceResultsTransport(async()=>{requested=true;return Response.json(payload);});
+  await assert.rejects(fresh('DELETE',path,body,'owned',owner.signal),{name:'AbortError'});
+  assert.equal(requested,false);
+ }
+});
+test('result deletions wait for the end of empty streamed replies on both original routes',async()=>{
+ for(const [path,body]of [
+  ['/workspace/1/responses',{groups:['A']}],
+  ['/workspace/1/responses/detailed',{personSessions:[{loginName:'A'}]}]
+ ]){
+  const owner=new AbortController();
+  let end;
+  const reply=new Response(new ReadableStream({start(controller){end=()=>controller.close();}}),{status:200});
+  const transport=createOriginalWorkspaceResultsTransport(async()=>reply);
+  let settled=false;
+  const result=transport('DELETE',path,body,'owned',owner.signal).finally(()=>{settled=true;});
+  owner.abort();
+  await new Promise(resolve=>setImmediate(resolve));
+  const pending=!settled&&reply.bodyUsed;
+  end();
+  assert.equal(await result,undefined);
+  assert.ok(pending,path+' must consume the empty response before settling');
+ }
+});
+test('leaving a result view still aborts pending reads',async()=>{
+ const started=held(),reply=held(),owner=new AbortController();
+ const transport=createOriginalWorkspaceResultsTransport(async(url,init)=>{
+  started.resolve(init.signal);return reply.promise;
+ });
+ const reading=transport('GET','/workspace/1/results',undefined,'owned',owner.signal);
+ const sent=await started.promise;
+ owner.abort();assert.equal(sent.aborted,true);
+ reply.resolve(Response.json([]));
+ await assert.rejects(reading,{name:'AbortError'});
+});
+test('a submitted result deletion still expires after thirty seconds',async()=>{
+ const deadline=new AbortController(),owner=new AbortController();
+ const signal={
+  any:AbortSignal.any.bind(AbortSignal),
+  timeout:ms=>{assert.equal(ms,30000);return deadline.signal;}
+ };
+ const {createOriginalWorkspaceResultsTransport:make}=load('original-workspace-results-http.ts',{AbortSignal:signal});
+ const pending=held();
+ const transport=make(async(path,options)=>{
+  options.signal.addEventListener('abort',()=>pending.reject(options.signal.reason),{once:true});
+  return pending.promise;
+ });
+ const deletion=transport('DELETE','/workspace/1/responses',{groups:['A']},'owned',owner.signal);
+ owner.abort();
+ deadline.abort(new DOMException('Timed out','TimeoutError'));
+ await assert.rejects(deletion,{name:'TimeoutError'});
 });

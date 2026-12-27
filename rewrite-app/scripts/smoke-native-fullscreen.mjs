@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { chromium } from 'playwright';
@@ -10,6 +10,9 @@ import { prepareOriginalXmlSchemaValidator } from '../packages/application/dist/
 import { localDemoSourcePackage } from '../apps/api/dist/apps/api/src/local-demo-bootstrap.js';
 
 // Run from rewrite-app after npm run build. Only the browser API is varied.
+const parity = process.argv[2] === '--application-parity';
+const profile = parity ? process.argv[3] : undefined;
+if (parity) assert.ok(['19.0', '19.2'].includes(profile), 'Choose one of the two IQB UI profiles.');
 const modes = ['supported', 'missing', 'rejected', 'native'];
 const booklet = 'OWNED.F22';
 const unit = 'OWNED.F22.UNIT';
@@ -50,8 +53,14 @@ async function seed(file) {
 
 function instrumentFullscreen(mode) {
   if (window !== window.top) return;
-  const probe = window.f22Probe = { calls: [], events: [], unhandled: [], rejectExit: false };
+  const probe = window.f22Probe = { calls: [], events: [], answers: [], unhandled: [], rejectExit: false };
   document.addEventListener('fullscreenchange', () => probe.events.push(Boolean(document.fullscreenElement)));
+  window.addEventListener('message', event => {
+    if (event.source !== document.querySelector('iframe.unitHost')?.contentWindow ||
+        event.data?.type !== 'vopStateChangedNotification') return;
+    const answer = event.data.unitState?.dataParts?.answer;
+    if (typeof answer === 'string') probe.answers.push(answer);
+  });
   window.addEventListener('unhandledrejection', event => probe.unhandled.push(String(event.reason)));
   if (mode === 'missing') {
     Object.defineProperties(Element.prototype, {
@@ -96,6 +105,7 @@ const state = page => page.evaluate(() => ({ active: Boolean(document.fullscreen
 
 async function startRun(page, origin, mode) {
   await page.goto(origin + '/app/#/r/login/' + encodeURIComponent('/r/starter'));
+  if (parity) assert.equal(await page.locator('meta[name="testcenter-original-ui-version"]').getAttribute('content'), profile);
   await page.getByRole('textbox', { name: 'Anmeldename' }).fill(`owned-f22-${mode}`);
   const started = page.waitForResponse(response => wire(response, 'PUT', '/test'));
   await cy(page, 'login-user').click();
@@ -211,11 +221,22 @@ async function checkScenario(browser, origin, mode, peerToken) {
         assert.equal(call.root, true);
         outcome = call.outcome;
         if (mode !== 'native') assert.equal(outcome, mode === 'supported' ? 'entered' : 'rejected');
-        if (process.env.F22_REQUIRE_NATIVE_SUCCESS === '1' && mode === 'native') assert.equal(outcome, 'entered');
+        if ((parity || process.env.F22_REQUIRE_NATIVE_SUCCESS === '1') && mode === 'native') assert.equal(outcome, 'entered');
       }
       const answer = `F22 ${mode} ${action}`;
-      const save = page.waitForResponse(response => wire(response, 'PUT', `/test/${testId}/unit/${unit}/response`) && response.status() === 201 && response.request().postData()?.includes(answer));
+      const save = page.waitForResponse(response =>
+        wire(response, 'PUT', `/test/${testId}/unit/${unit}/response`) &&
+        response.request().postDataJSON().dataParts?.answer === answer);
       void save.catch(() => {});
+      const enterAnswer = async () => {
+        // A change to fullscreenElement can precede the menu closing.
+        // A real click must reach the Player in the resulting window.
+        await cy(page, 'fullscreen').waitFor({ state: 'hidden' });
+        await input.click();
+        await input.fill(answer);
+        assert.equal(await input.inputValue(), answer, `${mode}/${action}: text in the Player`);
+        await page.waitForFunction(text => window.f22Probe.answers.at(-1) === text, answer);
+      };
       if (outcome === 'entered') {
         await page.waitForFunction(() => Boolean(document.fullscreenElement));
         assert.equal(await toast.getByRole('button', { name: 'Schließen' }).count(), 0);
@@ -228,16 +249,16 @@ async function checkScenario(browser, origin, mode, peerToken) {
         }
         await toggle();
         await page.waitForFunction(() => !document.fullscreenElement);
-        await input.fill(answer);
+        await enterAnswer();
       } else {
         const text = outcome === 'missing' ? 'Vollbild ist in diesem Browser nicht verfügbar.' : 'Vollbild konnte nicht gestartet werden.';
-        assert.equal(await checkNotice(text + ' Du kannst im aktuellen Fenster weiterarbeiten.', () => input.fill(answer)), true);
+        assert.equal(await checkNotice(text + ' Du kannst im aktuellen Fenster weiterarbeiten.', enterAnswer), true);
         assert.equal((await state(page)).active, false);
       }
-      await save;
+      assert.equal((await save).status(), 201, `${mode}/${action}: response accepted`);
       assert.equal(await input.inputValue(), answer);
       assert.ok(new URL(page.url()).pathname.endsWith(path));
-      results[action] = { outcome, ariaLiveNotice: outcome !== 'entered', persistedAnswer: true };
+      results[action] = { outcome, ariaLiveNotice: outcome !== 'entered', playerReported: true, persistedAnswer: true };
     }
     const end = await state(page);
     assert.equal(end.calls.length, mode === 'missing' ? 0 : 2);
@@ -263,13 +284,14 @@ async function checkScenario(browser, origin, mode, peerToken) {
 
 const scratch = await mkdtemp(join(tmpdir(), 'owned-native-f22-'));
 const file = join(scratch, 'f22.sqlite');
-const channel = process.env.UI_SMOKE_BROWSER_CHANNEL || 'chrome';
+const channel = process.env.UI_SMOKE_BROWSER_CHANNEL || (parity ? 'chromium' : 'chrome');
 const headless = process.env.UI_SMOKE_HEADFUL !== 'true';
-const evidence = { contract: 'F22', channel, headless, scenarios: {}, cleanup: {} };
+const evidence = { contract: 'F22', channel, headless, profile, scenarios: {}, cleanup: {} };
 let server, browser;
 try {
   await seed(file);
   Object.assign(process.env, {
+    ...(parity ? { FIRST_SLICE_ORIGINAL_UI_VERSION: profile } : {}),
     FIRST_SLICE_STORE: 'sqlite', FIRST_SLICE_SQLITE_FILE: file, FIRST_SLICE_BOOTSTRAP_DEMO: 'false',
     FIRST_SLICE_OPERATOR_AUTH_REQUIRED: 'true', FIRST_SLICE_PROOF_OF_WORK_SCOPES: '',
     FIRST_SLICE_NATIVE_WEBSOCKET_ENABLED: 'false', FIRST_SLICE_XML_SCHEMA_PROFILE: 'original-19',
@@ -316,6 +338,19 @@ try {
   await rm(scratch, { recursive: true, force: true });
   evidence.cleanup.fixtureRemoved = true;
   const report = JSON.stringify(evidence, null, 2) + '\n';
-  if (process.argv[2]) await writeFile(resolve(process.argv[2]), report);
+  if (parity) {
+    if (process.env.UI_SMOKE_ARTIFACT_DIR) {
+      await mkdir(process.env.UI_SMOKE_ARTIFACT_DIR, {recursive: true});
+      await writeFile(resolve(process.env.UI_SMOKE_ARTIFACT_DIR, `native-fullscreen-${profile}.json`), report);
+    }
+    if (evidence.status === 'passed') {
+      for (const [mode, scenario] of Object.entries(evidence.scenarios)) {
+        for (const [action, result] of Object.entries(scenario.results)) {
+          console.log(`native_fullscreen=${profile}:${mode}:${action}:${result.outcome}:answer-saved:passed`);
+        }
+      }
+      console.log(`native_fullscreen=${profile}:prompt-updates-while-open-and-decline-preserves-run:passed`);
+    }
+  } else if (process.argv[2]) await writeFile(resolve(process.argv[2]), report);
   else process.stdout.write(report);
 }

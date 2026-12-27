@@ -154,7 +154,7 @@ function extractNativeMethods(file, className, names) {
 }
 
 const nativeTimerSource = `
-export const load = ({firstValueFrom, concat, defer, EMPTY, timer, createTicker, performance, AppError, sessionStorage,
+export const load = ({firstValueFrom, concat, defer, EMPTY, timer, createTicker, performance, AppError, sessionStorage, originalUiVersion,
   MaxTimerEvent, concatMap, expand, filter, ignoreElements, take, takeUntil, tap, UnitNavigationTarget, prepareNativePlayerDocument,
   from, of, map, last, lastValueFrom, takeWhile, PRIMARY_OUTLET, BehaviorSubject,
   originalGotoKeepInheritedTimer, parseVeronaIncomingNotification, resolveVeronaNavigationRequest, TestletLockTypes, isTestlet}) => {
@@ -163,12 +163,12 @@ export const load = ({firstValueFrom, concat, defer, EMPTY, timer, createTicker,
  }
  class NativeTestController {
   ${extractNativeMethods('services/test-controller.service.ts', 'TestControllerService',
-    ['startTimer', 'consumePausedTimerDisplay', 'restoreResumedTimerDisplay', 'readPausedTimerDisplays', 'writePausedTimerDisplays', 'takePausedTimerDisplay',
+    ['startTimer', 'enterTimer', 'consumePausedTimerDisplay', 'restoreResumedTimerDisplay', 'readPausedTimerDisplays', 'writePausedTimerDisplays', 'takePausedTimerDisplay',
       'confirmTimerExpiry', 'finishTimer', 'cancelTimer', 'interruptTimer', 'prepareTimedBlockExit', 'resume', 'pause', 'executeGotoCommand', 'setUnitNavigationRequest',
-      'canDeactivateUnit', 'checkAndSolveCompleteness', 'checkAndSolveTimer', 'checkAndSolveLeaveLocks', 'resolveLeaveCheckResult',
+      'canDeactivateUnit', 'checkAndSolveCompleteness', 'checkAndSolveTimer', 'checkAndSolveLeaveLocks', 'resolveLeaveCheckResult', 'endTestTitle',
       'clearCodeLock', 'writeUnitLeaveLocks', 'writeTestletLeaveLocks',
       'getNavigationState', 'unitIsInaccessible', 'restoreTime', 'updateSingleLock', 'updateAllLocks',
-      'willAlsoEndTest', 'shouldShowConfirmationUI', 'terminateConfirmedLeave', 'terminateTest',
+      'willAlsoEndTest', 'isOngoingForExit', 'shouldShowConfirmationUI', 'terminateConfirmedLeave', 'terminateTest',
       '_currentUnitSequenceId', 'currentUnitSequenceId', 'currentUnitSequenceId$'])}
  }
  class NativeTimerRoot {
@@ -203,13 +203,13 @@ async function nativeExpiryFixture(replies, {remainingMilliseconds=1000, savedDi
  const savedTimers = new Map(savedDisplay ? [[pausedTimerKey, JSON.stringify(savedDisplay)]] : []);
  if(savedResumed)savedTimers.set(resumedTimerKey,JSON.stringify(savedResumed));
  const {NativeTestController, NativeTimerBackend, NativeUnitHost, NativeTimerRoot, TimerData} = nativeTimerModule.load({
-  firstValueFrom, concat, defer, EMPTY, timer: delay => timer(delay, scheduler),
+  firstValueFrom, concat, defer, EMPTY, originalUiVersion: () => '19.0', timer: delay => timer(delay, scheduler),
   createTicker: () => interval(100, scheduler), performance: {now: () => scheduler.now()}, AppError: Error,
   MaxTimerEvent: {STARTED: 'STARTED', STEP: 'STEP', ENDED: 'ENDED', INTERRUPTED: 'INTERRUPTED', CANCELLED: 'CANCELLED'},
   concatMap, expand, filter, ignoreElements, take, takeUntil, tap,
   from, of, map, last, lastValueFrom, takeWhile, PRIMARY_OUTLET:'primary', BehaviorSubject,
   originalGotoKeepInheritedTimer, parseVeronaIncomingNotification, resolveVeronaNavigationRequest,
-  UnitNavigationTarget: {PAUSE:pauseTarget, NEXT:'next'},
+  UnitNavigationTarget: {PAUSE:pauseTarget, NEXT:'next', PREVIOUS:'previous', END:'end'},
   prepareNativePlayerDocument: async html => ({html: await prepareNativePlayerHtml(html), restoresAuthoredPageIds: false}),
   TestletLockTypes: ['show', 'time', 'code', 'afterLeave'], isTestlet: value => 'children' in value,
   sessionStorage: {getItem: key => savedTimers.get(key), setItem: (key, value) => savedTimers.set(key,value), removeItem: key => savedTimers.delete(key)},
@@ -218,7 +218,8 @@ async function nativeExpiryFixture(replies, {remainingMilliseconds=1000, savedDi
  const unit = {alias: 'owned-unit', sequenceId: 2, parent: {timerId: 'timed', locks: {afterLeave: false}}};
  const events = [], expirations = [], entries = [];
  Object.assign(controller, {
-  nativeCurrent: true, currentUnit: unit, testMode: {forceTimeRestrictions: true}, pausedTimerKey,resumedTimerKey,
+  nativeCurrent: true, nativePlayer: {channel: {prepareUnitMove: () => undefined}}, currentUnit: unit,
+  testMode: {forceTimeRestrictions: true}, pausedTimerKey,resumedTimerKey,
   currentTimerId: '', timerRefreshId: 0, timerIntervalSubscription: null, timers$: new Subject(), owned: subscribe => subscribe(), mds: {},
   bs: {timer: (_id, alias, action, {gotoCommandId,pausedDisplay}={}) => {
    if (action === 'enter') {
@@ -267,6 +268,7 @@ for (const type of ['CANCELLED','ENDED']) {
    booklet: {units: rootTestlet, config: {silent_mode:'TRUE'}},
    testlets: {root:rootTestlet, timed, branch, nested, outside},
    timers: {timed: 0.5}, units: {1:intro, 2:unit, 3:nextUnit},
+   currentUnitSequenceId: unit.sequenceId, checkCompleteness: () => [],
    unitAliasMap: {[unit.alias]:unit.sequenceId},
    state$: new BehaviorSubject('RUNNING'), updateNavigationState() {},
    addToTestStateBuffer: (key, value) => writes.push([key, JSON.parse(value)]),
@@ -307,6 +309,38 @@ for (const type of ['CANCELLED','ENDED']) {
   } finally {
    controller.finishTimer();
   }
+ });
+}
+
+for (const [before, after, target] of [
+ [true, true, 'next'], [true, false, 'previous'], [false, false, 'end']
+]) {
+ test(`native timer expiry routes to ${target} after applying all inherited time locks`, async () => {
+  const {controller, NativeTimerRoot, TimerData, unit} = await nativeExpiryFixture([]);
+  controller.finishTimer();
+  const timed = {id: 'timed'};
+  const branch = {locked: null};
+  unit.parent = branch;
+  const navigation = [];
+  Object.assign(controller, {
+   timers: {timed: 0.2}, testlets: {timed}, currentUnitSequenceId: 2,
+   units: {
+    1: {sequenceId: 1, parent: {locked: null}, lockedAfterLeaving: !before}, 2: unit,
+    3: {sequenceId: 3, parent: branch}, 4: {sequenceId: 4, parent: {locked: null}, lockedAfterLeaving: !after}
+   },
+   checkCompleteness: () => [], shouldShowConfirmationUI: () => false,
+   addToTestStateBuffer: () => {},
+   updateSingleLock(owner, reason, value) {
+    assert.equal(owner, timed);
+    assert.deepEqual([reason, value], ['time', true]);
+    branch.locked = {through: owner, reason};
+   },
+   setUnitNavigationRequest(...args) { navigation.push(args); return Promise.resolve(true); }
+  });
+  const root = Object.assign(new NativeTimerRoot(), {tcs: controller});
+  assert.equal(await root.handleTimer(new TimerData(0, 'timed', 'ENDED')), true);
+  assert.deepEqual(navigation, [[target, true]]);
+  assert.equal(controller.timers.timed, 0);
  });
 }
 
@@ -1046,6 +1080,62 @@ async function nativeLeaveFixture({leave = 'confirm', enforceTime = true, lock, 
 const timerExitRequest = (action, phase = 'phase-a') => ({
  path:'/test/42/timer', body:{unitAlias:'owned-unit', action, expectedExitPhase:phase}
 });
+
+for (const endsTest of [false,true]) {
+ test(`an immediate ${endsTest ? 'exit' : 'unit change'} waits for the server timer before asking to leave`,async()=>{
+  const f=await nativeLeaveFixture(),enter=new Subject();
+  f.controller.finishTimer();
+  f.controller.bs.timer=()=>enter;
+  const loading=f.controller.startTimer(f.unit.parent,f.unit,false,()=>true);
+  let decided=false;
+  const leaving=f.navigate(endsTest).then(value=>{decided=true;return value;});
+  await settle();
+  assert.equal(decided,false);
+  assert.deepEqual(f.dialogs,[]);
+  enter.next(f.clock);assert.equal(await loading,true);await settle();
+  assert.equal(f.dialogs.length,1);
+  assert.equal(f.dialogs[0].content,'booklet_warningLeaveTimerBlockTextPrompt');
+  f.dialog.next(true);
+  assert.equal(await leaving,false);
+  assert.equal(f.controller.currentTimerId,'timed');
+  assert.deepEqual(f.writes,[]);
+ });
+}
+test('a forced operator exit does not wait on timer entry',async()=>{
+ const f=await nativeLeaveFixture(),enter=new Subject();
+ f.controller.finishTimer();
+ f.controller.bs.timer=()=>enter;
+ let owned=true;
+ const loading=f.controller.startTimer(f.unit.parent,f.unit,false,()=>owned);
+ assert.equal(await firstValueFrom(f.controller.canDeactivateUnit('/native-start',true)),true);
+ assert.deepEqual(f.dialogs,[]);
+ owned=false;
+ enter.next(f.clock);
+ assert.equal(await loading,false);
+ assert.equal(f.controller.currentTimerId,'');
+});
+
+for(const reason of ['retired','replaced','failed']){
+ test(`a ${reason} timer entry cannot approve a pending exit`,async()=>{
+  const f=await nativeLeaveFixture(),enter=new Subject();
+  f.controller.finishTimer();
+  f.controller.bs.timer=()=>enter;
+  const loading=f.controller.startTimer(f.unit.parent,f.unit,false,()=>true);
+  const leaving=f.navigate(true);
+  if(reason==='failed'){
+   enter.error(Error('no timer'));
+   await assert.rejects(loading,/no timer/);
+  }else{
+   if(reason==='retired')f.controller.nativeCurrent=false;
+   else f.controller.currentUnit=f.controller.units[3];
+   enter.next(f.clock);
+   assert.equal(await loading,false);
+  }
+  assert.equal(await leaving,false);
+  assert.deepEqual(f.dialogs,[]);
+  assert.deepEqual(f.writes,[]);
+ });
+}
 
 for (const endsTest of [false,true]) {
  const target = endsTest ? 'test end' : 'internal navigation';

@@ -43,7 +43,7 @@ import {
   type VeronaStartCommand
 } from "@testcenter-rewrite-app/contracts";
 import type { ParticipantResponseFieldTimestamps, ParticipantTestLogEntryInput, TestRun } from "@testcenter-rewrite-app/domain";
-import { prepareNativePlayerHtml } from "./native-participant/native-player-html";
+import { prepareInlineSystemCheck, prepareNativePlayerHtml } from "./native-participant/native-player-html";
 import { OriginalPlayerNavigationComponent } from "./original-player-navigation.component";
 
 const controllerRecoveryStorageKey =
@@ -367,6 +367,10 @@ export class VeronaPlayerHostComponent
   private frameUnitKey = "";
   private frameSessionId = "";
   private frameMessageOrigin: string | null = null;
+  private inlineCheckSnapshot = false;
+  get canCaptureInlineCheck(): boolean {
+    return this.inlineCheckSnapshot && this.status === "running";
+  }
   private systemCheckStateRequest?: {
     id: string;
     finish: (response: string | null) => void;
@@ -536,23 +540,39 @@ export class VeronaPlayerHostComponent
   captureSystemCheckState(signal: AbortSignal): Promise<string | null> {
     const target = this.frame?.contentWindow;
     const origin = this.frameMessageOrigin;
-    if (!this.systemCheckResponseSnapshot || !target || !origin ||
+    if (!this.systemCheckResponseSnapshot || !target || (!origin && !this.canCaptureInlineCheck) ||
         this.status !== "running" || this.systemCheckStateRequest || signal.aborted) {
       return Promise.resolve(null);
     }
     return new Promise(resolve => {
       const id = window.crypto.randomUUID();
+      const channel = origin ? undefined : new MessageChannel();
       const abort = () => finish(null);
       const timer = setTimeout(abort, 4_000);
       const finish = (response: string | null) => {
+        if (this.systemCheckStateRequest?.finish !== finish) return;
         clearTimeout(timer);
+        channel?.port1.close();
         signal.removeEventListener("abort", abort);
         this.systemCheckStateRequest = undefined;
         resolve(response);
       };
       this.systemCheckStateRequest = { id, finish };
       signal.addEventListener("abort", abort, { once: true });
-      target.postMessage({ type: "tcSystemCheckGetState", sessionId: this.frameSessionId, requestId: id }, origin);
+      try {
+        if (origin) {
+          target.postMessage({ type: "tcSystemCheckGetState", sessionId: this.frameSessionId, requestId: id }, origin);
+        } else if (channel) {
+          channel.port1.onmessage = event => {
+            if (event.data && this.systemCheckStateRequest?.finish === finish) this.acceptSystemCheckState(event.data);
+          };
+          channel.port1.onmessageerror = abort;
+          target.postMessage({ type: "tcInlineCheckGetState", sessionId: this.frameSessionId, requestId: id }, "*", [channel.port2]);
+        }
+      } catch {
+        channel?.port2.close();
+        abort();
+      }
     });
   }
 
@@ -705,6 +725,7 @@ export class VeronaPlayerHostComponent
 
   private mountPlayer(): void {
     this.systemCheckStateRequest?.finish(null);
+    this.inlineCheckSnapshot = false;
     this.clearReadyTimeout();
     this.clearScheduledFrames();
     this.clearFocusLogTimeout();
@@ -773,7 +794,8 @@ export class VeronaPlayerHostComponent
         return;
       }
     }
-    const playerHtml = mediaUrl ? "" : await prepareNativePlayerHtml(this.playerHtml);
+    const inline = !mediaUrl && this.systemCheckResponseSnapshot ? await prepareInlineSystemCheck(this.playerHtml) : null;
+    const playerHtml = mediaUrl ? "" : inline?.html ?? await prepareNativePlayerHtml(this.playerHtml);
     if (generation !== this.mountGeneration || this.status !== "loading") {
       return;
     }
@@ -802,6 +824,7 @@ export class VeronaPlayerHostComponent
     );
     this.frameHost.nativeElement.replaceChildren(frame);
     this.frame = frame;
+    this.inlineCheckSnapshot = inline?.inlineCheckSnapshot === true;
     this.frameMessageOrigin = mediaUrl?.origin ?? null;
     this.validateMediaState = validateMediaState;
     if (mediaUrl) this.frameSessionId = crypto.randomUUID();

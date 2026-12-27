@@ -109,6 +109,98 @@ test('workspace file preflight and reservation both reject an intervening source
   });
 });
 
+test('the file view binds the workspace without reading releases, runs or source bodies',async()=>{
+  const base=createInMemoryFirstSliceRepository(),stamp='2026-10-22T12:00:00.000Z';
+  const unexpected=[];
+  const repository=new Proxy(base,{get(target,key){
+    if(['listSourcePackagesByWorkspace','listImportJobsByWorkspace','listContentReleasesByWorkspace',
+      'listParticipantSessionsByWorkspace','listTestRunsByWorkspace'].includes(key)){
+      return async()=>{unexpected.push(key);return [];};
+    }
+    return Reflect.get(target,key);
+  }});
+  const {workspaceAdminRead}=createFirstSliceServices({repository,xmlSchemaProfile:'legacy-compatibility'});
+  const workspaceKey='shared';
+  for(const tenantKey of ['one','two']){
+    const tenant={tenantId:'tenant-'+tenantKey,tenantKey,displayName:tenantKey,status:'active',createdAt:stamp};
+    const workspace={workspaceId:'workspace-'+tenantKey,tenantId:tenant.tenantId,workspaceKey,displayName:tenantKey,status:'active',createdAt:stamp};
+    await base.saveTenant(tenant);
+    await base.saveWorkspace({tenantKey,workspaceKey,workspace});
+    assert.deepEqual(await workspaceAdminRead.getWorkspaceFileContext({tenantKey,workspaceKey}),{tenant,workspace});
+  }
+  const first=await workspaceAdminRead.getWorkspaceFileContext({tenantKey:'one',workspaceKey});
+  assert.equal(first.workspace.workspaceId,'workspace-one');
+  await assert.rejects(workspaceAdminRead.getWorkspaceFileContext({tenantKey:'one',workspaceKey:'absent'}),
+    error=>error.errorCode==='workspace_not_found');
+  await assert.rejects(workspaceAdminRead.getWorkspaceFileContext({tenantKey:'absent',workspaceKey}),
+    error=>error.errorCode==='tenant_not_found');
+  assert.deepEqual(unexpected,[]);
+});
+
+test('file deletion follows only the matching imports and still protects linked sessions and runs', async () => {
+  const base = createInMemoryFirstSliceRepository();
+  const stamp = '2026-10-22T12:00:00.000Z';
+  const scope = {tenantKey: 'files', workspaceKey: 'owned'};
+  const ids = {tenantId: 'tenant', workspaceId: 'workspace'};
+  await base.saveTenant({tenantId: ids.tenantId, tenantKey: scope.tenantKey, displayName: 'Files', status: 'active', createdAt: stamp});
+  await base.saveWorkspace({...scope, workspace: {...ids, workspaceKey: scope.workspaceKey, displayName: 'Owned',
+    status: 'active', createdAt: stamp}});
+  const file = {...ids, mediaType: 'text/plain',
+    status: 'accepted', uploadedAt: stamp, contentStructure: null, sourceDocument: 'resource'};
+  for (const id of ['unrelated', 'queued', 'linked', 'loose']) {
+    await base.saveSourcePackage({...file, sourcePackageId: id, fileName: 'Resource/' + id + '.txt'});
+    if (id === 'loose') continue;
+    await base.saveImportJob({...ids, importJobId: id + '-job', sourcePackageId: id, createdAt: stamp,
+      status: id === 'queued' ? 'queued' : 'completed', finishedAt: id === 'queued' ? null : stamp, diagnostics: []});
+    if (id === 'queued') continue;
+    await base.saveContentRelease({...ids, importJobId: id + '-job', contentReleaseId: id + '-release',
+      status: id === 'linked' ? 'superseded' : 'active', createdAt: stamp, releaseLabel: id, activatedAt: stamp});
+  }
+  const calls = [];
+  const repository = {
+    ...base,
+    async listContentReleasesByWorkspace(...args) {
+      calls.push('releases');
+      return base.listContentReleasesByWorkspace(...args);
+    },
+    async listParticipantSessionsByWorkspace() {
+      calls.push('sessions');
+      return [{...ids, participantSessionId: 'session', contentReleaseId: 'linked-release', status: 'launched'}];
+    },
+    async listTestRunsByWorkspace() {
+      calls.push('runs');
+      return [{...ids, testRunId: 'run', contentReleaseId: 'linked-release', status: 'running'}];
+    }
+  };
+  const {workspaceAdminRead, contentIntake} = createFirstSliceServices({repository, xmlSchemaProfile: 'legacy-compatibility'});
+  const input = id => ({...scope, sourcePackageId: id, confirmation: 'Resource/' + id + '.txt'});
+  const blockers = result => result.blockingDependencies.map(row => row.dependencyId).sort();
+  for (const [id, dependencies, expectedReads] of [
+    ['linked', ['run', 'session'], ['releases', 'runs', 'sessions']],
+    ['queued', ['queued-job'], ['releases']],
+    ['loose', [], []]
+  ]) {
+    const readiness = await workspaceAdminRead.getSourcePackageDeletionReadiness(input(id));
+    assert.deepEqual(blockers(readiness), dependencies);
+    assert.equal(readiness.canDelete, !dependencies.length);
+    assert.deepEqual(calls.splice(0).sort(), expectedReads);
+    const deletion = contentIntake.deleteSourcePackage(input(id));
+    if (dependencies.length) {
+      await assert.rejects(deletion, error => {
+        assert.equal(error.errorCode, 'source_package_delete_blocked');
+        assert.deepEqual(blockers(error.details), dependencies);
+        return true;
+      });
+    } else {
+      assert.equal((await deletion).sourcePackageId, id);
+    }
+    assert.deepEqual(calls.splice(0).sort(), expectedReads);
+  }
+  assert.equal(await base.getSourcePackageById('loose'), null);
+  assert.ok(await base.getSourcePackageById('linked'));
+  assert.ok(await base.getContentReleaseById('unrelated-release'));
+});
+
 test('a first-upload reservation rejects a changed workspace without orphan files or audit entries',async()=>{
   const base=createInMemoryFirstSliceRepository(),stamp='2026-10-22T12:00:00.000Z';
   const tenant={tenantId:'upload-tenant',tenantKey:'owned',displayName:'Owned',status:'active',createdAt:stamp};
@@ -128,6 +220,29 @@ test('a first-upload reservation rejects a changed workspace without orphan file
   assert.deepEqual(await base.listWorkspaceActivityEventsByWorkspace(tenant.tenantId,workspace.workspaceId),[]);
   assert.deepEqual(await base.listImportJobsByWorkspace(tenant.tenantId,workspace.workspaceId),[]);
   assert.deepEqual(await base.listContentReleasesByWorkspace(tenant.tenantId,workspace.workspaceId),[]);
+});
+
+test('workspace reservations retain byte-identical JSON revisions for large sources and every escape boundary', () => {
+  const body = 'data:application/zip;base64,' + 'aB2/'.repeat(32_768);
+  const sources = [body, body + '\n', body + '"', body + '\\', body + '\ud800', body + '💾',
+    body + '\u001f', body + '\0', 'short', '', null].map((sourceDocument, index) => ({
+    sourcePackageId: 'member-' + index.toString().padStart(2, '0'),
+    fileName: 'Resource/"\\\nÄ' + index + '.zip',
+    mediaType: 'application/zip',
+    sourceDocument,
+    status: 'accepted'
+  }));
+  const calculate = sourcePackages =>
+    createWorkspaceSourcePackageReferenceRevision({sourcePackages, activityEvents: []});
+  const expected = sourcePackages => 'sha256:' + createHash('sha256')
+    .update(JSON.stringify({sourcePackages, activityEvents: []})).digest('hex');
+  for (const group of [[], ...sources.map(source => [source]), sources]) {
+    assert.equal(calculate([...group].reverse()), expected(group));
+  }
+  const original = calculate(sources);
+  sources[0].sourceDocument = body.slice(0, -1) + 'b';
+  assert.notEqual(calculate(sources), original);
+  assert.equal(calculate(sources), expected(sources));
 });
 
 test('the revision tracks whether a missing physical replacement was ever published',()=>{
@@ -307,6 +422,57 @@ for(const kind of kinds)for(const version of ['19.0','19.2'])test(kind+': native
     for(const [name,bytes] of expected)assert.deepEqual(await current(name),bytes);
   },version));
 
+for(const kind of kinds)test(kind+': native Unit metadata is optional for SysChecks and Booklets but the definition is required',async()=>
+  withCatalogServer(kind,'original-19',async({base,api,user,player,restart})=>{
+    const workspaceKey='external-unit-metadata';
+    const target='/api/v1/tenants/demo-tenant/workspaces/'+workspaceKey;
+    await api('/api/v1/tenants/demo-tenant/workspaces',{workspaceKey,displayName:'External metadata'},'POST',201);
+    const writer=await user('metadata-writer','workspace_admin','read_write',workspaceKey);
+    const admin=await fetch(base+target+'/original-administration',{headers:{AuthToken:writer}});
+    assert.equal(admin.status,200);
+    const {workspaceId}=await admin.json();
+    const path='/workspace/'+workspaceId;
+    const doc=(type,spec,id,body,reference='')=>'<'+type+' xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" '+
+      'xsi:noNamespaceSchemaLocation="https://w3id.org/iqb/spec/'+spec+'">'+
+      '<Metadata><Id>'+id+'</Id><Label>External metadata</Label>'+reference+'</Metadata>'+body+'</'+type+'>';
+    const unit=doc('Unit','unit-xml/17.6','META.UNIT',
+      '<DefinitionRef player="catalog-player@1.2.9">task.voud</DefinitionRef>', '<Reference>task.vomd</Reference>');
+    const check=doc('SysCheck','testcenter-syscheck-xml/18.0','META.CHECK','<Config unit="META.UNIT" skipnetwork="true"/>');
+    const booklet=doc('Booklet','testcenter-booklet-xml/18.0','META.BOOK','<Units><Unit id="META.UNIT" label="Task"/></Units>');
+    const send=async(rows,expected)=>{
+      const body=new FormData();
+      for(const [name,value]of rows)body.append('fileforvo[]',new Blob([value]),name);
+      const response=await fetch(base+path+'/file',{method:'POST',headers:{AuthToken:writer},body});
+      const text=await response.text();
+      assert.equal(response.status,expected,text);
+      return JSON.parse(text);
+    };
+    const definition='{"type":"probe"}';
+    await send([['catalog-player-1.2.9.html',player]],201);
+    await send([['unit.xml',unit]],207);
+    await send([['unit.xml',unit.replace('task.voud','task.vomd')]],207);
+    assert.equal((await api(target+'/files')).totalCount,1);
+    await send([['task.voud',definition],['unit.xml',unit],['check.xml',check],['booklet.xml',booklet]],201);
+    if(kind!=='memory')base=await restart();
+    const fetchUnit=async()=>{
+      const reply=await fetch(base+path+'/sys-check/META.CHECK/unit-and-player');
+      assert.equal(reply.status,200);
+      const result=await reply.json();
+      assert.equal(result.def,definition);
+      assert.equal(result.player,player);
+    };
+    await fetchUnit();
+    await send([['unit.xml',unit.replace('task.voud','missing.voud')]],207);
+    await fetchUnit();
+    const files=await api(target+'/files');
+    assert.equal(files.totalCount,5);
+    for(const name of ['Booklet/booklet.xml','SysCheck/check.xml']){
+      const file=files.items.find(row=>row.fileName===name);
+      assert.deepEqual(file.unresolvedReferences,[]);
+      assert.deepEqual(file.dependencies.map(d=>d.relationship).sort(),['containsUnit','isDefinedBy','usesPlayer']);
+    }
+  }));
+
 for(const kind of kinds)test(kind+': native SysCheck may arrive before its Unit without making missing content usable',async()=>
   withCatalogServer(kind,'original-19',async({base,api,user,player,restart})=>{
     const workspaceKey='pending-check';
@@ -482,10 +648,16 @@ for(const kind of kinds)for(const independent of [false,true])test(kind+': an ex
     await upload('other-unit.xml',alternateUnit,201);
     await upload('other.xml',xml('Booklet','OTHER.BOOK','<Units><Unit id="OTHER.PATH" label="Other"/></Units>'),201);
     const password='Owned-path-password-9!';
+    // IQB accepts generated assignments which repeat the Booklet schema hint.
+    // The participant roster's root schema still controls the entire import.
+    const assignedBooklet=independent
+      ? '<Booklet xmlns:spec="http://www.w3.org/2001/XMLSchema-instance" '+
+        'spec:noNamespaceSchemaLocation="https://w3id.org/iqb/spec/testcenter-booklet-xml/18.0">OWNED.BOOK</Booklet>'
+      : '<Booklet>OWNED.BOOK</Booklet>';
     await upload('path-people.xml','<Testtakers xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" '+
       'xsi:noNamespaceSchemaLocation="https://w3id.org/iqb/spec/testcenter-testtaker-xml/18.0">'+
       '<Metadata/><Group id="owned-paths" label="Owned paths">'+
-      '<Login name="owned-path-person" pw="'+password+'" mode="run-hot-return"><Booklet>OWNED.BOOK</Booklet><Booklet>OTHER.BOOK</Booklet>'+
+      '<Login name="owned-path-person" pw="'+password+'" mode="run-hot-return">'+assignedBooklet+'<Booklet>OTHER.BOOK</Booklet>'+
       (independent?'<Booklet>NEXT.BOOK</Booklet>':'')+'</Login></Group></Testtakers>',201);
     const roster=(await api(target+'/activity-events?eventType=participant_roster_imported')).items[0].activityEvent.details;
     const assemblies=(await api(target+'/activity-events?eventType=source_package_assembled')).items;
@@ -1203,15 +1375,18 @@ for(const kind of kinds)test(kind+': complete protected file catalog preserves b
         assert.deepEqual((await remove(oldPath)).did_not_exist,[oldPath]);
         assert.deepEqual((await remove(currentPath)).was_used,[currentPath]);
         const activeId=(await api(scoped+'/files')).items.find(row=>row.fileName===currentPath).sourcePackageId;
-        const repeat=async(expectedSourcePackageIds,status)=>{
+        const repeat=async(expectedSourcePackageIds,status,accept='*/*')=>{
           const response=await fetch(base+workspace+'/files',{method:'DELETE',headers:{AuthToken:writer,
-            'Content-Type':'application/json'},body:JSON.stringify({f:[oldPath,currentPath],expectedSourcePackageIds})});
+            Accept:accept,'Content-Type':'application/json'},body:JSON.stringify({f:[oldPath,currentPath],expectedSourcePackageIds})});
           assert.equal(response.status,status);
-          return status===207?response.json():response.text();
+          return status===207||accept==='application/json'?response.json():response.text();
         };
         assert.deepEqual((await repeat([null,activeId],207)).was_used,[currentPath]);
         await repeat([null],400);
-        await repeat([null,originalId],409);
+        assert.equal(await repeat([null,originalId],409),'The file selection has changed.');
+        assert.deepEqual(await repeat([null,originalId],409,'application/json'),{
+          error:'original_workspace_file_selection_stale',message:'The file selection has changed.'
+        });
         assert.deepEqual((await readiness()).blockingDependencies,blockers);
         await api(history,{confirmation:oldPath},'DELETE',409);
         await send([['before.voud','third']],201);

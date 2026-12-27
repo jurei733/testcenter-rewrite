@@ -96,6 +96,8 @@ export async function launchAttachmentVisibilityBrowser({frontendRoot, profile, 
   const child = spawn(executable, [
     '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=0',
     '--user-data-dir=' + profile, '--no-first-run', '--no-default-browser-check',
+    // Keep the disposable browser independent of the macOS login keychain.
+    ...(process.platform === 'darwin' ? ['--use-mock-keychain'] : []),
     '--disable-background-networking', '--disable-component-update',
     '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream',
     '--use-file-for-fake-video-capture=' + film, 'about:blank'
@@ -154,7 +156,8 @@ export async function launchAttachmentVisibilityBrowser({frontendRoot, profile, 
     };
   } catch (error) {
     session?.close();
-    await stopNativeSmokeServer(child);
+    try { await stopNativeSmokeServer(child); }
+    catch (cleanup) { throw new AggregateError([error, cleanup], 'Owned Chrome startup and cleanup failed.'); }
     throw error;
   }
 }

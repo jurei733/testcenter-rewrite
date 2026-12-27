@@ -48,6 +48,9 @@ export class NativeDelegatedActivityComponent {
   readonly loading = signal(false);
   readonly auditLoading = signal(false);
   readonly downloading = signal(false);
+  readonly windowFilter = signal("");
+  readonly changeFilter = signal("");
+  readonly directoryReady = signal(false);
   readonly problem = signal("");
   readonly downloadStatus = signal("");
 
@@ -65,6 +68,8 @@ export class NativeDelegatedActivityComponent {
         this.clearTarget();
         this.loading.set(false);
         this.downloading.set(false);
+        this.windowFilter.set("");
+        this.changeFilter.set("");
         this.problem.set("");
         this.downloadStatus.set("");
         this.refresh();
@@ -109,16 +114,32 @@ export class NativeDelegatedActivityComponent {
     });
   }
 
-  private async load(scope: ViewScope): Promise<void> {
+  private directoryQuery(scope: ViewScope): string {
+    const filters: Record<string, string> = { limit: "500" };
+    if (this.windowFilter()) filters.accessStatus = this.windowFilter();
+    if (this.changeFilter()) filters.passwordChangeRequired = this.changeFilter();
+    return this.query(scope, filters);
+  }
+
+  filterAccounts(access: string, change: string): void {
+    const scope = this.active();
+    if (!scope || this.loading() || this.downloading()) return;
+    this.windowFilter.set(access);
+    this.changeFilter.set(change);
+    this.refresh(true);
+  }
+
+  private async load(scope: ViewScope, accountsOnly: boolean): Promise<void> {
     try {
       const route = this.workspacePath(this.protocol.listWorkspaceActivityEvents, scope);
       const [activity, users] = await Promise.all([
-        this.request<ListWorkspaceActivityEventsResponse>(scope, route),
-        this.request<ListAdminUsersResponse>(scope, this.admin.listUsers + this.query(scope, { limit: "500" }))
+        accountsOnly ? undefined : this.request<ListWorkspaceActivityEventsResponse>(scope, route),
+        this.request<ListAdminUsersResponse>(scope, this.admin.listUsers + this.directoryQuery(scope))
       ]);
       if (!this.owns(scope)) return;
-      this.activity.set(activity.items);
+      if (activity) this.activity.set(activity.items);
       this.targets.set(users.items.map(({ adminUser }) => ({ id: adminUser.adminUserId, label: adminUser.username })));
+      this.directoryReady.set(true);
     } catch (error) {
       if (this.owns(scope)) this.showReadError(error);
     } finally {
@@ -126,16 +147,17 @@ export class NativeDelegatedActivityComponent {
     }
   }
 
-  refresh(): void {
+  refresh(accountsOnly = false): void {
     const scope = this.active();
     if (!scope || this.loading()) return;
     this.clearTarget();
-    this.activity.set([]);
+    if (!accountsOnly) this.activity.set([]);
+    this.directoryReady.set(false);
     this.targets.set([]);
     this.problem.set("");
     this.downloadStatus.set("");
     this.loading.set(true);
-    void this.load(scope);
+    void this.load(scope, accountsOnly);
   }
 
   private clearTarget(): void {
@@ -177,7 +199,7 @@ export class NativeDelegatedActivityComponent {
 
   downloadDirectory(): void {
     const scope = this.active();
-    if (scope) void this.download(scope, this.admin.exportUsersCsv + this.query(scope, { limit: "500" }), "konten.csv");
+    if (scope && this.directoryReady()) void this.download(scope, this.admin.exportUsersCsv + this.directoryQuery(scope), "konten.csv");
   }
 
   downloadAudit(): void {
@@ -223,6 +245,7 @@ export class NativeDelegatedActivityComponent {
       if (target) {
         this.targets.update(items => items.filter(item => item.id !== target.id));
       } else {
+        this.directoryReady.set(false);
         this.targets.set([]);
         this.activity.set([]);
       }

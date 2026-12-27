@@ -13,6 +13,7 @@ import {NativeAssetContext} from '../native-asset-context.service';
 import {NativePublicHeaderService} from '../native-public-header.service';
 import {NativeThemeContext} from '../native-theme-context.service';
 import {readOriginalGroupResultRows} from '../original-group-result-rows';
+import {revealGroupStatistic} from '../reveal-group-statistic';
 import {NativeMonitorHttpError, NativeMonitorSessionService} from './native-session.service';
 
 // Study table adapted from the IQB Testcenter. See ORIGINAL-UI-LICENSE.txt.
@@ -22,6 +23,16 @@ import {NativeMonitorHttpError, NativeMonitorSessionService} from './native-sess
   styleUrls: ['./native-monitor-entry.component.css', '../original-login-theme.scss'],
   styles: `
     :host { color-scheme: light; }
+    /* Keep the title centered until the logo needs more room than the empty side. */
+    header mat-toolbar {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto 1fr;
+      grid-template-rows: minmax(0, 1fr);
+      column-gap: 2px;
+    }
+    .center { position: static; transform: none; }
+    .logo { justify-content: end; }
+    .logo img { display: block; max-width: 30vw; object-fit: contain; }
     .study-content { flex: 1; display: flex; min-height: 0; }
     .study-panel {
       box-sizing: content-box;
@@ -35,14 +46,23 @@ import {NativeMonitorHttpError, NativeMonitorSessionService} from './native-sess
       margin: 15px;
       padding: 25px;
     }
-    .study-table { flex: 1; min-height: 0; overflow: auto; }
+    .study-table {
+      --group-column-width: 150px;
+      flex: 1;
+      min-height: 0;
+      overflow: auto;
+      scroll-padding-inline-start: var(--group-column-width);
+    }
     .study-table:focus-visible { outline: 2px solid var(--mat-sys-primary); outline-offset: -2px; }
     mat-table { min-width: 720px; }
     mat-header-row { background: white; }
-    .mat-column-groupName { min-width: 150px; overflow-wrap: anywhere; background: white; }
+    .mat-column-groupName { min-width: var(--group-column-width); overflow-wrap: anywhere; background: white; }
     .study-status { margin: 0; }
     .study-status:not(:empty) { margin-bottom: 12px; }
     .study-retry { flex: 0 0 auto; margin-bottom: 12px; }
+    @media (max-width: 800px) {
+      .quantity { padding-inline: 8px; }
+    }
     @media (max-width: 720px) {
       .study-panel { margin: 8px; padding: 12px; }
       .mat-column-groupName { padding-inline: 12px; }
@@ -81,7 +101,8 @@ import {NativeMonitorHttpError, NativeMonitorSessionService} from './native-sess
         } @else if (status() === 'denied') {
           <p role="alert">Dieser Arbeitsbereich ist für Sie nicht freigegeben.</p>
         }
-        <div #studyTable class="study-table" role="region" aria-label="Studienergebnisse" tabindex="0" [attr.aria-busy]="refreshing()">
+        <div #studyTable class="study-table" role="region" aria-label="Studienergebnisse" tabindex="0" [attr.aria-busy]="refreshing()"
+             (focusin)="revealGroupStatistic($event)">
           <mat-table [dataSource]="data" [trackBy]="trackGroup" matSort aria-label="Studienmonitor">
             @for (column of columns; track column.key) {
               <ng-container [matColumnDef]="column.key" [sticky]="column.key === 'groupName'">
@@ -108,6 +129,7 @@ import {NativeMonitorHttpError, NativeMonitorSessionService} from './native-sess
 })
 export class NativeStudyMonitorComponent {
   readonly settings = inject(ApplicationSettingsService);
+  protected readonly revealGroupStatistic = revealGroupStatistic;
   readonly columns = [
     {key: 'groupName', label: 'Login-Gruppe'},
     {key: 'bookletsStarted', label: 'Testhefte gestartet'},

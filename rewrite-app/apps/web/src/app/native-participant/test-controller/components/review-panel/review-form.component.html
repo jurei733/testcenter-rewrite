@@ -1,19 +1,20 @@
 <form [formGroup]="reviewForm" (ngSubmit)="saveReview()">
-  <div class="scrollable-area">
+  <div #fields class="scrollable-area">
     <div>
       <mat-form-field class="username">
-        <input matInput formControlName="reviewer" placeholder="Mein Name" cdkFocusInitial data-cy="comment-diag-reviewer">
+        <input #reviewer matInput formControlName="reviewer" placeholder="Mein Name" data-cy="comment-diag-reviewer">
       </mat-form-field>
     </div>
     <div>
       <mat-radio-group formControlName="target">
         <label>Der Kommentar wird gegeben für:</label>
         <mat-radio-button value="booklet" [disabled]="editedReview && isUnitTarget"
-                          [matTooltip]="bookletname" data-cy="comment-diag-currentBklt">
+                          [matTooltip]="bookletname" matTooltipClass="native-review-target-tooltip"
+                          data-cy="comment-diag-currentBklt">
           aktuelles Testheft "{{ bookletname }}"
         </mat-radio-button>
         <mat-radio-button value="unit" [disabled]="(unitAlias?.length === 0) || editedReview && !isUnitTarget"
-                          [matTooltip]="unitAlias"
+                          [matTooltip]="unitAlias" matTooltipClass="native-review-target-tooltip"
                           data-cy="comment-diag-currentUnit">
           aktuelle Aufgabe "{{ unitTitle }}"
         </mat-radio-button>

@@ -41,6 +41,47 @@ const schemaCache = resolve(process.env.FIRST_SLICE_XML_SCHEMA_CACHE || '.data/o
 const password = 'Owned native Review ' + randomBytes(18).toString('hex');
 const groupName = 'OWNED.REVIEW.GROUP';
 const groupLabel = 'Eigene Review-Gruppe';
+
+async function assertNarrowStudyTable(page, table) {
+  const region = page.getByRole('region', {name:'Studienergebnisse', exact:true});
+  const columns = ['groupName','bookletsStarted','numUnitsMin','numUnitsMax','numUnitsAvg','lastChange'];
+  const labels = ['Login-Gruppe','Testhefte gestartet','Aufgaben min','Aufgaben max','Aufgaben Mittelwert','Letzte Änderung'];
+  assert.deepEqual((await table.locator('mat-header-cell').allTextContents()).map(text => text.trim()), labels);
+  const values = (await table.locator('mat-cell').allTextContents()).map(text => text.trim());
+  assert.deepEqual(values.slice(0,5), [groupLabel,'1','2','2','2.0']);
+  assert.match(values[5], /^\d{2}\.\d{2}\.\d{4} \d{2}:\d{2}$/);
+  const viewport = page.viewportSize();
+  for (const width of [320,390,720]) {
+    await page.setViewportSize({width,height:844});
+    await region.evaluate(node => { node.scrollLeft = 0; });
+    await region.focus();
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+    for (const [key, order] of [['Tab',columns],['Shift+Tab',columns.slice(0,-1).reverse()]]) {
+      for (const column of order) {
+        await page.keyboard.press(key);
+        const layout = await region.evaluate(async (node, column) => {
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+          const viewport = node.getBoundingClientRect();
+          const heading = node.querySelector('mat-header-cell.mat-column-' + column);
+          const row = node.querySelector('mat-cell.mat-column-' + column);
+          const sticky = node.querySelector('mat-cell.mat-column-groupName').getBoundingClientRect();
+          const start = column === 'groupName' ? viewport.left : sticky.right;
+          function fits(cell) {
+            const box = cell.getBoundingClientRect();
+            return box.left >= start - 1 && box.right <= viewport.left + node.clientWidth + 1 &&
+              cell.scrollWidth <= cell.clientWidth + 1;
+          }
+          const visible = heading.contains(document.activeElement) && document.activeElement.matches(':focus-visible') &&
+            Math.abs(sticky.left - viewport.left) <= 1 && fits(heading) && fits(row);
+          return {visible, start, end:viewport.left + node.clientWidth, sticky:sticky.left,
+            cells:[heading,row].map(cell => [cell.getBoundingClientRect().x,cell.clientWidth,cell.scrollWidth])};
+        }, column);
+        assert.ok(layout.visible, width + 'px ' + key + ': preserve the group and reveal ' + column + ' ' + JSON.stringify(layout));
+      }
+    }
+  }
+  await page.setViewportSize(viewport);
+}
 const foreignGroupLabel = 'Fremde Review-Gruppe';
 const peerGroup = 'OWNED.REVIEW.PEER';
 const peerGroupLabel = 'Weitere Review-Gruppe';
@@ -368,6 +409,8 @@ async function exerciseDetail() {
   assert.equal(await study.page.locator('[data-cy=send-comments]').count(), 0);
   await study.page.screenshot({path: join(output, 'study-aggregate.png')});
   mark('native-study-monitor-keeps-aggregate-workspace-scope-without-a-private-review-link');
+  await assertNarrowStudyTable(study.page, studyTable);
+  mark('native-study-monitor-keyboard-exposes-every-aggregate-alongside-its-group');
 
   const monitor = await signIn('review-group');
   assert.equal(monitor.identity.claims.studyMonitor, undefined);

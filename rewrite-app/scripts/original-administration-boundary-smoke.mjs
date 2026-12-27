@@ -26,6 +26,25 @@ export async function checkNativePasswordInputBoundary(page,kind){
  const save=page.locator('#originalAdministrationEditorSave'),previous=await input.inputValue(),hasConfirmation=await confirmation.count();
  const previousConfirmation=hasConfirmation?await confirmation.inputValue():null,watch=watchWrites(page);
  try{
+  const minimum=Number(process.env.FIRST_SLICE_ADMIN_PASSWORD_MIN_LENGTH ?? 8);
+  if(minimum>1){
+   await input.fill('a'.repeat(minimum-1));
+   if(hasConfirmation)await confirmation.fill('a'.repeat(minimum-1));
+   await page.locator('mat-dialog-container h1').click();
+   await page.getByText('Mindestlänge für das Kennwort ist '+minimum+' Zeichen.',{exact:true}).waitFor({timeout:4000});
+   assert.ok(await save.isDisabled());
+   await input.press('Enter');await nextFrames(page);
+   assert.equal(watch.writes.length,0);
+   console.log('original_administration='+kind+'-configured-password-length-no-write:passed');
+  }
+  if(hasConfirmation){
+   await input.fill('a'.repeat(minimum));await confirmation.fill('b'.repeat(minimum));
+   await page.getByText('Die Kennwörter stimmen nicht überein.',{exact:true}).waitFor();
+   assert.ok(await save.isDisabled());
+   await confirmation.press('Enter');await nextFrames(page);
+   assert.equal(watch.writes.length,0);
+   console.log('original_administration='+kind+'-mismatched-password-confirmation-no-write:passed');
+  }
   await input.fill('ä'.repeat(31));if(hasConfirmation)await confirmation.fill('ä'.repeat(31));
   await page.locator('mat-dialog-container h1').click();
   await page.getByText('Das Kennwort darf höchstens 60 UTF-8-Bytes enthalten.',{exact:true}).waitFor();

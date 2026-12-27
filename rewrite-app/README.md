@@ -8,8 +8,11 @@ cache policy follows the Original file server. Replacing an image produces a
 new URL and retires the previous URL; the numeric asset ID remains stable.
 The existing response security headers also apply to these public images.
 `npm run test:application-assets` replays pinned actual Source HTTP captures
-against the stores. Two rejected-MIME error strings still have status/write
-effect coverage only; the public-image replay does not prove full UI parity.
+against the stores. The native endpoint checks the rejection wording for
+all pinned multipart cases. It distinguishes unsupported types from
+recognized image containers that fail header validation. This bounded
+diagnostic covers the recorded IQB cases. Other types can still differ
+from the installation's complete fileinfo database.
 
 Native participant and monitor views apply validated per-login `ViewSettings.theme`
 over the global audience theme. Reload restores the verified actor's theme;
@@ -193,7 +196,13 @@ tracked in [`docs/PARITY.md`](./docs/PARITY.md).
 
 To export the documented public Original API, run `npm run build:core` and then
 `npm run --silent export:original-openapi -- /path/to/iqb-testcenter > original.json`
-with a local IQB Testcenter 19.0.0 or 19.2.0 checkout. Use a fresh output file.
+with a local IQB Testcenter checkout. The release tags `19.0.0` (`c35cff81`) and
+`19.2.0` (`1f3a8666`) are supported alongside the later snapshots `eedae418`
+and `b6a9777c`. They share version numbers but differ in report parameters or
+session fields. The export retains the chosen revision's definitions. Use a
+fresh output file. After building the core, verify both unmodified tags with
+`node scripts/verify-original-openapi.mjs /path/to/19.0.0 /path/to/19.2.0`.
+
 The offline command checks the source specifications against pinned hashes and
 the public route catalogue. It combines the schemas, resolves local references,
 and fixes the multiline example indentation, missing string header schemas,
@@ -678,7 +687,16 @@ same settings surface keeps the original start-page HTML and the independent
 `Impressum`, `Datenschutz`, and `Barrierefreiheit` HTML documents. The public
 settings endpoint applies the branding to participant and operator shells, shows
 the warning across all routes, and removes it automatically when its persisted
-expiration passes. Every shell links to the three separately routed, sanitized
+expiration passes. When a save completes after leaving the editor, a fresh public
+read supplies the current title and warning to the next view.
+
+The original-style settings editor in both profiles accepts German warning dates
+(`3.11.2050` or `03.11.2050`) and ISO dates (`2050-11-03`) as the same local
+calendar day. Impossible dates block saving. This intentionally differs from
+browser-dependent date parsing in IQB 19.0 and 19.2, where the German example
+can be interpreted as March 11 or rejected.
+
+Every shell links to the three separately routed, sanitized
 public documents and provides a truthful empty state. Participant copy follows
 the original precedence:
 global settings are overridden by the signed-in Testtakers/Login scope and then
@@ -773,6 +791,9 @@ rewrite-app/
 - keep infrastructure adapters outside the application package
 
 ## Verification
+
+Use the [application regression plan](docs/APPLICATION-PARITY.md) to run and validate the named checks for all 111 v1 parity targets on one clean revision.
+Run the [paired sample study](docs/IQB-STUDY-COMPARISON.md) to compare a disposable local IQB release and a running Rewrite build over HTTP.
 
 Use Node.js 22 LTS. The checked-in Dockerfile, GitHub Actions workflow, `.node-version`, and `.nvmrc` all target Node 22 so local runs match CI and the production container baseline.
 
@@ -1063,7 +1084,20 @@ With `19.0`, the native client requests the older session format without
 `loginMode` and uses the combined participant column. With `19.2`, it requests
 the split identity fields, shows the 19.2 guidance for a missing password on a
 direct link and sends end requests from the player or unit menu through the
-regular leave guards. In either IQB profile a monitor jump to the same block
+regular leave guards. In 19.2 the monitor confirms which block a jump
+reached, clears a manual selection after a successful jump and shows the
+time hint across the full clock badge. The 19.0 profile keeps the manual
+selection and the earlier unlock warning. Both profiles support editing
+an activity filter with a single state in the Testtakers XML.
+When the server is pinned to 19.2, a resource package also reserves its
+directory name. For example, `Archiv.ITCR.ZIP` provides files under
+`Resource/Archiv/`. The case of the suffix is ignored. The directory
+keeps its original spelling. The 19.0 and unpinned profiles retain the
+earlier case-sensitive suffix handling.
+The selected release also controls the monitor profile
+and identity fields in both HTTP and WebSocket responses. Without a configured
+release, the native client can request the newer format with
+`X-Testcenter-Client-Version: 19.2+`. In either IQB profile a monitor jump to the same block
 position in a different booklet keeps an inherited clock closed when its ID
 differs from the selected block ID. Existing timer and access checks apply.
 Both profiles refresh participant access when the chooser opens in the same
@@ -1242,6 +1276,13 @@ If you already built the image and only want to rerun the container smoke, use:
 ```bash
 DOCKER_IMAGE_TAG=testcenter-rewrite-app:smoke npm run smoke:docker:runtime:built
 ```
+
+The runtime smoke reads the commit and build time from the image. If
+`APP_BUILD_SHA` or `APP_BUILD_TIMESTAMP` is set, the image must already
+contain that value. It starts the inspected image by ID on a local port,
+checks the manifest, version, readiness, health and web shell, then restarts
+the same container. SQLite must retain every migration and its application
+time. A name conflict leaves the existing container untouched.
 
 ## Current Live Flow
 
@@ -1509,7 +1550,7 @@ builds the core and runs the focused store/HTTP regression suite.
 - destructive Angular actions no longer depend on browser-native `confirm` or `prompt` UI. Workspace/content/result/system-check exact-value gates and ordinary monitor/admin confirmations share a labelled in-app alert dialog with safe initial focus, focus trapping/restoration, Escape cancellation, preserved multiline/custom monitor copy, and a disabled destructive action until the exact workspace/group/file value is entered. Participant review deletion reuses the Player confirmation surface. Production SQLite/Chromium gates prove wrong-text rejection, cancellation without a request, focus restoration, exact acceptance, and the representative content, monitor, system-check, review, and admin paths
 - every Angular feature route (Start, Workspace, Content, Runtime, Participant, System Check, and Ops) is emitted as an independent production chunk. The root shell now hydrates only shared browser/session state; feature refresh, monitor streaming, and Workspace/Content/Runtime/Ops services are resolved on demand instead of forming one shared eager feature chunk. Global error capture and confirmation state remain immediately available, while their standalone dialog surfaces load only on first use. The current production initial bundle is 437.47 kB raw and 120.34 kB estimated transfer, down from the 563.85-kB eager-feature baseline, with tightened 450-kB warning and 470-kB error budgets guarding regressions. Direct links and guarded navigation still load each complete flow. Browser smoke executes the booklet-requested fullscreen enter/exit path, verifies the configured header, and crosses the lazy start, workspace, content, runtime, participant, system-check, and admin surfaces
 - the production Angular shell now ships an installable same-origin web manifest and a scope-limited Service Worker. After one successful online visit, `/app/participant` can be opened or reloaded with the network disabled from versioned cached HTML, hashed bundles, lazy Participant chunks, styles, manifest, and icon; an accessible banner makes clear that sign-in and content loading still require connectivity. API routes, Participant current-state, Player definitions, and resources are never cached. Pending Player responses are instead copied into a bounded IndexedDB queue only after a failed save or when the Participant view closes; the Service Worker delivers them through the normal idempotent API immediately or with Background Sync, then the next Participant load reconciles and clears the local draft. Authored response-buffer timings therefore remain intact while closing the app no longer strands the newest response in page-only storage. The server keeps HTML and the Service Worker revalidating while serving content-hashed JavaScript/CSS as immutable, and dedicated Chromium smoke coverage proves both an offline navigation response and closed-view response delivery
-- the participant login uses the IQB 19.2.0 browser list from `b6a9777cd454`. Chrome and Edge qualify from 157, Firefox from ESR 140, and Safari and iOS Safari from 27.1. Older and unknown browsers receive an accessible warning and can continue signing in. The warning uses the original `%s` placeholders and disappears after sign-in. Tests compare both login policies and check the Chrome boundary in a browser
+- the participant login and public system configuration use the same release-specific browser list. The default and `FIRST_SLICE_ORIGINAL_UI_VERSION=19.2` use the IQB 19.2.0 list. Chrome and Edge qualify from 157, Firefox from ESR 140, and Safari and iOS Safari from 27.1. For `19.0`, Chrome and Edge qualify from 153, Firefox from ESR 140, and Safari and iOS Safari from 26.6. Older and unknown browsers receive an accessible warning and can continue signing in. The warning uses the original `%s` placeholders and disappears after sign-in. Tests compare both login policies and check the Chrome boundary in a browser
 - byte-preserving XML intake recognizes UTF-8, UTF-16, UTF-32, ISO-8859, Windows, CJK, and other legacy declarations across direct uploads, Data URLs, loose dependency assembly, and ZIP entries. XML-standard `ISO-10646-UCS-2` and `ISO-10646-UCS-4` aliases map onto the signature-aware UTF-16/32 decoders instead of being rejected as unknown; generic aliases accept either byte order only when the BOM or leading XML signature agrees. A production `iconv-lite` fallback extends Node's narrower WHATWG decoder set with allowlisted `ISO-8859-16`/Latin-10 and DOS `CP437`/`CP775`/`CP850`/`CP852`/`CP858` IANA aliases without admitting transport codecs such as base64, hex, or UTF-7 as XML encodings. Supported multibyte encodings are decoded strictly: incomplete UTF-8, UTF-16, UTF-32, Shift_JIS, and other WHATWG sequences fail with `source_document_xml_encoding_invalid_bytes` instead of entering normalization as replacement characters. Data-URL charset metadata remains authoritative when an XML declaration is absent. Original-corpus API gates preserve representative Romanian, German, Baltic, Czech, Cyrillic, Japanese, simplified/traditional Chinese, Korean, and Euro labels through the complete release projection across memory, file, and SQLite alongside a big-endian UCS-2 Booklet, a little-endian UCS-4 Booklet, a UCS-4 IMS manifest inside ZIP, and malformed multibyte rejection
 - ZIP entry names honor their declared encoding boundary: legacy names without the language-encoding flag continue through CP437 or a valid Info-ZIP Unicode Path field, while bit-11 names must be valid UTF-8. A malformed flagged name rejects the complete archive as `source_document_zip_invalid` instead of being normalized with replacement characters, matching the Original's libzip-backed archive-open boundary
 - ZIP imports now perform version-aware structural validation of bundled Verona `application/ld+json` metadata for the early `@id`/`@type`/`apiVersion` draft, the experimental `$schema`-only shape without `metadataVersion`, legacy 1.x/2.x, and strict 3.0/3.1 documents before staging: malformed/non-player documents, unsupported metadata or API versions, invalid core/nested fields, and player-reference/module-version/id mismatches fail with stable diagnostics. Unit references use `player-id@module-version`; `apiVersion` in the early draft and `specVersion` in later generations independently declare Verona API compatibility. A narrow, warning-bearing metadata-3.1 compatibility path accepts the official Lottie 1.2.2 release's legacy `$schema`, lowercase module type, `notSupportedFeatures`, and singleton dependency object only after structural validation; unrelated unknown fields remain invalid. Metadata-free legacy players remain importable with a stable warning because their reference cannot prove API compatibility, and the runtime ready handshake remains authoritative. The official `verona-player-simple` releases 1.0.1, 2.1.0, 4.0.0, and 5.2.0 negotiating APIs 2.1.0, 3.0.0, 4.0, and 5.2, the historical official ABI `3.3.0` scripted-survey Player negotiating API `2.1.0`, the current ABI `5.0.0` release declaring spec `5.0` while negotiating runtime API `4`, historical DAN `3.0.0` negotiating API `2.1.0`, and current DAN `3.1.0` declaring spec `5.0` while negotiating runtime API `4`, the historical official Speedtest `1.2.0` Player declaring spec `5.0` while negotiating runtime API `4`, the current official Speedtest `3.3.0` Player negotiating API `5.2`, the official Lottie `1.2.2` Player negotiating API `6.0`, the independent STARS `0.6.19` and current official STARS `0.7.2` packages plus the complete current Original STARS `0.6.40` system-test package negotiating API `6.0`, the original Verona 6 fixture, the full original Aspect `2.12.3` module and current official Aspect `2.12.6` release negotiating API `6.0`, all supported metadata generations, and a metadata-free browser player are executable compatibility gates. Current ABI additionally gates its `iqb-scripted@1.0` definition and JSON-string `allData` carrying `iqb-standard@1.1`; current DAN gates its release-tag/embedded-`3.1.0-beta` version boundary plus historical `IQBVisualUnitPlayerV2.1.0` JSON-string `all` state; current Speedtest gates its published definition-type/version mismatch and multi-part `iqb-standard@1.0` state; current Aspect gates metadata 2.0/spec 6.0 plus three JSON-string `iqb-standard@1.0` data parts. STARS 0.7.2 additionally gates `stars-unit-definition@5.3` and JSON-string `responses` carrying `iqb-standard@2.0`
@@ -1546,12 +1587,21 @@ real roster. Its full three-testlet structure imports and starts across memory,
 file, and SQLite, while the production browser gate exercises all three timed
 blocks and durable continuation through the final instruction alias.
 
-## Frontend Shell
+## Frontend entry points
 
-- `GET /` and `GET /app` now serve a production-facing Angular shell from [apps/web/src/app/app.component.ts](/Users/julian/code/testcenter-rewrite/rewrite-app/apps/web/src/app/app.component.ts)
-- the frontend is now split into routed views for workspace, content, runtime, and diagnostics via [apps/web/src/app/app.routes.ts](/Users/julian/code/testcenter-rewrite/rewrite-app/apps/web/src/app/app.routes.ts)
-- the shell persists non-secret form context locally, exposes guided flows for admin bootstrap/sign-in, admin-session reads, admin user management with selectable role-assignment cards and filtered admin-user/audit reads plus admin-user/audit CSV export, tenant/workspace directory selection and CSV export, workspace bootstrap, workspace overview CSV export, file-backed source-document loading with draft preview for XML/JSON/manifest files, import, filtered source-package/import-job/content-release CSV export, runtime with a non-persisted participant-password field, persisted participant roster import/listing/export with validation warnings and local parse preview, a participant launchpad for roster/link/session handoff, participant route session re-entry and local leave/reset, participant-entry API-error guidance for ambiguous workspace and launch issues, CSV/XML/JSON entry-link preview/download, filtered content reads, filtered participant-session/response/review reads and CSV exports, participant test-log inspection plus original-style CSV export, Original-compatible result archives containing response/log/review CSV and JSON reports (repeated `groupKey` query values select groups; omitting that filter exports every group in the authorized workspace), filtered workspace activity reads plus a separate audit CSV export, study-monitor booklet/unit/run progress, monitor status/group/booklet/unit cards that seed participant-matrix filters, a monitor review queue with focused response/review handoff, direct Runtime handoff from monitor run, run-detail review, and unit-detail run cards plus Runtime preparation from monitor detail roster cards, and study-monitor summary/matrix/run-detail CSV export, surfaces operational summaries plus an activity feed, switches authenticated study/group monitors into a reduced role-aware console that performs only monitor-authorized reads, and now has repo-native browser smoke coverage for the runtime lifecycle, blocked activation guard, failed-import retry flow, protected admin directory, tenant/workspace directory export, workspace overview export, file-backed manifest loading, source-package/import-job/content-release CSV export, CSV/XML/JSON participant roster entry-link generation/export, participant launchpad state, typed group-result archive and deletion flows, study-monitor booklet/unit/run progress/export, admin-session reads, admin-user/audit CSV export, response/review/test-log/activity CSV export, operator timeline/session/content/runtime filters, open-run selection filter sync, group-monitor UI isolation, activation-blocking runtime handoff, run-detail review handoff, and unit-detail review handoff
-- participant-matrix retrieval now keeps a 200-row server window independent from the operator's visible-card limit, so totals and hidden-row counts remain correct beyond 25 rows; detailed response cards always expose both session and test-run identity, including when a roster display name is present
+The [Angular routes](apps/web/src/app/app.routes.ts) serve the Original
+19 interface. Open `/app/` to sign in as a participant, `/app/ops` to
+sign in as an administrator or `/app/r/check-starter` to choose a public
+system check. An authenticated operator's start page lists the workspaces
+they may open. Where the account permits delegation, the corresponding
+workspace or tenant opens its own account directory.
+
+The former dashboard links `/app/workspace` and `/app/content` lead to
+the operator start page. `/app/runtime` leads to the participant starter.
+Use the workspace file page to upload a Testtakers document. The
+participant-roster API still returns operational migration candidates.
+The earlier shell's preview, locally stored forms and account-draft
+cards are outside the current user interface.
 
 ## Participant HTTP access
 
@@ -1644,6 +1694,8 @@ For browser-level frontend verification, run:
 npm run install:browsers
 npm run smoke:ui:content
 npm run smoke:ui:json-roster
+npm run smoke:ui:operational-only-roster
+npm run smoke:ui:native-speedtest
 npm run smoke:ui:participant-entry
 npm run smoke:ui:participant-code
 npm run smoke:ui:participant-confirmation
@@ -1671,39 +1723,54 @@ The content smoke also exercises a mixed workspace-file batch deletion: a safe f
 
 The `smoke:ui:participant-review` variant verifies the participant starter's compact-height scroll helper plus its review download before and after comment creation, including the original empty-`204` feedback, stable `testcenter-reviews.csv` filename, Original-compatible CSV shape, and participant-owned content. The `smoke:ui:admin-password-policy` variant boots the protected SQLite application with a non-default minimum and regular-expression rule, creates the first platform administrator under that rule, and verifies the effective public runtime projection plus Angular policy copy and native new-password constraints. The `smoke:ui:application-settings` variant verifies the independently configurable and routed `Impressum`, `Datenschutz`, and `Barrierefreiheit` pages, sanitizer enforcement, public settings projection, and full reset against the built application on SQLite.
 
-The `smoke:ui:participant-short-link` variant opens the Original-compatible `/#/<Login>` form in a fresh browser context, verifies replacement with the canonical Participant URL, and proves that the uniquely resolved roster entry reaches its signed-in Starter without tenant or workspace parameters or interference from stale browser scope.
+The `smoke:ui:participant-short-link` check opens the Original
+`/#/<Login>` form. With one available Booklet, a first navigation starts
+the Test directly. When a fragment changes in the running document,
+the participant chooses the Booklet on the Starter. The test verifies both
+paths, stale browser preferences and a fresh load of the same Test.
+The `smoke:ui:participant-code` check also exercises the protected login
+profiles. A direct link that requires a code cannot start a Test until
+the participant enters it. Reloading after that step must retain the
+same Test without a second sign-in or start.
 
-The `smoke:ui:participant-auto-start` variant covers the complementary Original login rule: a normal workspace-scoped sign-in with exactly one available Booklet immediately creates the run and opens its first Unit, while a code-free legacy short-link remains on the Starter. The `smoke:ui:participant-code` gate additionally proves that a successful second-code challenge continues that pending login into its only code-scoped Booklet, both from the normal form and from the Original `/#/<Login>` shorthand. The production `smoke:ui:proof-of-work` variant enables all three proof scopes and proves in Chromium that administrator credentials, participant passwords, and second codes each obtain and solve their own signed Worker challenge before those flows succeed.
+The `smoke:ui:participant-auto-start`, `smoke:ui:participant-confirmation`
+and `smoke:ui:verona-loading` checks use the native participant entry.
+The confirmation check also exercises both profiles' custom wording.
+The `smoke:ui:monitor-profile-editor` check edits and uploads the monitor
+profile on the workspace file page. It verifies replacement, download
+and the retained runs. The previous shell's inline editor was retired.
+See [Application parity checks](docs/APPLICATION-PARITY.md) for what
+the browser observes.
 
-The `smoke:ui:content` variant is a fast browser slice that stops after admin/workspace bootstrap, original loose multi-file upload, automatic transitive workspace-dependency capture, explicit fallback assembly, source-package import, release activation, and the content prompt read model; it also verifies direct unit `Definition` prompt extraction. The `smoke:ui:system-check` variant executes both original system-check definitions, gates the anonymous report-save dialog plus success redirect, migrates several original-format JSON reports through Angular, verifies resumable duplicate detection across a multi-check batch, and downloads legacy-compatible CSV plus JSON. The optional `smoke:ui:system-check-access` gate uses a private XML roster, native sign-in and numeric workspace routes. It verifies invalid credentials, scoped Systemcheck claims, denied foreign and anonymous writes, required fields, a report saved under the login name, and sign-out. The required Systemcheck CI gate separately covers single-claim auto-start and retirement of expired or revoked sessions. The `smoke:ui:json-roster` variant continues through CSV/XML/original Testcenter `Login`/JSON roster import, saved roster export, and generated participant entry links. The `smoke:ui:participant-entry` variant continues through participant-route action gating, automatic single-Booklet sign-in, start/resume, session re-entry, direct `Definition` prompt display, completion, and local leave/reset. The `smoke:ui:participant-code` variant stops after verifying the original password-first `<Booklet codes>` challenge, invalid-code guidance, code-scoped session creation, and non-persistence of the code in browser storage. The `smoke:ui:activation-roster-warnings` variant continues to the staged-release roster compatibility warning drill-down before stopping. The `smoke:ui:review-readiness` variant continues through participant start, detailed response filtering, review creation/filtering, and the runtime review-readiness checklist. The `smoke:ui:monitor-review` variant continues through the study-monitor review queue and verifies the focused response/review handoff into Runtime. The `smoke:ui:monitor-detail-review` variant verifies booklet-detail and group-detail response/review handoffs into Runtime. The `smoke:ui:participant-detail-review` variant verifies the participant-matrix drill-down and participant-detail response/review handoff into Runtime. The `smoke:ui:monitor-bulk` variant verifies exact-id selection, confirmation, bulk pause/resume responses, and live run-state reconciliation. The `smoke:ui:delete-group-results` variant verifies result-group selection, the three selected-group CSV downloads, workspace-key-confirmed aggregate deletion, and its post-delete read-model/activity effects. The `smoke:ui:admin-session-bulk` variant verifies exact active-session selection, signed-in-session exclusion, labelled in-app confirmation, server-side delegation/audit enforcement, revocation of two live delegated bearer sessions, and automatic token/session cleanup plus reload in a second browser whose exact session was revoked. The `smoke:ui:admin-password-reset-confirmation` variant verifies the shared confirmation's safe initial focus and Escape cancellation before explicitly approving the reset, then proves old-password invalidation and the mandatory next-login change. The `smoke:ui:admin-password-change` variant covers the global account identity/role/scope panel and operator-shell sign-out plus the mandatory post-reset change and voluntary self-service path, including current-password rejection, double entry, complete session revocation, old-password invalidation, and renewed sign-in. The `smoke:ui:admin-password-bulk` variant generates a distinct 24-character password for each selected account, applies every reset through the existing delegation boundary, verifies old/new sign-in behavior, and validates the one-time CSV handoff plus in-memory cleanup. The `smoke:ui:admin-role-bulk` variant reuses the bounded exact account selection to assign one scoped role to two accounts through independent delegation checks and audit events, retaining only failures for retry. The `smoke:ui:admin-status-bulk` variant disables two delegated accounts through Angular, proves their live bearer tokens are rejected, and confirms that both session IDs are formally visible as revoked. The `smoke:ui:admin-delete` variant drives the shared confirmation across the preceding account mutations, permanently deletes two delegated accounts through Angular, verifies their directory and session removal, and requires retained deletion audits with exact role/session counts. The full SQLite variants build the Angular frontend, boot the built API process on SQLite, and drive a real browser through:
+The production `smoke:ui:proof-of-work` variant enables all three proof scopes and proves in Chromium that administrator credentials, participant passwords, and second codes each obtain and solve their own signed Worker challenge before those flows succeed.
 
-- admin bootstrap, current-session, sign-out, sign-in, mandatory and current-password-verified voluntary self-service password changes, protected tenant/workspace directory reads, protected admin-user and audit read models plus their filters, admin-user creation, individual and bounded unique-password batch resets, scoped role assignment/revocation, bounded best-effort session revocation, status deactivation with cascading live-session revocation, and confirmed permanent account deletion with retained audit evidence
-- workspace bootstrap and workspace overview export
-- source-package import/export, protected byte-exact source-file download with file-size/dependency cards, import-job/content-release export, release activation, direct unit `Definition` prompt extraction, and roster-compatibility warning drill-downs for staged releases
-- original system-check execution, saved-report statistics/deletion, resumable multi-file legacy JSON migration, and original-compatible CSV/JSON report exports
-- participant sign-in, optional participant-password entry, original per-booklet second-code challenge, code-scoped session reuse, session resume, direct `Definition` prompt display, and participant completion
-- byte-exact execution of the complete original three-unit IQB Aspect 2.12.3 booklet, including text/radio/page-state persistence, the 16.17 MB four-image Voud, separate Prev/Next controls, forward/backward host navigation, and reload restoration; an independent gate combines the current official Aspect 2.12.6 release with the current byte-exact Original `testcenter-sample1` Unit/Voud/Vomd graph and restores all three `iqb-standard@1.0` data parts after reload
-- CSV/TSV/semicolon roster import with canonical or alias headers, XML/original Testcenter `Login`/JSON participant roster import including password-required metadata, participant-session export, and open-run export through the runtime shell
-- response and review CSV export plus review-readiness inspection through the runtime shell
-- study-monitor summary, prioritized attention cards, status/group/booklet/unit-card participant-matrix filtering, review queue with focused response/review handoff, group drill-down, booklet drill-down, unit-progress cards, run drill-down, direct monitor-run Runtime handoff, monitor-detail Runtime preparation, study-monitor CSV export, filtered participant-matrix CSV export, selected run-detail CSV export, and open-run CSV export
-- workspace activity filtering and workspace log CSV export
-- failed import diagnostics on a broken package
-- retrying that failed import on the same package identity
-- diagnostics and config reads
+### Choosing a browser check
 
-The named `smoke:ui:verona-player-families` slice additionally runs the
-byte-exact current Original Speedtest system-test package introduced at
-`6455e265421777124f379090257365b70b21641f`. The complete package contains the
-Player, two Units and definitions, a seven-entry Booklet with three nested
-10-minute Testlets, and its real password-protected roster. Import and launch
-are gated across memory, file, and SQLite; production Chromium completes the
-full 21-question sequence, confirms all three timed-block exits, verifies each
-alias-scoped question and summary state, reaches the final instruction alias,
-and restores every intermediate instruction position after reload.
+Commands without `:built` prepare their build. Use `:built` when testing
+a fresh build of the same revision. The aggregate `smoke:ui` runs the
+browser journeys listed in [package.json](package.json). For full
+requirement coverage use the [application parity plan](docs/APPLICATION-PARITY.md).
+It checks individual observations within each command.
 
-The named `smoke:ui:verona-player-families` slice stops after executing the official Simple Player generations, the independent historical ABI 3.3.0 and current ABI 5.0.0 scripted-survey packages, current Aspect 2.12.6 assessment, historical DAN 3.0.0 and current DAN 3.1.0 visual-assessment packages, historical STARS 0.6.19 and current official STARS 0.7.2 choice-interaction, historical Speedtest 1.2.0 timed-choice and current Speedtest 3.3.0 multi-question choice, and Lottie 1.2.2 shared-parameter Players, the complete current Original STARS 0.6.40 system-test graph, the historical metadata-free `IQBVisualUnitPlayerV2.99.2` Testbed graph, and the official `verona-modules-ib` 0.2 ItemBuilder migration feasibility snapshot with DIPF runtime 9.9.0. It gates type-faithful API-2 through API-6 response restoration, including ABI 5.0.0's and DAN 3.1.0's metadata-spec-5/runtime-API-4 splits, Aspect's three JSON-string `iqb-standard@1.0` state parts, DAN's retained `IQBVisualUnitPlayerV2.1.0` state, and ABI's JSON-string `allData` response array, nested-resource delivery, automatic Player navigation, and test-wide shared-parameter restoration after reload while leaving the separate PWA offline-shell check to its dedicated smoke slice. The IB snapshot remains separate: a hash-pinned immediate-parent-only delivery adapter allows the opaque sandbox's controller messages without modifying raw vendor fixtures or weakening its origin boundary. The focused IB gate proves real trusted input and exact durable response reload in both interfaces. The longer family's resource-response wait still needs separate headful acceptance, and the upstream feasibility Player does not apply supplied Unit state visually after reload; this is not a production-release or full interactive-restoration parity claim.
+| Command after `npm run` | What it verifies |
+| --- | --- |
+| `smoke:ui:content` | Multipart imports, report details, exact downloads, dependency-aware deletion, rejected ID changes and counts after reload |
+| `smoke:ui:json-roster` | Roster handling through the supported file and service paths |
+| `smoke:ui:operational-only-roster` | A study Login without participants, its profile and the study card on each UI version |
+| `smoke:ui:participant-entry` | Loading, automatic start, leaving and resuming a protected run, fresh restart and final lock |
+| `smoke:ui:participant-confirmation` | Participant entry and the starter's access, cancellation and confirmation checks |
+| `smoke:ui:native-delegation` | Delegated access, account changes, filters, selected sessions and password handoff |
+| `smoke:ui:monitor-detail-review` | Links from group and study monitoring into the permitted review views |
+| `smoke:ui:native-player-releases` | Simple Player APIs 2 through 6, publisher fixtures, IB, official EVA and DAN variants |
+| `smoke:ui:verona-player-families` | ABI, Aspect, DAN, EVA, STARS, Speedtest, Lottie, IB and the complete timed Speedtest described below |
 
-The named `smoke:ui:participant-confirmation` slice gates the Participant Player's labelled in-app leave confirmation against a Trial default prompt and an imported Simulation override. It verifies the safe cancel path, explicit destructive continuation, and completion after the Player's latest response has settled. It also returns a saving-mode participant from a simultaneously confirm-timed and leave-locked Unit, proving one merged dialog, one request carrying both confirmations, atomic timer cancellation plus Unit locking, and no follow-up dialog.
+`smoke:ui:native-speedtest` runs just the timed Speedtest with each
+interface profile. The workspace ZIP contains the seven files of IQB
+Testcenter 19.0.0. The browser completes three ten-minute blocks, confirms
+each exit and reloads the next instruction. It checks all 21 answers and
+totals under their respective aliases. See the [fixture provenance](test-fixtures/original-testcenter/README.md#speedtest-with-timed-blocks)
+for the difference between the release XML and the earlier source-package
+corpus.
 
 The STARS corpus retains the byte-exact metadata-2.0/API-6 Player from a fixed official Testbed commit and a radio-button definition from the matching 0.6.19 source tag as historical independent-family coverage. It also pins the current official 0.7.2 release and its byte-exact BUTTONS option-text definition from the same source tag; production SQLite/Chromium gates `stars-unit-definition@5.3`, persists its `iqb-standard@2.0` choice in JSON-string `responses`, and restores the selection after reload. Separately, the current Original Testcenter package pins the complete 0.6.40 Player/Unit/Voud/Vomd/28-alias Booklet/Testtakers graph. Its production SQLite/Chromium gate imports the unmodified assets, signs in through the original hot-return account, persists `iqb-standard@2.0` responses on aliases `1` and `2`, follows the Player's continue navigation, and restores the second selected option after reload. The dedicated `smoke:ui:stars-recovery` slice additionally proves that the bounded 200-entry browser outbox retains 56 alias-scoped responses from two valid participant runs across one actual hard reload with the active save route unavailable. It restores the visible response semantically after Player JSON reserialization, drains only that run with its visible Unit first, retains the other run exactly until its own session opens and drains visible-Unit-first, then mirrors a separate 28-Unit queue into IndexedDB on page close, replays it idempotently, and leaves both queues empty. A separate mid-drain reload settles seven of 28 responses, retains exactly the remaining 21 across the Player restart, tolerates the idempotent visible-Unit reserialization, and finishes with all server responses committed and the browser queue empty. A complete Chromium browser-process crash after the origin store has settled, followed by relaunch from the same persistent profile, proves that another complete 28-Unit queue drains without any `pagehide` handoff. At the storage boundary, a full 200-entry outbox rejects a 201st independent Unit instead of silently evicting an older response; the Participant sees the failed save, every secured entry remains byte-for-byte present, and an explicit retry persists the current answer after capacity is released.
 
@@ -1717,7 +1784,11 @@ restoration, and the unchanged JSON-string `elementCodes`,
 `stateVariableCodes`, and `geometryVariableCodes` representation inside
 `iqb-standard@1.0` state.
 
-The `smoke:ui:operator-auth` variant repeats the browser flow with `FIRST_SLICE_OPERATOR_AUTH_REQUIRED=true`, verifying that the shell can carry the admin bearer session into protected operator routes. The `smoke:ui:postgres` variant migrates the configured Postgres database first, then runs the protected browser flow against the Postgres-backed API.
+`smoke:ui:operator-auth` checks initial setup, scoped workspace access,
+revocation and sign-out. With `FIRST_SLICE_POSTGRES_URL` set to a
+disposable database, `smoke:ui:postgres` runs the protected operator,
+workspace file and participant-monitor-review journeys in isolated
+PostgreSQL scopes.
 
 For the full containerized release path, run:
 
@@ -1752,6 +1823,7 @@ For runtime probes:
 
 - `/healthz` is a liveness check
 - `/readyz` is a storage-aware readiness check
+  - On PostgreSQL it checks that the current connection permits writes and has insert and update privileges on `test_runs`. Missing tables and read-only connections return HTTP 503 with `storage_not_ready`. The probe does not modify any runs. An actual write may still fail for other reasons such as insufficient disk space.
 - `/metrics` returns JSON runtime metrics including normalized request counts by route, route latency summaries, and process memory
 - `/metrics/prometheus` exposes the same runtime counters in Prometheus text format
 - `/diagnostics/runtime` returns recent in-process operational events together with build, storage, and memory context

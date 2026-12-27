@@ -12,28 +12,47 @@ const load=(file,bindings={})=>{
 };
 const textBytes=readFileSync(new URL('../apps/web/src/app/native-participant/shared/objects/custom-texts.json',import.meta.url));
 const customTextDefaults=JSON.parse(textBytes);
-const {originalSettingsCustomTextCatalog:catalog}=load('original-settings-catalog.ts',{customTextDefaults});
+const {nativeMonitorDefaultTexts}=load('native-monitor/native-monitor-default-texts.ts');
+const catalogFor=version=>load('original-settings-catalog.ts',{
+ customTextDefaults,nativeMonitorDefaultTexts,originalUiVersion:()=>version
+}).originalSettingsCustomTextCatalog;
+const catalog=catalogFor('19.2');
 const {originalNoticeDefaults}=load('original-notice-defaults.ts');
-const {OriginalApplicationSettingsController:Controller,originalWarningExpiration,originalWarningDay}=load('original-application-settings-controller.ts',{
+const {OriginalApplicationSettingsController:Controller,originalWarningExpiration,originalWarningDay,parseOriginalWarningDate}=load('original-application-settings-controller.ts',{
  productionApiRoutes,defaultApplicationSettings,originalSettingsCustomTextCatalog:catalog,originalNoticeDefaults
 });
 const clone=v=>structuredClone(v),defer=()=>{let resolve;const promise=new Promise(done=>resolve=done);return{resolve,promise};};
 const assignmentEditorPath=productionApiRoutes.admin.applicationAssets+'?includeAssignments=true';
 const assignmentSnapshot=server=>({items:[],applicationSettings:clone(server),assetAssignmentIds:{}});
 const fixture=(handler)=>{
- const session={token:'owned'},calls=[],accepted=[],server={...clone(defaultApplicationSettings),customTexts:{gm_headline:'Stored title',unknown:'  retained  '},globalWarningText:'warning',globalWarningExpiresAt:'2099-12-23T14:00:00.000Z'};
+ const session={token:'owned'},calls=[],accepted=[],refreshes=[],server={...clone(defaultApplicationSettings),customTexts:{gm_headline:'Stored title',unknown:'  retained  '},globalWarningText:'warning',globalWarningExpiresAt:'2099-12-23T14:00:00.000Z'};
  const controller=new Controller(async(method,path,body,token)=>{
   const call={method,path,body,token};calls.push(call);if(handler)return handler(call,server);
   if(method==='PATCH'){assert.equal(path,productionApiRoutes.admin.patchOriginalApplicationSettings);const texts=body.customTexts?{...server.customTexts,...body.customTexts}:server.customTexts;Object.assign(server,body,{customTexts:texts});return{applicationSettings:clone(server)};}
   if(path===assignmentEditorPath)return assignmentSnapshot(server);
   return path===productionApiRoutes.admin.applicationAssets?{items:[]}:{applicationSettings:clone(server)};
- },()=>session.token,value=>accepted.push(value),()=>{});return{controller,session,calls,accepted,server};
+ },()=>session.token,value=>accepted.push(value),()=>{},(...args)=>refreshes.push(args));return{controller,session,calls,accepted,server,refreshes};
 };
 test('the 19.2 settings editor retains all 127 upstream labels, defaults and their order',()=>{
  // definitions/testtaker/custom-texts.json at iqb-berlin/testcenter b6a9777.
  assert.equal(createHash('sha256').update(textBytes).digest('hex'),'d21bb253a789c48d1964578a37daa465fcb2bc3ffb336193c021d9ec72f87235');
  assert.equal(catalog.length,127);
+ assert.deepEqual(catalogFor(undefined),catalog);
  assert.deepEqual(catalog,Object.entries(customTextDefaults).map(([key,value])=>({key,label:value.label,defaultValue:value.defaultvalue,group:key.split('_')[0]})));
+});
+test('the 19.0 settings editor retains all 102 labels, defaults and the unlock warning in source order',()=>{
+ const entries=catalogFor('19.0');
+ // JSON of the projected entries in definitions/testtaker/custom-texts.json
+ // at iqb-berlin/testcenter 19.0.0 (c35cff81383949b4664e0fdffa3ba1154d144d9d).
+ assert.equal(entries.length,102);
+ assert.equal(createHash('sha256').update(JSON.stringify(entries)).digest('hex'),
+  '397273e513d3d8c2f202ec291c8a9af897ffead6e259d754b4e0a4fd47c48aca');
+ const key='gm_control_unlock_success_warning';
+ assert.equal(entries.find(entry=>entry.key===key).defaultValue,nativeMonitorDefaultTexts[key]);
+ assert.equal(entries.find(entry=>entry.key==='gm_col_personLabel').defaultValue,'Teilnehmer');
+ assert.equal(catalog.some(entry=>entry.key===key),false);
+ assert.equal(catalog.find(entry=>entry.key==='gm_col_personLabel').defaultValue,'Login');
+ assert.deepEqual(catalogFor('19.2'),catalog);
 });
 test('separate custom-text save preserves the latest title, warning, unknown overrides and unsaved general fields',async()=>{
  const f=fixture();await f.controller.connect('owned');f.controller.general.appTitle='Unsaved local';
@@ -76,6 +95,40 @@ test('the general editor displays Original notice defaults and preserves raw con
  assert.equal(f.controller.general.privacyNotice,'External configured notice');
  assert.equal(f.controller.generalDirty,false);
 });
+test('a title change preserves the current theme and the full precision of another editor’s warning',async()=>{
+ const f=fixture();
+ await f.controller.connect('owned');
+ const other={themeName:'Sekundar',globalWarningText:'Other warning',globalWarningExpiresAt:'2099-12-23T12:43:35.123Z'};
+ Object.assign(f.server,other);
+ f.controller.general.appTitle='New title';
+ assert.equal(await f.controller.saveGeneral(),true);
+ assert.deepEqual(f.calls.find(call=>call.method==='PATCH').body,{appTitle:'New title'});
+ for(const [key,value] of Object.entries(other))assert.equal(f.server[key],value);
+ assert.equal(f.controller.general.themeName,'Sekundar');
+ assert.equal(f.controller.general.globalWarningText,other.globalWarningText);
+ assert.equal(f.controller.generalDirty,false);
+});
+test('a warning text edit keeps the stored minute and second, and only an edited expiry rounds to the hour',async()=>{
+ const f=fixture();
+ const precise='2099-12-23T14:43:35.123Z';
+ f.server.globalWarningExpiresAt=precise;
+ await f.controller.connect('owned');
+ f.server.appTitle='Remote title';
+ f.controller.general.globalWarningText='';
+ assert.equal(await f.controller.saveGeneral(),true);
+ assert.deepEqual(f.calls.at(-1).body,{globalWarningText:''});
+ assert.equal(f.server.globalWarningExpiresAt,precise);
+ assert.equal(f.controller.general.appTitle,'Remote title');
+ f.controller.general.warningDay='2099-12-28';
+ f.controller.general.warningHour='10';
+ f.server.globalWarningText='Remote warning';
+ assert.equal(await f.controller.saveGeneral(),true);
+ assert.deepEqual(f.calls.at(-1).body,{globalWarningExpiresAt:new Date(2099,11,28,10).toISOString()});
+ assert.equal(f.server.globalWarningText,'Remote warning');
+ f.controller.general.warningDay='';
+ assert.equal(await f.controller.saveGeneral(),true);
+ assert.deepEqual(f.calls.at(-1).body,{globalWarningExpiresAt:null});
+});
 test('editing a configured notice and clearing it are explicit patch operations',async()=>{
  const f=fixture();
  f.server.legalNoticeHtml='<p>Owned notice</p>';
@@ -93,7 +146,10 @@ test('general and assignment writes leave the other editor maps out of their rep
  const f=fixture();await f.controller.connect('owned');f.controller.general.appTitle='Saved';assert.equal(await f.controller.saveGeneral(),true);
  const general=f.calls.find(c=>c.method==='PATCH').body;assert.equal(Object.hasOwn(general,'customTexts'),false);assert.equal(Object.hasOwn(general,'assetAssignments'),false);
  f.controller.setAssignment('logo','asset:owned');await f.controller.saveAssignments();const body=f.calls.filter(c=>c.method==='PATCH').at(-1).body;
- assert.deepEqual(body,{assetAssignmentIds:{logo:'asset:owned'}});
+ assert.deepEqual(body,{assetAssignmentIds:{logo:'asset:owned'},expectedAssetAssignmentIds:{}});
+ f.controller.setAssignment('logo',undefined);
+ assert.equal(await f.controller.saveAssignments(),true);
+ assert.deepEqual(f.calls.at(-1).body,{assetAssignmentIds:{},expectedAssetAssignmentIds:{logo:'asset:owned'}});
 });
 test('a same-name catalog refresh keeps the selected asset ID and a stale save requires a new selection',async()=>{
  const previous={applicationAssetId:'asset:old',originalName:'shared.png'};
@@ -117,13 +173,14 @@ test('a same-name catalog refresh keeps the selected asset ID and a stale save r
  assert.equal(await f.controller.saveAssignments(),false);
  assert.match(f.controller.problem,/inzwischen entfernt/);
  assert.deepEqual(f.calls.filter(call=>call.method==='PATCH').map(call=>call.body),[
-  {assetAssignmentIds:{logo:previous.applicationAssetId,loginIllustration:illustration.applicationAssetId}}
+  {assetAssignmentIds:{logo:previous.applicationAssetId,loginIllustration:illustration.applicationAssetId},
+   expectedAssetAssignmentIds:{logo:previous.applicationAssetId}}
  ]);
  assert.equal(await f.controller.connect('owned'),true);
  assert.deepEqual(f.controller.assignmentIds,{});
  f.controller.setAssignment('logo',replacement.applicationAssetId);
  assert.equal(await f.controller.saveAssignments(),true);
- assert.deepEqual(f.calls.at(-1).body,{assetAssignmentIds:{logo:replacement.applicationAssetId}});
+ assert.deepEqual(f.calls.at(-1).body,{assetAssignmentIds:{logo:replacement.applicationAssetId},expectedAssetAssignmentIds:{}});
 });
 test('a failed assignment snapshot never allows an empty replacement save',async()=>{
  const f=fixture((call,server)=>{
@@ -169,4 +226,48 @@ test('Source deletion requests the explicit cascade and refreshes accepted assig
  assert.equal(await f.controller.deleteAsset('owned'),false);assert.equal(reads,1);assert.deepEqual(f.controller.assets,[]);
  assert.equal(await f.controller.saveAssignments(),false);
  assert.equal(f.calls.filter(call=>call.method==='DELETE').length,1);
+});
+
+test('a late successful settings write refreshes public data without publishing the retired editor snapshot',async()=>{
+ for(const phase of ['home','logout','new session','failed','current']){
+  const held=Promise.withResolvers();
+  const f=fixture((call,server)=>call.method==='PATCH'?held.promise:
+   call.path===assignmentEditorPath?assignmentSnapshot(server):{applicationSettings:clone(server)});
+  await f.controller.connect('owned');
+  const before=clone(f.server);
+  f.controller.general.globalWarningText='Maintenance works';
+  f.controller.general.appTitle='Updated title';
+  const save=f.controller.saveGeneral();
+  if(phase==='home'||phase==='failed')f.controller.destroy();
+  if(phase==='logout')f.session.token='';
+  if(phase==='new session'){
+   f.session.token='next';
+   await f.controller.connect('next');
+   f.controller.general.appTitle='Unsaved current title';
+  }
+  if(phase==='failed')held.reject(Error('not saved'));
+  else held.resolve({applicationSettings:{...before,appTitle:'Updated title',globalWarningText:'Maintenance works'}});
+  assert.equal(await save,phase==='current');
+  assert.equal(f.calls.filter(call=>call.method==='PATCH').length,1);
+  assert.deepEqual(f.refreshes,phase==='failed'||phase==='current'?[]:[[]]);
+  assert.equal(f.accepted.at(-1).appTitle,phase==='current'?'Updated title':before.appTitle);
+  if(phase==='new session')assert.equal(f.controller.general.appTitle,'Unsaved current title');
+ }
+});
+
+test('warning dates keep the local calendar day for German and ISO input and reject invalid dates',()=>{
+ for (const [value,day] of [['03.11.2050','2050-11-03'],[' 29.12.2050 ','2050-12-29'],['3.1.2050','2050-01-03'],
+   ['29.02.2048','2048-02-29'],['2050-01-02','2050-01-02']]) {
+   const input=parseOriginalWarningDate(value);
+   assert.equal(originalWarningDay(input), day);
+   const expires=new Date(originalWarningExpiration(originalWarningDay(input),'13'));
+   assert.equal(originalWarningDay(expires),day);
+   assert.equal(expires.getHours(),13);
+ }
+ for (const value of ['31.02.2050','12.13.2050','00.12.2050','29.02.2050','2050-02-29','01.01.01','03.11.']) {
+   assert.equal(Number.isNaN(parseOriginalWarningDate(value).getTime()),true,value);
+ }
+ for (const value of [null,undefined,'','12/12/2050','2050-01-02T13:00:00.000Z',new Date(2050,0,2)]) {
+   assert.equal(parseOriginalWarningDate(value),undefined);
+ }
 });

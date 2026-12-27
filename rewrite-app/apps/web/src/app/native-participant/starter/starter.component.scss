@@ -10,6 +10,8 @@
 .intro .flex-column {
   display: flex;
   flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .intro {
@@ -39,10 +41,30 @@
   gap: 24px;
 }
 
-:host(.participant-chooser) {
-  .intro, .cards {
-    max-width: calc(100% - 32px);
-  }
+.cards > h2 {
+  font-size: 1.17em;
+  margin-block: 1em;
+}
+
+.cards > h2.tool-title {
+  font-size: 1em;
+  margin-block: 1.33em;
+}
+
+.intro, .cards {
+  max-width: calc(100% - 32px);
+}
+
+.cards > button.starter {
+  height: auto;
+  min-height: 40px;
+  padding-block: 8px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+
+  // A scroll can move a card under a stationary pointer. Keep its hit area
+  // fixed just like the adjacent booklet and monitor buttons.
+  &:hover { transform: none; }
 }
 
 :host ::ng-deep .mat-expansion-panel-body {
@@ -54,14 +76,44 @@
 .scroll-button {
   // The Source uses a plain browser button, even inside the themed Starter.
   all: revert;
-  position: sticky;
+  // Keep the hint out of the system check list's scroll height. Removing
+  // a sticky button can move the last option during a click.
+  position: fixed;
   bottom: 24px;
   right: 24px;
-  align-self: end;
 
   display: flex;
   flex-direction: column;
   align-items: center;
+
+  &:hover { transform: none; }
+}
+
+// On a wide booklet chooser there is room beside the 684px cards for
+// the native control, its inset and a classic scrollbar. Let the outlet
+// position it so the scrollbar and scroll range match the Original.
+@media (min-width: 1024px) {
+  :host(.participant-chooser) .scroll-button {
+    position: sticky;
+    align-self: end;
+  }
+}
+
+// The shared login outlet reserves this space outside the scrolling list.
+// Neither the button nor its label should cover a card on a narrow screen.
+@media (max-width: 720px) {
+  .scroll-button {
+    bottom: calc(6px + env(safe-area-inset-bottom, 0px));
+    right: 16px;
+    flex-direction: row;
+    justify-content: center;
+    gap: 8px;
+    box-sizing: border-box;
+    min-height: 44px;
+    max-width: calc(100% - 32px);
+    padding-inline: 12px;
+    overflow-wrap: anywhere;
+  }
 }
 
 .sentinel {

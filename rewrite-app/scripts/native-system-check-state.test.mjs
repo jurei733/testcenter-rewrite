@@ -172,6 +172,7 @@ test('native directory keeps exact int64 identity, ordered duplicates and arbitr
 // orders. The opener is a code capability; all requests/dialog ownership stays
 // with the document, including an early fallback and later routed registration.
 const rootCore=await import('@angular/core');
+const httpError=await import(errorUrl);
 const rootSource=await readFile(new URL('../apps/web/src/app/bootstrap-root.component.ts',import.meta.url),'utf8');
 const rootCode=ts.transpileModule(rootSource,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,experimentalDecorators:true}}).outputText;
 function rootFixture(t,pathname='/app/r/check-starter',online=true,settings={loaded:()=>true}){
@@ -186,7 +187,7 @@ function rootFixture(t,pathname='/app/r/check-starter',online=true,settings={loa
   if(spec==='@angular/core')return {...rootCore,Component:()=>value=>value,Injector:'injector',inject:key=>bindings[key],effect:callback=>{effects.push(callback);callback();}};
   if(spec==='@angular/router')return {Router:'router',RouterOutlet:class{},NavigationEnd:class{},NavigationStart:class{}};
   if(spec==='@angular/core/rxjs-interop')return {takeUntilDestroyed:()=>{}};
-  if(spec.endsWith('native-http-error'))return {NativeMonitorHttpError:class extends Error{constructor(status,message,response){super(message);this.status=status;this.response=response;}}};
+  if(spec.endsWith('native-http-error'))return httpError;
   if(spec.endsWith('application-settings.service'))return {ApplicationSettingsService:'settings'};
   if(spec.endsWith('bug-report-dialog.component'))return {BugReportDialogComponent:class{}};
   if(spec.endsWith('bug-report.service'))return {BugReportService:'bugReports'};
@@ -231,6 +232,33 @@ test('a destroyed document cannot display a pending fallback or a subsequently r
 test('a genuinely new mode failure replaces the old dialog once under the same document owner',t=>{
  const f=rootFixture(t),first=Error('first failure'),second=Error('second failure');f.register();f.problem(first);f.problem(second);
  assert.equal(f.opens.length,2);assert.deepEqual(f.closed,[first]);assert.equal(f.opens[0].owner,f.opens[1].owner);assert.equal(f.opens[1].error,second);
+});
+test('a disconnected run owns the retry action without a second transport dialog',async t=>{
+ const f=rootFixture(t,'/app/native-test/1/u/1');
+ const error=new TypeError('Network unavailable');
+ f.problem(error);
+ f.component.interruptedRun.set(true);
+ f.problem(error);
+ f.fallback.resolve({openNativeSystemCheckInstallationError:f.open});
+ await settleRoot();
+ assert.equal(f.opens.length,0);
+ f.register();
+ f.problem(new httpError.NativeMonitorHttpError(503,'Unavailable'));
+ assert.equal(f.opens.length,0);
+ const invalid=new Error('Unexpected public configuration');
+ f.problem(invalid);
+ assert.equal(f.opens.length,1);
+ assert.equal(f.opens[0].error,invalid);
+});
+test('opening the reconnect view retires an already visible network dialog',t=>{
+ const f=rootFixture(t,'/app/native-test/1');
+ const error=new TypeError('Network unavailable');
+ f.register();f.problem(error);
+ assert.equal(f.opens.length,1);
+ f.component.interruptedRun.set(true);f.problem(error);
+ assert.deepEqual(f.closed,[error]);
+ f.component.interruptedRun.set(false);f.problem(error);
+ assert.equal(f.opens.length,2);
 });
 test('an offline participant entry defers the mode error and refreshes it when it reconnects',t=>{
  const f=rootFixture(t,'/app/native-start/login',false);
@@ -296,4 +324,103 @@ test('a late wrapper failure cannot revoke an already registered working error p
  let reject;const failed=new Promise((_resolve,fail)=>reject=fail),exports={};
  new Function('exports','require',presenterCode)(exports,spec=>spec==='@angular/core'?{...rootCore,Injectable:()=>value=>value}:failed);
  const presenter=new exports.NativeErrorPresenterService(),pending=presenter.ready(),open=()=>()=>{};presenter.register(open);assert.equal(await pending,open);reject(Error('late wrapper transport'));await settleRoot();assert.equal(await presenter.ready(),open);assert.equal(presenter.presenter(),open);
+});
+
+async function reportView() {
+  const path = '../apps/web/src/app/system-check-view.component.ts';
+  const file = ts.createSourceFile(path, await readFile(new URL(path, import.meta.url), 'utf8'), ts.ScriptTarget.Latest, true);
+  const component = file.statements.find(node => ts.isClassDeclaration(node) && node.name.text === 'SystemCheckViewComponent');
+  const parser = file.statements.find(node => ts.isVariableStatement(node) &&
+    node.declarationList.declarations.some(declaration => declaration.name.getText(file) === 'readSystemCheckUnitResponse'));
+  const members = ['cancelSystemCheckReport', 'startReportSave', 'takeReportDecision', 'closeReportSaveDialog', 'submitAnonymousReport', 'saveReport', 'reportPayload',
+    'run', 'canSaveReport', 'isSystemCheckSession', 'requiresMediaResponse', 'requiredQuestionsAnswered',
+    'unansweredRequiredQuestions', 'questionnaireEntries', 'reportSaveDialogOpen'];
+  const source = parser.getText(file) + '\nexport class ReportView {\n' +
+    members.map(name => component.members.find(member => member.name?.getText(file) === name).getText(file)).join('\n') + '\n}';
+  const {ReportView} = await import(url(ts.transpileModule(source, {
+    compilerOptions: {target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ES2022}
+  }).outputText));
+  const sent = [];
+  const binding = {owner: new AbortController()};
+  const view = Object.assign(new ReportView(), {
+    nativeBinding: binding, nativeQuestionnaireVisited: true, step: 'report', answers: {place: 'Schule 42'},
+    systemCheck: {questions: [{id: 'place', type: 'string', required: true, prompt: 'Schule'}]},
+    native: {
+      directReports: false, current: actor => actor === binding && !binding.owner.signal.aborted,
+      save: async (actor, body) => sent.push({actor, body})
+    },
+    unitResponse: '', environmentEntries: [], networkEntries: [], refreshView() {}
+  });
+  return {view, binding, sent};
+}
+
+test('a submitted system check uses the displayed answers once even when Back resets the questionnaire', async () => {
+  const {view, binding, sent} = await reportView();
+  view.startReportSave();
+  assert.equal(view.reportSaveDialogOpen, true);
+  view.step = 'welcome';
+  view.answers = {};
+  view.nativeQuestionnaireVisited = false;
+  view.submitAnonymousReport({title: 'Accepted report', key: 'owned-key'});
+  await Promise.resolve();
+  view.submitAnonymousReport({title: 'Second report', key: 'wrong'});
+  assert.equal(view.reportSaveDialogOpen, false);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].actor, binding);
+  assert.equal(sent[0].body.title, 'Accepted report');
+  assert.equal(sent[0].body.keyPhrase, 'owned-key');
+  assert.equal(sent[0].body.questionnaire[0].value, 'Schule 42');
+});
+
+test('a cancelled or stale system check cannot submit an earlier report to a new owner or mode', async () => {
+  for (const change of [
+    view => view.closeReportSaveDialog(),
+    view => view.nativeBinding.owner.abort(),
+    view => { view.systemCheck = {...view.systemCheck}; },
+    view => { view.native.directReports = true; },
+    view => { view.destroyed = true; },
+    view => { view.mediaReloadRequired = true; },
+    view => { view.mediaResponseConfirmed = false; }
+  ]) {
+    const {view, sent} = await reportView();
+    view.systemCheck.mediaPlayerUrl = 'owned';
+    view.mediaResponseConfirmed = true;
+    view.startReportSave();
+    assert.equal(view.reportSaveDialogOpen, true);
+    change(view);
+    view.submitAnonymousReport({title: 'Prior report', key: 'owned-key'});
+    assert.equal(view.reportSaveDialogOpen, false);
+    assert.deepEqual(sent, []);
+  }
+});
+
+test('exit during a report decision waits for confirmation or cancellation and respects the original owner', async () => {
+  for (const decision of ['confirm', 'cancel', 'stale confirm', 'stale cancel', 'changed check']) {
+    const {view, binding, sent} = await reportView();
+    let exits = 0;
+    view.native.exit = async () => { exits++; };
+    view.native.save = async (actor, body, media, exit) => sent.push({actor, body, media, exit});
+    view.startReportSave();
+    await view.cancelSystemCheckReport();
+    assert.equal(exits, 0);
+    assert.equal(view.reportSaveDialogOpen, true);
+    if (decision.startsWith('stale')) binding.owner.abort();
+    if (decision === 'changed check') view.systemCheck = {...view.systemCheck};
+    if (decision.endsWith('cancel')) view.closeReportSaveDialog();
+    else view.submitAnonymousReport({title: 'Confirmed', key: 'owned-key'});
+    await Promise.resolve();
+    assert.equal(view.reportSaveDialogOpen, false);
+    assert.equal(exits, decision === 'cancel' ? 1 : 0);
+    assert.equal(sent.length, decision === 'confirm' ? 1 : 0);
+    if (sent.length) {
+      assert.equal(sent[0].actor, binding);
+      assert.equal(sent[0].exit, true);
+      assert.equal(sent[0].body.title, 'Confirmed');
+      assert.equal(sent[0].body.questionnaire[0].value, 'Schule 42');
+    }
+    view.closeReportSaveDialog();
+    view.submitAnonymousReport({title: 'Duplicate', key: 'owned-key'});
+    assert.equal(exits, decision === 'cancel' ? 1 : 0);
+    assert.equal(sent.length, decision === 'confirm' ? 1 : 0);
+  }
 });

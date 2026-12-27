@@ -1,4 +1,5 @@
 import { Injectable, inject } from "@angular/core";
+import { distinctOperatorLabels } from "./operator-choice-labels";
 
 import type {
   AdminAccessWindowErrorDetails,
@@ -276,7 +277,13 @@ export class RewriteAppOpsService {
       );
     }
     this.persistence.persistShellState();
-    return payload;
+    const {originalWorkspaceChoices, delegatedWorkspaceChoices, delegatedTenantChoices} = payload;
+    return {
+      ...payload,
+      ...(originalWorkspaceChoices && {originalWorkspaceChoices: distinctOperatorLabels(originalWorkspaceChoices)}),
+      ...(delegatedWorkspaceChoices && {delegatedWorkspaceChoices: distinctOperatorLabels(delegatedWorkspaceChoices)}),
+      ...(delegatedTenantChoices && {delegatedTenantChoices: distinctOperatorLabels(delegatedTenantChoices)})
+    };
   }
 
   async refreshAdminSessions(): Promise<void> {

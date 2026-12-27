@@ -5,7 +5,7 @@ import {mkdtemp,mkdir,rename,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
-import {Worker} from 'node:worker_threads';
+import {startSqliteWriter} from './sqlite-concurrent-writer.mjs';
 import {setTimeout as delay} from 'node:timers/promises';
 import test from 'node:test';
 import {Pool} from 'pg';
@@ -179,13 +179,26 @@ for(const kind of kinds) test(`${kind}: activate a controller against its curren
   });
   if(kind==='sqlite')for(const target of ['parent','run'])await t.test(`an independent SQLite worker closes the ${target} before activation reads it`,async()=>{
    await reset();const before=await snapshot();
-   const worker=new Worker(`const {parentPort,workerData}=require('node:worker_threads');const {DatabaseSync}=require('node:sqlite');const db=new DatabaseSync(workerData.file);db.exec('BEGIN IMMEDIATE');db.prepare(workerData.target==='parent'?"UPDATE participant_sessions SET status='closed',participant_code='owned concurrent code' WHERE participant_session_id=?":"UPDATE test_runs SET locked=1 WHERE test_run_id=?").run(workerData.key);parentPort.postMessage('locked');parentPort.once('message',()=>setTimeout(()=>{db.exec('COMMIT');db.close();parentPort.close();},300));`,{eval:true,workerData:{file,key,target}});
-   const ready=new Promise((done,reject)=>{worker.once('message',done);worker.once('error',reject);});
-   const finished=new Promise((done,reject)=>{worker.once('exit',code=>code===0?done():reject(Error('Owned SQLite activation worker failed')));worker.once('error',reject);});
-   try{assert.equal(await ready,'locked');worker.postMessage('activate');await assert.rejects(repository.activateParticipantController(input),error=>error.errorCode===(target==='parent'?'participant_session_closed':'test_run_locked'));await finished;
-    const after=await snapshot();assert.equal(after.session.status,target==='parent'?'closed':'signed_in');
-    if(target==='parent'){assert.equal(after.session.participantCode,'owned concurrent code');assert.deepEqual(after.run,before.run);}else assert.deepEqual(after.run,{...before.run,locked:true});
-   }finally{await worker.terminate();}
+   const writer=startSqliteWriter(file,target==='parent'
+    ? "UPDATE participant_sessions SET status='closed',participant_code='owned concurrent code' WHERE participant_session_id=?"
+    : "UPDATE test_runs SET locked=1 WHERE test_run_id=?", [key]);
+   try {
+    assert.equal(await writer.ready,'locked');
+    writer.worker.postMessage('activate');
+    await assert.rejects(repository.activateParticipantController(input),
+     error=>error.errorCode===(target==='parent'?'participant_session_closed':'test_run_locked'));
+    assert.deepEqual(await writer.result,{committed:true});
+    await writer.finished;
+    const after=await snapshot();
+    assert.equal(after.session.status,target==='parent'?'closed':'signed_in');
+    if(target==='parent'){
+     assert.equal(after.session.participantCode,'owned concurrent code');
+     assert.deepEqual(after.run,before.run);
+    }else assert.deepEqual(after.run,{...before.run,locked:true});
+   } finally {
+    await writer.worker.terminate();
+    await Promise.allSettled([writer.result,writer.finished]);
+   }
   });
  }finally{
   for(const storage of storages)await storage.shutdown();

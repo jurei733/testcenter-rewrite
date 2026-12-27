@@ -116,23 +116,49 @@ try {
   assert.ok(route);
   const workspace = '/workspace/' + route[1];
   const catalog = async () => (await (await request('GET', scope + '/files', 200, writer)).json()).items.map(item => item.fileName).sort();
+  const statistics = async expected => {
+    const panels = page.locator('mat-expansion-panel');
+    const count = Object.values(expected).reduce((total, entry) => total + entry.count, 0);
+    const summary = 'Alle ' + (count === 1 ? '' : count + ' ') + 'Dateien im Arbeitsbereich sind Valide.';
+    await page.getByText(summary, {exact: true}).waitFor();
+    assert.equal(await panels.count(), Object.keys(expected).length);
+    for (const [type, {count, participants}] of Object.entries(expected)) {
+      const panel = panels.filter({has: cy(page, 'files-checkAll-' + type)});
+      const description = await panel.locator('mat-panel-description span').allTextContents();
+      assert.deepEqual(description.map(text => text.trim()), [
+        count + (count === 1 ? ' Datei' : ' Dateien'),
+        ...(participants === undefined ? [] : [', ' + participants + ' Teilnehmer'])
+      ]);
+    }
+  };
   assert.deepEqual(await catalog(), []);
   await page.getByText('Dieser Arbeitsbereich enthält noch keine Dateien!', { exact: true }).waitFor();
 
-  const sent = pending(page, 'POST', workspace + '/file');
-  await cy(page, 'upload-file-select').setInputFiles(initial);
-  const uploaded = await sent;
-  assert.equal(uploaded.status(), 201);
-  assert.equal(await uploaded.request().headerValue('AuthToken'), writer);
-  assert.match(await uploaded.request().headerValue('content-type'), /^multipart\/form-data; boundary=/);
-  const files = await uploaded.json();
-  assert.deepEqual(Object.keys(files).map(path => path.split('/').at(-1)).sort(), initial.map(item => item.name).sort());
-  assert.equal(Object.values(files).flatMap(info => info.error ?? []).length, 0);
-  const uploadReport = cy(page, 'upload-report');
-  await cy(page, 'close-upload-report').waitFor();
-  for (const { name } of initial) assert.ok((await uploadReport.innerText()).includes(name), name);
-  await cy(page, 'close-upload-report').click();
-  await readyCatalog.waitFor();
+  const upload = async (batch, {status = 201, message} = {}) => {
+    const sent = pending(page, 'POST', workspace + '/file');
+    await cy(page, 'upload-file-select').setInputFiles(batch);
+    const uploaded = await sent;
+    assert.equal(uploaded.status(), status);
+    assert.equal(await uploaded.request().headerValue('AuthToken'), writer);
+    assert.match(await uploaded.request().headerValue('content-type'), /^multipart\/form-data; boundary=/);
+    const files = await uploaded.json();
+    assert.deepEqual(Object.keys(files).map(path => path.split('/').at(-1)).sort(), batch.map(item => item.name).sort());
+    const errors = Object.values(files).flatMap(info => info.error ?? []);
+    assert.equal(errors.length === 0, status === 201, JSON.stringify(errors));
+    await cy(page, 'close-upload-report').waitFor();
+    const reportText = await cy(page, 'upload-report').innerText();
+    for (const { name } of batch) assert.ok(reportText.includes(name), name);
+    if (message) {
+      assert.match(reportText, message);
+      assert.match(JSON.stringify(files), message);
+    }
+    if (status === 207) assert.match(reportText, /Abgelehnt/);
+    await cy(page, 'close-upload-report').click();
+    await cy(page, 'close-upload-report').waitFor({state: 'hidden'});
+    await readyCatalog.waitFor();
+  };
+  await upload(initial);
+  await statistics({Booklet: {count: 1}, Unit: {count: 1}, Resource: {count: 2}});
   mark('owned-workspace-multipart-upload-and-report');
 
   const paths = ['Booklet/owned-booklet.xml', 'Resource/owned-disposable.txt', 'Resource/owned-player.html', 'Unit/owned-unit.xml'];
@@ -149,7 +175,9 @@ try {
   assert.equal((await fetch(base + downloadPath)).status, 401);
   mark('workspace-download-delivers-exact-unit-bytes-and-requires-login');
 
-  const deleteFiles = cy(page, 'delete-files');
+  // Keyboard activation must follow the render that enables deletion.
+  // press() by itself can focus the previous control while this one is disabled.
+  const deleteFiles = page.locator('button[data-cy="delete-files"]:enabled');
   const select = async name => {
     const row = page.locator('mat-row').filter({ has: cy(page, name) });
     await row.locator('input[type="checkbox"]').check();
@@ -167,21 +195,136 @@ try {
     const body = await response.json();
     assert.deepEqual(body.deleted.sort(), [...deleted].sort());
     assert.deepEqual(body.was_used, used);
+    if (used.length) await page.getByText(/1 Dateien werden von anderen verwendet und wurden nicht gelöscht/).waitFor();
     await readyCatalog.waitFor();
   };
   await select('owned-unit.xml');
   await select('owned-disposable.txt');
   await deleteSelection([paths[1], paths[3]], [paths[1]], [paths[3]]);
   assert.deepEqual(await catalog(), [paths[0], paths[2], paths[3]]);
-  await page.getByText(/1 Dateien werden von anderen verwendet und wurden nicht gelöscht/).waitFor();
   mark('mixed-deletion-reports-and-keeps-dependent-unit');
   await select('owned-unit.xml');
   await select('owned-booklet.xml');
   await deleteSelection([paths[0], paths[3]], [paths[0], paths[3]], []);
   assert.deepEqual(await catalog(), [paths[2]]);
+  await statistics({Resource: {count: 1}});
   mark('co-selected-dependant-and-dependency-are-both-deleted');
+
+  const roster = file('owned-roster.xml', 'application/xml', xml('Testtakers', 'testcenter-testtaker-xml/18.0',
+    '<Metadata/><Group id="OWNED.GROUP" label="Lerngruppe Ω"><Login name="owned-reader" mode="run-hot-return">' +
+    '<Booklet>OWNED.BOOK</Booklet></Login><Login name="owned-second" mode="run-hot-restart">' +
+    '<Booklet>OWNED.BOOK</Booklet></Login></Group>'));
+  const check = file('owned-check.xml', 'application/xml', xml('SysCheck', 'testcenter-syscheck-xml/18.0',
+    '<Metadata><Id>OWNED.CHECK</Id><Label>Prüfung Ω</Label></Metadata><Config unit="OWNED.UNIT" skipnetwork="true">' +
+    '<Q id="device" type="string" prompt="Gerätename"/></Config>'));
+  await upload([initial[1], initial[2], roster, check]);
+  const expectedFiles = [paths[0], paths[2], 'SysCheck/' + check.name, 'Testtakers/' + roster.name, paths[3]];
+  assert.deepEqual(await catalog(), expectedFiles);
+  const allTypes = {Booklet: {count: 1}, Unit: {count: 1}, Resource: {count: 1},
+    SysCheck: {count: 1}, Testtakers: {count: 1, participants: 2}};
+  await statistics(allTypes);
+  for (const item of [roster, check]) {
+    const download = page.waitForEvent('download');
+    void download.catch(() => {});
+    await cy(page, item.name).click();
+    const artifact = await download;
+    assert.equal(artifact.suggestedFilename(), item.name);
+    assert.deepEqual(await readFile(await artifact.path()), item.buffer);
+  }
+  mark('multipart-roster-and-system-check-with-linked-booklet-and-unit-round-trip');
+
+  await upload([initial[2]], {message: /overwritten/});
+  const changedId = booklet.replace('OWNED.BOOK', 'OWNED.ALTERNATE');
+  await upload([file(initial[2].name, 'application/xml', changedId)], {status: 207, message: /did already exist/});
+  await upload([file('duplicate.xml', 'application/xml', booklet)], {status: 207, message: /Duplicate Booklet-Id/});
+  await page.reload({waitUntil: 'domcontentloaded'});
+  await readyCatalog.waitFor();
+  await statistics(allTypes);
+  mark('file-type-totals-and-participant-counts-follow-import-delete-and-reload');
+  await cy(page, 'files-checkbox-OWNED.BOOK').waitFor();
+  assert.deepEqual(await catalog(), expectedFiles);
+  const original = page.waitForEvent('download');
+  void original.catch(() => {});
+  await cy(page, initial[2].name).click();
+  assert.deepEqual(await readFile(await (await original).path()), initial[2].buffer);
+  // Rejected replacement must not reserve the alternate ID in the catalogue.
+  await upload([file('alternate.xml', 'application/xml', changedId)]);
+  assert.deepEqual(await catalog(), ['Booklet/alternate.xml', ...expectedFiles]);
+  mark('rejected-id-change-keeps-active-booklet-bytes-and-releases-unused-id');
   assert.deepEqual(report.browserErrors, []);
   if (artifacts) await page.screenshot({ path: join(artifacts, 'native-workspace-files.png') });
+
+  // A large catalogue can still be validating a confirmed delete when the
+  // operator returns to the starter and signs out. Hold the real request
+  // until the browser has received both decisions. Never mock either reply.
+  const deletionUrl = base + workspace + '/files';
+  const signOutPath = '/api/v1/admin/auth/sign-out';
+  const submitted = [];
+  page.on('request', r => {
+    if (r.url() === deletionUrl && r.method() === 'DELETE') submitted.push(r.postDataJSON().f);
+  });
+  const logo = cy(page, 'logo');
+  const workspaceCard = cy(page, 'workspace-card-' + label);
+  await select('alternate.xml');
+  await deleteFiles.press('Enter');
+  await waitForMaterialDialog(page);
+  await cy(page, 'dialog-cancel').click();
+  await logo.click();
+  await workspaceCard.getByRole('button').click();
+  await readyCatalog.waitFor();
+  await cy(page, 'files-checkbox-OWNED.ALTERNATE').waitFor();
+  assert.deepEqual(await catalog(), ['Booklet/alternate.xml', ...expectedFiles]);
+  assert.deepEqual(submitted, []);
+  mark('file-deletion-cancelled-before-immediate-return-to-starter');
+  const order = [];
+  page.on('response', r => {
+    if (r.url() === deletionUrl && r.request().method() === 'DELETE') order.push('delete response');
+  });
+  page.on('request', r => {
+    if (r.url() === base + signOutPath && r.method() === 'POST') order.push('sign-out request');
+  });
+  const releaseDelete = Promise.withResolvers();
+  await page.route(deletionUrl, async route => {
+    if (route.request().method() === 'DELETE') await releaseDelete.promise;
+    await route.continue();
+  });
+  const dispatch = page.waitForRequest(r => r.method() === 'DELETE' && r.url() === deletionUrl);
+  void dispatch.catch(() => {});
+  const deletion = pending(page, 'DELETE', workspace + '/files');
+  const signedOut = pending(page, 'POST', signOutPath);
+  try {
+    await select('alternate.xml');
+    await deleteFiles.press('Enter');
+    await waitForMaterialDialog(page);
+    // Leave as soon as the logo accepts pointer input. Waiting for the
+    // DELETE here would mask a decision lost during the dialog animation.
+    await cy(page, 'dialog-confirm').click();
+    await logo.click();
+    await workspaceCard.waitFor();
+    assert.deepEqual((await dispatch).postDataJSON().f, ['Booklet/alternate.xml']);
+    await cy(page, 'account-button').click();
+    await cy(page, 'logout-button').click();
+    await waitForMaterialDialog(page);
+    await page.locator('#originalParticipantLogoutConfirmButton').click();
+    await Promise.race([
+      page.locator('#originalOperatorStarterHeader[aria-busy="true"]').waitFor(),
+      signedOut
+    ]);
+  } finally {
+    releaseDelete.resolve();
+  }
+  const removed = await deletion;
+  assert.equal(removed.status(), 207, 'Signing out must not revoke the writer before the confirmed delete completes');
+  assert.deepEqual((await removed.json()).deleted, ['Booklet/alternate.xml']);
+  assert.equal((await signedOut).status(), 200);
+  assert.deepEqual(order, ['delete response', 'sign-out request']);
+  assert.deepEqual(submitted, [['Booklet/alternate.xml']]);
+  await page.waitForURL(/\/native-start\/login$/);
+  const remaining = await (await request('GET', scope + '/files', 200, root)).json();
+  assert.deepEqual(remaining.items.map(item => item.fileName).sort(), expectedFiles);
+  assert.deepEqual(report.browserErrors, []);
+  mark('file-deletion-survives-immediate-return-to-starter');
+  mark('confirmed-file-deletion-completes-before-sign-out-from-starter');
   await browser.close();
   browser = undefined;
   await stopNativeSmokeServer(server);

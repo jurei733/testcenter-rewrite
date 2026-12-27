@@ -2,7 +2,7 @@
 <app-original-workspace-file-surface-styles />
 <div id="originalWorkspaceFileFrame">
   <div class="workspace-files-view">
-    <nav mat-tab-nav-bar [tabPanel]="tabPanel">
+    <nav mat-tab-nav-bar appKeepTabVisible [tabPanel]="tabPanel">
       @for (link of tabs; track link.id) {
         <a mat-tab-link [routerLink]="workspaceNumber ? ['/admin',workspaceNumber,link.id] : ['/content']"
           [attr.data-cy]="link.label" [queryParams]="workspaceNumber ? {ui:'original'} : {tab:link.id}"
@@ -10,7 +10,7 @@
           [routerLinkActiveOptions]="tabRouteMatch" [active]="rla.isActive && tab === link.id"><h2>{{link.label}}</h2></a>
       }
     </nav>
-    <mat-tab-nav-panel #tabPanel>
+    <mat-tab-nav-panel #tabPanel [attr.tabindex]="tab === 'tests' ? 0 : null">
     @if (tab === 'results' || tab === 'tests') {
       @defer (when true) {
         <app-original-workspace-results [sessionToken]="sessionToken" [tenantKey]="tenantKey" [workspaceKey]="workspaceKey"
@@ -54,8 +54,9 @@
             <mat-table matSort [dataSource]="controller.rows(type)"
               [trackBy]="trackFile" (matSortChange)="sort($event)">
               <ng-container matColumnDef="checked">
-                <mat-header-cell *matHeaderCellDef class="checkboxcell">
+                <mat-header-cell *matHeaderCellDef class="checkboxcell" [attr.aria-label]="'Auswahl für ' + labels[type]">
                   <mat-checkbox [attr.data-cy]="'files-checkAll-'+type"
+                    [aria-label]="'Alle Dateien der Kategorie „' + labels[type] + '“ auswählen'"
                     [disabled]="controller.loadingFiles"
                     (change)="controller.checkAll(type,$event.checked)" />
                 </mat-header-cell>
@@ -70,11 +71,10 @@
                   mat-sort-header>Dateiname</mat-header-cell>
                 <mat-cell *matCellDef="let file" class="namecell">
                   @let standalone = file.fileType === 'Testtakers' || file.fileType === 'SysCheck';
-                  @let noDependants = standalone || !controller.usedBy(file).length;
-                  @let unused = noDependants && !standalone;
+                  @let unused = controller.isUnused(file);
                   @let error = rowErrors(file).length > 0;
                   @let warning = warnings(file).length > 0;
-                  @let status = error ? 'error' : (warning || noDependants ? 'warning' : '');
+                  @let status = error ? 'error' : (warning || standalone || unused ? 'warning' : '');
                   <div class="file-report">
                     <button mat-button [attr.data-cy]="file.name"
                       (click)="download(file)">{{file.displayName}}</button>
@@ -135,7 +135,7 @@
               <mat-header-row *matHeaderRowDef="displayedColumns" />
               <mat-row *matRowDef="let file; columns:displayedColumns"
                 [class.selected-row]="controller.selectedRowId === file.sourcePackageId"
-                [class.isDependency]="controller.dependencyRowIds.includes(file.sourcePackageId)"
+                [class.isDependency]="controller.dependencyRowIds.has(file.sourcePackageId)"
                 (click)="selectRow($event,file)" />
             </mat-table>
           </mat-expansion-panel>
@@ -170,13 +170,13 @@
       </button>
       <button #uploadButton mat-raised-button data-cy="upload-files"
         matTooltip="Dateien hochladen/aktualisieren" matTooltipPosition="above"
-        [disabled]="!controller.canWrite || controller.busy || !!controller.uploads.length"
+        [disabled]="!controller.canSelectUpload"
         (click)="hiddenfileinput.click()">
         <mat-icon originalWorkspaceFileIcon name="upload" /> Hochladen
       </button>
     </div>
     <input #hiddenfileinput type="file" name="fileforvo" multiple hidden
-      data-cy="upload-file-select" [disabled]="!controller.canWrite || controller.busy"
+      data-cy="upload-file-select" [disabled]="!controller.canSelectUpload"
       (change)="chooseFiles($event)" />
     @if (controller.uploads.length) {
       <mat-card appearance="raised">
@@ -230,6 +230,9 @@
               <h2 class="subheading-2" [class.success]="upload.status === 'completed'"
                 [class.error]="upload.status === 'error'">{{upload.name}}</h2>
               @if (upload.status === 'uploading' || upload.status === 'queued') {
+                @if (upload.status === 'queued' && workspaceNumber) {
+                  <span role="status">Die Dateiliste wird aktualisiert. Der Upload startet danach.</span>
+                }
                 <mat-progress-bar mode="indeterminate" />
               } @else {
                 <app-original-workspace-file-notice
@@ -260,6 +263,10 @@
       </mat-card>
     }
     @if (controller.overview) {
+      @if (controller.files.length && !controller.dependencySizesCalculated) {
+        <app-original-workspace-file-notice level="info"
+          text="Die Verwendung der Dateien wurde nicht berechnet. Der Löschschutz gilt auch bei mehr als 1.000 Dateien." />
+      }
       @if (invalid()) {
         <app-original-workspace-file-notice level="error"
           [text]="invalid()+' Datei'+(invalid() === 1 ? '' : 'en')+' von '+controller.files.length+' '+(invalid() === 1 ? 'ist' : 'sind')+' nicht valide oder '+(invalid() === 1 ? 'hat' : 'haben')+' fehlende Abhängigkeiten und '+(invalid() === 1 ? 'wird' : 'werden')+' ignoriert!'" />
@@ -272,7 +279,7 @@
       }
     }
     <div class="supported-versions">
-      <h4>Unterstützte Hauptversionen</h4>
+      <h3>Unterstützte Hauptversionen</h3>
       @for (entry of versions; track entry.label) {
         <div>{{entry.label}}: {{entry.versions}}</div>
       }

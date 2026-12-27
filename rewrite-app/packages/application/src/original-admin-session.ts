@@ -52,10 +52,13 @@ export type OriginalAdminSessionPort = {
 };
 
 const invalid = () => new FirstSliceError(403, 'original_admin_session_invalid', 'Invalid token.');
-export function selectOriginalAdminIdentity(names: Array<{adminUserId: string; username: string}>, name: string): string | null {
+export function findOriginalAdminIdentity(names: ReadonlyArray<Pick<AdminUser, 'adminUserId' | 'username'>>, name: string) {
   const matches = names.filter(row => originalParticipantGroupKeysEqual(row.username, name));
   if (matches.length > 1) throw new FirstSliceError(409, 'original_admin_identity_ambiguous', 'The native administrator identity is ambiguous.');
-  return matches[0]?.adminUserId ?? null;
+  return matches[0] ?? null;
+}
+export function selectOriginalAdminIdentity(names: Array<{adminUserId: string; username: string}>, name: string): string | null {
+  return findOriginalAdminIdentity(names, name)?.adminUserId ?? null;
 }
 export function assertOriginalAdminNameAvailable(user:Pick<AdminUser,'adminUserId'|'username'>,previous:Pick<AdminUser,'username'>|null,names:Array<Pick<AdminUser,'adminUserId'|'username'>>):void {
   // Historical ambiguous names remain editable; new names cannot create a

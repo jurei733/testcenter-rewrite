@@ -198,6 +198,25 @@ test('numeric report screen uses exact native IDs and presents partial success b
  assert.deepEqual(f.controller.rows.map(row=>row.reportCount),[1,3]);
  assert.equal(f.controller.selected.size,0);
 });
+test('long system-check downloads preserve each selected ID without placing the list in the URL',async()=>{
+ const ids=Array.from({length:251},(_,i)=>'CHECK.'+'MEDIENRAUM.'.repeat(9)+i);
+ for(const native of [true,false]){
+  const f=fixture(call=>native?ids.map(id=>nativeRow(id)):normal(call,ids.map(id=>row(id))),
+   native?{...scope(),workspaceNumber:'12',nativeRole:'RO'}:scope());
+  await f.controller.connect();
+  f.controller.checkAll();f.controller.check(ids[0],false);
+  let observed;
+  const result=await f.controller.download(async(path,token,body)=>{
+   observed={path,token,body};
+   return new Blob(['owned']);
+  });
+  assert.ok(result?.current());
+  assert.equal(observed.path,native?'/workspace/12/report/sys-check':'/api/v1/tenants/a/workspaces/a/exports/system-check-reports.csv');
+  assert.equal(observed.token,'owned-token');
+  assert.deepEqual(observed.body,{checkIds:ids.slice(1)});
+  assert.equal(f.controller.selected.size,0);
+ }
+});
 test('numeric report requests keep exact CSV selection and do not publish a late receipt after changing numeric workspaces',async()=>{
  const deletion=held(),number='10',ids=['CHECK.A,second','check.a'];
  const f=fixture(call=>call.method==='DELETE'?deletion.promise:

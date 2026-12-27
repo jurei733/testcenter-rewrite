@@ -8,7 +8,7 @@ import type {OriginalTestNumberRecord} from './original-test-number.js';
 import type {AttachmentFile, OriginalLoginBinding, OriginalParticipantGroup, ParticipantSession, TestRun, WorkspaceActivityEvent, WorkspaceReview, ParticipantTestLog, ParticipantRunCommand, ParticipantProgressDelivery} from '@testcenter-rewrite-app/domain';
 import type {OriginalSessionToken} from './original-session-token.js';
 import {FirstSliceError} from './first-slice-error.js';
-import {compareOriginalParticipantGroupKeys} from './original-participant-group.js';
+import {createOriginalGroupKeyMatcher} from './original-participant-group.js';
 
 export type OriginalGroupDeletionInput = {tenantId: string; workspaceId: string; groups: string[]; authority?:OriginalWorkspaceWriteAuthority};
 export type OriginalGroupDeletionResult = {deletedGroupCount: number; deletedLoginCount: number; deletedPersonCount: number;
@@ -22,13 +22,8 @@ export const prepareOriginalGroupDeletionInput = (input: OriginalGroupDeletionIn
   return {tenantId: input.tenantId, workspaceId: input.workspaceId, groups: prepareOriginalGroupSelection(input.groups),...(input.authority?{authority:{...input.authority}}:{})};
 };
 export function selectOriginalGroupDeletionKeys(input: OriginalGroupDeletionInput, groups: Array<Pick<OriginalParticipantGroup, 'groupKey'>>): string[] {
-  const selected = [...new Set(input.groups)].sort(compareOriginalParticipantGroupKeys);
-  return groups.filter(group => {
-    let low=0, high=selected.length-1;
-    while(low<=high) {const middle=(low+high)>>>1, comparison=compareOriginalParticipantGroupKeys(selected[middle]!,group.groupKey);
-      if(comparison===0)return true; if(comparison<0)low=middle+1;else high=middle-1;}
-    return false;
-  }).map(group=>group.groupKey);
+  const matches = createOriginalGroupKeyMatcher(new Set(input.groups));
+  return groups.filter(group => matches(group.groupKey)).map(group => group.groupKey);
 }
 
 /** Existing attachment identities encode the exact Run/Unit/variable tuple. */

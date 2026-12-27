@@ -1,4 +1,4 @@
-import { Component, DestroyRef, inject } from "@angular/core";
+import { Component, DestroyRef, inject, signal } from "@angular/core";
 import type { OnInit } from "@angular/core";
 import { ActivatedRoute, Router } from "@angular/router";
 import { takeUntilDestroyed } from "@angular/core/rxjs-interop";
@@ -14,7 +14,7 @@ import { OriginalSystemAdministrationComponent } from "./original-system-adminis
   standalone: true,
   imports: [OriginalAdminLoginComponent, OriginalSystemAdministrationComponent],
   template: `
-    @if (!view.canUseAdminSession || explicitOriginalLogin) {
+    @if (signingIn() || !view.canUseAdminSession || explicitOriginalLogin) {
       @defer (when true) {
         <app-original-admin-login [authenticate]="authenticateOriginal" />
       } @error {
@@ -37,6 +37,7 @@ export class OpsViewComponent implements OnInit {
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
   private readonly destroyRef = inject(DestroyRef);
+  protected readonly signingIn = signal(false);
   activeAdminSection: AdministrationSection = "users";
   get highlightAdminSection(): boolean {
     return this.route.snapshot.queryParamMap.get("adminSection") !== "default";
@@ -44,24 +45,29 @@ export class OpsViewComponent implements OnInit {
   get explicitOriginalLogin(): boolean {
     return isExplicitOriginalAdminLogin(this.router.url);
   }
-  // A captured callback survives the authorized shell transition. An output
-  // emitted after that transition would be lost with the old lazy component.
+  // The session becomes usable before asset loading and navigation finish.
+  // Keep the busy form mounted so clicks cannot reach a temporary admin header.
   readonly authenticateOriginal = async (): Promise<void> => {
-    await this.view.signInFromOriginalInterface();
-    if (
-      (!this.view.requiresOriginalWorkspacePasswordChange && await this.continueToRequestedView()) ||
-      !this.view.canUseAdminSession
-    ) {
-      return;
+    this.signingIn.set(true);
+    try {
+      await this.view.signInFromOriginalInterface();
+      if (
+        (!this.view.requiresOriginalWorkspacePasswordChange && await this.continueToRequestedView()) ||
+        !this.view.canUseAdminSession
+      ) {
+        return;
+      }
+      if (this.view.isMonitorOnlySession) {
+        await this.router.navigateByUrl("/native-start/starter", { replaceUrl: true });
+        return;
+      }
+      await this.router.navigate(["/operator-start"], {
+        queryParams: { ui: "original" },
+        replaceUrl: true
+      });
+    } finally {
+      this.signingIn.set(false);
     }
-    if (this.view.isMonitorOnlySession) {
-      await this.router.navigateByUrl("/native-start/starter", { replaceUrl: true });
-      return;
-    }
-    await this.router.navigate(["/operator-start"], {
-      queryParams: { ui: "original" },
-      replaceUrl: true
-    });
   };
 
   ngOnInit(): void {

@@ -1,5 +1,62 @@
 # Testcenter parity checklist
 
+## Application checks for the two 19.x profiles (2026-12-26)
+
+Use the [application checks](APPLICATION-PARITY.md) for the current
+P001–P111 mapping, its named assertions and the commands for a fresh run.
+The [paired study](IQB-STUDY-COMPARISON.md) compares a running release with
+the Rewrite. Older entries below describe individual revisions and runner
+images. A passing result on one of them does not qualify a later build.
+
+The local comparison for P089 used five XML files with different orders
+for their filenames, identifiers, labels and uploads. With both individual
+and ZIP imports, the public IQB directories consistently used filename
+order. Initially the signed-in menus did too. On a second pass with the
+same files, IQB 19.2.0 returned identifier order and 19.0.0 still returned
+filename order. The original query has no `ORDER BY`. PostgreSQL selected
+different indexes for those two installations. The Rewrite previously
+returned storage order on the signed-in path. Both selectors now use the
+public directory's filename order within each workspace. The browser
+check covers the rendered choices and both lists in the refreshed session.
+Use the workspace number and check ID for comparisons and report delivery.
+
+The P024/P025 comparison also delays a real first Test-state request by
+6.9 seconds during exit. Previously the next writes could use up all their
+retries on HTTP 425 before the first request reached the server. The
+participant now waits for an in-flight predecessor before dispatching its
+successor. This leaves the existing retry limits, revision checks and
+local journal in place.
+
+For P022, the 19.2 router tests exercise navigation without a mounted
+outlet. Angular passes a null component in this case. The Rewrite used
+to fail before consulting the Unit leave check. The guard now holds a
+Player only while a frame exists. A refusal still cancels navigation and
+an allowed transition still waits for the save decision. The standalone
+regression exercises both paths. The lifecycle suite also covers the
+mounted frame, cancellation, overlapping holds and retirement.
+
+For P023 and P025 the focused input test first confirms `AΩ` through the
+API. It then inserts `β` without keyup or blur and immediately reloads
+the browser. On the local Chromium run, all five published Simple
+fixtures retained only `AΩ` in the previous build. After reporting the
+player's own delta on trusted input, both the restored field and the
+Unit read returned `AΩβ` in all five cases.
+
+P025 covers the menu's `Neu laden` action separately from a browser
+reload. The button waits for the current Player and its save receipt.
+The application worker fetches its own offline shell and entry assets
+again even if the HTML matches. The browser test replaces a cached
+stylesheet in a disposable context. It verifies the complete new answer,
+the refreshed stylesheet and an untouched independent cache.
+
+An ordinary browser reload does not send the menu's refresh message.
+Chromium, Firefox and WebKit can request scripts and styles with the
+default cache mode on reload. The application worker now uses the HTTP
+cache rules for those requests. With the same HTML and URLs on a local
+server, all three browsers displayed the updated style and executed
+the updated script on reload. A subsequent offline reload used the
+last successfully stored copies.
+
 ### Exact second November runner variant (2026-11-03)
 
 Current-head run 41640942834 correctly rejected actual `20261101.114.1` before

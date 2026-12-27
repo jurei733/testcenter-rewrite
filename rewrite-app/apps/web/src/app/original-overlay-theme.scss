@@ -35,6 +35,9 @@
   @include theme.apply();
 }
 
+// Scrolling the review form can move a field underneath a fading target
+// hint. Leave visible target hints hoverable and release clicks on hide.
+.cdk-overlay-pane:has(.native-review-target-tooltip.mat-mdc-tooltip-hide),
 .cdk-overlay-pane:has(.native-review-toolbar-tooltip),
 .native-review-toolbar-tooltip {
   pointer-events: none;
@@ -121,6 +124,12 @@
 
 // Monitor menus are body-level portals. Preserve the browser button defaults
 // used by the pinned Original instead of inheriting the Rewrite shell reset.
+// Keep nested menu items under the pointer from the first frame. The
+// Material entrance keyframes also fade the panel in, which is safe to keep.
+:root[data-interface-mode='original'] .original-native-monitor-menu .mat-mdc-menu-panel {
+  transform: none !important;
+}
+
 :root[data-interface-mode='original'] .original-native-monitor-menu button.mat-mdc-menu-item {
   font-family: revert;
   font-weight: revert;

@@ -25,6 +25,7 @@ export type WorkspaceCatalogFile = {
     description: string;
     participantCount: number | null;
     veronaModuleType?: string;
+    veronaModel?: string;
     widgetModel?: string;
     veronaVersion: string | null;
     moduleVersion: string | null;

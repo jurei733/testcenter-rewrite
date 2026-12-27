@@ -11,7 +11,7 @@ import { CustomtextPipe } from './shared/pipes/customtext/customtext.pipe';
   selector: 'app-native-code-login',
   imports: [AlertComponent, AsyncPipe, CodeInputComponent, CustomtextPipe],
   template: `
-    <div class="form" [class.full-width]="inputType === 'keypad-symbols-alt'">
+    <div class="form" role="main" [class.full-width]="inputType === 'keypad-symbols-alt'">
       @if (transportProblem) {
         <tc-alert data-cy="login-insecure-context" level="error" [text]="transportProblem" />
       }
@@ -25,12 +25,12 @@ import { CustomtextPipe } from './shared/pipes/customtext/customtext.pipe';
         }
       </tc-code-input>
     </div>
-    <div class="illustration" [class.hidden]="inputType === 'keypad-symbols-alt'">
-      <img [src]="settings.assetUrl('codeInputIllustration')" alt="Code input illustration">
+    <div class="illustration" role="region" aria-label="Illustration zur Codeeingabe" [class.hidden]="inputType === 'keypad-symbols-alt'">
+      <img [src]="settings.assetUrl('codeInputIllustration')" alt="">
     </div>
   `,
   styleUrl: './native-code-login.component.scss',
-  host: { '[class.text-field]': 'inputType === "text-field"', '[class.alt-styling]': 'inputType === "keypad-symbols-alt"' }
+  host: { '[class.alt-styling]': 'inputType === "keypad-symbols-alt"' }
 })
 export class NativeCodeLoginComponent {
   readonly settings = inject(ApplicationSettingsService);

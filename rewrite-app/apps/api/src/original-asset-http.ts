@@ -1,7 +1,7 @@
 import {originalAssetFile} from './original-asset-file.js';
 import type {IncomingMessage} from 'node:http';
 import {randomUUID} from 'node:crypto';
-import {FirstSliceError,type FirstSliceServices} from '@testcenter-rewrite-app/application';
+import {FirstSliceError,originalAssetRejectionMessage,type FirstSliceServices} from '@testcenter-rewrite-app/application';
 
 const asset=/^\/assets\/([^/]+)$/;
 const file=/^\/public\/uploaded_assets\/([^/]+)$/;
@@ -81,7 +81,9 @@ export async function handleOriginalAssetHttp(input:{request:IncomingMessage;pat
         if(error instanceof FirstSliceError){
           if(error.errorCode==='application_asset_file_too_large')throw new FirstSliceError(400,error.errorCode,'File too large (max 2MB)');
           if(error.errorCode==='application_asset_extension_invalid')throw new FirstSliceError(400,error.errorCode,'Invalid file extension: `'+(uploaded.originalName.split('.').at(-1)?.toLowerCase()??'')+'`');
-          if(error.errorCode==='application_asset_image_signature_invalid')throw new FirstSliceError(400,error.errorCode,'File is not a valid image');
+          if(error.errorCode==='application_asset_image_signature_invalid'){
+            throw new FirstSliceError(400,error.errorCode,originalAssetRejectionMessage(Buffer.from(uploaded.dataBase64,'base64')));
+          }
         }
         throw error;
       }

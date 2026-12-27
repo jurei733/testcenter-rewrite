@@ -4,8 +4,7 @@
 }
 @if (view === 'results') {
 <app-original-toast-container />
-<div class="results-view" [class.long-group-labels]="hasLongGroupLabel" [class.mixed-results]="controller.includesCanonical"
-     [class.populated-results]="controller.rows.length > 0">
+<div class="results-view" [class.mixed-results]="controller.includesCanonical">
 <div id="originalWorkspaceResults" class="columnhost flex-column" [attr.aria-busy]="controller.busy">
   <div class="flex-row">
     <button
@@ -74,7 +73,7 @@
   <mat-progress-bar mode="indeterminate" *ngIf="!resultDataSource"></mat-progress-bar>
 
   <div class="results-table-scroll" role="region" aria-label="Ergebnisgruppen" tabindex="0"
-       (focusin)="revealResultsSortHeader($event)">
+       (focusin)="revealGroupStatistic($event)">
   <mat-table [dataSource]="resultDataSource" matSort>
     <ng-container matColumnDef="selectCheckbox">
       <mat-header-cell *matHeaderCellDef [style.max-width.px]="70">

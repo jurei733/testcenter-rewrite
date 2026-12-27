@@ -1,0 +1,36 @@
+// During a first visit the document can load the participant route
+// before the new worker controls the page. Only send module filenames.
+export function firstRunChunks(base: string, entries: readonly PerformanceEntry[]): string[] {
+  const files = new Set<string>();
+  for (const entry of entries) {
+    if ((entry as PerformanceResourceTiming).workerStart > 0 || !entry.name.startsWith(base)) continue;
+    const file = entry.name.slice(base.length);
+    if (/^chunk-[A-Z0-9]{8}\.js$/.test(file)) files.add(file);
+  }
+  return [...files];
+}
+
+export function prepareNativeRunAssets(script: string, owner: AbortSignal): void {
+  if (owner.aborted) return;
+  try {
+    const workers = navigator.serviceWorker;
+    if (!workers || !globalThis.performance?.getEntriesByType) return;
+    const base = new URL('./', document.baseURI).href;
+    const prepare = () => {
+      const worker = workers.controller;
+      if (!worker || owner.aborted || worker.scriptURL !== new URL(script, base).href) return;
+      const files = firstRunChunks(base, performance.getEntriesByType('resource'));
+      if (files.length) {
+        try {
+          worker.postMessage({type: 'testcenter-prepare-run-chunks-v1', files});
+        } catch {
+          // A worker can retire between the controller check and dispatch.
+        }
+      }
+    };
+    workers.addEventListener('controllerchange', prepare, {signal: owner});
+    prepare();
+  } catch {
+    // A browser that denies worker storage can still run an online test.
+  }
+}

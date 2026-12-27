@@ -26,7 +26,7 @@ import { CustomtextPipe } from '../shared/pipes/customtext/customtext.pipe';
       }
       <div class="flex-column">
         <mat-card-header>
-          <p>{{ name + (subLabel ? ' ('+subLabel+')' : '')}}</p>
+          <p [attr.title]="index !== undefined ? name : null">{{ name + (subLabel ? ' ('+subLabel+')' : '')}}</p>
         </mat-card-header>
         <mat-card-actions>
           <button matButton="filled" [disabled]="disabled || mode === 'locked'" [class.test-done]="mode === 'locked'"
@@ -65,6 +65,7 @@ import { CustomtextPipe } from '../shared/pipes/customtext/customtext.pipe';
     .flex-column {
       display: flex;
       flex-direction: column;
+      min-width: 0;
     }
     .number {
       font-size: 57px;
@@ -72,13 +73,17 @@ import { CustomtextPipe } from '../shared/pipes/customtext/customtext.pipe';
     mat-card-header {
       padding: 0;
     }
-    @media (max-width: 715px) {
-      .flex-column {
-        min-width: 0;
-      }
-      mat-card-header p {
-        min-width: 0;
-        overflow-wrap: anywhere;
+    mat-card-header p {
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+    /* Numbered test booklets keep the original desktop card and action
+       positions. Role selections and compact cards can wrap long words. */
+    @media (min-width: 716px) {
+      .number + .flex-column,
+      .number + .flex-column mat-card-header p {
+        min-width: auto;
+        overflow-wrap: normal;
       }
     }
     :host ::ng-deep mat-card button .mat-icon {

@@ -13,10 +13,10 @@ export class OriginalToastService implements OnDestroy {
   private nextId = 0;
   private readonly timers = new Map<number, { timer: ReturnType<typeof setTimeout>; onDismissed?: () => void }>();
 
-  show(text: string, onDismissed?: () => void): number {
+  show(text: string, onDismissed?: () => void, duration = 5000): number {
     const id = ++this.nextId;
     this.toasts.update(toasts => [...toasts, { id, text }]);
-    this.timers.set(id, { timer: setTimeout(() => this.dismiss(id), 5000), onDismissed });
+    this.timers.set(id, { timer: setTimeout(() => this.dismiss(id), duration), onDismissed });
     return id;
   }
 

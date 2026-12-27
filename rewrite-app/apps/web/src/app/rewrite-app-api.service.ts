@@ -72,14 +72,17 @@ export class RewriteAppApiService {
   async download(
     path: string,
     extraHeaders: Record<string, string> = {},
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    body?: unknown
   ): Promise<ApiDownload> {
     const response = await fetch(path, {
-      method: "GET",
+      method: body === undefined ? "GET" : "POST",
+      body: body === undefined ? undefined : JSON.stringify(body),
       signal,
       headers: {
         Accept: "*/*",
-        ...extraHeaders
+        ...extraHeaders,
+        ...(body === undefined ? {} : { "Content-Type": "application/json" })
       }
     });
     if (!response.ok) {

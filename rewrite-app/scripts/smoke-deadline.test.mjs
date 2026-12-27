@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { raceWithSmokeDeadline } from "./smoke-deadline.mjs";
+import { raceWithSmokeDeadline, waitForViewportPaint } from "./smoke-deadline.mjs";
 
 test("an already completed smoke exits without waiting for its old 60-second timer", () => {
   const source = `import {raceWithSmokeDeadline} from ${JSON.stringify(new URL("./smoke-deadline.mjs",import.meta.url).href)};
@@ -35,4 +35,14 @@ test("a soft shutdown deadline preserves escalation without hiding rejection", a
   let calls=0;
   assert.equal(await raceWithSmokeDeadline(new Promise(()=>{}),10,()=>{calls++;return "escalate";}),"escalate");
   assert.equal(calls,1);
+});
+
+test("viewport readiness reports the dimensions of a stalled browser and preserves renderer errors", async () => {
+  const page = {viewportSize: () => ({width: 390, height: 844}), evaluate: () => new Promise(() => {})};
+  await assert.rejects(waitForViewportPaint(page, 15), /fonts and two frames at 390 × 844/);
+  const failure = Error("Renderer unavailable");
+  page.evaluate = async () => { throw failure; };
+  await assert.rejects(waitForViewportPaint(page), error => error === failure);
+  page.evaluate = async () => {};
+  await waitForViewportPaint(page);
 });

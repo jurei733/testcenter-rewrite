@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readFile, writeFile} from 'node:fs/promises';
-import {join} from 'node:path';
+import {basename, join} from 'node:path';
 import {brotliDecompressSync} from 'node:zlib';
 import {readNativeSmokeResponse} from './native-monitor-smoke-io.mjs';
 import {launchOwnedNativeParticipant, nativeBrowserReply, nativeFixtureXml as xml,
@@ -11,15 +11,17 @@ const release = new Map([
   ['--api-2', {api: '2.1.0', major: '2', part: 'all', responseType: '', resourceName: 'verona-simple-player-1.0'}],
   ['--api-3', {api: '3.0.0', major: '3', part: 'all', responseType: 'iqb-simple-player@1.0.0'}],
   ['--api-4', {api: '4.0', major: '4', part: 'answers', responseType: 'iqb-simple-player@2.0.0'}],
-  ['--api-5', {api: '5.2', major: '5', part: 'answers', responseType: 'iqb-standard@1.0'}]
+  ['--api-5', {api: '5.2', major: '5', part: 'answers', responseType: 'iqb-standard@1.0'}],
+  ['--api-6', {api: '6.0', major: '6', part: 'answers', responseType: 'iqb-standard@1.3'}]
 ]).get(process.argv[2]);
-assert.ok(release && process.argv.length === 3, 'Expected one of --api-2, --api-3, --api-4 or --api-5.');
+assert.ok(release && process.argv.length === 3, 'Expected one of --api-2 through --api-6.');
 const {api, major, part, responseType} = release;
 const legacyUnitNavigation = major === '2';
 const legacyParts = part === 'all';
 const fixturePath = file => new URL('../test-fixtures/original-testcenter/' + file, import.meta.url);
 const corpus = JSON.parse(await readFile(fixturePath('corpus.json'), 'utf8'));
-const fixture = corpus.veronaSimplePlayerPackages.find(asset => asset.playerApiVersion === api);
+const fixture = [...corpus.veronaSimplePlayerPackages, corpus.currentOriginalAdaptivePackage.player]
+  .find(asset => asset.playerApiVersion === api);
 assert.ok(fixture, 'Expected the pinned official Simple Player.');
 const sha256 = value => createHash('sha256').update(value).digest('hex');
 const player = brotliDecompressSync(Buffer.from(await readFile(fixturePath(fixture.fixture), 'utf8'), 'base64'));
@@ -27,7 +29,7 @@ assert.equal(sha256(player), fixture.sha256);
 // The API 2 .html module ID includes the release digits and cannot be reached
 // through Source FileID normalization. Use its exact bytes as the scoped
 // ordinary Resource named by the authored Unit's normalized player reference.
-const playerFile = release.resourceName ?? fixture.sourcePath;
+const playerFile = release.resourceName ?? basename(fixture.sourcePath);
 const definitionType = fixture.playerKey.replace('@', '-');
 const scope = {tenantKey: 'owned-simple-player', workspaceKey: 'owned'};
 const booklet = 'BOOKLET.OFFICIAL.VERONA-' + major;
@@ -49,7 +51,7 @@ const firstDefinition = shortenedDefinition + '<fieldset><legend>' + pageTwoLege
   '<p>Authored page that can be removed by a later upload.</p></fieldset>';
 const unitXml = (name, title, definition) => xml('Unit', 'unit-xml/17.6',
   '<Metadata><Id>' + name + '</Id><Label>' + title + '</Label></Metadata>' +
-  '<Definition player="' + fixture.playerKey + '" type="' + fixture.unitDefinitionType + '"><![CDATA[' +
+  '<Definition player="' + fixture.playerKey + '" type="' + (fixture.unitDefinitionType ?? definitionType) + '"><![CDATA[' +
   definition + ']]></Definition>');
 
 async function seed({services, password}) {
@@ -74,7 +76,9 @@ async function seed({services, password}) {
   const published = await upload('Booklet.xml', xml('Booklet', 'testcenter-booklet-xml/18.0',
     '<Metadata><Id>' + booklet + '</Id><Label>Official Verona ' + major + ' Player</Label></Metadata>' +
     '<BookletConfig><Config key="paging_mode">separate</Config><Config key="restore_current_page_on_return">ON</Config>' +
-    '<Config key="unit_responses_buffer_time">250</Config></BookletConfig><Units>' +
+    '<Config key="unit_responses_buffer_time">250</Config>' +
+    (major === '6' ? '<Config key="toolbar_show_reload_button">TRUE</Config>' : '') +
+    '</BookletConfig><Units>' +
     '<Unit id="' + first + '" label="Protocol first unit"/><Unit id="' + second + '" label="Protocol second unit"/></Units>'));
   assert.equal(published.workspaceAvailability.status, 'available');
   await services.workspaceAdminRead.importParticipantRoster({...scope, rosterText: xml('Testtakers',
@@ -121,7 +125,12 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-simple-api-' + major,
     page.on('pageerror', error => errors.push(error.stack ?? error.message));
     try {
       await page.addInitScript(() => {
-        if (window !== window.top) {
+        if (window !== window.top) return;
+        // On a cross-process srcdoc reload, Playwright can install a frame
+        // init script after the Unit is already visible. Install the passive
+        // listener before the player's first script in this test document.
+        // Keep the served resource, sandbox and all messages untouched.
+        const observeStart = () => {
           window.ownedSimpleStart = [];
           window.addEventListener('message', event => {
             if (event.source !== window.parent || event.data?.type !== 'vopStartCommand') return;
@@ -131,8 +140,16 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-simple-api-' + major,
               allValueType: typeof unitState?.dataParts?.all});
             if (event.isTrusted) document.documentElement.setAttribute('data-owned-simple-start-observed', '');
           });
-          return;
-        }
+          document.currentScript.remove();
+        };
+        const setAttribute = HTMLIFrameElement.prototype.setAttribute;
+        HTMLIFrameElement.prototype.setAttribute = function (key, value) {
+          if (key === 'srcdoc' && this.classList.contains('unitHost')) {
+            const listener = '<script>(' + observeStart.toString() + ')();</script>';
+            value = value.replace('<head>', () => '<head>' + listener);
+          }
+          return setAttribute.call(this, key, value);
+        };
         window.ownedSimpleMessages = [];
         window.ownedSimpleReadyFrames = new WeakMap();
         window.addEventListener('message', event => {
@@ -186,15 +203,19 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-simple-api-' + major,
         assert.equal(ready.version, api);
         return ready;
       };
-      const nextPage = async () => {
+      const pageReceipt = number => {
         const paged = page.waitForResponse(response => {
           const request = response.request();
           return request.method() === 'PATCH' && new URL(response.url()).pathname === unitPath + '/state' &&
-            request.postDataJSON().newState.some(entry => entry.key === 'CURRENT_PAGE_NR' && entry.content === '2');
+            request.postDataJSON().newState.some(entry => entry.key === 'CURRENT_PAGE_NR' && entry.content === number);
         });
         void paged.catch(() => {});
-        // Verona 5 delegates separate-mode page navigation to the host toolbar.
-        const forward = major === '5' ? page.locator('button[data-cy="page-navigation-forward"]:enabled') :
+        return paged;
+      };
+      const nextPage = async () => {
+        const paged = pageReceipt('2');
+        // Verona 5 and 6 delegate separate-mode page navigation to the host toolbar.
+        const forward = Number(major) >= 5 ? page.locator('button[data-cy="page-navigation-forward"]:enabled') :
           frame.locator('button#next-page:enabled');
         await forward.waitFor({state: 'visible'});
         await forward.press('Enter');
@@ -204,12 +225,86 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-simple-api-' + major,
       proof.ready = await awaitUnit(1, firstLegend);
       proof.starts = {initial: await currentStart()};
       assert.equal(await frame.getByText(firstLegend, {exact: true}).isVisible(), true);
-      const pending = page.waitForResponse(response => {
-        const request = response.request();
-        return request.method() === 'PUT' && new URL(response.url()).pathname === unitPath + '/response' &&
-          answerFrom(request.postDataJSON().dataParts) === answer;
+      const savedValue = value => {
+        const reply = page.waitForResponse(response => {
+          const request = response.request();
+          return request.method() === 'PUT' && new URL(response.url()).pathname === unitPath + '/response' &&
+            answerFrom(request.postDataJSON().dataParts) === value;
+        }, {timeout: 12_000});
+        void reply.catch(() => {});
+        return reply;
+      };
+      // Start from a confirmed edit. A delayed initial report must not
+      // accidentally include a subsequent edit without a keyup.
+      const typed = savedValue('A');
+      await answerInput.pressSequentially('A');
+      assert.equal((await typed).status(), 201);
+      await answerInput.evaluate(field => {
+        window.ownedEdits = [];
+        for (const type of ['input', 'change', 'blur', 'keyup']) {
+          field.addEventListener(type, event => window.ownedEdits.push([type, event.isTrusted]));
+        }
       });
-      void pending.catch(() => {});
+      const inserted = savedValue('AΩ');
+      await page.keyboard.insertText('Ω');
+      assert.equal(await answerInput.inputValue(), 'AΩ');
+      assert.equal((await inserted).status(), 201);
+      assert.equal(answerFrom((await readUnit()).dataParts), 'AΩ');
+      proof.inserted = await answerInput.evaluate(field => ({
+        focused: document.activeElement === field, events: window.ownedEdits
+      }));
+      assert.deepEqual(proof.inserted, {focused: true, events: [['input', true]]});
+      console.log('PASS official native Simple Player Verona ' + api + ' inserted text without keyup or blur');
+
+      // Reload from the browser while focus is still in the field. There is
+      // no menu click or navigation handshake to close the player's debounce.
+      await page.keyboard.insertText('β');
+      await page.reload();
+      await awaitUnit(1, firstLegend);
+      proof.immediateReload = {displayed: await answerInput.inputValue(),
+        stored: answerFrom((await readUnit()).dataParts)};
+      assert.deepEqual(proof.immediateReload, {displayed: 'AΩβ', stored: 'AΩβ'});
+      console.log('PASS official native Simple Player Verona ' + api + ' focused edit survives immediate browser reload');
+
+      if (major === '6') {
+        await page.waitForFunction(() => !!navigator.serviceWorker.controller);
+        const fixture = await page.evaluate(async () => {
+          const names = (await caches.keys()).filter(name => name.startsWith('testcenter-rewrite-app-shell-'));
+          if (names.length !== 1) throw Error('Expected the active application cache in this fresh context.');
+          const styles = document.querySelector('link[rel=stylesheet][href^=styles]').href;
+          const cache = await caches.open(names[0]);
+          const original = await (await cache.match(styles)).text();
+          const stale = original + '\n:root {--tc-test-sentinel: stale}';
+          await cache.put(styles, new Response(stale, {headers: {'Content-Type':'text/css'}}));
+          if (await (await cache.match(styles)).text() !== stale) throw Error('Stale stylesheet fixture failed.');
+          const independent = new URL('independent.txt',document.baseURI).href;
+          await (await caches.open('test-independent')).put(independent,new Response('untouched'));
+          return {name:names[0],styles,independent};
+        });
+        await answerInput.focus();
+        await answerInput.press('End');
+        const receipt = savedValue('AΩβλ');
+        await page.keyboard.insertText('λ');
+        await page.locator('[data-cy=toolbar-right] button.menu-button').click();
+        const reload = page.waitForEvent('framenavigated', {predicate: target => target === page.mainFrame()});
+        await page.locator('[data-cy=reloadPage]').click();
+        await reload;
+        await awaitUnit(1, firstLegend);
+        assert.equal((await receipt).status(), 201);
+        const fresh = await page.evaluate(async ({name,styles,independent}) => ({
+          marker:getComputedStyle(document.documentElement).getPropertyValue('--tc-test-sentinel'),
+          stale:(await (await (await caches.open(name)).match(styles)).text()).includes('--tc-test-sentinel'),
+          independent:await (await (await caches.open('test-independent')).match(independent)).text()
+        }), fixture);
+        assert.deepEqual(fresh,{marker:'',stale:false,independent:'untouched'});
+        assert.equal(await answerInput.inputValue(), 'AΩβλ');
+        assert.equal(answerFrom((await readUnit()).dataParts), 'AΩβλ');
+        proof.menuReload = fresh;
+        console.log('PASS Neu laden refreshes the shell, preserves independent caches and restores the last edit');
+      }
+
+      await answerInput.selectText();
+      const pending = savedValue(answer);
       await answerInput.pressSequentially(answer);
       const saved = await pending;
       assert.equal(saved.status(), 201);
@@ -261,7 +356,84 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-simple-api-' + major,
       assert.deepEqual(errors, []);
       await page.screenshot({path: join(output, 'restored-simple.png')});
 
-      if (!legacyParts) await nextPage();
+      if (!legacyParts) {
+        await nextPage();
+        await frame.locator('#next-unit').click();
+        await awaitUnit(2, secondLegend);
+        await frame.locator('#prev-unit').click();
+        await awaitUnit(1, firstLegend);
+        for (const transition of ['returnedPageTwo', 'reloadedPageTwo']) {
+          if (transition === 'reloadedPageTwo') {
+            await page.reload();
+            await awaitUnit(1, firstLegend);
+          }
+          proof.starts[transition] = await currentStart();
+          assert.equal(proof.starts[transition].configPage, '2');
+          await frame.getByText(pageTwoLegend, {exact: true}).waitFor();
+          assert.equal(await answerInput.inputValue(), answer);
+          const current = await readUnit();
+          assert.equal(current.state.CURRENT_PAGE_NR, '2');
+          assert.deepEqual(current.dataParts, before.dataParts);
+          assert.equal(current.nativeClocks.partClocks[part], packet.timeStamp);
+        }
+      }
+      if (Number(major) >= 5) {
+        // Issue both host commands in one browser task. Waiting for the
+        // player's page report here would hide a premature iframe removal.
+        proof.rapidSwitch = [];
+        for (const [direction, number, legend] of [
+          ['backward', '1', firstLegend], ['forward', '2', pageTwoLegend]
+        ]) {
+          const change = '[data-cy="page-navigation-' + direction + '"]';
+          const advance = '[data-cy="unit-navigation-forward"]';
+          for (const selector of [change, advance]) await page.locator(selector + ':enabled').waitFor();
+          const paged = pageReceipt(number);
+          await page.evaluate(([change, advance]) => {
+            document.querySelector(change).click();
+            document.querySelector(advance).click();
+          }, [change, advance]);
+          await awaitUnit(2, secondLegend);
+          await frame.locator('#prev-unit').click();
+          await awaitUnit(1, firstLegend);
+          const start = await currentStart();
+          assert.equal(start.configPage, number);
+          await frame.getByText(legend, {exact: true}).waitFor();
+          assert.equal(await answerInput.inputValue(), answer);
+          assert.equal((await paged).status(), 200);
+          assert.equal((await readUnit()).state.CURRENT_PAGE_NR, number);
+          proof.rapidSwitch.push(start.configPage);
+        }
+        assert.deepEqual(proof.rapidSwitch, ['1', '2']);
+        await page.reload();
+        await awaitUnit(1, firstLegend);
+        proof.starts.reloadedAfterRapidSwitch = await currentStart();
+        assert.equal(proof.starts.reloadedAfterRapidSwitch.configPage, '2');
+        await frame.getByText(pageTwoLegend, {exact: true}).waitFor();
+        assert.equal(await answerInput.inputValue(), answer);
+        const current = await readUnit();
+        assert.deepEqual(current.dataParts, before.dataParts);
+        assert.equal(current.nativeClocks.partClocks[part], packet.timeStamp);
+        console.log('PASS official native Simple Player Verona ' + api + ' rapid page and Unit switches');
+        proof.rapidReload = [];
+        for (const [direction, number, legend] of [
+          ['backward', '1', firstLegend], ['forward', '2', pageTwoLegend]
+        ]) {
+          const button = page.locator('[data-cy="page-navigation-' + direction + '"]');
+          await button.click();
+          await page.locator('[data-cy="page-navigation-' + direction + '"]:disabled').waitFor();
+          // Reload as soon as the participant sees the new navigation state,
+          // without waiting for a network receipt or a player debounce timer.
+          await page.reload();
+          await awaitUnit(1, firstLegend);
+          const start = await currentStart();
+          assert.equal(start.configPage, number);
+          await frame.getByText(legend, {exact: true}).waitFor();
+          assert.equal(await answerInput.inputValue(), answer);
+          proof.rapidReload.push(start.configPage);
+        }
+        assert.deepEqual(proof.rapidReload, ['1', '2']);
+        console.log('PASS official native Simple Player Verona ' + api + ' immediate reload after paging');
+      }
       const beforeReplacement = await readUnit();
       assert.equal(beforeReplacement.state.CURRENT_PAGE_NR, '2');
       assert.equal(beforeReplacement.state.PAGE_COUNT, '2');
@@ -299,6 +471,7 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-simple-api-' + major,
       await page.context().close();
       await writeFile(join(output, 'result.json'), JSON.stringify({passed: !failure, browser: browser.version(),
         api, playerOriginalFilename: fixture.sourcePath, publishedPlayerResource: playerFile,
+        startObserver: 'passive listener in the test iframe',
         fixtureSha256: fixture.sha256, proof, failure, errors}, null, 2) + '\n');
     }
   }

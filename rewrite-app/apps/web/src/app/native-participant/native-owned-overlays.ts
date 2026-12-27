@@ -1,4 +1,4 @@
-import {EnvironmentInjector, Injectable, inject} from '@angular/core';
+import {EnvironmentInjector, Injectable, inject, signal} from '@angular/core';
 import {DOCUMENT} from '@angular/common';
 import {Dialog} from '@angular/cdk/dialog';
 import type {ComponentType} from '@angular/cdk/portal';
@@ -118,7 +118,7 @@ export class NativeOwnedDialog {
  ngOnDestroy(){this.http.accessSignal.removeEventListener('abort',this.retire);this.retire();}
 }
 
-/** Source timer notices retain Material's single-notice behavior, while a
+/** Timer and review notices retain Material's single-notice behavior, while a
  * retired run can dismiss only the refs it actually opened. */
 @Injectable()
 export class NativeOwnedSnackBar {
@@ -126,16 +126,37 @@ export class NativeOwnedSnackBar {
  private readonly http=inject(NativeHttpClient);
  private readonly document=inject(DOCUMENT);
  private readonly refs=new Map<MatSnackBarRef<TextOnlySnackBar>,string>();
+ private readonly panels = signal<readonly HTMLElement[]>([]);
+ readonly noticePanels = this.panels.asReadonly();
  private retired=false;
- private readonly retire=()=>{this.retired=true;for(const [ref,panel] of [...this.refs]){this.document.querySelectorAll('.'+panel).forEach(node=>node.remove());ref.dismiss();}this.refs.clear();};
+ private readonly retire=()=>{
+  this.retired=true;
+  this.panels.set([]);
+  for(const [ref,panel] of this.refs){
+   this.document.querySelectorAll('.'+panel).forEach(node=>node.remove());
+   ref.dismiss();
+  }
+  this.refs.clear();
+ };
  constructor(){this.http.accessSignal.addEventListener('abort',this.retire,{once:true});}
+ private updatePanels():void {
+  // Material attaches the replacement before the previous notice exits.
+  // Both panels occupy space during the handover, even before afterOpened.
+  if(this.retired)return;
+  const attached = Array.from(this.refs.values(), name => this.document.querySelector<HTMLElement>('.'+name));
+  this.panels.set(attached.filter((element): element is HTMLElement => element !== null));
+ }
  open(message:string,action?:string,config?:MatSnackBarConfig):MatSnackBarRef<TextOnlySnackBar>|undefined{
   if(this.retired||!this.http.isCurrent)return;
   const panel='native-participant-notice-'+crypto.randomUUID().replaceAll('-','');
   const panelClass=typeof config?.panelClass==='string'?[config.panelClass]:config?.panelClass??[];
   const ref=this.parent.open(message,action,{...config,panelClass:[...panelClass,'original-native-participant-snackbar',panel]});this.refs.set(ref,panel);
-  ref.afterDismissed().subscribe(()=>this.refs.delete(ref));
+  ref.afterDismissed().subscribe(()=>{
+   this.refs.delete(ref);
+   this.updatePanels();
+  });
   if(this.retired||!this.http.isCurrent){this.document.querySelectorAll('.'+panel).forEach(node=>node.remove());ref.dismiss();this.refs.delete(ref);}
+  else this.updatePanels();
   return ref;
  }
  ngOnDestroy(){this.http.accessSignal.removeEventListener('abort',this.retire);this.retire();}

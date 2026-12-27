@@ -107,8 +107,11 @@ try {
       const disposition = status === 207 ? "Abgelehnt" : "Erfolgreich hochgeladen";
       await dialog.getByText(`${name} - ${disposition}`, { exact: true }).waitFor();
       if (status === 207) {
-        assert.deepEqual(report[name].error, [expectedError]);
-        await dialog.getByText(expectedError.replaceAll("`", ""), { exact: true }).waitFor();
+        const messages = [expectedError].flat();
+        assert.deepEqual(report[name].error, messages);
+        for (const message of messages) {
+          await dialog.getByText(message.replaceAll("`", "").trim(), { exact: true }).waitFor();
+        }
       } else {
         assert.deepEqual(report[name].error ?? [], []);
       }
@@ -118,6 +121,18 @@ try {
     const nativeBefore = await api(`${path}/files`);
     const nativeHistoryBefore = await api(`${path}/activity-events?limit=500`);
     await nativeUpload("MISSING.SCHEMA.xml", schemaSource("MISSING.SCHEMA", false), 207);
+    await nativeUpload("VERSION.xml", schemaSource("VERSION", true).replace("/18.0", "/16.0"), 207,
+      "XSD schema version `16.0` of `testcenter-syscheck-xml` is not supported. Supported major versions: 18 to 18.");
+    await nativeUpload("TYPE.xml", schemaSource("TYPE", true).replace("testcenter-syscheck-xml/18.0", "unit-xml/17.6"), 207, [
+      "Different xsd root-tag. Expected: `Unit` ",
+      "Error [1845] in line 2: Element 'SysCheck': No matching global declaration available for the validation root."
+    ]);
+    await nativeUpload("REFERENCES.xml", '<Unit xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" ' +
+      'xsi:noNamespaceSchemaLocation="legacy.xsd"><Metadata><Id>REFERENCES</Id></Metadata>' +
+      '<DefinitionRef player="example@1.0">Missing.voud</DefinitionRef></Unit>', 207, [
+      "XSD schema URL could not be resolved. Expected a schema URL like `https://w3id.org/iqb/spec/unit-xml/<version>` with major version 17 to 17.",
+      "Resource `Missing.voud` not found"
+    ]);
     await nativeUpload("STRUCTURE.xml", schemaSource("INVALID.SCHEMA", true)
       .replace("<Metadata>", "\n<private-marker>").replace("</Metadata>", "</private-marker>"), 207,
       "Error [1871] in line 2: This element is not expected. Expected is ( Metadata ).");
@@ -126,6 +141,7 @@ try {
       "Error [1877] in line 2: Element 'Q': Duplicate key-sequence in unique identity-constraint 'UniqueQuestionId'.");
     assert.deepEqual(await api(`${path}/files`), nativeBefore);
     assert.deepEqual(await api(`${path}/activity-events?limit=500`), nativeHistoryBefore);
+    console.log(`strict_schema_reports=${fixture}:version-type-and-missing-definition:passed`);
     await nativeUpload("VALID.SCHEMA.xml", schemaSource("VALID.SCHEMA", true), 201);
     await filesView.locator("mat-row").filter({ hasText: "VALID.SCHEMA.xml" }).waitFor();
     const accepted = (await api(`${path}/files`)).items.find(item => item.fileName === "SysCheck/VALID.SCHEMA.xml");

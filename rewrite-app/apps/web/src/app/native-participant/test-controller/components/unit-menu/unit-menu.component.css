@@ -11,6 +11,7 @@
   margin-bottom: 1em;
   flex: 1;
   max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .sidebar-bottom {
@@ -40,6 +41,7 @@ h3 {
 
 button {
   width: 100%;
+  white-space: normal;
   overflow: hidden;
   margin: 0.6em 0 0.6em;
   max-width: 32em;
@@ -58,6 +60,13 @@ button:last-of-type {
   min-height: 36px;
   text-align: center;
   padding: 0.3em;
+}
+
+.testlet .mat-mdc-button-base {
+  /* Keep the single-line radius on wrapped names. A pill as tall as the
+     entire paragraph clips the start and end of the outer lines. */
+  border-radius: 18px;
+  padding-inline: 8px;
 }
 
 .testlet {

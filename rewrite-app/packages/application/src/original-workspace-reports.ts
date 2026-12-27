@@ -5,7 +5,7 @@ import type {FirstSliceRepository} from './index.js';
 import type {OriginalPersonNumberRecord} from './original-person-number.js';
 import type {OriginalTestNumberRecord} from './original-test-number.js';
 import {selectOriginalPersonNumber} from './original-person-number.js';
-import {originalParticipantGroupKeysEqual,compareOriginalParticipantGroupKeys} from './original-participant-group.js';
+import {createOriginalGroupKeyMatcher,originalParticipantGroupKeysEqual,compareOriginalParticipantGroupKeys} from './original-participant-group.js';
 import {createOriginalReportTextComparator} from './original-report-collation.js';
 import {assertOriginalUnitRecord,originalUnitParentMatches,type OriginalUnitScope} from './original-unit-record.js';
 import {assertOriginalNativeReview,originalReviewNumber,type OriginalNativeReview} from './original-review-record.js';
@@ -50,20 +50,18 @@ const inScope=(a:Scope,b:Scope)=>a.tenantId===b.tenantId&&a.workspaceId===b.work
 /** Group selection precedes family validation. No answer, state or credential is read. */
 export function selectOriginalReportParents(metadata:OriginalReportMetadata,input:OriginalReportRequest):OriginalReportParent[]{
   const selectedGroups=input.groups===null?null:new Set(input.groups);
-  const maximumGroups=input.archive?MAX_SELECTED_RESULT_GROUPS:100;
-  if(selectedGroups&&selectedGroups.size>maximumGroups){
-    throw new FirstSliceError(400,'result_archive_group_limit_exceeded',`At most ${maximumGroups} result groups can be exported at once.`);
+  if(selectedGroups&&selectedGroups.size>MAX_SELECTED_RESULT_GROUPS){
+    throw new FirstSliceError(400,'result_archive_group_limit_exceeded',`At most ${MAX_SELECTED_RESULT_GROUPS} result groups can be exported at once.`);
   }
+  // Archive selection uses exact stored keys. Native IQB downloads instead
+  // match the current binding under the same collation as group selection.
+  const matches=selectedGroups&&!input.archive?createOriginalGroupKeyMatcher(selectedGroups):null;
   const people=new Map(metadata.people.filter(p=>inScope(p,input)&&typeof p.originalLoginKey==='string').map(p=>[p.participantSessionId,p]));
   const byLogin=new Map<string,Binding[]>();for(const binding of metadata.bindings.filter(b=>inScope(b,input))){const rows=byLogin.get(binding.loginKey)??[];rows.push(binding);byLogin.set(binding.loginKey,rows);}
   return metadata.runs.filter(r=>inScope(r,input)&&people.has(r.participantSessionId)).flatMap(run=>{
     const person=people.get(run.participantSessionId)!,bindings=byLogin.get(person.originalLoginKey!)??[];
-    if(selectedGroups){
-      const group=bindings[0]?.groupKey??person.groupKey;
-      const selected=input.archive ? selectedGroups.has(person.groupKey) :
-        input.groups!.some(value=>originalParticipantGroupKeysEqual(value,group));
-      if(!selected)return [];
-    }
+    if(matches&&!matches(bindings[0]?.groupKey??person.groupKey))return [];
+    if(input.archive&&selectedGroups&&!selectedGroups.has(person.groupKey))return [];
     return [{run,person,bindings}];
   });
 }
@@ -252,9 +250,20 @@ export async function prepareOriginalWorkspaceReviewRows(input:{
 }
 export function createOriginalWorkspaceReportPort(input:{repository:FirstSliceRepository;workspace:(tenantKey:string,workspaceKey:string)=>Promise<Scope>;timeZone:string;
   labels:ReviewLabelReader}){
-  return {async read(request:{tenantKey:string;workspaceKey:string;type:'response'|'log'|'review';dataIds:string|null;accept:string;useNewVersion:boolean}):Promise<{body:string;contentType:string}>{
+  return {async read(request:{tenantKey:string;workspaceKey:string;type:'response'|'log'|'review';dataIds:string|string[]|null;accept:string;useNewVersion:boolean}):Promise<{body:string;contentType:string}>{
     if(request.dataIds===null)throw new FirstSliceError(500,'original_report_query_invalid','Internal error.');
-    const groups=request.dataIds===''?null:request.dataIds.split(','),scope=await input.workspace(request.tenantKey,request.workspaceKey),format=originalReportFormat(request.accept);
+    // Only the legacy query can request the complete workspace. Never map
+    // an empty or malformed explicit selection to that legacy default.
+    let groups:string[]|null;
+    if(typeof request.dataIds==='string')groups=request.dataIds===''?null:request.dataIds.split(',');
+    else{
+      if(!Array.isArray(request.dataIds)||!request.dataIds.length||request.dataIds.length>MAX_SELECTED_RESULT_GROUPS||
+        request.dataIds.some(key=>typeof key!=='string'||!key.trim())){
+        throw new FirstSliceError(400,'original_report_selection_invalid','Expected an explicit group selection.');
+      }
+      groups=[...request.dataIds];
+    }
+    const scope=await input.workspace(request.tenantKey,request.workspaceKey),format=originalReportFormat(request.accept);
     const snapshot=await input.repository.getOriginalWorkspaceReportSnapshot({...scope,type:request.type,groups});let body:string;
     if(snapshot.type==='response')body=formatOriginalResponseReport(snapshot.rows,format);
     else if(snapshot.type==='log')body=formatOriginalLogReport(snapshot.rows,format);

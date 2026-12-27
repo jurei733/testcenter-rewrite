@@ -96,7 +96,7 @@ export class OriginalSystemCheckReportsController {
   try{await this.load(owner);}catch(error){if(this.owns(owner))this.problem=errorText(error);}
   finally{if(this.owns(owner)){this.busy=false;this.changed();}}
  }
- async download(read:(path:string,token:string)=>Promise<Blob>,showFailure?:NativeReportFailure):Promise<{blob:Blob;current:()=>boolean}|null>{
+ async download(read:(path:string,token:string,body?:{checkIds:string[]})=>Promise<Blob>,showFailure?:NativeReportFailure):Promise<{blob:Blob;current:()=>boolean}|null>{
   const owner=this.owner;if(!owner || !this.owns(owner) || this.busy || !this.selected.size)return null;
   const ids=this.rows.filter(row=>this.selected.has(row.checkId)).map(row=>row.checkId);if(!ids.length)return null;
   const current=()=>this.owns(owner);
@@ -108,12 +108,16 @@ export class OriginalSystemCheckReportsController {
    ids.forEach(id=>query.append('checkId',id));
   }
   if(native)query.set('useNewVersion','false');
-  const path=(native??this.path(owner,productionApiRoutes.workspace.exportSystemCheckReportsCsv))+'?'+query;
+  const endpoint=native??this.path(owner,productionApiRoutes.workspace.exportSystemCheckReportsCsv);
+  // Large selections can exceed the server's request-line limit. Do not
+  // split the report into files with different dynamic column headers.
+  const encoded=query.toString(),post=encoded.length>4096;
+  const path=post?endpoint:endpoint+'?'+encoded;
   if(native)this.selected=new Set();
   else this.busy=true;
   this.problem='';this.changed();
   try{
-   const blob=await read(path,owner.token);
+   const blob=await read(path,owner.token,post?{checkIds:ids}:undefined);
    if(!current())return null;
    if(!native)this.selected=new Set();
    return {blob,current};

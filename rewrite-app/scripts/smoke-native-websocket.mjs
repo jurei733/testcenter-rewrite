@@ -49,11 +49,32 @@ export async function runNativeWebsocketSmoke(out){
   const resume=page.waitForResponse(r=>/\/command\/9007199254741994\/executed$/.test(new URL(r.url()).pathname)&&r.status()===200);void resume.catch(()=>{});await monitor.locator('[data-cy=GM_forward_button]').click();await resume;await input.waitFor();assert.equal(await input.inputValue(),'Owned durable WS Ω');mark('real-websocket-resume-restores-the-durable-answer-in-a-fresh-opaque-player');
   const serverEvent=(key,phase)=>new Promise((done,reject)=>{const present=events.find(e=>e[key]===phase);if(present){done(present);return;}const receive=m=>{if(m[key]===phase){clearTimeout(timer);server.removeListener('message',receive);done(m);}},timer=setTimeout(()=>{server.removeListener('message',receive);reject(Error('Owned WS ACK event deadline: '+key));},20000);server.on('message',receive);});
   const commandRows=()=>{const db=new DatabaseSync(file,{readOnly:true});try{db.exec('PRAGMA busy_timeout=2000');return db.prepare('SELECT command_number,keyword,executed FROM original_native_commands WHERE test_number=? ORDER BY command_number').all(fixture.id);}finally{db.close();}};
+  // The participant's new frame may be ready while the monitor still shows
+  // the paused snapshot. A second pause then correctly has no recipients.
+  await monitor.waitForFunction(id => {
+    const active = document.querySelector('tc-test-session[data-test-id="' + id + '"]');
+    return active?.classList.contains('connection_websocket') &&
+      active.querySelector('input[type=checkbox]')?.checked;
+  }, fixture.id);
   const faultReady=serverEvent('nativeWsAckFaultReady','exhausted-ws-pause');server.send({nativeWsAckFault:{phase:'exhausted-ws-pause',failures:5}});await faultReady;
   await page.evaluate(()=>{window.__wsFailedAckFrame=document.querySelector('iframe');});const retryPolls=wire.length;
-  await monitor.locator('[data-cy=GM_pause_button]').click();await serverEvent('nativeWsAckHeld','exhausted-ws-pause');
+  const [submitted] = await Promise.all([
+    monitor.waitForResponse(response => new URL(response.url()).pathname === '/monitor/command' &&
+      response.request().method() === 'PUT'),
+    monitor.locator('[data-cy=GM_pause_button]').click()
+  ]);
+  assert.equal(submitted.status(), 201);
+  assert.equal(submitted.request().postDataJSON().keyword, 'pause');
+  await serverEvent('nativeWsAckHeld','exhausted-ws-pause');
   const failedAcks=events.filter(e=>e.nativeWsAck?.phase==='exhausted-ws-pause').map(e=>e.nativeWsAck);assert.equal(failedAcks.length,5);assert.deepEqual(failedAcks.map(e=>e.status),[503,503,503,503,503]);assert.ok(failedAcks.every(e=>e.hasNativeToken&&e.path==='/test/'+fixture.id+'/command/9007199254741995/executed'));
-  assert.ok(frames.some(f=>f.role==='participant'&&f.direction==='received'&&f.wire.includes('"id":9007199254741995')));assert.ok(wire.slice(retryPolls).some(e=>e.role==='participant'&&e.method==='GET'&&e.path==='/test/'+fixture.id+'/commands'));
+  // The held sixth request can reach the server before Playwright has
+  // dispatched the preceding browser poll. Observe both queues while
+  // the acknowledgement is held, before accepting any business effect.
+  const commandPath='/test/'+fixture.id+'/commands';
+  const lastFailure=events.findLastIndex(e=>e.nativeWsAck?.phase==='exhausted-ws-pause');
+  await until(()=>wire.slice(retryPolls).some(e=>e.role==='participant'&&e.method==='GET'&&e.path===commandPath));
+  assert.ok(events.slice(lastFailure+1).some(e=>e.nativeWsPoll?.path===commandPath&&e.nativeWsPoll.status===200));
+  assert.ok(frames.some(f=>f.role==='participant'&&f.direction==='received'&&f.wire.includes('"id":9007199254741995')));
   assert.deepEqual(commandRows().map(r=>[r.command_number,r.keyword,r.executed]),[['9007199254741993','pause',1],['9007199254741994','resume',1],['9007199254741995','pause',0]]);assert.equal(await input.inputValue(),'Owned durable WS Ω');assert.equal(await page.evaluate(()=>document.querySelector('iframe')===window.__wsFailedAckFrame&&window.__wsFailedAckFrame.isConnected&&!window.__wsFailedAckFrame.inert),true);assert.equal(await page.locator('app-error').count(),0);mark('exhausted-real-websocket-command-acks-have-no-effect-and-authenticated-http-repolls-the-pending-command');
   const retryAck=page.waitForResponse(r=>/\/command\/9007199254741995\/executed$/.test(new URL(r.url()).pathname)&&r.status()===200);void retryAck.catch(()=>{});server.send({nativeWsAckRelease:'exhausted-ws-pause'});await retryAck;await input.waitFor({state:'hidden'});assert.equal(commandRows().at(-1).executed,1);assert.equal(await page.evaluate(()=>window.__wsFailedAckFrame.isConnected),false);
   const retryResume=page.waitForResponse(r=>/\/command\/9007199254741996\/executed$/.test(new URL(r.url()).pathname)&&r.status()===200);void retryResume.catch(()=>{});await monitor.locator('[data-cy=GM_forward_button]').click();await retryResume;await input.waitFor();assert.equal(await input.inputValue(),'Owned durable WS Ω');assert.equal(commandRows().at(-1).executed,1);mark('successful-real-retry-ack-applies-once-and-a-later-resume-restores-the-durable-answer');

@@ -11,7 +11,7 @@ import {prepareOriginalXmlSchemaValidator} from '../packages/application/dist/pa
 import {setupNativeSystemCheck, systemCheckXml, systemCheckRoster} from './native-system-check-fixture.mjs';
 import {prepareNativeNetworkChecks, runNativeNetworkChecks, sourceNetwork} from './native-system-check-network-smoke.mjs';
 import {isSupervisedSmokeChild, runSupervisedSmoke, reportSmokePhase} from './supervised-smoke.mjs';
-import {raceWithSmokeDeadline} from './smoke-deadline.mjs';
+import {raceWithSmokeDeadline, waitForViewportPaint} from './smoke-deadline.mjs';
 import {runNativeAnonymousSystemChecks} from './native-system-check-anonymous-smoke.mjs';
 import {runNativeSystemCheckUploadChecks} from './native-system-check-upload-smoke.mjs';
 import {runNativeSystemCheckHeaderChecks} from './native-system-check-header-smoke.mjs';
@@ -48,6 +48,7 @@ if (!isSupervisedSmokeChild(import.meta.url)) {
           const keep = document.querySelector("button");
           addEventListener("message", event => {
             if (event.data?.type !== "vopStartCommand") return;
+            window.ownedSystemCheckPlayerConfig = event.data.playerConfig;
             sessionId = event.data.sessionId;
             document.body.dataset.definitionType = event.data.unitDefinitionType ?? "unspecified";
             input.disabled = false;
@@ -91,20 +92,18 @@ if (!isSupervisedSmokeChild(import.meta.url)) {
       channel: process.env.UI_SMOKE_BROWSER_CHANNEL || (ci ? undefined : 'chrome')
     });
     page = await browser.newPage({viewport: {width: 1280, height: 850}}); page.setDefaultTimeout(20000);
-    // Measure four native rows in the blank document before the application loads.
+    // IQB's CDK autosize measures one row with integer clientHeight and
+    // multiplies by minRows. At 15.5 CSS px per row this is 64 px, not 62.
     const initialNotesHeight = await page.evaluate(() => {
       const field = document.createElement('textarea');
-      field.rows = 4;
+      field.rows = 1;
       field.style.cssText = 'padding: 0; border: 0';
       document.body.appendChild(field);
       const height = field.clientHeight;
       field.remove();
-      return height;
+      return 4 * height;
     });
     assert.ok(initialNotesHeight > 0);
-    await page.addInitScript(() => window.addEventListener('message', ({data}) => {
-      if (data?.type === 'vopStartCommand') window.ownedSystemCheckPlayerConfig = data.playerConfig;
-    }));
     page.on('pageerror', error => errors.push(String(error)));
     page.on('request', request => {
       const path = new URL(request.url()).pathname, headers = request.headers();
@@ -132,18 +131,47 @@ if (!isSupervisedSmokeChild(import.meta.url)) {
     };
     const next = async letter => {
       await page.locator('#syscheck-next-step').click(); await page.waitForURL(new RegExp('/' + letter + '$'));
+      // The URL changes before the report and its required prompts are painted.
+      if (letter === 'r') await page.locator('#saveSystemCheckReportButton').waitFor();
     };
     const fillQuestions = async () => {
       await page.locator('#answer').fill('Owned native answer'); await page.locator('#agree input').check();
       await page.locator('#choice').click(); await page.getByRole('option', {name: 'B', exact: true}).click();
       await page.locator('#radio').getByLabel('D', {exact: true}).check(); await page.locator('#notes').fill('Owned multiline notes');
     };
+    const directoryResponse = await page.request.get(base + '/sys-checks');
+    assert.equal(directoryResponse.status(), 200);
+    const expectedChoices = (await directoryResponse.json())
+      .filter(row => String(row.workspaceId) === String(setup.workspaceNumber))
+      .map(row => row.name);
+    // flow-check.xml, syscheck-unit.xml, syscheck.xml in the IQB directory.
+    // They were uploaded in reverse order and their IDs sort differently.
+    const sampleChoices = ['R101.FLOW', 'R99.UNITCHECK', 'R98.CHECK'];
+    assert.deepEqual(expectedChoices.filter(id => sampleChoices.includes(id)), sampleChoices);
     await login('r98-syscheck');
     await page.locator('[data-cy="syscheck-R101.FLOW"]').waitFor();
     await page.waitForFunction(() => document.title === 'IQB-Testcenter | Anmelden');
-    assert.equal(await page.locator('[data-cy^="syscheck-"]').count(), 3 + sourceNetwork.networkCases.length);
+    // Three flow fixtures, one restart scenario and the seven recorded IQB network cases.
+    assert.equal(await page.locator('[data-cy^="syscheck-"]').count(), 4 + sourceNetwork.networkCases.length);
     assert.equal(await page.getByText('Für diese Anmeldung wurde kein Test gefunden.', {exact: true}).count(), 0);
     mark('native-system-check-source-starter-selection');
+    const assertChoiceOrder = async () => {
+      const shown = await page.locator('[data-cy^="syscheck-"]').evaluateAll(buttons =>
+        buttons.map(button => button.getAttribute('data-cy').slice('syscheck-'.length)));
+      assert.deepEqual(shown, expectedChoices);
+    };
+    await assertChoiceOrder();
+    const [restored] = await Promise.all([
+      page.waitForResponse(response => response.request().method() === 'GET' &&
+        new URL(response.url()).pathname === '/session' && response.status() === 200),
+      page.reload()
+    ]);
+    await page.locator('[data-cy="syscheck-R101.FLOW"]').waitFor();
+    const session = await restored.json();
+    assert.deepEqual(session.access.sysCheck, expectedChoices);
+    assert.deepEqual(session.claims.sysCheck.map(row => row.id), expectedChoices);
+    await assertChoiceOrder();
+    mark('native-system-check-starter-file-order-after-login-and-reload');
     await openFlow();
     await page.screenshot({path: join(out, 'welcome.png')});
     assert.equal(await page.locator('.system-check-login').count(), 0);
@@ -161,6 +189,17 @@ if (!isSupervisedSmokeChild(import.meta.url)) {
     const sandbox = await page.locator('app-original-system-check-unit iframe').getAttribute('sandbox');
     assert.ok(sandbox.includes('allow-scripts')); assert.ok(!sandbox.includes('allow-same-origin'));
     const viewport = page.viewportSize();
+    const fitsBeforeResize = await page.locator('#originalSystemCheckUnit iframe').evaluate(frame => {
+      const box = frame.getBoundingClientRect();
+      const nav = document.querySelector('#originalSystemCheckPageNavigation').getBoundingClientRect();
+      return {
+        right: box.right - innerWidth,
+        bottom: box.bottom - nav.top
+      };
+    });
+    assert.ok(fitsBeforeResize.right <= 1 && fitsBeforeResize.bottom <= 1,
+      'Initial Player frame overflow in pixels ' + JSON.stringify(fitsBeforeResize));
+    mark('native-system-check-first-frame-fits-above-page-navigation-before-resizing');
     await page.setViewportSize({width: 390, height: 844});
     await page.waitForFunction(() => {
       const host = document.querySelector('#originalSystemCheckUnit');
@@ -171,14 +210,16 @@ if (!isSupervisedSmokeChild(import.meta.url)) {
     });
     await page.setViewportSize(viewport);
     await playerBody.evaluate(() => {
-      const validPages = [{id: '1', label: 'First page'}, {id: '2', label: 'Second page'}];
-      const publishPage = currentPage => window.parent.postMessage({
+      const shortPages = [{id: '1', label: 'First page'}, {id: '2', label: 'Second page'}];
+      const publishPage = (currentPage, validPages = shortPages) => window.parent.postMessage({
         type: 'vopStateChangedNotification', sessionId, playerState: {currentPage, validPages}
       }, '*');
       window.addEventListener('message', ({data}) => {
         if (data?.type === 'vopPageNavigationCommand') document.body.dataset.requestedPage = data.target;
       });
       window.publishOwnedPage = publishPage;
+      window.publishLongPage = currentPage => publishPage(currentPage, Array.from({length: 24}, (_, index) =>
+        ({id: String(index + 1), label: 'Page ' + (index + 1)})));
       publishPage('1');
     });
     const forward = page.locator('[data-cy="page-navigation-forward"]');
@@ -195,6 +236,58 @@ if (!isSupervisedSmokeChild(import.meta.url)) {
     await pageButton(1).and(page.locator('[aria-checked="true"]')).waitFor();
     assert.ok(await backward.isEnabled());
     assert.ok(await forward.isDisabled());
+    await playerBody.evaluate(() => window.publishLongPage('19'));
+    await pageButton(18).and(page.locator('[aria-checked="true"]')).waitFor();
+    const expectPageVisible = async index => {
+      await waitForViewportPaint(page);
+      const controls = await page.locator('#originalSystemCheckPageNavigation').evaluate((nav, index) => {
+        const hit = el => {
+          const box = el.getBoundingClientRect();
+          return box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight &&
+            el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+        };
+        const strip = nav.querySelector('mat-button-toggle-group').getBoundingClientRect();
+        const selected = nav.querySelector('[data-cy="page-navigation-' + index + '"]');
+        const box = selected.getBoundingClientRect();
+        const prev = nav.querySelector('[data-cy="page-navigation-backward"]');
+        const next = nav.querySelector('[data-cy="page-navigation-forward"]');
+        const fullyVisible = [...nav.querySelectorAll('mat-button-toggle')].every(button => {
+          const b = button.getBoundingClientRect();
+          return b.right <= strip.left + 2 || b.left >= strip.right - 2 ||
+            (b.left >= strip.left - 1 && b.right <= strip.right + 1);
+        });
+        return {
+          previous: hit(prev), next: hit(next),
+          current: hit(selected) && box.left >= strip.left - 1 && box.right <= strip.right + 1,
+          wholeNumbers: fullyVisible,
+          // A hovered action is lifted by one pixel in the shared button theme.
+          oneRow: Math.abs(prev.getBoundingClientRect().top - next.getBoundingClientRect().top) <= 1,
+          clear: document.querySelector('#originalSystemCheckUnit iframe').getBoundingClientRect().bottom <=
+            nav.getBoundingClientRect().top + 1,
+          wide: document.documentElement.scrollWidth > innerWidth
+        };
+      }, index);
+      assert.deepEqual(controls, {previous: true, next: true, current: true, wholeNumbers: true, oneRow: true, clear: true, wide: false},
+        'The acknowledged page and both arrows must be reachable at ' + page.viewportSize().width + 'px');
+    };
+    for (const width of [721, 1280, 320, 667, 390]) {
+      await page.setViewportSize({width, height: width === 667 ? 375 : 700});
+      await expectPageVisible(18);
+    }
+    await forward.click();
+    await playerFrame.locator('body[data-requested-page="20"]').waitFor();
+    assert.equal(await pageButton(18).getAttribute('aria-checked'), 'true');
+    await playerBody.evaluate(() => window.publishLongPage('20'));
+    await pageButton(19).and(page.locator('[aria-checked="true"]')).waitFor();
+    await expectPageVisible(19);
+    await playerBody.evaluate(() => window.publishLongPage('2'));
+    await pageButton(1).and(page.locator('[aria-checked="true"]')).waitFor();
+    await expectPageVisible(1);
+    await playerBody.evaluate(() => window.publishOwnedPage('2'));
+    await pageButton(23).waitFor({state: 'detached'});
+    assert.ok(await forward.isDisabled());
+    await page.setViewportSize(viewport);
+    mark('native-system-check-long-page-list-keeps-arrows-and-confirmed-page-visible-on-rotation');
     await playerFrame.getByRole('button', {name: 'Keep only the current answer'}).click();
     mark('native-system-check-opaque-player-handshake-response');
     await next('q'); await fillQuestions(); await page.screenshot({path: join(out, 'questionnaire.png')});
@@ -219,12 +312,34 @@ if (!isSupervisedSmokeChild(import.meta.url)) {
     assert.equal(await page.locator('#agree input').isChecked(), false);
     await next('r');
     const reportButton = page.locator('#saveSystemCheckReportButton');
+    const warnings = page.locator('#systemCheckQuestionnaireWarnings');
+    const missingPrompts = async () => {
+      await warnings.waitFor();
+      return warnings.locator('li').allTextContents();
+    };
+    assert.deepEqual(await missingPrompts(), ['Owned required answer', 'Owned required agreement']);
     assert.ok(await reportButton.isDisabled());
     assert.equal(await reportButton.evaluate(button => getComputedStyle(button).opacity), '1',
       'Use the Material disabled colors without an additional opacity reduction');
     await page.locator('#syscheck-previous-step').click(); await page.waitForURL(/\/q$/);
+    await page.locator('#answer').fill('Owned native answer');
+    await next('r');
+    assert.deepEqual(await missingPrompts(), ['Owned required agreement']);
+    assert.ok(await reportButton.isDisabled());
+    await page.locator('#syscheck-previous-step').click(); await page.waitForURL(/\/q$/);
+    assert.equal(await page.locator('#answer').inputValue(), 'Owned native answer');
+    await page.locator('#agree input').check();
+    await page.locator('#answer').clear();
+    await next('r');
+    assert.deepEqual(await missingPrompts(), ['Owned required answer']);
+    assert.ok(await reportButton.isDisabled());
+    await page.locator('#syscheck-previous-step').click(); await page.waitForURL(/\/q$/);
+    assert.ok(await page.locator('#agree input').isChecked());
     await fillQuestions();
     await next('r'); await page.screenshot({path: join(out, 'report.png')});
+    assert.equal(await warnings.count(), 0);
+    assert.ok(await reportButton.isEnabled());
+    mark('native-system-check-lists-only-unanswered-required-prompts-after-each-return');
     await page.locator('#saveSystemCheckReportButton').click(); await page.locator('#globalConfirmationTitle').waitFor();
     assert.equal(await page.locator('#systemCheckSaveReportBackdrop').count(), 0);
     for (const id of ['syscheck-previous-step', 'saveSystemCheckReportButton', 'cancelSystemCheckReportButton']) {

@@ -20,6 +20,24 @@ native signed-int64 Test ID, never the raw capability. A live tab's buckets are
 not replayed by another tab. Reload releases the old leases; recovery orders
 packets by causal predecessor even when the client clock moved backwards.
 
+If localStorage rejects the first write to an empty, owned bucket with
+`QuotaExceededError`, the active view can keep that Test bucket in
+sessionStorage. It survives a same-tab reload. A different tab has no
+guarantee of recovering it. The view guards unloading until an ACK removes
+the last such entry. The existing lock, actor binding, size limits,
+delivery IDs, causal bases and validation apply to both stores. A bucket
+stays in its original store through its last ACK. The next empty bucket
+first tries localStorage again. Conflicting copies, an exhausted second
+store and unrelated failures still surface as errors. No stored packet
+is evicted to make room.
+
+The retry action can send ready Test packets from the current tab as
+well as pending Unit answers. It leaves staged events in the controller
+and lets active HTTP attempts finish. The dialog offers reload after both
+the tab-only Test writes and unsecured Unit answers have cleared. If both
+browser stores are full, a Unit answer may exist only in the open view.
+The unload warning cannot protect that answer from forced termination.
+
 State PATCHes include `X-Native-Delivery-Id` and `X-Native-State-Base`. A base may
 name the preceding state UUID. All four stores read the predecessor receipt
 inside the same parent/Run mutation boundary as the current receipt and effects.

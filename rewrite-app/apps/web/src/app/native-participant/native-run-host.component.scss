@@ -26,6 +26,19 @@
   .flex-row-center { display: flex; flex-direction: row; justify-content: center; }
   .flex-row-wrap { display: flex; flex-direction: row; flex-wrap: wrap; }
   .flex-column { display: flex; flex-direction: column; }
+  // An authored title can appear in three places at the same time. Keep
+  // the Player and its controls in view while retaining all of the text.
+  [tcScrollableLabel] {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    --caption-lines: 3;
+    max-block-size: calc(1lh * var(--caption-lines));
+    &[tabindex] {
+      overflow: auto;
+      scrollbar-width: thin;
+    }
+    @media (max-height: 420px) { --caption-lines: 1; }
+  }
   .mdc-button.mat-tonal-button { border: 1px solid var(--mat-sys-outline-variant); }
   .mat-toolbar {
     @include mat.icon-button-overrides((icon-color: var(--mat-sys-on-primary), disabled-icon-color: color-mix(in srgb, var(--mat-sys-on-primary) 38%, transparent)));
@@ -44,6 +57,16 @@ header mat-toolbar {
 .side { display: flex; align-items: center; min-width: 0; }
 .center { justify-self: center; max-width: 100%; }
 .center h1 { margin: 0; overflow-wrap: anywhere; text-align: center; white-space: normal; }
+@media (width > 600px) {
+  // Keep the grid's limit for long titles. The Original centers the rendered
+  // title with a transform, preserving half of a fractional layout unit.
+  .center {
+    justify-self: start;
+    position: relative;
+    left: 50%;
+    transform: translateX(-50%);
+  }
+}
 .logo a, .logo img { height: 100%; }
 header .logo { justify-content: flex-end; }
 header .logo a { display: flex; align-items: center; height: 48px; max-width: 100%; }
@@ -72,4 +95,12 @@ header .logo img { max-width: 100%; object-fit: contain; }
     max-width: 100%;
     object-fit: contain;
   }
+}
+
+@media (max-height: 420px) {
+  header mat-toolbar {
+    min-height: 48px;
+    padding-block: 4px;
+  }
+  header .logo a { height: 40px; }
 }

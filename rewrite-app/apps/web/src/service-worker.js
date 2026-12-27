@@ -39,6 +39,30 @@ const discoverShellAssets = html => {
   return [...assetUrls];
 };
 
+// The build preloads only part of the static module graph. Follow its
+// local, content-hashed imports, never a dynamic import, an arbitrary
+// URL from a stylesheet or a request for participant data.
+const additionalShellAssets = async ([url, response]) => {
+  const file = url.slice(APP_SHELL_URL.length);
+  const found = [];
+  if (/^(?:main|chunk|polyfills)-[A-Z0-9]{8}\.js$/.test(file)) {
+    const source = await response.clone().text();
+    for (const match of source.matchAll(/(?:from|import)\s*["']\.\/(chunk-[A-Z0-9]{8}\.js)["']/g)) {
+      found.push(APP_SHELL_URL + match[1]);
+    }
+  } else if (/^styles-[A-Z0-9]{8}\.css$/.test(file)) {
+    const css = await response.clone().text();
+    for (const match of css.matchAll(/url\(["']?([^)"']+)["']?\)/g)) {
+      const path = match[1];
+      if (/^\.\/media\/nunito-sans-v19-latin-(?:regular|700|italic|700italic)-[A-Z0-9]{8}\.woff2$/.test(path) ||
+          path === new URL("assets/fonts/nunitosans/nunito-sans-v19-latin-700.woff2", APP_SHELL_URL).pathname) {
+        found.push(new URL(path, APP_SHELL_URL).href);
+      }
+    }
+  }
+  return found;
+};
+
 const cacheShellFromNetwork = async () => {
   const shellResponse = await fetch(APP_SHELL_URL, { cache: "reload" });
   if (!isAppShellResponse(shellResponse)) {
@@ -47,23 +71,45 @@ const cacheShellFromNetwork = async () => {
 
   const shellHtml = await shellResponse.clone().text();
   const cache = await caches.open(CACHE_NAME);
-  const assets = await Promise.all(
-    discoverShellAssets(shellHtml)
-      .filter(assetUrl => assetUrl !== APP_SHELL_URL)
-      .map(async assetUrl => {
-        const assetResponse = await fetch(assetUrl, { cache: "reload" });
-        if (!isCacheableResponse(assetResponse)) {
-          throw new Error(`Application shell asset ${assetUrl} returned ${assetResponse.status}.`);
-        }
-        return [assetUrl, assetResponse];
-      })
-  );
+  const seen = new Set([APP_SHELL_URL]);
+  const assets = [];
+  let batch = discoverShellAssets(shellHtml);
+  while (batch.length) {
+    const next = new Set();
+    await Promise.all(batch.map(async assetUrl => {
+      if (seen.has(assetUrl)) return;
+      seen.add(assetUrl);
+      const response = await fetch(assetUrl, { cache: "reload" });
+      if (!isCacheableResponse(response)) {
+        throw new Error(`Application shell asset ${assetUrl} returned ${response.status}.`);
+      }
+      const entry = [assetUrl, response];
+      assets.push(entry);
+      for (const url of await additionalShellAssets(entry)) {
+        if (!seen.has(url)) next.add(url);
+      }
+    }));
+    batch = [...next];
+  }
   // Keep the previous shell usable until the new document's entry assets are cached.
   await Promise.all(assets.map(([url, response]) => cache.put(url, response)));
   await cache.put(APP_SHELL_URL, shellResponse);
 };
 
 let shellRefresh = Promise.resolve();
+let requestedRefresh;
+// A manual reload may have the same HTML and different cached assets.
+// Share one refresh across tabs and serialize it with navigation updates.
+const refreshShellOnRequest = () => {
+  if (!requestedRefresh) {
+    requestedRefresh = shellRefresh.then(cacheShellFromNetwork)
+      .then(() => true, () => false)
+      .finally(() => { requestedRefresh = undefined; });
+    shellRefresh = requestedRefresh;
+  }
+  return requestedRefresh;
+};
+
 const refreshShellAfterNavigation = response => {
   if (!isAppShellResponse(response)) return;
   const navigationHtml = response.clone().text();
@@ -302,9 +348,51 @@ const drainParticipantBackgroundSaves = async ({
   }
 };
 
+// A fast reload can cancel requests made by the departing document.
+// Let the worker complete these static copies independently of the view.
+const prepareRunChunks = async files => {
+  const pending = [...new Set(files.filter(file =>
+    typeof file === "string" && /^chunk-[A-Z0-9]{8}\.js$/.test(file)))];
+  if (!pending.length) return;
+  const cache = await caches.open(CACHE_NAME);
+  const copy = async () => {
+    while (pending.length) {
+      const url = APP_SHELL_URL + pending.shift();
+      try {
+        if (await cache.match(url)) continue;
+        const response = await fetch(url, {
+          cache: "force-cache", credentials: "omit", mode: "same-origin", redirect: "error"
+        });
+        if (isCacheableResponse(response) &&
+            /^(?:application|text)\/javascript(?:;|$)/i.test(response.headers.get("content-type") ?? "")) {
+          await cache.put(url, response);
+        }
+      } catch {
+        // The connection can disappear mid-copy. Keep completed modules.
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(4, pending.length) }, copy));
+};
+
 self.addEventListener("message", event => {
   const message = event.data;
   if (!message || typeof message !== "object") {
+    return;
+  }
+
+  if (message.type === "testcenter-prepare-run-chunks-v1") {
+    if (event.source?.url?.startsWith(APP_SHELL_URL) && Array.isArray(message.files)) {
+      event.waitUntil(prepareRunChunks(message.files).catch(() => {}));
+    }
+    return;
+  }
+
+  if (message.type === "testcenter-refresh-shell-v1") {
+    const port = event.ports?.[0];
+    if (port && event.source?.url?.startsWith(APP_SHELL_URL)) {
+      event.waitUntil(refreshShellOnRequest().then(updated => port.postMessage(updated)));
+    }
     return;
   }
 
@@ -361,15 +449,40 @@ const serveNavigation = event => {
 };
 
 const serveStaticAsset = async request => {
-  const cachedResponse = await caches.match(request);
-  if (cachedResponse) {
-    return cachedResponse;
+  let cache;
+  try {
+    cache = await caches.open(CACHE_NAME);
+  } catch {
+    return fetch(request);
+  }
+  const cached = async () => {
+    try { return await cache.match(request); }
+    catch { return undefined; }
+  };
+  // Browsers can send the default cache mode for all subresources on a
+  // reload. Let the HTTP cache apply its normal freshness rules to code
+  // and styles. Cache Storage remains the offline fallback.
+  const useHttpCache = request.destination === "style" || request.destination === "script";
+  if (!useHttpCache) {
+    const cachedResponse = await cached();
+    if (cachedResponse) return cachedResponse;
   }
 
-  const response = await fetch(request);
+  let response;
+  try {
+    response = await fetch(request);
+  } catch (error) {
+    const fallback = useHttpCache && await cached();
+    if (fallback) return fallback;
+    throw error;
+  }
+  if (useHttpCache && response.status >= 500) return await cached() ?? response;
   if (isCacheableResponse(response)) {
-    const cache = await caches.open(CACHE_NAME);
-    await cache.put(request, response.clone());
+    try {
+      await cache.put(request, response.clone());
+    } catch {
+      // A full cache must not turn a successful download into a failed module import.
+    }
   }
   return response;
 };

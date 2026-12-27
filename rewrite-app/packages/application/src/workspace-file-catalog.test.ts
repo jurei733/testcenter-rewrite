@@ -1,11 +1,44 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { SourcePackage, WorkspaceActivityEvent } from '@testcenter-rewrite-app/domain';
-import { buildWorkspaceFileCatalog, literalResourceUnits, selectCurrentWorkspaceFiles, type WorkspaceCatalogInput } from './workspace-file-catalog.js';
+import { buildWorkspaceFileCatalog, createWorkspaceUploadProjector, literalResourceUnits, selectCurrentWorkspaceFiles,
+  workspaceFileReplacementIdentity, type WorkspaceCatalogInput } from './workspace-file-catalog.js';
 
 import {workspaceFileReportErrors} from './original-workspace-file-report.js';
 
 const stamp = '2026-10-22T10:00:00.000Z';
+
+test('one upload reuses only identical physical resources and keeps native metadata profiles separate', () => {
+  const document = (id: string) => '<html><meta charset="UTF-8"><script type="application/ld+json">' +
+    JSON.stringify({type: 'PLAYER', id, specVersion: '6.0', version: '3.2.0', metadataVersion: '3.1',
+      name: [{lang: 'de', value: 'Modul'}]}) + '</script><title>Alt</title>' + ' '.repeat(5000) + '</html>';
+  const source: SourcePackage = {tenantId: 't', workspaceId: 'w', sourcePackageId: 'resource',
+    fileName: 'Resource/example-3.2.0.html', mediaType: 'text/html', status: 'accepted', uploadedAt: stamp,
+    sourceDocument: document('first'), contentStructure: null};
+  let calls = 0;
+  const read = ({sourcePackageId, fileName, status, uploadedAt, sourceDocument}: SourcePackage): WorkspaceCatalogInput => {
+    calls++;
+    return {sourcePackageId, fileName, status, uploadedAt, fileType:'Resource', resourceIdentifier:null,
+      sourceText:sourceDocument, fileSizeBytes:sourceDocument!.length, sourceBytes:Buffer.from(sourceDocument!)};
+  };
+  const project = createWorkspaceUploadProjector(read);
+  const cached = project(source);
+  assert.equal(project({...source}), cached);
+  assert.equal(workspaceFileReplacementIdentity(cached).identifier, 'FIRST-3.2');
+  assert.equal(buildWorkspaceFileCatalog([cached], {nativeCatalogVersion:'19.0'}).items[0]!.metadata.label, 'Alt');
+  assert.equal(buildWorkspaceFileCatalog([cached], {nativeCatalogVersion:'19.2'}).items[0]!.metadata.label, 'Modul');
+  assert.equal(calls, 1);
+  source.sourceDocument = document('other');
+  assert.equal(workspaceFileReplacementIdentity(project(source)).identifier, 'OTHER-3.2');
+  assert.equal(calls, 2);
+  for (const change of [{fileName:'Resource/other.html'}, {status:'rejected' as const},
+    {mediaType:'text/plain'}, {uploadedAt:'2026-10-22T10:01:00.000Z'}, {sourcePackageId:'second'}]) {
+    const before = project(source);
+    assert.notEqual(project({...source, ...change}), before);
+  }
+  assert.notEqual(createWorkspaceUploadProjector(read)(source), project(source));
+});
+
 const file = (id: string, type: WorkspaceCatalogInput['fileType'], size: number, source: string | null,
   extra: Partial<WorkspaceCatalogInput> = {}): WorkspaceCatalogInput => ({ sourcePackageId: id,
   fileName: id + (type === 'Resource' ? '.html' : '.xml'), fileType: type, status: 'uploaded',
@@ -48,6 +81,31 @@ const fixture = () => [
 ];
 const byId = (catalog: ReturnType<typeof buildWorkspaceFileCatalog>, id: string) => catalog.items.find(item => item.sourcePackageId === id)!;
 
+test('native schema reports keep known types and missing definitions without echoing unrecognized locations', () => {
+  const tag = '<Unit xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="';
+  const makeUnit = (url:string) => file('example', 'Unit', 200, '<?xml version="1.0"?>\n<!-- before\nthe root -->\n' +
+    tag + url + '"><DefinitionRef player="example@1.0">Missing.voud</DefinitionRef></Unit>');
+  const unit = makeUnit('unrecognized/local/path');
+  const error = {errorCode:'workspace_file_validation_failed',message:'rejected',details:{diagnostics:[
+    {severity:'error',code:'testcenter_xml_schema_reference_invalid',message:'rejected'}
+  ]}};
+  const unitReferences = buildWorkspaceFileCatalog([unit]).items[0]!.unresolvedReferences;
+  const invalid = 'XSD schema URL could not be resolved. Expected a schema URL like ' +
+    '`https://w3id.org/iqb/spec/unit-xml/<version>` with major version 17 to 17.';
+  assert.deepEqual(workspaceFileReportErrors(unit,error,{unitReferences}), [
+    invalid, 'Resource `Missing.voud` not found'
+  ]);
+  const resource = file('def','Resource',80,null,{fileName:'Missing.voud',resourceIdentifier:'Missing.voud'});
+  const withFile = buildWorkspaceFileCatalog([unit,resource]).items.find(item => item.fileType === 'Unit')!;
+  assert.deepEqual(workspaceFileReportErrors(unit,error,{unitReferences:withFile.unresolvedReferences}),[invalid]);
+  // A known foreign root uses the line number in the re-serialized XML.
+  const foreign = makeUnit('https://w3id.org/iqb/spec/testcenter-syscheck-xml/18.0');
+  assert.deepEqual(workspaceFileReportErrors(foreign,error),[
+    'Different xsd root-tag. Expected: `SysCheck` ',
+    "Error [1845] in line 4: Element 'Unit': No matching global declaration available for the validation root."
+  ]);
+});
+
 test('complete grouped file metadata follows the pinned Source recursive size distinctions', () => {
   const catalog = buildWorkspaceFileCatalog(fixture());
   assert.equal(catalog.totalCount, 6); assert.equal(catalog.dependencySizesCalculated, true);
@@ -79,7 +137,7 @@ test('Testtakers import reports missing Booklets for each code and the group mon
     '<Login name="monitor" mode="monitor-group" pw="set"/></Group>'));
   const unresolvedReferences = buildWorkspaceFileCatalog([roster]).items[0]!.unresolvedReferences;
   const error = {errorCode: 'workspace_file_dependencies_unresolved', message: '', details: {unresolvedReferences}};
-  assert.deepEqual(workspaceFileReportErrors(roster, error, true), [
+  assert.deepEqual(workspaceFileReportErrors(roster, error, {requireLoginPassword:true}), [
     'Booklet `FIRST` not found for login `test`', 'Booklet `ALL` not found for login `test`',
     'Booklet `FIRST` not found for login `test`', 'Booklet `ALL` not found for login `test`',
     'Login `test` has no password, but passwords are required on this instance',

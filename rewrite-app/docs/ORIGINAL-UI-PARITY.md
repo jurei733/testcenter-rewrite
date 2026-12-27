@@ -3674,16 +3674,29 @@ also pass. The retained failing log/screenshot establish the original defect;
 these Cloud gates are separate from publication CI and full cross-cutting UI
 acceptance.
 
-To reproduce against separately built unmodified upstream assets:
+The active Review comparison uses the [same pinned upstream build as the
+other browser comparisons](CI.md) and a fresh evidence directory. Run it
+from the built Rewrite checkout.
 
 ```sh
-ORIGINAL_REVIEW_REFERENCE_ROOT=/path/to/original/frontend/dist/testcenter-frontend/browser \
-UI_SMOKE_ARTIFACT_DIR=/tmp/owned-original-reference \
-npm run reference:ui:original-review:built
-ORIGINAL_REVIEW_REFERENCE_METRICS=/tmp/owned-original-reference/metrics.json \
-UI_SMOKE_ARTIFACT_DIR=/tmp/owned-rewrite-review \
-npm run smoke:ui:original-review:built
+export GITHUB_SHA="$(git rev-parse HEAD)"
+node scripts/original-browser-reference.mjs pack /path/to/original
+CI=true ORIGINAL_REVIEW_REFERENCE_ROOT=/path/to/original/frontend/dist/testcenter-frontend/browser \
+UI_SMOKE_ARTIFACT_DIR="$(mktemp -d)" npm run compare:iqb-review:built
 ```
+
+The Original uses a controlled API fixture. The Rewrite imports the
+same demo Player and booklet into an isolated SQLite workspace and checks
+the persisted comment through its native UI. Both use the same Playwright
+settings. `native-review-comparison.json` records 24 form, filled, list and
+edit states across three themes and two widths. Desktop measurements must
+match exactly. The icon buttons also need accessible names in the Rewrite.
+At 390 px the Original clips its 700 px panel. The Rewrite must fit inside
+the 351 px drawer, preserve the displayed wording and values and expose
+the actions to pointer input. Raw uncropped pixel differences for both
+widths are recorded independently of these assertions. Use
+`npm run smoke:ui:original-review:built` separately to test the participant
+workflows, including draft recovery and deletion.
 
 Verify the upstream source SHA and build first. Use fixed production assets and
 separate owned databases/ports; do not run build/typecheck cleanup against assets
