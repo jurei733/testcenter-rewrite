@@ -279,3 +279,155 @@ export const monitorRunCommandPattern = createRoutePattern(
 export const monitorRunCommandsPattern = createRoutePattern(
   productionApiRoutes.monitor.issueRunCommands
 );
+
+export const workspaceOverviewPattern = createRoutePattern(
+  productionApiRoutes.workspace.getWorkspaceOverview
+);
+
+export const workspaceOverviewCsvExportPattern = createRoutePattern(
+  productionApiRoutes.workspace.exportWorkspaceOverviewCsv
+);
+
+export const studyMonitorSummaryPattern = createRoutePattern(
+  productionApiRoutes.workspace.getStudyMonitorSummary
+);
+
+export const studyMonitorParticipantMatrixPattern = createRoutePattern(
+  productionApiRoutes.workspace.getStudyMonitorParticipantMatrix
+);
+
+export const studyMonitorParticipantPattern = createRoutePattern(
+  productionApiRoutes.workspace.getStudyMonitorParticipant
+);
+
+export const studyMonitorGroupPattern = createRoutePattern(
+  productionApiRoutes.workspace.getStudyMonitorGroup
+);
+
+export const studyMonitorBookletPattern = createRoutePattern(
+  productionApiRoutes.workspace.getStudyMonitorBooklet
+);
+
+export const studyMonitorUnitPattern = createRoutePattern(
+  productionApiRoutes.workspace.getStudyMonitorUnit
+);
+
+export const studyMonitorRunPattern = createRoutePattern(
+  productionApiRoutes.workspace.getStudyMonitorRun
+);
+
+export const attachmentListPattern = createRoutePattern(
+  productionApiRoutes.workspace.listAttachments
+);
+
+export const attachmentPagesPdfPattern = createRoutePattern(
+  productionApiRoutes.workspace.downloadAttachmentPagesPdf
+);
+
+export const attachmentDetailPattern = createRoutePattern(
+  productionApiRoutes.workspace.getAttachment
+);
+
+export const attachmentPagePdfPattern = createRoutePattern(
+  productionApiRoutes.workspace.downloadAttachmentPagePdf
+);
+
+export const attachmentFileUploadPattern = createRoutePattern(
+  productionApiRoutes.workspace.uploadAttachmentFile
+);
+
+export const attachmentFileDetailPattern = createRoutePattern(
+  productionApiRoutes.workspace.getAttachmentFile
+);
+
+export const importJobCreatePattern = createRoutePattern(
+  productionApiRoutes.workspace.createImportJob
+);
+
+export const importJobListPattern = createRoutePattern(
+  productionApiRoutes.workspace.listImportJobs
+);
+
+export const importJobCsvExportPattern = createRoutePattern(
+  productionApiRoutes.workspace.exportImportJobsCsv
+);
+
+export const participantSessionListPattern = createRoutePattern(
+  productionApiRoutes.workspace.listParticipantSessions
+);
+
+export const participantSessionCsvExportPattern = createRoutePattern(
+  productionApiRoutes.workspace.exportParticipantSessionsCsv
+);
+
+export const participantSessionDetailPattern = createRoutePattern(
+  productionApiRoutes.workspace.getParticipantSession
+);
+
+export const participantRosterPattern = createRoutePattern(
+  productionApiRoutes.workspace.listParticipantRoster
+);
+
+export const participantRosterCsvExportPattern = createRoutePattern(
+  productionApiRoutes.workspace.exportParticipantRosterCsv
+);
+
+export const studyMonitorCsvExportPattern = createRoutePattern(
+  productionApiRoutes.workspace.exportStudyMonitorCsv
+);
+
+export const studyMonitorParticipantMatrixCsvExportPattern = createRoutePattern(
+  productionApiRoutes.workspace.exportStudyMonitorParticipantMatrixCsv
+);
+
+export const studyMonitorRunCsvExportPattern = createRoutePattern(
+  productionApiRoutes.workspace.exportStudyMonitorRunCsv
+);
+
+export const openRunsCsvExportPattern = createRoutePattern(
+  productionApiRoutes.workspace.exportOpenRunsCsv
+);
+
+export const activityCsvExportPattern = createRoutePattern(
+  productionApiRoutes.workspace.exportActivityCsv
+);
+
+export const participantTestLogListPattern = createRoutePattern(
+  productionApiRoutes.workspace.listParticipantTestLogs
+);
+
+export const detailedResponsesPattern = createRoutePattern(
+  productionApiRoutes.workspace.listDetailedResponses
+);
+
+export const groupResultsPattern = createRoutePattern(
+  productionApiRoutes.workspace.listGroupResults
+);
+
+export const reviewListPattern = createRoutePattern(
+  productionApiRoutes.workspace.listReviews
+);
+
+export const reviewDetailPattern = createRoutePattern(
+  productionApiRoutes.workspace.updateReview
+);
+
+export const deleteGroupResultsPattern = createRoutePattern(
+  productionApiRoutes.workspace.deleteGroupResults
+);
+
+export const importJobDetailPattern = createRoutePattern(
+  productionApiRoutes.workspace.getImportJob
+);
+
+export const systemCheckSpeedTestDownloadPattern = createRoutePattern(
+  productionApiRoutes.system.downloadSpeedTestPackage
+);
+
+export const currentRunStatePattern = createRoutePattern(
+  productionApiRoutes.participant.getCurrentRunState
+);
+
+export const monitorOpenRunsPattern = createRoutePattern(
+  productionApiRoutes.monitor.openRuns
+);
