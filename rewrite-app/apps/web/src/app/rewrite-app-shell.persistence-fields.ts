@@ -1,5 +1,5 @@
-import type { AppView } from "./rewrite-app-shell.types";
 import type {
+  AppView,
   ShellContentState,
   ShellOpsState,
   ShellRuntimeState,

@@ -1,23 +1,6 @@
-export type AppView =
-  | "home"
-  | "workspace"
-  | "content"
-  | "runtime"
-  | "participant"
-  | "system-check"
-  | "ops";
+import type { SummaryCard } from "./rewrite-app-shell.state";
 
-export type SummaryCard = {
-  label: string;
-  headline: string;
-  detail: string;
-};
-
-export type ActivityFeedItem = {
-  title: string;
-  detail: string;
-};
-
+export type { ActivityFeedItem, AppView, SummaryCard } from "./rewrite-app-shell.state";
 export type { PersistedShellState } from "./rewrite-app-shell.persistence-fields";
 
 export const SHELL_STORAGE_KEY = "testcenter-rewrite-app-shell";
