@@ -18,8 +18,15 @@ export function formatOriginalUnitReadJson(value:OriginalUnitRead):string{
 }
 type Request={token:string;testNumber:string;unitName:string;deliveryId?:unknown};
 export type OriginalUnitPort={read(input:Request&{alias?:string;nativeUnitProtocol?:unknown}):Promise<OriginalUnitRead>;patchState(input:Request&{body:unknown}):Promise<void>;putResponse(input:Request&{body:unknown}):Promise<void>;putLog(input:Request&{body:unknown}):Promise<void>};
+type UnitRepository = Pick<FirstSliceRepository,
+  'findOriginalTestNumber'
+  | 'getOrCreateOriginalWorkspaceNumber'
+  | 'getOriginalUnit'
+  | 'mutateOriginalUnit'
+>;
+
 export function createOriginalUnitPort(input:{
- repository:FirstSliceRepository;
+ repository: UnitRepository;
  auth:OriginalAuthenticationPort;
  now:()=>string;
  id:()=>string;

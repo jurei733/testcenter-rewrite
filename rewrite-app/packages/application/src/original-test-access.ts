@@ -11,7 +11,10 @@ export function assertOriginalTestUnlocked(run: TestRun, testNumber: string): vo
   if (run.locked) throw new FirstSliceError(423, 'original_test_locked',
     `Test #${testNumber} \`${run.originalResultState?.bookletLabel ?? ''}\` is locked.`);
 }
-export async function findOriginalTestRosterEntry(repository: FirstSliceRepository, person: ParticipantSession) {
+export async function findOriginalTestRosterEntry(
+  repository: Pick<FirstSliceRepository, 'listParticipantRosterEntriesByWorkspace'>,
+  person: ParticipantSession
+) {
   const entries = await repository.listParticipantRosterEntriesByWorkspace(person.tenantId, person.workspaceId);
   return entries.find(row => row.originalLoginIdentity === true && row.loginKey === person.originalLoginKey);
 }
@@ -27,11 +30,21 @@ export async function readOriginalTestPerson(auth:OriginalAuthenticationPort,tok
  if(person.originalOperationalMode==='sys-check-login')throw new FirstSliceError(403,'original_test_forbidden','The Systemcheck login cannot access Tests.');
  return person;
 }
-export async function resolveOriginalOwnedTestScope(input:{auth:OriginalAuthenticationPort;repository:FirstSliceRepository},token:string,raw:string){
+type TestScopeAccess = {
+  auth: OriginalAuthenticationPort;
+  repository: Pick<FirstSliceRepository, 'findOriginalTestNumber'>;
+};
+
+export async function resolveOriginalOwnedTestScope(input: TestScopeAccess, token: string, raw: string) {
  const person=await readOriginalTestPerson(input.auth,token),testNumber=parseOriginalNativeTestNumber(raw),mapping=await input.repository.findOriginalTestNumber({...person,testNumber});
  if(!mapping)throw new FirstSliceError(403,'original_test_forbidden',`Access to test ${raw} is not provided.`);return{person,scope:mapping,testNumber};
 }
-export async function resolveOriginalOwnedTest(input:{auth:OriginalAuthenticationPort;repository:FirstSliceRepository},token:string,raw:string){
+type TestRunAccess = {
+  auth: OriginalAuthenticationPort;
+  repository: Pick<FirstSliceRepository, 'findOriginalTestNumber' | 'getTestRunById'>;
+};
+
+export async function resolveOriginalOwnedTest(input: TestRunAccess, token: string, raw: string) {
  const{person,scope:mapping,testNumber}=await resolveOriginalOwnedTestScope(input,token,raw),run=await input.repository.getTestRunById(mapping.testRunId);
  const denied=()=>new FirstSliceError(403,'original_test_forbidden',`Access to test ${raw} is not provided.`);
  if(!run||(['testRunId','participantSessionId','tenantId','workspaceId','contentReleaseId'] as const).some(key=>run[key]!==mapping[key]))throw denied();return{person,run,testNumber};
