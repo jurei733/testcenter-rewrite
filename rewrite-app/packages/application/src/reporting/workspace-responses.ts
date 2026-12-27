@@ -9,7 +9,13 @@ import type {
 } from "@testcenter-rewrite-app/domain";
 import { FirstSliceError } from "../first-slice-error.js";
 import type { FirstSliceRepository } from "../ports/repository-contracts.js";
-import { normalizeExactFilter, resolveOperatorReadLimit } from "../operator-filters.js";
+import {
+  type RosterFilters,
+  type RunFilters,
+  normalizeRosterFilters,
+  normalizeRunFilters,
+  resolveOperatorReadLimit
+} from "../operator-filters.js";
 import {
   originalParticipantGroupKeysEqual as sameOriginalTestName
 } from "../original-participant-group.js";
@@ -21,14 +27,7 @@ import {
 import { normalizeTestRun, toPublicParticipantRosterEntry } from "../participant-run-projection.js";
 import { resultParentUnavailable } from "../result-artifact-parent.js";
 
-type DetailedResponseFilters = {
-  loginKey?: string;
-  groupKey?: string;
-  groupKeys?: string[];
-  bookletKey?: string;
-  participantSessionId?: string;
-  testRunId?: string;
-  unitKey?: string;
+type DetailedResponseFilters = RosterFilters & RunFilters & {
   status?: TestRun["status"];
   limit?: number;
   limitMaximum?: number;
@@ -128,15 +127,8 @@ export const listDetailedResponsesForWorkspace = async (
     participantRosterEntries.map(entry => [entry.loginKey, entry])
   );
   const filters = {
-    loginKey: normalizeExactFilter(input.loginKey),
-    groupKey: normalizeExactFilter(input.groupKey),
-    groupKeys: input.groupKeys
-      ?.map(groupKey => normalizeExactFilter(groupKey))
-      .filter((groupKey): groupKey is string => Boolean(groupKey)),
-    bookletKey: normalizeExactFilter(input.bookletKey),
-    participantSessionId: normalizeExactFilter(input.participantSessionId),
-    testRunId: normalizeExactFilter(input.testRunId),
-    unitKey: normalizeExactFilter(input.unitKey),
+    ...normalizeRosterFilters(input),
+    ...normalizeRunFilters(input),
     status: input.status
   };
   const groupKeys = filters.groupKeys && new Set(filters.groupKeys);

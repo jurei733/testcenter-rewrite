@@ -1,16 +1,16 @@
 import type { OpenMonitorRun, TestRun } from "@testcenter-rewrite-app/domain";
 import { escapeCsvCell } from "./csv-escape.js";
-import { normalizeExactFilter, resolveOperatorReadLimit } from "./operator-filters.js";
+import {
+  type RosterFilters,
+  type RunFilters,
+  normalizeExactFilter,
+  normalizeRosterFilters,
+  normalizeRunFilters,
+  resolveOperatorReadLimit
+} from "./operator-filters.js";
 
-type OpenMonitorRunFilters = {
-  loginKey?: string;
-  groupKey?: string;
-  groupKeys?: string[];
-  bookletKey?: string;
+type OpenMonitorRunFilters = RosterFilters & RunFilters & {
   bookletSpecies?: string;
-  participantSessionId?: string;
-  testRunId?: string;
-  unitKey?: string;
   status?: TestRun["status"];
   limit?: number | null;
 };
@@ -20,16 +20,9 @@ export const filterOpenMonitorRuns = (
   input: OpenMonitorRunFilters
 ): OpenMonitorRun[] => {
   const filters = {
-    loginKey: normalizeExactFilter(input.loginKey),
-    groupKey: normalizeExactFilter(input.groupKey),
-    groupKeys: input.groupKeys
-      ?.map(groupKey => normalizeExactFilter(groupKey))
-      .filter((groupKey): groupKey is string => Boolean(groupKey)),
-    bookletKey: normalizeExactFilter(input.bookletKey),
+    ...normalizeRosterFilters(input),
     bookletSpecies: normalizeExactFilter(input.bookletSpecies),
-    participantSessionId: normalizeExactFilter(input.participantSessionId),
-    testRunId: normalizeExactFilter(input.testRunId),
-    unitKey: normalizeExactFilter(input.unitKey),
+    ...normalizeRunFilters(input),
     status: input.status
   };
 

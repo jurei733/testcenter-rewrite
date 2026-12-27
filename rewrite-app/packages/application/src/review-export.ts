@@ -6,20 +6,20 @@ import type {
   WorkspaceReviewListItem
 } from "@testcenter-rewrite-app/domain";
 import { escapeCsvCell } from "./csv-escape.js";
-import { normalizeExactFilter, resolveOperatorReadLimit } from "./operator-filters.js";
+import {
+  type RosterFilters,
+  type RunFilters,
+  normalizeExactFilter,
+  normalizeRosterFilters,
+  normalizeRunFilters,
+  resolveOperatorReadLimit
+} from "./operator-filters.js";
 import { normalizeTestRun, toPublicParticipantRosterEntry } from "./participant-run-projection.js";
 import { assertCompleteResultExport } from "./result-export-limit.js";
 import type { ResultExportOptions } from "./result-export-options.js";
 import { normalizeWorkspaceReview } from "./review-input.js";
 
-type WorkspaceReviewFilters = {
-  loginKey?: string;
-  groupKey?: string;
-  groupKeys?: string[];
-  bookletKey?: string;
-  participantSessionId?: string;
-  testRunId?: string;
-  unitKey?: string;
+type WorkspaceReviewFilters = RosterFilters & RunFilters & {
   reviewerId?: string;
   category?: string;
   limit?: number;
@@ -45,15 +45,8 @@ export const buildWorkspaceReviewListItems = (input: {
     (input.participantRosterEntries ?? []).map(entry => [entry.loginKey, entry])
   );
   const filters = {
-    loginKey: normalizeExactFilter(input.loginKey),
-    groupKey: normalizeExactFilter(input.groupKey),
-    groupKeys: input.groupKeys
-      ?.map(groupKey => normalizeExactFilter(groupKey))
-      .filter((groupKey): groupKey is string => Boolean(groupKey)),
-    bookletKey: normalizeExactFilter(input.bookletKey),
-    participantSessionId: normalizeExactFilter(input.participantSessionId),
-    testRunId: normalizeExactFilter(input.testRunId),
-    unitKey: normalizeExactFilter(input.unitKey),
+    ...normalizeRosterFilters(input),
+    ...normalizeRunFilters(input),
     reviewerId: normalizeExactFilter(input.reviewerId),
     category: normalizeExactFilter(input.category)
   };
