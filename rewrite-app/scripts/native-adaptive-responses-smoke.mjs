@@ -14,6 +14,7 @@ const quota = 'quota-visit';
 const onlineQuota = 'online-quota';
 const growingQuota = 'growing-quota';
 const extraFull = 'both-full';
+const localRecovery = 'local-recovery';
 const unit = 'FORMATTED.UNIT';
 
 // Exercise JSON produced by two different serializers. The input field
@@ -57,7 +58,7 @@ async function seed({services, password}) {
   assert.equal(book.workspaceAvailability.status, 'available', JSON.stringify(book.workspaceAvailability));
   await put('Group.xml', xml('Testtakers', 'testcenter-testtaker-xml/18.0',
     '<Metadata/><Group id="format" label="Gruppe">' +
-    [actor, firstVisit, quota, onlineQuota, growingQuota, extraFull].map(name => '<Login mode="run-hot-return" name="' + name + '" pw="' +
+    [actor, firstVisit, quota, onlineQuota, growingQuota, extraFull, localRecovery].map(name => '<Login mode="run-hot-return" name="' + name + '" pw="' +
       password + '"><Booklet>' + booklet + '</Booklet></Login>').join('') + '</Group>'));
 }
 
@@ -318,12 +319,12 @@ async function checkGrowingStorage({page, decision, id, token, read, opening}) {
   }
 }
 
-async function checkExhausted(run) {
+async function checkExhausted(run, storageFirst) {
   const release = await fillStorage(run.page, 'sessionStorage');
-  try { await checkFullStorage(run); } finally { await release(); }
+  try { await checkFullStorage(run, storageFirst); } finally { await release(); }
 }
 
-async function checkFullStorage({page, decision, id, token, server, read}) {
+async function checkFullStorage({page, decision, id, token, server, read}, storageFirst = false) {
   const origin = new URL(page.url()).origin;
   const cdp = await page.context().newCDPSession(page);
   const path = '/test/' + id + '/unit/result/response';
@@ -332,7 +333,8 @@ async function checkFullStorage({page, decision, id, token, server, read}) {
   const rejected = [];
   const accepted = [];
   page.on('requestfailed', request => { if (delivery(request)) rejected.push(request); });
-  page.on('response', response => { if (delivery(response.request())) accepted.push(response); });
+  // A reload can hand a locally secured answer to the service worker.
+  page.context().on('response', response => { if (delivery(response.request())) accepted.push(response); });
   const guarded = () => page.evaluate(() => !window.dispatchEvent(new Event('beforeunload', {cancelable: true})));
   const dialog = page.locator('app-error');
   const retry = dialog.getByRole('button', {name: 'Erneut speichern', exact: true});
@@ -365,21 +367,42 @@ async function checkFullStorage({page, decision, id, token, server, read}) {
     assert.equal(await reload.count(), 0);
     assert.equal(await guarded(), true);
     assert.equal(accepted.length, 0);
+    if (storageFirst) {
+      // Reconnect the browser while the test server is still unreachable.
+      // The online event may persist the answer but cannot acknowledge it.
+      await page.context().setOffline(true);
+      await free();
+      await page.context().setOffline(false);
+      await reload.waitFor();
+      const saved = await page.evaluate(() => Object.keys(localStorage)
+        .filter(key => key.startsWith('testcenter-native-unit-journal:'))
+        .flatMap(key => JSON.parse(localStorage.getItem(key)).entries)
+        .filter(row => row.kind === 'response' && row.phase === 'ready')
+        .map(row => row.payload));
+      assert.deepEqual(saved, [rejected[0].postData()]);
+      assert.equal(accepted.length, 0);
+    } else {
+      // Keep the storage limits in force until the manual retry has a receipt.
+      // Releasing storage here can legitimately replace the retry button.
+      await disconnect(server, false);
+      await retry.click();
+      await reload.waitFor();
+      await until(() => accepted.length, count => count > 0, 'answer after retry');
+      assert.equal(accepted[0].request().serviceWorker(), null);
+    }
+    assert.equal(await guarded(), false);
   } finally {
     await disconnect(server, false);
     await free();
     await cdp.send('Storage.overrideQuotaForOrigin', {origin});
     await cdp.detach();
   }
-  await retry.click();
-  await reload.waitFor();
-  await until(() => accepted.length, count => count > 0, 'answer after retry');
-  assert.equal(accepted[0].status(), 201);
-  assert.equal(accepted[0].request().postData(), rejected[0].postData());
-  assert.equal(await guarded(), false);
   await reload.click();
   await dialog.waitFor({state: 'hidden'});
   await decision.waitFor();
+  await until(() => accepted.length, count => count > 0, 'answer after recovery');
+  assert.equal(accepted[0].status(), 201);
+  assert.equal(accepted[0].request().postData(), rejected[0].postData());
   assert.equal(await decision.inputValue(), answer);
   assert.equal((await read('/test/' + id + '/unit/' + unit + '/alias/result', token)).dataParts.answer, answer);
   await page.locator('[data-cy="unit-navigation-forward"]').click();
@@ -509,9 +532,10 @@ export async function checkAdaptiveResponses(originalUiVersion, browserName = 'c
         console.log('adaptive_native=' + originalUiVersion + ':quota-online-reload-and-branch:passed');
         await startRun(fixture, growingQuota, originalUiVersion, browserName, checkGrowingStorage);
         console.log('adaptive_native=' + originalUiVersion + ':quota-during-first-state:passed');
-        await startRun(fixture, quota, originalUiVersion, browserName, checkFullStorage);
+        await startRun(fixture, quota, originalUiVersion, browserName, run => checkFullStorage(run));
         console.log('adaptive_native=' + originalUiVersion + ':quota-offline-retry-and-branch:passed');
-        await startRun(fixture, extraFull, originalUiVersion, browserName, checkExhausted);
+        await startRun(fixture, extraFull, originalUiVersion, browserName, run => checkExhausted(run, false));
+        await startRun(fixture, localRecovery, originalUiVersion, browserName, run => checkExhausted(run, true));
         console.log('adaptive_native=' + originalUiVersion + ':quota-both-stores-offline:passed');
       }
       await startRun(fixture, actor, originalUiVersion, browserName, checkBranches);

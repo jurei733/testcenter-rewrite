@@ -352,9 +352,20 @@ The answer changes the booklet route. Saving the derived route can
 fail independently of saving the answer. Both profiles must send
 the original answer bytes, keep the page protected against unloading
 and offer “Erneut speichern” inside the error dialog. A retry while
-offline must keep that protection. After storage and the connection
-are available again, the test requires one accepted answer, verifies
-its content after reload and follows the branch to “Bonus”.
+offline must keep that protection. The first recovery restores only
+the connection. The test clicks “Erneut speichern” while storage is
+still full and requires a server receipt before freeing any space.
+It then reloads, checks the exact answer and follows the branch to
+“Bonus”.
+
+Both profiles also exercise the opposite order with localStorage and
+sessionStorage exhausted. The browser regains local space while the
+server is unreachable. After the online event, the dialog may offer
+“Schließen und neu laden” as soon as the original answer is durable.
+The test checks the exact queued bytes and zero server receipts before
+reconnecting the server and reloading. The page or its service worker
+must deliver the original payload exactly once with status 201. This
+path also checks the restored input, server data and “Bonus” branch.
 
 For both profiles the suite also fills localStorage while the server
 remains reachable. It observes the actual pending BOOKLET_STATES packet
