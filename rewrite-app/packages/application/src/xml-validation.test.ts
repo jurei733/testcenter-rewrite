@@ -121,3 +121,17 @@ test("booklets check state expressions before references to units and their runt
     "testcenter_xml_state_condition_unit_reference_invalid"
   ]);
 });
+
+test("condition attributes retain the enclosing option and state in the error message", () => {
+  const states = '<States><State id="s"><Option id="o"><If><Code from="unknown" variable="A"/>' +
+    '<Is greaterThan="BAD"/></If></Option></State></States>';
+  const content = states + '<Units><Unit id="MAINT.UNIT" label="Owned"/></Units>';
+  const input = withMetadata("Booklet", "testcenter-booklet-xml/18.0", content);
+  validateBookletDocument(input);
+  assert.deepEqual(input.diagnostics[0], {
+    severity: "error",
+    code: "testcenter_xml_booklet_attribute_invalid",
+    message: "Original Testcenter booklet 'Booklet.xml' contains unsupported attribute 'variable' on Code " +
+      "for Option 'o' in State 's'."
+  });
+});

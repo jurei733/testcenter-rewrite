@@ -1,15 +1,7 @@
 import type { Element as XmlElement } from "@xmldom/xmldom";
-import type { ImportJobDiagnostic } from "@testcenter-rewrite-app/domain";
 import type { XmlValidationWithMetadata } from "./validation-input.js";
-import { createImportDiagnostic } from "./../import-diagnostic.js";
-import {
-  xmlChildElements,
-  xmlChildrenNamed,
-  xmlElementDirectText,
-  xmlElementLocalName,
-  xmlElementText,
-  xmlUnsupportedAttributeNames
-} from "./elements.js";
+import { createImportDiagnostic } from "../import-diagnostic.js";
+import { xmlChildElements, xmlChildrenNamed, xmlElementLocalName, xmlElementText } from "./elements.js";
 import { parseTestcenterSchemaVersion, testcenterSchemaVersionSupports } from "./schema-version.js";
 import { validateUniqueTestcenterXmlValues } from "./unique-values.js";
 import {
@@ -18,6 +10,7 @@ import {
   parseTestcenterXmlBoolean,
   testcenterXmlSchemaVariableFormatPattern
 } from "./values.js";
+import { createElementChecks, type ElementChecks } from "./element-checks.js";
 
 function unitFeatures(schemaLocation: string) {
   const schemaVersion = parseTestcenterSchemaVersion(schemaLocation);
@@ -52,56 +45,6 @@ function unitFeatures(schemaLocation: string) {
 
 type UnitFeatures = ReturnType<typeof unitFeatures>;
 type UnitVariable = { element: XmlElement; id: string };
-
-function createElementChecks(sourceFileName: string, diagnostics: ImportJobDiagnostic[]) {
-  const validateAttributes = (
-    element: XmlElement,
-    allowedAttributeNames: readonly string[],
-    context: string
-  ): void => {
-    for (const attributeName of xmlUnsupportedAttributeNames(
-      element,
-      new Set(allowedAttributeNames)
-    )) {
-      diagnostics.push(
-        createImportDiagnostic(
-          "testcenter_xml_unit_attribute_invalid",
-          `Original Testcenter unit '${sourceFileName}' contains unsupported attribute '${attributeName}' on ${context}.`
-        )
-      );
-    }
-  };
-  const validateSimpleContent = (
-    element: XmlElement,
-    context: string
-  ): void => {
-    const nestedChildren = xmlChildElements(element);
-    if (nestedChildren.length > 0) {
-      diagnostics.push(
-        createImportDiagnostic(
-          "testcenter_xml_unit_simple_content_invalid",
-          `Original Testcenter unit '${sourceFileName}' contains nested element '${xmlElementLocalName(nestedChildren[0])}' in text-only ${context}.`
-        )
-      );
-    }
-  };
-  const validateElementOnlyContent = (
-    element: XmlElement,
-    context: string
-  ): void => {
-    if (xmlElementDirectText(element)) {
-      diagnostics.push(
-        createImportDiagnostic(
-          "testcenter_xml_unit_element_content_invalid",
-          `Original Testcenter unit '${sourceFileName}' contains character data in element-only ${context}.`
-        )
-      );
-    }
-  };
-  return { sourceFileName, diagnostics, validateAttributes, validateSimpleContent, validateElementOnlyContent };
-}
-
-type ElementChecks = ReturnType<typeof createElementChecks>;
 
 function validateMetadata(
   { root, metadata }: XmlValidationWithMetadata,
@@ -731,7 +674,7 @@ function validateVariables(
 
 export function validateUnitDocument(input: XmlValidationWithMetadata): void {
   const features = unitFeatures(input.schemaLocation);
-  const checks = createElementChecks(input.sourceFileName, input.diagnostics);
+  const checks = createElementChecks("unit", input.sourceFileName, input.diagnostics);
   validateMetadata(input, features, checks);
   const definitions = validateDefinitions(input.root, checks);
   validateUnitChildren(input.root, features, checks);

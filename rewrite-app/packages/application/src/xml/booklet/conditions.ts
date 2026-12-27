@@ -1,13 +1,9 @@
 import type { Element as XmlElement } from "@xmldom/xmldom";
 import type { ImportJobDiagnostic } from "@testcenter-rewrite-app/domain";
 import { createImportDiagnostic } from "../../import-diagnostic.js";
-import {
-  xmlChildElements,
-  xmlElementDirectText,
-  xmlElementLocalName,
-  xmlUnsupportedAttributeNames
-} from "../elements.js";
+import { xmlChildElements, xmlElementLocalName } from "../elements.js";
 import { isTestcenterXmlFloat } from "../values.js";
+import { createElementChecks } from "../element-checks.js";
 import { testcenterBookletVariableSourceNames } from "./variable-sources.js";
 
 const testcenterBookletAggregateSourceNames = [
@@ -17,37 +13,18 @@ const testcenterBookletAggregateSourceNames = [
 ] as const;
 
 function conditionChecks(sourceFileName: string, context: string, diagnostics: ImportJobDiagnostic[]) {
-  const validateAttributes = (
-    element: XmlElement,
-    allowedAttributeNames: readonly string[],
-    elementContext: string
-  ): void => {
-    for (const attributeName of xmlUnsupportedAttributeNames(
-      element,
-      new Set(allowedAttributeNames)
-    )) {
-      diagnostics.push(
-        createImportDiagnostic(
-          "testcenter_xml_booklet_attribute_invalid",
-          `Original Testcenter booklet '${sourceFileName}' contains unsupported attribute '${attributeName}' on ${elementContext} for ${context}.`
-        )
-      );
+  const checks = createElementChecks("booklet", sourceFileName, diagnostics);
+  return {
+    sourceFileName,
+    context,
+    diagnostics,
+    validateAttributes(element: XmlElement, allowed: readonly string[], label: string) {
+      checks.validateAttributes(element, allowed, label + " for " + context);
+    },
+    validateElementOnlyContent(element: XmlElement, label: string) {
+      checks.validateElementOnlyContent(element, label + " for " + context);
     }
   };
-  const validateElementOnlyContent = (
-    element: XmlElement,
-    elementContext: string
-  ): void => {
-    if (xmlElementDirectText(element)) {
-      diagnostics.push(
-        createImportDiagnostic(
-          "testcenter_xml_booklet_element_content_invalid",
-          `Original Testcenter booklet '${sourceFileName}' contains character data in element-only ${elementContext} for ${context}.`
-        )
-      );
-    }
-  };
-  return { sourceFileName, context, diagnostics, validateAttributes, validateElementOnlyContent };
 }
 
 type ConditionChecks = ReturnType<typeof conditionChecks>;

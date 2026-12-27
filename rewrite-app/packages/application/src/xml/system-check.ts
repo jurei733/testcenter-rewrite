@@ -1,67 +1,10 @@
 import type { Element as XmlElement } from "@xmldom/xmldom";
-import type { ImportJobDiagnostic } from "@testcenter-rewrite-app/domain";
 import type { XmlValidationWithMetadata } from "./validation-input.js";
-import { createImportDiagnostic } from "./../import-diagnostic.js";
-import {
-  xmlChildElements,
-  xmlChildrenNamed,
-  xmlElementDirectText,
-  xmlElementLocalName,
-  xmlElementText,
-  xmlUnsupportedAttributeNames
-} from "./elements.js";
+import { createImportDiagnostic } from "../import-diagnostic.js";
+import { xmlChildElements, xmlChildrenNamed, xmlElementLocalName, xmlElementText } from "./elements.js";
 import { validateUniqueTestcenterXmlValues } from "./unique-values.js";
 import { isTestcenterXmlId, isTestcenterXmlInteger, parseTestcenterXmlBoolean } from "./values.js";
-
-function createElementChecks(sourceFileName: string, diagnostics: ImportJobDiagnostic[]) {
-  const validateAttributes = (
-    element: XmlElement,
-    allowedAttributeNames: readonly string[],
-    context: string
-  ): void => {
-    for (const attributeName of xmlUnsupportedAttributeNames(
-      element,
-      new Set(allowedAttributeNames)
-    )) {
-      diagnostics.push(
-        createImportDiagnostic(
-          "testcenter_xml_syscheck_attribute_invalid",
-          `Original Testcenter system check '${sourceFileName}' contains unsupported attribute '${attributeName}' on ${context}.`
-        )
-      );
-    }
-  };
-  const validateSimpleContent = (
-    element: XmlElement,
-    context: string
-  ): void => {
-    const nestedChildren = xmlChildElements(element);
-    if (nestedChildren.length > 0) {
-      diagnostics.push(
-        createImportDiagnostic(
-          "testcenter_xml_syscheck_simple_content_invalid",
-          `Original Testcenter system check '${sourceFileName}' contains nested element '${xmlElementLocalName(nestedChildren[0])}' in text-only ${context}.`
-        )
-      );
-    }
-  };
-  const validateElementOnlyContent = (
-    element: XmlElement,
-    context: string
-  ): void => {
-    if (xmlElementDirectText(element)) {
-      diagnostics.push(
-        createImportDiagnostic(
-          "testcenter_xml_syscheck_element_content_invalid",
-          `Original Testcenter system check '${sourceFileName}' contains character data in element-only ${context}.`
-        )
-      );
-    }
-  };
-  return { sourceFileName, diagnostics, validateAttributes, validateSimpleContent, validateElementOnlyContent };
-}
-
-type ElementChecks = ReturnType<typeof createElementChecks>;
+import { createElementChecks, type ElementChecks } from "./element-checks.js";
 
 function validateStructure(
   { root, metadata }: XmlValidationWithMetadata,
@@ -393,7 +336,7 @@ function validateCustomTexts(
 }
 
 export function validateSysCheckDocument(input: XmlValidationWithMetadata): void {
-  const checks = createElementChecks(input.sourceFileName, input.diagnostics);
+  const checks = createElementChecks("syscheck", input.sourceFileName, input.diagnostics);
   const config = validateStructure(input, checks);
   if (!config) return;
 

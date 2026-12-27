@@ -1,15 +1,9 @@
 import type { Element as XmlElement } from "@xmldom/xmldom";
 import type { ImportJobDiagnostic } from "@testcenter-rewrite-app/domain";
 import { createImportDiagnostic } from "../../import-diagnostic.js";
-import {
-  xmlChildElements,
-  xmlChildrenNamed,
-  xmlElementDirectText,
-  xmlElementLocalName,
-  xmlElementText,
-  xmlUnsupportedAttributeNames
-} from "../elements.js";
+import { xmlChildElements, xmlChildrenNamed, xmlElementLocalName, xmlElementText } from "../elements.js";
 import { validateUniqueTestcenterXmlValues } from "../unique-values.js";
+import { createElementChecks } from "../element-checks.js";
 import type { RosterFeatures } from "./schema.js";
 
 export function createRosterChecks(
@@ -17,50 +11,8 @@ export function createRosterChecks(
   diagnostics: ImportJobDiagnostic[],
   { supportsAssetAssignments, rosterSchemaLabel }: RosterFeatures
 ) {
-  const validateAttributes = (
-    element: XmlElement,
-    allowedAttributeNames: readonly string[],
-    context: string
-  ): void => {
-    for (const attributeName of xmlUnsupportedAttributeNames(
-      element,
-      new Set(allowedAttributeNames)
-    )) {
-      diagnostics.push(
-        createImportDiagnostic(
-          "testcenter_xml_testtakers_attribute_invalid",
-          `Original Testcenter roster '${sourceFileName}' contains unsupported attribute '${attributeName}' on ${context}.`
-        )
-      );
-    }
-  };
-  const validateSimpleContent = (
-    element: XmlElement,
-    context: string
-  ): void => {
-    const nestedChildren = xmlChildElements(element);
-    if (nestedChildren.length > 0) {
-      diagnostics.push(
-        createImportDiagnostic(
-          "testcenter_xml_testtakers_simple_content_invalid",
-          `Original Testcenter roster '${sourceFileName}' contains nested element '${xmlElementLocalName(nestedChildren[0])}' in text-only ${context}.`
-        )
-      );
-    }
-  };
-  const validateElementOnlyContent = (
-    element: XmlElement,
-    context: string
-  ): void => {
-    if (xmlElementDirectText(element)) {
-      diagnostics.push(
-        createImportDiagnostic(
-          "testcenter_xml_testtakers_element_content_invalid",
-          `Original Testcenter roster '${sourceFileName}' contains character data in element-only ${context}.`
-        )
-      );
-    }
-  };
+  const checks = createElementChecks("testtakers", sourceFileName, diagnostics);
+  const { validateAttributes, validateSimpleContent, validateElementOnlyContent } = checks;
 
   const validateAssetAssignments = (
     parent: XmlElement,
@@ -134,14 +86,7 @@ export function createRosterChecks(
     }
   };
 
-  return {
-    sourceFileName,
-    diagnostics,
-    validateAttributes,
-    validateSimpleContent,
-    validateElementOnlyContent,
-    validateAssetAssignments
-  };
+  return { ...checks, validateAssetAssignments };
 }
 
 export type RosterChecks = ReturnType<typeof createRosterChecks>;
