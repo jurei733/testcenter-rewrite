@@ -19,6 +19,8 @@ import {
   operatorAdminUserIdByRequest
 } from "./http/monitor-access.js";
 import type { MonitorOperatorAccess } from "./http/monitor-access.js";
+import { handleMonitorControlHttp } from "./http/monitor-control.js";
+import { handleOpenRunsHttp } from "./http/open-runs.js";
 import { handleParticipantAcknowledgementHttp } from "./http/participant-acknowledgement.js";
 import { handleParticipantCommandsHttp } from "./http/participant-commands.js";
 import { handleParticipantCompletionHttp } from "./http/participant-completion.js";
@@ -59,6 +61,8 @@ import {
   contentReleaseDetailPattern,
   contentReleaseListPattern,
   createRoutePattern,
+  monitorRunCommandPattern,
+  monitorRunCommandsPattern,
   originalGroupResultsPattern,
   originalTestSessionsPattern,
   participantCommandCompletionPattern,
@@ -117,7 +121,6 @@ import { handleSourcePackagesHttp } from "./http/source-packages.js";
 import { handleStartImportHttp } from "./http/start-import.js";
 import { handleStudyExportsHttp } from "./http/study-exports.js";
 import { handleStudyMonitorHttp } from "./http/study-monitor.js";
-import { parseMonitorOpenRunsQuery } from "./http/study-query.js";
 import { handleSystemCheckAccessHttp } from "./http/system-check-access.js";
 import { handleSystemChecksHttp } from "./http/system-checks.js";
 import { handleTenantsHttp } from "./http/tenants.js";
@@ -2003,12 +2006,6 @@ const monitorOpenRunsPattern = createRoutePattern(
 const monitorEventStreamPattern = createRoutePattern(
   productionApiRoutes.monitor.eventStream
 );
-const monitorRunCommandPattern = createRoutePattern(
-  productionApiRoutes.monitor.issueRunCommand
-);
-const monitorRunCommandsPattern = createRoutePattern(
-  productionApiRoutes.monitor.issueRunCommands
-);
 
 const workspaceScopedOperatorRouteChecks: Array<[string, RegExp]> = [
   ["GET", workspaceOverviewPattern],
@@ -2265,44 +2262,6 @@ const resolveMonitorOperatorAccess = async (input: {
   }
 
   return { kind: "groups", groupKeys };
-};
-
-const canAccessMonitorRuns = async (input: {
-  repository: FirstSliceRepository;
-  tenantKey: string;
-  workspaceKey: string;
-  testRunIds: string[];
-  groupKeys?: string[];
-}): Promise<boolean> => {
-  if (!input.groupKeys) {
-    return true;
-  }
-  const workspace = await input.repository.getWorkspaceByScope(
-    input.tenantKey,
-    input.workspaceKey
-  );
-  if (!workspace) {
-    return false;
-  }
-
-  for (const testRunId of input.testRunIds) {
-    const testRun = await input.repository.getTestRunById(testRunId);
-    if (
-      !testRun ||
-      testRun.tenantId !== workspace.tenantId ||
-      testRun.workspaceId !== workspace.workspaceId
-    ) {
-      return false;
-    }
-    const participantSession = await input.repository.getParticipantSessionById(
-      testRun.participantSessionId
-    );
-    if (!participantSession || !input.groupKeys.includes(participantSession.groupKey)) {
-      return false;
-    }
-  }
-
-  return true;
 };
 
 const frontendBuildDirectoryCandidates = [
@@ -4439,220 +4398,9 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
         return;
       }
 
-      if (request.method === "GET" && monitorOpenRunsMatch?.groups) {
-        const tenantKey = decodeRouteGroup(monitorOpenRunsMatch.groups.tenantKey);
-        const workspaceKey = decodeRouteGroup(monitorOpenRunsMatch.groups.workspaceKey);
-        if (!tenantKey || !workspaceKey) {
-          sendError(
-            response,
-            400,
-            "invalid_monitor_scope",
-            "tenantKey and workspaceKey are required."
-          );
-          return;
-        }
+      if (await handleOpenRunsHttp({ ...http, monitorOpenRunsMatch })) return;
 
-        const query = parseMonitorOpenRunsQuery(url, response);
-        if (!query) {
-          return;
-        }
-
-        const groupKeys = getMonitorGroupKeys(request);
-        if (query.groupKey && groupKeys && !groupKeys.includes(query.groupKey)) {
-          sendError(
-            response,
-            403,
-            "monitor_group_access_required",
-            "The monitor session does not have access to the requested group."
-          );
-          return;
-        }
-
-        const items = await services.monitorRead.listOpenRuns({
-          tenantKey,
-          workspaceKey,
-          groupKeys,
-          ...query
-        });
-        sendJson<MonitorOpenRunsResponse>(response, 200, { items });
-        return;
-      }
-
-      const monitorRunCommandMatch = monitorRunCommandPattern.exec(pathname);
-      const monitorRunCommandsMatch = monitorRunCommandsPattern.exec(pathname);
-      if (request.method === "POST" && monitorRunCommandsMatch?.groups) {
-        const tenantKey = decodeRouteGroup(
-          monitorRunCommandsMatch.groups.tenantKey
-        );
-        const workspaceKey = decodeRouteGroup(
-          monitorRunCommandsMatch.groups.workspaceKey
-        );
-        if (!tenantKey || !workspaceKey) {
-          sendError(
-            response,
-            400,
-            "invalid_monitor_bulk_command_scope",
-            "tenantKey and workspaceKey are required."
-          );
-          return;
-        }
-
-        const body = await readRequestJsonBody<IssueMonitorRunCommandsRequest>();
-        const groupKeys = getMonitorGroupKeys(request);
-        let normalizedTestRunIds: string[];
-        if (body.scope === "all_unlocked_open_runs") {
-          if (
-            body.commandType !== "complete_and_lock" ||
-            body.testRunIds !== undefined
-          ) {
-            sendError(
-              response,
-              400,
-              "monitor_bulk_scope_invalid",
-              "all_unlocked_open_runs only supports complete_and_lock without testRunIds."
-            );
-            return;
-          }
-          const openRuns = await services.monitorRead.listOpenRuns({
-            tenantKey,
-            workspaceKey,
-            groupKeys,
-            limit: null
-          });
-          normalizedTestRunIds = openRuns
-            .filter(openRun => openRun.locked !== true)
-            .map(openRun => openRun.testRunId);
-        } else {
-          if (body.scope !== undefined) {
-            sendError(
-              response,
-              400,
-              "monitor_bulk_scope_invalid",
-              "The requested monitor bulk scope is not supported."
-            );
-            return;
-          }
-          if (!Array.isArray(body.testRunIds)) {
-            sendError(
-              response,
-              400,
-              "monitor_bulk_test_run_ids_invalid",
-              "testRunIds must be an array containing 1 to 100 run ids."
-            );
-            return;
-          }
-          normalizedTestRunIds = [
-            ...new Set(
-              body.testRunIds.map(testRunId =>
-                typeof testRunId === "string" ? testRunId.trim() : ""
-              )
-            )
-          ];
-          if (
-            normalizedTestRunIds.length === 0 ||
-            normalizedTestRunIds.length > 100 ||
-            normalizedTestRunIds.some(testRunId => !testRunId)
-          ) {
-            sendError(
-              response,
-              400,
-              "monitor_bulk_test_run_ids_invalid",
-              "testRunIds must contain 1 to 100 non-empty run ids."
-            );
-            return;
-          }
-
-          if (
-            !(await canAccessMonitorRuns({
-              repository: runtime.repository,
-              tenantKey,
-              workspaceKey,
-              testRunIds: normalizedTestRunIds,
-              groupKeys
-            }))
-          ) {
-            sendError(
-              response,
-              403,
-              "monitor_group_access_required",
-              "The monitor session does not have access to every requested run."
-            );
-            return;
-          }
-        }
-
-        const { commands, failures } =
-          await services.monitorControl.issueRunCommands({
-            tenantKey,
-            workspaceKey,
-            testRunIds: normalizedTestRunIds,
-            commandType: body.commandType,
-            debugArguments: body.debugArguments,
-            actorId:
-              operatorAdminUserIdByRequest.get(request) ?? body.actorId,
-            targetUnitKey: body.targetUnitKey,
-            remainingSeconds: body.remainingSeconds
-          });
-
-        sendJson<IssueMonitorRunCommandsResponse>(response, 200, {
-          requestedCount: normalizedTestRunIds.length,
-          succeededCount: commands.length,
-          failedCount: failures.length,
-          commands,
-          failures
-        });
-        return;
-      }
-
-      if (request.method === "POST" && monitorRunCommandMatch?.groups) {
-        const tenantKey = decodeRouteGroup(
-          monitorRunCommandMatch.groups.tenantKey
-        );
-        const workspaceKey = decodeRouteGroup(
-          monitorRunCommandMatch.groups.workspaceKey
-        );
-        const testRunId = decodeRouteGroup(monitorRunCommandMatch.groups.testRunId);
-        if (!tenantKey || !workspaceKey || !testRunId) {
-          sendError(
-            response,
-            400,
-            "invalid_monitor_command_scope",
-            "tenantKey, workspaceKey, and testRunId are required."
-          );
-          return;
-        }
-
-        const body = await readRequestJsonBody<IssueMonitorRunCommandRequest>();
-        if (
-          !(await canAccessMonitorRuns({
-            repository: runtime.repository,
-            tenantKey,
-            workspaceKey,
-            testRunIds: [testRunId],
-            groupKeys: getMonitorGroupKeys(request)
-          }))
-        ) {
-          sendError(
-            response,
-            403,
-            "monitor_group_access_required",
-            "The monitor session does not have access to the requested run."
-          );
-          return;
-        }
-        const command = await services.monitorControl.issueRunCommand({
-          tenantKey,
-          workspaceKey,
-          testRunId,
-          commandType: body.commandType,
-          debugArguments: body.debugArguments,
-          actorId: operatorAdminUserIdByRequest.get(request) ?? body.actorId,
-          targetUnitKey: body.targetUnitKey,
-          remainingSeconds: body.remainingSeconds
-        });
-        sendJson<IssueMonitorRunCommandResponse>(response, 200, { command });
-        return;
-      }
+      if (await handleMonitorControlHttp({ ...http, runtime, readRequestJsonBody })) return;
 
       if (request.method === "GET" && pathname === "/manifest") {
         const workspaceCreateExample = resolveRoutePath(

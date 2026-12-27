@@ -263,3 +263,11 @@ export const completeRunPattern = createRoutePattern(
 );
 
 export const participantSignOutPattern = createRoutePattern(productionApiRoutes.participant.signOut);
+
+export const monitorRunCommandPattern = createRoutePattern(
+  productionApiRoutes.monitor.issueRunCommand
+);
+
+export const monitorRunCommandsPattern = createRoutePattern(
+  productionApiRoutes.monitor.issueRunCommands
+);
