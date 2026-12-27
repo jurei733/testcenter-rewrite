@@ -242,6 +242,7 @@ export function createIntegrationHttp(currentUrl: () => string) {
   };
 
   return {
+    get baseUrl() { return currentUrl(); },
     participantHttpHeaders,
     requestJsonAt,
     requestJson,
