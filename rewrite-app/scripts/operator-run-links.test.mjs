@@ -181,3 +181,5 @@ test("a run card without a known owning session never emits a participant re-ent
 await import("./runtime-view-cases.mjs");
 
 await import("./ops-view-cases.mjs");
+
+await import("./content-view-cases.mjs");
