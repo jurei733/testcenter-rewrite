@@ -4,6 +4,7 @@ import { handleApplicationSettingsHttp } from "./http/application-settings.js";
 import { readBearerToken, requireBearerToken } from "./http/bearer-token.js";
 import { handleDeleteResultsHttp } from "./http/delete-results.js";
 import { describeOperatorAccessScope } from "./http/monitor-access.js";
+import { handleParticipantReviewsHttp } from "./http/participant-reviews.js";
 import { decodeRouteGroup, parseOperatorReadLimit, readOptionalQueryValue } from "./http/query.js";
 import {
   buildAttachmentContentDisposition,
@@ -16,16 +17,20 @@ import {
   sendJson
 } from "./http/responses.js";
 import { handleResultExportsHttp } from "./http/result-exports.js";
-import { parseWorkspaceReviewListQuery } from "./http/result-query.js";
 import {
   createRoutePattern,
   originalGroupResultsPattern,
   originalTestSessionsPattern,
+  participantReviewCsvExportPattern,
+  participantReviewDetailPattern,
+  participantReviewExportPattern,
+  participantReviewListPattern,
   resultExportRoutes
 } from "./http/route-patterns.js";
 import { resolveOperatorAdminAccess, verifyCurrentWorkspaceReadAccess } from "./http/workspace-access.js";
 import type { OperatorAccessScope } from "./http/workspace-access.js";
 import { handleWorkspaceResultsHttp } from "./http/workspace-results.js";
+import { handleWorkspaceReviewsHttp } from "./http/workspace-reviews.js";
 import {handleOriginalAssetHttp,originalAssetRouteLabel} from './original-asset-http.js';
 import {MAX_PARTICIPANT_RESOURCE_BYTE_RANGES,originalFileRangeReply,selectOriginalFileRanges} from './original-file-byte-ranges.js';
 import {handleOriginalSystemCheckHttp,originalSystemCheckRouteLabel} from './original-system-check-http.js';
@@ -2477,18 +2482,6 @@ const saveTestLogsPattern = createRoutePattern(
 );
 const selectAdaptiveStatePattern = createRoutePattern(
   productionApiRoutes.participant.selectAdaptiveState
-);
-const participantReviewListPattern = createRoutePattern(
-  productionApiRoutes.participant.listReviews
-);
-const participantReviewCsvExportPattern = createRoutePattern(
-  productionApiRoutes.participant.exportReviewsCsv
-);
-const participantReviewExportPattern = createRoutePattern(
-  productionApiRoutes.participant.exportReviews
-);
-const participantReviewDetailPattern = createRoutePattern(
-  productionApiRoutes.participant.updateReview
 );
 const unlockTestletPattern = createRoutePattern(
   productionApiRoutes.participant.unlockTestlet
@@ -7366,120 +7359,13 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
           participantTestLogListMatch
         })) return;
 
-      if (request.method === "GET" && reviewListMatch?.groups) {
-        const tenantKey = decodeRouteGroup(reviewListMatch.groups.tenantKey);
-        const workspaceKey = decodeRouteGroup(reviewListMatch.groups.workspaceKey);
-        if (!tenantKey || !workspaceKey) {
-          sendError(
-            response,
-            400,
-            "invalid_workspace_scope",
-            "tenantKey and workspaceKey are required."
-          );
-          return;
-        }
-
-        const query = parseWorkspaceReviewListQuery(url, response);
-        if (!query) {
-          return;
-        }
-
-        const items = await services.workspaceReview.listReviews({
-          tenantKey,
-          workspaceKey,
-          ...query
-        });
-        sendJson<ListReviewsResponse>(response, 200, { items });
-        return;
-      }
-
-      if (request.method === "POST" && reviewListMatch?.groups) {
-        const tenantKey = decodeRouteGroup(reviewListMatch.groups.tenantKey);
-        const workspaceKey = decodeRouteGroup(reviewListMatch.groups.workspaceKey);
-        if (!tenantKey || !workspaceKey) {
-          sendError(
-            response,
-            400,
-            "invalid_workspace_scope",
-            "tenantKey and workspaceKey are required."
-          );
-          return;
-        }
-
-        const body = await readRequestJsonBody<CreateReviewRequest>();
-        const item = await services.workspaceReview.createReview({
-          tenantKey,
-          workspaceKey,
-          participantSessionId: body.participantSessionId,
-          testRunId: body.testRunId,
-          unitKey: body.unitKey,
-          page: body.page,
-          pageLabel: body.pageLabel,
-          reviewerId: body.reviewerId,
-          category: body.category,
-          categories: body.categories,
-          priority: body.priority,
-          comment: body.comment,
-          userAgent: requestUserAgent
-        });
-        sendJson<ReviewResponse>(response, 201, { item });
-        return;
-      }
-
-      if (request.method === "PATCH" && reviewDetailMatch?.groups) {
-        const tenantKey = decodeRouteGroup(reviewDetailMatch.groups.tenantKey);
-        const workspaceKey = decodeRouteGroup(reviewDetailMatch.groups.workspaceKey);
-        const reviewId = decodeRouteGroup(reviewDetailMatch.groups.reviewId);
-        if (!tenantKey || !workspaceKey || !reviewId) {
-          sendError(
-            response,
-            400,
-            "invalid_review_scope",
-            "tenantKey, workspaceKey, and reviewId are required."
-          );
-          return;
-        }
-
-        const body = await readRequestJsonBody<UpdateReviewRequest>();
-        const item = await services.workspaceReview.updateReview({
-          tenantKey,
-          workspaceKey,
-          reviewId,
-          unitKey: body.unitKey,
-          page: body.page,
-          pageLabel: body.pageLabel,
-          reviewerId: body.reviewerId,
-          category: body.category,
-          categories: body.categories,
-          priority: body.priority,
-          comment: body.comment
-        });
-        sendJson<ReviewResponse>(response, 200, { item });
-        return;
-      }
-
-      if (request.method === "DELETE" && reviewDetailMatch?.groups) {
-        const tenantKey = decodeRouteGroup(reviewDetailMatch.groups.tenantKey);
-        const workspaceKey = decodeRouteGroup(reviewDetailMatch.groups.workspaceKey);
-        const reviewId = decodeRouteGroup(reviewDetailMatch.groups.reviewId);
-        if (!tenantKey || !workspaceKey || !reviewId) {
-          sendError(
-            response,
-            400,
-            "invalid_review_scope",
-            "tenantKey, workspaceKey, and reviewId are required."
-          );
-          return;
-        }
-
-        const deletedReviewId = await services.workspaceReview.deleteReview({
-          tenantKey,
-          workspaceKey,
-          reviewId
-        });
-        sendJson<DeleteReviewResponse>(response, 200, { deletedReviewId });
-        return;
-      }
+      if (await handleWorkspaceReviewsHttp({
+          ...http,
+          readRequestJsonBody,
+          requestUserAgent,
+          reviewListMatch,
+          reviewDetailMatch
+        })) return;
 
       if (await handleDeleteResultsHttp({ ...http, deleteGroupResultsMatch })) return;
 
@@ -8760,138 +8646,7 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
         return;
       }
 
-      const participantReviewListMatch =
-        participantReviewListPattern.exec(pathname);
-      const participantReviewCsvExportMatch =
-        participantReviewCsvExportPattern.exec(pathname);
-      const participantReviewExportMatch = participantReviewExportPattern.exec(pathname);
-      if (
-        request.method === "GET" &&
-        (participantReviewCsvExportMatch?.groups || participantReviewExportMatch?.groups)
-      ) {
-        const participantSessionId = decodeRouteGroup(
-          (participantReviewCsvExportMatch?.groups ?? participantReviewExportMatch?.groups)?.participantSessionId
-        );
-        if (!participantSessionId) {
-          sendError(
-            response,
-            400,
-            "invalid_participant_session_id",
-            "participantSessionId is required."
-          );
-          return;
-        }
-        const format = participantReviewCsvExportMatch?.groups ? "csv" :
-          selectOriginalReportFormat(request.headers.accept, "csv");
-        const report = await services.participantRuntime.exportReviews({
-          participantSessionId, format
-        });
-        if (report === null) {
-          response.writeHead(204, {
-            ...securityHeaders,
-            "cache-control": "private, no-store",
-            "content-length": "0"
-          });
-          endResponse(response);
-          return;
-        }
-        if (format === "json") {
-          sendAsset(response, 200, "application/json; charset=utf-8", Buffer.from(report, "utf8"), {
-            "cache-control": "private, no-store"
-          });
-        } else {
-          sendCsv(response, 200, "testcenter-reviews.csv", report);
-        }
-        return;
-      }
-      if (request.method === "GET" && participantReviewListMatch?.groups) {
-        const testRunId = decodeRouteGroup(
-          participantReviewListMatch.groups.testRunId
-        );
-        if (!testRunId) {
-          sendError(response, 400, "invalid_test_run_id", "testRunId is required.");
-          return;
-        }
-        const items = await services.participantRuntime.listReviews({ testRunId });
-        sendJson<ListParticipantReviewsResponse>(response, 200, { items });
-        return;
-      }
-
-      if (request.method === "POST" && participantReviewListMatch?.groups) {
-        const testRunId = decodeRouteGroup(
-          participantReviewListMatch.groups.testRunId
-        );
-        if (!testRunId) {
-          sendError(response, 400, "invalid_test_run_id", "testRunId is required.");
-          return;
-        }
-        const body =
-          await readRequestJsonBody<CreateParticipantReviewRequest>();
-        const review = await services.participantRuntime.createReview({
-          testRunId,
-          unitKey: body.unitKey,
-          page: body.page,
-          pageLabel: body.pageLabel,
-          reviewerId: body.reviewerId,
-          category: body.category,
-          categories: body.categories,
-          priority: body.priority,
-          comment: body.comment,
-          userAgent: requestUserAgent
-        });
-        sendJson<ParticipantReviewResponse>(response, 201, { review });
-        return;
-      }
-
-      const participantReviewDetailMatch =
-        participantReviewDetailPattern.exec(pathname);
-      if (
-        (request.method === "PATCH" || request.method === "DELETE") &&
-        participantReviewDetailMatch?.groups
-      ) {
-        const testRunId = decodeRouteGroup(
-          participantReviewDetailMatch.groups.testRunId
-        );
-        const reviewId = decodeRouteGroup(
-          participantReviewDetailMatch.groups.reviewId
-        );
-        if (!testRunId || !reviewId) {
-          sendError(
-            response,
-            400,
-            "invalid_participant_review_scope",
-            "testRunId and reviewId are required."
-          );
-          return;
-        }
-        if (request.method === "DELETE") {
-          const deletedReviewId =
-            await services.participantRuntime.deleteReview({
-              testRunId,
-              reviewId
-            });
-          sendJson<DeleteParticipantReviewResponse>(response, 200, {
-            deletedReviewId
-          });
-          return;
-        }
-        const body =
-          await readRequestJsonBody<UpdateParticipantReviewRequest>();
-        const review = await services.participantRuntime.updateReview({
-          testRunId,
-          reviewId,
-          unitKey: body.unitKey,
-          page: body.page,
-          pageLabel: body.pageLabel,
-          reviewerId: body.reviewerId,
-          category: body.category,
-          categories: body.categories,
-          priority: body.priority,
-          comment: body.comment
-        });
-        sendJson<ParticipantReviewResponse>(response, 200, { review });
-        return;
-      }
+      if (await handleParticipantReviewsHttp({ ...http, readRequestJsonBody, requestUserAgent })) return;
 
       const resumeRunMatch = resumeRunPattern.exec(pathname);
       const unlockTestletMatch = unlockTestletPattern.exec(pathname);

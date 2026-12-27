@@ -33,3 +33,19 @@ export const resultExportRoutes = [
 export const originalGroupResultsPattern = createRoutePattern(productionApiRoutes.workspace.listOriginalGroupResults);
 
 export const originalTestSessionsPattern = createRoutePattern(productionApiRoutes.workspace.listOriginalTestSessions);
+
+export const participantReviewListPattern = createRoutePattern(
+  productionApiRoutes.participant.listReviews
+);
+
+export const participantReviewCsvExportPattern = createRoutePattern(
+  productionApiRoutes.participant.exportReviewsCsv
+);
+
+export const participantReviewExportPattern = createRoutePattern(
+  productionApiRoutes.participant.exportReviews
+);
+
+export const participantReviewDetailPattern = createRoutePattern(
+  productionApiRoutes.participant.updateReview
+);
