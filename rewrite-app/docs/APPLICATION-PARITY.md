@@ -663,6 +663,13 @@ already been submitted retains its 30-second network deadline. The
 cannot confirm another write or display a late response. A selection
 with mixed result sources still requires the exact workspace key.
 
+P097 also follows the sign-out dialog in system administration. Cancel
+and return to the starter to keep the current session. Confirm and return
+while the sign-out request is held to revoke that session exactly once.
+The browser must show the login page again after reload. The independent
+setup session must remain valid. A closed or replaced dialog must not
+revoke a later operator session.
+
 P053 checks that the heading and link to the start page in the study
 monitor remain separate at seven widths in both profiles. P054 checks
 a real result row. At 320, 390 and 720 pixels each sort control must be

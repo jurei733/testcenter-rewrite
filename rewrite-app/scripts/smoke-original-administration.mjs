@@ -399,15 +399,40 @@ try{
   await page.locator("#globalAdminSignOutButton").click();await waitForMaterialDialog(page);
   assert.deepEqual((await page.locator("mat-dialog-container mat-dialog-actions button").allTextContents()).map(text=>text.trim()),
     ["Abmelden","Hier bleiben"]);
-  await page.locator("#originalParticipantLogoutCancelButton").click();await page.locator("mat-dialog-container").waitFor({state:"detached"});
+  const starterLogo=page.locator('#originalAdministrationHeader [data-cy="logo"]');
+  const signOutUrl=base+"/api/v1/admin/auth/sign-out";
+  const signOutRequests=[];
+  page.on("request",request=>{
+    if(request.method()==="POST"&&request.url()===signOutUrl)signOutRequests.push(request);
+  });
+  await page.locator("#originalParticipantLogoutCancelButton").click();
+  await starterLogo.click();
+  await page.locator('[data-cy="goto-superadmin-settings"]').click();
+  await surface.waitFor();
+  assert.equal(signOutRequests.length,0);
   assert.equal((await fetch(base+"/api/v1/admin/auth/current-session",{headers:{authorization:`Bearer ${browserToken}`}})).status,200);
+  console.log("original_administration_account=cancelled-logout-keeps-session-after-immediate-return:passed");
   await page.locator("#originalAdministrationAccountButton").click();await page.locator("#globalAdminSignOutButton").click();
-  await waitForMaterialDialog(page);await page.locator("#originalParticipantLogoutConfirmButton").click();
+  await waitForMaterialDialog(page);
+  const release=Promise.withResolvers();
+  await page.route(signOutUrl,async route=>{await release.promise;await route.continue();});
+  const signedOut=page.waitForResponse(response=>response.url()===signOutUrl&&response.request().method()==="POST",{timeout:15000});
+  void signedOut.catch(()=>{});
+  try{
+    await page.locator("#originalParticipantLogoutConfirmButton").click();
+    await starterLogo.click();
+    await page.waitForURL(url=>url.pathname==="/app/operator-start");
+  }finally{release.resolve();}
+  assert.equal((await signedOut).status(),200);
   await page.waitForURL(/\/native-start\/login$/);
   await page.locator('[data-cy="login-user"]').waitFor();
   await page.locator('[data-cy="login-admin-form"]').waitFor();
+  await page.reload();
+  await page.locator('[data-cy="login-admin-form"]').waitFor();
+  assert.equal(signOutRequests.length,1);
   assert.equal((await fetch(base+"/api/v1/admin/auth/current-session",{headers:{authorization:`Bearer ${browserToken}`}})).status,401);
   assert.equal((await api("/api/v1/admin/auth/current-session")).adminUser.adminUserId,operator.adminUser.adminUserId);
+  console.log("original_administration_account=confirmed-logout-survives-immediate-return-and-reload:passed");
   assert.deepEqual(errors,[]);await context.close();console.log("original_administration=all-real-api-actions-safe-logout-and-twelve-theme-captures:passed");
 }catch(error){
   try{await page?.screenshot({path:join(artifacts,"failure.png"),fullPage:false});await writeFile(join(artifacts,"failure.html"),await page.content());}catch{}

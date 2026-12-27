@@ -244,6 +244,60 @@ async function workspaceOperator() {
   return {state, actions, shell};
 }
 
+async function administrationLogout() {
+  const {Subject} = await import("rxjs");
+  const state = await operatorState();
+  state.setAdminSessionToken("fixture-admin");
+  const text = readFileSync(new URL("../apps/web/src/app/original-system-administration.component.ts", import.meta.url), "utf8");
+  const source = ts.createSourceFile("administration.ts", text, ts.ScriptTarget.Latest, true);
+  const admin = source.statements.find(item => ts.isClassDeclaration(item) && item.name.text === "OriginalSystemAdministrationComponent");
+  const method = admin.members.find(item => item.name?.getText(source) === "confirmLogout");
+  const {outputText} = ts.transpileModule("export class Admin {" + method.getText(source) + "}", {
+    compilerOptions: {target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS}
+  });
+  const exports = {};
+  new Function("exports", "OriginalParticipantLogoutDialogComponent", outputText)(exports, class {});
+  const closing = new Subject(), closed = new Subject(), decisions = [];
+  const dialog = {beforeClosed: () => closing, afterClosed: () => closed};
+  const view = Object.assign(new exports.Admin(), {
+    state, connectedToken:"fixture-admin", sessionToken:"fixture-admin", directory:{busy:false},
+    dialogs:{open: () => dialog},
+    app:{signOutOriginalOperator: () => decisions.push("logout"), originalOperatorSigningOut: () => false}
+  });
+  view.confirmLogout({closeMenu() {}});
+  return {view, state, dialog, closing, closed, decisions};
+}
+
+test("system administration accepts logout before the view leaves and releases the dialog only after closing", async () => {
+  const {view, dialog, closing, closed, decisions} = await administrationLogout();
+  closing.next(true);
+  assert.deepEqual(decisions, ["logout"]);
+  assert.equal(view.logout, dialog);
+  view.destroyed = true;
+  closed.next(true);
+  assert.deepEqual(decisions, ["logout"]);
+  assert.equal(view.logout, null);
+});
+
+test("a cancelled, replaced or retired administration dialog never signs out another session", async () => {
+  for (const reason of ["cancel", "dismiss", "destroy", "new-session", "restored-session", "replaced-dialog"]) {
+    const {view, state, closing, closed, decisions} = await administrationLogout();
+    const answer = reason === "cancel" ? false : reason === "dismiss" ? undefined : true;
+    if (reason === "destroy") view.destroyed = true;
+    if (reason === "new-session") state.setAdminSessionToken("fixture-next");
+    if (reason === "restored-session") {
+      state.setAdminSessionToken("");
+      state.setAdminSessionToken("fixture-admin");
+    }
+    if (reason === "replaced-dialog") view.logout = {};
+    const current = view.logout;
+    closing.next(answer);
+    closed.next(answer);
+    assert.deepEqual(decisions, [], reason);
+    assert.equal(view.logout, reason === "replaced-dialog" ? current : null);
+  }
+});
+
 test("operator sign-out waits for every confirmed deletion including a rejected one", async () => {
   const {state, actions, shell} = await workspaceOperator();
   const first = deferred(), second = deferred();

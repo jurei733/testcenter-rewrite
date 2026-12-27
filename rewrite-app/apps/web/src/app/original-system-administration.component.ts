@@ -247,17 +247,22 @@ export class OriginalSystemAdministrationComponent implements OnChanges, OnDestr
     this.confirmationId=null;
   }
   confirmLogout(trigger: MatMenuTrigger): void {
-    if(this.destroyed || this.directory.busy || this.logout)return;
-    const token=this.connectedToken;trigger.closeMenu();
+    if(this.destroyed || this.directory.busy || this.logout || this.app.originalOperatorSigningOut())return;
+    const token=this.connectedToken,owner=this.state.adminSessionOwnerGeneration();
+    trigger.closeMenu();
     this.logout=this.dialogs.open(OriginalParticipantLogoutDialogComponent,{
       panelClass:"original-participant-logout-dialog",data:{safeMode:false},
       autoFocus:"dialog",restoreFocus:true,ariaLabelledBy:"originalParticipantLogoutTitle",ariaDescribedBy:"originalParticipantLogoutMessage"
     });
-    this.logout.afterClosed().subscribe(accepted=>{
-      this.logout=null;
-      if(accepted && !this.destroyed && this.connectedToken===token && this.sessionToken.trim()===token) {
-        void this.app.signOutOriginalOperator();
-      }
+    // The starter link can be activated before the close animation ends.
+    // Submit the decision while this view still owns the operator session.
+    const dialog=this.logout;
+    dialog.afterClosed().subscribe(()=>{if(this.logout===dialog)this.logout=null;});
+    dialog.beforeClosed().subscribe(accepted=>{
+      if(accepted!==true || this.destroyed || this.logout!==dialog ||
+        this.state.adminSessionOwnerGeneration()!==owner || !token || this.connectedToken!==token ||
+        this.sessionToken.trim()!==token || this.state.ops.adminSessionToken.trim()!==token)return;
+      void this.app.signOutOriginalOperator();
     });
   }
   ngOnDestroy(): void {
