@@ -1,11 +1,11 @@
 import { Injectable, inject, signal } from "@angular/core";
 
+import { productionApiRoutes } from "@testcenter-rewrite-app/contracts/api-routes";
 import {
   buildBugReportText,
-  productionApiRoutes,
   type BugReportConfigResponse,
   type SubmitBugReportResponse
-} from "@testcenter-rewrite-app/contracts";
+} from "@testcenter-rewrite-app/contracts/bug-report";
 
 import { RewriteAppApiService } from "./rewrite-app-api.service";
 import { copyBugReportText, downloadBugReportText } from "./bug-report-file";

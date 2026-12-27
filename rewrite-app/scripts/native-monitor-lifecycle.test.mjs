@@ -17,9 +17,17 @@ const cache=new Map(),bindings=new Map(),tokens=new Map();
 const token=name=>{if(!tokens.has(name))tokens.set(name,class{});return tokens.get(name);};
 const stubs=new Proxy({}, {get:(_,name)=>token(name)});
 const shared={...stubs,CustomtextService:token('CustomtextService'),CustomtextPipe:class{transform(text){return text;}},BookletParserService:class{}};
-const profileContractSource=readFileSync(new URL('../packages/contracts/src/original-monitor.ts',import.meta.url),'utf8');
-const profileContractJs=ts.transpileModule(profileContractSource,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ES2022}}).outputText;
-const profileContract=await import('data:text/javascript;base64,'+Buffer.from(profileContractJs).toString('base64'));
+async function loadMonitorContract(file) {
+  const source = readFileSync(new URL('../packages/contracts/src/' + file, import.meta.url), 'utf8');
+  const js = ts.transpileModule(source, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ES2022 }
+  }).outputText;
+  return import('data:text/javascript;base64,' + Buffer.from(js).toString('base64'));
+}
+const profileContract = {
+  ...await loadMonitorContract('original-monitor.ts'),
+  ...await loadMonitorContract('monitor-super-state.ts')
+};
 bindings.set(core.ViewContainerRef,{owned:'monitor view'});
 const angular={...core,Component:()=>value=>value,Injectable:()=>value=>value,ViewChild:()=>()=>{},inject:key=>{assert.ok(bindings.has(key),'Missing test dependency '+String(key));return bindings.get(key);}};
 function load(relative){

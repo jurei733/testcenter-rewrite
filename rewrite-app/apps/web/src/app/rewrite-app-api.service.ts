@@ -1,6 +1,7 @@
 import { Injectable } from "@angular/core";
 
-import { productionApiRoutes, type ApiErrorResponse } from "@testcenter-rewrite-app/contracts";
+import { productionApiRoutes } from "@testcenter-rewrite-app/contracts/api-routes";
+import type { ApiErrorResponse } from "@testcenter-rewrite-app/contracts";
 
 export type ApiErrorLike = ApiErrorResponse & {
   statusCode?: number;
