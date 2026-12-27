@@ -39,6 +39,56 @@ export const workspaceActivityEventListPattern = createRoutePattern(
   productionApiRoutes.workspace.listWorkspaceActivityEvents
 );
 
+export const sourcePackageCreatePattern = createRoutePattern(
+  productionApiRoutes.workspace.createSourcePackage
+);
+
+export const sourcePackageAssemblyPattern = createRoutePattern(
+  productionApiRoutes.workspace.assembleSourcePackages
+);
+
+export const sourcePackageListPattern = createRoutePattern(
+  productionApiRoutes.workspace.listSourcePackages
+);
+
+export const workspaceFileCatalogPattern = createRoutePattern(productionApiRoutes.workspace.getWorkspaceFileCatalog);
+
+export const workspaceFileDownloadPattern = createRoutePattern(productionApiRoutes.workspace.downloadWorkspaceFile);
+
+export const workspaceFileReplacementPattern = createRoutePattern(productionApiRoutes.workspace.replaceWorkspaceFile);
+
+export const sourcePackageDetailPattern = createRoutePattern(
+  productionApiRoutes.workspace.getSourcePackage
+);
+
+export const sourcePackageDownloadPattern = createRoutePattern(
+  productionApiRoutes.workspace.downloadSourcePackage
+);
+
+export const sourcePackageDeletionReadinessPattern = createRoutePattern(
+  productionApiRoutes.workspace.getSourcePackageDeletionReadiness
+);
+
+export const sourcePackageDeletePattern = createRoutePattern(
+  productionApiRoutes.workspace.deleteSourcePackage
+);
+
+export const sourcePackageBatchDeletePattern = createRoutePattern(
+  productionApiRoutes.workspace.deleteSourcePackages
+);
+
+export const sourcePackageReplacePattern = createRoutePattern(
+  productionApiRoutes.workspace.replaceSourcePackage
+);
+
+export const sourcePackageCsvExportPattern = createRoutePattern(
+  productionApiRoutes.workspace.exportSourcePackagesCsv
+);
+
+export const sourcePackageRetryImportPattern = createRoutePattern(
+  productionApiRoutes.workspace.retrySourcePackageImport
+);
+
 const responseCsvExportPattern = createRoutePattern(
   productionApiRoutes.workspace.exportResponseCsv
 );
@@ -65,6 +115,26 @@ export const resultExportRoutes = [
 export const originalGroupResultsPattern = createRoutePattern(productionApiRoutes.workspace.listOriginalGroupResults);
 
 export const originalTestSessionsPattern = createRoutePattern(productionApiRoutes.workspace.listOriginalTestSessions);
+
+export const contentReleaseListPattern = createRoutePattern(
+  productionApiRoutes.workspace.listContentReleases
+);
+
+export const contentReleaseCsvExportPattern = createRoutePattern(
+  productionApiRoutes.workspace.exportContentReleasesCsv
+);
+
+export const contentReleaseDetailPattern = createRoutePattern(
+  productionApiRoutes.workspace.getContentRelease
+);
+
+export const contentReleaseActivationReadinessPattern = createRoutePattern(
+  productionApiRoutes.workspace.getContentReleaseActivationReadiness
+);
+
+export const contentReleaseActivatePattern = createRoutePattern(
+  productionApiRoutes.workspace.activateContentRelease
+);
 
 export const participantReviewListPattern = createRoutePattern(
   productionApiRoutes.participant.listReviews

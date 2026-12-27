@@ -5,11 +5,13 @@ import { handleAdminDirectoryHttp } from "./http/admin-directory.js";
 import { handleAdminSessionsHttp } from "./http/admin-sessions.js";
 import { handleApplicationAssetHttp } from "./http/application-asset.js";
 import { handleApplicationChangesHttp } from "./http/application-changes.js";
+import { isFirstSliceError } from "./http/application-error.js";
 import { handleApplicationSettingsHttp } from "./http/application-settings.js";
 import { handleAttachmentPagesHttp } from "./http/attachment-pages.js";
 import { handleAttachmentsHttp } from "./http/attachments.js";
 import { readBearerToken, requireBearerToken } from "./http/bearer-token.js";
 import { handleDeleteResultsHttp } from "./http/delete-results.js";
+import { handleImportJobsHttp } from "./http/import-jobs.js";
 import {
   describeOperatorAccessScope,
   getMonitorGroupKeys,
@@ -18,7 +20,8 @@ import {
 } from "./http/monitor-access.js";
 import type { MonitorOperatorAccess } from "./http/monitor-access.js";
 import { handleParticipantReviewsHttp } from "./http/participant-reviews.js";
-import { decodeRouteGroup, parseOperatorReadLimit, readOptionalQueryValue } from "./http/query.js";
+import { decodeRouteGroup } from "./http/query.js";
+import { handleReleasesHttp } from "./http/releases.js";
 import {
   buildAttachmentContentDisposition,
   endResponse,
@@ -36,6 +39,11 @@ import {
   adminUserResetPasswordPattern,
   adminUserRevokeRolePattern,
   adminUserUpdatePattern,
+  contentReleaseActivatePattern,
+  contentReleaseActivationReadinessPattern,
+  contentReleaseCsvExportPattern,
+  contentReleaseDetailPattern,
+  contentReleaseListPattern,
   createRoutePattern,
   originalGroupResultsPattern,
   originalTestSessionsPattern,
@@ -44,10 +52,26 @@ import {
   participantReviewExportPattern,
   participantReviewListPattern,
   resultExportRoutes,
+  sourcePackageAssemblyPattern,
+  sourcePackageBatchDeletePattern,
+  sourcePackageCreatePattern,
+  sourcePackageCsvExportPattern,
+  sourcePackageDeletePattern,
+  sourcePackageDeletionReadinessPattern,
+  sourcePackageDetailPattern,
+  sourcePackageDownloadPattern,
+  sourcePackageListPattern,
+  sourcePackageReplacePattern,
+  sourcePackageRetryImportPattern,
   workspaceActivityEventListPattern,
   workspaceCreatePattern,
-  workspaceDirectoryCsvExportPattern
+  workspaceDirectoryCsvExportPattern,
+  workspaceFileCatalogPattern,
+  workspaceFileDownloadPattern,
+  workspaceFileReplacementPattern
 } from "./http/route-patterns.js";
+import { handleSourcePackagesHttp } from "./http/source-packages.js";
+import { handleStartImportHttp } from "./http/start-import.js";
 import { handleStudyExportsHttp } from "./http/study-exports.js";
 import { handleStudyMonitorHttp } from "./http/study-monitor.js";
 import { parseMonitorOpenRunsQuery } from "./http/study-query.js";
@@ -59,6 +83,7 @@ import {
   verifyCurrentWorkspaceReadAccess
 } from "./http/workspace-access.js";
 import type { OperatorAccessScope } from "./http/workspace-access.js";
+import { handleWorkspaceFilesHttp } from "./http/workspace-files.js";
 import { handleWorkspaceOverviewHttp } from "./http/workspace-overview.js";
 import { handleWorkspaceResultsHttp } from "./http/workspace-results.js";
 import { handleWorkspaceReviewsHttp } from "./http/workspace-reviews.js";
@@ -1900,11 +1925,6 @@ const sendSystemCheckSpeedTestPackage = async (
   }
   response.end("=");
 };
-
-const isFirstSliceError = (value: unknown): value is FirstSliceError =>
-  value instanceof Error &&
-  "statusCode" in value &&
-  "errorCode" in value;
 const workspaceOverviewPattern = createRoutePattern(
   productionApiRoutes.workspace.getWorkspaceOverview
 );
@@ -1949,42 +1969,6 @@ const attachmentFileUploadPattern = createRoutePattern(
 );
 const attachmentFileDetailPattern = createRoutePattern(
   productionApiRoutes.workspace.getAttachmentFile
-);
-const sourcePackageCreatePattern = createRoutePattern(
-  productionApiRoutes.workspace.createSourcePackage
-);
-const sourcePackageAssemblyPattern = createRoutePattern(
-  productionApiRoutes.workspace.assembleSourcePackages
-);
-const sourcePackageListPattern = createRoutePattern(
-  productionApiRoutes.workspace.listSourcePackages
-);
-const workspaceFileCatalogPattern = createRoutePattern(productionApiRoutes.workspace.getWorkspaceFileCatalog);
-const workspaceFileDownloadPattern = createRoutePattern(productionApiRoutes.workspace.downloadWorkspaceFile);
-const workspaceFileReplacementPattern = createRoutePattern(productionApiRoutes.workspace.replaceWorkspaceFile);
-const sourcePackageDetailPattern = createRoutePattern(
-  productionApiRoutes.workspace.getSourcePackage
-);
-const sourcePackageDownloadPattern = createRoutePattern(
-  productionApiRoutes.workspace.downloadSourcePackage
-);
-const sourcePackageDeletionReadinessPattern = createRoutePattern(
-  productionApiRoutes.workspace.getSourcePackageDeletionReadiness
-);
-const sourcePackageDeletePattern = createRoutePattern(
-  productionApiRoutes.workspace.deleteSourcePackage
-);
-const sourcePackageBatchDeletePattern = createRoutePattern(
-  productionApiRoutes.workspace.deleteSourcePackages
-);
-const sourcePackageReplacePattern = createRoutePattern(
-  productionApiRoutes.workspace.replaceSourcePackage
-);
-const sourcePackageCsvExportPattern = createRoutePattern(
-  productionApiRoutes.workspace.exportSourcePackagesCsv
-);
-const sourcePackageRetryImportPattern = createRoutePattern(
-  productionApiRoutes.workspace.retrySourcePackageImport
 );
 const importJobCreatePattern = createRoutePattern(
   productionApiRoutes.workspace.createImportJob
@@ -2045,21 +2029,6 @@ const deleteGroupResultsPattern = createRoutePattern(
 );
 const importJobDetailPattern = createRoutePattern(
   productionApiRoutes.workspace.getImportJob
-);
-const contentReleaseListPattern = createRoutePattern(
-  productionApiRoutes.workspace.listContentReleases
-);
-const contentReleaseCsvExportPattern = createRoutePattern(
-  productionApiRoutes.workspace.exportContentReleasesCsv
-);
-const contentReleaseDetailPattern = createRoutePattern(
-  productionApiRoutes.workspace.getContentRelease
-);
-const contentReleaseActivationReadinessPattern = createRoutePattern(
-  productionApiRoutes.workspace.getContentReleaseActivationReadiness
-);
-const contentReleaseActivatePattern = createRoutePattern(
-  productionApiRoutes.workspace.activateContentRelease
 );
 const systemCheckListPattern = createRoutePattern(
   productionApiRoutes.workspace.listSystemChecks
@@ -3361,155 +3330,6 @@ const parseSystemCheckReportQuery = (
   return checkIds.length > 1 ? { ok: true, checkIds } : { ok: true, checkId: checkIds[0] };
 };
 
-const parseSourcePackageListQuery = (
-  url: URL,
-  response: ServerResponse
-): SourcePackageListQuery | null => {
-  const status = readOptionalQueryValue(url, "status");
-  if (status && !sourcePackageStatuses.includes(status as SourcePackageStatus)) {
-    sendError(
-      response,
-      400,
-      "source_package_status_invalid",
-      `Source package status '${status}' is not supported.`
-    );
-    return null;
-  }
-
-  const latestImportStatus = readOptionalQueryValue(url, "latestImportStatus");
-  if (
-    latestImportStatus &&
-    !importJobStatuses.includes(latestImportStatus as ImportJobStatus)
-  ) {
-    sendError(
-      response,
-      400,
-      "source_package_latest_import_status_invalid",
-      `Latest import status '${latestImportStatus}' is not supported.`
-    );
-    return null;
-  }
-
-  const fileType = readOptionalQueryValue(url, "fileType");
-  if (fileType && !workspaceFileTypes.includes(fileType as WorkspaceFileType)) {
-    sendError(
-      response,
-      400,
-      "source_package_file_type_invalid",
-      `Workspace file type '${fileType}' is not supported.`
-    );
-    return null;
-  }
-
-  const sortBy = readOptionalQueryValue(url, "sortBy");
-  if (sortBy && !["fileName", "fileSize", "uploadedAt"].includes(sortBy)) {
-    sendError(
-      response,
-      400,
-      "source_package_sort_field_invalid",
-      `Source package sort field '${sortBy}' is not supported.`
-    );
-    return null;
-  }
-
-  const sortDirection = readOptionalQueryValue(url, "sortDirection");
-  if (sortDirection && !["asc", "desc"].includes(sortDirection)) {
-    sendError(
-      response,
-      400,
-      "source_package_sort_direction_invalid",
-      `Source package sort direction '${sortDirection}' is not supported.`
-    );
-    return null;
-  }
-
-  const limit = parseOperatorReadLimit(
-    url,
-    response,
-    "source_package_limit_invalid",
-    "Source package limit must be an integer between 1 and 500."
-  );
-  if (!limit.ok) {
-    return null;
-  }
-
-  return {
-    status: status as SourcePackageStatus | undefined,
-    fileType: fileType as WorkspaceFileType | undefined,
-    mediaType: readOptionalQueryValue(url, "mediaType"),
-    fileName: readOptionalQueryValue(url, "fileName"),
-    latestImportStatus: latestImportStatus as ImportJobStatus | undefined,
-    sortBy: sortBy as "fileName" | "fileSize" | "uploadedAt" | undefined,
-    sortDirection: sortDirection as "asc" | "desc" | undefined,
-    limit: limit.limit
-  };
-};
-
-const parseImportJobListQuery = (
-  url: URL,
-  response: ServerResponse
-): ImportJobListQuery | null => {
-  const status = readOptionalQueryValue(url, "status");
-  if (status && !importJobStatuses.includes(status as ImportJobStatus)) {
-    sendError(
-      response,
-      400,
-      "import_job_status_invalid",
-      `Import job status '${status}' is not supported.`
-    );
-    return null;
-  }
-
-  const limit = parseOperatorReadLimit(
-    url,
-    response,
-    "import_job_limit_invalid",
-    "Import job limit must be an integer between 1 and 500."
-  );
-  if (!limit.ok) {
-    return null;
-  }
-
-  return {
-    status: status as ImportJobStatus | undefined,
-    sourcePackageId: readOptionalQueryValue(url, "sourcePackageId"),
-    limit: limit.limit
-  };
-};
-
-const parseContentReleaseListQuery = (
-  url: URL,
-  response: ServerResponse
-): ContentReleaseListQuery | null => {
-  const status = readOptionalQueryValue(url, "status");
-  if (status && !contentReleaseStatuses.includes(status as ContentReleaseStatus)) {
-    sendError(
-      response,
-      400,
-      "content_release_status_invalid",
-      `Content release status '${status}' is not supported.`
-    );
-    return null;
-  }
-
-  const limit = parseOperatorReadLimit(
-    url,
-    response,
-    "content_release_limit_invalid",
-    "Content release limit must be an integer between 1 and 500."
-  );
-  if (!limit.ok) {
-    return null;
-  }
-
-  return {
-    status: status as ContentReleaseStatus | undefined,
-    importJobId: readOptionalQueryValue(url, "importJobId"),
-    sourcePackageId: readOptionalQueryValue(url, "sourcePackageId"),
-    limit: limit.limit
-  };
-};
-
 const PARTICIPANT_EVENT_STREAM_POLL_INTERVAL_MS = 1_000;
 const PARTICIPANT_EVENT_STREAM_HEARTBEAT_INTERVAL_MS = 15_000;
 
@@ -4608,565 +4428,9 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
           readMultipartAttachmentUpload
         })) return;
 
-      const workspaceFileCatalogMatch = workspaceFileCatalogPattern.exec(pathname);
-      if (request.method === 'GET' && workspaceFileCatalogMatch?.groups) {
-        const tenantKey = decodeRouteGroup(workspaceFileCatalogMatch.groups.tenantKey);
-        const workspaceKey = decodeRouteGroup(workspaceFileCatalogMatch.groups.workspaceKey);
-        if (!tenantKey || !workspaceKey) {
-          sendError(response, 400, 'invalid_workspace_scope', 'tenantKey and workspaceKey are required.'); return;
-        }
-        // Keep the unqualified catalogue stable for API clients. The native
-        // Files screen needs the same versioned module types as /workspace/N/files.
-        const nativeFiles = runtime.config.originalUiVersion &&
-          url.searchParams.get('view') === 'original-workspace-files';
-        const catalog = await services.workspaceAdminRead.getWorkspaceFileCatalog({
-          tenantKey, workspaceKey, ...(nativeFiles ? {original: {includeDependencies: false}} : {})
-        });
-        sendJson<GetWorkspaceFileCatalogResponse>(response, 200, catalog); return;
-      }
-      if (request.method === 'POST' && workspaceFileCatalogMatch?.groups) {
-        const tenantKey=decodeRouteGroup(workspaceFileCatalogMatch.groups.tenantKey);
-        const workspaceKey=decodeRouteGroup(workspaceFileCatalogMatch.groups.workspaceKey);
-        if (!tenantKey || !workspaceKey) {
-          sendError(response,400,'invalid_workspace_scope','tenantKey and workspaceKey are required.'); return;
-        }
-        const body=await readSourcePackageRequestJsonBody<UploadWorkspaceFileRequest>();
-        if (!body || typeof body!=='object' || Array.isArray(body) || Object.hasOwn(body,'contentStructure') ||
-            typeof body.fileName!=='string' || typeof body.mediaType!=='string' || typeof body.sourceDocument!=='string') {
-          sendError(response,400,'workspace_file_upload_payload_invalid',
-            'A workspace file upload requires fileName, mediaType and string sourceDocument; contentStructure is not accepted.'); return;
-        }
-        const result=await services.contentIntake.uploadWorkspaceFile({tenantKey,workspaceKey,
-          fileName:body.fileName,mediaType:body.mediaType,sourceDocument:body.sourceDocument});
-        sendJson<UploadWorkspaceFileResponse>(response,result.archiveReport?.rejectedCount?207:201,result); return;
-      }
-      const workspaceFileReplacementMatch = workspaceFileReplacementPattern.exec(pathname);
-      if (request.method === 'POST' && workspaceFileReplacementMatch?.groups) {
-        const tenantKey = decodeRouteGroup(workspaceFileReplacementMatch.groups.tenantKey);
-        const workspaceKey = decodeRouteGroup(workspaceFileReplacementMatch.groups.workspaceKey);
-        const sourcePackageId = decodeRouteGroup(workspaceFileReplacementMatch.groups.sourcePackageId);
-        if (!tenantKey || !workspaceKey || !sourcePackageId) {
-          sendError(response, 400, 'invalid_workspace_scope', 'tenantKey, workspaceKey and sourcePackageId are required.'); return;
-        }
-        const body = await readSourcePackageRequestJsonBody<ReplaceWorkspaceFileRequest>();
-        if (!body || typeof body !== 'object' || Array.isArray(body) ||
-            Object.hasOwn(body, 'fileName') || Object.hasOwn(body, 'contentStructure') ||
-            typeof body.mediaType !== 'string' || body.sourceDocument == null) {
-          sendError(response, 400, 'workspace_file_replacement_payload_invalid',
-            'A workspace file replacement requires sourceDocument and retains the existing filename; contentStructure is not accepted.'); return;
-        }
-        const result = await services.contentIntake.replaceWorkspaceFile({tenantKey, workspaceKey, sourcePackageId,
-          mediaType: body.mediaType, sourceDocument: body.sourceDocument});
-        sendJson<ReplaceWorkspaceFileResponse>(response, 201, result); return;
-      }
-      const sourcePackageCreateMatch = sourcePackageCreatePattern.exec(pathname);
-      const sourcePackageAssemblyMatch = sourcePackageAssemblyPattern.exec(pathname);
-      const sourcePackageListMatch = sourcePackageListPattern.exec(pathname);
-      const sourcePackageDetailMatch = sourcePackageDetailPattern.exec(pathname);
-      const workspaceFileDownloadMatch = workspaceFileDownloadPattern.exec(pathname);
-      const sourcePackageDownloadMatch = workspaceFileDownloadMatch ?? sourcePackageDownloadPattern.exec(pathname);
-      const sourcePackageDeletionReadinessMatch =
-        sourcePackageDeletionReadinessPattern.exec(pathname);
-      const sourcePackageDeleteMatch = sourcePackageDeletePattern.exec(pathname);
-      const sourcePackageBatchDeleteMatch =
-        sourcePackageBatchDeletePattern.exec(pathname);
-      const sourcePackageReplaceMatch = sourcePackageReplacePattern.exec(pathname);
-      const sourcePackageCsvExportMatch =
-        sourcePackageCsvExportPattern.exec(pathname);
-      const sourcePackageRetryImportMatch =
-        sourcePackageRetryImportPattern.exec(pathname);
-      if (request.method === "GET" && sourcePackageListMatch?.groups) {
-        const tenantKey = decodeRouteGroup(sourcePackageListMatch.groups.tenantKey);
-        const workspaceKey = decodeRouteGroup(
-          sourcePackageListMatch.groups.workspaceKey
-        );
-        if (!tenantKey || !workspaceKey) {
-          sendError(
-            response,
-            400,
-            "invalid_workspace_scope",
-            "tenantKey and workspaceKey are required."
-          );
-          return;
-        }
+      if (await handleWorkspaceFilesHttp({ ...http, runtime, readSourcePackageRequestJsonBody })) return;
 
-        const query = parseSourcePackageListQuery(url, response);
-        if (!query) {
-          return;
-        }
-
-        const result = await services.workspaceAdminRead.listSourcePackages({
-          tenantKey,
-          workspaceKey,
-          ...query
-        });
-        sendJson<ListSourcePackagesResponse>(response, 200, result);
-        return;
-      }
-
-      if (request.method === "GET" && sourcePackageCsvExportMatch?.groups) {
-        const tenantKey = decodeRouteGroup(
-          sourcePackageCsvExportMatch.groups.tenantKey
-        );
-        const workspaceKey = decodeRouteGroup(
-          sourcePackageCsvExportMatch.groups.workspaceKey
-        );
-        if (!tenantKey || !workspaceKey) {
-          sendError(
-            response,
-            400,
-            "invalid_workspace_scope",
-            "tenantKey and workspaceKey are required."
-          );
-          return;
-        }
-
-        const query = parseSourcePackageListQuery(url, response);
-        if (!query) {
-          return;
-        }
-
-        const csv = await services.workspaceAdminRead.exportSourcePackagesCsv({
-          tenantKey,
-          workspaceKey,
-          ...query
-        });
-        sendCsv(response, 200, `${workspaceKey}-source-packages.csv`, csv);
-        return;
-      }
-
-      if (request.method === "GET" && sourcePackageDownloadMatch?.groups) {
-        const tenantKey = decodeRouteGroup(
-          sourcePackageDownloadMatch.groups.tenantKey
-        );
-        const workspaceKey = decodeRouteGroup(
-          sourcePackageDownloadMatch.groups.workspaceKey
-        );
-        const sourcePackageId = decodeRouteGroup(
-          sourcePackageDownloadMatch.groups.sourcePackageId
-        );
-        if (!tenantKey || !workspaceKey || !sourcePackageId) {
-          sendError(
-            response,
-            400,
-            "invalid_workspace_scope",
-            "tenantKey, workspaceKey, and sourcePackageId are required."
-          );
-          return;
-        }
-
-        const download = await services.workspaceAdminRead.downloadSourcePackage({
-          tenantKey,
-          workspaceKey,
-          sourcePackageId
-        });
-        const body = Buffer.from(download.dataBase64, "base64");
-        sendAsset(response, 200, download.mediaType, body, {
-          "content-disposition": buildAttachmentContentDisposition(workspaceFileDownloadMatch
-            ? download.fileName.split(/[\\/]/).at(-1) ?? download.fileName : download.fileName,
-            Boolean(workspaceFileDownloadMatch)),
-          "cache-control": "private, no-store",
-          "content-length": String(body.byteLength)
-        });
-        return;
-      }
-
-      if (
-        request.method === "GET" &&
-        sourcePackageDeletionReadinessMatch?.groups
-      ) {
-        const tenantKey = decodeRouteGroup(
-          sourcePackageDeletionReadinessMatch.groups.tenantKey
-        );
-        const workspaceKey = decodeRouteGroup(
-          sourcePackageDeletionReadinessMatch.groups.workspaceKey
-        );
-        const sourcePackageId = decodeRouteGroup(
-          sourcePackageDeletionReadinessMatch.groups.sourcePackageId
-        );
-        if (!tenantKey || !workspaceKey || !sourcePackageId) {
-          sendError(
-            response,
-            400,
-            "invalid_workspace_scope",
-            "tenantKey, workspaceKey, and sourcePackageId are required."
-          );
-          return;
-        }
-
-        const deletionReadiness =
-          await services.workspaceAdminRead.getSourcePackageDeletionReadiness({
-            tenantKey,
-            workspaceKey,
-            sourcePackageId
-          });
-        sendJson<GetSourcePackageDeletionReadinessResponse>(response, 200, {
-          deletionReadiness
-        });
-        return;
-      }
-
-      if (request.method === "DELETE" && sourcePackageDeleteMatch?.groups) {
-        const tenantKey = decodeRouteGroup(sourcePackageDeleteMatch.groups.tenantKey);
-        const workspaceKey = decodeRouteGroup(
-          sourcePackageDeleteMatch.groups.workspaceKey
-        );
-        const sourcePackageId = decodeRouteGroup(
-          sourcePackageDeleteMatch.groups.sourcePackageId
-        );
-        if (!tenantKey || !workspaceKey || !sourcePackageId) {
-          sendError(
-            response,
-            400,
-            "invalid_workspace_scope",
-            "tenantKey, workspaceKey, and sourcePackageId are required."
-          );
-          return;
-        }
-
-        const body = await readRequestJsonBody<DeleteSourcePackageRequest>();
-        const deletion = await services.contentIntake.deleteSourcePackage({
-          tenantKey,
-          workspaceKey,
-          sourcePackageId,
-          confirmation: body.confirmation
-        });
-        sendJson<DeleteSourcePackageResponse>(response, 200, { deletion });
-        return;
-      }
-
-      if (
-        request.method === "POST" &&
-        sourcePackageBatchDeleteMatch?.groups
-      ) {
-        const tenantKey = decodeRouteGroup(
-          sourcePackageBatchDeleteMatch.groups.tenantKey
-        );
-        const workspaceKey = decodeRouteGroup(
-          sourcePackageBatchDeleteMatch.groups.workspaceKey
-        );
-        if (!tenantKey || !workspaceKey) {
-          sendError(
-            response,
-            400,
-            "invalid_workspace_scope",
-            "tenantKey and workspaceKey are required."
-          );
-          return;
-        }
-
-        const body = await readRequestJsonBody<DeleteSourcePackagesRequest>();
-        if (!Array.isArray(body.items) || body.items.length < 1 || body.items.length > 200) {
-          sendError(
-            response,
-            400,
-            "source_package_delete_batch_invalid",
-            "Batch deletion requires between 1 and 200 source-package items."
-          );
-          return;
-        }
-        const normalizedItems = body.items.map(item => ({
-          sourcePackageId:
-            typeof item?.sourcePackageId === "string"
-              ? item.sourcePackageId.trim()
-              : "",
-          confirmation:
-            typeof item?.confirmation === "string" ? item.confirmation : ""
-        }));
-        if (
-          normalizedItems.some(item => !item.sourcePackageId) ||
-          new Set(normalizedItems.map(item => item.sourcePackageId)).size !==
-            normalizedItems.length
-        ) {
-          sendError(
-            response,
-            400,
-            "source_package_delete_batch_invalid",
-            "Every batch item requires a unique sourcePackageId."
-          );
-          return;
-        }
-
-        const report: DeleteSourcePackagesResponse["report"] = {
-          requestedCount: normalizedItems.length,
-          deleted: [],
-          didNotExist: [],
-          notAllowed: [],
-          wasUsed: [],
-          errors: []
-        };
-        type BatchDeleteIssue =
-          | DeleteSourcePackagesResponse["report"]["didNotExist"][number]
-          | DeleteSourcePackagesResponse["report"]["notAllowed"][number]
-          | DeleteSourcePackagesResponse["report"]["wasUsed"][number]
-          | DeleteSourcePackagesResponse["report"]["errors"][number];
-        const classifyIssue = (issue: BatchDeleteIssue): void => {
-          if (issue.error === "source_package_not_found") {
-            report.didNotExist.push(issue);
-          } else if (
-            issue.error === "source_package_delete_confirmation_mismatch"
-          ) {
-            report.notAllowed.push(issue);
-          } else if (issue.error === "source_package_delete_blocked") {
-            report.wasUsed.push(issue);
-          } else {
-            report.errors.push(issue);
-          }
-        };
-        const selectedSourcePackageIds = new Set(
-          normalizedItems.map(item => item.sourcePackageId)
-        );
-        const unresolvedSourcePackageIds = new Set(selectedSourcePackageIds);
-        let pendingItems = [...normalizedItems];
-        while (pendingItems.length > 0) {
-          const deferredItems: typeof pendingItems = [];
-          const deferredIssues = new Map<string, BatchDeleteIssue>();
-          let deletedInRound = 0;
-          for (const item of pendingItems) {
-            try {
-              report.deleted.push(
-                await services.contentIntake.deleteSourcePackage({
-                  tenantKey,
-                  workspaceKey,
-                  sourcePackageId: item.sourcePackageId,
-                  confirmation: item.confirmation
-                })
-              );
-              unresolvedSourcePackageIds.delete(item.sourcePackageId);
-              deletedInRound += 1;
-            } catch (error) {
-              const issue: BatchDeleteIssue = isFirstSliceError(error)
-                ? {
-                    sourcePackageId: item.sourcePackageId,
-                    fileName: item.confirmation || null,
-                    error: String(error.errorCode),
-                    message: error.message,
-                    ...(error.details === undefined
-                      ? {}
-                      : { details: error.details })
-                  }
-                : {
-                    sourcePackageId: item.sourcePackageId,
-                    fileName: item.confirmation || null,
-                    error: "unexpected_error",
-                    message: "Source package deletion failed unexpectedly."
-                  };
-              const blockingDependencies =
-                issue.error === "source_package_delete_blocked" &&
-                issue.details &&
-                typeof issue.details === "object" &&
-                "blockingDependencies" in issue.details &&
-                Array.isArray(issue.details.blockingDependencies)
-                  ? issue.details.blockingDependencies
-                  : [];
-              const waitsForSelectedReferences =
-                blockingDependencies.length > 0 &&
-                blockingDependencies.every(
-                  blocker =>
-                    blocker &&
-                    typeof blocker === "object" &&
-                    "dependencyType" in blocker &&
-                    blocker.dependencyType ===
-                      "workspace_source_package_reference" &&
-                    "dependencyId" in blocker &&
-                    typeof blocker.dependencyId === "string" &&
-                    blocker.dependencyId !== item.sourcePackageId &&
-                    selectedSourcePackageIds.has(blocker.dependencyId) &&
-                    unresolvedSourcePackageIds.has(blocker.dependencyId)
-                );
-              if (waitsForSelectedReferences) {
-                deferredItems.push(item);
-                deferredIssues.set(item.sourcePackageId, issue);
-                continue;
-              }
-              unresolvedSourcePackageIds.delete(item.sourcePackageId);
-              classifyIssue(issue);
-            }
-          }
-          if (deferredItems.length === 0) {
-            break;
-          }
-          if (deletedInRound === 0) {
-            for (const item of deferredItems) {
-              unresolvedSourcePackageIds.delete(item.sourcePackageId);
-              const issue = deferredIssues.get(item.sourcePackageId);
-              if (issue) {
-                classifyIssue(issue);
-              }
-            }
-            break;
-          }
-          pendingItems = deferredItems;
-        }
-        const selectionOrder = new Map(
-          normalizedItems.map((item, index) => [item.sourcePackageId, index])
-        );
-        const sortBySelection = <T extends { sourcePackageId: string }>(
-          items: T[]
-        ): void => {
-          items.sort(
-            (left, right) =>
-              (selectionOrder.get(left.sourcePackageId) ?? Number.MAX_SAFE_INTEGER) -
-              (selectionOrder.get(right.sourcePackageId) ?? Number.MAX_SAFE_INTEGER)
-          );
-        };
-        sortBySelection(report.deleted);
-        sortBySelection(report.didNotExist);
-        sortBySelection(report.notAllowed);
-        sortBySelection(report.wasUsed);
-        sortBySelection(report.errors);
-        sendJson<DeleteSourcePackagesResponse>(response, 200, { report });
-        return;
-      }
-
-      if (request.method === "POST" && sourcePackageReplaceMatch?.groups) {
-        const tenantKey = decodeRouteGroup(sourcePackageReplaceMatch.groups.tenantKey);
-        const workspaceKey = decodeRouteGroup(
-          sourcePackageReplaceMatch.groups.workspaceKey
-        );
-        const sourcePackageId = decodeRouteGroup(
-          sourcePackageReplaceMatch.groups.sourcePackageId
-        );
-        if (!tenantKey || !workspaceKey || !sourcePackageId) {
-          sendError(
-            response,
-            400,
-            "invalid_workspace_scope",
-            "tenantKey, workspaceKey, and sourcePackageId are required."
-          );
-          return;
-        }
-
-        const body =
-          await readSourcePackageRequestJsonBody<ReplaceSourcePackageRequest>();
-        const replacement = await services.contentIntake.replaceSourcePackage({
-          tenantKey,
-          workspaceKey,
-          sourcePackageId,
-          fileName: body.fileName,
-          mediaType: body.mediaType,
-          contentStructure: body.contentStructure,
-          sourceDocument: body.sourceDocument
-        });
-        sendJson<ReplaceSourcePackageResponse>(response, 201, replacement);
-        return;
-      }
-
-      if (request.method === "GET" && sourcePackageDetailMatch?.groups) {
-        const tenantKey = decodeRouteGroup(sourcePackageDetailMatch.groups.tenantKey);
-        const workspaceKey = decodeRouteGroup(
-          sourcePackageDetailMatch.groups.workspaceKey
-        );
-        const sourcePackageId = decodeRouteGroup(
-          sourcePackageDetailMatch.groups.sourcePackageId
-        );
-        if (!tenantKey || !workspaceKey || !sourcePackageId) {
-          sendError(
-            response,
-            400,
-            "invalid_workspace_scope",
-            "tenantKey, workspaceKey, and sourcePackageId are required."
-          );
-          return;
-        }
-
-        const sourcePackageDetail =
-          await services.workspaceAdminRead.getSourcePackageDetail({
-            tenantKey,
-            workspaceKey,
-            sourcePackageId
-          });
-        sendJson<GetSourcePackageResponse>(response, 200, { sourcePackageDetail });
-        return;
-      }
-
-      if (request.method === "POST" && sourcePackageRetryImportMatch?.groups) {
-        const tenantKey = decodeRouteGroup(sourcePackageRetryImportMatch.groups.tenantKey);
-        const workspaceKey = decodeRouteGroup(
-          sourcePackageRetryImportMatch.groups.workspaceKey
-        );
-        const sourcePackageId = decodeRouteGroup(
-          sourcePackageRetryImportMatch.groups.sourcePackageId
-        );
-        if (!tenantKey || !workspaceKey || !sourcePackageId) {
-          sendError(
-            response,
-            400,
-            "invalid_workspace_scope",
-            "tenantKey, workspaceKey, and sourcePackageId are required."
-          );
-          return;
-        }
-
-        const body =
-          await readSourcePackageRequestJsonBody<RetrySourcePackageImportRequest>();
-        const result = await services.contentIntake.retrySourcePackageImport({
-          tenantKey,
-          workspaceKey,
-          sourcePackageId,
-          fileName: body.fileName,
-          mediaType: body.mediaType,
-          contentStructure: body.contentStructure,
-          sourceDocument: body.sourceDocument
-        });
-        sendJson<RetrySourcePackageImportResponse>(response, 200, result);
-        return;
-      }
-
-      if (request.method === "POST" && sourcePackageCreateMatch?.groups) {
-        const tenantKey = decodeRouteGroup(sourcePackageCreateMatch.groups.tenantKey);
-        const workspaceKey = decodeRouteGroup(
-          sourcePackageCreateMatch.groups.workspaceKey
-        );
-        if (!tenantKey || !workspaceKey) {
-          sendError(
-            response,
-            400,
-            "invalid_workspace_scope",
-            "tenantKey and workspaceKey are required."
-          );
-          return;
-        }
-
-        const body =
-          await readSourcePackageRequestJsonBody<CreateSourcePackageRequest>();
-        const sourcePackage = await services.contentIntake.createSourcePackage({
-          tenantKey,
-          workspaceKey,
-          fileName: body.fileName,
-          mediaType: body.mediaType,
-          contentStructure: body.contentStructure,
-          sourceDocument: body.sourceDocument
-        });
-        sendJson<CreateSourcePackageResponse>(response, 201, { sourcePackage });
-        return;
-      }
-
-      if (request.method === "POST" && sourcePackageAssemblyMatch?.groups) {
-        const tenantKey = decodeRouteGroup(sourcePackageAssemblyMatch.groups.tenantKey);
-        const workspaceKey = decodeRouteGroup(
-          sourcePackageAssemblyMatch.groups.workspaceKey
-        );
-        if (!tenantKey || !workspaceKey) {
-          sendError(
-            response,
-            400,
-            "invalid_workspace_scope",
-            "tenantKey and workspaceKey are required."
-          );
-          return;
-        }
-
-        const body = await readRequestJsonBody<AssembleSourcePackagesRequest>();
-        const result = await services.contentIntake.assembleSourcePackages({
-          tenantKey,
-          workspaceKey,
-          fileName: body.fileName,
-          sourcePackageIds: body.sourcePackageIds
-        });
-        sendJson<AssembleSourcePackagesResponse>(response, 201, result);
-        return;
-      }
+      if (await handleSourcePackagesHttp({ ...http, readRequestJsonBody, readSourcePackageRequestJsonBody })) return;
 
       const importJobCreateMatch = importJobCreatePattern.exec(pathname);
       const importJobListMatch = importJobListPattern.exec(pathname);
@@ -5195,84 +4459,13 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
       const activityCsvExportMatch = activityCsvExportPattern.exec(pathname);
       const participantTestLogListMatch =
         participantTestLogListPattern.exec(pathname);
-      if (request.method === "GET" && importJobListMatch?.groups) {
-        const tenantKey = decodeRouteGroup(importJobListMatch.groups.tenantKey);
-        const workspaceKey = decodeRouteGroup(importJobListMatch.groups.workspaceKey);
-        if (!tenantKey || !workspaceKey) {
-          sendError(
-            response,
-            400,
-            "invalid_workspace_scope",
-            "tenantKey and workspaceKey are required."
-          );
-          return;
-        }
 
-        const query = parseImportJobListQuery(url, response);
-        if (!query) {
-          return;
-        }
-
-        const items = await services.workspaceAdminRead.listImportJobs({
-          tenantKey,
-          workspaceKey,
-          ...query
-        });
-        sendJson<ListImportJobsResponse>(response, 200, { items });
-        return;
-      }
-
-      if (request.method === "GET" && importJobCsvExportMatch?.groups) {
-        const tenantKey = decodeRouteGroup(importJobCsvExportMatch.groups.tenantKey);
-        const workspaceKey = decodeRouteGroup(
-          importJobCsvExportMatch.groups.workspaceKey
-        );
-        if (!tenantKey || !workspaceKey) {
-          sendError(
-            response,
-            400,
-            "invalid_workspace_scope",
-            "tenantKey and workspaceKey are required."
-          );
-          return;
-        }
-
-        const query = parseImportJobListQuery(url, response);
-        if (!query) {
-          return;
-        }
-
-        const csv = await services.workspaceAdminRead.exportImportJobsCsv({
-          tenantKey,
-          workspaceKey,
-          ...query
-        });
-        sendCsv(response, 200, `${workspaceKey}-import-jobs.csv`, csv);
-        return;
-      }
-
-      if (request.method === "GET" && importJobDetailMatch?.groups) {
-        const tenantKey = decodeRouteGroup(importJobDetailMatch.groups.tenantKey);
-        const workspaceKey = decodeRouteGroup(importJobDetailMatch.groups.workspaceKey);
-        const importJobId = decodeRouteGroup(importJobDetailMatch.groups.importJobId);
-        if (!tenantKey || !workspaceKey || !importJobId) {
-          sendError(
-            response,
-            400,
-            "invalid_workspace_scope",
-            "tenantKey, workspaceKey, and importJobId are required."
-          );
-          return;
-        }
-
-        const importJobDetail = await services.workspaceAdminRead.getImportJobDetail({
-          tenantKey,
-          workspaceKey,
-          importJobId
-        });
-        sendJson<GetImportJobResponse>(response, 200, { importJobDetail });
-        return;
-      }
+      if (await handleImportJobsHttp({
+          ...http,
+          importJobListMatch,
+          importJobDetailMatch,
+          importJobCsvExportMatch
+        })) return;
 
       if (request.method === "GET" && participantSessionListMatch?.groups) {
         const tenantKey = decodeRouteGroup(participantSessionListMatch.groups.tenantKey);
@@ -5534,192 +4727,9 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
 
       if (await handleActivityExportHttp({ ...http, activityCsvExportMatch })) return;
 
-      if (request.method === "POST" && importJobCreateMatch?.groups) {
-        const tenantKey = decodeRouteGroup(importJobCreateMatch.groups.tenantKey);
-        const workspaceKey = decodeRouteGroup(importJobCreateMatch.groups.workspaceKey);
-        if (!tenantKey || !workspaceKey) {
-          sendError(
-            response,
-            400,
-            "invalid_workspace_scope",
-            "tenantKey and workspaceKey are required."
-          );
-          return;
-        }
+      if (await handleStartImportHttp({ ...http, readRequestJsonBody, importJobCreateMatch })) return;
 
-        const body = await readRequestJsonBody<CreateImportJobRequest>();
-        const result = await services.createImportJobWithRelease({
-          tenantKey,
-          workspaceKey,
-          sourcePackageId: body.sourcePackageId,
-          dependencySourcePackageIds: body.dependencySourcePackageIds,
-          dependencySelectionRevision: body.dependencySelectionRevision
-        });
-        sendJson<CreateImportJobResponse>(response, 201, result);
-        return;
-      }
-
-      const contentReleaseListMatch = contentReleaseListPattern.exec(pathname);
-      const contentReleaseCsvExportMatch =
-        contentReleaseCsvExportPattern.exec(pathname);
-      if (request.method === "GET" && contentReleaseListMatch?.groups) {
-        const tenantKey = decodeRouteGroup(contentReleaseListMatch.groups.tenantKey);
-        const workspaceKey = decodeRouteGroup(
-          contentReleaseListMatch.groups.workspaceKey
-        );
-        if (!tenantKey || !workspaceKey) {
-          sendError(
-            response,
-            400,
-            "invalid_workspace_scope",
-            "tenantKey and workspaceKey are required."
-          );
-          return;
-        }
-
-        const query = parseContentReleaseListQuery(url, response);
-        if (!query) {
-          return;
-        }
-
-        const items = await services.workspaceAdminRead.listContentReleases({
-          tenantKey,
-          workspaceKey,
-          ...query
-        });
-        sendJson<ListContentReleasesResponse>(response, 200, { items });
-        return;
-      }
-
-      if (request.method === "GET" && contentReleaseCsvExportMatch?.groups) {
-        const tenantKey = decodeRouteGroup(
-          contentReleaseCsvExportMatch.groups.tenantKey
-        );
-        const workspaceKey = decodeRouteGroup(
-          contentReleaseCsvExportMatch.groups.workspaceKey
-        );
-        if (!tenantKey || !workspaceKey) {
-          sendError(
-            response,
-            400,
-            "invalid_workspace_scope",
-            "tenantKey and workspaceKey are required."
-          );
-          return;
-        }
-
-        const query = parseContentReleaseListQuery(url, response);
-        if (!query) {
-          return;
-        }
-
-        const csv = await services.workspaceAdminRead.exportContentReleasesCsv({
-          tenantKey,
-          workspaceKey,
-          ...query
-        });
-        sendCsv(response, 200, `${workspaceKey}-content-releases.csv`, csv);
-        return;
-      }
-
-      const contentReleaseDetailMatch = contentReleaseDetailPattern.exec(pathname);
-      if (request.method === "GET" && contentReleaseDetailMatch?.groups) {
-        const tenantKey = decodeRouteGroup(contentReleaseDetailMatch.groups.tenantKey);
-        const workspaceKey = decodeRouteGroup(
-          contentReleaseDetailMatch.groups.workspaceKey
-        );
-        const contentReleaseId = decodeRouteGroup(
-          contentReleaseDetailMatch.groups.contentReleaseId
-        );
-        if (!tenantKey || !workspaceKey || !contentReleaseId) {
-          sendError(
-            response,
-            400,
-            "invalid_workspace_scope",
-            "tenantKey, workspaceKey, and contentReleaseId are required."
-          );
-          return;
-        }
-
-        const contentReleaseDetail =
-          await services.workspaceAdminRead.getContentReleaseDetail({
-            tenantKey,
-            workspaceKey,
-            contentReleaseId
-          });
-        sendJson<GetContentReleaseResponse>(response, 200, {
-          contentReleaseDetail
-        });
-        return;
-      }
-
-      const contentReleaseActivationReadinessMatch =
-        contentReleaseActivationReadinessPattern.exec(pathname);
-      if (
-        request.method === "GET" &&
-        contentReleaseActivationReadinessMatch?.groups
-      ) {
-        const tenantKey = decodeRouteGroup(
-          contentReleaseActivationReadinessMatch.groups.tenantKey
-        );
-        const workspaceKey = decodeRouteGroup(
-          contentReleaseActivationReadinessMatch.groups.workspaceKey
-        );
-        const contentReleaseId = decodeRouteGroup(
-          contentReleaseActivationReadinessMatch.groups.contentReleaseId
-        );
-        if (!tenantKey || !workspaceKey || !contentReleaseId) {
-          sendError(
-            response,
-            400,
-            "invalid_workspace_scope",
-            "tenantKey, workspaceKey, and contentReleaseId are required."
-          );
-          return;
-        }
-
-        const activationReadiness =
-          await services.workspaceAdminRead.getContentReleaseActivationReadiness({
-            tenantKey,
-            workspaceKey,
-            contentReleaseId
-          });
-        sendJson<GetContentReleaseActivationReadinessResponse>(response, 200, {
-          activationReadiness
-        });
-        return;
-      }
-
-      const contentReleaseActivateMatch = contentReleaseActivatePattern.exec(pathname);
-      if (request.method === "POST" && contentReleaseActivateMatch?.groups) {
-        const tenantKey = decodeRouteGroup(contentReleaseActivateMatch.groups.tenantKey);
-        const workspaceKey = decodeRouteGroup(
-          contentReleaseActivateMatch.groups.workspaceKey
-        );
-        const contentReleaseId = decodeRouteGroup(
-          contentReleaseActivateMatch.groups.contentReleaseId
-        );
-        if (!tenantKey || !workspaceKey || !contentReleaseId) {
-          sendError(
-            response,
-            400,
-            "invalid_content_release_scope",
-            "tenantKey, workspaceKey, and contentReleaseId are required."
-          );
-          return;
-        }
-
-        const body = await readRequestJsonBody<ActivateContentReleaseRequest>();
-        const activationResult = await services.contentIntake.activateContentRelease({
-          tenantKey,
-          workspaceKey,
-          contentReleaseId,
-          activatedByActorId: body.activatedByActorId,
-          forceActivation: body.forceActivation
-        });
-        sendJson<ActivateContentReleaseResponse>(response, 200, activationResult);
-        return;
-      }
+      if (await handleReleasesHttp({ ...http, readRequestJsonBody })) return;
 
       const systemCheckListMatch = systemCheckListPattern.exec(pathname);
       const systemCheckDetailMatch = systemCheckDetailPattern.exec(pathname);
