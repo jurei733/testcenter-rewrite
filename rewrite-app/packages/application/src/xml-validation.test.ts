@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { DOMParser } from "@xmldom/xmldom";
 import { validateSysCheckDocument } from "./xml/system-check.js";
+import { validateUnitDocument } from "./xml/unit.js";
 import { validateTesttakersDocument } from "./xml/testtakers/document.js";
 import type { XmlValidationInput, XmlValidationWithMetadata } from "./xml/validation-input.js";
 
@@ -80,5 +81,23 @@ test("system checks validate the configuration before its questions", () => {
     "testcenter_xml_syscheck_skip_network_invalid",
     "testcenter_xml_syscheck_attribute_invalid",
     "testcenter_xml_syscheck_question_type_invalid"
+  ]);
+});
+
+test("unit definitions and variable diagnostics stay in document order without a server", () => {
+  const validate = (content: string) => {
+    const input = withMetadata("Unit", "unit-xml/17.6", content);
+    validateUnitDocument(input);
+    return input.diagnostics.map(item => item.code);
+  };
+  const definition = '<Definition player="maintenance-player@1.2.3">Owned</Definition>';
+  assert.deepEqual(validate(definition), []);
+  const invalidDefinition = '<Definition invalid="bad">Owned</Definition>';
+  const variables = '<BaseVariables><Variable id="A" type="BAD"/><Variable id="A" type="string"/></BaseVariables>';
+  assert.deepEqual(validate(invalidDefinition + variables), [
+    "testcenter_xml_definition_invalid",
+    "testcenter_xml_unit_attribute_invalid",
+    "testcenter_xml_variable_type_invalid",
+    "testcenter_xml_variable_id_duplicate"
   ]);
 });
