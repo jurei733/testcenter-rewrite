@@ -675,6 +675,8 @@ export const applicationTargets = [
     ...['Primar', 'Sekundar', 'Erwachsene'].flatMap(theme => [1280, 390].map(width =>
       ui('original-workspace-files', 'native_workspace_files=' + theme + '-' + width +
         '-delete-notice-before-refresh-and-single-write:passed'))),
+    content('file-deletion-cancelled-before-immediate-return-to-starter'),
+    content('file-deletion-survives-immediate-return-to-starter'),
     content('confirmed-file-deletion-completes-before-sign-out-from-starter'),
     content('mixed-deletion-reports-and-keeps-dependent-unit'),
     content('co-selected-dependant-and-dependency-are-both-deleted'),

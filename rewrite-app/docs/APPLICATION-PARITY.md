@@ -634,9 +634,12 @@ The tests also race two uploads for the same directory. Run
 `npm run test:native-resource-packages:built` and repeat with
 `FIRST_SLICE_STORE=postgres` and a disposable `FIRST_SLICE_POSTGRES_URL`.
 
-P062 includes a return to the operator starter and immediate sign-out
-while a confirmed file deletion is in flight. The content smoke holds the
-real DELETE until both actions have been confirmed. It requires the delete
+P062 returns to the operator starter immediately after cancelling a file
+deletion, reopens the workspace and checks the same file is present. The
+content smoke then confirms deletion and clicks the logo without waiting
+for a network request or the closing animation. A confirmed request must
+be registered before the view is destroyed. The smoke holds the real
+DELETE until the operator has also confirmed sign-out. It requires the delete
 response before the sign-out request, then reads the remaining catalogue
 with a separate administrator. The wait follows the same signed-in operator
 across routes. Failed requests release the wait and a different operator

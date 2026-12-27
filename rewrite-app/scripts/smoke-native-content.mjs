@@ -259,6 +259,23 @@ try {
   // until the browser has received both decisions. Never mock either reply.
   const deletionUrl = base + workspace + '/files';
   const signOutPath = '/api/v1/admin/auth/sign-out';
+  const submitted = [];
+  page.on('request', r => {
+    if (r.url() === deletionUrl && r.method() === 'DELETE') submitted.push(r.postDataJSON().f);
+  });
+  const logo = cy(page, 'logo');
+  const workspaceCard = cy(page, 'workspace-card-' + label);
+  await select('alternate.xml');
+  await deleteFiles.press('Enter');
+  await waitForMaterialDialog(page);
+  await cy(page, 'dialog-cancel').click();
+  await logo.click();
+  await workspaceCard.getByRole('button').click();
+  await readyCatalog.waitFor();
+  await cy(page, 'files-checkbox-OWNED.ALTERNATE').waitFor();
+  assert.deepEqual(await catalog(), ['Booklet/alternate.xml', ...expectedFiles]);
+  assert.deepEqual(submitted, []);
+  mark('file-deletion-cancelled-before-immediate-return-to-starter');
   const order = [];
   page.on('response', r => {
     if (r.url() === deletionUrl && r.request().method() === 'DELETE') order.push('delete response');
@@ -279,10 +296,12 @@ try {
     await select('alternate.xml');
     await deleteFiles.press('Enter');
     await waitForMaterialDialog(page);
+    // Leave as soon as the logo accepts pointer input. Waiting for the
+    // DELETE here would mask a decision lost during the dialog animation.
     await cy(page, 'dialog-confirm').click();
+    await logo.click();
+    await workspaceCard.waitFor();
     assert.deepEqual((await dispatch).postDataJSON().f, ['Booklet/alternate.xml']);
-    await cy(page, 'logo').click();
-    await cy(page, 'workspace-card-' + label).waitFor();
     await cy(page, 'account-button').click();
     await cy(page, 'logout-button').click();
     await waitForMaterialDialog(page);
@@ -299,10 +318,12 @@ try {
   assert.deepEqual((await removed.json()).deleted, ['Booklet/alternate.xml']);
   assert.equal((await signedOut).status(), 200);
   assert.deepEqual(order, ['delete response', 'sign-out request']);
+  assert.deepEqual(submitted, [['Booklet/alternate.xml']]);
   await page.waitForURL(/\/native-start\/login$/);
   const remaining = await (await request('GET', scope + '/files', 200, root)).json();
   assert.deepEqual(remaining.items.map(item => item.fileName).sort(), expectedFiles);
   assert.deepEqual(report.browserErrors, []);
+  mark('file-deletion-survives-immediate-return-to-starter');
   mark('confirmed-file-deletion-completes-before-sign-out-from-starter');
   await browser.close();
   browser = undefined;

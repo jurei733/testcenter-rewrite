@@ -275,8 +275,13 @@ export class OriginalWorkspaceFilesComponent implements AfterViewInit,OnChanges,
    this.deletion=this.dialogs.open(OriginalParticipantConfirmationDialogComponent,{panelClass:'original-participant-confirmation-dialog',autoFocus:'dialog',
      data:{title:'Löschen von Dateien',message:`Sie haben ${plural?captured.count:'eine'} Datei${plural?'en':''} ausgewählt. Soll${plural?'en':''} diese gelöscht werden?`,
        confirmLabel:'Löschen',cancelLabel:'Abbrechen',safeMode:false}});
-   this.deletion.afterClosed().subscribe(async accepted=>{
-     this.deletion=null;if(!accepted || this.destroyed)return;
+   // The logo becomes clickable during the exit animation. Register an
+   // accepted write while the current workspace still owns the selection.
+   // Keep the dialog guard until Material has removed the overlay.
+   const dialog=this.deletion;
+   dialog.afterClosed().subscribe(()=>{if(this.deletion===dialog)this.deletion=null;});
+   dialog.beforeClosed().subscribe(async accepted=>{
+     if(accepted!==true || this.destroyed || this.deletion!==dialog)return;
      await captured.confirm(
        (error,path,current)=>this.showDeletionConflict(error,path,current),
        ({message,action})=>{
