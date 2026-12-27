@@ -1,3 +1,4 @@
+import { rosterEntryFromRow } from "../../store-shared/src/participant-roster.js";
 import { mapParticipantSession } from "../../store-shared/src/participant-session.js";
 import { applicationSettingsFromRow } from "../../store-shared/src/application-settings.js";
 import { readJsonText } from "../../store-shared/src/json-columns.js";
@@ -10,7 +11,6 @@ import {guardOriginalWorkspaceWrite} from './original-workspace-write.js';
 import {originalWorkspaceFileMutationLifetimeMs} from '@testcenter-rewrite-app/application';
 import {transactOriginalSystemCheck} from './original-system-check.js';
 import {originalApplicationAssetScope} from '@testcenter-rewrite-app/application';
-import {readOriginalAssetAssignmentLayers} from '@testcenter-rewrite-app/application';
 import {originalApplicationAssets} from './original-application-asset.js';
 import {deleteWorkspaceAggregateRows} from './workspace-aggregate-deletion.js';
 import {readOriginalWorkspaceReportSnapshot} from './original-workspace-reports.js';
@@ -410,142 +410,8 @@ const mapContentRelease = (
       }
     : null;
 
-const mapParticipantRosterEntry = (
-  row: Record<string, unknown> | undefined
-): ParticipantRosterEntry | null =>
-  row
-    ? (() => {
-        const parsedBookletKeys = (() => {
-          try {
-            const parsed = JSON.parse(String(row.booklet_keys_json ?? "[]"));
-            return Array.isArray(parsed)
-              ? [...new Set(parsed.filter(value => typeof value === "string" && value.trim()))]
-              : [];
-          } catch {
-            return [];
-          }
-        })() as string[];
-        const bookletStatePresets = (() => {
-          try {
-            const parsed = JSON.parse(
-              String(row.booklet_state_presets_json ?? "{}")
-            );
-            return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-              ? (parsed as NonNullable<ParticipantRosterEntry["bookletStatePresets"]>)
-              : {};
-          } catch {
-            return {};
-          }
-        })();
-        const bookletAssignments = (() => {
-          try {
-            const parsed = JSON.parse(
-              String(row.booklet_assignments_json ?? "[]")
-            );
-            return Array.isArray(parsed)
-              ? (parsed as NonNullable<ParticipantRosterEntry["bookletAssignments"]>)
-              : [];
-          } catch {
-            return [];
-          }
-        })();
-        const customTexts = (() => {
-          try {
-            const parsed = JSON.parse(String(row.custom_texts_json ?? "{}"));
-            return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-              ? Object.fromEntries(
-                  Object.entries(parsed).filter(
-                    (entry): entry is [string, string] => typeof entry[1] === "string"
-                  )
-                )
-              : {};
-          } catch {
-            return {};
-          }
-        })();
-        const viewSettings = (() => {
-          try {
-            const parsed = JSON.parse(String(row.view_settings_json ?? "{}"));
-            return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-              ? (parsed as NonNullable<ParticipantRosterEntry["viewSettings"]>)
-              : {};
-          } catch {
-            return {};
-          }
-        })();
-        const assetAssignments = (() => {
-          try {
-            const parsed = JSON.parse(
-              String(row.asset_assignments_json ?? "{}")
-            );
-            return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-              ? Object.fromEntries(
-                  Object.entries(parsed).filter(
-                    (entry): entry is [string, string] =>
-                      typeof entry[1] === "string"
-                  )
-                )
-              : {};
-          } catch {
-            return {};
-          }
-        })();
-        return {
-          participantRosterEntryId: String(row.participant_roster_entry_id),
-          tenantId: String(row.tenant_id),
-          workspaceId: String(row.workspace_id),
-          loginKey: String(row.login_key),
-          executionMode:
-            row.execution_mode === null || row.execution_mode === undefined
-              ? undefined
-              : (String(row.execution_mode) as ParticipantRosterEntry["executionMode"]),
-          groupKey: String(row.group_key),
-          ...(row.original_login_identity ? {originalLoginIdentity:true as const} : {}),
-          ...(row.original_study_monitor_membership_json == null ? {} : {
-            originalStudyMonitorMembership: JSON.parse(String(row.original_study_monitor_membership_json))
-          }),
-          ...(row.group_label === null || row.group_label === undefined
-            ? {}
-            : { groupLabel: String(row.group_label) }),
-          bookletKey:
-            row.booklet_key === null || row.booklet_key === undefined
-              ? null
-              : String(row.booklet_key),
-          ...(parsedBookletKeys.length > 1
-            ? { bookletKeys: parsedBookletKeys }
-            : {}),
-          ...(Object.keys(bookletStatePresets).length > 0
-            ? { bookletStatePresets }
-            : {}),
-          ...(bookletAssignments.length > 0 ? { bookletAssignments } : {}),
-          displayName:
-            row.display_name === null || row.display_name === undefined
-              ? null
-              : String(row.display_name),
-          passwordRequired:
-            row.password_hash !== null && row.password_hash !== undefined,
-          validFrom:
-            row.valid_from === null || row.valid_from === undefined
-              ? null
-              : String(row.valid_from),
-          validTo:
-            row.valid_to === null || row.valid_to === undefined
-              ? null
-              : String(row.valid_to),
-          validForMinutes:
-            row.valid_for_minutes === null || row.valid_for_minutes === undefined
-              ? null
-              : Number(row.valid_for_minutes),
-          customTexts,
-          viewSettings,
-          ...(Object.keys(assetAssignments).length > 0
-            ? { assetAssignments }
-            : {}),
-          ...(row.original_asset_assignment_layers_json?{originalAssetAssignmentLayers:readOriginalAssetAssignmentLayers(JSON.parse(String(row.original_asset_assignment_layers_json)))}:{}),
-          importedAt: String(row.imported_at)
-        };
-      })()
-    : null;
+const mapParticipantRosterEntry = (row: Record<string, unknown> | undefined): ParticipantRosterEntry | null =>
+  rosterEntryFromRow(row, readJsonText);
 
 const mapTestRun = (row: Record<string, unknown> | undefined): TestRun | null =>
   row

@@ -30,3 +30,15 @@ export function stringMap(
     )
   );
 }
+
+export function optionalArray(
+  value: unknown,
+  read: JsonReader = readJsonText
+): unknown[] {
+  try {
+    const parsed = read(value ?? "[]");
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
