@@ -144,8 +144,20 @@ timezone and identical viewport/DPR. Twenty-four initial/bottom states cover bot
 settings tabs in all three themes at 1280/390 by 844 px. The visible viewport is
 captured without resizing and its geometry must remain unchanged by the image.
 A shared self-contained comparator decodes both actual PNGs and checks every
-RGBA channel; malformed/different dimensions and even one changed channel fail.
+RGBA channel. Malformed images, different dimensions or even one changed
+channel outside the measured responsive regions fail the comparison.
 The task stores both PNGs, geometry, hashes and differences for review.
+
+At 390 pixels, Source can clip the end of the selected “Einstellungen”
+label. Save the initial and repeated Source captures unchanged. For a
+clipped label, also open a fresh Source document and press its right
+pagination arrow once. Comparing those two Source positions must account
+for every extra pixel in the initial comparison outside the title and form.
+Only the measured navigation strip may change between Source positions.
+The Rewrite must display the whole label immediately, match the positions
+of all three outer tabs after paging and match every pixel outside the
+title and form in that view. If the Source label already fits, compare
+directly. The desktop comparison always covers the entire image.
 
 Rewrite's visual contexts inherit only state from an actual protected browser
 sign-in against an owned SQLite API. Source's controlled API is read-only and
