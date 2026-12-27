@@ -39,6 +39,13 @@ Back retains the draft. New clears it and removes the delete action.
 The test uses the same independent calculator fixture as the widget
 tests. It runs with `npm run smoke:ui:booklet-config:built`.
 
+The booklet chooser and the system check chooser share the Starter.
+At 1024 pixels and above, the booklet chooser keeps the original sticky
+scroll hint beside the cards, including its effect on the scroll range
+and its inset from a visible scrollbar. Compare both the ordinary and
+the image-based booklet list at 1280 pixels in the Starter reference
+tests. The system check list has separate requirements described below.
+
 P022 covers navigation before an outlet has mounted its Unit component.
 The guard must consult the leave check with the actual destination even
 when there is no Player to hold. The same row checks that an existing
@@ -943,7 +950,7 @@ refreshed session must return matching `access.sysCheck` and
 direct path. Run `npm run smoke:ui:native-system-check:built` to repeat
 the comparison on a built checkout.
 
-On a 320-pixel wide chooser, the browser moves a real entry to the
+On a 320-pixel wide system check chooser, the browser moves a real entry to the
 bottom of the list. **Unten geht es weiter** must have its own space
 below the list and scroll the entries when clicked. It disappears at
 the end of the list and returns on scrolling back. Its removal must

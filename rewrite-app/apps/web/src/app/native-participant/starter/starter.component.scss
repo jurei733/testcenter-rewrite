@@ -76,8 +76,8 @@
 .scroll-button {
   // The Source uses a plain browser button, even inside the themed Starter.
   all: revert;
-  // Keep the hint out of the list's scroll height. Removing a sticky button
-  // when the sentinel appears can move the last card during a click.
+  // Keep the hint out of the system check list's scroll height. Removing
+  // a sticky button can move the last option during a click.
   position: fixed;
   bottom: 24px;
   right: 24px;
@@ -87,6 +87,16 @@
   align-items: center;
 
   &:hover { transform: none; }
+}
+
+// On a wide booklet chooser there is room beside the 684px cards for
+// the native control, its inset and a classic scrollbar. Let the outlet
+// position it so the scrollbar and scroll range match the Original.
+@media (min-width: 1024px) {
+  :host(.participant-chooser) .scroll-button {
+    position: sticky;
+    align-self: end;
+  }
 }
 
 // The shared login outlet reserves this space outside the scrolling list.
