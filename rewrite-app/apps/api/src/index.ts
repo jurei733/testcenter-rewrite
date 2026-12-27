@@ -1,3 +1,5 @@
+import { handleApplicationSettingsHttp } from "./http/application-settings.js";
+import { endResponse, headResponses, securityHeaders, sendJson } from "./http/responses.js";
 import {handleOriginalAssetHttp,originalAssetRouteLabel} from './original-asset-http.js';
 import {MAX_PARTICIPANT_RESOURCE_BYTE_RANGES,originalFileRangeReply,selectOriginalFileRanges} from './original-file-byte-ranges.js';
 import {handleOriginalSystemCheckHttp,originalSystemCheckRouteLabel} from './original-system-check-http.js';
@@ -1118,23 +1120,12 @@ const describeProductionApi = (input: {
     `routes=${Object.keys(productionApiRoutes).join(",")}`
   ].join("\n");
 
-const jsonHeaders = {
-  "content-type": "application/json; charset=utf-8"
-};
-
 const htmlHeaders = {
   "content-type": "text/html; charset=utf-8"
 };
 
 const textHeaders = {
   "content-type": "text/plain; version=0.0.4; charset=utf-8"
-};
-
-const securityHeaders = {
-  "x-content-type-options": "nosniff",
-  "referrer-policy": "no-referrer",
-  "x-frame-options": "SAMEORIGIN",
-  "permissions-policy": "camera=(self), geolocation=(), microphone=()"
 };
 
 // Sandboxed Verona players have an opaque origin and may legitimately embed
@@ -1411,33 +1402,10 @@ const renderPrometheusMetrics = (
   return `${lines.join("\n")}\n`;
 };
 
-const sendJson = <T>(
-  response: ServerResponse,
-  statusCode: number,
-  body: T
-): void => {
-  response.writeHead(statusCode, {
-    ...securityHeaders,
-    ...jsonHeaders
-  });
-  endResponse(response, JSON.stringify(body, null, 2));
-};
-
 const sendOriginalJson = (response: ServerResponse, body: unknown, statusCode = 200): void => {
   const json = encodeOriginalReportJson(body);
   response.writeHead(statusCode, { ...securityHeaders, "content-type": "application/json" });
   endResponse(response, json);
-};
-
-const headResponses = new WeakSet<ServerResponse>();
-
-const endResponse = (response: ServerResponse, body?: string | Buffer): void => {
-  if (headResponses.has(response)) {
-    response.end();
-    return;
-  }
-
-  response.end(body);
 };
 
 const sendHtml = (
@@ -4867,6 +4835,7 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
       ? userAgentHeader[0] ?? null
       : userAgentHeader ?? null;
 
+    const http = { request, response, url, pathname, services };
     try {
       await authorizeParticipantRoute(services, request, pathname);
       if (request.method === "GET" && isParticipantEntryPath(pathname)) {
@@ -5381,17 +5350,7 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
         return;
       }
 
-      if (
-        request.method === "GET" &&
-        pathname === productionApiRoutes.system.getApplicationSettings
-      ) {
-        const applicationSettings =
-          await services.applicationSettings.getApplicationSettings();
-        sendJson<GetApplicationSettingsResponse>(response, 200, {
-          applicationSettings
-        });
-        return;
-      }
+      if (await handleApplicationSettingsHttp(http)) return;
 
       if (
         request.method === "GET" &&
