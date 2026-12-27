@@ -325,3 +325,71 @@ test('a late wrapper failure cannot revoke an already registered working error p
  new Function('exports','require',presenterCode)(exports,spec=>spec==='@angular/core'?{...rootCore,Injectable:()=>value=>value}:failed);
  const presenter=new exports.NativeErrorPresenterService(),pending=presenter.ready(),open=()=>()=>{};presenter.register(open);assert.equal(await pending,open);reject(Error('late wrapper transport'));await settleRoot();assert.equal(await presenter.ready(),open);assert.equal(presenter.presenter(),open);
 });
+
+async function reportView() {
+  const path = '../apps/web/src/app/system-check-view.component.ts';
+  const file = ts.createSourceFile(path, await readFile(new URL(path, import.meta.url), 'utf8'), ts.ScriptTarget.Latest, true);
+  const component = file.statements.find(node => ts.isClassDeclaration(node) && node.name.text === 'SystemCheckViewComponent');
+  const parser = file.statements.find(node => ts.isVariableStatement(node) &&
+    node.declarationList.declarations.some(declaration => declaration.name.getText(file) === 'readSystemCheckUnitResponse'));
+  const members = ['startReportSave', 'closeReportSaveDialog', 'submitAnonymousReport', 'saveReport', 'reportPayload',
+    'run', 'canSaveReport', 'isSystemCheckSession', 'requiresMediaResponse', 'requiredQuestionsAnswered',
+    'unansweredRequiredQuestions', 'questionnaireEntries', 'reportSaveDialogOpen'];
+  const source = parser.getText(file) + '\nexport class ReportView {\n' +
+    members.map(name => component.members.find(member => member.name?.getText(file) === name).getText(file)).join('\n') + '\n}';
+  const {ReportView} = await import(url(ts.transpileModule(source, {
+    compilerOptions: {target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ES2022}
+  }).outputText));
+  const sent = [];
+  const binding = {owner: new AbortController()};
+  const view = Object.assign(new ReportView(), {
+    nativeBinding: binding, nativeQuestionnaireVisited: true, step: 'report', answers: {place: 'Schule 42'},
+    systemCheck: {questions: [{id: 'place', type: 'string', required: true, prompt: 'Schule'}]},
+    native: {
+      directReports: false, current: actor => actor === binding && !binding.owner.signal.aborted,
+      save: async (actor, body) => sent.push({actor, body})
+    },
+    unitResponse: '', environmentEntries: [], networkEntries: [], refreshView() {}
+  });
+  return {view, binding, sent};
+}
+
+test('a submitted system check uses the displayed answers once even when Back resets the questionnaire', async () => {
+  const {view, binding, sent} = await reportView();
+  view.startReportSave();
+  assert.equal(view.reportSaveDialogOpen, true);
+  view.step = 'welcome';
+  view.answers = {};
+  view.nativeQuestionnaireVisited = false;
+  view.submitAnonymousReport({title: 'Accepted report', key: 'owned-key'});
+  await Promise.resolve();
+  view.submitAnonymousReport({title: 'Second report', key: 'wrong'});
+  assert.equal(view.reportSaveDialogOpen, false);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].actor, binding);
+  assert.equal(sent[0].body.title, 'Accepted report');
+  assert.equal(sent[0].body.keyPhrase, 'owned-key');
+  assert.equal(sent[0].body.questionnaire[0].value, 'Schule 42');
+});
+
+test('a cancelled or stale system check cannot submit an earlier report to a new owner or mode', async () => {
+  for (const change of [
+    view => view.closeReportSaveDialog(),
+    view => view.nativeBinding.owner.abort(),
+    view => { view.systemCheck = {...view.systemCheck}; },
+    view => { view.native.directReports = true; },
+    view => { view.destroyed = true; },
+    view => { view.mediaReloadRequired = true; },
+    view => { view.mediaResponseConfirmed = false; }
+  ]) {
+    const {view, sent} = await reportView();
+    view.systemCheck.mediaPlayerUrl = 'owned';
+    view.mediaResponseConfirmed = true;
+    view.startReportSave();
+    assert.equal(view.reportSaveDialogOpen, true);
+    change(view);
+    view.submitAnonymousReport({title: 'Prior report', key: 'owned-key'});
+    assert.equal(view.reportSaveDialogOpen, false);
+    assert.deepEqual(sent, []);
+  }
+});

@@ -9,13 +9,14 @@ import { OriginalSystemCheckQuestionnaireComponent } from "./original-system-che
 import { OriginalSystemCheckNetworkComponent } from "./original-system-check-network.component";
 import { OriginalSystemCheckUnitComponent } from "./original-system-check-unit.component";
 import { OriginalSystemCheckReportComponent } from "./original-system-check-report.component";
+import { OriginalSystemCheckSaveReportComponent } from "./original-system-check-save-report.component";
 
 // Adapted from IQB Testcenter 19 sys-check/welcome and sys-check.component (MIT).
 // See assets/ORIGINAL-UI-LICENSE.txt. The shared controller owns every step,
 // measurement and response; this surface does not create another check state.
 @Component({
   selector: "app-original-system-check-content", standalone: true,
-  imports: [NgFor, NgIf, MatFabButton, MatCard, MatCardContent, MatCardHeader, MatCardTitle, MatTooltip, NativeMonitorIconComponent, OriginalSystemCheckQuestionnaireComponent, OriginalSystemCheckNetworkComponent, OriginalSystemCheckUnitComponent, OriginalSystemCheckReportComponent],
+  imports: [NgFor, NgIf, MatFabButton, MatCard, MatCardContent, MatCardHeader, MatCardTitle, MatTooltip, NativeMonitorIconComponent, OriginalSystemCheckQuestionnaireComponent, OriginalSystemCheckNetworkComponent, OriginalSystemCheckUnitComponent, OriginalSystemCheckReportComponent, OriginalSystemCheckSaveReportComponent],
   template: `
     @if (view.systemCheck || (view.native && view.canUseSystemChecks)) {
       @let confirmationOpen = view.native?.savedReportConfirmationOpen() ?? false;
@@ -52,6 +53,18 @@ import { OriginalSystemCheckReportComponent } from "./original-system-check-repo
       @defer (when view.step === 'report') {
         @if (view.step === 'report') {
           <app-original-system-check-report [view]="view" />
+        }
+      }
+      <!-- The decision belongs to this check even when Back removes the report card during the dialog animation. -->
+      @defer (when view.reportSaveDialogOpen) {
+        @if (view.reportSaveDialogOpen) {
+          <app-original-system-check-save-report
+            [owner]="view.nativeOwner"
+            [sourceValues]="!!view.nativeOwner"
+            [aboutPassword]="view.customText('syscheck_report_aboutPassword', 'Nur berechtigten Personen ist das Speichern erlaubt. Bitte geben Sie unten das Systemcheck-Kennwort ein, das Sie von der Projektleitung erhalten haben!')"
+            [aboutReportId]="view.customText('syscheck_report_aboutReportId', 'Die ermittelten bzw. eingegebenen Informationen werden in der Datenbank so gespeichert, dass eine zusammenfassende Auswertung für eine bestimmte Studie möglich ist. Um den Bericht einem bestimmten Projekt oder einer Studie zuordnen zu können, geben Sie bitte einen kurzen Text ein, der dann als Titel für den Bericht verwendet wird!')"
+            [reportIdLabel]="view.customText('syscheck_report_id', 'Schul-ID')"
+            (cancel)="view.closeReportSaveDialog()" (save)="view.submitAnonymousReport($event)" />
         }
       }
       <div class="sys-check-body" *ngIf="view.step === 'welcome'" id="originalSystemCheckWelcome">

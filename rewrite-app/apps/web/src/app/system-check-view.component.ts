@@ -172,7 +172,7 @@ export class SystemCheckViewComponent implements OnInit, OnDestroy {
     this.destroyed = true;
     this.cancelNetworkCheck();
     this.cancelMediaResponse();
-    this.reportSaveDialogOpen = false;
+    this.pendingReport = undefined;
     this.systemCheck = null; this.answers = {}; this.environmentEntries = []; this.unitResponse = "";
     this.element.nativeElement.replaceChildren();
   };
@@ -280,8 +280,8 @@ export class SystemCheckViewComponent implements OnInit, OnDestroy {
   private destroyed = false;
   unitResponse = "";
   reportTitle = "System Check Report";
-  reportKey = "";
-  reportSaveDialogOpen = false;
+  private pendingReport?: { check: NativeSystemCheck; payload: SaveSystemCheckReportRequest };
+  get reportSaveDialogOpen(): boolean { return !!this.pendingReport; }
   systemCheckUsername = "";
   systemCheckPassword = "";
   systemCheckAccessMode: SystemCheckAccessMode = "anonymous_key";
@@ -597,7 +597,7 @@ export class SystemCheckViewComponent implements OnInit, OnDestroy {
         ? "Network measurement is skipped by configuration."
         : "Measurement has not started.";
       this.unitResponse = "";
-      this.reportSaveDialogOpen = false;
+      this.pendingReport = undefined;
       this.operatorReports = [];
       this.step = "welcome";
       await this.captureEnvironment();
@@ -1079,27 +1079,28 @@ export class SystemCheckViewComponent implements OnInit, OnDestroy {
   }
 
   startReportSave(): void {
-    if (!this.canSaveReport) {
+    if (!this.systemCheck || this.step !== "report" || !this.canSaveReport || this.busy || this.pendingReport) {
       return;
     }
     if (this.isSystemCheckSession) {
       void this.saveReport();
       return;
     }
-    this.reportSaveDialogOpen = true;
+    // Freeze the displayed answers before Back can change or reset the questionnaire.
+    this.pendingReport = { check: this.systemCheck, payload: this.reportPayload() };
   }
 
   async cancelSystemCheckReport(): Promise<void> {
     if (this.busy) {
       return;
     }
-    this.reportSaveDialogOpen = false;
+    this.pendingReport = undefined;
     if (this.native) await this.native.exit();
     else await this.router.navigate(["/home"]);
   }
 
   closeReportSaveDialog(): void {
-    this.reportSaveDialogOpen = false;
+    this.pendingReport = undefined;
     globalThis.queueMicrotask(() => {
       globalThis.document
         ?.querySelector<HTMLButtonElement>("#saveSystemCheckReportButton")
@@ -1108,23 +1109,26 @@ export class SystemCheckViewComponent implements OnInit, OnDestroy {
   }
 
   submitAnonymousReport(result: SystemCheckSaveReportDialogResult): void {
-    this.reportTitle = result.title;
-    this.reportKey = result.key;
+    const pending = this.pendingReport;
+    if (!pending) return;
     this.closeReportSaveDialog();
-    void this.saveReport();
+    if (pending.check !== this.systemCheck || this.isSystemCheckSession || this.destroyed) return;
+    void this.saveReport({ ...pending.payload, title: result.title, keyPhrase: result.key });
   }
 
   reloadNativeSystemCheck(): void {
     window.location.reload();
   }
 
-  async saveReport(): Promise<void> {
+  private async saveReport(confirmed?: SaveSystemCheckReportRequest): Promise<void> {
     const check = this.systemCheck;
-    if (!check || this.mediaReloadRequired || (this.requiresMediaResponse && (!this.mediaResponseConfirmed || this.step !== "report"))) return;
+    if (!check || this.mediaReloadRequired || (this.requiresMediaResponse && !this.mediaResponseConfirmed)) return;
+    if (!confirmed && this.step !== "report") return;
     if (this.native && this.nativeBinding) {
       const binding = this.nativeBinding;
+      if (!this.native.current(binding)) return;
       await this.run(async () => {
-        const payload = this.reportPayload(!this.native!.directReports);
+        const payload = confirmed ?? this.reportPayload();
         if (this.native!.directReports) delete payload.title;
         try {
           await this.native!.save(binding, payload, check.mediaIdentity);
@@ -1145,10 +1149,9 @@ export class SystemCheckViewComponent implements OnInit, OnDestroy {
         this.workspaceRoute(productionApiRoutes.workspace.saveSystemCheckReport, {
           checkId: check.checkId
         }),
-        this.reportPayload(!this.isSystemCheckSession),
+        confirmed ?? this.reportPayload(),
         this.isSystemCheckSession ? this.adminHeaders : undefined
       );
-      this.reportKey = "";
       await this.confirmation.confirm({
         title: "Bericht gespeichert",
         message:
@@ -1502,7 +1505,7 @@ export class SystemCheckViewComponent implements OnInit, OnDestroy {
     return `${(bytes / 1000 ** index).toFixed(2)} ${["B", "kB", "MB", "GB", "TB"][index]}`;
   }
 
-  private reportPayload(includeKey: boolean): SaveSystemCheckReportRequest {
+  private reportPayload(): SaveSystemCheckReportRequest {
     const parsedResponse = readSystemCheckUnitResponse(this.unitResponse);
     const responseTimestamp = Date.now();
     const responses = Object.entries(parsedResponse?.dataParts ?? {}).map(
@@ -1514,7 +1517,6 @@ export class SystemCheckViewComponent implements OnInit, OnDestroy {
       })
     );
     return {
-      ...(includeKey ? { keyPhrase: this.reportKey } : {}),
       title: this.reportTitle,
       responses,
       environment: this.environmentEntries,

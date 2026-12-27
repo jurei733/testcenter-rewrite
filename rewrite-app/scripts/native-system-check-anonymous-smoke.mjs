@@ -76,6 +76,7 @@ export async function runNativeAnonymousSystemChecks({browser,out,validator,mark
   await checkImmediateSimpleAnswer(anonymous, base, upload, records);
   passed('simple-605-last-edit-reaches-stored-report-with-immediate-next');
   await checkImmediateAspectAnswer(anonymous, base, upload, records, passed);
+  await checkReportDecisionAndBack(anonymous, base, upload, records, bodies, passed);
   assert.ok(wire.every(row=>!row.canonicalToken));assert.ok(wire.filter(row=>['/sys-check-mode','/sys-checks'].includes(row.path)).every(row=>!row.nativeToken));assert.deepEqual(errors,[]);passed('public-reads-and-native-writes-do-not-use-canonical-bearer');
   const result={success:true,browser:browser.version(),checks,wire,reportBodies:bodies,reportsPersisted:(await records()).length,errors,selfControls,actualSourceFrontendReference:true,visualParityProven:false};await writeFile(join(out,'result.json'),JSON.stringify(result,null,2)+'\n');return result;
  }catch(error){if(page)await page.screenshot({path:join(out,'failure.png')}).catch(()=>{});await writeFile(join(out,'result.json'),JSON.stringify({success:false,checks,errors:[...errors,String(error)],wire,reportBodies:bodies,visualParityProven:false},null,2)+'\n');throw error;}
@@ -234,4 +235,51 @@ async function checkImmediateAspectAnswer(page, base, upload, records, passed) {
   const changed = codes.filter(code => code.status === 'VALUE_CHANGED').map(code => [code.id, code.value]);
   assert.deepEqual(changed, [['text-field_1', 'Letzte Eingabe Ω'], ['radio_1', 2]]);
   passed('aspect-2123-immediate-next-persists-the-final-text-and-radio-selection');
+}
+
+async function checkReportDecisionAndBack(page, base, upload, records, bodies, passed) {
+  await upload('back-check.xml', systemCheckXml('SysCheck',
+    '<Metadata><Id>PUBLIC.BACK</Id><Label>Report navigation</Label></Metadata>' +
+    '<Config skipnetwork="true" savekey="owned-key"><Q id="place" type="string" prompt="Schule" required="true"/></Config>'));
+  await page.goto(base + '/app/r/check-starter');
+  await page.getByRole('button', {name: /Report navigation/}).click();
+  await page.waitForURL(/\/w$/);
+  const next = page.locator('#syscheck-next-step');
+  await next.click();
+  const sent = bodies.length;
+  const stored = (await records()).length;
+  for (const confirm of [false, true]) {
+    const title = confirm ? 'confirmed-back' : 'cancelled-back';
+    const answer = confirm ? 'Schule 42' : 'Schule 13';
+    await page.waitForURL(/\/q$/);
+    await page.locator('[data-cy="input-name"]').fill(answer);
+    await next.click();
+    await page.waitForURL(/\/r$/);
+    await page.locator('#saveSystemCheckReportButton').click();
+    await page.locator('#systemCheckSaveReportKey').fill('owned-key');
+    await page.locator('#systemCheckSaveReportId').fill(title);
+    const decision = page.locator(confirm ? '#systemCheckSaveReportConfirmButton' : '#systemCheckSaveReportCancelButton');
+    await decision.click();
+    // Hit Back during the exit animation, before Playwright waits for the overlay to settle.
+    await page.locator('#syscheck-previous-step').evaluate(button => button.click());
+    await page.waitForURL(/\/q$/);
+    await page.locator('#systemCheckSaveReportBackdrop').waitFor({state: 'detached'});
+    if (!confirm) {
+      assert.equal(bodies.length, sent);
+      assert.equal((await records()).length, stored);
+      passed('cancel-and-immediate-back-leave-the-report-unsent');
+      continue;
+    }
+    await page.getByRole('heading', {name: 'Bericht gespeichert', exact: true}).waitFor();
+    assert.equal(bodies.length, sent + 1);
+    assert.equal(bodies[sent].authenticated, false);
+    assert.equal(bodies[sent].body.title, title);
+    const reports = await records();
+    assert.equal(reports.length, stored + 1);
+    const report = reports.find(row => row.title === title);
+    assert.equal(report?.questionnaire.find(row => row.id === 'place')?.value, answer);
+    await page.locator('#globalConfirmationCancelButton').click();
+    await page.waitForURL(/\/native-start$/);
+    passed('save-and-immediate-back-persist-the-confirmed-questionnaire-once');
+  }
 }
