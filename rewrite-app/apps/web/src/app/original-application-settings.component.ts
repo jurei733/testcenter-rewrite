@@ -1,9 +1,9 @@
-import { Component, ChangeDetectorRef, Input, inject, type OnChanges, type OnDestroy } from "@angular/core";
+import { Component, ChangeDetectorRef, Injectable, Input, inject, type OnChanges, type OnDestroy } from "@angular/core";
 import { FormsModule, type NgModel } from "@angular/forms";
 import { CdkTextareaAutosize } from "@angular/cdk/text-field";
 import { MatButton, MatFabButton, MatIconButton } from "@angular/material/button";
 import { MatCard, MatCardHeader, MatCardTitle, MatCardImage, MatCardActions } from "@angular/material/card";
-import { MAT_DATE_LOCALE, provideNativeDateAdapter } from "@angular/material/core";
+import { DateAdapter, MAT_DATE_LOCALE, NativeDateAdapter, provideNativeDateAdapter } from "@angular/material/core";
 import { MatDatepicker, MatDatepickerInput, MatDatepickerToggle } from "@angular/material/datepicker";
 import { MatDivider } from "@angular/material/divider";
 import { MatAccordion, MatExpansionPanel, MatExpansionPanelHeader, MatExpansionPanelTitle } from "@angular/material/expansion";
@@ -18,8 +18,15 @@ import { OriginalToastService } from "./original-toast.service";
 import { RewriteAppShellRequestService } from "./rewrite-app-shell-request.service";
 import { RewriteAppUiStateService } from "./rewrite-app-ui-state.service";
 import { OriginalAdministrationIconComponent } from "./original-administration-icon.component";
-import { OriginalApplicationSettingsController, originalWarningDay, originalWarningExpiration } from "./original-application-settings-controller";
+import { OriginalApplicationSettingsController, originalWarningDay, originalWarningExpiration, parseOriginalWarningDate } from "./original-application-settings-controller";
 import { originalSettingsCustomTextCatalog } from "./original-settings-catalog";
+
+@Injectable()
+class WarningDateAdapter extends NativeDateAdapter {
+  override parse(value:unknown,format?:unknown):Date|null {
+    return parseOriginalWarningDate(value)??super.parse(value,format);
+  }
+}
 
 @Component({
   selector:"app-original-application-settings",standalone:true,
@@ -28,7 +35,7 @@ import { originalSettingsCustomTextCatalog } from "./original-settings-catalog";
     MatDatepicker,MatDatepickerInput,MatDatepickerToggle,MatDivider,MatAccordion,MatExpansionPanel,MatExpansionPanelHeader,MatExpansionPanelTitle,
     MatFormField,MatLabel,MatInput,MatRadioButton,MatRadioGroup,MatSelect,MatOption,
     MatTabGroup,MatTab,MatTabLabel,MatTooltip,OriginalAdministrationIconComponent],
-  providers:[provideNativeDateAdapter(),{provide:MAT_DATE_LOCALE,useValue:"de-DE"}],
+  providers:[provideNativeDateAdapter(),{provide:DateAdapter,useClass:WarningDateAdapter},{provide:MAT_DATE_LOCALE,useValue:"de-DE"}],
   templateUrl:"./original-application-settings.component.html",
   styleUrls:["./original-login-theme.scss","./original-application-settings.component.scss"]
 })

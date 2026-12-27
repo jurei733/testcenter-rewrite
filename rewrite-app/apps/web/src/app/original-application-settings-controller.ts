@@ -17,6 +17,21 @@ const clone = <T>(value:T):T => structuredClone(value);
 const assignmentEditorPath = productionApiRoutes.admin.applicationAssets + "?includeAssignments=true";
 export const originalWarningDay = (date:Date):string => [date.getFullYear(),
   String(date.getMonth()+1).padStart(2,"0"),String(date.getDate()).padStart(2,"0")].join("-");
+// Native Date.parse may swap day and month for German input. Parse date-only
+// values in the local calendar, including ISO, so the warning hour stays local.
+export function parseOriginalWarningDate(value:unknown):Date|undefined {
+  if(typeof value!=="string")return undefined;
+  const text=value.trim();
+  const german=/^(\d{1,2})\.(\d{1,2})\.(\d{4})$/.exec(text);
+  const parts=german?[german[3],german[2],german[1]]:/^(\d{4})-(\d{2})-(\d{2})$/.exec(text)?.slice(1);
+  if(!parts){
+    if(/^[\d.]+$/.test(text)&&text.includes("."))return new Date(NaN);
+    return undefined;
+  }
+  const year=Number(parts[0]),month=Number(parts[1]),day=Number(parts[2]);
+  const date=new Date(year,month-1,day);
+  return date.getFullYear()===year&&date.getMonth()+1===month&&date.getDate()===day?date:new Date(NaN);
+}
 export const originalWarningExpiration = (day:string,hour:string):string|null => {
   if(!day)return null;
   const [year,month,date]=day.split("-").map(Number),value=new Date(year!,month!-1,date!,Number(hour||0));

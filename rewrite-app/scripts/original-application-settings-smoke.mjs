@@ -133,7 +133,14 @@ export async function runOriginalApplicationSettingsSmoke(page,api,{artifacts}){
  await root.locator('[data-cy="admin-setting-accessibility"]').fill('<p>Eigene Barrierefreiheit</p>');
  await root.locator('[data-cy="admin-setting-imprint"]').fill('<p>Eigenes Impressum</p>');
  await root.locator('[data-cy="admin-setting-warningfield"]').fill('Owned future warning');
- await root.locator('[data-cy="admin-setting-set-date"]').fill('2099-07-12');await page.keyboard.press('Tab');
+ const dayInput=root.locator('[data-cy="admin-setting-set-date"]');
+ await dayInput.fill('31.02.2050');await dayInput.blur();
+ assert.equal(await save.isDisabled(),true,'An impossible calendar date must not be saved.');
+ await dayInput.fill('29.12.2050');await dayInput.blur();
+ assert.equal(await save.isEnabled(),true,'Day 29 is valid in December.');
+ await dayInput.fill('03.11.2050');await dayInput.blur();
+ assert.match(await dayInput.inputValue(),/^0?3\.11\.2050$/);
+ await dayInput.fill('2099-07-12');await page.keyboard.press('Tab');
  await root.getByRole('combobox',{name:'Uhrzeit',exact:true}).click();await page.getByRole('option',{name:'13:00 Uhr',exact:true}).click();
  await root.locator('[data-cy="admin-setting-theme-Sekundar"] input').check();
  await page.setViewportSize({width:390,height:844});
@@ -338,6 +345,10 @@ export async function holdGeneralSettingsReply(page, api) {
         const saved = (await api('/api/v1/system/application-settings')).applicationSettings;
         assert.equal(saved.globalWarningText, warning);
         assert.equal(saved.appTitle, title);
+        assert.deepEqual(await page.evaluate(value => {
+          const day = new Date(value);
+          return [day.getFullYear(), day.getMonth() + 1, day.getDate()];
+        }, saved.globalWarningExpiresAt), [2050, 11, 3]);
         held.resolve();
         await release.promise;
         await route.fulfill({response});
@@ -357,7 +368,7 @@ export async function holdGeneralSettingsReply(page, api) {
   const root = page.locator('#originalApplicationSettings[aria-busy="false"]');
   await root.waitFor();
   await root.locator('[data-cy="admin-setting-warningfield"]').fill(warning);
-  await root.locator('[data-cy="admin-setting-set-date"]').fill('12.12.2050');
+  await root.locator('[data-cy="admin-setting-set-date"]').fill('03.11.2050');
   await root.locator('[data-cy="admin-setting-app-name"]').fill(title);
   await page.route(pattern, handler, {times: 1});
   await root.locator('[data-cy="admin-setting-submit"]').click();
@@ -372,6 +383,7 @@ export async function holdGeneralSettingsReply(page, api) {
     });
     await page.getByText(warning, {exact: true}).first().waitFor();
     assert.ok((await page.title()).includes(title));
+    console.log('original_settings=day-first-local-warning-date-and-validation:passed');
     console.log('original_settings=late-save-refreshes-public-warning-and-title-on-logout:passed');
   };
 }

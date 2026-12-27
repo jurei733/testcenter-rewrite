@@ -687,7 +687,16 @@ same settings surface keeps the original start-page HTML and the independent
 `Impressum`, `Datenschutz`, and `Barrierefreiheit` HTML documents. The public
 settings endpoint applies the branding to participant and operator shells, shows
 the warning across all routes, and removes it automatically when its persisted
-expiration passes. Every shell links to the three separately routed, sanitized
+expiration passes. When a save completes after leaving the editor, a fresh public
+read supplies the current title and warning to the next view.
+
+The original-style settings editor in both profiles accepts German warning dates
+(`3.11.2050` or `03.11.2050`) and ISO dates (`2050-11-03`) as the same local
+calendar day. Impossible dates block saving. This intentionally differs from
+browser-dependent date parsing in IQB 19.0 and 19.2, where the German example
+can be interpreted as March 11 or rejected.
+
+Every shell links to the three separately routed, sanitized
 public documents and provides a truthful empty state. Participant copy follows
 the original precedence:
 global settings are overridden by the signed-in Testtakers/Login scope and then

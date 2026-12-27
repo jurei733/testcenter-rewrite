@@ -18,7 +18,7 @@ const catalogFor=version=>load('original-settings-catalog.ts',{
 }).originalSettingsCustomTextCatalog;
 const catalog=catalogFor('19.2');
 const {originalNoticeDefaults}=load('original-notice-defaults.ts');
-const {OriginalApplicationSettingsController:Controller,originalWarningExpiration,originalWarningDay}=load('original-application-settings-controller.ts',{
+const {OriginalApplicationSettingsController:Controller,originalWarningExpiration,originalWarningDay,parseOriginalWarningDate}=load('original-application-settings-controller.ts',{
  productionApiRoutes,defaultApplicationSettings,originalSettingsCustomTextCatalog:catalog,originalNoticeDefaults
 });
 const clone=v=>structuredClone(v),defer=()=>{let resolve;const promise=new Promise(done=>resolve=done);return{resolve,promise};};
@@ -252,5 +252,22 @@ test('a late successful settings write refreshes public data without publishing 
   assert.deepEqual(f.refreshes,phase==='failed'||phase==='current'?[]:[[]]);
   assert.equal(f.accepted.at(-1).appTitle,phase==='current'?'Updated title':before.appTitle);
   if(phase==='new session')assert.equal(f.controller.general.appTitle,'Unsaved current title');
+ }
+});
+
+test('warning dates keep the local calendar day for German and ISO input and reject invalid dates',()=>{
+ for (const [value,day] of [['03.11.2050','2050-11-03'],[' 29.12.2050 ','2050-12-29'],['3.1.2050','2050-01-03'],
+   ['29.02.2048','2048-02-29'],['2050-01-02','2050-01-02']]) {
+   const input=parseOriginalWarningDate(value);
+   assert.equal(originalWarningDay(input), day);
+   const expires=new Date(originalWarningExpiration(originalWarningDay(input),'13'));
+   assert.equal(originalWarningDay(expires),day);
+   assert.equal(expires.getHours(),13);
+ }
+ for (const value of ['31.02.2050','12.13.2050','00.12.2050','29.02.2050','2050-02-29','01.01.01','03.11.']) {
+   assert.equal(Number.isNaN(parseOriginalWarningDate(value).getTime()),true,value);
+ }
+ for (const value of [null,undefined,'','12/12/2050','2050-01-02T13:00:00.000Z',new Date(2050,0,2)]) {
+   assert.equal(parseOriginalWarningDate(value),undefined);
  }
 });
