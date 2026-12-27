@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
+import {loadController} from './timer-imports.mjs';
 import {originalGotoKeepInheritedTimer,parseVeronaIncomingNotification,resolveVeronaNavigationRequest} from '@testcenter-rewrite-app/contracts';
 import {BehaviorSubject,ReplaySubject,Subject,interval,timer,lastValueFrom,firstValueFrom,of,Observable,concat,defer,EMPTY,from} from 'rxjs';
 import {map,takeUntil,concatMap,expand,filter,ignoreElements,take,tap,takeWhile,last} from 'rxjs/operators';
@@ -190,7 +191,7 @@ const nativeTimerOutput = ts.transpileModule(nativeTimerSource, {
 const nativeTimerModule = await import('data:text/javascript;base64,' + Buffer.from(nativeTimerOutput).toString('base64'));
 
 async function nativeExpiryFixture(replies, {remainingMilliseconds=1000, savedDisplay, savedResumed, expiresAt, exitPhase, nextClock,
- prepareNativePlayerHtml = async html => html, pauseTarget = 'pause'}={}) {
+ prepareNativePlayerHtml = async html => html, pauseTarget = 'pause'}={}, loadClock = nativeTimerModule.load) {
  const scheduler = new TestScheduler(assert.deepEqual);
  const startedAt = '2026-11-25T12:00:00.000Z';
  const clock = {
@@ -202,7 +203,7 @@ async function nativeExpiryFixture(replies, {remainingMilliseconds=1000, savedDi
  const resumedTimerKey = 'owned-resumed-timer';
  const savedTimers = new Map(savedDisplay ? [[pausedTimerKey, JSON.stringify(savedDisplay)]] : []);
  if(savedResumed)savedTimers.set(resumedTimerKey,JSON.stringify(savedResumed));
- const {NativeTestController, NativeTimerBackend, NativeUnitHost, NativeTimerRoot, TimerData} = nativeTimerModule.load({
+ const {NativeTestController, NativeTimerBackend, NativeUnitHost, NativeTimerRoot, TimerData} = await loadClock({
   firstValueFrom, concat, defer, EMPTY, originalUiVersion: () => '19.0', timer: delay => timer(delay, scheduler),
   createTicker: () => interval(100, scheduler), performance: {now: () => scheduler.now()}, AppError: Error,
   MaxTimerEvent: {STARTED: 'STARTED', STEP: 'STEP', ENDED: 'ENDED', INTERRUPTED: 'INTERRUPTED', CANCELLED: 'CANCELLED'},
@@ -239,7 +240,7 @@ async function nativeExpiryFixture(replies, {remainingMilliseconds=1000, savedDi
  assert.equal(await controller.startTimer({id: 'timed'}, unit, false, () => true), true);
  const advance = frame => {scheduler.maxFrames = frame;scheduler.flush();};
  return {controller, NativeTimerBackend, NativeUnitHost, NativeTimerRoot, TimerData, unit, clock, entries, expirations,
-  events, advance, savedTimers, resumedTimerKey, pausedTimerKey};
+  events, advance, now: () => scheduler.now(), savedTimers, resumedTimerKey, pausedTimerKey};
 }
 
 for (const type of ['CANCELLED','ENDED']) {
@@ -1266,5 +1267,62 @@ for (const [action, leave, enforceTime] of [['cancel','allowed',true],['interrup
   assert.deepEqual(f.writes,enforceTime ? [['lockUnit',f.unit.sequenceId]] : []);
   assert.deepEqual(f.notices,enforceTime ? [] : [previewTimerNotice,'unit würde im Testmodus nun gesperrt werden.']);
   assert.deepEqual(f.events,[[0,'STARTED'],[0,enforceTime ? 'CANCELLED' : 'INTERRUPTED']]);
+ });
+}
+
+// Compare the service clock, including intermediate STEP notifications. The
+// intermediate display and persisted clock state must survive the same reload.
+async function clockTrace(load, { replies, options, frames, interruptAt }) {
+ const { controller, advance, now, entries, expirations, events, savedTimers } =
+  await nativeExpiryFixture(replies, options, load);
+ const steps = [];
+ const sub = controller.timers$.subscribe(tick => {
+  if (tick.type === 'STEP') steps.push([now(), tick.displayedSeconds]);
+ });
+ const snapshots = [];
+ try {
+  for (const frame of frames) {
+   advance(frame);
+   if (frame === interruptAt) controller.interruptTimer();
+   snapshots.push([frame, controller.currentTimerId, controller.visibleTimer?.data.displayedSeconds]);
+  }
+  return { entries, expirations, events: events.slice(), steps, snapshots, saved: [...savedTimers] };
+ } finally {
+  sub.unsubscribe();
+  controller.ngOnDestroy?.();
+ }
+}
+
+const timerScenarios = [
+ {
+  name: 'early deadline followed by server confirmation',
+  replies: [{remainingMilliseconds: 18}, {status: 'expired', remainingMilliseconds: 0}],
+  frames: [999, 1000, 1017, 1018], expected: [[0, 'STARTED'], [1018, 'ENDED']]
+ },
+ {
+  name: 'interruption during retry',
+  replies: [{remainingMilliseconds: 18}], interruptAt: 1000,
+  frames: [900, 1000, 1030], expected: [[0, 'STARTED'], [1000, 'INTERRUPTED']]
+ },
+ {
+  name: 'response for a replacement clock',
+  replies: [{status: 'expired', remainingMilliseconds: 0, expiresAt: '2026-11-25T12:00:02.000Z'}],
+  frames: [900, 1000, 1030], expected: [[0, 'STARTED']]
+ },
+ {
+  name: 'same-clock restoration and expiration',
+  options: { remainingMilliseconds: 2460, savedDisplay: {
+   testletKey: 'timed', startedAt: '2026-11-25T12:00:00.000Z', displayedSeconds: 2
+  } },
+  replies: [{status: 'expired', remainingMilliseconds: 0}],
+  frames: [0, 460, 1460, 2459, 2460], expected: [[0, 'STARTED'], [2460, 'ENDED']]
+ }
+];
+
+for (const scenario of timerScenarios) {
+ test('imported service clock reproduces ' + scenario.name, async () => {
+  const trace = await clockTrace(loadController, scenario);
+  assert.deepEqual(trace.events, scenario.expected);
+  assert.deepEqual(trace, await clockTrace(nativeTimerModule.load, scenario));
  });
 }
