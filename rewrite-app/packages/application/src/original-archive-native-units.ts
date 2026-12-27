@@ -1,5 +1,5 @@
 import type {OriginalNativeUnit, ParticipantSession, TestRun} from '@testcenter-rewrite-app/domain';
-import type {FirstSliceRepository} from './index.js';
+import type { FirstSliceRepository } from './ports/repository-contracts.js';
 import {assertOriginalUnitParent, assertOriginalUnitRecord, originalUnitHistoryUnavailable} from './original-unit-record.js';
 
 /** Native answers are independent of canonical Run.unitResponses. Read them

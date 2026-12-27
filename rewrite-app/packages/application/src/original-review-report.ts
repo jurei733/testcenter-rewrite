@@ -1,5 +1,5 @@
 import type {ParticipantSession} from '@testcenter-rewrite-app/domain';
-import type {FirstSliceRepository} from './index.js';
+import type { FirstSliceRepository } from './ports/repository-contracts.js';
 import {originalReviewHistoryUnavailable, originalReviewSqlTime} from './original-review-record.js';
 import {formatOriginalReviewTimestamp,type OriginalReviewReportRecord,type OriginalReportLabels} from './original-workspace-report-wire.js';
 

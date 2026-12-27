@@ -10,9 +10,9 @@ import type { ImportJobs } from "./import-jobs.js";
 import type {
   ActivateContentReleaseBlockedDetails,
   ContentIntakePort,
-  ContentReleaseActivationSummary,
-  FirstSliceRepository
-} from "./index.js";
+  ContentReleaseActivationSummary
+} from "./ports/content-contracts.js";
+import type { FirstSliceRepository } from "./ports/repository-contracts.js";
 import { selectOriginalPhysicalWorkspaceFiles } from "./original-workspace-content-type.js";
 import { requireContentRelease } from "./participant-scope.js";
 import type { SourceIdentityChecks } from "./source-identity-checks.js";

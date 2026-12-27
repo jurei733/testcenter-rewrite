@@ -1,6 +1,6 @@
 import {createHash,randomUUID} from 'node:crypto';
 import {originalTestStateLogIdPrefix,originalTestLogIdPrefix,type ContentReleaseBookletEntry,type ParticipantSession,type TestRun} from '@testcenter-rewrite-app/domain';
-import type {FirstSliceRepository} from './index.js';
+import type { FirstSliceRepository } from './ports/repository-contracts.js';
 import type {OriginalAuthenticationPort} from './original-authentication.js';
 import {originalParticipantGroupKeysEqual} from './original-participant-group.js';
 import {FirstSliceError} from './first-slice-error.js';

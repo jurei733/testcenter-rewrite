@@ -1,5 +1,5 @@
 import type {OriginalWorkspaceFileDeletionReport, WorkspaceCatalogFile, WorkspaceFileCatalog, WorkspaceSourcePackageDeletionReadiness} from '@testcenter-rewrite-app/domain';
-import type {ContentIntakePort} from './index.js';
+import type { ContentIntakePort } from './ports/content-contracts.js';
 import {FirstSliceError} from './first-slice-error.js';
 import {findOriginalWorkspaceFile} from './original-workspace-files.js';
 import type {OriginalWorkspaceAdministrationScope} from './original-workspace-administration.js';

@@ -4,7 +4,7 @@ import type {
   SystemCheckReportStatistics
 } from "@testcenter-rewrite-app/domain";
 import { FirstSliceError } from "./first-slice-error.js";
-import type { FirstSliceRepository } from "./index.js";
+import type { FirstSliceRepository } from "./ports/repository-contracts.js";
 import { localDateTimeToIso, readTimeZoneParts } from "./local-time.js";
 import { formatOriginalReportCsv } from "./original-report-csv.js";
 import {

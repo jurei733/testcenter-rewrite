@@ -1,5 +1,5 @@
 import type { ContentRelease } from "@testcenter-rewrite-app/domain";
-import type { FirstSliceRepository } from "../index.js";
+import type { FirstSliceRepository } from "../ports/repository-contracts.js";
 import { requireContentRelease } from "../participant-scope.js";
 import type { createWorkspaceFileRuntime } from "../workspace-file-runtime.js";
 

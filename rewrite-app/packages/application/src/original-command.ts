@@ -1,5 +1,5 @@
 import {originalTestLogIdPrefix,defaultParticipantExecutionMode,participantExecutionModeDefinitions} from '@testcenter-rewrite-app/domain';
-import type {FirstSliceRepository} from './index.js';
+import type { FirstSliceRepository } from './ports/repository-contracts.js';
 import type {OriginalAuthenticationPort} from './original-authentication.js';
 import type {OriginalCommandActor,OriginalTimerDestination,OriginalTimerTransition} from './original-command-queue.js';
 import type {ParticipantSession,TestRun} from '@testcenter-rewrite-app/domain';

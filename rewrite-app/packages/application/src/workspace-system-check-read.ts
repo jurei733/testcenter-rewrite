@@ -1,4 +1,4 @@
-import type { WorkspaceAdminReadPort } from "./index.js";
+import type { WorkspaceAdminReadPort } from "./ports/workspace-read-contracts.js";
 import {
   formatOriginalSystemCheckReports,
   summarizeOriginalSystemCheckReports

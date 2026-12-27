@@ -3,7 +3,8 @@ import { requireActiveAdminSession, requireAdminRole } from "./admin-access.js";
 import type { AdminSessionReader } from "./admin-access.js";
 import { requireAdminPasswordConfirmation } from "./admin-password.js";
 import { FirstSliceError } from "./first-slice-error.js";
-import type { FirstSliceRepository, PlatformPort } from "./index.js";
+import type { FirstSliceRepository } from "./ports/repository-contracts.js";
+import type { PlatformPort } from "./ports/administration-contracts.js";
 import {
   formatTenantsCsv,
   formatWorkspacesCsv,

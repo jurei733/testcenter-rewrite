@@ -5,7 +5,7 @@ import type {
   WorkspaceReview
 } from "@testcenter-rewrite-app/domain";
 import { FirstSliceError } from "../first-slice-error.js";
-import type { FirstSliceRepository } from "../index.js";
+import type { FirstSliceRepository } from "../ports/repository-contracts.js";
 import { normalizeTestRun, resolveParticipantExecutionMode } from "../participant-run-projection.js";
 import type { ParticipantSessions } from "./participant-sessions.js";
 import { normalizeTestRunId } from "./delivery-input.js";

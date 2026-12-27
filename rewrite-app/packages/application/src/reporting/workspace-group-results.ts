@@ -3,7 +3,7 @@ import type {
   ParticipantTestLog,
   WorkspaceGroupResultSummary
 } from "@testcenter-rewrite-app/domain";
-import type { FirstSliceRepository } from "../index.js";
+import type { FirstSliceRepository } from "../ports/repository-contracts.js";
 import { projectOriginalStartedTests } from "../original-group-results.js";
 import type { OriginalGroupResultInventory } from "../original-group-results.js";
 import { selectOriginalSavedUnitKeys } from "../original-saved-unit-projection.js";

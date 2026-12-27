@@ -1,7 +1,7 @@
 import type {OriginalAttachment, UploadAttachmentFileRequest} from '@testcenter-rewrite-app/contracts';
 import type {AttachmentFile, OriginalNativeUnit, Workspace, WorkspaceAttachment} from '@testcenter-rewrite-app/domain';
 import {FirstSliceError} from './first-slice-error.js';
-import type {AttachmentPort} from './index.js';
+import type { AttachmentPort } from './ports/workspace-write-contracts.js';
 import type {OriginalAuthenticationPort} from './original-authentication.js';
 import type {OriginalTestAdministrationInventory} from './original-test-administration.js';
 import {isLinkedOriginalAttachmentPart, orderedOriginalAttachmentFiles,

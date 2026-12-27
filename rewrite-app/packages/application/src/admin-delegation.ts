@@ -3,7 +3,7 @@ import type { AdminRole, AdminRoleAssignment } from "@testcenter-rewrite-app/dom
 import { listAdminRoleAssignmentsForUser, requireActiveAdminSession } from "./admin-access.js";
 import type { DelegatedAdminWorkspace } from "./delegated-admin-audit.js";
 import { FirstSliceError } from "./first-slice-error.js";
-import type { FirstSliceRepository } from "./index.js";
+import type { FirstSliceRepository } from "./ports/repository-contracts.js";
 
 export const hasAdminManagementRole = (
   roleAssignments: AdminRoleAssignment[]

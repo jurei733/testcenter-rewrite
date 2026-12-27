@@ -1,4 +1,4 @@
-import type { WorkspaceAdminReadPort } from "./index.js";
+import type { WorkspaceAdminReadPort } from "./ports/workspace-read-contracts.js";
 import { createStudyMonitorRead } from "./study-monitor-read.js";
 import type { StudyMonitorReadDependencies } from "./study-monitor-read.js";
 import { createWorkspaceImportRead } from "./workspace-import-read.js";

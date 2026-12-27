@@ -1,7 +1,7 @@
 import type { ParticipantSession, ParticipantSessionScope, TestRun } from "@testcenter-rewrite-app/domain";
 import { normalizeTestRunId } from "./delivery-input.js";
 import { FirstSliceError } from "../first-slice-error.js";
-import type { FirstSliceRepository } from "../index.js";
+import type { FirstSliceRepository } from "../ports/repository-contracts.js";
 import { normalizeTestRun } from "../participant-run-projection.js";
 
 export const resolveParticipantSessionScope = async (

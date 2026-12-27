@@ -44,7 +44,8 @@ import type { ResolvedAdminRoleScope } from "./admin-role-input.js";
 import { resolveAdminSessionStatus } from "./admin-session.js";
 import { scopedDelegatedAdminAuditEvent } from "./delegated-admin-audit.js";
 import { FirstSliceError } from "./first-slice-error.js";
-import type { AdminDirectoryPort, FirstSliceRepository } from "./index.js";
+import type { AdminDirectoryPort } from "./ports/administration-contracts.js";
+import type { FirstSliceRepository } from "./ports/repository-contracts.js";
 
 type AdminDirectoryDependencies = {
   repository: AdminSessionReader & Pick<FirstSliceRepository,

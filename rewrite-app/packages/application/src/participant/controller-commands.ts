@@ -5,7 +5,8 @@ import {
 } from "@testcenter-rewrite-app/contracts/participant-native-command";
 import type { ParticipantTestLogEntryInput } from "@testcenter-rewrite-app/domain";
 import { FirstSliceError } from "../first-slice-error.js";
-import type { FirstSliceRepository, ParticipantRuntimePort } from "../index.js";
+import type { FirstSliceRepository } from "../ports/repository-contracts.js";
+import type { ParticipantRuntimePort } from "../ports/participant-contracts.js";
 import {
   participantControllerDispatchSuperseded,
   validParticipantControllerDispatch

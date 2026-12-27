@@ -5,7 +5,8 @@ import type {
 } from "@testcenter-rewrite-app/domain";
 import { getActiveWorkspaceRelease } from "../active-workspace-release.js";
 import { FirstSliceError } from "../first-slice-error.js";
-import type { FirstSliceRepository, ParticipantRuntimePort } from "../index.js";
+import type { FirstSliceRepository } from "../ports/repository-contracts.js";
+import type { ParticipantRuntimePort } from "../ports/participant-contracts.js";
 import type { OriginalOperationalDefinition } from "../original-operational-login.js";
 import {
   OriginalPersonIdentityConflictError,

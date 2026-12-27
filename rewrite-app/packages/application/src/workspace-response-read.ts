@@ -1,6 +1,7 @@
 import { MAX_SELECTED_RESULT_GROUPS } from "@testcenter-rewrite-app/contracts/original-group-results";
 import { FirstSliceError } from "./first-slice-error.js";
-import type { FirstSliceRepository, WorkspaceAdminReadPort } from "./index.js";
+import type { FirstSliceRepository } from "./ports/repository-contracts.js";
+import type { WorkspaceAdminReadPort } from "./ports/workspace-read-contracts.js";
 import { readOriginalArchiveNativeUnits } from "./original-archive-native-units.js";
 import { projectOriginalGroupResults } from "./original-group-results.js";
 import { originalReviewHistoryUnavailable } from "./original-review-record.js";

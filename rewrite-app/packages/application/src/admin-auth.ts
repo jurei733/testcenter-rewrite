@@ -42,7 +42,8 @@ import {
   resolveAdminSessionStatus
 } from "./admin-session.js";
 import { FirstSliceError } from "./first-slice-error.js";
-import type { AdminAuthPort, FirstSliceRepository } from "./index.js";
+import type { AdminAuthPort } from "./ports/administration-contracts.js";
+import type { FirstSliceRepository } from "./ports/repository-contracts.js";
 import { findOriginalAdminIdentity, originalAdminFailureBucket } from "./original-admin-session.js";
 
 type AdminAuthDependencies = {

@@ -8,7 +8,7 @@ import type {
   Workspace,
   WorkspaceReview
 } from "@testcenter-rewrite-app/domain";
-import type { FirstSliceRepository } from "../index.js";
+import type { FirstSliceRepository } from "../ports/repository-contracts.js";
 import { normalizeTestRun, resolveParticipantExecutionMode } from "../participant-run-projection.js";
 import { normalizeWorkspaceReview } from "../review-input.js";
 import { mergeNativeUnitResponses } from "../reporting/workspace-responses.js";

@@ -1,7 +1,8 @@
 import type { ContentRelease, WorkspaceParticipantSessionListItem } from "@testcenter-rewrite-app/domain";
 import { getActiveWorkspaceRelease } from "./active-workspace-release.js";
 import { FirstSliceError } from "./first-slice-error.js";
-import type { FirstSliceRepository, WorkspaceAdminReadPort } from "./index.js";
+import type { FirstSliceRepository } from "./ports/repository-contracts.js";
+import type { WorkspaceAdminReadPort } from "./ports/workspace-read-contracts.js";
 import { normalizeTestRun, toPublicParticipantRosterEntry } from "./participant-run-projection.js";
 import { requireParticipantSession } from "./participant-scope.js";
 import { formatParticipantRosterCsv, formatParticipantSessionsCsv } from "./reporting/participant-csv.js";

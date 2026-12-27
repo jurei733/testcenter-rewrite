@@ -9,7 +9,7 @@ import type {
 } from "@testcenter-rewrite-app/domain";
 import { createStoredZipArchive } from "../archive/stored-zip.js";
 import { FirstSliceError } from "../first-slice-error.js";
-import type { WorkspaceOriginalResultArchive } from "../index.js";
+import type { WorkspaceOriginalResultArchive } from "../ports/workspace-read-contracts.js";
 import { formatOriginalReportCsv } from "../original-report-csv.js";
 import {
   buildLegacyArchiveLogRows,

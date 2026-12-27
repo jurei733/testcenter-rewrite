@@ -6,7 +6,7 @@ import type {
   TestRun,
   WorkspaceSourcePackageDeletionReadiness
 } from "@testcenter-rewrite-app/domain";
-import type { FirstSliceRepository } from "../index.js";
+import type { FirstSliceRepository } from "../ports/repository-contracts.js";
 
 // A loose file has no releases of its own until it has an import job. Other
 // workspace files may still depend on it, so always read the full file graph.

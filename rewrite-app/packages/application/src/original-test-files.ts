@@ -3,7 +3,7 @@ import {originalUnitParentMatches,type OriginalUnitInput} from './original-unit-
 import {parseOriginalTestName} from './original-test.js';
 import {applyWorkspaceArchiveTimestamps} from './original-workspace-archive.js';
 import type {SourcePackage,WorkspaceFileCatalog} from '@testcenter-rewrite-app/domain';
-import type {FirstSliceRepository} from './index.js';
+import type { FirstSliceRepository } from './ports/repository-contracts.js';
 import {literalResourceUnits,buildWorkspaceFileCatalog,selectCurrentWorkspaceFiles,type WorkspaceCatalogInput} from './workspace-file-catalog.js';
 import {originalParticipantGroupKeysEqual} from './original-participant-group.js';
 import {FirstSliceError} from './first-slice-error.js';

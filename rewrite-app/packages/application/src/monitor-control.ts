@@ -7,7 +7,8 @@ import type {
   WorkspaceActivityEvent
 } from "@testcenter-rewrite-app/domain";
 import { FirstSliceError } from "./first-slice-error.js";
-import type { FirstSliceRepository, MonitorControlPort } from "./index.js";
+import type { FirstSliceRepository } from "./ports/repository-contracts.js";
+import type { MonitorControlPort } from "./ports/monitor-contracts.js";
 import { normalizeTestRun, resolveParticipantExecutionMode } from "./participant-run-projection.js";
 import { normalizeTestRunId } from "./participant/delivery-input.js";
 import { applyMonitorGoto } from "./participant/goto-command.js";

@@ -8,7 +8,7 @@ import type {
   WorkspaceActivityEvent
 } from "@testcenter-rewrite-app/domain";
 import { FirstSliceError } from "../first-slice-error.js";
-import type { FirstSliceRepository } from "../index.js";
+import type { FirstSliceRepository } from "../ports/repository-contracts.js";
 import {
   ParticipantControllerActivationError,
   prepareParticipantControllerActivation

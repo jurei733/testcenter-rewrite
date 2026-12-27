@@ -1,5 +1,5 @@
 import type {OriginalLoginBinding, ParticipantSession, Workspace} from '@testcenter-rewrite-app/domain';
-import type {FirstSliceRepository} from './index.js';
+import type { FirstSliceRepository } from './ports/repository-contracts.js';
 import type {ParticipantAccessPort} from './participant-access.js';
 import type {OriginalNativeLogin} from './original-operational-login.js';
 import {createOriginalSessionToken, hashOriginalSessionToken, OriginalSessionTokenCollisionError,

@@ -8,7 +8,8 @@ import {
 import type { ParticipantCurrentRunState } from "@testcenter-rewrite-app/domain";
 import { DOMParser } from "@xmldom/xmldom";
 import { FirstSliceError } from "../first-slice-error.js";
-import type { FirstSliceRepository, ParticipantRuntimePort } from "../index.js";
+import type { FirstSliceRepository } from "../ports/repository-contracts.js";
+import type { ParticipantRuntimePort } from "../ports/participant-contracts.js";
 import { normalizeTestRun, resolveParticipantExecutionMode } from "../participant-run-projection.js";
 import { resolveBookletNavigationState } from "./booklet-navigation.js";
 import { resolveRuntimeBooklet } from "./booklet-projection.js";

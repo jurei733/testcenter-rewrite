@@ -1,7 +1,8 @@
 import { listOpenMonitorRunsForActiveRelease } from "./active-release-runs.js";
 import { getActiveWorkspaceRelease } from "./active-workspace-release.js";
 import { FirstSliceError } from "./first-slice-error.js";
-import type { FirstSliceRepository, WorkspaceAdminReadPort } from "./index.js";
+import type { FirstSliceRepository } from "./ports/repository-contracts.js";
+import type { WorkspaceAdminReadPort } from "./ports/workspace-read-contracts.js";
 import { requireContentRelease } from "./participant-scope.js";
 import { formatContentReleasesCsv } from "./reporting/workspace-csv.js";
 import { buildWorkspaceContentReleaseListItems } from "./reporting/workspace-releases.js";

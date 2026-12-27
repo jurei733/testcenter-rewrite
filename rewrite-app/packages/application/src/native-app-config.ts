@@ -1,7 +1,7 @@
 import type { ApplicationSettings } from "@testcenter-rewrite-app/domain";
 import { normalizeApplicationTheme } from "./application-theme.js";
 import { FirstSliceError } from "./first-slice-error.js";
-import type { ApplicationSettingsPort } from "./index.js";
+import type { ApplicationSettingsPort } from "./ports/administration-contracts.js";
 import { localDateTimeToIso, readTimeZoneParts } from "./local-time.js";
 
 export type ApplicationSettingsPatch = Omit<

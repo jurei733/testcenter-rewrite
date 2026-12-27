@@ -1,3 +1,6 @@
+import type { FirstSliceRepository } from "./ports/repository-contracts.js";
+import type { FirstSliceDependencies, FirstSliceServices } from "./ports/service-contracts.js";
+import type { WorkspaceAdminReadPort } from "./ports/workspace-read-contracts.js";
 import { createMonitorControl } from "./monitor-control.js";
 import { createParticipantRuntime } from "./participant-runtime.js";
 import { createParticipantLaunch } from "./participant/participant-launch.js";
@@ -9,159 +12,15 @@ import { createRunMutationQueue } from "./participant/run-mutation-queue.js";
 import { createRunMutations } from "./participant/run-mutations.js";
 import { createRuntimeReleases } from "./participant/runtime-releases.js";
 import {
-  buildBookletStatesTestStateEntry,
-  buildSharedParametersTestStateEntry,
-  hasAdaptiveResponseChange,
-  hasCompleteBookletStatesSnapshot,
-  withEvaluatedBookletStates
-} from "./participant/booklet-evaluation.js";
-import { requireBookletNavigationAllowed, resolveBookletNavigationState } from "./participant/booklet-navigation.js";
-import { resolveRuntimeBooklet } from "./participant/booklet-projection.js";
-import { usesBrowserControllerLifecycle } from "./participant/controller-lifecycle.js";
-import {
-  normalizeOptionalParticipantDeliveryId,
-  normalizeParticipantSessionId,
-  normalizeTestRunId
-} from "./participant/delivery-input.js";
-import {
-  nativeCommandPayloadSha256,
-  normalizeOptionalParticipantResponseTimestamp,
-  participantProgressPayloadSha256,
-  requireCommandCompletionProtocol
-} from "./participant/delivery-protocol.js";
-import { applyParticipantExecutionModeToBookletPolicy } from "./participant/execution-policy.js";
-import { applyMonitorGoto } from "./participant/goto-command.js";
-import {
-  activateCurrentLeaveLock,
-  buildLeaveLockTestStateEntry,
-  isUnitLeaveLocked,
-  resolveActiveLeaveLock,
-  resolveCurrentLeaveLock
-} from "./participant/leave-lock.js";
-import {
-  formatOriginalMonitorCommandLogContent,
-  normalizeMonitorGotoTargetUnitKey,
-  normalizeMonitorRunCommandType,
-  normalizeMonitorTimeRemainingSeconds,
-  normalizeMonitorTimeTargetUnitKey
-} from "./participant/monitor-command-input.js";
-import {
-  applyMonitorNavigationLock,
-  applyMonitorNavigationUnlock,
-  applyMonitorSetTestletTime
-} from "./participant/navigation-command.js";
-import {
-  buildParticipantRuntimeBooklets,
-  getOriginalParticipantBookletAssignments,
-  getParticipantCodeBookletAssignments,
-  normalizeParticipantCode,
-  participantRosterRequiresCode,
-  sanitizeParticipantRosterEntryForSession
+    getOriginalParticipantBookletAssignments, participantRosterRequiresCode
 } from "./participant/participant-booklets.js";
 import {
-  DEFAULT_PARTICIPANT_LOGIN_FAILURE_WINDOW_MS,
-  DEFAULT_PARTICIPANT_LOGIN_MAX_FAILURES,
-  normalizeOptionalParticipantTenantKey,
-  normalizeParticipantLoginKey,
-  normalizeParticipantWorkspaceKey
+    DEFAULT_PARTICIPANT_LOGIN_FAILURE_WINDOW_MS,
+    DEFAULT_PARTICIPANT_LOGIN_MAX_FAILURES
 } from "./participant/participant-login-input.js";
-import {
-  findParticipantRosterEntryByLoginKey,
-  resolveUniqueWorkspaceByParticipantLoginKey,
-  resolveUniqueWorkspaceByWorkspaceKey
-} from "./participant/participant-lookup.js";
-import { formatParticipantReviewReport } from "./participant/participant-review-report.js";
-import {
-  getLatestParticipantSessionRun,
-  getSelectedParticipantSessionRun,
-  resolveParticipantSessionScope
-} from "./participant/participant-session-scope.js";
 import { assertParticipantAccessWindow } from "./participant/participant-window.js";
-import {
-  normalizeOptionalCurrentUnitKey,
-  normalizeOptionalResponseUnitKey,
-  normalizeOptionalRuntimeBookletKey,
-  normalizeOptionalUnitResponse,
-  normalizeTestRunProgressStatus,
-  normalizeTransientUnitResponses
-} from "./participant/progress-input.js";
-import {
-  requireParticipantTestRunNotMonitorPaused,
-  requireParticipantTestRunUnlocked
-} from "./participant/run-access.js";
-import {
-  projectParticipantControllerCommand,
-  projectParticipantRunCommand,
-  resumeParticipantControllerRun
-} from "./participant/run-command.js";
-import { resetNonSavingTestRunForEntry } from "./participant/run-reentry.js";
-import {
-  resolveRuntimeBookletAssets,
-  resolveRuntimeBookletUnits,
-  resolveRuntimeUnit
-} from "./participant/runtime-units.js";
-import {
-  participantCurrentTestletCodeGate,
-  participantCurrentUnitParentLocked
-} from "./participant/testlet-access.js";
-import { resolveTestletCompletenessPolicy } from "./participant/testlet-completeness.js";
-import { originalUnitAfterTimerExpiry, reconcileExpiredTestletTimers } from "./participant/testlet-expiry.js";
-import {
-  activateCurrentTestletTimer,
-  buildTestletTimeLeftTestStateEntry,
-  closeRunningTestletTimers,
-  resolveActiveTestletTimer,
-  testletTimerStateChanged,
-  transitionTestletTimersForRunStatus
-} from "./participant/testlet-timer.js";
-import {
-  cancelTestletTimerAfterLeave,
-  interruptTestletTimerAfterLeave,
-  resolveLeavingTimedTestlet
-} from "./participant/timed-leave.js";
+import { originalUnitAfterTimerExpiry } from "./participant/testlet-expiry.js";
 import { createWorkspaceAdminRead } from "./workspace-admin-read.js";
-import { buildOriginalReviewReportRows, formatOriginalReviewReportCsv } from "./reporting/original-report-rows.js";
-import { createOriginalResultArchive } from "./reporting/original-result-archive.js";
-import { formatParticipantRosterCsv, formatParticipantSessionsCsv } from "./reporting/participant-csv.js";
-import { formatResponseCsv } from "./reporting/response-csv.js";
-import { buildWorkspaceSourcePackageDependencyGraph } from "./reporting/source-dependency-graph.js";
-import {
-  formatStudyMonitorCsv,
-  formatStudyMonitorParticipantMatrixCsv,
-  formatStudyMonitorRunCsv
-} from "./study-monitor/study-monitor-csv.js";
-import { filterStudyMonitorParticipantMatrix } from "./study-monitor/study-monitor-filter.js";
-import { buildStudyMonitorBookletDetail, buildStudyMonitorGroupDetail } from "./study-monitor/study-monitor-groups.js";
-import {
-  buildStudyMonitorParticipantDetail,
-  buildStudyMonitorParticipantMatrix
-} from "./study-monitor/study-monitor-participants.js";
-import {
-  getLatestTestRunByParticipantSessionId,
-  projectStudyMonitorResponseRuns,
-  scopeStudyMonitorDataToMonitorableModes
-} from "./study-monitor/study-monitor-scope.js";
-import { buildStudyMonitorSummary } from "./study-monitor/study-monitor-summary.js";
-import { buildStudyMonitorRunDetail, buildStudyMonitorUnitDetail } from "./study-monitor/study-monitor-units.js";
-import {
-  formatContentReleasesCsv,
-  formatImportJobsCsv,
-  formatSourcePackagesCsv,
-  formatWorkspaceOverviewCsv
-} from "./reporting/workspace-csv.js";
-import { readGroupResultsForWorkspace } from "./reporting/workspace-group-results.js";
-import {
-  formatParticipantTestLogCsv,
-  formatWorkspaceActivityCsv,
-  projectPublicWorkspaceActivityEvent,
-  readWorkspaceTestLogs
-} from "./reporting/workspace-logs.js";
-import {
-  buildWorkspaceContentReleaseListItems,
-  toContentReleaseSummary,
-  toSourcePackageListSummary
-} from "./reporting/workspace-releases.js";
-import { listDetailedResponsesForWorkspace } from "./reporting/workspace-responses.js";
 import { createContentIntake } from "./content-intake.js";
 import { createWorkspaceDependencyChoices } from "./workspace-dependency-choices.js";
 import { createWorkspaceFileChanges } from "./workspace-file-changes.js";
@@ -169,283 +28,155 @@ import { createWorkspaceUploads } from "./workspace-uploads.js";
 import { createImportJobs } from "./import-jobs.js";
 import { createRosterImport } from "./roster-import.js";
 import { createSourceIdentityChecks } from "./source-identity-checks.js";
-import { getActiveWorkspaceRelease } from "./active-workspace-release.js";
-import { toDisplayLabel } from "./source/content-normalization.js";
 import { resolveParticipantSessionValidUntil } from "./participant-expiry.js";
-import {
-  collectTesttakersRosterIdentityValues,
-  extractTesttakersRosterDocumentsFromZipSourcePackage,
-  inspectParticipantRosterJsonSource
-} from "./roster/participant-roster-source.js";
-import type { ParticipantRosterDocument } from "./roster/participant-roster-source.js";
-import {
-  buildParticipantRosterReadItems,
-  getParticipantRosterBookletAssignments,
-  getParticipantRosterBookletKeys
-} from "./roster/roster-booklets.js";
-import type { RosterBooklets } from "./roster/roster-booklets.js";
-import { readOriginalRosterDependencyChoices } from "./roster/roster-dependencies.js";
 import { buildRuntimeSnapshot } from "./source/runtime-snapshot.js";
 import {
-  classifyWorkspaceSourcePackage,
-  hasActiveSourcePackageReplacement,
-  projectOriginalWorkspaceFile,
-  readStandaloneVeronaPlayerResourceId
+    projectOriginalWorkspaceFile
 } from "./source/workspace-file-projection.js";
-import { validateTestcenterXmlSourceDocument } from "./xml/xml-source-validation.js";
 import type { XmlValidationContext } from "./xml/xml-source-validation.js";
 import { readZipEntries } from "./archive/zip-directory.js";
 import type { ZipEntry } from "./archive/zip-directory.js";
-import { zipEntryPathIdentity } from "./archive/zip-entry-acceptance.js";
 import { readZipEntryBuffer } from "./archive/zip-entry.js";
 import { findZipEndOfCentralDirectoryOffset } from "./archive/zip64.js";
-export { hasActiveSourcePackageReplacement } from "./source/workspace-file-projection.js";
-export { projectOriginalWorkspaceFile } from "./source/workspace-file-projection.js";
-export { resolveParticipantSessionValidUntil } from "./participant-expiry.js";
-import { listOpenMonitorRunsForActiveRelease } from "./active-release-runs.js";
 import {
-  MAX_EXTRACTED_RESOURCE_BYTES,
-  MAX_EXTRACTED_RESOURCE_TOTAL_BYTES,
-  isSafeRelativeArchivePath,
-  normalizeZipEntryPath
+    isSafeRelativeArchivePath,
+    normalizeZipEntryPath
 } from "./archive/archive-input.js";
 import {
-  collectSchemaDeclaredTestcenterBookletUnitReferences,
-  collectTestcenterBookletUnitReferences,
-  parseTestcenterXmlRoot
-} from "./xml/booklet-unit-references.js";
-import type { TestcenterBookletUnitReference } from "./xml/booklet-unit-references.js";
-import {
-  DEFAULT_PARTICIPANT_ACCESS_TIME_ZONE,
-  normalizeParticipantAccessBoundary
+    DEFAULT_PARTICIPANT_ACCESS_TIME_ZONE,
+    normalizeParticipantAccessBoundary
 } from "./participant-access-window.js";
 import {
-  assembleSourcePackageArchive,
-  createAssemblyManifest,
-  normalizeVeronaMajorMinorVersion
+    assembleSourcePackageArchive
 } from "./source/source-assembly.js";
 import { decodePersistedSourceDocument } from "./source/source-document.js";
-import {
-  buildSourcePackageDeletionReadiness,
-  readSourcePackageDeletionContext
-} from "./source/source-package-deletion.js";
-import {
-  normalizeOptionalSourceDocument,
-  normalizeOptionalSourcePackageFileName,
-  normalizeOptionalSourcePackageText,
-  normalizeSourcePackageFileName,
-  normalizeSourcePackageText
-} from "./source/source-package-input.js";
-import { detectSourceTextByteEncoding } from "./source/source-text-signature.js";
-import { decodeSourceTextBytes, readPersistedSourceText } from "./source/source-text.js";
-import { crc32, createStoredZipArchive } from "./archive/stored-zip.js";
-import type { SourcePackageAssemblyEntry } from "./archive/stored-zip.js";
-import {
-  decodeXmlAttributeValue,
-  decodeXmlTextContent,
-  normalizeCanonicalPlayerResourceId,
-  readStandaloneTestcenterFileIdentity,
-  readTestcenterXmlFileIdentity,
-  skipXmlProlog
-} from "./source/testcenter-identity.js";
-import {
-  declaresTestcenterXmlSchemaProfile,
-  isXmlReplacementCharacterWarning,
-  usesOriginalTestcenterVariablesRef
-} from "./xml/testcenter-schema-profile.js";
-import {
-  collectTesttakersBookletReferences,
-  readTesttakersRosterStructure
-} from "./roster/testtakers-identity.js";
-import type { TesttakersJsonRosterInspection } from "./roster/testtakers-json-input.js";
-import {
-  inspectTesttakersJsonRosterDocument,
-  looksLikeTesttakersJsonFileName,
-  readTesttakersJsonRosterDocument
-} from "./roster/testtakers-json.js";
-import { resolveWorkspaceDependencySourcePackages } from "./source/workspace-dependencies.js";
-import type { OriginalRosterDependencyChoice } from "./source/workspace-dependencies.js";
-import { createWorkspaceDependencyAnalysis } from "./source/workspace-dependency-candidates.js";
 import { createWorkspaceSourcePackageReferenceRevision } from "./source/workspace-dependency-revision.js";
-import {
-  normalizeManifestToken,
-  normalizeManifestUriPathToken,
-  workspaceDependencyReferenceKeys
-} from "./source/workspace-references.js";
-import { collectWorkspaceSourcePackageReferences } from "./source/workspace-source-references.js";
-import { validateXmlEncoding } from "./xml/xml-encoding.js";
-export { createWorkspaceSourcePackageReferenceRevision } from "./source/workspace-dependency-revision.js";
-export { normalizeParticipantAccessBoundary } from "./participant-access-window.js";
 import { createAdminAudit } from "./admin-audit.js";
 import { createAdminAuth } from "./admin-auth.js";
 import { createAdminDirectory } from "./admin-directory.js";
 import { hashAdminPassword, requireAdminPassword, verifyAdminPassword } from "./admin-password.js";
-import { hashPassword, verifyPassword } from "./password-hash.js";
 import { createPlatform } from "./platform.js";
 import { createAttachmentServices } from "./attachment-services.js";
-import { requireSourcePackage } from "./source-package-scope.js";
 import { createSystemCheckCatalog } from "./system-check-catalog.js";
 import { createSystemCheck } from "./system-check.js";
-import {
-  requireContentRelease,
-  requireParticipantSession,
-  requireRuntimeUnitForBooklet
-} from "./participant-scope.js";
-import {
-  assertCompleteResultExport,
-  resultExportReadLimit,
-  resultExportRowLimit
-} from "./result-export-limit.js";
-import { buildWorkspaceReviewListItems } from "./review-export.js";
-import {
-  normalizeOptionalReviewPage,
-  normalizeOptionalReviewPageLabel,
-  normalizeOptionalUnitKey,
-  normalizeReviewCategories,
-  normalizeReviewPriority,
-  normalizeReviewText,
-  normalizeReviewUserAgent,
-  normalizeWorkspaceReview
-} from "./review-input.js";
 import { createWorkspaceReview } from "./workspace-review.js";
-import { normalizeGroupKey } from "./group-key.js";
-import type { ResultExportOptions } from "./result-export-options.js";
 import { createSystemCheckReports } from "./system-check-reports.js";
 import { createWorkspaceActivity } from "./workspace-activity.js";
 import { createWorkspaceResults } from "./workspace-results.js";
 import {
-  listAdminRoleAssignmentsForUser,
-  requireActiveAdminSession,
-  requireAdminRole,
-  resolveAdminAccessFailureReason,
-  resolveAdminAccessValidUntil
+    requireActiveAdminSession,
+    requireAdminRole,
+    resolveAdminAccessFailureReason,
+    resolveAdminAccessValidUntil
 } from "./admin-access.js";
 import { createApplicationSettings } from "./application-settings.js";
-import { localDateTimeToIso, readTimeZoneParts } from "./local-time.js";
-import { escapeCsvCell } from "./csv-escape.js";
-import {
-  buildMonitorTestletTimers,
-  resolveOpenMonitorBookletError,
-  resolveOpenMonitorRunLocation
-} from "./monitor-booklet.js";
+import { readTimeZoneParts } from "./local-time.js";
 import { createMonitorRead } from "./monitor-read.js";
 import {
-  buildLatestMonitorTestStates,
-  buildOpenMonitorRunTestState,
-  originalMonitorTestStateKeys,
-  projectOpenMonitorRunCurrentUnitState,
-  resolveOpenMonitorRunUpdatedAt
-} from "./monitor-state.js";
-import { normalizeExactFilter, resolveOperatorReadLimit } from "./operator-filters.js";
-import {
-  normalizeParticipantExecutionMode,
-  normalizeTestRun,
-  resolveParticipantExecutionMode,
-  toPublicParticipantRosterEntry
-} from "./participant-run-projection.js";
-import {
-  getTestletTimerRemainingSeconds,
-  originalBookletRootTestletKey,
-  resolveAdaptiveStates,
-  resolveBookletRootTestlet,
-  resolveBookletTestletEntry,
-  resolveTimedTestletForUnit,
-  resolveVisibleBookletUnits
+    originalBookletRootTestletKey, resolveTimedTestletForUnit
 } from "./runtime-booklet-path.js";
 import { requireTenant, requireWorkspace } from "./workspace-scope.js";
+import { compareOriginalSystemCheckFiles, readOriginalPhysicalLoginMode } from './original-workspace-content-type.js';
+import { createOriginalAssetPort } from './original-asset.js';
+import { createOriginalSystemCheckPort } from './original-system-check.js';
+import {
+    createOriginalResourcePackages
+} from './original-resource-package.js';
+import { createOriginalReviewPort } from './original-review.js';
+import { createOriginalPersonTest, parseOriginalTestName } from './original-test.js';
+import { collectOriginalParticipantAssignments } from './original-participant-assignments.js';
+import { createOriginalSessionToken, hashOriginalSessionToken, OriginalSessionTokenCollisionError } from './original-session-token.js';
+import { compareOriginalParticipantGroupKeys } from './original-participant-group.js';
+import { originalMonitorable } from './original-monitor-session.js';
+import { createOriginalMonitorPort } from './original-monitor.js';
+import { type OriginalMonitorLogin } from './original-monitor-store.js';
+import { createOriginalCommandPort } from './original-command.js';
+import { createOriginalUnitPort } from './original-unit.js';
+import { workspaceDefinitionChoices } from './workspace-definition-choice.js';
+import { createOriginalTestFiles } from './original-test-files.js';
+import { createOriginalTestPort } from './original-test.js';
+import { originalParticipantGroupKeysEqual as sameOriginalTestName } from './original-participant-group.js';
+import { createOriginalGroupResultsPort } from './original-group-results.js';
+import { createOriginalWorkspaceReportPort } from './original-workspace-reports.js';
+import { createOriginalWorkspaceAdministrationPort } from './original-workspace-administration.js';
+import { createOriginalTestAdministrationPort } from './original-test-administration.js';
+import { selectOriginalParticipantAssignments } from './original-participant-assignments.js';
+import { createOriginalSessionPort, type CompleteOriginalStudyMonitorLogin } from './original-session.js';
+import { createOriginalAdminDirectoryPort } from './original-admin-directory.js';
+import { createOriginalAdminPermissionsPort } from './original-admin-permissions.js';
+import { createOriginalAdminSessionPort } from './original-admin-session.js';
+import { createOriginalPersonNameSuffix } from './original-person-identity.js';
+import { createWorkspaceFileRuntime } from "./workspace-file-runtime.js";
+import { isBookletCandidate, readWorkspaceFileSnapshot } from "./workspace-file-snapshot.js";
+import { createOriginalAuthentication } from './original-authentication.js';
+import { findOriginalOperationalDefinition, isOriginalOperationalLogin, selectOriginalOperationalDefinition, type OriginalOperationalDefinition } from './original-operational-login.js';
+import { type SourcePackageImportMutation } from "./source-package-import.js";
+import { FirstSliceError } from "./first-slice-error.js";
+import { buildWorkspaceFileCatalog, selectCurrentWorkspaceFiles } from './workspace-file-catalog.js';
+import {
+    randomUUID
+} from "node:crypto";
+export type { ActivateContentReleaseBlockedDetails } from "./ports/content-contracts.js";
+export type { ActivateContentReleaseResult } from "./ports/content-contracts.js";
+export type { AdminAuthPort } from "./ports/administration-contracts.js";
+export type { AdminDirectoryPort } from "./ports/administration-contracts.js";
+export type { ApplicationSettingsPort } from "./ports/administration-contracts.js";
+export type { AttachmentPort } from "./ports/workspace-write-contracts.js";
+export type { ContentIntakePort } from "./ports/content-contracts.js";
+export type { ContentReleaseActivationSummary } from "./ports/content-contracts.js";
+export type { CreateImportJobResult } from "./ports/content-contracts.js";
+export type { FirstSliceDependencies } from "./ports/service-contracts.js";
+export type { FirstSlicePorts } from "./ports/service-contracts.js";
+export type { FirstSliceRepository } from "./ports/repository-contracts.js";
+export type { FirstSliceServices } from "./ports/service-contracts.js";
+export type { MonitorControlPort } from "./ports/monitor-contracts.js";
+export type { MonitorReadPort } from "./ports/monitor-contracts.js";
+export type { ParticipantRuntimePort } from "./ports/participant-contracts.js";
+export type { PlatformPort } from "./ports/administration-contracts.js";
+export type { ReplaceWorkspaceFileResult } from "./ports/content-contracts.js";
+export type { SingleWorkspaceFileUploadResult } from "./ports/content-contracts.js";
+export type { SystemCheckPort } from "./ports/workspace-write-contracts.js";
+export type { UploadWorkspaceFileResult } from "./ports/content-contracts.js";
+export type { WorkspaceAdminReadPort } from "./ports/workspace-read-contracts.js";
+export type { WorkspaceOriginalResultArchive } from "./ports/workspace-read-contracts.js";
+export type { WorkspaceResultsPort } from "./ports/workspace-write-contracts.js";
+export type { WorkspaceReviewPort } from "./ports/workspace-write-contracts.js";
+export { hasActiveSourcePackageReplacement } from "./source/workspace-file-projection.js";
+export { projectOriginalWorkspaceFile } from "./source/workspace-file-projection.js";
+export { resolveParticipantSessionValidUntil } from "./participant-expiry.js";
+export { createWorkspaceSourcePackageReferenceRevision } from "./source/workspace-dependency-revision.js";
+export { normalizeParticipantAccessBoundary } from "./participant-access-window.js";
 export { resolveOpenMonitorBookletError } from "./monitor-booklet.js";
-import { testcenterBookletVariableSourceNames } from "./xml/booklet/variable-sources.js";
-import { createImportDiagnostic } from "./import-diagnostic.js";
-import {
-  xmlChildElements,
-  xmlChildrenNamed,
-  xmlDescendantsNamed,
-  xmlElementDirectText,
-  xmlElementLocalName,
-  xmlElementText
-} from "./xml/elements.js";
-import {
-  parseTestcenterSchemaVersion,
-  latestSupportedOriginalTestcenterSchemaVersion,
-  isUnsupportedFutureTestcenterSchemaVersion
-} from "./xml/schema-version.js";
-import {
-  isTestcenterXmlId,
-  parseTestcenterXmlBoolean,
-  testcenterXmlSchemaStatePresetPattern
-} from "./xml/values.js";
-import { validateSysCheckDocument } from "./xml/system-check.js";
-import { validateUnitDocument } from "./xml/unit.js";
-import { validateBookletDocument } from "./xml/booklet/document.js";
-import { validateTesttakersDocument } from "./xml/testtakers/document.js";
-import { scopedDelegatedAdminAuditEvent, type DelegatedAdminWorkspace } from "./delegated-admin-audit.js";
-import type { DelegatedAdminReadScope, DelegatedAdminTenantChoice, DelegatedAdminWorkspaceChoice } from "@testcenter-rewrite-app/contracts";
-import type {OriginalWorkspaceDependencyChoice,OriginalWorkspaceDependencyChoicesResponse,ResolveOriginalWorkspaceDependencyChoiceRequest,ResolveOriginalWorkspaceDependencyChoiceResponse} from '@testcenter-rewrite-app/contracts';
-import {compareOriginalSystemCheckFiles,originalPhysicalSourceIds,selectOriginalPhysicalWorkspaceFiles,readOriginalPhysicalLoginMode,readOriginalPhysicalTesttakers} from './original-workspace-content-type.js';
 export * from './original-workspace-content-type.js';
-import {decodeSourceBase64} from './source-base64.js';
-import {createOriginalAssetPort} from './original-asset.js';
-import {createOriginalSystemCheckPort} from './original-system-check.js';
 export {originalPhysicalSourceIds} from './original-workspace-content-type.js';
 export {readOriginalSystemCheckCollections,prepareOriginalSystemCheckEffect,transactOriginalSystemCheckCollections} from './original-system-check.js';
 export type {OriginalSystemCheckSelector,OriginalSystemCheckSnapshot,OriginalSystemCheckEffect,OriginalSystemCheckRepository} from './original-system-check.js';
 export type {OriginalAssetPort} from './original-asset.js';
-import {applicationAssetImageType} from './application-asset-image.js';
 export {originalAssetRejectionMessage} from './application-asset-image.js';
 export {prepareOriginalApplicationAssets,originalApplicationAssetScope} from './original-application-asset.js';
 export type {OriginalApplicationAssetIdentity,OriginalApplicationAssetSummary,OriginalApplicationAsset,OriginalApplicationAssetContext} from './original-application-asset.js';
-import {readWorkspaceFileReport,appendWorkspaceFileReport,workspaceFileReportErrors,workspaceFileOverwriteWarning,type OriginalRosterDuplicate} from './original-workspace-file-report.js';
-import {createOriginalWorkspaceArchives,assertWorkspaceUploadName,applyWorkspaceArchiveTimestamps,decodeWorkspaceBzip2Member,type WorkspaceArchiveOrigin} from './original-workspace-archive.js';
-import {originalResourceMediaType} from './original-resource-media-type.js';
-import type {OriginalWorkspaceUploadReport} from '@testcenter-rewrite-app/domain';
-import type {WorkspaceArchiveUploadReport} from '@testcenter-rewrite-app/domain';
-import {
-  createOriginalResourcePackages, indexResourceStorageNames, resourceNameConflictMessage, resourceStorageNames
-} from './original-resource-package.js';
-import {createOriginalReportTextComparator} from './original-report-collation.js';
-import {originalReviewReportCategoryKeys,projectOriginalReviewReportRows,encodeOriginalReportJson,formatOriginalResponseReport,formatOriginalUnitStateReport,
-  originalLogReportColumns,projectOriginalLogReportRows,type OriginalLogReportRecord} from './original-workspace-report-wire.js';
-import {originalReviewHistoryUnavailable} from './original-review-record.js';
-import {createOriginalReviewPort} from './original-review.js';
 export * from './original-review.js';
 export * from './original-review-record.js';
 export * from './original-review-collections.js';
 export {prepareOriginalMonitorSelectedLock,changeOriginalMonitorLockCollection} from './original-monitor-lock.js';
 export type {OriginalMonitorLockResult,OriginalMonitorLockTarget} from './original-monitor-lock.js';
-import {collectOriginalMonitorProfiles} from './original-monitor-profile.js';
-import {createOriginalPersonTest,parseOriginalTestName} from './original-test.js';
-import {collectOriginalParticipantAssignments} from './original-participant-assignments.js';
-import {createOriginalSessionToken,hashOriginalSessionToken,OriginalSessionTokenCollisionError} from './original-session-token.js';
 export {originalPersonCredentialMatches} from './original-person-number.js';
 export type {OriginalPersonCredentialInput} from './original-person-number.js';
 export {projectOriginalPersonTestIdentity,prepareOriginalPersonTestCreation} from './original-person-tests.js';
 export type {OriginalPersonTestIdentity,OriginalPersonTestScope} from './original-person-tests.js';
-import {compareOriginalParticipantGroupKeys} from './original-participant-group.js';
-import {originalMonitorable} from './original-monitor-session.js';
-import {createOriginalMonitorPort} from './original-monitor.js';
 export type {OriginalMonitorPort} from './original-monitor.js';
-import {originalStudyMonitorDefinition,originalStudyMonitorLockable, type OriginalMonitorLogin} from './original-monitor-store.js';
 export {assertOriginalMonitorActor,selectOriginalMonitorSessions,readOriginalMonitorCollections,readOriginalStudyMonitorCollections,selectOriginalStudyMonitorMembers,retainOriginalStudyMonitorMembership,recordOriginalStudyMonitorLegacyDeletion,originalStudyMonitorCollectionFiles} from './original-monitor-store.js';
 export * from './original-study-monitor-registration.js';
 export type {OriginalMonitorData,OriginalMonitorPerson,OriginalMonitorLogin,OriginalMonitorRepository,OriginalStudyMonitorFiles,OriginalStudyMonitorLockGroup} from './original-monitor-store.js';
 export {originalMonitorable,originalMonitorGroupSelection,originalMonitorCurrentUnit,projectOriginalMonitorSession,formatOriginalMonitorSessionsJson} from './original-monitor-session.js';
 export type {OriginalMonitorActor,OriginalMonitorTest,OriginalMonitorUnit,OriginalMonitorPacket} from './original-monitor-session.js';
-import {readOriginalArchiveNativeUnits} from './original-archive-native-units.js';
-import {originalParticipantGroupKeysEqual as archiveUnitNamesEqual} from './original-participant-group.js';
-import {createOriginalCommandPort} from './original-command.js';
 export type {OriginalCommandPort} from './original-command.js';
 export * from './original-command-queue.js';
 export {parseOriginalCommandFields,prepareOriginalCommandInsert,readOriginalLastCommandId,formatOriginalCommandsJson,originalCommandFloatString,originalCommandInteger} from './original-command-codec.js';
 export type {OriginalCommandFields,OriginalCommandPacket} from './original-command-codec.js';
-import {exactParticipantTestLogTimestamp,compareParticipantTestLogTimestamps} from '@testcenter-rewrite-app/domain';
 export {decodeOriginalTestLogJson,encodeOriginalTestLogContent,parseOriginalTestLogEntries} from './original-test-log-json.js';
 export {prepareOriginalTestLock,lockOriginalTestCollection} from './original-test-lock.js';
 export {assertOriginalTestLogInput,prepareOriginalTestLogs,appendOriginalTestLogCollection,formatOriginalTestLogEntry} from './original-test-log.js';
-import {createOriginalUnitPort} from './original-unit.js';
-import {assertOriginalUnitParent, assertOriginalUnitRecord, originalUnitRecordKey} from './original-unit-record.js';
-import {type AttachmentFileChange, type OriginalAttachmentMutation} from './original-attachment-response.js';
-import {attachmentStorageId} from './attachment-storage-id.js';
-import {attachmentGroupKeys} from './attachment-group-scope.js';
 export {formatOriginalUnitReadJson} from './original-unit.js';
 export type {OriginalUnitPort,OriginalUnitRead} from './original-unit.js';
 export {readOriginalUnitCollection,readOriginalUnitAttachmentCollection,mutateOriginalUnitCollection,mutateOriginalAttachmentCollection,invalidateOriginalUnitCollection} from './original-unit-collections.js';
@@ -461,59 +192,41 @@ export type {OriginalNativeDelivery} from './original-native-delivery.js';
 export type {OriginalTestLogInput} from './original-test-log.js';
 export {preserveOriginalTestState} from './original-test-state.js';
 export {encodeOriginalReportJson} from './original-workspace-report-wire.js';
-import {applyWorkspaceDefinitions,definitionChoice,exactDefinitionCandidates,workspaceDefinitionChoices,
-  type WorkspaceDefinitionChoice} from './workspace-definition-choice.js';
-import {createOriginalTestFiles} from './original-test-files.js';
 export {formatOriginalTestReadJson,type OriginalTestRead} from './original-test.js';
 export {selectOwnedOriginalTestNumber} from './original-test-number.js';
 export {prepareOriginalWorkspaceNumber,type OriginalWorkspaceNumberScope,type OriginalWorkspaceNumberRecord} from './original-workspace-number.js';
 export {assertOriginalTestState,parseOriginalTestStatePatch,applyOriginalTestStatePatch,originalPhpMap} from './original-test-state.js';
-import {createOriginalTestPort} from './original-test.js';
 export {parseOriginalTestName} from './original-test.js';
 export type {OriginalTestPort} from './original-test.js';
-import {originalParticipantGroupKeysEqual as sameOriginalTestName} from './original-participant-group.js';
 export {prepareOriginalPersonNumber,selectOriginalPersonNumber,validateOriginalPersonNumbers} from './original-person-number.js';
 export type {OriginalPersonNumberScope,OriginalPersonNumberRecord} from './original-person-number.js';
 export {prepareOriginalTestNumber, assertOriginalTestCreationCandidate} from './original-test-number.js';
 export type {OriginalTestNumberRun, OriginalTestNumberScope, OriginalTestNumberRecord, OriginalTestNumberInput} from './original-test-number.js';
-import {resultParentUnavailable} from './result-artifact-parent.js';
 export {assertResultArtifactParent, guardResultArtifactCollections, activityResultParent, attachmentResultParent, resultParentUnavailable, type ResultArtifactParent} from './result-artifact-parent.js';
 export {prepareOriginalGroupDeletionInput, selectOriginalGroupDeletionKeys, deleteOriginalGroupsFromCollections, attachmentTestRunId} from './original-group-deletion.js';
 export type {OriginalGroupDeletionInput, OriginalGroupDeletionResult} from './original-group-deletion.js';
 export {projectOriginalGroupResultInventory, readOriginalGroupResultCollections} from './original-group-results.js';
-import {selectGroupResultsDeletion, type GroupResultsDeletionInput, type GroupResultsDeletion} from './group-results-deletion.js';
 export {deleteGroupResultsFromCollections, requireCurrentGroupResultsDeletion} from './group-results-deletion.js';
 export type {OriginalGroupResultInventory} from './original-group-results.js';
 export {projectOriginalResultTest} from './original-group-results.js';
 export type {OriginalResultNativeUnit, OriginalResultTest} from './original-group-results.js';
-import {createOriginalGroupResultsPort, projectOriginalGroupResults, projectOriginalStartedTests, type OriginalGroupResultInventory} from './original-group-results.js';
-import {MAX_DELETED_RESULT_GROUPS, MAX_SELECTED_RESULT_GROUPS, type WorkspaceResultGroupsView} from '@testcenter-rewrite-app/contracts/original-group-results';
 export {prepareOriginalTestSelection,prepareOriginalTestDeletionInput,selectOriginalTestDeletion,deleteOriginalSelectedTestsFromCollections} from './original-test-deletion.js';
 export type {OriginalTestSelection,OriginalTestDeletionInput,OriginalTestDeletionResult} from './original-test-deletion.js';
-import {compareOriginalResponseReportRows,createOriginalWorkspaceReportPort,isOriginalReportLog,prepareOriginalWorkspaceReviewRows,type PreparedOriginalWorkspaceReviews} from './original-workspace-reports.js';
 export {selectOriginalReportParents,projectOriginalWorkspaceReport,assertOriginalReportRowCount,readOriginalWorkspaceReportCollections,originalReportUnitIdentity,originalReportFormat,originalReportQuery} from './original-workspace-reports.js';
 export type {OriginalReportMetadata,OriginalReportParent,OriginalReportRun,OriginalReportFamily,OriginalReportRequest,OriginalWorkspaceReportSnapshot,OriginalReportStoredUnit,OriginalReportStoredReview} from './original-workspace-reports.js';
 export {assertOriginalWorkspaceWrite,guardOriginalWorkspaceWriteCollections,originalWorkspaceWriteSqlSnapshot,
   originalWorkspaceFileMutationActive,originalWorkspaceFileMutationLifetimeMs} from './original-workspace-write.js';
 export type {OriginalWorkspaceWriteAuthority,OriginalWorkspaceWriteSnapshot,OriginalWorkspaceFileMutation} from './original-workspace-write.js';
-import {createOriginalWorkspaceAdministrationPort} from './original-workspace-administration.js';
 export {findOriginalWorkspaceFile, projectOriginalWorkspaceFileDigests, readOriginalWorkspaceFileSelection} from './original-workspace-files.js';
 export {deleteOriginalWorkspaceFiles, readOriginalWorkspaceFileDeletion} from './original-workspace-file-deletion.js';
-import type {OriginalWorkspaceWriteAuthority} from './original-workspace-write.js';
 export {deleteOriginalSystemCheckReportEventsFromCollections} from './original-system-check.js';
 export {prepareOriginalSystemCheckReportSelection} from './original-workspace-administration.js';
 export {readOriginalWorkspaceAdministrationCollection,parseOriginalWorkspaceNumber,originalExplicitWorkspaceAccess,prepareOriginalNativeTestSelection,prepareOriginalNativeGroupSelection} from './original-workspace-administration.js';
 export type {OriginalWorkspaceAdministrationScope,OriginalWorkspaceAdministrationPort} from './original-workspace-administration.js';
-import {createOriginalTestAdministrationPort} from './original-test-administration.js';
 export {projectOriginalTestAdministrationRun,projectOriginalTestAdministrationInventory,readOriginalTestAdministrationCollections,projectOriginalTestAdministration,formatOriginalTestAdministrationJson} from './original-test-administration.js';
 export type {OriginalTestAdministrationInventory,OriginalTestAdministrationGroup} from './original-test-administration.js';
 export {projectOriginalSessionTest} from './original-session.js';
 export type {OriginalSessionTest} from './original-session.js';
-import {selectOriginalParticipantAssignments} from './original-participant-assignments.js';
-import {createOriginalSessionPort, type CompleteOriginalStudyMonitorLogin} from './original-session.js';
-import {createOriginalAttachmentPort} from './original-attachment.js';
-import {createOriginalAdminDirectoryPort} from './original-admin-directory.js';
-import {createOriginalAdminPermissionsPort} from './original-admin-permissions.js';
 export {validateOriginalAdminRoleChanges} from './original-admin-permissions.js';
 export {originalDirectoryModification} from './original-admin-directory.js';
 export {validateOriginalWorkspaceDirectoryEffect,originalAdministrationWorkspaceTenantKey} from './original-workspace-directory.js';
@@ -522,1381 +235,63 @@ export {validateOriginalAdminDeletionEffect} from './original-admin-deletion.js'
 export {validateOriginalWorkspaceDeletionEffect} from './original-workspace-deletion.js';
 export {deleteWorkspaceCollections,workspaceDeletionScopeExists} from './workspace-deletion-collections.js';
 export type {OriginalDirectoryFile,OriginalDirectoryFileEvent,OriginalAdminDirectoryPort} from './original-admin-directory.js';
-import {createOriginalAdminSessionPort, findOriginalAdminIdentity, originalAdminFailureBucket} from './original-admin-session.js';
 export {assertOriginalAdminNameAvailable,originalAdminMetadataAllowed,selectOriginalAdminIdentity,originalAdminFailureBucket,prepareOriginalAdminNumber,originalAdminNumber,formatOriginalAdminAccessSet} from './original-admin-session.js';
 export type {OriginalAdminNumber,OriginalAdminSelector,OriginalAdminSessionSnapshot,OriginalAdminSessionEffect,OriginalAdminSessionRepository,OriginalAdminSessionPort} from './original-admin-session.js';
 export {mutateOriginalAdminCollections} from './original-admin-collection.js';
 export type {OriginalSessionPort, OriginalAccessSet} from './original-session.js';
-import {createOriginalPersonNameSuffix,OriginalPersonIdentityConflictError} from './original-person-identity.js';
 export {prepareOriginalParticipantSession,createOriginalPersonNameSuffix,resolveOriginalPerson,assertOriginalPersonUnique,projectOriginalPersonSessions,projectOriginalPersonRuns,projectOriginalLoginMode,withOriginalTestRunMode,OriginalPersonIdentityConflictError} from './original-person-identity.js';
-import {createWorkspaceFileRuntime, type WorkspaceFileAvailability} from "./workspace-file-runtime.js";
-import {appendWorkspaceSourceRows} from "./workspace-file-revision.js";
-import {isBookletCandidate, readWorkspaceFileSnapshot, type WorkspaceSnapshotDocuments} from "./workspace-file-snapshot.js";
 export {workspaceSnapshotDocumentIds, type WorkspaceSnapshotDocuments} from "./workspace-file-snapshot.js";
 export { originalParticipantGroupKeysEqual, prepareOriginalParticipantGroup } from "./original-participant-group.js";
 export {prepareOriginalLoginBinding, type OriginalLoginBindingInput} from './original-login-binding.js';
 export {prepareOriginalSessionToken, selectOriginalSessionToken, originalSessionTokenKey, hashOriginalSessionToken,
   createOriginalSessionToken, OriginalSessionTokenCollisionError} from './original-session-token.js';
 export type {OriginalSessionToken, OriginalSessionTokenRepository} from './original-session-token.js';
-import {createOriginalAuthentication} from './original-authentication.js';
-import {findOriginalOperationalDefinition,isOriginalOperationalLogin,selectOriginalOperationalDefinition, type OriginalOperationalDefinition} from './original-operational-login.js';
 export {prepareOriginalOperationalLogins,projectOriginalOperationalModes} from './original-operational-login.js';
 export type {OriginalOperationalLogin} from './original-operational-login.js';
 export type {OriginalAuthenticationPort, OriginalAuthenticationState} from './original-authentication.js';
-import type {WorkspaceFilePublicationInput} from "./workspace-file-publication.js";
 export type {WorkspaceFilePublicationInput} from "./workspace-file-publication.js";
-import {
-  sourcePackageImportActivityIds, sourcePackageImportActivityTypes, sourcePackageImportReservationCode, originalImportReservationDetails,
-  type SourcePackageImportAttempt, type SourcePackageImportMutation
-} from "./source-package-import.js";
 export { isOriginalDependencyChoiceRelease, prepareSourcePackageImportMutation, reclaimOriginalFileImportReservations, sourcePackageImportActivityIds, sourcePackageImportActivityTypes } from "./source-package-import.js";
 export {createWorkspaceFilePublicationRevision,prepareWorkspaceFilePublication} from "./workspace-file-publication.js";
 export {createContentReleaseActivationRevision,prepareContentReleaseActivation} from "./content-release-activation.js";
-import type {ContentReleaseActivationCommit} from "./content-release-activation.js";
-import { workspaceFileReplacementConflict } from './workspace-file-replacement.js';
-import { FirstSliceError } from "./first-slice-error.js";
-import { buildWorkspaceFileCatalog, createWorkspaceUploadProjector, literalResourceUnits, sourceUpper, selectCurrentWorkspaceFiles, normalizeWorkspacePlayerResourceId, workspaceFileReplacementIdentity } from './workspace-file-catalog.js';
-import { inspectOriginalHtmlResource } from './original-resource-metadata.js';
-import type { WorkspaceFileCatalog } from '@testcenter-rewrite-app/domain';
 export { FirstSliceError } from "./first-slice-error.js";
 export { prepareApplicationAssetDeletion, validateApplicationAssetReferences, readOriginalAssetAssignmentLayers } from "./application-asset-mutation.js";
-import { resolveApplicationAssetAssignmentIds } from "./application-asset-mutation.js";
 export type { ApplicationAssetDeletionInput, ApplicationAssetDeletionContext, ApplicationAssetAssignmentRow } from "./application-asset-mutation.js";
-import { evaluateAdaptiveStates, buildParticipantDebugSnapshot } from "@testcenter-rewrite-app/contracts/participant-debug-runtime";
-import { evaluateParticipantDebugConditions, parseParticipantDebugConditionElement } from "@testcenter-rewrite-app/contracts/participant-debug-condition";
-import { ParticipantRunCommandApplicationError } from "./participant-run-commands.js";
-import { isParticipantCommandCompletionRequest, participantNativeCommandKeywords, type ParticipantControllerContext, type ParticipantNativeCommandRequest, type ParticipantNativeCommandResult, type ParticipantCommandCompletionRequest, type ParticipantCommandCompletionResult } from "@testcenter-rewrite-app/contracts/participant-native-command";
-import { isParticipantControllerTimerInterruptionRequest, type ParticipantControllerTimerInterruptionRequest, type ParticipantControllerTimerInterruptionResult } from "@testcenter-rewrite-app/contracts/participant-native-command";
-import { projectParticipantNativeCommand, ParticipantNativeCommandError } from "./participant-native-command.js";
-import { projectSupersededParticipantTermination } from "./participant-terminal-continuation.js";
-import { retainedLegacyTimerPreparation, withLegacyTimerPreparation, legacyTimerInterruptionBalance } from "./participant-legacy-timer.js";
-import { validParticipantControllerDispatch, participantControllerDispatchSuperseded } from "./participant-controller-dispatch.js";
-import { ParticipantResponseTypeError, withOrderedParticipantResponse } from "./participant-response-persistence.js";
-import type { ParticipantRunMutationInput, ParticipantRunMutationContext,
-  ParticipantRunMutationEffect, ParticipantRunMutationResult } from "./participant-run-mutation.js";
 export { prepareParticipantRunMutation } from "./participant-run-mutation.js";
 export type { ParticipantRunMutationInput, ParticipantRunMutationContext,
   ParticipantRunMutationEffect, ParticipantRunMutationResult } from "./participant-run-mutation.js";
-import { ParticipantControllerActivationError, prepareParticipantControllerActivation, type ParticipantControllerActivationInput,
-  type ParticipantControllerActivationResult } from "./participant-controller-activation.js";
-import { bookletNavigationDeniedReasons, bookletStarterExitDeniedReasons } from "@testcenter-rewrite-app/contracts/booklet-completeness";
-import type { PrepareParticipantStarterExitRequest, PrepareParticipantStarterExitResponse } from "@testcenter-rewrite-app/contracts/participant-starter-exit";
-import {
-  createHash,
-  randomBytes,
-  randomUUID,
-  scryptSync,
-  timingSafeEqual
-} from "node:crypto";
-import { isDeepStrictEqual, TextDecoder } from "node:util";
-import * as zlib from "node:zlib";
 
-import iconv from "iconv-lite";
-import { decodeIso2022XmlBytes, getIso2022XmlEncoding, isValidIso2022XmlBytes } from "./xml-iso2022.js";
-import { decodeLegacyXmlEncodingAlias, isLegacyXmlEncodingAlias } from "./xml-legacy-aliases.js";
-import { decodeIso6937XmlBytes, isIso6937XmlEncoding, isValidIso6937XmlBytes } from "./xml-iso6937.js";
-import { decodeUtf7XmlBytes, isUtf7XmlEncoding } from "./xml-utf7.js";
-import { composeTcvnXmlText } from "./xml-tcvn.js";
-import type { ParticipantAssignmentRunInitializer } from "./participant-assignment-runs.js";
+import {
+    createParticipantAccessService
+} from "./participant-access.js";
 export { selectParticipantAssignmentRun, prepareParticipantAssignmentRunCreation } from "./participant-assignment-runs.js";
 export type { ParticipantAssignmentRunInitializer, ParticipantAssignmentRunCreationEffect } from "./participant-assignment-runs.js";
 export { prepareParticipantControllerActivation, ParticipantControllerActivationError,
   type ParticipantControllerActivationInput, type ParticipantControllerActivationResult } from "./participant-controller-activation.js";
 export { appendParticipantRunCommand, acknowledgeParticipantRunCommand,
   matchesParticipantRunCommandScope, prepareParticipantRunCommandApplication } from "./participant-run-commands.js";
-import type { ParticipantPresenceMutation, ParticipantPresenceTransition } from "./participant-presence.js";
 export { transitionParticipantPresence, canStreamParticipantRun, PARTICIPANT_PRESENCE_LEASE_MS,
   PARTICIPANT_PRESENCE_MAX_CONNECTIONS } from "./participant-presence.js";
 export type { ParticipantPresence, ParticipantPresenceMutation,
   ParticipantPresenceTransition } from "./participant-presence.js";
-import { DOMParser } from "@xmldom/xmldom";
-import type {
-  Document as XmlDocument,
-  Element as XmlElement
-} from "@xmldom/xmldom";
-import { formatOriginalReportCsv, formatOriginalParticipantLogEntry } from "./original-report-csv.js";
-import {
-  captureOriginalSystemCheckImport,
-  formatOriginalSystemCheckReports,
-  originalSystemCheckDigest,
-  originalSystemCheckReportFields,
-  originalSystemCheckReportIdentity,
-  summarizeOriginalSystemCheckReports,
-  type OriginalSystemCheckImportDocument,
-  type OriginalSystemCheckReportOverview,
-  type OriginalSystemCheckSections
-} from "./original-system-check-report-wire.js";
-import { selectOriginalSavedUnitKeys, originalReviewUnitEventTypes } from "./original-saved-unit-projection.js";
-import { getTestcenterXmlSchemaLocation, inspectOriginalXmlSchemaReference,
-  testcenterXmlSchemaInstanceNamespace } from "./original-xml-schema.js";
-import type {
-  OriginalXmlRoot, OriginalXmlSchemaValidator, XmlSchemaProfile
-} from "./original-xml-schema.js";
 export {
   originalXmlSchemaPolicy, originalXmlSchemaVersions,
   prepareOriginalXmlSchemaValidator
 } from "./original-xml-schema.js";
 export type { XmlSchemaProfile } from "./original-xml-schema.js";
-import {
-  createParticipantAccessService,
-  type ParticipantAccessPort,
-  type ParticipantAccessRepository
-} from "./participant-access.js";
 export type {
   ParticipantAccessCredential,
   ParticipantAccessRepository
 } from "./participant-access.js";
-import { CodingSchemeFactory } from "@iqb/responses";
-import { CodingScheme } from "@iqbspecs/coding-scheme";
-import type { Response as IqbResponse } from "@iqbspecs/response/response.interface.js";
 
 import {
-  adminPasswordPolicy,
-  compileBookletRuntimePolicy,
-  isBookletPlayerEndAllowed,
-  isSupportedVeronaPlayerApiVersion,
-  mergeVeronaSharedParameters,
-  normalizeVeronaSharedParameters,
-  parseVeronaUnitResponse,
-  serializeVeronaUnitResponse,
-  projectVeronaPageState,
-  readBookletConfigValues,
-  readVeronaLegacyHtmlMetadata,
-  getAdminPasswordPolicyViolation
-} from "@testcenter-rewrite-app/contracts";
-import type {
-  AdminPasswordPolicy,
-  AdminAccessWindowErrorDetails,
-  AdminUserAccessStatus,
-  SourceDocumentSource
+    adminPasswordPolicy
 } from "@testcenter-rewrite-app/contracts";
 import {
-  parseOriginalTestcenterOperationalLogins,
-  parseParticipantRosterText
-} from "@testcenter-rewrite-app/contracts/participant-roster";
-import type {
-  OriginalTestcenterOperationalLoginCandidate,
-  ParticipantRosterSource
-} from "@testcenter-rewrite-app/contracts/participant-roster";
-import {
-  defaultApplicationSettings,
-  defaultParticipantExecutionMode,
-  monitorRunCommandTypes,
-  participantExecutionModeDefinitions,
-  participantExecutionModes,
-  participantCodeInputTypes,
-  applicationAssetSlotNames,
-  workspaceFileTypes
+    participantExecutionModeDefinitions
 } from "@testcenter-rewrite-app/domain";
 import type {
-  AdminLoginAttempt,
-  SystemCheckChoice,
-  AdminAuditEvent,
-  AdminAuditEventType,
-  AdminRole,
-  AdminRoleAccessMode,
-  AdminRoleAssignment,
-  AdminSession,
-  AdminSessionStatus,
-  AdminUser,
-  AdminUserStatus,
-  ApplicationAsset,
-  ApplicationSettings,
-  AttachmentFile,
-  BookletStateCondition,
-  BookletStateVariableSource,
-  BookletLeaveRestriction,
-  BookletRootRestrictions,
-  BookletRuntimePolicy,
-  ContentReleaseActivationReadiness,
-  ContentRelease,
-  ContentReleaseSummary,
-  ContentReleaseBookletEntry,
-  ContentReleasePlayerEntry,
-  ContentReleaseStatus,
-  ContentReleaseRuntimeSnapshot,
-  ImportJob,
-  ImportJobStatus,
-  ImportJobDiagnostic,
-  MonitorBookletError,
-  MonitorCurrentUnitState,
-  MonitorTestletTimer,
-  MonitorRunCommandResult,
-  MonitorRunCommandType,
-  MonitorViewProfile,
-  OpenMonitorRun,
-  ParticipantCurrentRunState,
-  ParticipantDebugSnapshot,
-  ParticipantExecutionMode,
-  ParticipantExecutionModeDefinition,
-  ParticipantLoginAttempt,
-  ParticipantTestLog,
-  ParticipantTestLogEntryInput,
-  ParticipantRosterImportSummary,
-  ParticipantRosterEntry,
-  PublicParticipantRosterEntry,
-  ParticipantRuntimeBooklet,
-  ParticipantSession,
-  ParticipantSessionScope,
-  ParticipantSessionStatus,
-  ParticipantRuntimeState,
-  SourcePackage,
-  SourcePackageStatus,
-  SourcePackageContentStructure,
-  SourcePackageBookletStateEntry,
-  SourcePackageSystemCheckEntry,
-  SourcePackageTestletEntry,
-  SourcePackageUnitEntry,
-  SystemCheckReport,
-  SystemCheckReportDeletion,
-  OriginalWorkspaceFileDeletionReport,
-  SystemCheckReportEntry,
-  SystemCheckReportStatistics,
-  Tenant,
-  TestRun,
-  ParticipantRunCommand,
-  ParticipantRunCommandInput,
-  ParticipantRunCommandScope,
-  ParticipantRunCommandApplicationInput,
-  ParticipantRunCommandApplicationContext,
-  ParticipantRunCommandApplicationResult,
-  ParticipantRunCommandEffect,
-  TestRunStatus,
-  UnitCodingScheme,
-  UnitAttachmentRequest,
-  Workspace,
-  WorkspaceDirectoryItem,
-  WorkspaceAttachment,
-  WorkspaceContentReleaseListItem,
-  WorkspaceContentReleaseDetail,
-  WorkspaceActivityEvent,
-  WorkspaceActivityEventListItem,
-  WorkspaceActivitySubjectType,
-  WorkspaceImportJobDetail,
-  WorkspaceImportJobListItem,
-  WorkspaceDetailedResponse,
-  WorkspaceGroupResultSummary,
-  WorkspaceGroupResultDeletion,
-  WorkspaceGroupResultsDeletion,
-  WorkspaceParticipantSessionDetail,
-  WorkspaceParticipantSessionListItem,
-  WorkspaceParticipantRosterItem,
-  WorkspaceParticipantTestLogListItem,
-  WorkspaceReview,
-  WorkspaceReviewListItem,
-  WorkspaceSourcePackageDetail,
-  WorkspaceSourcePackageDeletion,
-  WorkspaceSourcePackageDeletionReadiness,
-  WorkspaceAggregateDeletionCounts,
-  WorkspaceDeletion,
-  WorkspaceSourcePackageDownload,
-  WorkspaceSourcePackageListItem,
-  WorkspaceSourcePackageListResult,
-  WorkspaceSourcePackageListSummary,
-  WorkspaceFileDependencyEdge,
-  WorkspaceFileDependencyNode,
-  WorkspaceFileType,
-  WorkspaceSourcePackageDependencyGraph,
-  WorkspaceSystemCheck,
-  WorkspaceStudyMonitorBookletDetail,
-  WorkspaceStudyMonitorBookletProgress,
-  WorkspaceStudyMonitorAttentionItem,
-  WorkspaceStudyMonitorGroupDetail,
-  WorkspaceStudyMonitorParticipantDetail,
-  WorkspaceStudyMonitorParticipantMatrix,
-  WorkspaceStudyMonitorRunDetail,
-  WorkspaceStudyMonitorUnitDetail,
-  WorkspaceStudyMonitorUnitProgress,
-  WorkspaceStudyMonitorSummary,
-  WorkspaceOverview
+    ContentReleaseBookletEntry, ParticipantSession, SourcePackage, Workspace, WorkspaceActivityEvent
 } from "@testcenter-rewrite-app/domain";
-
-export type PlatformPort = {
-  listTenants(): Promise<Tenant[]>;
-  exportTenantsCsv(): Promise<string>;
-  createTenant(input: { tenantKey: string; displayName: string }): Promise<Tenant>;
-  listWorkspaces(input: { tenantKey: string }): Promise<WorkspaceDirectoryItem[]>;
-  exportWorkspacesCsv(input: { tenantKey: string }): Promise<string>;
-  createWorkspace(input: {
-    tenantKey: string;
-    workspaceKey: string;
-    displayName: string;
-  }): Promise<Workspace>;
-  updateWorkspace(input: {
-    tenantKey: string;
-    workspaceKey: string;
-    displayName: string;
-    actorId?: string | null;
-  }): Promise<Workspace>;
-  deleteWorkspace(input: {
-    sessionToken: string;
-    tenantKey: string;
-    workspaceKey: string;
-    confirmation: string;
-    confirmationPassword?: string;
-  }): Promise<WorkspaceDeletion>;
-};
-
-export type ContentIntakePort = {
-  createSourcePackage(input: {
-    tenantKey: string;
-    workspaceKey: string;
-    fileName: string;
-    mediaType: string;
-    contentStructure?: SourcePackageContentStructure;
-    sourceDocument?: SourceDocumentSource;
-  }): Promise<SourcePackage>;
-  assembleSourcePackages(input: {
-    tenantKey: string;
-    workspaceKey: string;
-    fileName: string;
-    sourcePackageIds: string[];
-  }): Promise<
-    CreateImportJobResult & {
-      sourcePackage: SourcePackage;
-      assembledFrom: Array<{
-        sourcePackageId: string;
-        fileName: string;
-        sizeBytes: number;
-      }>;
-    }
-  >;
-  createImportJob(input: {
-    tenantKey: string;
-    workspaceKey: string;
-    sourcePackageId: string;
-    dependencySourcePackageIds?: string[];
-    dependencySelectionRevision?: string;
-  }): Promise<ImportJob>;
-  retrySourcePackageImport(input: {
-    tenantKey: string;
-    workspaceKey: string;
-    sourcePackageId: string;
-    fileName?: string;
-    mediaType?: string;
-    contentStructure?: SourcePackageContentStructure | null;
-    sourceDocument?: SourceDocumentSource | null;
-  }): Promise<CreateImportJobResult & { sourcePackage: SourcePackage }>;
-  replaceSourcePackage(input: {
-    tenantKey: string;
-    workspaceKey: string;
-    sourcePackageId: string;
-    fileName: string;
-    mediaType: string;
-    contentStructure?: SourcePackageContentStructure;
-    sourceDocument?: SourceDocumentSource;
-  }): Promise<
-    CreateImportJobResult & {
-      replacedSourcePackage: SourcePackage;
-      replacementSourcePackage: SourcePackage;
-    }
-  >;
-  uploadWorkspaceFile(input: {
-    tenantKey: string;
-    workspaceKey: string;
-    fileName: string;
-    mediaType: string;
-    sourceDocument: string;
-  }): Promise<UploadWorkspaceFileResult>;
-  getOriginalWorkspaceDependencyChoices(input: {
-    tenantKey: string;
-    workspaceKey: string;
-  }): Promise<OriginalWorkspaceDependencyChoicesResponse>;
-  resolveOriginalWorkspaceDependencyChoice(input: ResolveOriginalWorkspaceDependencyChoiceRequest & {
-    tenantKey: string;
-    workspaceKey: string;
-    authority: OriginalWorkspaceWriteAuthority;
-  }): Promise<ResolveOriginalWorkspaceDependencyChoiceResponse>;
-  uploadOriginalWorkspaceFiles(input: {
-    tenantKey: string;
-    workspaceKey: string;
-    authority: OriginalWorkspaceWriteAuthority;
-    files: Array<{fileName:string;bytes:Uint8Array}>;
-  }): Promise<{report:OriginalWorkspaceUploadReport; containsErrors:boolean}>;
-  replaceWorkspaceFile(input: {
-    tenantKey: string;
-    workspaceKey: string;
-    sourcePackageId: string;
-    mediaType: string;
-    sourceDocument: SourceDocumentSource;
-  }): Promise<ReplaceWorkspaceFileResult>;
-  deleteSourcePackage(input: {
-    tenantKey: string;
-    workspaceKey: string;
-    sourcePackageId: string;
-    confirmation: string;
-    authority?: OriginalWorkspaceWriteAuthority;
-  }): Promise<WorkspaceSourcePackageDeletion>;
-  activateContentRelease(input: {
-    tenantKey: string;
-    workspaceKey: string;
-    contentReleaseId: string;
-    activatedByActorId: string;
-    forceActivation?: boolean;
-  }): Promise<ActivateContentReleaseResult>;
-};
-
-export type SingleWorkspaceFileUploadResult = {
-  archiveReport?:never;
-  workspaceAvailability?: WorkspaceFileAvailability;
-  sourcePackage: SourcePackage;
-  replacedSourcePackageId: string | null;
-  importJob: ImportJob | null;
-  stagedContentRelease: ContentRelease | null;
-  participantRosterImport?: CreateImportJobResult['participantRosterImport'];
-};
-
-export type UploadWorkspaceFileResult = SingleWorkspaceFileUploadResult | {
-  sourcePackage:null; replacedSourcePackageId:null; importJob:null; stagedContentRelease:null;
-  archiveReport:WorkspaceArchiveUploadReport; workspaceAvailability?:WorkspaceFileAvailability;
-};
-
-export type ReplaceWorkspaceFileResult = Omit<Awaited<ReturnType<ContentIntakePort['replaceSourcePackage']>>, 'importJob'> & {importJob: ImportJob | null; workspaceAvailability?: WorkspaceFileAvailability};
-
-export type WorkspaceAdminReadPort = {
-  getWorkspaceFileContext(input: {
-    tenantKey: string;
-    workspaceKey: string;
-  }): Promise<Pick<WorkspaceOverview, "tenant" | "workspace">>;
-  getWorkspaceOverview(input: {
-    tenantKey: string;
-    workspaceKey: string;
-  }): Promise<WorkspaceOverview>;
-  exportWorkspaceOverviewCsv(input: {
-    tenantKey: string;
-    workspaceKey: string;
-  }): Promise<string>;
-  getStudyMonitorSummary(input: {
-    tenantKey: string;
-    workspaceKey: string;
-  }): Promise<WorkspaceStudyMonitorSummary>;
-  getStudyMonitorParticipantMatrix(input: {
-    tenantKey: string;
-    workspaceKey: string;
-    loginKey?: string;
-    groupKey?: string;
-    bookletKey?: string;
-    unitKey?: string;
-    testRunStatus?: TestRunStatus | "not_started";
-    answerState?: "answered" | "missing";
-    limit?: number;
-  }): Promise<WorkspaceStudyMonitorParticipantMatrix>;
-  getStudyMonitorParticipantDetail(input: {
-    tenantKey: string;
-    workspaceKey: string;
-    loginKey: string;
-  }): Promise<WorkspaceStudyMonitorParticipantDetail>;
-  getStudyMonitorGroupDetail(input: {
-    tenantKey: string;
-    workspaceKey: string;
-    groupKey: string;
-  }): Promise<WorkspaceStudyMonitorGroupDetail>;
-  getStudyMonitorBookletDetail(input: {
-    tenantKey: string;
-    workspaceKey: string;
-    bookletKey: string;
-  }): Promise<WorkspaceStudyMonitorBookletDetail>;
-  getStudyMonitorUnitDetail(input: {
-    tenantKey: string;
-    workspaceKey: string;
-    unitKey: string;
-  }): Promise<WorkspaceStudyMonitorUnitDetail>;
-  getStudyMonitorRunDetail(input: {
-    tenantKey: string;
-    workspaceKey: string;
-    testRunId: string;
-  }): Promise<WorkspaceStudyMonitorRunDetail>;
-  listWorkspaceActivityEvents(input: {
-    tenantKey: string;
-    workspaceKey: string;
-    eventType?: WorkspaceActivityEvent["eventType"];
-    subjectType?: WorkspaceActivitySubjectType;
-    subjectId?: string;
-    limit?: number;
-  }): Promise<WorkspaceActivityEventListItem[]>;
-  exportLogCsv(input: {
-    tenantKey: string;
-    workspaceKey: string;
-    loginKey?: string;
-    groupKey?: string;
-    groupKeys?: string[];
-    bookletKey?: string;
-    testRunId?: string;
-    unitKey?: string;
-    logKey?: string;
-    limit?: number;
-  } & ResultExportOptions): Promise<string>;
-  exportActivityCsv(input: {
-    tenantKey: string;
-    workspaceKey: string;
-  }): Promise<string>;
-  listParticipantTestLogs(input: {
-    tenantKey: string;
-    workspaceKey: string;
-    loginKey?: string;
-    groupKey?: string;
-    groupKeys?: string[];
-    bookletKey?: string;
-    testRunId?: string;
-    unitKey?: string;
-    logKey?: string;
-    limit?: number;
-  }): Promise<WorkspaceParticipantTestLogListItem[]>;
-  exportStudyMonitorCsv(input: {
-    tenantKey: string;
-    workspaceKey: string;
-  }): Promise<string>;
-  exportStudyMonitorParticipantMatrixCsv(input: {
-    tenantKey: string;
-    workspaceKey: string;
-    loginKey?: string;
-    groupKey?: string;
-    bookletKey?: string;
-    unitKey?: string;
-    testRunStatus?: TestRunStatus | "not_started";
-    answerState?: "answered" | "missing";
-    limit?: number;
-  }): Promise<string>;
-  exportStudyMonitorRunCsv(input: {
-    tenantKey: string;
-    workspaceKey: string;
-    testRunId: string;
-  }): Promise<string>;
-  getSourcePackageDetail(input: {
-    tenantKey: string;
-    workspaceKey: string;
-    sourcePackageId: string;
-  }): Promise<WorkspaceSourcePackageDetail>;
-  downloadSourcePackage(input: {
-    tenantKey: string;
-    workspaceKey: string;
-    sourcePackageId: string;
-  }): Promise<WorkspaceSourcePackageDownload>;
-  getSourcePackageDeletionReadiness(input: {
-    tenantKey: string;
-    workspaceKey: string;
-    sourcePackageId: string;
-  }): Promise<WorkspaceSourcePackageDeletionReadiness>;
-  listSourcePackages(input: {
-    tenantKey: string;
-    workspaceKey: string;
-    status?: SourcePackageStatus;
-    fileType?: WorkspaceFileType;
-    mediaType?: string;
-    fileName?: string;
-    latestImportStatus?: ImportJobStatus;
-    sortBy?: "fileName" | "fileSize" | "uploadedAt";
-    sortDirection?: "asc" | "desc";
-    limit?: number;
-  }): Promise<WorkspaceSourcePackageListResult>;
-  getWorkspaceFileCatalog(input: { tenantKey: string; workspaceKey: string; original?: {includeDependencies: boolean} }): Promise<WorkspaceFileCatalog>;
-  exportSourcePackagesCsv(input: {
-    tenantKey: string;
-    workspaceKey: string;
-    status?: SourcePackageStatus;
-    fileType?: WorkspaceFileType;
-    mediaType?: string;
-    fileName?: string;
-    latestImportStatus?: ImportJobStatus;
-    sortBy?: "fileName" | "fileSize" | "uploadedAt";
-    sortDirection?: "asc" | "desc";
-    limit?: number;
-  }): Promise<string>;
-  getImportJobDetail(input: {
-    tenantKey: string;
-    workspaceKey: string;
-    importJobId: string;
-  }): Promise<WorkspaceImportJobDetail>;
-  listParticipantSessions(input: {
-    tenantKey: string;
-    workspaceKey: string;
-    status?: ParticipantSessionStatus;
-    groupKey?: string;
-    loginKey?: string;
-    bookletKey?: string;
-    contentReleaseId?: string;
-    limit?: number;
-  }): Promise<WorkspaceParticipantSessionListItem[]>;
-  exportParticipantSessionsCsv(input: {
-    tenantKey: string;
-    workspaceKey: string;
-    status?: ParticipantSessionStatus;
-    groupKey?: string;
-    loginKey?: string;
-    bookletKey?: string;
-    contentReleaseId?: string;
-    limit?: number;
-  }): Promise<string>;
-  importParticipantRoster(input: {
-    tenantKey: string;
-    workspaceKey: string;
-    rosterText: ParticipantRosterSource;
-  }): Promise<{
-    importedCount: number;
-    updatedCount: number;
-    operationalLoginCandidates: OriginalTestcenterOperationalLoginCandidate[];
-    items: WorkspaceParticipantRosterItem[];
-  }>;
-  listParticipantRoster(input: {
-    tenantKey: string;
-    workspaceKey: string;
-  }): Promise<{
-    items: WorkspaceParticipantRosterItem[];
-    operationalLoginCandidates: OriginalTestcenterOperationalLoginCandidate[];
-  }>;
-  exportParticipantRosterCsv(input: {
-    tenantKey: string;
-    workspaceKey: string;
-  }): Promise<string>;
-  getParticipantSessionDetail(input: {
-    tenantKey: string;
-    workspaceKey: string;
-    participantSessionId: string;
-  }): Promise<WorkspaceParticipantSessionDetail>;
-  listDetailedResponses(input: {
-    tenantKey: string;
-    workspaceKey: string;
-    loginKey?: string;
-    groupKey?: string;
-    groupKeys?: string[];
-    bookletKey?: string;
-    participantSessionId?: string;
-    testRunId?: string;
-    unitKey?: string;
-    status?: TestRun["status"];
-    limit?: number;
-    verifyCurrentAccess?: (target: Pick<Workspace, "tenantId" | "workspaceId">) => Promise<void>;
-  }): Promise<WorkspaceDetailedResponse[]>;
-  listGroupResults(input: {
-    tenantKey: string;
-    workspaceKey: string;
-  }): Promise<WorkspaceGroupResultSummary[]>;
-  listCompleteGroupResults(input: {
-    tenantKey: string;
-    workspaceKey: string;
-  }): Promise<WorkspaceResultGroupsView>;
-  exportResponseCsv(input: {
-    tenantKey: string;
-    workspaceKey: string;
-    loginKey?: string;
-    groupKey?: string;
-    groupKeys?: string[];
-    bookletKey?: string;
-    participantSessionId?: string;
-    testRunId?: string;
-    unitKey?: string;
-    status?: TestRun["status"];
-    limit?: number;
-  } & ResultExportOptions): Promise<string>;
-  exportOriginalResultArchive(input: {
-    tenantKey: string;
-    workspaceKey: string;
-    /** Omitted selects every workspace group; an explicit empty selection selects none. */
-    groupKeys?: string[];
-  } & ResultExportOptions): Promise<WorkspaceOriginalResultArchive>;
-  getContentReleaseActivationReadiness(input: {
-    tenantKey: string;
-    workspaceKey: string;
-    contentReleaseId: string;
-  }): Promise<ContentReleaseActivationReadiness>;
-  getContentReleaseDetail(input: {
-    tenantKey: string;
-    workspaceKey: string;
-    contentReleaseId: string;
-  }): Promise<WorkspaceContentReleaseDetail>;
-  listImportJobs(input: {
-    tenantKey: string;
-    workspaceKey: string;
-    status?: ImportJobStatus;
-    sourcePackageId?: string;
-    limit?: number;
-  }): Promise<WorkspaceImportJobListItem[]>;
-  exportImportJobsCsv(input: {
-    tenantKey: string;
-    workspaceKey: string;
-    status?: ImportJobStatus;
-    sourcePackageId?: string;
-    limit?: number;
-  }): Promise<string>;
-  listContentReleases(input: {
-    tenantKey: string;
-    workspaceKey: string;
-    status?: ContentReleaseStatus;
-    importJobId?: string;
-    sourcePackageId?: string;
-    limit?: number;
-  }): Promise<WorkspaceContentReleaseListItem[]>;
-  exportContentReleasesCsv(input: {
-    tenantKey: string;
-    workspaceKey: string;
-    status?: ContentReleaseStatus;
-    importJobId?: string;
-    sourcePackageId?: string;
-    limit?: number;
-  }): Promise<string>;
-  listSystemCheckReports(input: {
-    tenantKey: string;
-    workspaceKey: string;
-    checkId?: string;
-    checkIds?: string[];
-    limit?: number;
-  }): Promise<SystemCheckReport[]>;
-  exportSystemCheckReportsCsv(input: {
-    tenantKey: string;
-    workspaceKey: string;
-    checkId?: string;
-    checkIds?: string[];
-    verifyCurrentAccess?: ResultExportOptions["verifyCurrentAccess"];
-    limit?: number;
-  }): Promise<string>;
-  exportSystemCheckReportsJson(input: {
-    tenantKey: string;
-    workspaceKey: string;
-    checkId?: string;
-    checkIds?: string[];
-    limit?: number;
-  }): Promise<string>;
-  exportOriginalSystemCheckReports(input: {
-    tenantKey: string;
-    workspaceKey: string;
-    checkIds: string[] | null;
-    format: "csv" | "json";
-  }): Promise<string>;
-  listOriginalSystemCheckReportOverview(input: {
-    tenantKey: string;
-    workspaceKey: string;
-  }): Promise<OriginalSystemCheckReportOverview[]>;
-  getSystemCheckReportStatistics(input: {
-    tenantKey: string;
-    workspaceKey: string;
-    checkId?: string;
-    checkIds?: string[];
-  }): Promise<SystemCheckReportStatistics[]>;
-};
-
-export type WorkspaceOriginalResultArchive = {
-  fileName: string;
-  mediaType: "application/zip";
-  body: Buffer;
-};
-
-export type SystemCheckPort = {
-  listSystemCheckChoices(input: {
-    scopes?: Array<{ tenantKey: string; workspaceKey: string }>;
-  }): Promise<SystemCheckChoice[]>;
-  listSystemChecks(input: {
-    tenantKey: string;
-    workspaceKey: string;
-  }): Promise<WorkspaceSystemCheck[]>;
-  getSystemCheck(input: {
-    tenantKey: string;
-    workspaceKey: string;
-    checkId: string;
-  }): Promise<WorkspaceSystemCheck>;
-  saveSystemCheckReport(input: {
-    tenantKey: string;
-    workspaceKey: string;
-    checkId: string;
-    keyPhrase?: string;
-    authenticatedLoginName?: string;
-    title?: string;
-    responses?: unknown;
-    environment: SystemCheckReportEntry[];
-    network: SystemCheckReportEntry[];
-    questionnaire: SystemCheckReportEntry[];
-    unit: SystemCheckReportEntry[];
-  }): Promise<SystemCheckReport>;
-};
-
-export type WorkspaceResultsPort = {
-  deleteGroupResults(input: {
-    tenantKey: string;
-    workspaceKey: string;
-    groupKey: string;
-  }): Promise<WorkspaceGroupResultDeletion>;
-  deleteGroupResultsBulk(input: {
-    tenantKey: string;
-    workspaceKey: string;
-    groupKeys: string[];
-    confirmation: string;
-    authority?: OriginalWorkspaceWriteAuthority;
-  }): Promise<WorkspaceGroupResultsDeletion>;
-  deleteSystemCheckReports(input: {
-    tenantKey: string;
-    workspaceKey: string;
-    checkIds: string[];
-    confirmation: string;
-  }): Promise<SystemCheckReportDeletion>;
-  deleteOriginalSystemCheckReports(input: {
-    tenantKey: string;
-    workspaceKey: string;
-    checkIds: string[];
-    authority: OriginalWorkspaceWriteAuthority;
-  }): Promise<OriginalWorkspaceFileDeletionReport>;
-  importSystemCheckReport(input: {
-    tenantKey: string;
-    workspaceKey: string;
-    fileName: string;
-    modifiedAt?: string;
-    report: unknown;
-  }): Promise<{
-    report: SystemCheckReport;
-    disposition: "imported" | "already_imported";
-  }>;
-};
-
-export type WorkspaceReviewPort = {
-  listReviews(input: {
-    tenantKey: string;
-    workspaceKey: string;
-    loginKey?: string;
-    groupKey?: string;
-    groupKeys?: string[];
-    bookletKey?: string;
-    participantSessionId?: string;
-    testRunId?: string;
-    unitKey?: string;
-    reviewerId?: string;
-    category?: string;
-    limit?: number;
-  }): Promise<WorkspaceReviewListItem[]>;
-  createReview(input: {
-    tenantKey: string;
-    workspaceKey: string;
-    participantSessionId: string;
-    testRunId: string;
-    unitKey?: string | null;
-    page?: number | null;
-    pageLabel?: string | null;
-    reviewerId: string;
-    category?: string;
-    categories?: string[];
-    priority?: number;
-    comment: string;
-    userAgent?: string | null;
-  }): Promise<WorkspaceReviewListItem>;
-  updateReview(input: {
-    tenantKey: string;
-    workspaceKey: string;
-    reviewId: string;
-    unitKey?: string | null;
-    page?: number | null;
-    pageLabel?: string | null;
-    reviewerId?: string;
-    category?: string;
-    categories?: string[];
-    priority?: number;
-    comment?: string;
-  }): Promise<WorkspaceReviewListItem>;
-  deleteReview(input: {
-    tenantKey: string;
-    workspaceKey: string;
-    reviewId: string;
-  }): Promise<string>;
-  exportReviewCsv(input: {
-    tenantKey: string;
-    workspaceKey: string;
-    loginKey?: string;
-    groupKey?: string;
-    groupKeys?: string[];
-    bookletKey?: string;
-    participantSessionId?: string;
-    testRunId?: string;
-    unitKey?: string;
-    reviewerId?: string;
-    category?: string;
-    limit?: number;
-  } & ResultExportOptions): Promise<string>;
-};
-
-export type ParticipantRuntimePort = {
-  interruptControllerTimer(input: ParticipantControllerTimerInterruptionRequest & { participantSessionId: string }): Promise<ParticipantControllerTimerInterruptionResult>;
-  getControllerContext(input: { participantSessionId: string; testRunId?: string }): Promise<ParticipantControllerContext>;
-  listPendingCommands(input: { participantSessionId: string; testRunId: string }): Promise<ParticipantRunCommand[]>;
-  acknowledgeCommand(input: { participantSessionId: string; testRunId: string; commandId: string }): Promise<ParticipantRunCommand>;
-  executeCommand(input: { participantSessionId: string; testRunId: string; commandId: string; controllerStatus?: string; controllerDispatch?: ParticipantNativeCommandRequest["controllerDispatch"]; terminationNoop?: true; commandCompletion?: "browser-v1" }): Promise<ParticipantRunCommandApplicationResult>;
-  executeNativeCommand(input: ParticipantNativeCommandRequest & { participantSessionId: string }): Promise<ParticipantNativeCommandResult>;
-  completeCommand(input: ParticipantCommandCompletionRequest & { participantSessionId: string }): Promise<ParticipantCommandCompletionResult>;
-  updateConnection(input: {
-    participantSessionId: string; testRunId: string;
-    action: "open" | "acknowledge" | "close" | "poll"; connectionId?: string;
-  }): Promise<boolean>;
-  expireConnections(): Promise<void>;
-  signIn(input: {
-    tenantKey?: string | null;
-    workspaceKey?: string;
-    loginKey: string;
-    groupKey?: string;
-    password?: string;
-    participantCode?: string;
-  }): Promise<ParticipantSession>;
-  getRuntimeState(input: {
-    participantSessionId: string;
-  }): Promise<ParticipantRuntimeState>;
-  getCurrentRunState(input: {
-    participantSessionId: string;
-    testRunId?: string;
-    includeBookletAssets?: boolean;
-  }): Promise<ParticipantCurrentRunState>;
-  getDebugState(input: {
-    participantSessionId: string;
-    testRunId: string;
-    unitResponses?: Record<string, string>;
-    conditionXml?: string;
-  }): Promise<ParticipantDebugSnapshot>;
-  getResource(input: {
-    participantSessionId: string;
-    resourcePath: string;
-  }): Promise<NonNullable<ContentReleaseRuntimeSnapshot["resourceEntries"]>[number]>;
-  launch(input: { participantSessionId: string; bookletKey?: string; controllerLifecycle?: "browser-v1" }): Promise<TestRun>;
-  resumeSession(input: {
-    participantSessionId: string;
-    bookletKey?: string;
-    controllerLifecycle?: "browser-v1";
-  }): Promise<TestRun>;
-  saveProgress(input: {
-    testRunId: string;
-    deliveryId?: string;
-    responseOnly?: boolean;
-    responseTimestamp?: number;
-    currentUnitKey?: string | null;
-    responseUnitKey?: string | null;
-    transientUnitResponses?: Record<string, string>;
-    status: Extract<TestRun["status"], "running" | "paused">;
-    unitResponse?: string | null;
-    confirmTestletTimeLeave?: boolean;
-    confirmTestletLeaveLock?: boolean;
-    logs?: Array<{
-      unitKey?: string | null;
-      originalUnitId?: string | null;
-      entries: ParticipantTestLogEntryInput[];
-    }>;
-  }): Promise<TestRun>;
-  saveTestLogs(input: {
-    testRunId: string;
-    deliveryId?: string;
-    logs: Array<{
-      unitKey?: string | null;
-      originalUnitId?: string | null;
-      entries: ParticipantTestLogEntryInput[];
-    }>;
-  }): Promise<number>;
-  selectAdaptiveState(input: {
-    testRunId: string;
-    stateKey: string;
-    optionKey: string;
-  }): Promise<TestRun>;
-  listReviews(input: { testRunId: string }): Promise<WorkspaceReview[]>;
-  exportReviewsCsv(input: {
-    participantSessionId: string;
-  }): Promise<string | null>;
-  exportReviews(input: {
-    participantSessionId: string;
-    format: "csv" | "json";
-  }): Promise<string | null>;
-  createReview(input: {
-    testRunId: string;
-    unitKey?: string | null;
-    page?: number | null;
-    pageLabel?: string | null;
-    reviewerId?: string;
-    category?: string;
-    categories?: string[];
-    priority?: number;
-    comment: string;
-    userAgent?: string | null;
-  }): Promise<WorkspaceReview>;
-  updateReview(input: {
-    testRunId: string;
-    reviewId: string;
-    unitKey?: string | null;
-    page?: number | null;
-    pageLabel?: string | null;
-    reviewerId?: string;
-    category?: string;
-    categories?: string[];
-    priority?: number;
-    comment?: string;
-  }): Promise<WorkspaceReview>;
-  deleteReview(input: {
-    testRunId: string;
-    reviewId: string;
-  }): Promise<string>;
-  unlockTestlet(input: {
-    testRunId: string;
-    testletKey: string;
-    code: string;
-  }): Promise<TestRun>;
-  resumeRun(input: { testRunId: string }): Promise<TestRun>;
-  prepareStarterExit(input: PrepareParticipantStarterExitRequest & {
-    testRunId: string;
-  }): Promise<PrepareParticipantStarterExitResponse>;
-  returnToStarter(input: {
-    testRunId: string;
-    currentUnitKey?: string | null;
-    expectedStatus?: TestRun["status"];
-    responseUnitKey?: string | null;
-    unitResponse?: string | null;
-    transientUnitResponses?: Record<string, string>;
-    confirmTestletTimeLeave?: boolean;
-    confirmTestletLeaveLock?: boolean;
-  }): Promise<TestRun>;
-  completeRun(input: {
-    testRunId: string;
-    responseTimestamp?: number;
-    responseUnitKey?: string | null;
-    unitResponse?: string | null;
-    transientUnitResponses?: Record<string, string>;
-    confirmTestletTimeLeave?: boolean;
-    confirmTestletLeaveLock?: boolean;
-  }): Promise<TestRun>;
-};
-
-export type MonitorReadPort = {
-  listOpenRuns(input: {
-    tenantKey: string;
-    workspaceKey: string;
-    loginKey?: string;
-    groupKey?: string;
-    groupKeys?: string[];
-    bookletKey?: string;
-    bookletSpecies?: string;
-    participantSessionId?: string;
-    testRunId?: string;
-    unitKey?: string;
-    status?: TestRun["status"];
-    limit?: number | null;
-  }): Promise<OpenMonitorRun[]>;
-  exportOpenRunsCsv(input: {
-    tenantKey: string;
-    workspaceKey: string;
-    loginKey?: string;
-    groupKey?: string;
-    groupKeys?: string[];
-    bookletKey?: string;
-    bookletSpecies?: string;
-    participantSessionId?: string;
-    testRunId?: string;
-    unitKey?: string;
-    status?: TestRun["status"];
-    limit?: number;
-  }): Promise<string>;
-};
-
-export type MonitorControlPort = {
-  issueRunCommand(input: {
-    tenantKey: string;
-    workspaceKey: string;
-    testRunId: string;
-    commandType: MonitorRunCommandType;
-    debugArguments?: string[];
-    actorId?: string | null;
-    targetUnitKey?: string | null;
-    remainingSeconds?: number | null;
-  }): Promise<MonitorRunCommandResult>;
-  issueRunCommands(input: {
-    tenantKey: string;
-    workspaceKey: string;
-    testRunIds: string[];
-    commandType: MonitorRunCommandType;
-    debugArguments?: string[];
-    actorId?: string | null;
-    targetUnitKey?: string | null;
-    remainingSeconds?: number | null;
-  }): Promise<{
-    commands: MonitorRunCommandResult[];
-    failures: Array<{
-      testRunId: string;
-      statusCode: number;
-      error: string;
-      message: string;
-      details: unknown;
-    }>;
-  }>;
-};
-
-export type AttachmentPort = {
-  listAttachments(input: {
-    sessionToken: string;
-    tenantKey: string;
-    workspaceKey: string;
-    groupKey?: string;
-  }): Promise<WorkspaceAttachment[]>;
-  getAttachment(input: {
-    sessionToken: string;
-    tenantKey: string;
-    workspaceKey: string;
-    attachmentId: string;
-  }): Promise<WorkspaceAttachment>;
-  uploadAttachmentFile(input: {
-    sessionToken: string;
-    tenantKey: string;
-    workspaceKey: string;
-    attachmentId: string;
-    fileName: string;
-    mediaType: string;
-    dataBase64: string;
-  }): Promise<WorkspaceAttachment>;
-  getAttachmentFile(input: {
-    sessionToken: string;
-    tenantKey: string;
-    workspaceKey: string;
-    attachmentId: string;
-    attachmentFileId: string;
-  }): Promise<AttachmentFile>;
-  deleteAttachmentFile(input: {
-    sessionToken: string;
-    tenantKey: string;
-    workspaceKey: string;
-    attachmentId: string;
-    attachmentFileId: string;
-  }): Promise<WorkspaceAttachment>;
-};
-
-export type AdminAuthPort = {
-  bootstrapAdminUser(input: {
-    username: string;
-    displayName?: string;
-    password: string;
-  }): Promise<{ adminUser: AdminUser; roleAssignments: AdminRoleAssignment[] }>;
-  signIn(input: {
-    username: string;
-    password: string;
-  }): Promise<{
-    adminUser: AdminUser;
-    adminSession: AdminSession;
-    roleAssignments: AdminRoleAssignment[];
-  }>;
-  getCurrentSession(input: {
-    sessionToken: string;
-    includeDelegatedWorkspaces?: boolean;
-    includeDelegatedTenants?: boolean;
-  }): Promise<{
-    adminUser: AdminUser;
-    adminSession: AdminSession;
-    roleAssignments: AdminRoleAssignment[];
-    delegatedWorkspaceChoices?: DelegatedAdminWorkspaceChoice[];
-    delegatedTenantChoices?: DelegatedAdminTenantChoice[];
-  }>;
-  changeOwnPassword(input: {
-    sessionToken: string;
-    currentPassword?: string;
-    password: string;
-  }): Promise<{
-    adminUser: AdminUser;
-    revokedAdminSessionIds: string[];
-  }>;
-  listAdminSessions(input: {
-    sessionToken: string;
-    delegatedWorkspace?: DelegatedAdminReadScope;
-    adminUserId?: string;
-    status?: AdminSessionStatus;
-    limit?: number;
-  }): Promise<
-    Array<{
-      adminSession: AdminSession;
-      adminUser: AdminUser;
-      status: AdminSessionStatus;
-    }>
-  >;
-  revokeAdminSession(input: {
-    sessionToken: string;
-    adminSessionId: string;
-  }): Promise<AdminSession>;
-  revokeAdminSessions(input: {
-    sessionToken: string;
-    adminSessionIds: string[];
-  }): Promise<{
-    requestedCount: number;
-    adminSessions: AdminSession[];
-    failures: Array<{
-      adminSessionId: string;
-      statusCode: number;
-      error: string;
-      message: string;
-      details: unknown;
-    }>;
-  }>;
-  signOut(input: { sessionToken: string }): Promise<AdminSession>;
-};
-
-export type AdminDirectoryPort = {
-  listAdminUsers(input: {
-    sessionToken: string;
-    delegatedWorkspace?: DelegatedAdminReadScope;
-    username?: string;
-    status?: AdminUserStatus;
-    accessStatus?: AdminUserAccessStatus;
-    passwordChangeRequired?: boolean;
-    role?: AdminRole;
-    tenantKey?: string;
-    workspaceKey?: string;
-    limit?: number;
-  }): Promise<
-    Array<{
-      adminUser: AdminUser;
-      roleAssignments: AdminRoleAssignment[];
-    }>
-  >;
-  createAdminUser(input: {
-    sessionToken: string;
-    username: string;
-    displayName?: string;
-    password: string;
-    confirmationPassword?: string;
-    customTexts?: Record<string, string>;
-    assetAssignments?: ApplicationSettings["assetAssignments"];
-    validFrom?: string | null;
-    validTo?: string | null;
-    validForMinutes?: number | null;
-    roleAssignments?: Array<{
-      role: AdminRole;
-      accessMode?: AdminRoleAccessMode | "RW" | "RO";
-      tenantKey?: string | null;
-      workspaceKey?: string | null;
-      groupKey?: string | null;
-      monitorProfiles?: MonitorViewProfile[];
-      monitorBookletVisibility?: AdminRoleAssignment["monitorBookletVisibility"];
-    }>;
-  }): Promise<{ adminUser: AdminUser; roleAssignments: AdminRoleAssignment[] }>;
-  updateAdminUser(input: {
-    sessionToken: string;
-    adminUserId: string;
-    displayName?: string;
-    status?: AdminUserStatus;
-    customTexts?: Record<string, string>;
-    validFrom?: string | null;
-    validTo?: string | null;
-    validForMinutes?: number | null;
-  }): Promise<{ adminUser: AdminUser; roleAssignments: AdminRoleAssignment[] }>;
-  deleteAdminUser(input: {
-    sessionToken: string;
-    adminUserId: string;
-    confirmationPassword?: string;
-  }): Promise<{
-    adminUserId: string;
-    username: string;
-    deletedRoleAssignmentCount: number;
-    deletedSessionCount: number;
-  }>;
-  resetAdminUserPassword(input: {
-    sessionToken: string;
-    adminUserId: string;
-    password: string;
-  }): Promise<{ adminUser: AdminUser; roleAssignments: AdminRoleAssignment[] }>;
-  assignAdminRole(input: {
-    sessionToken: string;
-    adminUserId: string;
-    role: AdminRole;
-    confirmationPassword?: string;
-    accessMode?: AdminRoleAccessMode | "RW" | "RO";
-    tenantKey?: string | null;
-    workspaceKey?: string | null;
-    groupKey?: string | null;
-    monitorProfiles?: MonitorViewProfile[];
-    monitorBookletVisibility?: AdminRoleAssignment["monitorBookletVisibility"];
-  }): Promise<{ adminUser: AdminUser; roleAssignments: AdminRoleAssignment[] }>;
-  revokeAdminRole(input: {
-    sessionToken: string;
-    adminUserId: string;
-    roleAssignmentId: string;
-    confirmationPassword?: string;
-  }): Promise<{ adminUser: AdminUser; roleAssignments: AdminRoleAssignment[] }>;
-  listAdminAuditEvents(input: {
-    sessionToken: string;
-    delegatedWorkspace?: DelegatedAdminReadScope;
-    eventType?: AdminAuditEventType;
-    actorAdminUserId?: string;
-    subjectAdminUserId?: string;
-    limit?: number;
-  }): Promise<AdminAuditEvent[]>;
-};
-
-export type ApplicationSettingsPort = {
-  getApplicationSettings(): Promise<ApplicationSettings>;
-  updateApplicationSettings(input: {
-    sessionToken: string;
-    appTitle: string;
-    mainLogo?: string;
-    themeName?: ApplicationSettings["themeName"];
-    introHtml?: string;
-    legalNoticeHtml?: string;
-    privacyNotice?: string;
-    accessibilityNotice?: string;
-    customTexts?: Record<string, string>;
-    assetAssignments?: ApplicationSettings["assetAssignments"];
-    globalWarningText?: string | null;
-    globalWarningExpiresAt?: string | null;
-  }): Promise<ApplicationSettings>;
-  patchOriginalApplicationSettings(input: Partial<Omit<Parameters<ApplicationSettingsPort["updateApplicationSettings"]>[0], "sessionToken">> & {
-    sessionToken: string;
-    assetAssignmentIds?: ApplicationSettings["assetAssignments"];
-    expectedAssetAssignmentIds?: ApplicationSettings["assetAssignments"];
-  }): Promise<ApplicationSettings>;
-  patchNativeSystemConfig(input: {
-    token: string;
-    category: "app" | "custom-texts";
-    body: Record<string, unknown>;
-  }): Promise<void>;
-  listApplicationAssets(input: {
-    sessionToken: string;
-  }): Promise<ApplicationAsset[]>;
-  getOriginalApplicationAssetEditor(input: { sessionToken: string }): Promise<{
-    items: import("./original-application-asset.js").OriginalApplicationAssetSummary[];
-    applicationSettings: ApplicationSettings;
-    assetAssignmentIds: ApplicationSettings["assetAssignments"];
-  }>;
-  getApplicationAsset(input: {
-    applicationAssetId?: string;
-    originalName?: string;
-  }): Promise<ApplicationAsset>;
-  uploadApplicationAsset(input: {
-    sessionToken: string;
-    originalName: string;
-    mediaType: string;
-    dataBase64: string;
-  }): Promise<ApplicationAsset>;
-  deleteApplicationAsset(input: {
-    sessionToken: string;
-    applicationAssetId: string;
-    cascadeAssignments?: boolean;
-  }): Promise<ApplicationAsset>;
-};
-
-export type FirstSlicePorts = {
-  applicationSettings: ApplicationSettingsPort;
-  attachments: AttachmentPort;
-  originalAttachments: import('./original-attachment.js').OriginalAttachmentPort;
-  adminAuth: AdminAuthPort;
-  adminDirectory: AdminDirectoryPort;
-  platform: PlatformPort;
-  contentIntake: ContentIntakePort;
-  workspaceAdminRead: WorkspaceAdminReadPort;
-  workspaceResults: WorkspaceResultsPort;
-  workspaceReview: WorkspaceReviewPort;
-  participantRuntime: ParticipantRuntimePort;
-  participantAccess: ParticipantAccessPort;
-  /** Trusted native authentication core; HTTP must separately enforce configured proof of work. */
-  originalAuthentication: import('./original-authentication.js').OriginalAuthenticationPort;
-  originalTest: import('./original-test.js').OriginalTestPort;
-  originalCommand: import('./original-command.js').OriginalCommandPort;
-  originalMonitor: import('./original-monitor.js').OriginalMonitorPort;
-  originalUnit:import('./original-unit.js').OriginalUnitPort;
-  originalReview:import('./original-review.js').OriginalReviewPort;
-  originalSession: import('./original-session.js').OriginalSessionPort;
-  originalAssets:import('./original-asset.js').OriginalAssetPort;
-  originalSystemCheck:import('./original-system-check.js').OriginalSystemCheckPort;
-  originalAdminSession: import('./original-admin-session.js').OriginalAdminSessionPort;
-  originalAdminDirectory: import('./original-admin-directory.js').OriginalAdminDirectoryPort;
-  originalAdminPermissions: import('./original-admin-permissions.js').OriginalAdminPermissionsPort;
-  originalGroupResults: import('./original-group-results.js').OriginalGroupResultsPort;
-  originalWorkspaceAdministration: import('./original-workspace-administration.js').OriginalWorkspaceAdministrationPort;
-  originalWorkspaceReport:ReturnType<typeof createOriginalWorkspaceReportPort>;
-  originalTestAdministration: import('./original-test-administration.js').OriginalTestAdministrationPort;
-  monitorRead: MonitorReadPort;
-  monitorControl: MonitorControlPort;
-  systemCheck: SystemCheckPort;
-};
 
 
 export const firstSliceUseCases = {
@@ -1993,365 +388,6 @@ export const firstSliceUseCases = {
   listOpenMonitorRuns: "ListOpenMonitorRuns",
   issueMonitorRunCommand: "IssueMonitorRunCommand"
 } as const;
-
-export type CreateImportJobResult = {
-  importJob: ImportJob;
-  stagedContentRelease: ContentRelease | null;
-  participantRosterImport?: ParticipantRosterImportSummary;
-};
-
-export type ContentReleaseActivationSummary = {
-  forced: boolean;
-  previousActiveContentReleaseId: string | null;
-  supersededOpenRunCount: number;
-  supersededOpenRuns: OpenMonitorRun[];
-};
-
-export type ActivateContentReleaseResult = {
-  contentRelease: ContentRelease;
-  activation: ContentReleaseActivationSummary;
-};
-
-export type ActivateContentReleaseBlockedDetails = {
-  activeContentReleaseId: string;
-  openRuns: OpenMonitorRun[];
-};
-
-export type FirstSliceServices = FirstSlicePorts & {
-  createImportJobWithRelease(input: {
-    tenantKey: string;
-    workspaceKey: string;
-    sourcePackageId: string;
-    dependencySourcePackageIds?: string[];
-    dependencySelectionRevision?: string;
-  }): Promise<CreateImportJobResult>;
-};
-
-export type FirstSliceRepository = import('./original-system-check.js').OriginalSystemCheckRepository & import('./original-admin-session.js').OriginalAdminSessionRepository & import('./original-monitor-store.js').OriginalMonitorRepository & import('./original-command-queue.js').OriginalCommandRepository & ParticipantAccessRepository & import('./original-session-token.js').OriginalSessionTokenRepository & {
-  getApplicationSettings(): Promise<ApplicationSettings | null>;
-  saveApplicationSettings(settings: ApplicationSettings): Promise<void>;
-  /** Read, validate assets, and commit settings plus audit in one shared write boundary. */
-  mutateApplicationSettings(transform: (previous: ApplicationSettings | null, assets?: ReadonlyArray<import('./original-application-asset.js').OriginalApplicationAsset>) => {settings:ApplicationSettings; auditEvent:AdminAuditEvent}, originalAssets?:true): Promise<ApplicationSettings>;
-  getOriginalApplicationAssets(context?:import('./original-application-asset.js').OriginalApplicationAssetContext):Promise<{assets:import('./original-application-asset.js').OriginalApplicationAsset[];settings:ApplicationSettings|null;scopedAssignments:Record<string,string>}>;
-  getOriginalApplicationAssetByStoredName(storedName:string):Promise<ApplicationAsset|null>;
-  listApplicationAssets(): Promise<ApplicationAsset[]>;
-  getApplicationAssetById(
-    applicationAssetId: string
-  ): Promise<ApplicationAsset | null>;
-  getApplicationAssetByOriginalName(
-    originalName: string
-  ): Promise<ApplicationAsset | null>;
-  saveApplicationAsset(applicationAsset: ApplicationAsset, replaceByOriginalName?: boolean): Promise<{ applicationAsset: ApplicationAsset; replaced: boolean; originalAsset: import('./original-application-asset.js').OriginalApplicationAsset }>;
-  deleteApplicationAsset(applicationAssetId: string): Promise<boolean>;
-  mutateApplicationAssetDeletion(input: import("./application-asset-mutation.js").ApplicationAssetDeletionInput): Promise<ApplicationAsset | null>;
-  listAttachmentFilesByWorkspace(
-    tenantId: string,
-    workspaceId: string
-  ): Promise<AttachmentFile[]>;
-  getAttachmentFileById(attachmentFileId: string): Promise<AttachmentFile | null>;
-  saveAttachmentFile(attachmentFile: AttachmentFile): Promise<void>;
-  deleteAttachmentFile(attachmentFileId: string): Promise<boolean>;
-  listAdminUsers(): Promise<AdminUser[]>;
-  listAdminIdentities?(): Promise<Pick<AdminUser, "adminUserId" | "username">[]>;
-  getAdminUserById(adminUserId: string): Promise<AdminUser | null>;
-  getAdminUserByUsername(username: string): Promise<AdminUser | null>;
-  getAdminLoginAttempt(username: string): Promise<AdminLoginAttempt | null>;
-  recordAdminLoginFailure(input: {
-    username: string;
-    attemptedAt: string;
-    expiresAt: string;
-  }): Promise<AdminLoginAttempt>;
-  consumeProofOfWorkChallenge(input: {
-    challengeId: string;
-    consumedAt: string;
-    expiresAt: string;
-  }): Promise<boolean>;
-  saveAdminUser(adminUser: AdminUser): Promise<void>;
-  deleteAdminUser(adminUserId: string): Promise<{
-    deletedRoleAssignmentCount: number;
-    deletedSessionCount: number;
-  }>;
-  listAdminRoleAssignmentsByUserId(
-    adminUserId: string
-  ): Promise<AdminRoleAssignment[]>;
-  saveAdminRoleAssignment(roleAssignment: AdminRoleAssignment): Promise<void>;
-  deleteAdminRoleAssignment(roleAssignmentId: string): Promise<void>;
-  listAdminAuditEvents(): Promise<AdminAuditEvent[]>;
-  saveAdminAuditEvent(auditEvent: AdminAuditEvent): Promise<void>;
-  listAdminSessions(): Promise<AdminSession[]>;
-  getAdminSessionByToken(token: string): Promise<AdminSession | null>;
-  saveAdminSession(adminSession: AdminSession, earlierLoginAttempt?: AdminLoginAttempt): Promise<void>;
-  getTenantByKey(tenantKey: string): Promise<Tenant | null>;
-  listTenants(): Promise<Tenant[]>;
-  saveTenant(tenant: Tenant): Promise<void>;
-  getWorkspaceByScope(
-    tenantKey: string,
-    workspaceKey: string
-  ): Promise<Workspace | null>;
-  getWorkspaceByWorkspaceKey(workspaceKey: string): Promise<Workspace | null>;
-  listWorkspacesByTenantId(tenantId: string): Promise<Workspace[]>;
-  saveWorkspace(scope: {
-    tenantKey: string;
-    workspaceKey: string;
-    workspace: Workspace;
-  }): Promise<void>;
-  deleteWorkspaceAggregate(input: {
-    tenantKey: string;
-    workspaceKey: string;
-    tenantId: string;
-    workspaceId: string;
-    auditEvent: AdminAuditEvent;
-  }): Promise<WorkspaceAggregateDeletionCounts | null>;
-  /** Omitted kinds return all scoped events; an explicit empty list returns none. */
-  listWorkspaceActivityEventsByWorkspace(
-    tenantId: string,
-    workspaceId: string,
-    eventTypes?: readonly string[]
-  ): Promise<WorkspaceActivityEvent[]>;
-  saveWorkspaceActivityEvent(
-    activityEvent: WorkspaceActivityEvent,
-    authority?: OriginalWorkspaceWriteAuthority
-  ): Promise<void>;
-  /** Compare with current reports and append an import in the same write boundary. */
-  saveSystemCheckReportImport(
-    activityEvent: WorkspaceActivityEvent,
-    findExisting: (events: WorkspaceActivityEvent[]) => SystemCheckReport | undefined
-  ): Promise<SystemCheckReport | undefined>;
-  deleteWorkspaceActivityEventsByIds(activityEventIds: string[]): Promise<number>;
-  deleteOriginalSystemCheckReportEvents(input: {
-    authority: OriginalWorkspaceWriteAuthority;
-    activityEventIds: string[];
-  }): Promise<string[]>;
-  getSourcePackageById(sourcePackageId: string): Promise<SourcePackage | null>;
-  /** One snapshot of file lineage plus only the documents required by the
-   * indicated projection. Not a source of historical archives or write data. */
-  readWorkspaceFileSnapshot?(tenantId: string, workspaceId: string, documents: WorkspaceSnapshotDocuments): Promise<{
-    sourcePackages: SourcePackage[]; activityEvents: WorkspaceActivityEvent[];
-  }>;
-  listSourcePackagesByWorkspace(
-    tenantId: string,
-    workspaceId: string
-  ): Promise<SourcePackage[]>;
-  saveSourcePackage(sourcePackage: SourcePackage): Promise<void>;
-  mutateSourcePackageImport(mutation: SourcePackageImportMutation, authority?: OriginalWorkspaceWriteAuthority): Promise<boolean>;
-  reserveSourcePackageAssembly(input: {
-    assembledSourcePackage: SourcePackage;
-    assemblyActivityEvent: WorkspaceActivityEvent;
-    expectedWorkspaceSourcePackageReferenceRevision: string;
-    authority?: OriginalWorkspaceWriteAuthority;
-  }): Promise<boolean>;
-  publishWorkspaceFiles(input: WorkspaceFilePublicationInput, authority?: OriginalWorkspaceWriteAuthority): Promise<boolean>;
-  acquireOriginalWorkspaceFileMutation(input:{authority:OriginalWorkspaceWriteAuthority;id:string}):Promise<boolean>;
-  releaseOriginalWorkspaceFileMutation(input:{tenantId:string;workspaceId:string;id:string;now?:()=>string}):Promise<void>;
-  reserveWorkspaceFileUpload(input: {
-    sourcePackage: SourcePackage;
-    createdActivityEvent: WorkspaceActivityEvent;
-    expectedWorkspaceSourcePackageReferenceRevision: string;
-    authority?: OriginalWorkspaceWriteAuthority;
-  }): Promise<boolean>;
-  reserveSourcePackageReplacement(input: {
-    replacedSourcePackageId: string;
-    replacementSourcePackage: SourcePackage;
-    replacementActivityEvent: WorkspaceActivityEvent;
-    expectedWorkspaceSourcePackageReferenceRevision: string;
-    authority?: OriginalWorkspaceWriteAuthority;
-  }): Promise<boolean>;
-  deleteSourcePackageAggregate(input: {
-    tenantId: string;
-    workspaceId: string;
-    sourcePackageId: string;
-    expectedImportJobIds: string[];
-    expectedContentReleaseIds: string[];
-    expectedWorkspaceSourcePackageReferenceRevision: string;
-    authority?: OriginalWorkspaceWriteAuthority;
-    deletionActivityEvent?: WorkspaceActivityEvent;
-  }): Promise<boolean>;
-  getImportJobById(importJobId: string): Promise<ImportJob | null>;
-  listImportJobsByWorkspace(
-    tenantId: string,
-    workspaceId: string
-  ): Promise<ImportJob[]>;
-  saveImportJob(importJob: ImportJob): Promise<void>;
-  getContentReleaseById(contentReleaseId: string): Promise<ContentRelease | null>;
-  listContentReleasesByWorkspace(
-    tenantId: string,
-    workspaceId: string
-  ): Promise<ContentRelease[]>;
-  saveContentRelease(contentRelease: ContentRelease): Promise<void>;
-  getContentReleaseActivationRevision(tenantId: string, workspaceId: string): Promise<string>;
-  commitContentReleaseActivation(input: ContentReleaseActivationCommit, authority?: OriginalWorkspaceWriteAuthority): Promise<boolean>;
-  getParticipantSessionById(
-    participantSessionId: string
-  ): Promise<ParticipantSession | null>;
-  listParticipantSessionsByWorkspace(
-    tenantId: string,
-    workspaceId: string
-  ): Promise<ParticipantSession[]>;
-  saveParticipantSession(participantSession: ParticipantSession): Promise<void>;
-  /** Refresh imported validity without recreating a concurrently deleted person. */
-  updateParticipantSessionValidity(input: {participantSessionId: string; tenantId: string; workspaceId: string; validUntil: string | null}, authority?: OriginalWorkspaceWriteAuthority): Promise<void>;
-  /** Atomic native Login/suffix lookup and creation; validate runs before any durable effect. */
-  resolveOriginalParticipantSession(candidate: ParticipantSession, validate?: (person: Readonly<ParticipantSession>) => void): Promise<import('./original-person-identity.js').OriginalPersonResolution | null>;
-  ensureOriginalPersonCredential(input:import('./original-person-number.js').OriginalPersonCredentialInput):Promise<boolean>;
-  listOriginalPersonTestIdentities(scope:import('./original-person-tests.js').OriginalPersonTestScope):Promise<import('./original-person-tests.js').OriginalPersonTestIdentity[]>;
-  /** Genuine durable native identity; unknown historical people return null. */
-  getOriginalPersonNumber(input: import('./original-person-number.js').OriginalPersonNumberScope): Promise<string | null>;
-  /** First validated credential login wins; returns null if the workspace was deleted. */
-  getOrCreateOriginalParticipantGroup(input: Omit<import("@testcenter-rewrite-app/domain").OriginalParticipantGroup, "lastModifiedAt">): Promise<import("@testcenter-rewrite-app/domain").OriginalParticipantGroup | null>;
-  listOriginalParticipantGroupsByWorkspace(tenantId: string, workspaceId: string): Promise<import("@testcenter-rewrite-app/domain").OriginalParticipantGroup[]>;
-  /** Updates one native Login association and all its linked persons atomically. */
-  bindOriginalLoginGroup(input: import('./original-login-binding.js').OriginalLoginBindingInput): Promise<import('@testcenter-rewrite-app/domain').OriginalLoginBinding | null>;
-  listOriginalLoginBindingsByWorkspace(tenantId: string, workspaceId: string): Promise<import('@testcenter-rewrite-app/domain').OriginalLoginBinding[]>;
-  listParticipantRosterEntriesByWorkspace(
-    tenantId: string,
-    workspaceId: string
-  ): Promise<ParticipantRosterEntry[]>;
-  listOperationalLoginMigrationCandidatesByWorkspace(
-    tenantId: string,
-    workspaceId: string
-  ): Promise<OriginalTestcenterOperationalLoginCandidate[]>;
-  replaceOperationalLoginMigrationCandidatesByWorkspace(
-    tenantId: string,
-    workspaceId: string,
-    candidates: OriginalTestcenterOperationalLoginCandidate[],
-    nativeLogins?: import('./original-operational-login.js').OriginalOperationalLogin[],
-    expectedPhysicalRosterRevision?: string,
-    preserveExistingNativeLogins?: boolean,
-    authority?: OriginalWorkspaceWriteAuthority
-  ): Promise<boolean>;
-  /** Private native identities; never serialized as public migration candidates. */
-  listOriginalOperationalLoginsByWorkspace(tenantId: string, workspaceId: string): Promise<import('./original-operational-login.js').OriginalOperationalLogin[]>;
-  getParticipantRosterPasswordHash(
-    tenantId: string,
-    workspaceId: string,
-    loginKey: string
-  ): Promise<string | null>;
-  saveParticipantRosterEntry(
-    participantRosterEntry: ParticipantRosterEntry,
-    passwordHash: string | null,
-    authority?: OriginalWorkspaceWriteAuthority
-  ): Promise<void>;
-  getParticipantLoginAttempt(
-    tenantId: string,
-    workspaceId: string,
-    loginKey: string
-  ): Promise<ParticipantLoginAttempt | null>;
-  recordParticipantLoginFailure(input: {
-    tenantId: string;
-    workspaceId: string;
-    loginKey: string;
-    attemptedAt: string;
-    expiresAt: string;
-  }): Promise<ParticipantLoginAttempt>;
-  resetParticipantLoginAttempts(
-    tenantId: string,
-    workspaceId: string,
-    loginKey: string
-  ): Promise<void>;
-  getTestRunById(testRunId: string): Promise<TestRun | null>;
-  /** Session claims read only scope/identity/lock/opening metadata, never answer or timer payloads. */
-  listOriginalSessionTestFlags(participantSessionId: string): Promise<import('./original-session.js').OriginalSessionTest[]>;
-  /** One committed inventory snapshot; never returns response/timer values or private review text. */
-  getOriginalUnit(input: import('./original-unit-record.js').OriginalUnitInput, attachmentTestNumber?: string): Promise<import('@testcenter-rewrite-app/domain').OriginalNativeUnit | null>;
-  mutateOriginalUnit(input: import('./original-unit-record.js').OriginalUnitInput, transform: import('./original-unit-record.js').OriginalUnitTransform): Promise<import('@testcenter-rewrite-app/domain').OriginalNativeUnit | null>;
-  mutateOriginalAttachment(input: OriginalAttachmentMutation): Promise<void>;
-  listOriginalUnitsByWorkspace(tenantId: string, workspaceId: string, testRunIds?: string[], options?: {includeLegacyAttachmentParts: true}): Promise<import("@testcenter-rewrite-app/domain").OriginalNativeUnit[]>;
-  listOriginalReviews(scope:import('./original-review-record.js').OriginalReviewScope):Promise<import('./original-review-record.js').OriginalNativeReview[]>;
-  mutateOriginalReview(scope:import('./original-review-record.js').OriginalReviewScope,operation:import('./original-review-record.js').OriginalReviewMutation):Promise<import('./original-review-record.js').OriginalNativeReview|null>;
-  listOriginalReviewsByPerson(scope:{participantSessionId:string;tenantId:string;workspaceId:string}):Promise<import('./original-review-record.js').OriginalNativeReview[]>;
-  getOriginalGroupResultInventory(tenantId: string, workspaceId: string): Promise<import('./original-group-results.js').OriginalGroupResultInventory>;
-  getOriginalTestAdministrationInventory(tenantId:string,workspaceId:string):Promise<import('./original-test-administration.js').OriginalTestAdministrationInventory>;
-  deleteOriginalSelectedTests(input:import('./original-test-deletion.js').OriginalTestDeletionInput):Promise<import('./original-test-deletion.js').OriginalTestDeletionResult|null>;
-  /** Commit canonical group Run results and their audit record together. */
-  deleteGroupResultsAggregate(input: GroupResultsDeletionInput): Promise<GroupResultsDeletion | null>;
-  /** Atomically delete native group snapshots, current session descendants and capabilities. */
-  deleteOriginalGroupResults(input: import('./original-group-deletion.js').OriginalGroupDeletionInput): Promise<import('./original-group-deletion.js').OriginalGroupDeletionResult | null>;
-  listTestRunsByParticipantSessionId(
-    participantSessionId: string
-  ): Promise<TestRun[]>;
-  getOpenTestRunByParticipantSessionId(
-    participantSessionId: string
-  ): Promise<TestRun | null>;
-  listTestRunsByWorkspace(tenantId: string, workspaceId: string): Promise<TestRun[]>;
-  /** Allocate/reuse an Original decimal Test number inside the current parent's write boundary. */
-  getOrCreateOriginalWorkspaceNumber(input: import('./original-workspace-number.js').OriginalWorkspaceNumberScope): Promise<string>;
-  getOriginalWorkspaceReportSnapshot(input:import('./original-workspace-reports.js').OriginalReportRequest):Promise<import('./original-workspace-reports.js').OriginalWorkspaceReportSnapshot>;
-  findOriginalWorkspaceAdministrationScope(workspaceNumber:string):Promise<import('./original-workspace-administration.js').OriginalWorkspaceAdministrationScope|null>;
-  matchesOriginalWorkspaceNumber(input: import('./original-workspace-number.js').OriginalWorkspaceNumberScope & {workspaceNumber:string}): Promise<boolean>;
-  findOriginalTestNumber(input: {testNumber:string;tenantId:string;workspaceId:string;participantSessionId:string}): Promise<import('./original-test-number.js').OriginalTestNumberRecord|null>;
-  /** Append native Test logs under current metadata ownership, without rewriting its Run. */
-  appendOriginalTestLogs(input: import('./original-test-log.js').OriginalTestLogInput, logs: ParticipantTestLog[]): Promise<void>;
-  lockOriginalTest(input: import('./original-test-number.js').OriginalTestNumberRecord, timestamp: string): Promise<void>;
-  getOrCreateOriginalTestNumber(input: import('./original-test-number.js').OriginalTestNumberInput): Promise<string>;
-  saveTestRun(testRun: TestRun): Promise<void>;
-  /** Read current parent/Run and commit the pure projection, logs and activity in one write boundary. */
-  mutateParticipantRun(input: ParticipantRunMutationInput,
-    transform: (context: ParticipantRunMutationContext) => ParticipantRunMutationEffect | null
-  ): Promise<ParticipantRunMutationResult | null>;
-  appendParticipantRunCommand(command: ParticipantRunCommandInput): Promise<ParticipantRunCommand | null>;
-  listPendingParticipantRunCommands(scope: ParticipantRunCommandScope): Promise<ParticipantRunCommand[]>;
-  acknowledgeParticipantRunCommand(input: ParticipantRunCommandScope & {
-    commandId: string;
-    acknowledgedAt: string;
-  }): Promise<ParticipantRunCommand | null>;
-  /** Receipt, Run, logs, activity and optional parent status commit together. */
-  applyParticipantRunCommand(input: ParticipantRunCommandApplicationInput,
-    transform: (context: ParticipantRunCommandApplicationContext) => ParticipantRunCommandEffect
-  ): Promise<ParticipantRunCommandApplicationResult | null>;
-  /** Reserve/reuse one exact assignment; initialize a fresh Run and all its artifacts in that same write. */
-  getOrCreateOriginalPersonTest(candidate:TestRun, consumeExistingSequence?:boolean):Promise<import('./original-person-tests.js').OriginalPersonTestReservation>;
-  getOrCreateTestRunForAssignment(
-    candidate: TestRun,
-    initialize?: ParticipantAssignmentRunInitializer,
-    allocateOriginalNumber?: true
-  ): Promise<{ testRun: TestRun; created: boolean; originalTestNumber?: string }>;
-  /** Activate the current parent under the same lock as Run eligibility; preserve its other fields. */
-  activateParticipantController(input: ParticipantControllerActivationInput): Promise<ParticipantControllerActivationResult | null>;
-  deleteTestRunsByIds(testRunIds: string[]): Promise<number>;
-  /** Native reports consume stored collection order, without the UI timestamp sort. */
-  listParticipantTestLogsByWorkspace(
-    tenantId: string,
-    workspaceId: string,
-    options?: { order: "collection" }
-  ): Promise<ParticipantTestLog[]>;
-  listLatestParticipantTestStateLogsByWorkspace(
-    tenantId: string,
-    workspaceId: string,
-    logKeys: string[]
-  ): Promise<ParticipantTestLog[]>;
-  saveParticipantTestLogs(testLogs: ParticipantTestLog[]): Promise<void>;
-  /** Lease transition and its CONNECTION log commit atomically under a run lock. */
-  updateParticipantPresence(input: ParticipantPresenceMutation): Promise<ParticipantPresenceTransition>;
-  listExpiredParticipantPresence(timestamp: number, limit: number): Promise<Array<{
-    testRunId: string; participantSessionId: string;
-  }>>;
-  deleteParticipantTestLogsByTestRunIds(testRunIds: string[]): Promise<number>;
-  getWorkspaceReviewById(reviewId: string): Promise<WorkspaceReview | null>;
-  listWorkspaceReviewsByWorkspace(
-    tenantId: string,
-    workspaceId: string
-  ): Promise<WorkspaceReview[]>;
-  saveWorkspaceReview(review: WorkspaceReview): Promise<void>;
-  deleteWorkspaceReview(reviewId: string): Promise<boolean>;
-  deleteWorkspaceReviewsByTestRunIds(testRunIds: string[]): Promise<number>;
-};
-
-export type FirstSliceDependencies = {
-  repository: FirstSliceRepository;
-  idGenerator?: () => string;
-  now?: () => string;
-  adminSessionTtlMs?: number;
-  adminLoginMaxFailures?: number;
-  adminLoginFailureWindowMs?: number;
-  adminPasswordPolicy?: AdminPasswordPolicy;
-  participantAccessTimeZone?: string;
-  participantLoginMaxFailures?: number;
-  participantLoginFailureWindowMs?: number;
-  requireLoginPassword?: boolean;
-  originalUiVersion?: '19.0' | '19.2';
-  xmlSchemaProfile?: XmlSchemaProfile;
-  originalXmlSchemaValidator?: OriginalXmlSchemaValidator;
-};
 
 const ADMIN_SESSION_TTL_MS = 12 * 60 * 60 * 1_000;
 const DEFAULT_ADMIN_LOGIN_MAX_FAILURES = 5;

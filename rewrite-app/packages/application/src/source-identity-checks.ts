@@ -1,6 +1,6 @@
 import type { SourcePackage, Workspace, WorkspaceActivityEvent } from "@testcenter-rewrite-app/domain";
 import { FirstSliceError } from "./first-slice-error.js";
-import type { FirstSliceRepository } from "./index.js";
+import type { FirstSliceRepository } from "./ports/repository-contracts.js";
 import { originalPhysicalSourceIds } from "./original-workspace-content-type.js";
 import type { OriginalRosterDuplicate } from "./original-workspace-file-report.js";
 import { collectTesttakersRosterIdentityValues } from "./roster/participant-roster-source.js";

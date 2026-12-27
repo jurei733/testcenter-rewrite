@@ -20,7 +20,8 @@ import {
   normalizeApplicationTitle
 } from "./application-theme.js";
 import { FirstSliceError } from "./first-slice-error.js";
-import type { ApplicationSettingsPort, FirstSliceRepository } from "./index.js";
+import type { ApplicationSettingsPort } from "./ports/administration-contracts.js";
+import type { FirstSliceRepository } from "./ports/repository-contracts.js";
 import { nativeAppConfigPatch } from "./native-app-config.js";
 import type { ApplicationSettingsPatch } from "./native-app-config.js";
 

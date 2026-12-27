@@ -5,7 +5,7 @@ import type {
   MonitorViewProfile
 } from "@testcenter-rewrite-app/domain";
 import { FirstSliceError } from "./first-slice-error.js";
-import type { FirstSliceRepository } from "./index.js";
+import type { FirstSliceRepository } from "./ports/repository-contracts.js";
 import { normalizeMonitorViewProfiles } from "./monitor-view-profiles.js";
 import { requireTenant, requireWorkspace } from "./workspace-scope.js";
 

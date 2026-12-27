@@ -1,7 +1,7 @@
 import {parseOriginalTestName} from './original-test.js';
 import {originalParticipantGroupKeysEqual} from './original-participant-group.js';
 import type {ParticipantBookletAssignment, ParticipantRosterEntry, ParticipantSession, TestRun} from '@testcenter-rewrite-app/domain';
-import type {FirstSliceRepository} from './index.js';
+import type { FirstSliceRepository } from './ports/repository-contracts.js';
 import type {OriginalAuthenticationPort, OriginalAuthenticationState} from './original-authentication.js';
 import {FirstSliceError} from './first-slice-error.js';
 import {isOriginalOperationalLogin,type OriginalOperationalDefinition} from './original-operational-login.js';

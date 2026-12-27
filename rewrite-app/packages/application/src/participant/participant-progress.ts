@@ -1,7 +1,8 @@
 import { mergeVeronaSharedParameters, parseVeronaUnitResponse } from "@testcenter-rewrite-app/contracts";
 import type { ParticipantTestLogEntryInput, TestRun } from "@testcenter-rewrite-app/domain";
 import { FirstSliceError } from "../first-slice-error.js";
-import type { FirstSliceRepository, ParticipantRuntimePort } from "../index.js";
+import type { FirstSliceRepository } from "../ports/repository-contracts.js";
+import type { ParticipantRuntimePort } from "../ports/participant-contracts.js";
 import { normalizeTestRun, resolveParticipantExecutionMode } from "../participant-run-projection.js";
 import { requireRuntimeUnitForBooklet } from "../participant-scope.js";
 import {

@@ -4,7 +4,7 @@ import { createControllerCommands } from "./participant/controller-commands.js";
 import type { ControllerCommandsDependencies } from "./participant/controller-commands.js";
 import { createCurrentRun } from "./participant/current-run.js";
 import type { CurrentRunDependencies } from "./participant/current-run.js";
-import type { ParticipantRuntimePort } from "./index.js";
+import type { ParticipantRuntimePort } from "./ports/participant-contracts.js";
 import { createParticipantCommands } from "./participant/participant-commands.js";
 import type { ParticipantCommandsDependencies } from "./participant/participant-commands.js";
 import { createParticipantConnections } from "./participant/participant-connections.js";

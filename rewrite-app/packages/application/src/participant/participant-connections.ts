@@ -1,4 +1,5 @@
-import type { FirstSliceRepository, ParticipantRuntimePort } from "../index.js";
+import type { FirstSliceRepository } from "../ports/repository-contracts.js";
+import type { ParticipantRuntimePort } from "../ports/participant-contracts.js";
 import { normalizeParticipantSessionId, normalizeTestRunId } from "./delivery-input.js";
 import type { ParticipantSessions } from "./participant-sessions.js";
 

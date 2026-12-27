@@ -8,11 +8,11 @@ import { FirstSliceError } from "./first-slice-error.js";
 import type { ImportJobs } from "./import-jobs.js";
 import type {
   ContentIntakePort,
-  FirstSliceDependencies,
-  FirstSliceRepository,
   ReplaceWorkspaceFileResult,
   SingleWorkspaceFileUploadResult
-} from "./index.js";
+} from "./ports/content-contracts.js";
+import type { FirstSliceDependencies } from "./ports/service-contracts.js";
+import type { FirstSliceRepository } from "./ports/repository-contracts.js";
 import { resourceNameConflictMessage, resourceStorageNames } from "./original-resource-package.js";
 import type { createOriginalResourcePackages } from "./original-resource-package.js";
 import { assertWorkspaceUploadName } from "./original-workspace-archive.js";

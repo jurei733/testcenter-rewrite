@@ -8,7 +8,8 @@ import type {
 import { createHash } from "node:crypto";
 import { FirstSliceError } from "./first-slice-error.js";
 import type { ImportJobs } from "./import-jobs.js";
-import type { ContentIntakePort, FirstSliceRepository } from "./index.js";
+import type { ContentIntakePort } from "./ports/content-contracts.js";
+import type { FirstSliceRepository } from "./ports/repository-contracts.js";
 import { originalPhysicalSourceIds } from "./original-workspace-content-type.js";
 import { sourcePackageImportActivityIds } from "./source-package-import.js";
 import { resolveWorkspaceDependencySourcePackages } from "./source/workspace-dependencies.js";

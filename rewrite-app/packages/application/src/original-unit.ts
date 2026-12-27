@@ -1,6 +1,6 @@
 import {originalUnitLogIdPrefix} from '@testcenter-rewrite-app/domain';
 import type {OriginalNativeUnit,ParticipantTestLog} from '@testcenter-rewrite-app/domain';
-import type {FirstSliceRepository} from './index.js';
+import type { FirstSliceRepository } from './ports/repository-contracts.js';
 import type {OriginalAuthenticationPort} from './original-authentication.js';
 import {FirstSliceError} from './first-slice-error.js';
 import {resolveOriginalOwnedTestScope} from './original-test-access.js';

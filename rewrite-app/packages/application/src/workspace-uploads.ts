@@ -10,12 +10,9 @@ import { isSafeRelativeArchivePath, normalizeZipEntryPath } from "./archive/arch
 import { readZipEntries } from "./archive/zip-directory.js";
 import type { ZipEntry } from "./archive/zip-directory.js";
 import { FirstSliceError } from "./first-slice-error.js";
-import type {
-  ContentIntakePort,
-  FirstSliceDependencies,
-  FirstSliceRepository,
-  UploadWorkspaceFileResult
-} from "./index.js";
+import type { ContentIntakePort, UploadWorkspaceFileResult } from "./ports/content-contracts.js";
+import type { FirstSliceDependencies } from "./ports/service-contracts.js";
+import type { FirstSliceRepository } from "./ports/repository-contracts.js";
 import { originalResourceMediaType } from "./original-resource-media-type.js";
 import { indexResourceStorageNames, resourceNameConflictMessage } from "./original-resource-package.js";
 import {

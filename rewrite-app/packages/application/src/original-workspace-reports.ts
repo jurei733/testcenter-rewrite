@@ -1,7 +1,7 @@
 import type {AttachmentFile,OriginalLoginBinding,OriginalNativeUnit,ParticipantSession,ParticipantTestLog,TestRun} from '@testcenter-rewrite-app/domain';
 import {exactParticipantTestLogTimestamp,originalUnitLogIdPrefix,originalTestLogIdPrefix,originalTestStateLogIdPrefix} from '@testcenter-rewrite-app/domain';
 import {MAX_SELECTED_RESULT_GROUPS} from '@testcenter-rewrite-app/contracts/original-group-results';
-import type {FirstSliceRepository} from './index.js';
+import type { FirstSliceRepository } from './ports/repository-contracts.js';
 import type {OriginalPersonNumberRecord} from './original-person-number.js';
 import type {OriginalTestNumberRecord} from './original-test-number.js';
 import {selectOriginalPersonNumber} from './original-person-number.js';

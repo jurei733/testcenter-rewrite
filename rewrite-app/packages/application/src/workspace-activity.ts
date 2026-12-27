@@ -1,5 +1,5 @@
 import type { WorkspaceActivityEvent } from "@testcenter-rewrite-app/domain";
-import type { FirstSliceRepository } from "./index.js";
+import type { FirstSliceRepository } from "./ports/repository-contracts.js";
 import type { OriginalWorkspaceWriteAuthority } from "./original-workspace-write.js";
 
 type WorkspaceActivityDependencies = {

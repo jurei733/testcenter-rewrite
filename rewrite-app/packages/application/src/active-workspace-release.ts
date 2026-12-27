@@ -1,5 +1,5 @@
 import type { ContentRelease } from "@testcenter-rewrite-app/domain";
-import type { FirstSliceRepository } from "./index.js";
+import type { FirstSliceRepository } from "./ports/repository-contracts.js";
 
 export const getActiveWorkspaceRelease = async (
   repository: Pick<FirstSliceRepository, "listContentReleasesByWorkspace">,

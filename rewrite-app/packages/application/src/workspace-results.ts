@@ -10,7 +10,8 @@ import { isDeepStrictEqual } from "node:util";
 import { FirstSliceError } from "./first-slice-error.js";
 import { normalizeGroupKey } from "./group-key.js";
 import { selectGroupResultsDeletion } from "./group-results-deletion.js";
-import type { FirstSliceRepository, WorkspaceResultsPort } from "./index.js";
+import type { FirstSliceRepository } from "./ports/repository-contracts.js";
+import type { WorkspaceResultsPort } from "./ports/workspace-write-contracts.js";
 import {
   captureOriginalSystemCheckImport,
   originalSystemCheckReportIdentity

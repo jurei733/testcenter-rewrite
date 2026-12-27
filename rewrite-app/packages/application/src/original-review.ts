@@ -1,6 +1,6 @@
 import {readOriginalReviewReports, type OriginalReviewReportReader} from './original-review-report.js';
 import type {OriginalReportFormat} from '@testcenter-rewrite-app/contracts';
-import type {FirstSliceRepository} from './index.js';
+import type { FirstSliceRepository } from './ports/repository-contracts.js';
 import type {OriginalAuthenticationPort} from './original-authentication.js';
 import {readOriginalPerson,readOriginalTestPerson,resolveOriginalOwnedTestScope} from './original-test-access.js';
 import {formatOriginalReviewListJson,requireOriginalReviewMode,originalReviewNumber,

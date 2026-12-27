@@ -4,7 +4,9 @@ import type {
   WorkspaceSourcePackageListSummary
 } from "@testcenter-rewrite-app/domain";
 import { FirstSliceError } from "./first-slice-error.js";
-import type { FirstSliceDependencies, FirstSliceRepository, WorkspaceAdminReadPort } from "./index.js";
+import type { FirstSliceDependencies } from "./ports/service-contracts.js";
+import type { FirstSliceRepository } from "./ports/repository-contracts.js";
+import type { WorkspaceAdminReadPort } from "./ports/workspace-read-contracts.js";
 import type { createOriginalResourcePackages } from "./original-resource-package.js";
 import { applyWorkspaceArchiveTimestamps } from "./original-workspace-archive.js";
 import {

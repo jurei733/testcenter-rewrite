@@ -1,5 +1,5 @@
 import type { AdminAuditEvent } from "@testcenter-rewrite-app/domain";
-import type { FirstSliceRepository } from "./index.js";
+import type { FirstSliceRepository } from "./ports/repository-contracts.js";
 
 type AdminAuditDependencies = {
   repository: Pick<FirstSliceRepository, "saveAdminAuditEvent">;

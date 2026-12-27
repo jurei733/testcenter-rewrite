@@ -1,5 +1,5 @@
 import type {SourcePackage, Workspace, WorkspaceActivityEvent} from '@testcenter-rewrite-app/domain';
-import type {FirstSliceRepository} from './index.js';
+import type { FirstSliceRepository } from './ports/repository-contracts.js';
 import {originalPhysicalSourceIds, selectOriginalPhysicalWorkspaceFiles} from './original-workspace-content-type.js';
 import {selectCurrentWorkspaceFiles} from './workspace-file-catalog.js';
 

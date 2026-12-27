@@ -1,6 +1,6 @@
 import type { ContentRelease, ParticipantSession } from "@testcenter-rewrite-app/domain";
 import { FirstSliceError } from "./first-slice-error.js";
-import type { FirstSliceRepository } from "./index.js";
+import type { FirstSliceRepository } from "./ports/repository-contracts.js";
 
 export const requireContentRelease = async (
   repository: Pick<FirstSliceRepository, "getContentReleaseById">,

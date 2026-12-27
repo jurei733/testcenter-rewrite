@@ -1,6 +1,7 @@
 import type { ContentRelease, WorkspaceReview } from "@testcenter-rewrite-app/domain";
 import { FirstSliceError } from "./first-slice-error.js";
-import type { FirstSliceRepository, WorkspaceReviewPort } from "./index.js";
+import type { FirstSliceRepository } from "./ports/repository-contracts.js";
+import type { WorkspaceReviewPort } from "./ports/workspace-write-contracts.js";
 import { normalizeTestRun, toPublicParticipantRosterEntry } from "./participant-run-projection.js";
 import { requireParticipantSession, requireRuntimeUnitForBooklet } from "./participant-scope.js";
 import { resultExportReadLimit } from "./result-export-limit.js";

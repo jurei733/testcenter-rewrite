@@ -1,5 +1,6 @@
 import type { ContentRelease, TestRun } from "@testcenter-rewrite-app/domain";
-import type { FirstSliceRepository, WorkspaceAdminReadPort } from "./index.js";
+import type { FirstSliceRepository } from "./ports/repository-contracts.js";
+import type { WorkspaceAdminReadPort } from "./ports/workspace-read-contracts.js";
 import { resolveOpenMonitorBookletError } from "./monitor-booklet.js";
 import { normalizeTestRun } from "./participant-run-projection.js";
 import { formatWorkspaceOverviewCsv } from "./reporting/workspace-csv.js";

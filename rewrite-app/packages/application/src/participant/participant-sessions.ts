@@ -1,7 +1,7 @@
 import type { ContentRelease, ParticipantSession } from "@testcenter-rewrite-app/domain";
 import { getActiveWorkspaceRelease } from "../active-workspace-release.js";
 import { FirstSliceError } from "../first-slice-error.js";
-import type { FirstSliceRepository } from "../index.js";
+import type { FirstSliceRepository } from "../ports/repository-contracts.js";
 import { requireParticipantSession } from "../participant-scope.js";
 import { findParticipantRosterEntryByLoginKey } from "./participant-lookup.js";
 import { assertParticipantAccessWindow } from "./participant-window.js";

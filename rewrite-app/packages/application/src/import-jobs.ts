@@ -11,7 +11,8 @@ import type {
 import { zipEntryPathIdentity } from "./archive/zip-entry-acceptance.js";
 import { FirstSliceError } from "./first-slice-error.js";
 import { createImportDiagnostic } from "./import-diagnostic.js";
-import type { CreateImportJobResult, FirstSliceRepository } from "./index.js";
+import type { CreateImportJobResult } from "./ports/content-contracts.js";
+import type { FirstSliceRepository } from "./ports/repository-contracts.js";
 import type { OriginalWorkspaceWriteAuthority } from "./original-workspace-write.js";
 import type { RosterImport } from "./roster-import.js";
 import {

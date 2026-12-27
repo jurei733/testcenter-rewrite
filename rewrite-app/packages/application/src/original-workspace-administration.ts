@@ -1,5 +1,6 @@
 import type {AdminRoleAssignment,Tenant,Workspace} from '@testcenter-rewrite-app/domain';
-import type {FirstSliceRepository,AdminAuthPort} from './index.js';
+import type { FirstSliceRepository } from './ports/repository-contracts.js';
+import type { AdminAuthPort } from './ports/administration-contracts.js';
 import type {OriginalWorkspaceNumberRecord} from './original-workspace-number.js';
 import type {OriginalTestSelection} from './original-test-deletion.js';
 import {FirstSliceError} from './first-slice-error.js';

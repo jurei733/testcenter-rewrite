@@ -9,7 +9,7 @@ import type {
   WorkspaceStudyMonitorParticipantDetail,
   WorkspaceStudyMonitorParticipantMatrix
 } from "@testcenter-rewrite-app/domain";
-import type { FirstSliceRepository } from "../index.js";
+import type { FirstSliceRepository } from "../ports/repository-contracts.js";
 import { resolveParticipantGroupLabel } from "../reporting/participant-group-labels.js";
 import { normalizeTestRun, toPublicParticipantRosterEntry } from "../participant-run-projection.js";
 import { resolveVisibleBookletUnits } from "../runtime-booklet-path.js";

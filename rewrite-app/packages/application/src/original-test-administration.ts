@@ -1,6 +1,6 @@
 import type {OriginalAdminTestSession} from '@testcenter-rewrite-app/contracts';
 import type {OriginalLoginBinding,OriginalParticipantGroup,ParticipantSession,TestRun} from '@testcenter-rewrite-app/domain';
-import type {FirstSliceRepository} from './index.js';
+import type { FirstSliceRepository } from './ports/repository-contracts.js';
 import {prepareOriginalTestSelection} from './original-test-deletion.js';
 import type {OriginalTestNumberRecord} from './original-test-number.js';
 import {FirstSliceError} from './first-slice-error.js';

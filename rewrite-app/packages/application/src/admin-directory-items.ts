@@ -1,7 +1,7 @@
 import type { AdminRoleAssignment, AdminUser } from "@testcenter-rewrite-app/domain";
 import { listAdminRoleAssignmentsForUser } from "./admin-access.js";
 import { FirstSliceError } from "./first-slice-error.js";
-import type { FirstSliceRepository } from "./index.js";
+import type { FirstSliceRepository } from "./ports/repository-contracts.js";
 
 export const requireAdminUser = async (
   repository: Pick<FirstSliceRepository, "getAdminUserById">,

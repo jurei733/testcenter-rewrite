@@ -1,5 +1,6 @@
 import type { ContentRelease, OpenMonitorRun, TestRun } from "@testcenter-rewrite-app/domain";
-import type { FirstSliceRepository, MonitorReadPort } from "./index.js";
+import type { FirstSliceRepository } from "./ports/repository-contracts.js";
+import type { MonitorReadPort } from "./ports/monitor-contracts.js";
 import {
   buildMonitorTestletTimers,
   resolveOpenMonitorBookletError,

@@ -1,6 +1,7 @@
 import type {AdminUser,ApplicationSettings} from '@testcenter-rewrite-app/domain';
 import {defaultApplicationSettings} from '@testcenter-rewrite-app/domain';
-import type {ApplicationSettingsPort,FirstSliceRepository} from './index.js';
+import type { ApplicationSettingsPort } from './ports/administration-contracts.js';
+import type { FirstSliceRepository } from './ports/repository-contracts.js';
 import type {OriginalAuthenticationPort} from './original-authentication.js';
 import type {OriginalApplicationAsset} from './original-application-asset.js';
 import {FirstSliceError} from './first-slice-error.js';

@@ -1,5 +1,5 @@
 import type {OriginalGroupResult} from '@testcenter-rewrite-app/contracts/original-group-results';
-import type {FirstSliceRepository} from './index.js';
+import type { FirstSliceRepository } from './ports/repository-contracts.js';
 import type {OriginalLoginBinding, OriginalNativeUnit, OriginalParticipantGroup, ParticipantSession, TestRun, WorkspaceActivityEvent, WorkspaceReview} from '@testcenter-rewrite-app/domain';
 import {FirstSliceError} from './first-slice-error.js';
 import {prepareOriginalGroupSelection} from './original-group-deletion.js';

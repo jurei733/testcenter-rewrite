@@ -11,7 +11,8 @@ import type {
   WorkspaceParticipantTestLogListItem
 } from "@testcenter-rewrite-app/domain";
 import { escapeCsvCell } from "../csv-escape.js";
-import type { FirstSliceRepository, WorkspaceAdminReadPort } from "../index.js";
+import type { FirstSliceRepository } from "../ports/repository-contracts.js";
+import type { WorkspaceAdminReadPort } from "../ports/workspace-read-contracts.js";
 import { formatOriginalParticipantLogEntry, formatOriginalReportCsv } from "../original-report-csv.js";
 
 export const projectPublicWorkspaceActivityEvent = (activityEvent: WorkspaceActivityEvent): WorkspaceActivityEvent => {

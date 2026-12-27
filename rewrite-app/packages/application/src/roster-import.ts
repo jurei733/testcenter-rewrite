@@ -10,7 +10,7 @@ import type { ParticipantRosterEntry, Workspace } from "@testcenter-rewrite-app/
 import { DOMParser } from "@xmldom/xmldom";
 import { getActiveWorkspaceRelease } from "./active-workspace-release.js";
 import { FirstSliceError } from "./first-slice-error.js";
-import type { FirstSliceRepository } from "./index.js";
+import type { FirstSliceRepository } from "./ports/repository-contracts.js";
 import { collectOriginalMonitorProfiles } from "./original-monitor-profile.js";
 import { originalStudyMonitorDefinition, originalStudyMonitorLockable } from "./original-monitor-store.js";
 import { readOriginalPhysicalTesttakers } from "./original-workspace-content-type.js";

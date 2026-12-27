@@ -1,7 +1,8 @@
 import type { ContentRelease, TestRun } from "@testcenter-rewrite-app/domain";
 import { FirstSliceError } from "./first-slice-error.js";
 import { normalizeGroupKey } from "./group-key.js";
-import type { FirstSliceRepository, WorkspaceAdminReadPort } from "./index.js";
+import type { FirstSliceRepository } from "./ports/repository-contracts.js";
+import type { WorkspaceAdminReadPort } from "./ports/workspace-read-contracts.js";
 import { resolveOperatorReadLimit } from "./operator-filters.js";
 import {
   formatParticipantTestLogCsv,

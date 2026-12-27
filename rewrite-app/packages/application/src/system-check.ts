@@ -1,6 +1,7 @@
 import type { SystemCheckChoice, SystemCheckReport } from "@testcenter-rewrite-app/domain";
 import { FirstSliceError } from "./first-slice-error.js";
-import type { FirstSliceRepository, SystemCheckPort } from "./index.js";
+import type { FirstSliceRepository } from "./ports/repository-contracts.js";
+import type { SystemCheckPort } from "./ports/workspace-write-contracts.js";
 import { requireSourcePackage } from "./source-package-scope.js";
 import type { SystemCheckCatalog } from "./system-check-catalog.js";
 import type { SystemCheckReports } from "./system-check-reports.js";
