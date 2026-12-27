@@ -1,4 +1,17 @@
 import { productionApiRoutes } from "@testcenter-rewrite-app/contracts";
+import { participantDebugStateRoute } from "@testcenter-rewrite-app/contracts/participant-debug";
+import {
+  participantCommandCompletionRoute,
+  participantControllerContextRoute,
+  participantControllerTimerInterruptionRoute,
+  participantNativeCommandRoute
+} from "@testcenter-rewrite-app/contracts/participant-native-command";
+import {
+  participantCommandExecutionRoute
+} from "@testcenter-rewrite-app/contracts/participant-run-command";
+import {
+  participantStarterExitPreparationRoute
+} from "@testcenter-rewrite-app/contracts/participant-starter-exit";
 
 export const createRoutePattern = (template: string): RegExp =>
   new RegExp(
@@ -172,6 +185,45 @@ export const systemCheckReportExportPattern = createRoutePattern(
   productionApiRoutes.workspace.exportSystemCheckReports
 );
 
+export const runtimeStatePattern = createRoutePattern(
+  productionApiRoutes.participant.getRuntimeState
+);
+
+export const participantDebugStatePattern = createRoutePattern(participantDebugStateRoute);
+
+export const participantNativeCommandPattern = createRoutePattern(participantNativeCommandRoute);
+
+export const participantCommandCompletionPattern = createRoutePattern(participantCommandCompletionRoute);
+
+export const participantControllerContextPattern = createRoutePattern(participantControllerContextRoute);
+
+export const participantControllerTimerInterruptionPattern = createRoutePattern(participantControllerTimerInterruptionRoute);
+
+export const participantEventAcknowledgementPattern = createRoutePattern(
+  productionApiRoutes.participant.acknowledgeEventStream
+);
+
+export const participantRunCommandsPattern = createRoutePattern(productionApiRoutes.participant.listPendingCommands);
+
+export const participantRunCommandAcknowledgementPattern = createRoutePattern(productionApiRoutes.participant.acknowledgeCommand);
+
+export const participantRunCommandApplicationPattern = createRoutePattern(participantCommandExecutionRoute);
+
+export const participantResourcePattern =
+  /^\/api\/v1\/participant\/sessions\/(?<participantSessionId>[^/]+)\/resources\/(?<resourcePath>.+)$/;
+
+export const saveProgressPattern = createRoutePattern(
+  productionApiRoutes.participant.saveProgress
+);
+
+export const saveTestLogsPattern = createRoutePattern(
+  productionApiRoutes.participant.saveTestLogs
+);
+
+export const selectAdaptiveStatePattern = createRoutePattern(
+  productionApiRoutes.participant.selectAdaptiveState
+);
+
 export const participantReviewListPattern = createRoutePattern(
   productionApiRoutes.participant.listReviews
 );
@@ -187,3 +239,27 @@ export const participantReviewExportPattern = createRoutePattern(
 export const participantReviewDetailPattern = createRoutePattern(
   productionApiRoutes.participant.updateReview
 );
+
+export const unlockTestletPattern = createRoutePattern(
+  productionApiRoutes.participant.unlockTestlet
+);
+
+export const resumeSessionPattern = createRoutePattern(
+  productionApiRoutes.participant.resumeSession
+);
+
+export const resumeRunPattern = createRoutePattern(
+  productionApiRoutes.participant.resumeRun
+);
+
+export const prepareStarterExitPattern = createRoutePattern(participantStarterExitPreparationRoute);
+
+export const returnToStarterPattern = createRoutePattern(
+  productionApiRoutes.participant.returnToStarter
+);
+
+export const completeRunPattern = createRoutePattern(
+  productionApiRoutes.participant.completeRun
+);
+
+export const participantSignOutPattern = createRoutePattern(productionApiRoutes.participant.signOut);

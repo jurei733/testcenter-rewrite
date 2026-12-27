@@ -19,9 +19,22 @@ import {
   operatorAdminUserIdByRequest
 } from "./http/monitor-access.js";
 import type { MonitorOperatorAccess } from "./http/monitor-access.js";
+import { handleParticipantAcknowledgementHttp } from "./http/participant-acknowledgement.js";
+import { handleParticipantCommandsHttp } from "./http/participant-commands.js";
+import { handleParticipantCompletionHttp } from "./http/participant-completion.js";
+import { handleParticipantEntryHttp } from "./http/participant-entry.js";
+import { handleParticipantProgressHttp } from "./http/participant-progress.js";
+import { participantResourcePathByRequest } from "./http/participant-resource-path.js";
+import { handleParticipantResourcesHttp } from "./http/participant-resources.js";
 import { handleParticipantReviewsHttp } from "./http/participant-reviews.js";
+import { handleParticipantSessionsHttp } from "./http/participant-sessions.js";
+import { handleParticipantStateHttp } from "./http/participant-state.js";
 import { decodeRouteGroup } from "./http/query.js";
 import { handleReleasesHttp } from "./http/releases.js";
+import {
+  participantResourceSecurityHeaders,
+  systemCheckMediaResourcePolicy
+} from "./http/resource-response.js";
 import {
   buildAttachmentContentDisposition,
   endResponse,
@@ -39,6 +52,7 @@ import {
   adminUserResetPasswordPattern,
   adminUserRevokeRolePattern,
   adminUserUpdatePattern,
+  completeRunPattern,
   contentReleaseActivatePattern,
   contentReleaseActivationReadinessPattern,
   contentReleaseCsvExportPattern,
@@ -47,11 +61,30 @@ import {
   createRoutePattern,
   originalGroupResultsPattern,
   originalTestSessionsPattern,
+  participantCommandCompletionPattern,
+  participantControllerContextPattern,
+  participantControllerTimerInterruptionPattern,
+  participantDebugStatePattern,
+  participantEventAcknowledgementPattern,
+  participantNativeCommandPattern,
+  participantResourcePattern,
   participantReviewCsvExportPattern,
   participantReviewDetailPattern,
   participantReviewExportPattern,
   participantReviewListPattern,
+  participantRunCommandAcknowledgementPattern,
+  participantRunCommandApplicationPattern,
+  participantRunCommandsPattern,
+  participantSignOutPattern,
+  prepareStarterExitPattern,
   resultExportRoutes,
+  resumeRunPattern,
+  resumeSessionPattern,
+  returnToStarterPattern,
+  runtimeStatePattern,
+  saveProgressPattern,
+  saveTestLogsPattern,
+  selectAdaptiveStatePattern,
   sourcePackageAssemblyPattern,
   sourcePackageBatchDeletePattern,
   sourcePackageCreatePattern,
@@ -72,6 +105,7 @@ import {
   systemCheckReportListPattern,
   systemCheckReportSavePattern,
   systemCheckReportStatisticsPattern,
+  unlockTestletPattern,
   workspaceActivityEventListPattern,
   workspaceCreatePattern,
   workspaceDirectoryCsvExportPattern,
@@ -1211,19 +1245,6 @@ const textHeaders = {
   "content-type": "text/plain; version=0.0.4; charset=utf-8"
 };
 
-// Sandboxed Verona players have an opaque origin and may legitimately embed
-// participant-scoped runtimes or widgets. Keep the other defenses while
-// allowing those resources to be framed by the player.
-const participantResourceSecurityHeaders = {
-  "x-content-type-options": "nosniff",
-  "referrer-policy": "no-referrer",
-  "permissions-policy": "camera=(self), geolocation=(), microphone=()"
-};
-
-// Capability resources can still render inside the opaque Verona player. Keep
-// that opacity even if a media iframe navigates directly to a Resource URL.
-const systemCheckMediaResourcePolicy = "sandbox allow-scripts allow-forms allow-modals allow-downloads allow-popups";
-
 const MAX_RUNTIME_OPERATIONAL_EVENTS = 100;
 const DEFAULT_SHUTDOWN_DRAIN_DELAY_MS = 1_000;
 const DEFAULT_MAX_JSON_BODY_BYTES = 1_048_576;
@@ -1521,124 +1542,6 @@ const sendText = (
     ...textHeaders
   });
   endResponse(response, text);
-};
-
-const sendParticipantResourceAsset = (
-  response: ServerResponse,
-  statusCode: number,
-  contentType: string,
-  body: Buffer,
-  additionalHeaders: Record<string, string> = {}
-): void => {
-  response.writeHead(statusCode, {
-    ...participantResourceSecurityHeaders,
-    "content-type": contentType,
-    "cache-control": "private, no-store",
-    ...additionalHeaders
-  });
-  endResponse(response, body);
-};
-
-type ResolvedByteRange = {
-  start: number;
-  end: number;
-};
-
-const resolveByteRanges = (
-  rangeHeader: string,
-  resourceSize: number
-): ResolvedByteRange[] | null => {
-  const match = /^bytes=(.+)$/i.exec(rangeHeader.trim());
-  if (!match || resourceSize <= 0) {
-    return null;
-  }
-
-  const rangeTexts = (match[1] ?? "").split(",");
-  if (
-    rangeTexts.length === 0 ||
-    rangeTexts.length > MAX_PARTICIPANT_RESOURCE_BYTE_RANGES
-  ) {
-    return null;
-  }
-
-  const resourceSizeBigInt = BigInt(resourceSize);
-  const ranges: ResolvedByteRange[] = [];
-  for (const rangeText of rangeTexts) {
-    const rangeMatch = /^(\d*)-(\d*)$/.exec(rangeText.trim());
-    if (!rangeMatch) {
-      return null;
-    }
-
-    const startText = rangeMatch[1] ?? "";
-    const endText = rangeMatch[2] ?? "";
-    if (!startText && !endText) {
-      return null;
-    }
-
-    try {
-      if (!startText) {
-        const suffixLength = BigInt(endText);
-        if (suffixLength <= 0n) {
-          continue;
-        }
-        const boundedSuffixLength = suffixLength > resourceSizeBigInt
-          ? resourceSizeBigInt
-          : suffixLength;
-        ranges.push({
-          start: resourceSize - Number(boundedSuffixLength),
-          end: resourceSize - 1
-        });
-        continue;
-      }
-
-      const start = BigInt(startText);
-      if (start >= resourceSizeBigInt) {
-        continue;
-      }
-      const requestedEnd = endText
-        ? BigInt(endText)
-        : resourceSizeBigInt - 1n;
-      if (requestedEnd < start) {
-        return null;
-      }
-      const end = requestedEnd >= resourceSizeBigInt
-        ? resourceSizeBigInt - 1n
-        : requestedEnd;
-      ranges.push({
-        start: Number(start),
-        end: Number(end)
-      });
-    } catch {
-      return null;
-    }
-  }
-
-  return ranges.length > 0 ? ranges : null;
-};
-
-const createMultipartByteRangeBody = (input: {
-  boundary: string;
-  contentType: string;
-  resourceBody: Buffer;
-  byteRanges: ResolvedByteRange[];
-}): Buffer => {
-  const contentType = input.contentType.replace(/[\r\n]/g, "");
-  const parts: Buffer[] = [];
-  for (const byteRange of input.byteRanges) {
-    parts.push(
-      Buffer.from(
-        `--${input.boundary}\r\n` +
-          `Content-Type: ${contentType}\r\n` +
-          `Content-Range: bytes ${byteRange.start}-${byteRange.end}/${input.resourceBody.byteLength}\r\n` +
-          "\r\n",
-        "utf8"
-      ),
-      input.resourceBody.subarray(byteRange.start, byteRange.end + 1),
-      Buffer.from("\r\n", "utf8")
-    );
-  }
-  parts.push(Buffer.from(`--${input.boundary}--\r\n`, "utf8"));
-  return Buffer.concat(parts);
 };
 
 const sendRedirect = (
@@ -2042,55 +1945,12 @@ const isSelectedResultExport = (method: string, pathname: string): boolean =>
 const systemCheckSpeedTestDownloadPattern = createRoutePattern(
   productionApiRoutes.system.downloadSpeedTestPackage
 );
-const runtimeStatePattern = createRoutePattern(
-  productionApiRoutes.participant.getRuntimeState
-);
 const currentRunStatePattern = createRoutePattern(
   productionApiRoutes.participant.getCurrentRunState
 );
-const participantDebugStatePattern = createRoutePattern(participantDebugStateRoute);
-const participantNativeCommandPattern = createRoutePattern(participantNativeCommandRoute);
-const participantCommandCompletionPattern = createRoutePattern(participantCommandCompletionRoute);
-const participantControllerContextPattern = createRoutePattern(participantControllerContextRoute);
-const participantControllerTimerInterruptionPattern = createRoutePattern(participantControllerTimerInterruptionRoute);
 const participantEventStreamPattern = createRoutePattern(
   productionApiRoutes.participant.eventStream
 );
-const participantEventAcknowledgementPattern = createRoutePattern(
-  productionApiRoutes.participant.acknowledgeEventStream
-);
-const participantRunCommandsPattern = createRoutePattern(productionApiRoutes.participant.listPendingCommands);
-const participantRunCommandAcknowledgementPattern = createRoutePattern(productionApiRoutes.participant.acknowledgeCommand);
-const participantRunCommandApplicationPattern = createRoutePattern(participantCommandExecutionRoute);
-const participantResourcePattern =
-  /^\/api\/v1\/participant\/sessions\/(?<participantSessionId>[^/]+)\/resources\/(?<resourcePath>.+)$/;
-const saveProgressPattern = createRoutePattern(
-  productionApiRoutes.participant.saveProgress
-);
-const saveTestLogsPattern = createRoutePattern(
-  productionApiRoutes.participant.saveTestLogs
-);
-const selectAdaptiveStatePattern = createRoutePattern(
-  productionApiRoutes.participant.selectAdaptiveState
-);
-const unlockTestletPattern = createRoutePattern(
-  productionApiRoutes.participant.unlockTestlet
-);
-const resumeSessionPattern = createRoutePattern(
-  productionApiRoutes.participant.resumeSession
-);
-const resumeRunPattern = createRoutePattern(
-  productionApiRoutes.participant.resumeRun
-);
-const prepareStarterExitPattern = createRoutePattern(participantStarterExitPreparationRoute);
-const returnToStarterPattern = createRoutePattern(
-  productionApiRoutes.participant.returnToStarter
-);
-const completeRunPattern = createRoutePattern(
-  productionApiRoutes.participant.completeRun
-);
-const participantSignOutPattern = createRoutePattern(productionApiRoutes.participant.signOut);
-const participantResourcePathByRequest = new WeakMap<IncomingMessage, string>();
 const ownedParticipantRouteChecks: Array<[string, RegExp]> = [
   ["GET", participantControllerContextPattern],
   ["POST", participantNativeCommandPattern],
@@ -4457,138 +4317,12 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
 
       if (await handleSystemChecksHttp({ ...http, runtime, readRequestJsonBody })) return;
 
-      if (
-        request.method === "POST" &&
-        pathname === productionApiRoutes.participant.signIn
-      ) {
-        const body = await readRequestJsonBody<ParticipantSignInRequest>();
-        const credentials = {
-          tenantKey: body.tenantKey,
-          workspaceKey: body.workspaceKey,
-          loginKey: body.loginKey,
-          groupKey: body.groupKey,
-          password: body.password,
-          participantCode: body.participantCode
-        };
-        await runtime.proofOfWork.verify(
-          "participant",
-          credentials,
-          body.proofOfWork?.participant
-        );
-        await runtime.proofOfWork.verify(
-          "second_code",
-          credentials,
-          body.proofOfWork?.second_code
-        );
-        const participantSession =
-          await services.participantRuntime.signIn(credentials);
-        const runtimeState = await services.participantRuntime.getRuntimeState({
-          participantSessionId: participantSession.participantSessionId
-        });
-        const sessionToken = await services.participantAccess.issueCredential({
-          participantSessionId: participantSession.participantSessionId
-        });
-        response.setHeader("cache-control", "private, no-store");
-        sendJson<ParticipantSignInResponse>(response, 200, {
-          sessionToken,
-          participantSession,
-          participantRosterEntry: runtimeState.participantRosterEntry,
-          booklets: runtimeState.booklets
-        });
-        return;
-      }
+      if (await handleParticipantEntryHttp({ ...http, runtime, readRequestJsonBody })) return;
 
-      const runtimeStateMatch = runtimeStatePattern.exec(pathname);
-      if (request.method === "GET" && runtimeStateMatch?.groups) {
-        const participantSessionId = decodeRouteGroup(
-          runtimeStateMatch.groups.participantSessionId
-        );
-        if (!participantSessionId) {
-          sendError(
-            response,
-            400,
-            "invalid_participant_session_id",
-            "participantSessionId is required."
-          );
-          return;
-        }
-
-        const runtimeState = await services.participantRuntime.getRuntimeState({
-          participantSessionId
-        });
-        sendJson<ParticipantRuntimeStateResponse>(response, 200, {
-          runtimeState
-        });
-        return;
-      }
-
-      const participantRunCommandsMatch = participantRunCommandsPattern.exec(pathname);
-      const participantRunCommandAcknowledgementMatch = participantRunCommandAcknowledgementPattern.exec(pathname);
-      const participantRunCommandApplicationMatch = participantRunCommandApplicationPattern.exec(pathname);
-      if (request.method === "GET" && participantRunCommandsMatch?.groups) {
-        const participantSessionId = decodeRouteGroup(participantRunCommandsMatch.groups.participantSessionId);
-        const testRunId = url.searchParams.get("testRunId");
-        if (!participantSessionId?.trim() || !testRunId?.trim()) {
-          sendError(response, 400, "participant_command_scope_required", "A participant session and selected Run are required.");
-          return;
-        }
-        const commands = await services.participantRuntime.listPendingCommands({ participantSessionId, testRunId });
-        sendJson(response, 200, { commands });
-        return;
-      }
-      if (request.method === "PATCH" && participantRunCommandAcknowledgementMatch?.groups) {
-        const participantSessionId = decodeRouteGroup(participantRunCommandAcknowledgementMatch.groups.participantSessionId);
-        const commandId = decodeRouteGroup(participantRunCommandAcknowledgementMatch.groups.commandId);
-        const body = await readRequestJsonBody<{ testRunId?: unknown }>();
-        if (!participantSessionId?.trim() || !commandId?.trim() || typeof body?.testRunId !== "string" || !body.testRunId.trim()) {
-          sendError(response, 400, "participant_command_scope_required", "A participant session, selected Run and command are required.");
-          return;
-        }
-        const command = await services.participantRuntime.acknowledgeCommand({ participantSessionId, commandId, testRunId: body.testRunId });
-        sendJson(response, 200, { command });
-        return;
-      }
-      if (request.method === "POST" && participantRunCommandApplicationMatch?.groups) {
-        const participantSessionId = decodeRouteGroup(participantRunCommandApplicationMatch.groups.participantSessionId);
-        const commandId = decodeRouteGroup(participantRunCommandApplicationMatch.groups.commandId);
-        const body = await readRequestJsonBody<{ testRunId?: unknown; controllerStatus?: unknown; controllerDispatch?: ExecuteParticipantRunCommandRequest["controllerDispatch"]; commandCompletion?: ExecuteParticipantRunCommandRequest["commandCompletion"]; terminationNoop?: unknown }>();
-        if (!participantSessionId?.trim() || !commandId?.trim() || typeof body?.testRunId !== "string" || !body.testRunId.trim()) {
-          sendError(response, 400, "participant_command_scope_required", "A participant session, selected Run and command are required.");
-          return;
-        }
-        if (body.controllerStatus !== undefined && typeof body.controllerStatus !== "string") {
-          sendError(response, 400, "participant_command_controller_status_invalid", "The observed controller status is invalid.");
-          return;
-        }
-        if (body.terminationNoop !== undefined && body.terminationNoop !== true) {
-          sendError(response, 400, "participant_command_controller_status_invalid", "The terminal early-return flag is invalid.");
-          return;
-        }
-        const application = await services.participantRuntime.executeCommand({ participantSessionId, commandId,
-          testRunId: body.testRunId, controllerStatus: body.controllerStatus, controllerDispatch: body.controllerDispatch, terminationNoop: body.terminationNoop, commandCompletion: body.commandCompletion });
-        sendJson(response, 200, { application });
-        return;
-      }
+      if (await handleParticipantCommandsHttp({ ...http, readRequestJsonBody })) return;
       const currentRunStateMatch = currentRunStatePattern.exec(pathname);
-      const participantEventAcknowledgementMatch = participantEventAcknowledgementPattern.exec(pathname);
-      if (request.method === "POST" && participantEventAcknowledgementMatch?.groups) {
-        const participantSessionId = decodeRouteGroup(participantEventAcknowledgementMatch.groups.participantSessionId);
-        const body = await readRequestJsonBody<{ testRunId?: unknown; connectionId?: unknown }>();
-        if (!participantSessionId || typeof body?.testRunId !== "string" ||
-            typeof body?.connectionId !== "string" || !/^[a-zA-Z0-9-]{16,80}$/.test(body.connectionId)) {
-          sendError(response, 400, "participant_connection_acknowledgement_invalid", "A run and connection identifier are required.");
-          return;
-        }
-        const accepted = await services.participantRuntime.updateConnection({
-          participantSessionId, testRunId: body.testRunId, connectionId: body.connectionId, action: "acknowledge"
-        });
-        if (!accepted) {
-          sendError(response, 409, "participant_connection_expired", "The live connection is no longer available. Reconnect to renew it.");
-          return;
-        }
-        sendJson(response, 200, { acknowledged: true });
-        return;
-      }
+
+      if (await handleParticipantAcknowledgementHttp({ ...http, readRequestJsonBody })) return;
       const participantEventStreamMatch =
         participantEventStreamPattern.exec(pathname);
       if (request.method === "GET" && participantEventStreamMatch?.groups) {
@@ -4619,528 +4353,17 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
         return;
       }
 
-      const participantControllerContextMatch = participantControllerContextPattern.exec(pathname);
-      if (request.method === "GET" && participantControllerContextMatch?.groups) {
-        const participantSessionId = decodeRouteGroup(participantControllerContextMatch.groups.participantSessionId);
-        if (!participantSessionId) { sendError(response, 400, "participant_session_invalid", "A participant session is required."); return; }
-        const controllerContext = await services.participantRuntime.getControllerContext({ participantSessionId,
-          testRunId: url.searchParams.get("testRunId") ?? undefined });
-        response.setHeader("cache-control", "private, no-store");
-        sendJson<{ controllerContext: ParticipantControllerContext }>(response, 200, { controllerContext });
-        return;
-      }
-      const participantControllerTimerInterruptionMatch = participantControllerTimerInterruptionPattern.exec(pathname);
-      if (request.method === "POST" && participantControllerTimerInterruptionMatch?.groups) {
-        const participantSessionId = decodeRouteGroup(participantControllerTimerInterruptionMatch.groups.participantSessionId);
-        const body = await readJsonBody<ParticipantControllerTimerInterruptionRequest>(request, runtime.config.maxJsonBodyBytes);
-        if (!participantSessionId || !body || typeof body !== "object" || Array.isArray(body)) {
-          sendError(response, 400, "participant_controller_timer_interruption_invalid", "An explicit participant session and timer interruption are required.");
-          return;
-        }
-        const interruption = await services.participantRuntime.interruptControllerTimer({ ...body, participantSessionId });
-        sendJson(response, 200, { interruption });
-        return;
-      }
-      const participantCommandCompletionMatch = participantCommandCompletionPattern.exec(pathname);
-      if (request.method === "POST" && participantCommandCompletionMatch?.groups) {
-        const participantSessionId = decodeRouteGroup(participantCommandCompletionMatch.groups.participantSessionId);
-        const body = await readJsonBody<ParticipantCommandCompletionRequest>(request, runtime.config.maxJsonBodyBytes + 4096);
-        if (!participantSessionId || !body || typeof body !== "object" || Array.isArray(body)) {
-          sendError(response, 400, "participant_command_completion_invalid", "A scoped completion is required."); return;
-        }
-        const completion = await services.participantRuntime.completeCommand({ ...body, participantSessionId });
-        sendJson(response, 200, { completion }); return;
-      }
-      const participantNativeCommandMatch = participantNativeCommandPattern.exec(pathname);
-      if (request.method === "POST" && participantNativeCommandMatch?.groups) {
-        const participantSessionId = decodeRouteGroup(participantNativeCommandMatch.groups.participantSessionId);
-        const body = await readJsonBody<ParticipantNativeCommandRequest>(request, runtime.config.maxJsonBodyBytes);
-        if (!participantSessionId || !body || typeof body !== "object" || Array.isArray(body) || typeof body.testRunId !== "string" || !body.testRunId.trim()) {
-          sendError(response, 400, "participant_native_command_invalid", "An explicit participant session, selected Run and command are required.");
-          return;
-        }
-        const application = await services.participantRuntime.executeNativeCommand({ participantSessionId, testRunId: body.testRunId,
-          contentReleaseId: body.contentReleaseId, bookletKey: body.bookletKey,
-          deliveryId: body.deliveryId, keyword: body.keyword, arguments: body.arguments, controllerStatus: body.controllerStatus, timeStamp: body.timeStamp,
-          controllerDispatch: body.controllerDispatch, terminationNoop: body.terminationNoop, commandCompletion: body.commandCompletion });
-        sendJson<ParticipantNativeCommandResponse>(response, 200, { application });
-        return;
-      }
-      const participantDebugStateMatch = participantDebugStatePattern.exec(pathname);
-      if ((request.method === "GET" || request.method === "POST") && participantDebugStateMatch?.groups) {
-        const participantSessionId = decodeRouteGroup(participantDebugStateMatch.groups.participantSessionId);
-        const testRunId = url.searchParams.get("testRunId");
-        if (!participantSessionId || !testRunId?.trim()) {
-          sendError(response, 400, "participant_debug_scope_required", "An explicit participant session and selected Run are required.");
-          return;
-        }
-        const body = request.method === "POST" ? await readJsonBody<ParticipantDebugStateRequest>(request, runtime.config.maxJsonBodyBytes) : {};
-        if (!body || typeof body !== "object" || Array.isArray(body)) {
-          sendError(response, 400, "participant_debug_request_invalid", "A debug request must be an object.");
-          return;
-        }
-        const debugState = await services.participantRuntime.getDebugState({ participantSessionId, testRunId,
-          unitResponses: body.unitResponses, conditionXml: body.conditionXml });
-        sendJson<ParticipantDebugStateResponse>(response, 200, { debugState });
-        return;
-      }
-      if (request.method === "GET" && currentRunStateMatch?.groups) {
-        const participantSessionId = decodeRouteGroup(
-          currentRunStateMatch.groups.participantSessionId
-        );
-        if (!participantSessionId) {
-          sendError(
-            response,
-            400,
-            "invalid_participant_session_id",
-            "participantSessionId is required."
-          );
-          return;
-        }
+      if (await handleParticipantStateHttp({ ...http, runtime, currentRunStateMatch, readJsonBody })) return;
 
-        const currentRunState = await services.participantRuntime.getCurrentRunState({
-          participantSessionId,
-          testRunId: url.searchParams.get("testRunId") ?? undefined,
-          includeBookletAssets:
-            url.searchParams.get("includeBookletAssets") === "true"
-        });
-        await services.participantRuntime.updateConnection({
-          participantSessionId, testRunId: currentRunState.testRun.testRunId, action: "poll"
-        });
-        if (currentRunState.resourceBasePath) {
-          const resourceToken = await services.participantAccess.issueResourceCredential({
-            participantSessionId, sessionToken: readBearerToken(request) ?? ""
-          });
-          currentRunState.resourceBasePath += `/.access/${resourceToken}`;
-        }
-        sendJson<ParticipantCurrentRunStateResponse>(response, 200, {
-          currentRunState
-        });
-        return;
-      }
+      if (await handleParticipantResourcesHttp({ ...http, systemCheckMedia })) return;
 
-      const participantResourceMatch = participantResourcePattern.exec(pathname);
-      if (request.method === "OPTIONS" && participantResourceMatch?.groups) {
-        response.writeHead(204, {
-          ...participantResourceSecurityHeaders,
-          "access-control-allow-origin": "*",
-          "access-control-allow-methods": "GET, HEAD, OPTIONS",
-          "access-control-allow-headers": "range",
-          "access-control-max-age": "600",
-          "content-length": "0"
-        });
-        endResponse(response);
-        return;
-      }
-      if (request.method === "GET" && participantResourceMatch?.groups) {
-        const participantSessionId = decodeRouteGroup(
-          participantResourceMatch.groups.participantSessionId
-        );
-        const resourcePath = participantResourcePathByRequest.get(request) ?? decodeRouteGroup(
-          participantResourceMatch.groups.resourcePath
-        );
-        if (!participantSessionId || !resourcePath) {
-          sendError(
-            response,
-            400,
-            "participant_resource_path_invalid",
-            "participantSessionId and resourcePath are required."
-          );
-          return;
-        }
-        const resource = await services.participantRuntime.getResource({
-          participantSessionId,
-          resourcePath
-        });
-        if (systemCheckMedia) response.setHeader("content-security-policy", systemCheckMediaResourcePolicy);
-        const resourceBody = applyParticipantResourceCompatibility(
-          resource.mediaType,
-          Buffer.from(resource.dataBase64, "base64")
-        );
-        const resourceHeaders = {
-          "access-control-allow-origin": "*",
-          "access-control-expose-headers":
-            "accept-ranges, content-length, content-range",
-          "accept-ranges": "bytes"
-        };
-        const rangeHeader = request.headers.range;
-        if (rangeHeader !== undefined) {
-          const byteRanges = resolveByteRanges(
-            rangeHeader,
-            resourceBody.byteLength
-          );
-          if (!byteRanges) {
-            sendParticipantResourceAsset(
-              response,
-              416,
-              resource.mediaType,
-              Buffer.alloc(0),
-              {
-                ...resourceHeaders,
-                "content-length": "0",
-                "content-range": `bytes */${resourceBody.byteLength}`
-              }
-            );
-            return;
-          }
-          if (byteRanges.length > 1) {
-            const boundary = `rewrite-range-${randomUUID().replaceAll("-", "")}`;
-            const multipartBody = createMultipartByteRangeBody({
-              boundary,
-              contentType: resource.mediaType,
-              resourceBody,
-              byteRanges
-            });
-            sendParticipantResourceAsset(
-              response,
-              206,
-              `multipart/byteranges; boundary=${boundary}`,
-              multipartBody,
-              {
-                ...resourceHeaders,
-                "content-length": String(multipartBody.byteLength)
-              }
-            );
-            return;
-          }
-          const byteRange = byteRanges[0]!;
-          const partialBody = resourceBody.subarray(
-            byteRange.start,
-            byteRange.end + 1
-          );
-          sendParticipantResourceAsset(
-            response,
-            206,
-            resource.mediaType,
-            partialBody,
-            {
-              ...resourceHeaders,
-              "content-length": String(partialBody.byteLength),
-              "content-range":
-                `bytes ${byteRange.start}-${byteRange.end}/${resourceBody.byteLength}`
-            }
-          );
-          return;
-        }
-        sendParticipantResourceAsset(
-          response,
-          200,
-          resource.mediaType,
-          resourceBody,
-          {
-            ...resourceHeaders,
-            "content-length": String(resourceBody.byteLength)
-          }
-        );
-        return;
-      }
+      if (await handleParticipantSessionsHttp({ ...http, runtime, readRequestJsonBody, readOptionalRequestJsonBody })) return;
 
-      if (
-        request.method === "POST" &&
-        pathname === productionApiRoutes.participant.launch
-      ) {
-        const body = await readRequestJsonBody<ParticipantLaunchRequest>();
-        if (body.controllerLifecycle !== undefined && body.controllerLifecycle !== "browser-v1") {
-          sendError(response, 400, "participant_controller_lifecycle_invalid", "Unsupported controller lifecycle.");
-          return;
-        }
-        if (
-          body.participantSessionId !== undefined &&
-          body.participantSessionId !== null
-        ) {
-          const participantSessionId = typeof body.participantSessionId === "string"
-            ? body.participantSessionId.trim() : "";
-          if (!participantSessionId) {
-            sendError(response, 400, "participant_session_id_required", "participantSessionId is required.");
-            return;
-          }
-          await services.participantAccess.authorize({
-            participantSessionId, sessionToken: readBearerToken(request) ?? ""
-          });
-          const testRun = await services.participantRuntime.launch({
-            participantSessionId: body.participantSessionId,
-            bookletKey: body.bookletKey,
-            controllerLifecycle: body.controllerLifecycle
-          });
-          const runtimeState = await services.participantRuntime.getRuntimeState({
-            participantSessionId: testRun.participantSessionId
-          });
-          sendJson<ParticipantLaunchResponse>(response, 200, {
-            participantSession: runtimeState.participantSession,
-            participantRosterEntry: runtimeState.participantRosterEntry,
-            booklets: runtimeState.booklets,
-            testRun
-          });
-          return;
-        }
-
-        const credentials = {
-          tenantKey: body.tenantKey ?? undefined,
-          workspaceKey: body.workspaceKey ?? "",
-          loginKey: body.loginKey ?? "",
-          groupKey: body.groupKey,
-          password: body.password,
-          participantCode: body.participantCode
-        };
-        await runtime.proofOfWork.verify(
-          "participant",
-          credentials,
-          body.proofOfWork?.participant
-        );
-        await runtime.proofOfWork.verify(
-          "second_code",
-          credentials,
-          body.proofOfWork?.second_code
-        );
-        const participantSession = await services.participantRuntime.signIn({
-          ...credentials
-        });
-        const testRun = await services.participantRuntime.resumeSession({
-          participantSessionId: participantSession.participantSessionId,
-          bookletKey: body.bookletKey,
-          controllerLifecycle: body.controllerLifecycle
-        });
-        const runtimeState = await services.participantRuntime.getRuntimeState({
-          participantSessionId: testRun.participantSessionId
-        });
-        const sessionToken = await services.participantAccess.issueCredential({
-          participantSessionId: participantSession.participantSessionId
-        });
-        response.setHeader("cache-control", "private, no-store");
-        sendJson<ParticipantLaunchResponse>(response, 200, {
-          sessionToken,
-          participantSession: runtimeState.participantSession,
-          participantRosterEntry: runtimeState.participantRosterEntry,
-          booklets: runtimeState.booklets,
-          testRun
-        });
-        return;
-      }
-
-      const resumeSessionMatch = resumeSessionPattern.exec(pathname);
-      const participantSignOutMatch = participantSignOutPattern.exec(pathname);
-      if (request.method === "DELETE" && participantSignOutMatch?.groups) {
-        const participantSessionId = decodeRouteGroup(participantSignOutMatch.groups.participantSessionId);
-        if (!participantSessionId) {
-          sendError(response, 400, "invalid_participant_session_id", "participantSessionId is required.");
-          return;
-        }
-        await services.participantAccess.revoke({
-          participantSessionId, sessionToken: readBearerToken(request) ?? ""
-        });
-        response.writeHead(205, { ...securityHeaders, "cache-control": "private, no-store", "content-length": "0" });
-        endResponse(response);
-        return;
-      }
-      if (request.method === "POST" && resumeSessionMatch?.groups) {
-        const participantSessionId = decodeRouteGroup(
-          resumeSessionMatch.groups.participantSessionId
-        );
-        if (!participantSessionId) {
-          sendError(
-            response,
-            400,
-            "invalid_participant_session_id",
-            "participantSessionId is required."
-          );
-          return;
-        }
-
-        const body =
-          await readOptionalRequestJsonBody<ResumeParticipantSessionRequest>();
-        const testRun = await services.participantRuntime.resumeSession({
-          participantSessionId,
-          bookletKey: body?.bookletKey,
-          controllerLifecycle: body?.controllerLifecycle
-        });
-        sendJson<ResumeParticipantSessionResponse>(response, 200, { testRun });
-        return;
-      }
-
-      const saveProgressMatch = saveProgressPattern.exec(pathname);
-      if (request.method === "POST" && saveProgressMatch?.groups) {
-        const testRunId = decodeRouteGroup(saveProgressMatch.groups.testRunId);
-        if (!testRunId) {
-          sendError(response, 400, "invalid_test_run_id", "testRunId is required.");
-          return;
-        }
-
-        const body =
-          await readParticipantProgressRequestJsonBody<SaveTestRunProgressRequest>();
-        const testRun = await services.participantRuntime.saveProgress({
-          testRunId,
-          deliveryId: body.deliveryId,
-          responseTimestamp: body.responseTimestamp,
-          responseOnly: body.responseOnly,
-          currentUnitKey: body.currentUnitKey,
-          responseUnitKey: body.responseUnitKey,
-          transientUnitResponses: body.transientUnitResponses,
-          status: body.status,
-          unitResponse: body.unitResponse,
-          confirmTestletTimeLeave: body.confirmTestletTimeLeave,
-          confirmTestletLeaveLock: body.confirmTestletLeaveLock,
-          logs: body.logs
-        });
-        sendJson<SaveTestRunProgressResponse>(response, 200, { testRun });
-        return;
-      }
-
-      const saveTestLogsMatch = saveTestLogsPattern.exec(pathname);
-      if (request.method === "POST" && saveTestLogsMatch?.groups) {
-        const testRunId = decodeRouteGroup(saveTestLogsMatch.groups.testRunId);
-        if (!testRunId) {
-          sendError(response, 400, "invalid_test_run_id", "testRunId is required.");
-          return;
-        }
-
-        const body = await readRequestJsonBody<SaveParticipantTestLogsRequest>();
-        const savedCount = await services.participantRuntime.saveTestLogs({
-          testRunId,
-          deliveryId: body.deliveryId,
-          logs: body.logs
-        });
-        sendJson<SaveParticipantTestLogsResponse>(response, 200, { savedCount });
-        return;
-      }
-
-      const selectAdaptiveStateMatch =
-        selectAdaptiveStatePattern.exec(pathname);
-      if (request.method === "POST" && selectAdaptiveStateMatch?.groups) {
-        const testRunId = decodeRouteGroup(
-          selectAdaptiveStateMatch.groups.testRunId
-        );
-        const stateKey = decodeRouteGroup(
-          selectAdaptiveStateMatch.groups.stateKey
-        );
-        if (!testRunId) {
-          sendError(response, 400, "invalid_test_run_id", "testRunId is required.");
-          return;
-        }
-        if (!stateKey) {
-          sendError(response, 400, "participant_state_key_required", "stateKey is required.");
-          return;
-        }
-        const body =
-          await readRequestJsonBody<SelectParticipantAdaptiveStateRequest>();
-        const testRun = await services.participantRuntime.selectAdaptiveState({
-          testRunId,
-          stateKey,
-          optionKey: body.optionKey
-        });
-        sendJson<SelectParticipantAdaptiveStateResponse>(response, 200, {
-          testRun
-        });
-        return;
-      }
+      if (await handleParticipantProgressHttp({ ...http, readRequestJsonBody, readParticipantProgressRequestJsonBody })) return;
 
       if (await handleParticipantReviewsHttp({ ...http, readRequestJsonBody, requestUserAgent })) return;
 
-      const resumeRunMatch = resumeRunPattern.exec(pathname);
-      const unlockTestletMatch = unlockTestletPattern.exec(pathname);
-      if (request.method === "POST" && unlockTestletMatch?.groups) {
-        const testRunId = decodeRouteGroup(unlockTestletMatch.groups.testRunId);
-        const testletKey = decodeRouteGroup(unlockTestletMatch.groups.testletKey);
-        if (!testRunId || !testletKey) {
-          sendError(
-            response,
-            400,
-            "invalid_testlet_unlock_scope",
-            "testRunId and testletKey are required."
-          );
-          return;
-        }
-        const body = await readRequestJsonBody<UnlockParticipantTestletRequest>();
-        const testRun = await services.participantRuntime.unlockTestlet({
-          testRunId,
-          testletKey,
-          code: body.code
-        });
-        sendJson<UnlockParticipantTestletResponse>(response, 200, { testRun });
-        return;
-      }
-
-      if (request.method === "POST" && resumeRunMatch?.groups) {
-        const testRunId = decodeRouteGroup(resumeRunMatch.groups.testRunId);
-        if (!testRunId) {
-          sendError(response, 400, "invalid_test_run_id", "testRunId is required.");
-          return;
-        }
-
-        const testRun = await services.participantRuntime.resumeRun({
-          testRunId
-        });
-        sendJson<ResumeTestRunResponse>(response, 200, { testRun });
-        return;
-      }
-
-      const preparationMatch = prepareStarterExitPattern.exec(pathname);
-      if (request.method === "POST" && preparationMatch?.groups) {
-        const testRunId = decodeRouteGroup(preparationMatch.groups.testRunId);
-        if (!testRunId) { sendError(response, 400, "invalid_test_run_id", "testRunId is required."); return; }
-        const body = await readOptionalRequestJsonBody<PrepareParticipantStarterExitRequest>();
-        const prepared = await services.participantRuntime.prepareStarterExit({
-          testRunId, currentUnitKey: body?.currentUnitKey ?? "",
-          responseUnitKey: body?.responseUnitKey, unitResponse: body?.unitResponse,
-          transientUnitResponses: body?.transientUnitResponses
-        });
-        sendJson<PrepareParticipantStarterExitResponse>(response, 200, prepared);
-        return;
-      }
-
-      const returnToStarterMatch = returnToStarterPattern.exec(pathname);
-      if (request.method === "POST" && returnToStarterMatch?.groups) {
-        const testRunId = decodeRouteGroup(
-          returnToStarterMatch.groups.testRunId
-        );
-        if (!testRunId) {
-          sendError(response, 400, "invalid_test_run_id", "testRunId is required.");
-          return;
-        }
-
-        const body =
-          await readOptionalRequestJsonBody<ReturnTestRunToStarterRequest>();
-        const testRun = await services.participantRuntime.returnToStarter({
-          testRunId,
-          expectedStatus: body?.expectedStatus,
-          currentUnitKey: body?.currentUnitKey,
-          responseUnitKey: body?.responseUnitKey,
-          unitResponse: body?.unitResponse,
-          transientUnitResponses: body?.transientUnitResponses,
-          confirmTestletTimeLeave: body?.confirmTestletTimeLeave,
-          confirmTestletLeaveLock: body?.confirmTestletLeaveLock
-        });
-        const runtimeState = await services.participantRuntime.getRuntimeState({
-          participantSessionId: testRun.participantSessionId
-        });
-        sendJson<ReturnTestRunToStarterResponse>(response, 200, {
-          testRun,
-          runtimeState
-        });
-        return;
-      }
-
-      const completeRunMatch = completeRunPattern.exec(pathname);
-      if (request.method === "POST" && completeRunMatch?.groups) {
-        const testRunId = decodeRouteGroup(completeRunMatch.groups.testRunId);
-        if (!testRunId) {
-          sendError(response, 400, "invalid_test_run_id", "testRunId is required.");
-          return;
-        }
-
-        const body =
-          await readOptionalRequestJsonBody<CompleteTestRunRequest>();
-        const testRun = await services.participantRuntime.completeRun({
-          testRunId,
-          responseTimestamp: body?.responseTimestamp,
-          responseUnitKey: body?.responseUnitKey,
-          unitResponse: body?.unitResponse,
-          transientUnitResponses: body?.transientUnitResponses,
-          confirmTestletTimeLeave: body?.confirmTestletTimeLeave,
-          confirmTestletLeaveLock: body?.confirmTestletLeaveLock
-        });
-        sendJson<CompleteTestRunResponse>(response, 200, { testRun });
-        return;
-      }
+      if (await handleParticipantCompletionHttp({ ...http, readRequestJsonBody, readOptionalRequestJsonBody })) return;
 
       const monitorOpenRunsMatch = monitorOpenRunsPattern.exec(pathname);
       const monitorEventStreamMatch = monitorEventStreamPattern.exec(pathname);
