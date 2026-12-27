@@ -30,7 +30,7 @@ export function buildPlan(markdown, scripts, targets = applicationTargets) {
       if (!Object.hasOwn(scripts, command) || !(tap.includes(command) || command === docker ||
           /^smoke:ui:[\w-]+:built$/.test(command))) throw Error('Unknown suite for ' + id);
       if (typeof name !== 'string' || name.trim() !== name || !name || /[\r\n]/.test(name) ||
-          (source !== undefined && (source !== 'systemCheck' || command !== native))) {
+          (source !== undefined && (command !== native || !['systemCheck', 'background'].includes(source)))) {
         throw Error('Invalid marker for ' + id);
       }
       const key = sha256(JSON.stringify([command, name, source])).slice(0, 16);
@@ -92,9 +92,12 @@ export function checkOutput(suite, { status, log, systemCheck }, build) {
   if (status !== 0) throw Error(suite.command + ' did not exit successfully.');
   const lines = log.split(/\r?\n/);
   const passed = tap.includes(suite.command) ? passedTapCases(suite.command, lines) : new Set(lines);
+  const background = suite.checks.some(c => c.source === 'background')
+    ? passedTapCases(suite.command, lines) : new Set();
   const checks = systemCheck?.success === true && Array.isArray(systemCheck.checks) ? new Set(systemCheck.checks) : new Set();
   const missing = suite.checks.filter(({ name, source }) => {
     if (source === 'systemCheck') return !checks.has(name);
+    if (source === 'background') return !background.has(name);
     if (suite.command === docker) name = name.replace('{commit}', build.commit).replace('{schema}', build.schema);
     return !passed.has(name);
   });

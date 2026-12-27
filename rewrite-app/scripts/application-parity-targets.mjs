@@ -105,6 +105,7 @@ const largeReportSelection = [
     'native_workspace_results=literal-comma-in-one-group-keeps-the-other-two-out-of-four-downloads:passed')
 ];
 const systemCheck = name => ['smoke:ui:native-monitor:built', name, 'systemCheck'];
+const background = name => ['smoke:ui:native-monitor:built', name, 'background'];
 
 export const applicationTargets = [
   // 1. Participant Access And Session Lifecycle
@@ -293,6 +294,9 @@ export const applicationTargets = [
     native("native_participant_ui=real-Test-state-and-independent-parameter-are-durable-before-the-Source-buffer-dispatches:passed")],
   ["P025", "Resume after browser reload/interruption",
     ...radioAnswers,
+    background('a full IndexedDB leaves foreground recovery locked and the previous local answer intact'),
+    background('quota failures still reconcile readable receipts and leave a new grant with the foreground'),
+    background('other background failures still stop foreground recovery'),
     unit('a disconnected participant reload keeps the run bookmark without granting access'),
     unit('a session timeout reported as AbortError still offers recovery without confusing an unrelated abort'),
     unit('first participant reload copies only unhandled build chunks in the application directory'),

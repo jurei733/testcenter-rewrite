@@ -313,6 +313,15 @@ use a successful network response if the browser cannot open, read or
 write the cache. An explicit refresh reports a failed write so the
 application does not promise a new offline copy.
 
+P025 also checks the foreground answer journal when the worker cannot
+store a background grant or update its IndexedDB copy. The native
+monitor suite runs three named tests before the browser scenarios.
+One uses an actual Chromium quota and an existing local answer. The
+others check reconciliation of readable receipts, continued locking
+of foreground recovery and propagation of unrelated storage errors.
+The verifier requires a passing TAP result for each name. A worker
+without a durable grant does not take over delivery.
+
 On the first visit a document can import modules before the worker
 controls the page. The worker follows static imports between the
 build's hashed entry modules and caches the UI fonts in the app

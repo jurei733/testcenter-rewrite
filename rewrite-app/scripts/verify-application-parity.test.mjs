@@ -61,6 +61,18 @@ test('an unexecuted name, a skipped test, a failure and an incomplete process ne
   for (const status of [null, 1, undefined]) assert.throws(() => checkOutput(suite, { status, log }, fixture));
 });
 
+test('the native browser cohort requires its IndexedDB tests inside a complete TAP report', () => {
+  const suite = { command: 'smoke:ui:native-monitor:built', checks: [
+    { name: 'worker case', source: 'background', key: 'case' },
+    { name: 'ui:passed', key: 'browser' }
+  ] };
+  const read = text => checkOutput(suite, { status: 0, log: text + 'ui:passed\n' }, fixture);
+  assert.throws(() => read('worker case\n'));
+  assert.throws(() => read(tapReport('other') + 'worker case\n'));
+  assert.throws(() => read(tapReport('worker case').replace('# pass 1', '# pass 0')));
+  assert.deepEqual(read(tapReport('worker case')), ['case', 'browser']);
+});
+
 test('each of the four static test processes requires its own complete TAP report', () => {
   const suite = { command: 'ci:static', checks: [{ name: 'exact case', key: 'id' }] };
   const last = tapReport('exact case');
