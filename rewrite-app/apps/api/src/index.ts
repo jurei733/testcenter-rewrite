@@ -134,276 +134,66 @@ import { handleWorkspaceFilesHttp } from "./http/workspace-files.js";
 import { handleWorkspaceOverviewHttp } from "./http/workspace-overview.js";
 import { handleWorkspaceResultsHttp } from "./http/workspace-results.js";
 import { handleWorkspaceReviewsHttp } from "./http/workspace-reviews.js";
-import {handleOriginalAssetHttp,originalAssetRouteLabel} from './original-asset-http.js';
-import {MAX_PARTICIPANT_RESOURCE_BYTE_RANGES,originalFileRangeReply,selectOriginalFileRanges} from './original-file-byte-ranges.js';
-import {handleOriginalSystemCheckHttp,originalSystemCheckRouteLabel} from './original-system-check-http.js';
+import { handleOriginalAssetHttp, originalAssetRouteLabel } from './original-asset-http.js';
+import { MAX_PARTICIPANT_RESOURCE_BYTE_RANGES, originalFileRangeReply, selectOriginalFileRanges } from './original-file-byte-ranges.js';
+import { handleOriginalSystemCheckHttp, originalSystemCheckRouteLabel } from './original-system-check-http.js';
 import { parseSystemCheckMedia, systemCheckMediaPermissionsPolicy } from "./system-check-media.js";
 import { verifySystemCheckMediaIngress } from "./system-check-media-ingress.js";
 import { originalSystemReadPath, originalSystemVersion, projectOriginalSystemConfig } from "./original-system-config.js";
 import { originalRoutesForRelease } from "./original-route-list.js";
 import { parsePublicNativeApiBaseUrl } from "./public-native-api-base-url.js";
-import {handleOriginalAdminHttp,originalAdminRouteLabel} from './original-admin-http.js';
-import {handleOriginalWorkspaceHttp,originalWorkspaceRouteLabel,selectedSystemCheckIds} from './original-workspace-http.js';
-import {encodeOriginalReportJson, formatOriginalTestAdministrationJson} from '@testcenter-rewrite-app/application';
-import {handleOriginalReviewHttp,originalReviewRouteLabel} from './original-review-http.js';
-import {NativeBroadcaster} from './native-broadcaster.js';
-import {handleOriginalMonitorHttp,originalMonitorRouteLabel} from './original-monitor-http.js';
-import {handleOriginalAttachmentHttp,originalAttachmentRouteLabel} from './original-attachment-http.js';
-import {handleOriginalTestHttp, originalTestCreationPath,originalTestRouteLabel,originalResourceLogPath} from './original-test-http.js';
-import {MAX_SELECTED_RESULT_GROUPS, type OriginalGroupResult} from '@testcenter-rewrite-app/contracts/original-group-results';
-import {OriginalSessionProof} from './original-session-proof.js';
-import {handleOriginalSessionHttp, originalSessionRoutes} from './original-session-http.js';
-import { participantCommandExecutionRoute, type ExecuteParticipantRunCommandRequest } from "@testcenter-rewrite-app/contracts/participant-run-command";
-import type { GetWorkspaceFileCatalogResponse } from '@testcenter-rewrite-app/contracts';
-import { participantDebugStateRoute, type ParticipantDebugStateRequest, type ParticipantDebugStateResponse } from "@testcenter-rewrite-app/contracts/participant-debug";
-import { participantNativeCommandRoute, participantCommandCompletionRoute, type ParticipantCommandCompletionRequest, participantControllerContextRoute, type ParticipantControllerContext, type ParticipantNativeCommandRequest, type ParticipantNativeCommandResponse } from "@testcenter-rewrite-app/contracts/participant-native-command";
-import { participantControllerTimerInterruptionRoute, type ParticipantControllerTimerInterruptionRequest } from "@testcenter-rewrite-app/contracts/participant-native-command";
-import { participantStarterExitPreparationRoute, type PrepareParticipantStarterExitRequest, type PrepareParticipantStarterExitResponse } from "@testcenter-rewrite-app/contracts/participant-starter-exit";
+import { handleOriginalAdminHttp, originalAdminRouteLabel } from './original-admin-http.js';
+import { handleOriginalWorkspaceHttp, originalWorkspaceRouteLabel } from './original-workspace-http.js';
+import { encodeOriginalReportJson } from '@testcenter-rewrite-app/application';
+import { handleOriginalReviewHttp, originalReviewRouteLabel } from './original-review-http.js';
+import { NativeBroadcaster } from './native-broadcaster.js';
+import { handleOriginalMonitorHttp, originalMonitorRouteLabel } from './original-monitor-http.js';
+import { handleOriginalAttachmentHttp, originalAttachmentRouteLabel } from './original-attachment-http.js';
+import { handleOriginalTestHttp, originalTestRouteLabel, originalResourceLogPath } from './original-test-http.js';
+import { OriginalSessionProof } from './original-session-proof.js';
+import { handleOriginalSessionHttp, originalSessionRoutes } from './original-session-http.js';
+import { participantCommandExecutionRoute } from "@testcenter-rewrite-app/contracts/participant-run-command";
+import { participantDebugStateRoute } from "@testcenter-rewrite-app/contracts/participant-debug";
+import { participantNativeCommandRoute, participantCommandCompletionRoute, participantControllerContextRoute } from "@testcenter-rewrite-app/contracts/participant-native-command";
+import { participantControllerTimerInterruptionRoute } from "@testcenter-rewrite-app/contracts/participant-native-command";
+import { participantStarterExitPreparationRoute } from "@testcenter-rewrite-app/contracts/participant-starter-exit";
 import { isUtf8 } from "node:buffer";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { basename, extname, relative, resolve } from "node:path";
+import { extname, relative, resolve } from "node:path";
 import { fileURLToPath, URL } from "node:url";
 
 import { localDemoSourcePackage } from "./local-demo-bootstrap.js";
 import { ProofOfWorkManager } from "./proof-of-work.js";
-import { applyParticipantResourceCompatibility } from "./participant-resource-compatibility.js";
 import { createRequestLifecycle } from "./request-lifecycle.js";
 
 import {
-  createFirstSliceServices,
-  FirstSliceError,
-  prepareOriginalXmlSchemaValidator,
+  createFirstSliceServices, prepareOriginalXmlSchemaValidator,
   originalXmlSchemaPolicy,
   originalXmlSchemaVersions,
   type XmlSchemaProfile,
   type FirstSliceRepository,
   type FirstSliceServices,
-  firstSliceUseCases,
-  canStreamParticipantRun,
-  parseOriginalWorkspaceNumber,
-  type OriginalWorkspaceWriteAuthority
+  firstSliceUseCases
 } from "@testcenter-rewrite-app/application";
 import {
   BUG_REPORT_MAX_REPORT_LENGTH,
   BUG_REPORT_MAX_TAG_LENGTH,
-  BUG_REPORT_MAX_TITLE_LENGTH,
-  type AdminSignInRequest,
-  type AdminSignInResponse,
-  type AdminSignOutResponse,
-  type ChangeAdminPasswordRequest,
-  type ChangeAdminPasswordResponse,
-  delegatedAdminWorkspaceView,
-  type DelegatedAdminReadScope,
-  type AdminAuditEventListQuery,
-  type ApiErrorResponse,
-  type ActivateContentReleaseRequest,
-  type ActivateContentReleaseResponse,
-  type AssembleSourcePackagesRequest,
-  type AssembleSourcePackagesResponse,
-  type AssignAdminRoleRequest,
-  type AssignAdminRoleResponse,
-  type BootstrapAdminUserRequest,
-  type BootstrapAdminUserResponse,
-  type BugReportConfigResponse,
-  type CompleteTestRunRequest,
-  type CompleteTestRunResponse,
-  type CreateAdminUserRequest,
-  type CreateAdminUserResponse,
-  type DeleteAdminUserResponse,
-  type DeleteAdminUserRequest,
-  type CreateImportJobRequest,
-  type CreateImportJobResponse,
-  type CreateParticipantReviewRequest,
-  type CreateProofOfWorkChallengeRequest,
-  type CreateProofOfWorkChallengeResponse,
-  type CreateReviewRequest,
-  type CreateSourcePackageRequest,
-  type CreateSourcePackageResponse,
-  type CreateTenantRequest,
-  type CreateTenantResponse,
-  type CreateWorkspaceRequest,
-  type CreateWorkspaceResponse,
-  type DeleteAttachmentFileResponse,
-  type DeleteGroupResultsResponse,
-  type DeleteGroupResultsBulkRequest,
-  type DeleteGroupResultsBulkResponse,
-  type DeleteParticipantReviewResponse,
-  type DeleteReviewResponse,
-  type DeleteSourcePackageRequest,
-  type DeleteSourcePackageResponse,
-  type DeleteSourcePackagesRequest,
-  type DeleteSourcePackagesResponse,
-  type DeleteSystemCheckReportsRequest,
-  type DeleteSystemCheckReportsResponse,
-  type DeleteWorkspaceRequest,
-  type DeleteWorkspaceResponse,
-  type DetailedResponseListQuery,
-  type GetContentReleaseActivationReadinessResponse,
-  type GetContentReleaseResponse,
-  type GetAdminCurrentSessionResponse,
-  type GetImportJobResponse,
-  type GetParticipantSessionResponse,
-  type ListDetailedResponsesResponse,
-  type ListGroupResultsResponse,
-  type ListReviewsResponse,
-  type GetRuntimeConfigResponse,
+  BUG_REPORT_MAX_TITLE_LENGTH, type BugReportConfigResponse, type CreateProofOfWorkChallengeRequest,
+  type CreateProofOfWorkChallengeResponse, type GetRuntimeConfigResponse,
   type GetRuntimeDiagnosticsResponse,
-  type GetSystemTimeResponse,
-  type GetApplicationSettingsResponse,
-  type GetAttachmentResponse,
-  type GetSystemCheckAccessResponse,
-  type ListSystemCheckChoicesResponse,
-  type GetSourcePackageResponse,
-  type GetSourcePackageDeletionReadinessResponse,
-  type GetStudyMonitorBookletResponse,
-  type GetStudyMonitorGroupResponse,
-  type GetStudyMonitorParticipantResponse,
-  type GetStudyMonitorParticipantMatrixResponse,
-  type GetStudyMonitorRunResponse,
-  type GetStudyMonitorUnitResponse,
-  type GetStudyMonitorSummaryResponse,
-  type GetWorkspaceFileContextResponse,
-  type GetWorkspaceOverviewResponse,
-  type ImportParticipantRosterRequest,
-  type ImportParticipantRosterResponse,
-  type ImportSystemCheckReportRequest,
-  type ImportSystemCheckReportResponse,
-  type IssueMonitorRunCommandRequest,
-  type IssueMonitorRunCommandResponse,
-  type IssueMonitorRunCommandsRequest,
-  type IssueMonitorRunCommandsResponse,
-  type ListAdminAuditEventsResponse,
-  type ListAdminSessionsResponse,
-  type ListAttachmentsResponse,
-  type ListWorkspaceActivityEventsResponse,
-  type ListImportJobsResponse,
-  type ListAdminUsersResponse,
-  type ListTenantsResponse,
-  type ListWorkspacesResponse,
-  type ListParticipantRosterResponse,
-  type ListParticipantReviewsResponse,
-  type ListParticipantSessionsResponse,
-  type ListParticipantTestLogsResponse,
-  type ListContentReleasesResponse,
-  type ListSourcePackagesResponse,
-  type ListSystemChecksResponse,
-  type GetSystemCheckResponse,
-  type GetSystemCheckReportStatisticsResponse,
-  type SaveSystemCheckReportRequest,
-  type SaveSystemCheckReportResponse,
-  type ListSystemCheckReportsResponse,
-  selectOriginalReportFormat,
-  MONITOR_EVENT_STREAM_SCHEMA_VERSION,
-  type MonitorEventStreamEvent,
-  PARTICIPANT_EVENT_STREAM_SCHEMA_VERSION,
-  type ParticipantEventStreamEvent,
-  type SystemCheckSpeedTestUploadResponse,
-  type MonitorOpenRunsResponse,
-  type MonitorOpenRunsQuery,
-  type ParticipantCurrentRunStateResponse,
-  type ParticipantLaunchRequest,
-  type ParticipantLaunchResponse,
-  type ParticipantReviewResponse,
-  type ParticipantRuntimeStateResponse,
-  type ResumeParticipantSessionRequest,
-  type ResumeTestRunResponse,
-  type ResumeParticipantSessionResponse,
-  type ReturnTestRunToStarterRequest,
-  type ReturnTestRunToStarterResponse,
-  type RetrySourcePackageImportRequest,
-  type RetrySourcePackageImportResponse,
-  type ReplaceSourcePackageRequest,
-  type UploadWorkspaceFileRequest,
-  type UploadWorkspaceFileResponse,
-  type ReplaceWorkspaceFileRequest,
-  type ReplaceWorkspaceFileResponse,
-  type ReplaceSourcePackageResponse,
-  type ReviewResponse,
-  type RuntimeOperationalEvent,
-  type ResetAdminUserPasswordRequest,
-  type ResetAdminUserPasswordResponse,
-  type RevokeAdminRoleRequest,
-  type RevokeAdminRoleResponse,
-  type RevokeAdminSessionsRequest,
-  type RevokeAdminSessionsResponse,
-  type RevokeAdminSessionResponse,
-  type SaveTestRunProgressRequest,
-  type SaveTestRunProgressResponse,
-  type SaveParticipantTestLogsRequest,
-  type SaveParticipantTestLogsResponse,
-  type SelectParticipantAdaptiveStateRequest,
-  type SelectParticipantAdaptiveStateResponse,
-  type SubmitBugReportRequest,
-  type SubmitBugReportResponse,
-  type UnlockParticipantTestletRequest,
-  type UnlockParticipantTestletResponse,
-  type ParticipantSignInRequest,
-  type ParticipantSignInResponse,
-  type UpdateAdminUserRequest,
-  type UpdateAdminUserResponse,
-  type UpdateApplicationSettingsRequest,
-  type PatchOriginalApplicationSettingsRequest,
-  type GetOriginalApplicationAssetEditorResponse,
-  type UpdateApplicationSettingsResponse,
-  type UploadApplicationAssetRequest,
-  type UploadApplicationAssetResponse,
-  type ListApplicationAssetsResponse,
-  type DeleteApplicationAssetResponse,
-  type DeleteApplicationAssetRequest,
-  type UploadAttachmentFileRequest,
-  type UploadAttachmentFileResponse,
-  type UpdateParticipantReviewRequest,
-  type AdminSessionListQuery,
-  type AdminUserListQuery,
-  type AdminUserAccessStatus,
-  type ContentReleaseListQuery,
-  type ImportJobListQuery,
-  type SourcePackageListQuery,
-  type UpdateReviewRequest,
-  type UpdateWorkspaceRequest,
-  type UpdateWorkspaceResponse,
-  type WorkspaceReviewListQuery,
-  productionApiRoutes,
+  type GetSystemTimeResponse, type SystemCheckSpeedTestUploadResponse, type RuntimeOperationalEvent, type SubmitBugReportRequest,
+  type SubmitBugReportResponse, productionApiRoutes,
   proofOfWorkScopes,
-  type ProofOfWorkScope,
-  type PublicAdminSession,
-  type PublicAdminUser,
-  type AdminUserDirectoryItem,
-  adminPasswordPolicy,
+  type ProofOfWorkScope, adminPasswordPolicy,
   getAdminPasswordPolicyViolation,
   redactBugReportText,
   resolveRoutePath
 } from "@testcenter-rewrite-app/contracts";
 import {
-  type AdminRoleAssignment,
-  type AdminRole,
-  type AdminSession,
-  type AdminSessionStatus,
-  type AdminUser,
-  type AdminUserStatus,
-  type AdminAuditEvent,
-  type AdminAuditEventType,
-  type ContentReleaseStatus,
-  type ImportJobStatus,
-  type ParticipantSessionStatus,
-  type SourcePackageStatus,
-  type TestRunStatus,
-  type WorkspaceFileType,
-  type WorkspaceActivityEventType,
-  type WorkspaceActivitySubjectType,
-  adminAuditEventTypes,
-  contentReleaseStatuses,
-  importJobStatuses,
-  participantSessionStatuses,
-  sourcePackageStatuses,
-  testRunStatuses,
-  workspaceActivityEventTypes,
-  workspaceActivitySubjectTypes,
-  workspaceFileTypes,
   firstProductionSliceCapabilities
 } from "@testcenter-rewrite-app/domain";
 import {
