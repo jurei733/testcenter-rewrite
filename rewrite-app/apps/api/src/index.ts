@@ -1,3 +1,5 @@
+import { handleActivityExportHttp } from "./http/activity-export.js";
+import { handleActivityHttp } from "./http/activity.js";
 import { handleAdminBootstrapHttp } from "./http/admin-bootstrap.js";
 import { handleAdminDirectoryHttp } from "./http/admin-directory.js";
 import { handleAdminSessionsHttp } from "./http/admin-sessions.js";
@@ -6,7 +8,13 @@ import { handleApplicationChangesHttp } from "./http/application-changes.js";
 import { handleApplicationSettingsHttp } from "./http/application-settings.js";
 import { readBearerToken, requireBearerToken } from "./http/bearer-token.js";
 import { handleDeleteResultsHttp } from "./http/delete-results.js";
-import { describeOperatorAccessScope } from "./http/monitor-access.js";
+import {
+  describeOperatorAccessScope,
+  getMonitorGroupKeys,
+  monitorOperatorAccessByRequest,
+  operatorAdminUserIdByRequest
+} from "./http/monitor-access.js";
+import type { MonitorOperatorAccess } from "./http/monitor-access.js";
 import { handleParticipantReviewsHttp } from "./http/participant-reviews.js";
 import { decodeRouteGroup, parseOperatorReadLimit, readOptionalQueryValue } from "./http/query.js";
 import {
@@ -33,15 +41,23 @@ import {
   participantReviewDetailPattern,
   participantReviewExportPattern,
   participantReviewListPattern,
-  resultExportRoutes
+  resultExportRoutes,
+  workspaceActivityEventListPattern,
+  workspaceCreatePattern,
+  workspaceDirectoryCsvExportPattern
 } from "./http/route-patterns.js";
+import { handleStudyExportsHttp } from "./http/study-exports.js";
+import { handleStudyMonitorHttp } from "./http/study-monitor.js";
+import { parseMonitorOpenRunsQuery } from "./http/study-query.js";
 import { handleSystemCheckAccessHttp } from "./http/system-check-access.js";
+import { handleTenantsHttp } from "./http/tenants.js";
 import {
   listSystemCheckRoleAssignments,
   resolveOperatorAdminAccess,
   verifyCurrentWorkspaceReadAccess
 } from "./http/workspace-access.js";
 import type { OperatorAccessScope } from "./http/workspace-access.js";
+import { handleWorkspaceOverviewHttp } from "./http/workspace-overview.js";
 import { handleWorkspaceResultsHttp } from "./http/workspace-results.js";
 import { handleWorkspaceReviewsHttp } from "./http/workspace-reviews.js";
 import {handleOriginalAssetHttp,originalAssetRouteLabel} from './original-asset-http.js';
@@ -333,16 +349,6 @@ import { createAttachmentPagesPdf } from "./attachment-pages-pdf.js";
 import { runtimeErrorDetails } from "./runtime-error-details.js";
 
 type RuntimeStoreKind = "memory" | "file" | "sqlite" | "postgres";
-
-type StudyMonitorParticipantMatrixQuery = {
-  loginKey?: string;
-  groupKey?: string;
-  bookletKey?: string;
-  unitKey?: string;
-  testRunStatus?: TestRunStatus | "not_started";
-  answerState?: "answered" | "missing";
-  limit?: number;
-};
 
 const parseIntegerEnvironmentValue = (
   envKey: string,
@@ -1897,12 +1903,6 @@ const isFirstSliceError = (value: unknown): value is FirstSliceError =>
   value instanceof Error &&
   "statusCode" in value &&
   "errorCode" in value;
-const workspaceCreatePattern = createRoutePattern(
-  productionApiRoutes.workspace.createWorkspace
-);
-const workspaceDirectoryCsvExportPattern = createRoutePattern(
-  productionApiRoutes.workspace.exportWorkspacesCsv
-);
 const workspaceOverviewPattern = createRoutePattern(
   productionApiRoutes.workspace.getWorkspaceOverview
 );
@@ -1929,9 +1929,6 @@ const studyMonitorUnitPattern = createRoutePattern(
 );
 const studyMonitorRunPattern = createRoutePattern(
   productionApiRoutes.workspace.getStudyMonitorRun
-);
-const workspaceActivityEventListPattern = createRoutePattern(
-  productionApiRoutes.workspace.listWorkspaceActivityEvents
 );
 const attachmentListPattern = createRoutePattern(
   productionApiRoutes.workspace.listAttachments
@@ -2370,16 +2367,6 @@ type MonitorRouteScope =
   | { kind: "study_workspace" }
   | { kind: "study_group"; groupKey: string };
 
-type MonitorOperatorAccess =
-  | { kind: "full" }
-  | { kind: "groups"; groupKeys: string[] };
-
-const monitorOperatorAccessByRequest = new WeakMap<
-  IncomingMessage,
-  MonitorOperatorAccess
->();
-const operatorAdminUserIdByRequest = new WeakMap<IncomingMessage, string>();
-
 const workspaceMonitorRouteChecks: Array<[string, RegExp]> = [
   ["GET", attachmentListPattern],
   ["GET", attachmentPagesPdfPattern],
@@ -2488,11 +2475,6 @@ const resolveMonitorOperatorAccess = async (input: {
   }
 
   return { kind: "groups", groupKeys };
-};
-
-const getMonitorGroupKeys = (request: IncomingMessage): string[] | undefined => {
-  const access = monitorOperatorAccessByRequest.get(request);
-  return access?.kind === "groups" ? access.groupKeys : undefined;
 };
 
 const canAccessMonitorRuns = async (input: {
@@ -3523,96 +3505,6 @@ const parseContentReleaseListQuery = (
     importJobId: readOptionalQueryValue(url, "importJobId"),
     sourcePackageId: readOptionalQueryValue(url, "sourcePackageId"),
     limit: limit.limit
-  };
-};
-
-const parseMonitorOpenRunsQuery = (
-  url: URL,
-  response: ServerResponse
-): MonitorOpenRunsQuery | null => {
-  const status = readOptionalQueryValue(url, "status");
-  if (status && !testRunStatuses.includes(status as TestRunStatus)) {
-    sendError(
-      response,
-      400,
-      "open_runs_status_invalid",
-      `Open runs status '${status}' is not supported.`
-    );
-    return null;
-  }
-
-  const limitResult = parseOperatorReadLimit(
-    url,
-    response,
-    "open_runs_limit_invalid",
-    "Open runs limit must be an integer between 1 and 500."
-  );
-  if (!limitResult.ok) {
-    return null;
-  }
-
-  return {
-    loginKey: readOptionalQueryValue(url, "loginKey"),
-    groupKey: readOptionalQueryValue(url, "groupKey"),
-    bookletKey: readOptionalQueryValue(url, "bookletKey"),
-    bookletSpecies: readOptionalQueryValue(url, "bookletSpecies"),
-    participantSessionId: readOptionalQueryValue(url, "participantSessionId"),
-    testRunId: readOptionalQueryValue(url, "testRunId"),
-    unitKey: readOptionalQueryValue(url, "unitKey"),
-    status: status as TestRunStatus | undefined,
-    limit: limitResult.limit
-  };
-};
-
-const parseStudyMonitorParticipantMatrixQuery = (
-  url: URL,
-  response: ServerResponse
-): StudyMonitorParticipantMatrixQuery | null => {
-  const testRunStatus =
-    url.searchParams.get("testRunStatus")?.trim() || undefined;
-  if (
-    testRunStatus &&
-    testRunStatus !== "not_started" &&
-    !testRunStatuses.includes(testRunStatus as TestRunStatus)
-  ) {
-    sendError(
-      response,
-      400,
-      "invalid_study_monitor_matrix_status_filter",
-      "testRunStatus must be one of not_started, created, running, paused, or completed."
-    );
-    return null;
-  }
-
-  const answerState = url.searchParams.get("answerState")?.trim() || undefined;
-  if (answerState && answerState !== "answered" && answerState !== "missing") {
-    sendError(
-      response,
-      400,
-      "invalid_study_monitor_matrix_answer_filter",
-      "answerState must be answered or missing."
-    );
-    return null;
-  }
-
-  const limitResult = parseOperatorReadLimit(
-    url,
-    response,
-    "invalid_study_monitor_matrix_limit",
-    "limit must be an integer from 1 to 500."
-  );
-  if (!limitResult.ok) {
-    return null;
-  }
-
-  return {
-    loginKey: readOptionalQueryValue(url, "loginKey"),
-    groupKey: readOptionalQueryValue(url, "groupKey"),
-    bookletKey: readOptionalQueryValue(url, "bookletKey"),
-    unitKey: readOptionalQueryValue(url, "unitKey"),
-    testRunStatus: testRunStatus as TestRunStatus | "not_started" | undefined,
-    answerState: answerState as "answered" | "missing" | undefined,
-    limit: limitResult.limit
   };
 };
 
@@ -4652,79 +4544,7 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
         }
       }
 
-      if (
-        request.method === "GET" &&
-        pathname === productionApiRoutes.platform.listTenants
-      ) {
-        const items = await services.platform.listTenants();
-        sendJson<ListTenantsResponse>(response, 200, { items });
-        return;
-      }
-
-      if (
-        request.method === "GET" &&
-        pathname === productionApiRoutes.platform.exportTenantsCsv
-      ) {
-        const csv = await services.platform.exportTenantsCsv();
-        sendCsv(response, 200, "tenants.csv", csv);
-        return;
-      }
-
-      if (
-        request.method === "POST" &&
-        pathname === productionApiRoutes.platform.createTenant
-      ) {
-        const body = await readRequestJsonBody<CreateTenantRequest>();
-        const tenant = await services.platform.createTenant(body);
-        sendJson<CreateTenantResponse>(response, 201, { tenant });
-        return;
-      }
-
-      const workspaceCreateMatch = workspaceCreatePattern.exec(pathname);
-      const workspaceDirectoryCsvExportMatch =
-        workspaceDirectoryCsvExportPattern.exec(pathname);
-      if (request.method === "GET" && workspaceCreateMatch?.groups) {
-        const tenantKey = decodeRouteGroup(workspaceCreateMatch.groups.tenantKey);
-        if (!tenantKey) {
-          sendError(response, 400, "invalid_tenant_key", "tenantKey is required.");
-          return;
-        }
-
-        const items = await services.platform.listWorkspaces({ tenantKey });
-        sendJson<ListWorkspacesResponse>(response, 200, { items });
-        return;
-      }
-
-      if (request.method === "GET" && workspaceDirectoryCsvExportMatch?.groups) {
-        const tenantKey = decodeRouteGroup(
-          workspaceDirectoryCsvExportMatch.groups.tenantKey
-        );
-        if (!tenantKey) {
-          sendError(response, 400, "invalid_tenant_key", "tenantKey is required.");
-          return;
-        }
-
-        const csv = await services.platform.exportWorkspacesCsv({ tenantKey });
-        sendCsv(response, 200, `${tenantKey}-workspaces.csv`, csv);
-        return;
-      }
-
-      if (request.method === "POST" && workspaceCreateMatch?.groups) {
-        const tenantKey = decodeRouteGroup(workspaceCreateMatch.groups.tenantKey);
-        if (!tenantKey) {
-          sendError(response, 400, "invalid_tenant_key", "tenantKey is required.");
-          return;
-        }
-
-        const body = await readRequestJsonBody<CreateWorkspaceRequest>();
-        const workspace = await services.platform.createWorkspace({
-          tenantKey,
-          workspaceKey: body.workspaceKey,
-          displayName: body.displayName
-        });
-        sendJson<CreateWorkspaceResponse>(response, 201, { workspace });
-        return;
-      }
+      if (await handleTenantsHttp({ ...http, readRequestJsonBody })) return;
 
       const workspaceOverviewMatch = workspaceOverviewPattern.exec(pathname);
       const workspaceOverviewCsvExportMatch =
@@ -4738,417 +4558,27 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
       const studyMonitorBookletMatch = studyMonitorBookletPattern.exec(pathname);
       const studyMonitorUnitMatch = studyMonitorUnitPattern.exec(pathname);
       const studyMonitorRunMatch = studyMonitorRunPattern.exec(pathname);
-      if (request.method === "PATCH" && workspaceOverviewMatch?.groups) {
-        const tenantKey = decodeRouteGroup(workspaceOverviewMatch.groups.tenantKey);
-        const workspaceKey = decodeRouteGroup(
-          workspaceOverviewMatch.groups.workspaceKey
-        );
-        if (!tenantKey || !workspaceKey) {
-          sendError(
-            response,
-            400,
-            "invalid_workspace_scope",
-            "tenantKey and workspaceKey are required."
-          );
-          return;
-        }
 
-        const body = await readRequestJsonBody<UpdateWorkspaceRequest>();
-        const workspace = await services.platform.updateWorkspace({
-          tenantKey,
-          workspaceKey,
-          displayName: body.displayName,
-          actorId: operatorAdminUserIdByRequest.get(request)
-        });
-        sendJson<UpdateWorkspaceResponse>(response, 200, { workspace });
-        return;
-      }
+      if (await handleWorkspaceOverviewHttp({
+          ...http,
+          runtime,
+          readRequestJsonBody,
+          workspaceOverviewMatch,
+          workspaceOverviewCsvExportMatch
+        })) return;
 
-      if (request.method === "DELETE" && workspaceOverviewMatch?.groups) {
-        const tenantKey = decodeRouteGroup(workspaceOverviewMatch.groups.tenantKey);
-        const workspaceKey = decodeRouteGroup(
-          workspaceOverviewMatch.groups.workspaceKey
-        );
-        if (!tenantKey || !workspaceKey) {
-          sendError(
-            response,
-            400,
-            "invalid_workspace_scope",
-            "tenantKey and workspaceKey are required."
-          );
-          return;
-        }
+      if (await handleStudyMonitorHttp({
+          ...http,
+          studyMonitorSummaryMatch,
+          studyMonitorParticipantMatrixMatch,
+          studyMonitorParticipantMatch,
+          studyMonitorGroupMatch,
+          studyMonitorBookletMatch,
+          studyMonitorUnitMatch,
+          studyMonitorRunMatch
+        })) return;
 
-        // These irreversible operations always require an active platform
-        // administrator, including when general diagnostic-route auth is off.
-        const sessionToken = requireBearerToken(request, response);
-        if (!sessionToken) return;
-        const body = await readRequestJsonBody<DeleteWorkspaceRequest>();
-        const deletion = await services.platform.deleteWorkspace({
-          sessionToken,
-          tenantKey,
-          workspaceKey,
-          confirmation: body.confirmation,
-          confirmationPassword: body.confirmationPassword
-        });
-        sendJson<DeleteWorkspaceResponse>(response, 200, { deletion });
-        return;
-      }
-
-      if (request.method === "GET" && workspaceOverviewCsvExportMatch?.groups) {
-        const tenantKey = decodeRouteGroup(
-          workspaceOverviewCsvExportMatch.groups.tenantKey
-        );
-        const workspaceKey = decodeRouteGroup(
-          workspaceOverviewCsvExportMatch.groups.workspaceKey
-        );
-        if (!tenantKey || !workspaceKey) {
-          sendError(
-            response,
-            400,
-            "invalid_workspace_scope",
-            "tenantKey and workspaceKey are required."
-          );
-          return;
-        }
-
-        const csv = await services.workspaceAdminRead.exportWorkspaceOverviewCsv({
-          tenantKey,
-          workspaceKey
-        });
-        sendCsv(response, 200, `${workspaceKey}-workspace-overview.csv`, csv);
-        return;
-      }
-
-      if (request.method === "GET" && workspaceOverviewMatch?.groups) {
-        const tenantKey = decodeRouteGroup(workspaceOverviewMatch.groups.tenantKey);
-        const workspaceKey = decodeRouteGroup(
-          workspaceOverviewMatch.groups.workspaceKey
-        );
-        if (!tenantKey || !workspaceKey) {
-          sendError(
-            response,
-            400,
-            "invalid_workspace_scope",
-            "tenantKey and workspaceKey are required."
-          );
-          return;
-        }
-
-        // The original file view binds the current workspace and reads its
-        // statistics from the file catalog. It needs no runtime projection.
-        if (runtime.config.originalUiVersion && url.searchParams.get('view') === 'original-workspace-files') {
-          const workspaceOverview = await services.workspaceAdminRead.getWorkspaceFileContext({tenantKey, workspaceKey});
-          sendJson<GetWorkspaceFileContextResponse>(response, 200, {workspaceOverview});
-          return;
-        }
-        const workspaceOverview =
-          await services.workspaceAdminRead.getWorkspaceOverview({
-            tenantKey,
-            workspaceKey
-          });
-        sendJson<GetWorkspaceOverviewResponse>(response, 200, {
-          workspaceOverview
-        });
-        return;
-      }
-
-      if (request.method === "GET" && studyMonitorSummaryMatch?.groups) {
-        const tenantKey = decodeRouteGroup(
-          studyMonitorSummaryMatch.groups.tenantKey
-        );
-        const workspaceKey = decodeRouteGroup(
-          studyMonitorSummaryMatch.groups.workspaceKey
-        );
-        if (!tenantKey || !workspaceKey) {
-          sendError(
-            response,
-            400,
-            "invalid_workspace_scope",
-            "tenantKey and workspaceKey are required."
-          );
-          return;
-        }
-
-        const studyMonitorSummary =
-          await services.workspaceAdminRead.getStudyMonitorSummary({
-            tenantKey,
-            workspaceKey
-          });
-        sendJson<GetStudyMonitorSummaryResponse>(response, 200, {
-          studyMonitorSummary
-        });
-        return;
-      }
-
-      if (
-        request.method === "GET" &&
-        studyMonitorParticipantMatrixMatch?.groups
-      ) {
-        const tenantKey = decodeRouteGroup(
-          studyMonitorParticipantMatrixMatch.groups.tenantKey
-        );
-        const workspaceKey = decodeRouteGroup(
-          studyMonitorParticipantMatrixMatch.groups.workspaceKey
-        );
-        if (!tenantKey || !workspaceKey) {
-          sendError(
-            response,
-            400,
-            "invalid_workspace_scope",
-            "tenantKey and workspaceKey are required."
-          );
-          return;
-        }
-        const matrixQuery = parseStudyMonitorParticipantMatrixQuery(
-          url,
-          response
-        );
-        if (!matrixQuery) {
-          return;
-        }
-
-        const studyMonitorParticipantMatrix =
-          await services.workspaceAdminRead.getStudyMonitorParticipantMatrix({
-            tenantKey,
-            workspaceKey,
-            ...matrixQuery
-          });
-        sendJson<GetStudyMonitorParticipantMatrixResponse>(response, 200, {
-          studyMonitorParticipantMatrix
-        });
-        return;
-      }
-
-      if (request.method === "GET" && studyMonitorParticipantMatch?.groups) {
-        const tenantKey = decodeRouteGroup(
-          studyMonitorParticipantMatch.groups.tenantKey
-        );
-        const workspaceKey = decodeRouteGroup(
-          studyMonitorParticipantMatch.groups.workspaceKey
-        );
-        const loginKey = decodeRouteGroup(
-          studyMonitorParticipantMatch.groups.loginKey
-        );
-        if (!tenantKey || !workspaceKey || !loginKey) {
-          sendError(
-            response,
-            400,
-            "invalid_workspace_scope",
-            "tenantKey, workspaceKey, and loginKey are required."
-          );
-          return;
-        }
-
-        const studyMonitorParticipant =
-          await services.workspaceAdminRead.getStudyMonitorParticipantDetail({
-            tenantKey,
-            workspaceKey,
-            loginKey
-          });
-        sendJson<GetStudyMonitorParticipantResponse>(response, 200, {
-          studyMonitorParticipant
-        });
-        return;
-      }
-
-      if (request.method === "GET" && studyMonitorGroupMatch?.groups) {
-        const tenantKey = decodeRouteGroup(studyMonitorGroupMatch.groups.tenantKey);
-        const workspaceKey = decodeRouteGroup(
-          studyMonitorGroupMatch.groups.workspaceKey
-        );
-        const groupKey = decodeRouteGroup(studyMonitorGroupMatch.groups.groupKey);
-        if (!tenantKey || !workspaceKey || !groupKey) {
-          sendError(
-            response,
-            400,
-            "invalid_workspace_scope",
-            "tenantKey, workspaceKey, and groupKey are required."
-          );
-          return;
-        }
-
-        const studyMonitorGroup =
-          await services.workspaceAdminRead.getStudyMonitorGroupDetail({
-            tenantKey,
-            workspaceKey,
-            groupKey
-          });
-        sendJson<GetStudyMonitorGroupResponse>(response, 200, {
-          studyMonitorGroup
-        });
-        return;
-      }
-
-      if (request.method === "GET" && studyMonitorBookletMatch?.groups) {
-        const tenantKey = decodeRouteGroup(
-          studyMonitorBookletMatch.groups.tenantKey
-        );
-        const workspaceKey = decodeRouteGroup(
-          studyMonitorBookletMatch.groups.workspaceKey
-        );
-        const bookletKey = decodeRouteGroup(
-          studyMonitorBookletMatch.groups.bookletKey
-        );
-        if (!tenantKey || !workspaceKey || !bookletKey) {
-          sendError(
-            response,
-            400,
-            "invalid_workspace_scope",
-            "tenantKey, workspaceKey, and bookletKey are required."
-          );
-          return;
-        }
-
-        const studyMonitorBooklet =
-          await services.workspaceAdminRead.getStudyMonitorBookletDetail({
-            tenantKey,
-            workspaceKey,
-            bookletKey
-          });
-        sendJson<GetStudyMonitorBookletResponse>(response, 200, {
-          studyMonitorBooklet
-        });
-        return;
-      }
-
-      if (request.method === "GET" && studyMonitorUnitMatch?.groups) {
-        const tenantKey = decodeRouteGroup(studyMonitorUnitMatch.groups.tenantKey);
-        const workspaceKey = decodeRouteGroup(
-          studyMonitorUnitMatch.groups.workspaceKey
-        );
-        const unitKey = decodeRouteGroup(studyMonitorUnitMatch.groups.unitKey);
-        if (!tenantKey || !workspaceKey || !unitKey) {
-          sendError(
-            response,
-            400,
-            "invalid_workspace_scope",
-            "tenantKey, workspaceKey, and unitKey are required."
-          );
-          return;
-        }
-
-        const studyMonitorUnit =
-          await services.workspaceAdminRead.getStudyMonitorUnitDetail({
-            tenantKey,
-            workspaceKey,
-            unitKey
-          });
-        sendJson<GetStudyMonitorUnitResponse>(response, 200, {
-          studyMonitorUnit
-        });
-        return;
-      }
-
-      if (request.method === "GET" && studyMonitorRunMatch?.groups) {
-        const tenantKey = decodeRouteGroup(studyMonitorRunMatch.groups.tenantKey);
-        const workspaceKey = decodeRouteGroup(
-          studyMonitorRunMatch.groups.workspaceKey
-        );
-        const testRunId = decodeRouteGroup(
-          studyMonitorRunMatch.groups.testRunId
-        );
-        if (!tenantKey || !workspaceKey || !testRunId) {
-          sendError(
-            response,
-            400,
-            "invalid_workspace_scope",
-            "tenantKey, workspaceKey, and testRunId are required."
-          );
-          return;
-        }
-
-        const studyMonitorRun =
-          await services.workspaceAdminRead.getStudyMonitorRunDetail({
-            tenantKey,
-            workspaceKey,
-            testRunId
-          });
-        sendJson<GetStudyMonitorRunResponse>(response, 200, {
-          studyMonitorRun
-        });
-        return;
-      }
-
-      const workspaceActivityEventListMatch =
-        workspaceActivityEventListPattern.exec(pathname);
-      if (request.method === "GET" && workspaceActivityEventListMatch?.groups) {
-        const tenantKey = decodeRouteGroup(
-          workspaceActivityEventListMatch.groups.tenantKey
-        );
-        const workspaceKey = decodeRouteGroup(
-          workspaceActivityEventListMatch.groups.workspaceKey
-        );
-        if (!tenantKey || !workspaceKey) {
-          sendError(
-            response,
-            400,
-            "invalid_workspace_scope",
-            "tenantKey and workspaceKey are required."
-          );
-          return;
-        }
-
-        const eventType = url.searchParams.get("eventType")?.trim() || undefined;
-        if (
-          eventType &&
-          !workspaceActivityEventTypes.includes(eventType as WorkspaceActivityEventType)
-        ) {
-          sendError(
-            response,
-            400,
-            "workspace_activity_event_type_invalid",
-            `Workspace activity event type '${eventType}' is not supported.`
-          );
-          return;
-        }
-
-        const subjectType =
-          url.searchParams.get("subjectType")?.trim() || undefined;
-        if (
-          subjectType &&
-          !workspaceActivitySubjectTypes.includes(
-            subjectType as WorkspaceActivitySubjectType
-          )
-        ) {
-          sendError(
-            response,
-            400,
-            "workspace_activity_subject_type_invalid",
-            `Workspace activity subject type '${subjectType}' is not supported.`
-          );
-          return;
-        }
-
-        const subjectId = url.searchParams.get("subjectId")?.trim() || undefined;
-        const limitRawValue = url.searchParams.get("limit")?.trim() || undefined;
-        const limit = limitRawValue
-          ? Number.parseInt(limitRawValue, 10)
-          : undefined;
-        if (
-          limitRawValue &&
-          (!/^\d+$/.test(limitRawValue) || !limit || limit < 1 || limit > 500)
-        ) {
-          sendError(
-            response,
-            400,
-            "workspace_activity_limit_invalid",
-            "Workspace activity limit must be an integer between 1 and 500."
-          );
-          return;
-        }
-
-        const items = await services.workspaceAdminRead.listWorkspaceActivityEvents({
-          tenantKey,
-          workspaceKey,
-          eventType: eventType as WorkspaceActivityEventType | undefined,
-          subjectType: subjectType as WorkspaceActivitySubjectType | undefined,
-          subjectId,
-          limit
-        });
-        sendJson<ListWorkspaceActivityEventsResponse>(response, 200, { items });
-        return;
-      }
+      if (await handleActivityHttp(http)) return;
 
       const attachmentListMatch = attachmentListPattern.exec(pathname);
       const attachmentPagesPdfMatch = attachmentPagesPdfPattern.exec(pathname);
@@ -6387,200 +5817,18 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
 
       if (await handleDeleteResultsHttp({ ...http, deleteGroupResultsMatch })) return;
 
-      if (request.method === "GET" && studyMonitorCsvExportMatch?.groups) {
-        const tenantKey = decodeRouteGroup(
-          studyMonitorCsvExportMatch.groups.tenantKey
-        );
-        const workspaceKey = decodeRouteGroup(
-          studyMonitorCsvExportMatch.groups.workspaceKey
-        );
-        if (!tenantKey || !workspaceKey) {
-          sendError(
-            response,
-            400,
-            "invalid_workspace_scope",
-            "tenantKey and workspaceKey are required."
-          );
-          return;
-        }
-
-        const csv = await services.workspaceAdminRead.exportStudyMonitorCsv({
-          tenantKey,
-          workspaceKey
-        });
-        sendCsv(response, 200, `${workspaceKey}-study-monitor.csv`, csv);
-        return;
-      }
-
-      if (
-        request.method === "GET" &&
-        studyMonitorParticipantMatrixCsvExportMatch?.groups
-      ) {
-        const tenantKey = decodeRouteGroup(
-          studyMonitorParticipantMatrixCsvExportMatch.groups.tenantKey
-        );
-        const workspaceKey = decodeRouteGroup(
-          studyMonitorParticipantMatrixCsvExportMatch.groups.workspaceKey
-        );
-        if (!tenantKey || !workspaceKey) {
-          sendError(
-            response,
-            400,
-            "invalid_workspace_scope",
-            "tenantKey and workspaceKey are required."
-          );
-          return;
-        }
-        const matrixQuery = parseStudyMonitorParticipantMatrixQuery(
-          url,
-          response
-        );
-        if (!matrixQuery) {
-          return;
-        }
-
-        const csv =
-          await services.workspaceAdminRead.exportStudyMonitorParticipantMatrixCsv(
-            {
-              tenantKey,
-              workspaceKey,
-              ...matrixQuery
-            }
-          );
-        sendCsv(
-          response,
-          200,
-          `${workspaceKey}-study-monitor-participants.csv`,
-          csv
-        );
-        return;
-      }
-
-      if (request.method === "GET" && studyMonitorRunCsvExportMatch?.groups) {
-        const tenantKey = decodeRouteGroup(
-          studyMonitorRunCsvExportMatch.groups.tenantKey
-        );
-        const workspaceKey = decodeRouteGroup(
-          studyMonitorRunCsvExportMatch.groups.workspaceKey
-        );
-        const testRunId = decodeRouteGroup(
-          studyMonitorRunCsvExportMatch.groups.testRunId
-        );
-        if (!tenantKey || !workspaceKey || !testRunId) {
-          sendError(
-            response,
-            400,
-            "invalid_workspace_scope",
-            "tenantKey, workspaceKey and testRunId are required."
-          );
-          return;
-        }
-
-        const csv = await services.workspaceAdminRead.exportStudyMonitorRunCsv({
-          tenantKey,
-          workspaceKey,
-          testRunId
-        });
-        sendCsv(
-          response,
-          200,
-          `${workspaceKey}-study-monitor-run-${testRunId}.csv`,
-          csv
-        );
-        return;
-      }
-
-      if (request.method === "GET" && openRunsCsvExportMatch?.groups) {
-        const tenantKey = decodeRouteGroup(
-          openRunsCsvExportMatch.groups.tenantKey
-        );
-        const workspaceKey = decodeRouteGroup(
-          openRunsCsvExportMatch.groups.workspaceKey
-        );
-        if (!tenantKey || !workspaceKey) {
-          sendError(
-            response,
-            400,
-            "invalid_workspace_scope",
-            "tenantKey and workspaceKey are required."
-          );
-          return;
-        }
-
-        const query = parseMonitorOpenRunsQuery(url, response);
-        if (!query) {
-          return;
-        }
-
-        const groupKeys = getMonitorGroupKeys(request);
-        if (query.groupKey && groupKeys && !groupKeys.includes(query.groupKey)) {
-          sendError(
-            response,
-            403,
-            "monitor_group_access_required",
-            "The monitor session does not have access to the requested group."
-          );
-          return;
-        }
-
-        const csv = await services.monitorRead.exportOpenRunsCsv({
-          tenantKey,
-          workspaceKey,
-          groupKeys,
-          ...query
-        });
-        sendCsv(response, 200, `${workspaceKey}-open-runs.csv`, csv);
-        return;
-      }
-
-      if (request.method === "GET" && participantRosterCsvExportMatch?.groups) {
-        const tenantKey = decodeRouteGroup(
-          participantRosterCsvExportMatch.groups.tenantKey
-        );
-        const workspaceKey = decodeRouteGroup(
-          participantRosterCsvExportMatch.groups.workspaceKey
-        );
-        if (!tenantKey || !workspaceKey) {
-          sendError(
-            response,
-            400,
-            "invalid_workspace_scope",
-            "tenantKey and workspaceKey are required."
-          );
-          return;
-        }
-
-        const csv = await services.workspaceAdminRead.exportParticipantRosterCsv({
-          tenantKey,
-          workspaceKey
-        });
-        sendCsv(response, 200, `${workspaceKey}-participant-roster.csv`, csv);
-        return;
-      }
+      if (await handleStudyExportsHttp({
+          ...http,
+          participantRosterCsvExportMatch,
+          studyMonitorCsvExportMatch,
+          studyMonitorParticipantMatrixCsvExportMatch,
+          studyMonitorRunCsvExportMatch,
+          openRunsCsvExportMatch
+        })) return;
 
       if (await handleResultExportsHttp({ ...http, runtime, readRequestJsonBody })) return;
 
-      if (request.method === "GET" && activityCsvExportMatch?.groups) {
-        const tenantKey = decodeRouteGroup(activityCsvExportMatch.groups.tenantKey);
-        const workspaceKey = decodeRouteGroup(
-          activityCsvExportMatch.groups.workspaceKey
-        );
-        if (!tenantKey || !workspaceKey) {
-          sendError(
-            response,
-            400,
-            "invalid_workspace_scope",
-            "tenantKey and workspaceKey are required."
-          );
-          return;
-        }
-        const csv = await services.workspaceAdminRead.exportActivityCsv({
-          tenantKey,
-          workspaceKey
-        });
-        sendCsv(response, 200, `${workspaceKey}-activity-events.csv`, csv);
-        return;
-      }
+      if (await handleActivityExportHttp({ ...http, activityCsvExportMatch })) return;
 
       if (request.method === "POST" && importJobCreateMatch?.groups) {
         const tenantKey = decodeRouteGroup(importJobCreateMatch.groups.tenantKey);

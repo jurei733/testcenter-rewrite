@@ -27,6 +27,18 @@ export const adminSessionRevokePattern = createRoutePattern(
   productionApiRoutes.admin.revokeSession
 );
 
+export const workspaceCreatePattern = createRoutePattern(
+  productionApiRoutes.workspace.createWorkspace
+);
+
+export const workspaceDirectoryCsvExportPattern = createRoutePattern(
+  productionApiRoutes.workspace.exportWorkspacesCsv
+);
+
+export const workspaceActivityEventListPattern = createRoutePattern(
+  productionApiRoutes.workspace.listWorkspaceActivityEvents
+);
+
 const responseCsvExportPattern = createRoutePattern(
   productionApiRoutes.workspace.exportResponseCsv
 );
