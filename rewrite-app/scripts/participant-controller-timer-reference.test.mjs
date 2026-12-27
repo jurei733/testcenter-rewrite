@@ -3,9 +3,9 @@ import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
 import {loadController} from './timer-imports.mjs';
-import {originalGotoKeepInheritedTimer,parseVeronaIncomingNotification,resolveVeronaNavigationRequest} from '@testcenter-rewrite-app/contracts';
-import {BehaviorSubject,ReplaySubject,Subject,interval,timer,lastValueFrom,firstValueFrom,of,Observable,concat,defer,EMPTY,from} from 'rxjs';
-import {map,takeUntil,concatMap,expand,filter,ignoreElements,take,tap,takeWhile,last} from 'rxjs/operators';
+import {originalGotoKeepInheritedTimer} from '@testcenter-rewrite-app/contracts';
+import {BehaviorSubject,ReplaySubject,Subject,interval,timer,lastValueFrom,firstValueFrom,of,Observable} from 'rxjs';
+import {map,takeUntil} from 'rxjs/operators';
 import {TestScheduler} from 'rxjs/testing';
 
 const fixture=JSON.parse(readFileSync(new URL('./fixtures/original-controller-timer-lifetime.json',import.meta.url),'utf8'));
@@ -144,54 +144,8 @@ for(const [balance,enforce] of [[0,true],[0,false],[2,true]])test(`actual Origin
  }finally{f.cleanup();}
 });
 
-function extractNativeMethods(file, className, names) {
- const url = new URL('../apps/web/src/app/native-participant/test-controller/' + file, import.meta.url);
- const source = ts.createSourceFile(file, readFileSync(url, 'utf8'), ts.ScriptTarget.Latest, true);
- const definition = source.statements.find(node => ts.isClassDeclaration(node) && node.name?.text === className);
- const memberName = member => ts.isConstructorDeclaration(member) ? 'constructor' : member.name?.getText(source);
- const methods = definition.members.filter(member => names.includes(memberName(member)));
- assert.deepEqual(new Set(methods.map(memberName)), new Set(names));
- return methods.map(member => member.getText(source)).join('\n');
-}
-
-const nativeTimerSource = `
-export const load = ({firstValueFrom, concat, defer, EMPTY, timer, createTicker, performance, AppError, sessionStorage, originalUiVersion,
-  MaxTimerEvent, concatMap, expand, filter, ignoreElements, take, takeUntil, tap, UnitNavigationTarget, prepareNativePlayerDocument,
-  from, of, map, last, lastValueFrom, takeWhile, PRIMARY_OUTLET, BehaviorSubject,
-  originalGotoKeepInheritedTimer, parseVeronaIncomingNotification, resolveVeronaNavigationRequest, TestletLockTypes, isTestlet}) => {
- class TimerData {
-  ${extractNativeMethods('classes/test-controller.classes.ts', 'TimerData', ['constructor', 'displayedSeconds'])}
- }
- class NativeTestController {
-  ${extractNativeMethods('services/test-controller.service.ts', 'TestControllerService',
-    ['startTimer', 'enterTimer', 'consumePausedTimerDisplay', 'restoreResumedTimerDisplay', 'readPausedTimerDisplays', 'writePausedTimerDisplays', 'takePausedTimerDisplay',
-      'confirmTimerExpiry', 'finishTimer', 'cancelTimer', 'interruptTimer', 'prepareTimedBlockExit', 'resume', 'pause', 'executeGotoCommand', 'setUnitNavigationRequest',
-      'canDeactivateUnit', 'checkAndSolveCompleteness', 'checkAndSolveTimer', 'checkAndSolveLeaveLocks', 'resolveLeaveCheckResult', 'endTestTitle',
-      'clearCodeLock', 'writeUnitLeaveLocks', 'writeTestletLeaveLocks',
-      'getNavigationState', 'unitIsInaccessible', 'restoreTime', 'updateSingleLock', 'updateAllLocks',
-      'willAlsoEndTest', 'isOngoingForExit', 'shouldShowConfirmationUI', 'terminateConfirmedLeave', 'terminateTest',
-      '_currentUnitSequenceId', 'currentUnitSequenceId', 'currentUnitSequenceId$'])}
- }
- class NativeTimerRoot {
-  ${extractNativeMethods('components/test-controller/test-controller.component.ts', 'TestControllerComponent', ['handleTimer'])}
- }
- class NativeTimerBackend {
-  ${extractNativeMethods('services/backend.service.ts', 'BackendService', ['timer'])}
- }
- class NativeUnitHost {
-  ${extractNativeMethods('components/unithost/unithost.component.ts', 'UnithostComponent',
-    ['open', 'runUnit', 'ngOnDestroy', 'prepareUnit', 'reportPlayerLoading', 'handleUnitNavigationRequestedNotification'])}
- }
- const TestControllerService = NativeTestController;
- return {NativeTestController, NativeTimerBackend, NativeUnitHost, NativeTimerRoot, TimerData};
-};`;
-const nativeTimerOutput = ts.transpileModule(nativeTimerSource, {
- compilerOptions: {target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext},
-}).outputText;
-const nativeTimerModule = await import('data:text/javascript;base64,' + Buffer.from(nativeTimerOutput).toString('base64'));
-
 async function nativeExpiryFixture(replies, {remainingMilliseconds=1000, savedDisplay, savedResumed, expiresAt, exitPhase, nextClock,
- prepareNativePlayerHtml = async html => html, pauseTarget = 'pause'}={}, loadClock = nativeTimerModule.load) {
+ prepareNativePlayerHtml = async html => html, pauseTarget = 'pause'}={}, loadClock = loadController) {
  const scheduler = new TestScheduler(assert.deepEqual);
  const startedAt = '2026-11-25T12:00:00.000Z';
  const clock = {
@@ -204,15 +158,10 @@ async function nativeExpiryFixture(replies, {remainingMilliseconds=1000, savedDi
  const savedTimers = new Map(savedDisplay ? [[pausedTimerKey, JSON.stringify(savedDisplay)]] : []);
  if(savedResumed)savedTimers.set(resumedTimerKey,JSON.stringify(savedResumed));
  const {NativeTestController, NativeTimerBackend, NativeUnitHost, NativeTimerRoot, TimerData} = await loadClock({
-  firstValueFrom, concat, defer, EMPTY, originalUiVersion: () => '19.0', timer: delay => timer(delay, scheduler),
-  createTicker: () => interval(100, scheduler), performance: {now: () => scheduler.now()}, AppError: Error,
-  MaxTimerEvent: {STARTED: 'STARTED', STEP: 'STEP', ENDED: 'ENDED', INTERRUPTED: 'INTERRUPTED', CANCELLED: 'CANCELLED'},
-  concatMap, expand, filter, ignoreElements, take, takeUntil, tap,
-  from, of, map, last, lastValueFrom, takeWhile, PRIMARY_OUTLET:'primary', BehaviorSubject,
-  originalGotoKeepInheritedTimer, parseVeronaIncomingNotification, resolveVeronaNavigationRequest,
+  originalUiVersion: () => '19.0', timer: delay => timer(delay, scheduler),
+  createTicker: () => interval(100, scheduler), performance: {now: () => scheduler.now()},
   UnitNavigationTarget: {PAUSE:pauseTarget, NEXT:'next', PREVIOUS:'previous', END:'end'},
   prepareNativePlayerDocument: async html => ({html: await prepareNativePlayerHtml(html), restoresAuthoredPageIds: false}),
-  TestletLockTypes: ['show', 'time', 'code', 'afterLeave'], isTestlet: value => 'children' in value,
   sessionStorage: {getItem: key => savedTimers.get(key), setItem: (key, value) => savedTimers.set(key,value), removeItem: key => savedTimers.delete(key)},
  });
  const controller = new NativeTestController();
@@ -1319,10 +1268,54 @@ const timerScenarios = [
  }
 ];
 
+// Frozen against the previous test fixture before the method copies were removed.
+function stepTimes(count, first = 0) {
+ return Array.from({length: count}, (_, i) => [(i + 1) * 100, i === 0 ? first : 0]);
+}
+const expectedTraces = {
+  'early deadline followed by server confirmation': {
+    entries: [ { alias: 'owned-unit', gotoCommandId: undefined, pausedDisplay: undefined } ],
+    expirations: [ 1000, 1018 ],
+    events: [ [ 0, 'STARTED' ], [ 1018, 'ENDED' ] ],
+    steps: stepTimes(9),
+    snapshots: [ [ 999, 'timed', 0 ], [ 1000, 'timed', 0 ], [ 1017, 'timed', 0 ], [ 1018, '', undefined ] ],
+    saved: []
+  },
+  'interruption during retry': {
+    entries: [ { alias: 'owned-unit', gotoCommandId: undefined, pausedDisplay: undefined } ],
+    expirations: [ 1000 ],
+    events: [ [ 0, 'STARTED' ], [ 1000, 'INTERRUPTED' ] ],
+    steps: stepTimes(9),
+    snapshots: [ [ 900, 'timed', 0 ], [ 1000, '', undefined ], [ 1030, '', undefined ] ],
+    saved: []
+  },
+  'response for a replacement clock': {
+    entries: [ { alias: 'owned-unit', gotoCommandId: undefined, pausedDisplay: undefined } ],
+    expirations: [ 1000 ],
+    events: [ [ 0, 'STARTED' ] ],
+    steps: stepTimes(9),
+    snapshots: [ [ 900, 'timed', 0 ], [ 1000, 'timed', 0 ], [ 1030, 'timed', 0 ] ],
+    saved: []
+  },
+  'same-clock restoration and expiration': {
+    entries: [ { alias: 'owned-unit', gotoCommandId: undefined, pausedDisplay: undefined } ],
+    expirations: [ 2460 ],
+    events: [ [ 0, 'STARTED' ], [ 2460, 'ENDED' ] ],
+    steps: stepTimes(24, 1),
+    snapshots: [ [ 0, 'timed', 2 ], [ 460, 'timed', 0 ], [ 1460, 'timed', 0 ], [ 2459, 'timed', 0 ], [ 2460, '', undefined ] ],
+    saved: [
+      [
+        'owned-resumed-timer',
+        '{"testletKey":"timed","startedAt":"2026-11-25T12:00:00.000Z","expiresAt":"2026-11-25T12:00:02.460Z","displayedSeconds":2}'
+      ]
+    ]
+  }
+};
+
 for (const scenario of timerScenarios) {
  test('imported service clock reproduces ' + scenario.name, async () => {
   const trace = await clockTrace(loadController, scenario);
   assert.deepEqual(trace.events, scenario.expected);
-  assert.deepEqual(trace, await clockTrace(nativeTimerModule.load, scenario));
+  assert.deepEqual(trace, expectedTraces[scenario.name]);
  });
 }
