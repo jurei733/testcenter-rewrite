@@ -73,6 +73,10 @@ choices empty. The next editor must always start with cleared controls.
 The test verifies priorities 1, 1 and 0 in the requests and checks both
 priority and category in the stored comments. This covers a fast reset
 that could leave the radio visibly selected while sending priority 0.
+The next entry may be saved while the drawer is still opening. The
+request starts immediately. The drawer finishes opening before it
+closes, so the browser cannot leave focus in an invisible editor or
+keep a closed panel on screen. The test checks both focus and visibility.
 
 The booklet chooser and the system check chooser share the Starter.
 At 1024 pixels and above, the booklet chooser keeps the original sticky
@@ -395,7 +399,10 @@ must deliver the original payload exactly once with status 201. This
 path also checks the restored input, server data and “Bonus” branch.
 
 For both profiles the suite also fills localStorage while the server
-remains reachable. It observes the actual pending BOOKLET_STATES packet
+remains reachable. It checks for an empty journal and fills the store
+in the same browser task. This prevents a new startup packet from
+reserving space for the pending change between these two operations.
+The test observes the actual pending BOOKLET_STATES packet
 in sessionStorage, lets the request continue to the real server, and
 checks for the matching server state and the removal of the local copy.
 The participant must reach “Bonus”, reload there, go back and see the

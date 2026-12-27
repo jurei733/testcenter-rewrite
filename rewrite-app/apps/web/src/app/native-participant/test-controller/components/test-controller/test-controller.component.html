@@ -109,7 +109,7 @@
                [autoFocus]="sideNavContent === 'review-form' ? 'dialog' : true"
                (opened)="focusReview(sidenav)" (closed)="restoreReviewFocus(sidenav)">
     @if (sideNavContent === 'review-form') {
-      <tc-review-panel (close)="sidenav.close()"></tc-review-panel>
+      <tc-review-panel (close)="closeReview(sidenav)"></tc-review-panel>
     } @else {
       <tc-unit-menu (close)="sidenav.close()"></tc-unit-menu>
     }

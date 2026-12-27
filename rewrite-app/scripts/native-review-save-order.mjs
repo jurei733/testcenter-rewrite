@@ -97,6 +97,8 @@ async function checkImmediateSave(page, base, unit, token) {
     const saved = (await list.json()).filter(row => row.entry === entry);
     assert.deepEqual(saved.map(row => [row.priority, row.categories]), [[value, value ? 'tech' : '']]);
     await page.locator('tc-review-panel').waitFor({state: 'hidden'});
+    assert.equal(await page.locator('tc-review-panel :focus').count(), 0);
+    // Deliberately allow the next save to race the opening transition.
     if (index < 2) await page.locator('[data-cy=send-comments]').click();
   }
 }

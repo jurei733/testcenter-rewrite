@@ -163,8 +163,12 @@ async function checkInterruptedReload({page, decision, id, token, server, read, 
 
 // Use a disposable origin. The application cannot retain any additional
 // localStorage entries, including the derived BOOKLET_STATES checkpoint.
-async function fillStorage(page, name = 'localStorage') {
-  const full = await page.evaluate(name => {
+async function fillStorage(page, {name = 'localStorage', requireEmptyJournal = false} = {}) {
+  const full = await page.waitForFunction(({name, requireEmptyJournal}) => {
+    // Test startup can stage a new packet after the previous browser round trip.
+    // Check and fill in one task so a reserved block cannot mask the tab fallback.
+    if (requireEmptyJournal && [localStorage, sessionStorage].some(store =>
+      Object.keys(store).some(key => /^testcenter-native-(test|unit)-journal:/.test(key)))) return false;
     const storage = window[name];
     const keys = [];
     let used = 0;
@@ -184,14 +188,16 @@ async function fillStorage(page, name = 'localStorage') {
     }
     try {
       storage.setItem('adaptive-quota-probe', 'x'.repeat(1024));
-      return undefined;
+      throw Error('The storage quota probe unexpectedly succeeded');
     } catch (error) {
       if (error.name !== 'QuotaExceededError') throw error;
       return keys;
     }
-  }, name);
-  assert.ok(full?.length);
-  return () => page.evaluate(({name, keys}) => keys.forEach(key => window[name].removeItem(key)), {name, keys:full});
+  }, {name, requireEmptyJournal});
+  const keys = await full.jsonValue();
+  await full.dispose();
+  assert.ok(keys.length);
+  return () => page.evaluate(({name, keys}) => keys.forEach(key => window[name].removeItem(key)), {name, keys});
 }
 
 async function checkOnlineStorage({page, decision, id, token, read}) {
@@ -212,7 +218,7 @@ async function checkOnlineStorage({page, decision, id, token, read}) {
   const errors = page.locator('app-error');
   await decision.click();
   await settled();
-  const free = await fillStorage(page);
+  const free = await fillStorage(page, {requireEmptyJournal: true});
   try {
     // Sample the secondary journal at dispatch, before the real server
     // acknowledges the change. Every intercepted request continues unmodified.
@@ -320,7 +326,7 @@ async function checkGrowingStorage({page, decision, id, token, read, opening}) {
 }
 
 async function checkExhausted(run, storageFirst) {
-  const release = await fillStorage(run.page, 'sessionStorage');
+  const release = await fillStorage(run.page, {name: 'sessionStorage'});
   try { await checkFullStorage(run, storageFirst); } finally { await release(); }
 }
 

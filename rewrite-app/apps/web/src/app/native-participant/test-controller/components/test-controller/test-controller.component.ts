@@ -85,13 +85,24 @@ export class TestControllerComponent implements OnInit, OnDestroy {
   sideNavContent: 'unit-menu' | 'review-form' = 'unit-menu';
   protected readonly shortDrawer = signal(false);
   private readonly drawerHost = viewChild.required(MatSidenavContainer, {read: ElementRef});
+  private reviewOpening?: ReturnType<MatSidenav['open']>;
 
   protected openReview(drawer: MatSidenav): void {
     this.sideNavContent = 'review-form';
     // A new panel initializes its own form and list. Reset an existing
     // panel synchronously, before the next unit can receive any input.
     this.reviewComponent?.onOpen();
-    void drawer.open();
+    this.reviewOpening = drawer.open();
+  }
+
+  protected async closeReview(drawer: MatSidenav): Promise<void> {
+    // Saving can finish before the first frame of the opening transition.
+    // Reversing it then can leave a closed drawer visible and focusable.
+    const opening = this.reviewOpening;
+    await opening;
+    if (opening === this.reviewOpening && this.sideNavContent === 'review-form' && drawer.opened) {
+      await drawer.close();
+    }
   }
 
   protected focusReview(drawer: MatSidenav): void {
