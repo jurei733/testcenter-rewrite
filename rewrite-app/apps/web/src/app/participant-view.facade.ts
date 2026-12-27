@@ -1,3 +1,4 @@
+import { ParticipantReviewActions } from "./participant-review-actions";
 import {
   beginReviewEdit,
   resetReviewEditor,
@@ -20,13 +21,9 @@ import { Router } from "@angular/router";
 import type {
   CompleteTestRunRequest,
   CompleteTestRunResponse,
-  CreateParticipantReviewRequest,
-  DeleteParticipantReviewResponse,
-  ListParticipantReviewsResponse,
   ParticipantCurrentRunStateResponse,
   ParticipantLaunchRequest,
   ParticipantLaunchResponse,
-  ParticipantReviewResponse,
   ParticipantRuntimeStateResponse,
   ParticipantSignInRequest,
   ParticipantSignInResponse,
@@ -42,8 +39,7 @@ import type {
   SelectParticipantAdaptiveStateRequest,
   SelectParticipantAdaptiveStateResponse,
   UnlockParticipantTestletRequest,
-  UnlockParticipantTestletResponse,
-  UpdateParticipantReviewRequest
+  UnlockParticipantTestletResponse
 } from "@testcenter-rewrite-app/contracts";
 import {
   type ParticipantCustomTextKey,
@@ -392,7 +388,14 @@ export class ParticipantViewFacade {
     | "save_failed" = "not_saved";
   testletUnlockCode = "";
   participantReviews: WorkspaceReview[] = [];
-  private participantReviewReadSequence = 0;
+  private readonly reviewActions = new ParticipantReviewActions(this, {
+    readRun: () => this.readCurrentRunState(),
+    requests: () => this.requestState,
+    confirm: dialog => this.requestConfirmation(dialog),
+    schedule: action => this.viewState.onActionAsync(action),
+    resetEditor: () => this.resetReviewEditor(),
+    disableReview: () => { this.participantCanReview = false; }
+  });
   reviewTarget: "unit" | "test" | "task" = "unit";
   reviewPageLabel = "";
   reviewerId = "";
@@ -2719,38 +2722,21 @@ export class ParticipantViewFacade {
     this.reviewFeedback = "Comment changes discarded.";
   }
 
-  saveReview(onSaved?: () => void, onSettled?: () => void, ownsEditor: () => boolean = () => true): void {
-    if (!this.canSubmitReview) {
-      onSettled?.();
-      return;
-    }
-    const runId = this.runtime.testRunId, unitKey = this.player.unitKey;
-    const isCurrent = () => ownsEditor() && this.runtime.testRunId === runId && this.player.unitKey === unitKey;
-    if (!isCurrent()) { onSettled?.(); return; }
-    this.viewState.onActionAsync(() => this.saveReviewInternal(isCurrent)
-      .then(() => { if (isCurrent()) onSaved?.(); }).finally(() => onSettled?.()));
+  saveReview(
+    onSaved?: () => void,
+    onSettled?: () => void,
+    ownsEditor: () => boolean = () => true
+  ): void {
+    return this.reviewActions.save(onSaved, onSettled, ownsEditor);
   }
 
-  async deleteReview(review: WorkspaceReview, onDeleted?: () => void, onSettled?: () => void, ownsEditor: () => boolean = () => true): Promise<void> {
-    if (!this.player.canReview) {
-      onSettled?.();
-      return;
-    }
-    const runId = this.runtime.testRunId, unitKey = this.player.unitKey;
-    const isCurrent = () => ownsEditor() && this.runtime.testRunId === runId && this.player.unitKey === unitKey;
-    const accepted = await this.requestConfirmation({
-      title: "Delete comment?",
-      message: "Delete this participant comment permanently?",
-      cancelLabel: "Keep comment",
-      confirmLabel: "Delete comment"
-    });
-    if (!accepted || !this.player.canReview || !isCurrent()) {
-      onSettled?.();
-      return;
-    }
-    this.viewState.onActionAsync(() =>
-      this.deleteReviewInternal(review.reviewId, isCurrent).then(() => { if (isCurrent()) onDeleted?.(); }).finally(() => onSettled?.())
-    );
+  deleteReview(
+    review: WorkspaceReview,
+    onDeleted?: () => void,
+    onSettled?: () => void,
+    ownsEditor: () => boolean = () => true
+  ): Promise<void> {
+    return this.reviewActions.delete(review, onDeleted, onSettled, ownsEditor);
   }
 
   reviewTargetLabel(review: WorkspaceReview): string {
@@ -4549,34 +4535,6 @@ export class ParticipantViewFacade {
     resetReviewEditor(this);
   }
 
-  private async refreshParticipantReviewsInternal(
-    currentState: ParticipantCurrentRunStateResponse["currentRunState"],
-    quiet: boolean,
-    isCurrent: () => boolean
-  ): Promise<void> {
-    if (!isCurrent()) return;
-    const sequence = ++this.participantReviewReadSequence;
-    if (!currentState.executionMode.canReview) {
-      this.participantReviews = [];
-      this.resetReviewEditor();
-      this.reviewFeedback = "";
-      this.reviewDownloadFeedback = "";
-      this.participantCanReview = false;
-      return;
-    }
-    const payload =
-      await this.requestState.request<ListParticipantReviewsResponse>(
-        "Participant Review Comments",
-        "GET",
-        resolveRoutePath(productionApiRoutes.participant.listReviews, {
-          testRunId: currentState.testRun.testRunId
-        }),
-        undefined,
-        { quiet }
-      );
-    if (sequence === this.participantReviewReadSequence && isCurrent()) this.participantReviews = payload.items;
-  }
-
   private async selectAdaptiveStateInternal(
     stateKey: string,
     optionKey: string
@@ -4610,89 +4568,6 @@ export class ParticipantViewFacade {
     } finally {
       this.adaptiveStateChangePending = "";
     }
-  }
-
-  private async saveReviewInternal(isCurrent: () => boolean): Promise<void> {
-    const currentState = this.readCurrentRunState();
-    if (!currentState || !currentState.executionMode.canReview) {
-      return;
-    }
-    const unitKey =
-      this.reviewTarget !== "test"
-        ? this.editingReviewUnitKey ?? currentState.currentUnit.unitKey
-        : null;
-    const page =
-      this.reviewTarget === "task"
-        ? this.editingReviewId
-          ? this.editingReviewPage
-          : this.currentReviewPage
-        : null;
-    const pageLabel =
-      this.reviewTarget === "task" ? this.reviewPageLabel.trim() || null : null;
-    const reviewId = this.editingReviewId;
-    if (reviewId) {
-      await this.requestState.request<ParticipantReviewResponse>(
-        "Update Participant Comment",
-        "PATCH",
-        resolveRoutePath(productionApiRoutes.participant.updateReview, {
-          testRunId: currentState.testRun.testRunId,
-          reviewId
-        }),
-        {
-          unitKey,
-          page,
-          pageLabel,
-          reviewerId: this.reviewerId.trim() || undefined,
-          categories: this.reviewCategories,
-          priority: this.reviewPriority,
-          comment: this.reviewComment
-        } satisfies UpdateParticipantReviewRequest
-      );
-      if (!isCurrent()) return;
-      this.reviewFeedback = "Comment updated.";
-    } else {
-      await this.requestState.request<ParticipantReviewResponse>(
-        "Create Participant Comment",
-        "POST",
-        resolveRoutePath(productionApiRoutes.participant.createReview, {
-          testRunId: currentState.testRun.testRunId
-        }),
-        {
-          unitKey,
-          page,
-          pageLabel,
-          reviewerId: this.reviewerId.trim() || undefined,
-          categories: this.reviewCategories,
-          priority: this.reviewPriority,
-          comment: this.reviewComment
-        } satisfies CreateParticipantReviewRequest
-      );
-      if (!isCurrent()) return;
-      this.reviewFeedback = "Comment saved.";
-    }
-    this.resetReviewEditor();
-    await this.refreshParticipantReviewsInternal(currentState, true, isCurrent);
-  }
-
-  private async deleteReviewInternal(reviewId: string, isCurrent: () => boolean): Promise<void> {
-    const currentState = this.readCurrentRunState();
-    if (!currentState || !currentState.executionMode.canReview) {
-      return;
-    }
-    await this.requestState.request<DeleteParticipantReviewResponse>(
-      "Delete Participant Comment",
-      "DELETE",
-      resolveRoutePath(productionApiRoutes.participant.deleteReview, {
-        testRunId: currentState.testRun.testRunId,
-        reviewId
-      })
-    );
-    if (!isCurrent()) return;
-    if (this.editingReviewId === reviewId) {
-      this.resetReviewEditor();
-    }
-    this.reviewFeedback = "Comment deleted.";
-    await this.refreshParticipantReviewsInternal(currentState, true, isCurrent);
   }
 
   private async refreshCurrentStateInternal(
@@ -4809,7 +4684,7 @@ export class ParticipantViewFacade {
       if (payload.currentRunState.booklet.policy.player.loadingMode !== "eager") {
         this.loadBookletAssetsInBackground(payload);
       }
-      await this.refreshParticipantReviewsInternal(payload.currentRunState, true, () =>
+      await this.reviewActions.refresh(payload.currentRunState, true, () =>
         refreshSequence >= this.currentStateAppliedRefreshSequence && expectedSessionId === this.runtime.participantSessionId.trim() &&
         expectedRunId === this.runtime.testRunId && this.readCurrentRunState()?.currentUnit.unitKey === payload.currentRunState.currentUnit.unitKey);
       if (refreshSequence < this.currentStateAppliedRefreshSequence) {
