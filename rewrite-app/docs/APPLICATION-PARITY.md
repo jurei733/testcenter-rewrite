@@ -984,7 +984,11 @@ selected label must remain readable between the pagination buttons.
 At 320 pixels, increase the letter spacing of the first label and
 restore it without resizing. This reproduces the layout change when
 the bundled font arrives after the initial render. The last label must
-remain visible through both changes. For P072 the browser also opens
+remain visible through both changes. In the 390-pixel directory comparison,
+Material can leave part of the selected tab's padding outside the strip.
+Keep its original position if the entire label still fits. Move the strip
+when the label would be clipped or the focused button needs room for its
+outline. For P072 the browser also opens
 the original Tests bookmark in a workspace without sessions. The full
 empty-list notice must fit the panel without horizontal scrolling at
 320, 390, 568 and 1280 pixels.
