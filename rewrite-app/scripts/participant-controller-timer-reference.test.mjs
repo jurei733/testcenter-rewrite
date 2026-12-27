@@ -1372,3 +1372,38 @@ test('a late player reply cannot replace a newer move or pause', async () => {
   }
  }
 });
+
+test('timer entry distinguishes a new exit phase, pause, expiration and invalid clocks', async () => {
+ const {shouldReenterClock, timerEntryAction, countdownBalance} =
+  await loadWebModule(controllerRoot, 'util/timer-entry.util');
+ const clock = {testletKey: 'timed', remainingMilliseconds: 1, startedAt:'start', expiresAt:'end', status:'running', exitPhase:'a'};
+ const visible = {data:{id:'timed'}, startedAt:'start', expiresAt:'end', exitPhase:'a'};
+ const action = patch => timerEntryAction({...clock,...patch}, 'timed', visible);
+ assert.equal(action({}), 'keep');
+ for (const patch of [{startedAt:'other'}, {expiresAt:null}, {exitPhase:'b'}]) assert.equal(action(patch), 'start');
+ assert.equal(action({remainingMilliseconds:0}), 'finish');
+ assert.equal(action({status:'paused', remainingMilliseconds:0}), 'pause');
+ for (const status of ['cancelled','expired']) {
+  assert.equal(action({status}), 'finish');
+  for (const forceTimeRestrictions of [false,true]) for (const changed of [false,true]) {
+   assert.equal(shouldReenterClock({...clock,status}, 'timed', changed, {forceTimeRestrictions}), changed && !forceTimeRestrictions);
+  }
+ }
+ for (const remainingMilliseconds of [-1,0.5,NaN,Infinity,Number.MAX_SAFE_INTEGER+1]) {
+  assert.throws(() => action({remainingMilliseconds}), /Ungültige serverseitige Testzeit/);
+ }
+ assert.throws(() => action({testletKey:'other'}), /Ungültige serverseitige Testzeit/);
+ assert.deepEqual(countdownBalance(1001, 0, 1, 0), {remaining:2, displayBalance:1});
+ assert.deepEqual(countdownBalance(1001, 1, undefined, 0), {remaining:1, displayBalance:undefined});
+ assert.deepEqual(countdownBalance(1001, 1002, 1, 2), {remaining:0, displayBalance:-1});
+});
+
+test('a pause hint needs both bounded clock fields and whole nonnegative seconds', async () => {
+ const {pausedClockHint} = await loadWebModule(controllerRoot, 'util/timer-entry.util');
+ const valid = {startedAt:'s'.repeat(32), expiresAt:'e'.repeat(32), displayedSeconds:0};
+ assert.deepEqual(pausedClockHint({...valid, testletKey:'timed'}), valid);
+ for (const patch of [{expiresAt:null}, {expiresAt:'e'.repeat(33)}, {startedAt:'s'.repeat(33)},
+    {displayedSeconds:-1}, {displayedSeconds:0.1}, {displayedSeconds:Number.MAX_SAFE_INTEGER+1}]) {
+  assert.equal(pausedClockHint({...valid,...patch}), undefined);
+ }
+});

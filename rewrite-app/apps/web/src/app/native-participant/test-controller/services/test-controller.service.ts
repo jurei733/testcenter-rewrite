@@ -65,6 +65,9 @@ import { AppError } from '../../app.interfaces';
 import { isIQBVariable } from '../interfaces/iqb.interfaces';
 import { TestStateUtil } from '../util/test-state.util';
 import { ConditionUtil } from '../util/condition.util';
+import {
+  countdownBalance, pausedClockHint, shouldReenterClock, timerEntryAction, type PausedTimerDisplay
+} from '../util/timer-entry.util';
 import { resolveUnitNavigation } from '../util/unit-navigation.util';
 import { createTicker } from '../util/worker.util';
 
@@ -77,13 +80,6 @@ type LeaveCheckResult =
   | { kind: 'deny'; notify?: string; infoDialog?: { title: string; content: string } }
   // block unless the user explicitly confirms leaving
   | { kind: 'confirm'; title: string; content: string; onConfirmed: () => string | undefined | Promise<boolean> };
-
-interface PausedTimerDisplay {
-  testletKey: string;
-  startedAt: string;
-  expiresAt?: string;
-  displayedSeconds: number;
-}
 
 @Injectable({
   providedIn: 'root'
@@ -615,34 +611,22 @@ export class TestControllerService {
     const saved = active?.data.id === testlet.id
       ? { startedAt: active.startedAt, expiresAt: active.expiresAt, displayedSeconds: active.data.displayedSeconds }
       : this.readPausedTimerDisplays().find(display => display.testletKey === testlet.id);
-    const pausedHint=saved&&typeof saved.startedAt==='string'&&saved.startedAt.length<=32&&
-      typeof saved.expiresAt==='string'&&saved.expiresAt.length<=32&&
-      Number.isSafeInteger(saved.displayedSeconds)&&saved.displayedSeconds>=0
-      ?{startedAt:saved.startedAt,expiresAt:saved.expiresAt,displayedSeconds:saved.displayedSeconds}:undefined;
+    const pausedHint = pausedClockHint(saved);
     let clock=await firstValueFrom(this.bs.timer(this.nativeTestId,unit.alias,'enter',{gotoCommandId,pausedDisplay:pausedHint}),{defaultValue:null});
     if(!current()||!clock)return false;
-    if(clock.testletKey===testlet.id&&changedUnit&&!this.testMode.forceTimeRestrictions&&
-      (clock.status==='expired'||clock.status==='cancelled')){
+    if (shouldReenterClock(clock, testlet.id, changedUnit, this.testMode)) {
       clock=await firstValueFrom(this.bs.timer(this.nativeTestId,unit.alias,'reenter',{previousStartedAt:clock.startedAt}),{defaultValue:null});
       if(!current()||!clock)return false;
     }
-    if(clock.testletKey!==testlet.id||!Number.isSafeInteger(clock.remainingMilliseconds)||clock.remainingMilliseconds<0){
-      throw new Error('Ungültige serverseitige Testzeit.');
-    }
-    // Resume can also be issued while the authoritative timer is already running.
-    // In that case the existing subscription still owns the same deadline.
-    const visible = this.visibleTimer;
-    if (visible?.data.id === testlet.id && clock.status === 'running' && clock.remainingMilliseconds > 0 &&
-        visible.startedAt === clock.startedAt && visible.expiresAt === clock.expiresAt && visible.exitPhase === clock.exitPhase) {
-      return true;
-    }
+    const action = timerEntryAction(clock, testlet.id, this.visibleTimer);
+    if (action === 'keep') return true;
     this.finishTimer();
-    if(clock.status==='paused'){
+    if (action === 'pause') {
       await this.pause();
       return false;
     }
     const pausedDisplay=this.consumePausedTimerDisplay(clock);
-    if(clock.status!=='running'||clock.remainingMilliseconds===0){
+    if (action === 'finish') {
       if(!this.testMode.forceTimeRestrictions)return true;
       this.timers$.next(new TimerData(0,testlet.id,MaxTimerEvent.ENDED));
       return false;
@@ -651,8 +635,9 @@ export class TestControllerService {
     const timeBudget=clock.remainingMilliseconds;
     const deadline=performance.now()+timeBudget;
     const publishTimer=(type:MaxTimerEvent,elapsedTicks=0)=>{
-      const remaining=Math.max(0,Math.ceil((deadline-performance.now())/1000));
-      const displayBalance=resumedDisplayBudget===undefined?undefined:Math.min(remaining,resumedDisplayBudget-elapsedTicks);
+      const { remaining, displayBalance } = countdownBalance(
+        deadline, performance.now(), resumedDisplayBudget, elapsedTicks
+      );
       const data=new TimerData(remaining,testlet.id,type,displayBalance);
       this.visibleTimer={startedAt:clock.startedAt,expiresAt:clock.expiresAt,exitPhase:clock.exitPhase,data};
       this.timers$.next(data);
