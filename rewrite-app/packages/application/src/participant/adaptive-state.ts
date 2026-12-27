@@ -11,7 +11,8 @@ import { normalizeTestRunId } from "./delivery-input.js";
 import type { ParticipantLogBuilder } from "./participant-log-builder.js";
 import {
   requireParticipantTestRunNotMonitorPaused,
-  requireParticipantTestRunUnlocked
+  requireParticipantTestRunUnlocked,
+  requireStoredTestRun
 } from "./run-access.js";
 import type { RunMutations } from "./run-mutations.js";
 import type { WorkspaceActivity } from "../workspace-activity.js";
@@ -37,13 +38,7 @@ export function createAdaptiveState(dependencies: AdaptiveStateDependencies): Ad
     async selectAdaptiveState(input) {
       const testRunId = normalizeTestRunId(input.testRunId);
       const storedTestRun = await repository.getTestRunById(testRunId);
-      if (!storedTestRun) {
-        throw new FirstSliceError(
-          404,
-          "test_run_not_found",
-          `Test run '${testRunId}' was not found.`
-        );
-      }
+      requireStoredTestRun(storedTestRun, testRunId);
       const result = await mutateRuntimeRun(storedTestRun, ({ context, testRun, contentRelease, timestamp }) => {
         const testLogs: ParticipantTestLog[] = [];
         const activityEvents: WorkspaceActivityEvent[] = [];

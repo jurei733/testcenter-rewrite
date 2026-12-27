@@ -37,7 +37,10 @@ import {
   normalizeTestRunProgressStatus,
   normalizeTransientUnitResponses
 } from "./progress-input.js";
-import { requireParticipantTestRunUnlocked } from "./run-access.js";
+import {
+  requireParticipantTestRunUnlocked,
+  requireStoredTestRun
+} from "./run-access.js";
 import type { SerializeTestRunMutation } from "./run-mutation-queue.js";
 import type { RunMutations } from "./run-mutations.js";
 import type { RuntimeReleases } from "./runtime-releases.js";
@@ -104,14 +107,7 @@ export function createParticipantProgress(dependencies: ParticipantProgressDepen
           input.deliveryId
         );
         const storedTestRun = await repository.getTestRunById(testRunId);
-
-      if (!storedTestRun) {
-        throw new FirstSliceError(
-          404,
-          "test_run_not_found",
-          `Test run '${testRunId}' was not found.`
-        );
-      }
+        requireStoredTestRun(storedTestRun, testRunId);
 
       const parent = await requireAccessibleParticipantSession(storedTestRun.participantSessionId);
       const participantRosterEntry = await findParticipantRosterEntryByLoginKey(repository, parent.tenantId, parent.workspaceId, parent.loginKey);
@@ -500,13 +496,7 @@ export function createParticipantProgress(dependencies: ParticipantProgressDepen
         input.deliveryId
       );
       const storedTestRun = await repository.getTestRunById(testRunId);
-      if (!storedTestRun) {
-        throw new FirstSliceError(
-          404,
-          "test_run_not_found",
-          `Test run '${testRunId}' was not found.`
-        );
-      }
+      requireStoredTestRun(storedTestRun, testRunId);
 
       await requireAccessibleParticipantSession(
         storedTestRun.participantSessionId

@@ -26,7 +26,8 @@ import {
 } from "./progress-input.js";
 import {
   requireParticipantTestRunNotMonitorPaused,
-  requireParticipantTestRunUnlocked
+  requireParticipantTestRunUnlocked,
+  requireStoredTestRun
 } from "./run-access.js";
 import type { RunMutations } from "./run-mutations.js";
 import { resetNonSavingTestRunForEntry } from "./run-reentry.js";
@@ -69,14 +70,7 @@ export function createRunCompletion(dependencies: RunCompletionDependencies): Ru
       const testRunId = normalizeTestRunId(input.testRunId);
       const responseTimestamp = normalizeOptionalParticipantResponseTimestamp(input.responseTimestamp);
       const storedTestRun = await repository.getTestRunById(testRunId);
-
-      if (!storedTestRun) {
-        throw new FirstSliceError(
-          404,
-          "test_run_not_found",
-          `Test run '${testRunId}' was not found.`
-        );
-      }
+      requireStoredTestRun(storedTestRun, testRunId);
 
       let completionView: TestRun | undefined;
       const result = await mutateRuntimeRun(storedTestRun, ({ context, testRun, contentRelease, participantRosterEntry, timestamp }) => {

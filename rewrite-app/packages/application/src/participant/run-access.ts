@@ -1,6 +1,19 @@
 import type { TestRun } from "@testcenter-rewrite-app/domain";
 import { FirstSliceError } from "../first-slice-error.js";
 
+export function requireStoredTestRun(
+  run: TestRun | null,
+  testRunId: string
+): asserts run is TestRun {
+  if (!run) {
+    throw new FirstSliceError(
+      404,
+      "test_run_not_found",
+      `Test run '${testRunId}' was not found.`
+    );
+  }
+}
+
 export const requireParticipantTestRunUnlocked = (testRun: TestRun): void => {
   if (testRun.locked === true) {
     throw new FirstSliceError(

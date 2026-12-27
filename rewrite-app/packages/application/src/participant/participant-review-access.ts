@@ -9,7 +9,10 @@ import type { FirstSliceRepository } from "../ports/repository-contracts.js";
 import { normalizeTestRun, resolveParticipantExecutionMode } from "../participant-run-projection.js";
 import type { ParticipantSessions } from "./participant-sessions.js";
 import { normalizeTestRunId } from "./delivery-input.js";
-import { requireParticipantTestRunUnlocked } from "./run-access.js";
+import {
+  requireParticipantTestRunUnlocked,
+  requireStoredTestRun
+} from "./run-access.js";
 import type { RuntimeReleases } from "./runtime-releases.js";
 import { normalizeReviewText } from "../review-input.js";
 
@@ -39,13 +42,7 @@ export function createParticipantReviewAccess(dependencies: ParticipantReviewAcc
   }> => {
     const testRunId = normalizeTestRunId(rawTestRunId);
     const storedTestRun = await repository.getTestRunById(testRunId);
-    if (!storedTestRun) {
-      throw new FirstSliceError(
-        404,
-        "test_run_not_found",
-        `Test run '${testRunId}' was not found.`
-      );
-    }
+    requireStoredTestRun(storedTestRun, testRunId);
     const testRun = normalizeTestRun(storedTestRun);
     requireParticipantTestRunUnlocked(testRun);
     const participantSession = await requireAccessibleParticipantSession(

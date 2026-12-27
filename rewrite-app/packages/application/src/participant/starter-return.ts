@@ -24,7 +24,10 @@ import {
   normalizeOptionalUnitResponse,
   normalizeTransientUnitResponses
 } from "./progress-input.js";
-import { requireParticipantTestRunUnlocked } from "./run-access.js";
+import {
+  requireParticipantTestRunUnlocked,
+  requireStoredTestRun
+} from "./run-access.js";
 import type { RunMutations } from "./run-mutations.js";
 import { resetNonSavingTestRunForEntry } from "./run-reentry.js";
 import { resolveTestletCompletenessPolicy } from "./testlet-completeness.js";
@@ -61,7 +64,7 @@ export function createStarterReturn(dependencies: StarterReturnDependencies): St
     async prepareStarterExit(input) {
       const testRunId = normalizeTestRunId(input.testRunId);
       const storedRun = await repository.getTestRunById(testRunId);
-      if (!storedRun) throw new FirstSliceError(404, "test_run_not_found", `Test run '${testRunId}' was not found.`);
+      requireStoredTestRun(storedRun, testRunId);
       let timerEffect: "cancelled" | "interrupted" | null = null;
       const result = await mutateRuntimeRun(storedRun, ({ context, testRun, contentRelease, timestamp, reconcileTimers }) => {
         const testLogs: ParticipantTestLog[] = [];
@@ -129,14 +132,7 @@ export function createStarterReturn(dependencies: StarterReturnDependencies): St
     async returnToStarter(input) {
       const testRunId = normalizeTestRunId(input.testRunId);
       const storedTestRun = await repository.getTestRunById(testRunId);
-
-      if (!storedTestRun) {
-        throw new FirstSliceError(
-          404,
-          "test_run_not_found",
-          `Test run '${testRunId}' was not found.`
-        );
-      }
+      requireStoredTestRun(storedTestRun, testRunId);
 
       const result = await mutateRuntimeRun(storedTestRun, ({ context, testRun, contentRelease, timestamp, reconcileTimers }) => {
         const testLogs: ParticipantTestLog[] = [];
