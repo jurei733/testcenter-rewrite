@@ -161,17 +161,17 @@ test("invalid background bearer metadata cannot discard an otherwise valid answe
 
 const shellScope = "https://testcenter.example/app/";
 
-const shellWorker = fetch => {
+const shellWorker = (fetch, access = () => {}) => {
   const listeners = new Map();
   const content = new Map();
   const cacheKey = input => typeof input === "string" ? input : input.url;
   const cache = {
-    match: async input => content.get(cacheKey(input))?.clone(),
-    put: async (input, value) => { content.set(cacheKey(input), value.clone()); }
+    match: async input => { access('match'); return content.get(cacheKey(input))?.clone(); },
+    put: async (input, value) => { access('put'); content.set(cacheKey(input), value.clone()); }
   };
   runInNewContext(source, {
     URL, Response, fetch,
-    caches: { open: async () => cache, match: cache.match },
+    caches: { open: async () => { access('open'); return cache; }, match: cache.match },
     self: {
       location: { origin: new URL(shellScope).origin },
       registration: { scope: shellScope },
@@ -353,6 +353,35 @@ test('ordinary reload revalidates scripts and styles even when the browser keeps
     assert.equal(await (await worker.cached(asset)).text(), 'updated');
     for (version of ['incomplete', 'offline']) {
       assert.equal(await (await request()).text(), 'updated');
+    }
+  }
+});
+
+test('online modules, styles and fonts still load when the shell cache cannot open, read or write', async () => {
+  for (const failedOperation of ['put', 'open', 'match']) {
+    let blocked = false;
+    const calls = [];
+    const worker = shellWorker(async input => {
+      const url = input.url ?? input;
+      if (url === shellScope) return shellResponse(1);
+      if (blocked) calls.push(url);
+      return new Response(blocked ? 'new file' : 'older copy');
+    }, operation => {
+      if (blocked && operation === failedOperation) throw new Error('Storage unavailable');
+    });
+    await worker.install();
+    blocked = true;
+    for (const [file, destination] of [
+      ['chunk-ABCDEF01.js', 'script'], ['styles-1.css', 'style'], ['media/label.woff2', 'font']
+    ]) {
+      const response = await worker.request(file, 'no-cors', destination).response;
+      assert.equal(await response.text(), 'new file');
+    }
+    assert.deepEqual(calls, ['chunk-ABCDEF01.js', 'styles-1.css', 'media/label.woff2'].map(file => shellScope + file));
+    if (failedOperation !== 'match') {
+      assert.deepEqual(await worker.refresh(), [false], 'An explicit refresh still reports a storage failure.');
+      blocked = false;
+      assert.equal(await (await worker.cached('styles-1.css')).text(), 'older copy');
     }
   }
 });

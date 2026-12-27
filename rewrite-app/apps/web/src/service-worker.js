@@ -449,13 +449,22 @@ const serveNavigation = event => {
 };
 
 const serveStaticAsset = async request => {
-  const cache = await caches.open(CACHE_NAME);
+  let cache;
+  try {
+    cache = await caches.open(CACHE_NAME);
+  } catch {
+    return fetch(request);
+  }
+  const cached = async () => {
+    try { return await cache.match(request); }
+    catch { return undefined; }
+  };
   // Browsers can send the default cache mode for all subresources on a
   // reload. Let the HTTP cache apply its normal freshness rules to code
   // and styles. Cache Storage remains the offline fallback.
   const useHttpCache = request.destination === "style" || request.destination === "script";
   if (!useHttpCache) {
-    const cachedResponse = await cache.match(request);
+    const cachedResponse = await cached();
     if (cachedResponse) return cachedResponse;
   }
 
@@ -463,13 +472,17 @@ const serveStaticAsset = async request => {
   try {
     response = await fetch(request);
   } catch (error) {
-    const fallback = useHttpCache && await cache.match(request);
+    const fallback = useHttpCache && await cached();
     if (fallback) return fallback;
     throw error;
   }
-  if (useHttpCache && response.status >= 500) return await cache.match(request) ?? response;
+  if (useHttpCache && response.status >= 500) return await cached() ?? response;
   if (isCacheableResponse(response)) {
-    await cache.put(request, response.clone());
+    try {
+      await cache.put(request, response.clone());
+    } catch {
+      // A full cache must not turn a successful download into a failed module import.
+    }
   }
   return response;
 };

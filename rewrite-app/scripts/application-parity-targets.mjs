@@ -311,6 +311,7 @@ export const applicationTargets = [
     unit('participant shell refresh accepts only its own worker and handles missing, retired and older workers'),
     unit('explicit participant reload refreshes unchanged shell assets and preserves the offline copy on failure'),
     unit('ordinary reload revalidates scripts and styles even when the browser keeps the default request mode'),
+    unit('online modules, styles and fonts still load when the shell cache cannot open, read or write'),
     ui('offline-shell', 'native_offline_shell=retained-entry-routes,legacy-entry,protected-api,service-worker-shell,no-cached-api,online-recovery'),
     player('PASS Neu laden refreshes the shell, preserves independent caches and restores the last edit'),
     ...["2.1.0", "3.0.0", "4.0", "5.2", "6.0"].map(api =>
@@ -810,6 +811,7 @@ export const applicationTargets = [
 
   // 10. System Check
   ["P087", "Global system-check entry when no dedicated login is required",
+    ui('offline-shell', 'native_full_shell_cache=quota-denied,uncached-system-check,login-restored'),
     systemCheck("native-anonymous-system-check-public-empty-directory"),
     systemCheck("native-anonymous-system-check-single-public-check-keeps-explicit-selection"),
     systemCheck("native-anonymous-system-check-public-multiple-checks"),

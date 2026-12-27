@@ -39,6 +39,58 @@ const pendingLogin = async page => {
   await login.getByText(resolveParticipantCustomText({}, 'login_sidepanel_subtitle'), { exact: true }).waitFor();
 };
 
+const shellUrls = page => page.evaluate(async () => {
+  const name = (await caches.keys()).find(key => key.startsWith('testcenter-rewrite-app-shell-'));
+  if (!name) return [];
+  return (await (await caches.open(name)).keys()).map(request => request.url);
+});
+
+// Keep the quota override on the disposable local origin in this browser context.
+const checkFullShellCache = async (page, base) => {
+  await page.goto(base + entryPath);
+  await page.waitForFunction(() => navigator.serviceWorker.controller?.state === 'activated');
+  await page.reload({ waitUntil: 'networkidle' });
+  await pendingLogin(page);
+  const cached = await shellUrls(page);
+  assert.ok(cached.length);
+  const cdp = await page.context().newCDPSession(page);
+  const loaded = new Set();
+  const observe = response => {
+    if (response.fromServiceWorker() && response.ok() && response.url().startsWith(base + '/app/chunk-') &&
+        !cached.includes(response.url())) loaded.add(response.url());
+  };
+  page.on('response', observe);
+  try {
+    await cdp.send('Storage.overrideQuotaForOrigin', { origin: base, quotaSize: 1024 });
+    const { usage, quota, overrideActive } = await cdp.send('Storage.getUsageAndQuota', { origin: base });
+    assert.ok(overrideActive && usage > quota);
+    const write = await page.evaluate(async () => {
+      const key = 'native-quota-probe';
+      try {
+        const probe = await caches.open(key);
+        await probe.put('./quota-probe', new Response(new Uint8Array(256 * 1024)));
+        return 'stored';
+      } catch (error) {
+        return error.name;
+      } finally {
+        await caches.delete(key);
+      }
+    });
+    assert.equal(write, 'QuotaExceededError');
+    await page.goto(base + '/app/r/check-starter', { waitUntil: 'domcontentloaded' });
+    await page.getByText('Hier können Sie ermitteln', { exact: false }).waitFor();
+    assert.ok(loaded.size, 'The system check needs a module absent from the previous shell.');
+    assert.equal(new URL(page.url()).pathname, '/app/r/check-starter');
+  } finally {
+    page.off('response', observe);
+    await cdp.send('Storage.overrideQuotaForOrigin', { origin: base });
+    await cdp.detach();
+  }
+  await page.goto(base + entryPath);
+  await pendingLogin(page);
+  console.log('native_full_shell_cache=quota-denied,uncached-system-check,login-restored');
+};
+
 let browser;
 let context;
 try {
@@ -106,11 +158,7 @@ try {
   assert.equal(await notice.locator('span').innerText(),
     'Die Oberfläche ist verfügbar. Für Anmeldung, Testinhalte und Speichern ist eine Internetverbindung erforderlich.');
 
-  const shellCache = await page.evaluate(async () => {
-    const name = (await caches.keys()).find(key => key.startsWith('testcenter-rewrite-app-shell-'));
-    if (!name) return [];
-    return (await (await caches.open(name)).keys()).map(request => request.url);
-  });
+  const shellCache = await shellUrls(page);
   assert.ok(shellCache.some(url => /\/app\/chunk-[^/]+\.js$/u.test(url)));
   assert.ok(shellCache.every(url => url.startsWith(`${base}/app/`)), 'The shell cache excludes API and participant data.');
   const unavailable = await page.evaluate(async () => {
@@ -143,6 +191,17 @@ try {
     throw error;
   }
   console.log('native_offline_shell=retained-entry-routes,legacy-entry,protected-api,service-worker-shell,no-cached-api,online-recovery');
+  // The earlier navigation checks already visited the check selection.
+  // Start without any of its modules in this profile.
+  reportSmokePhase('native-full-shell-cache');
+  const quotaContext = await browser.newContext({ serviceWorkers: 'allow', locale: 'de-DE' });
+  try {
+    const firstVisit = await quotaContext.newPage();
+    firstVisit.setDefaultTimeout(15_000);
+    await checkFullShellCache(firstVisit, base);
+  } finally {
+    await quotaContext.close();
+  }
 } finally {
   try {
     await context?.close();

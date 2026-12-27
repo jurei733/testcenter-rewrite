@@ -303,6 +303,16 @@ fall back to the current shell cache on a network or server failure.
 P025 also runs `smoke:ui:offline-shell:built` to check offline startup
 and online recovery with a registered worker.
 
+The same browser check first loads the login page, then restricts the
+disposable Chromium origin to 1 KiB of storage. It verifies a real
+`QuotaExceededError` on a new cache entry before opening the public
+Systemcheck selection for P087. At least one new module must load
+through the worker and the selection must appear. The check restores
+the quota and returns to the login page. An online request can still
+use a successful network response if the browser cannot open, read or
+write the cache. An explicit refresh reports a failed write so the
+application does not promise a new offline copy.
+
 On the first visit a document can import modules before the worker
 controls the page. The worker follows static imports between the
 build's hashed entry modules and caches the UI fonts in the app
