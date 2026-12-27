@@ -954,6 +954,8 @@ export const applicationTargets = [
     sqlite("admin sign-in uses the original persistent login sink"),
     sqlite("successful canonical admin sign-in clears only the earlier failures for that account"),
     ui("original-admin-login", "original_admin_login=Primar/desktop:passed"),
+    ui("original-administration", "original_administration_account=first-open-after-delayed-sign-in:passed"),
+    ui("original-administration-190", "original_administration_account=first-open-after-delayed-sign-in:passed"),
     ui("original-administration", "original_administration_account=source-rights-and-focus:passed"),
     ui("original-administration", "original_administration_account=cancelled-logout-keeps-session-after-immediate-return:passed"),
     ui("original-administration", "original_administration_account=confirmed-logout-survives-immediate-return-and-reload:passed"),

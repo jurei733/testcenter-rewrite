@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { chromium } from "playwright";
-import { raceWithSmokeDeadline } from "./smoke-deadline.mjs";
+import { raceWithSmokeDeadline, waitForViewportPaint } from "./smoke-deadline.mjs";
 import { holdGeneralSettingsReply, runOriginalApplicationSettingsSmoke } from "./original-application-settings-smoke.mjs";
 import { waitForMaterialDialog } from "./material-dialog-ready.mjs";
 import { checkOriginalAccountKeyboardFocus } from "./original-account-keyboard-focus.mjs";
@@ -66,9 +66,33 @@ try{
   page.on("pageerror",error=>errors.push(String(error)));
   await page.goto(base+"/app/ops?ui=original",{waitUntil:"networkidle"});
   await page.locator("#adminUsername").fill("demo-admin");await page.locator("#adminPassword").fill("demo-admin-password");
+  // Hold the real post-login read. The account button must belong to the
+  // destination, even when the administrator has full system privileges.
+  const pendingAssets=Promise.withResolvers();
+  const resumeAssets=Promise.withResolvers();
+  await page.route(base+"/api/v1/admin/application-assets",async route=>{
+    pendingAssets.resolve();
+    await resumeAssets.promise;
+    await route.continue();
+  },{times:1});
   const browserSignedIn=page.waitForResponse(response=>new URL(response.url()).pathname==="/api/v1/admin/auth/sign-in"&&response.ok());
-  await page.locator("#adminSignInButton").click();let browserToken=(await(await browserSignedIn).json()).sessionToken;
+  let browserToken;
+  try{
+    await page.locator("#adminSignInButton").click();
+    browserToken=(await(await browserSignedIn).json()).sessionToken;
+    await raceWithSmokeDeadline(pendingAssets.promise,15000,()=>{throw Error("Missing post-login asset request.");});
+    await waitForViewportPaint(page);
+    assert.ok(await page.locator("#adminSignInButton").isVisible(),"The pending sign-in must not display system administration.");
+    assert.ok(await page.locator("#adminSignInButton").isDisabled());
+    assert.equal(await page.locator('[data-cy="account-button"]').count(),0);
+  }finally{resumeAssets.resolve();}
   assert.notEqual(browserToken,token,"The browser must own its actual sign-in session, separate from setup.");
+  await page.locator('[data-cy="account-button"]').click();
+  await page.waitForURL(url=>url.pathname==="/app/operator-start");
+  await page.locator(".original-native-account-menu").getByText("demo-admin",{exact:true}).waitFor();
+  await page.keyboard.press("Escape");
+  await page.locator(".original-native-account-menu").waitFor({state:"hidden"});
+  console.log("original_administration_account=first-open-after-delayed-sign-in:passed");
   await page.locator('[data-cy="goto-superadmin-settings"]').click();
   const surface=page.locator('#originalSystemAdministration[aria-busy="false"]');await surface.waitFor();
   const accountTrigger=page.locator("#originalAdministrationAccountButton");

@@ -663,6 +663,12 @@ already been submitted retains its 30-second network deadline. The
 cannot confirm another write or display a late response. A selection
 with mixed result sources still requires the exact workspace key.
 
+P097 holds the application asset request after an administrator signs in
+at `/app/ops?ui=original`. The form must stay visible with its submit button
+disabled until navigation completes. The first account button must belong
+to the operator overview. A single click must open the account details
+and leave the signed-in name visible. Both profiles run this check.
+
 P097 also follows the sign-out dialog in system administration. Cancel
 and return to the starter to keep the current session. Confirm and return
 while the sign-out request is held to revoke that session exactly once.
