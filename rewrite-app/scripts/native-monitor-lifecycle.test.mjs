@@ -935,3 +935,19 @@ for(const stage of ['snapshot','lock','terminate','cancel','unsubscribed'])test(
  if(['terminate','cancel'].includes(stage))assert.deepEqual(f.writes.find(row=>row.type==='lock').ids,['1','2'],'finish-all still uses its independent complete snapshot');
  f.manager.disconnect();
 });
+
+test('native monitor keeps seconds, the strict idle boundary and controller priority', t => {
+  const { TestSessionUtil } = load('group-monitor/test-session/test-session.util.ts');
+  const now = Date.parse('2026-01-01T10:00:00Z');
+  t.mock.method(Date, 'now', () => now);
+  const state = (testState, ageMs = 0) => TestSessionUtil.analyzeTestSession(
+    { testState, timestamp: (now - ageMs) / 1000 }, { error: 'missing-file' }
+  ).state;
+
+  assert.equal(state({ CONNECTION: 'WEBSOCKET' }, 300_000), 'connection_websocket');
+  assert.equal(state({ CONNECTION: 'WEBSOCKET' }, 300_001), 'idle');
+  assert.equal(state({ CONNECTION: 'POLLING' }, NaN), 'connection_polling');
+  assert.equal(state({ CONTROLLER: 'PAUSED', CONNECTION: 'LOST' }), 'connection_lost');
+  assert.equal(state({ CONTROLLER: 'TERMINATED_PAUSED', CONNECTION: 'LOST' }), 'controller_terminated');
+  assert.equal(state({ status: 'pending', CONTROLLER: 'ERROR' }), 'pending');
+});

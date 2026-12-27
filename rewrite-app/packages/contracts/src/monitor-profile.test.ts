@@ -300,3 +300,32 @@ test("monitor profiles exclude every selected original super-state", () => {
     ["active-ui"]
   );
 });
+
+test("monitor run flags supplement the original state without overriding higher priorities", () => {
+  const run = createOpenRun("clock", "paused");
+  const now = Date.parse(run.updatedAt);
+  const state = (fields: Partial<OpenMonitorRun>) =>
+    resolveOpenMonitorRunSuperState({ ...run, ...fields }, now);
+
+  assert.equal(state({ status: "created", locked: true, testState: { status: "locked" } }), "pending");
+  assert.equal(state({ locked: true, testState: { status: "pending" } }), "pending");
+  assert.equal(state({ locked: true, testState: { CONTROLLER: "ERROR" } }), "locked");
+  assert.equal(state({ testState: { CONTROLLER: "ERROR", CONNECTION: "LOST" } }), "error");
+  assert.equal(state({ testState: { CONNECTION: "LOST" } }), "connection_lost");
+  assert.equal(state({ testState: { FOCUS: "HAS_NOT" } }), "paused");
+  assert.equal(state({
+    status: "running", updatedAt: "invalid", testState: { CONNECTION: "POLLING" }
+  }), "connection_polling");
+});
+
+test("profile state filters use the same loss-before-pause priority as the monitor", () => {
+  const run = createOpenRun("disconnected", "paused");
+  run.testState = { CONTROLLER: "PAUSED", CONNECTION: "LOST" };
+  const withoutState = (value: string) => filterOpenMonitorRunsByProfile([run], {
+    ...baseProfile,
+    filters: [{ target: "state", type: "equal", value, label: value, subValue: null, not: false }]
+  }, Date.parse(run.updatedAt));
+
+  assert.deepEqual(withoutState("paused"), [run]);
+  assert.deepEqual(withoutState("connection_lost"), []);
+});
