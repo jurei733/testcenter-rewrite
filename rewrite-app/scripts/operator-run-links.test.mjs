@@ -10,6 +10,8 @@ const compile = code => ts.transpileModule(code, {
 const source = file => readFileSync(new URL(`../apps/web/src/app/${file}.ts`, import.meta.url), "utf8");
 const readers = moduleUrl(compile(source("rewrite-app-shell.readers")));
 const links = moduleUrl(compile(source("participant-session-links")));
+const responses = moduleUrl(compile(source("study-monitor-responses"))
+  .replace('"./rewrite-app-shell.readers"', JSON.stringify(readers)));
 
 // Execute the real getters and their real helpers. Only unrelated Angular
 // injection/field initialization is excluded; no card/link algorithm is copied.
@@ -25,6 +27,8 @@ async function loadFacade(file, name) {
     import { parseJsonDocument, readStringValue, readNumberValue, readUnknownValue } from ${JSON.stringify(readers)};
     import { participantSessionLinkRows as buildParticipantSessionLinkRows,
       buildParticipantEntryUrl as buildParticipantEntryLinkUrl } from ${JSON.stringify(links)};
+    import { openRuntimeActions, reviewResponseActions, studyMonitorReviewQueueItems, studyMonitorRunItems }
+      from ${JSON.stringify(responses)};
     export class ${name} { ${members} }
   `))))[name];
 }
@@ -183,3 +187,5 @@ await import("./runtime-view-cases.mjs");
 await import("./ops-view-cases.mjs");
 
 await import("./content-view-cases.mjs");
+
+await import("./workspace-view-cases.mjs");
