@@ -21,7 +21,7 @@
  @if(signingOut()){<p role="status">Abmeldung läuft …</p>}@else if(session.restoring()){<p role="status">Sitzung wird geprüft …</p>}@else if(!session.access()){
   @let welcome = loginWelcome;
   <div class="native-login-outlet"><div class="native-login-host"><div class="login-page" role="main">
-   <div class="welcome-section" role="region" aria-labelledby="welcome-heading" tabindex="0">
+   <div class="welcome-section" role="region" aria-labelledby="welcome-heading" appLoginWelcome>
     <img [src]="settings.assetUrl('loginIllustration')" alt="" />
     <div><p class="heading" id="welcome-heading">{{welcome.title}}</p><p>{{welcome.subtitle}}</p></div>
    </div>

@@ -23,6 +23,7 @@ import {NativeLoginBrowserNoticeComponent,NativeLoginNoticeCardComponent} from '
 import {AlertComponent} from '../native-monitor/shared/components/alert/alert.component';
 import {nativeLoginProblemText} from '../native-login-problem';
 import {resolveNativeLoginWelcomeText} from '../native-login-welcome-text';
+import {NativeLoginWelcomeDirective} from '../native-login-welcome.directive';
 import {NativeLoginFailureService} from '../native-login-failure.service';
 import {OriginalParticipantLogoutDialogComponent} from '../original-participant-logout-dialog.component';
 import {ErrorDialogComponent,type TerminalRuntimeErrorHandoff} from './shared/components/dialog/error-dialog.component';
@@ -44,7 +45,7 @@ function isEmptyStarter(access:OriginalAccessSet|null):boolean {
 }
 
 @Component({selector:'app-native-participant-entry',standalone:true,
- imports:[PasswordChangedNoticeComponent,FormsModule,RouterLink,OriginalFooterComponent,NativeLoginBrowserNoticeComponent,NativeLoginNoticeCardComponent,AlertComponent,MatToolbar,MatTooltip,MatInput,MatFormField,MatLabel,MatSuffix,MatButton,MatIconButton,NativeAccountMenuComponent,MatIcon,OriginalOverlayStylesComponent,NativeStarterComponent,NativeCodeLoginComponent,MatCard,MatCardActions,MatCardContent,MatCardHeader,MatCardTitle],
+ imports:[NativeLoginWelcomeDirective,PasswordChangedNoticeComponent,FormsModule,RouterLink,OriginalFooterComponent,NativeLoginBrowserNoticeComponent,NativeLoginNoticeCardComponent,AlertComponent,MatToolbar,MatTooltip,MatInput,MatFormField,MatLabel,MatSuffix,MatButton,MatIconButton,NativeAccountMenuComponent,MatIcon,OriginalOverlayStylesComponent,NativeStarterComponent,NativeCodeLoginComponent,MatCard,MatCardActions,MatCardContent,MatCardHeader,MatCardTitle],
  providers:[NativeLoginFailureService,AssetService,CustomtextService,NativeTestStarterService],styleUrls:['../native-monitor/native-monitor-entry.component.css','../original-login-theme.scss'],
  styles:`
   .missing-route { display: flex; justify-content: center; color: var(--mat-sys-on-surface); }
@@ -75,7 +76,7 @@ function isEmptyStarter(access:OriginalAccessSet|null):boolean {
  @if(showPasswordNotice){@defer (when true) {<app-password-changed-notice />}}
  @let welcome = loginWelcome;
  <div class="native-login-outlet"><div class="native-login-host"><div class="login-page" role="main">
- <div class="welcome-section" role="region" aria-labelledby="welcome-heading" tabindex="0">
+ <div class="welcome-section" role="region" aria-labelledby="welcome-heading" appLoginWelcome>
   <img [src]="settings.assetUrl('loginIllustration')" alt=""/>
   <div><p class="heading" id="welcome-heading">{{welcome.title}}</p><p>{{welcome.subtitle}}</p></div>
  </div>

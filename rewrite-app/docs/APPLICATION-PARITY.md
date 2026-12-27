@@ -128,10 +128,12 @@ The native monitor suite includes this browser check. To run it separately
 use `npm run smoke:ui:native-assets:built`.
 
 P002 requires the sign-in header and main landmarks and a labelled welcome
-region. The scroll container itself takes focus so a keyboard user can read
-the whole introduction and tab to the name field, including in browsers
-that skip scroll containers. The 1280 × 520 check uses Page Down and End
-on the real page. It also checks that no login request was made.
+region. At 900 pixels and wider, the welcome panel scrolls independently.
+It takes keyboard focus so a reader can use Page Down and End before
+tabbing to the name field. Below 900 pixels, the introduction follows the
+form and scrolls with the page. Tab goes directly from the logo to the
+name field. The check crosses the 899/900 boundary in both directions
+and verifies that these keyboard actions make no login request.
 
 P004 uses number and symbol grids with five positions and the alternative
 picture grid with three. It checks all three at 1280, 900, 768, 667, 390

@@ -190,8 +190,11 @@ async function visualLogin(browser, fixture, theme, screen, width, height) {
     const welcome = page.getByRole('main').getByRole('region');
     assert.equal(await page.getByRole('banner').count(), 1);
     assert.equal(await welcome.count(), 1);
-    assert.equal(await welcome.evaluate(element => element === document.activeElement), true);
-    await page.keyboard.press('Tab');
+    assert.equal(await welcome.evaluate(element => element.tabIndex), width < 900 ? -1 : 0);
+    if (width >= 900) {
+      assert.equal(await welcome.evaluate(element => element === document.activeElement), true);
+      await page.keyboard.press('Tab');
+    }
     assert.equal(await nameField(page).evaluate(input => input === document.activeElement), true);
     const geometry = await page.locator('.native-login-host').evaluate(element => {
       const footer = document.querySelector('#originalApplicationFooter');
@@ -294,6 +297,19 @@ async function scrollWelcome(browser, fixture) {
     });
     await page.keyboard.press('Tab');
     assert.equal(await nameField(page).evaluate(input => input === document.activeElement), true);
+    for (const width of [899, 900, 390, 1280]) {
+      await page.setViewportSize({width, height: 520});
+      const logo = page.getByRole('link', {name: 'Gehe zur Startseite', exact: true});
+      await logo.focus();
+      await page.waitForFunction(expected => document.querySelector('.welcome-section').tabIndex === expected,
+        width < 900 ? -1 : 0);
+      await page.keyboard.press('Tab');
+      if (width >= 900) {
+        assert.ok(await welcome.evaluate(element => element === document.activeElement));
+        await page.keyboard.press('Tab');
+      }
+      assert.ok(await nameField(page).evaluate(input => input === document.activeElement));
+    }
     assert.deepEqual(wire.requests, []);
     console.log('native_login=welcome-landmarks-keyboard-scroll-and-name-focus:passed');
     return { welcomeKeyboardScroll: true };

@@ -26,6 +26,7 @@ import {NativeLoginBrowserNoticeComponent,NativeLoginNoticeCardComponent} from '
 import {AlertComponent} from './shared/components/alert/alert.component';
 import {nativeLoginProblemText} from '../native-login-problem';
 import {resolveNativeLoginWelcomeText} from '../native-login-welcome-text';
+import {NativeLoginWelcomeDirective} from '../native-login-welcome.directive';
 import {NativeLoginFailureService} from '../native-login-failure.service';
 import {OriginalParticipantLogoutDialogComponent} from '../original-participant-logout-dialog.component';
 import {HeaderService} from './shared/services/header.service';
@@ -33,7 +34,7 @@ import {BackendService} from './group-monitor/backend.service';
 import {NativeStarterComponent} from '../native-participant/starter/native-starter.component';
 import {NativePublicHeaderService} from '../native-public-header.service';
 @Component({selector:'app-native-monitor-entry',standalone:true,
- imports:[FormsModule,RouterOutlet,RouterLink,MatButton,MatIconButton,MatInput,MatFormField,MatLabel,MatSuffix,MatToolbar,MatTooltip,NativeAccountMenuComponent,MatIcon,OriginalOverlayStylesComponent,OriginalFooterComponent,NativeLoginBrowserNoticeComponent,NativeLoginNoticeCardComponent,AlertComponent,NativeStarterComponent],
+ imports:[NativeLoginWelcomeDirective,FormsModule,RouterOutlet,RouterLink,MatButton,MatIconButton,MatInput,MatFormField,MatLabel,MatSuffix,MatToolbar,MatTooltip,NativeAccountMenuComponent,MatIcon,OriginalOverlayStylesComponent,OriginalFooterComponent,NativeLoginBrowserNoticeComponent,NativeLoginNoticeCardComponent,AlertComponent,NativeStarterComponent],
  providers:[NativeLoginFailureService,BackendService,BookletService,TestSessionManager,{provide:MAT_MENU_DEFAULT_OPTIONS,useFactory:()=>({...inject(MAT_MENU_DEFAULT_OPTIONS,{skipSelf:true}),overlayPanelClass:'original-native-monitor-menu'})},{provide:GROUP_MONITOR_CONFIG,useValue:{checkForIdleInterval:180000}}],
  templateUrl:'./native-monitor-entry.component.html',styleUrls:['./native-monitor-entry.component.css','../original-login-theme.scss']})
 export class NativeMonitorEntryComponent implements OnDestroy {
