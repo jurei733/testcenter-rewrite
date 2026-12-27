@@ -103,6 +103,26 @@ export const verifyCurrentWorkspaceReadAccess = (
   };
 };
 
+export const hasSystemCheckAccess = async (input: {
+  repository: FirstSliceRepository;
+  roleAssignments: AdminRoleAssignment[];
+  tenantKey: string;
+  workspaceKey: string;
+}): Promise<boolean> => {
+  const workspace = await input.repository.getWorkspaceByScope(
+    input.tenantKey,
+    input.workspaceKey
+  );
+  return Boolean(
+    workspace &&
+      input.roleAssignments.some(
+        roleAssignment =>
+          roleAssignment.role === "system_check" &&
+          roleAssignment.workspaceId === workspace.workspaceId
+      )
+  );
+};
+
 export const listSystemCheckRoleAssignments = async (
   repository: FirstSliceRepository
 ): Promise<AdminRoleAssignment[]> => {

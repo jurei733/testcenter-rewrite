@@ -136,6 +136,42 @@ export const contentReleaseActivatePattern = createRoutePattern(
   productionApiRoutes.workspace.activateContentRelease
 );
 
+export const systemCheckListPattern = createRoutePattern(
+  productionApiRoutes.workspace.listSystemChecks
+);
+
+export const systemCheckDetailPattern = createRoutePattern(
+  productionApiRoutes.workspace.getSystemCheck
+);
+
+export const systemCheckReportSavePattern = createRoutePattern(
+  productionApiRoutes.workspace.saveSystemCheckReport
+);
+
+export const systemCheckReportListPattern = createRoutePattern(
+  productionApiRoutes.workspace.listSystemCheckReports
+);
+
+export const systemCheckReportStatisticsPattern = createRoutePattern(
+  productionApiRoutes.workspace.getSystemCheckReportStatistics
+);
+
+export const systemCheckReportImportPattern = createRoutePattern(
+  productionApiRoutes.workspace.importSystemCheckReport
+);
+
+export const systemCheckReportCsvExportPattern = createRoutePattern(
+  productionApiRoutes.workspace.exportSystemCheckReportsCsv
+);
+
+export const systemCheckReportJsonExportPattern = createRoutePattern(
+  productionApiRoutes.workspace.exportSystemCheckReportsJson
+);
+
+export const systemCheckReportExportPattern = createRoutePattern(
+  productionApiRoutes.workspace.exportSystemCheckReports
+);
+
 export const participantReviewListPattern = createRoutePattern(
   productionApiRoutes.participant.listReviews
 );

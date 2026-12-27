@@ -28,11 +28,11 @@ import {
   headResponses,
   securityHeaders,
   sendAsset,
-  sendCsv,
   sendError,
   sendJson
 } from "./http/responses.js";
 import { handleResultExportsHttp } from "./http/result-exports.js";
+import { handleRosterHttp } from "./http/roster.js";
 import {
   adminSessionRevokePattern,
   adminUserAssignRolePattern,
@@ -63,6 +63,15 @@ import {
   sourcePackageListPattern,
   sourcePackageReplacePattern,
   sourcePackageRetryImportPattern,
+  systemCheckDetailPattern,
+  systemCheckListPattern,
+  systemCheckReportCsvExportPattern,
+  systemCheckReportExportPattern,
+  systemCheckReportImportPattern,
+  systemCheckReportJsonExportPattern,
+  systemCheckReportListPattern,
+  systemCheckReportSavePattern,
+  systemCheckReportStatisticsPattern,
   workspaceActivityEventListPattern,
   workspaceCreatePattern,
   workspaceDirectoryCsvExportPattern,
@@ -76,12 +85,9 @@ import { handleStudyExportsHttp } from "./http/study-exports.js";
 import { handleStudyMonitorHttp } from "./http/study-monitor.js";
 import { parseMonitorOpenRunsQuery } from "./http/study-query.js";
 import { handleSystemCheckAccessHttp } from "./http/system-check-access.js";
+import { handleSystemChecksHttp } from "./http/system-checks.js";
 import { handleTenantsHttp } from "./http/tenants.js";
-import {
-  listSystemCheckRoleAssignments,
-  resolveOperatorAdminAccess,
-  verifyCurrentWorkspaceReadAccess
-} from "./http/workspace-access.js";
+import { resolveOperatorAdminAccess } from "./http/workspace-access.js";
 import type { OperatorAccessScope } from "./http/workspace-access.js";
 import { handleWorkspaceFilesHttp } from "./http/workspace-files.js";
 import { handleWorkspaceOverviewHttp } from "./http/workspace-overview.js";
@@ -2030,36 +2036,9 @@ const deleteGroupResultsPattern = createRoutePattern(
 const importJobDetailPattern = createRoutePattern(
   productionApiRoutes.workspace.getImportJob
 );
-const systemCheckListPattern = createRoutePattern(
-  productionApiRoutes.workspace.listSystemChecks
-);
-const systemCheckDetailPattern = createRoutePattern(
-  productionApiRoutes.workspace.getSystemCheck
-);
-const systemCheckReportSavePattern = createRoutePattern(
-  productionApiRoutes.workspace.saveSystemCheckReport
-);
-const systemCheckReportListPattern = createRoutePattern(
-  productionApiRoutes.workspace.listSystemCheckReports
-);
-const systemCheckReportStatisticsPattern = createRoutePattern(
-  productionApiRoutes.workspace.getSystemCheckReportStatistics
-);
-const systemCheckReportImportPattern = createRoutePattern(
-  productionApiRoutes.workspace.importSystemCheckReport
-);
-const systemCheckReportCsvExportPattern = createRoutePattern(
-  productionApiRoutes.workspace.exportSystemCheckReportsCsv
-);
 const isSelectedResultExport = (method: string, pathname: string): boolean =>
   method === "POST" && (systemCheckReportCsvExportPattern.test(pathname) ||
     resultExportRoutes.some(([, pattern]) => pattern.test(pathname)));
-const systemCheckReportJsonExportPattern = createRoutePattern(
-  productionApiRoutes.workspace.exportSystemCheckReportsJson
-);
-const systemCheckReportExportPattern = createRoutePattern(
-  productionApiRoutes.workspace.exportSystemCheckReports
-);
 const systemCheckSpeedTestDownloadPattern = createRoutePattern(
   productionApiRoutes.system.downloadSpeedTestPackage
 );
@@ -2311,26 +2290,6 @@ const resolveOperatorAccessScope = (
   }
 
   return null;
-};
-
-const hasSystemCheckAccess = async (input: {
-  repository: FirstSliceRepository;
-  roleAssignments: AdminRoleAssignment[];
-  tenantKey: string;
-  workspaceKey: string;
-}): Promise<boolean> => {
-  const workspace = await input.repository.getWorkspaceByScope(
-    input.tenantKey,
-    input.workspaceKey
-  );
-  return Boolean(
-    workspace &&
-      input.roleAssignments.some(
-        roleAssignment =>
-          roleAssignment.role === "system_check" &&
-          roleAssignment.workspaceId === workspace.workspaceId
-      )
-  );
 };
 
 type MonitorRouteScope =
@@ -3312,22 +3271,6 @@ const resolveMetricsRouteLabel = (method: string, pathname: string): string => {
   }
 
   return `${method} <unmatched>`;
-};
-
-const parseSystemCheckReportQuery = (
-  url: URL,
-  response: ServerResponse
-): { ok: true; checkId?: string; checkIds?: string[] } | { ok: false } => {
-  const supplied = url.searchParams.getAll("checkId");
-  const checkIds = [...new Set(supplied.map(value => value.trim()).filter(Boolean))];
-  // Preserve the historical single blank filter, but never let an explicit
-  // multi-selection of blank IDs turn into a workspace-wide export.
-  if (supplied.length > 1 && checkIds.length === 0) {
-    sendError(response, 400, "system_check_report_check_ids_invalid",
-      "A selected system-check filter must contain a nonempty check ID.");
-    return { ok: false };
-  }
-  return checkIds.length > 1 ? { ok: true, checkIds } : { ok: true, checkId: checkIds[0] };
 };
 
 const PARTICIPANT_EVENT_STREAM_POLL_INTERVAL_MS = 1_000;
@@ -4467,233 +4410,14 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
           importJobCsvExportMatch
         })) return;
 
-      if (request.method === "GET" && participantSessionListMatch?.groups) {
-        const tenantKey = decodeRouteGroup(participantSessionListMatch.groups.tenantKey);
-        const workspaceKey = decodeRouteGroup(
-          participantSessionListMatch.groups.workspaceKey
-        );
-        if (!tenantKey || !workspaceKey) {
-          sendError(
-            response,
-            400,
-            "invalid_workspace_scope",
-            "tenantKey and workspaceKey are required."
-          );
-          return;
-        }
-
-        const status = url.searchParams.get("status")?.trim() || undefined;
-        if (
-          status &&
-          !participantSessionStatuses.includes(status as ParticipantSessionStatus)
-        ) {
-          sendError(
-            response,
-            400,
-            "participant_session_status_invalid",
-            `Participant session status '${status}' is not supported.`
-          );
-          return;
-        }
-
-        const groupKey = url.searchParams.get("groupKey")?.trim() || undefined;
-        const loginKey = url.searchParams.get("loginKey")?.trim() || undefined;
-        const bookletKey =
-          url.searchParams.get("bookletKey")?.trim() || undefined;
-        const contentReleaseId =
-          url.searchParams.get("contentReleaseId")?.trim() || undefined;
-        const limitRawValue = url.searchParams.get("limit")?.trim() || undefined;
-        const limit = limitRawValue
-          ? Number.parseInt(limitRawValue, 10)
-          : undefined;
-        if (
-          limitRawValue &&
-          (!/^\d+$/.test(limitRawValue) || !limit || limit < 1 || limit > 500)
-        ) {
-          sendError(
-            response,
-            400,
-            "participant_session_limit_invalid",
-            "Participant session limit must be an integer between 1 and 500."
-          );
-          return;
-        }
-
-        const items = await services.workspaceAdminRead.listParticipantSessions({
-          tenantKey,
-          workspaceKey,
-          status: status as ParticipantSessionStatus | undefined,
-          groupKey,
-          loginKey,
-          bookletKey,
-          contentReleaseId,
-          limit
-        });
-        sendJson<ListParticipantSessionsResponse>(response, 200, { items });
-        return;
-      }
-
-      if (request.method === "GET" && participantSessionCsvExportMatch?.groups) {
-        const tenantKey = decodeRouteGroup(
-          participantSessionCsvExportMatch.groups.tenantKey
-        );
-        const workspaceKey = decodeRouteGroup(
-          participantSessionCsvExportMatch.groups.workspaceKey
-        );
-        if (!tenantKey || !workspaceKey) {
-          sendError(
-            response,
-            400,
-            "invalid_workspace_scope",
-            "tenantKey and workspaceKey are required."
-          );
-          return;
-        }
-
-        const status = url.searchParams.get("status")?.trim() || undefined;
-        if (
-          status &&
-          !participantSessionStatuses.includes(status as ParticipantSessionStatus)
-        ) {
-          sendError(
-            response,
-            400,
-            "participant_session_status_invalid",
-            `Participant session status '${status}' is not supported.`
-          );
-          return;
-        }
-
-        const groupKey = url.searchParams.get("groupKey")?.trim() || undefined;
-        const loginKey = url.searchParams.get("loginKey")?.trim() || undefined;
-        const bookletKey =
-          url.searchParams.get("bookletKey")?.trim() || undefined;
-        const contentReleaseId =
-          url.searchParams.get("contentReleaseId")?.trim() || undefined;
-        const limitRawValue = url.searchParams.get("limit")?.trim() || undefined;
-        const limit = limitRawValue
-          ? Number.parseInt(limitRawValue, 10)
-          : undefined;
-        if (
-          limitRawValue &&
-          (!/^\d+$/.test(limitRawValue) || !limit || limit < 1 || limit > 500)
-        ) {
-          sendError(
-            response,
-            400,
-            "participant_session_limit_invalid",
-            "Participant session limit must be an integer between 1 and 500."
-          );
-          return;
-        }
-
-        const csv = await services.workspaceAdminRead.exportParticipantSessionsCsv({
-          tenantKey,
-          workspaceKey,
-          status: status as ParticipantSessionStatus | undefined,
-          groupKey,
-          loginKey,
-          bookletKey,
-          contentReleaseId,
-          limit
-        });
-        sendCsv(response, 200, `${workspaceKey}-participant-sessions.csv`, csv);
-        return;
-      }
-
-      if (request.method === "GET" && participantSessionDetailMatch?.groups) {
-        const tenantKey = decodeRouteGroup(
-          participantSessionDetailMatch.groups.tenantKey
-        );
-        const workspaceKey = decodeRouteGroup(
-          participantSessionDetailMatch.groups.workspaceKey
-        );
-        const participantSessionId = decodeRouteGroup(
-          participantSessionDetailMatch.groups.participantSessionId
-        );
-        if (!tenantKey || !workspaceKey || !participantSessionId) {
-          sendError(
-            response,
-            400,
-            "invalid_workspace_scope",
-            "tenantKey, workspaceKey, and participantSessionId are required."
-          );
-          return;
-        }
-
-        const participantSessionDetail =
-          await services.workspaceAdminRead.getParticipantSessionDetail({
-            tenantKey,
-            workspaceKey,
-            participantSessionId
-          });
-        sendJson<GetParticipantSessionResponse>(response, 200, {
-          participantSessionDetail
-        });
-        return;
-      }
-
-      if (request.method === "GET" && participantRosterMatch?.groups) {
-        const tenantKey = decodeRouteGroup(participantRosterMatch.groups.tenantKey);
-        const workspaceKey = decodeRouteGroup(
-          participantRosterMatch.groups.workspaceKey
-        );
-        if (!tenantKey || !workspaceKey) {
-          sendError(
-            response,
-            400,
-            "invalid_workspace_scope",
-            "tenantKey and workspaceKey are required."
-          );
-          return;
-        }
-
-        const payload = await services.workspaceAdminRead.listParticipantRoster({
-          tenantKey,
-          workspaceKey
-        });
-        sendJson<ListParticipantRosterResponse>(response, 200, payload);
-        return;
-      }
-
-      if (request.method === "POST" && participantRosterMatch?.groups) {
-        const tenantKey = decodeRouteGroup(participantRosterMatch.groups.tenantKey);
-        const workspaceKey = decodeRouteGroup(
-          participantRosterMatch.groups.workspaceKey
-        );
-        if (!tenantKey || !workspaceKey) {
-          sendError(
-            response,
-            400,
-            "invalid_workspace_scope",
-            "tenantKey and workspaceKey are required."
-          );
-          return;
-        }
-
-        const body = await readRequestJsonBody<ImportParticipantRosterRequest>();
-        const hasSupportedRosterSource =
-          typeof body?.rosterText === "string" ||
-          Array.isArray(body?.rosterText) ||
-          (typeof body?.rosterText === "object" && body.rosterText !== null);
-        if (!hasSupportedRosterSource) {
-          sendError(
-            response,
-            400,
-            "participant_roster_request_invalid",
-            "rosterText must be a string, JSON object, or JSON array."
-          );
-          return;
-        }
-
-        const result = await services.workspaceAdminRead.importParticipantRoster({
-          tenantKey,
-          workspaceKey,
-          rosterText: body.rosterText
-        });
-        sendJson<ImportParticipantRosterResponse>(response, 201, result);
-        return;
-      }
+      if (await handleRosterHttp({
+          ...http,
+          readRequestJsonBody,
+          participantSessionListMatch,
+          participantSessionDetailMatch,
+          participantSessionCsvExportMatch,
+          participantRosterMatch
+        })) return;
 
       if (await handleWorkspaceResultsHttp({
           ...http,
@@ -4731,324 +4455,7 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
 
       if (await handleReleasesHttp({ ...http, readRequestJsonBody })) return;
 
-      const systemCheckListMatch = systemCheckListPattern.exec(pathname);
-      const systemCheckDetailMatch = systemCheckDetailPattern.exec(pathname);
-      const systemCheckReportSaveMatch =
-        systemCheckReportSavePattern.exec(pathname);
-      const systemCheckReportListMatch =
-        systemCheckReportListPattern.exec(pathname);
-      const systemCheckReportStatisticsMatch =
-        systemCheckReportStatisticsPattern.exec(pathname);
-      const systemCheckReportImportMatch =
-        systemCheckReportImportPattern.exec(pathname);
-      const systemCheckReportCsvExportMatch =
-        systemCheckReportCsvExportPattern.exec(pathname);
-      const systemCheckReportJsonExportMatch =
-        systemCheckReportJsonExportPattern.exec(pathname);
-      const systemCheckReportExportMatch = systemCheckReportExportPattern.exec(pathname);
-      if (request.method === "GET" && systemCheckListMatch?.groups) {
-        const tenantKey = decodeRouteGroup(systemCheckListMatch.groups.tenantKey);
-        const workspaceKey = decodeRouteGroup(
-          systemCheckListMatch.groups.workspaceKey
-        );
-        if (!tenantKey || !workspaceKey) {
-          sendError(
-            response,
-            400,
-            "invalid_workspace_scope",
-            "tenantKey and workspaceKey are required."
-          );
-          return;
-        }
-        const items = await services.systemCheck.listSystemChecks({
-          tenantKey,
-          workspaceKey
-        });
-        sendJson<ListSystemChecksResponse>(response, 200, { items });
-        return;
-      }
-
-      if (request.method === "GET" && systemCheckDetailMatch?.groups) {
-        const tenantKey = decodeRouteGroup(systemCheckDetailMatch.groups.tenantKey);
-        const workspaceKey = decodeRouteGroup(
-          systemCheckDetailMatch.groups.workspaceKey
-        );
-        const checkId = decodeRouteGroup(systemCheckDetailMatch.groups.checkId);
-        if (!tenantKey || !workspaceKey || !checkId) {
-          sendError(
-            response,
-            400,
-            "invalid_system_check_scope",
-            "tenantKey, workspaceKey, and checkId are required."
-          );
-          return;
-        }
-        const systemCheck = await services.systemCheck.getSystemCheck({
-          tenantKey,
-          workspaceKey,
-          checkId
-        });
-        sendJson<GetSystemCheckResponse>(response, 200, { systemCheck });
-        return;
-      }
-
-      if (request.method === "POST" && systemCheckReportSaveMatch?.groups) {
-        const tenantKey = decodeRouteGroup(
-          systemCheckReportSaveMatch.groups.tenantKey
-        );
-        const workspaceKey = decodeRouteGroup(
-          systemCheckReportSaveMatch.groups.workspaceKey
-        );
-        const checkId = decodeRouteGroup(
-          systemCheckReportSaveMatch.groups.checkId
-        );
-        if (!tenantKey || !workspaceKey || !checkId) {
-          sendError(
-            response,
-            400,
-            "invalid_system_check_scope",
-            "tenantKey, workspaceKey, and checkId are required."
-          );
-          return;
-        }
-        const sessionToken = readBearerToken(request);
-        let authenticatedLoginName: string | undefined;
-        if (sessionToken) {
-          const { adminUser, roleAssignments } =
-            await services.adminAuth.getCurrentSession({ sessionToken });
-          if (
-            !(await hasSystemCheckAccess({
-              repository: runtime.repository,
-              roleAssignments,
-              tenantKey,
-              workspaceKey
-            }))
-          ) {
-            sendError(
-              response,
-              403,
-              "admin_role_required",
-              "The admin session does not have system-check access for this workspace.",
-              { requiredRoles: ["system_check"] }
-            );
-            return;
-          }
-          authenticatedLoginName = adminUser.username;
-        } else if (
-          (await listSystemCheckRoleAssignments(runtime.repository)).length > 0
-        ) {
-          sendError(
-            response,
-            401,
-            "system_check_login_required",
-            "A dedicated system-check login is required while system-check login mode is active."
-          );
-          return;
-        }
-        const body = await readRequestJsonBody<SaveSystemCheckReportRequest>();
-        const report = await services.systemCheck.saveSystemCheckReport({
-          tenantKey,
-          workspaceKey,
-          checkId,
-          keyPhrase: body.keyPhrase,
-          authenticatedLoginName,
-          title: body.title,
-          responses: body.responses,
-          environment: body.environment,
-          network: body.network,
-          questionnaire: body.questionnaire,
-          unit: body.unit
-        });
-        sendJson<SaveSystemCheckReportResponse>(response, 201, { report });
-        return;
-      }
-
-      if (request.method === "POST" && systemCheckReportImportMatch?.groups) {
-        const tenantKey = decodeRouteGroup(
-          systemCheckReportImportMatch.groups.tenantKey
-        );
-        const workspaceKey = decodeRouteGroup(
-          systemCheckReportImportMatch.groups.workspaceKey
-        );
-        if (!tenantKey || !workspaceKey) {
-          sendError(
-            response,
-            400,
-            "invalid_workspace_scope",
-            "tenantKey and workspaceKey are required."
-          );
-          return;
-        }
-        const body = await readRequestJsonBody<ImportSystemCheckReportRequest>();
-        const result = await services.workspaceResults.importSystemCheckReport({
-          tenantKey,
-          workspaceKey,
-          fileName: body.fileName,
-          modifiedAt: body.modifiedAt,
-          report: body.report
-        });
-        sendJson<ImportSystemCheckReportResponse>(
-          response,
-          result.disposition === "imported" ? 201 : 200,
-          result
-        );
-        return;
-      }
-
-      const postedCheckSelection = request.method === "POST" && !!systemCheckReportCsvExportMatch?.groups;
-      if (
-        (request.method === "GET" || postedCheckSelection) &&
-        (systemCheckReportListMatch?.groups ||
-          systemCheckReportCsvExportMatch?.groups ||
-          systemCheckReportJsonExportMatch?.groups ||
-          systemCheckReportExportMatch?.groups)
-      ) {
-        const groups =
-          systemCheckReportListMatch?.groups ??
-          systemCheckReportCsvExportMatch?.groups ??
-          systemCheckReportJsonExportMatch?.groups ??
-          systemCheckReportExportMatch?.groups;
-        const tenantKey = decodeRouteGroup(groups?.tenantKey);
-        const workspaceKey = decodeRouteGroup(groups?.workspaceKey);
-        if (!tenantKey || !workspaceKey) {
-          sendError(
-            response,
-            400,
-            "invalid_workspace_scope",
-            "tenantKey and workspaceKey are required."
-          );
-          return;
-        }
-        if (postedCheckSelection && url.searchParams.size) {
-          sendError(response, 400, "system_check_report_query_invalid", "Supply the check selection in the request body only.");
-          return;
-        }
-        const selectedChecks: ReturnType<typeof parseSystemCheckReportQuery> = postedCheckSelection
-          ? { ok: true, checkIds: selectedSystemCheckIds(await readRequestJsonBody<unknown>()) }
-          : parseSystemCheckReportQuery(url, response);
-        if (!selectedChecks.ok) return;
-        const limitValue = url.searchParams.get("limit")?.trim();
-        const limit = limitValue ? Number.parseInt(limitValue, 10) : undefined;
-        if (
-          limitValue &&
-          (!/^\d+$/.test(limitValue) || !limit || limit < 1 || limit > 500)
-        ) {
-          sendError(
-            response,
-            400,
-            "system_check_report_limit_invalid",
-            "System-check report limit must be an integer between 1 and 500."
-          );
-          return;
-        }
-        const negotiatedFormat = systemCheckReportExportMatch?.groups
-          ? selectOriginalReportFormat(request.headers.accept, "json") : null;
-        if (systemCheckReportCsvExportMatch?.groups || negotiatedFormat === "csv") {
-          const csv =
-            await services.workspaceAdminRead.exportSystemCheckReportsCsv({
-              tenantKey,
-              workspaceKey,
-              checkId: selectedChecks.checkId,
-              checkIds: selectedChecks.checkIds,
-              verifyCurrentAccess: verifyCurrentWorkspaceReadAccess(runtime, request, tenantKey, workspaceKey),
-              limit
-            });
-          sendCsv(
-            response,
-            200,
-            `${workspaceKey}-system-check-reports.csv`,
-            csv
-          );
-          return;
-        }
-        if (systemCheckReportJsonExportMatch?.groups || negotiatedFormat === "json") {
-          const json =
-            await services.workspaceAdminRead.exportSystemCheckReportsJson({
-              tenantKey,
-              workspaceKey,
-              checkId: selectedChecks.checkId,
-              checkIds: selectedChecks.checkIds,
-              limit
-            });
-          sendAsset(
-            response,
-            200,
-            "application/json; charset=utf-8",
-            Buffer.from(json, "utf8"),
-            {
-              "cache-control": "private, no-store",
-              "content-disposition": buildAttachmentContentDisposition(
-                `${workspaceKey}-system-check-reports.json`
-              )
-            }
-          );
-          return;
-        }
-        const items =
-          await services.workspaceAdminRead.listSystemCheckReports({
-            tenantKey,
-            workspaceKey,
-            checkId: selectedChecks.checkId,
-            checkIds: selectedChecks.checkIds,
-            limit
-          });
-        sendJson<ListSystemCheckReportsResponse>(response, 200, { items });
-        return;
-      }
-
-      if (request.method === "GET" && systemCheckReportStatisticsMatch?.groups) {
-        const tenantKey = decodeRouteGroup(
-          systemCheckReportStatisticsMatch.groups.tenantKey
-        );
-        const workspaceKey = decodeRouteGroup(
-          systemCheckReportStatisticsMatch.groups.workspaceKey
-        );
-        if (!tenantKey || !workspaceKey) {
-          sendError(
-            response,
-            400,
-            "invalid_workspace_scope",
-            "tenantKey and workspaceKey are required."
-          );
-          return;
-        }
-        const selectedChecks = parseSystemCheckReportQuery(url, response);
-        if (!selectedChecks.ok) return;
-        const items =
-          await services.workspaceAdminRead.getSystemCheckReportStatistics({
-            tenantKey,
-            workspaceKey,
-            checkId: selectedChecks.checkId,
-            checkIds: selectedChecks.checkIds
-          });
-        sendJson<GetSystemCheckReportStatisticsResponse>(response, 200, { items });
-        return;
-      }
-
-      if (request.method === "DELETE" && systemCheckReportListMatch?.groups) {
-        const tenantKey = decodeRouteGroup(systemCheckReportListMatch.groups.tenantKey);
-        const workspaceKey = decodeRouteGroup(
-          systemCheckReportListMatch.groups.workspaceKey
-        );
-        if (!tenantKey || !workspaceKey) {
-          sendError(
-            response,
-            400,
-            "invalid_workspace_scope",
-            "tenantKey and workspaceKey are required."
-          );
-          return;
-        }
-        const body = await readRequestJsonBody<DeleteSystemCheckReportsRequest>();
-        const deletion = await services.workspaceResults.deleteSystemCheckReports({
-          tenantKey,
-          workspaceKey,
-          checkIds: body.checkIds,
-          confirmation: body.confirmation
-        });
-        sendJson<DeleteSystemCheckReportsResponse>(response, 200, { deletion });
-        return;
-      }
+      if (await handleSystemChecksHttp({ ...http, runtime, readRequestJsonBody })) return;
 
       if (
         request.method === "POST" &&

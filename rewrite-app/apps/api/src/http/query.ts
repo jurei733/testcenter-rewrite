@@ -10,6 +10,22 @@ export const decodeRouteGroup = (value: string | undefined): string | null =>
 export const readOptionalQueryValue = (url: URL, key: string): string | undefined =>
   url.searchParams.get(key)?.trim() || undefined;
 
+export const parseSystemCheckReportQuery = (
+  url: URL,
+  response: ServerResponse
+): { ok: true; checkId?: string; checkIds?: string[] } | { ok: false } => {
+  const supplied = url.searchParams.getAll("checkId");
+  const checkIds = [...new Set(supplied.map(value => value.trim()).filter(Boolean))];
+  // Preserve the historical single blank filter, but never let an explicit
+  // multi-selection of blank IDs turn into a workspace-wide export.
+  if (supplied.length > 1 && checkIds.length === 0) {
+    sendError(response, 400, "system_check_report_check_ids_invalid",
+      "A selected system-check filter must contain a nonempty check ID.");
+    return { ok: false };
+  }
+  return checkIds.length > 1 ? { ok: true, checkIds } : { ok: true, checkId: checkIds[0] };
+};
+
 export const parseGroupKeyQuery = (
   url: URL,
   response: ServerResponse
