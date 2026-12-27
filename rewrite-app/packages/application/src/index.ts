@@ -1,3 +1,8 @@
+import { createImportDiagnostic } from "./import-diagnostic.js";
+import { xmlChildElements, xmlChildrenNamed, xmlElementLocalName } from "./xml/elements.js";
+import { validateUniqueTestcenterXmlValues } from "./xml/unique-values.js";
+import { parseTestcenterXmlBoolean } from "./xml/values.js";
+import { validateMonitorProfiles } from "./xml/testtakers/monitor-profiles.js";
 import { scopedDelegatedAdminAuditEvent, type DelegatedAdminWorkspace } from "./delegated-admin-audit.js";
 import type { DelegatedAdminReadScope, DelegatedAdminTenantChoice, DelegatedAdminWorkspaceChoice } from "@testcenter-rewrite-app/contracts";
 import type {OriginalWorkspaceDependencyChoice,OriginalWorkspaceDependencyChoicesResponse,ResolveOriginalWorkspaceDependencyChoiceRequest,ResolveOriginalWorkspaceDependencyChoiceResponse} from '@testcenter-rewrite-app/contracts';
@@ -9313,18 +9318,6 @@ const toDisplayLabel = (prefix: string, key: string | null): string | null => {
   return `${prefix} ${normalized}`;
 };
 
-const createImportDiagnostic = (
-  code: string,
-  message: string,
-  severity: ImportJobDiagnostic["severity"] = "error",
-  details?: Record<string, unknown>
-): ImportJobDiagnostic => ({
-  severity,
-  code,
-  message,
-  ...(details ? { details } : {})
-});
-
 const isXmlEncodingCompatibleWithDetectedBytes = (
   declaredEncoding: string,
   detectedEncoding: SourceTextByteEncoding
@@ -11238,23 +11231,6 @@ const readXmlProjectedChildText = (
   return undefined;
 };
 
-const xmlElementLocalName = (element: XmlElement): string =>
-  element.localName || element.nodeName.split(":").at(-1) || element.nodeName;
-
-const xmlChildElements = (element: XmlElement): XmlElement[] => {
-  const children: XmlElement[] = [];
-  for (let index = 0; index < element.childNodes.length; index += 1) {
-    const child = element.childNodes.item(index);
-    if (child?.nodeType === 1) {
-      children.push(child as XmlElement);
-    }
-  }
-  return children;
-};
-
-const xmlChildrenNamed = (element: XmlElement, name: string): XmlElement[] =>
-  xmlChildElements(element).filter(child => xmlElementLocalName(child) === name);
-
 const xmlUnsupportedAttributeNames = (
   element: XmlElement,
   allowedAttributeNames: ReadonlySet<string>
@@ -11354,19 +11330,6 @@ const xmlElementDirectText = (element: XmlElement): string => {
     }
   }
   return textParts.join("").trim();
-};
-
-const parseTestcenterXmlBoolean = (value: string | null): boolean | null => {
-  switch (value?.trim()) {
-    case "true":
-    case "1":
-      return true;
-    case "false":
-    case "0":
-      return false;
-    default:
-      return null;
-  }
 };
 
 const isTestcenterXmlNumber = (value: string): boolean =>
@@ -11495,30 +11458,6 @@ const isUnsupportedFutureTestcenterSchemaVersion = (
   version.major > latestSupportedOriginalTestcenterSchemaVersion.major ||
   (version.major === latestSupportedOriginalTestcenterSchemaVersion.major &&
     version.minor > latestSupportedOriginalTestcenterSchemaVersion.minor);
-
-const validateUniqueTestcenterXmlValues = (
-  values: Array<{ value: string; label: string }>,
-  code: string,
-  sourceFileName: string
-): ImportJobDiagnostic[] => {
-  const seen = new Set<string>();
-  const diagnostics: ImportJobDiagnostic[] = [];
-  for (const item of values) {
-    if (!item.value || !seen.has(item.value)) {
-      if (item.value) {
-        seen.add(item.value);
-      }
-      continue;
-    }
-    diagnostics.push(
-      createImportDiagnostic(
-        code,
-        `Original Testcenter XML '${sourceFileName}' contains duplicate ${item.label} '${item.value}'.`
-      )
-    );
-  }
-  return diagnostics;
-};
 
 const testcenterXmlIdPattern =
   /^[_A-Za-z\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u02FF\u0370-\u037D\u037F-\u1FFF\u200C-\u200D\u2070-\u218F\u2C00-\u2FEF\u3001-\uD7FF\uF900-\uFDCF\uFDF0-\uFFFD\u{10000}-\u{EFFFF}][-._A-Za-z0-9\u00B7\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u037D\u037F-\u1FFF\u200C-\u200D\u203F-\u2040\u2070-\u218F\u2C00-\u2FEF\u3001-\uD7FF\uF900-\uFDCF\uFDF0-\uFFFD\u0300-\u036F\u{10000}-\u{EFFFF}]*$/u;
@@ -14016,212 +13955,16 @@ const validateTestcenterXmlSourceDocument = (
       )
     );
 
-    const groupMonitorContainers = profileContainers.flatMap(container =>
-      xmlChildrenNamed(container, "GroupMonitor")
-    );
-    for (const groupMonitorContainer of groupMonitorContainers) {
-      validateElementOnlyContent(
-        groupMonitorContainer,
-        "Profiles/GroupMonitor"
-      );
-      validateAttributes(groupMonitorContainer, [], "Profiles/GroupMonitor");
-      for (const child of xmlChildElements(groupMonitorContainer)) {
-        const childName = xmlElementLocalName(child);
-        if (childName !== "Profile") {
-          diagnostics.push(
-            createImportDiagnostic(
-              "testcenter_xml_group_monitor_child_invalid",
-              `Original Testcenter roster '${sourceFileName}' contains unsupported GroupMonitor child '${childName}'.`
-            )
-          );
-        }
-      }
-    }
-    const monitorProfiles = groupMonitorContainers.flatMap(container =>
-      xmlChildrenNamed(container, "Profile")
-    );
-    const monitorProfileIds = new Set(
-      monitorProfiles
-        .map(profile => profile.getAttribute("id")?.trim() ?? "")
-        .filter(Boolean)
-    );
-    const monitorColumnAttributes = [
-      "blockColumn",
-      "unitColumn",
-      "groupColumn",
-      "bookletColumn"
-    ];
-    const monitorFilterFields = new Set([
-      ...(rosterSchemaSupports(18, 2) ? ["loginName", "code"] : []),
-      "bookletLabel",
-      "personLabel",
-      "state",
-      "blockLabel",
-      "groupName",
-      "bookletId",
-      "unitId",
-      "unitLabel",
-      "blockId",
-      "testState",
-      "mode",
-      "bookletSpecies",
-      "bookletStates"
-    ]);
-    for (const profile of monitorProfiles) {
-      const profileId = profile.getAttribute("id")?.trim() ?? "";
-      validateElementOnlyContent(
-        profile,
-        `monitor Profile '${profileId || "unknown"}'`
-      );
-      validateAttributes(
-        profile,
-        [
-          "id",
-          "label",
-          "blockColumn",
-          "unitColumn",
-          "groupColumn",
-          "bookletColumn",
-          "bookletStatesColumns",
-          ...(rosterSchemaSupports(18, 3) ? ["hiddenControls"] : []),
-          "view",
-          "filterPending",
-          "filterLocked",
-          "autoselectNextBlock"
-        ],
-        `monitor Profile '${profileId || "unknown"}'`
-      );
-      if (
-        !supportsExtendedMonitorProfiles &&
-        ["bookletStatesColumns", "autoselectNextBlock"].some(
-          attributeName => profile.getAttribute(attributeName) !== null
-        )
-      ) {
-        diagnostics.push(
-          createImportDiagnostic(
-            "testcenter_xml_monitor_profile_version_invalid",
-            `Original Testcenter roster '${sourceFileName}' contains extended monitor Profile settings for '${profileId || "unknown"}', which are not supported by schema ${rosterSchemaLabel}.`
-          )
-        );
-      }
-      if (!profileId) {
-        diagnostics.push(
-          createImportDiagnostic(
-            "testcenter_xml_monitor_profile_id_missing",
-            `Original Testcenter roster '${sourceFileName}' contains a monitor Profile without an id.`
-          )
-        );
-      }
-      for (const attributeName of monitorColumnAttributes) {
-        const value = profile.getAttribute(attributeName);
-        if (value !== null && value !== "show" && value !== "hide") {
-          diagnostics.push(
-            createImportDiagnostic(
-              "testcenter_xml_monitor_profile_setting_invalid",
-              `Original Testcenter roster '${sourceFileName}' contains invalid Profile/@${attributeName} '${value}' for '${profileId || "unknown"}'.`
-            )
-          );
-        }
-      }
-      const view = profile.getAttribute("view");
-      if (view !== null && !["full", "medium", "small"].includes(view)) {
-        diagnostics.push(
-          createImportDiagnostic(
-            "testcenter_xml_monitor_profile_setting_invalid",
-            `Original Testcenter roster '${sourceFileName}' contains invalid Profile/@view '${view}' for '${profileId || "unknown"}'.`
-          )
-        );
-      }
-      for (const attributeName of [
-        "filterPending",
-        "filterLocked",
-        "autoselectNextBlock"
-      ]) {
-        const value = profile.getAttribute(attributeName);
-        if (value !== null && value !== "yes" && value !== "no") {
-          diagnostics.push(
-            createImportDiagnostic(
-              "testcenter_xml_monitor_profile_setting_invalid",
-              `Original Testcenter roster '${sourceFileName}' contains invalid Profile/@${attributeName} '${value}' for '${profileId || "unknown"}'.`
-            )
-          );
-        }
-      }
-      const profileChildren = xmlChildElements(profile);
-      for (const child of profileChildren) {
-        const childName = xmlElementLocalName(child);
-        if (childName !== "Filter") {
-          diagnostics.push(
-            createImportDiagnostic(
-              "testcenter_xml_monitor_profile_child_invalid",
-              `Original Testcenter roster '${sourceFileName}' contains unsupported monitor Profile child '${childName}' for '${profileId || "unknown"}'.`
-            )
-          );
-        }
-      }
-      for (const filter of profileChildren.filter(
-        child => xmlElementLocalName(child) === "Filter"
-      )) {
-        validateAttributes(
-          filter,
-          ["label", "field", "type", "value", "subValue", "not"],
-          `monitor Filter in Profile '${profileId || "unknown"}'`
-        );
-        validateSimpleContent(
-          filter,
-          `monitor Filter in Profile '${profileId || "unknown"}'`
-        );
-        const field = filter.getAttribute("field");
-        if (
-          !supportsExtendedMonitorProfiles &&
-          (filter.getAttribute("subValue") !== null ||
-            field === "bookletStates")
-        ) {
-          diagnostics.push(
-            createImportDiagnostic(
-              "testcenter_xml_monitor_filter_version_invalid",
-              `Original Testcenter roster '${sourceFileName}' contains extended monitor Filter settings for '${profileId || "unknown"}', which are not supported by schema ${rosterSchemaLabel}.`
-            )
-          );
-        }
-        if (field !== null && !monitorFilterFields.has(field)) {
-          diagnostics.push(
-            createImportDiagnostic(
-              "testcenter_xml_monitor_filter_field_invalid",
-              `Original Testcenter roster '${sourceFileName}' contains invalid monitor Filter/@field '${field}' for '${profileId || "unknown"}'.`
-            )
-          );
-        }
-        const type = filter.getAttribute("type");
-        if (type !== null && !["equal", "substring", "regex"].includes(type)) {
-          diagnostics.push(
-            createImportDiagnostic(
-              "testcenter_xml_monitor_filter_type_invalid",
-              `Original Testcenter roster '${sourceFileName}' contains invalid monitor Filter/@type '${type}' for '${profileId || "unknown"}'.`
-            )
-          );
-        }
-        const not = filter.getAttribute("not");
-        if (not !== null && parseTestcenterXmlBoolean(not) === null) {
-          diagnostics.push(
-            createImportDiagnostic(
-              "testcenter_xml_monitor_filter_not_invalid",
-              `Original Testcenter roster '${sourceFileName}' contains invalid monitor Filter/@not '${not}' for '${profileId || "unknown"}'.`
-            )
-          );
-        }
-      }
-    }
-    diagnostics.push(
-      ...validateUniqueTestcenterXmlValues(
-        monitorProfiles.map(profile => ({
-          value: profile.getAttribute("id")?.trim() ?? "",
-          label: "monitor profile id"
-        })),
-        "testcenter_xml_monitor_profile_id_duplicate",
-        sourceFileName
-      )
-    );
+    const monitorProfileIds = validateMonitorProfiles(profileContainers, {
+      sourceFileName,
+      rosterSchemaLabel,
+      rosterSchemaSupports,
+      supportsExtendedMonitorProfiles,
+      diagnostics,
+      validateAttributes,
+      validateSimpleContent,
+      validateElementOnlyContent
+    });
 
     if (groups.length === 0) {
       diagnostics.push(
