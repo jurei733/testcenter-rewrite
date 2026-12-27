@@ -230,13 +230,20 @@ export class TestControllerService {
       const toast=this.messageService.openSnackbar(text,'Erneut speichern',0);this.recoveryToast=toast;
       this.nativeSubscriptions.add(toast.afterDismissed$.subscribe(()=>{
         if(this.recoveryToast===toast)this.recoveryToast=undefined;if(!this.nativeCurrent)return;
-        if(this.nativeHttp.hasUnsecuredUnitWrites)void this.closeAllBuffers('retry unsecured native response').then(()=>this.nativeHttp.retryPendingUnits());
-        else void this.nativeHttp.retryPendingUnits();
+        void this.retryPendingAnswers();
       }));
     }));
     this.setupUnitDataPartsBuffer();
     this.setupUnitStateBuffer();
     this.setupTestStateBuffer();
+  }
+
+  async retryPendingAnswers(): Promise<void> {
+    if (!this.nativeCurrent) return;
+    if (this.nativeHttp.hasUnsecuredUnitWrites) {
+      await this.closeAllBuffers('retry unsecured native response');
+    }
+    if (this.nativeCurrent) await this.nativeHttp.retryPendingUnits();
   }
 
   setupUnitDataPartsBuffer(): void {
@@ -262,29 +269,30 @@ export class TestControllerService {
             if (changed) trackedVariablesChanged = true;
           });
 
-        if (trackedVariablesChanged) {
-          this.evaluateConditions();
-        }
-
-        this.reportBufferEvent({ type: 'unitData', event: 'closed', id: closingId });
-
-        if (this.testMode.saveResponses) {
-          this.owned(() => forkJoin(
-            buffer.map(changedDataPartsPerUnit => this.bs.updateDataParts(
-              this.testId,
-              changedDataPartsPerUnit.unitAlias,
-              this.units[this.unitAliasMap[changedDataPartsPerUnit.unitAlias]].id,
-              changedDataPartsPerUnit.dataParts,
-              changedDataPartsPerUnit.unitStateDataType
-            ))
-          )
-            .subscribe({
-              complete: () => this.reportBufferEvent({ type: 'unitData', event: 'saved', id: closingId })
-            }));
-        } else {
-          this.reportBufferEvent({ type: 'unitData', event: 'saved', id: closingId });
+        try {
+          if (trackedVariablesChanged) this.evaluateConditions();
+        } finally {
+          // A full Test-state journal can reject the derived BOOKLET_STATES.
+          // Keep the error visible but still dispatch the captured Unit answer.
+          this.dispatchUnitAnswers(buffer, closingId);
         }
       }));
+  }
+
+  private dispatchUnitAnswers(buffer: UnitDataParts[], closingId: string): void {
+    this.reportBufferEvent({ type: 'unitData', event: 'closed', id: closingId });
+    const saved = () => this.reportBufferEvent({ type: 'unitData', event: 'saved', id: closingId });
+    if (!this.testMode.saveResponses) {
+      saved();
+      return;
+    }
+    this.owned(() => forkJoin(buffer.map(entry => this.bs.updateDataParts(
+      this.testId,
+      entry.unitAlias,
+      this.units[this.unitAliasMap[entry.unitAlias]].id,
+      entry.dataParts,
+      entry.unitStateDataType
+    ))).subscribe({ complete: saved }));
   }
 
   private createClosingSignal(

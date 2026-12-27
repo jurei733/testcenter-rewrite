@@ -106,6 +106,8 @@ const largeReportSelection = [
 ];
 const systemCheck = name => ['smoke:ui:native-monitor:built', name, 'systemCheck'];
 const background = name => ['smoke:ui:native-monitor:built', name, 'background'];
+const quotaRecovery = ['19.0', '19.2'].map(profile =>
+  ui('adaptive-runtime', 'adaptive_native=' + profile + ':quota-offline-retry-and-branch:passed'));
 
 export const applicationTargets = [
   // 1. Participant Access And Session Lifecycle
@@ -294,6 +296,7 @@ export const applicationTargets = [
     native("native_participant_ui=real-Test-state-and-independent-parameter-are-durable-before-the-Source-buffer-dispatches:passed")],
   ["P025", "Resume after browser reload/interruption",
     ...radioAnswers,
+    ...quotaRecovery,
     background('a full IndexedDB leaves foreground recovery locked and the previous local answer intact'),
     background('quota failures still reconcile readable receipts and leave a new grant with the foreground'),
     background('other background failures still stop foreground recovery'),
@@ -386,6 +389,8 @@ export const applicationTargets = [
     ui("adaptive-runtime", "adaptive_native=auto-branch-code-incomplete-leave-lock:passed")],
   ["P032", "Adaptive booklet progression",
     ...adaptiveMonitor,
+    ...quotaRecovery,
+    unit('a failed branch checkpoint still sends the original answer and waits for its receipt'),
     unit("a later untracked Unit in the same response buffer cannot cancel an adaptive branch"),
     unit("adaptive variables accept equivalent IQB JSON formatting and escaped identifiers"),
     ...["19.0", "19.2"].map(profile =>

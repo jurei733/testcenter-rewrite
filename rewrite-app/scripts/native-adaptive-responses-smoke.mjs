@@ -10,6 +10,7 @@ import {
 const booklet = 'FORMATTED.BRANCH';
 const actor = 'adaptive-forms';
 const firstVisit = 'first-visit';
+const quota = 'quota-visit';
 const unit = 'FORMATTED.UNIT';
 
 // Exercise JSON produced by two different serializers. The input field
@@ -53,7 +54,7 @@ async function seed({services, password}) {
   assert.equal(book.workspaceAvailability.status, 'available', JSON.stringify(book.workspaceAvailability));
   await put('Group.xml', xml('Testtakers', 'testcenter-testtaker-xml/18.0',
     '<Metadata/><Group id="format" label="Gruppe">' +
-    [actor, firstVisit].map(name => '<Login mode="run-hot-return" name="' + name + '" pw="' +
+    [actor, firstVisit, quota].map(name => '<Login mode="run-hot-return" name="' + name + '" pw="' +
       password + '"><Booklet>' + booklet + '</Booklet></Login>').join('') + '</Group>'));
 }
 
@@ -154,6 +155,102 @@ async function checkInterruptedReload({page, decision, id, token, server, read, 
   else await page.getByRole('button', {name: 'Erneut versuchen', exact: true}).click();
   assert.equal((await session).status(), 200);
   await confirmRestoredInput({page, decision, id, token, read, field}, answer, route);
+}
+
+// Use a disposable origin. The application cannot retain any additional
+// localStorage entries, including the derived BOOKLET_STATES checkpoint.
+async function fillStorage(page) {
+  const full = await page.evaluate(() => {
+    const keys = [];
+    let used = 0;
+    for (let size = 1024 * 1024; size >= 8; size /= 2) {
+      for (let tries = 0; tries < 12; tries++) {
+        const key = 'adaptive-quota-' + keys.length;
+        if (localStorage.getItem(key) !== null || used > 10 * 1024 * 1024) throw Error('Unexpected origin quota');
+        try {
+          localStorage.setItem(key, 'x'.repeat(size));
+        } catch (error) {
+          if (error.name !== 'QuotaExceededError') throw error;
+          break;
+        }
+        keys.push(key);
+        used += size;
+      }
+    }
+    try {
+      localStorage.setItem('adaptive-quota-probe', 'x'.repeat(1024));
+      return undefined;
+    } catch (error) {
+      if (error.name !== 'QuotaExceededError') throw error;
+      return keys;
+    }
+  });
+  assert.ok(full?.length);
+  return () => page.evaluate(keys => keys.forEach(key => localStorage.removeItem(key)), full);
+}
+
+async function checkFullStorage({page, decision, id, token, server, read}) {
+  const origin = new URL(page.url()).origin;
+  const cdp = await page.context().newCDPSession(page);
+  const path = '/test/' + id + '/unit/result/response';
+  const delivery = request => request.method() === 'PUT' && new URL(request.url()).pathname === path;
+  const answer = JSON.stringify([{id: 'points', status: 'VALUE_CHANGED', value: 8}]);
+  const rejected = [];
+  const accepted = [];
+  page.on('requestfailed', request => { if (delivery(request)) rejected.push(request); });
+  page.on('response', response => { if (delivery(response.request())) accepted.push(response); });
+  const guarded = () => page.evaluate(() => !window.dispatchEvent(new Event('beforeunload', {cancelable: true})));
+  const dialog = page.locator('app-error');
+  const retry = dialog.getByRole('button', {name: 'Erneut speichern', exact: true});
+  const reload = dialog.getByRole('button', {name: 'Schließen und neu laden', exact: true});
+  await cdp.send('Storage.overrideQuotaForOrigin', {origin, quotaSize: 1024});
+  const info = await cdp.send('Storage.getUsageAndQuota', {origin});
+  assert.ok(info.overrideActive && info.usage > info.quota);
+  await decision.click();
+  // Start with the initial Test and Unit updates acknowledged. An arriving
+  // receipt could otherwise free storage while the answer is being entered.
+  await page.waitForFunction(() => !Object.keys(localStorage).some(key =>
+    key.startsWith('testcenter-native-test-journal:') || key.startsWith('testcenter-native-unit-journal:')));
+  const free = await fillStorage(page);
+  await disconnect(server, true);
+  try {
+    await decision.fill(answer);
+    await page.waitForFunction(content => window.adaptiveEdit === content, answer);
+    await dialog.waitFor();
+    assert.equal(await guarded(), true, 'the test must have reproduced a non-durable answer');
+    assert.equal(await reload.count(), 0, 'reload cannot be the recovery action for an unsecured answer');
+    assert.match(await dialog.getByRole('alert').innerText(), /Tab geöffnet lassen/);
+    await retry.waitFor();
+    await until(() => rejected.length, count => count === 5, 'all response attempts offline');
+    assert.ok(rejected.every(request => request.postDataJSON().dataParts.answer === answer));
+    assert.equal(new Set(rejected.map(request => request.postData())).size, 1);
+    assert.equal(await guarded(), true);
+    assert.equal(await decision.inputValue(), answer);
+    await retry.click();
+    await dialog.getByText('Die Antwort konnte noch nicht gesichert werden.', {exact: false}).waitFor();
+    assert.equal(await reload.count(), 0);
+    assert.equal(await guarded(), true);
+    assert.equal(accepted.length, 0);
+  } finally {
+    await disconnect(server, false);
+    await free();
+    await cdp.send('Storage.overrideQuotaForOrigin', {origin});
+    await cdp.detach();
+  }
+  await retry.click();
+  await reload.waitFor();
+  await until(() => accepted.length, count => count > 0, 'answer after retry');
+  assert.equal(accepted[0].status(), 201);
+  assert.equal(accepted[0].request().postData(), rejected[0].postData());
+  assert.equal(await guarded(), false);
+  await reload.click();
+  await dialog.waitFor({state: 'hidden'});
+  await decision.waitFor();
+  assert.equal(await decision.inputValue(), answer);
+  assert.equal((await read('/test/' + id + '/unit/' + unit + '/alias/result', token)).dataParts.answer, answer);
+  await page.locator('[data-cy="unit-navigation-forward"]').click();
+  await page.locator('iframe.unitHost[title="Bonus"]').waitFor();
+  assert.equal(accepted.length, 1);
 }
 
 async function checkSessionDeadline({page, server, decision, id, token, read}) {
@@ -264,6 +361,10 @@ export async function checkAdaptiveResponses(originalUiVersion, browserName = 'c
         await checkInterruptedReload(run, 'manual-retry');
       });
       console.log('adaptive_native=' + originalUiVersion + ':first-load-offline-and-recover:passed');
+      if (browserName === 'chromium') {
+        await startRun(fixture, quota, originalUiVersion, browserName, checkFullStorage);
+        console.log('adaptive_native=' + originalUiVersion + ':quota-offline-retry-and-branch:passed');
+      }
       await startRun(fixture, actor, originalUiVersion, browserName, checkBranches);
     }
   });

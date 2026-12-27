@@ -1,4 +1,5 @@
 import { ChangeDetectorRef,Component, inject, type OnInit } from '@angular/core';
+import { AsyncPipe } from '@angular/common';
 import type { AppError } from '../../../app.interfaces';
 import { TestControllerService } from '../../../test-controller';
 import { MainDataService } from '../../services/maindata/maindata.service';
@@ -45,6 +46,7 @@ function rememberError(history: PreviousError[], error: DialogError | null): voi
 @Component({
   selector: 'app-error',
   imports: [
+    AsyncPipe,
     MatDialogTitle,
     MatExpansionPanel,
     MatExpansionPanelHeader,
@@ -55,12 +57,21 @@ function rememberError(history: PreviousError[], error: DialogError | null): voi
     MatDialogActions
   ],
   template: `
+    @let unsecured = unsecured$ | async;
     <h2 mat-dialog-title><mat-icon [svgIcon]="'error'"></mat-icon>{{error?.label}}</h2>
     <mat-dialog-content>
       @if (error?.errorId) {
         <p><b>Error-Id:</b> {{error?.errorId}} {{error?.testMode ? '(test-mode: ' + error?.testMode + ')' : ''}}</p>
       }
-      @if (errorMessage) {
+      @if (unsecured) {
+        <p role="alert">
+          Die Antwort ist noch nicht sicher gespeichert. Bitte diesen Tab geöffnet lassen.
+          Prüfen Sie die Internetverbindung und den freien Speicherplatz.
+        </p>
+        @if (retryFailed) {
+          <p role="status">Die Antwort konnte noch nicht gesichert werden. Versuchen Sie es erneut.</p>
+        }
+      } @else if (errorMessage) {
         <p style="white-space: pre-wrap">
           {{ errorMessage }}
         </p>
@@ -137,9 +148,15 @@ function rememberError(history: PreviousError[], error: DialogError | null): voi
       </mat-expansion-panel>
     </mat-dialog-content>
     <mat-dialog-actions>
-      <button mat-raised-button (click)="onClose()" data-cy="close">
-        Schließen und neu laden
-      </button>
+      @if (unsecured) {
+        <button mat-raised-button type="button" (click)="retryAnswer()" [disabled]="saving">
+          {{ saving ? 'Antwort wird gespeichert …' : 'Erneut speichern' }}
+        </button>
+      } @else {
+        <button mat-raised-button (click)="onClose()" data-cy="close">
+          Schließen und neu laden
+        </button>
+      }
     </mat-dialog-actions>
   `,
   styles: `
@@ -168,6 +185,9 @@ export class ErrorDialogComponent implements OnInit {
   protected readonly terminal = typeof this.data === 'object' && this.data !== null ? this.data : undefined;
   private readonly tcs = this.terminal ? undefined : inject(TestControllerService);
   private readonly mainDataService = this.terminal ? undefined : inject(MainDataService);
+  protected readonly unsecured$ = this.mainDataService?.http.unitStorageUnsecured$;
+  protected saving = false;
+  protected retryFailed = false;
   private readonly lease = this.terminal || this.mainDataService?.appError?.type === 'verona_player_runtime_error' ?
     undefined : inject(VeronaAPIService).channel.ownedLease();
   readonly errorMessage = typeof this.data === 'string' ? this.data : this.terminal?.notice.message ?? '';
@@ -307,11 +327,27 @@ export class ErrorDialogComponent implements OnInit {
     this.url = '';
   };
 
+  protected async retryAnswer(): Promise<void> {
+    if (this.saving || !this.reportIsOwned || !this.tcs || !this.mainDataService?.http.hasUnsecuredUnitWrites) return;
+    this.saving = true;
+    this.retryFailed = false;
+    try {
+      await this.tcs.retryPendingAnswers();
+    } finally {
+      this.saving = false;
+      if (this.reportIsOwned) {
+        this.retryFailed = this.mainDataService.http.hasUnsecuredUnitWrites;
+        this.detector.markForCheck();
+      }
+    }
+  }
+
   protected onClose() {
     if (this.terminal) {
       this.terminal.reload();
       return;
     }
+    if (this.mainDataService!.http.hasUnsecuredUnitWrites) return;
     const resetAuthData = this.error?.type === 'session';
     this.mainDataService!.reloadPage(resetAuthData);
   }

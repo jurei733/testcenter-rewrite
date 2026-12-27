@@ -322,6 +322,16 @@ of foreground recovery and propagation of unrelated storage errors.
 The verifier requires a passing TAP result for each name. A worker
 without a durable grant does not take over delivery.
 
+P025 and P032 exercise a simultaneous network outage, a full browser
+cache and a full local answer store in a disposable Chromium profile.
+The answer changes the booklet route. Saving the derived route can
+fail independently of saving the answer. Both profiles must send
+the original answer bytes, keep the page protected against unloading
+and offer “Erneut speichern” inside the error dialog. A retry while
+offline must keep that protection. After storage and the connection
+are available again, the test requires one accepted answer, verifies
+its content after reload and follows the branch to “Bonus”.
+
 On the first visit a document can import modules before the worker
 controls the page. The worker follows static imports between the
 build's hashed entry modules and caches the UI fonts in the app

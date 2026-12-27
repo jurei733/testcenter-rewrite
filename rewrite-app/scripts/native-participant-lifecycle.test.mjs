@@ -1769,6 +1769,37 @@ function nativeBuffers(){
  const finish=()=>{controller.ngOnDestroy();f.owner.abort();f.dialog.ngOnDestroy();f.snack.ngOnDestroy();};
  return{...f,controller,requests,calls,capturedTestStates,finish,enqueue(){controller.unitDataPartsBuffer$.next({unitAlias:'UNIT_A',dataParts:{answer:'raw Ω'},unitStateDataType:'native'});controller.unitStateBuffer$.next({testId:controller.testId,unitAlias:'UNIT_A',state:[{key:'PRESENTATION',content:'complete',timeStamp:11}]});controller.addToTestStateBuffer('FOCUS','HAS');}};
 }
+test('a failed branch checkpoint still sends the original answer and waits for its receipt', async () => {
+  const {controller, calls, requests, finish} = nativeBuffers();
+  const checkpoint = new Error('test state quota');
+  const previous = rx.config.onUnhandledError;
+  const errors = [];
+  rx.config.onUnhandledError = error => errors.push(error);
+  const events = [];
+  const subscription = controller.bufferFlushEventsOnClose$.subscribe(event => {
+    if (event.type === 'unitData') events.push([event.id, event.event]);
+  });
+  try {
+    controller.updateVariables = () => true;
+    controller.evaluateConditions = () => { throw checkpoint; };
+    const dataParts = {answer: '[{"id":"points","status":"VALUE_CHANGED","value":8}]'};
+    controller.unitDataPartsBuffer$.next({
+      testId: controller.testId, unitAlias: 'UNIT_A', dataParts, unitStateDataType: 'iqb-standard@1.0'
+    });
+    controller.bufferClosed$.next('answer');
+    await new Promise(done => setTimeout(done, 10));
+    assert.deepEqual(errors, [checkpoint], 'the checkpoint error must still reach the run');
+    assert.deepEqual(calls, [['unitData', controller.testId, 'UNIT_A', 'original-unit', dataParts, 'iqb-standard@1.0']]);
+    assert.deepEqual(events, [['answer', 'closed']]);
+    requests.unitData.next(null);
+    requests.unitData.complete();
+    assert.deepEqual(events, [['answer', 'closed'], ['answer', 'saved']]);
+  } finally {
+    rx.config.onUnhandledError = previous;
+    subscription.unsubscribe();
+    finish();
+  }
+});
 for(const status of ['RUNNING','PAUSED'])for(const outcome of ['saved','failed','retired']){
  test(`19.2 stops accepting commands but retains the connection until the ${status} terminal save is ${outcome}`,async()=>{
   const previous=globalThis.document,scope=new AbortController(),events=[];
