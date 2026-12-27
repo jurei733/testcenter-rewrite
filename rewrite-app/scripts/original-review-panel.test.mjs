@@ -201,3 +201,5 @@ test('An older same-Unit Review response cannot replace a newer accepted list',a
  latest.resolve({items:[{reviewId:'latest'}]});await second;old.resolve({items:[{reviewId:'older'}]});await first;
  assert.deepEqual(f.participantReviews,[{reviewId:'latest'}]);
 });
+
+await import("./participant-review-tests.mjs");

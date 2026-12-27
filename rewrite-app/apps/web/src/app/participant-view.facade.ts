@@ -1,3 +1,13 @@
+import {
+  beginReviewEdit,
+  resetReviewEditor,
+  reviewTargetLabel,
+  currentReviewPage,
+  currentReviewPageReference,
+  reviewCategoriesLabel,
+  reviewBrowserLabel,
+  setReviewCategory
+} from "./participant-review-editor";
 import { observeParticipantCommandCompletionSession, queueParticipantCommandCompletion } from "./participant-command-completion";
 import { createParticipantSaveBarriers, type ParticipantSaveBarrier } from "./participant-save-barrier";
 import type { PrepareParticipantStarterExitRequest, PrepareParticipantStarterExitResponse } from "@testcenter-rewrite-app/contracts/participant-starter-exit";
@@ -2701,20 +2711,7 @@ export class ParticipantViewFacade {
   }
 
   beginReviewEdit(review: WorkspaceReview): void {
-    this.editingReviewId = review.reviewId;
-    this.editingReviewUnitKey = review.unitKey;
-    this.editingReviewPage = review.page;
-    this.reviewTarget = review.unitKey
-      ? review.page != null || review.pageLabel
-        ? "task"
-        : "unit"
-      : "test";
-    this.reviewPageLabel = review.pageLabel ?? "";
-    this.reviewerId = review.reviewerId;
-    this.reviewPriority = review.priority ?? 0;
-    this.reviewCategories = [...(review.categories ?? [])];
-    this.reviewComment = review.comment;
-    this.reviewFeedback = `Editing comment from ${review.reviewerId}.`;
+    beginReviewEdit(this, review);
   }
 
   cancelReviewEdit(): void {
@@ -2757,46 +2754,15 @@ export class ParticipantViewFacade {
   }
 
   reviewTargetLabel(review: WorkspaceReview): string {
-    if (!review.unitKey) {
-      return "Whole test";
-    }
-    if (review.page != null || review.pageLabel) {
-      const pageReference = [
-        review.page == null ? "" : `Page ${review.page}`,
-        review.pageLabel ?? ""
-      ].filter(Boolean).join(" · ");
-      return `Task · ${review.unitKey}${pageReference ? ` · ${pageReference}` : ""}`;
-    }
-    return `Unit · ${review.unitKey}`;
+    return reviewTargetLabel(review);
   }
 
   get currentReviewPage(): number | null {
-    const currentPage = parseVeronaUnitResponse(
-      this.runtime.currentUnitResponse
-    )?.playerState?.currentPage;
-    if (
-      typeof currentPage === "number" &&
-      Number.isInteger(currentPage) &&
-      currentPage >= 0
-    ) {
-      return currentPage;
-    }
-    if (
-      typeof currentPage === "string" &&
-      currentPage.trim() &&
-      Number.isInteger(Number(currentPage)) &&
-      Number(currentPage) >= 0
-    ) {
-      return Number(currentPage);
-    }
-    return null;
+    return currentReviewPage(this.runtime.currentUnitResponse);
   }
 
   get currentReviewPageReference(): string {
-    const currentPage = parseVeronaUnitResponse(
-      this.runtime.currentUnitResponse
-    )?.playerState?.currentPage;
-    return currentPage === undefined ? "Player page unavailable" : `Player page ${currentPage}`;
+    return currentReviewPageReference(this.runtime.currentUnitResponse);
   }
 
   reviewPriorityLabel(priority: number): string {
@@ -2807,22 +2773,11 @@ export class ParticipantViewFacade {
   }
 
   reviewCategoriesLabel(review: WorkspaceReview): string {
-    const categories = review.categories?.length
-      ? review.categories
-      : review.category
-          .split(/[\s,]+/)
-          .map(category => category.trim())
-          .filter(Boolean);
-    return categories.length > 0 ? categories.join(", ") : "No category";
+    return reviewCategoriesLabel(review);
   }
 
   reviewBrowserLabel(review: WorkspaceReview): string {
-    if (!review.userAgent) {
-      return "unavailable";
-    }
-    return review.userAgent.length > 80
-      ? `${review.userAgent.slice(0, 77)}...`
-      : review.userAgent;
+    return reviewBrowserLabel(review);
   }
 
   hasReviewCategory(category: string): boolean {
@@ -2830,9 +2785,7 @@ export class ParticipantViewFacade {
   }
 
   toggleReviewCategory(category: string, selected: boolean): void {
-    this.reviewCategories = selected
-      ? Array.from(new Set([...this.reviewCategories, category]))
-      : this.reviewCategories.filter(candidate => candidate !== category);
+    setReviewCategory(this, category, selected);
   }
 
   saveProgressFromPlayer(): void {
@@ -4593,15 +4546,7 @@ export class ParticipantViewFacade {
   }
 
   private resetReviewEditor(): void {
-    this.editingReviewId = "";
-    this.editingReviewUnitKey = null;
-    this.editingReviewPage = null;
-    this.reviewTarget = "unit";
-    this.reviewPageLabel = "";
-    this.reviewerId = "";
-    this.reviewPriority = 0;
-    this.reviewCategories = [];
-    this.reviewComment = "";
+    resetReviewEditor(this);
   }
 
   private async refreshParticipantReviewsInternal(
