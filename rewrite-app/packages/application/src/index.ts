@@ -1,3 +1,35 @@
+import { escapeCsvCell } from "./csv-escape.js";
+import {
+  buildMonitorTestletTimers,
+  resolveOpenMonitorBookletError,
+  resolveOpenMonitorRunLocation
+} from "./monitor-booklet.js";
+import { createMonitorRead } from "./monitor-read.js";
+import {
+  buildLatestMonitorTestStates,
+  buildOpenMonitorRunTestState,
+  originalMonitorTestStateKeys,
+  projectOpenMonitorRunCurrentUnitState,
+  resolveOpenMonitorRunUpdatedAt
+} from "./monitor-state.js";
+import { normalizeExactFilter, resolveOperatorReadLimit } from "./operator-filters.js";
+import {
+  normalizeParticipantExecutionMode,
+  normalizeTestRun,
+  resolveParticipantExecutionMode,
+  toPublicParticipantRosterEntry
+} from "./participant-run-projection.js";
+import {
+  getTestletTimerRemainingSeconds,
+  originalBookletRootTestletKey,
+  resolveAdaptiveStates,
+  resolveBookletRootTestlet,
+  resolveBookletTestletEntry,
+  resolveTimedTestletForUnit,
+  resolveVisibleBookletUnits
+} from "./runtime-booklet-path.js";
+import { requireTenant, requireWorkspace } from "./workspace-scope.js";
+export { resolveOpenMonitorBookletError } from "./monitor-booklet.js";
 import { testcenterBookletVariableSourceNames } from "./xml/booklet/variable-sources.js";
 import { createImportDiagnostic } from "./import-diagnostic.js";
 import {
@@ -6350,42 +6382,6 @@ const requireAdminUser = async (
   return adminUser;
 };
 
-const requireTenant = async (
-  repository: FirstSliceRepository,
-  tenantKey: string
-): Promise<Tenant> => {
-  const tenant = await repository.getTenantByKey(tenantKey);
-
-  if (!tenant) {
-    throw new FirstSliceError(
-      404,
-      "tenant_not_found",
-      `Tenant '${tenantKey}' was not found.`
-    );
-  }
-
-  return tenant;
-};
-
-const requireWorkspace = async (
-  repository: FirstSliceRepository,
-  tenantKey: string,
-  workspaceKey: string
-): Promise<Workspace> => {
-  await requireTenant(repository, tenantKey);
-  const workspace = await repository.getWorkspaceByScope(tenantKey, workspaceKey);
-
-  if (!workspace) {
-    throw new FirstSliceError(
-      404,
-      "workspace_not_found",
-      `Workspace '${workspaceKey}' was not found in tenant '${tenantKey}'.`
-    );
-  }
-
-  return workspace;
-};
-
 const resolveUniqueWorkspaceByWorkspaceKey = async (
   repository: FirstSliceRepository,
   workspaceKey: string
@@ -6591,14 +6587,6 @@ const getParticipantCodeBookletAssignments = (
       )
   );
 };
-
-function toPublicParticipantRosterEntry(entry: ParticipantRosterEntry): PublicParticipantRosterEntry;
-function toPublicParticipantRosterEntry(entry: ParticipantRosterEntry | null | undefined): PublicParticipantRosterEntry | null;
-function toPublicParticipantRosterEntry(entry: ParticipantRosterEntry | null | undefined): PublicParticipantRosterEntry | null {
-  if (!entry) return null;
-  const { originalStudyMonitorMembership: _membership, ...publicEntry } = entry;
-  return publicEntry;
-}
 
 const sanitizeParticipantRosterEntryForSession = (
   entry: ParticipantRosterEntry | null,
@@ -7243,366 +7231,6 @@ const listOpenMonitorRunsForActiveRelease = async (input: {
     });
 };
 
-const originalMonitorTestStateKeys = [
-  "CURRENT_UNIT_ID",
-  "TESTLETS_TIMELEFT",
-  "TESTLETS_CLEARED_CODE",
-  "TESTLETS_LOCKED_AFTER_LEAVE",
-  "BOOKLET_STATES",
-  "UNITS_LOCKED_AFTER_LEAVE",
-  "FOCUS",
-  "CONTROLLER",
-  "CONNECTION"
-] as const;
-const originalMonitorTestStateKeySet = new Set<string>(
-  originalMonitorTestStateKeys
-);
-
-const isLaterParticipantTestLog = (
-  candidate: ParticipantTestLog,
-  current: ParticipantTestLog
-): boolean =>
-  candidate.timestamp > current.timestamp ||
-  (candidate.timestamp === current.timestamp &&
-    (candidate.recordedAt > current.recordedAt ||
-      (candidate.recordedAt === current.recordedAt &&
-        candidate.participantTestLogId > current.participantTestLogId)));
-
-type LatestMonitorTestState = {
-  values: Record<string, string>;
-  latestRecordedAt: string | null;
-};
-
-const buildLatestMonitorTestStates = (
-  testLogs: ParticipantTestLog[]
-): Map<string, LatestMonitorTestState> => {
-  const latestLogs = new Map<string, Map<string, ParticipantTestLog>>();
-  for (const testLog of testLogs) {
-    if (
-      testLog.unitKey !== null ||
-      !originalMonitorTestStateKeySet.has(testLog.logKey)
-    ) {
-      continue;
-    }
-    const runLogs = latestLogs.get(testLog.testRunId) ?? new Map();
-    const current = runLogs.get(testLog.logKey);
-    if (!current || isLaterParticipantTestLog(testLog, current)) {
-      runLogs.set(testLog.logKey, testLog);
-    }
-    latestLogs.set(testLog.testRunId, runLogs);
-  }
-
-  return new Map(
-    [...latestLogs].map(([testRunId, logs]) => [
-      testRunId,
-      {
-        values: Object.fromEntries(
-          [...logs].map(([logKey, testLog]) => [logKey, testLog.logContent])
-        ),
-        latestRecordedAt:
-          [...logs.values()]
-            .map(testLog => testLog.recordedAt)
-            .sort()
-            .at(-1) ?? null
-      }
-    ])
-  );
-};
-
-const buildOpenMonitorRunTestState = (
-  testRun: TestRun,
-  latestTestStates: Map<string, LatestMonitorTestState>
-): Record<string, string> => ({
-  ...(testRun.originalTestState===undefined?latestTestStates.get(testRun.testRunId)?.values??{}:Object.fromEntries(Object.entries(testRun.originalTestState).map(([key,value])=>[key,typeof value==='string'?value:JSON.stringify(value)]))),
-  ...(testRun.originalTestState!==undefined?{status:testRun.locked?'locked':testRun.originalResultState?.lastOpenedAt?'running':'pending'}:testRun.locked
-    ? { status: "locked" }
-    : testRun.status === "created"
-      ? { status: "pending" }
-      : {})
-});
-
-const projectOpenMonitorRunCurrentUnitState = (
-  testRun: TestRun
-): MonitorCurrentUnitState | null => {
-  const currentUnitKey = testRun.currentUnitKey;
-  if (!currentUnitKey) {
-    return null;
-  }
-  const response = normalizeTestRun(testRun).unitResponses[currentUnitKey] ?? "";
-  const veronaResponse = parseVeronaUnitResponse(response);
-  if (!veronaResponse) {
-    return null;
-  }
-
-  const pageState = veronaResponse.playerState
-    ? projectVeronaPageState(veronaResponse.playerState)
-    : null;
-  const currentPageIndex =
-    pageState && pageState.currentPageIndex >= 0
-      ? pageState.currentPageIndex
-      : null;
-  const currentPage = veronaResponse.playerState?.currentPage;
-  const currentPageEntry =
-    currentPageIndex === null ? null : pageState?.pages[currentPageIndex] ?? null;
-
-  return {
-    presentationProgress:
-      veronaResponse.unitState.presentationProgress ?? null,
-    responseProgress: veronaResponse.unitState.responseProgress ?? null,
-    currentPageId:
-      currentPageEntry?.id ??
-      (currentPage === undefined || currentPage === null
-        ? null
-        : String(currentPage)),
-    currentPageLabel: currentPageEntry?.label ?? null,
-    currentPageIndex,
-    pageCount: pageState?.pages.length ? pageState.pages.length : null
-  };
-};
-
-const resolveOpenMonitorRunUpdatedAt = (
-  testRun: TestRun,
-  latestTestStates: Map<string, LatestMonitorTestState>
-): string => {
-  const latestRecordedAt = latestTestStates.get(
-    testRun.testRunId
-  )?.latestRecordedAt;
-  return latestRecordedAt && latestRecordedAt > testRun.updatedAt
-    ? latestRecordedAt
-    : testRun.updatedAt;
-};
-
-type OpenMonitorBookletResolution = {
-  booklet: ContentReleaseBookletEntry | undefined;
-  error: MonitorBookletError | null;
-};
-
-const isOpenMonitorRecord = (
-  value: unknown
-): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
-const isOpenMonitorOptionalRecordArray = (value: unknown): boolean =>
-  value === undefined ||
-  (Array.isArray(value) && value.every(entry => isOpenMonitorRecord(entry)));
-
-const isStructurallyReadableMonitorBooklet = (
-  value: Record<string, unknown>
-): boolean =>
-  typeof value.bookletKey === "string" &&
-  value.bookletKey.trim().length > 0 &&
-  typeof value.displayLabel === "string" &&
-  Array.isArray(value.unitEntries) &&
-  value.unitEntries.every(
-    unit =>
-      isOpenMonitorRecord(unit) &&
-      typeof unit.unitKey === "string" &&
-      typeof unit.displayLabel === "string" &&
-      (unit.testletPath === undefined ||
-        (Array.isArray(unit.testletPath) &&
-          unit.testletPath.every(testletKey => typeof testletKey === "string")))
-  ) &&
-  isOpenMonitorOptionalRecordArray(value.testletEntries) &&
-  (value.testletEntries === undefined ||
-    (value.testletEntries as Array<Record<string, unknown>>).every(
-      testlet =>
-        typeof testlet.testletKey === "string" &&
-        typeof testlet.displayLabel === "string"
-    )) &&
-  isOpenMonitorOptionalRecordArray(value.stateEntries) &&
-  (value.stateEntries === undefined ||
-    (value.stateEntries as Array<Record<string, unknown>>).every(
-      state =>
-        typeof state.stateKey === "string" &&
-        typeof state.displayLabel === "string" &&
-        Array.isArray(state.options) &&
-        state.options.length > 0 &&
-        state.options.every(
-          option =>
-            isOpenMonitorRecord(option) &&
-            typeof option.optionKey === "string" &&
-            typeof option.displayLabel === "string" &&
-            Array.isArray(option.conditions)
-        )
-    ));
-
-const resolveOpenMonitorBooklet = (
-  contentRelease: ContentRelease | null,
-  testRun: TestRun
-): OpenMonitorBookletResolution => {
-  const bookletKey = String(testRun.bookletKey ?? "").trim();
-  if (!bookletKey) {
-    return { booklet: undefined, error: "missing-id" };
-  }
-  if (!contentRelease) {
-    return { booklet: undefined, error: "general" };
-  }
-  const runtimeSnapshot = (contentRelease as { runtimeSnapshot?: unknown })
-    .runtimeSnapshot;
-  if (!isOpenMonitorRecord(runtimeSnapshot)) {
-    return { booklet: undefined, error: "general" };
-  }
-  const bookletEntries = runtimeSnapshot.bookletEntries;
-  if (!Array.isArray(bookletEntries)) {
-    return { booklet: undefined, error: "general" };
-  }
-  const rawBooklet = bookletEntries.find(
-    entry =>
-      isOpenMonitorRecord(entry) && entry.bookletKey === bookletKey
-  );
-  if (!rawBooklet) {
-    return { booklet: undefined, error: "missing-file" };
-  }
-  if (
-    !isOpenMonitorRecord(rawBooklet) ||
-    !isStructurallyReadableMonitorBooklet(rawBooklet)
-  ) {
-    return { booklet: undefined, error: "xml" };
-  }
-  return {
-    booklet: rawBooklet as ContentReleaseBookletEntry,
-    error: null
-  };
-};
-
-/** Classifies the original group-monitor booklet load failures without hiding the run. */
-export const resolveOpenMonitorBookletError = (
-  contentRelease: ContentRelease | null,
-  testRun: TestRun
-): MonitorBookletError | null =>
-  resolveOpenMonitorBooklet(contentRelease, testRun).error;
-
-const resolveOpenMonitorRunLocation = (
-  contentRelease: ContentRelease | null,
-  testRun: TestRun,
-  testletTimers: readonly MonitorTestletTimer[]
-): Pick<
-  OpenMonitorRun,
-  | "bookletLabel"
-  | "bookletSpecies"
-  | "bookletError"
-  | "currentUnitLabel"
-  | "unitPath"
-  | "currentBlockKey"
-  | "currentBlockLabel"
-  | "blockNavigationTargets"
-> => {
-  const bookletResolution = resolveOpenMonitorBooklet(contentRelease, testRun);
-  const booklet = bookletResolution.booklet;
-  if (bookletResolution.error) {
-    return {
-      bookletLabel: testRun.bookletKey || undefined,
-      bookletSpecies: null,
-      bookletError: bookletResolution.error,
-      currentUnitLabel: testRun.currentUnitKey,
-      unitPath: [],
-      currentBlockKey: null,
-      currentBlockLabel: null,
-      blockNavigationTargets: []
-    };
-  }
-  try {
-    const unit = booklet?.unitEntries.find(
-      entry => entry.unitKey === testRun.currentUnitKey
-    );
-    const currentBlockKey = unit?.testletPath?.at(-1) ?? null;
-    const currentBlock = currentBlockKey
-      ? booklet?.testletEntries?.find(
-          entry => entry.testletKey === currentBlockKey
-        )
-      : null;
-    const visibleUnits = resolveVisibleBookletUnits(booklet, testRun);
-    const testletsByKey = new Map(
-      (booklet?.testletEntries ?? []).map(testlet => [
-        testlet.testletKey,
-        testlet
-      ])
-    );
-    const unitResponses = normalizeTestRun(testRun).unitResponses;
-    const unitPath: OpenMonitorRun["unitPath"] = visibleUnits.map(
-      visibleUnit => {
-        const blockKey = visibleUnit.testletPath?.[0] ?? null;
-        const response = unitResponses[visibleUnit.unitKey] ?? "";
-        const veronaResponse = parseVeronaUnitResponse(response);
-        return {
-          unitKey: visibleUnit.unitKey,
-          unitLabel: visibleUnit.displayLabel,
-          blockKey,
-          blockLabel: blockKey
-            ? testletsByKey.get(blockKey)?.displayLabel ?? blockKey
-            : null,
-          current: visibleUnit.unitKey === testRun.currentUnitKey,
-          answered: veronaResponse
-            ? (veronaResponse.unitState.responseProgress != null &&
-                veronaResponse.unitState.responseProgress !== "none") ||
-              Object.keys(veronaResponse.unitState.dataParts ?? {}).length > 0
-            : Boolean(response.trim())
-        };
-      }
-    );
-    const blockNavigationTargets: NonNullable<
-      OpenMonitorRun["blockNavigationTargets"]
-    > = [];
-    const navigationTargetsByBlock = new Map(
-      blockNavigationTargets.map(target => [target.blockKey, target])
-    );
-    for (const visibleUnit of visibleUnits) {
-      const blockKey = visibleUnit.testletPath?.[0];
-      if (!blockKey) {
-        continue;
-      }
-      const existingTarget = navigationTargetsByBlock.get(blockKey);
-      if (existingTarget) {
-        existingTarget.unitKeys.push(visibleUnit.unitKey);
-        continue;
-      }
-      const timedTestlet = resolveTimedTestletForUnit(
-        booklet,
-        visibleUnit.unitKey
-      );
-      const target = {
-        blockKey,
-        blockLabel: testletsByKey.get(blockKey)?.displayLabel ?? blockKey,
-        targetUnitKey: visibleUnit.unitKey,
-        unitKeys: [visibleUnit.unitKey],
-        timeMaxMinutes: timedTestlet?.restrictions?.timeMax?.minutes ?? null,
-        timer: timedTestlet
-          ? testletTimers.find(
-              candidate => candidate.testletKey === timedTestlet.testletKey
-            ) ?? null
-          : null
-      };
-      blockNavigationTargets.push(target);
-      navigationTargetsByBlock.set(blockKey, target);
-    }
-    return {
-      bookletLabel: booklet?.displayLabel ?? testRun.bookletKey,
-      bookletSpecies: booklet
-        ? `species: ${(booklet.testletEntries ?? []).filter(
-            entry => !entry.parentTestletKey
-          ).length}`
-        : null,
-      bookletError: null,
-      currentUnitLabel: unit?.displayLabel ?? testRun.currentUnitKey,
-      unitPath,
-      currentBlockKey,
-      currentBlockLabel: currentBlock?.displayLabel ?? currentBlockKey,
-      blockNavigationTargets
-    };
-  } catch {
-    return {
-      bookletLabel: testRun.bookletKey || undefined,
-      bookletSpecies: null,
-      bookletError: "xml",
-      currentUnitLabel: testRun.currentUnitKey,
-      unitPath: [],
-      currentBlockKey: null,
-      currentBlockLabel: null,
-      blockNavigationTargets: []
-    };
-  }
-};
-
 const getLatestParticipantSessionRun = async (
   repository: FirstSliceRepository,
   participantSessionId: string
@@ -7640,112 +7268,6 @@ const getSelectedParticipantSessionRun = async (
   return normalizeTestRun(run);
 };
 
-const normalizeTestRun = (testRun: TestRun): TestRun => {
-  const testletTimers = Object.fromEntries(
-    Object.entries(testRun.testletTimers ?? {}).flatMap(([testletKey, timer]) => {
-      const normalizedTestletKey = String(timer?.testletKey ?? testletKey).trim();
-      const status =
-        timer?.status === "running" ||
-        timer?.status === "paused" ||
-        timer?.status === "expired" ||
-        timer?.status === "cancelled"
-          ? timer.status
-          : null;
-      const durationSeconds = Number(timer?.durationSeconds);
-      const remainingSeconds = Number(timer?.remainingSeconds);
-      if (
-        !normalizedTestletKey ||
-        !status ||
-        !Number.isFinite(durationSeconds) ||
-        durationSeconds <= 0
-      ) {
-        return [];
-      }
-      const legacyPreparation = retainedLegacyTimerPreparation(testRun, timer);
-      return [
-        [
-          normalizedTestletKey,
-          {
-            testletKey: normalizedTestletKey,
-            status,
-            durationSeconds: Math.max(1, Math.ceil(durationSeconds)),
-            remainingSeconds: Number.isFinite(remainingSeconds)
-              ? Math.max(0, Math.ceil(remainingSeconds))
-              : Math.max(1, Math.ceil(durationSeconds)),
-            startedAt: timer.startedAt || testRun.createdAt,
-            expiresAt: timer.expiresAt ?? null,
-            updatedAt: timer.updatedAt || testRun.updatedAt,
-            endedAt: timer.endedAt ?? null,
-            ...(status === "paused" && timer.interruptedAtUnitKey
-              ? {interruptedAtUnitKey: timer.interruptedAtUnitKey} : {}),
-            ...(legacyPreparation ? { legacyPreparation } : {})
-          }
-        ]
-      ];
-    })
-  ) as NonNullable<TestRun["testletTimers"]>;
-
-  return {
-    ...testRun,
-    locked: testRun.locked === true,
-    pauseSource:
-      testRun.status === "paused"
-        ? testRun.pauseSource === "monitor"
-          ? "monitor"
-          : "participant"
-        : undefined,
-    executionMode: normalizeParticipantExecutionMode(testRun.executionMode),
-    bookletAssignmentKey:
-      String(testRun.bookletAssignmentKey ?? "").trim() || testRun.bookletKey,
-    presetBookletStates: Object.fromEntries(
-      Object.entries(testRun.presetBookletStates ?? {}).flatMap(
-        ([stateKey, optionKey]) => {
-          const normalizedStateKey = stateKey.trim();
-          const normalizedOptionKey = String(optionKey ?? "").trim();
-          return normalizedStateKey && normalizedOptionKey
-            ? [[normalizedStateKey, normalizedOptionKey]]
-            : [];
-        }
-      )
-    ),
-    bookletStates: Object.fromEntries(
-      Object.entries(testRun.bookletStates ?? {}).flatMap(
-        ([stateKey, optionKey]) => {
-          const normalizedStateKey = stateKey.trim();
-          const normalizedOptionKey = String(optionKey ?? "").trim();
-          return normalizedStateKey && normalizedOptionKey
-            ? [[normalizedStateKey, normalizedOptionKey]]
-            : [];
-        }
-      )
-    ),
-    bookletStateOverrides: Object.fromEntries(
-      Object.entries(testRun.bookletStateOverrides ?? {}).flatMap(
-        ([stateKey, optionKey]) => {
-          const normalizedStateKey = stateKey.trim();
-          const normalizedOptionKey = String(optionKey ?? "").trim();
-          return normalizedStateKey && normalizedOptionKey
-            ? [[normalizedStateKey, normalizedOptionKey]]
-            : [];
-        }
-      )
-    ),
-    unitResponses: testRun.unitResponses ?? {},
-    sharedParameters: normalizeVeronaSharedParameters(testRun.sharedParameters),
-    unlockedTestletKeys: Array.isArray(testRun.unlockedTestletKeys)
-      ? [...new Set(testRun.unlockedTestletKeys.filter(Boolean))]
-      : [],
-    monitorNavigationUnlocked: testRun.monitorNavigationUnlocked === true,
-    testletTimers,
-    lockedTestletKeys: Array.isArray(testRun.lockedTestletKeys)
-      ? [...new Set(testRun.lockedTestletKeys.filter(Boolean))]
-      : [],
-    lockedUnitKeys: Array.isArray(testRun.lockedUnitKeys)
-      ? [...new Set(testRun.lockedUnitKeys.filter(Boolean))]
-      : []
-  };
-};
-
 const requireParticipantTestRunUnlocked = (testRun: TestRun): void => {
   if (testRun.locked === true) {
     throw new FirstSliceError(
@@ -7768,19 +7290,6 @@ const requireParticipantTestRunNotMonitorPaused = (testRun: TestRun): void => {
   }
 };
 
-const normalizeParticipantExecutionMode = (
-  value: unknown
-): ParticipantExecutionMode =>
-  typeof value === "string" &&
-  participantExecutionModes.includes(value as ParticipantExecutionMode)
-    ? (value as ParticipantExecutionMode)
-    : defaultParticipantExecutionMode;
-
-const resolveParticipantExecutionMode = (
-  value: unknown
-): ParticipantExecutionModeDefinition =>
-  participantExecutionModeDefinitions[normalizeParticipantExecutionMode(value)];
-
 const applyParticipantExecutionModeToBookletPolicy = (
   policy: BookletRuntimePolicy,
   executionMode: ParticipantExecutionModeDefinition
@@ -7796,11 +7305,6 @@ const applyParticipantExecutionModeToBookletPolicy = (
     showTimeLeft: policy.timing.showTimeLeft || executionMode.showTimeLeft
   }
 });
-
-const escapeCsvCell = (value: string | null | undefined): string => {
-  const normalizedValue = value ?? "";
-  return `"${normalizedValue.replace(/"/g, "\"\"")}"`;
-};
 
 type DetailedResponseFilters = {
   loginKey?: string;
@@ -7827,70 +7331,6 @@ type WorkspaceReviewFilters = {
   category?: string;
   limit?: number;
   limitMaximum?: number;
-};
-
-type OpenMonitorRunFilters = {
-  loginKey?: string;
-  groupKey?: string;
-  groupKeys?: string[];
-  bookletKey?: string;
-  bookletSpecies?: string;
-  participantSessionId?: string;
-  testRunId?: string;
-  unitKey?: string;
-  status?: TestRun["status"];
-  limit?: number | null;
-};
-
-const normalizeExactFilter = (value: string | undefined): string | undefined => {
-  const normalizedValue = value?.trim();
-  return normalizedValue ? normalizedValue : undefined;
-};
-
-const resolveOperatorReadLimit = (
-  limit: number | undefined,
-  maximum = 500
-): number => Math.max(1, Math.min(limit ?? maximum, maximum));
-
-const filterOpenMonitorRuns = (
-  items: OpenMonitorRun[],
-  input: OpenMonitorRunFilters
-): OpenMonitorRun[] => {
-  const filters = {
-    loginKey: normalizeExactFilter(input.loginKey),
-    groupKey: normalizeExactFilter(input.groupKey),
-    groupKeys: input.groupKeys
-      ?.map(groupKey => normalizeExactFilter(groupKey))
-      .filter((groupKey): groupKey is string => Boolean(groupKey)),
-    bookletKey: normalizeExactFilter(input.bookletKey),
-    bookletSpecies: normalizeExactFilter(input.bookletSpecies),
-    participantSessionId: normalizeExactFilter(input.participantSessionId),
-    testRunId: normalizeExactFilter(input.testRunId),
-    unitKey: normalizeExactFilter(input.unitKey),
-    status: input.status
-  };
-
-  const filteredItems = items
-    .filter(
-      item =>
-        (!filters.loginKey || item.loginKey === filters.loginKey) &&
-        (!filters.groupKey || item.groupKey === filters.groupKey) &&
-        (!filters.groupKeys?.length || filters.groupKeys.includes(item.groupKey)) &&
-        (!filters.bookletKey ||
-          item.bookletKey === filters.bookletKey ||
-          item.bookletAssignmentKey === filters.bookletKey ||
-          item.participantRosterEntry?.bookletKey === filters.bookletKey) &&
-        (!filters.bookletSpecies ||
-          item.bookletSpecies === filters.bookletSpecies) &&
-        (!filters.participantSessionId ||
-          item.participantSessionId === filters.participantSessionId) &&
-        (!filters.testRunId || item.testRunId === filters.testRunId) &&
-        (!filters.unitKey || item.currentUnitKey === filters.unitKey) &&
-        (!filters.status || item.status === filters.status)
-    );
-  return input.limit === null
-    ? filteredItems
-    : filteredItems.slice(0, resolveOperatorReadLimit(input.limit));
 };
 
 type WorkspaceResponseRun = {
@@ -9109,77 +8549,6 @@ const filterStudyMonitorParticipantMatrix = (
     ...matrix,
     rows: input.limit ? filteredRows.slice(0, input.limit) : filteredRows
   };
-};
-
-const formatOpenMonitorRunsCsv = (input: {
-  tenantKey: string;
-  workspaceKey: string;
-  items: OpenMonitorRun[];
-}): string => {
-  const header = [
-    "tenantKey",
-    "workspaceKey",
-    "participantSessionId",
-    "testRunId",
-    "loginKey",
-    "groupKey",
-    "executionMode",
-    "bookletKey",
-    "bookletLabel",
-    "bookletSpecies",
-    "bookletError",
-    "bookletAssignmentKey",
-    "bookletStates",
-    "testState",
-    "status",
-    "locked",
-    "currentUnitKey",
-    "currentUnitLabel",
-    "currentBlockKey",
-    "currentBlockLabel",
-    "activeTestletTimer",
-    "updatedAt",
-    "rosterBookletKey",
-    "rosterDisplayName",
-    "currentUnitState"
-  ];
-
-  return [
-    header.join(","),
-    ...input.items.map(item =>
-      [
-        input.tenantKey,
-        input.workspaceKey,
-        item.participantSessionId,
-        item.testRunId,
-        item.loginKey,
-        item.groupKey,
-        item.executionMode,
-        item.bookletKey,
-        item.bookletLabel ?? item.bookletKey,
-        item.bookletSpecies ?? "",
-        item.bookletError ?? "",
-        item.bookletAssignmentKey,
-        JSON.stringify(item.bookletStates),
-        JSON.stringify(item.testState),
-        item.status,
-        item.locked ? "true" : "false",
-        item.currentUnitKey ?? "",
-        item.currentUnitLabel ?? "",
-        item.currentBlockKey ?? "",
-        item.currentBlockLabel ?? "",
-        item.activeTestletTimer
-          ? JSON.stringify(item.activeTestletTimer)
-          : "",
-        item.updatedAt,
-        item.participantRosterEntry?.bookletKey ?? "",
-        item.participantRosterEntry?.displayName ?? "",
-        item.currentUnitState ? JSON.stringify(item.currentUnitState) : ""
-      ]
-        .map(escapeCsvCell)
-        .join(",")
-    )
-  ].join("\n") + "\n";
 };
 
 const buildWorkspaceReviewListItems = (input: {
@@ -18686,29 +18055,6 @@ const resolveRuntimeBooklet = (
   };
 };
 
-const resolveAdaptiveStates = (
-  booklet: ContentReleaseBookletEntry | undefined,
-  testRun: TestRun
-): ParticipantCurrentRunState["adaptiveStates"] => {
-  const evaluatedStates = evaluateAdaptiveStates(booklet, testRun);
-  if (!testRun.bookletStates) {
-    return evaluatedStates;
-  }
-  return evaluatedStates.map(evaluatedState => {
-    const persistedOptionKey = testRun.bookletStates?.[evaluatedState.stateKey];
-    const persistedOption = booklet?.stateEntries
-      ?.find(state => state.stateKey === evaluatedState.stateKey)
-      ?.options.find(option => option.optionKey === persistedOptionKey);
-    return persistedOption
-      ? {
-          ...evaluatedState,
-          optionKey: persistedOption.optionKey,
-          optionLabel: persistedOption.displayLabel
-        }
-      : evaluatedState;
-  });
-};
-
 const evaluateTestRunBookletStates = (
   booklet: ContentReleaseBookletEntry | undefined,
   testRun: TestRun
@@ -18770,30 +18116,6 @@ const hasAdaptiveResponseChange = (
       Object.values(before?.dataParts ?? {}),
       Object.values(after?.dataParts ?? {})
     );
-};
-
-const resolveVisibleBookletUnits = (
-  booklet: ContentReleaseBookletEntry | undefined,
-  testRun: TestRun
-): ContentReleaseBookletEntry["unitEntries"] => {
-  if (!booklet) {
-    return [];
-  }
-  const states = new Map(
-    resolveAdaptiveStates(booklet, testRun).map(state => [
-      state.stateKey,
-      state.optionKey
-    ])
-  );
-  const testletsByKey = new Map(
-    (booklet.testletEntries ?? []).map(testlet => [testlet.testletKey, testlet])
-  );
-  return booklet.unitEntries.filter(unit =>
-    (unit.testletPath ?? []).every(testletKey => {
-      const show = testletsByKey.get(testletKey)?.restrictions?.show;
-      return !show || states.get(show.stateKey) === show.optionKey;
-    })
-  );
 };
 
 const resetNonSavingTestRunForEntry = (input: {
@@ -19032,30 +18354,6 @@ const findTestletCodeGate = (input: {
   return null;
 };
 
-const originalBookletRootTestletKey = "[0]";
-
-const resolveBookletRootTestlet = (
-  booklet: ContentReleaseBookletEntry | undefined
-): SourcePackageTestletEntry | null =>
-  booklet?.rootRestrictions
-    ? {
-        testletKey: originalBookletRootTestletKey,
-        displayLabel: booklet.displayLabel,
-        parentTestletKey: null,
-        restrictions: booklet.rootRestrictions
-      }
-    : null;
-
-const resolveBookletTestletEntry = (
-  booklet: ContentReleaseBookletEntry | undefined,
-  testletKey: string
-): SourcePackageTestletEntry | null =>
-  (testletKey === originalBookletRootTestletKey
-    ? resolveBookletRootTestlet(booklet)
-    : booklet?.testletEntries?.find(
-        candidate => candidate.testletKey === testletKey
-      )) ?? null;
-
 const unitBelongsToTestlet = (
   booklet: ContentReleaseBookletEntry,
   unit: ContentReleaseBookletEntry["unitEntries"][number] | undefined,
@@ -19064,44 +18362,6 @@ const unitBelongsToTestlet = (
   testletKey === originalBookletRootTestletKey
     ? Boolean(booklet.rootRestrictions?.timeMax)
     : Boolean(unit?.testletPath?.includes(testletKey));
-
-const resolveTimedTestletForUnit = (
-  booklet: ContentReleaseBookletEntry | undefined,
-  unitKey: string | null
-): SourcePackageTestletEntry | null => {
-  if (!booklet || !unitKey) {
-    return null;
-  }
-  const rootTestlet = resolveBookletRootTestlet(booklet);
-  if (rootTestlet?.restrictions?.timeMax?.minutes) {
-    return rootTestlet;
-  }
-  const unit = booklet.unitEntries.find(candidate => candidate.unitKey === unitKey);
-  for (const testletKey of unit?.testletPath ?? []) {
-    const testlet = booklet.testletEntries?.find(
-      candidate => candidate.testletKey === testletKey
-    );
-    if (testlet?.restrictions?.timeMax?.minutes) {
-      return testlet;
-    }
-  }
-  return null;
-};
-
-const getTestletTimerRemainingSeconds = (
-  timer: NonNullable<TestRun["testletTimers"]>[string],
-  timestamp: string
-): number => {
-  if (timer.status !== "running" || !timer.expiresAt) {
-    return Math.max(0, Math.ceil(timer.remainingSeconds));
-  }
-  const expiresAtMs = Date.parse(timer.expiresAt);
-  const timestampMs = Date.parse(timestamp);
-  if (!Number.isFinite(expiresAtMs) || !Number.isFinite(timestampMs)) {
-    return Math.max(0, Math.ceil(timer.remainingSeconds));
-  }
-  return Math.max(0, Math.ceil((expiresAtMs - timestampMs) / 1_000));
-};
 
 const participantControllerTestletLocks = (booklet: ContentReleaseBookletEntry, run: TestRun, key: string, timestamp: string,
   states: Map<string, string>) => {
@@ -19990,45 +19250,6 @@ const resolveActiveTestletTimer = (
     showTimeLeft: timingPolicy.showTimeLeft || executionMode.showTimeLeft,
     warningMinutes: timingPolicy.warningMinutes
   };
-};
-
-const buildMonitorTestletTimers = (
-  contentRelease: ContentRelease | null,
-  testRun: TestRun,
-  timestamp: string
-): MonitorTestletTimer[] => {
-  const normalizedTestRun = normalizeTestRun(testRun);
-  const booklet = contentRelease?.runtimeSnapshot.bookletEntries.find(
-    candidate => candidate.bookletKey === normalizedTestRun.bookletKey
-  );
-  const activeTimedTestlet = resolveTimedTestletForUnit(
-    booklet,
-    normalizedTestRun.currentUnitKey
-  );
-  const testletOrder = new Map(
-    (booklet?.testletEntries ?? []).map((testlet, index) => [
-      testlet.testletKey,
-      index
-    ])
-  );
-
-  return Object.values(normalizedTestRun.testletTimers ?? {})
-    .map(timer => {
-      const testlet = resolveBookletTestletEntry(booklet, timer.testletKey);
-      return {
-        ...timer,
-        displayLabel: testlet?.displayLabel ?? timer.testletKey,
-        remainingSeconds: getTestletTimerRemainingSeconds(timer, timestamp),
-        current: activeTimedTestlet?.testletKey === timer.testletKey,
-        leave: testlet?.restrictions?.timeMax?.leave ?? null
-      };
-    })
-    .sort(
-      (left, right) =>
-        (testletOrder.get(left.testletKey) ?? Number.MAX_SAFE_INTEGER) -
-          (testletOrder.get(right.testletKey) ?? Number.MAX_SAFE_INTEGER) ||
-        left.testletKey.localeCompare(right.testletKey)
-    );
 };
 
 const resolveTestletCompletenessPolicy = (
@@ -34074,152 +33295,12 @@ export const createFirstSliceServices = (
         return completionView ? { ...completionView, controllerEntry: result.testRun.controllerEntry, stateRevision: result.testRun.stateRevision } : result.testRun;
       }
     },
-    monitorRead: {
-      async listOpenRuns(input) {
-        const workspace = await requireWorkspace(
-          repository,
-          input.tenantKey,
-          input.workspaceKey
-        );
-        const storedTestRuns = await repository.listTestRunsByWorkspace(
-          workspace.tenantId,
-          workspace.workspaceId
-        );
-        const contentReleases = await listRuntimeContentReleases(
-          workspace.tenantId,
-          workspace.workspaceId
-        );
-        const timestamp = now();
-        const testRuns: TestRun[] = [];
-        for (const storedTestRun of storedTestRuns) {
-          const contentRelease = contentReleases.find(
-            candidate =>
-              candidate.contentReleaseId === storedTestRun.contentReleaseId
-          );
-          testRuns.push(
-            contentRelease && storedTestRun.status !== "completed"
-              ? await persistEffectiveTestletTimerState({
-                  contentRelease,
-                  testRun: storedTestRun,
-                  timestamp
-                })
-              : normalizeTestRun(storedTestRun)
-          );
-        }
-        const [
-          participantSessions,
-          participantRosterEntries,
-          participantTestLogs
-        ] = await Promise.all([
-          repository.listParticipantSessionsByWorkspace(
-            workspace.tenantId,
-            workspace.workspaceId
-          ),
-          repository.listParticipantRosterEntriesByWorkspace(
-            workspace.tenantId,
-            workspace.workspaceId
-          ),
-          repository.listLatestParticipantTestStateLogsByWorkspace(
-            workspace.tenantId,
-            workspace.workspaceId,
-            [...originalMonitorTestStateKeys]
-          )
-        ]);
-        const latestTestStates = buildLatestMonitorTestStates(
-          participantTestLogs
-        );
-
-        const items = testRuns
-          .filter(testRun => testRun.status !== "completed")
-          .filter(
-            testRun =>
-              resolveParticipantExecutionMode(testRun.executionMode).monitorable
-          )
-          .sort((left, right) => left.updatedAt.localeCompare(right.updatedAt))
-          .map<OpenMonitorRun>(testRun => {
-            const contentRelease = contentReleases.find(
-              candidate =>
-                candidate.contentReleaseId === testRun.contentReleaseId
-            ) ?? null;
-            const bookletError = resolveOpenMonitorBookletError(
-              contentRelease,
-              testRun
-            );
-            const testletTimers = bookletError
-              ? []
-              : buildMonitorTestletTimers(
-                  contentRelease,
-                  testRun,
-                  timestamp
-                );
-            const participantSession =
-              participantSessions.find(
-                candidate =>
-                  candidate.participantSessionId === testRun.participantSessionId
-              ) ?? null;
-            const location = resolveOpenMonitorRunLocation(
-              contentRelease,
-              testRun,
-              testletTimers
-            );
-
-            return {
-              testRunId: testRun.testRunId,
-              participantSessionId: testRun.participantSessionId,
-              loginKey: participantSession?.loginKey ?? "unknown-login",
-              groupKey: participantSession?.groupKey ?? "unknown-group",
-              executionMode: normalizeParticipantExecutionMode(
-                testRun.executionMode
-              ),
-              participantRosterEntry: toPublicParticipantRosterEntry(
-                participantSession ? participantRosterEntries.find(
-                  entry => entry.loginKey === participantSession.loginKey
-                ) : null
-              ),
-              bookletKey: testRun.bookletKey,
-              bookletLabel: location.bookletLabel,
-              bookletSpecies: location.bookletSpecies,
-              bookletError: location.bookletError,
-              bookletAssignmentKey:
-                testRun.bookletAssignmentKey ?? testRun.bookletKey,
-              bookletStates: normalizeTestRun(testRun).bookletStates ?? {},
-              testState: buildOpenMonitorRunTestState(
-                testRun,
-                latestTestStates
-              ),
-              status: testRun.status,
-              locked: testRun.locked === true,
-              currentUnitKey: testRun.currentUnitKey,
-              currentUnitLabel: location.currentUnitLabel,
-              currentUnitState: projectOpenMonitorRunCurrentUnitState(testRun),
-              unitPath: location.unitPath,
-              currentBlockKey: location.currentBlockKey,
-              currentBlockLabel: location.currentBlockLabel,
-              blockNavigationTargets: location.blockNavigationTargets,
-              activeTestletTimer:
-                testletTimers.find(
-                  timer =>
-                    timer.current &&
-                    (timer.status === "running" || timer.status === "paused")
-                ) ?? null,
-              updatedAt: resolveOpenMonitorRunUpdatedAt(
-                testRun,
-                latestTestStates
-              )
-            };
-          });
-
-        return filterOpenMonitorRuns(items, input);
-      },
-      async exportOpenRunsCsv(input) {
-        const items = await this.listOpenRuns(input);
-        return formatOpenMonitorRunsCsv({
-          tenantKey: input.tenantKey,
-          workspaceKey: input.workspaceKey,
-          items
-        });
-      }
-    },
+    monitorRead: createMonitorRead({
+      repository,
+      now,
+      listRuntimeContentReleases,
+      persistEffectiveTestletTimerState
+    }),
     monitorControl: {
       async issueRunCommand(input) {
         const workspace = await requireWorkspace(
