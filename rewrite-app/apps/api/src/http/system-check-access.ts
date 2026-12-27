@@ -1,17 +1,18 @@
-import type { FirstSliceRepository, FirstSliceServices } from "@testcenter-rewrite-app/application";
+import type { FirstSliceServices } from "@testcenter-rewrite-app/application";
 import { productionApiRoutes } from "@testcenter-rewrite-app/contracts";
 import type {
   GetSystemCheckAccessResponse,
   ListSystemCheckChoicesResponse
 } from "@testcenter-rewrite-app/contracts";
 import { readBearerToken } from "./bearer-token.js";
+import type { SystemCheckRoleReader, SystemCheckScopeReader } from "./workspace-access.js";
 import type { HttpRequest } from "./request.js";
 import { sendError, sendJson } from "./responses.js";
 import { listSystemCheckRoleAssignments, resolveSystemCheckAuthorizedScopes } from "./workspace-access.js";
 
 type SystemCheckAccessRequest = HttpRequest & {
   services: Pick<FirstSliceServices, "adminAuth" | "systemCheck">;
-  runtime: { repository: FirstSliceRepository };
+  runtime: { repository: SystemCheckRoleReader & SystemCheckScopeReader };
 };
 
 export async function handleSystemCheckAccessHttp(input: SystemCheckAccessRequest): Promise<boolean> {

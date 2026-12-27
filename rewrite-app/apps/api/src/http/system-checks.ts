@@ -12,7 +12,7 @@ import type {
   SaveSystemCheckReportRequest,
   SaveSystemCheckReportResponse
 } from "@testcenter-rewrite-app/contracts";
-import type { WorkspaceReadAccess } from "./workspace-access.js";
+import type { SystemCheckRoleReader, WorkspaceReadAccess } from "./workspace-access.js";
 import { selectedSystemCheckIds } from "../original-workspace-http.js";
 import { readBearerToken } from "./bearer-token.js";
 import { decodeRouteGroup, parseSystemCheckReportQuery } from "./query.js";
@@ -43,7 +43,7 @@ import {
 
 type SystemChecksRequest = HttpRequest & {
   services: Pick<FirstSliceServices, "adminAuth" | "systemCheck" | "workspaceAdminRead" | "workspaceResults">;
-  runtime: WorkspaceReadAccess;
+  runtime: WorkspaceReadAccess & { repository: SystemCheckRoleReader };
   readRequestJsonBody: <T>() => Promise<T>;
 };
 

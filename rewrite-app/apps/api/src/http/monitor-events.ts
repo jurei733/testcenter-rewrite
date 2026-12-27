@@ -1,8 +1,9 @@
-import type { FirstSliceRepository, FirstSliceServices } from "@testcenter-rewrite-app/application";
+import type { FirstSliceServices } from "@testcenter-rewrite-app/application";
 import { readBearerToken } from "./bearer-token.js";
 import { getMonitorGroupKeys, resolveMonitorOperatorAccess } from "./monitor-access.js";
 import { streamMonitorEvents } from "./monitor-stream.js";
 import { decodeRouteGroup } from "./query.js";
+import type { WorkspaceAccessReader } from "./workspace-access.js";
 import type { HttpRequest, StreamLifecycle } from "./request.js";
 import { sendError } from "./responses.js";
 import { monitorEventStreamPattern } from "./route-patterns.js";
@@ -12,7 +13,7 @@ type MonitorEventsRequest = HttpRequest & {
   services: Pick<FirstSliceServices, "adminAuth" | "monitorRead">;
   runtime: StreamLifecycle & {
     config: { operatorAuthRequired: boolean };
-    repository: FirstSliceRepository;
+    repository: WorkspaceAccessReader;
   };
 };
 

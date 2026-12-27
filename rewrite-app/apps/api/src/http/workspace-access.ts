@@ -7,14 +7,18 @@ import type { OperatorAccessScope } from "./monitor-access.js";
 import { readBearerToken } from "./bearer-token.js";
 import { describeOperatorAccessScope } from "./monitor-access.js";
 
+export type WorkspaceAccessReader = Pick<FirstSliceRepository, "getTenantByKey" | "getWorkspaceByScope">;
+export type SystemCheckRoleReader = Pick<FirstSliceRepository, "listAdminUsers" | "listAdminRoleAssignmentsByUserId">;
+export type SystemCheckScopeReader = Pick<FirstSliceRepository, "listTenants" | "listWorkspacesByTenantId">;
+
 export type WorkspaceReadAccess = {
   config: { operatorAuthRequired: boolean };
-  repository: FirstSliceRepository;
+  repository: WorkspaceAccessReader;
   services: { adminAuth: Pick<FirstSliceServices["adminAuth"], "getCurrentSession"> };
 };
 
 export const resolveOperatorAdminAccess = async (
-  repository: FirstSliceRepository,
+  repository: WorkspaceAccessReader,
   roleAssignments: AdminRoleAssignment[],
   scope: OperatorAccessScope,
   resolvedWorkspace?: { tenantId: string; workspaceId: string }
@@ -105,7 +109,7 @@ export const verifyCurrentWorkspaceReadAccess = (
 };
 
 export const hasSystemCheckAccess = async (input: {
-  repository: FirstSliceRepository;
+  repository: Pick<FirstSliceRepository, "getWorkspaceByScope">;
   roleAssignments: AdminRoleAssignment[];
   tenantKey: string;
   workspaceKey: string;
@@ -125,7 +129,7 @@ export const hasSystemCheckAccess = async (input: {
 };
 
 export const listSystemCheckRoleAssignments = async (
-  repository: FirstSliceRepository
+  repository: SystemCheckRoleReader
 ): Promise<AdminRoleAssignment[]> => {
   const adminUsers = await repository.listAdminUsers();
   const roleAssignments = await Promise.all(
@@ -139,7 +143,7 @@ export const listSystemCheckRoleAssignments = async (
 };
 
 export const resolveSystemCheckAuthorizedScopes = async (
-  repository: FirstSliceRepository,
+  repository: SystemCheckScopeReader,
   roleAssignments: AdminRoleAssignment[]
 ): Promise<GetSystemCheckAccessResponse["authorizedScopes"]> => {
   const tenants = await repository.listTenants();

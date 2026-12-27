@@ -2,6 +2,11 @@ import type { FirstSliceRepository } from "@testcenter-rewrite-app/application";
 import type { AdminRoleAssignment } from "@testcenter-rewrite-app/domain";
 import type { IncomingMessage } from "node:http";
 
+export type MonitorRunReader = Pick<
+  FirstSliceRepository,
+  "getWorkspaceByScope" | "getTestRunById" | "getParticipantSessionById"
+>;
+
 export type OperatorAccessScope =
   | { kind: "platform" }
   | { kind: "tenant"; tenantKey: string }
@@ -24,7 +29,7 @@ export const monitorOperatorAccessByRequest = new WeakMap<
 export const operatorAdminUserIdByRequest = new WeakMap<IncomingMessage, string>();
 
 export const resolveMonitorOperatorAccess = async (input: {
-  repository: FirstSliceRepository;
+  repository: Pick<FirstSliceRepository, "getWorkspaceByScope">;
   roleAssignments: AdminRoleAssignment[];
   tenantKey: string;
   workspaceKey: string;
@@ -82,7 +87,7 @@ export const getMonitorGroupKeys = (request: IncomingMessage): string[] | undefi
 };
 
 export const canAccessMonitorRuns = async (input: {
-  repository: FirstSliceRepository;
+  repository: MonitorRunReader;
   tenantKey: string;
   workspaceKey: string;
   testRunIds: string[];
