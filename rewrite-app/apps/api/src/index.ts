@@ -6,6 +6,8 @@ import { handleAdminSessionsHttp } from "./http/admin-sessions.js";
 import { handleApplicationAssetHttp } from "./http/application-asset.js";
 import { handleApplicationChangesHttp } from "./http/application-changes.js";
 import { handleApplicationSettingsHttp } from "./http/application-settings.js";
+import { handleAttachmentPagesHttp } from "./http/attachment-pages.js";
+import { handleAttachmentsHttp } from "./http/attachments.js";
 import { readBearerToken, requireBearerToken } from "./http/bearer-token.js";
 import { handleDeleteResultsHttp } from "./http/delete-results.js";
 import {
@@ -3818,6 +3820,10 @@ type ProductionApiServerOptions = {
 };
 
 export type RouteRuntime = Awaited<ReturnType<typeof createApiRuntime>>;
+export type RouteBodyReaders = {
+  readJsonBody: typeof readJsonBody;
+  readMultipartAttachmentUpload: typeof readMultipartAttachmentUpload;
+};
 
 const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntime>>, broadcaster?:NativeBroadcaster, options: ProductionApiServerOptions = {}) =>
   runtime.requestLifecycle.wrap(async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
@@ -4588,321 +4594,19 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
         attachmentFileUploadPattern.exec(pathname);
       const attachmentFileDetailMatch =
         attachmentFileDetailPattern.exec(pathname);
-      if (request.method === "GET" && attachmentPagesPdfMatch?.groups) {
-        const sessionToken = requireBearerToken(request, response);
-        if (!sessionToken) return;
-        const tenantKey = decodeRouteGroup(
-          attachmentPagesPdfMatch.groups.tenantKey
-        );
-        const workspaceKey = decodeRouteGroup(
-          attachmentPagesPdfMatch.groups.workspaceKey
-        );
-        if (!tenantKey || !workspaceKey) {
-          sendError(
-            response,
-            400,
-            "invalid_workspace_scope",
-            "tenantKey and workspaceKey are required."
-          );
-          return;
-        }
-        const labelTemplate = url.searchParams.get("labelTemplate");
-        if (labelTemplate && labelTemplate.length > 500) {
-          sendError(
-            response,
-            400,
-            "attachment_label_template_too_long",
-            "Attachment page label templates may contain at most 500 characters."
-          );
-          return;
-        }
-        const attachments = (
-          await services.attachments.listAttachments({
-            sessionToken,
-            tenantKey,
-            workspaceKey,
-            groupKey: url.searchParams.get("groupKey")?.trim() || undefined
-          })
-        ).filter(attachment => attachment.attachmentType === "capture-image");
-        if (attachments.length === 0) {
-          sendError(
-            response,
-            404,
-            "attachment_pages_empty",
-            "No requested attachments are available for this scope."
-          );
-          return;
-        }
-        if (attachments.length > 500) {
-          sendError(
-            response,
-            400,
-            "attachment_page_limit_exceeded",
-            "Narrow the attachment scope to at most 500 printable pages.",
-            { attachmentCount: attachments.length, maxAttachmentCount: 500 }
-          );
-          return;
-        }
-        const pdf = await createAttachmentPagesPdf({
-          attachments,
-          labelTemplate,
-          layout: url.searchParams.get("layout") === "original" ? "original" : "rewrite"
-        });
-        sendAsset(response, 200, "application/pdf", pdf, {
-          "content-disposition": buildAttachmentContentDisposition(
-            `${workspaceKey}-attachment-pages.pdf`
-          ),
-          "cache-control": "private, no-store"
-        });
-        return;
-      }
 
-      if (request.method === "GET" && attachmentPagePdfMatch?.groups) {
-        const sessionToken = requireBearerToken(request, response);
-        if (!sessionToken) return;
-        const tenantKey = decodeRouteGroup(
-          attachmentPagePdfMatch.groups.tenantKey
-        );
-        const workspaceKey = decodeRouteGroup(
-          attachmentPagePdfMatch.groups.workspaceKey
-        );
-        const attachmentId = decodeRouteGroup(
-          attachmentPagePdfMatch.groups.attachmentId
-        );
-        if (!tenantKey || !workspaceKey || !attachmentId) {
-          sendError(
-            response,
-            400,
-            "invalid_attachment_scope",
-            "tenantKey, workspaceKey, and attachmentId are required."
-          );
-          return;
-        }
-        const labelTemplate = url.searchParams.get("labelTemplate");
-        if (labelTemplate && labelTemplate.length > 500) {
-          sendError(
-            response,
-            400,
-            "attachment_label_template_too_long",
-            "Attachment page label templates may contain at most 500 characters."
-          );
-          return;
-        }
-        const attachment = await services.attachments.getAttachment({
-          sessionToken,
-          tenantKey,
-          workspaceKey,
-          attachmentId
-        });
-        if (attachment.attachmentType !== "capture-image") {
-          sendError(
-            response,
-            409,
-            "attachment_capture_type_unsupported",
-            `Attachment type '${attachment.attachmentType || "unspecified"}' is retained for compatibility but does not support capture pages.`
-          );
-          return;
-        }
-        const pdf = await createAttachmentPagesPdf({
-          attachments: [attachment],
-          labelTemplate,
-          layout: url.searchParams.get("layout") === "original" ? "original" : "rewrite"
-        });
-        sendAsset(response, 200, "application/pdf", pdf, {
-          "content-disposition": buildAttachmentContentDisposition(
-            `${attachment.loginKey}-${attachment.variableId}-attachment-page.pdf`
-          ),
-          "cache-control": "private, no-store"
-        });
-        return;
-      }
+      if (await handleAttachmentPagesHttp({ ...http, attachmentPagesPdfMatch, attachmentPagePdfMatch })) return;
 
-      if (request.method === "GET" && attachmentListMatch?.groups) {
-        const sessionToken = requireBearerToken(request, response);
-        if (!sessionToken) {
-          return;
-        }
-        const tenantKey = decodeRouteGroup(attachmentListMatch.groups.tenantKey);
-        const workspaceKey = decodeRouteGroup(
-          attachmentListMatch.groups.workspaceKey
-        );
-        if (!tenantKey || !workspaceKey) {
-          sendError(
-            response,
-            400,
-            "invalid_workspace_scope",
-            "tenantKey and workspaceKey are required."
-          );
-          return;
-        }
-        const items = await services.attachments.listAttachments({
-          sessionToken,
-          tenantKey,
-          workspaceKey,
-          groupKey: url.searchParams.get("groupKey")?.trim() || undefined
-        });
-        sendJson<ListAttachmentsResponse>(response, 200, { items });
-        return;
-      }
-
-      if (request.method === "GET" && attachmentFileDetailMatch?.groups) {
-        const sessionToken = requireBearerToken(request, response);
-        if (!sessionToken) {
-          return;
-        }
-        const tenantKey = decodeRouteGroup(
-          attachmentFileDetailMatch.groups.tenantKey
-        );
-        const workspaceKey = decodeRouteGroup(
-          attachmentFileDetailMatch.groups.workspaceKey
-        );
-        const attachmentId = decodeRouteGroup(
-          attachmentFileDetailMatch.groups.attachmentId
-        );
-        const attachmentFileId = decodeRouteGroup(
-          attachmentFileDetailMatch.groups.attachmentFileId
-        );
-        if (!tenantKey || !workspaceKey || !attachmentId || !attachmentFileId) {
-          sendError(
-            response,
-            400,
-            "invalid_attachment_scope",
-            "tenantKey, workspaceKey, attachmentId, and attachmentFileId are required."
-          );
-          return;
-        }
-        const attachmentFile = await services.attachments.getAttachmentFile({
-          sessionToken,
-          tenantKey,
-          workspaceKey,
-          attachmentId,
-          attachmentFileId
-        });
-        const body = Buffer.from(attachmentFile.dataBase64, "base64");
-        sendAsset(response, 200, attachmentFile.mediaType, body, {
-          "content-disposition": buildAttachmentContentDisposition(
-            attachmentFile.fileName
-          ).replace(/^attachment;/, "inline;"),
-          "content-length": String(body.byteLength),
-          "cache-control": "private, no-store"
-        });
-        return;
-      }
-
-      if (request.method === "DELETE" && attachmentFileDetailMatch?.groups) {
-        const sessionToken = requireBearerToken(request, response);
-        if (!sessionToken) {
-          return;
-        }
-        const tenantKey = decodeRouteGroup(
-          attachmentFileDetailMatch.groups.tenantKey
-        );
-        const workspaceKey = decodeRouteGroup(
-          attachmentFileDetailMatch.groups.workspaceKey
-        );
-        const attachmentId = decodeRouteGroup(
-          attachmentFileDetailMatch.groups.attachmentId
-        );
-        const attachmentFileId = decodeRouteGroup(
-          attachmentFileDetailMatch.groups.attachmentFileId
-        );
-        if (!tenantKey || !workspaceKey || !attachmentId || !attachmentFileId) {
-          sendError(
-            response,
-            400,
-            "invalid_attachment_scope",
-            "tenantKey, workspaceKey, attachmentId, and attachmentFileId are required."
-          );
-          return;
-        }
-        const attachment = await services.attachments.deleteAttachmentFile({
-          sessionToken,
-          tenantKey,
-          workspaceKey,
-          attachmentId,
-          attachmentFileId
-        });
-        sendJson<DeleteAttachmentFileResponse>(response, 200, { attachment });
-        return;
-      }
-
-      if (request.method === "POST" && attachmentFileUploadMatch?.groups) {
-        const sessionToken = requireBearerToken(request, response);
-        if (!sessionToken) {
-          return;
-        }
-        const tenantKey = decodeRouteGroup(
-          attachmentFileUploadMatch.groups.tenantKey
-        );
-        const workspaceKey = decodeRouteGroup(
-          attachmentFileUploadMatch.groups.workspaceKey
-        );
-        const attachmentId = decodeRouteGroup(
-          attachmentFileUploadMatch.groups.attachmentId
-        );
-        if (!tenantKey || !workspaceKey || !attachmentId) {
-          sendError(
-            response,
-            400,
-            "invalid_attachment_scope",
-            "tenantKey, workspaceKey, and attachmentId are required."
-          );
-          return;
-        }
-        const contentTypeHeader = request.headers["content-type"];
-        const contentType = Array.isArray(contentTypeHeader)
-          ? contentTypeHeader[0] ?? ""
-          : contentTypeHeader ?? "";
-        const body = /^multipart\/form-data(?:;|$)/i.test(contentType)
-          ? await readMultipartAttachmentUpload(
-              request,
-              contentType,
-              runtime.config.maxSourcePackageJsonBodyBytes
-            )
-          : await readSourcePackageRequestJsonBody<UploadAttachmentFileRequest>();
-        const attachment = await services.attachments.uploadAttachmentFile({
-          sessionToken,
-          tenantKey,
-          workspaceKey,
-          attachmentId,
-          fileName: String(body.fileName ?? ""),
-          mediaType: String(body.mediaType ?? ""),
-          dataBase64: String(body.dataBase64 ?? "")
-        });
-        sendJson<UploadAttachmentFileResponse>(response, 201, { attachment });
-        return;
-      }
-
-      if (request.method === "GET" && attachmentDetailMatch?.groups) {
-        const sessionToken = requireBearerToken(request, response);
-        if (!sessionToken) {
-          return;
-        }
-        const tenantKey = decodeRouteGroup(attachmentDetailMatch.groups.tenantKey);
-        const workspaceKey = decodeRouteGroup(
-          attachmentDetailMatch.groups.workspaceKey
-        );
-        const attachmentId = decodeRouteGroup(
-          attachmentDetailMatch.groups.attachmentId
-        );
-        if (!tenantKey || !workspaceKey || !attachmentId) {
-          sendError(
-            response,
-            400,
-            "invalid_attachment_scope",
-            "tenantKey, workspaceKey, and attachmentId are required."
-          );
-          return;
-        }
-        const attachment = await services.attachments.getAttachment({
-          sessionToken,
-          tenantKey,
-          workspaceKey,
-          attachmentId
-        });
-        sendJson<GetAttachmentResponse>(response, 200, { attachment });
-        return;
-      }
+      if (await handleAttachmentsHttp({
+          ...http,
+          runtime,
+          readSourcePackageRequestJsonBody,
+          attachmentListMatch,
+          attachmentDetailMatch,
+          attachmentFileUploadMatch,
+          attachmentFileDetailMatch,
+          readMultipartAttachmentUpload
+        })) return;
 
       const workspaceFileCatalogMatch = workspaceFileCatalogPattern.exec(pathname);
       if (request.method === 'GET' && workspaceFileCatalogMatch?.groups) {
