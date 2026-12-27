@@ -124,6 +124,13 @@ mismatching reset fields, the configured minimum and the UTF-8 byte limit.
 Run `npm run smoke:ui:admin-password-policy:built` for the additional
 twelve-character minimum in the isolated server.
 
+For P102 and P103 the voluntary and required password dialogs set their
+initial focus as the fields appear. Finishing the opening animation must
+not move focus back to the current password after the administrator has
+started typing in the next field. `npm run smoke:ui:operator-auth:built`
+uses Tab and starts the new password during opening, checks focus after
+the transition and completes a real change in the isolated workspace.
+
 The delegated activity page uses the same server filters for the account
 selection and its CSV. The two controls filter by the effective access
 window and whether a password change is pending. A new search clears

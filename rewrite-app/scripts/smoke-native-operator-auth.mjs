@@ -336,10 +336,16 @@ async function runNativeOperatorAuth(scopedPostgresUrl){
  const ownToken=await signInNativeAdmin(voluntary,base,operatorName,password);
  await starter(voluntary).waitFor();
  const by=key=>voluntary.locator('[data-cy="'+key+'"]');
- await by('change-password').click();await waitForMaterialDialog(voluntary);
+ await by('change-password').click();
  await by('newPasswordForm-used-pw').fill(password);
  const changedPassword='Updated-voluntary-password-4!';
- await by('newPasswordForm-new-pw').fill(changedPassword);
+ // Start typing before the transition ends. A late autofocus must not
+ // redirect the rest of the new password into the current password input.
+ await voluntary.keyboard.press('Tab');
+ await voluntary.keyboard.type(changedPassword[0]);
+ await waitForMaterialDialog(voluntary);
+ assert.ok(await by('newPasswordForm-new-pw').evaluate(input=>input===document.activeElement));
+ await voluntary.keyboard.insertText(changedPassword.slice(1));
  await by('newPasswordForm-confirm-pw').fill(changedPassword);
  const change=voluntary.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).pathname==='/api/v1/admin/auth/password');
  void change.catch(()=>{});
