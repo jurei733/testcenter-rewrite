@@ -7,6 +7,26 @@ export const createRoutePattern = (template: string): RegExp =>
       .replace(/:([A-Za-z0-9_]+)/g, "(?<$1>[^/]+)")}$`
   );
 
+export const adminUserUpdatePattern = createRoutePattern(
+  productionApiRoutes.admin.updateUser
+);
+
+export const adminUserResetPasswordPattern = createRoutePattern(
+  productionApiRoutes.admin.resetPassword
+);
+
+export const adminUserAssignRolePattern = createRoutePattern(
+  productionApiRoutes.admin.assignRole
+);
+
+export const adminUserRevokeRolePattern = createRoutePattern(
+  productionApiRoutes.admin.revokeRole
+);
+
+export const adminSessionRevokePattern = createRoutePattern(
+  productionApiRoutes.admin.revokeSession
+);
+
 const responseCsvExportPattern = createRoutePattern(
   productionApiRoutes.workspace.exportResponseCsv
 );

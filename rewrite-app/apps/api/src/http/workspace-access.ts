@@ -1,5 +1,6 @@
 import { FirstSliceError } from "@testcenter-rewrite-app/application";
 import type { FirstSliceRepository } from "@testcenter-rewrite-app/application";
+import type { GetSystemCheckAccessResponse } from "@testcenter-rewrite-app/contracts";
 import type { AdminRoleAssignment } from "@testcenter-rewrite-app/domain";
 import type { IncomingMessage } from "node:http";
 import type { RouteRuntime } from "../index.js";
@@ -100,4 +101,56 @@ export const verifyCurrentWorkspaceReadAccess = (
       );
     }
   };
+};
+
+export const listSystemCheckRoleAssignments = async (
+  repository: FirstSliceRepository
+): Promise<AdminRoleAssignment[]> => {
+  const adminUsers = await repository.listAdminUsers();
+  const roleAssignments = await Promise.all(
+    adminUsers.map(adminUser =>
+      repository.listAdminRoleAssignmentsByUserId(adminUser.adminUserId)
+    )
+  );
+  return roleAssignments
+    .flat()
+    .filter(roleAssignment => roleAssignment.role === "system_check");
+};
+
+export const resolveSystemCheckAuthorizedScopes = async (
+  repository: FirstSliceRepository,
+  roleAssignments: AdminRoleAssignment[]
+): Promise<GetSystemCheckAccessResponse["authorizedScopes"]> => {
+  const tenants = await repository.listTenants();
+  const workspacesByTenant = await Promise.all(
+    tenants.map(async tenant => ({
+      tenant,
+      workspaces: await repository.listWorkspacesByTenantId(tenant.tenantId)
+    }))
+  );
+  const scopes = new Map<string, GetSystemCheckAccessResponse["authorizedScopes"][number]>();
+  for (const roleAssignment of roleAssignments) {
+    if (!roleAssignment.tenantId || !roleAssignment.workspaceId) {
+      continue;
+    }
+    const tenantEntry = workspacesByTenant.find(
+      entry => entry.tenant.tenantId === roleAssignment.tenantId
+    );
+    const workspace = tenantEntry?.workspaces.find(
+      item => item.workspaceId === roleAssignment.workspaceId
+    );
+    if (!tenantEntry || !workspace) {
+      continue;
+    }
+    const scope = {
+      tenantKey: tenantEntry.tenant.tenantKey,
+      workspaceKey: workspace.workspaceKey
+    };
+    scopes.set(`${scope.tenantKey}\u0000${scope.workspaceKey}`, scope);
+  }
+  return Array.from(scopes.values()).sort(
+    (left, right) =>
+      left.tenantKey.localeCompare(right.tenantKey) ||
+      left.workspaceKey.localeCompare(right.workspaceKey)
+  );
 };
