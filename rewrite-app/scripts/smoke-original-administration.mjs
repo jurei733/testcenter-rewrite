@@ -7,7 +7,7 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { chromium } from "playwright";
 import { raceWithSmokeDeadline } from "./smoke-deadline.mjs";
-import { runOriginalApplicationSettingsSmoke } from "./original-application-settings-smoke.mjs";
+import { holdGeneralSettingsReply, runOriginalApplicationSettingsSmoke } from "./original-application-settings-smoke.mjs";
 import { waitForMaterialDialog } from "./material-dialog-ready.mjs";
 import { checkOriginalAccountKeyboardFocus } from "./original-account-keyboard-focus.mjs";
 import {checkNativeNameInputBoundary,checkNativePasswordInputBoundary,selectAfterNativeMatrixFailure} from './original-administration-boundary-smoke.mjs';
@@ -412,6 +412,7 @@ try{
   assert.equal(signOutRequests.length,0);
   assert.equal((await fetch(base+"/api/v1/admin/auth/current-session",{headers:{authorization:`Bearer ${browserToken}`}})).status,200);
   console.log("original_administration_account=cancelled-logout-keeps-session-after-immediate-return:passed");
+  const checkPublicWarning=await holdGeneralSettingsReply(page,api);
   await page.locator("#originalAdministrationAccountButton").click();await page.locator("#globalAdminSignOutButton").click();
   await waitForMaterialDialog(page);
   const release=Promise.withResolvers();
@@ -427,6 +428,7 @@ try{
   await page.waitForURL(/\/native-start\/login$/);
   await page.locator('[data-cy="login-user"]').waitFor();
   await page.locator('[data-cy="login-admin-form"]').waitFor();
+  await checkPublicWarning();
   await page.reload();
   await page.locator('[data-cy="login-admin-form"]').waitFor();
   assert.equal(signOutRequests.length,1);

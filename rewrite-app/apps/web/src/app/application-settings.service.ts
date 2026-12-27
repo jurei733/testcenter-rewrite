@@ -32,6 +32,8 @@ export class ApplicationSettingsService {
   private readonly api = inject(RewriteAppApiService);
   private tabSubtitle: { value: string; release: () => void } | undefined;
   private warningExpirationTimer: ReturnType<typeof setTimeout> | null = null;
+  private nextRevision = 0;
+  private appliedRevision = 0;
   private readonly participantThemeOverride = signal<ApplicationSettings["themeName"] | null>(null);
   // Undefined means no native view owns the theme. Null means an active native
   // view uses global settings, independent of a retained canonical session.
@@ -54,16 +56,19 @@ export class ApplicationSettingsService {
   readonly lastError = signal<string | null>(null);
 
   async load(): Promise<ApplicationSettings> {
+    const revision = ++this.nextRevision;
     try {
       const { payload } = await this.api.send<GetApplicationSettingsResponse>(
         "GET",
         productionApiRoutes.system.getApplicationSettings
       );
+      // A newer public read or editor save may already have supplied the current settings.
+      if (revision < this.appliedRevision) return this.settings();
       this.lastError.set(null);
-      this.apply(payload.applicationSettings);
+      this.apply(payload.applicationSettings, revision);
       return payload.applicationSettings;
     } catch (error) {
-      this.lastError.set(this.describeError(error));
+      if (revision >= this.appliedRevision) this.lastError.set(this.describeError(error));
       throw error;
     }
   }
@@ -175,7 +180,8 @@ export class ApplicationSettingsService {
     document.title = subtitle ? `${base} | ${subtitle}` : base;
   }
 
-  private apply(settings: ApplicationSettings): void {
+  private apply(settings: ApplicationSettings, revision = ++this.nextRevision): void {
+    this.appliedRevision = revision;
     this.settings.set({ ...settings, assetAssignments: settings.assetAssignments ?? {} });
     this.loaded.set(true);
     this.syncDocumentTitle();

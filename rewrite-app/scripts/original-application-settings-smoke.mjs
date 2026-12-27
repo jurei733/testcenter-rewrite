@@ -1,3 +1,4 @@
+import {raceWithSmokeDeadline} from './smoke-deadline.mjs';
 import {waitForFiniteDocumentAnimations} from './finite-animation-ready.mjs';
 import {waitForMaterialTabs} from './material-tab-ready.mjs';
 import {checkTabRotation} from './original-administration-tab-visibility.mjs';
@@ -318,4 +319,59 @@ export async function runOriginalApplicationSettingsSmoke(page,api,{artifacts}){
  console.log('original_settings=title-edit-keeps-concurrent-theme-warning-and-deadline:passed');
  await api('/api/v1/admin/application-settings',before,'PATCH');await page.reload({waitUntil:'domcontentloaded'});await root.waitFor();
  await page.locator('[data-cy="superadmin-tabs:users"]').click();await page.locator('#originalSystemAdministration[aria-busy="false"]').waitFor();
+}
+
+export async function holdGeneralSettingsReply(page, api) {
+  const endpoint = '/api/v1/admin/original-interface/application-settings';
+  const warning = 'Maintenance after logout';
+  const title = 'Updated public title';
+  const held = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const delivered = Promise.withResolvers();
+  const pattern = '**' + endpoint;
+  const handler = async route => {
+    try {
+      assert.equal(route.request().method(), 'PATCH');
+      const response = await route.fetch();
+      try {
+        assert.equal(response.status(), 200);
+        const saved = (await api('/api/v1/system/application-settings')).applicationSettings;
+        assert.equal(saved.globalWarningText, warning);
+        assert.equal(saved.appTitle, title);
+        held.resolve();
+        await release.promise;
+        await route.fulfill({response});
+        delivered.resolve();
+      } finally {
+        await response.dispose();
+      }
+    } catch (error) {
+      held.reject(error);
+      delivered.reject(error);
+      await route.abort().catch(() => undefined);
+    }
+  };
+  void held.promise.catch(() => undefined);
+  void delivered.promise.catch(() => undefined);
+  await page.locator('[data-cy="superadmin-tabs:settings"]').click();
+  const root = page.locator('#originalApplicationSettings[aria-busy="false"]');
+  await root.waitFor();
+  await root.locator('[data-cy="admin-setting-warningfield"]').fill(warning);
+  await root.locator('[data-cy="admin-setting-set-date"]').fill('12.12.2050');
+  await root.locator('[data-cy="admin-setting-app-name"]').fill(title);
+  await page.route(pattern, handler, {times: 1});
+  await root.locator('[data-cy="admin-setting-submit"]').click();
+  await raceWithSmokeDeadline(held.promise, 15000, () => {
+    release.resolve();
+    throw Error('Timed out waiting for the accepted settings update');
+  });
+  return async () => {
+    release.resolve();
+    await raceWithSmokeDeadline(delivered.promise, 15000, () => {
+      throw Error('Timed out delivering the settings update to the closed editor');
+    });
+    await page.getByText(warning, {exact: true}).first().waitFor();
+    assert.ok((await page.title()).includes(title));
+    console.log('original_settings=late-save-refreshes-public-warning-and-title-on-logout:passed');
+  };
 }

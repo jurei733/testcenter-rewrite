@@ -44,7 +44,8 @@ export class OriginalApplicationSettingsComponent implements OnChanges,OnDestroy
   readonly controller=new OriginalApplicationSettingsController(
     (method,path,body,token)=>this.request.request("Einstellungen",method,path,body,{quiet:true,headers:{authorization:"Bearer "+token}}),
     ()=>this.state.ops.adminSessionToken.trim(),settings=>this.applicationSettings.applyServerSettings(settings),
-    ()=>{if(!this.destroyed)this.changed.markForCheck();});
+    ()=>{if(!this.destroyed)this.changed.markForCheck();},
+    ()=>{void this.applicationSettings.load().catch(()=>undefined);});
   readonly groups=[{key:"booklet",label:"Testheft"},{key:"gm",label:"Gruppenmonitor"},
     {key:"login",label:"Login"},{key:"syscheck",label:"Systemcheck"}].map(group=>({...group,
       texts:originalSettingsCustomTextCatalog.filter(entry=>entry.group===group.key)}));

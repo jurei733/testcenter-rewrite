@@ -25,13 +25,13 @@ const clone=v=>structuredClone(v),defer=()=>{let resolve;const promise=new Promi
 const assignmentEditorPath=productionApiRoutes.admin.applicationAssets+'?includeAssignments=true';
 const assignmentSnapshot=server=>({items:[],applicationSettings:clone(server),assetAssignmentIds:{}});
 const fixture=(handler)=>{
- const session={token:'owned'},calls=[],accepted=[],server={...clone(defaultApplicationSettings),customTexts:{gm_headline:'Stored title',unknown:'  retained  '},globalWarningText:'warning',globalWarningExpiresAt:'2099-12-23T14:00:00.000Z'};
+ const session={token:'owned'},calls=[],accepted=[],refreshes=[],server={...clone(defaultApplicationSettings),customTexts:{gm_headline:'Stored title',unknown:'  retained  '},globalWarningText:'warning',globalWarningExpiresAt:'2099-12-23T14:00:00.000Z'};
  const controller=new Controller(async(method,path,body,token)=>{
   const call={method,path,body,token};calls.push(call);if(handler)return handler(call,server);
   if(method==='PATCH'){assert.equal(path,productionApiRoutes.admin.patchOriginalApplicationSettings);const texts=body.customTexts?{...server.customTexts,...body.customTexts}:server.customTexts;Object.assign(server,body,{customTexts:texts});return{applicationSettings:clone(server)};}
   if(path===assignmentEditorPath)return assignmentSnapshot(server);
   return path===productionApiRoutes.admin.applicationAssets?{items:[]}:{applicationSettings:clone(server)};
- },()=>session.token,value=>accepted.push(value),()=>{});return{controller,session,calls,accepted,server};
+ },()=>session.token,value=>accepted.push(value),()=>{},(...args)=>refreshes.push(args));return{controller,session,calls,accepted,server,refreshes};
 };
 test('the 19.2 settings editor retains all 127 upstream labels, defaults and their order',()=>{
  // definitions/testtaker/custom-texts.json at iqb-berlin/testcenter b6a9777.
@@ -226,4 +226,31 @@ test('Source deletion requests the explicit cascade and refreshes accepted assig
  assert.equal(await f.controller.deleteAsset('owned'),false);assert.equal(reads,1);assert.deepEqual(f.controller.assets,[]);
  assert.equal(await f.controller.saveAssignments(),false);
  assert.equal(f.calls.filter(call=>call.method==='DELETE').length,1);
+});
+
+test('a late successful settings write refreshes public data without publishing the retired editor snapshot',async()=>{
+ for(const phase of ['home','logout','new session','failed','current']){
+  const held=Promise.withResolvers();
+  const f=fixture((call,server)=>call.method==='PATCH'?held.promise:
+   call.path===assignmentEditorPath?assignmentSnapshot(server):{applicationSettings:clone(server)});
+  await f.controller.connect('owned');
+  const before=clone(f.server);
+  f.controller.general.globalWarningText='Maintenance works';
+  f.controller.general.appTitle='Updated title';
+  const save=f.controller.saveGeneral();
+  if(phase==='home'||phase==='failed')f.controller.destroy();
+  if(phase==='logout')f.session.token='';
+  if(phase==='new session'){
+   f.session.token='next';
+   await f.controller.connect('next');
+   f.controller.general.appTitle='Unsaved current title';
+  }
+  if(phase==='failed')held.reject(Error('not saved'));
+  else held.resolve({applicationSettings:{...before,appTitle:'Updated title',globalWarningText:'Maintenance works'}});
+  assert.equal(await save,phase==='current');
+  assert.equal(f.calls.filter(call=>call.method==='PATCH').length,1);
+  assert.deepEqual(f.refreshes,phase==='failed'||phase==='current'?[]:[[]]);
+  assert.equal(f.accepted.at(-1).appTitle,phase==='current'?'Updated title':before.appTitle);
+  if(phase==='new session')assert.equal(f.controller.general.appTitle,'Unsaved current title');
+ }
 });

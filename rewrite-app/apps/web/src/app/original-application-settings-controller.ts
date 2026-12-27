@@ -50,14 +50,21 @@ export class OriginalApplicationSettingsController {
   private epoch=0;private token="";private destroyed=false;
   constructor(private readonly transport:OriginalAdministrationTransport,
     private readonly currentSession:()=>string,private readonly accept:(settings:ApplicationSettings)=>void,
-    private readonly changed:()=>void){}
+    private readonly changed:()=>void,
+    private readonly refreshPublicSettings:()=>void){}
   private owns(owner:Owner):boolean {
     return !this.destroyed&&owner.epoch===this.epoch&&!!owner.token&&owner.token===this.token&&owner.token===this.currentSession();
   }
   private async request<T>(owner:Owner,method:string,path:string,body?:unknown):Promise<T>{
     if(!this.owns(owner))throw Error("Administrator session changed.");
     const result=await this.transport<T>(method,path,body,owner.token);
-    if(!this.owns(owner))throw Error("Administrator session changed.");return result;
+    if(!this.owns(owner)){
+      // The write succeeded after this editor closed. Only the public endpoint
+      // may supply settings to the next view, never the previous session's reply.
+      if(method==="PATCH")this.refreshPublicSettings();
+      throw Error("Administrator session changed.");
+    }
+    return result;
   }
   private async run(action:(owner:Owner)=>Promise<void>,notice=""):Promise<boolean>{
     const owner={epoch:this.epoch,token:this.token};if(this.busy||!this.owns(owner))return false;
