@@ -332,6 +332,26 @@ offline must keep that protection. After storage and the connection
 are available again, the test requires one accepted answer, verifies
 its content after reload and follows the branch to “Bonus”.
 
+For both profiles the suite also fills localStorage while the server
+remains reachable. It observes the actual pending BOOKLET_STATES packet
+in sessionStorage, lets the request continue to the real server, and
+checks for the matching server state and the removal of the local copy.
+The participant must reach “Bonus”, reload there, go back and see the
+exact answer while the local quota is still exhausted. The test holds
+the initial Unit state request across the back click. The participant
+must remain on the task until receipt, then reach the previous one
+without another click. A newer navigation, a new unsecured answer, a
+cancelled action or retirement must prevent a delayed move. A third run
+exhausts sessionStorage too before disconnecting. The memory-only
+answer must remain protected until a successful retry. Closing a tab
+forcibly while the answer exists only in memory can still lose it.
+
+Run `node --test scripts/native-test-journal.test.mjs scripts/native-participant-lifecycle.test.mjs`
+for the journal and transport controls. These cover the same-tab reload,
+the original causal order, a second failed retry, an active peer, prior
+durable entries and errors unrelated to quota. They also verify that a
+retired view cannot submit an earlier tab's pending writes.
+
 On the first visit a document can import modules before the worker
 controls the page. The worker follows static imports between the
 build's hashed entry modules and caches the UI fonts in the app

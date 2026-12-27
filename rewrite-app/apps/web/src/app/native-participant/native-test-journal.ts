@@ -37,16 +37,26 @@ export class NativeTestJournal {
  private connectionRevision = 0;
  private firstCapture?: {id:string; revision:number; controlEpoch:number};
  private readonly revisions=new Map<string,number>();
+ private readonly tabBuckets = new Set<string>();
+ get hasTabOnlyWrites():boolean { return this.tabBuckets.size > 0; }
+ get hasOwnTabWrites():boolean { return this.tabBuckets.has(this.ownBucket); }
+ readyTabDeliveries():NativeTestDelivery[] {
+  if (!this.hasOwnTabWrites) return [];
+  return this.read(this.ownBucket).entries
+   .filter(entry => entry.phase === 'ready')
+   .map(entry => Object.freeze({...entry,bucket:this.ownBucket}));
+ }
  private constructor(private readonly storage: Storage, private readonly locks: LockManager, private readonly crypto: Crypto,
   private readonly actor: string, private readonly testId: string, private readonly prefix: string, private readonly ownBucket: string,
-  private base: NativeTestStateBase,private readonly mirror?:(key:string,text:string)=>void,private readonly seal?:(key:string,text:string)=>void) {}
- static async open(input: {token: string; testId: string; storage: Storage; locks: LockManager; crypto: Crypto; base: NativeTestStateBase;mirror?:(key:string,text:string)=>void;seal?:(key:string,text:string)=>void}): Promise<NativeTestJournal> {
+  private base: NativeTestStateBase,private readonly mirror?:(key:string,text:string)=>void,private readonly seal?:(key:string,text:string)=>void,
+  private readonly tabStorage?: Storage) {}
+ static async open(input: {token: string; testId: string; storage: Storage; tabStorage?: Storage; locks: LockManager; crypto: Crypto; base: NativeTestStateBase;mirror?:(key:string,text:string)=>void;seal?:(key:string,text:string)=>void}): Promise<NativeTestJournal> {
   if (!input.token || !/^[1-9]\d*$/.test(input.testId) || BigInt(input.testId) > 9223372036854775807n ||
     !input.locks?.request || !input.crypto?.subtle || !input.crypto.randomUUID) throw failure();
   const base = parseNativeTestStateBase(input.base), hash = await input.crypto.subtle.digest('SHA-256', new TextEncoder().encode(input.token));
   const actor = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
   const prefix = NATIVE_TEST_JOURNAL_PREFIX + actor + ':' + input.testId + ':';
-  const journal = new NativeTestJournal(input.storage, input.locks, input.crypto, actor, input.testId, prefix, prefix + input.crypto.randomUUID(), base,input.mirror,input.seal);
+  const journal = new NativeTestJournal(input.storage, input.locks, input.crypto, actor, input.testId, prefix, prefix + input.crypto.randomUUID(), base,input.mirror,input.seal,input.tabStorage);
   try {
    for (const key of journal.keys().filter(key => key.startsWith(prefix))) if (await journal.claim(key)) journal.read(key);
    if (!await journal.claim(journal.ownBucket)) throw failure();
@@ -57,7 +67,43 @@ export class NativeTestJournal {
   for(const key of this.leases.keys())try{const doc=this.read(key);if(doc.entries.length||(doc.revision??0)>0)this.seal?.(key,JSON.stringify(doc));}catch{/* Local bytes remain authoritative on a failed handoff. */}
   this.closed = true; for (const release of this.leases.values()) release(); this.leases.clear(); }
  private current(): void { if (this.closed) throw failure(); }
- private keys(): string[] { const keys: string[] = []; for (let i=0; i<this.storage.length; i++) { const key=this.storage.key(i); if(key)keys.push(key); } return keys; }
+ private keys(): string[] {
+  const keys = new Set<string>();
+  for (const storage of [this.storage, this.tabStorage]) {
+   if (!storage) continue;
+   for (let i=0; i<storage.length; i++) {
+    const key=storage.key(i);
+    if (key?.startsWith(NATIVE_TEST_JOURNAL_PREFIX)) keys.add(key);
+   }
+  }
+  return [...keys];
+ }
+ private stored(key:string): {storage:Storage; text:string|null} {
+  const local = this.storage.getItem(key);
+  const tab = this.tabStorage?.getItem(key) ?? null;
+  if (tab !== null && this.tabStorage) {
+   if (local !== null) throw failure();
+   return {storage:this.tabStorage,text:tab};
+  }
+  return {storage:this.storage,text:local};
+ }
+ private persist(key:string, text:string|null):void {
+  const current = this.stored(key);
+  let storage = current.storage;
+  try {
+   if (text === null) storage.removeItem(key);
+   else storage.setItem(key,text);
+  } catch (error) {
+   // Only a new, empty bucket owned by this document may use tab storage.
+   // A previous packet must stay at its original location through its ACK.
+   if (key !== this.ownBucket || current.text !== null || !this.tabStorage || text === null ||
+       !(error instanceof DOMException) || error.name !== 'QuotaExceededError') throw failure();
+   storage = this.tabStorage;
+   try { storage.setItem(key,text); } catch { throw failure(); }
+  }
+  if (text !== null && storage === this.tabStorage) this.tabBuckets.add(key);
+  else this.tabBuckets.delete(key);
+ }
  private claim(key: string): Promise<boolean> {
   return new Promise((resolve, reject) => {
    void this.locks.request(key, {ifAvailable: true}, lock => {
@@ -79,17 +125,19 @@ export class NativeTestJournal {
  }
  private read(key: string): Document {
   this.current(); if (!this.leases.has(key) || !key.startsWith(this.prefix) || !uuid.test(key.slice(this.prefix.length))) throw failure();
-  const text = this.storage.getItem(key); if (text === null) return {version: 1, actor: this.actor, testId: this.testId, entries: [],revision:this.revisions.get(key)??0};
+  const {storage,text} = this.stored(key);
+  if (storage === this.tabStorage && text !== null) this.tabBuckets.add(key);
+  if (text === null) return {version: 1, actor: this.actor, testId: this.testId, entries: [],revision:this.revisions.get(key)??0};
   if (text.length > maxChars) throw failure();const doc=this.validate(JSON.parse(text));this.revisions.set(key,Math.max(this.revisions.get(key)??0,doc.revision??0));return doc;
  }
  private write(key: string, doc: Document): void {
   this.current();const revision=Math.max(this.revisions.get(key)??0,doc.revision??0)+1;if(!integer(revision))throw failure();doc={...doc,revision}; this.validate(doc); const serialized=JSON.stringify(doc); let chars=serialized.length, count=doc.entries.length;
   for (const other of this.keys().filter(name=>name.startsWith(NATIVE_TEST_JOURNAL_PREFIX)&&name!==key)) {
-   const value=this.storage.getItem(other);if(value===null)continue;chars+=value.length;
+   const value=this.stored(other).text;if(value===null)continue;chars+=value.length;
    if(other.startsWith(this.prefix)) { const peer=JSON.parse(value);if(!Array.isArray(peer?.entries))throw failure();count+=peer.entries.length; }
   }
   if(chars>maxChars||count>maxEntries)throw failure();
-  try { if(doc.entries.length)this.storage.setItem(key,serialized);else this.storage.removeItem(key); } catch { throw failure(); }
+  this.persist(key,doc.entries.length ? serialized : null);
   this.revisions.set(key,revision);this.mirror?.(key,serialized);
  }
  captureState(entries: unknown[], now=Date.now()): void {

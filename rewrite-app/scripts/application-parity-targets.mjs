@@ -106,8 +106,9 @@ const largeReportSelection = [
 ];
 const systemCheck = name => ['smoke:ui:native-monitor:built', name, 'systemCheck'];
 const background = name => ['smoke:ui:native-monitor:built', name, 'background'];
-const quotaRecovery = ['19.0', '19.2'].map(profile =>
-  ui('adaptive-runtime', 'adaptive_native=' + profile + ':quota-offline-retry-and-branch:passed'));
+const quotaRecovery = ['19.0', '19.2'].flatMap(profile =>
+  ['quota-online-reload-and-branch', 'quota-offline-retry-and-branch', 'quota-both-stores-offline']
+    .map(scenario => ui('adaptive-runtime', 'adaptive_native=' + profile + ':' + scenario + ':passed')));
 
 export const applicationTargets = [
   // 1. Participant Access And Session Lifecycle
@@ -297,6 +298,14 @@ export const applicationTargets = [
   ["P025", "Resume after browser reload/interruption",
     ...radioAnswers,
     ...quotaRecovery,
+    unit('quota on a new Test journal keeps its packets in this tab across reload and preserves causal order'),
+    unit('a Test journal never replaces a durable packet or masks other storage errors with tab storage'),
+    unit('a Test journal rejects conflicting copies and retains tab data if a write or an ACK fails'),
+    unit('tab checkpoints protect the page and retry the exact failed state before its successor'),
+    unit('a tab checkpoint stays guarded after another outage and never crosses a retired view'),
+    unit('a damaged tab checkpoint leaves the original bytes intact and does not block Unit recovery'),
+    ...['confirmed', 'new-navigation', 'new-input', 'cancelled', 'retired'].map(outcome =>
+      unit('a navigation during an in-flight tab-only Unit save waits for its own receipt: ' + outcome)),
     background('a full IndexedDB leaves foreground recovery locked and the previous local answer intact'),
     background('quota failures still reconcile readable receipts and leave a new grant with the foreground'),
     background('other background failures still stop foreground recovery'),

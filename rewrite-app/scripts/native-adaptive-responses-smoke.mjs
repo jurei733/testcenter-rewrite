@@ -11,6 +11,8 @@ const booklet = 'FORMATTED.BRANCH';
 const actor = 'adaptive-forms';
 const firstVisit = 'first-visit';
 const quota = 'quota-visit';
+const onlineQuota = 'online-quota';
+const extraFull = 'both-full';
 const unit = 'FORMATTED.UNIT';
 
 // Exercise JSON produced by two different serializers. The input field
@@ -54,7 +56,7 @@ async function seed({services, password}) {
   assert.equal(book.workspaceAvailability.status, 'available', JSON.stringify(book.workspaceAvailability));
   await put('Group.xml', xml('Testtakers', 'testcenter-testtaker-xml/18.0',
     '<Metadata/><Group id="format" label="Gruppe">' +
-    [actor, firstVisit, quota].map(name => '<Login mode="run-hot-return" name="' + name + '" pw="' +
+    [actor, firstVisit, quota, onlineQuota, extraFull].map(name => '<Login mode="run-hot-return" name="' + name + '" pw="' +
       password + '"><Booklet>' + booklet + '</Booklet></Login>').join('') + '</Group>'));
 }
 
@@ -159,16 +161,17 @@ async function checkInterruptedReload({page, decision, id, token, server, read, 
 
 // Use a disposable origin. The application cannot retain any additional
 // localStorage entries, including the derived BOOKLET_STATES checkpoint.
-async function fillStorage(page) {
-  const full = await page.evaluate(() => {
+async function fillStorage(page, name = 'localStorage') {
+  const full = await page.evaluate(name => {
+    const storage = window[name];
     const keys = [];
     let used = 0;
     for (let size = 1024 * 1024; size >= 8; size /= 2) {
       for (let tries = 0; tries < 12; tries++) {
         const key = 'adaptive-quota-' + keys.length;
-        if (localStorage.getItem(key) !== null || used > 10 * 1024 * 1024) throw Error('Unexpected origin quota');
+        if (storage.getItem(key) !== null || used > 10 * 1024 * 1024) throw Error('Unexpected origin quota');
         try {
-          localStorage.setItem(key, 'x'.repeat(size));
+          storage.setItem(key, 'x'.repeat(size));
         } catch (error) {
           if (error.name !== 'QuotaExceededError') throw error;
           break;
@@ -178,15 +181,101 @@ async function fillStorage(page) {
       }
     }
     try {
-      localStorage.setItem('adaptive-quota-probe', 'x'.repeat(1024));
+      storage.setItem('adaptive-quota-probe', 'x'.repeat(1024));
       return undefined;
     } catch (error) {
       if (error.name !== 'QuotaExceededError') throw error;
       return keys;
     }
-  });
+  }, name);
   assert.ok(full?.length);
-  return () => page.evaluate(keys => keys.forEach(key => localStorage.removeItem(key)), full);
+  return () => page.evaluate(({name, keys}) => keys.forEach(key => window[name].removeItem(key)), {name, keys:full});
+}
+
+async function checkOnlineStorage({page, decision, id, token, read}) {
+  const content = JSON.stringify([{id: 'points', status: 'VALUE_CHANGED', value: 8}]);
+  const settled = () => page.waitForFunction(() => [localStorage, sessionStorage].every(storage =>
+    !Object.keys(storage).some(key => /^testcenter-native-(test|unit)-journal:/.test(key))) &&
+    window.dispatchEvent(new Event('beforeunload', {cancelable: true})));
+  const storedInTab = () => page.evaluate(() => Object.keys(sessionStorage)
+    .filter(key => key.startsWith('testcenter-native-test-journal:'))
+    .some(key => JSON.parse(sessionStorage.getItem(key)).entries.some(row =>
+      row.kind === 'state' && JSON.parse(row.payload).some(state => state.key === 'BOOKLET_STATES'))));
+  const persisted = alias => until(() => read('/test/' + id, token),
+    result => result.laststate?.CURRENT_UNIT_ID === alias &&
+      JSON.parse(result.laststate.BOOKLET_STATES ?? '{}').route === 'bonus', 'online storage ' + alias);
+  const stage = '/test/' + id + '/state';
+  const saved = '/test/' + id + '/unit/result/response';
+  const seen = [];
+  const errors = page.locator('app-error');
+  await decision.click();
+  await settled();
+  const free = await fillStorage(page);
+  try {
+    // Sample the secondary journal at dispatch, before the real server
+    // acknowledges the change. Every intercepted request continues unmodified.
+    await page.route(url => url.pathname === stage, async route => {
+      try {
+        const request = route.request();
+        if (request.method() === 'PATCH' && request.postDataJSON().some(entry => entry.key === 'BOOKLET_STATES')) {
+          seen.push(await storedInTab());
+        }
+      } finally {
+        await route.continue();
+      }
+    });
+    const pending = nativeBrowserReply(page, 'PUT', saved);
+    await decision.fill(content);
+    const reply = await pending;
+    assert.equal(reply.status(), 201);
+    assert.equal(reply.request().postDataJSON().dataParts.answer, content);
+    await persisted('result');
+    await settled();
+    assert.deepEqual(seen, [true]);
+    assert.equal(await errors.count(), 0);
+    await page.locator('[data-cy="unit-navigation-forward"]').click();
+    await page.locator('iframe.unitHost[title="Bonus"]').waitFor();
+    await persisted('choice-Bonus');
+    await settled();
+    // Hold the initial state of the reopened Unit. A click while the
+    // request is active must remain guarded and finish after its receipt.
+    const path = '/test/' + id + '/unit/choice-Bonus/state';
+    const {promise, resolve} = Promise.withResolvers();
+    await page.route(url => url.pathname === path, async route => {
+      await promise;
+      await route.continue();
+    }, {times: 1});
+    const initial = page.waitForRequest(request =>
+      request.method() === 'PATCH' && new URL(request.url()).pathname === path);
+    try {
+      await page.reload();
+      await page.locator('iframe.unitHost[title="Bonus"]').waitFor();
+      await initial;
+      assert.equal(await errors.count(), 0);
+      await page.locator('[data-cy="unit-navigation-backward"]').click();
+      assert.equal(await page.evaluate(() =>
+        window.dispatchEvent(new Event('beforeunload', {cancelable: true}))), false);
+      assert.equal(await page.locator('iframe.unitHost').getAttribute('title'), 'Bonus');
+    } finally {
+      resolve();
+    }
+    await decision.waitFor();
+    assert.equal(await decision.inputValue(), content);
+    await persisted('result');
+    await settled();
+    assert.equal(await errors.count(), 0);
+    assert.equal(await page.evaluate(() => {
+      try { localStorage.setItem('adaptive-quota-still-full', 'x'.repeat(1024)); return false; }
+      catch (error) { return error.name === 'QuotaExceededError'; }
+    }), true);
+  } finally {
+    await free();
+  }
+}
+
+async function checkExhausted(run) {
+  const release = await fillStorage(run.page, 'sessionStorage');
+  try { await checkFullStorage(run); } finally { await release(); }
 }
 
 async function checkFullStorage({page, decision, id, token, server, read}) {
@@ -362,8 +451,12 @@ export async function checkAdaptiveResponses(originalUiVersion, browserName = 'c
       });
       console.log('adaptive_native=' + originalUiVersion + ':first-load-offline-and-recover:passed');
       if (browserName === 'chromium') {
+        await startRun(fixture, onlineQuota, originalUiVersion, browserName, checkOnlineStorage);
+        console.log('adaptive_native=' + originalUiVersion + ':quota-online-reload-and-branch:passed');
         await startRun(fixture, quota, originalUiVersion, browserName, checkFullStorage);
         console.log('adaptive_native=' + originalUiVersion + ':quota-offline-retry-and-branch:passed');
+        await startRun(fixture, extraFull, originalUiVersion, browserName, checkExhausted);
+        console.log('adaptive_native=' + originalUiVersion + ':quota-both-stores-offline:passed');
       }
       await startRun(fixture, actor, originalUiVersion, browserName, checkBranches);
     }

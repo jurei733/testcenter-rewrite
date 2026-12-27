@@ -240,7 +240,7 @@ export class TestControllerService {
 
   async retryPendingAnswers(): Promise<void> {
     if (!this.nativeCurrent) return;
-    if (this.nativeHttp.hasUnsecuredUnitWrites) {
+    if (this.nativeHttp.hasUnsecuredUnitWrites || this.nativeHttp.hasPendingTabTestWrites) {
       await this.closeAllBuffers('retry unsecured native response');
     }
     if (this.nativeCurrent) await this.nativeHttp.retryPendingUnits();
@@ -1538,8 +1538,15 @@ export class TestControllerService {
   private pendingUnitDeactivationCheck: { navigationId: number; result$: Observable<boolean> } | null = null;
 
   getUnitDeactivationCheck(nextStateUrl: string): Observable<boolean> {
-    if(this.nativeHttp.hasUnsecuredUnitWrites)return of(false);
     const navigationId = this.router.getCurrentNavigation()?.id ?? -1;
+    if (this.nativeHttp.hasUnsecuredUnitWrites) {
+      const current = this.currentUnit;
+      return this.nativeHttp.waitForActiveUnitWrites().pipe(concatMap(saved =>
+        saved && this.nativeCurrent && this.currentUnit === current &&
+        (this.router.getCurrentNavigation()?.id ?? -1) === navigationId
+          ? this.getUnitDeactivationCheck(nextStateUrl) : of(false)
+      ));
+    }
     if (!this.pendingUnitDeactivationCheck || this.pendingUnitDeactivationCheck.navigationId !== navigationId) {
       this.pendingUnitDeactivationCheck = {
         navigationId,

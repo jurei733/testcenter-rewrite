@@ -871,6 +871,100 @@ async function heldTestState(t) {
  };
  return {client,storage:f.storage,sent,replies,logs,write,attempts};
 }
+async function tabTestFixture(t) {
+ const tab = nativeUnitJournalFixture();
+ const main = globalThis.window;
+ t.after(() => { tab.close(); globalThis.window = main; });
+ globalThis.window = Object.assign(new EventTarget(), {sessionStorage:tab.storage});
+ const fixture = await heldTestState(t);
+ fixture.storage.setItem = () => { throw new DOMException('Full','QuotaExceededError'); };
+ const guarded = () => {
+  const event = new Event('beforeunload',{cancelable:true});
+  Object.defineProperty(event,'returnValue',{writable:true,value:true});
+  return !window.dispatchEvent(event);
+ };
+ return {...fixture,tab:tab.storage,guarded};
+}
+
+test('tab checkpoints protect the page and retry the exact failed state before its successor',async t=>{
+ const {client,tab,sent,replies,write,guarded} = await tabTestFixture(t);
+ assert.equal(guarded(),false);
+ const staged = write(1);
+ assert.equal(guarded(),true);
+ assert.equal(client.hasPendingTabTestWrites,true);
+ const first = staged.subscribe();
+ const second = write(2).subscribe();
+ await turn();
+ assert.equal(sent.length,1);
+ await client.retryPendingUnits();
+ assert.equal(sent.length,1,'an active send owns its retry schedule');
+ second.unsubscribe();
+ first.unsubscribe();
+ await turn();
+ const retry = client.retryPendingUnits();
+ await turn();
+ assert.equal(sent.length,2);
+ assert.deepEqual(sent[1],sent[0]);
+ assert.equal(guarded(),true);
+ replies[1](stateAck());
+ await turn();
+ assert.equal(sent.length,3);
+ assert.equal(sent[2].base.previousDeliveryId,sent[1].id);
+ assert.equal(sent[2].body[0].content,'Unit 2');
+ assert.equal(guarded(),true);
+ replies[2](stateAck());
+ await retry;
+ assert.equal(guarded(),false);
+ assert.equal(client.hasPendingTabTestWrites,false);
+ assert.equal(tab.length,0);
+ replies[0](stateAck());
+});
+
+test('a tab checkpoint stays guarded after another outage and never crosses a retired view',async t=>{
+ const {client,tab,sent,replies,write,guarded} = await tabTestFixture(t);
+ const first = write(1).subscribe();
+ await turn();
+ first.unsubscribe();
+ const before = [...tab.values];
+ const retry = client.retryPendingUnits();
+ await turn();
+ assert.equal(sent.length,2);
+ replies[1](new Response('',{status:503}));
+ await retry;
+ assert.equal(sent.length,2);
+ assert.equal(guarded(),true);
+ assert.deepEqual([...tab.values],before);
+ client.ngOnDestroy();
+ assert.equal(guarded(),false);
+ await client.retryPendingUnits();
+ assert.equal(sent.length,2);
+ replies[0](stateAck());
+ await turn();
+ assert.deepEqual([...tab.values],before);
+});
+
+test('a damaged tab checkpoint leaves the original bytes intact and does not block Unit recovery',async t=>{
+ const {client,tab,sent,replies,write,guarded} = await tabTestFixture(t);
+ const first = write(1).subscribe();
+ await turn();
+ first.unsubscribe();
+ const [key] = tab.values.keys();
+ tab.setItem(key,'not a checkpoint');
+ const errors=[];
+ client.receiveError=error=>errors.push(error);
+ let restored=0;
+ const retry=client.unitJournal.retryPersistence.bind(client.unitJournal);
+ client.unitJournal.retryPersistence=()=>{restored++;retry();};
+ await client.retryPendingUnits();
+ assert.equal(restored,1);
+ assert.equal(errors.length,1);
+ assert.doesNotMatch(errors[0].message,/not a checkpoint/);
+ assert.equal(sent.length,1);
+ assert.equal(guarded(),true);
+ assert.equal(tab.getItem(key),'not a checkpoint');
+ replies[0](stateAck());
+});
+
 test('dependent native Test state waits for the previous receipt while independent logs continue',async t=>{
  const {client,storage,sent,replies,logs,write}=await heldTestState(t);
  const complete=[1,2,3].map(n=>rx.firstValueFrom(write(n),{defaultValue:null}));
@@ -2217,6 +2311,48 @@ test('a Unit GET captured before recovery ACK still restores its pending answer;
  releaseRead();const first=await pendingRead;assert.equal(first.dataParts.answer,'pending Ω');assert.equal(first.unitResponseType,'pending/type');assert.equal(Object.hasOwn(first,'nativeClocks'),false);
  const next=await rx.firstValueFrom(client.get('/test/1/unit/ORIGINAL/alias/A',{nativeUnitRead:{alias:'A',originalUnitId:'ORIGINAL'}}));assert.equal(next.dataParts.answer,'newer remote');assert.equal(next.unitResponseType,'remote/type');
 });
+
+for (const outcome of ['confirmed','new-navigation','new-input','cancelled','retired']) {
+ test('a navigation during an in-flight tab-only Unit save waits for its own receipt: '+outcome,async t=>{
+  const f = testJournalStorage(t);
+  session();
+  const client = new NativeHttpClient();
+  t.after(()=>client.ngOnDestroy());
+  await client.prepareUnitJournal(true);
+  f.storage.setItem=()=>{throw new DOMException('Full','QuotaExceededError');};
+  const dataParts={answer:'new'};
+  client.captureUnitResponse('A','ORIGINAL',dataParts,'owned/type');
+  let release, navigationId=9;
+  const checks=[];
+  globalThis.fetch=()=>new Promise(resolve=>{release=resolve;});
+  const controller=Object.assign(Object.create(NativeController.prototype),{
+   nativeHttp:client,units:{1:{alias:'A'}},_currentUnitSequenceId:1,
+   router:{getCurrentNavigation:()=>({id:navigationId})},
+   canDeactivateUnit:target=>{checks.push(target);return rx.of(true);}
+  });
+  const to='/native-test/1/u/2';
+  assert.equal(await rx.firstValueFrom(controller.getUnitDeactivationCheck(to)),false,'staged input must stay put');
+  navigationId++;
+  const active=client.unitWrite('response','1','A',{
+   originalUnitId:'ORIGINAL',timeStamp:20,dataParts,responseType:'owned/type'
+  }).subscribe();
+  await turn();
+  assert.equal(typeof release,'function');
+  const observed=[];
+  const guard=controller.getUnitDeactivationCheck(to).subscribe(v=>observed.push(v));
+  const other=controller.getUnitDeactivationCheck(to).subscribe(v=>observed.push(v));
+  assert.deepEqual(observed,[]);
+  if(outcome==='cancelled'){guard.unsubscribe();other.unsubscribe();}
+  if(outcome==='new-navigation')navigationId++;
+  if(outcome==='retired')client.ngOnDestroy();
+  if(outcome==='new-input')client.captureUnitResponse('A','ORIGINAL',{answer:'later'},'owned/type');
+  release(new Response('',{status:201}));
+  await turn();
+  assert.deepEqual(observed,outcome==='cancelled'?[]:[outcome==='confirmed',outcome==='confirmed']);
+  assert.deepEqual(checks,outcome==='confirmed'?[to]:[]);
+  active.unsubscribe();
+ });
+}
 
 test('the real native transport keeps an unsecured failed packet pending until explicit retry ACK and storage cleanup',async t=>{
  const f=nativeUnitJournalFixture();t.after(()=>f.close());const priorStorage=Object.getOwnPropertyDescriptor(globalThis,'localStorage'),priorNavigator=Object.getOwnPropertyDescriptor(globalThis,'navigator');

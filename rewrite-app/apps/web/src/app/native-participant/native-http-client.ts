@@ -30,11 +30,42 @@ export class NativeHttpClient {
  private readonly unitWaiters=new Map<string,Set<Subscriber<any>>>();
  private readonly unitRequests=new Map<string,Subscription>();
  private readonly unitStorageUnsecured=new BehaviorSubject(false);
+ private readonly tabTestPending=new BehaviorSubject(false);
  private readonly sessionRejected = new Subject<number>();
  readonly sessionRejected$ = this.sessionRejected.asObservable();
  readonly unitStorageUnsecured$=this.unitStorageUnsecured.asObservable();
+ readonly tabTestPending$=this.tabTestPending.asObservable();
+ get hasPendingTabTestWrites(){return this.tabTestPending.value;}
+ private updateTestStorage(): void {
+  // A prior document's recovery finishes before the controller starts.
+  // Only current packets can be retried from its active error dialog.
+  const pending = this.testJournal?.hasOwnTabWrites ?? false;
+  if(this.isCurrent && pending !== this.tabTestPending.value) this.tabTestPending.next(pending);
+ }
  get hasUnsecuredUnitWrites(){return this.unitJournal?.hasUnsecured??false;}
- private readonly beforeUnload=(event:BeforeUnloadEvent)=>{if(this.isCurrent&&this.hasUnsecuredUnitWrites){event.preventDefault();event.returnValue='';}};
+ waitForActiveUnitWrites(): Observable<boolean> {
+  // A full store also affects the brief interval between dispatching an
+  // initial Unit state and receiving its HTTP receipt. Wait only for requests
+  // already in flight. A later manual retry must never trigger navigation.
+  return new Observable(subscriber => {
+   const active = [...this.unitRequests.values()];
+   const check = () => {
+    if (subscriber.closed) return;
+    if (this.isCurrent && this.hasUnsecuredUnitWrites && active.some(request => !request.closed)) return;
+    subscriber.next(this.isCurrent && !this.hasUnsecuredUnitWrites);
+    subscriber.complete();
+   };
+   for (const request of active) request.add(check);
+   check();
+   return () => { for (const request of active) request.remove(check); };
+  });
+ }
+ private readonly beforeUnload=(event:BeforeUnloadEvent)=>{
+  if(this.isCurrent&&(this.hasUnsecuredUnitWrites||this.testJournal?.hasTabOnlyWrites)){
+   event.preventDefault();
+   event.returnValue='';
+  }
+ };
  private unitRecovery?:Promise<void>;
  private unitRecoveryRequested=0;
  private readonly unitRecoveryPending=new BehaviorSubject(false);
@@ -42,7 +73,7 @@ export class NativeHttpClient {
  private readonly onOnline=()=>{void this.retryPendingUnits();};
  private journalPreparation?:Promise<void>;
  private testJournal?:NativeTestJournal;
- private readonly pendingTestStates=new Map<string,Promise<void>>();
+ private readonly pendingTestDeliveries=new Map<string,Promise<void>>();
  private testStateBase?:NativeTestStateBase;
  private connectionPage?:string;
  private connectionRecovery?:{page:string;ready:Subject<void>};
@@ -65,7 +96,7 @@ export class NativeHttpClient {
   if(!this.releasedTestJournal){this.releasedTestJournal=true;this.releaseTestJournal();}
   if(this.ownerScope.aborted){this.testJournal?.close();this.testJournal=undefined;}
   this.connectionRecovery?.ready.complete();this.connectionRecovery=undefined;
-  this.unitRecoveryPending.complete();this.unitStorageUnsecured.complete();this.credential=undefined;this.connectionPage=undefined;this.shouldNotifyConnectionLoss=undefined;this.lifetime.abort();
+  this.unitRecoveryPending.complete();this.unitStorageUnsecured.complete();this.tabTestPending.complete();this.credential=undefined;this.connectionPage=undefined;this.shouldNotifyConnectionLoss=undefined;this.lifetime.abort();
   for(const request of this.unitRequests.values())request.unsubscribe();this.unitRequests.clear();
   for(const waiters of this.unitWaiters.values())for(const subscriber of waiters)subscriber.complete();this.unitWaiters.clear();
  };
@@ -108,7 +139,10 @@ export class NativeHttpClient {
  }
  private async recoverTestJournal():Promise<boolean>{
   if(!this.isCurrent||!this.credential||!this.testStateBase)throw Error('Native Test-state base unavailable.');
-  const journal=await NativeTestJournal.open({token:this.credential,testId:this.runTestId,base:this.testStateBase,storage:localStorage,locks:navigator.locks,crypto,mirror:this.background?.mirror,seal:this.background?.seal});
+  let tabStorage: Storage | undefined;
+  try { tabStorage=window.sessionStorage; } catch { /* Local storage remains the primary store. */ }
+  const journal=await NativeTestJournal.open({token:this.credential,testId:this.runTestId,base:this.testStateBase,
+   storage:localStorage,tabStorage,locks:navigator.locks,crypto,mirror:this.background?.mirror,seal:this.background?.seal});
   if(!this.isCurrent){journal.close();throw Error('Native run retired.');}
   this.testJournal=journal;let recoveredState=false;
   for(const entry of journal.recoveries()){
@@ -126,18 +160,23 @@ export class NativeHttpClient {
  captureTestState(state:unknown[]):void{
   if(!this.isCurrent||!this.testJournal)throw this.ownError(Error('Lokale Testsicherung ist noch nicht bereit.'));
   try{this.testJournal.captureState(state);
+   this.updateTestStorage();
    for(const row of state)if(row&&typeof row==='object'&&'key'in row&&row.key==='CURRENT_UNIT_ID'&&'content'in row&&typeof row.content==='string'){this.preferredUnitAlias=row.content;this.background?.preferUnit(this.runTestId,row.content);}
   }catch(error){throw this.ownError(error);}
  }
  testWrite<T>(kind:'state'|'log',testId:string,body:unknown[],periodicTimerCheckpoint=false):Observable<T>{
   if(testId!==this.runTestId||!this.isCurrent)return new Observable(subscriber=>subscriber.error(this.ownError(Error('Native request outside its authenticated scope.'))));
   if(!this.testJournal)return this.request(kind==='state'?'PATCH':'PUT',`/test/${testId}/${kind}`,body);
-  try{const journal=this.testJournal;return this.sendTestDelivery(journal,journal.freeze(kind,body),periodicTimerCheckpoint);}
+  try{
+   const journal=this.testJournal,packet=journal.freeze(kind,body);
+   this.updateTestStorage();
+   return this.sendTestDelivery(journal,packet,periodicTimerCheckpoint);
+  }
   catch(error){return new Observable(subscriber=>subscriber.error(this.ownError(error)));}
  }
- private sendTestDelivery<T>(journal:NativeTestJournal,entry:NativeTestDelivery,ignoreSupersededState=false):Observable<T>{
+ private sendTestDelivery<T>(journal:NativeTestJournal,entry:NativeTestDelivery,ignoreSupersededState=false,once=false):Observable<T>{
   return this.request(entry.kind==='state'?'PATCH':'PUT',`/test/${this.runTestId}/${entry.kind}`,undefined,
-   {nativePayload:entry.payload,nativeDeliveryId:entry.id,nativeStateBase:entry.base,nativeAccepted:(headers:Headers)=>{
+   {nativePayload:entry.payload,nativeDeliveryId:entry.id,nativeStateBase:entry.base,nativeNoRetry:once,nativeAccepted:(headers:Headers)=>{
     let superseded=false;
     if(entry.kind==='state'){
      const result=JSON.parse(headers.get('x-native-state-result')??'null');
@@ -150,10 +189,35 @@ export class NativeHttpClient {
      superseded=connectionPacket?result.superseded:result.currentSuperseded??result.superseded;
     }
     journal.acknowledge(entry);
+    this.updateTestStorage();
     // A standalone periodic checkpoint may cross a monitor lock. The server
     // rejects the stale bytes, then the current page can receive Terminate.
     if(superseded&&!ignoreSupersededState)throw new NativeStateSupersededError();
    }});
+ }
+ private async retryTabDeliveries(): Promise<void> {
+  const journal = this.testJournal;
+  if (!journal?.hasTabOnlyWrites) return;
+  // Only retry frozen packets. An active HTTP request owns its retry
+  // schedule, and a staged checkpoint still belongs to the controller.
+  let packets: NativeTestDelivery[];
+  try { packets = journal.readyTabDeliveries(); }
+  catch {
+   // A parser exception can include private Test-state bytes. Leave that
+   // checkpoint in place and let the independent Unit recovery continue.
+   if (this.isCurrent) this.receiveError?.(new Error('Der Testverlauf in diesem Tab konnte nicht gelesen werden.'));
+   return;
+  }
+  for (const packet of packets) {
+   if (!this.isCurrent || this.testJournal !== journal) return;
+   if (this.pendingTestDeliveries.has(packet.id)) continue;
+   try { await firstValueFrom(this.sendTestDelivery(journal,packet,false,true)); }
+   catch (error) {
+    if (this.isCurrent && error instanceof NativeStateSupersededError) this.receiveError?.(error);
+    // Keep unacknowledged packets for the next retry or same-tab reload.
+    return;
+   }
+  }
  }
  private async recoverUnitJournal():Promise<void>{
   if(!this.isCurrent||!this.credential)throw Error('Native run retired.');
@@ -168,6 +232,8 @@ export class NativeHttpClient {
   return this.unitRecovery??=(async()=>{for(;;){
    const requested=this.unitRecoveryRequested,journal=this.unitJournal;
    if(!this.isCurrent||!journal)return;
+   if(this.testJournal?.hasOwnTabWrites)await this.retryTabDeliveries();
+   if(!this.isCurrent||journal!==this.unitJournal)return;
    const blocked=new Set<string>();let failed=false;
    try{journal.retryPersistence();let abandoned:NativeUnitDelivery[]=[];try{abandoned=journal.recoveries(this.preferredUnitAlias);}catch{failed=true;}for(const entry of [...abandoned,...journal.readyOwnDeliveries(this.preferredUnitAlias)].sort((a,b)=>Number(b.unitAlias===this.preferredUnitAlias)-Number(a.unitAlias===this.preferredUnitAlias)||(a.kind==='state'?0:1)-(b.kind==='state'?0:1)||a.queuedAt-b.queuedAt)){
     if(!this.isCurrent)return;if(blocked.has(entry.unitAlias)||this.unitRequests.has(entry.id))continue;
@@ -240,16 +306,16 @@ export class NativeHttpClient {
    // A Test-state packet names its predecessor. Sending both at once can
    // exhaust every 425 retry before a slow first write even reaches the API.
    // Keep the original deadline, frozen bytes and server-side revision check.
-   const stateId=testWrite&&method==='PATCH'&&stateBaseHeader?deliveryId:undefined;
-   const predecessor=stateId&&options.nativeStateBase.previousDeliveryId
-    ?this.pendingTestStates.get(options.nativeStateBase.previousDeliveryId):undefined;
+   const packetId=testWrite&&options.nativeDeliveryId?deliveryId:undefined;
+   const predecessor=packetId&&options.nativeStateBase?.previousDeliveryId
+    ?this.pendingTestDeliveries.get(options.nativeStateBase.previousDeliveryId):undefined;
    let releaseState:(()=>void)|undefined;
-   if(stateId){
+   if(packetId){
     let finish!:()=>void;
     const pending=new Promise<void>(resolve=>{finish=resolve;});
-    this.pendingTestStates.set(stateId,pending);
+    this.pendingTestDeliveries.set(packetId,pending);
     releaseState=()=>{
-     if(this.pendingTestStates.get(stateId)===pending)this.pendingTestStates.delete(stateId);
+     if(this.pendingTestDeliveries.get(packetId)===pending)this.pendingTestDeliveries.delete(packetId);
      finish();
     };
     operation.addEventListener('abort',releaseState,{once:true});

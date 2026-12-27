@@ -58,6 +58,7 @@ function rememberError(history: PreviousError[], error: DialogError | null): voi
   ],
   template: `
     @let unsecured = unsecured$ | async;
+    @let pendingState = pendingState$ | async;
     <h2 mat-dialog-title><mat-icon [svgIcon]="'error'"></mat-icon>{{error?.label}}</h2>
     <mat-dialog-content>
       @if (error?.errorId) {
@@ -70,6 +71,14 @@ function rememberError(history: PreviousError[], error: DialogError | null): voi
         </p>
         @if (retryFailed) {
           <p role="status">Die Antwort konnte noch nicht gesichert werden. Versuchen Sie es erneut.</p>
+        }
+      } @else if (pendingState) {
+        <p role="alert">
+          Der Testverlauf ist nur in diesem Tab gesichert. Bitte diesen Tab geöffnet lassen,
+          bis der Testverlauf übertragen wurde.
+        </p>
+        @if (retryFailed) {
+          <p role="status">Die Übertragung ist noch nicht abgeschlossen. Versuchen Sie es erneut.</p>
         }
       } @else if (errorMessage) {
         <p style="white-space: pre-wrap">
@@ -148,7 +157,7 @@ function rememberError(history: PreviousError[], error: DialogError | null): voi
       </mat-expansion-panel>
     </mat-dialog-content>
     <mat-dialog-actions>
-      @if (unsecured) {
+      @if (unsecured || pendingState || saving) {
         <button mat-raised-button type="button" (click)="retryAnswer()" [disabled]="saving">
           {{ saving ? 'Antwort wird gespeichert …' : 'Erneut speichern' }}
         </button>
@@ -186,6 +195,7 @@ export class ErrorDialogComponent implements OnInit {
   private readonly tcs = this.terminal ? undefined : inject(TestControllerService);
   private readonly mainDataService = this.terminal ? undefined : inject(MainDataService);
   protected readonly unsecured$ = this.mainDataService?.http.unitStorageUnsecured$;
+  protected readonly pendingState$ = this.mainDataService?.http.tabTestPending$;
   protected saving = false;
   protected retryFailed = false;
   private readonly lease = this.terminal || this.mainDataService?.appError?.type === 'verona_player_runtime_error' ?
@@ -327,8 +337,13 @@ export class ErrorDialogComponent implements OnInit {
     this.url = '';
   };
 
+  private get pendingSave(): boolean {
+    const http = this.mainDataService?.http;
+    return !!http && (http.hasUnsecuredUnitWrites || http.hasPendingTabTestWrites);
+  }
+
   protected async retryAnswer(): Promise<void> {
-    if (this.saving || !this.reportIsOwned || !this.tcs || !this.mainDataService?.http.hasUnsecuredUnitWrites) return;
+    if (this.saving || !this.reportIsOwned || !this.tcs || !this.pendingSave) return;
     this.saving = true;
     this.retryFailed = false;
     try {
@@ -336,7 +351,7 @@ export class ErrorDialogComponent implements OnInit {
     } finally {
       this.saving = false;
       if (this.reportIsOwned) {
-        this.retryFailed = this.mainDataService.http.hasUnsecuredUnitWrites;
+        this.retryFailed = this.pendingSave;
         this.detector.markForCheck();
       }
     }
@@ -347,7 +362,7 @@ export class ErrorDialogComponent implements OnInit {
       this.terminal.reload();
       return;
     }
-    if (this.mainDataService!.http.hasUnsecuredUnitWrites) return;
+    if (this.saving || this.pendingSave) return;
     const resetAuthData = this.error?.type === 'session';
     this.mainDataService!.reloadPage(resetAuthData);
   }
