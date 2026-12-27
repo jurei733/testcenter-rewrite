@@ -20,7 +20,7 @@ const { LabelFacade } = await import(moduleUrl(`
   import { isBookletPlayerEndAllowed } from ${JSON.stringify(policyUrl)};
   export class LabelFacade { ${getters.map(node => node.getText(facadeAst)).join("\n")} ${playerBuilder.getText(facadeAst)} }
 `));
-const applicationAst = astFor("../packages/application/src/index.ts");
+const applicationAst = astFor("../packages/application/src/participant/booklet-projection.ts");
 const resolvers = [];
 const visit = node => {
   if (ts.isVariableDeclaration(node) && node.name.getText(applicationAst) === "resolveRuntimeBooklet") resolvers.push(node.initializer);
