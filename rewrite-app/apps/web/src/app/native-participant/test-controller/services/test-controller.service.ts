@@ -65,6 +65,7 @@ import { AppError } from '../../app.interfaces';
 import { isIQBVariable } from '../interfaces/iqb.interfaces';
 import { TestStateUtil } from '../util/test-state.util';
 import { ConditionUtil } from '../util/condition.util';
+import { resolveUnitNavigation } from '../util/unit-navigation.util';
 import { createTicker } from '../util/worker.util';
 
 type LeaveCheckResult =
@@ -914,28 +915,20 @@ export class TestControllerService {
       this.pendingUnitMove = undefined;
       if (!stillOwned || !this.nativeCurrent) return false;
     }
-    let navigation: NavigationState;
-    switch (navString) {
-    case UnitNavigationTarget.ERROR:
-      navigation = await this.closeAllBuffers(`setUnitNavigationRequest(${navString} NEXT`);
-      this.showRunError();
-      return false;
-    case UnitNavigationTarget.PAUSE:
-      navigation = await this.closeAllBuffers(`setUnitNavigationRequest(${navString} NEXT`);
-      return this.router.navigate([`/native-test/${this.testId}/status`], { skipLocationChange: true, state: { force } });
-    case UnitNavigationTarget.NEXT:
-      navigation = await this.closeAllBuffers(`setUnitNavigationRequest(${navString} NEXT`);
-      return this.router.navigate([`/native-test/${this.testId}/u/${navigation.targets.next}`], { state: { force } });
-    case UnitNavigationTarget.PREVIOUS:
-      navigation = await this.closeAllBuffers(`setUnitNavigationRequest(${navString} PREVIOUS`);
-      return this.router.navigate([`/native-test/${this.testId}/u/${navigation.targets.previous}`], { state: { force } });
-    case UnitNavigationTarget.FIRST:
-      navigation = await this.closeAllBuffers(`setUnitNavigationRequest(${navString} FIRST`);
-      return this.router.navigate([`/native-test/${this.testId}/u/${navigation.targets.first}`], { state: { force } });
-    case UnitNavigationTarget.LAST:
-      navigation = await this.closeAllBuffers(`setUnitNavigationRequest(${navString} LAST`);
-      return this.router.navigate([`/native-test/${this.testId}/u/${navigation.targets.last}`], { state: { force } });
-    case UnitNavigationTarget.END:
+    const destination = resolveUnitNavigation(navString, UnitNavigationTarget);
+    if ('flush' in destination) {
+      const navigation = await this.closeAllBuffers(destination.flush);
+      if (destination.kind === 'error') {
+        this.showRunError();
+        return false;
+      }
+      if (destination.kind === 'pause') {
+        return this.router.navigate([`/native-test/${this.testId}/status`], { skipLocationChange: true, state: { force } });
+      }
+      const target = navigation.targets[destination.target];
+      return this.router.navigate([`/native-test/${this.testId}/u/${target}`], { state: { force } });
+    }
+    if (destination.kind === 'end') {
       // IQB 19.2 sends the player's end request through the regular leave guards.
       if (!force && originalUiVersion() === '19.2') return this.router.navigate(['/r/starter']);
       return this.terminateTest(
@@ -943,32 +936,31 @@ export class TestControllerService {
         force,
         this.booklet?.config.lock_test_on_termination === 'ON'
       );
-    default:
-      const targetIsCurrent = this.currentUnitSequenceId.toString(10) === navString;
-      let reload = Date.now() >> 11;
-      if (unitEntry?.refreshTimer || unitEntry?.ownsGoto) {
-        reload = Date.now();
-        if (this.router.parseUrl(this.router.url).queryParams['reload'] === String(reload)) reload += 1;
-      }
-      return this.router.navigate(
-        [`/native-test/${this.testId}/u/${navString}`],
-        {
-          state: { force },
-          info: unitEntry,
-          queryParams: targetIsCurrent ? { reload } : {}
-          //  unit shall be reloaded even if we are there already there
-        }
-      )
-        .then(navOk => {
-          if (!navOk && !targetIsCurrent && unitEntry?.ownsGoto?.() !== false) {
-            // happens when a goto goes to a unit which does exist, but is not accessible
-            if (this.shouldShowConfirmationUI()) {
-              this.ms.showSnackbar(`Navigation zu ${navString} nicht erlaubt.`);
-            }
-          }
-          return navOk;
-        });
     }
+    const targetIsCurrent = this.currentUnitSequenceId.toString(10) === navString;
+    let reload = Date.now() >> 11;
+    if (unitEntry?.refreshTimer || unitEntry?.ownsGoto) {
+      reload = Date.now();
+      if (this.router.parseUrl(this.router.url).queryParams['reload'] === String(reload)) reload += 1;
+    }
+    return this.router.navigate(
+      [`/native-test/${this.testId}/u/${navString}`],
+      {
+        state: { force },
+        info: unitEntry,
+        queryParams: targetIsCurrent ? { reload } : {}
+        //  unit shall be reloaded even if we are there already there
+      }
+    )
+      .then(navOk => {
+        if (!navOk && !targetIsCurrent && unitEntry?.ownsGoto?.() !== false) {
+          // happens when a goto goes to a unit which does exist, but is not accessible
+          if (this.shouldShowConfirmationUI()) {
+            this.ms.showSnackbar(`Navigation zu ${navString} nicht erlaubt.`);
+          }
+        }
+        return navOk;
+      });
   }
 
   private showRunError(): void {

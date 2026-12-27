@@ -1319,3 +1319,56 @@ for (const scenario of timerScenarios) {
   assert.deepEqual(trace, expectedTraces[scenario.name]);
  });
 }
+
+import { NEVER } from 'rxjs';
+import { loadWebModule } from './test-web-module.mjs';
+
+const controllerRoot = new URL('../apps/web/src/app/native-participant/test-controller/', import.meta.url);
+
+test('player commands select the existing buffer reasons and aliases stay direct', async () => {
+ const { resolveUnitNavigation } = await loadWebModule(controllerRoot, 'util/unit-navigation.util');
+ const { UnitNavigationTarget } = await loadWebModule(controllerRoot, 'interfaces/test-controller.interfaces');
+ const resolve = value => resolveUnitNavigation(value, UnitNavigationTarget);
+ for (const target of ['next', 'previous', 'first', 'last']) {
+  assert.deepEqual(resolve('#' + target), {
+   kind: 'relative', target, flush: 'setUnitNavigationRequest(#' + target + ' ' + target.toUpperCase()
+  });
+  assert.deepEqual(resolve(target), {kind: 'direct'});
+ }
+ assert.deepEqual(resolve('#pause'), {kind: 'pause', flush: 'setUnitNavigationRequest(#pause NEXT'});
+ assert.deepEqual(resolve('#error'), {kind: 'error', flush: 'setUnitNavigationRequest(#error NEXT'});
+ assert.deepEqual(resolve('#end'), {kind: 'end'});
+ for (const alias of ['#unknown', '42', 'toString', '__proto__', 'end']) {
+  assert.deepEqual(resolve(alias), {kind: 'direct'});
+ }
+});
+
+test('a late player reply cannot replace a newer move or pause', async () => {
+ const {createService} = await loadController({timer: () => NEVER, originalUiVersion: () => '19.2'});
+ for (const replacement of ['#pause', '#next', '#end']) {
+  const moves = [];
+  const first = Promise.withResolvers();
+  let prepare = 0;
+  const controller = createService();
+  try {
+   Object.assign(controller, {
+    booklet: {config:{}}, testId: 'clock-test',
+    nativePlayer: {channel: {prepareUnitMove: () => ++prepare === 1 ? first.promise : undefined}},
+    closeAllBuffers: async reason => { moves.push(reason); return {targets:{next:5}}; },
+    router: {navigate: async ([target]) => { moves.push(target); return true; }}
+   });
+   const previous = controller.setUnitNavigationRequest('2');
+   assert.equal(await controller.setUnitNavigationRequest(replacement), true);
+   first.resolve(true);
+   assert.equal(await previous, false);
+   const expected = {
+    '#pause': ['setUnitNavigationRequest(#pause NEXT', '/native-test/clock-test/status'],
+    '#next': ['setUnitNavigationRequest(#next NEXT', '/native-test/clock-test/u/5'],
+    '#end': ['/r/starter']
+   };
+   assert.deepEqual(moves, expected[replacement]);
+  } finally {
+   controller.ngOnDestroy();
+  }
+ }
+});
