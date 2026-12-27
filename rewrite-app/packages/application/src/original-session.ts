@@ -35,10 +35,17 @@ export type OriginalSessionPort = {
 
 export type CompleteOriginalStudyMonitorLogin = (entry: OriginalOperationalDefinition, groups: OriginalTestGroupMonitorAccess[]) => OriginalAccessSet;
 
+type SessionRepository = Pick<FirstSliceRepository,
+  'findOriginalSessionTokenByHash'
+  | 'listOriginalParticipantGroupsByWorkspace'
+  | 'listOriginalSessionTestFlags'
+  | 'listParticipantRosterEntriesByWorkspace'
+>;
+
 /** Participant-native AccessSet boundary. No release activation, Test creation,
  * password replay, guessed ownership, or private session IDs enter its reads. */
 export function createOriginalSessionPort(input: {
-  auth: OriginalAuthenticationPort; repository: FirstSliceRepository;
+  auth: OriginalAuthenticationPort; repository: SessionRepository;
   registerDependants: (person: ParticipantSession, completeStudyLogin: CompleteOriginalStudyMonitorLogin) => Promise<OriginalAccessSet | undefined>;
   assignments: (entry: ParticipantRosterEntry, code: string) => ParticipantBookletAssignment[];
   operational: (scope:{tenantId:string;workspaceId:string},loginKey:string)=>Promise<OriginalOperationalDefinition|null>;

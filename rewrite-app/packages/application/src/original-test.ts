@@ -58,8 +58,15 @@ const unavailable = () => new FirstSliceError(409, 'original_test_history_unknow
 const timerExitPhase = (timer:OriginalNativeTestletTimer):string => timer.exitPhase ??
   createHash('sha256').update(JSON.stringify([timer.testletKey,timer.startedAt,timer.expiresAt])).digest('hex');
 
+type TestCreationRepository = Pick<FirstSliceRepository,
+  'getOrCreateOriginalPersonTest'
+  | 'getOrCreateOriginalTestNumber'
+  | 'getOrCreateTestRunForAssignment'
+  | 'listOriginalPersonTestIdentities'
+>;
+
 /** Creation does not enter a controller, open a Test, save state or start timers. */
-export type OriginalTestCreationContext={repository:FirstSliceRepository;now:()=>string;id:()=>string;
+export type OriginalTestCreationContext={repository: TestCreationRepository;now:()=>string;id:()=>string;
   currentBooklet:(person:ParticipantSession,fileId:string)=>Promise<{contentReleaseId:string;booklet:ContentReleaseBookletEntry}>};
 export function prepareOriginalPersonTestCandidate(person: ParticipantSession, name: ReturnType<typeof parseOriginalTestName>,
   current: {contentReleaseId: string; booklet: ContentReleaseBookletEntry}, timestamp: string, id: string): TestRun {
@@ -107,8 +114,20 @@ export async function createOriginalPersonTest(input:OriginalTestCreationContext
     return reservation.originalTestNumber;
 }
 
+type TestRepository = TestCreationRepository & Pick<FirstSliceRepository,
+  'appendOriginalTestLogs'
+  | 'findOriginalSessionTokenByHash'
+  | 'findOriginalTestNumber'
+  | 'getOrCreateOriginalWorkspaceNumber'
+  | 'getTestRunById'
+  | 'listParticipantRosterEntriesByWorkspace'
+  | 'lockOriginalTest'
+  | 'matchesOriginalWorkspaceNumber'
+  | 'mutateParticipantRun'
+>;
+
 export function createOriginalTestPort(input: {
-  auth: OriginalAuthenticationPort; repository: FirstSliceRepository; now: () => string; id: () => string;
+  auth: OriginalAuthenticationPort; repository: TestRepository; now: () => string; id: () => string;
   useServerConnectionTime?: boolean;
   readBooklet:(person:ParticipantSession,fileId:string)=>Promise<OriginalBookletFiles>;
   readResource:(scope:{tenantId:string;workspaceId:string},path:string)=>Promise<{bytes:Uint8Array;contentType:string}>;

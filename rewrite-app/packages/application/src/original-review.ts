@@ -1,4 +1,4 @@
-import {readOriginalReviewReports} from './original-review-report.js';
+import {readOriginalReviewReports, type OriginalReviewReportReader} from './original-review-report.js';
 import type {OriginalReportFormat} from '@testcenter-rewrite-app/contracts';
 import type {FirstSliceRepository} from './index.js';
 import type {OriginalAuthenticationPort} from './original-authentication.js';
@@ -16,7 +16,11 @@ export type OriginalReviewPort={
   delete(input:Request&{reviewNumber:string}):Promise<void>;
   export(input:{token:string;format:OriginalReportFormat}):Promise<{status:200|204;body:string}>;
 };
-export function createOriginalReviewPort(input:{repository:FirstSliceRepository;auth:OriginalAuthenticationPort;now:()=>string;id:()=>string;
+
+type ReviewRepository = OriginalReviewReportReader['repository'] &
+  Pick<FirstSliceRepository, 'findOriginalTestNumber' | 'mutateOriginalReview'>;
+
+export function createOriginalReviewPort(input:{repository: ReviewRepository;auth:OriginalAuthenticationPort;now:()=>string;id:()=>string;
   timeZone:string;labels:(scope:{tenantId:string;workspaceId:string},bookletName:string)=>Promise<{bookletLabel:string;unitLabels:Record<string,string>}>}):OriginalReviewPort{
   const authorize=async(request:Request&{write:boolean})=>{
     if(request.write)requireOriginalReviewMode(await readOriginalPerson(input.auth,request.token));

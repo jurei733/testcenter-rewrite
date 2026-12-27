@@ -4,7 +4,15 @@ import {originalReviewHistoryUnavailable, originalReviewSqlTime} from './origina
 import {formatOriginalReviewTimestamp,type OriginalReviewReportRecord,type OriginalReportLabels} from './original-workspace-report-wire.js';
 
 export type OriginalReviewReportProjection={reviewId:string;record:OriginalReviewReportRecord;labels:OriginalReportLabels};
-export type OriginalReviewReportReader={repository:FirstSliceRepository;timeZone:string;
+
+type ReviewReportRepository = Pick<FirstSliceRepository,
+  'listOriginalLoginBindingsByWorkspace'
+  | 'listOriginalPersonTestIdentities'
+  | 'listOriginalReviews'
+  | 'listOriginalReviewsByPerson'
+>;
+
+export type OriginalReviewReportReader={repository: ReviewReportRepository;timeZone:string;
  labels:(scope:{tenantId:string;workspaceId:string},bookletName:string)=>Promise<{bookletLabel:string;unitLabels:Record<string,string>}>};
 
 /** Participant Review reports preserve raw nullable fields and numeric pages. */

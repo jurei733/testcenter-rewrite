@@ -27,8 +27,15 @@ export type OriginalAuthenticationPort = {
   logout(input: {token: string}): Promise<void>;
 };
 
+type AuthenticationRepository = Pick<FirstSliceRepository,
+  'findOriginalSessionTokenByHash'
+  | 'findParticipantSessionByAccessTokenHash'
+  | 'getAdminSessionByToken'
+  | 'getOrCreateOriginalSessionToken'
+>;
+
 export function createOriginalAuthentication(input: {
-  repository: FirstSliceRepository;
+  repository: AuthenticationRepository;
   access: ParticipantAccessPort;
   authenticate: (name: string, password: string) => Promise<OriginalAuthenticationPrincipal>;
   resolve: (scope: Pick<OriginalSessionToken, 'tenantId' | 'workspaceId' | 'subjectKey'>) => Promise<OriginalAuthenticationPrincipal>;

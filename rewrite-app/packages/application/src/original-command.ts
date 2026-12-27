@@ -21,7 +21,22 @@ export type OriginalCommandPort={
  pageConnectionLost(input:{token:string;testNumber:string;pageId:unknown}):Promise<void>;
  acknowledge(input:{token:string;testNumber:string;commandNumber:string;nativeStateProtocol?:unknown}):Promise<AcknowledgementReason|{reason:AcknowledgementReason;nativeStateBase:OriginalNativeStateWriteBase}>;
 };
-export function createOriginalCommandPort(input:{auth:OriginalAuthenticationPort;repository:FirstSliceRepository;now:()=>string;id:()=>string;
+
+type CommandRepository = Pick<FirstSliceRepository,
+  'acknowledgeOriginalCommand'
+  | 'appendOriginalCommand'
+  | 'appendOriginalTestLogs'
+  | 'findOriginalCommandTarget'
+  | 'findOriginalTestNumber'
+  | 'getTestRunById'
+  | 'listOriginalCommands'
+  | 'listParticipantRosterEntriesByWorkspace'
+  | 'mutateParticipantRun'
+  | 'reserveOriginalCommandNumber'
+  | 'touchOriginalCommandPolling'
+>;
+
+export function createOriginalCommandPort(input:{auth:OriginalAuthenticationPort;repository: CommandRepository;now:()=>string;id:()=>string;
  useServerConnectionTime?:boolean;
  resolveTimerDestination?:(person:ParticipantSession,run:TestRun,unitAlias:string)=>Promise<OriginalTimerDestination|undefined>
 }):OriginalCommandPort{
