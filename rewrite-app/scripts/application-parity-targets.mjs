@@ -936,6 +936,7 @@ export const applicationTargets = [
     systemCheck("native-anonymous-system-check-aspect-2123-immediate-next-persists-the-final-text-and-radio-selection"),
     systemCheck("native-system-check-network-restart-saves-current-run-only"),
     systemCheck("native-anonymous-system-check-anonymous-key-and-untrimmed-title-persist"),
+    systemCheck("native-anonymous-system-check-report-title-retains-focus-after-opening"),
     systemCheck("native-anonymous-system-check-cancel-and-immediate-back-leave-the-report-unsent"),
     systemCheck("native-anonymous-system-check-save-and-immediate-back-persist-the-confirmed-questionnaire-once"),
     systemCheck("native-anonymous-system-check-cancel-and-immediate-exit-leave-the-report-unsent"),

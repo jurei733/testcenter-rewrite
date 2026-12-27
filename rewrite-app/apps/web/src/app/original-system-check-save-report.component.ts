@@ -83,7 +83,9 @@ export class OriginalSystemCheckSaveReportComponent implements OnInit, OnDestroy
       panelClass: "original-system-check-save-report-dialog",
       data: { aboutPassword: this.aboutPassword, aboutReportId: this.aboutReportId, reportIdLabel: this.reportIdLabel,sourceValues:this.sourceValues },
       ariaLabelledBy: "systemCheckSaveReportTitle", ariaDescribedBy: "systemCheckSaveReportDescription",
-      autoFocus: "#systemCheckSaveReportKey"
+      // Apply initial focus before a user can move to the title during the opening animation.
+      autoFocus: "#systemCheckSaveReportKey",
+      delayFocusTrap: false
     });
     this.owner?.addEventListener("abort", this.retire, {once: true});
     this.closed = this.dialog.afterClosed().subscribe(result => {

@@ -58,7 +58,21 @@ export async function runNativeAnonymousSystemChecks({browser,out,validator,mark
   await page.reload();await page.getByText('Bitte klicken Sie auf den Schalter, um den Check zu starten!',{exact:true}).waitFor();assert.equal(await page.locator('button.starter').count(),1);assert.match(page.url(),/check-starter$/);await capture('selection-one');passed('single-public-check-keeps-explicit-selection');
   const report=async(target=page)=>{await target.getByRole('button',{name:/Owned public check/}).click();await target.waitForURL(/\/w$/);await target.locator('#syscheck-next-step:not([disabled])').waitFor();await target.locator('#syscheck-next-step').click();await target.waitForURL(/\/r$/);};
   await report();await page.locator('#saveSystemCheckReportButton').click();const dialog=page.getByRole('dialog');await dialog.getByRole('heading',{name:'Bericht senden',exact:true}).waitFor();
-  const save=page.locator('#systemCheckSaveReportConfirmButton');assert.equal(await save.isDisabled(),true);await page.locator('#systemCheckSaveReportKey').fill('owned-key');await page.locator('#systemCheckSaveReportId').fill(' A');assert.equal(await save.isDisabled(),true);await page.locator('#systemCheckSaveReportId').fill(sourceBody(0).title);assert.equal(await save.isEnabled(),true);await capture('anonymous-save-dialog');
+  const save = page.locator('#systemCheckSaveReportConfirmButton');
+  const reportKey = page.locator('#systemCheckSaveReportKey');
+  const reportTitle = page.locator('#systemCheckSaveReportId');
+  assert.equal(await save.isDisabled(), true);
+  await reportKey.fill('owned-key');
+  await reportTitle.fill(' A');
+  assert.equal(await save.isDisabled(), true);
+  await reportTitle.fill(sourceBody(0).title);
+  assert.equal(await save.isEnabled(), true);
+  // Capture waits for the opening animation. Focus must stay where the user last typed.
+  await capture('anonymous-save-dialog');
+  assert.equal(await reportTitle.evaluate(input => input === document.activeElement), true);
+  assert.equal(await reportTitle.inputValue(), sourceBody(0).title);
+  assert.equal(await reportKey.inputValue(), 'owned-key');
+  passed('report-title-retains-focus-after-opening');
   await save.click();await page.locator('#globalConfirmationTitle').waitFor();assert.equal(bodies[0].authenticated,false);assert.equal(bodies[0].body.title,sourceBody(0).title);assert.equal(bodies[0].body.keyPhrase,sourceBody(0).keyPhrase);assert.equal((await records())[0].title,sourceBody(0).title);await page.locator('#globalConfirmationCancelButton').click();await page.waitForURL(/\/native-start$/);passed('anonymous-key-and-untrimmed-title-persist');
   await upload('other.xml',systemCheckXml('SysCheck','<Metadata><Id>R104.OTHER</Id><Label>Owned other check</Label><Description>Owned other description</Description></Metadata><Config skipnetwork="true"/>'));
   await page.goto(base+'/app/r/check-starter');await page.getByText('Bitte wählen Sie einen Check aus!',{exact:true}).waitFor();assert.equal(await page.locator('button.starter').count(),2);await capture('selection-many');passed('public-multiple-checks');
