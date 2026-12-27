@@ -1,11 +1,10 @@
-import type { FirstSliceServices } from "@testcenter-rewrite-app/application";
+import type { FirstSliceRepository, FirstSliceServices } from "@testcenter-rewrite-app/application";
 import type {
   IssueMonitorRunCommandRequest,
   IssueMonitorRunCommandResponse,
   IssueMonitorRunCommandsRequest,
   IssueMonitorRunCommandsResponse
 } from "@testcenter-rewrite-app/contracts";
-import type { RouteRuntime } from "../index.js";
 import {
   canAccessMonitorRuns,
   getMonitorGroupKeys,
@@ -18,7 +17,7 @@ import { monitorRunCommandPattern, monitorRunCommandsPattern } from "./route-pat
 
 type MonitorControlRequest = HttpRequest & {
   services: Pick<FirstSliceServices, "monitorControl" | "monitorRead">;
-  runtime: RouteRuntime;
+  runtime: { repository: FirstSliceRepository };
   readRequestJsonBody: <T>() => Promise<T>;
 };
 

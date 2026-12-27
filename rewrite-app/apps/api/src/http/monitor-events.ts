@@ -1,17 +1,19 @@
-import type { FirstSliceServices } from "@testcenter-rewrite-app/application";
-import type { RouteRuntime } from "../index.js";
+import type { FirstSliceRepository, FirstSliceServices } from "@testcenter-rewrite-app/application";
 import { readBearerToken } from "./bearer-token.js";
 import { getMonitorGroupKeys, resolveMonitorOperatorAccess } from "./monitor-access.js";
 import { streamMonitorEvents } from "./monitor-stream.js";
 import { decodeRouteGroup } from "./query.js";
-import type { HttpRequest } from "./request.js";
+import type { HttpRequest, StreamLifecycle } from "./request.js";
 import { sendError } from "./responses.js";
 import { monitorEventStreamPattern } from "./route-patterns.js";
 import { resolveOperatorAdminAccess } from "./workspace-access.js";
 
 type MonitorEventsRequest = HttpRequest & {
   services: Pick<FirstSliceServices, "adminAuth" | "monitorRead">;
-  runtime: RouteRuntime;
+  runtime: StreamLifecycle & {
+    config: { operatorAuthRequired: boolean };
+    repository: FirstSliceRepository;
+  };
 };
 
 export async function handleMonitorEventsHttp(input: MonitorEventsRequest): Promise<boolean> {

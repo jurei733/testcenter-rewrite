@@ -1,15 +1,14 @@
 import type { FirstSliceServices } from "@testcenter-rewrite-app/application";
-import type { RouteRuntime } from "../index.js";
 import { readBearerToken } from "./bearer-token.js";
 import { streamParticipantEvents } from "./participant-stream.js";
 import { decodeRouteGroup } from "./query.js";
-import type { HttpRequest } from "./request.js";
+import type { HttpRequest, StreamLifecycle } from "./request.js";
 import { sendError } from "./responses.js";
 import { participantEventStreamPattern } from "./route-patterns.js";
 
 type ParticipantEventsRequest = HttpRequest & {
   services: Pick<FirstSliceServices, "participantAccess" | "participantRuntime">;
-  runtime: RouteRuntime;
+  runtime: StreamLifecycle;
 };
 
 export async function handleParticipantEventsHttp(input: ParticipantEventsRequest): Promise<boolean> {

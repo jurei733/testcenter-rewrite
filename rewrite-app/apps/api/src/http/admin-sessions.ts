@@ -12,7 +12,6 @@ import type {
   RevokeAdminSessionsRequest,
   RevokeAdminSessionsResponse
 } from "@testcenter-rewrite-app/contracts";
-import type { RouteRuntime } from "../index.js";
 import {
   formatAdminSessionsCsv,
   toAdminSessionDirectoryItem,
@@ -22,13 +21,13 @@ import {
 import { parseAdminSessionListQuery } from "./admin-query.js";
 import { requireBearerToken } from "./bearer-token.js";
 import { decodeRouteGroup } from "./query.js";
-import type { HttpRequest } from "./request.js";
+import type { HttpRequest, LoginProtection } from "./request.js";
 import { sendCsv, sendError, sendJson } from "./responses.js";
 import { adminSessionRevokePattern } from "./route-patterns.js";
 
 type AdminSessionsRequest = HttpRequest & {
   services: Pick<FirstSliceServices, "adminAuth" | "originalAdminSession">;
-  runtime: RouteRuntime;
+  runtime: LoginProtection;
   readRequestJsonBody: <T>() => Promise<T>;
 };
 

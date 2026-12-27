@@ -6,7 +6,6 @@ import type {
   UploadAttachmentFileRequest,
   UploadAttachmentFileResponse
 } from "@testcenter-rewrite-app/contracts";
-import type { RouteBodyReaders, RouteRuntime } from "../index.js";
 import { requireBearerToken } from "./bearer-token.js";
 import { decodeRouteGroup } from "./query.js";
 import type { HttpRequest } from "./request.js";
@@ -20,13 +19,17 @@ type AttachmentsRequest = HttpRequest & {
     | "listAttachments"
     | "uploadAttachmentFile"
   > };
-  runtime: RouteRuntime;
+  runtime: { config: { maxSourcePackageJsonBodyBytes: number } };
   readSourcePackageRequestJsonBody: <T>() => Promise<T>;
   attachmentListMatch: RegExpExecArray | null;
   attachmentDetailMatch: RegExpExecArray | null;
   attachmentFileUploadMatch: RegExpExecArray | null;
   attachmentFileDetailMatch: RegExpExecArray | null;
-  readMultipartAttachmentUpload: RouteBodyReaders["readMultipartAttachmentUpload"];
+  readMultipartAttachmentUpload: (
+    request: HttpRequest["request"],
+    contentType: string,
+    maxBytes: number
+  ) => Promise<UploadAttachmentFileRequest>;
 };
 
 export async function handleAttachmentsHttp(input: AttachmentsRequest): Promise<boolean> {

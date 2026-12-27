@@ -11,7 +11,6 @@ import type {
   ParticipantNativeCommandRequest,
   ParticipantNativeCommandResponse
 } from "@testcenter-rewrite-app/contracts/participant-native-command";
-import type { RouteBodyReaders, RouteRuntime } from "../index.js";
 import { readBearerToken } from "./bearer-token.js";
 import { decodeRouteGroup } from "./query.js";
 import type { HttpRequest } from "./request.js";
@@ -26,9 +25,9 @@ import {
 
 type ParticipantStateRequest = HttpRequest & {
   services: Pick<FirstSliceServices, "participantAccess" | "participantRuntime">;
-  runtime: RouteRuntime;
+  runtime: { config: { maxJsonBodyBytes: number } };
   currentRunStateMatch: RegExpExecArray | null;
-  readJsonBody: RouteBodyReaders["readJsonBody"];
+  readJsonBody: <T>(request: HttpRequest["request"], maxBytes: number) => Promise<T>;
 };
 
 export async function handleParticipantStateHttp(input: ParticipantStateRequest): Promise<boolean> {

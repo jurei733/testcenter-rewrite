@@ -20,7 +20,7 @@ import {
   operatorAdminUserIdByRequest,
   resolveMonitorOperatorAccess
 } from "./http/monitor-access.js";
-import type { MonitorRouteScope } from "./http/monitor-access.js";
+import type { MonitorRouteScope, OperatorAccessScope } from "./http/monitor-access.js";
 import { handleMonitorControlHttp } from "./http/monitor-control.js";
 import { handleMonitorEventsHttp } from "./http/monitor-events.js";
 import { handleOpenRunsHttp } from "./http/open-runs.js";
@@ -156,7 +156,6 @@ import { handleSystemCheckAccessHttp } from "./http/system-check-access.js";
 import { handleSystemChecksHttp } from "./http/system-checks.js";
 import { handleTenantsHttp } from "./http/tenants.js";
 import { resolveOperatorAdminAccess } from "./http/workspace-access.js";
-import type { OperatorAccessScope } from "./http/workspace-access.js";
 import { handleWorkspaceFilesHttp } from "./http/workspace-files.js";
 import { handleWorkspaceOverviewHttp } from "./http/workspace-overview.js";
 import { handleWorkspaceResultsHttp } from "./http/workspace-results.js";
@@ -2132,12 +2131,6 @@ const publishBugReport = async (input: {
 type ProductionApiServerOptions = {
   originalSessionErrorId?: () => string;
   decorateRepository?: (repository: FirstSliceRepository) => FirstSliceRepository;
-};
-
-export type RouteRuntime = Awaited<ReturnType<typeof createApiRuntime>>;
-export type RouteBodyReaders = {
-  readJsonBody: typeof readJsonBody;
-  readMultipartAttachmentUpload: typeof readMultipartAttachmentUpload;
 };
 
 const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntime>>, broadcaster?:NativeBroadcaster, options: ProductionApiServerOptions = {}) =>

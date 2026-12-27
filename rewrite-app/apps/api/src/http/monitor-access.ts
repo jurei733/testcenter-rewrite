@@ -1,7 +1,11 @@
 import type { FirstSliceRepository } from "@testcenter-rewrite-app/application";
 import type { AdminRoleAssignment } from "@testcenter-rewrite-app/domain";
 import type { IncomingMessage } from "node:http";
-import type { OperatorAccessScope } from "./workspace-access.js";
+
+export type OperatorAccessScope =
+  | { kind: "platform" }
+  | { kind: "tenant"; tenantKey: string }
+  | { kind: "workspace"; tenantKey: string; workspaceKey: string };
 
 export type MonitorRouteScope =
   | { kind: "workspace_monitor" }

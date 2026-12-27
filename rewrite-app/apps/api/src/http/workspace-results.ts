@@ -14,7 +14,7 @@ import type {
   ListParticipantTestLogsResponse
 } from "@testcenter-rewrite-app/contracts";
 import type { OriginalGroupResult } from "@testcenter-rewrite-app/contracts/original-group-results";
-import type { RouteRuntime } from "../index.js";
+import type { WorkspaceReadAccess } from "./workspace-access.js";
 import { requireBearerToken } from "./bearer-token.js";
 import { decodeRouteGroup } from "./query.js";
 import type { HttpRequest } from "./request.js";
@@ -25,7 +25,7 @@ import { verifyCurrentWorkspaceReadAccess } from "./workspace-access.js";
 
 type WorkspaceResultsRequest = HttpRequest & {
   services: Pick<FirstSliceServices, "originalGroupResults" | "originalTestAdministration" | "originalWorkspaceAdministration" | "workspaceAdminRead" | "workspaceResults">;
-  runtime: RouteRuntime;
+  runtime: WorkspaceReadAccess;
   readRequestJsonBody: <T>() => Promise<T>;
   detailedResponsesMatch: RegExpExecArray | null;
   groupResultsMatch: RegExpExecArray | null;

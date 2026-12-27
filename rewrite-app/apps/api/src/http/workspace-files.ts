@@ -6,15 +6,14 @@ import type {
   UploadWorkspaceFileRequest,
   UploadWorkspaceFileResponse
 } from "@testcenter-rewrite-app/contracts";
-import type { RouteRuntime } from "../index.js";
 import { decodeRouteGroup } from "./query.js";
-import type { HttpRequest } from "./request.js";
+import type { HttpRequest, WorkspaceFileProfile } from "./request.js";
 import { sendError, sendJson } from "./responses.js";
 import { workspaceFileCatalogPattern, workspaceFileReplacementPattern } from "./route-patterns.js";
 
 type WorkspaceFilesRequest = HttpRequest & {
   services: Pick<FirstSliceServices, "contentIntake" | "workspaceAdminRead">;
-  runtime: RouteRuntime;
+  runtime: WorkspaceFileProfile;
   readSourcePackageRequestJsonBody: <T>() => Promise<T>;
 };
 

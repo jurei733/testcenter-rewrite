@@ -1,6 +1,6 @@
 import type { FirstSliceServices } from "@testcenter-rewrite-app/application";
 import { randomUUID } from "node:crypto";
-import type { RouteRuntime } from "../index.js";
+import type { SystemCheckMediaConfig } from "../system-check-media.js";
 import { applyParticipantResourceCompatibility } from "../participant-resource-compatibility.js";
 import { participantResourcePathByRequest } from "./participant-resource-path.js";
 import { decodeRouteGroup } from "./query.js";
@@ -17,7 +17,7 @@ import { participantResourcePattern } from "./route-patterns.js";
 
 type ParticipantResourcesRequest = HttpRequest & {
   services: { participantRuntime: Pick<FirstSliceServices["participantRuntime"], "getResource"> };
-  systemCheckMedia: RouteRuntime["config"]["systemCheckMedia"];
+  systemCheckMedia: SystemCheckMediaConfig | undefined;
 };
 
 export async function handleParticipantResourcesHttp(input: ParticipantResourcesRequest): Promise<boolean> {

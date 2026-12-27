@@ -1,5 +1,5 @@
 import type { FirstSliceServices } from "@testcenter-rewrite-app/application";
-import type { RouteRuntime } from "../index.js";
+import type { WorkspaceReadAccess } from "./workspace-access.js";
 import { decodeRouteGroup, parseGroupKeyQuery, parseSelectedResultGroupKeys } from "./query.js";
 import type { HttpRequest } from "./request.js";
 import { buildAttachmentContentDisposition, sendAsset, sendCsv, sendError } from "./responses.js";
@@ -13,7 +13,7 @@ import { verifyCurrentWorkspaceReadAccess } from "./workspace-access.js";
 
 type ResultExportsRequest = HttpRequest & {
   services: Pick<FirstSliceServices, "workspaceAdminRead" | "workspaceReview">;
-  runtime: RouteRuntime;
+  runtime: WorkspaceReadAccess;
   readRequestJsonBody: <T>() => Promise<T>;
 };
 

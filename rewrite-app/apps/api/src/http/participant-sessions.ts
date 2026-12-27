@@ -6,16 +6,15 @@ import type {
   ResumeParticipantSessionRequest,
   ResumeParticipantSessionResponse
 } from "@testcenter-rewrite-app/contracts";
-import type { RouteRuntime } from "../index.js";
 import { readBearerToken } from "./bearer-token.js";
 import { decodeRouteGroup } from "./query.js";
-import type { HttpRequest } from "./request.js";
+import type { HttpRequest, LoginProtection } from "./request.js";
 import { endResponse, securityHeaders, sendError, sendJson } from "./responses.js";
 import { participantSignOutPattern, resumeSessionPattern } from "./route-patterns.js";
 
 type ParticipantSessionsRequest = HttpRequest & {
   services: Pick<FirstSliceServices, "participantAccess" | "participantRuntime">;
-  runtime: RouteRuntime;
+  runtime: LoginProtection;
   readRequestJsonBody: <T>() => Promise<T>;
   readOptionalRequestJsonBody: <T>() => Promise<T | null>;
 };

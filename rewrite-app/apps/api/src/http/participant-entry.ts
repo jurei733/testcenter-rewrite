@@ -5,15 +5,14 @@ import type {
   ParticipantSignInRequest,
   ParticipantSignInResponse
 } from "@testcenter-rewrite-app/contracts";
-import type { RouteRuntime } from "../index.js";
 import { decodeRouteGroup } from "./query.js";
-import type { HttpRequest } from "./request.js";
+import type { HttpRequest, LoginProtection } from "./request.js";
 import { sendError, sendJson } from "./responses.js";
 import { runtimeStatePattern } from "./route-patterns.js";
 
 type ParticipantEntryRequest = HttpRequest & {
   services: Pick<FirstSliceServices, "participantAccess" | "participantRuntime">;
-  runtime: RouteRuntime;
+  runtime: LoginProtection;
   readRequestJsonBody: <T>() => Promise<T>;
 };
 

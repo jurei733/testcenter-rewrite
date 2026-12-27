@@ -7,16 +7,15 @@ import type {
   UpdateWorkspaceRequest,
   UpdateWorkspaceResponse
 } from "@testcenter-rewrite-app/contracts";
-import type { RouteRuntime } from "../index.js";
 import { requireBearerToken } from "./bearer-token.js";
 import { operatorAdminUserIdByRequest } from "./monitor-access.js";
 import { decodeRouteGroup } from "./query.js";
-import type { HttpRequest } from "./request.js";
+import type { HttpRequest, WorkspaceFileProfile } from "./request.js";
 import { sendCsv, sendError, sendJson } from "./responses.js";
 
 type WorkspaceOverviewRequest = HttpRequest & {
   services: Pick<FirstSliceServices, "platform" | "workspaceAdminRead">;
-  runtime: RouteRuntime;
+  runtime: WorkspaceFileProfile;
   readRequestJsonBody: <T>() => Promise<T>;
   workspaceOverviewMatch: RegExpExecArray | null;
   workspaceOverviewCsvExportMatch: RegExpExecArray | null;

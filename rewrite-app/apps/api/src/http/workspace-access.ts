@@ -1,16 +1,17 @@
 import { FirstSliceError } from "@testcenter-rewrite-app/application";
-import type { FirstSliceRepository } from "@testcenter-rewrite-app/application";
+import type { FirstSliceRepository, FirstSliceServices } from "@testcenter-rewrite-app/application";
 import type { GetSystemCheckAccessResponse } from "@testcenter-rewrite-app/contracts";
 import type { AdminRoleAssignment } from "@testcenter-rewrite-app/domain";
 import type { IncomingMessage } from "node:http";
-import type { RouteRuntime } from "../index.js";
+import type { OperatorAccessScope } from "./monitor-access.js";
 import { readBearerToken } from "./bearer-token.js";
 import { describeOperatorAccessScope } from "./monitor-access.js";
 
-export type OperatorAccessScope =
-  | { kind: "platform" }
-  | { kind: "tenant"; tenantKey: string }
-  | { kind: "workspace"; tenantKey: string; workspaceKey: string };
+export type WorkspaceReadAccess = {
+  config: { operatorAuthRequired: boolean };
+  repository: FirstSliceRepository;
+  services: { adminAuth: Pick<FirstSliceServices["adminAuth"], "getCurrentSession"> };
+};
 
 export const resolveOperatorAdminAccess = async (
   repository: FirstSliceRepository,
@@ -69,7 +70,7 @@ export const resolveOperatorAdminAccess = async (
 };
 
 export const verifyCurrentWorkspaceReadAccess = (
-  runtime: RouteRuntime,
+  runtime: WorkspaceReadAccess,
   request: IncomingMessage,
   tenantKey: string,
   workspaceKey: string
