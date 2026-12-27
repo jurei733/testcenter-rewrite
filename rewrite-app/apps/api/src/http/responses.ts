@@ -36,6 +36,21 @@ export const endResponse = (response: ServerResponse, body?: string | Buffer): v
   response.end(body);
 };
 
+export const sendCsv = (
+  response: ServerResponse,
+  statusCode: number,
+  filename: string,
+  text: string
+): void => {
+  response.writeHead(statusCode, {
+    ...securityHeaders,
+    "content-type": "text/csv; charset=utf-8",
+    "content-disposition": `attachment; filename="${filename}"`,
+    "cache-control": "private, no-store"
+  });
+  endResponse(response, text);
+};
+
 export const buildAttachmentContentDisposition = (
   filename: string,
   preserveWhitespace = false,

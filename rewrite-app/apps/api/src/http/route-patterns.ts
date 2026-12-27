@@ -1,0 +1,35 @@
+import { productionApiRoutes } from "@testcenter-rewrite-app/contracts";
+
+export const createRoutePattern = (template: string): RegExp =>
+  new RegExp(
+    `^${template
+      .replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+      .replace(/:([A-Za-z0-9_]+)/g, "(?<$1>[^/]+)")}$`
+  );
+
+const responseCsvExportPattern = createRoutePattern(
+  productionApiRoutes.workspace.exportResponseCsv
+);
+
+const originalResultArchiveExportPattern = createRoutePattern(
+  productionApiRoutes.workspace.exportOriginalResultArchive
+);
+
+const logCsvExportPattern = createRoutePattern(
+  productionApiRoutes.workspace.exportLogCsv
+);
+
+const reviewCsvExportPattern = createRoutePattern(
+  productionApiRoutes.workspace.exportReviewCsv
+);
+
+export const resultExportRoutes = [
+  ["responses.csv", responseCsvExportPattern, productionApiRoutes.workspace.exportResponseCsv],
+  ["logs.csv", logCsvExportPattern, productionApiRoutes.workspace.exportLogCsv],
+  ["reviews.csv", reviewCsvExportPattern, productionApiRoutes.workspace.exportReviewCsv],
+  ["original-results.zip", originalResultArchiveExportPattern, productionApiRoutes.workspace.exportOriginalResultArchive]
+] as const;
+
+export const originalGroupResultsPattern = createRoutePattern(productionApiRoutes.workspace.listOriginalGroupResults);
+
+export const originalTestSessionsPattern = createRoutePattern(productionApiRoutes.workspace.listOriginalTestSessions);

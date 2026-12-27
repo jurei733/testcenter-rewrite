@@ -2,15 +2,30 @@ import { handleApplicationAssetHttp } from "./http/application-asset.js";
 import { handleApplicationChangesHttp } from "./http/application-changes.js";
 import { handleApplicationSettingsHttp } from "./http/application-settings.js";
 import { readBearerToken, requireBearerToken } from "./http/bearer-token.js";
+import { handleDeleteResultsHttp } from "./http/delete-results.js";
+import { describeOperatorAccessScope } from "./http/monitor-access.js";
+import { decodeRouteGroup, parseOperatorReadLimit, readOptionalQueryValue } from "./http/query.js";
 import {
   buildAttachmentContentDisposition,
   endResponse,
   headResponses,
   securityHeaders,
   sendAsset,
+  sendCsv,
   sendError,
   sendJson
 } from "./http/responses.js";
+import { handleResultExportsHttp } from "./http/result-exports.js";
+import { parseWorkspaceReviewListQuery } from "./http/result-query.js";
+import {
+  createRoutePattern,
+  originalGroupResultsPattern,
+  originalTestSessionsPattern,
+  resultExportRoutes
+} from "./http/route-patterns.js";
+import { resolveOperatorAdminAccess, verifyCurrentWorkspaceReadAccess } from "./http/workspace-access.js";
+import type { OperatorAccessScope } from "./http/workspace-access.js";
+import { handleWorkspaceResultsHttp } from "./http/workspace-results.js";
 import {handleOriginalAssetHttp,originalAssetRouteLabel} from './original-asset-http.js';
 import {MAX_PARTICIPANT_RESOURCE_BYTE_RANGES,originalFileRangeReply,selectOriginalFileRanges} from './original-file-byte-ranges.js';
 import {handleOriginalSystemCheckHttp,originalSystemCheckRouteLabel} from './original-system-check-http.js';
@@ -1451,21 +1466,6 @@ const sendText = (
   endResponse(response, text);
 };
 
-const sendCsv = (
-  response: ServerResponse,
-  statusCode: number,
-  filename: string,
-  text: string
-): void => {
-  response.writeHead(statusCode, {
-    ...securityHeaders,
-    "content-type": "text/csv; charset=utf-8",
-    "content-disposition": `attachment; filename="${filename}"`,
-    "cache-control": "private, no-store"
-  });
-  endResponse(response, text);
-};
-
 const sendParticipantResourceAsset = (
   response: ServerResponse,
   statusCode: number,
@@ -2234,13 +2234,6 @@ const isFirstSliceError = (value: unknown): value is FirstSliceError =>
   "statusCode" in value &&
   "errorCode" in value;
 
-const createRoutePattern = (template: string): RegExp =>
-  new RegExp(
-    `^${template
-      .replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-      .replace(/:([A-Za-z0-9_]+)/g, "(?<$1>[^/]+)")}$`
-  );
-
 const adminUserUpdatePattern = createRoutePattern(
   productionApiRoutes.admin.updateUser
 );
@@ -2382,38 +2375,18 @@ const studyMonitorRunCsvExportPattern = createRoutePattern(
 const openRunsCsvExportPattern = createRoutePattern(
   productionApiRoutes.workspace.exportOpenRunsCsv
 );
-const responseCsvExportPattern = createRoutePattern(
-  productionApiRoutes.workspace.exportResponseCsv
-);
-const originalResultArchiveExportPattern = createRoutePattern(
-  productionApiRoutes.workspace.exportOriginalResultArchive
-);
-const logCsvExportPattern = createRoutePattern(
-  productionApiRoutes.workspace.exportLogCsv
-);
 const activityCsvExportPattern = createRoutePattern(
   productionApiRoutes.workspace.exportActivityCsv
 );
 const participantTestLogListPattern = createRoutePattern(
   productionApiRoutes.workspace.listParticipantTestLogs
 );
-const reviewCsvExportPattern = createRoutePattern(
-  productionApiRoutes.workspace.exportReviewCsv
-);
-const resultExportRoutes = [
-  ["responses.csv", responseCsvExportPattern, productionApiRoutes.workspace.exportResponseCsv],
-  ["logs.csv", logCsvExportPattern, productionApiRoutes.workspace.exportLogCsv],
-  ["reviews.csv", reviewCsvExportPattern, productionApiRoutes.workspace.exportReviewCsv],
-  ["original-results.zip", originalResultArchiveExportPattern, productionApiRoutes.workspace.exportOriginalResultArchive]
-] as const;
 const detailedResponsesPattern = createRoutePattern(
   productionApiRoutes.workspace.listDetailedResponses
 );
 const groupResultsPattern = createRoutePattern(
   productionApiRoutes.workspace.listGroupResults
 );
-const originalGroupResultsPattern = createRoutePattern(productionApiRoutes.workspace.listOriginalGroupResults);
-const originalTestSessionsPattern = createRoutePattern(productionApiRoutes.workspace.listOriginalTestSessions);
 const reviewListPattern = createRoutePattern(
   productionApiRoutes.workspace.listReviews
 );
@@ -2594,11 +2567,6 @@ const monitorRunCommandsPattern = createRoutePattern(
   productionApiRoutes.monitor.issueRunCommands
 );
 
-type OperatorAccessScope =
-  | { kind: "platform" }
-  | { kind: "tenant"; tenantKey: string }
-  | { kind: "workspace"; tenantKey: string; workspaceKey: string };
-
 const workspaceScopedOperatorRouteChecks: Array<[string, RegExp]> = [
   ["GET", workspaceOverviewPattern],
   ["PATCH", workspaceOverviewPattern],
@@ -2739,97 +2707,6 @@ const resolveOperatorAccessScope = (
   }
 
   return null;
-};
-
-const resolveOperatorAdminAccess = async (
-  repository: FirstSliceRepository,
-  roleAssignments: AdminRoleAssignment[],
-  scope: OperatorAccessScope,
-  resolvedWorkspace?: { tenantId: string; workspaceId: string }
-): Promise<AdminRoleAssignment["accessMode"] | null> => {
-  if (roleAssignments.some(roleAssignment => roleAssignment.role === "platform_admin")) {
-    return "read_write";
-  }
-
-  if (scope.kind === "platform") {
-    return null;
-  }
-
-  const tenant =
-    resolvedWorkspace ?? await repository.getTenantByKey(scope.tenantKey);
-  if (!tenant) {
-    return null;
-  }
-
-  if (
-    roleAssignments.some(
-      roleAssignment =>
-        roleAssignment.role === "tenant_admin" &&
-        roleAssignment.tenantId === tenant.tenantId
-    )
-  ) {
-    return "read_write";
-  }
-
-  if (scope.kind === "tenant") {
-    return null;
-  }
-
-  const workspace =
-    resolvedWorkspace ??
-    await repository.getWorkspaceByScope(scope.tenantKey, scope.workspaceKey);
-  if (!workspace) {
-    return null;
-  }
-
-  const workspaceAdminAssignments = roleAssignments.filter(
-    roleAssignment =>
-      roleAssignment.role === "workspace_admin" &&
-      roleAssignment.workspaceId === workspace.workspaceId
-  );
-  if (
-    workspaceAdminAssignments.some(
-      roleAssignment => roleAssignment.accessMode !== "read_only"
-    )
-  ) {
-    return "read_write";
-  }
-  return workspaceAdminAssignments.length > 0 ? "read_only" : null;
-};
-
-const verifyCurrentWorkspaceReadAccess = (
-  runtime: Awaited<ReturnType<typeof createApiRuntime>>,
-  request: IncomingMessage,
-  tenantKey: string,
-  workspaceKey: string
-) => {
-  if (!runtime.config.operatorAuthRequired) return undefined;
-
-  return async (target: { tenantId: string; workspaceId: string }): Promise<void> => {
-    const sessionToken = readBearerToken(request);
-    if (!sessionToken) {
-      throw new FirstSliceError(
-        401, "admin_session_missing", "Admin bearer session is required."
-      );
-    }
-
-    const workspace = await runtime.repository.getWorkspaceByScope(tenantKey, workspaceKey);
-    const { roleAssignments } = await runtime.services.adminAuth.getCurrentSession({ sessionToken });
-    const scope = { kind: "workspace", tenantKey, workspaceKey } as const;
-    if (
-      !workspace ||
-      workspace.tenantId !== target.tenantId ||
-      workspace.workspaceId !== target.workspaceId ||
-      !await resolveOperatorAdminAccess(runtime.repository, roleAssignments, scope, workspace)
-    ) {
-      throw new FirstSliceError(
-        403, "admin_role_required", "The admin session does not have the required role.", {
-          requiredRoles: ["platform_admin", "tenant_admin", "workspace_admin"],
-          scope: describeOperatorAccessScope(scope)
-        }
-      );
-    }
-  };
 };
 
 const hasSystemCheckAccess = async (input: {
@@ -3070,18 +2947,6 @@ const canAccessMonitorRuns = async (input: {
   }
 
   return true;
-};
-
-const describeOperatorAccessScope = (scope: OperatorAccessScope): string => {
-  if (scope.kind === "platform") {
-    return "platform";
-  }
-
-  if (scope.kind === "tenant") {
-    return `tenant:${scope.tenantKey}`;
-  }
-
-  return `workspace:${scope.tenantKey}/${scope.workspaceKey}`;
 };
 
 const frontendBuildDirectoryCandidates = [
@@ -3912,12 +3777,6 @@ const resolveMetricsRouteLabel = (method: string, pathname: string): string => {
   return `${method} <unmatched>`;
 };
 
-const decodeRouteGroup = (value: string | undefined): string | null =>
-  value ? decodeURIComponent(value) : null;
-
-const readOptionalQueryValue = (url: URL, key: string): string | undefined =>
-  url.searchParams.get(key)?.trim() || undefined;
-
 const parseSystemCheckReportQuery = (
   url: URL,
   response: ServerResponse
@@ -3932,66 +3791,6 @@ const parseSystemCheckReportQuery = (
     return { ok: false };
   }
   return checkIds.length > 1 ? { ok: true, checkIds } : { ok: true, checkId: checkIds[0] };
-};
-
-const parseGroupKeyQuery = (
-  url: URL,
-  response: ServerResponse
-): { ok: true; groupKey?: string; groupKeys?: string[] } | { ok: false } => {
-  const groupKeys = Array.from(
-    new Set(
-      url.searchParams
-        .getAll("groupKey")
-        .map(value => value.trim())
-        .filter(Boolean)
-    )
-  );
-  if (groupKeys.length > 100) {
-    sendError(
-      response,
-      400,
-      "group_key_filter_invalid",
-      "At most 100 distinct groupKey filters are supported."
-    );
-    return { ok: false };
-  }
-  return groupKeys.length > 1
-    ? { ok: true, groupKeys }
-    : { ok: true, groupKey: groupKeys[0] };
-};
-
-const parseSelectedResultGroupKeys = (body: unknown): string[] => {
-  const keys = body && typeof body === "object" && "groupKeys" in body ? body.groupKeys : undefined;
-  if (
-    !Array.isArray(keys) || !keys.length || keys.length > MAX_SELECTED_RESULT_GROUPS ||
-    !keys.every(key => typeof key === "string" && key.length > 0 && key === key.trim())
-  ) {
-    throw new FirstSliceError(
-      400, "group_key_filter_invalid",
-      `Select between 1 and ${MAX_SELECTED_RESULT_GROUPS} exact, nonempty group keys.`
-    );
-  }
-  return [...new Set<string>(keys)];
-};
-
-const parseOperatorReadLimit = (
-  url: URL,
-  response: ServerResponse,
-  error: string,
-  message: string,
-  maximum = 500
-): { ok: true; limit?: number } | { ok: false } => {
-  const limitRawValue = readOptionalQueryValue(url, "limit");
-  const limit = limitRawValue ? Number.parseInt(limitRawValue, 10) : undefined;
-  if (
-    limitRawValue &&
-    (!/^\d+$/.test(limitRawValue) || !limit || limit < 1 || limit > maximum)
-  ) {
-    sendError(response, 400, error, message);
-    return { ok: false };
-  }
-
-  return { ok: true, limit };
 };
 
 const parseSourcePackageListQuery = (
@@ -4140,127 +3939,6 @@ const parseContentReleaseListQuery = (
     importJobId: readOptionalQueryValue(url, "importJobId"),
     sourcePackageId: readOptionalQueryValue(url, "sourcePackageId"),
     limit: limit.limit
-  };
-};
-
-const parseDetailedResponseListQuery = (
-  url: URL,
-  response: ServerResponse,
-  maximumLimit = 500
-): DetailedResponseListQuery | null => {
-  const groupFilter = parseGroupKeyQuery(url, response);
-  if (!groupFilter.ok) {
-    return null;
-  }
-  const status = readOptionalQueryValue(url, "status");
-  if (status && !testRunStatuses.includes(status as TestRunStatus)) {
-    sendError(
-      response,
-      400,
-      "detailed_response_status_invalid",
-      `Detailed response status '${status}' is not supported.`
-    );
-    return null;
-  }
-
-  const limitResult = parseOperatorReadLimit(
-    url,
-    response,
-    "detailed_response_limit_invalid",
-    `Detailed response limit must be an integer between 1 and ${maximumLimit}.`,
-    maximumLimit
-  );
-  if (!limitResult.ok) {
-    return null;
-  }
-
-  return {
-    loginKey: readOptionalQueryValue(url, "loginKey"),
-    groupKey: groupFilter.groupKey,
-    groupKeys: groupFilter.groupKeys,
-    bookletKey: readOptionalQueryValue(url, "bookletKey"),
-    participantSessionId: readOptionalQueryValue(url, "participantSessionId"),
-    testRunId: readOptionalQueryValue(url, "testRunId"),
-    unitKey: readOptionalQueryValue(url, "unitKey"),
-    status: status as TestRunStatus | undefined,
-    limit: limitResult.limit
-  };
-};
-
-const parseParticipantTestLogListQuery = (
-  url: URL,
-  response: ServerResponse
-): {
-  loginKey?: string;
-  groupKey?: string;
-  groupKeys?: string[];
-  bookletKey?: string;
-  testRunId?: string;
-  unitKey?: string;
-  logKey?: string;
-  limit?: number;
-} | null => {
-  const groupFilter = parseGroupKeyQuery(url, response);
-  if (!groupFilter.ok) {
-    return null;
-  }
-  const limitRawValue = url.searchParams.get("limit")?.trim() || undefined;
-  const limit = limitRawValue ? Number.parseInt(limitRawValue, 10) : undefined;
-  if (
-    limitRawValue &&
-    (!/^\d+$/.test(limitRawValue) || !limit || limit < 1 || limit > 50_000)
-  ) {
-    sendError(
-      response,
-      400,
-      "participant_test_log_limit_invalid",
-      "Participant test-log limit must be an integer between 1 and 50000."
-    );
-    return null;
-  }
-  return {
-    loginKey: readOptionalQueryValue(url, "loginKey"),
-    groupKey: groupFilter.groupKey,
-    groupKeys: groupFilter.groupKeys,
-    bookletKey: readOptionalQueryValue(url, "bookletKey"),
-    testRunId: readOptionalQueryValue(url, "testRunId"),
-    unitKey: readOptionalQueryValue(url, "unitKey"),
-    logKey: readOptionalQueryValue(url, "logKey"),
-    limit
-  };
-};
-
-const parseWorkspaceReviewListQuery = (
-  url: URL,
-  response: ServerResponse,
-  maximumLimit = 500
-): WorkspaceReviewListQuery | null => {
-  const groupFilter = parseGroupKeyQuery(url, response);
-  if (!groupFilter.ok) {
-    return null;
-  }
-  const limitResult = parseOperatorReadLimit(
-    url,
-    response,
-    "workspace_review_limit_invalid",
-    `Workspace review limit must be an integer between 1 and ${maximumLimit}.`,
-    maximumLimit
-  );
-  if (!limitResult.ok) {
-    return null;
-  }
-
-  return {
-    loginKey: readOptionalQueryValue(url, "loginKey"),
-    groupKey: groupFilter.groupKey,
-    groupKeys: groupFilter.groupKeys,
-    bookletKey: readOptionalQueryValue(url, "bookletKey"),
-    participantSessionId: readOptionalQueryValue(url, "participantSessionId"),
-    testRunId: readOptionalQueryValue(url, "testRunId"),
-    unitKey: readOptionalQueryValue(url, "unitKey"),
-    reviewerId: readOptionalQueryValue(url, "reviewerId"),
-    category: readOptionalQueryValue(url, "category"),
-    limit: limitResult.limit
   };
 };
 
@@ -4662,6 +4340,8 @@ type ProductionApiServerOptions = {
   originalSessionErrorId?: () => string;
   decorateRepository?: (repository: FirstSliceRepository) => FirstSliceRepository;
 };
+
+export type RouteRuntime = Awaited<ReturnType<typeof createApiRuntime>>;
 
 const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntime>>, broadcaster?:NativeBroadcaster, options: ProductionApiServerOptions = {}) =>
   runtime.requestLifecycle.wrap(async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
@@ -7677,172 +7357,14 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
         return;
       }
 
-      if (request.method === "GET" && detailedResponsesMatch?.groups) {
-        const tenantKey = decodeRouteGroup(detailedResponsesMatch.groups.tenantKey);
-        const workspaceKey = decodeRouteGroup(
-          detailedResponsesMatch.groups.workspaceKey
-        );
-        if (!tenantKey || !workspaceKey) {
-          sendError(
-            response,
-            400,
-            "invalid_workspace_scope",
-            "tenantKey and workspaceKey are required."
-          );
-          return;
-        }
-
-        const query = parseDetailedResponseListQuery(url, response);
-        if (!query) {
-          return;
-        }
-
-        const items = await services.workspaceAdminRead.listDetailedResponses({
-          tenantKey,
-          workspaceKey,
-          ...query,
-          verifyCurrentAccess: verifyCurrentWorkspaceReadAccess(runtime, request, tenantKey, workspaceKey)
-        });
-        response.setHeader("cache-control", "private, no-store");
-        sendJson<ListDetailedResponsesResponse>(response, 200, { items });
-        return;
-      }
-
-      const originalTestSessions = originalTestSessionsPattern.exec(pathname);
-      if(request.method==="GET"&&originalTestSessions?.groups){
-        const tenantKey=decodeRouteGroup(originalTestSessions.groups.tenantKey),workspaceKey=decodeRouteGroup(originalTestSessions.groups.workspaceKey);
-        if(!tenantKey||!workspaceKey){sendError(response,400,'invalid_workspace_scope','tenantKey and workspaceKey are required.');return;}
-        const groups=await services.originalTestAdministration.list({tenantKey,workspaceKey});
-        response.setHeader('cache-control','private, no-store');response.setHeader('content-type','application/json; charset=utf-8');
-        response.statusCode=200;response.end(formatOriginalTestAdministrationJson(groups));return;
-      }
-
-      if(request.method==="DELETE"&&originalTestSessions?.groups){
-        const tenantKey=decodeRouteGroup(originalTestSessions.groups.tenantKey),workspaceKey=decodeRouteGroup(originalTestSessions.groups.workspaceKey);
-        if(!tenantKey||!workspaceKey){sendError(response,400,'invalid_workspace_scope','tenantKey and workspaceKey are required.');return;}
-        const body=await readRequestJsonBody<unknown>();
-        const personSessions=body&&typeof body==='object'&&!Array.isArray(body)&&'personSessions' in body?body.personSessions:undefined;
-        await services.originalTestAdministration.delete({tenantKey,workspaceKey,personSessions});
-        response.setHeader('cache-control','private, no-store');response.statusCode=200;response.end();return;
-      }
-
-      const originalGroups = originalGroupResultsPattern.exec(pathname);
-      if (request.method === "GET" && originalGroups?.groups) {
-        const tenantKey = decodeRouteGroup(originalGroups.groups.tenantKey), workspaceKey = decodeRouteGroup(originalGroups.groups.workspaceKey);
-        if (!tenantKey || !workspaceKey) {sendError(response, 400, 'invalid_workspace_scope', 'tenantKey and workspaceKey are required.'); return;}
-        response.setHeader('cache-control', 'private, no-store');
-        const raw = url.searchParams.get('groups');
-        const items = await services.originalGroupResults.list({tenantKey, workspaceKey, groups: raw ? raw.split(',') : []});
-        sendJson<OriginalGroupResult[]>(response, 200, items); return;
-      }
-
-      if (request.method === "DELETE" && originalGroups?.groups) {
-        const tenantKey = decodeRouteGroup(originalGroups.groups.tenantKey), workspaceKey = decodeRouteGroup(originalGroups.groups.workspaceKey);
-        if (!tenantKey || !workspaceKey) {sendError(response, 400, 'invalid_workspace_scope', 'tenantKey and workspaceKey are required.'); return;}
-        const body = await readRequestJsonBody<unknown>();
-        const groups = body && typeof body === 'object' && !Array.isArray(body) && 'groups' in body ? body.groups : undefined;
-        if (!Array.isArray(groups) || !groups.every(group => typeof group === 'string')) {sendError(response, 400, 'original_result_groups_invalid', 'Group names must be strings.'); return;}
-        await services.originalGroupResults.delete({tenantKey, workspaceKey, groups});
-        response.setHeader('cache-control', 'private, no-store'); response.statusCode = 200; response.end(); return;
-      }
-
-      if (request.method === "GET" && groupResultsMatch?.groups) {
-        const tenantKey = decodeRouteGroup(groupResultsMatch.groups.tenantKey);
-        const workspaceKey = decodeRouteGroup(
-          groupResultsMatch.groups.workspaceKey
-        );
-        if (!tenantKey || !workspaceKey) {
-          sendError(
-            response,
-            400,
-            "invalid_workspace_scope",
-            "tenantKey and workspaceKey are required."
-          );
-          return;
-        }
-
-        const items = await services.workspaceAdminRead.listGroupResults({
-          tenantKey,
-          workspaceKey
-        });
-        sendJson<ListGroupResultsResponse>(response, 200, { items });
-        return;
-      }
-
-      if (request.method === "DELETE" && groupResultsMatch?.groups) {
-        const tenantKey = decodeRouteGroup(groupResultsMatch.groups.tenantKey);
-        const workspaceKey = decodeRouteGroup(
-          groupResultsMatch.groups.workspaceKey
-        );
-        if (!tenantKey || !workspaceKey) {
-          sendError(
-            response,
-            400,
-            "invalid_workspace_scope",
-            "tenantKey and workspaceKey are required."
-          );
-          return;
-        }
-        const body = await readRequestJsonBody<DeleteGroupResultsBulkRequest>();
-        if (!body || typeof body !== "object" || Array.isArray(body)) {
-          sendError(response, 400, "invalid_group_results_request", "A group selection is required.");
-          return;
-        }
-        let authority: OriginalWorkspaceWriteAuthority | undefined;
-        if (body.originalWorkspaceId !== undefined) {
-          const nativeId = body.originalWorkspaceId;
-          if (typeof nativeId !== "string" || !/^[1-9][0-9]{0,18}$/.test(nativeId) || parseOriginalWorkspaceNumber(nativeId) !== nativeId) {
-            sendError(response, 400, "invalid_workspace_scope", "The original workspace ID is invalid.");
-            return;
-          }
-          const token = requireBearerToken(request, response);
-          if (!token) return;
-          const writable = await services.originalWorkspaceAdministration.authorizeWrite({token, workspacePathSegment: nativeId});
-          if (writable.tenantKey !== tenantKey || writable.workspaceKey !== workspaceKey) {
-            sendError(response, 404, "original_workspace_not_found", "Workspace not found.");
-            return;
-          }
-          authority = writable.authority;
-        }
-        const deletion = await services.workspaceResults.deleteGroupResultsBulk({
-          tenantKey,
-          workspaceKey,
-          groupKeys: body.groupKeys,
-          confirmation: body.confirmation,
-          ...(authority ? {authority} : {})
-        });
-        sendJson<DeleteGroupResultsBulkResponse>(response, 200, { deletion });
-        return;
-      }
-
-      if (request.method === "GET" && participantTestLogListMatch?.groups) {
-        const tenantKey = decodeRouteGroup(
-          participantTestLogListMatch.groups.tenantKey
-        );
-        const workspaceKey = decodeRouteGroup(
-          participantTestLogListMatch.groups.workspaceKey
-        );
-        if (!tenantKey || !workspaceKey) {
-          sendError(
-            response,
-            400,
-            "invalid_workspace_scope",
-            "tenantKey and workspaceKey are required."
-          );
-          return;
-        }
-        const query = parseParticipantTestLogListQuery(url, response);
-        if (!query) {
-          return;
-        }
-        const items = await services.workspaceAdminRead.listParticipantTestLogs({
-          tenantKey,
-          workspaceKey,
-          ...query
-        });
-        sendJson<ListParticipantTestLogsResponse>(response, 200, { items });
-        return;
-      }
+      if (await handleWorkspaceResultsHttp({
+          ...http,
+          runtime,
+          readRequestJsonBody,
+          detailedResponsesMatch,
+          groupResultsMatch,
+          participantTestLogListMatch
+        })) return;
 
       if (request.method === "GET" && reviewListMatch?.groups) {
         const tenantKey = decodeRouteGroup(reviewListMatch.groups.tenantKey);
@@ -7959,30 +7481,7 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
         return;
       }
 
-      if (request.method === "DELETE" && deleteGroupResultsMatch?.groups) {
-        const tenantKey = decodeRouteGroup(deleteGroupResultsMatch.groups.tenantKey);
-        const workspaceKey = decodeRouteGroup(
-          deleteGroupResultsMatch.groups.workspaceKey
-        );
-        const groupKey = decodeRouteGroup(deleteGroupResultsMatch.groups.groupKey);
-        if (!tenantKey || !workspaceKey || !groupKey) {
-          sendError(
-            response,
-            400,
-            "invalid_group_result_scope",
-            "tenantKey, workspaceKey, and groupKey are required."
-          );
-          return;
-        }
-
-        const deletion = await services.workspaceResults.deleteGroupResults({
-          tenantKey,
-          workspaceKey,
-          groupKey
-        });
-        sendJson<DeleteGroupResultsResponse>(response, 200, { deletion });
-        return;
-      }
+      if (await handleDeleteResultsHttp({ ...http, deleteGroupResultsMatch })) return;
 
       if (request.method === "GET" && studyMonitorCsvExportMatch?.groups) {
         const tenantKey = decodeRouteGroup(
@@ -8155,65 +7654,7 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
         return;
       }
 
-      if (request.method === "GET" || request.method === "POST") {
-        const route = resultExportRoutes.find(([, pattern]) => pattern.test(pathname));
-        if (route) {
-          const [fileName, pattern] = route;
-          const match = pattern.exec(pathname);
-          const tenantKey = decodeRouteGroup(match?.groups?.tenantKey);
-          const workspaceKey = decodeRouteGroup(match?.groups?.workspaceKey);
-          if (!tenantKey || !workspaceKey) {
-            sendError(response, 400, "invalid_workspace_scope", "tenantKey and workspaceKey are required.");
-            return;
-          }
-
-          const verifyCurrentAccess = verifyCurrentWorkspaceReadAccess(runtime, request, tenantKey, workspaceKey);
-          let selection: { groupKeys: string[]; completeSelection: true; verifyCurrentAccess: typeof verifyCurrentAccess } | undefined;
-          if (request.method === "POST") {
-            if (url.search) {
-              sendError(response, 400, "group_key_filter_invalid", "Send selected group keys in the JSON body only.");
-              return;
-            }
-            selection = {
-              groupKeys: parseSelectedResultGroupKeys(await readRequestJsonBody<unknown>()),
-              completeSelection: true,
-              verifyCurrentAccess
-            };
-          }
-          const scope = { tenantKey, workspaceKey };
-          if (fileName === "original-results.zip") {
-            const groupFilter = selection ? null : parseGroupKeyQuery(url, response);
-            if (groupFilter && !groupFilter.ok) return;
-            const groupKeys = groupFilter?.groupKeys ?? (groupFilter?.groupKey ? [groupFilter.groupKey] : []);
-            const archive = await services.workspaceAdminRead.exportOriginalResultArchive({
-              ...scope,
-              groupKeys: url.searchParams.has("groupKey") ? groupKeys : undefined,
-              verifyCurrentAccess,
-              ...selection
-            });
-            sendAsset(response, 200, archive.mediaType, archive.body, {
-              "cache-control": "private, no-store",
-              "content-disposition": buildAttachmentContentDisposition(archive.fileName)
-            });
-          } else if (fileName === "responses.csv") {
-            const query = selection ?? parseDetailedResponseListQuery(url, response, 50_000);
-            if (!query) return;
-            const csv = await services.workspaceAdminRead.exportResponseCsv({ ...scope, ...query, verifyCurrentAccess });
-            sendCsv(response, 200, `${workspaceKey}-${fileName}`, csv);
-          } else if (fileName === "logs.csv") {
-            const query = selection ?? parseParticipantTestLogListQuery(url, response);
-            if (!query) return;
-            const csv = await services.workspaceAdminRead.exportLogCsv({ ...scope, ...query });
-            sendCsv(response, 200, `${workspaceKey}-${fileName}`, csv);
-          } else {
-            const query = selection ?? parseWorkspaceReviewListQuery(url, response, 50_000);
-            if (!query) return;
-            const csv = await services.workspaceReview.exportReviewCsv({ ...scope, ...query });
-            sendCsv(response, 200, `${workspaceKey}-${fileName}`, csv);
-          }
-          return;
-        }
-      }
+      if (await handleResultExportsHttp({ ...http, runtime, readRequestJsonBody })) return;
 
       if (request.method === "GET" && activityCsvExportMatch?.groups) {
         const tenantKey = decodeRouteGroup(activityCsvExportMatch.groups.tenantKey);
