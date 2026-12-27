@@ -78,11 +78,16 @@ export class NativeHttpClient {
  private readonly pendingTestDeliveries=new Map<string,Promise<void>>();
  private testStateBase?:NativeTestStateBase;
  private connectionPage?:string;
- private connectionRecovery?:{page:string;ready:Subject<void>};
+ private connectionRecovery?:{page:string;ready:Subject<void>;initial?:true};
+ private openingPoll?:{page:string;deliveryId?:string};
  afterConnectionRecovery<T extends string>(status:Observable<T>):Observable<T>{
   return status.pipe(switchMap(value=>{
    if(value==='ws-offline'&&this.connectionPage&&this.testJournal&&originalUiVersion()==='19.2')
     this.connectionRecovery??={page:this.connectionPage,ready:new Subject<void>()};
+   // A freshly opened page already has the authenticated base for LOST.
+   // Let its initial POLLING announcement race the command read, as in IQB.
+   // In-page disconnects and later WEBSOCKET updates still wait for the poll.
+   if(this.connectionRecovery?.initial && value!=='ws-online')return of(value);
    return this.connectionRecovery?this.connectionRecovery.ready.pipe(map(()=>value)):of(value);
   }));
  }
@@ -97,7 +102,7 @@ export class NativeHttpClient {
   this.unitJournal?.close();this.unitJournal=undefined;
   if(!this.releasedTestJournal){this.releasedTestJournal=true;this.releaseTestJournal();}
   if(this.ownerScope.aborted){this.testJournal?.close();this.testJournal=undefined;}
-  this.connectionRecovery?.ready.complete();this.connectionRecovery=undefined;
+  this.connectionRecovery?.ready.complete();this.connectionRecovery=undefined;this.openingPoll=undefined;
   this.unitRecoveryPending.complete();this.unitStorageUnsecured.complete();this.tabTestPending.complete();this.credential=undefined;this.connectionPage=undefined;this.shouldNotifyConnectionLoss=undefined;this.lifetime.abort();
   for(const request of this.unitRequests.values())request.unsubscribe();this.unitRequests.clear();
   for(const waiters of this.unitWaiters.values())for(const subscriber of waiters)subscriber.complete();this.unitWaiters.clear();
@@ -117,7 +122,7 @@ export class NativeHttpClient {
  private notifyConnectionLost():void{
   const token=this.credential,pageId=this.connectionPage;
   if(!this.isCurrent||!token||!pageId)return;
-  this.connectionPage=undefined;
+  this.connectionPage=undefined;this.openingPoll=undefined;
   // Capture the current scope synchronously. Page retirement aborts ordinary
   // native requests, so this one small keepalive intentionally has no signal.
   void fetch(new URL(`/test/${this.runTestId}/connection-lost`,location.origin),{
@@ -171,14 +176,23 @@ export class NativeHttpClient {
   if(!this.testJournal)return this.request(kind==='state'?'PATCH':'PUT',`/test/${testId}/${kind}`,body);
   try{
    const journal=this.testJournal,packet=journal.freeze(kind,body);
+   if(kind==='state' && this.openingPoll && !this.openingPoll.deliveryId){
+    const connections=body.filter((row):row is {key:'CONNECTION';content?:unknown}=>
+     typeof row==='object' && row!==null && 'key' in row && row.key==='CONNECTION');
+    if(connections.length){
+     if(connections.length===1 && connections[0]!.content==='POLLING')this.openingPoll.deliveryId=packet.id;
+     else this.openingPoll=undefined;
+    }
+   }
    this.updateTestStorage();
    return this.sendTestDelivery(journal,packet,periodicTimerCheckpoint);
   }
   catch(error){return new Observable(subscriber=>subscriber.error(this.ownError(error)));}
  }
  private sendTestDelivery<T>(journal:NativeTestJournal,entry:NativeTestDelivery,ignoreSupersededState=false,once=false):Observable<T>{
+  const opening=this.openingPoll?.deliveryId===entry.id?this.openingPoll:undefined;
   return this.request(entry.kind==='state'?'PATCH':'PUT',`/test/${this.runTestId}/${entry.kind}`,undefined,
-   {nativePayload:entry.payload,nativeDeliveryId:entry.id,nativeStateBase:entry.base,nativeNoRetry:once,nativeAccepted:(headers:Headers)=>{
+   {nativePayload:entry.payload,nativeDeliveryId:entry.id,nativeStateBase:entry.base,nativePollingPage:opening?.page,nativeNoRetry:once,nativeAccepted:(headers:Headers)=>{
     let superseded=false;
     if(entry.kind==='state'){
      const result=JSON.parse(headers.get('x-native-state-result')??'null');
@@ -189,6 +203,10 @@ export class NativeHttpClient {
      const connectionPacket=entry.base?.segments&&originalUiVersion()==='19.2'&&
       JSON.parse(entry.payload).some((value:{key?:unknown})=>value?.key==='CONNECTION');
      superseded=connectionPacket?result.superseded:result.currentSuperseded??result.superseded;
+     if(opening && opening===this.openingPoll && this.connectionPage===opening.page){
+      if(result.superseded && result.pollingConfirmed===true)superseded=false;
+      this.openingPoll=undefined;
+     }
     }
     journal.acknowledge(entry);
     this.updateTestStorage();
@@ -385,7 +403,8 @@ export class NativeHttpClient {
       const requestConnectionPage=connectionPage&&attempt===0;
       const response=await fetch(url,{method,cache:'no-store',credentials:'omit',redirect:'error',signal:operation,headers:{AuthToken:token,...(payload===undefined?{}:{'Content-Type':'application/json'}),...(deliveryId?{'X-Native-Delivery-Id':deliveryId}:{}),
        ...(unitRead?{'X-Native-Unit-Protocol':'1'}:{}),...(options.nativeStateProtocol||commandBase?{'X-Native-State-Protocol':'1'}:{}),...(stateBaseHeader?{'X-Native-State-Base':stateBaseHeader}:{}),
-       ...(requestConnectionPage?{'X-Native-Connection-Page':'1'}:recovery?{'X-Native-Connection-Page':recovery.page}:{})},...(payload===undefined?{}:{body:payload})});
+       ...(requestConnectionPage?{'X-Native-Connection-Page':'1'}:recovery?{'X-Native-Connection-Page':recovery.page}:
+        options.nativePollingPage?{'X-Native-Connection-Page':options.nativePollingPage}:{})},...(payload===undefined?{}:{body:payload})});
       let text:string;
       if(response.ok&&response.body&&options.observe==='events'&&options.reportProgress){
        const reader=response.body.getReader(),decoder=new TextDecoder(),chunks:string[]=[];
@@ -423,15 +442,18 @@ export class NativeHttpClient {
       if(requestConnectionPage){
        const receipt=response.headers.get('x-native-connection-page');
        this.connectionPage=receipt&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(receipt)?receipt:undefined;
-       if(this.connectionPage&&originalUiVersion()==='19.2'&&(value as {laststate?:{CONNECTION?:unknown}}|null)?.laststate?.CONNECTION==='LOST')
-        this.connectionRecovery={page:this.connectionPage,ready:new Subject<void>()};
+       this.openingPoll=undefined;
+       if(this.connectionPage&&originalUiVersion()==='19.2'&&(value as {laststate?:{CONNECTION?:unknown}}|null)?.laststate?.CONNECTION==='LOST'){
+        this.openingPoll={page:this.connectionPage};
+        this.connectionRecovery={page:this.connectionPage,ready:new Subject<void>(),initial:true};
+       }
       }
       if(recovery&&recovery===this.connectionRecovery&&recovery.page===this.connectionPage){
        const revision=response.headers.get('x-native-connection-revision');
        if(!revision||!/^[0-9]+$/.test(revision)||!this.testJournal)throw new NativeStateSupersededError();
        this.testJournal.useConnectionRevision(Number(revision));
-       // Only connection logging waits for the server's first successful
-       // poll. No pending state delivery is rewritten or acknowledged here.
+       // Only future connection updates use the poll revision. No pending
+       // state delivery is rewritten or acknowledged here.
        this.connectionRecovery=undefined;
        recovery.ready.next();recovery.ready.complete();
       }

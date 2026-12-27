@@ -475,6 +475,16 @@ observes recovery and verifies the saved response. The separate `/api/v1`
 check covers both entry methods, concurrent SSE clients, export, and the
 real 60-second lease. Run both with `npm run smoke:ui:participant-presence:built`.
 
+P025, P043 and P068 check both arrival orders after a 19.2 reload.
+When a browser update restores `POLLING` first, the command endpoint has
+no further state change to record. If the command poll arrives first it
+records a separate server transition at timestamp zero. Tests verify
+these two outcomes, the current page receipt, a competing update to a
+different field and stale acknowledgements. Run
+`node --test scripts/original-command.test.mjs scripts/native-participant-lifecycle.test.mjs scripts/native-test-journal.test.mjs`
+after building. See [connection recovery](ORIGINAL-SESSION.md) for the
+distinction between a reload and a disconnect within the current page.
+
 P046 and P047 use the settings button to change the activity view three
 times and toggle the group column twice. The monitor smoke records actual
 button rectangles during opening animations and at pointer down, verifies

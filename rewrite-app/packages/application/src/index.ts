@@ -34715,6 +34715,7 @@ export const createFirstSliceServices = (
       readBooklet:(scope,name)=>originalTestFiles.booklet(scope,name)
     }),
     originalTest: createOriginalTestPort({auth: originalAuthentication, repository, now, id: idGenerator,
+      useServerConnectionTime: dependencies.originalUiVersion === '19.2',
       readBooklet:(scope,fileId)=>originalTestFiles.booklet(scope,fileId),
       readResource:(scope,path)=>originalTestFiles.resource(scope,path),
       currentBooklet:currentOriginalBooklet,

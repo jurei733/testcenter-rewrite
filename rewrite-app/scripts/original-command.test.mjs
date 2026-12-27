@@ -708,6 +708,71 @@ for(const kind of kinds)test(`${kind}: real native command producer, queue and A
    await goto('OUTSIDE','');
    assert.equal((await enter('B')).status,'cancelled');
   });
+  await t.test('19.2 reports polling exactly once per real transition in either reload order', async () => {
+   const {originalCommand: command, originalTest: test} = createFirstSliceServices({
+    repository, originalXmlSchemaValidator: validator, xmlSchemaProfile: 'original-19', originalUiVersion: '19.2'
+   });
+   const {person} = await authenticate('owned-command-canonical');
+   const testNumber = await create('connection-order', person);
+   const access = {token: person.token, testNumber};
+   const open = () => test.read({...access, nativeStateProtocol:'1', nativeConnectionPage:'1'});
+   const {testRunId} = await current(testNumber, person);
+   const serverEvents = async () => (await repository.listParticipantTestLogsByWorkspace(ids.tenantId, ids.workspaceId))
+    .filter(log => log.testRunId===testRunId && log.logKey==='"CONNECTION"' && log.timestamp===0)
+    .map(log=>log.logContent).sort();
+   const inspect = () => run(testNumber, person);
+   const lose = () => command.connectionLost({...access,stillDisconnected:()=>true});
+   const poll = page => command.poll({...access,body:{},nativeConnectionPage:page.nativeConnectionPage});
+   const change = (content,timeStamp=40) => ({key:'CONNECTION',content,timeStamp});
+   const packet = (page,patch=[change('POLLING')]) => ({
+    ...access,patch,deliveryId:randomUUID(),stateBase:page.nativeStateBase,nativeConnectionPage:page.nativeConnectionPage
+   });
+   await test.patchState({...access,patch:[change('WEBSOCKET',1)]});
+   await lose();
+   const first=await open();
+   assert.equal(first.laststate.CONNECTION,'LOST');
+   const saved=await test.patchState(packet(first));
+   assert.deepEqual(saved.appliedKeys,['CONNECTION']);
+   assert.equal(saved.pollingConfirmed,undefined);
+   await poll(first);
+   assert.deepEqual(await serverEvents(),['LOST']);
+   assert.equal((await inspect()).originalTestState.CONNECTION,'POLLING');
+
+   await lose();
+   const next=await open();
+   await poll(next);
+   assert.deepEqual(await serverEvents(),['LOST','LOST','POLLING']);
+   const guard=(await inspect()).originalResultState.nativeWriteGuard;
+   const pending=packet(next);
+   const raced=await test.patchState(pending);
+   assert.equal(raced.pollingConfirmed,true);
+   assert.deepEqual(raced.appliedKeys,[]);
+   assert.deepEqual(raced.supersededKeys,['CONNECTION']);
+   assert.equal(raced.fieldBases.CONNECTION,undefined);
+   assert.deepEqual(await test.patchState(pending),raced);
+   assert.deepEqual((await inspect()).originalResultState.nativeWriteGuard,guard);
+   for(const invalid of [
+    {...packet(next),nativeConnectionPage:undefined}, {...packet(next),nativeConnectionPage:first.nativeConnectionPage},
+    packet(next,[change('WEBSOCKET')]), packet(next,[change('POLLING'),change('POLLING',41)])
+   ]){
+    const stale=await test.patchState(invalid);
+    assert.deepEqual(stale.supersededKeys,['CONNECTION']);
+    assert.equal(stale.pollingConfirmed,undefined);
+   }
+   const companion={key:'CURRENT_UNIT_ID',content:'FRESH',timeStamp:49};
+   const group=await test.patchState(packet(next,[change('POLLING'),companion]));
+   assert.equal(group.pollingConfirmed,true);
+   assert.deepEqual(group.appliedKeys,['CURRENT_UNIT_ID']);
+   assert.deepEqual(group.supersededKeys,['CONNECTION']);
+   const outdated=await test.patchState(packet(next,[change('POLLING'),{...companion,content:'OLD'}]));
+   assert.deepEqual(outdated.supersededKeys,['CONNECTION','CURRENT_UNIT_ID']);
+   assert.equal(outdated.pollingConfirmed,undefined);
+   assert.equal((await inspect()).originalTestState.CURRENT_UNIT_ID,'FRESH');
+   await lose();
+   assert.equal((await test.patchState(packet(next))).pollingConfirmed,undefined);
+   assert.equal((await inspect()).originalTestState.CONNECTION,'LOST');
+   assert.deepEqual(await serverEvents(),['LOST','LOST','LOST','POLLING']);
+  });
   await t.test('19.2 advances only the connection field and records one zero-clock row per loss and recovery', async () => {
    const currentServices = createFirstSliceServices({
     repository, originalXmlSchemaValidator: validator, xmlSchemaProfile: 'original-19', originalUiVersion: '19.2'

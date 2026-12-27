@@ -92,8 +92,10 @@ export async function handleOriginalTestHttp(input:{request:IncomingMessage;path
     catch(error){if(error instanceof FirstSliceError)throw error;sendNativeTestError(input,500,'Internal error.');return true;}
    }else if(unitWrite[3]==='response')await input.services.originalUnit.putResponse(request);else await input.services.originalUnit.putLog(request);
    input.raw(unitWrite[3]==='state'?200:201,'','text/html; charset=UTF-8');return true;}
-  if(state){const result=await input.services.originalTest.patchState({token,testNumber:state[1]!,patch:body,deliveryId:input.request.headers['x-native-delivery-id'],stateBase:input.request.headers['x-native-state-base']});
+  if(state){const result=await input.services.originalTest.patchState({token,testNumber:state[1]!,patch:body,deliveryId:input.request.headers['x-native-delivery-id'],
+   stateBase:input.request.headers['x-native-state-base'],nativeConnectionPage:input.request.headers['x-native-connection-page']});
    if(result)input.header('X-Native-State-Result',JSON.stringify({version:result.version,revision:result.revision,controlEpoch:result.controlEpoch,superseded:result.supersededKeys.length>0,
+    ...(result.pollingConfirmed?{pollingConfirmed:true}:{}),
     ...(result.currentSuperseded===undefined?{}:{currentSuperseded:result.currentSuperseded})}));input.raw(200,'','text/html; charset=UTF-8');return true;}
   if(body===null||typeof body!=='object'||Array.isArray(body)||typeof(body as Record<string,unknown>).bookletName!=='string')throw new FirstSliceError(400,'original_request_invalid','Required body-parameter is missing: `bookletName`');
   input.raw(201,await input.services.originalTest.create({token,bookletName:(body as {bookletName:string}).bookletName}),'text/html; charset=UTF-8');

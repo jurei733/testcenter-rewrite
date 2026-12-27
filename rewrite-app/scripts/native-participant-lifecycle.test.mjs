@@ -1198,6 +1198,63 @@ test('a superseded normal state is acknowledged locally and raises one reload er
  const client=new NativeHttpClient();t.after(()=>client.ngOnDestroy());await rx.firstValueFrom(client.get('/test/1',{nativeStateProtocol:true}));await client.prepareJournals(true);
  client.captureTestState([{key:'CONTROLLER',content:'RUNNING',timeStamp:1}]);await assert.rejects(rx.firstValueFrom(client.testWrite('state','1',[{key:'CONTROLLER',content:'RUNNING',timeStamp:1}])),error=>error.code===409&&error.description.includes('neu laden'));assert.equal(writes,1);assert.equal(f.storage.length,0);
 });
+async function openDisconnectedPage(t, confirmed) {
+ testJournalStorage(t);session();
+ const previous=globalThis.document;
+ globalThis.document={head:{querySelector:name=>name==='meta[name="testcenter-original-ui-version"]'?{content:'19.2'}:null}};
+ t.after(()=>{globalThis.document=previous;});
+ const client=new NativeHttpClient(),page='3805bb3d-a6aa-46e7-9c19-f98025ade003';
+ t.after(()=>client.ngOnDestroy());
+ const requests=[],arrived=Promise.withResolvers(),release=Promise.withResolvers();
+ t.after(()=>release.resolve());
+ globalThis.fetch=async (url,options)=>{
+  const path=new URL(url).pathname;
+  requests.push({path,headers:options.headers});
+  if(path==='/test/1')return new Response('{"workspaceId":1,"laststate":{"CONNECTION":"LOST"}}',{headers:{
+   'X-Native-State-Base':JSON.stringify(nativeBase),'X-Native-Connection-Page':page}});
+  if(path==='/test/1/commands'){
+   arrived.resolve();await release.promise;
+   return new Response('[]',{headers:{'X-Native-Connection-Revision':'1'}});
+  }
+  assert.equal(path,'/test/1/state');
+  return new Response('',{headers:{'X-Native-State-Result':JSON.stringify({
+   ...nativeBase,revision:1,superseded:true,...(confirmed?{pollingConfirmed:true}:{})})}});
+ };
+ await rx.firstValueFrom(client.get('/test/1',{nativeStateProtocol:true,nativeConnectionPage:true}));
+ await client.prepareJournals(true);
+ return {client,page,requests,arrived,release};
+}
+test('a 19.2 reload can announce polling before a slow command read without changing other field revisions',async t=>{
+ const {client,page,requests,arrived,release}=await openDisconnectedPage(t,true);
+ const status=new rx.BehaviorSubject('polling'),seen=[];
+ const subscription=client.afterConnectionRecovery(status).subscribe(x=>seen.push(x));t.after(()=>subscription.unsubscribe());
+ assert.deepEqual(seen,['polling']);
+ const poll=rx.firstValueFrom(client.get('/test/1/commands'));await arrived.promise;
+ assert.equal(requests.at(-1).headers['X-Native-Connection-Page'],page);
+ const packet=[{key:'CONNECTION',content:'POLLING',timeStamp:20},{key:'CURRENT_UNIT_ID',content:'1',timeStamp:21}];
+ client.captureTestState(packet);
+ status.next('ws-online');
+ assert.deepEqual(seen,['polling']);
+ release.resolve();await poll;
+ assert.deepEqual(seen,['polling','ws-online']);
+ await rx.firstValueFrom(client.testWrite('state','1',packet));
+ assert.equal(requests.at(-1).headers['X-Native-Connection-Page'],page);
+ assert.deepEqual(JSON.parse(requests.at(-1).headers['X-Native-State-Base']),nativeBase);
+ // A later stale event remains an error even if the same confirmation is repeated.
+ const later=[{key:'CURRENT_UNIT_ID',content:'2',timeStamp:22}];
+ client.captureTestState(later);
+ await assert.rejects(rx.firstValueFrom(client.testWrite('state','1',later)),error=>error.code===409);
+ assert.equal(requests.at(-1).headers['X-Native-Connection-Page'],undefined);
+ status.next('ws-offline');
+ assert.deepEqual(seen,['polling','ws-online'],'an in-page disconnect must still wait for the next command read');
+});
+test('a 19.2 polling packet with another superseded field still asks for a reload',async t=>{
+ const {client,page,requests}=await openDisconnectedPage(t,false);
+ const packet=[{key:'CONNECTION',content:'POLLING',timeStamp:20},{key:'CURRENT_UNIT_ID',content:'old',timeStamp:21}];
+ client.captureTestState(packet);
+ await assert.rejects(rx.firstValueFrom(client.testWrite('state','1',packet)),error=>error.code===409);
+ assert.equal(requests.at(-1).headers['X-Native-Connection-Page'],page);
+});
 test('a real command ACK changes only future event contexts and obsolete earlier entries do not block command completion',async t=>{
  const f=testJournalStorage(t);session();const calls=[],newBase={version:1,revision:7,controlEpoch:5};
  globalThis.fetch=async(url,options)=>{calls.push({path:new URL(url).pathname,options});

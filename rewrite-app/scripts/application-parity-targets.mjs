@@ -1,6 +1,13 @@
 // One entry per v1 parity row in ../../rewrite-feature-matrix.md, in source order.
 // Marker text is exact. A successful process by itself never satisfies a row.
 const unit = name => ['ci:static', name];
+const pollingRecovery = [
+  unit('19.2 advances only the connection field and records one zero-clock row per loss and recovery'),
+  unit('19.2 reports polling exactly once per real transition in either reload order'),
+  unit('a 19.2 reload can announce polling before a slow command read without changing other field revisions'),
+  unit('a 19.2 polling packet with another superseded field still asks for a reload'),
+  unit('polling recovery advances only future CONNECTION entries, even inside a grouped delivery')
+];
 const compatibility = name => ['test:compatibility:built', name];
 const sqlite = name => ['test:integration:sqlite:built', name];
 const ui = (suite, marker) => ['smoke:ui:' + suite + ':built', marker];
@@ -301,6 +308,7 @@ export const applicationTargets = [
     native("native_participant_ui=real-committed-Test-state-lost-ack-retries-once-without-a-duplicate-state-log:passed"),
     native("native_participant_ui=real-Test-state-and-independent-parameter-are-durable-before-the-Source-buffer-dispatches:passed")],
   ["P025", "Resume after browser reload/interruption",
+    ...pollingRecovery,
     ...radioAnswers,
     unit('a retired actor cancels waiting Player writes and a fresh client restores the still-pending log'),
     unit('a sealed Unit log is initialized before delivery and kept on an unconfirmed start'),
@@ -505,6 +513,7 @@ export const applicationTargets = [
 
   // 4. Group Monitoring And Control
   ["P043", "Real-time session visibility by group",
+    ...pollingRecovery,
     ...['19.0', '19.2'].map(version => ui('monitor-profile-upload',
       'monitor_profile_upload=' + version + '-visible-table-and-controls-by-keyboard:passed')),
     ...['19.0', '19.2'].flatMap(version => [1280, 390].map(width => ui('participant-presence',
@@ -713,6 +722,7 @@ export const applicationTargets = [
     ui("original-workspace-files", "native_workspace_results=four-downloads-two-tabs-cancel-reload-Primar-1280-RW:passed"),
     ui("delete-group-results", "native_group_deletion=four-browser-csvs-and-protected-selected-zip:passed")],
   ["P068", "Log export CSV",
+    ...pollingRecovery,
     ...largeReportSelection,
     commandHistory,
     toolbarWidget,
