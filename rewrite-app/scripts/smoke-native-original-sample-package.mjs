@@ -214,6 +214,44 @@ await withOwnedNativeParticipantBrowser({scenario:'native-original-sample-packag
   }
 });
 
+// The Simple Player observes its original fieldsets. Scrolling the actual
+// document catches disconnected observers even when the form looks intact.
+async function checkPageUpdates(page, frame, path, readUnit, value) {
+  // Both profiles load the same source Booklet (page_navibuttons FULL).
+  const active = page.locator('[data-cy^="page-navigation-list-"][aria-current="page"]');
+  await active.filter({hasText: /^1$/}).waitFor();
+  const box = await page.locator('iframe.unitHost').boundingBox();
+  const observed = [];
+  for (const number of ['2', '1', '2', '1']) {
+    const receipt = page.waitForResponse(response => {
+      const request = response.request();
+      return request.method() === 'PATCH' && new URL(response.url()).pathname === path + '/state' &&
+        request.postDataJSON().newState.some(entry => entry.key === 'CURRENT_PAGE_NR' && entry.content === number);
+    });
+    void receipt.catch(() => {});
+    await page.mouse.move(box.x + box.width * .3, box.y + box.height * .65);
+    await page.mouse.wheel(0, number === '2' ? 920 : -1250);
+    assert.equal((await receipt).status(), 200);
+    await active.filter({hasText: new RegExp('^' + number + '$')}).waitFor();
+    assert.deepEqual(await active.allTextContents(), [number]);
+    const firstVisible = await frame.locator('#unit').evaluate(container => {
+      const {top, bottom} = container.getBoundingClientRect();
+      return [...container.querySelectorAll('fieldset')].findIndex(fieldset => {
+        const bounds = fieldset.getBoundingClientRect();
+        return Math.min(bottom, bounds.bottom) - Math.max(top, bounds.top) > 1;
+      }) + 1;
+    });
+    assert.equal(firstVisible, Number(number));
+    const stored = await readUnit();
+    assert.equal(stored.state.CURRENT_PAGE_NR, number);
+    assert.equal(stored.state.CURRENT_PAGE_ID, String(firstVisible - 1));
+    assert.equal(stored.state.PAGE_COUNT, '6');
+    assert.equal(answers(stored).find(item => item.id === 'required-text-field')?.value, value);
+    observed.push(firstVisible);
+  }
+  return observed;
+}
+
 // The sample unit requests extra content asynchronously. Hold only that
 // request while the user types, then let the actual resource service answer.
 for (const originalUiVersion of ['19.0', '19.2']) {
@@ -256,11 +294,13 @@ for (const originalUiVersion of ['19.0', '19.2']) {
         await page.reload({waitUntil:'domcontentloaded'});
         await waitForOriginalSampleResource(frame, memberText);
         assert.equal(await field.inputValue(), value);
+        const pageUpdates = await checkPageUpdates(page, frame, path, () => read(path, entry.token), value);
         await writeFile(join(output, 'result.json'), JSON.stringify({
           originalUiVersion, player: source.player.sha256, definition: source.definition.sha256,
-          visibleFields, retainedFocus: true, exactAnswer: true, status: response.status()
+          visibleFields, pageUpdates, retainedFocus: true, exactAnswer: true, status: response.status()
         }, null, 2) + '\n');
         console.log('native_original_sample_package=' + originalUiVersion + '-early-focus-save-and-reload:passed');
+        console.log('native_original_sample_package=' + originalUiVersion + '-page-updates-after-resource-and-reload:passed');
         console.log('native_original_sample_package=' + originalUiVersion + '-eight-visible-inputs-and-changed-answer:passed');
       } finally {
         hold.resolve();

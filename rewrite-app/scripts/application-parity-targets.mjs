@@ -49,6 +49,8 @@ const playerEnd = name => ['19.0', '19.2'].map(version =>
   ui('original-player-exit', 'native_player_end=' + version + ':' + name + ':passed'));
 const earlySample = ['19.0', '19.2'].map(version => ui('native-original-sample',
   'native_original_sample_package=' + version + '-early-focus-save-and-reload:passed'));
+const samplePages = ['19.0', '19.2'].map(version => ui('native-original-sample',
+  'native_original_sample_package=' + version + '-page-updates-after-resource-and-reload:passed'));
 const radioAnswers = ['19.0', '19.2'].flatMap(version =>
   ['return-first', 'reload-second', 'return-empty'].map(name =>
     ui('native-original-sample', 'native_radio_answer=' + version + ':' + name + ':passed')));
@@ -310,6 +312,7 @@ export const applicationTargets = [
     native("native_participant_ui=real-committed-Test-state-lost-ack-retries-once-without-a-duplicate-state-log:passed"),
     native("native_participant_ui=real-Test-state-and-independent-parameter-are-durable-before-the-Source-buffer-dispatches:passed")],
   ["P025", "Resume after browser reload/interruption",
+    ...samplePages,
     ...pollingRecovery,
     ...radioAnswers,
     unit('a retired actor cancels waiting Player writes and a fresh client restores the still-pending log'),
@@ -443,6 +446,7 @@ export const applicationTargets = [
     ui("adaptive-runtime", "adaptive_native=run-demo:expiry:advisory:passed")],
   ["P034", "Page navigation display options",
     numberedPages,
+    ...samplePages,
     ui('booklet-config','native_booklet_options=named-directions-distinguish-unit-and-page-in-the-main-landmark:passed'),
     ui("booklet-config", "Original booklet 34 passed"),
     ui("booklet-config", "Original booklet 36 passed"),

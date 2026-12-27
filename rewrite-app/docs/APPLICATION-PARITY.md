@@ -200,6 +200,13 @@ data. The eight visible, unchanged controls on the first page must be
 `DISPLAYED` and the edited input must remain `VALUE_CHANGED`. This catches
 lost input observers even if the answer text survives a resource append.
 
+After reload the test also scrolls the actual document from page 1 to 2
+and back twice. It compares the first visible fieldset with the single
+highlighted page, each acknowledged Unit state update, the persisted
+index, number and page count and the saved answer. Both profiles use
+the same 19.0 sample Booklet with `page_navibuttons=FULL` (numbered list).
+The 19.2 sample Booklet uses named pages instead.
+
 The same command runs [the radio answer check](../scripts/smoke-native-radio-answer.mjs)
 with the unmodified IQB Unit 102 and Simple 6.0 in both profiles. It checks
 the initial answer, a return from Unit 103, a reload after a confirmed
