@@ -1,10 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { defaultApplicationSettings } from "@testcenter-rewrite-app/domain";
+import { adminReader, adminStamp as stamp, adminUserId } from "./admin-access.fixture.js";
 import { createApplicationSettings } from "./application-settings.js";
 
-const stamp = "2026-03-01T10:00:00.000Z";
-const adminUserId = "admin";
 const unexpected = async (): Promise<never> => assert.fail("Unexpected settings write");
 
 function fixture(platformAdmin = false) {
@@ -17,29 +16,7 @@ function fixture(platformAdmin = false) {
     recordAdminAuditEvent: unexpected,
     repository: {
       async getApplicationSettings() { return null; },
-      async getAdminSessionByToken(token) {
-        calls.push("session");
-        return {
-          token, adminUserId, adminSessionId: "session", createdAt: stamp,
-          expiresAt: "2026-03-01T11:00:00.000Z", revokedAt: null
-        };
-      },
-      async getAdminUserById() {
-        calls.push("user");
-        return {
-          adminUserId, username: "admin", displayName: "Admin", status: "active", customTexts: {},
-          validFrom: null, validTo: null, validForMinutes: null, firstSignedInAt: null,
-          passwordHash: "", passwordChangeRequired: false, createdAt: stamp
-        };
-      },
-      async listAdminRoleAssignmentsByUserId() {
-        calls.push("roles");
-        return platformAdmin ? [{
-          adminUserId, roleAssignmentId: "role", role: "platform_admin", accessMode: "read_write",
-          tenantId: null, workspaceId: null, groupKey: null, createdAt: stamp,
-          monitorProfiles: [], monitorBookletVisibility: "visible"
-        }] : [];
-      },
+      ...adminReader(calls, platformAdmin ? { role: "platform_admin", accessMode: "read_write" } : undefined),
       async getOriginalApplicationAssets() {
         calls.push("original");
         return { assets: [], scopedAssignments: {}, settings: null };

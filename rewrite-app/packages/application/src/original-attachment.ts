@@ -63,7 +63,7 @@ function findEquivalentDefinition(targets: Iterable<NativeTarget>, testNumber: s
 }
 
 export function createOriginalAttachmentPort(input: {
-  auth: OriginalAuthenticationPort;
+  auth: Pick<OriginalAuthenticationPort, "read">;
   workspace: (scope: {tenantId: string; workspaceId: string}) => Promise<NativeAccess['workspace'] | undefined>;
   inventory: (tenantId: string, workspaceId: string) => Promise<OriginalTestAdministrationInventory>;
   attachments: (workspace: Workspace) => Promise<{attachment: WorkspaceAttachment; originalUnitId: string}[]>;
