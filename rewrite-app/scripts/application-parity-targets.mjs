@@ -786,7 +786,7 @@ export const applicationTargets = [
     ui("monitor-detail-review", "native_monitor_detail_review=native-review-mode-owns-its-comment-without-saving-or-borrowing-a-trial-response:passed")],
   ["P074", "Unit-level reviews",
     shortReview,
-    unit('review layout follows only the visible snackbar of its active run'),
+    unit('review layout reserves the incoming snackbar before the previous notice releases its space'),
     ui('booklet-config', 'native_booklet_options=closing-review-target-hint-releases-the-pointer-before-removal:passed'),
     ui('booklet-config', 'native_booklet_options=immediate-comment-reopen-keeps-actions-above-save-notice:passed'),
     ui("original-review", "native_participant_review=native-review-trial-1280-task-comment-persists-on-the-exact-native-int64-review-id:passed"),
