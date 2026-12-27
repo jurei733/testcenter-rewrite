@@ -1,3 +1,4 @@
+import { fileDigests, serverModulePaths } from "./server-module-digests.mjs";
 import {prepareNativeGeoGebraFixture,runNativeGeoGebraSmoke} from './native-geogebra-smoke.mjs';
 import {runNativeStarsClosedRunsSmoke} from './native-stars-closure-smoke.mjs';
 import {runNativeLargeStateSmoke} from './native-large-state-smoke.mjs';
@@ -23,7 +24,7 @@ const out=join(artifactRoot,'native-monitor','native-participant');await mkdir(o
 const require=createRequire(join(app,'package.json')),{chromium}=require('playwright');
 const collect=async path=>{const files=[];for(const entry of await readdir(join(app,path),{withFileTypes:true})){const next=path+'/'+entry.name;if(entry.isDirectory())files.push(...await collect(next));else files.push(next);}return files;};
 const sourceFiles=await collect('apps/web/src');
-const hashSources=async()=>Object.fromEntries(await Promise.all(sourceFiles.map(async path=>[path,createHash('sha256').update(await readFile(join(app,path))).digest('hex')])));
+const hashSources = () => fileDigests(app, sourceFiles);
 const sourceHashes=await hashSources();
 const qualificationFiles=['scripts/smoke-native-participant.mjs','scripts/native-participant-review-smoke.mjs','scripts/native-background-locked-smoke.mjs','scripts/native-startup-recovery-smoke.mjs','scripts/native-participant-server.mjs','apps/api/src/index.ts','apps/api/dist/apps/api/src/index.js'];
 qualificationFiles.push('scripts/native-journal-mirror-observation.mjs');
@@ -51,7 +52,9 @@ for(const file of ['original-native-write-state','original-result-state','origin
 for(const name of ['sqlite-store','postgres-store'])qualificationFiles.push(`packages/${name}/src/original-command-queue.ts`,`packages/${name}/dist/packages/${name}/src/original-command-queue.js`);
 qualificationFiles.push('packages/domain/src/index.ts','packages/domain/dist/packages/domain/src/index.js');
 
-const hashQualification=async()=>Object.fromEntries(await Promise.all([...new Set(qualificationFiles)].map(async path=>[path,createHash('sha256').update(await readFile(join(app,path))).digest('hex')])));
+const hashQualification = async () => fileDigests(app, [
+  ...qualificationFiles, ...await serverModulePaths(app)
+]);
 // Bind the served frontend bundles and all current backend source/JavaScript,
 // including dependencies outside the original targeted qualification list.
 qualificationFiles.push(...await collect('dist/apps/web'),...await collect('apps/api/src'));

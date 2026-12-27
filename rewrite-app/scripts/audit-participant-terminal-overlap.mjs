@@ -1,3 +1,4 @@
+import { fileDigests, serverModulePaths } from "./server-module-digests.mjs";
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
@@ -114,7 +115,12 @@ const report = { sourceCommit: execFileSync('git', ['rev-parse', 'HEAD'], { enco
   applicationBuiltSha256: sha256(await readFile(new URL(import.meta.resolve('@testcenter-rewrite-app/application')))),
   scope: 'Actual pinned Original buffer barrier, later native Pause/Resume, terminal lock call, Starter navigation and completion callback versus current built Rewrite native and deferred remote state-effect services on Memory/File/SQLite. Original backend/router are controlled I/O; Rewrite Angular/HTTP/Player and PostgreSQL are outside this witness. Original remote command delivery itself is not covered. Controller-entry expectation derives from the observed Original Starter destination, not Original metadata.',
   references, cases, parity: cases.every(value => value.parity) };
-if (reportPath) await writeFile(resolve(reportPath), JSON.stringify(report, null, 2) + '\n');
+if (reportPath) {
+  const root = resolve(import.meta.dirname, "..");
+  const files = await serverModulePaths(root, ["packages/application"]);
+  report.applicationModuleDigests = await fileDigests(root, files);
+  await writeFile(resolve(reportPath), JSON.stringify(report, null, 2) + '\n');
+}
 console.log(JSON.stringify({ parity: report.parity, cases: cases.length, failed: cases.filter(value => !value.parity).length,
   mismatches: [...new Set(cases.flatMap(value => value.mismatches))] }, null, 2));
 if (args.includes('--assert-parity') && !report.parity) process.exitCode = 1;
