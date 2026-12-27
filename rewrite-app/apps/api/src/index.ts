@@ -1,5 +1,14 @@
+import { handleApplicationAssetHttp } from "./http/application-asset.js";
 import { handleApplicationSettingsHttp } from "./http/application-settings.js";
-import { endResponse, headResponses, securityHeaders, sendJson } from "./http/responses.js";
+import {
+  buildAttachmentContentDisposition,
+  endResponse,
+  headResponses,
+  securityHeaders,
+  sendAsset,
+  sendError,
+  sendJson
+} from "./http/responses.js";
 import {handleOriginalAssetHttp,originalAssetRouteLabel} from './original-asset-http.js';
 import {MAX_PARTICIPANT_RESOURCE_BYTE_RANGES,originalFileRangeReply,selectOriginalFileRanges} from './original-file-byte-ranges.js';
 import {handleOriginalSystemCheckHttp,originalSystemCheckRouteLabel} from './original-system-check-http.js';
@@ -1455,40 +1464,6 @@ const sendCsv = (
   endResponse(response, text);
 };
 
-const buildAttachmentContentDisposition = (
-  filename: string,
-  preserveWhitespace = false,
-  disposition: "attachment" | "inline" = "attachment"
-): string => {
-  const safeFileName = basename(filename).replace(/[\u0000-\u001f\u007f/\\]/g, "_");
-  const normalizedFileName = (preserveWhitespace ? safeFileName : safeFileName.trim()) || "download";
-  const asciiFallback = normalizedFileName
-    .normalize("NFKD")
-    .replace(/[^\x20-\x7e]/g, "_")
-    .replace(/["\\]/g, "_");
-  const encodedFileName = encodeURIComponent(normalizedFileName).replace(
-    /['()*]/g,
-    character => `%${character.charCodeAt(0).toString(16).toUpperCase()}`
-  );
-  return `${disposition}; filename="${asciiFallback}"; filename*=UTF-8''${encodedFileName}`;
-};
-
-const sendAsset = (
-  response: ServerResponse,
-  statusCode: number,
-  contentType: string,
-  body: Buffer,
-  additionalHeaders: Record<string, string> = {}
-): void => {
-  response.writeHead(statusCode, {
-    ...securityHeaders,
-    "content-type": contentType,
-    "cache-control": "no-cache",
-    ...additionalHeaders
-  });
-  endResponse(response, body);
-};
-
 const sendParticipantResourceAsset = (
   response: ServerResponse,
   statusCode: number,
@@ -1618,16 +1593,6 @@ const sendRedirect = (
     "cache-control": "no-cache"
   });
   endResponse(response);
-};
-
-const sendError = (
-  response: ServerResponse,
-  statusCode: number,
-  error: string,
-  message: string,
-  details?: unknown
-): void => {
-  sendJson<ApiErrorResponse>(response, statusCode, { error, message, details });
 };
 
 const parseDelegatedAdminReadScope = (
@@ -5352,42 +5317,7 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
 
       if (await handleApplicationSettingsHttp(http)) return;
 
-      if (
-        request.method === "GET" &&
-        pathname === productionApiRoutes.system.getApplicationAsset
-      ) {
-        const applicationAssetId = url.searchParams
-          .get("applicationAssetId")
-          ?.trim();
-        const originalName = url.searchParams.get("originalName") ?? undefined;
-        if (!applicationAssetId && !originalName) {
-          sendError(
-            response,
-            400,
-            "application_asset_id_missing",
-            "applicationAssetId or originalName is required."
-          );
-          return;
-        }
-        const applicationAsset =
-          await services.applicationSettings.getApplicationAsset({
-            applicationAssetId,
-            originalName
-          });
-        sendAsset(
-          response,
-          200,
-          applicationAsset.mediaType,
-          Buffer.from(applicationAsset.dataBase64, "base64"),
-          {
-            "cache-control": "public, max-age=300",
-            "content-disposition": buildAttachmentContentDisposition(
-              applicationAsset.originalName, false, "inline"
-            )
-          }
-        );
-        return;
-      }
+      if (await handleApplicationAssetHttp(http)) return;
 
       if (
         request.method === "GET" &&

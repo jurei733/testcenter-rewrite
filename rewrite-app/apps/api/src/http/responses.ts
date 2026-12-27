@@ -1,4 +1,6 @@
+import type { ApiErrorResponse } from "@testcenter-rewrite-app/contracts";
 import type { ServerResponse } from "node:http";
+import { basename } from "node:path";
 
 const jsonHeaders = {
   "content-type": "application/json; charset=utf-8"
@@ -32,4 +34,48 @@ export const endResponse = (response: ServerResponse, body?: string | Buffer): v
   }
 
   response.end(body);
+};
+
+export const buildAttachmentContentDisposition = (
+  filename: string,
+  preserveWhitespace = false,
+  disposition: "attachment" | "inline" = "attachment"
+): string => {
+  const safeFileName = basename(filename).replace(/[\u0000-\u001f\u007f/\\]/g, "_");
+  const normalizedFileName = (preserveWhitespace ? safeFileName : safeFileName.trim()) || "download";
+  const asciiFallback = normalizedFileName
+    .normalize("NFKD")
+    .replace(/[^\x20-\x7e]/g, "_")
+    .replace(/["\\]/g, "_");
+  const encodedFileName = encodeURIComponent(normalizedFileName).replace(
+    /['()*]/g,
+    character => `%${character.charCodeAt(0).toString(16).toUpperCase()}`
+  );
+  return `${disposition}; filename="${asciiFallback}"; filename*=UTF-8''${encodedFileName}`;
+};
+
+export const sendAsset = (
+  response: ServerResponse,
+  statusCode: number,
+  contentType: string,
+  body: Buffer,
+  additionalHeaders: Record<string, string> = {}
+): void => {
+  response.writeHead(statusCode, {
+    ...securityHeaders,
+    "content-type": contentType,
+    "cache-control": "no-cache",
+    ...additionalHeaders
+  });
+  endResponse(response, body);
+};
+
+export const sendError = (
+  response: ServerResponse,
+  statusCode: number,
+  error: string,
+  message: string,
+  details?: unknown
+): void => {
+  sendJson<ApiErrorResponse>(response, statusCode, { error, message, details });
 };
