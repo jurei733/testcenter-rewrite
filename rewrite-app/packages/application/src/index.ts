@@ -1,3 +1,6 @@
+import { requireSourcePackage } from "./source-package-scope.js";
+import { createSystemCheckCatalog } from "./system-check-catalog.js";
+import { createSystemCheck } from "./system-check.js";
 import {
   requireContentRelease,
   requireParticipantSession,
@@ -6218,23 +6221,6 @@ const createAdminUserDirectoryItem = async (
     adminUser.adminUserId
   )
 });
-
-const requireSourcePackage = async (
-  repository: FirstSliceRepository,
-  sourcePackageId: string
-): Promise<SourcePackage> => {
-  const sourcePackage = await repository.getSourcePackageById(sourcePackageId);
-
-  if (!sourcePackage) {
-    throw new FirstSliceError(
-      404,
-      "source_package_not_found",
-      `Source package '${sourcePackageId}' was not found.`
-    );
-  }
-
-  return sourcePackage;
-};
 
 // A loose file has no releases of its own until it has an import job. Other
 // workspace files may still depend on it, so always read the full file graph.
@@ -22444,183 +22430,13 @@ export const createFirstSliceServices = (
     }
   };
 
-  const currentSystemCheckFiles = (sources: SourcePackage[], events: WorkspaceActivityEvent[]) => {
-    const nativeIds = new Set(events.flatMap(event =>
-      event.eventType === 'source_package_created' && event.details.intakeMode === 'workspace_file' ? [event.subjectId] :
-      event.eventType === 'source_package_replaced' && event.details.replacementMode === 'workspace_file' &&
-        typeof event.details.replacementSourcePackageId === 'string' ? [event.details.replacementSourcePackageId] : []));
-    const physical = selectCurrentWorkspaceFiles(sources, events).filter(source => nativeIds.has(source.sourcePackageId) &&
-      source.status !== 'rejected' && /\.xml$/i.test(source.fileName) && projectWorkspaceFile(source).fileType === 'SysCheck');
-    const metadata = buildWorkspaceFileCatalog(physical.map(projectWorkspaceFile)).items;
-    return physical.map(source => ({source, metadata: metadata.find(file => file.sourcePackageId === source.sourcePackageId)!.metadata}));
-  };
-  const liveSystemCheckPackages = async (workspace: Workspace, sources: SourcePackage[], events: WorkspaceActivityEvent[]) => {
-    const files = currentSystemCheckFiles(sources, events);
-    if (!files.length) return {files, packages: [] as SourcePackage[]};
-    const current = await workspaceFiles.read(workspace);
-    const snapshot = current.compilation?.runtimeSnapshot;
-    const packages = files.flatMap(({source,metadata}) => {
-      const definition = snapshot?.systemCheckEntries?.find(check => check.checkId.toUpperCase() === metadata.identifier.toUpperCase());
-      return definition ? [{...source, contentStructure: {bookletEntries: [],
-        playerEntries: snapshot?.playerEntries, systemCheckEntries: [definition]}}] : [];
-    });
-    return {files, packages};
-  };
-  const listWorkspaceSystemChecks = async (input: {
-    tenantKey: string;
-    workspaceKey: string;
-  }): Promise<WorkspaceSystemCheck[]> => {
-    const workspace = await requireWorkspace(
-      repository,
-      input.tenantKey,
-      input.workspaceKey
-    );
-    const [allSources, events] = await Promise.all([
-      repository.listSourcePackagesByWorkspace(workspace.tenantId, workspace.workspaceId),
-      repository.listWorkspaceActivityEventsByWorkspace(workspace.tenantId, workspace.workspaceId)
-    ]);
-    const live = await liveSystemCheckPackages(workspace, allSources, events);
-    const liveIds = new Set(live.files.map(file => file.metadata.identifier.toUpperCase()));
-    const sourcePackages = [...live.packages, ...allSources.filter(source => source.status === 'accepted')
-      .sort((left,right) => right.uploadedAt.localeCompare(left.uploadedAt)).map(source => ({...source,
-        contentStructure: source.contentStructure ? {...source.contentStructure,
-          systemCheckEntries: source.contentStructure.systemCheckEntries?.filter(check => !liveIds.has(check.checkId.toUpperCase()))} : null}))];
-    const releases = (await listRuntimeContentReleases(workspace.tenantId, workspace.workspaceId))
-      .sort((left,right) => (right.activatedAt ?? right.createdAt).localeCompare(left.activatedAt ?? left.createdAt));
-    const resolveUnit = (
-      systemCheck: SourcePackageSystemCheckEntry,
-      sourcePackage: SourcePackage
-    ): WorkspaceSystemCheck["unit"] => {
-      if (!systemCheck.unitKey) {
-        return null;
-      }
-      if (
-        systemCheck.unitEntry &&
-        systemCheck.unitEntry.unitKey.toUpperCase() ===
-          systemCheck.unitKey.toUpperCase()
-      ) {
-        const player = sourcePackage.contentStructure?.playerEntries?.find(
-          entry => entry.playerKey === systemCheck.unitEntry?.playerKey
-        );
-        return {
-          unitKey: systemCheck.unitEntry.unitKey,
-          displayLabel: systemCheck.unitEntry.displayLabel,
-          ...(systemCheck.unitEntry.playerKey
-            ? { playerKey: systemCheck.unitEntry.playerKey }
-            : {}),
-          ...(player?.html ? { playerHtml: player.html } : {}),
-          ...(systemCheck.unitEntry.unitDefinition
-            ? { unitDefinition: systemCheck.unitEntry.unitDefinition }
-            : {}),
-          ...(systemCheck.unitEntry.unitDefinitionType
-            ? {
-                unitDefinitionType:
-                  systemCheck.unitEntry.unitDefinitionType
-              }
-            : {})
-        };
-      }
-      for (const release of releases) {
-        for (const booklet of release.runtimeSnapshot.bookletEntries) {
-          const unit = booklet.unitEntries.find(
-            entry => entry.unitKey.toUpperCase() === systemCheck.unitKey?.toUpperCase()
-          );
-          if (unit) {
-            const player = release.runtimeSnapshot.playerEntries?.find(
-              entry => entry.playerKey === unit.playerKey
-            );
-            return {
-              unitKey: unit.unitKey,
-              displayLabel: unit.displayLabel,
-              ...(unit.playerKey ? { playerKey: unit.playerKey } : {}),
-              ...(player?.html ? { playerHtml: player.html } : {}),
-              ...(unit.unitDefinition
-                ? { unitDefinition: unit.unitDefinition }
-                : {}),
-              ...(unit.unitDefinitionType
-                ? { unitDefinitionType: unit.unitDefinitionType }
-                : {})
-            };
-          }
-        }
-      }
-      const orderedPackages = [
-        sourcePackage,
-        ...sourcePackages.filter(
-          candidate => candidate.sourcePackageId !== sourcePackage.sourcePackageId
-        )
-      ];
-      for (const candidate of orderedPackages) {
-        for (const booklet of candidate.contentStructure?.bookletEntries ?? []) {
-          const unit = booklet.unitEntries.find(
-            entry => entry.unitKey.toUpperCase() === systemCheck.unitKey?.toUpperCase()
-          );
-          if (unit) {
-            const player = candidate.contentStructure?.playerEntries?.find(
-              entry => entry.playerKey === unit.playerKey
-            );
-            return {
-              unitKey: unit.unitKey,
-              displayLabel: unit.displayLabel,
-              ...(unit.playerKey ? { playerKey: unit.playerKey } : {}),
-              ...(player?.html ? { playerHtml: player.html } : {}),
-              ...(unit.unitDefinition
-                ? { unitDefinition: unit.unitDefinition }
-                : {}),
-              ...(unit.unitDefinitionType
-                ? { unitDefinitionType: unit.unitDefinitionType }
-                : {})
-            };
-          }
-        }
-      }
-      return {
-        unitKey: systemCheck.unitKey,
-        displayLabel: systemCheck.unitKey
-      };
-    };
-    const byCheckId = new Map<string, WorkspaceSystemCheck>();
-    for (const sourcePackage of sourcePackages) {
-      for (const systemCheck of sourcePackage.contentStructure?.systemCheckEntries ?? []) {
-        const normalizedId = systemCheck.checkId.toUpperCase();
-        if (byCheckId.has(normalizedId)) {
-          continue;
-        }
-        const {
-          saveKey: _saveKey,
-          unitEntry: _unitEntry,
-          ...publicDefinition
-        } = systemCheck;
-        byCheckId.set(normalizedId, {
-          ...publicDefinition,
-          sourcePackageId: sourcePackage.sourcePackageId,
-          canSave: Boolean(systemCheck.saveKey),
-          unit: resolveUnit(systemCheck, sourcePackage)
-        });
-      }
-    }
-    return Array.from(byCheckId.values()).sort((left, right) =>
-      left.checkId.localeCompare(right.checkId)
-    );
-  };
-
-  const requireWorkspaceSystemCheck = async (input: {
-    tenantKey: string;
-    workspaceKey: string;
-    checkId: string;
-  }): Promise<WorkspaceSystemCheck> => {
-    const systemCheck = (await listWorkspaceSystemChecks(input)).find(
-      item => item.checkId.toUpperCase() === input.checkId.trim().toUpperCase()
-    );
-    if (!systemCheck) {
-      throw new FirstSliceError(
-        404,
-        "system_check_not_found",
-        `System check '${input.checkId}' was not found in workspace '${input.workspaceKey}'.`
-      );
-    }
-    return systemCheck;
-  };
+  const systemCheckCatalog = createSystemCheckCatalog({
+    repository,
+    workspaceFiles,
+    listRuntimeContentReleases,
+    projectWorkspaceFile: projectOriginalWorkspaceFile
+  });
+  const { currentSystemCheckFiles, requireWorkspaceSystemCheck } = systemCheckCatalog;
 
   const systemCheckReports = createSystemCheckReports({ repository, participantAccessTimeZone });
   const {
@@ -31337,126 +31153,14 @@ export const createFirstSliceServices = (
         return { commands, failures };
       }
     },
-    systemCheck: {
-      async listSystemCheckChoices(input) {
-        const scopes = input.scopes ?? (await Promise.all(
-          (await repository.listTenants()).filter(tenant => tenant.status === "active").map(async tenant =>
-            (await repository.listWorkspacesByTenantId(tenant.tenantId))
-              .filter(workspace => workspace.status === "active")
-              .map(workspace => ({ tenantKey: tenant.tenantKey, workspaceKey: workspace.workspaceKey }))
-          )
-        )).flat();
-        const choices: SystemCheckChoice[] = [];
-        for (const scope of scopes) {
-          const workspace = await requireWorkspace(repository, scope.tenantKey, scope.workspaceKey);
-          const packages = (await repository.listSourcePackagesByWorkspace(workspace.tenantId, workspace.workspaceId))
-            .filter(item => item.status === "accepted")
-            .sort((left, right) => right.uploadedAt.localeCompare(left.uploadedAt));
-          const events = await repository.listWorkspaceActivityEventsByWorkspace(workspace.tenantId,workspace.workspaceId);
-          const seen = new Set<string>();
-          for (const {metadata} of currentSystemCheckFiles(packages, events)) {
-            seen.add(metadata.identifier.toUpperCase());
-            choices.push({...scope,checkId:metadata.identifier,displayLabel:metadata.label || metadata.identifier,description:metadata.description});
-          }
-          for (const source of packages) {
-            for (const check of source.contentStructure?.systemCheckEntries ?? []) {
-              const key = check.checkId.toUpperCase();
-              if (seen.has(key)) continue;
-              seen.add(key);
-              // Selection needs metadata only, never report keys, definitions,
-              // Player HTML or any runtime/release snapshots.
-              choices.push({ ...scope, checkId: check.checkId,
-                displayLabel: check.displayLabel, description: check.description ?? "" });
-            }
-          }
-        }
-        return choices.sort((left, right) => left.tenantKey.localeCompare(right.tenantKey) ||
-          left.workspaceKey.localeCompare(right.workspaceKey) || left.checkId.localeCompare(right.checkId));
-      },
-      async listSystemChecks(input) {
-        return listWorkspaceSystemChecks(input);
-      },
-      async getSystemCheck(input) {
-        return requireWorkspaceSystemCheck(input);
-      },
-      async saveSystemCheckReport(input) {
-        const workspace = await requireWorkspace(
-          repository,
-          input.tenantKey,
-          input.workspaceKey
-        );
-        const systemCheck = await requireWorkspaceSystemCheck(input);
-        if (!systemCheck.canSave) {
-          throw new FirstSliceError(
-            409,
-            "system_check_report_saving_disabled",
-            `System check '${systemCheck.checkId}' does not allow reports to be saved.`
-          );
-        }
-        const sourcePackage = await requireSourcePackage(
-          repository,
-          systemCheck.sourcePackageId
-        );
-        const [currentSources, currentEvents] = await Promise.all([
-          repository.listSourcePackagesByWorkspace(workspace.tenantId,workspace.workspaceId),
-          repository.listWorkspaceActivityEventsByWorkspace(workspace.tenantId,workspace.workspaceId)
-        ]);
-        const live = await liveSystemCheckPackages(workspace,currentSources,currentEvents);
-        const definitionSource = live.packages.find(source => source.sourcePackageId === systemCheck.sourcePackageId) ?? sourcePackage;
-        const storedDefinition = definitionSource.contentStructure?.systemCheckEntries?.find(
-          entry => entry.checkId.toUpperCase() === systemCheck.checkId.toUpperCase()
-        );
-        if (
-          !input.authenticatedLoginName &&
-          (!storedDefinition?.saveKey ||
-            storedDefinition.saveKey.toUpperCase() !==
-              String(input.keyPhrase ?? "").trim().toUpperCase())
-        ) {
-          throw new FirstSliceError(
-            403,
-            "system_check_save_key_invalid",
-            "The system-check report key is invalid."
-          );
-        }
-        const createdAt = now();
-        const systemCheckReportId = idGenerator();
-        const report: SystemCheckReport = {
-          systemCheckReportId,
-          tenantId: workspace.tenantId,
-          workspaceId: workspace.workspaceId,
-          sourcePackageId: systemCheck.sourcePackageId,
-          originalFileName: `report_${systemCheckReportId}.json`,
-          fileModifiedAt: createdAt,
-          sourceDate: formatLegacySystemCheckDate(createdAt),
-          checkId: systemCheck.checkId,
-          checkLabel: systemCheck.displayLabel,
-          title:
-            String(input.authenticatedLoginName ?? input.title ?? "").trim() ||
-            systemCheck.displayLabel,
-          responses: input.responses ?? "",
-          environment: normalizeSystemCheckReportEntries(
-            "environment",
-            input.environment
-          ),
-          network: normalizeSystemCheckReportEntries("network", input.network),
-          questionnaire: normalizeSystemCheckReportEntries(
-            "questionnaire",
-            input.questionnaire
-          ),
-          unit: normalizeSystemCheckReportEntries("unit", input.unit),
-          createdAt
-        };
-        await recordWorkspaceActivity({
-          tenantId: workspace.tenantId,
-          workspaceId: workspace.workspaceId,
-          eventType: "system_check_report_saved",
-          subjectType: "system_check_report",
-          subjectId: report.systemCheckReportId,
-          summary: `System-check report '${report.title}' saved for '${report.checkId}'.`,
-          details: { report }
-        });
-        return report;
-      }
-    }
+    systemCheck: createSystemCheck({
+      repository,
+      now,
+      idGenerator,
+      systemCheckCatalog,
+      formatLegacySystemCheckDate,
+      normalizeSystemCheckReportEntries,
+      recordWorkspaceActivity
+    })
   };
 };
