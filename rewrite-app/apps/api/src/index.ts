@@ -14,17 +14,19 @@ import { handleDeleteResultsHttp } from "./http/delete-results.js";
 import { handleImportJobsHttp } from "./http/import-jobs.js";
 import {
   describeOperatorAccessScope,
-  getMonitorGroupKeys,
   monitorOperatorAccessByRequest,
-  operatorAdminUserIdByRequest
+  operatorAdminUserIdByRequest,
+  resolveMonitorOperatorAccess
 } from "./http/monitor-access.js";
-import type { MonitorOperatorAccess } from "./http/monitor-access.js";
+import type { MonitorRouteScope } from "./http/monitor-access.js";
 import { handleMonitorControlHttp } from "./http/monitor-control.js";
+import { handleMonitorEventsHttp } from "./http/monitor-events.js";
 import { handleOpenRunsHttp } from "./http/open-runs.js";
 import { handleParticipantAcknowledgementHttp } from "./http/participant-acknowledgement.js";
 import { handleParticipantCommandsHttp } from "./http/participant-commands.js";
 import { handleParticipantCompletionHttp } from "./http/participant-completion.js";
 import { handleParticipantEntryHttp } from "./http/participant-entry.js";
+import { handleParticipantEventsHttp } from "./http/participant-events.js";
 import { handleParticipantProgressHttp } from "./http/participant-progress.js";
 import { participantResourcePathByRequest } from "./http/participant-resource-path.js";
 import { handleParticipantResourcesHttp } from "./http/participant-resources.js";
@@ -61,6 +63,7 @@ import {
   contentReleaseDetailPattern,
   contentReleaseListPattern,
   createRoutePattern,
+  monitorEventStreamPattern,
   monitorRunCommandPattern,
   monitorRunCommandsPattern,
   originalGroupResultsPattern,
@@ -70,6 +73,7 @@ import {
   participantControllerTimerInterruptionPattern,
   participantDebugStatePattern,
   participantEventAcknowledgementPattern,
+  participantEventStreamPattern,
   participantNativeCommandPattern,
   participantResourcePattern,
   participantReviewCsvExportPattern,
@@ -1951,9 +1955,6 @@ const systemCheckSpeedTestDownloadPattern = createRoutePattern(
 const currentRunStatePattern = createRoutePattern(
   productionApiRoutes.participant.getCurrentRunState
 );
-const participantEventStreamPattern = createRoutePattern(
-  productionApiRoutes.participant.eventStream
-);
 const ownedParticipantRouteChecks: Array<[string, RegExp]> = [
   ["GET", participantControllerContextPattern],
   ["POST", participantNativeCommandPattern],
@@ -2002,9 +2003,6 @@ const authorizeParticipantRoute = async (
 };
 const monitorOpenRunsPattern = createRoutePattern(
   productionApiRoutes.monitor.openRuns
-);
-const monitorEventStreamPattern = createRoutePattern(
-  productionApiRoutes.monitor.eventStream
 );
 
 const workspaceScopedOperatorRouteChecks: Array<[string, RegExp]> = [
@@ -2149,11 +2147,6 @@ const resolveOperatorAccessScope = (
   return null;
 };
 
-type MonitorRouteScope =
-  | { kind: "workspace_monitor" }
-  | { kind: "study_workspace" }
-  | { kind: "study_group"; groupKey: string };
-
 const workspaceMonitorRouteChecks: Array<[string, RegExp]> = [
   ["GET", attachmentListPattern],
   ["GET", attachmentPagesPdfPattern],
@@ -2209,59 +2202,6 @@ const resolveMonitorRouteScope = (
   }
 
   return null;
-};
-
-const resolveMonitorOperatorAccess = async (input: {
-  repository: FirstSliceRepository;
-  roleAssignments: AdminRoleAssignment[];
-  tenantKey: string;
-  workspaceKey: string;
-  routeScope: MonitorRouteScope;
-}): Promise<MonitorOperatorAccess | null> => {
-  const workspace = await input.repository.getWorkspaceByScope(
-    input.tenantKey,
-    input.workspaceKey
-  );
-  if (!workspace) {
-    return null;
-  }
-
-  if (
-    input.roleAssignments.some(
-      assignment =>
-        assignment.role === "study_monitor" &&
-        assignment.workspaceId === workspace.workspaceId
-    )
-  ) {
-    return { kind: "full" };
-  }
-
-  const groupKeys = [
-    ...new Set(
-      input.roleAssignments
-        .filter(
-          assignment =>
-            assignment.role === "group_monitor" &&
-            assignment.workspaceId === workspace.workspaceId &&
-            assignment.groupKey
-        )
-        .map(assignment => assignment.groupKey as string)
-    )
-  ];
-  if (groupKeys.length === 0) {
-    return null;
-  }
-  if (
-    input.routeScope.kind === "study_group" &&
-    !groupKeys.includes(input.routeScope.groupKey)
-  ) {
-    return null;
-  }
-  if (input.routeScope.kind === "study_workspace") {
-    return null;
-  }
-
-  return { kind: "groups", groupKeys };
 };
 
 const frontendBuildDirectoryCandidates = [
@@ -3090,310 +3030,6 @@ const resolveMetricsRouteLabel = (method: string, pathname: string): string => {
   }
 
   return `${method} <unmatched>`;
-};
-
-const PARTICIPANT_EVENT_STREAM_POLL_INTERVAL_MS = 1_000;
-const PARTICIPANT_EVENT_STREAM_HEARTBEAT_INTERVAL_MS = 15_000;
-
-const participantCurrentStateRevision = (
-  currentRunState: ParticipantCurrentRunStateResponse["currentRunState"],
-  commands: Awaited<ReturnType<FirstSliceServices["participantRuntime"]["listPendingCommands"]>> = []
-): string =>
-  createHash("sha256")
-    .update(
-      JSON.stringify({ testRun: currentRunState.testRun, commands }, (key, value) =>
-        key === "remainingSeconds" ? undefined : value
-      )
-    )
-    .digest("hex");
-
-const writeParticipantEvent = (
-  response: ServerResponse,
-  event: ParticipantEventStreamEvent
-): void => {
-  response.write(`id: ${event.sequence}\n`);
-  response.write(`event: ${event.eventType}\n`);
-  response.write(`data: ${JSON.stringify(event)}\n\n`);
-};
-
-const streamParticipantEvents = async (input: {
-  request: IncomingMessage;
-  requestLifecycle: ReturnType<typeof createRequestLifecycle>;
-  response: ServerResponse;
-  participantRuntime: FirstSliceServices["participantRuntime"];
-  participantSessionId: string;
-  testRunId?: string;
-  validateAccess: () => Promise<unknown>;
-}): Promise<void> => {
-  await input.validateAccess();
-  const initialState = await input.participantRuntime.getCurrentRunState({
-    participantSessionId: input.participantSessionId,
-    testRunId: input.testRunId
-  });
-  let testRunId = initialState.testRun.testRunId;
-  let commands = await input.participantRuntime.listPendingCommands({
-    participantSessionId: input.participantSessionId, testRunId
-  });
-  const connectionId = randomUUID();
-  const register = () => input.participantRuntime.updateConnection({
-    participantSessionId: input.participantSessionId, testRunId, action: "open", connectionId
-  });
-  if (!canStreamParticipantRun(initialState.testRun, initialState.participantSession) || !await register()) {
-    sendError(input.response, 409, "participant_connection_unavailable",
-      "A live connection is unavailable for this run. Refresh the participant state.");
-    return;
-  }
-  let revision = participantCurrentStateRevision(initialState, commands);
-  let sequence = 0;
-  let lastEventAt = Date.now();
-  let polling = false;
-  let closed = false;
-  let pollHandle: NodeJS.Timeout | null = null;
-
-  const stop = input.requestLifecycle.wrap(async (): Promise<void> => {
-    if (closed) {
-      return;
-    }
-    closed = true;
-    if (pollHandle) {
-      clearInterval(pollHandle);
-      pollHandle = null;
-    }
-    await input.participantRuntime.updateConnection({
-      participantSessionId: input.participantSessionId, testRunId, action: "close", connectionId
-    }).catch(() => undefined);
-  });
-  const publish = (
-    eventType: ParticipantEventStreamEvent["eventType"]
-  ): void => {
-    sequence += 1;
-    lastEventAt = Date.now();
-    writeParticipantEvent(input.response, {
-      schemaVersion: PARTICIPANT_EVENT_STREAM_SCHEMA_VERSION,
-      eventType,
-      sequence,
-      participantSessionId: input.participantSessionId,
-      testRunId,
-      emittedAt: new Date(lastEventAt).toISOString(),
-      revision,
-      connectionId,
-      commands
-    });
-  };
-
-  if (input.response.destroyed || input.response.writableEnded || input.request.aborted) {
-    await stop();
-    return;
-  }
-  input.request.once("close", stop);
-  input.response.once("close", stop);
-  input.response.writeHead(200, {
-    ...securityHeaders,
-    "content-type": "text/event-stream; charset=utf-8",
-    "cache-control": "no-cache, no-transform",
-    connection: "keep-alive",
-    "x-accel-buffering": "no"
-  });
-  input.response.flushHeaders();
-  input.response.write("retry: 3000\n\n");
-  publish("snapshot");
-
-  pollHandle = setInterval(input.requestLifecycle.wrap(async () => {
-    if (closed || polling) {
-      return;
-    }
-    polling = true;
-    await input.validateAccess()
-      .then(() => input.participantRuntime.getCurrentRunState({
-        participantSessionId: input.participantSessionId,
-        testRunId: input.testRunId
-      }))
-      .then(async currentState => {
-        if (closed) {
-          return;
-        }
-        if (!canStreamParticipantRun(currentState.testRun, currentState.participantSession)) {
-          stop();
-          if (!input.response.writableEnded) input.response.end();
-          return;
-        }
-        commands = await input.participantRuntime.listPendingCommands({
-          participantSessionId: input.participantSessionId, testRunId: currentState.testRun.testRunId
-        });
-        if (closed) return;
-        const nextRevision = participantCurrentStateRevision(currentState, commands);
-        if (nextRevision !== revision) {
-          if (testRunId !== currentState.testRun.testRunId) {
-            await input.participantRuntime.updateConnection({
-              participantSessionId: input.participantSessionId, testRunId, action: "close", connectionId
-            });
-            testRunId = currentState.testRun.testRunId;
-            if (!await register()) throw new Error("Participant live run is no longer available.");
-            if (closed) {
-              await input.participantRuntime.updateConnection({
-                participantSessionId: input.participantSessionId, testRunId, action: "close", connectionId
-              });
-              return;
-            }
-          }
-          testRunId = currentState.testRun.testRunId;
-          revision = nextRevision;
-          publish("change");
-          return;
-        }
-        if (
-          Date.now() - lastEventAt >=
-          PARTICIPANT_EVENT_STREAM_HEARTBEAT_INTERVAL_MS
-        ) {
-          publish("heartbeat");
-        }
-      })
-      .catch(() => {
-        stop();
-        if (!input.response.writableEnded) {
-          input.response.end();
-        }
-      })
-      .finally(() => {
-        polling = false;
-      });
-  }), PARTICIPANT_EVENT_STREAM_POLL_INTERVAL_MS);
-  pollHandle.unref();
-};
-
-const MONITOR_EVENT_STREAM_POLL_INTERVAL_MS = 1_000;
-const MONITOR_EVENT_STREAM_HEARTBEAT_INTERVAL_MS = 15_000;
-
-const monitorOpenRunsRevision = (items: unknown[]): string =>
-  createHash("sha256")
-    .update(
-      JSON.stringify(items, (key, value) =>
-        key === "remainingSeconds" ? undefined : value
-      )
-    )
-    .digest("hex");
-
-const writeMonitorEvent = (
-  response: ServerResponse,
-  event: MonitorEventStreamEvent
-): void => {
-  response.write(`id: ${event.sequence}\n`);
-  response.write(`event: ${event.eventType}\n`);
-  response.write(`data: ${JSON.stringify(event)}\n\n`);
-};
-
-const streamMonitorEvents = async (input: {
-  request: IncomingMessage;
-  requestLifecycle: ReturnType<typeof createRequestLifecycle>;
-  response: ServerResponse;
-  monitorRead: FirstSliceServices["monitorRead"];
-  tenantKey: string;
-  workspaceKey: string;
-  groupKeys?: string[];
-  validateAccess?: () => Promise<void>;
-}): Promise<void> => {
-  await input.validateAccess?.();
-  const initialItems = await input.monitorRead.listOpenRuns({
-    tenantKey: input.tenantKey,
-    workspaceKey: input.workspaceKey,
-    groupKeys: input.groupKeys,
-    limit: 500
-  });
-  let revision = monitorOpenRunsRevision(initialItems);
-  let openRunCount = initialItems.length;
-  let sequence = 0;
-  let lastEventAt = Date.now();
-  let polling = false;
-  let closed = false;
-  let pollHandle: NodeJS.Timeout | null = null;
-
-  const stop = (): void => {
-    if (closed) {
-      return;
-    }
-    closed = true;
-    if (pollHandle) {
-      clearInterval(pollHandle);
-      pollHandle = null;
-    }
-  };
-  const publish = (
-    eventType: MonitorEventStreamEvent["eventType"]
-  ): void => {
-    sequence += 1;
-    lastEventAt = Date.now();
-    writeMonitorEvent(input.response, {
-      schemaVersion: MONITOR_EVENT_STREAM_SCHEMA_VERSION,
-      eventType,
-      sequence,
-      tenantKey: input.tenantKey,
-      workspaceKey: input.workspaceKey,
-      emittedAt: new Date(lastEventAt).toISOString(),
-      revision,
-      openRunCount
-    });
-  };
-
-  if (input.response.destroyed || input.response.writableEnded || input.request.aborted) {
-    stop();
-    return;
-  }
-  input.request.once("close", stop);
-  input.response.once("close", stop);
-  input.response.writeHead(200, {
-    ...securityHeaders,
-    "content-type": "text/event-stream; charset=utf-8",
-    "cache-control": "no-cache, no-transform",
-    connection: "keep-alive",
-    "x-accel-buffering": "no"
-  });
-  input.response.flushHeaders();
-  input.response.write("retry: 3000\n\n");
-  publish("snapshot");
-
-  pollHandle = setInterval(input.requestLifecycle.wrap(async () => {
-    if (closed || polling) {
-      return;
-    }
-    polling = true;
-    await (async () => {
-      await input.validateAccess?.();
-      return input.monitorRead.listOpenRuns({
-        tenantKey: input.tenantKey,
-        workspaceKey: input.workspaceKey,
-        groupKeys: input.groupKeys,
-        limit: 500
-      });
-    })()
-      .then(items => {
-        if (closed) {
-          return;
-        }
-        const nextRevision = monitorOpenRunsRevision(items);
-        if (nextRevision !== revision) {
-          revision = nextRevision;
-          openRunCount = items.length;
-          publish("change");
-          return;
-        }
-        if (
-          Date.now() - lastEventAt >=
-          MONITOR_EVENT_STREAM_HEARTBEAT_INTERVAL_MS
-        ) {
-          publish("heartbeat");
-        }
-      })
-      .catch(() => {
-        stop();
-        if (!input.response.writableEnded) {
-          input.response.end();
-        }
-      })
-      .finally(() => {
-        polling = false;
-      });
-  }), MONITOR_EVENT_STREAM_POLL_INTERVAL_MS);
-  pollHandle.unref();
 };
 
 type ProductionApiServerOptions = {
@@ -4282,35 +3918,8 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
       const currentRunStateMatch = currentRunStatePattern.exec(pathname);
 
       if (await handleParticipantAcknowledgementHttp({ ...http, readRequestJsonBody })) return;
-      const participantEventStreamMatch =
-        participantEventStreamPattern.exec(pathname);
-      if (request.method === "GET" && participantEventStreamMatch?.groups) {
-        const participantSessionId = decodeRouteGroup(
-          participantEventStreamMatch.groups.participantSessionId
-        );
-        if (!participantSessionId) {
-          sendError(
-            response,
-            400,
-            "invalid_participant_session_id",
-            "participantSessionId is required."
-          );
-          return;
-        }
 
-        await streamParticipantEvents({
-          request,
-          response,
-          requestLifecycle: runtime.requestLifecycle,
-          participantRuntime: services.participantRuntime,
-          participantSessionId,
-          testRunId: url.searchParams.get("testRunId") ?? undefined,
-          validateAccess: () => services.participantAccess.authorize({
-            participantSessionId, sessionToken: readBearerToken(request) ?? ""
-          })
-        });
-        return;
-      }
+      if (await handleParticipantEventsHttp({ ...http, runtime })) return;
 
       if (await handleParticipantStateHttp({ ...http, runtime, currentRunStateMatch, readJsonBody })) return;
 
@@ -4325,78 +3934,8 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
       if (await handleParticipantCompletionHttp({ ...http, readRequestJsonBody, readOptionalRequestJsonBody })) return;
 
       const monitorOpenRunsMatch = monitorOpenRunsPattern.exec(pathname);
-      const monitorEventStreamMatch = monitorEventStreamPattern.exec(pathname);
-      if (request.method === "GET" && monitorEventStreamMatch?.groups) {
-        const tenantKey = decodeRouteGroup(
-          monitorEventStreamMatch.groups.tenantKey
-        );
-        const workspaceKey = decodeRouteGroup(
-          monitorEventStreamMatch.groups.workspaceKey
-        );
-        if (!tenantKey || !workspaceKey) {
-          sendError(
-            response,
-            400,
-            "invalid_monitor_event_scope",
-            "tenantKey and workspaceKey are required."
-          );
-          return;
-        }
 
-        const initialGroupKeys = getMonitorGroupKeys(request);
-        await streamMonitorEvents({
-          request,
-          response,
-          requestLifecycle: runtime.requestLifecycle,
-          monitorRead: services.monitorRead,
-          tenantKey,
-          workspaceKey,
-          groupKeys: initialGroupKeys,
-          ...(runtime.config.operatorAuthRequired
-            ? {
-                validateAccess: async () => {
-                  const sessionToken = readBearerToken(request);
-                  if (!sessionToken) {
-                    throw new Error("Admin session is no longer available.");
-                  }
-                  const { roleAssignments } =
-                    await services.adminAuth.getCurrentSession({ sessionToken });
-                  const adminAccessMode = await resolveOperatorAdminAccess(
-                    runtime.repository,
-                    roleAssignments,
-                    { kind: "workspace", tenantKey, workspaceKey }
-                  );
-                  const monitorAccess = adminAccessMode
-                    ? { kind: "full" as const }
-                    : await resolveMonitorOperatorAccess({
-                        repository: runtime.repository,
-                        roleAssignments,
-                        tenantKey,
-                        workspaceKey,
-                        routeScope: { kind: "workspace_monitor" }
-                      });
-                  const currentGroupKeys =
-                    monitorAccess?.kind === "groups"
-                      ? [...monitorAccess.groupKeys].sort()
-                      : undefined;
-                  const expectedGroupKeys = initialGroupKeys
-                    ? [...initialGroupKeys].sort()
-                    : undefined;
-                  if (
-                    !monitorAccess ||
-                    (expectedGroupKeys &&
-                      JSON.stringify(currentGroupKeys) !==
-                        JSON.stringify(expectedGroupKeys)) ||
-                    (!expectedGroupKeys && currentGroupKeys)
-                  ) {
-                    throw new Error("Workspace monitor access was revoked.");
-                  }
-                }
-              }
-            : {})
-        });
-        return;
-      }
+      if (await handleMonitorEventsHttp({ ...http, runtime })) return;
 
       if (await handleOpenRunsHttp({ ...http, monitorOpenRunsMatch })) return;
 

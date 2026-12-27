@@ -199,6 +199,10 @@ export const participantControllerContextPattern = createRoutePattern(participan
 
 export const participantControllerTimerInterruptionPattern = createRoutePattern(participantControllerTimerInterruptionRoute);
 
+export const participantEventStreamPattern = createRoutePattern(
+  productionApiRoutes.participant.eventStream
+);
+
 export const participantEventAcknowledgementPattern = createRoutePattern(
   productionApiRoutes.participant.acknowledgeEventStream
 );
@@ -263,6 +267,10 @@ export const completeRunPattern = createRoutePattern(
 );
 
 export const participantSignOutPattern = createRoutePattern(productionApiRoutes.participant.signOut);
+
+export const monitorEventStreamPattern = createRoutePattern(
+  productionApiRoutes.monitor.eventStream
+);
 
 export const monitorRunCommandPattern = createRoutePattern(
   productionApiRoutes.monitor.issueRunCommand

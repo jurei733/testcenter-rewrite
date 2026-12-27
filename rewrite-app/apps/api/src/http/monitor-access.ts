@@ -1,8 +1,14 @@
 import type { FirstSliceRepository } from "@testcenter-rewrite-app/application";
+import type { AdminRoleAssignment } from "@testcenter-rewrite-app/domain";
 import type { IncomingMessage } from "node:http";
 import type { OperatorAccessScope } from "./workspace-access.js";
 
-export type MonitorOperatorAccess =
+export type MonitorRouteScope =
+  | { kind: "workspace_monitor" }
+  | { kind: "study_workspace" }
+  | { kind: "study_group"; groupKey: string };
+
+type MonitorOperatorAccess =
   | { kind: "full" }
   | { kind: "groups"; groupKeys: string[] };
 
@@ -12,6 +18,59 @@ export const monitorOperatorAccessByRequest = new WeakMap<
 >();
 
 export const operatorAdminUserIdByRequest = new WeakMap<IncomingMessage, string>();
+
+export const resolveMonitorOperatorAccess = async (input: {
+  repository: FirstSliceRepository;
+  roleAssignments: AdminRoleAssignment[];
+  tenantKey: string;
+  workspaceKey: string;
+  routeScope: MonitorRouteScope;
+}): Promise<MonitorOperatorAccess | null> => {
+  const workspace = await input.repository.getWorkspaceByScope(
+    input.tenantKey,
+    input.workspaceKey
+  );
+  if (!workspace) {
+    return null;
+  }
+
+  if (
+    input.roleAssignments.some(
+      assignment =>
+        assignment.role === "study_monitor" &&
+        assignment.workspaceId === workspace.workspaceId
+    )
+  ) {
+    return { kind: "full" };
+  }
+
+  const groupKeys = [
+    ...new Set(
+      input.roleAssignments
+        .filter(
+          assignment =>
+            assignment.role === "group_monitor" &&
+            assignment.workspaceId === workspace.workspaceId &&
+            assignment.groupKey
+        )
+        .map(assignment => assignment.groupKey as string)
+    )
+  ];
+  if (groupKeys.length === 0) {
+    return null;
+  }
+  if (
+    input.routeScope.kind === "study_group" &&
+    !groupKeys.includes(input.routeScope.groupKey)
+  ) {
+    return null;
+  }
+  if (input.routeScope.kind === "study_workspace") {
+    return null;
+  }
+
+  return { kind: "groups", groupKeys };
+};
 
 export const getMonitorGroupKeys = (request: IncomingMessage): string[] | undefined => {
   const access = monitorOperatorAccessByRequest.get(request);
