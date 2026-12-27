@@ -61,6 +61,10 @@
   padding-block: 8px;
   overflow-wrap: anywhere;
   white-space: normal;
+
+  // A scroll can move a card under a stationary pointer. Keep its hit area
+  // fixed just like the adjacent booklet and monitor buttons.
+  &:hover { transform: none; }
 }
 
 :host ::ng-deep .mat-expansion-panel-body {

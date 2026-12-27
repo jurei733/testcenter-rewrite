@@ -245,6 +245,15 @@ async function selectRestartCheck(page, base, mark) {
       await down.waitFor({state: 'detached'});
       assert.equal(await last.evaluate(button => button.getBoundingClientRect().top), end,
         'Removing the hint must keep the last card under the pointer at width ' + width);
+      // Scrolling can put the last card under a stationary mouse before
+      // Chromium dispatches hover. Exercise that state explicitly as well.
+      await last.hover();
+      await waitForFiniteDocumentAnimations(page);
+      assert.equal(await last.evaluate(button => getComputedStyle(button).transform), 'none',
+        'Hover must not move the starter card at width ' + width);
+      assert.equal(await last.evaluate(button => button.getBoundingClientRect().top), end,
+        'The last card must retain its position on hover at width ' + width);
+      await page.mouse.move(1, 1);
       await outlet.evaluate(node => node.scrollTo({top: 0, behavior: 'instant'}));
       await down.waitFor();
     }
