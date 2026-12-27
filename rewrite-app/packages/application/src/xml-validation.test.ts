@@ -3,6 +3,7 @@ import test from "node:test";
 import { DOMParser } from "@xmldom/xmldom";
 import { validateSysCheckDocument } from "./xml/system-check.js";
 import { validateUnitDocument } from "./xml/unit.js";
+import { validateBookletDocument } from "./xml/booklet/document.js";
 import { validateTesttakersDocument } from "./xml/testtakers/document.js";
 import type { XmlValidationInput, XmlValidationWithMetadata } from "./xml/validation-input.js";
 
@@ -99,5 +100,24 @@ test("unit definitions and variable diagnostics stay in document order without a
     "testcenter_xml_unit_attribute_invalid",
     "testcenter_xml_variable_type_invalid",
     "testcenter_xml_variable_id_duplicate"
+  ]);
+});
+
+test("booklets check state expressions before references to units and their runtime keys", () => {
+  const validate = (content: string) => {
+    const input = withMetadata("Booklet", "testcenter-booklet-xml/18.0", content);
+    validateBookletDocument(input);
+    return input.diagnostics.map(item => item.code);
+  };
+  const unit = '<Unit id="MAINT.UNIT" label="Owned"/>';
+  assert.deepEqual(validate("<Units>" + unit + "</Units>"), []);
+  assert.deepEqual(validate("<Units>" + unit + unit + "</Units>"), ["testcenter_xml_unit_key_duplicate"]);
+  const states = '<States><State id="s"><Option id="o"><If><Code from="unknown" variable="A"/>' +
+    '<Is greaterThan="BAD"/></If></Option></State></States>';
+  assert.deepEqual(validate(states + "<Units>" + unit + "</Units>"), [
+    "testcenter_xml_booklet_attribute_invalid",
+    "testcenter_xml_state_condition_number_invalid",
+    "testcenter_xml_state_fallback_option_missing",
+    "testcenter_xml_state_condition_unit_reference_invalid"
   ]);
 });
