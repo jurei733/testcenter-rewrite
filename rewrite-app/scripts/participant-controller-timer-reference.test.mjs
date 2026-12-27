@@ -1407,3 +1407,27 @@ test('a pause hint needs both bounded clock fields and whole nonnegative seconds
   assert.equal(pausedClockHint({...valid,...patch}), undefined);
  }
 });
+
+test('buffer closure counts each receipt once and snapshots outstanding saves at the close signal', async () => {
+ const {expectedBufferReceipts,receiptKey} = await loadWebModule(controllerRoot, 'util/buffer-receipts.util');
+ const id = 'leave:1';
+ const prior = {type:'unitData', event:'saved', id:'periodic:1'};
+ const later = {type:'unitData', event:'saved', id:'periodic:2'};
+ const pending = new Set();
+ const saved = expectedBufferReceipts(id,'saved');
+ const closed = expectedBufferReceipts(id,'closed');
+ pending.add(receiptKey(prior));
+ saved.includePending(pending);
+ closed.includePending(pending);
+ pending.clear();
+ pending.add(receiptKey(later));
+ for (const type of ['unitData', 'unitState', 'testState']) {
+  assert.equal(saved.completes({id,type,event:'closed'}),false);
+  assert.equal(closed.completes({id,type,event:'closed'}),type === 'testState');
+  assert.equal(saved.completes({id,type,event:'saved'}),false);
+  assert.equal(saved.completes({id,type,event:'saved'}),false);
+ }
+ assert.equal(saved.completes(later),false);
+ assert.equal(saved.completes(prior),true);
+ assert.equal(saved.completes(prior),false);
+});

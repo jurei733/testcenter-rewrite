@@ -23,7 +23,6 @@ import {
   type Booklet,
   type BufferFlushEvent,
   type BufferFlushEventType,
-  bufferTypes,
   isTestlet,
   isUnit,
   type KeyValuePairNumber,
@@ -68,6 +67,7 @@ import { ConditionUtil } from '../util/condition.util';
 import {
   countdownBalance, pausedClockHint, shouldReenterClock, timerEntryAction, type PausedTimerDisplay
 } from '../util/timer-entry.util';
+import { expectedBufferReceipts, receiptKey } from '../util/buffer-receipts.util';
 import { resolveUnitNavigation } from '../util/unit-navigation.util';
 import { createTicker } from '../util/worker.util';
 
@@ -122,7 +122,7 @@ export class TestControllerService {
 
   private reportBufferEvent(event: BufferFlushEvent): void {
     if (!this.nativeCurrent) return;
-    const key = event.type + ':' + event.id;
+    const key = receiptKey(event);
     if (event.event === 'closed') this.pendingSaves.add(key);
     else this.pendingSaves.delete(key);
     this.bufferFlushEventsOnClose$.next(event);
@@ -383,10 +383,10 @@ export class TestControllerService {
   async closeAllBuffers(reasonType: string, trackEvent: BufferFlushEventType = 'closed'): Promise<NavigationState> {
     if(!this.nativeCurrent)throw this.nativeHttp.ownError(new DOMException('Native run retired','AbortError'));
     const closingSignalId = reasonType + ':' + ++this.nextFlushId;
-    const waiting = new Set(bufferTypes.map(type => type + ':' + closingSignalId));
+    const receipts = expectedBufferReceipts(closingSignalId, trackEvent);
     const closingBufferListener = this.bufferFlushEventsOnClose$
       .pipe(
-        filter(event => event.event === trackEvent && waiting.delete(event.type + ':' + event.id) && waiting.size === 0),
+        filter(receipts.completes),
         take(1),
         withLatestFrom(this.navigation$),
         map(([_, navigation]) => navigation),
@@ -399,9 +399,7 @@ export class TestControllerService {
     const deferredClose = setTimeout(() => {
       this.nativeCloseTimers.delete(deferredClose);
       if (!this.nativeCurrent) return;
-      // A periodic flush or the preceding navigation may have taken the last
-      // answer. Await its receipt too, without waiting on later user edits.
-      if (trackEvent === 'saved') this.pendingSaves.forEach(key => waiting.add(key));
+      receipts.includePending(this.pendingSaves);
       this.bufferClosed$.next(closingSignalId);
     }, 0);
     this.nativeCloseTimers.add(deferredClose);
