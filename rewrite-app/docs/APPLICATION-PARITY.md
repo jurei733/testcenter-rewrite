@@ -352,6 +352,25 @@ the original causal order, a second failed retry, an active peer, prior
 durable entries and errors unrelated to quota. They also verify that a
 retired view cannot submit an earlier tab's pending writes.
 
+The Player may log a keystroke or send an answer while the first Unit
+state is still in flight. A log needs that Unit as a foreign key. A
+response also needs an existing Unit. The client keeps both deliveries
+in the journal until the first state is acknowledged. If there is no
+state in flight or it was cancelled, an empty state patch can establish
+the Unit. Recovery uses the same operation for an orphaned log as for
+an orphaned answer. The state receipt never acknowledges the PUT.
+Subsequent edits to an established Unit and writes for other Units
+remain independent. The original API errors for missing Units are
+preserved for callers that send a PUT before creating the Unit.
+
+Run `UI_SMOKE_ONLY_CASE=Primar-desktop-hidden-forbidden CI=true node scripts/smoke-original-player-exit.mjs`
+after building and provisioning the XML schemas. This case holds the
+first state before the API until both a log and a response are ready
+for delivery. It checks the identities on the wire, the acknowledgement
+order, removal from the journal, the saved answer and the absence of
+server failures. The lifecycle and background runtime tests also cover
+failure, retry, cancellation, session changes and a sealed log.
+
 On the first visit a document can import modules before the worker
 controls the page. The worker follows static imports between the
 build's hashed entry modules and caches the UI fonts in the app

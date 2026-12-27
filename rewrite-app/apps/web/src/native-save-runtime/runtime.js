@@ -123,7 +123,7 @@
         const record=await io.readRecord(original.bucket);if(!record?.sealed||!record.pending)return true;
         const checked=snapshot(record.bucket,JSON.stringify(record.document));
         if(['actor','testId','kind','revision'].some(key=>checked[key]!==record[key])||record.actor!==first.actor||record.testId!==first.testId)throw invalid();
-        const rows=order(record),blocked=new Set();for(const entry of rows){
+        const rows=order(record),blocked=new Set(),savedUnits=new Set();for(const entry of rows){
          const dependency=record.kind==='unit'?entry.unitAlias:entry.base?.previousDeliveryId;
          if(dependency&&blocked.has(dependency)){if(record.kind==='test')blocked.add(entry.id);continue;}
          try{
@@ -137,8 +137,11 @@
           }
           await response.text();controller.signal.throwIfAborted();
          };
-         if(record.kind==='unit'&&entry.kind==='response')await send('state',JSON.stringify({newState:[],originalUnitId:entry.originalUnitId}),entry.id);
+         if(record.kind==='unit'&&(entry.kind==='response'||entry.kind==='log'&&!savedUnits.has(entry.unitAlias))){
+          await send('state',JSON.stringify({newState:[],originalUnitId:entry.originalUnitId}),entry.id);
+         }
          await send(entry.kind,entry.payload,entry.id,entry.base);
+         if(record.kind==='unit')savedUnits.add(entry.unitAlias);
          const currentGrant=await io.readGrant(record.actor);if(!currentGrant?.active||currentGrant.token!==grant.token)throw Error('Native save grant retired.');
          await io.acknowledge(record,entry);
          }catch{retry=true;blocked.add(record.kind==='unit'?entry.unitAlias:entry.id);}

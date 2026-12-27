@@ -1,6 +1,6 @@
 import {NATIVE_RUN_TEST_ID,NATIVE_RENDER_NOTIFY,NATIVE_ERROR_RECEIVER} from './native-tokens';
 import {Injectable,inject} from '@angular/core';
-import {Observable,BehaviorSubject,Subject,firstValueFrom,map,of,switchMap,type Subscriber,type Subscription} from 'rxjs';
+import {Observable,BehaviorSubject,Subject,EMPTY,finalize,firstValueFrom,map,of,switchMap,tap,type Subscriber,type Subscription} from 'rxjs';
 import {originalUiVersion} from './original-participant-bookmark';
 import {NativeUnitJournal,type NativeUnitDelivery} from './native-unit-journal';
 import {NativeTestJournal,parseNativeTestStateBase,type NativeTestStateBase,type NativeTestDelivery} from './native-test-journal';
@@ -29,6 +29,8 @@ export class NativeHttpClient {
  private unitJournal?:NativeUnitJournal;
  private readonly unitWaiters=new Map<string,Set<Subscriber<any>>>();
  private readonly unitRequests=new Map<string,Subscription>();
+ private readonly savedUnits = new Set<string>();
+ private readonly startingUnits = new Map<string,Subject<void>>();
  private readonly unitStorageUnsecured=new BehaviorSubject(false);
  private readonly tabTestPending=new BehaviorSubject(false);
  private readonly sessionRejected = new Subject<number>();
@@ -239,7 +241,9 @@ export class NativeHttpClient {
     if(!this.isCurrent)return;if(blocked.has(entry.unitAlias)||this.unitRequests.has(entry.id))continue;
     const base=`/test/${this.runTestId}/unit/${encodeURIComponent(entry.unitAlias)}`;
     try{
-     if(entry.kind==='response')await firstValueFrom(this.request('PATCH',base+'/state',{newState:[],originalUnitId:entry.originalUnitId},{nativeDeliveryId:entry.id,nativeNoRetry:true}));
+     if(entry.kind==='response'||(entry.kind==='log'&&!this.savedUnits.has(entry.unitAlias))){
+      await firstValueFrom(this.request('PATCH',base+'/state',{newState:[],originalUnitId:entry.originalUnitId},{nativeDeliveryId:entry.id,nativeNoRetry:true}));
+     }
      await firstValueFrom(this.request(entry.kind==='state'?'PATCH':'PUT',base+'/'+entry.kind,undefined,
       {nativePayload:entry.payload,nativeDeliveryId:entry.id,nativeNoRetry:true,nativeAccepted:()=>this.unitAccepted(journal,entry)}));
     }catch{if(!this.isCurrent)return;failed=true;blocked.add(entry.unitAlias);}
@@ -257,6 +261,43 @@ export class NativeHttpClient {
   if(!this.isCurrent||!this.unitJournal)throw this.ownError(new Error('Lokale Antwortsicherung ist noch nicht bereit.'));
   try{this.unitJournal.captureState(unitAlias,originalUnitId,state);}catch(error){throw this.ownError(error);}
  }
+ // Both a log and a response need a persisted Unit. The Player can emit
+ // either while its initial state is in flight or still in the state buffer.
+ // Keep the frozen packet in the journal until its own PUT is acknowledged.
+ private startingUnit(alias:string, request:Observable<unknown>):Observable<unknown> {
+  if(this.savedUnits.has(alias)||this.startingUnits.has(alias))return request;
+  const pending=new Subject<void>();
+  this.startingUnits.set(alias,pending);
+  return request.pipe(
+   tap({error:error=>pending.error(error)}),
+   finalize(()=>{
+    // A cancelled start is not a receipt. A waiting, still-owned packet
+    // may establish the target itself, using its own durable identity.
+    if(this.startingUnits.get(alias)!==pending)return;
+    this.startingUnits.delete(alias);
+    pending.next();
+    pending.complete();
+   })
+  );
+ }
+ private markUnitSaved(alias:string):void {
+  this.savedUnits.add(alias);
+  const pending=this.startingUnits.get(alias);
+  this.startingUnits.delete(alias);
+  pending?.next();
+  pending?.complete();
+ }
+ private ensureUnit(entry:NativeUnitDelivery):Observable<unknown> {
+  if(!this.isCurrent)return EMPTY;
+  const alias=entry.unitAlias;
+  if(this.savedUnits.has(alias))return of(null);
+  const pending=this.startingUnits.get(alias);
+  if(pending)return pending.pipe(switchMap(()=>this.ensureUnit(entry)));
+  const path=`/test/${this.runTestId}/unit/${encodeURIComponent(alias)}/state`;
+  return this.startingUnit(alias,this.request('PATCH',path,{newState:[],originalUnitId:entry.originalUnitId},{
+   nativeDeliveryId:entry.id,nativeAccepted:()=>this.markUnitSaved(alias)
+  }));
+ }
  unitWrite<T>(kind:NativeUnitDelivery['kind'],testId:string,unitAlias:string,body:Record<string,unknown>):Observable<T>{
   if(testId!==this.runTestId||!this.isCurrent)return new Observable(subscriber=>subscriber.error(this.ownError(new Error('Native request outside its authenticated scope.'))));
   const path=`/test/${this.runTestId}/unit/${encodeURIComponent(unitAlias)}/${kind}`;
@@ -266,7 +307,9 @@ export class NativeHttpClient {
    return new Observable(subscriber=>{
     let waiters=this.unitWaiters.get(entry.id);if(!waiters){waiters=new Set();this.unitWaiters.set(entry.id,waiters);}waiters.add(subscriber);
     if(!this.unitRequests.has(entry.id)){
-     const request=this.request(kind==='state'?'PATCH':'PUT',path,undefined,{nativePayload:entry.payload,nativeDeliveryId:entry.id,nativeAccepted:()=>this.unitAccepted(journal,entry)}).subscribe({
+     const send=this.request(kind==='state'?'PATCH':'PUT',path,undefined,{nativePayload:entry.payload,nativeDeliveryId:entry.id,nativeAccepted:()=>this.unitAccepted(journal,entry)});
+     const delivery=kind==='state'?this.startingUnit(unitAlias,send):this.ensureUnit(entry).pipe(switchMap(()=>send));
+     const request=delivery.subscribe({
       error:error=>{this.unitRequests.delete(entry.id);if(this.isCurrent&&journal.hasUnsecured){this.unitStorageUnsecured.next(true);this.notify();return;}this.failUnit(entry.id,error);},
       complete:()=>this.unitRequests.delete(entry.id)
      });if(!request.closed)this.unitRequests.set(entry.id,request);
@@ -276,6 +319,7 @@ export class NativeHttpClient {
   }catch(error){return new Observable(subscriber=>subscriber.error(this.ownError(error)));}
  }
  private unitAccepted(journal:NativeUnitJournal,entry:NativeUnitDelivery):void{
+  this.markUnitSaved(entry.unitAlias);
   journal.acknowledge(entry);const waiters=this.unitWaiters.get(entry.id);this.unitWaiters.delete(entry.id);this.unitRequests.delete(entry.id);
   for(const subscriber of waiters??[]){subscriber.next(null);subscriber.complete();}
  }

@@ -829,6 +829,7 @@ test('actual native transport keeps a newer pre-buffer draft when an older write
  Object.defineProperty(globalThis,'localStorage',{configurable:true,value:f.storage});Object.defineProperty(globalThis,'navigator',{configurable:true,value:{locks:f.manager}});
  t.after(()=>{if(priorStorage)Object.defineProperty(globalThis,'localStorage',priorStorage);else delete globalThis.localStorage;if(priorNavigator)Object.defineProperty(globalThis,'navigator',priorNavigator);else delete globalThis.navigator;});
  session();const client=new NativeHttpClient();await client.prepareUnitJournal(true);let release;const requests=[];
+ await openSavedUnit(client,'UNIT_A');
  globalThis.fetch=async(url,options)=>{requests.push({url:String(url),headers:options.headers,payload:options.body});return new Promise(done=>{release=done;});};
  client.captureUnitResponse('UNIT_A','ORIGINAL',{answer:'old'},'owned');
  const done=rx.firstValueFrom(client.unitWrite('response','1','UNIT_A',{timeStamp:111,dataParts:{answer:'old'},responseType:'owned',originalUnitId:'ORIGINAL'}));await turn();
@@ -848,6 +849,164 @@ function testJournalStorage(t){
  Object.defineProperty(globalThis,'localStorage',{configurable:true,value:f.storage});Object.defineProperty(globalThis,'navigator',{configurable:true,value:{locks:f.manager}});
  t.after(()=>{f.close();if(priorStorage)Object.defineProperty(globalThis,'localStorage',priorStorage);else delete globalThis.localStorage;if(priorNavigator)Object.defineProperty(globalThis,'navigator',priorNavigator);else delete globalThis.navigator;});return f;
 }
+const openingState = {newState:[{key:'PLAYER',content:'LOADING',timeStamp:1}],originalUnitId:'ORIGINAL'};
+// Set up an already open Unit for controls that hold a response itself.
+async function openSavedUnit(client,alias){
+ let opened=0;
+ globalThis.fetch=async (url,options)=>{
+  assert.equal(new URL(url).pathname,'/test/1/unit/'+alias+'/state');
+  assert.equal(options.method,'PATCH');
+  assert.deepEqual(JSON.parse(options.body),openingState);
+  opened++;
+  return new Response('',{status:200});
+ };
+ await rx.firstValueFrom(client.unitWrite('state','1',alias,openingState));
+ assert.equal(opened,1);
+}
+const earlyPlayerLog = {logEntries:[{key:'DEMO_ANSWER_CHANGED',content:'typed',timeStamp:2}],originalUnitId:'ORIGINAL'};
+const earlyPlayerAnswer = {timeStamp:3,dataParts:{answer:'erste Antwort Ω'},responseType:'owned',originalUnitId:'ORIGINAL'};
+
+async function heldUnitStart(t) {
+ const f=testJournalStorage(t),owner=session(),client=new NativeHttpClient();
+ t.after(()=>client.ngOnDestroy());
+ await client.prepareUnitJournal(true);
+ await client.retryPendingUnits();
+ const first=Promise.withResolvers(),sent=[];
+ globalThis.fetch=async (url,options)=>{
+  const path=new URL(url).pathname;
+  sent.push({path,body:JSON.parse(options.body),id:options.headers['X-Native-Delivery-Id'],token:options.headers.AuthToken});
+  if(sent.length===1)return first.promise;
+  return new Response('',{status:options.method==='PATCH'?200:201});
+ };
+ const send=(kind,body,alias='A')=>client.unitWrite(kind,'1',alias,body);
+ const deliver=(...args)=>rx.firstValueFrom(send(...args));
+ const paths=()=>sent.map(p=>p.path.replace('/test/1/unit/',''));
+ return {f,client,owner,first,sent,send,deliver,paths};
+}
+
+test('a first Unit state receipt precedes early Player logs and answers without serializing other Units or later edits',async t=>{
+ const {f,first,sent,deliver,paths}=await heldUnitStart(t);
+ const opening=deliver('state',openingState);
+ const log=deliver('log',earlyPlayerLog),answer=deliver('response',earlyPlayerAnswer);
+ await deliver('state',openingState,'B');
+ await deliver('log',earlyPlayerLog,'B');
+ assert.deepEqual(paths(),['A/state','B/state','B/log']);
+ assert.notEqual(f.storage.length,0);
+ first.resolve(new Response('',{status:200}));
+ await Promise.all([opening,log,answer]);
+ assert.deepEqual(paths(),['A/state','B/state','B/log','A/log','A/response']);
+ assert.deepEqual(sent[3].body,earlyPlayerLog);
+ assert.deepEqual(sent[4].body,earlyPlayerAnswer);
+ assert.equal(new Set(sent.map(p=>p.id)).size,5);
+ assert.equal(f.storage.length,0);
+ const next=Promise.withResolvers(),fetchNow=globalThis.fetch;
+ globalThis.fetch=(url,options)=>options.method==='PATCH'?next.promise:fetchNow(url,options);
+ const pending=deliver('state',{...openingState,newState:[]});
+ await deliver('log',earlyPlayerLog);
+ assert.equal(paths().at(-1),'A/log');
+ next.resolve(new Response('',{status:200}));
+ await pending;
+});
+
+for(const head of ['log','response'])test('a Player '+head+' before any Unit state safely initializes the target once',async t=>{
+ const {f,first,sent,deliver,paths}=await heldUnitStart(t);
+ const next=head==='log'?'response':'log';
+ const body=kind=>kind==='log'?earlyPlayerLog:earlyPlayerAnswer;
+ const started=deliver(head,body(head));
+ const joined=deliver(next,body(next));
+ await turn();
+ assert.deepEqual(paths(),['A/state']);
+ assert.deepEqual(sent[0].body,{newState:[],originalUnitId:'ORIGINAL'});
+ first.resolve(new Response('',{status:200}));
+ await Promise.all([started,joined]);
+ assert.deepEqual(paths().slice(1).sort(),['A/log','A/response']);
+ const packet=sent.find(p=>p.path.endsWith('/'+head));
+ assert.equal(packet.id,sent[0].id);
+ assert.deepEqual(packet.body,body(head));
+ assert.equal(f.storage.length,0);
+});
+
+test('a cancelled first Unit request releases an independent log without acknowledging the cancelled state',async t=>{
+ const {f,first,sent,send,deliver,paths,client}=await heldUnitStart(t);
+ const opening=send('state',openingState).subscribe();
+ const log=deliver('log',earlyPlayerLog);
+ await turn();
+ assert.deepEqual(paths(),['A/state']);
+ opening.unsubscribe();
+ await log;
+ assert.deepEqual(paths(),['A/state','A/state','A/log']);
+ assert.deepEqual(sent[1].body,{newState:[],originalUnitId:'ORIGINAL'});
+ assert.equal(sent[1].id,sent[2].id);
+ assert.notEqual(sent[0].id,sent[2].id);
+ first.resolve(new Response('',{status:200}));
+ await turn();
+ assert.notEqual(f.storage.length,0);
+ await client.retryPendingUnits();
+ assert.equal(paths().at(-1),'A/state');
+ assert.equal(sent.at(-1).id,sent[0].id);
+ assert.equal(f.storage.length,0);
+});
+
+test('a failed Unit start cannot release early writes until an explicit retry saves the target',async t=>{
+ const {f,first,sent,send,paths,client}=await heldUnitStart(t);
+ t.mock.timers.enable({apis:['setTimeout']});
+ f.storage.failing=true;
+ let completed=0,failed=0;
+ const recorded={complete:()=>completed++,error:()=>failed++};
+ let online=false;
+ const transport=globalThis.fetch;
+ globalThis.fetch=async (url,options)=>{
+  const firstTry=!sent.length;
+  const result=transport(url,options);
+  return online||firstTry?result:new Response('',{status:503});
+ };
+ send('state',openingState).subscribe(recorded);
+ send('log',earlyPlayerLog).subscribe(recorded);
+ send('response',earlyPlayerAnswer).subscribe(recorded);
+ first.resolve(new Response('',{status:503}));
+ await turn();
+ for(const delay of [50,500,1000,2000]){t.mock.timers.tick(delay);await turn();}
+ assert.deepEqual(paths(),Array(5).fill('A/state'));
+ assert.equal(completed,0);
+ assert.equal(failed,0);
+ assert.equal(client.hasUnsecuredUnitWrites,true);
+ f.storage.failing=false;
+ online=true;
+ await client.retryPendingUnits();
+ assert.equal(sent[5].id,sent[0].id);
+ assert.deepEqual(sent[5].body,openingState);
+ assert.equal(paths().slice(5).filter(p=>p.endsWith('/state')).length,2,'Only the saved state and the original response preflight are needed');
+ assert.deepEqual(paths().filter(p=>!p.endsWith('/state')).sort(),['A/log','A/response']);
+ assert.equal(completed,3);
+ assert.equal(failed,0);
+ assert.equal(client.hasUnsecuredUnitWrites,false);
+ assert.equal(f.storage.length,0);
+});
+
+test('a retired actor cancels waiting Player writes and a fresh client restores the still-pending log',async t=>{
+ const {f,first,sent,send,paths,owner}=await heldUnitStart(t);
+ send('log',earlyPlayerLog).subscribe();
+ const unready=send('response',earlyPlayerAnswer).subscribe();
+ unready.unsubscribe();
+ await turn();
+ assert.deepEqual(paths(),['A/state']);
+ owner.replace();
+ first.resolve(new Response('',{status:200}));
+ await turn();
+ assert.deepEqual(paths(),['A/state']);
+ assert.notEqual(f.storage.length,0);
+ session();
+ const resumed=new NativeHttpClient();
+ t.after(()=>resumed.ngOnDestroy());
+ await resumed.prepareUnitJournal(true);
+ await resumed.retryPendingUnits();
+ const retained=sent.find(p=>p.path.endsWith('/log'));
+ assert.equal(retained.id,sent[0].id);
+ assert.deepEqual(retained.body,earlyPlayerLog);
+ assert.ok(sent.slice(1,sent.indexOf(retained)).some(p=>p.path.endsWith('/state')&&p.id===retained.id));
+ assert.ok(sent.every(p=>p.token==='actor-A'));
+ assert.equal(f.storage.length,0);
+});
 const nativeBase={version:1,revision:0,controlEpoch:0};
 const stateAck=(superseded=false)=>new Response('',{headers:{'X-Native-State-Result':JSON.stringify({version:1,revision:1,controlEpoch:1,superseded})}});
 async function heldTestState(t) {
@@ -997,7 +1156,7 @@ test('a transient retry keeps the original Test-state delivery ahead of its succ
  assert.equal(storage.length,0);
 });
 test('retiring a native Test leaves a queued successor unsent and recoverable',async t=>{
- const {client,storage,sent,replies,write}=await heldTestState(t);
+ const {client,storage,sent,replies,write,attempts}=await heldTestState(t);
  const first=write(1).subscribe(),next=write(2).subscribe();
  await turn();
  client.ngOnDestroy();
@@ -1007,11 +1166,16 @@ test('retiring a native Test leaves a queued successor unsent and recoverable',a
  assert.ok(storage.length>0);
  const resumed=new NativeHttpClient();t.after(()=>resumed.ngOnDestroy());
  await rx.firstValueFrom(resumed.get('/test/1',{nativeStateProtocol:true}));
+ // Reopening acquires the previous journal asynchronously. Observe the
+ // actual requests instead of estimating how many event-loop turns it takes.
+ const restored=rx.firstValueFrom(attempts.pipe(ops.timeout(3000)));
  const recovery=resumed.prepareJournals(true);
- await turn();
+ assert.equal(await restored,2);
  assert.equal(sent.length,2);
  assert.deepEqual(sent[1],sent[0]);
- replies[1](stateAck());await turn();
+ const successor=rx.firstValueFrom(attempts.pipe(ops.timeout(3000)));
+ replies[1](stateAck());
+ assert.equal(await successor,3);
  assert.equal(sent.length,3);
  assert.equal(sent[2].base.previousDeliveryId,sent[1].id);
  assert.equal(sent[2].body[0].content,'Unit 2');
@@ -2319,6 +2483,7 @@ for (const outcome of ['confirmed','new-navigation','new-input','cancelled','ret
   const client = new NativeHttpClient();
   t.after(()=>client.ngOnDestroy());
   await client.prepareUnitJournal(true);
+  await openSavedUnit(client,'A');
   f.storage.setItem=()=>{throw new DOMException('Full','QuotaExceededError');};
   const dataParts={answer:'new'};
   client.captureUnitResponse('A','ORIGINAL',dataParts,'owned/type');
@@ -2359,6 +2524,7 @@ test('the real native transport keeps an unsecured failed packet pending until e
  Object.defineProperty(globalThis,'localStorage',{configurable:true,value:f.storage});Object.defineProperty(globalThis,'navigator',{configurable:true,value:{locks:f.manager}});
  t.after(()=>{if(priorStorage)Object.defineProperty(globalThis,'localStorage',priorStorage);else delete globalThis.localStorage;if(priorNavigator)Object.defineProperty(globalThis,'navigator',priorNavigator);else delete globalThis.navigator;});
  t.mock.timers.enable({apis:['setTimeout']});session();const client=new NativeHttpClient();t.after(()=>client.ngOnDestroy());await client.prepareUnitJournal(true);let offline=true,completed=0,failed=0;const sent=[];
+ await openSavedUnit(client,'A');
  globalThis.fetch=async(url,options)=>{sent.push({url:String(url),options});return new Response('',{status:options.method==='PATCH'?200:offline?503:201});};
  f.storage.failing=true;client.captureUnitResponse('A','ORIGINAL',{answer:'keep current Ω'},'owned/type');assert.equal(client.hasUnsecuredUnitWrites,true);
  const body={originalUnitId:'ORIGINAL',timeStamp:200,dataParts:{answer:'keep current Ω'},responseType:'owned/type'};client.unitWrite('response','1','A',body).subscribe({complete:()=>completed++,error:()=>failed++});await settle();
@@ -2374,6 +2540,7 @@ test('restored local storage before retry must still deliver the previously unse
  Object.defineProperty(globalThis,'localStorage',{configurable:true,value:f.storage});Object.defineProperty(globalThis,'navigator',{configurable:true,value:{locks:f.manager}});
  t.after(()=>{if(priorStorage)Object.defineProperty(globalThis,'localStorage',priorStorage);else delete globalThis.localStorage;if(priorNavigator)Object.defineProperty(globalThis,'navigator',priorNavigator);else delete globalThis.navigator;});
  t.mock.timers.enable({apis:['setTimeout']});session();const client=new NativeHttpClient();t.after(()=>client.ngOnDestroy());await client.prepareUnitJournal(true);let offline=true,completed=0;const sent=[];
+ await openSavedUnit(client,'A');
  globalThis.fetch=async(url,options)=>{sent.push({url:String(url),options});return new Response('',{status:options.method==='PATCH'?200:offline?503:201});};f.storage.failing=true;
  client.captureUnitResponse('A','ORIGINAL',{answer:'still deliver'},'owned');client.unitWrite('response','1','A',{originalUnitId:'ORIGINAL',timeStamp:200,dataParts:{answer:'still deliver'},responseType:'owned'}).subscribe({complete:()=>completed++});await settle();for(const delay of [50,500,1000,2000]){t.mock.timers.tick(delay);await settle();await settle();}assert.equal(completed,0);
  offline=false;f.storage.failing=false;await client.retryPendingUnits();assert.equal(completed,1,'Persisting a ready packet must not remove it from the explicit retry');assert.equal(sent.filter(row=>row.options.method==='PUT').length,6);assert.equal(f.storage.length,0);

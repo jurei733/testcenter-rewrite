@@ -126,7 +126,63 @@ function durable(id){
  } finally {db.close();}
 }
 
-async function saveAnswer(page,field,unitPath,answer,token,holdFirst){
+async function holdUnitStart(page) {
+ const path=/\/test\/\d+\/unit\/UNIT-INTRO\/(state|log|response)$/;
+ const release=Promise.withResolvers(),gate=createSmokeRouteFailureGate();
+ const writes=[];
+ let held=0,established=false,expected=[];
+ const onResponse=reply=>{
+  if(path.test(reply.url())&&reply.request().method()==="PATCH"&&reply.status()===200)established=true;
+ };
+ const onRequest=request=>{
+  if(path.test(request.url())&&request.method()==="PUT")
+   writes.push({id:request.headers()["x-native-delivery-id"],established});
+ };
+ const hold=gate.wrap("initial Unit state held until early answer and log are both ready",async route=>{
+  if(route.request().method()==="PATCH"){
+   held++;
+   await release.promise;
+  }
+  await route.continue();
+ });
+ page.on("response",onResponse);
+ page.on("request",onRequest);
+ await page.route(path,hold);
+ return {
+  async checkQueued(){
+   // Wait for the real buffer to expire. Do not rely on a guessed delay.
+   const ready=await page.waitForFunction(()=>{
+    const packets=Object.keys(localStorage).filter(key=>key.startsWith("testcenter-native-unit-journal:v1:"))
+     .flatMap(key=>JSON.parse(localStorage.getItem(key)).entries)
+     .filter(p=>p.unitAlias==="UNIT-INTRO"&&p.phase==="ready"&&p.kind!=="state");
+    return packets.some(p=>p.kind==="response")&&packets.some(p=>p.kind==="log")&&packets.map(p=>p.id);
+   });
+   expected=await ready.jsonValue();
+   await ready.dispose();
+   assert.ok(held>0);
+   assert.deepEqual(writes,[]);
+   release.resolve();
+  },
+  async checkDelivered(){
+   await page.waitForFunction(ids=>Object.keys(localStorage)
+    .filter(key=>key.startsWith("testcenter-native-unit-journal:v1:"))
+    .every(key=>JSON.parse(localStorage.getItem(key)).entries.every(p=>!ids.includes(p.id))),expected);
+   assert.ok(expected.length>=2&&writes.every(row=>row.established));
+   assert.deepEqual(writes.map(row=>row.id).sort(),expected.sort());
+   console.log("original_player_exit_unit_start=early-logs-and-response-after-receipt:passed");
+  },
+  async clean(){
+   release.resolve();
+   await gate.settle();
+   await page.unroute(path,hold);
+   page.off("response",onResponse);
+   page.off("request",onRequest);
+   gate.assertHealthy();
+  }
+ };
+}
+
+async function saveAnswer(page,field,unitPath,answer,token,holdFirst,unitStart){
  const responsePath=unitPath+"/response";
  const bufferMatch=value=>response=>response.request().postDataJSON()?.dataParts?.answer===value;
  const stateSaved=waitResponse(page,"PATCH",unitPath+"/state",response=>
@@ -206,6 +262,7 @@ async function saveAnswer(page,field,unitPath,answer,token,holdFirst){
   if(routeFailure)throw routeFailure;
  }else{
   await field.fill(answer);
+  await unitStart?.checkQueued();
   await accept(saved);
  }
  assert.equal((await stateSaved).status(),200);
@@ -216,6 +273,7 @@ async function saveAnswer(page,field,unitPath,answer,token,holdFirst){
  await page.waitForFunction(count=>window.ownedExitPlayerValues.length>=count,values.length);
  assert.deepEqual(await page.evaluate(()=>window.ownedExitPlayerValues),values);
  assert.equal(JSON.parse(await request("GET",unitPath,undefined,{token})).dataParts.answer,answer);
+ await unitStart?.checkDelivered();
  return receiptIds;
 }
 
@@ -337,6 +395,7 @@ async function checkCase(key){
  page.setDefaultTimeout(18_000);
  page.on("pageerror",error=>errors.push({key,error:String(error)}));
  const state=states[key]={};
+ const unitStart=key==="Primar-desktop-hidden-forbidden"?await holdUnitStart(page):undefined;
  try {
   const {id,token}=await login(page);
   const path="/test/"+id;
@@ -374,7 +433,7 @@ async function checkCase(key){
   assert.deepEqual(writes,[]);
 
   const answer=`Own ${key}\n Ω  exact whitespace  `;
-  const receiptIds=await saveAnswer(page,field,path+"/unit/UNIT-INTRO",answer,token,key==="Primar-desktop-header-forbidden");
+  const receiptIds=await saveAnswer(page,field,path+"/unit/UNIT-INTRO",answer,token,key==="Primar-desktop-header-forbidden",unitStart);
   state.answerDeliveries=receiptIds.length;
   const before=durable(id);
   assert.equal(before.controller.CONTROLLER,"RUNNING");
@@ -476,7 +535,9 @@ async function checkCase(key){
   state.pagePath=new URL(page.url()).pathname;
   await page.screenshot({path:join(artifacts,key+"-failure.png")}).catch(()=>{});
   throw error;
- }finally{await context.close();}
+ }finally{
+  try{await unitStart?.clean();}finally{await context.close();}
+ }
 }
 
 try{
