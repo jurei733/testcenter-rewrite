@@ -419,6 +419,25 @@ test('committed result deletions keep their deadline across navigation and rejec
   assert.equal(requested,false);
  }
 });
+test('result deletions wait for the end of empty streamed replies on both original routes',async()=>{
+ for(const [path,body]of [
+  ['/workspace/1/responses',{groups:['A']}],
+  ['/workspace/1/responses/detailed',{personSessions:[{loginName:'A'}]}]
+ ]){
+  const owner=new AbortController();
+  let end;
+  const reply=new Response(new ReadableStream({start(controller){end=()=>controller.close();}}),{status:200});
+  const transport=createOriginalWorkspaceResultsTransport(async()=>reply);
+  let settled=false;
+  const result=transport('DELETE',path,body,'owned',owner.signal).finally(()=>{settled=true;});
+  owner.abort();
+  await new Promise(resolve=>setImmediate(resolve));
+  const pending=!settled&&reply.bodyUsed;
+  end();
+  assert.equal(await result,undefined);
+  assert.ok(pending,path+' must consume the empty response before settling');
+ }
+});
 test('leaving a result view still aborts pending reads',async()=>{
  const started=held(),reply=held(),owner=new AbortController();
  const transport=createOriginalWorkspaceResultsTransport(async(url,init)=>{

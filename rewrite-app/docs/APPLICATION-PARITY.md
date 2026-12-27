@@ -652,6 +652,8 @@ group, a single test session and a system check report. Each test delays
 the outgoing DELETE until the starter opens. For the report, sign-out is
 also confirmed before the request is released. The tests compare the
 remaining records on re-entry and check the response from the server.
+For both legacy result routes the browser must finish receiving the
+empty HTTP 200 response. A matching status alone does not pass the test.
 Run `npm run smoke:ui:original-workspace-files:built` after the build to
 exercise all three flows.
 

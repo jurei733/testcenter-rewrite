@@ -411,13 +411,17 @@ try{
     };
     await page.route(endpoint,pause);
     const deleted=page.waitForResponse(r=>r.request().method()==='DELETE'&&r.url()===endpoint);
+    const finished=page.waitForEvent('requestfinished',r=>r.method()==='DELETE'&&r.url()===endpoint);
     void deleted.catch(()=>{});
+    void finished.catch(()=>{});
     try{
       await page.locator('[data-cy="dialog-confirm"]').click();
       await page.locator('[data-cy="logo"]').click();
       await page.waitForURL(url=>url.pathname==='/app/operator-start');
     }finally{gate.resolve();}
-    assert.equal((await deleted).status(),200);
+    const reply=await deleted;
+    assert.equal(reply.status(),200);
+    assert.equal(await finished,reply.request());
     await page.unroute(endpoint,pause);
     await page.locator('[data-cy="workspace-card-'+workspaceLabel+'"] button').click();
     await page.locator('#originalWorkspaceFiles[aria-busy="false"]').waitFor();

@@ -761,6 +761,7 @@ export const applicationTargets = [
     unit('combined deletion refuses a changed selection, RO, oversized batches or non-exact IDs'),
     unit('captured destructive selection is inert after destroy'),
     unit('committed result deletions keep their deadline across navigation and reject stale confirmations'),
+    unit('result deletions wait for the end of empty streamed replies on both original routes'),
     unit('a submitted result deletion still expires after thirty seconds'),
     ui("original-workspace-files", "native_workspace_results=confirmed-group-deletion-survives-immediate-return-to-starter:passed"),
     ui("original-workspace-files", "native_workspace_results=actual-selected-group-delete:passed")],

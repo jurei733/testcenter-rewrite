@@ -38,7 +38,13 @@ export function createOriginalWorkspaceResultsTransport(fetcher:typeof fetch=glo
    if(canonicalExport&&response.status===413)throw Error('Die Auswahl überschreitet die zulässige Exportgröße.');
    throw Error(response.status===401||response.status===403?
    'Die Anmeldung oder die Berechtigung ist nicht mehr gültig.':`Die Ergebnisanfrage ist fehlgeschlagen (${response.status}).`);}
-  const value=binary?await response.blob():method==='DELETE'&&!canonicalDeletion?undefined:await response.json();
+  if(method==='DELETE'&&!canonicalDeletion){
+   // The original routes return an empty 200. Complete the response stream
+   // before releasing the pending deletion, even when its view has closed.
+   await response.arrayBuffer();
+   signal.throwIfAborted();return;
+  }
+  const value=binary?await response.blob():await response.json();
   signal.throwIfAborted();return value;
  };
 }
