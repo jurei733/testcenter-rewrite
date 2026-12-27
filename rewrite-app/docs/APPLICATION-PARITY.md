@@ -47,6 +47,25 @@ previous notice, the button must remain under the pointer. Releasing
 the mouse closes the panel. The remaining Unit comment must still be
 available in the list and the exported reports.
 
+For P073 through P076, the [save-order test](../scripts/native-review-save-order.mjs)
+uses a separate trial login. It holds a Unit comment until the author
+has started another comment for the booklet. It then holds the booklet
+comment until the author has opened the overview and seen the earlier
+Unit entry. Both writes receive real HTTP 201 responses. Their order
+must preserve the new draft, author, target and priority and refresh
+the open list without a second click.
+
+These are intentional corrections to IQB 19.0.0 and 19.2.0. In both
+originals, a delayed receipt could clear the next draft. A read before
+the write completed could also leave a saved comment absent from the
+overview until the author reopened it. Two separate failure controls
+return HTTP 503 on each of five attempts. A failed submission returns
+to the unmodified editor. If a newer draft exists, the notice shows
+the unconfirmed text and leaves that draft intact. Closing the notice
+must keep the form usable without reloading. The notice asks the
+author to check the list before submitting again, since a missing
+receipt does not establish whether the server committed a write.
+
 The booklet chooser and the system check chooser share the Starter.
 At 1024 pixels and above, the booklet chooser keeps the original sticky
 scroll hint beside the cards, including its effect on the scroll range

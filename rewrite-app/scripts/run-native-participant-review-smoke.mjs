@@ -13,6 +13,7 @@ import {createSqliteFirstSliceStorage} from '@testcenter-rewrite-app/sqlite-stor
 import {prepareOriginalXmlSchemaValidator} from '../packages/application/dist/packages/application/src/original-xml-schema.js';
 import {readNativeSmokeResponse, stopNativeSmokeServer} from './native-monitor-smoke-io.mjs';
 import {runNativeParticipantReviewSmoke} from './native-participant-review-smoke.mjs';
+import {checkReviewSaveOrder} from './native-review-save-order.mjs';
 import {createServerRequestFailureGate} from './server-request-failure-gate.mjs';
 
 const app = resolve(process.env.UI_SMOKE_FRONTEND_ROOT || '.');
@@ -53,7 +54,8 @@ parent.postMessage({type:'vopReadyNotification', metadata:{specVersion:'6.0'}}, 
     await upload('other-booklet.xml', xml('Booklet', 'testcenter-booklet-xml/18.0', '<Metadata><Id>OWNED.OTHER</Id><Label>Owned Other Booklet</Label></Metadata><Units><Unit id="OWNED.UNIT" label="Owned Other Unit"/></Units>'));
     await services.workspaceAdminRead.importParticipantRoster({...scope, rosterText: xml('Testtakers', 'testcenter-testtaker-xml/18.0',
       `<Metadata/><Group id="OWNED.REVIEWS" label="Owned reviews">${['trial', 'review'].map(mode =>
-        `<Login name="native-review-${mode}" pw="${password}" mode="run-${mode}"><Booklet>OWNED.BROWSER</Booklet><Booklet>OWNED.OTHER</Booklet></Login>`).join('')}</Group>`)});
+        `<Login name="native-review-${mode}" pw="${password}" mode="run-${mode}"><Booklet>OWNED.BROWSER</Booklet><Booklet>OWNED.OTHER</Booklet></Login>`).join('')}
+        <Login name="review-order" pw="${password}" mode="run-trial"><Booklet>OWNED.BROWSER</Booklet></Login></Group>`)});
   } finally {await storage.shutdown();}
   // Number sequences are seeded only inside the disposable database. Actual
   // reviews and their identifiers still come from ordinary browser actions.
@@ -100,6 +102,7 @@ try {
   browser = await chromium.launch({channel: process.env.UI_SMOKE_BROWSER_CHANNEL?.trim() || undefined,
     headless: process.env.CI === 'true' && process.env.UI_SMOKE_HEADFUL !== 'true'});
   await runNativeParticipantReviewSmoke({browser, base, password, out: output, mark, errors});
+  await checkReviewSaveOrder({browser, base, password, errors, mark});
   assert.deepEqual(errors, []);
   gate.assertHealthy();
   passed = true;

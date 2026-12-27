@@ -18,8 +18,6 @@ import { BackendService } from '../../services/backend.service';
     AsyncPipe
   ],
   template: `
-    <!-- wrapper is needed so host component can be "hidden". The host styling
-         "display: flex" may override hidden.-->
     <div class="wrapper">
       <div class="scrollable-area">
         <h3>Kommentare zu dieser Unit</h3>
@@ -91,7 +89,7 @@ export class ReviewListComponent implements OnInit {
 
   loadReviews(): void {
     const unitAlias = this.tcs.currentUnit?.alias;
-    this.unitReviews$ = this.backendService.getReviews(this.testID, unitAlias || null) as Observable<UnitReview[]>;
-    this.bookletReviews$ = this.backendService.getReviews(this.testID, null) as Observable<BookletReview[]>;
+    this.unitReviews$ = this.backendService.watchReviews(this.testID, unitAlias || null) as Observable<UnitReview[]>;
+    this.bookletReviews$ = this.backendService.watchReviews(this.testID, null) as Observable<BookletReview[]>;
   }
 }

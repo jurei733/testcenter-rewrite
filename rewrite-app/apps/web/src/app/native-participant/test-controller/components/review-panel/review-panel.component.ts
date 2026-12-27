@@ -49,9 +49,10 @@ import { type Review } from '../../interfaces/test-controller.interfaces';
                     (delete)="onDeleteReview()" (close)="close.emit()">
     </tc-review-form>
 
-    <tc-review-list [hidden]="activeView !== 'list'"
-                    (editReview)="onEditReview($event)" (close)="close.emit()">
-    </tc-review-list>
+    @if (activeView === 'list') {
+      <tc-review-list (editReview)="onEditReview($event)" (close)="close.emit()">
+      </tc-review-list>
+    }
   `,
   styles: `
     :host {
@@ -87,7 +88,7 @@ import { type Review } from '../../interfaces/test-controller.interfaces';
 export class ReviewPanelComponent implements OnInit, OnDestroy {
   @Output() close = new EventEmitter<void>();
   @ViewChild(ReviewFormComponent) formComponent!: ReviewFormComponent;
-  @ViewChild(ReviewListComponent) listComponent!: ReviewListComponent;
+  @ViewChild(ReviewListComponent) listComponent?: ReviewListComponent;
   @ViewChild('newCommentButton', { read: ElementRef }) private newCommentButton!: ElementRef<HTMLButtonElement>;
 
   activeView: 'list' | 'form' = 'form';
@@ -159,7 +160,7 @@ export class ReviewPanelComponent implements OnInit, OnDestroy {
   onOpen(): void {
     if (this.isUnitDataDirty) {
       this.formComponent.newReview();
-      this.listComponent.loadReviews();
+      this.listComponent?.loadReviews();
       this.isUnitDataDirty = false;
       this.updateHeading();
     }
@@ -169,7 +170,6 @@ export class ReviewPanelComponent implements OnInit, OnDestroy {
     this.focusNewCommentButton();
     // Reset while the form is still visible. Back and Edit share this form.
     this.formComponent.showFirstField();
-    this.listComponent.loadReviews();
     this.updateHeading('list');
   }
 
