@@ -1,5 +1,7 @@
 import { handleApplicationAssetHttp } from "./http/application-asset.js";
+import { handleApplicationChangesHttp } from "./http/application-changes.js";
 import { handleApplicationSettingsHttp } from "./http/application-settings.js";
+import { readBearerToken, requireBearerToken } from "./http/bearer-token.js";
 import {
   buildAttachmentContentDisposition,
   endResponse,
@@ -1948,38 +1950,6 @@ const toAdminSessionDirectoryItem = (item: {
   adminUser: toPublicAdminUser(item.adminUser),
   status: item.status
 });
-
-const readBearerToken = (request: IncomingMessage): string | null => {
-  const authorization = request.headers.authorization;
-  if (!authorization) {
-    return null;
-  }
-
-  const [scheme, token] = authorization.trim().split(/\s+/);
-  if (scheme?.toLowerCase() !== "bearer" || !token) {
-    return null;
-  }
-
-  return token;
-};
-
-const requireBearerToken = (
-  request: IncomingMessage,
-  response: ServerResponse
-): string | null => {
-  const token = readBearerToken(request);
-  if (!token) {
-    sendError(
-      response,
-      401,
-      "admin_session_missing",
-      "Admin bearer session is required."
-    );
-    return null;
-  }
-
-  return token;
-};
 
 class RequestBodyTooLargeError extends Error {
   constructor(readonly maxJsonBodyBytes: number) {
@@ -5387,105 +5357,11 @@ const createRequestHandler = (runtime: Awaited<ReturnType<typeof createApiRuntim
         return;
       }
 
-      if (
-        request.method === "PATCH" &&
-        (pathname === productionApiRoutes.admin.updateApplicationSettings ||
-         pathname === productionApiRoutes.admin.patchOriginalApplicationSettings)
-      ) {
-        const sessionToken = requireBearerToken(request, response);
-        if (!sessionToken) {
-          return;
-        }
-        const originalPatch = pathname === productionApiRoutes.admin.patchOriginalApplicationSettings;
-        const body = await readApplicationSettingsRequestJsonBody<PatchOriginalApplicationSettingsRequest>();
-        const fields = {
-            sessionToken,
-            appTitle: body.appTitle,
-            mainLogo: body.mainLogo,
-            themeName: body.themeName,
-            introHtml: body.introHtml,
-            legalNoticeHtml: body.legalNoticeHtml,
-            privacyNotice: body.privacyNotice,
-            accessibilityNotice: body.accessibilityNotice,
-            customTexts: body.customTexts,
-            assetAssignments: body.assetAssignments,
-            globalWarningText: body.globalWarningText,
-            globalWarningExpiresAt: body.globalWarningExpiresAt
-          };
-        const applicationSettings = originalPatch
-          ? await services.applicationSettings.patchOriginalApplicationSettings({
-              ...fields, assetAssignmentIds: body.assetAssignmentIds,
-              expectedAssetAssignmentIds: body.expectedAssetAssignmentIds
-            })
-          : await services.applicationSettings.updateApplicationSettings({...fields,appTitle:(body as UpdateApplicationSettingsRequest).appTitle});
-        sendJson<UpdateApplicationSettingsResponse>(response, 200, {
-          applicationSettings
-        });
-        return;
-      }
-
-      if (
-        pathname === productionApiRoutes.admin.applicationAssets &&
-        ["GET", "POST", "DELETE"].includes(request.method ?? "")
-      ) {
-        const sessionToken = requireBearerToken(request, response);
-        if (!sessionToken) {
-          return;
-        }
-        if (request.method === "GET") {
-          if (url.searchParams.get("includeAssignments") === "true") {
-            response.setHeader("cache-control", "private, no-store");
-            const editor = await services.applicationSettings.getOriginalApplicationAssetEditor({ sessionToken });
-            sendJson<GetOriginalApplicationAssetEditorResponse>(response, 200, editor);
-            return;
-          }
-          const items = await services.applicationSettings.listApplicationAssets(
-            { sessionToken }
-          );
-          sendJson<ListApplicationAssetsResponse>(response, 200, {
-            items: items.map(({ dataBase64: _dataBase64, ...item }) => item)
-          });
-          return;
-        }
-        if (request.method === "POST") {
-          const body =
-            await readApplicationSettingsRequestJsonBody<UploadApplicationAssetRequest>();
-          const { dataBase64: _dataBase64, ...applicationAsset } =
-            await services.applicationSettings.uploadApplicationAsset({
-              sessionToken,
-              originalName: body.originalName,
-              mediaType: body.mediaType,
-              dataBase64: body.dataBase64
-            });
-          sendJson<UploadApplicationAssetResponse>(response, 201, {
-            applicationAsset
-          });
-          return;
-        }
-        const applicationAssetId = url.searchParams
-          .get("applicationAssetId")
-          ?.trim();
-        if (!applicationAssetId) {
-          sendError(
-            response,
-            400,
-            "application_asset_id_missing",
-            "applicationAssetId is required."
-          );
-          return;
-        }
-        const deletion = await readOptionalRequestJsonBody<DeleteApplicationAssetRequest>();
-        const { dataBase64: _dataBase64, ...applicationAsset } =
-          await services.applicationSettings.deleteApplicationAsset({
-            sessionToken,
-            applicationAssetId,
-            cascadeAssignments:deletion?.cascadeAssignments
-          });
-        sendJson<DeleteApplicationAssetResponse>(response, 200, {
-          applicationAsset
-        });
-        return;
-      }
+      if (await handleApplicationChangesHttp({
+          ...http,
+          readApplicationSettingsRequestJsonBody,
+          readOptionalRequestJsonBody
+        })) return;
 
       if (
         request.method === "POST" &&
