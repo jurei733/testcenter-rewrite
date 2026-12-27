@@ -20,7 +20,7 @@ import {NativeMonitorIconComponent as MatIcon} from '../../../../native-monitor/
 import { FormsModule } from '@angular/forms';
 import type { ResponseValueType as IQBVariableValueType } from '@iqbspecs/response/response.interface';
 import { type AuthData } from '../../../app.interfaces';
-import { TestControllerService } from '../../index';
+import { TestControllerService } from '../../services/test-controller.service';
 import { CustomtextService } from '../../../shared/services/customtext/customtext.service';
 import { MainDataService } from '../../../shared/services/maindata/maindata.service';
 import { CustomtextPipe } from '../../../shared/pipes/customtext/customtext.pipe';

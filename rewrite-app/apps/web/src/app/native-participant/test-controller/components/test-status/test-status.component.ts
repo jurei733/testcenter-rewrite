@@ -6,7 +6,7 @@ import {MatCard,MatCardHeader,MatCardTitle,MatCardContent} from '@angular/materi
 import {
   AlertComponent, CustomtextPipe, MainDataService
 } from '../../../shared/shared.module';
-import { TestControllerService } from '../../index';
+import { TestControllerService } from '../../services/test-controller.service';
 
 @Component({
   templateUrl: './test-status.component.html',
