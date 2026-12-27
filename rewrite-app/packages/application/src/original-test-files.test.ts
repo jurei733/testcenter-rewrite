@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type {SourcePackage} from '@testcenter-rewrite-app/domain';
-import type {FirstSliceRepository} from './index.js';
 import {createOriginalTestFiles} from './original-test-files.js';
 import type {WorkspaceCatalogInput} from './workspace-file-catalog.js';
 
@@ -21,7 +20,8 @@ function fixture(decode = (source:SourcePackage):Uint8Array => Buffer.from(sourc
     id:'owned-player',version:'1.0.3',specVersion:'6.0',type:'player'
   })+'</script></html>','owned-player-1.0');
   const repository = {listSourcePackagesByWorkspace:async(tenantId:string,workspaceId:string)=>sources.filter(source=>source.tenantId===tenantId&&source.workspaceId===workspaceId),
-    listWorkspaceActivityEventsByWorkspace:async()=>[]} as unknown as FirstSliceRepository;
+    listWorkspaceActivityEventsByWorkspace:async()=>[],
+    getTestRunById:async()=>assert.fail('Unscoped files must not read a test run')};
   return {add,sources,files:createOriginalTestFiles({repository,project:source=>projections.get(source.sourcePackageId)!,
     decode:source=>({bytes:decode(source)}),
     readPackage:()=>assert.fail('A loose definition must not read an archive')})};

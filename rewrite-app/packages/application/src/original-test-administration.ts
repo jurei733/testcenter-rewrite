@@ -93,7 +93,13 @@ export function formatOriginalTestAdministrationJson(groups:OriginalTestAdminist
  return originalPhpMap(groups.map(group=>[group.name,group.sessions]));
 }
 export type OriginalTestAdministrationPort={list(input:{tenantKey:string;workspaceKey:string}):Promise<OriginalTestAdministrationGroup[]>;delete(input:{tenantKey:string;workspaceKey:string;personSessions:unknown}):Promise<void>};
-export function createOriginalTestAdministrationPort(repository:FirstSliceRepository,workspace:(tenantKey:string,workspaceKey:string)=>Promise<Scope>):OriginalTestAdministrationPort{
+
+type TestAdministrationRepository = Pick<FirstSliceRepository,
+  'getOriginalTestAdministrationInventory'
+  | 'deleteOriginalSelectedTests'
+>;
+
+export function createOriginalTestAdministrationPort(repository: TestAdministrationRepository,workspace:(tenantKey:string,workspaceKey:string)=>Promise<Scope>):OriginalTestAdministrationPort{
  return {async list(input){const scope=await workspace(input.tenantKey,input.workspaceKey),snapshot=await repository.getOriginalTestAdministrationInventory(scope.tenantId,scope.workspaceId);return projectOriginalTestAdministration({...scope,...snapshot});},async delete(input){const personSessions=prepareOriginalTestSelection(input.personSessions),scope=await workspace(input.tenantKey,input.workspaceKey);if(!await repository.deleteOriginalSelectedTests({...scope,personSessions}))throw new FirstSliceError(404,'workspace_not_found','Workspace not found.');}};
 }
 

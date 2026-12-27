@@ -248,7 +248,7 @@ export async function prepareOriginalWorkspaceReviewRows(input:{
     }
   };
 }
-export function createOriginalWorkspaceReportPort(input:{repository:FirstSliceRepository;workspace:(tenantKey:string,workspaceKey:string)=>Promise<Scope>;timeZone:string;
+export function createOriginalWorkspaceReportPort(input:{repository: Pick<FirstSliceRepository, 'getOriginalWorkspaceReportSnapshot'>;workspace:(tenantKey:string,workspaceKey:string)=>Promise<Scope>;timeZone:string;
   labels:ReviewLabelReader}){
   return {async read(request:{tenantKey:string;workspaceKey:string;type:'response'|'log'|'review';dataIds:string|string[]|null;accept:string;useNewVersion:boolean}):Promise<{body:string;contentType:string}>{
     if(request.dataIds===null)throw new FirstSliceError(500,'original_report_query_invalid','Internal error.');

@@ -43,7 +43,19 @@ export function originalExplicitWorkspaceAccess(roles:Array<Pick<AdminRoleAssign
   if(selected.some(r=>r.accessMode===undefined||r.accessMode==='read_write'))return 'RW';
   return selected.some(r=>r.accessMode==='read_only')?'RO':null;
 }
-export function createOriginalWorkspaceAdministrationPort(input:{repository:FirstSliceRepository;now:()=>string;admin:(token:string)=>ReturnType<AdminAuthPort['getCurrentSession']>}):OriginalWorkspaceAdministrationPort {
+
+type WorkspaceAdministrationRepository = Pick<FirstSliceRepository,
+  'acquireOriginalWorkspaceFileMutation'
+  | 'deleteOriginalGroupResults'
+  | 'deleteOriginalSelectedTests'
+  | 'findOriginalWorkspaceAdministrationScope'
+  | 'getOrCreateOriginalWorkspaceNumber'
+  | 'getTenantByKey'
+  | 'getWorkspaceByScope'
+  | 'releaseOriginalWorkspaceFileMutation'
+>;
+
+export function createOriginalWorkspaceAdministrationPort(input:{repository: WorkspaceAdministrationRepository;now:()=>string;admin:(token:string)=>ReturnType<AdminAuthPort['getCurrentSession']>}):OriginalWorkspaceAdministrationPort {
   const port:OriginalWorkspaceAdministrationPort={async context(request){
     // Bridge the shell's canonical scope to its persisted native identity. Never
     // infer this association from labels, list order, or a JavaScript Number.

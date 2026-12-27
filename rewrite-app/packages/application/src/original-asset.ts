@@ -21,7 +21,15 @@ export type OriginalAssetPort={
   setAssignments(input:{token:string;body:unknown}):Promise<void>;
   file(input:{storedName:string}):ReturnType<FirstSliceRepository['getOriginalApplicationAssetByStoredName']>;
 };
-export function createOriginalAssetPort(input:{repository:FirstSliceRepository;settings:ApplicationSettingsPort;auth:OriginalAuthenticationPort;
+
+type AssetRepository = Pick<FirstSliceRepository,
+  'getAdminSessionByToken'
+  | 'getOriginalApplicationAssetByStoredName'
+  | 'getOriginalApplicationAssets'
+  | 'mutateApplicationSettings'
+>;
+
+export function createOriginalAssetPort(input:{repository: AssetRepository;settings:ApplicationSettingsPort;auth:OriginalAuthenticationPort;
   upload:(request:Parameters<ApplicationSettingsPort['uploadApplicationAsset']>[0])=>Promise<OriginalApplicationAsset>;
   admin:(token:string,root:boolean)=>Promise<AdminUser>;now:()=>string;id:()=>string}):OriginalAssetPort {
   return {

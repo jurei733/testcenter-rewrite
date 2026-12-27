@@ -28,7 +28,13 @@ export function workspaceSnapshotDocumentIds(files: Files, documents: WorkspaceS
   return [...new Set(sources.filter(s => s.fileName.startsWith('Testtakers/')).map(s => s.sourcePackageId))];
 }
 
-export async function readWorkspaceFileSnapshot(repository: FirstSliceRepository,
+export type WorkspaceFileReader = Pick<FirstSliceRepository,
+  'readWorkspaceFileSnapshot'
+  | 'listSourcePackagesByWorkspace'
+  | 'listWorkspaceActivityEventsByWorkspace'
+>;
+
+export async function readWorkspaceFileSnapshot(repository: WorkspaceFileReader,
   scope: Pick<Workspace, 'tenantId' | 'workspaceId'>, documents: WorkspaceSnapshotDocuments): Promise<Files> {
   const {tenantId, workspaceId} = scope;
   if (repository.readWorkspaceFileSnapshot) {

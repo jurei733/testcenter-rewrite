@@ -156,7 +156,13 @@ export type OriginalGroupResultsPort = {
   list(input: {tenantKey: string; workspaceKey: string; groups?: string[]}): Promise<OriginalGroupResult[]>;
   delete(input: {tenantKey: string; workspaceKey: string; groups: string[]}): Promise<void>;
 };
-export function createOriginalGroupResultsPort(repository: FirstSliceRepository,
+
+type GroupResultRepository = Pick<FirstSliceRepository,
+  'getOriginalGroupResultInventory'
+  | 'deleteOriginalGroupResults'
+>;
+
+export function createOriginalGroupResultsPort(repository: GroupResultRepository,
   workspace: (tenantKey: string, workspaceKey: string) => Promise<Scope>): OriginalGroupResultsPort {
   return {async list(input) {
     const {tenantKey, workspaceKey} = input;

@@ -10,7 +10,7 @@ import {FirstSliceError} from './first-slice-error.js';
 import {originalResourceMediaType} from './original-resource-media-type.js';
 import {originalResourcePackagePrefix} from './original-resource-package.js';
 import {createWorkspaceFilePublicationRevision} from './workspace-file-publication.js';
-import {readWorkspaceFileSnapshot} from './workspace-file-snapshot.js';
+import {readWorkspaceFileSnapshot, type WorkspaceFileReader} from './workspace-file-snapshot.js';
 import {DOMParser,type Element} from '@xmldom/xmldom';
 import {normalizeWorkspacePlayerResourceId} from './workspace-file-catalog.js';
 type Scope={tenantId:string;workspaceId:string};
@@ -45,7 +45,9 @@ function originalReviewUnitLabels(node:Element):Map<string|bigint,string> {
   return labels;
 }
 
-export function createOriginalTestFiles(deps:{repository:FirstSliceRepository;project:(source:SourcePackage)=>WorkspaceCatalogInput;decode:(source:SourcePackage)=>{bytes:Uint8Array}|null;
+type TestFileRepository = WorkspaceFileReader & Pick<FirstSliceRepository, 'getTestRunById'>;
+
+export function createOriginalTestFiles(deps:{repository: TestFileRepository;project:(source:SourcePackage)=>WorkspaceCatalogInput;decode:(source:SourcePackage)=>{bytes:Uint8Array}|null;
  originalUiVersion?:'19.0'|'19.2';readPackage:(source:SourcePackage,path:string)=>Uint8Array|null}){
  const cache=new Map<string,{revision:string;catalog:WorkspaceFileCatalog;units:ReturnType<typeof applyWorkspaceDefinitions>;bytes:number}>();let retainedBytes=0;
  const current=async(scope:Scope)=>{

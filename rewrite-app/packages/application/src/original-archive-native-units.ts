@@ -4,7 +4,7 @@ import {assertOriginalUnitParent, assertOriginalUnitRecord, originalUnitHistoryU
 
 /** Native answers are independent of canonical Run.unitResponses. Read them
  * in one scoped batch and validate each selected Unit against its parent. */
-export async function readOriginalArchiveNativeUnits(repository: FirstSliceRepository, input: {
+export async function readOriginalArchiveNativeUnits(repository: Pick<FirstSliceRepository, 'listOriginalUnitsByWorkspace'>, input: {
   tenantId: string; workspaceId: string; testRuns: TestRun[];
   participantSessions: ParticipantSession[]; groupKeys: string[];
 }): Promise<OriginalNativeUnit[]> {
