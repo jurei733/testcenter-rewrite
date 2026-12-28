@@ -1,6 +1,6 @@
 import { Injector, inject, runInInjectionContext } from "@angular/core";
 import { RedirectCommand, Router, type CanActivateChildFn, type CanActivateFn, type UrlTree } from "@angular/router";
-import { resolveOperatorAccessMode } from "@testcenter-rewrite-app/contracts";
+import { resolveOperatorAccessMode } from "@testcenter-rewrite-app/contracts/operator-access";
 import { firstValueFrom, isObservable } from "rxjs";
 
 import { InterfaceModeService } from "./interface-mode.service";

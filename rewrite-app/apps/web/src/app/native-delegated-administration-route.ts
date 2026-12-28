@@ -1,6 +1,7 @@
 import { Injector, inject } from "@angular/core";
 import { RedirectCommand, Router, type ResolveFn } from "@angular/router";
-import { resolveOperatorAccessMode, type DelegatedAdminWorkspaceChoice } from "@testcenter-rewrite-app/contracts";
+import { resolveOperatorAccessMode } from "@testcenter-rewrite-app/contracts/operator-access";
+import type { DelegatedAdminWorkspaceChoice } from "@testcenter-rewrite-app/contracts";
 
 import { RewriteAppApiService } from "./rewrite-app-api.service";
 import { RewriteAppUiStateService } from "./rewrite-app-ui-state.service";

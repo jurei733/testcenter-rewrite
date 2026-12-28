@@ -1,10 +1,7 @@
 import { Injectable, inject } from "@angular/core";
 
-import {
-  resolveOperatorAccessMode,
-  type OperatorAccessMode,
-  type PublicAdminRoleAssignment
-} from "@testcenter-rewrite-app/contracts";
+import { resolveOperatorAccessMode, type OperatorAccessMode } from "@testcenter-rewrite-app/contracts/operator-access";
+import type { PublicAdminRoleAssignment } from "@testcenter-rewrite-app/contracts";
 import type { MonitorViewProfile } from "@testcenter-rewrite-app/domain";
 
 import { parseJsonDocument } from "./rewrite-app-shell.readers";

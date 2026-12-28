@@ -6,6 +6,18 @@
   "main": "dist/packages/contracts/src/index.js",
   "types": "dist/packages/contracts/src/index.d.ts",
   "exports": {
+    "./api-routes": {
+      "types": "./dist/packages/contracts/src/api-routes.d.ts",
+      "default": "./dist/packages/contracts/src/api-routes.js"
+    },
+    "./operator-access": {
+      "types": "./dist/packages/contracts/src/operator-access.d.ts",
+      "default": "./dist/packages/contracts/src/operator-access.js"
+    },
+    "./bug-report": {
+      "types": "./dist/packages/contracts/src/bug-report.d.ts",
+      "default": "./dist/packages/contracts/src/bug-report.js"
+    },
     "./participant-native-command": {
       "types": "./dist/packages/contracts/src/participant-native-command.d.ts",
       "default": "./dist/packages/contracts/src/participant-native-command.js"
