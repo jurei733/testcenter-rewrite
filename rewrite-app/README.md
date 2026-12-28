@@ -779,8 +779,12 @@ rewrite-app/
     domain/
     file-store/
     memory-store/
+    postgres-store/
     sqlite-store/
+    store-shared/
 ```
+
+See [Where to change a rule](docs/MAINTENANCE.md) for entry points, ownership and focused test commands.
 
 ## Design Rules
 

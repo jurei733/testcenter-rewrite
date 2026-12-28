@@ -23,7 +23,6 @@ import {
   type Booklet,
   type BufferFlushEvent,
   type BufferFlushEventType,
-  bufferTypes,
   isTestlet,
   isUnit,
   type KeyValuePairNumber,
@@ -65,6 +64,11 @@ import { AppError } from '../../app.interfaces';
 import { isIQBVariable } from '../interfaces/iqb.interfaces';
 import { TestStateUtil } from '../util/test-state.util';
 import { ConditionUtil } from '../util/condition.util';
+import {
+  countdownBalance, pausedClockHint, shouldReenterClock, timerEntryAction, type PausedTimerDisplay
+} from '../util/timer-entry.util';
+import { expectedBufferReceipts, receiptKey } from '../util/buffer-receipts.util';
+import { resolveUnitNavigation } from '../util/unit-navigation.util';
 import { createTicker } from '../util/worker.util';
 
 type LeaveCheckResult =
@@ -76,13 +80,6 @@ type LeaveCheckResult =
   | { kind: 'deny'; notify?: string; infoDialog?: { title: string; content: string } }
   // block unless the user explicitly confirms leaving
   | { kind: 'confirm'; title: string; content: string; onConfirmed: () => string | undefined | Promise<boolean> };
-
-interface PausedTimerDisplay {
-  testletKey: string;
-  startedAt: string;
-  expiresAt?: string;
-  displayedSeconds: number;
-}
 
 @Injectable({
   providedIn: 'root'
@@ -125,7 +122,7 @@ export class TestControllerService {
 
   private reportBufferEvent(event: BufferFlushEvent): void {
     if (!this.nativeCurrent) return;
-    const key = event.type + ':' + event.id;
+    const key = receiptKey(event);
     if (event.event === 'closed') this.pendingSaves.add(key);
     else this.pendingSaves.delete(key);
     this.bufferFlushEventsOnClose$.next(event);
@@ -386,10 +383,10 @@ export class TestControllerService {
   async closeAllBuffers(reasonType: string, trackEvent: BufferFlushEventType = 'closed'): Promise<NavigationState> {
     if(!this.nativeCurrent)throw this.nativeHttp.ownError(new DOMException('Native run retired','AbortError'));
     const closingSignalId = reasonType + ':' + ++this.nextFlushId;
-    const waiting = new Set(bufferTypes.map(type => type + ':' + closingSignalId));
+    const receipts = expectedBufferReceipts(closingSignalId, trackEvent);
     const closingBufferListener = this.bufferFlushEventsOnClose$
       .pipe(
-        filter(event => event.event === trackEvent && waiting.delete(event.type + ':' + event.id) && waiting.size === 0),
+        filter(receipts.completes),
         take(1),
         withLatestFrom(this.navigation$),
         map(([_, navigation]) => navigation),
@@ -402,9 +399,7 @@ export class TestControllerService {
     const deferredClose = setTimeout(() => {
       this.nativeCloseTimers.delete(deferredClose);
       if (!this.nativeCurrent) return;
-      // A periodic flush or the preceding navigation may have taken the last
-      // answer. Await its receipt too, without waiting on later user edits.
-      if (trackEvent === 'saved') this.pendingSaves.forEach(key => waiting.add(key));
+      receipts.includePending(this.pendingSaves);
       this.bufferClosed$.next(closingSignalId);
     }, 0);
     this.nativeCloseTimers.add(deferredClose);
@@ -614,34 +609,22 @@ export class TestControllerService {
     const saved = active?.data.id === testlet.id
       ? { startedAt: active.startedAt, expiresAt: active.expiresAt, displayedSeconds: active.data.displayedSeconds }
       : this.readPausedTimerDisplays().find(display => display.testletKey === testlet.id);
-    const pausedHint=saved&&typeof saved.startedAt==='string'&&saved.startedAt.length<=32&&
-      typeof saved.expiresAt==='string'&&saved.expiresAt.length<=32&&
-      Number.isSafeInteger(saved.displayedSeconds)&&saved.displayedSeconds>=0
-      ?{startedAt:saved.startedAt,expiresAt:saved.expiresAt,displayedSeconds:saved.displayedSeconds}:undefined;
+    const pausedHint = pausedClockHint(saved);
     let clock=await firstValueFrom(this.bs.timer(this.nativeTestId,unit.alias,'enter',{gotoCommandId,pausedDisplay:pausedHint}),{defaultValue:null});
     if(!current()||!clock)return false;
-    if(clock.testletKey===testlet.id&&changedUnit&&!this.testMode.forceTimeRestrictions&&
-      (clock.status==='expired'||clock.status==='cancelled')){
+    if (shouldReenterClock(clock, testlet.id, changedUnit, this.testMode)) {
       clock=await firstValueFrom(this.bs.timer(this.nativeTestId,unit.alias,'reenter',{previousStartedAt:clock.startedAt}),{defaultValue:null});
       if(!current()||!clock)return false;
     }
-    if(clock.testletKey!==testlet.id||!Number.isSafeInteger(clock.remainingMilliseconds)||clock.remainingMilliseconds<0){
-      throw new Error('Ungültige serverseitige Testzeit.');
-    }
-    // Resume can also be issued while the authoritative timer is already running.
-    // In that case the existing subscription still owns the same deadline.
-    const visible = this.visibleTimer;
-    if (visible?.data.id === testlet.id && clock.status === 'running' && clock.remainingMilliseconds > 0 &&
-        visible.startedAt === clock.startedAt && visible.expiresAt === clock.expiresAt && visible.exitPhase === clock.exitPhase) {
-      return true;
-    }
+    const action = timerEntryAction(clock, testlet.id, this.visibleTimer);
+    if (action === 'keep') return true;
     this.finishTimer();
-    if(clock.status==='paused'){
+    if (action === 'pause') {
       await this.pause();
       return false;
     }
     const pausedDisplay=this.consumePausedTimerDisplay(clock);
-    if(clock.status!=='running'||clock.remainingMilliseconds===0){
+    if (action === 'finish') {
       if(!this.testMode.forceTimeRestrictions)return true;
       this.timers$.next(new TimerData(0,testlet.id,MaxTimerEvent.ENDED));
       return false;
@@ -650,8 +633,9 @@ export class TestControllerService {
     const timeBudget=clock.remainingMilliseconds;
     const deadline=performance.now()+timeBudget;
     const publishTimer=(type:MaxTimerEvent,elapsedTicks=0)=>{
-      const remaining=Math.max(0,Math.ceil((deadline-performance.now())/1000));
-      const displayBalance=resumedDisplayBudget===undefined?undefined:Math.min(remaining,resumedDisplayBudget-elapsedTicks);
+      const { remaining, displayBalance } = countdownBalance(
+        deadline, performance.now(), resumedDisplayBudget, elapsedTicks
+      );
       const data=new TimerData(remaining,testlet.id,type,displayBalance);
       this.visibleTimer={startedAt:clock.startedAt,expiresAt:clock.expiresAt,exitPhase:clock.exitPhase,data};
       this.timers$.next(data);
@@ -914,28 +898,20 @@ export class TestControllerService {
       this.pendingUnitMove = undefined;
       if (!stillOwned || !this.nativeCurrent) return false;
     }
-    let navigation: NavigationState;
-    switch (navString) {
-    case UnitNavigationTarget.ERROR:
-      navigation = await this.closeAllBuffers(`setUnitNavigationRequest(${navString} NEXT`);
-      this.showRunError();
-      return false;
-    case UnitNavigationTarget.PAUSE:
-      navigation = await this.closeAllBuffers(`setUnitNavigationRequest(${navString} NEXT`);
-      return this.router.navigate([`/native-test/${this.testId}/status`], { skipLocationChange: true, state: { force } });
-    case UnitNavigationTarget.NEXT:
-      navigation = await this.closeAllBuffers(`setUnitNavigationRequest(${navString} NEXT`);
-      return this.router.navigate([`/native-test/${this.testId}/u/${navigation.targets.next}`], { state: { force } });
-    case UnitNavigationTarget.PREVIOUS:
-      navigation = await this.closeAllBuffers(`setUnitNavigationRequest(${navString} PREVIOUS`);
-      return this.router.navigate([`/native-test/${this.testId}/u/${navigation.targets.previous}`], { state: { force } });
-    case UnitNavigationTarget.FIRST:
-      navigation = await this.closeAllBuffers(`setUnitNavigationRequest(${navString} FIRST`);
-      return this.router.navigate([`/native-test/${this.testId}/u/${navigation.targets.first}`], { state: { force } });
-    case UnitNavigationTarget.LAST:
-      navigation = await this.closeAllBuffers(`setUnitNavigationRequest(${navString} LAST`);
-      return this.router.navigate([`/native-test/${this.testId}/u/${navigation.targets.last}`], { state: { force } });
-    case UnitNavigationTarget.END:
+    const destination = resolveUnitNavigation(navString, UnitNavigationTarget);
+    if ('flush' in destination) {
+      const navigation = await this.closeAllBuffers(destination.flush);
+      if (destination.kind === 'error') {
+        this.showRunError();
+        return false;
+      }
+      if (destination.kind === 'pause') {
+        return this.router.navigate([`/native-test/${this.testId}/status`], { skipLocationChange: true, state: { force } });
+      }
+      const target = navigation.targets[destination.target];
+      return this.router.navigate([`/native-test/${this.testId}/u/${target}`], { state: { force } });
+    }
+    if (destination.kind === 'end') {
       // IQB 19.2 sends the player's end request through the regular leave guards.
       if (!force && originalUiVersion() === '19.2') return this.router.navigate(['/r/starter']);
       return this.terminateTest(
@@ -943,32 +919,31 @@ export class TestControllerService {
         force,
         this.booklet?.config.lock_test_on_termination === 'ON'
       );
-    default:
-      const targetIsCurrent = this.currentUnitSequenceId.toString(10) === navString;
-      let reload = Date.now() >> 11;
-      if (unitEntry?.refreshTimer || unitEntry?.ownsGoto) {
-        reload = Date.now();
-        if (this.router.parseUrl(this.router.url).queryParams['reload'] === String(reload)) reload += 1;
-      }
-      return this.router.navigate(
-        [`/native-test/${this.testId}/u/${navString}`],
-        {
-          state: { force },
-          info: unitEntry,
-          queryParams: targetIsCurrent ? { reload } : {}
-          //  unit shall be reloaded even if we are there already there
-        }
-      )
-        .then(navOk => {
-          if (!navOk && !targetIsCurrent && unitEntry?.ownsGoto?.() !== false) {
-            // happens when a goto goes to a unit which does exist, but is not accessible
-            if (this.shouldShowConfirmationUI()) {
-              this.ms.showSnackbar(`Navigation zu ${navString} nicht erlaubt.`);
-            }
-          }
-          return navOk;
-        });
     }
+    const targetIsCurrent = this.currentUnitSequenceId.toString(10) === navString;
+    let reload = Date.now() >> 11;
+    if (unitEntry?.refreshTimer || unitEntry?.ownsGoto) {
+      reload = Date.now();
+      if (this.router.parseUrl(this.router.url).queryParams['reload'] === String(reload)) reload += 1;
+    }
+    return this.router.navigate(
+      [`/native-test/${this.testId}/u/${navString}`],
+      {
+        state: { force },
+        info: unitEntry,
+        queryParams: targetIsCurrent ? { reload } : {}
+        //  unit shall be reloaded even if we are there already there
+      }
+    )
+      .then(navOk => {
+        if (!navOk && !targetIsCurrent && unitEntry?.ownsGoto?.() !== false) {
+          // happens when a goto goes to a unit which does exist, but is not accessible
+          if (this.shouldShowConfirmationUI()) {
+            this.ms.showSnackbar(`Navigation zu ${navString} nicht erlaubt.`);
+          }
+        }
+        return navOk;
+      });
   }
 
   private showRunError(): void {

@@ -1,3 +1,4 @@
+import { keepStoredAnswerPart } from '@testcenter-rewrite-app/contracts/participant-response-field-timestamps';
 import type {NativeUnitDelivery} from './native-unit-journal';
 
 /** Apply only fields the server would still accept. Definition stays an opaque
@@ -20,7 +21,10 @@ export function restoreNativeUnit(value:any,pending:readonly NativeUnitDelivery[
   }
   if(entry.kind==='response')for(const [id,content]of Object.entries(body.dataParts)){
    if(content!==null&&typeof content!=='string'||!Number.isSafeInteger(body.timeStamp))throw Error('Invalid retained Unit response.');
-   if(!partClocks.has(id)||body.timeStamp>partClocks.get(id)!){parts.set(id,content);partClocks.set(id,body.timeStamp);responseType=body.responseType;}
+   if (keepStoredAnswerPart(partClocks.get(id), body.timeStamp)) continue;
+   parts.set(id, content);
+   partClocks.set(id, body.timeStamp);
+   responseType = body.responseType;
   }
  }
  return {...result,state:Object.fromEntries(state),dataParts:Object.fromEntries(parts),unitResponseType:responseType};

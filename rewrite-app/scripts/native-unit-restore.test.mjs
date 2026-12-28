@@ -1,9 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {readFileSync} from 'node:fs';
-import ts from 'typescript';
-const exports={};new Function('exports',ts.transpileModule(readFileSync(new URL('../apps/web/src/app/native-participant/native-unit-restore.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText)(exports);
-const {restoreNativeUnit:restore}=exports;
+import {
+ createOriginalUnitRecord, patchOriginalUnitParts, patchOriginalUnitState
+} from '../packages/application/dist/packages/application/src/original-unit-record.js';
+import {loadWebModule} from './test-web-module.mjs';
+
+const {restoreNativeUnit:restore} = await loadWebModule(
+ new URL('../apps/web/src/app/', import.meta.url), 'native-participant/native-unit-restore'
+);
+
 const value=()=>({state:{same:'server same',newer:'server newer',untouched:'server only'},dataParts:{same:'server same',newer:'server newer',untouched:null},unitResponseType:'server/type',definition:'{intentionally opaque large definition}',definitionType:'owned',nativeClocks:{version:1,stateClocks:{same:10,newer:20},partClocks:{same:10,newer:20,untouched:1}}});
 const entry=(kind,body,originalUnitId='ORIGINAL')=>({kind,originalUnitId,payload:JSON.stringify(body)});
 test('pending answers and state use the same independent clocks as the server, including equality, missing fields and null',()=>{
@@ -19,4 +24,42 @@ test('missing response fields admit signed clocks as on the server and prototype
 test('foreign original Unit packets are ignored and unsupported/malformed clocks fail instead of guessing',()=>{
  const packet=entry('response',{timeStamp:30,dataParts:{same:'foreign'},responseType:'foreign'},'OTHER');assert.equal(restore(value(),[packet],'ORIGINAL').dataParts.same,'server same');
  for(const nativeClocks of [undefined,{version:2,stateClocks:{},partClocks:{}},{version:1,stateClocks:{a:NaN},partClocks:{}}])assert.throws(()=>restore({...value(),nativeClocks},[],'ORIGINAL'),/clocks unavailable/);
+});
+
+test('server writes and browser recovery agree per answer part, independently of state clocks', () => {
+ const input = {
+  testRunId:'run', participantSessionId:'person', tenantId:'tenant',
+  workspaceId:'workspace', contentReleaseId:'release', unitName:'unit'
+ };
+ const original = createOriginalUnitRecord(input, 'ORIGINAL');
+ const first = {timeStamp:0, dataParts:{retained:null, edited:'server'}, responseType:'server'};
+ const initial = patchOriginalUnitParts(original, first);
+ const wire = {
+  state:{}, definition:'{opaque', dataParts:first.dataParts, unitResponseType:'server',
+  nativeClocks:{version:1, stateClocks:{}, partClocks:{retained:0, edited:0}}
+ };
+ const before = structuredClone(wire);
+ for (const timeStamp of [-1, 0, 1]) {
+  const update = {
+   timeStamp, responseType:'updated',
+   dataParts:{retained:'changed', edited:null, independent:'Ω\r\n', ['__proto__']:null}
+  };
+  const state = {newState:[{key:'progress', content:'confirmed', timeStamp}]};
+  const server = patchOriginalUnitParts(initial, update);
+  const storedState = patchOriginalUnitState(input, initial, state).unit.state;
+  const local = restore(wire, [entry('response', update), entry('state', state)], 'original');
+  const expected = {
+   retained:timeStamp > 0 ? 'changed' : null,
+   edited:timeStamp > 0 ? null : 'server',
+   independent:'Ω\r\n', ['__proto__']:null
+  };
+  assert.deepEqual(Object.fromEntries(server.parts.map(part => [part.id,part.content])), expected);
+  assert.deepEqual(local.dataParts, expected);
+  assert.deepEqual(local.state, timeStamp > 0 ? {progress:'confirmed'} : {});
+  assert.deepEqual(local.state, storedState);
+  assert.equal(local.unitResponseType, 'updated');
+  assert.equal(local.definition, '{opaque');
+  assert.equal(Object.hasOwn(local, 'nativeClocks'), false);
+  assert.deepEqual(wire, before);
+ }
 });

@@ -1,3 +1,4 @@
+import { keepStoredAnswerPart } from '@testcenter-rewrite-app/contracts/participant-response-field-timestamps';
 import type {OriginalNativeUnit, ParticipantSession, ParticipantTestLog, TestRun} from '@testcenter-rewrite-app/domain';
 import {FirstSliceError} from './first-slice-error.js';
 import {resultParentUnavailable} from './result-artifact-parent.js';
@@ -73,7 +74,12 @@ export function patchOriginalUnitParts(previous:OriginalNativeUnit|null,body:unk
  if(!previous)throw new FirstSliceError(404,'original_unit_uninitialized','Unit response could not be saved because the unit does not exist (yet). Please try again.');
  if(previous.unknownHistory)throw originalUnitHistoryUnavailable();
  const next=structuredClone(previous),byId=new Map(next.parts.map(part=>[part.id,part]));
- for(const[id,content]of Object.entries(parts)){originalUnitText(id,50);if(content!==null)originalUnitText(content);const old=byId.get(id);
-  if(old&&old.ts>=(ts as number))continue;byId.delete(id);byId.set(id,{id,content,ts:ts as number,responseType:type});}
+ for (const [id, content] of Object.entries(parts)) {
+  originalUnitText(id, 50);
+  if (content !== null) originalUnitText(content);
+  if (keepStoredAnswerPart(byId.get(id)?.ts, ts as number)) continue;
+  byId.delete(id);
+  byId.set(id, {id, content, ts: ts as number, responseType: type});
+ }
  next.parts=[...byId.values()];assertOriginalUnitRecord(next);return next;
 }

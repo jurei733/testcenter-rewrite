@@ -2,9 +2,10 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
-import {originalGotoKeepInheritedTimer,parseVeronaIncomingNotification,resolveVeronaNavigationRequest} from '@testcenter-rewrite-app/contracts';
-import {BehaviorSubject,ReplaySubject,Subject,interval,timer,lastValueFrom,firstValueFrom,of,Observable,concat,defer,EMPTY,from} from 'rxjs';
-import {map,takeUntil,concatMap,expand,filter,ignoreElements,take,tap,takeWhile,last} from 'rxjs/operators';
+import {loadController} from './timer-imports.mjs';
+import {originalGotoKeepInheritedTimer} from '@testcenter-rewrite-app/contracts';
+import {BehaviorSubject,ReplaySubject,Subject,interval,timer,lastValueFrom,firstValueFrom,of,Observable} from 'rxjs';
+import {map,takeUntil} from 'rxjs/operators';
 import {TestScheduler} from 'rxjs/testing';
 
 const fixture=JSON.parse(readFileSync(new URL('./fixtures/original-controller-timer-lifetime.json',import.meta.url),'utf8'));
@@ -143,54 +144,8 @@ for(const [balance,enforce] of [[0,true],[0,false],[2,true]])test(`actual Origin
  }finally{f.cleanup();}
 });
 
-function extractNativeMethods(file, className, names) {
- const url = new URL('../apps/web/src/app/native-participant/test-controller/' + file, import.meta.url);
- const source = ts.createSourceFile(file, readFileSync(url, 'utf8'), ts.ScriptTarget.Latest, true);
- const definition = source.statements.find(node => ts.isClassDeclaration(node) && node.name?.text === className);
- const memberName = member => ts.isConstructorDeclaration(member) ? 'constructor' : member.name?.getText(source);
- const methods = definition.members.filter(member => names.includes(memberName(member)));
- assert.deepEqual(new Set(methods.map(memberName)), new Set(names));
- return methods.map(member => member.getText(source)).join('\n');
-}
-
-const nativeTimerSource = `
-export const load = ({firstValueFrom, concat, defer, EMPTY, timer, createTicker, performance, AppError, sessionStorage, originalUiVersion,
-  MaxTimerEvent, concatMap, expand, filter, ignoreElements, take, takeUntil, tap, UnitNavigationTarget, prepareNativePlayerDocument,
-  from, of, map, last, lastValueFrom, takeWhile, PRIMARY_OUTLET, BehaviorSubject,
-  originalGotoKeepInheritedTimer, parseVeronaIncomingNotification, resolveVeronaNavigationRequest, TestletLockTypes, isTestlet}) => {
- class TimerData {
-  ${extractNativeMethods('classes/test-controller.classes.ts', 'TimerData', ['constructor', 'displayedSeconds'])}
- }
- class NativeTestController {
-  ${extractNativeMethods('services/test-controller.service.ts', 'TestControllerService',
-    ['startTimer', 'enterTimer', 'consumePausedTimerDisplay', 'restoreResumedTimerDisplay', 'readPausedTimerDisplays', 'writePausedTimerDisplays', 'takePausedTimerDisplay',
-      'confirmTimerExpiry', 'finishTimer', 'cancelTimer', 'interruptTimer', 'prepareTimedBlockExit', 'resume', 'pause', 'executeGotoCommand', 'setUnitNavigationRequest',
-      'canDeactivateUnit', 'checkAndSolveCompleteness', 'checkAndSolveTimer', 'checkAndSolveLeaveLocks', 'resolveLeaveCheckResult', 'endTestTitle',
-      'clearCodeLock', 'writeUnitLeaveLocks', 'writeTestletLeaveLocks',
-      'getNavigationState', 'unitIsInaccessible', 'restoreTime', 'updateSingleLock', 'updateAllLocks',
-      'willAlsoEndTest', 'isOngoingForExit', 'shouldShowConfirmationUI', 'terminateConfirmedLeave', 'terminateTest',
-      '_currentUnitSequenceId', 'currentUnitSequenceId', 'currentUnitSequenceId$'])}
- }
- class NativeTimerRoot {
-  ${extractNativeMethods('components/test-controller/test-controller.component.ts', 'TestControllerComponent', ['handleTimer'])}
- }
- class NativeTimerBackend {
-  ${extractNativeMethods('services/backend.service.ts', 'BackendService', ['timer'])}
- }
- class NativeUnitHost {
-  ${extractNativeMethods('components/unithost/unithost.component.ts', 'UnithostComponent',
-    ['open', 'runUnit', 'ngOnDestroy', 'prepareUnit', 'reportPlayerLoading', 'handleUnitNavigationRequestedNotification'])}
- }
- const TestControllerService = NativeTestController;
- return {NativeTestController, NativeTimerBackend, NativeUnitHost, NativeTimerRoot, TimerData};
-};`;
-const nativeTimerOutput = ts.transpileModule(nativeTimerSource, {
- compilerOptions: {target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext},
-}).outputText;
-const nativeTimerModule = await import('data:text/javascript;base64,' + Buffer.from(nativeTimerOutput).toString('base64'));
-
 async function nativeExpiryFixture(replies, {remainingMilliseconds=1000, savedDisplay, savedResumed, expiresAt, exitPhase, nextClock,
- prepareNativePlayerHtml = async html => html, pauseTarget = 'pause'}={}) {
+ prepareNativePlayerHtml = async html => html, pauseTarget = 'pause'}={}, loadClock = loadController) {
  const scheduler = new TestScheduler(assert.deepEqual);
  const startedAt = '2026-11-25T12:00:00.000Z';
  const clock = {
@@ -202,16 +157,11 @@ async function nativeExpiryFixture(replies, {remainingMilliseconds=1000, savedDi
  const resumedTimerKey = 'owned-resumed-timer';
  const savedTimers = new Map(savedDisplay ? [[pausedTimerKey, JSON.stringify(savedDisplay)]] : []);
  if(savedResumed)savedTimers.set(resumedTimerKey,JSON.stringify(savedResumed));
- const {NativeTestController, NativeTimerBackend, NativeUnitHost, NativeTimerRoot, TimerData} = nativeTimerModule.load({
-  firstValueFrom, concat, defer, EMPTY, originalUiVersion: () => '19.0', timer: delay => timer(delay, scheduler),
-  createTicker: () => interval(100, scheduler), performance: {now: () => scheduler.now()}, AppError: Error,
-  MaxTimerEvent: {STARTED: 'STARTED', STEP: 'STEP', ENDED: 'ENDED', INTERRUPTED: 'INTERRUPTED', CANCELLED: 'CANCELLED'},
-  concatMap, expand, filter, ignoreElements, take, takeUntil, tap,
-  from, of, map, last, lastValueFrom, takeWhile, PRIMARY_OUTLET:'primary', BehaviorSubject,
-  originalGotoKeepInheritedTimer, parseVeronaIncomingNotification, resolveVeronaNavigationRequest,
+ const {NativeTestController, NativeTimerBackend, NativeUnitHost, NativeTimerRoot, TimerData} = await loadClock({
+  originalUiVersion: () => '19.0', timer: delay => timer(delay, scheduler),
+  createTicker: () => interval(100, scheduler), performance: {now: () => scheduler.now()},
   UnitNavigationTarget: {PAUSE:pauseTarget, NEXT:'next', PREVIOUS:'previous', END:'end'},
   prepareNativePlayerDocument: async html => ({html: await prepareNativePlayerHtml(html), restoresAuthoredPageIds: false}),
-  TestletLockTypes: ['show', 'time', 'code', 'afterLeave'], isTestlet: value => 'children' in value,
   sessionStorage: {getItem: key => savedTimers.get(key), setItem: (key, value) => savedTimers.set(key,value), removeItem: key => savedTimers.delete(key)},
  });
  const controller = new NativeTestController();
@@ -239,7 +189,7 @@ async function nativeExpiryFixture(replies, {remainingMilliseconds=1000, savedDi
  assert.equal(await controller.startTimer({id: 'timed'}, unit, false, () => true), true);
  const advance = frame => {scheduler.maxFrames = frame;scheduler.flush();};
  return {controller, NativeTimerBackend, NativeUnitHost, NativeTimerRoot, TimerData, unit, clock, entries, expirations,
-  events, advance, savedTimers, resumedTimerKey, pausedTimerKey};
+  events, advance, now: () => scheduler.now(), savedTimers, resumedTimerKey, pausedTimerKey};
 }
 
 for (const type of ['CANCELLED','ENDED']) {
@@ -1268,3 +1218,216 @@ for (const [action, leave, enforceTime] of [['cancel','allowed',true],['interrup
   assert.deepEqual(f.events,[[0,'STARTED'],[0,enforceTime ? 'CANCELLED' : 'INTERRUPTED']]);
  });
 }
+
+// Compare the service clock, including intermediate STEP notifications. The
+// intermediate display and persisted clock state must survive the same reload.
+async function clockTrace(load, { replies, options, frames, interruptAt }) {
+ const { controller, advance, now, entries, expirations, events, savedTimers } =
+  await nativeExpiryFixture(replies, options, load);
+ const steps = [];
+ const sub = controller.timers$.subscribe(tick => {
+  if (tick.type === 'STEP') steps.push([now(), tick.displayedSeconds]);
+ });
+ const snapshots = [];
+ try {
+  for (const frame of frames) {
+   advance(frame);
+   if (frame === interruptAt) controller.interruptTimer();
+   snapshots.push([frame, controller.currentTimerId, controller.visibleTimer?.data.displayedSeconds]);
+  }
+  return { entries, expirations, events: events.slice(), steps, snapshots, saved: [...savedTimers] };
+ } finally {
+  sub.unsubscribe();
+  controller.ngOnDestroy?.();
+ }
+}
+
+const timerScenarios = [
+ {
+  name: 'early deadline followed by server confirmation',
+  replies: [{remainingMilliseconds: 18}, {status: 'expired', remainingMilliseconds: 0}],
+  frames: [999, 1000, 1017, 1018], expected: [[0, 'STARTED'], [1018, 'ENDED']]
+ },
+ {
+  name: 'interruption during retry',
+  replies: [{remainingMilliseconds: 18}], interruptAt: 1000,
+  frames: [900, 1000, 1030], expected: [[0, 'STARTED'], [1000, 'INTERRUPTED']]
+ },
+ {
+  name: 'response for a replacement clock',
+  replies: [{status: 'expired', remainingMilliseconds: 0, expiresAt: '2026-11-25T12:00:02.000Z'}],
+  frames: [900, 1000, 1030], expected: [[0, 'STARTED']]
+ },
+ {
+  name: 'same-clock restoration and expiration',
+  options: { remainingMilliseconds: 2460, savedDisplay: {
+   testletKey: 'timed', startedAt: '2026-11-25T12:00:00.000Z', displayedSeconds: 2
+  } },
+  replies: [{status: 'expired', remainingMilliseconds: 0}],
+  frames: [0, 460, 1460, 2459, 2460], expected: [[0, 'STARTED'], [2460, 'ENDED']]
+ }
+];
+
+// Frozen against the previous test fixture before the method copies were removed.
+function stepTimes(count, first = 0) {
+ return Array.from({length: count}, (_, i) => [(i + 1) * 100, i === 0 ? first : 0]);
+}
+const expectedTraces = {
+  'early deadline followed by server confirmation': {
+    entries: [ { alias: 'owned-unit', gotoCommandId: undefined, pausedDisplay: undefined } ],
+    expirations: [ 1000, 1018 ],
+    events: [ [ 0, 'STARTED' ], [ 1018, 'ENDED' ] ],
+    steps: stepTimes(9),
+    snapshots: [ [ 999, 'timed', 0 ], [ 1000, 'timed', 0 ], [ 1017, 'timed', 0 ], [ 1018, '', undefined ] ],
+    saved: []
+  },
+  'interruption during retry': {
+    entries: [ { alias: 'owned-unit', gotoCommandId: undefined, pausedDisplay: undefined } ],
+    expirations: [ 1000 ],
+    events: [ [ 0, 'STARTED' ], [ 1000, 'INTERRUPTED' ] ],
+    steps: stepTimes(9),
+    snapshots: [ [ 900, 'timed', 0 ], [ 1000, '', undefined ], [ 1030, '', undefined ] ],
+    saved: []
+  },
+  'response for a replacement clock': {
+    entries: [ { alias: 'owned-unit', gotoCommandId: undefined, pausedDisplay: undefined } ],
+    expirations: [ 1000 ],
+    events: [ [ 0, 'STARTED' ] ],
+    steps: stepTimes(9),
+    snapshots: [ [ 900, 'timed', 0 ], [ 1000, 'timed', 0 ], [ 1030, 'timed', 0 ] ],
+    saved: []
+  },
+  'same-clock restoration and expiration': {
+    entries: [ { alias: 'owned-unit', gotoCommandId: undefined, pausedDisplay: undefined } ],
+    expirations: [ 2460 ],
+    events: [ [ 0, 'STARTED' ], [ 2460, 'ENDED' ] ],
+    steps: stepTimes(24, 1),
+    snapshots: [ [ 0, 'timed', 2 ], [ 460, 'timed', 0 ], [ 1460, 'timed', 0 ], [ 2459, 'timed', 0 ], [ 2460, '', undefined ] ],
+    saved: [
+      [
+        'owned-resumed-timer',
+        '{"testletKey":"timed","startedAt":"2026-11-25T12:00:00.000Z","expiresAt":"2026-11-25T12:00:02.460Z","displayedSeconds":2}'
+      ]
+    ]
+  }
+};
+
+for (const scenario of timerScenarios) {
+ test('imported service clock reproduces ' + scenario.name, async () => {
+  const trace = await clockTrace(loadController, scenario);
+  assert.deepEqual(trace.events, scenario.expected);
+  assert.deepEqual(trace, expectedTraces[scenario.name]);
+ });
+}
+
+import { NEVER } from 'rxjs';
+import { loadWebModule } from './test-web-module.mjs';
+
+const controllerRoot = new URL('../apps/web/src/app/native-participant/test-controller/', import.meta.url);
+
+test('player commands select the existing buffer reasons and aliases stay direct', async () => {
+ const { resolveUnitNavigation } = await loadWebModule(controllerRoot, 'util/unit-navigation.util');
+ const { UnitNavigationTarget } = await loadWebModule(controllerRoot, 'interfaces/test-controller.interfaces');
+ const resolve = value => resolveUnitNavigation(value, UnitNavigationTarget);
+ for (const target of ['next', 'previous', 'first', 'last']) {
+  assert.deepEqual(resolve('#' + target), {
+   kind: 'relative', target, flush: 'setUnitNavigationRequest(#' + target + ' ' + target.toUpperCase()
+  });
+  assert.deepEqual(resolve(target), {kind: 'direct'});
+ }
+ assert.deepEqual(resolve('#pause'), {kind: 'pause', flush: 'setUnitNavigationRequest(#pause NEXT'});
+ assert.deepEqual(resolve('#error'), {kind: 'error', flush: 'setUnitNavigationRequest(#error NEXT'});
+ assert.deepEqual(resolve('#end'), {kind: 'end'});
+ for (const alias of ['#unknown', '42', 'toString', '__proto__', 'end']) {
+  assert.deepEqual(resolve(alias), {kind: 'direct'});
+ }
+});
+
+test('a late player reply cannot replace a newer move or pause', async () => {
+ const {createService} = await loadController({timer: () => NEVER, originalUiVersion: () => '19.2'});
+ for (const replacement of ['#pause', '#next', '#end']) {
+  const moves = [];
+  const first = Promise.withResolvers();
+  let prepare = 0;
+  const controller = createService();
+  try {
+   Object.assign(controller, {
+    booklet: {config:{}}, testId: 'clock-test',
+    nativePlayer: {channel: {prepareUnitMove: () => ++prepare === 1 ? first.promise : undefined}},
+    closeAllBuffers: async reason => { moves.push(reason); return {targets:{next:5}}; },
+    router: {navigate: async ([target]) => { moves.push(target); return true; }}
+   });
+   const previous = controller.setUnitNavigationRequest('2');
+   assert.equal(await controller.setUnitNavigationRequest(replacement), true);
+   first.resolve(true);
+   assert.equal(await previous, false);
+   const expected = {
+    '#pause': ['setUnitNavigationRequest(#pause NEXT', '/native-test/clock-test/status'],
+    '#next': ['setUnitNavigationRequest(#next NEXT', '/native-test/clock-test/u/5'],
+    '#end': ['/r/starter']
+   };
+   assert.deepEqual(moves, expected[replacement]);
+  } finally {
+   controller.ngOnDestroy();
+  }
+ }
+});
+
+test('timer entry distinguishes a new exit phase, pause, expiration and invalid clocks', async () => {
+ const {shouldReenterClock, timerEntryAction, countdownBalance} =
+  await loadWebModule(controllerRoot, 'util/timer-entry.util');
+ const clock = {testletKey: 'timed', remainingMilliseconds: 1, startedAt:'start', expiresAt:'end', status:'running', exitPhase:'a'};
+ const visible = {data:{id:'timed'}, startedAt:'start', expiresAt:'end', exitPhase:'a'};
+ const action = patch => timerEntryAction({...clock,...patch}, 'timed', visible);
+ assert.equal(action({}), 'keep');
+ for (const patch of [{startedAt:'other'}, {expiresAt:null}, {exitPhase:'b'}]) assert.equal(action(patch), 'start');
+ assert.equal(action({remainingMilliseconds:0}), 'finish');
+ assert.equal(action({status:'paused', remainingMilliseconds:0}), 'pause');
+ for (const status of ['cancelled','expired']) {
+  assert.equal(action({status}), 'finish');
+  for (const forceTimeRestrictions of [false,true]) for (const changed of [false,true]) {
+   assert.equal(shouldReenterClock({...clock,status}, 'timed', changed, {forceTimeRestrictions}), changed && !forceTimeRestrictions);
+  }
+ }
+ for (const remainingMilliseconds of [-1,0.5,NaN,Infinity,Number.MAX_SAFE_INTEGER+1]) {
+  assert.throws(() => action({remainingMilliseconds}), /Ungültige serverseitige Testzeit/);
+ }
+ assert.throws(() => action({testletKey:'other'}), /Ungültige serverseitige Testzeit/);
+ assert.deepEqual(countdownBalance(1001, 0, 1, 0), {remaining:2, displayBalance:1});
+ assert.deepEqual(countdownBalance(1001, 1, undefined, 0), {remaining:1, displayBalance:undefined});
+ assert.deepEqual(countdownBalance(1001, 1002, 1, 2), {remaining:0, displayBalance:-1});
+});
+
+test('a pause hint needs both bounded clock fields and whole nonnegative seconds', async () => {
+ const {pausedClockHint} = await loadWebModule(controllerRoot, 'util/timer-entry.util');
+ const valid = {startedAt:'s'.repeat(32), expiresAt:'e'.repeat(32), displayedSeconds:0};
+ assert.deepEqual(pausedClockHint({...valid, testletKey:'timed'}), valid);
+ for (const patch of [{expiresAt:null}, {expiresAt:'e'.repeat(33)}, {startedAt:'s'.repeat(33)},
+    {displayedSeconds:-1}, {displayedSeconds:0.1}, {displayedSeconds:Number.MAX_SAFE_INTEGER+1}]) {
+  assert.equal(pausedClockHint({...valid,...patch}), undefined);
+ }
+});
+
+test('buffer closure counts each receipt once and snapshots outstanding saves at the close signal', async () => {
+ const {expectedBufferReceipts,receiptKey} = await loadWebModule(controllerRoot, 'util/buffer-receipts.util');
+ const id = 'leave:1';
+ const prior = {type:'unitData', event:'saved', id:'periodic:1'};
+ const later = {type:'unitData', event:'saved', id:'periodic:2'};
+ const pending = new Set();
+ const saved = expectedBufferReceipts(id,'saved');
+ const closed = expectedBufferReceipts(id,'closed');
+ pending.add(receiptKey(prior));
+ saved.includePending(pending);
+ closed.includePending(pending);
+ pending.clear();
+ pending.add(receiptKey(later));
+ for (const type of ['unitData', 'unitState', 'testState']) {
+  assert.equal(saved.completes({id,type,event:'closed'}),false);
+  assert.equal(closed.completes({id,type,event:'closed'}),type === 'testState');
+  assert.equal(saved.completes({id,type,event:'saved'}),false);
+  assert.equal(saved.completes({id,type,event:'saved'}),false);
+ }
+ assert.equal(saved.completes(later),false);
+ assert.equal(saved.completes(prior),true);
+ assert.equal(saved.completes(prior),false);
+});
