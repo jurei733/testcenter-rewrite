@@ -1251,13 +1251,49 @@ any fixture or navigation adaptations separately. Supplement the original
 specs for features such as attachments, which have no dedicated Cypress
 suite in these tags.
 
-The four original `Session-Management/login-sink` declarations have
-separate defensive coverage. The P002 and P097 integration checks require
-the persisted participant and administrator policies and their independent
-reset behaviour. P008 also checks distinct session identities and logout
-in a browser. The older 19.0 expectation of no protection for participant
-logins differs from the protected Rewrite. Passing these checks cannot
-be counted as executing those four Cypress scenarios.
+### Login protection and role separation
+
+The four `Session-Management/login-sink.cy.ts` cases remain excluded from
+the original browser run. Their assertions check for the presence of
+an error marker by code. A separate comparison used the released integration data,
+isolated decisions at fixed times and the original error handlers and
+templates. It does not claim four additional Cypress passes.
+
+| IQB release and line | What the fixture actually exercises | Matching markers with the IQB test clock | Matching markers with Rewrite defaults |
+| --- | --- | ---: | ---: |
+| 19.0.0 L32 | Administrator threshold, followed by a ten-second pause | 15/15 | 10/15 |
+| 19.2.0 L27 | Administrator threshold | 7/7 | 7/7 |
+| 19.0.0 L51 | Unknown participant name | 7/7 | 7/7 |
+| 19.0.0 L61 | Unknown name in both roles | 8/8 | 8/8 |
+
+Both releases and the Rewrite normally limit administrator access after
+five failures for 30 minutes. Only the IQB 19.0 test environment shortens
+the window to five seconds. Lines 42–46 expect it to have expired after
+ten seconds. The matching comparison used a five-second window only in
+isolated test state. Keep the 30-minute default for both profiles.
+
+The two 19.0 cases at L51 and L61 use a name absent from both account
+tables in a fresh `prepare-integration` dataset. An unknown participant
+does not increment the participant counter. Neither case establishes
+how a registered participant is treated. L61 checks error responses
+despite its logout title.
+
+Keep the following differences when checking registered accounts.
+
+- IQB increments the participant counter for the two monitor modes in
+  the released mode definitions. The Rewrite also counts invalid
+  credentials on a password-protected trial login. Count server-side
+  decisions separately from passwords typed in the two-step form.
+- IQB can store an administrator and a participant with the same name.
+  With the cache enabled both roles read the same failure state. The
+  Rewrite keys administrators by name and participants by tenant,
+  workspace and login. A failure or reset for one must leave the other
+  unchanged. Check this with the same name, a second workspace and a
+  second tenant. Reopen each persistent store before checking resets.
+
+P002 and P097 cover the participant and administrator policies. P008
+also covers distinct session identities and logout in the browser.
+Keep these checks separate from the historical Cypress count.
 
 ### Demo completion warnings
 
