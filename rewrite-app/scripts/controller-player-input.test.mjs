@@ -1,30 +1,6 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
-import ts from "typescript";
-
-// Execute the actual repository smoke helper. Its browser and backend behavior
-// is verified separately with the original Controller corpus, not mocked here.
-const source = readFileSync(new URL("./smoke-ui.mjs", import.meta.url), "utf8");
-const ast = ts.createSourceFile("smoke-ui.mjs", source, ts.ScriptTarget.ES2022, true, ts.ScriptKind.JS);
-const helperNames = ["checkOriginalControllerRadio", "completeOriginalControllerUnit"];
-const candidates = Object.fromEntries(helperNames.map(name => [name, []]));
-const visit = node => {
-  if (ts.isVariableDeclaration(node) && helperNames.includes(node.name.getText(ast))) {
-    candidates[node.name.getText(ast)].push(node.initializer);
-  }
-  ts.forEachChild(node, visit);
-};
-visit(ast);
-for (const name of helperNames) {
-  assert.equal(candidates[name].length, 1, `The real ${name} helper must be unambiguous.`);
-  assert.ok(candidates[name][0]);
-}
-const moduleSource = `export const createControllerHelper = (page, requestAnimationFrame) => {
-  const checkOriginalControllerRadio = ${candidates.checkOriginalControllerRadio[0].getText(ast)};
-  return (${candidates.completeOriginalControllerUnit[0].getText(ast)});
-};`;
-const { createControllerHelper } = await import(`data:text/javascript;base64,${Buffer.from(moduleSource).toString("base64")}`);
+import { createControllerInput } from "./controller-player-input.mjs";
 
 const fixture = ({ prepare, paint, childPaint, check, next } = {}) => {
   const calls = [];
@@ -74,9 +50,9 @@ const fixture = ({ prepare, paint, childPaint, check, next } = {}) => {
       } };
     }
   };
-  return { calls, run: () => createControllerHelper(page, callback => {
+  return { calls, run: () => createControllerInput(page, callback => {
     calls.push("child-frame"); queueMicrotask(callback);
-  })(frame) };
+  }).completeOriginalControllerUnit(frame) };
 };
 const childRender = ["child-paint-start", "child-frame", "child-frame", "child-paint-done"];
 
