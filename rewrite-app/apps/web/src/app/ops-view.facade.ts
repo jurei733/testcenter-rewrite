@@ -1,3 +1,10 @@
+import {
+  isAdminAccessWindowValid,
+  isScopedAdminRoleInputComplete,
+  describeAdminRoleTarget,
+  revokesPlatformRole,
+  isMonitorRole
+} from "./admin-role-input";
 import { originalSystemCheckCustomTextDefaults, originalSystemCheckCustomTextKeys } from "@testcenter-rewrite-app/contracts/system-check-custom-texts";
 import { Injectable, inject } from "@angular/core";
 import { checkAccountTexts } from "./admin-account-texts";
@@ -509,7 +516,7 @@ export class OpsViewFacade {
         this.hasPlatformRoleConfirmation) &&
       this.isAdminCreateCustomTextsValid &&
       this.isAdminCreateAccessWindowValid &&
-      this.isScopedAdminRoleInputComplete(
+      isScopedAdminRoleInputComplete(
         this.ops.adminCreateRole,
         this.ops.adminCreateTenantKey,
         this.ops.adminCreateWorkspaceKey,
@@ -519,50 +526,15 @@ export class OpsViewFacade {
   }
 
   get isAdminCreateAccessWindowValid(): boolean {
-    return this.isAdminAccessWindowValid(
+    return isAdminAccessWindowValid(
       this.ops.adminCreateValidFrom,
       this.ops.adminCreateValidTo,
       this.ops.adminCreateValidForMinutes
     );
   }
 
-  private isAdminAccessWindowValid(
-    validFromInput: unknown,
-    validToInput: unknown,
-    validForMinutesInput: unknown
-  ): boolean {
-    const validFrom = String(validFromInput ?? "").trim();
-    const validTo = String(validToInput ?? "").trim();
-    const validForMinutes = String(validForMinutesInput ?? "").trim();
-    const parsedValidFrom = validFrom === "" ? null : Date.parse(validFrom);
-    const parsedValidTo = validTo === "" ? null : Date.parse(validTo);
-
-    if (
-      (parsedValidFrom !== null && !Number.isFinite(parsedValidFrom)) ||
-      (parsedValidTo !== null && !Number.isFinite(parsedValidTo)) ||
-      (parsedValidFrom !== null &&
-        parsedValidTo !== null &&
-        parsedValidFrom > parsedValidTo)
-    ) {
-      return false;
-    }
-
-    if (validForMinutes === "") {
-      return true;
-    }
-    const parsedValidForMinutes = Number(validForMinutes);
-    return (
-      Number.isInteger(parsedValidForMinutes) &&
-      parsedValidForMinutes >= 1 &&
-      parsedValidForMinutes <= 5_256_000
-    );
-  }
-
   get isCreatingMonitorAccount(): boolean {
-    return (
-      this.ops.adminCreateRole === "study_monitor" ||
-      this.ops.adminCreateRole === "group_monitor"
-    );
+    return isMonitorRole(this.ops.adminCreateRole);
   }
 
   get adminCreateMonitorProfileCount(): number {
@@ -599,28 +571,11 @@ export class OpsViewFacade {
   }
 
   get isAssigningMonitorRole(): boolean {
-    return (
-      this.ops.adminRoleRole === "study_monitor" ||
-      this.ops.adminRoleRole === "group_monitor"
-    );
+    return isMonitorRole(this.ops.adminRoleRole);
   }
 
   get isRevokingPlatformAdminRole(): boolean {
-    const payload = parseJsonDocument<ListAdminUsersResponse>(
-      this.ops.adminUsersView
-    );
-    return Boolean(
-      payload?.items.some(item =>
-        item.adminUser.adminUserId ===
-          this.ops.adminRevokeTargetUserId.trim() &&
-        item.roleAssignments.some(
-          roleAssignment =>
-            roleAssignment.roleAssignmentId ===
-              this.ops.adminRevokeRoleAssignmentId.trim() &&
-            roleAssignment.role === "platform_admin"
-        )
-      )
-    );
+    return revokesPlatformRole(this.ops);
   }
 
   get requiresPlatformRoleConfirmation(): boolean {
@@ -748,7 +703,7 @@ export class OpsViewFacade {
       (this.ops.adminRoleRole !== "platform_admin" ||
         this.hasPlatformRoleConfirmation) &&
       this.ops.adminRoleTargetUserId.trim() !== "" &&
-      this.isScopedAdminRoleInputComplete(
+      isScopedAdminRoleInputComplete(
         this.ops.adminRoleRole,
         this.ops.adminRoleTenantKey,
         this.ops.adminRoleWorkspaceKey,
@@ -819,7 +774,7 @@ export class OpsViewFacade {
   }
 
   get isAdminAccessWindowUpdateValid(): boolean {
-    return this.isAdminAccessWindowValid(
+    return isAdminAccessWindowValid(
       this.adminAccessWindowValidFromDraft,
       this.adminAccessWindowValidToDraft,
       this.adminAccessWindowValidForMinutesDraft
@@ -891,7 +846,7 @@ export class OpsViewFacade {
       this.adminRoleOptions.includes(this.ops.adminRoleRole) &&
       (this.ops.adminRoleRole !== "platform_admin" ||
         this.hasPlatformRoleConfirmation) &&
-      this.isScopedAdminRoleInputComplete(
+      isScopedAdminRoleInputComplete(
         this.ops.adminRoleRole,
         this.ops.adminRoleTenantKey,
         this.ops.adminRoleWorkspaceKey,
@@ -2710,7 +2665,7 @@ export class OpsViewFacade {
           },
           {
             label: "Role Target",
-            value: this.describeAdminRoleTarget()
+            value: describeAdminRoleTarget(this.ops)
           },
           {
             label: "Last Role Succeeded",
@@ -4069,50 +4024,6 @@ export class OpsViewFacade {
     return Object.entries(value).flatMap(([key, child]) =>
       typeof child === "string" ? [key] : this.flattenRouteNames(child)
     );
-  }
-
-  private describeAdminRoleTarget(): string {
-    const role = this.ops.adminRoleRole;
-    if (role === "platform_admin") {
-      return role;
-    }
-    if (role === "tenant_admin") {
-      return `${role} / ${this.ops.adminRoleTenantKey.trim() || "missing tenant"}`;
-    }
-    return [
-      role,
-      this.ops.adminRoleAccessMode,
-      this.ops.adminRoleTenantKey.trim() || "missing tenant",
-      this.ops.adminRoleWorkspaceKey.trim() || "missing workspace",
-      ...(role === "group_monitor"
-        ? [this.ops.adminRoleGroupKey.trim() || "missing group"]
-        : [])
-    ].join(" / ");
-  }
-
-  private isScopedAdminRoleInputComplete(
-    role: AdminRole,
-    tenantKey: string,
-    workspaceKey: string,
-    groupKey: string
-  ): boolean {
-    if (role === "platform_admin") {
-      return true;
-    }
-
-    if (role === "tenant_admin") {
-      return tenantKey.trim() !== "";
-    }
-
-    if (role === "group_monitor") {
-      return (
-        tenantKey.trim() !== "" &&
-        workspaceKey.trim() !== "" &&
-        groupKey.trim() !== ""
-      );
-    }
-
-    return tenantKey.trim() !== "" && workspaceKey.trim() !== "";
   }
 
   private async loadApplicationSettingsDraft(force = false): Promise<void> {

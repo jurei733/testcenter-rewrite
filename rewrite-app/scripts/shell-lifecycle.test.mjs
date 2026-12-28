@@ -391,3 +391,5 @@ test("retiring the native forced password dialog clears the old form before clos
     "Cleared form", "Closed dialog", ["DELETE", "/session", undefined, "fixture-retired-renewal"]
   ]);
 });
+
+await import("./shell-persistence-cases.mjs");

@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import ts from "typescript";
-import {productionApiRoutes, resolveRoutePath} from "@testcenter-rewrite-app/contracts";
+import { loadWebModule } from "./test-web-module.mjs";
+
+const { ParticipantReviewActions } = await loadWebModule(
+  new URL("../apps/web/src/app/", import.meta.url), "participant-review-actions"
+);
 
 // Execute the actual production class. Only Angular rendering/injection and
 // the authorized facade boundary are replaced; no second panel implementation.
@@ -134,12 +138,12 @@ test('Destroying an older Review owner cannot erase a newer Unit pane or draft',
 const facadeSource=await readFile(new URL('../apps/web/src/app/participant-view.facade.ts',import.meta.url),'utf8');
 const facadeAst=ts.createSourceFile('facade.ts',facadeSource,ts.ScriptTarget.Latest,true);
 const facadeDeclaration=facadeAst.statements.find(node=>ts.isClassDeclaration(node)&&node.name?.text==='ParticipantViewFacade');
-const methodNames=['saveReview','deleteReview','saveReviewInternal','deleteReviewInternal','refreshParticipantReviewsInternal','syncCurrentRunState','participantReviewReadSequence'];
+const methodNames=['saveReview','deleteReview','reviewActions','syncCurrentRunState'];
 const facadeClass=ts.factory.updateClassDeclaration(facadeDeclaration,undefined,'ActualReviewActions',undefined,undefined,
   facadeDeclaration.members.filter(member=>methodNames.includes(member.name?.getText(facadeAst))));
 const facadeExecutable=ts.transpileModule(ts.createPrinter().printNode(ts.EmitHint.Unspecified,facadeClass,facadeAst),{
   compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ES2022}}).outputText;
-const ActualReviewActions=new Function('productionApiRoutes','resolveRoutePath',facadeExecutable+'\nreturn ActualReviewActions;')(productionApiRoutes,resolveRoutePath);
+const ActualReviewActions=new Function('ParticipantReviewActions',facadeExecutable+'\nreturn ActualReviewActions;')(ParticipantReviewActions);
 const deferred=()=>{let resolve;const promise=new Promise(done=>{resolve=done});return{promise,resolve}};
 function actionFixture(){
  const write=deferred(),read=deferred(),confirmation=deferred(),tasks=[],calls=[];
@@ -197,7 +201,9 @@ test('A same-Unit state refresh preserves the current Review draft across interf
 test('An older same-Unit Review response cannot replace a newer accepted list',async()=>{
  const {f}=actionFixture(),old=deferred(),latest=deferred();let calls=0;
  f.requestState.request=()=>++calls===1?old.promise:latest.promise;
- const state=f.readCurrentRunState(),first=f.refreshParticipantReviewsInternal(state,true,()=>true),second=f.refreshParticipantReviewsInternal(state,true,()=>true);
+ const state=f.readCurrentRunState(),first=f.reviewActions.refresh(state,true,()=>true),second=f.reviewActions.refresh(state,true,()=>true);
  latest.resolve({items:[{reviewId:'latest'}]});await second;old.resolve({items:[{reviewId:'older'}]});await first;
  assert.deepEqual(f.participantReviews,[{reviewId:'latest'}]);
 });
+
+await import("./participant-review-tests.mjs");

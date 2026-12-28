@@ -60,12 +60,19 @@ const {MessageService}=load('shared/services/message.service.ts');
 const settle=()=>new Promise(done=>setImmediate(done));
 const deferred=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b;});return {promise,resolve,reject};};
 const clock=t=>t.mock.timers.enable({apis:['setTimeout','setInterval','Date']});
-function transport(){
- const controller=new AbortController(),access={token:'owned'};
- const session={access:()=>access,accessSignal:controller.signal,text:async()=>''};
- session.monitorSnapshot=(path,signal,subscribeToken)=>session.text('GET',path,undefined,undefined,false,signal,subscribeToken);
- bindings.set(NativeMonitorSessionService,session);
- return {backend:new BackendService(),session,controller};
+function bindMonitorSession(controller) {
+  const access = {token: 'owned'};
+  const session = {access: () => access, accessSignal: controller.signal, text: async () => ''};
+  session.monitorSnapshot = (path, signal, subscribeToken) =>
+    session.text('GET', path, undefined, undefined, false, signal, subscribeToken);
+  bindings.set(NativeMonitorSessionService, session);
+  return session;
+}
+
+function transport() {
+  const controller = new AbortController();
+  const session = bindMonitorSession(controller);
+  return {backend: new BackendService(), session, controller};
 }
 const finishPlans=new WeakMap();
 function managerFixture(controller=new AbortController()){
@@ -82,6 +89,8 @@ function componentFixture(enableAutoCheckAll=true){
  const empty=()=>({allChecked:false,numberOfSessions:0,differentBooklets:0,differentBookletSpecies:0,pausedSessions:0,lockedSessions:0,bookletStateLabels:{}});
  const tsm={checked:[],refreshTimedGotoTargets:(_selection,targets)=>rx.of(targets),getGotoReopenLimit:()=>10,getGotoInheritedReopenIds:()=>[],testCommandGoto(selection,time,targets){gotos.push({selection,time,targets});return rx.of(true);},sessions$:new rx.BehaviorSubject([]),sessionsStats$:new rx.BehaviorSubject(empty()),checkedStats$:new rx.BehaviorSubject(empty()),commandResponses$:new rx.Subject(),checkingOptions:{enableAutoCheckAll},filterOptions:{},connect(group){connected.push(group);filtersAtConnect.push(Object.keys(this.filterOptions).filter(key=>this.filterOptions[key].selected));},disconnect(){},resetFilters(){this.filterOptions={quick:{selected:false,filter:{value:''}}};},refreshFilters(){},commandFinishEverything(){finishes++;return rx.of({commandType:'terminate',testIds:['1']});}};
  const filterDialog=new rx.Subject(),filterOpen=[];let filterCloses=0;const filterOverlay={open:(component,config)=>{filterOpen.push(config);return {afterClosed:()=>filterDialog,close:()=>{filterCloses++;}};}};
+ // A component case can run on its own or after another group has signed out.
+ bindMonitorSession(controller);
  const cts={getCustomText:()=>null};bindings.set(shared.CustomtextService,cts);
  bindings.set(token('MatDialog'),{open:()=>({afterClosed:()=>confirmations,close:()=>{finishCloses++;}})});const messages=new MessageService();
  const component=new GroupMonitorComponent({open:(_component,config)=>{gotoData=config.data;return {afterClosed:()=>gotoDialog,close:()=>{gotoCloses++;},componentRef:{changeDetectorRef:{detectChanges(){dialogRenders++;}}}};}}, {params,snapshot:{}},backend,tsm,{navigateByUrl:path=>{navigated.push(path);return Promise.resolve(true);}},cts,{getAccessObject:(_,group)=>({label:group})},filterOverlay,{},{showGroup:()=>()=>{}},messages);
