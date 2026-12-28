@@ -1,6 +1,6 @@
 import {createHash} from 'node:crypto';
 import {parseOriginalTestcenterOperationalLogins, parseParticipantRosterText} from '@testcenter-rewrite-app/contracts/participant-roster';
-import {projectOriginalWorkspaceFile} from './index.js';
+import {projectOriginalWorkspaceFile} from './source/workspace-file-projection.js';
 import {originalPhysicalSourceIds, readOriginalPhysicalLoginMode, selectOriginalPhysicalWorkspaceFiles} from './original-workspace-content-type.js';
 import type {OperationalLoginMigrationCandidate, OriginalLoginBinding, OriginalStudyMonitorMembership, ParticipantRosterEntry, ParticipantSession, SourcePackage, WorkspaceActivityEvent} from '@testcenter-rewrite-app/domain';
 import type {OriginalOperationalLogin} from './original-operational-login.js';

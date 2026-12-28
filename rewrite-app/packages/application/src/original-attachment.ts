@@ -1,7 +1,7 @@
 import type {OriginalAttachment, UploadAttachmentFileRequest} from '@testcenter-rewrite-app/contracts';
 import type {AttachmentFile, OriginalNativeUnit, Workspace, WorkspaceAttachment} from '@testcenter-rewrite-app/domain';
 import {FirstSliceError} from './first-slice-error.js';
-import type {AttachmentPort} from './index.js';
+import type { AttachmentPort } from './ports/workspace-write-contracts.js';
 import type {OriginalAuthenticationPort} from './original-authentication.js';
 import type {OriginalTestAdministrationInventory} from './original-test-administration.js';
 import {isLinkedOriginalAttachmentPart, orderedOriginalAttachmentFiles,
@@ -63,7 +63,7 @@ function findEquivalentDefinition(targets: Iterable<NativeTarget>, testNumber: s
 }
 
 export function createOriginalAttachmentPort(input: {
-  auth: OriginalAuthenticationPort;
+  auth: Pick<OriginalAuthenticationPort, "read">;
   workspace: (scope: {tenantId: string; workspaceId: string}) => Promise<NativeAccess['workspace'] | undefined>;
   inventory: (tenantId: string, workspaceId: string) => Promise<OriginalTestAdministrationInventory>;
   attachments: (workspace: Workspace) => Promise<{attachment: WorkspaceAttachment; originalUnitId: string}[]>;

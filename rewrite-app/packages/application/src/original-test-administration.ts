@@ -1,11 +1,43 @@
 import type {OriginalAdminTestSession} from '@testcenter-rewrite-app/contracts';
 import type {OriginalLoginBinding,OriginalParticipantGroup,ParticipantSession,TestRun} from '@testcenter-rewrite-app/domain';
-import type {FirstSliceRepository} from './index.js';
-import {prepareOriginalTestSelection} from './original-test-deletion.js';
+import type { FirstSliceRepository } from './ports/repository-contracts.js';
 import type {OriginalTestNumberRecord} from './original-test-number.js';
 import {FirstSliceError} from './first-slice-error.js';
 import {compareOriginalParticipantGroupKeys,originalParticipantGroupKeysEqual} from './original-participant-group.js';
 import {originalPhpMap} from './original-test-state.js';
+
+export type OriginalTestSelection = {
+  loginName: string;
+  code: string;
+  nameSuffix: string;
+  bookletName: string;
+};
+
+const invalid = () =>
+  new FirstSliceError(
+    400,
+    'original_test_selection_invalid',
+    'personSessions must be a non-empty array of Test selections with Login and Booklet names.'
+  );
+
+/** No Test PUT name normalization or trimming: these are stored identities. */
+export function prepareOriginalTestSelection(value: unknown): OriginalTestSelection[] {
+  if (!Array.isArray(value) || !value.length) throw invalid();
+  return value.map(row => {
+    if (
+      !row ||
+      typeof row !== 'object' ||
+      Array.isArray(row) ||
+      typeof row.loginName !== 'string' ||
+      typeof row.bookletName !== 'string'
+    )
+      throw invalid();
+    const code = row.code ?? '',
+      nameSuffix = row.nameSuffix ?? '';
+    if (typeof code !== 'string' || typeof nameSuffix !== 'string') throw invalid();
+    return { loginName: row.loginName, code, nameSuffix, bookletName: row.bookletName };
+  });
+}
 
 type Scope={tenantId:string;workspaceId:string};
 type Person=Pick<ParticipantSession,'participantSessionId'|'tenantId'|'workspaceId'|'contentReleaseId'|'originalLoginKey'|'originalNameSuffix'|'participantCode'|'groupKey'>;
@@ -93,7 +125,13 @@ export function formatOriginalTestAdministrationJson(groups:OriginalTestAdminist
  return originalPhpMap(groups.map(group=>[group.name,group.sessions]));
 }
 export type OriginalTestAdministrationPort={list(input:{tenantKey:string;workspaceKey:string}):Promise<OriginalTestAdministrationGroup[]>;delete(input:{tenantKey:string;workspaceKey:string;personSessions:unknown}):Promise<void>};
-export function createOriginalTestAdministrationPort(repository:FirstSliceRepository,workspace:(tenantKey:string,workspaceKey:string)=>Promise<Scope>):OriginalTestAdministrationPort{
+
+type TestAdministrationRepository = Pick<FirstSliceRepository,
+  'getOriginalTestAdministrationInventory'
+  | 'deleteOriginalSelectedTests'
+>;
+
+export function createOriginalTestAdministrationPort(repository: TestAdministrationRepository,workspace:(tenantKey:string,workspaceKey:string)=>Promise<Scope>):OriginalTestAdministrationPort{
  return {async list(input){const scope=await workspace(input.tenantKey,input.workspaceKey),snapshot=await repository.getOriginalTestAdministrationInventory(scope.tenantId,scope.workspaceId);return projectOriginalTestAdministration({...scope,...snapshot});},async delete(input){const personSessions=prepareOriginalTestSelection(input.personSessions),scope=await workspace(input.tenantKey,input.workspaceKey);if(!await repository.deleteOriginalSelectedTests({...scope,personSessions}))throw new FirstSliceError(404,'workspace_not_found','Workspace not found.');}};
 }
 

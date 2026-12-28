@@ -2,7 +2,7 @@ import {applyWorkspaceDefinitions,workspaceDefinitionChoices,type WorkspaceDefin
 import type { OriginalWorkspaceWriteAuthority } from "./original-workspace-write.js";
 import type {ContentRelease, ContentReleaseRuntimeSnapshot, ImportJob, ImportJobDiagnostic,
   SourcePackage, Workspace, WorkspaceActivityEvent, WorkspaceFileAvailability} from '@testcenter-rewrite-app/domain';
-import type {FirstSliceRepository} from './index.js';
+import type { FirstSliceRepository } from './ports/repository-contracts.js';
 import {literalResourceUnits,buildWorkspaceFileCatalog, selectCurrentWorkspaceFiles, type WorkspaceCatalogInput} from './workspace-file-catalog.js';
 import {createWorkspaceFilePublicationRevision,type WorkspaceFilePublicationInput} from './workspace-file-publication.js';
 import {FirstSliceError} from './first-slice-error.js';

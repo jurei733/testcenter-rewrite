@@ -1,20 +1,20 @@
 import {applyWorkspaceDefinitions,workspaceDefinitionChoices} from './workspace-definition-choice.js';
 import {originalUnitParentMatches,type OriginalUnitInput} from './original-unit-record.js';
-import {parseOriginalTestName} from './original-test.js';
+import {parseOriginalTestName, type OriginalBookletFiles} from './original-test.js';
 import {applyWorkspaceArchiveTimestamps} from './original-workspace-archive.js';
 import type {SourcePackage,WorkspaceFileCatalog} from '@testcenter-rewrite-app/domain';
-import type {FirstSliceRepository} from './index.js';
+import type { FirstSliceRepository } from './ports/repository-contracts.js';
 import {literalResourceUnits,buildWorkspaceFileCatalog,selectCurrentWorkspaceFiles,type WorkspaceCatalogInput} from './workspace-file-catalog.js';
 import {originalParticipantGroupKeysEqual} from './original-participant-group.js';
 import {FirstSliceError} from './first-slice-error.js';
 import {originalResourceMediaType} from './original-resource-media-type.js';
 import {originalResourcePackagePrefix} from './original-resource-package.js';
 import {createWorkspaceFilePublicationRevision} from './workspace-file-publication.js';
-import {readWorkspaceFileSnapshot} from './workspace-file-snapshot.js';
+import {readWorkspaceFileSnapshot, type WorkspaceFileReader} from './workspace-file-snapshot.js';
 import {DOMParser,type Element} from '@xmldom/xmldom';
 import {normalizeWorkspacePlayerResourceId} from './workspace-file-catalog.js';
 type Scope={tenantId:string;workspaceId:string};
-export type OriginalBookletFiles={xml:string;widgets?:Record<string,{path:string;label:string}>;resources:Record<string,Record<string,string[]>>};
+export type {OriginalBookletFiles} from './original-test.js';
 
 function originalReviewLabelKey(alias:string):string|bigint {
   if(!/^(?:0|-?[1-9]\d{0,18})$/.test(alias))return alias;
@@ -45,7 +45,9 @@ function originalReviewUnitLabels(node:Element):Map<string|bigint,string> {
   return labels;
 }
 
-export function createOriginalTestFiles(deps:{repository:FirstSliceRepository;project:(source:SourcePackage)=>WorkspaceCatalogInput;decode:(source:SourcePackage)=>{bytes:Uint8Array}|null;
+type TestFileRepository = WorkspaceFileReader & Pick<FirstSliceRepository, 'getTestRunById'>;
+
+export function createOriginalTestFiles(deps:{repository: TestFileRepository;project:(source:SourcePackage)=>WorkspaceCatalogInput;decode:(source:SourcePackage)=>{bytes:Uint8Array}|null;
  originalUiVersion?:'19.0'|'19.2';readPackage:(source:SourcePackage,path:string)=>Uint8Array|null}){
  const cache=new Map<string,{revision:string;catalog:WorkspaceFileCatalog;units:ReturnType<typeof applyWorkspaceDefinitions>;bytes:number}>();let retainedBytes=0;
  const current=async(scope:Scope)=>{

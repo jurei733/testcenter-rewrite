@@ -1,5 +1,5 @@
 import type {SourcePackage, Workspace, WorkspaceActivityEvent} from '@testcenter-rewrite-app/domain';
-import type {FirstSliceRepository} from './index.js';
+import type { FirstSliceRepository } from './ports/repository-contracts.js';
 import {originalPhysicalSourceIds, selectOriginalPhysicalWorkspaceFiles} from './original-workspace-content-type.js';
 import {selectCurrentWorkspaceFiles} from './workspace-file-catalog.js';
 
@@ -28,7 +28,13 @@ export function workspaceSnapshotDocumentIds(files: Files, documents: WorkspaceS
   return [...new Set(sources.filter(s => s.fileName.startsWith('Testtakers/')).map(s => s.sourcePackageId))];
 }
 
-export async function readWorkspaceFileSnapshot(repository: FirstSliceRepository,
+export type WorkspaceFileReader = Pick<FirstSliceRepository,
+  'readWorkspaceFileSnapshot'
+  | 'listSourcePackagesByWorkspace'
+  | 'listWorkspaceActivityEventsByWorkspace'
+>;
+
+export async function readWorkspaceFileSnapshot(repository: WorkspaceFileReader,
   scope: Pick<Workspace, 'tenantId' | 'workspaceId'>, documents: WorkspaceSnapshotDocuments): Promise<Files> {
   const {tenantId, workspaceId} = scope;
   if (repository.readWorkspaceFileSnapshot) {

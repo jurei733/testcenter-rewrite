@@ -1,6 +1,6 @@
 import {originalUnitLogIdPrefix} from '@testcenter-rewrite-app/domain';
 import type {OriginalNativeUnit,ParticipantTestLog} from '@testcenter-rewrite-app/domain';
-import type {FirstSliceRepository} from './index.js';
+import type { FirstSliceRepository } from './ports/repository-contracts.js';
 import type {OriginalAuthenticationPort} from './original-authentication.js';
 import {FirstSliceError} from './first-slice-error.js';
 import {resolveOriginalOwnedTestScope} from './original-test-access.js';
@@ -18,8 +18,15 @@ export function formatOriginalUnitReadJson(value:OriginalUnitRead):string{
 }
 type Request={token:string;testNumber:string;unitName:string;deliveryId?:unknown};
 export type OriginalUnitPort={read(input:Request&{alias?:string;nativeUnitProtocol?:unknown}):Promise<OriginalUnitRead>;patchState(input:Request&{body:unknown}):Promise<void>;putResponse(input:Request&{body:unknown}):Promise<void>;putLog(input:Request&{body:unknown}):Promise<void>};
+type UnitRepository = Pick<FirstSliceRepository,
+  'findOriginalTestNumber'
+  | 'getOrCreateOriginalWorkspaceNumber'
+  | 'getOriginalUnit'
+  | 'mutateOriginalUnit'
+>;
+
 export function createOriginalUnitPort(input:{
- repository:FirstSliceRepository;
+ repository: UnitRepository;
  auth:OriginalAuthenticationPort;
  now:()=>string;
  id:()=>string;

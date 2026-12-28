@@ -98,13 +98,15 @@ test("shutdown also waits for work registered while an earlier handler is draini
   assert.deepEqual(writes, ["one", "two"]);
 });
 
-const actualStream = name => {
+const actualStream = (moduleName, name) => {
+  const file = new URL("../apps/api/src/http/" + moduleName + ".ts", import.meta.url);
+  const moduleAst = ts.createSourceFile(file.pathname, readFileSync(file, "utf8"), ts.ScriptTarget.ES2022, true);
   let source;
   const find = node => {
-    if (ts.isVariableDeclaration(node) && node.name.getText(ast) === name) source = node.initializer.getText(ast);
+    if (ts.isVariableDeclaration(node) && node.name.getText(moduleAst) === name) source = node.initializer.getText(moduleAst);
     ts.forEachChild(node, find);
   };
-  find(ast); assert.ok(source, name); return source;
+  find(moduleAst); assert.ok(source, name); return source;
 };
 // Control presentation and interval scheduling; execute the actual stream and shutdown code.
 const { createEventStreams } = await load(`export const createEventStreams = driver => {
@@ -116,7 +118,7 @@ const { createEventStreams } = await load(`export const createEventStreams = dri
   const PARTICIPANT_EVENT_STREAM_SCHEMA_VERSION = 1, MONITOR_EVENT_STREAM_SCHEMA_VERSION = 1;
   const PARTICIPANT_EVENT_STREAM_POLL_INTERVAL_MS = 1000, PARTICIPANT_EVENT_STREAM_HEARTBEAT_INTERVAL_MS = 15000;
   const MONITOR_EVENT_STREAM_POLL_INTERVAL_MS = 1000, MONITOR_EVENT_STREAM_HEARTBEAT_INTERVAL_MS = 15000;
-  return { participant: ${actualStream('streamParticipantEvents')}, monitor: ${actualStream('streamMonitorEvents')} };
+  return { participant: ${actualStream('participant-stream', 'streamParticipantEvents')}, monitor: ${actualStream('monitor-stream', 'streamMonitorEvents')} };
 };`);
 class LifecycleResponse extends EventEmitter {
   writableEnded = false;

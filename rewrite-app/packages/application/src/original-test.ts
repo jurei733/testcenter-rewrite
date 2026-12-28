@@ -1,6 +1,6 @@
 import {createHash,randomUUID} from 'node:crypto';
 import {originalTestStateLogIdPrefix,originalTestLogIdPrefix,type ContentReleaseBookletEntry,type ParticipantSession,type TestRun} from '@testcenter-rewrite-app/domain';
-import type {FirstSliceRepository} from './index.js';
+import type { FirstSliceRepository } from './ports/repository-contracts.js';
 import type {OriginalAuthenticationPort} from './original-authentication.js';
 import {originalParticipantGroupKeysEqual} from './original-participant-group.js';
 import {FirstSliceError} from './first-slice-error.js';
@@ -8,7 +8,6 @@ import {parseOriginalTestStatePatch,applyOriginalTestStatePatch,assertOriginalTe
 import {encodeOriginalReportJson} from './original-workspace-report-wire.js';
 import {readOriginalTestLockFields,parseOriginalTestLockLog,parseOriginalTestLogEntries} from './original-test-log-json.js';
 import {hashOriginalSessionToken} from './original-session-token.js';
-import type {OriginalBookletFiles} from './original-test-files.js';
 import {assertOriginalTestUnlocked as unlocked,findOriginalTestRosterEntry,hashOriginalNativeConnectionPage,parseOriginalNativeTestNumber,readOriginalTestPerson,resolveOriginalOwnedTest,resolveOriginalOwnedTestScope} from './original-test-access.js';
 import {defaultParticipantExecutionMode,participantExecutionModeDefinitions,type OriginalNativeTestletTimer,type ParticipantExecutionMode} from '@testcenter-rewrite-app/domain';
 import {originalTestDelivery,prepareOriginalNativeDelivery} from './original-native-delivery.js';
@@ -29,6 +28,12 @@ function orderedName(input:string):{name:string;fileId:string;states:Map<string,
   return {fileId, name: fileId + (states.size ? '#' + [...states].map(([key, value]) => `${key}:${value}`).join(';') : ''), states};
 }
 export function parseOriginalTestName(input:string):{name:string;fileId:string;states:Record<string,string>}{const parsed=orderedName(input);return{...parsed,states:Object.fromEntries(parsed.states)};}
+export type OriginalBookletFiles = {
+  xml: string;
+  widgets?: Record<string, { path: string; label: string }>;
+  resources: Record<string, Record<string, string[]>>;
+};
+
 export type OriginalTestRead=OriginalBookletFiles&{mode:ParticipantExecutionMode|NonNullable<ParticipantSession['originalOperationalMode']>;laststate:Record<string,unknown>;firstStart:boolean;workspaceId:string;presetBookletStates:Map<string,string>;nativeStateBase?:OriginalNativeStateWriteBase;nativeResumePending?:true;nativeGotoPending?:{unitAlias:string;minutes?:number};nativeConnectionPage?:string};
 export function formatOriginalTestReadJson(value:OriginalTestRead):string{
  const resources=Object.entries(value.resources);
@@ -58,8 +63,15 @@ const unavailable = () => new FirstSliceError(409, 'original_test_history_unknow
 const timerExitPhase = (timer:OriginalNativeTestletTimer):string => timer.exitPhase ??
   createHash('sha256').update(JSON.stringify([timer.testletKey,timer.startedAt,timer.expiresAt])).digest('hex');
 
+type TestCreationRepository = Pick<FirstSliceRepository,
+  'getOrCreateOriginalPersonTest'
+  | 'getOrCreateOriginalTestNumber'
+  | 'getOrCreateTestRunForAssignment'
+  | 'listOriginalPersonTestIdentities'
+>;
+
 /** Creation does not enter a controller, open a Test, save state or start timers. */
-export type OriginalTestCreationContext={repository:FirstSliceRepository;now:()=>string;id:()=>string;
+export type OriginalTestCreationContext={repository: TestCreationRepository;now:()=>string;id:()=>string;
   currentBooklet:(person:ParticipantSession,fileId:string)=>Promise<{contentReleaseId:string;booklet:ContentReleaseBookletEntry}>};
 export function prepareOriginalPersonTestCandidate(person: ParticipantSession, name: ReturnType<typeof parseOriginalTestName>,
   current: {contentReleaseId: string; booklet: ContentReleaseBookletEntry}, timestamp: string, id: string): TestRun {
@@ -107,8 +119,20 @@ export async function createOriginalPersonTest(input:OriginalTestCreationContext
     return reservation.originalTestNumber;
 }
 
+type TestRepository = TestCreationRepository & Pick<FirstSliceRepository,
+  'appendOriginalTestLogs'
+  | 'findOriginalSessionTokenByHash'
+  | 'findOriginalTestNumber'
+  | 'getOrCreateOriginalWorkspaceNumber'
+  | 'getTestRunById'
+  | 'listParticipantRosterEntriesByWorkspace'
+  | 'lockOriginalTest'
+  | 'matchesOriginalWorkspaceNumber'
+  | 'mutateParticipantRun'
+>;
+
 export function createOriginalTestPort(input: {
-  auth: OriginalAuthenticationPort; repository: FirstSliceRepository; now: () => string; id: () => string;
+  auth: OriginalAuthenticationPort; repository: TestRepository; now: () => string; id: () => string;
   useServerConnectionTime?: boolean;
   readBooklet:(person:ParticipantSession,fileId:string)=>Promise<OriginalBookletFiles>;
   readResource:(scope:{tenantId:string;workspaceId:string},path:string)=>Promise<{bytes:Uint8Array;contentType:string}>;
