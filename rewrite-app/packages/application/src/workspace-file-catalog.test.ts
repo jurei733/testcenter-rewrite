@@ -45,6 +45,36 @@ const file = (id: string, type: WorkspaceCatalogInput['fileType'], size: number,
   uploadedAt: stamp, fileSizeBytes: size, sourceText: source, resourceIdentifier: null, ...extra });
 const xml = (type: string, id: string, body = '', metadata = '') =>
   `<${type}><Metadata><Id>${id}</Id>${metadata}</Metadata>${body}</${type}>`;
+test('one ZIP reuses XML parsing but resolves edges for each member and literal mode', () => {
+  const source: SourcePackage = {tenantId:'t', workspaceId:'w', sourcePackageId:'u',
+    fileName:'Unit/u.xml', mediaType:'application/xml', uploadedAt:stamp, status:'accepted',
+    contentStructure:null, sourceDocument:xml('Unit', 'first', '<DefinitionRef> ref.voud</DefinitionRef>')};
+  let calls = 0;
+  const project = createWorkspaceUploadProjector(item => {
+    calls++;
+    return file(item.sourcePackageId, 'Unit', 80, item.sourceDocument, {
+      fileName:item.fileName, status:item.status
+    });
+  });
+  const unit = project(source);
+  const plain = file('p','Resource',32,null,{fileName:'Resource/ref.voud'});
+  const spaced = file('s','Resource',32,null,{fileName:'Resource/ ref.voud'});
+  const current = (literal: boolean, ...files: WorkspaceCatalogInput[]) =>
+    buildWorkspaceFileCatalog([project(source), ...files], {literalUnits:new Set(literal ? ['u'] : [])}).items.find(item => item.sourcePackageId === 'u')!;
+  const initial = current(false);
+  assert.equal(initial.unresolvedReferences.length, 1);
+  initial.metadata.identifier = 'changed by caller';
+  assert.equal(current(false,plain).metadata.identifier, 'FIRST');
+  assert.equal(current(false,plain,spaced).dependencies[0]?.sourcePackageId, 'p');
+  assert.equal(current(true,plain).unresolvedReferences.length, 1);
+  assert.equal(current(true,plain,spaced).dependencies[0]?.sourcePackageId, 's');
+  assert.equal(project(source), unit);
+  assert.equal(calls, 1);
+  source.sourceDocument = xml('Unit','second');
+  assert.equal(current(false).metadata.identifier, 'SECOND');
+  assert.equal(calls, 2);
+});
+
 test('literal Unit resource names follow the intake revision even when two files have the same size', () => {
   const units = ['legacy','created','replacement'].map(id => file(id, 'Unit', 80, xml('Unit', id,
     '<DefinitionRef> ref.voud</DefinitionRef><CodingSchemeRef> ref.voud</CodingSchemeRef>' +
