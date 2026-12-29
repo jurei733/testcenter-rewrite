@@ -15,7 +15,10 @@ export async function findOriginalTestRosterEntry(
   repository: Pick<FirstSliceRepository, 'listParticipantRosterEntriesByWorkspace'>,
   person: ParticipantSession
 ) {
-  const entries = await repository.listParticipantRosterEntriesByWorkspace(person.tenantId, person.workspaceId);
+  if (person.originalLoginKey === undefined) return undefined;
+  const entries = await repository.listParticipantRosterEntriesByWorkspace(
+    person.tenantId, person.workspaceId, person.originalLoginKey
+  );
   return entries.find(row => row.originalLoginIdentity === true && row.loginKey === person.originalLoginKey);
 }
 export function parseOriginalNativeTestNumber(raw:string):string{

@@ -11,6 +11,23 @@ import {createFileFirstSliceStorage} from '@testcenter-rewrite-app/file-store';
 import {createSqliteFirstSliceStorage} from '@testcenter-rewrite-app/sqlite-store';
 import {createPostgresFirstSliceStorage} from '@testcenter-rewrite-app/postgres-store';
 import {prepareOriginalXmlSchemaValidator} from '../packages/application/dist/packages/application/src/original-xml-schema.js';
+import {findOriginalTestRosterEntry} from '../packages/application/dist/packages/application/src/original-test-access.js';
+
+test('original tests only request the current login in its own workspace', async () => {
+ const person = {tenantId: 'tenant', workspaceId: 'school', originalLoginKey: 'group-login'};
+ const expected = {loginKey: 'group-login', originalLoginIdentity: true};
+ const lookups = [];
+ const store = {
+  async listParticipantRosterEntriesByWorkspace(...args) {
+   lookups.push(args);
+   return [{...expected, loginKey: 'another-login'}, {...expected, originalLoginIdentity: false}, expected];
+  }
+ };
+ assert.equal(await findOriginalTestRosterEntry(store, person), expected);
+ assert.equal(await findOriginalTestRosterEntry(store, {...person, originalLoginKey: undefined}), undefined);
+ assert.deepEqual(lookups, [['tenant', 'school', 'group-login']]);
+});
+
 const originalXmlSchemaValidator=await prepareOriginalXmlSchemaValidator(resolve(process.env.FIRST_SLICE_XML_SCHEMA_CACHE||'.data/original-xml-schemas'),process.env.FIRST_SLICE_XML_SCHEMA_DOWNLOAD!=='false');
 const evidence=new URL('../test-fixtures/original-testcenter/source-workspace-results/native-person-labels/',import.meta.url);
 const manifest=JSON.parse(await readFile(new URL('manifest.json',evidence),'utf8'));
