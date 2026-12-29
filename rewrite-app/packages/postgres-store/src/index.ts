@@ -1824,28 +1824,13 @@ const createRepositoryFromPool = (pool: Pool): FirstSliceRepository => {
         [assembledSourcePackage.tenantId, assembledSourcePackage.workspaceId]
       );
       await guardOriginalWorkspaceWrite(client, {...assembledSourcePackage, authority});
-      const sourcePackages = (
-        await client.query(
-          `SELECT source_package_id, tenant_id, workspace_id, file_name, media_type,
-                  content_structure_json, source_document_text, status, uploaded_at
-           FROM source_packages
-           WHERE tenant_id = $1 AND workspace_id = $2`,
-          [assembledSourcePackage.tenantId, assembledSourcePackage.workspaceId]
-        )
-      ).rows
-        .map(row => mapSourcePackage(row as Row))
-        .filter(Boolean) as SourcePackage[];
-      const activityEvents = (
-        await client.query(
-          `SELECT activity_event_id, tenant_id, workspace_id, event_type, actor_id,
-                  subject_type, subject_id, occurred_at, summary, details_json
-           FROM workspace_activity_events
-           WHERE tenant_id = $1 AND workspace_id = $2`,
-          [assembledSourcePackage.tenantId, assembledSourcePackage.workspaceId]
-        )
-      ).rows
-        .map(row => mapWorkspaceActivityEvent(row as Row))
-        .filter(Boolean) as WorkspaceActivityEvent[];
+      const {change} = input;
+      const revision = change ? await readWorkspaceFileVersion(client, assembledSourcePackage.tenantId, assembledSourcePackage.workspaceId, true)
+        : createWorkspaceSourcePackageReferenceRevision(await readOriginalWorkspaceContentFiles(client,
+          {source: mapSourcePackage, event: mapWorkspaceActivityEvent}, assembledSourcePackage.tenantId, assembledSourcePackage.workspaceId));
+      const matches = change ? revision === change.expected &&
+        input.expectedWorkspaceSourcePackageReferenceRevision === 'catalog:' + revision
+        : revision === input.expectedWorkspaceSourcePackageReferenceRevision;
       if (
         workspace.rowCount !== 1 ||
         assemblyActivityEvent.tenantId !== assembledSourcePackage.tenantId ||
@@ -1854,10 +1839,7 @@ const createRepositoryFromPool = (pool: Pool): FirstSliceRepository => {
         assemblyActivityEvent.eventType !== requiredEventType ||
         assemblyActivityEvent.subjectId !==
           assembledSourcePackage.sourcePackageId ||
-        createWorkspaceSourcePackageReferenceRevision({
-          sourcePackages,
-          activityEvents
-        }) !== input.expectedWorkspaceSourcePackageReferenceRevision
+        !matches
       ) {
         await client.query("ROLLBACK");
         return false;
@@ -1898,7 +1880,12 @@ const createRepositoryFromPool = (pool: Pool): FirstSliceRepository => {
           JSON.stringify(assemblyActivityEvent.details)
         ]
       );
-      await refreshOriginalWorkspaceContentType(client, {source:mapSourcePackage,event:mapWorkspaceActivityEvent}, assembledSourcePackage.tenantId, assembledSourcePackage.workspaceId);
+      // Adding a fresh non-roster file cannot remove or replace a Testtakers file.
+      if (!change || assembledSourcePackage.fileName.startsWith('Testtakers/')) {
+        await refreshOriginalWorkspaceContentType(client,
+          {source: mapSourcePackage, event: mapWorkspaceActivityEvent}, assembledSourcePackage.tenantId, assembledSourcePackage.workspaceId);
+      }
+      if (change) change.written = await readWorkspaceFileVersion(client, assembledSourcePackage.tenantId, assembledSourcePackage.workspaceId) ?? undefined;
       await guardOriginalWorkspaceWrite(client, {...assembledSourcePackage, authority});
       await client.query("COMMIT");
       return true;
@@ -2739,13 +2726,17 @@ const createRepositoryFromPool = (pool: Pool): FirstSliceRepository => {
         }
       );
     },
-    async mutateSourcePackageImport(mutation, authority) {
+    async mutateSourcePackageImport(mutation, authority, change) {
       const { source, job } = mutation.attempt;
       return withWorkspaceMutationLock(source.tenantId, source.workspaceId, async client => {
         const sourceScope = [source.tenantId, source.workspaceId, source.sourcePackageId] as const;
         const choice = mutation.kind === "complete" ? mutation.originalDependencyChoice : undefined;
         authority ??= choice?.authority;
         await guardOriginalWorkspaceWrite(client,{...source,authority});
+        // An already reserved dependency retains its original commit semantics.
+        // On an intervening edit, complete normally and discard the batch view.
+        const currentBatch = change && mutation.kind === 'complete' &&
+          await readWorkspaceFileVersion(client, source.tenantId, source.workspaceId, true) === change.expected;
         if (choice) {
           if (!choice.initialPublication) {
             const active = mapContentRelease((await client.query(`SELECT * FROM content_releases WHERE
@@ -2826,8 +2817,11 @@ const createRepositoryFromPool = (pool: Pool): FirstSliceRepository => {
           await client.query(`INSERT INTO workspace_activity_events (activity_event_id, tenant_id, workspace_id, event_type, actor_id, subject_type, subject_id, occurred_at, summary, details_json) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`, [event.activityEventId, event.tenantId, event.workspaceId, event.eventType, event.actorId, event.subjectType,
             event.subjectId, event.occurredAt, event.summary, JSON.stringify(event.details)]);
         }
-        await refreshOriginalWorkspaceContentType(client,
-          { source: mapSourcePackage, event: mapWorkspaceActivityEvent }, source.tenantId, source.workspaceId);
+        if (!currentBatch || source.fileName.startsWith('Testtakers/') || updated.fileName !== source.fileName) {
+          await refreshOriginalWorkspaceContentType(client,
+            { source: mapSourcePackage, event: mapWorkspaceActivityEvent }, source.tenantId, source.workspaceId);
+        }
+        if (currentBatch && change) change.written = await readWorkspaceFileVersion(client, source.tenantId, source.workspaceId) ?? undefined;
         await guardOriginalWorkspaceWrite(client,{...source,authority});
         return true;
       }, () => false);
@@ -2874,7 +2868,7 @@ const createRepositoryFromPool = (pool: Pool): FirstSliceRepository => {
       },()=>undefined);
     },
     reserveWorkspaceFileUpload: input => reserveSourcePackageWithActivity({assembledSourcePackage:input.sourcePackage,
-      assemblyActivityEvent:input.createdActivityEvent,
+      assemblyActivityEvent:input.createdActivityEvent, change:input.change,
       expectedWorkspaceSourcePackageReferenceRevision:input.expectedWorkspaceSourcePackageReferenceRevision}, 'source_package_created', input.authority),
     async reserveSourcePackageReplacement(input) {
       const { replacementSourcePackage, replacementActivityEvent } = input;

@@ -1,0 +1,67 @@
+import type {SourcePackage, WorkspaceActivityEvent} from '@testcenter-rewrite-app/domain';
+import type {XmlValidationContext} from './xml/xml-source-validation.js';
+import type {WorkspaceScope} from './workspace-projection-cache.js';
+import {readWorkspaceFileSnapshot, type WorkspaceFileReader} from './workspace-file-snapshot.js';
+import {literalResourceUnits} from './workspace-file-catalog.js';
+import {createWorkspaceDependencyAnalysis} from './source/workspace-dependency-candidates.js';
+import {createWorkspaceSourcePackageReferenceRevision} from './source/workspace-dependency-revision.js';
+
+type Snapshot = {sourcePackages: SourcePackage[]; activityEvents: WorkspaceActivityEvent[]};
+export type FileVersionChange = {readonly expected: string; written?: string};
+
+export async function readUploadFiles(repository: WorkspaceFileReader, scope: WorkspaceScope): Promise<Snapshot> {
+  const [sourcePackages, activityEvents] = await Promise.all([
+    repository.listSourcePackagesByWorkspace(scope.tenantId, scope.workspaceId),
+    repository.listWorkspaceActivityEventsByWorkspace(scope.tenantId, scope.workspaceId)
+  ]);
+  return {sourcePackages, activityEvents};
+}
+
+/** One sequential archive request, never shared across workspaces. Each member
+ * still commits independently. The DB checks the expected version under its
+ * write lock and supplies the next version from the same transaction. */
+export function createWorkspaceUploadBatch(repository: WorkspaceFileReader, scope: WorkspaceScope,
+  profile: XmlValidationContext['profile']) {
+  const version = () => repository.getWorkspaceFileVersion!(scope.tenantId, scope.workspaceId);
+  const load = async (stamp: string | null) => {
+    const files = stamp ? await readWorkspaceFileSnapshot(repository, scope, 'runtime')
+      : await readUploadFiles(repository, scope);
+    const literalUnits = literalResourceUnits(files.activityEvents);
+    const analysis = createWorkspaceDependencyAnalysis(profile, literalUnits);
+    return {files, literalUnits, analysis, stamp};
+  };
+  let state: Awaited<ReturnType<typeof load>> | undefined;
+  const read = async () => {
+    const stamp = await version();
+    if (!stamp || state?.stamp !== stamp) state = await load(stamp);
+    return state.files;
+  };
+
+  function committed(change: FileVersionChange | undefined, sources: SourcePackage[], events: WorkspaceActivityEvent[]) {
+    if (!state || !change?.written || change.expected !== state.stamp) {
+      state = undefined;
+      return;
+    }
+    const {sourcePackages, activityEvents} = state.files;
+    for (const source of sources) {
+      const index = sourcePackages.findIndex(row => row.sourcePackageId === source.sourcePackageId);
+      if (index === -1) sourcePackages.push(source);
+      else sourcePackages[index] = source;
+    }
+    for (const id of literalResourceUnits(events)) state.literalUnits.add(id);
+    activityEvents.push(...events);
+    state.stamp = change.written;
+  }
+  return {
+    read,
+    analysis: () => state?.analysis,
+    change: (): FileVersionChange | undefined => state?.stamp ? {expected: state.stamp} : undefined,
+    committed,
+    invalidate() { state = undefined; }
+  };
+}
+export type WorkspaceUploadBatch = ReturnType<typeof createWorkspaceUploadBatch>;
+
+export function uploadRevision(files: Snapshot, change?: FileVersionChange) {
+  return change ? 'catalog:' + change.expected : createWorkspaceSourcePackageReferenceRevision(files);
+}

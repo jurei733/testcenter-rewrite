@@ -1,3 +1,4 @@
+import type {FileVersionChange} from '../workspace-upload-batch.js';
 import type {
   OriginalTestcenterOperationalLoginCandidate
 } from "@testcenter-rewrite-app/contracts/participant-roster";
@@ -164,12 +165,13 @@ export type FirstSliceRepository = import('../original-system-check.js').Origina
     workspaceId: string
   ): Promise<SourcePackage[]>;
   saveSourcePackage(sourcePackage: SourcePackage): Promise<void>;
-  mutateSourcePackageImport(mutation: SourcePackageImportMutation, authority?: OriginalWorkspaceWriteAuthority): Promise<boolean>;
+  mutateSourcePackageImport(mutation: SourcePackageImportMutation, authority?: OriginalWorkspaceWriteAuthority, change?: FileVersionChange): Promise<boolean>;
   reserveSourcePackageAssembly(input: {
     assembledSourcePackage: SourcePackage;
     assemblyActivityEvent: WorkspaceActivityEvent;
     expectedWorkspaceSourcePackageReferenceRevision: string;
     authority?: OriginalWorkspaceWriteAuthority;
+    change?: FileVersionChange;
   }): Promise<boolean>;
   publishWorkspaceFiles(input: WorkspaceFilePublicationInput, authority?: OriginalWorkspaceWriteAuthority): Promise<boolean>;
   acquireOriginalWorkspaceFileMutation(input:{authority:OriginalWorkspaceWriteAuthority;id:string}):Promise<boolean>;
@@ -179,6 +181,7 @@ export type FirstSliceRepository = import('../original-system-check.js').Origina
     createdActivityEvent: WorkspaceActivityEvent;
     expectedWorkspaceSourcePackageReferenceRevision: string;
     authority?: OriginalWorkspaceWriteAuthority;
+    change?: FileVersionChange;
   }): Promise<boolean>;
   reserveSourcePackageReplacement(input: {
     replacedSourcePackageId: string;

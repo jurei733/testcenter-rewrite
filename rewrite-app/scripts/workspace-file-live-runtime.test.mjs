@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
+import {workspaceZip} from './workspace-zip-fixture.mjs';
 import test from 'node:test';
 import {mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
@@ -42,6 +43,72 @@ for(const kind of kinds)test(kind+': Source files become live without manual act
  const scope={tenantKey:tenant.tenantKey,workspaceKey:workspace.workspaceKey};
  const upload=(fileName,sourceDocument,mediaType='application/xml')=>services.contentIntake.uploadWorkspaceFile({...scope,fileName,sourceDocument,mediaType}).catch(error=>assert.fail(JSON.stringify({fileName,code:error.errorCode,details:error.details})));
  let parent,run,initialOrigin,protectedFields;
+ if (repository.getWorkspaceFileVersion) {
+  const zip = (target, key, members) => target.contentIntake.uploadWorkspaceFile({
+   tenantKey: tenant.tenantKey, workspaceKey: key, fileName: 'batch.zip', mediaType: 'application/zip',
+   sourceDocument: 'data:application/zip;base64,' + workspaceZip(members).toString('base64')
+  });
+  const forRepository = overrides => createFirstSliceServices({
+   repository: {...repository, ...overrides}, xmlSchemaProfile: 'original-19', originalXmlSchemaValidator
+  });
+  await t.test('a shuffled ZIP reuses its snapshot and preserves the per-file reports, dependencies and bytes', async () => {
+   const members = [
+    ['first.xml', booklet('ZIP.FIRST')], ['second.xml', booklet('ZIP.SECOND')],
+    ['unit.xml', unit('Exact ZIP definition Ω')], ['player.html', player('ZIP player')], ['bytes.bin', Buffer.from([0, 255, 19])]
+   ];
+   async function load(key, fast) {
+    await services.platform.createWorkspace({tenantKey: tenant.tenantKey, workspaceKey: key, displayName: key});
+    let snapshots = 0, unfiltered = 0;
+    const candidate = forRepository({
+     ...(!fast ? {getWorkspaceFileVersion: undefined} : {}),
+     async readWorkspaceFileSnapshot(...args) {
+      snapshots++;
+      return repository.readWorkspaceFileSnapshot(...args);
+     },
+     async listSourcePackagesByWorkspace(...args) {
+      unfiltered++;
+      return repository.listSourcePackagesByWorkspace(...args);
+     }
+    });
+    const {archiveReport} = await zip(candidate, key, members);
+    assert.equal(archiveReport.importedCount, members.length, JSON.stringify(archiveReport));
+    if (fast) {
+     assert.equal(unfiltered, 0);
+     assert.equal(snapshots, 2, 'One catalog for the batch, one for the resulting publication');
+    }
+    const {items} = await services.workspaceAdminRead.getWorkspaceFileCatalog({tenantKey: tenant.tenantKey, workspaceKey: key});
+    const names = new Map(items.map(item => [item.sourcePackageId, item.fileName]));
+    const files = await Promise.all(items.map(async ({sourcePackageId, uploadedAt, dependencies, ...file}) => ({
+     ...file, sourceDocument: (await repository.getSourcePackageById(sourcePackageId)).sourceDocument,
+     dependencies: dependencies.map(({sourcePackageId: id, ...edge}) => ({...edge, target: names.get(id)}))
+    })));
+    assert.equal(files.length, members.length);
+    return {files, report: {...archiveReport, entries: archiveReport.entries.map(({sourcePackageId, ...entry}) =>
+      ({...entry, target: names.get(sourcePackageId)}))}};
+   }
+   assert.deepEqual(await load('batched', true), await load('reference', false));
+  });
+  await t.test('a competing catalog write rejects the stale reservation but keeps the committed prefix', async () => {
+   const key = 'concurrent-archive';
+   await services.platform.createWorkspace({tenantKey: tenant.tenantKey, workspaceKey: key, displayName: key});
+   const target = {tenantKey: tenant.tenantKey, workspaceKey: key};
+   let attempts = 0;
+   const candidate = forRepository({
+    async reserveWorkspaceFileUpload(input) {
+     if (++attempts === 2) {
+      await services.contentIntake.uploadWorkspaceFile({...target, fileName: 'peer.txt',
+        mediaType: 'text/plain', sourceDocument: 'other writer'});
+     }
+     return repository.reserveWorkspaceFileUpload(input);
+    }
+   });
+   await assert.rejects(zip(candidate, key, [['first.txt','one'], ['stale.txt','two'], ['last.txt','three']]),
+    error => error.statusCode === 409 && error.errorCode === 'workspace_file_upload_conflict');
+   assert.equal(attempts, 2);
+   const current = await services.workspaceAdminRead.getWorkspaceFileCatalog(target);
+   assert.deepEqual(current.items.map(file => file.fileName).sort(), ['Resource/first.txt', 'Resource/peer.txt']);
+  });
+ }
  await t.test('Source filename-derived Player IDs resolve through actual live publication and participant resources',async()=>{
   const fallbackScope={tenantKey:tenant.tenantKey,workspaceKey:'filename-player'};
   await services.platform.createWorkspace({...fallbackScope,displayName:'Owned filename Player'});

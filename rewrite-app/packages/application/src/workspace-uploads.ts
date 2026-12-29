@@ -1,3 +1,4 @@
+import {createWorkspaceUploadBatch, readUploadFiles} from './workspace-upload-batch.js';
 import type {
   ImportJobDiagnostic,
   SourcePackage,
@@ -46,6 +47,8 @@ import type { XmlValidationContext } from "./xml/xml-source-validation.js";
 type WorkspaceUploadsDependencies = {
   repository: Pick<FirstSliceRepository,
     | "getSourcePackageById"
+    | "getWorkspaceFileVersion"
+    | "readWorkspaceFileSnapshot"
     | "getTenantByKey"
     | "getWorkspaceByScope"
     | "listSourcePackagesByWorkspace"
@@ -130,7 +133,10 @@ export function createWorkspaceUploads(options: WorkspaceUploadsDependencies) {
     // Original validates Resource+Unit as a category before Booklet and roster.
     // Its upload-time unused warnings describe that cache, not the final graph.
     const hasUnitUpload=candidates.some(member=>member.order===1);
-    const [initialSources,initialEvents]=await Promise.all([repository.listSourcePackagesByWorkspace(workspace.tenantId,workspace.workspaceId),repository.listWorkspaceActivityEventsByWorkspace(workspace.tenantId,workspace.workspaceId)]);
+    const batch = candidates.length > 1 && repository.getWorkspaceFileVersion
+      ? createWorkspaceUploadBatch(repository, workspace, xmlValidationContext.profile) : undefined;
+    const {sourcePackages: initialSources, activityEvents: initialEvents} =
+      await (batch?.read() ?? readUploadFiles(repository, workspace));
     const categoryInputs=selectCurrentWorkspaceFiles(initialSources,initialEvents).filter(value=>value.status!=='rejected').map(project)
       .filter(value=>value.fileType==='Resource'||hasUnitUpload&&value.fileType==='Unit');
     const categoryByName=new Map(categoryInputs.map(file=>[file.fileType+'/'+file.fileName.split('/').at(-1),file]));
@@ -182,7 +188,7 @@ export function createWorkspaceUploads(options: WorkspaceUploadsDependencies) {
             resourceNameConflictMessage(new Set(conflictingSiblings)));
         }
         const result=await uploadPhysicalWorkspaceFile({...scope,fileName:member.fileName,mediaType:member.mediaType,sourceDocument:member.sourceDocument},
-          {archiveOrigin:member.archiveOrigin, authority, project, deferAvailability:true, includeXmlSyntaxDetails:true,
+          {archiveOrigin:member.archiveOrigin, authority, batch, project, deferAvailability:true, includeXmlSyntaxDetails:true,
             conflictingSiblings,
             allowMissingCheckUnit: !!multipart && !!authority && xmlValidationContext.profile==='original-19' &&
               /\.xml$/i.test(member.fileName),
@@ -198,6 +204,7 @@ export function createWorkspaceUploads(options: WorkspaceUploadsDependencies) {
         entries.push({entryName:member.entryName,fileName:member.fileName,status,validationReport,sourcePackageId:result.sourcePackage.sourcePackageId,
           message:failed?messages.join('\n')||'Import fehlgeschlagen.':status==='replaced'?'Datei aktualisiert.':'Datei hochgeladen.',...(failed?{errorCode:'workspace_archive_member_import_failed'}:{})});
       }catch(error){
+        batch?.invalidate();
         // Validation failures belong to this member. Infrastructure, scope and
         // optimistic-concurrency failures remain request failures.
         if(!(error instanceof FirstSliceError)||![400,409,413,422].includes(error.statusCode)||

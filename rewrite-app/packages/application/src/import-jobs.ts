@@ -32,7 +32,7 @@ import { assembleSourcePackageArchive } from "./source/source-assembly.js";
 import { readStandaloneTestcenterFileIdentity } from "./source/testcenter-identity.js";
 import { resolveWorkspaceDependencySourcePackages } from "./source/workspace-dependencies.js";
 import { createWorkspaceDependencyAnalysis } from "./source/workspace-dependency-candidates.js";
-import { createWorkspaceSourcePackageReferenceRevision } from "./source/workspace-dependency-revision.js";
+import {readUploadFiles, uploadRevision, type WorkspaceUploadBatch, type FileVersionChange} from './workspace-upload-batch.js';
 import type { WorkspaceActivity } from "./workspace-activity.js";
 import { literalResourceUnits, selectCurrentWorkspaceFiles } from "./workspace-file-catalog.js";
 import { requireWorkspace } from "./workspace-scope.js";
@@ -126,6 +126,7 @@ export function createImportJobs(dependencies: ImportJobsDependencies) {
     dependencySelectionRevision?: string;
   }, options: {
     currentWorkspaceFilesOnly?: boolean;
+    batch?: WorkspaceUploadBatch;
     authority?: OriginalWorkspaceWriteAuthority;
     retry?: {
       workspace: Workspace;
@@ -179,7 +180,7 @@ export function createImportJobs(dependencies: ImportJobsDependencies) {
         "dependencySourcePackageIds must not contain the root sourcePackageId."
       );
     }
-    const { retry, authority } = options;
+    const { retry, authority, batch } = options;
     const workspace = retry?.workspace ?? await requireWorkspace(
       repository,
       input.tenantKey,
@@ -189,7 +190,7 @@ export function createImportJobs(dependencies: ImportJobsDependencies) {
       await readSourcePackageImportDraft(workspace, input.sourcePackageId), "import", authority
     );
     let sourcePackage = retry?.correctedSource ?? attempt.source;
-    let dependency: { source: SourcePackage; event: WorkspaceActivityEvent; expectedRevision: string } | undefined;
+    let dependency: { source: SourcePackage; event: WorkspaceActivityEvent; expectedRevision: string; change?: FileVersionChange } | undefined;
     let standaloneImportResolution = buildRuntimeSnapshot(sourcePackage, xmlValidationContext);
     const sourceDocumentRejected = xmlValidationContext.profile === "original-19" &&
       standaloneImportResolution.diagnostics.some(diagnostic =>
@@ -201,17 +202,8 @@ export function createImportJobs(dependencies: ImportJobsDependencies) {
         readStandaloneTestcenterFileIdentity(sourcePackage)?.fileType ===
           "Testtakers")
     ) {
-      const [workspaceSourcePackages, workspaceActivityEvents] =
-        await Promise.all([
-          repository.listSourcePackagesByWorkspace(
-            workspace.tenantId,
-            workspace.workspaceId
-          ),
-          repository.listWorkspaceActivityEventsByWorkspace(
-            workspace.tenantId,
-            workspace.workspaceId
-          )
-        ]);
+      const files = await (batch?.read() ?? readUploadFiles(repository, workspace));
+      const {sourcePackages: workspaceSourcePackages, activityEvents: workspaceActivityEvents} = files;
       const currentSources = selectCurrentWorkspaceFiles(workspaceSourcePackages, workspaceActivityEvents)
         .filter(source => !options.currentWorkspaceFilesOnly || source.status !== 'rejected');
       const originalRosterChoices = options.currentWorkspaceFilesOnly && sourcePackage.fileName.startsWith('Testtakers/')
@@ -221,7 +213,7 @@ export function createImportJobs(dependencies: ImportJobsDependencies) {
           rootSourcePackage: sourcePackage,
           workspaceSourcePackages: currentSources,
           originalRosterChoices,
-          analysis: createWorkspaceDependencyAnalysis(xmlValidationContext.profile, literalResourceUnits(workspaceActivityEvents)),
+          analysis: batch?.analysis() ?? createWorkspaceDependencyAnalysis(xmlValidationContext.profile, literalResourceUnits(workspaceActivityEvents)),
           dependencySourcePackageIds,
           dependencySelectionRevision: input.dependencySelectionRevision,
           originalFileIds: options.currentWorkspaceFilesOnly === true,
@@ -275,13 +267,12 @@ export function createImportJobs(dependencies: ImportJobsDependencies) {
             }))
           }
         };
+        const change = batch?.change();
         dependency = {
           source: dependencySnapshot,
           event: assemblyActivityEvent,
-          expectedRevision: createWorkspaceSourcePackageReferenceRevision({
-            sourcePackages: workspaceSourcePackages,
-            activityEvents: workspaceActivityEvents
-          })
+          expectedRevision: uploadRevision(files, change),
+          change
         };
         sourcePackage = dependencySnapshot;
         standaloneImportResolution = buildRuntimeSnapshot(sourcePackage, xmlValidationContext);
@@ -334,6 +325,7 @@ export function createImportJobs(dependencies: ImportJobsDependencies) {
           stagedContentReleaseId: contentRelease?.contentReleaseId ?? null
         }
       }));
+      const change = batch?.change();
       const committed = await repository.mutateSourcePackageImport({
         kind: "complete",
         attempt,
@@ -349,8 +341,10 @@ export function createImportJobs(dependencies: ImportJobsDependencies) {
         importJob: job,
         contentRelease,
         activityEvents
-      }, authority);
+      }, authority, change);
       if (!committed) throw sourcePackageImportConflict(attempt.mode);
+      const sources = dependency ? [root, {...updatedSource, sourceDocument: null, contentStructure: null}] : [root];
+      batch?.committed(change, sources, activityEvents);
       return retry ? root : undefined;
     };
 
@@ -410,6 +404,7 @@ export function createImportJobs(dependencies: ImportJobsDependencies) {
           assembledSourcePackage: dependency.source,
           assemblyActivityEvent: dependency.event,
           expectedWorkspaceSourcePackageReferenceRevision: dependency.expectedRevision,
+          change: dependency.change,
           authority
         })) {
           throw retry ? sourcePackageImportConflict(attempt.mode) : new FirstSliceError(
@@ -418,6 +413,8 @@ export function createImportJobs(dependencies: ImportJobsDependencies) {
             "Workspace dependencies changed while the immutable package was being prepared. Refresh the source packages and retry the import."
           );
         }
+        if (dependency) batch?.committed(dependency.change,
+          [{...dependency.source, sourceDocument: null, contentStructure: null}], [dependency.event]);
       }
       if (!importResolution.runtimeSnapshot) return await failImport(importResolution.diagnostics);
       let participantRosterImport: ParticipantRosterImportSummary | undefined;

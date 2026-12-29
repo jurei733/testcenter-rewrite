@@ -1,3 +1,4 @@
+import {readUploadFiles, uploadRevision, type WorkspaceUploadBatch} from './workspace-upload-batch.js';
 import type {
   ParticipantRosterImportSummary,
   SourcePackage,
@@ -194,7 +195,7 @@ export function createWorkspaceFileChanges(options: WorkspaceFileChangesDependen
     if (storageConflict) throw new FirstSliceError(409,'workspace_resource_package_name_conflict',storageConflict);
   };
 
-  type WorkspaceUploadOptions = {archiveOrigin?:WorkspaceArchiveOrigin; authority?:OriginalWorkspaceWriteAuthority; project?:UploadProjection;
+  type WorkspaceUploadOptions = {batch?: WorkspaceUploadBatch; archiveOrigin?:WorkspaceArchiveOrigin; authority?:OriginalWorkspaceWriteAuthority; project?:UploadProjection;
     conflictingSiblings?:string[];
     deferAvailability?:boolean; includeXmlSyntaxDetails?:boolean; allowMissingCheckUnit?:boolean; batchReport?:{reportedUnused:boolean}};
 
@@ -213,14 +214,15 @@ export function createWorkspaceFileChanges(options: WorkspaceFileChangesDependen
     // Type folders let a Unit and Booklet share their original basename.
     sourcePackage.fileName = file.fileType+'/'+input.fileName;
     if (/\.xml$/i.test(input.fileName)) sourcePackage.mediaType='application/xml';
-    const [sourcePackages,activityEvents] = await Promise.all([
-      repository.listSourcePackagesByWorkspace(workspace.tenantId,workspace.workspaceId),
-      repository.listWorkspaceActivityEventsByWorkspace(workspace.tenantId,workspace.workspaceId)
-    ]);
+    const {batch} = options;
+    const {sourcePackages, activityEvents} = await (batch?.read() ?? readUploadFiles(repository, workspace));
     const current = selectCurrentWorkspaceFiles(sourcePackages,activityEvents).filter(value=>value.status!=='rejected');
     const sameName = current.find(value=>value.fileName.split(/[\\/]/).at(-1)===input.fileName &&
       projectWorkspaceFile(value).fileType===file.fileType);
     if (sameName) {
+      // Replacements have their own guarded lineage and may affect earlier
+      // physical versions. Re-read the catalog before processing the next file.
+      batch?.invalidate();
       const result = await replaceSourcePackageInternal({...input,sourcePackageId:sameName.sourcePackageId},true,
         createWorkspaceSourcePackageReferenceRevision({sourcePackages:[sameName],activityEvents:[]}),options);
       return {sourcePackage:result.replacementSourcePackage,replacedSourcePackageId:sameName.sourcePackageId,
@@ -245,14 +247,16 @@ export function createWorkspaceFileChanges(options: WorkspaceFileChangesDependen
         ...(awaitingUnit?{awaitingUnit:true}:{}),
         ...options.batchReport,
         ...(file.fileType==='Unit'?{literalResourceNames:true}:{}),...(archiveOrigin??{})}};
-    if (!await repository.reserveWorkspaceFileUpload({sourcePackage,createdActivityEvent,authority,
-      expectedWorkspaceSourcePackageReferenceRevision:createWorkspaceSourcePackageReferenceRevision({sourcePackages,activityEvents})})) {
+    const change = batch?.change();
+    if (!await repository.reserveWorkspaceFileUpload({sourcePackage, createdActivityEvent, authority, change,
+      expectedWorkspaceSourcePackageReferenceRevision: uploadRevision({sourcePackages, activityEvents}, change)})) {
       throw new FirstSliceError(409,'workspace_file_upload_conflict','Workspace files changed during upload. Refresh and retry.');
     }
+    batch?.committed(change, [sourcePackage], [createdActivityEvent]);
     const rosterImport=rosterOnly?await importRosterOnlyWorkspaceFile(sourcePackage,input,authority):null;
     if (independent) return {sourcePackage,replacedSourcePackageId:null,importJob:null,stagedContentRelease:null,...(rosterImport?{participantRosterImport:rosterImport}:{}), ...(deferAvailability?{}:{workspaceAvailability:await workspaceFiles.ensureAvailable(workspace)})};
     const result = await createImportJobWithRelease({tenantKey:input.tenantKey,workspaceKey:input.workspaceKey,
-      sourcePackageId:sourcePackage.sourcePackageId},{currentWorkspaceFilesOnly:true,authority});
+      sourcePackageId:sourcePackage.sourcePackageId},{currentWorkspaceFilesOnly:true,authority,batch});
     return {...result,sourcePackage:(await repository.getSourcePackageById(sourcePackage.sourcePackageId)) ?? sourcePackage,
       replacedSourcePackageId:null,...(deferAvailability?{}:{workspaceAvailability:await workspaceFiles.ensureAvailable(workspace)})};
   };

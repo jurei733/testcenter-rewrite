@@ -1810,35 +1810,13 @@ export const createSqliteFirstSliceStorage = (
     database.exec("BEGIN IMMEDIATE");
     try {
       guardOriginalWorkspaceWrite(database, {...assembledSourcePackage, authority});
-      const sourcePackages = (
-        database
-          .prepare(
-            `SELECT source_package_id, tenant_id, workspace_id, file_name, media_type, content_structure_json, source_document_text, status, uploaded_at
-             FROM source_packages
-             WHERE tenant_id = ? AND workspace_id = ?`
-          )
-          .all(
-            assembledSourcePackage.tenantId,
-            assembledSourcePackage.workspaceId
-          ) as Record<string, unknown>[]
-      )
-        .map(row => mapSourcePackage(row))
-        .filter(Boolean) as SourcePackage[];
-      const activityEvents = (
-        database
-          .prepare(
-            `SELECT activity_event_id, tenant_id, workspace_id, event_type, actor_id,
-                    subject_type, subject_id, occurred_at, summary, details_json
-             FROM workspace_activity_events
-             WHERE tenant_id = ? AND workspace_id = ?`
-          )
-          .all(
-            assembledSourcePackage.tenantId,
-            assembledSourcePackage.workspaceId
-          ) as Record<string, unknown>[]
-      )
-        .map(row => mapWorkspaceActivityEvent(row))
-        .filter(Boolean) as WorkspaceActivityEvent[];
+      const {change} = input;
+      const revision = change ? readWorkspaceFileVersion(database, assembledSourcePackage.tenantId, assembledSourcePackage.workspaceId)
+        : createWorkspaceSourcePackageReferenceRevision(readOriginalWorkspaceContentFiles(database,
+          {source: mapSourcePackage, event: mapWorkspaceActivityEvent}, assembledSourcePackage.tenantId, assembledSourcePackage.workspaceId));
+      const matches = change ? revision === change.expected &&
+        input.expectedWorkspaceSourcePackageReferenceRevision === 'catalog:' + revision
+        : revision === input.expectedWorkspaceSourcePackageReferenceRevision;
       if (
         assemblyActivityEvent.tenantId !== assembledSourcePackage.tenantId ||
         assemblyActivityEvent.workspaceId !==
@@ -1846,10 +1824,7 @@ export const createSqliteFirstSliceStorage = (
         assemblyActivityEvent.eventType !== requiredEventType ||
         assemblyActivityEvent.subjectId !==
           assembledSourcePackage.sourcePackageId ||
-        createWorkspaceSourcePackageReferenceRevision({
-          sourcePackages,
-          activityEvents
-        }) !== input.expectedWorkspaceSourcePackageReferenceRevision
+        !matches
       ) {
         database.exec("ROLLBACK");
         return false;
@@ -1891,7 +1866,12 @@ export const createSqliteFirstSliceStorage = (
           assemblyActivityEvent.summary,
           JSON.stringify(assemblyActivityEvent.details)
         );
-      refreshOriginalWorkspaceContentType(database, {source:mapSourcePackage,event:mapWorkspaceActivityEvent}, assembledSourcePackage.tenantId, assembledSourcePackage.workspaceId);
+      // Adding a fresh non-roster file cannot remove or replace a Testtakers file.
+      if (!change || assembledSourcePackage.fileName.startsWith('Testtakers/')) {
+        refreshOriginalWorkspaceContentType(database,
+          {source: mapSourcePackage, event: mapWorkspaceActivityEvent}, assembledSourcePackage.tenantId, assembledSourcePackage.workspaceId);
+      }
+      if (change) change.written = readWorkspaceFileVersion(database, assembledSourcePackage.tenantId, assembledSourcePackage.workspaceId) ?? undefined;
         database.exec("COMMIT");
       return true;
     } catch (error) {
@@ -2877,11 +2857,15 @@ export const createSqliteFirstSliceStorage = (
       refreshOriginalWorkspaceContentType(database, {source:mapSourcePackage,event:mapWorkspaceActivityEvent}, sourcePackage.tenantId, sourcePackage.workspaceId);
       database.exec("COMMIT");}catch(error){rollbackAfterFailure(database,error);}
     },
-    async mutateSourcePackageImport(mutation, authority) {
+    async mutateSourcePackageImport(mutation, authority, change) {
       const { source, job } = mutation.attempt;
       database.exec("BEGIN IMMEDIATE");
       try {
         guardOriginalWorkspaceWrite(database,{...source,authority});
+        // An already reserved dependency retains its original commit semantics.
+        // On an intervening edit, complete normally and discard the batch view.
+        const currentBatch = change && mutation.kind === 'complete' &&
+          readWorkspaceFileVersion(database, source.tenantId, source.workspaceId) === change.expected;
         const applied = (() => {
           const sourceScope = [source.tenantId, source.workspaceId, source.sourcePackageId] as const;
           const choice = mutation.kind === "complete" ? mutation.originalDependencyChoice : undefined;
@@ -2964,8 +2948,11 @@ export const createSqliteFirstSliceStorage = (
             database.prepare(`INSERT INTO workspace_activity_events (activity_event_id, tenant_id, workspace_id, event_type, actor_id, subject_type, subject_id, occurred_at, summary, details_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(event.activityEventId, event.tenantId, event.workspaceId, event.eventType, event.actorId, event.subjectType,
               event.subjectId, event.occurredAt, event.summary, JSON.stringify(event.details));
           }
-          refreshOriginalWorkspaceContentType(database,
-            { source: mapSourcePackage, event: mapWorkspaceActivityEvent }, source.tenantId, source.workspaceId);
+          if (!currentBatch || source.fileName.startsWith('Testtakers/') || updated.fileName !== source.fileName) {
+            refreshOriginalWorkspaceContentType(database,
+              { source: mapSourcePackage, event: mapWorkspaceActivityEvent }, source.tenantId, source.workspaceId);
+          }
+          if (currentBatch && change) change.written = readWorkspaceFileVersion(database, source.tenantId, source.workspaceId) ?? undefined;
           return true;
         })();
         if(applied)guardOriginalWorkspaceWrite(database,{...source,authority});
@@ -3018,7 +3005,7 @@ export const createSqliteFirstSliceStorage = (
       });
     },
     reserveWorkspaceFileUpload: input => reserveSourcePackageWithActivity({assembledSourcePackage:input.sourcePackage,
-      assemblyActivityEvent:input.createdActivityEvent,
+      assemblyActivityEvent:input.createdActivityEvent, change:input.change,
       expectedWorkspaceSourcePackageReferenceRevision:input.expectedWorkspaceSourcePackageReferenceRevision}, 'source_package_created', input.authority),
     async reserveSourcePackageReplacement(input) {
       const { replacementSourcePackage, replacementActivityEvent } = input;

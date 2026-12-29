@@ -37,9 +37,9 @@ export const workspaceFileVersionMigration = `
     EXECUTE FUNCTION change_workspace_file_version();
 `;
 
-export async function readWorkspaceFileVersion(db: Pool | PoolClient, tenantId: string, workspaceId: string) {
+export async function readWorkspaceFileVersion(db: Pool | PoolClient, tenantId: string, workspaceId: string, lock = false) {
   const { rows } = await db.query<{version: string}>(
-    'SELECT version FROM workspace_file_versions WHERE tenant_id=$1 AND workspace_id=$2', [tenantId, workspaceId]
+    'SELECT version FROM workspace_file_versions WHERE tenant_id=$1 AND workspace_id=$2' + (lock ? ' FOR UPDATE' : ''), [tenantId, workspaceId]
   );
   return rows[0]?.version ?? null;
 }
