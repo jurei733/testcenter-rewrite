@@ -88,6 +88,36 @@ for(const kind of kinds)test(kind+': Source files become live without manual act
    }
    assert.deepEqual(await load('batched', true), await load('reference', false));
   });
+  await t.test('original downloads reuse only their own catalog until the next publication', async () => {
+   const key = 'batched';
+   const reads = [];
+   const candidate = forRepository({
+    async readWorkspaceFileSnapshot(...args) {
+     reads.push(args[2]);
+     return repository.readWorkspaceFileSnapshot(...args);
+    },
+    async getContentReleaseActivationRevision() { assert.fail('an active live publication needs no activation'); },
+    async listContentReleasesByWorkspace(...args) {
+     assert.equal(args[2], 'active', 'no draft snapshots for a live publication');
+     return repository.listContentReleasesByWorkspace(...args);
+    }
+   });
+   const list = workspaceKey => candidate.workspaceAdminRead.getWorkspaceFileCatalog({
+    tenantKey: tenant.tenantKey, workspaceKey, original: {includeDependencies: false}
+   });
+   const original = await list(key);
+   const count = original.items.length;
+   assert.ok(count > 0);
+   original.items.splice(0);
+   assert.equal((await list(key)).items.length, count);
+   assert.deepEqual(reads, ['runtime']);
+   assert.equal((await list('reference')).items.length, count);
+   assert.deepEqual(reads, ['runtime', 'runtime']);
+   const {archiveReport} = await zip(candidate, key, [['alpha.txt', 'one'], ['beta.txt', 'two']]);
+   assert.equal(archiveReport.importedCount, 2);
+   assert.equal((await list(key)).items.length, count + 2);
+   assert.equal((await list('reference')).items.length, count);
+  });
   await t.test('a competing catalog write rejects the stale reservation but keeps the committed prefix', async () => {
    const key = 'concurrent-archive';
    await services.platform.createWorkspace({tenantKey: tenant.tenantKey, workspaceKey: key, displayName: key});

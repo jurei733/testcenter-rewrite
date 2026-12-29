@@ -11,7 +11,7 @@ export const workspaceFileActivityTypes = [
 ] as const satisfies readonly WorkspaceActivityEvent["eventType"][];
 
 type Files = {sourcePackages: SourcePackage[]; activityEvents: WorkspaceActivityEvent[]};
-export type WorkspaceSnapshotDocuments = 'runtime' | 'testtakers' | 'booklet-labels' | 'metadata';
+export type WorkspaceSnapshotDocuments = 'identity-checks' | 'runtime' | 'testtakers' | 'booklet-labels' | 'metadata';
 
 // Only XML can project to a Booklet. Do not rely on a type folder: historical
 // standalone uploads can have a plain basename or a mixed-case extension.
@@ -22,6 +22,16 @@ export const isBookletCandidate = (source: SourcePackage): boolean =>
  * in the snapshot so replacements and failed imports resolve identically. */
 export function workspaceSnapshotDocumentIds(files: Files, documents: WorkspaceSnapshotDocuments | 'roster-history'): string[] {
   if (documents === 'metadata') return [];
+  if (documents === 'identity-checks') {
+    // Generated archives duplicate their inputs and never reserve a login.
+    // Keep originals outside the physical catalog, including user-supplied ZIPs.
+    const generated = new Set(files.activityEvents
+      .filter(event => event.eventType === 'source_package_assembled')
+      .map(event => event.subjectId));
+    return files.sourcePackages
+      .filter(source => source.status !== 'rejected' && !generated.has(source.sourcePackageId))
+      .map(source => source.sourcePackageId);
+  }
   if (documents === 'runtime' || documents === 'booklet-labels') {
     const current = selectCurrentWorkspaceFiles(files.sourcePackages, files.activityEvents);
     return (documents === 'runtime' ? current : current.filter(isBookletCandidate)).map(s => s.sourcePackageId);

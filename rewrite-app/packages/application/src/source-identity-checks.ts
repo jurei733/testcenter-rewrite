@@ -7,12 +7,14 @@ import { collectTesttakersRosterIdentityValues } from "./roster/participant-rost
 import { readStandaloneTestcenterFileIdentity } from "./source/testcenter-identity.js";
 import { readStandaloneVeronaPlayerResourceId } from "./source/workspace-file-projection.js";
 import { selectCurrentWorkspaceFiles } from "./workspace-file-catalog.js";
+import { readWorkspaceFileSnapshot } from "./workspace-file-snapshot.js";
 
 type SourceIdentityChecksDependencies = {
   repository: Pick<FirstSliceRepository,
     | "listSourcePackagesByWorkspace"
     | "listWorkspaceActivityEventsByWorkspace"
     | "listWorkspacesByTenantId"
+    | "readWorkspaceFileSnapshot"
   >;
 };
 
@@ -40,16 +42,7 @@ export function createSourceIdentityChecks(dependencies: SourceIdentityChecksDep
     ).sort((left, right) => left.workspaceKey.localeCompare(right.workspaceKey));
     const workspaceSources = await Promise.all(
       tenantWorkspaces.map(async workspace => {
-        const [sourcePackages, activityEvents] = await Promise.all([
-          repository.listSourcePackagesByWorkspace(
-            workspace.tenantId,
-            workspace.workspaceId
-          ),
-          repository.listWorkspaceActivityEventsByWorkspace(
-            workspace.tenantId,
-            workspace.workspaceId
-          )
-        ]);
+        const {sourcePackages, activityEvents} = await readWorkspaceFileSnapshot(repository, workspace, 'identity-checks');
         const sourcePackageById = new Map(
           sourcePackages.map(sourcePackage => [
             sourcePackage.sourcePackageId,

@@ -166,6 +166,16 @@ export function createWorkspaceFileRuntime(deps: {
       })]};
   };
   const ensureAvailable = async (workspace: Workspace, authority?: OriginalWorkspaceWriteAuthority): Promise<WorkspaceFileAvailability> => {
+    // An active publication already owns the live file projection. No
+    // activation or competing draft payload is needed to refresh its files.
+    const active = await repository.listContentReleasesByWorkspace(workspace.tenantId, workspace.workspaceId, 'active');
+    const live = active.find(release => release.status === 'active' && release.runtimeSnapshot.workspaceFilePublication);
+    if (live) {
+      const current = await read(workspace);
+      const failed = current.diagnostics.some(value => value.severity === 'error');
+      return {status: failed ? 'failed' : 'available', revision: current.revision,
+        contentReleaseId: failed ? null : live.contentReleaseId, importJobId: null, diagnostics: current.diagnostics};
+    }
     // Capture the activation revision before compilation, so a later manual
     // activation cannot be silently overwritten by a fresh post-compile read.
     const expectedActivationRevision = await repository.getContentReleaseActivationRevision(workspace.tenantId, workspace.workspaceId);

@@ -33,6 +33,8 @@ import {
   selectCurrentWorkspaceFiles
 } from "./workspace-file-catalog.js";
 import { requireWorkspace } from "./workspace-scope.js";
+import { readWorkspaceFileSnapshot } from "./workspace-file-snapshot.js";
+import { createWorkspaceProjectionCache } from "./workspace-projection-cache.js";
 import { validateXmlEncoding } from "./xml/xml-encoding.js";
 import { validateTestcenterXmlSourceDocument } from "./xml/xml-source-validation.js";
 import type { XmlValidationContext } from "./xml/xml-source-validation.js";
@@ -40,6 +42,8 @@ import type { XmlValidationContext } from "./xml/xml-source-validation.js";
 export type WorkspaceSourceReadDependencies = {
   repository: Pick<FirstSliceRepository,
     | "getSourcePackageById"
+    | "readWorkspaceFileSnapshot"
+    | "getWorkspaceFileVersion"
     | "getTenantByKey"
     | "getWorkspaceByScope"
     | "listContentReleasesByWorkspace"
@@ -65,6 +69,9 @@ type WorkspaceSourceRead = Pick<WorkspaceAdminReadPort,
 >;
 
 export function createWorkspaceSourceRead(context: WorkspaceSourceReadDependencies): WorkspaceSourceRead {
+  // Native downloads resolve the original file name against this same listing.
+  // Cache only the public catalog, never credentials, scope checks or file bytes.
+  const listing = createWorkspaceProjectionCache<Awaited<ReturnType<WorkspaceSourceRead["getWorkspaceFileCatalog"]>>>(8 * 1024 * 1024);
   const {
     dependencies,
     repository,
@@ -208,13 +215,11 @@ export function createWorkspaceSourceRead(context: WorkspaceSourceReadDependenci
     },
     async getWorkspaceFileCatalog(input) {
       const workspace = await requireWorkspace(repository, input.tenantKey, input.workspaceKey);
-      const [sourcePackages, activityEvents] = await Promise.all([
-        repository.listSourcePackagesByWorkspace(workspace.tenantId, workspace.workspaceId),
-        repository.listWorkspaceActivityEventsByWorkspace(workspace.tenantId, workspace.workspaceId, [
-          'source_package_created', 'source_package_replaced', 'source_package_assembled', 'workspace_file_removed',
-          'import_job_failed', 'import_job_completed'
-        ])
-      ]);
+      const version = input.original?.includeDependencies === false
+        ? await repository.getWorkspaceFileVersion?.(workspace.tenantId, workspace.workspaceId) : undefined;
+      const previous = listing.get(workspace, version);
+      if (previous) return structuredClone(previous);
+      const {sourcePackages, activityEvents} = await readWorkspaceFileSnapshot(repository, workspace, 'runtime');
       // Assemblies and replaced immutable revisions stay available through
       // canonical history/download APIs, but are not current loose files.
       const sourceFileEvents = new Map<string, {mode: 'created' | 'replaced'; reportedUnused?: boolean}>();
@@ -306,6 +311,7 @@ export function createWorkspaceSourceRead(context: WorkspaceSourceReadDependenci
           message: workspaceFileOverwriteWarning(file.fileName)
         });
       }
+      if (version) listing.set(workspace, version, structuredClone(catalog), Buffer.byteLength(JSON.stringify(catalog)));
       return catalog;
     },
     async listSourcePackages(input) {
