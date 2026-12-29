@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
+import {createCheckedWorkspaceRoots} from '../packages/application/dist/packages/application/src/workspace-upload-batch.js';
+import {createWorkspaceFileRuntime} from '../packages/application/dist/packages/application/src/workspace-file-runtime.js';
+import {projectOriginalWorkspaceFile} from '../packages/application/dist/packages/application/src/source/workspace-file-projection.js';
 import {workspaceZip} from './workspace-zip-fixture.mjs';
 import test from 'node:test';
 import {mkdtemp,rm} from 'node:fs/promises';
@@ -26,6 +29,43 @@ const unit=body=>xml('Unit','LIVE.UNIT',`<Definition player="live-player@1.2.9">
 const booklet=id=>xml('Booklet',id,'<Units><Testlet id="TIMER"><Restrictions><TimeMax minutes="5" leave="allowed"/></Restrictions><Unit id="LIVE.UNIT" label="Live Unit"/></Testlet></Units>');
 const roster=ids=>xml('Testtakers','LIVE.PEOPLE','<Group id="owned" label="Owned"><Login name="live-person" mode="run-hot-return">'+ids.map(id=>'<Booklet>'+id+'</Booklet>').join('')+'</Login></Group>');
 
+test('an upload skips only proven roots and still validates the combined archive', async () => {
+ const scope = {tenantId:'tenant', workspaceId:'workspace'};
+ const sources = [
+  ['a.xml', booklet('ZIP.FIRST')], ['b.xml', booklet('ZIP.SECOND')],
+  ['u.xml', unit('Original')], ['player.html', player('Initial')]
+ ].map(([fileName, sourceDocument]) => ({
+  ...scope, fileName, sourcePackageId:fileName, sourceDocument, status:'accepted',
+  uploadedAt:'2026-10-19T00:00:00.000Z', contentStructure:null,
+  mediaType:fileName.endsWith('.html') ? 'text/html' : 'application/xml'
+ }));
+ const calls = [];
+ const runtime = createWorkspaceFileRuntime({
+  repository:{}, project:projectOriginalWorkspaceFile, compile(members) {
+   calls.push(members);
+   return {runtimeSnapshot:{bookletEntries:[]}, diagnostics:[], members:[], sourcePackage:members[0]};
+  }
+ });
+ const read = checked => runtime.read(scope, false, {sources:structuredClone(sources), activityEvents:[]}, checked);
+ const checked = createCheckedWorkspaceRoots();
+ await read();
+ assert.equal(calls.length, 3);
+ const [first, second, combined] = calls.splice(0);
+ assert.deepEqual(combined.map(s => s.fileName), ['a.xml','u.xml','player.html','b.xml']);
+ checked.add(first);
+ checked.add(second);
+ await read(checked);
+ assert.deepEqual(calls.splice(0), [combined]);
+ assert.equal(checked.has([first[0], ...first.slice(1).reverse()]), false);
+ for (const field of ['workspaceId','tenantId','sourcePackageId','mediaType','fileName','sourceDocument']) {
+  const changed = structuredClone(first);
+  changed[1][field] += '!';
+  assert.equal(checked.has(changed), false, field);
+ }
+ sources[2].sourceDocument = unit('Modified');
+ await read(checked);
+ assert.equal(calls.length, 3);
+});
 const kinds=process.env.FIRST_SLICE_STORE==='postgres'?['postgres']:['memory','file','sqlite'];
 for(const kind of kinds)test(kind+': Source files become live without manual activation and retain test identities across current definitions',async t=>{
  const folder=await mkdtemp(join(tmpdir(),'owned-live-files-'));

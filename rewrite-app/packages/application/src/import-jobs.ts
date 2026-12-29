@@ -276,6 +276,10 @@ export function createImportJobs(dependencies: ImportJobsDependencies) {
         };
         sourcePackage = dependencySnapshot;
         standaloneImportResolution = buildRuntimeSnapshot(sourcePackage, xmlValidationContext);
+        if (options.currentWorkspaceFilesOnly && standaloneImportResolution.runtimeSnapshot &&
+            !standaloneImportResolution.diagnostics.length) {
+          batch?.checked()?.add(workspaceDependencyResolution.sourcePackages);
+        }
       }
     }
 

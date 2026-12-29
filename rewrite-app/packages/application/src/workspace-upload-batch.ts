@@ -6,6 +6,36 @@ import {literalResourceUnits} from './workspace-file-catalog.js';
 import {createWorkspaceDependencyAnalysis} from './source/workspace-dependency-candidates.js';
 import {createWorkspaceSourcePackageReferenceRevision} from './source/workspace-dependency-revision.js';
 
+// A successful, diagnostic-free assembly can supply the per-root check in
+// this upload only. Compare every input consumed by assembleSourcePackageArchive
+// in order. Never reuse the compiled payload or skip the combined validation.
+export function createCheckedWorkspaceRoots() {
+  const signatures = new Map<string, ReadonlyArray<Pick<SourcePackage,
+    'tenantId' | 'workspaceId' | 'sourcePackageId' | 'fileName' | 'mediaType' | 'sourceDocument'>>>();
+  let remaining = 10_000;
+  return {
+    add(sources: SourcePackage[]) {
+      const first = sources[0];
+      if (!first || sources.length > remaining) return;
+      remaining -= sources.length;
+      signatures.set(first.sourcePackageId, sources.map(({tenantId, workspaceId, sourcePackageId,
+        fileName, mediaType, sourceDocument}) => ({tenantId, workspaceId, sourcePackageId,
+        fileName, mediaType, sourceDocument})));
+    },
+    has(sources: SourcePackage[]) {
+      const first = sources[0];
+      const known = first && signatures.get(first.sourcePackageId);
+      return !!known && known.length === sources.length && known.every((old, i) => {
+        const source = sources[i]!;
+        return source.tenantId === old.tenantId && source.workspaceId === old.workspaceId &&
+          source.sourcePackageId === old.sourcePackageId && source.fileName === old.fileName &&
+          source.mediaType === old.mediaType && source.sourceDocument === old.sourceDocument;
+      });
+    }
+  };
+}
+export type CheckedWorkspaceRoots = Pick<ReturnType<typeof createCheckedWorkspaceRoots>, 'has'>;
+
 type Snapshot = {sourcePackages: SourcePackage[]; activityEvents: WorkspaceActivityEvent[]};
 export type FileVersionChange = {readonly expected: string; written?: string};
 
@@ -28,7 +58,7 @@ export function createWorkspaceUploadBatch(repository: WorkspaceFileReader, scop
       : await readUploadFiles(repository, scope);
     const literalUnits = literalResourceUnits(files.activityEvents);
     const analysis = createWorkspaceDependencyAnalysis(profile, literalUnits);
-    return {files, literalUnits, analysis, stamp};
+    return {files, literalUnits, analysis, stamp, checked: createCheckedWorkspaceRoots()};
   };
   let state: Awaited<ReturnType<typeof load>> | undefined;
   const read = async () => {
@@ -55,6 +85,7 @@ export function createWorkspaceUploadBatch(repository: WorkspaceFileReader, scop
   return {
     read,
     analysis: () => state?.analysis,
+    checked: () => state?.checked,
     change: (): FileVersionChange | undefined => state?.stamp ? {expected: state.stamp} : undefined,
     committed,
     invalidate() { state = undefined; }

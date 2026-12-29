@@ -1,3 +1,4 @@
+import type {CheckedWorkspaceRoots} from './workspace-upload-batch.js';
 import {createWorkspaceProjectionCache} from './workspace-projection-cache.js';
 import type {WorkspaceDocumentIndex} from './workspace-document-index.js';
 import {applyWorkspaceDefinitions,workspaceDefinitionChoices,type WorkspaceDefinitionChoice} from './workspace-definition-choice.js';
@@ -49,7 +50,8 @@ export function createWorkspaceFileRuntime(deps: {
     details: {sourcePackageId}
   });
   const read = async (scope: Scope, requireArchive = false,
-    proposedFiles?: {sources: SourcePackage[]; activityEvents: WorkspaceActivityEvent[]; definition?: WorkspaceDefinitionChoice}): Promise<Current> => {
+    proposedFiles?: {sources: SourcePackage[]; activityEvents: WorkspaceActivityEvent[]; definition?: WorkspaceDefinitionChoice},
+    checked?: CheckedWorkspaceRoots): Promise<Current> => {
     // Read the version first. A concurrent write can only make this key
     // obsolete. It cannot attach a new version to an older snapshot.
     const version = proposedFiles ? null : await repository.getWorkspaceFileVersion?.(scope.tenantId, scope.workspaceId);
@@ -83,6 +85,12 @@ export function createWorkspaceFileRuntime(deps: {
         diagnostics.push(ignored(root.sourcePackageId, root.fileName)); continue;
       }
       const members = [...ids].flatMap(id => byId.has(id) ? [byId.get(id)!] : []);
+      if (checked?.has(members)) {
+        accepted++;
+        single = null;
+        for (const source of members) included.set(source.sourcePackageId, source);
+        continue;
+      }
       let compiled: Compilation;
       try { compiled = deps.compile(members, scope); }
       catch { diagnostics.push(ignored(root.sourcePackageId, root.fileName)); continue; }
@@ -95,7 +103,7 @@ export function createWorkspaceFileRuntime(deps: {
     }
     let compilation: Compilation | null = null;
     try {
-      compilation = accepted === 1 ? single : accepted > 1 ? deps.compile([...included.values()], scope) : null;
+      compilation = accepted === 1 && single ? single : accepted > 0 ? deps.compile([...included.values()], scope) : null;
       if (compilation?.diagnostics.some(value => value.severity === 'error')) {
         diagnostics.push(...compilation.diagnostics); compilation = null;
       }
@@ -165,13 +173,13 @@ export function createWorkspaceFileRuntime(deps: {
         previousActiveContentReleaseId: previous?.contentReleaseId ?? null, publicationMode: 'workspace_files', retainedSessions: true
       })]};
   };
-  const ensureAvailable = async (workspace: Workspace, authority?: OriginalWorkspaceWriteAuthority): Promise<WorkspaceFileAvailability> => {
+  const ensureAvailable = async (workspace: Workspace, authority?: OriginalWorkspaceWriteAuthority, checked?: CheckedWorkspaceRoots): Promise<WorkspaceFileAvailability> => {
     // An active publication already owns the live file projection. No
     // activation or competing draft payload is needed to refresh its files.
     const active = await repository.listContentReleasesByWorkspace(workspace.tenantId, workspace.workspaceId, 'active');
     const live = active.find(release => release.status === 'active' && release.runtimeSnapshot.workspaceFilePublication);
     if (live) {
-      const current = await read(workspace);
+      const current = await read(workspace, false, undefined, checked);
       const failed = current.diagnostics.some(value => value.severity === 'error');
       return {status: failed ? 'failed' : 'available', revision: current.revision,
         contentReleaseId: failed ? null : live.contentReleaseId, importJobId: null, diagnostics: current.diagnostics};
@@ -181,7 +189,7 @@ export function createWorkspaceFileRuntime(deps: {
     const expectedActivationRevision = await repository.getContentReleaseActivationRevision(workspace.tenantId, workspace.workspaceId);
     const releases = await repository.listContentReleasesByWorkspace(workspace.tenantId, workspace.workspaceId);
     const origin = releases.find(release => release.runtimeSnapshot.workspaceFilePublication);
-    const current = await read(workspace, !origin);
+    const current = await read(workspace, !origin, undefined, checked);
     const result = (status: WorkspaceFileAvailability['status'], release: ContentRelease | null = null,
       importJobId: string | null = null): WorkspaceFileAvailability => ({status, revision: current.revision,
       contentReleaseId: release?.contentReleaseId ?? null, importJobId, diagnostics: current.diagnostics});

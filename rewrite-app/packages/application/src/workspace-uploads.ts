@@ -1,4 +1,4 @@
-import {createWorkspaceUploadBatch, readUploadFiles} from './workspace-upload-batch.js';
+import {createWorkspaceUploadBatch, readUploadFiles, type CheckedWorkspaceRoots} from './workspace-upload-batch.js';
 import type {
   ImportJobDiagnostic,
   SourcePackage,
@@ -110,7 +110,7 @@ export function createWorkspaceUploads(options: WorkspaceUploadsDependencies) {
   const workspaceUploadOrder: WorkspaceFileType[]=['Resource','Unit','Booklet','Testtakers','SysCheck'];
 
   const uploadWorkspaceMembers = async (workspace:Workspace,scope:WorkspaceUploadScope,members:WorkspaceUploadMember[],
-      multipart?:{authority?:OriginalWorkspaceWriteAuthority}):Promise<WorkspaceArchiveUploadReport['entries']> => {
+      multipart?:{authority?:OriginalWorkspaceWriteAuthority}):Promise<{entries: WorkspaceArchiveUploadReport['entries']; checked: CheckedWorkspaceRoots | undefined}> => {
     const authority=multipart?.authority;
     const entries:WorkspaceArchiveUploadReport['entries']=[];
     const project: ReturnType<typeof createWorkspaceUploadProjector> = members.length > 1 ? createWorkspaceUploadProjector(projectWorkspaceFile) : projectWorkspaceFile;
@@ -236,7 +236,7 @@ export function createWorkspaceUploads(options: WorkspaceUploadsDependencies) {
         entries.push({entryName:member.entryName,fileName:member.fileName,status:'rejected',validationReport,sourcePackageId:null,message:diagnostics.join('\n')||error.message,errorCode:error.errorCode});
       }
     }
-    return entries;
+    return {entries, checked:batch?.checked()};
   };
 
   const uploadWorkspaceFile = async (input: Parameters<ContentIntakePort['uploadWorkspaceFile']>[0]): Promise<UploadWorkspaceFileResult> => {
@@ -246,13 +246,13 @@ export function createWorkspaceUploads(options: WorkspaceUploadsDependencies) {
     if(typeof input.sourceDocument!=='string')throw new FirstSliceError(400,'workspace_file_document_invalid','A workspace file requires a string or encoded bytes.');
     const mediaType=normalizeSourcePackageText(input.mediaType,'mediaType','source_package_media_type_required');
     const {sha256,members}=readWorkspaceArchiveMembers(archiveInput(workspace,input.fileName,mediaType,input.sourceDocument));
-    const entries=await uploadWorkspaceMembers(workspace,input,members);
+    const {entries,checked}=await uploadWorkspaceMembers(workspace,input,members);
     const report:WorkspaceArchiveUploadReport={fileName:input.fileName,sha256,
       importedCount:entries.filter(entry=>entry.status==='imported').length,
       replacedCount:entries.filter(entry=>entry.status==='replaced').length,
       rejectedCount:entries.filter(entry=>entry.status==='rejected').length,entries};
     return{sourcePackage:null,replacedSourcePackageId:null,importJob:null,stagedContentRelease:null,archiveReport:report,
-      ...((report.importedCount+report.replacedCount)>0?{workspaceAvailability:await workspaceFiles.ensureAvailable(workspace)}:{})};
+      ...((report.importedCount+report.replacedCount)>0?{workspaceAvailability:await workspaceFiles.ensureAvailable(workspace,undefined,checked)}:{})};
   };
 
   const uploadOriginalWorkspaceFiles = async (input:Parameters<ContentIntakePort['uploadOriginalWorkspaceFiles']>[0]) => {
@@ -307,8 +307,8 @@ export function createWorkspaceUploads(options: WorkspaceUploadsDependencies) {
       }
       return true;
     });
-    const entries=await uploadWorkspaceMembers(workspace,scope,acceptedMembers,{authority:input.authority});
-    const availability=entries.some(entry=>entry.status!=='rejected')?await workspaceFiles.ensureAvailable(workspace,input.authority):null;
+    const {entries,checked}=await uploadWorkspaceMembers(workspace,scope,acceptedMembers,{authority:input.authority});
+    const availability=entries.some(entry=>entry.status!=='rejected')?await workspaceFiles.ensureAvailable(workspace,input.authority,checked):null;
     const report=Object.fromEntries(entries.map(entry=>{
       const validation=entry.validationReport??{};
       return [entry.entryName,Object.keys(validation).length?validation:[] as []];
