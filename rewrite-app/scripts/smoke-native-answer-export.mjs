@@ -1,0 +1,169 @@
+import assert from 'node:assert/strict';
+import {writeFile} from 'node:fs/promises';
+import {join} from 'node:path';
+import {
+  launchOwnedNativeParticipant, nativeBrowserReply, nativeFixtureXml, withOwnedNativeParticipantBrowser
+} from './native-participant-browser-fixture.mjs';
+import {publishOriginalSample, similarBooklet, tenantKey, workspaceKey} from './original-sample-fixture.mjs';
+import {checkAnswer, confirmedRows} from './native-answer-export.mjs';
+
+const modes = ['visible', 'return', 'confirmed', 'unsent', 'untouched'];
+const group = 'OWNED.EXPORT';
+const booklet = similarBooklet.bookletKey;
+const [first, second] = similarBooklet.unitKeys;
+const user = mode => 'export-' + mode;
+const field = 'input[name="required-text-field"]';
+
+async function seed({services, password}) {
+  const put = await publishOriginalSample(services, similarBooklet);
+  const roster = modes.map(mode =>
+    '<Login name="' + user(mode) + '" pw="' + password + '" mode="run-hot-return">' +
+    '<Booklet>' + booklet + '</Booklet></Login>').join('');
+  await put('Testtakers.xml', nativeFixtureXml('Testtakers', 'testcenter-testtaker-xml/18.0',
+    '<Metadata/><Group id="' + group + '" label="Export">' + roster + '</Group>'));
+  const signIn = async (username, pw) => (await services.adminAuth.signIn({username, password: pw})).adminSession.token;
+  await services.adminAuth.bootstrapAdminUser({username: 'export-root', password});
+  const username = 'export-reader';
+  const initial = password + '!';
+  await services.adminDirectory.createAdminUser({
+    sessionToken: await signIn('export-root', password), username, password: initial,
+    roleAssignments: [{role: 'workspace_admin', tenantKey, workspaceKey, accessMode: 'read_only'}]
+  });
+  await services.adminAuth.changeOwnPassword({sessionToken: await signIn(username, initial), password});
+  const token = await signIn(username, password);
+  const {workspaceId} = await services.originalWorkspaceAdministration.context({tenantKey, workspaceKey, token});
+  return {token, workspaceId};
+}
+
+function observe(page) {
+  const requests = new Map();
+  page.on('request', request => {
+    const path = new URL(request.url()).pathname;
+    const match = path.match(/^\/test\/\d+\/unit\/([^/]+)\/(response|state)$/);
+    if (!match || !['PUT', 'PATCH'].includes(request.method())) return;
+    const [, unit, kind] = match;
+    const body = request.postData() ?? '';
+    const revision = body.includes('changed-') ? 'changed' : body.includes('initial-') ? 'initial' : 'automatic';
+    requests.set(request, {unit, kind, revision, sent: true});
+  });
+  page.on('response', response => {
+    const event = requests.get(response.request());
+    if (event) event.status = response.status();
+  });
+  return requests;
+}
+
+async function editAndConfirm(page, input, path, value) {
+  const [response] = await Promise.all([
+    page.waitForResponse(item => new URL(item.url()).pathname === path + '/response' &&
+      item.request().method() === 'PUT' && item.request().postData()?.includes(value)),
+    (async () => {
+      await input.fill(value);
+      await input.press('Tab');
+    })()
+  ]);
+  assert.equal(response.status(), 201);
+  assert.equal(await response.finished(), null);
+}
+
+async function closeAt(browser, base, password, mode) {
+  const context = await browser.newContext({locale: 'de-DE', viewport: {width: 1366, height: 900}});
+  const page = await context.newPage();
+  const events = observe(page);
+  const by = name => page.locator('[data-cy="' + name + '"]');
+  const frame = page.frameLocator('iframe.unitHost');
+  const input = frame.locator(field);
+  const initial = 'initial-' + mode;
+  const changed = 'changed-' + mode;
+  try {
+    const {id} = await launchOwnedNativeParticipant(page, base, user(mode), password, booklet);
+    const path = '/test/' + id + '/unit/';
+    await frame.locator('[data-cy=legend-about]').waitFor();
+    await by('page-navigation-forward').click();
+    await input.waitFor();
+    if (mode !== 'untouched') await editAndConfirm(page, input, path + first, initial);
+    if (mode === 'unsent') {
+      await input.fill(changed);
+      assert.equal(await input.inputValue(), changed);
+    } else {
+      const confirmed = mode === 'confirmed';
+      if (confirmed) await editAndConfirm(page, input, path + first, changed);
+      const automatic = confirmed ? [
+        nativeBrowserReply(page, 'PATCH', path + second + '/state', 200),
+        nativeBrowserReply(page, 'PUT', path + second + '/response', 201)
+      ] : [];
+      await by('unit-navigation-forward').click();
+      await frame.locator('input[name="var1"]').waitFor({state: 'visible'});
+      if (confirmed) {
+        for (const response of await Promise.all(automatic)) assert.equal(await response.finished(), null);
+      }
+      if (mode === 'return' || confirmed) {
+        await by('unit-navigation-backward').click();
+        await input.waitFor({state: 'attached'});
+        assert.equal(await input.inputValue(), confirmed ? changed : initial);
+      }
+    }
+    return {id, events, expected: mode === 'untouched' ? null : mode === 'confirmed' ? changed : initial};
+  } finally {
+    await context.close();
+  }
+}
+
+async function verify(mode, {browser, base, password, read}, admin) {
+  const {id, events, expected} = await closeAt(browser, base, password, mode);
+  const writes = [...events.values()];
+  if (mode === 'unsent') assert.ok(!writes.some(event => event.revision === 'changed'));
+  if (expected) assert.ok(writes.some(event => event.unit === first && event.kind === 'response' &&
+    event.status === 201 && event.revision === (mode === 'confirmed' ? 'changed' : 'initial')));
+  const result = await confirmedRows({base, group, ...admin});
+  const own = [...result].filter(([, row]) => row.loginname === user(mode));
+  assert.ok(own.every(([, row]) => row.bookletname === booklet && [first, second].includes(row.unitname)));
+  const units = new Map(own.map(([, row]) => [row.unitname, row]));
+  assert.equal(units.size, own.length);
+  for (const {unit, kind, status} of writes) {
+    if (kind === 'state' && status === 200) assert.ok(units.get(unit)?.laststate, unit);
+    if (kind === 'response' && status === 201) assert.ok(units.get(unit)?.responses.length, unit);
+  }
+  if (mode === 'confirmed') {
+    for (const [kind, status] of [['state', 200], ['response', 201]]) {
+      assert.ok(writes.some(event => event.unit === second && event.kind === kind && event.status === status));
+    }
+  }
+  const parts = expected && checkAnswer(units.get(first), expected);
+  if (!expected) {
+    for (const [, row] of own) assert.ok(!row.responses.some(part => part.content?.includes('VALUE_CHANGED')));
+  }
+
+  // Read the same test through a fresh login, without the previous browser's local journal.
+  const page = await browser.newPage();
+  try {
+    const entry = await launchOwnedNativeParticipant(page, base, user(mode), password, booklet);
+    assert.equal(entry.id, id);
+    const saved = await read('/test/' + id + '/unit/' + first, entry.token);
+    if (expected) assert.deepEqual(saved.dataParts, parts);
+    else assert.ok(!saved.dataParts?.answers?.includes('VALUE_CHANGED'));
+  } finally {
+    await page.close();
+  }
+  return {mode, secondVisible: mode !== 'unsent', writes, rows: own.map(([key, row]) =>
+    ({key, unit: row.unitname, state: Boolean(row.laststate), parts: row.responses.map(part => part.id)}))};
+}
+
+for (const originalUiVersion of ['19.0', '19.2']) {
+  let admin;
+  await withOwnedNativeParticipantBrowser({
+    scenario: 'native-answer-export-' + originalUiVersion,
+    originalUiVersion,
+    nativeWebSocket: true,
+    async seed(input) { admin = await seed(input); },
+    async run(options) {
+      const results = [];
+      for (const mode of modes) {
+        const observed = await verify(mode, options, admin);
+        results.push(observed);
+        console.log('native_answer_export=' + originalUiVersion + '-' + mode + ':passed');
+      }
+      await writeFile(join(options.output, 'result.json'), JSON.stringify({originalUiVersion, results}, null, 2) + '\n');
+    }
+  });
+}

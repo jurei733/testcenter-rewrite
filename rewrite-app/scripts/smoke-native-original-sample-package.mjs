@@ -1,23 +1,13 @@
 import assert from 'node:assert/strict';
-import {createHash} from 'node:crypto';
-import {readFile, writeFile} from 'node:fs/promises';
-import {basename, join} from 'node:path';
-import {brotliDecompressSync} from 'node:zlib';
+import {writeFile} from 'node:fs/promises';
+import {join} from 'node:path';
+import {hash, originalUnitHashes, publishOriginalSample, source} from './original-sample-fixture.mjs';
 import {launchOwnedNativeParticipant, nativeBrowserReply, nativeFixtureXml as xml, withOwnedNativeParticipantBrowser} from './native-participant-browser-fixture.mjs';
 import {waitForOriginalSampleResource} from './original-sample-readiness.mjs';
 
-const fixture = file => new URL('../test-fixtures/original-testcenter/' + file, import.meta.url);
-const {currentOriginalSamplePackage: source} = JSON.parse(await readFile(fixture('corpus.json'), 'utf8'));
 const originalCommit = 'eedae41840cbe90e5547c0211da818bdf620f5aa';
-const originalUnitHashes = new Map([
-  ['sampledata/Unit.xml', '672563543f1a9ec153161393baf8b152135f6f270af85328876953e7ced0178b'],
-  ['sampledata/Unit2.xml', '6c16e655a4520480866c9e0a697e1d4d9834ac2a606be54cbe59fda4802315f1']
-]);
-const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const booklet = source.booklet.bookletKey;
 const [unitName, , alias] = source.booklet.unitKeys;
-const tenantKey = 'owned-original-sample';
-const workspaceKey = 'sample';
 const user = 'owned-sample-participant';
 const answer = 'Owned original external HTML answer Ω';
 const memberPath = '/Resource/sample_resource_package/file.text';
@@ -25,39 +15,8 @@ const memberText = 'This content was fetched dynamically by the player via direc
 const requiredField = 'input[name="required-text-field"]';
 const redact = value => String(value).replace(/\/file\/[^/\s]+/g, '/file/[redacted]');
 
-async function readSource(asset) {
-  const raw = await readFile(fixture(asset.fixture));
-  const decoded = asset.encoding ? Buffer.from(raw.toString('utf8').trim(), 'base64') : raw;
-  const bytes = asset.encoding === 'brotli-base64' ? brotliDecompressSync(decoded) : decoded;
-  assert.equal(hash(bytes), asset.sha256, asset.fixture);
-  const originalHash = originalUnitHashes.get(asset.sourcePath);
-  if (!originalHash) return bytes;
-  // The pinned Original changed only the schema declaration in these two Units.
-  const original = Buffer.from(bytes.toString('utf8').replace('unit-xml/17.4"', 'unit-xml/17.6"'));
-  assert.equal(hash(original), originalHash, asset.sourcePath);
-  return original;
-}
-
 async function seed({services, password}) {
-  await services.platform.createTenant({tenantKey, displayName: 'Owned Original Sample'});
-  await services.platform.createWorkspace({tenantKey, workspaceKey, displayName: 'Sample'});
-  const put = (fileName, sourceDocument, mediaType = 'application/xml') =>
-    services.contentIntake.uploadWorkspaceFile({tenantKey, workspaceKey, fileName, sourceDocument, mediaType});
-  const dependencies = [
-    [source.definition, 'text/html'],
-    [source.player, 'text/html'],
-    [source.codingScheme, 'application/json'],
-    [source.resourcePackage, 'application/zip'],
-    ...source.units.map(unit => [unit, 'application/xml'])
-  ];
-  for (const [asset, mediaType] of dependencies) {
-    const bytes = await readSource(asset);
-    const document = mediaType === 'application/zip' || mediaType === 'application/json' ?
-      'data:' + mediaType + ';base64,' + bytes.toString('base64') : bytes.toString('utf8');
-    await put(basename(asset.sourcePath), document, mediaType);
-  }
-  const published = await put(basename(source.booklet.sourcePath), (await readSource(source.booklet)).toString('utf8'));
-  assert.equal(published.workspaceAvailability.status, 'available');
+  const put = await publishOriginalSample(services);
   await put('Testtakers.xml', xml('Testtakers', 'testcenter-testtaker-xml/18.0',
     '<Metadata/><Group id="OWNED.SAMPLE" label="Owned Sample">' +
     '<Login name="' + user + '" pw="' + password + '" mode="run-hot-return">' +
