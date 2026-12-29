@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {on} from 'node:events';
 import {writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {
@@ -7,7 +8,7 @@ import {
 import {publishOriginalSample, similarBooklet, tenantKey, workspaceKey} from './original-sample-fixture.mjs';
 import {checkAnswer, confirmedRows} from './native-answer-export.mjs';
 
-const modes = ['visible', 'return', 'confirmed', 'unsent', 'untouched'];
+const modes = ['visible', 'return', 'confirmed', 'unsent', 'sent', 'untouched'];
 const group = 'OWNED.EXPORT';
 const booklet = similarBooklet.bookletKey;
 const [first, second] = similarBooklet.unitKeys;
@@ -66,7 +67,20 @@ async function editAndConfirm(page, input, path, value) {
   assert.equal(await response.finished(), null);
 }
 
-async function closeAt(browser, base, password, mode) {
+async function sendWithoutConfirmation(server, input, path, value) {
+  const messages = on(server, 'message', {signal: AbortSignal.timeout(20000)});
+  server.send({nativeStallAnswer: path});
+  for await (const [message] of messages) {
+    if (message.nativeAnswerReady === path) {
+      await input.fill(value);
+      await input.press('Tab');
+    }
+    if (message.nativeAnswerReceived === path) return;
+  }
+  assert.fail('The server did not receive the changed answer.');
+}
+
+async function closeAt({browser, base, password, server}, mode) {
   const context = await browser.newContext({locale: 'de-DE', viewport: {width: 1366, height: 900}});
   const page = await context.newPage();
   const events = observe(page);
@@ -82,7 +96,9 @@ async function closeAt(browser, base, password, mode) {
     await by('page-navigation-forward').click();
     await input.waitFor();
     if (mode !== 'untouched') await editAndConfirm(page, input, path + first, initial);
-    if (mode === 'unsent') {
+    if (mode === 'sent') {
+      await sendWithoutConfirmation(server, input, path + first + '/response', changed);
+    } else if (mode === 'unsent') {
       await input.fill(changed);
       assert.equal(await input.inputValue(), changed);
     } else {
@@ -109,10 +125,16 @@ async function closeAt(browser, base, password, mode) {
   }
 }
 
-async function verify(mode, {browser, base, password, read}, admin) {
-  const {id, events, expected} = await closeAt(browser, base, password, mode);
+async function verify(mode, fixture, admin) {
+  const {browser, base, password, read} = fixture;
+  const {id, events, expected} = await closeAt(fixture, mode);
   const writes = [...events.values()];
   if (mode === 'unsent') assert.ok(!writes.some(event => event.revision === 'changed'));
+  if (mode === 'sent') {
+    const changes = writes.filter(event => event.unit === first && event.kind === 'response' && event.revision === 'changed');
+    assert.equal(changes.length, 1);
+    assert.equal(changes[0].status, undefined);
+  }
   if (expected) assert.ok(writes.some(event => event.unit === first && event.kind === 'response' &&
     event.status === 201 && event.revision === (mode === 'confirmed' ? 'changed' : 'initial')));
   const result = await confirmedRows({base, group, ...admin});
@@ -145,7 +167,7 @@ async function verify(mode, {browser, base, password, read}, admin) {
   } finally {
     await page.close();
   }
-  return {mode, secondVisible: mode !== 'unsent', writes, rows: own.map(([key, row]) =>
+  return {mode, secondVisible: !['sent', 'unsent'].includes(mode), heldAtServer: mode === 'sent', writes, rows: own.map(([key, row]) =>
     ({key, unit: row.unitname, state: Boolean(row.laststate), parts: row.responses.map(part => part.id)}))};
 }
 
