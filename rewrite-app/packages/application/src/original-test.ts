@@ -350,14 +350,22 @@ export function createOriginalTestPort(input: {
       const workspaceId=await input.repository.getOrCreateOriginalWorkspaceNumber(person),fileId=orderedName(identity.bookletName).fileId;
       let files:OriginalBookletFiles;try{files=await input.readBooklet(person,fileId);}catch(error){if(error instanceof FirstSliceError&&error.statusCode===404)throw new FirstSliceError(404,'original_booklet_unavailable',`No Booklet with id \`${fileId}\` found on workspace \`${workspaceId}\`!`);throw error;}
       let firstStart=false;
-      const scope=pageId?{...run,requiredAccessTokenHash:hashOriginalSessionToken(token)}:run;
+      // A simulation starts at the first Unit on each fresh controller page.
+      // Its elapsed clocks belong only to that page. Ordinary reads, retries
+      // and persisted Test modes must keep the original deadline.
+      const simulationPage = nativeConnectionPage === '1' && !person.originalOperationalMode &&
+        mode === 'run-simulation' && person.executionMode === mode;
+      const scope=pageId || simulationPage ? {...run,requiredAccessTokenHash:hashOriginalSessionToken(token)} : run;
       const result=await input.repository.mutateParticipantRun(scope,context=>{unlocked(context.testRun,testNumber);savedState(context.testRun);
         if(context.testRun.originalResultState?.lastOpenedAt===undefined)throw unavailable();firstStart=context.testRun.originalResultState.lastOpenedAt===null;
         const initialize=nativeStateProtocol==='1'&&!context.testRun.originalResultState.nativeWriteGuard;
-        if(!firstStart&&!initialize&&!pageId)return null;
+        const resetTimers = simulationPage && context.testRun.executionMode === mode &&
+          Object.keys(context.testRun.originalResultState.nativeTestletTimers ?? {}).length > 0;
+        if(!firstStart&&!initialize&&!pageId&&!resetTimers)return null;
         const timestamp=firstStart?input.now():undefined;
         return{testRun:timestamp?{...context.testRun,updatedAt:timestamp}:context.testRun,testLogs:[],activityEvents:[],
           ...(timestamp?{originalResultOpenedAt:timestamp}:{}),...(initialize?{initializeOriginalNativeWriteGuard:true as const}:{}),
+          ...(resetTimers ? {originalNativeTestletTimers: {}} : {}),
           ...(pageId?{originalNativeConnectionPageHash:hashOriginalNativeConnectionPage(token,pageId)}:{})};});
       if(!result)throw forbidden(raw);
       const evidence=result.testRun.originalResultState,guard=evidence?.nativeWriteGuard;
