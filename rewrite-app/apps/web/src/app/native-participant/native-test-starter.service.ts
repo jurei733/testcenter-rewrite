@@ -32,7 +32,13 @@ export class NativeTestStarterService {
   const retire=()=>{attempt.cancel.abort();if(this.attempt===attempt){this.attempt=undefined;this.pendingBooklet.set('');}};
   scope.addEventListener('abort',retire,{once:true});owner.addEventListener('abort',retire,{once:true});
   try{
-   const raw=await this.session.text('PUT','/test',{bookletName},access.token,false,AbortSignal.any([owner,attempt.cancel.signal]));
+   const pendingId = this.session.text('PUT', '/test', {bookletName}, access.token, false,
+    AbortSignal.any([owner, attempt.cancel.signal]));
+   // Overlap loading the route code with the server round trip. Only the
+   // router may activate it, after the response and scope checks below.
+   // A failed speculative fetch must not mask a server error or cancel a Test.
+   void import('./native-routes').catch(() => undefined);
+   const raw = await pendingId;
    owner.throwIfAborted();scope.throwIfAborted();attempt.cancel.signal.throwIfAborted();
    if(scope!==this.session.accessSignal)throw new DOMException('Die Sitzung wurde beendet.','AbortError');
    const id=raw.trim();
