@@ -830,6 +830,8 @@ test('the exit qualification includes quick closes, fresh login and both respons
   const exit = cases.find(row => row.check === 'original-exit-completeness');
   assert.ok(exit);
   const steps = expand(exit.command).split(' && ');
+  const sample = expand('npm run smoke:ui:native-original-sample:built');
+  assert.ok(!sample.includes('smoke-native-answer-export.mjs'), 'avoid a second run in the same parity suite');
   for (const script of ['smoke-original-exit-completeness', 'smoke-native-demo-navigation', 'smoke-native-answer-export']) {
     assert.equal(steps.filter(step => step === 'node ./scripts/' + script + '.mjs').length, 1, script);
   }
