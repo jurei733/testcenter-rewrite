@@ -825,6 +825,15 @@ const nativeBrowserReplacements = new Map([
   ["UI_SMOKE_STOP_AFTER_STEP=participant-entry-second-code FIRST_SLICE_PROOF_OF_WORK_SCOPES='admin,participant,second_code' FIRST_SLICE_PROOF_OF_WORK_SECRET='ui-smoke-proof-of-work-secret-1234567890' FIRST_SLICE_PROOF_OF_WORK_MAX_NUMBER=128 FIRST_SLICE_PROOF_OF_WORK_TTL_MS=120000 FIRST_SLICE_STORE=sqlite FIRST_SLICE_SQLITE_FILE=./.data/ui-smoke-proof-of-work.sqlite node ./scripts/smoke-ui.mjs",
     ['UI_SMOKE_ADMIN_PROOF_OF_WORK=true node scripts/smoke-original-admin-login.mjs', 'node ./scripts/smoke-original-session.mjs']]
 ]);
+test('the exit qualification includes quick closes, fresh login and both response export formats', () => {
+  const cases = workflow.jobs['quick-extended'].strategy.matrix.include;
+  const exit = cases.find(row => row.check === 'original-exit-completeness');
+  assert.ok(exit);
+  const steps = expand(exit.command).split(' && ');
+  for (const script of ['smoke-original-exit-completeness', 'smoke-native-demo-navigation', 'smoke-native-answer-export']) {
+    assert.equal(steps.filter(step => step === 'node ./scripts/' + script + '.mjs').length, 1, script);
+  }
+});
 test('the full SQLite browser gate runs the native journeys on the production build', () => {
   const job = workflow.jobs['verify-long-ui'];
   const row = job.strategy.matrix.include.find(item => item.check === 'ui-full');
