@@ -1,3 +1,5 @@
+import {createWorkspaceProjectionCache} from './workspace-projection-cache.js';
+import type {WorkspaceDocumentIndex} from './workspace-document-index.js';
 import {applyWorkspaceDefinitions,workspaceDefinitionChoices,type WorkspaceDefinitionChoice} from './workspace-definition-choice.js';
 import type { OriginalWorkspaceWriteAuthority } from "./original-workspace-write.js";
 import type {ContentRelease, ContentReleaseRuntimeSnapshot, ImportJob, ImportJobDiagnostic,
@@ -23,18 +25,24 @@ type Current = {
   diagnostics: ImportJobDiagnostic[];
 };
 
+export function assertRuntimeAvailable(current: Current) {
+  if (current.diagnostics.some(value => value.severity === 'error')) {
+    throw new FirstSliceError(409, 'workspace_file_runtime_unavailable', 'The current workspace files could not be made available.');
+  }
+}
+
 /** The persisted release is a fixed origin, not a new test identity for every
  * file edit. Only private runtime projections resolve current file contents. */
 export function createWorkspaceFileRuntime(deps: {
   repository: FirstSliceRepository;
+  documents?: WorkspaceDocumentIndex;
   project: (source: SourcePackage) => WorkspaceCatalogInput;
   compile: (sources: SourcePackage[], scope: Scope) => Compilation;
   now: () => string;
   id: () => string;
 }) {
   const {repository} = deps;
-  const cache = new Map<string, {revision: string; current: Current; bytes: number}>();
-  let retainedBytes = 0;
+  const cache = createWorkspaceProjectionCache<Current>();
   const ignored = (sourcePackageId: string, fileName: string): ImportJobDiagnostic => ({
     severity: 'warning', code: 'workspace_file_root_ignored',
     message: `Workspace file '${fileName}' has unavailable runtime dependencies and is ignored.`,
@@ -42,16 +50,17 @@ export function createWorkspaceFileRuntime(deps: {
   });
   const read = async (scope: Scope, requireArchive = false,
     proposedFiles?: {sources: SourcePackage[]; activityEvents: WorkspaceActivityEvent[]; definition?: WorkspaceDefinitionChoice}): Promise<Current> => {
+    // Read the version first. A concurrent write can only make this key
+    // obsolete. It cannot attach a new version to an older snapshot.
+    const version = proposedFiles ? null : await repository.getWorkspaceFileVersion?.(scope.tenantId, scope.workspaceId);
+    const known = cache.get(scope, version);
+    if (known && !requireArchive) return structuredClone(known);
     const {sourcePackages: sources, activityEvents} = proposedFiles
       ? {sourcePackages: proposedFiles.sources, activityEvents: proposedFiles.activityEvents}
       : await readWorkspaceFileSnapshot(repository, scope, 'runtime');
     const revision = createWorkspaceFilePublicationRevision({sourcePackages: sources, activityEvents},proposedFiles?.definition);
-    const key = JSON.stringify([scope.tenantId, scope.workspaceId]);
-    const cached = proposedFiles ? undefined : cache.get(key);
-    if (cached?.revision === revision && (!requireArchive || cached.current.compilation?.sourcePackage.sourceDocument)) {
-      cache.delete(key); cache.set(key, cached);
-      return structuredClone(cached.current);
-    }
+    const previous = version || proposedFiles ? undefined : cache.get(scope, revision);
+    if (previous && !requireArchive) return structuredClone(previous);
     const currentSources = selectCurrentWorkspaceFiles(sources, activityEvents)
       .filter(source => source.status !== 'rejected');
     const byId = new Map(currentSources.map(source => [source.sourcePackageId, source]));
@@ -61,6 +70,7 @@ export function createWorkspaceFileRuntime(deps: {
     const definitions = workspaceDefinitionChoices(currentSources,activityEvents);
     if (proposedFiles?.definition) definitions.set(proposedFiles.definition.rootSourcePackageId,proposedFiles.definition);
     const units = applyWorkspaceDefinitions(catalog,definitions);
+    if (version) deps.documents?.remember(scope, version, currentSources, {catalog, units});
     const roots = catalog.items.filter(file => file.fileType === 'Booklet' || file.fileType === 'SysCheck');
     const included = new Map<string, SourcePackage>();
     const diagnostics: ImportJobDiagnostic[] = [];
@@ -111,24 +121,14 @@ export function createWorkspaceFileRuntime(deps: {
     // only once when the durable origin is created, and can be rebuilt then.
     const retained: Current = {...current, compilation: compilation ? {...compilation, sourcePackage: {...compilation.sourcePackage, sourceDocument: null}} : null};
     const bytes = Buffer.byteLength(JSON.stringify(retained), 'utf8');
-    const old = cache.get(key);
-    if (old) {retainedBytes -= old.bytes; cache.delete(key);}
-    if (bytes <= 64 * 1024 * 1024) {
-      cache.set(key, {revision, current: structuredClone(retained), bytes}); retainedBytes += bytes;
-      while (cache.size > 16 || retainedBytes > 64 * 1024 * 1024) {
-        const first = cache.keys().next().value!;
-        retainedBytes -= cache.get(first)!.bytes; cache.delete(first);
-      }
-    }
+    cache.set(scope, version ?? revision, structuredClone(retained), bytes);
     return current;
   };
   const projectRelease = async (release: ContentRelease): Promise<ContentRelease> => {
     const origin = release.runtimeSnapshot.workspaceFilePublication;
     if (!origin) return release;
     const current = await read(release);
-    if (current.diagnostics.some(value => value.severity === 'error')) {
-      throw new FirstSliceError(409, 'workspace_file_runtime_unavailable', 'The current workspace files could not be made available.');
-    }
+    assertRuntimeAvailable(current);
     return {...release, runtimeSnapshot: {
       ...(current.compilation?.runtimeSnapshot ?? {bookletEntries: []}), workspaceFilePublication: origin
     }};

@@ -72,7 +72,7 @@ export function createOriginalSessionPort(input: {
   const format = async (state: OriginalAuthenticationState, immediate: boolean, includeLoginMode = false): Promise<OriginalAccessSet> => {
     const person = state.kind === 'person' ? state.participantSession : null;
     const operational=person?await input.operational(person,person.originalLoginKey!):null;
-    const entry = operational ?? (person ? (await input.repository.listParticipantRosterEntriesByWorkspace(person.tenantId, person.workspaceId))
+    const entry = operational ?? (person ? (await input.repository.listParticipantRosterEntriesByWorkspace(person.tenantId, person.workspaceId, person.originalLoginKey))
       .find(row => row.originalLoginIdentity === true && row.loginKey === person.originalLoginKey) : null);
     if (person && !entry) throw new FirstSliceError(410, 'original_login_gone', 'The Original login is no longer available.');
     const login = state.kind === 'login' ? state.login : entry!;

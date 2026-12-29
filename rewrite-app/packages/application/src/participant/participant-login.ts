@@ -230,7 +230,8 @@ export function createParticipantLogin(dependencies: ParticipantLoginDependencie
       );
     }
 
-    const participantRosterEntries =
+    // A native principal already carries its verified entry and binding.
+    const participantRosterEntries = nativePrincipal ? [] :
       await repository.listParticipantRosterEntriesByWorkspace(
         workspace.tenantId,
         workspace.workspaceId

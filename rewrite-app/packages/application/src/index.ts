@@ -76,7 +76,9 @@ import {
     originalBookletRootTestletKey, resolveTimedTestletForUnit
 } from "./runtime-booklet-path.js";
 import { requireTenant, requireWorkspace } from "./workspace-scope.js";
-import { compareOriginalSystemCheckFiles, readOriginalPhysicalLoginMode } from './original-workspace-content-type.js';
+import {createWorkspaceDocumentIndex} from './workspace-document-index.js';
+import { createWorkspaceProjectionCache } from './workspace-projection-cache.js';
+import { compareOriginalSystemCheckFiles, physicalLoginMode, physicalLoginModes } from './original-workspace-content-type.js';
 import { createOriginalAssetPort } from './original-asset.js';
 import { createOriginalSystemCheckPort } from './original-system-check.js';
 import {
@@ -106,13 +108,12 @@ import { createOriginalAdminDirectoryPort } from './original-admin-directory.js'
 import { createOriginalAdminPermissionsPort } from './original-admin-permissions.js';
 import { createOriginalAdminSessionPort } from './original-admin-session.js';
 import { createOriginalPersonNameSuffix } from './original-person-identity.js';
-import { createWorkspaceFileRuntime } from "./workspace-file-runtime.js";
-import { isBookletCandidate, readWorkspaceFileSnapshot } from "./workspace-file-snapshot.js";
+import { assertRuntimeAvailable, createWorkspaceFileRuntime } from "./workspace-file-runtime.js";
 import { createOriginalAuthentication } from './original-authentication.js';
 import { findOriginalOperationalDefinition, isOriginalOperationalLogin, selectOriginalOperationalDefinition, type OriginalOperationalDefinition } from './original-operational-login.js';
 import { type SourcePackageImportMutation } from "./source-package-import.js";
 import { FirstSliceError } from "./first-slice-error.js";
-import { buildWorkspaceFileCatalog, selectCurrentWorkspaceFiles } from './workspace-file-catalog.js';
+import { selectCurrentWorkspaceFiles } from './workspace-file-catalog.js';
 import {
     randomUUID
 } from "node:crypto";
@@ -240,7 +241,7 @@ export type {OriginalAdminNumber,OriginalAdminSelector,OriginalAdminSessionSnaps
 export {mutateOriginalAdminCollections} from './original-admin-collection.js';
 export type {OriginalSessionPort, OriginalAccessSet} from './original-session.js';
 export {prepareOriginalParticipantSession,createOriginalPersonNameSuffix,resolveOriginalPerson,assertOriginalPersonUnique,projectOriginalPersonSessions,projectOriginalPersonRuns,projectOriginalLoginMode,withOriginalTestRunMode,OriginalPersonIdentityConflictError} from './original-person-identity.js';
-export {workspaceSnapshotDocumentIds, type WorkspaceSnapshotDocuments} from "./workspace-file-snapshot.js";
+export {workspaceFileActivityTypes, workspaceSnapshotDocumentIds, type WorkspaceSnapshotDocuments} from "./workspace-file-snapshot.js";
 export { originalParticipantGroupKeysEqual, prepareOriginalParticipantGroup } from "./original-participant-group.js";
 export {prepareOriginalLoginBinding, type OriginalLoginBindingInput} from './original-login-binding.js';
 export {prepareOriginalSessionToken, selectOriginalSessionToken, originalSessionTokenKey, hashOriginalSessionToken,
@@ -447,14 +448,16 @@ export const createFirstSliceServices = (
   const compileOriginalWorkspaceFiles = (sources: SourcePackage[], scope: Pick<Workspace, "tenantId" | "workspaceId">,
     fileName = 'workspace-files.zip') => {
     const {archive, members} = assembleSourcePackageArchive(sources, true);
-    const sourcePackage: SourcePackage = {sourcePackageId: idGenerator(), ...scope, fileName, mediaType: 'application/zip',
+    const sourcePackage: SourcePackage = {sourcePackageId: idGenerator(), tenantId: scope.tenantId,
+      workspaceId: scope.workspaceId, fileName, mediaType: 'application/zip',
       contentStructure: null, sourceDocument: 'data:application/zip;base64,' + archive.toString('base64'),
       status: 'accepted', uploadedAt: now()};
     return {sourcePackage, ...buildRuntimeSnapshot(sourcePackage, xmlValidationContext),
       members: members.map(member => ({sourcePackageId: member.sourcePackageId, fileName: member.fileName, sizeBytes: member.bytes.length}))};
   };
   const projectWorkspaceFile = projectOriginalWorkspaceFile;
-  const workspaceFiles = createWorkspaceFileRuntime({repository, now, id: idGenerator,
+  const documents = createWorkspaceDocumentIndex(repository, projectWorkspaceFile);
+  const workspaceFiles = createWorkspaceFileRuntime({repository, documents, now, id: idGenerator,
     project: source => projectWorkspaceFile(source), compile: compileOriginalWorkspaceFiles});
   const getWorkspaceFileContext: WorkspaceAdminReadPort['getWorkspaceFileContext'] = async input => {
     const tenant = await requireTenant(repository, input.tenantKey);
@@ -552,8 +555,9 @@ export const createFirstSliceServices = (
 
   const {
     requireAccessibleParticipantSession,
+    requireParticipantReleaseOrigin,
     requireParticipantContentRelease
-  } = createParticipantSessions({ repository, now, requireRuntimeContentRelease });
+  } = createParticipantSessions({ repository, now, projectRelease: workspaceFiles.projectRelease });
 
   const {
     requireParticipantReviewContext,
@@ -637,7 +641,7 @@ export const createFirstSliceServices = (
       const offset=findZipEndOfCentralDirectoryOffset(bytes);
       return offset<0?'':bytes.subarray(offset+22,offset+22+bytes.readUInt16LE(offset+20)).toString('utf8');
     }});
-  const originalTestFiles=createOriginalTestFiles({repository,project:projectWorkspaceFile,decode:decodePersistedSourceDocument,
+  const originalTestFiles=createOriginalTestFiles({repository,documents,project:projectWorkspaceFile,decode:decodePersistedSourceDocument,
     originalUiVersion:dependencies.originalUiVersion,
     readPackage:(source,path)=>originalResourcePackages.read(source,path)});
   const dependencyChoices = createWorkspaceDependencyChoices({
@@ -696,8 +700,17 @@ export const createFirstSliceServices = (
     invalidAccess: () => new FirstSliceError(401, 'participant_session_invalid', 'Participant access is invalid or has expired.'),
     now, allowLegacySessionIds: true
   });
+  // Only immutable mode provenance is cached. Credentials, roles, time windows
+  // and active tenant/workspace state are evaluated on every request.
+  const loginModes = createWorkspaceProjectionCache<ReturnType<typeof physicalLoginModes>>(4 * 1024 * 1024);
   const operationalDefinition = async (scope:{tenantId:string;workspaceId:string},loginKey:string) => {
-    const physical=readOriginalPhysicalLoginMode(await readRosterCatalog(scope),loginKey,projectWorkspaceFile);
+    const version = await repository.getWorkspaceFileVersion?.(scope.tenantId, scope.workspaceId);
+    let modes = loginModes.get(scope, version);
+    if (modes === undefined) {
+      modes = physicalLoginModes(await readRosterCatalog(scope), projectWorkspaceFile);
+      if (version) loginModes.set(scope, version, modes, Buffer.byteLength(JSON.stringify([...(modes ?? [])])));
+    }
+    const physical = physicalLoginMode(modes, loginKey);
     if(physical.managed&&physical.mode===null)throw new FirstSliceError(410,'original_login_gone','The Original login is no longer available.');
     const operational=await findOriginalOperationalDefinition(repository,scope,loginKey,value=>normalizeParticipantAccessBoundary(value,participantAccessTimeZone));
     if(physical.managed&&(operational?physical.mode!==operational.definition.originalOperationalMode:['monitor-group','monitor-study','sys-check-login'].includes(physical.mode!)))throw new FirstSliceError(410,'original_login_gone','The Original login mode is no longer available.');
@@ -718,7 +731,7 @@ export const createFirstSliceServices = (
         if(person.originalOperationalMode!==undefined)throw new FirstSliceError(410,'original_login_gone','The Original login is no longer available.');
         return requireAccessibleParticipantSession(id);
       }
-      const binding=(await repository.listOriginalLoginBindingsByWorkspace(person.tenantId,person.workspaceId)).find(row=>row.loginKey===person.originalLoginKey);
+      const binding=(await repository.listOriginalLoginBindingsByWorkspace(person.tenantId,person.workspaceId, person.originalLoginKey)).find(row=>row.loginKey===person.originalLoginKey);
       if(!binding)throw new FirstSliceError(410,'original_login_gone','The Original login is no longer available.');
       if(operational.definition.groupLabel==='')throw new FirstSliceError(500,'original_group_label_invalid','The imported Original group label is empty.');
       assertParticipantAccessWindow(operational.definition,now(),person.validUntil);
@@ -742,7 +755,9 @@ export const createFirstSliceServices = (
     const current=await workspaceFiles.read(person);
     const booklet=current.compilation?.runtimeSnapshot?.bookletEntries.find(entry=>sameOriginalTestName(entry.bookletKey,fileId));
     if(!booklet)throw new FirstSliceError(404,'original_booklet_unavailable','No Booklet with id `'+fileId+'` found on workspace `'+person.workspaceId+'`!');
-    const release=await requireParticipantContentRelease(person);return{booklet,contentReleaseId:release.contentReleaseId};
+    const release = await requireParticipantReleaseOrigin(person);
+    if (release.runtimeSnapshot.workspaceFilePublication) assertRuntimeAvailable(current);
+    return {booklet, contentReleaseId: release.contentReleaseId};
   };
   const originalMonitorGroupClaims = (entry: OriginalOperationalDefinition, members: readonly OriginalMonitorLogin[]) => {
     if (entry.originalOperationalMode === 'sys-check-login') return [];
@@ -767,7 +782,7 @@ export const createFirstSliceServices = (
   const materializeOriginalMonitor = async (actor: ParticipantSession, completeStudyLogin: CompleteOriginalStudyMonitorLogin) => {
     if(actor.originalOperationalMode!=='monitor-group'&&actor.originalOperationalMode!=='monitor-study')return;
     const current=await operationalDefinition(actor,actor.originalLoginKey!);
-    const binding=(await repository.listOriginalLoginBindingsByWorkspace(actor.tenantId,actor.workspaceId)).find(row=>row.loginKey===actor.originalLoginKey);
+    const binding=(await repository.listOriginalLoginBindingsByWorkspace(actor.tenantId,actor.workspaceId, actor.originalLoginKey)).find(row=>row.loginKey===actor.originalLoginKey);
     if(!current||!binding||!await activeNativeWorkspace(actor)||current.definition.originalOperationalMode!==actor.originalOperationalMode||
       !sameOriginalTestName(current.definition.groupKey,actor.groupKey)||!sameOriginalTestName(binding.groupKey,actor.groupKey)){
       throw new FirstSliceError(409,'original_login_scope_changed','The Original monitor scope changed during authentication.');
@@ -834,7 +849,7 @@ export const createFirstSliceServices = (
       // assignments. Do not create dependent identities or tests from them.
       if (member.bookletKey === undefined || operationalKeys.has(member.loginKey) ||
           !originalMonitorable(member) || participantExecutionModeDefinitions[member.executionMode!].alwaysNewSession) continue;
-      let memberBinding=(await repository.listOriginalLoginBindingsByWorkspace(actor.tenantId,actor.workspaceId)).find(row=>row.loginKey===member.loginKey);
+      let memberBinding=(await repository.listOriginalLoginBindingsByWorkspace(actor.tenantId,actor.workspaceId, member.loginKey)).find(row=>row.loginKey===member.loginKey);
       if(!memberBinding){
         const group=await repository.getOrCreateOriginalParticipantGroup({tenantId:actor.tenantId,workspaceId:actor.workspaceId,groupKey:member.groupKey,groupLabel:member.groupLabel??'',createdAt:now()});
         if(!group)throw new FirstSliceError(409,'original_login_scope_changed','The Original member scope changed during registration.');
@@ -886,7 +901,7 @@ export const createFirstSliceServices = (
             throw error;
           }
           if(operational){candidates.push({workspace,rosterEntry:operational.definition,nativeCredential:{passwordHash:operational.passwordHash}});continue;}
-          const rosterEntry = (await repository.listParticipantRosterEntriesByWorkspace(workspace.tenantId, workspace.workspaceId))
+          const rosterEntry = (await repository.listParticipantRosterEntriesByWorkspace(workspace.tenantId, workspace.workspaceId, name))
             .find(entry => entry.originalLoginIdentity === true && entry.loginKey === name);
           if (rosterEntry) candidates.push({workspace, rosterEntry});
         }
@@ -904,9 +919,9 @@ export const createFirstSliceServices = (
       const workspace = tenant ? (await repository.listWorkspacesByTenantId(tenant.tenantId))
         .find(item => item.workspaceId === scope.workspaceId && item.status === 'active') : undefined;
       const operational=workspace?await operationalDefinition(workspace,scope.subjectKey):null;
-      const rosterEntry = operational?.definition ?? (workspace ? (await repository.listParticipantRosterEntriesByWorkspace(scope.tenantId, scope.workspaceId))
+      const rosterEntry = operational?.definition ?? (workspace ? (await repository.listParticipantRosterEntriesByWorkspace(scope.tenantId, scope.workspaceId, scope.subjectKey))
         .find(entry => entry.originalLoginIdentity === true && entry.loginKey === scope.subjectKey) : undefined);
-      const binding = workspace ? (await repository.listOriginalLoginBindingsByWorkspace(scope.tenantId, scope.workspaceId))
+      const binding = workspace ? (await repository.listOriginalLoginBindingsByWorkspace(scope.tenantId, scope.workspaceId, scope.subjectKey))
         .find(item => item.loginKey === scope.subjectKey) : undefined;
       if (!workspace || !rosterEntry || !binding) throw new FirstSliceError(410, 'original_login_gone', 'The Original login is no longer available.');
       assertParticipantAccessWindow(rosterEntry, now());
@@ -1030,7 +1045,7 @@ export const createFirstSliceServices = (
     originalMonitor: createOriginalMonitorPort({auth:originalAuthentication,repository,now,id:idGenerator,
       async profiles(actor){const entry=(await operationalDefinition(actor,actor.originalLoginKey))?.definition;
         return entry?.originalMonitorProfiles??(entry?.monitorProfiles.length===0?[]:undefined);},
-      async assignedBooklets(person){const entry=(await repository.listParticipantRosterEntriesByWorkspace(person.tenantId,person.workspaceId))
+      async assignedBooklets(person){const entry=(await repository.listParticipantRosterEntriesByWorkspace(person.tenantId,person.workspaceId, person.originalLoginKey))
         .find(entry=>entry.originalLoginIdentity===true&&entry.loginKey===person.originalLoginKey);
         return entry?selectOriginalParticipantAssignments(getOriginalParticipantBookletAssignments(entry),person.participantCode??'').map(assignment=>assignment.assignmentKey):[];},
       readBooklet:(scope,name)=>originalTestFiles.booklet(scope,name)
@@ -1089,14 +1104,10 @@ export const createFirstSliceServices = (
         return files.map(({metadata})=>({id:metadata.identifier,type:'sysCheck' as const,label:metadata.label,flags:[] as [],workspaceId,description:metadata.description}));
       },
       assignments: (entry, code) => selectOriginalParticipantAssignments(getOriginalParticipantBookletAssignments(entry), code),
-      async bookletLabels(scope) {
-        const {sourcePackages: sources, activityEvents: events} = await readWorkspaceFileSnapshot(repository, scope, 'booklet-labels');
-        const catalog = buildWorkspaceFileCatalog(selectCurrentWorkspaceFiles(sources, events)
-          .filter(isBookletCandidate).map(projectWorkspaceFile).filter(file => file.fileType === 'Booklet'));
-        return new Map(catalog.items.map(file => [file.metadata.identifier, file.metadata.label]));
-      }
+      bookletLabels: documents.bookletLabels
     }),
     participantRuntime: createParticipantRuntime({
+      documents,
       repository,
       rawNow,
       requireAccessibleParticipantSession,

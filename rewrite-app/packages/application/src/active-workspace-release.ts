@@ -7,5 +7,5 @@ export const getActiveWorkspaceRelease = async (
   workspaceId: string
 ): Promise<ContentRelease | undefined> =>
   (
-    await repository.listContentReleasesByWorkspace(tenantId, workspaceId)
+    await repository.listContentReleasesByWorkspace(tenantId, workspaceId, "active")
   ).find(release => release.status === "active");

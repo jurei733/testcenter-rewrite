@@ -152,6 +152,8 @@ export type FirstSliceRepository = import('../original-system-check.js').Origina
     activityEventIds: string[];
   }): Promise<string[]>;
   getSourcePackageById(sourcePackageId: string): Promise<SourcePackage | null>;
+  /** Changes atomically with the physical catalog, including edits by other processes. */
+  getWorkspaceFileVersion?(tenantId: string, workspaceId: string): Promise<string | null>;
   /** One snapshot of file lineage plus only the documents required by the
    * indicated projection. Not a source of historical archives or write data. */
   readWorkspaceFileSnapshot?(tenantId: string, workspaceId: string, documents: WorkspaceSnapshotDocuments): Promise<{
@@ -204,7 +206,8 @@ export type FirstSliceRepository = import('../original-system-check.js').Origina
   getContentReleaseById(contentReleaseId: string): Promise<ContentRelease | null>;
   listContentReleasesByWorkspace(
     tenantId: string,
-    workspaceId: string
+    workspaceId: string,
+    status?: ContentRelease["status"]
   ): Promise<ContentRelease[]>;
   saveContentRelease(contentRelease: ContentRelease): Promise<void>;
   getContentReleaseActivationRevision(tenantId: string, workspaceId: string): Promise<string>;
@@ -230,10 +233,11 @@ export type FirstSliceRepository = import('../original-system-check.js').Origina
   listOriginalParticipantGroupsByWorkspace(tenantId: string, workspaceId: string): Promise<import("@testcenter-rewrite-app/domain").OriginalParticipantGroup[]>;
   /** Updates one native Login association and all its linked persons atomically. */
   bindOriginalLoginGroup(input: import('../original-login-binding.js').OriginalLoginBindingInput): Promise<import('@testcenter-rewrite-app/domain').OriginalLoginBinding | null>;
-  listOriginalLoginBindingsByWorkspace(tenantId: string, workspaceId: string): Promise<import('@testcenter-rewrite-app/domain').OriginalLoginBinding[]>;
+  listOriginalLoginBindingsByWorkspace(tenantId: string, workspaceId: string, loginKey?: string): Promise<import('@testcenter-rewrite-app/domain').OriginalLoginBinding[]>;
   listParticipantRosterEntriesByWorkspace(
     tenantId: string,
-    workspaceId: string
+    workspaceId: string,
+    loginKey?: string
   ): Promise<ParticipantRosterEntry[]>;
   listOperationalLoginMigrationCandidatesByWorkspace(
     tenantId: string,

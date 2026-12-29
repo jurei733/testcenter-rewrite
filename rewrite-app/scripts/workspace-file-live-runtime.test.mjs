@@ -115,6 +115,56 @@ for(const kind of kinds)test(kind+': Source files become live without manual act
   assert.equal((await repository.listContentReleasesByWorkspace(tenant.tenantId,workspace.workspaceId)).length,releaseCount);
   assert.equal((await repository.listImportJobsByWorkspace(tenant.tenantId,workspace.workspaceId)).length,beforeCount);
  });
+ if (repository.getWorkspaceFileVersion) await t.test('a live read only fetches the requested document and observes a concurrent replacement', async () => {
+  const version = () => repository.getWorkspaceFileVersion(tenant.tenantId, workspace.workspaceId);
+  const stamp = await version();
+  assert.ok(stamp);
+  assert.equal(await repository.getWorkspaceFileVersion('another-tenant', workspace.workspaceId), null);
+  const other = kind === 'sqlite' ? createSqliteFirstSliceStorage(join(folder, 'owned.sqlite'))
+    : await createPostgresFirstSliceStorage(pg.toString());
+  try {
+   const writer = createFirstSliceServices({repository: other.repository, xmlSchemaProfile: 'original-19', originalXmlSchemaValidator});
+   let changed, reads = [], snapshots = [];
+   const reader = createFirstSliceServices({xmlSchemaProfile: 'original-19', originalXmlSchemaValidator, repository: {
+    ...repository,
+    async listSourcePackagesByWorkspace() { assert.fail('Unexpected full workspace read'); },
+    async readWorkspaceFileSnapshot(...args) {
+     snapshots.push(args[2]);
+     return repository.readWorkspaceFileSnapshot(...args);
+    },
+    async getSourcePackageById(id) {
+     const source = await repository.getSourcePackageById(id);
+     reads.push(source.fileName);
+     if (changed) {
+      const replacement = changed;
+      changed = undefined;
+      await writer.contentIntake.uploadWorkspaceFile({...scope, fileName: 'extra.txt', mediaType: 'text/plain', sourceDocument: replacement});
+     }
+     return source;
+    }
+   }});
+   const read = async () => Buffer.from((await reader.participantRuntime.getResource({
+    participantSessionId: parent.participantSessionId, resourcePath: 'extra.txt'
+   })).dataBase64, 'base64').toString();
+   assert.equal(await read(), ' exact resource two Ω\n');
+   snapshots = [];
+   reads = [];
+   await other.repository.saveWorkspaceActivityEvent({
+    activityEventId: randomUUID(), tenantId: tenant.tenantId, workspaceId: workspace.workspaceId,
+    subjectId: parent.participantSessionId, subjectType: 'participant_session', actorId: null,
+    eventType: 'participant_session_resumed', occurredAt: '2026-10-23T12:00:00.000Z', summary: 'Session resumed', details: {}
+   });
+   assert.equal(await version(), stamp, 'Participant activity does not change file membership');
+   assert.equal(await read(), ' exact resource two Ω\n');
+   assert.deepEqual(reads, ['Resource/extra.txt']);
+   assert.deepEqual(snapshots, []);
+   changed = 'new bytes from another connection';
+   assert.equal(await read(), 'new bytes from another connection');
+   assert.notEqual(await version(), stamp);
+   assert.equal(await read(), 'new bytes from another connection');
+   assert.deepEqual(await repository.getContentReleaseById(initialOrigin.contentReleaseId), initialOrigin);
+  } finally { await other.shutdown(); }
+ });
  await t.test('a later Booklet joins the same workspace and the same participant session',async()=>{
   await upload('b.xml',booklet('LIVE.B'));await upload('people.xml',roster(['LIVE.A','LIVE.B']));
   const reentered=await services.participantRuntime.signIn({...scope,loginKey:'live-person'});assert.equal(reentered.participantSessionId,parent.participantSessionId);

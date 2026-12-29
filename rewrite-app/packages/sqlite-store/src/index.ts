@@ -1,3 +1,4 @@
+import {workspaceFileVersionMigration, readWorkspaceFileVersion} from './workspace-file-version.js';
 import { testRunFromRow, integerFlag } from "../../store-shared/src/test-run.js";
 import { rosterEntryFromRow } from "../../store-shared/src/participant-roster.js";
 import { mapParticipantSession } from "../../store-shared/src/participant-session.js";
@@ -1504,7 +1505,8 @@ CREATE INDEX participant_access_credentials_token_hash ON participant_access_cre
 ,{version:85,name:'original_study_monitor_membership',sql:`
  ALTER TABLE participant_roster_entries ADD COLUMN original_study_monitor_membership_json TEXT;`}
  ,{version:86,name:'repair_original_workspace_content_type_after_failed_replacement',
-  sql:database=>repairOriginalWorkspaceContentTypes(database,{source:mapSourcePackage,event:mapWorkspaceActivityEvent})}
+  sql:database=>repairOriginalWorkspaceContentTypes(database,{source:mapSourcePackage,event:mapWorkspaceActivityEvent})},
+ {version:87,name:'workspace_file_versions',sql:workspaceFileVersionMigration}
 
 ];
 
@@ -2047,6 +2049,9 @@ export const createSqliteFirstSliceStorage = (
   const repository: FirstSliceRepository = {
     ...createOriginalCommandRepository(database),
     ...createOriginalMonitorRepository(database, {source: mapSourcePackage, event: mapWorkspaceActivityEvent}),
+    async getWorkspaceFileVersion(tenantId, workspaceId) {
+      return readWorkspaceFileVersion(database, tenantId, workspaceId);
+    },
     async readWorkspaceFileSnapshot(tenantId, workspaceId, documents) {
       database.exec('BEGIN');
       try {
@@ -3336,14 +3341,16 @@ export const createSqliteFirstSliceStorage = (
         .get(contentReleaseId) as Record<string, unknown> | undefined;
       return mapContentRelease(row);
     },
-    async listContentReleasesByWorkspace(tenantId, workspaceId) {
+    async listContentReleasesByWorkspace(tenantId, workspaceId, status) {
+      const filter = status === undefined ? "" : " AND status = ?";
+      const params = status === undefined ? [tenantId, workspaceId] : [tenantId, workspaceId, status];
       const rows = database
         .prepare(
           `SELECT content_release_id, tenant_id, workspace_id, import_job_id, release_label, runtime_snapshot_json, status, created_at, activated_at
            FROM content_releases
-           WHERE tenant_id = ? AND workspace_id = ?`
+           WHERE tenant_id = ? AND workspace_id = ?${filter}`
         )
-        .all(tenantId, workspaceId) as Record<string, unknown>[];
+        .all(...params) as Record<string, unknown>[];
       return rows
         .map(row => mapContentRelease(row))
         .filter(Boolean) as ContentRelease[];
@@ -3465,8 +3472,13 @@ export const createSqliteFirstSliceStorage = (
     async bindOriginalLoginGroup(input) {
       return withAssetWrite(() => bindOriginalLoginGroup(input));
     },
-    async listOriginalLoginBindingsByWorkspace(tenantId,workspaceId) {
-      return database.prepare("SELECT * FROM original_login_bindings WHERE tenant_id=? AND workspace_id=? ORDER BY login_key").all(tenantId,workspaceId).map(mapOriginalLoginBinding);
+    async listOriginalLoginBindingsByWorkspace(tenantId, workspaceId, loginKey) {
+      const filter = loginKey === undefined ? "" : " AND login_key = ?";
+      const params = loginKey === undefined ? [tenantId, workspaceId] : [tenantId, workspaceId, loginKey];
+      const rows = database.prepare(
+        `SELECT * FROM original_login_bindings WHERE tenant_id = ? AND workspace_id = ?${filter} ORDER BY login_key`
+      ).all(...params);
+      return rows.map(mapOriginalLoginBinding);
     },
     async ensureOriginalPersonCredential(input) {
       return withAssetWrite(() => ensureOriginalPersonCredential(input));
@@ -3542,14 +3554,16 @@ export const createSqliteFirstSliceStorage = (
         if (native) database.exec("COMMIT");
       } catch (error) { if (native) return rollbackAfterFailure(database,error); throw error; }
     },
-    async listParticipantRosterEntriesByWorkspace(tenantId, workspaceId) {
+    async listParticipantRosterEntriesByWorkspace(tenantId, workspaceId, loginKey) {
+      const filter = loginKey === undefined ? "" : " AND login_key = ?";
+      const params = loginKey === undefined ? [tenantId, workspaceId] : [tenantId, workspaceId, loginKey];
       const rows = database
         .prepare(
           `SELECT participant_roster_entry_id, tenant_id, workspace_id, login_key, execution_mode, group_key, group_label, booklet_key, booklet_keys_json, booklet_state_presets_json, booklet_assignments_json, display_name, password_hash, valid_from, valid_to, valid_for_minutes, custom_texts_json, view_settings_json, asset_assignments_json, original_asset_assignment_layers_json, imported_at, original_login_identity, original_study_monitor_membership_json
            FROM participant_roster_entries
-           WHERE tenant_id = ? AND workspace_id = ?`
+           WHERE tenant_id = ? AND workspace_id = ?${filter}`
         )
-        .all(tenantId, workspaceId) as Record<string, unknown>[];
+        .all(...params) as Record<string, unknown>[];
       return rows
         .map(row => mapParticipantRosterEntry(row))
         .filter(Boolean) as ParticipantRosterEntry[];

@@ -1,3 +1,4 @@
+import {workspaceFileVersionMigration, readWorkspaceFileVersion} from './workspace-file-version.js';
 import { testRunFromRow, booleanFlag } from "../../store-shared/src/test-run.js";
 import { rosterEntryFromRow } from "../../store-shared/src/participant-roster.js";
 import { mapParticipantSession } from "../../store-shared/src/participant-session.js";
@@ -1429,7 +1430,8 @@ CREATE INDEX participant_access_credentials_token_hash ON participant_access_cre
 ,{version:80,name:'original_study_monitor_membership',sql:`
  ALTER TABLE participant_roster_entries ADD COLUMN original_study_monitor_membership_json TEXT;`}
  ,{version:81,name:'repair_original_workspace_content_type_after_failed_replacement',
-  sql:client=>repairOriginalWorkspaceContentTypes(client,{source:mapSourcePackage,event:mapWorkspaceActivityEvent})}
+  sql:client=>repairOriginalWorkspaceContentTypes(client,{source:mapSourcePackage,event:mapWorkspaceActivityEvent})},
+ {version:82,name:'workspace_file_versions',sql:workspaceFileVersionMigration}
 
 ];
 
@@ -1969,6 +1971,9 @@ const createRepositoryFromPool = (pool: Pool): FirstSliceRepository => {
   return {
     ...createOriginalCommandRepository(pool),
     ...createOriginalMonitorRepository(pool, {source: mapSourcePackage, event: mapWorkspaceActivityEvent}),
+    async getWorkspaceFileVersion(tenantId, workspaceId) {
+      return readWorkspaceFileVersion(pool, tenantId, workspaceId);
+    },
     async readWorkspaceFileSnapshot(tenantId, workspaceId, documents) {
       const client = await pool.connect();
       try {
@@ -3186,12 +3191,14 @@ const createRepositoryFromPool = (pool: Pool): FirstSliceRepository => {
         mapContentRelease
       );
     },
-    async listContentReleasesByWorkspace(tenantId, workspaceId) {
+    async listContentReleasesByWorkspace(tenantId, workspaceId, status) {
+      const filter = status === undefined ? "" : " AND status = $3";
+      const params = status === undefined ? [tenantId, workspaceId] : [tenantId, workspaceId, status];
       return many(
         `SELECT content_release_id, tenant_id, workspace_id, import_job_id, release_label, runtime_snapshot_json, status, created_at, activated_at
          FROM content_releases
-         WHERE tenant_id = $1 AND workspace_id = $2`,
-        [tenantId, workspaceId],
+         WHERE tenant_id = $1 AND workspace_id = $2${filter}`,
+        params,
         mapContentRelease
       );
     },
@@ -3310,8 +3317,13 @@ const createRepositoryFromPool = (pool: Pool): FirstSliceRepository => {
     async bindOriginalLoginGroup(input) {
       return withWorkspaceMutationLock(input.tenantId, input.workspaceId, client => bindOriginalLoginGroup(client, input), () => null);
     },
-    async listOriginalLoginBindingsByWorkspace(tenantId,workspaceId) {
-      return (await pool.query("SELECT * FROM original_login_bindings WHERE tenant_id=$1 AND workspace_id=$2 ORDER BY login_key",[tenantId,workspaceId])).rows.map(mapOriginalLoginBinding);
+    async listOriginalLoginBindingsByWorkspace(tenantId, workspaceId, loginKey) {
+      const filter = loginKey === undefined ? "" : " AND login_key = $3";
+      const params = loginKey === undefined ? [tenantId, workspaceId] : [tenantId, workspaceId, loginKey];
+      const {rows} = await pool.query(
+        `SELECT * FROM original_login_bindings WHERE tenant_id = $1 AND workspace_id = $2${filter} ORDER BY login_key`, params
+      );
+      return rows.map(mapOriginalLoginBinding);
     },
     async ensureOriginalPersonCredential(input) {
       const client = await pool.connect();
@@ -3398,12 +3410,14 @@ const createRepositoryFromPool = (pool: Pool): FirstSliceRepository => {
       } catch (error) { if (native) await client!.query("ROLLBACK"); throw error; }
       finally { client?.release(); }
     },
-    async listParticipantRosterEntriesByWorkspace(tenantId, workspaceId) {
+    async listParticipantRosterEntriesByWorkspace(tenantId, workspaceId, loginKey) {
+      const filter = loginKey === undefined ? "" : " AND login_key = $3";
+      const params = loginKey === undefined ? [tenantId, workspaceId] : [tenantId, workspaceId, loginKey];
       return many(
         `SELECT participant_roster_entry_id, tenant_id, workspace_id, login_key, execution_mode, group_key, group_label, booklet_key, booklet_keys_json, booklet_state_presets_json, booklet_assignments_json, display_name, password_hash, valid_from, valid_to, valid_for_minutes, custom_texts_json, view_settings_json, asset_assignments_json, original_asset_assignment_layers_json, imported_at, original_login_identity, original_study_monitor_membership_json
          FROM participant_roster_entries
-         WHERE tenant_id = $1 AND workspace_id = $2`,
-        [tenantId, workspaceId],
+         WHERE tenant_id = $1 AND workspace_id = $2${filter}`,
+        params,
         mapParticipantRosterEntry
       );
     },

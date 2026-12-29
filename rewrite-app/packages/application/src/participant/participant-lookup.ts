@@ -55,7 +55,8 @@ export const resolveUniqueWorkspaceByParticipantLoginKey = async (
     const matches = (
       await repository.listParticipantRosterEntriesByWorkspace(
         workspace.tenantId,
-        workspace.workspaceId
+        workspace.workspaceId,
+        loginKey
       )
     ).some(entry => entry.loginKey === loginKey);
     if (matches) {
@@ -91,7 +92,8 @@ export const findParticipantRosterEntryByLoginKey = async (
 ): Promise<ParticipantRosterEntry | null> => {
   const entries = await repository.listParticipantRosterEntriesByWorkspace(
     tenantId,
-    workspaceId
+    workspaceId,
+    loginKey
   );
   return entries.find(entry => entry.loginKey === loginKey) ?? null;
 };

@@ -3,8 +3,15 @@ import type { FirstSliceRepository } from './ports/repository-contracts.js';
 import {originalPhysicalSourceIds, selectOriginalPhysicalWorkspaceFiles} from './original-workspace-content-type.js';
 import {selectCurrentWorkspaceFiles} from './workspace-file-catalog.js';
 
+/** Events used by selection, dependencies and physical Login provenance.
+ * If this set grows, migrate both databases' invalidation triggers as well. */
+export const workspaceFileActivityTypes = [
+  'source_package_created', 'source_package_replaced', 'source_package_assembled',
+  'source_package_deleted', 'workspace_file_removed', 'import_job_failed', 'import_job_completed'
+] as const satisfies readonly WorkspaceActivityEvent["eventType"][];
+
 type Files = {sourcePackages: SourcePackage[]; activityEvents: WorkspaceActivityEvent[]};
-export type WorkspaceSnapshotDocuments = 'runtime' | 'testtakers' | 'booklet-labels';
+export type WorkspaceSnapshotDocuments = 'runtime' | 'testtakers' | 'booklet-labels' | 'metadata';
 
 // Only XML can project to a Booklet. Do not rely on a type folder: historical
 // standalone uploads can have a plain basename or a mixed-case extension.
@@ -14,6 +21,7 @@ export const isBookletCandidate = (source: SourcePackage): boolean =>
 /** Select before fetching any blobs. Keep the status of every predecessor
  * in the snapshot so replacements and failed imports resolve identically. */
 export function workspaceSnapshotDocumentIds(files: Files, documents: WorkspaceSnapshotDocuments | 'roster-history'): string[] {
+  if (documents === 'metadata') return [];
   if (documents === 'runtime' || documents === 'booklet-labels') {
     const current = selectCurrentWorkspaceFiles(files.sourcePackages, files.activityEvents);
     return (documents === 'runtime' ? current : current.filter(isBookletCandidate)).map(s => s.sourcePackageId);
@@ -30,6 +38,7 @@ export function workspaceSnapshotDocumentIds(files: Files, documents: WorkspaceS
 
 export type WorkspaceFileReader = Pick<FirstSliceRepository,
   'readWorkspaceFileSnapshot'
+  | 'getWorkspaceFileVersion'
   | 'listSourcePackagesByWorkspace'
   | 'listWorkspaceActivityEventsByWorkspace'
 >;

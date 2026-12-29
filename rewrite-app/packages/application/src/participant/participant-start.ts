@@ -21,14 +21,13 @@ import {
 import { decodePersistedSourceDocument } from "../source/source-document.js";
 import type { projectOriginalWorkspaceFile } from "../source/workspace-file-projection.js";
 import type { WorkspaceActivity } from "../workspace-activity.js";
-import { selectCurrentWorkspaceFiles } from "../workspace-file-catalog.js";
+import type { WorkspaceDocumentIndex } from "../workspace-document-index.js";
 
 export type ParticipantStartDependencies = {
   repository: Pick<FirstSliceRepository,
-    | "listSourcePackagesByWorkspace"
     | "listTestRunsByParticipantSessionId"
-    | "listWorkspaceActivityEventsByWorkspace"
   >;
+  documents: WorkspaceDocumentIndex;
   projectWorkspaceFile: typeof projectOriginalWorkspaceFile;
   serializeTestRunMutation: SerializeTestRunMutation;
   buildWorkspaceActivity: WorkspaceActivity["buildWorkspaceActivity"];
@@ -44,6 +43,7 @@ type ParticipantStart = Pick<ParticipantRuntimePort, "getResource" | "launch" | 
 export function createParticipantStart(dependencies: ParticipantStartDependencies): ParticipantStart {
   const {
     repository,
+    documents,
     projectWorkspaceFile,
     serializeTestRunMutation,
     buildWorkspaceActivity,
@@ -76,14 +76,15 @@ export function createParticipantStart(dependencies: ParticipantStartDependencie
       }
       const contentRelease = await requireParticipantContentRelease(participantSession);
       if (contentRelease.runtimeSnapshot.workspaceFilePublication) {
-        const [sources, events] = await Promise.all([
-          repository.listSourcePackagesByWorkspace(participantSession.tenantId,participantSession.workspaceId),
-          repository.listWorkspaceActivityEventsByWorkspace(participantSession.tenantId,participantSession.workspaceId)
-        ]);
-        const source = selectCurrentWorkspaceFiles(sources,events).find(value => value.status !== 'rejected' &&
-          value.fileName.startsWith('Resource/') && projectWorkspaceFile(value).fileType === 'Resource' &&
-          [value.fileName, value.fileName.replace(/^Resource\//,'')].some(name => name.toLowerCase() === resourcePath.toLowerCase()));
-        const decoded = source ? decodePersistedSourceDocument(source) : null;
+        const decoded = await documents.withResources(participantSession, async ({physical, read}) => {
+          for (const file of physical) {
+            if (![file.fileName, file.fileName.replace(/^Resource\//,'')].some(name =>
+              name.toLowerCase() === resourcePath.toLowerCase())) continue;
+            const source = await read(file.sourcePackageId);
+            if (projectWorkspaceFile(source).fileType === 'Resource') return decodePersistedSourceDocument(source);
+          }
+          return null;
+        });
         if (decoded) return {resourcePath,mediaType:decoded.mediaType,dataBase64:decoded.bytes.toString('base64')};
       }
       const resourceEntry = contentRelease.runtimeSnapshot.resourceEntries?.find(

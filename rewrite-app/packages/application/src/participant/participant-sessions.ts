@@ -2,10 +2,10 @@ import type { ContentRelease, ParticipantSession } from "@testcenter-rewrite-app
 import { getActiveWorkspaceRelease } from "../active-workspace-release.js";
 import { FirstSliceError } from "../first-slice-error.js";
 import type { FirstSliceRepository } from "../ports/repository-contracts.js";
-import { requireParticipantSession } from "../participant-scope.js";
+import { requireContentRelease, requireParticipantSession } from "../participant-scope.js";
 import { findParticipantRosterEntryByLoginKey } from "./participant-lookup.js";
 import { assertParticipantAccessWindow } from "./participant-window.js";
-import type { RuntimeReleases } from "./runtime-releases.js";
+import type { createWorkspaceFileRuntime } from "../workspace-file-runtime.js";
 
 type ParticipantSessionsDependencies = {
   repository: Pick<FirstSliceRepository,
@@ -16,11 +16,11 @@ type ParticipantSessionsDependencies = {
     | "listParticipantRosterEntriesByWorkspace"
   >;
   now: () => string;
-  requireRuntimeContentRelease: RuntimeReleases["requireRuntimeContentRelease"];
+  projectRelease: ReturnType<typeof createWorkspaceFileRuntime>["projectRelease"];
 };
 
 export function createParticipantSessions(dependencies: ParticipantSessionsDependencies) {
-  const { repository, now, requireRuntimeContentRelease } = dependencies;
+  const { repository, now, projectRelease } = dependencies;
 
   const requireAccessibleParticipantSession = async (
     participantSessionId: string
@@ -51,15 +51,19 @@ export function createParticipantSessions(dependencies: ParticipantSessionsDepen
     return participantSession;
   };
 
-  const requireParticipantContentRelease = async (person: ParticipantSession): Promise<ContentRelease> => {
-    if (person.contentReleaseId !== null) return requireRuntimeContentRelease(repository, person.contentReleaseId);
+  const requireParticipantReleaseOrigin = async (person: ParticipantSession): Promise<ContentRelease> => {
+    if (person.contentReleaseId !== null) return requireContentRelease(repository, person.contentReleaseId);
     if (person.originalLoginKey === undefined) throw new FirstSliceError(409, 'participant_content_unbound', 'Canonical participant content is missing.');
     const active = await getActiveWorkspaceRelease(repository, person.tenantId, person.workspaceId);
     if (!active) throw new FirstSliceError(409, 'workspace_has_no_active_content_release', 'No active content is available for a Test.');
-    return requireRuntimeContentRelease(repository, active.contentReleaseId);
+    return active;
   };
 
+  const requireParticipantContentRelease = async (person: ParticipantSession) =>
+    projectRelease(await requireParticipantReleaseOrigin(person));
+
   return {
+    requireParticipantReleaseOrigin,
     requireAccessibleParticipantSession,
     requireParticipantContentRelease
   };
