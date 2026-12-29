@@ -17,7 +17,7 @@ import { readOriginalPhysicalTesttakers } from "./original-workspace-content-typ
 import type { OriginalWorkspaceWriteAuthority } from "./original-workspace-write.js";
 import { normalizeParticipantAccessBoundary } from "./participant-access-window.js";
 import { resolveParticipantSessionValidUntil } from "./participant-expiry.js";
-import { hashPassword } from "./password-hash.js";
+import { hashRosterEntries } from "./password-hash.js";
 import { inspectParticipantRosterJsonSource } from "./roster/participant-roster-source.js";
 import type { ParticipantRosterDocument } from "./roster/participant-roster-source.js";
 import { buildParticipantRosterReadItems } from "./roster/roster-booklets.js";
@@ -270,9 +270,11 @@ export function createRosterImport(dependencies: RosterImportDependencies) {
     });
 
     // Delay expensive credential derivation until the complete import has passed validation.
-    const nativeOperationalLogins = Array.from(nativeOperationalPasswords, ([entry, {password, profiles}]) => ({
-      loginKey: entry.loginKey, loginMode: entry.loginMode, passwordHash: password ? hashPassword(password) : null, originalMonitorProfiles: profiles
+    const operational = await hashRosterEntries([...nativeOperationalPasswords], ([, login]) => login.password);
+    const nativeOperationalLogins = operational.map(({entry: [login, {profiles}], passwordHash}) => ({
+      loginKey: login.loginKey, loginMode: login.loginMode, passwordHash, originalMonitorProfiles: profiles
     }));
+    const participants = await hashRosterEntries(normalizedParsedEntries, item => item.parsedEntry.password);
 
     const existingEntries =
       await repository.listParticipantRosterEntriesByWorkspace(
@@ -285,7 +287,7 @@ export function createRosterImport(dependencies: RosterImportDependencies) {
     let importedCount = 0;
     let updatedCount = 0;
 
-    for (const { parsedEntry, validFrom, validTo } of normalizedParsedEntries) {
+    for (const {entry: {parsedEntry, validFrom, validTo}, passwordHash} of participants) {
       const existingEntry = entriesByLoginKey.get(parsedEntry.loginKey);
       const participantRosterEntry: ParticipantRosterEntry = {
         participantRosterEntryId:
@@ -336,7 +338,7 @@ export function createRosterImport(dependencies: RosterImportDependencies) {
 
       await repository.saveParticipantRosterEntry(
         participantRosterEntry,
-        parsedEntry.password ? hashPassword(parsedEntry.password) : null,
+        passwordHash,
         input.authority
       );
       entriesByLoginKey.set(parsedEntry.loginKey, participantRosterEntry);
