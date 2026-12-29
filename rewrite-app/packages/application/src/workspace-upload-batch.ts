@@ -1,7 +1,8 @@
 import type {SourcePackage, WorkspaceActivityEvent} from '@testcenter-rewrite-app/domain';
 import type {XmlValidationContext} from './xml/xml-source-validation.js';
 import type {WorkspaceScope} from './workspace-projection-cache.js';
-import {readWorkspaceFileSnapshot, type WorkspaceFileReader} from './workspace-file-snapshot.js';
+import {collectTesttakersRosterIdentityValues} from './roster/participant-roster-source.js';
+import {readWorkspaceFileSnapshot, workspaceSnapshotDocumentIds, type WorkspaceFileReader} from './workspace-file-snapshot.js';
 import {literalResourceUnits} from './workspace-file-catalog.js';
 import {createWorkspaceDependencyAnalysis} from './source/workspace-dependency-candidates.js';
 import {createWorkspaceSourcePackageReferenceRevision} from './source/workspace-dependency-revision.js';
@@ -67,6 +68,26 @@ export function createWorkspaceUploadBatch(repository: WorkspaceFileReader, scop
     return state.files;
   };
 
+  // Identity checks also include standalone packages outside the file list.
+  // Never advance the version during a check: the pending reservation is for
+  // the snapshot seen at the start of this member.
+  async function identityFiles(workspace: WorkspaceScope): Promise<Snapshot | undefined> {
+    if (scope.tenantId !== workspace.tenantId || scope.workspaceId !== workspace.workspaceId ||
+        !state?.stamp || await version() !== state.stamp) return;
+    const files = state.files;
+    const required = new Set(workspaceSnapshotDocumentIds(files, 'identity-checks'));
+    if (files.sourcePackages.some(row => required.has(row.sourcePackageId) && row.sourceDocument === null)) return;
+    return files;
+  }
+  const identities = new WeakMap<SourcePackage, ReturnType<typeof collectTesttakersRosterIdentityValues>>();
+  function readIdentities(source: SourcePackage) {
+    const known = identities.get(source);
+    if (known !== undefined) return known;
+    const values = collectTesttakersRosterIdentityValues(source);
+    identities.set(source, values);
+    return values;
+  }
+
   function committed(change: FileVersionChange | undefined, sources: SourcePackage[], events: WorkspaceActivityEvent[]) {
     if (!state || !change?.written || change.expected !== state.stamp) {
       state = undefined;
@@ -86,6 +107,7 @@ export function createWorkspaceUploadBatch(repository: WorkspaceFileReader, scop
     read,
     analysis: () => state?.analysis,
     checked: () => state?.checked,
+    identityFiles, readIdentities,
     change: (): FileVersionChange | undefined => state?.stamp ? {expected: state.stamp} : undefined,
     committed,
     invalidate() { state = undefined; }

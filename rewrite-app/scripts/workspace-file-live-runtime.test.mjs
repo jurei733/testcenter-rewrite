@@ -128,6 +128,31 @@ for(const kind of kinds)test(kind+': Source files become live without manual act
    }
    assert.deepEqual(await load('batched', true), await load('reference', false));
   });
+  await t.test('roster checks reuse only the complete current workspace and reject local and external duplicates', async () => {
+   const people = (group, login) => xml('Testtakers','', '<Group id="' + group + '" label="Batch">' +
+    '<Login name="' + login + '" mode="monitor-study"/></Group>');
+   const make = key => services.platform.createWorkspace({tenantKey:tenant.tenantKey, workspaceKey:key, displayName:key});
+   const other = await make('other-logins');
+   const target = await make('zip-logins');
+   const source = await zip(services, other.workspaceKey, [['other.xml', people('ZIP.OTHER','external-zip')]]);
+   assert.equal(source.archiveReport.importedCount, 1);
+   const reads = [];
+   const candidate = forRepository({
+    async readWorkspaceFileSnapshot(tenantId, workspaceId, documents) {
+     if (documents === 'identity-checks') reads.push(workspaceId);
+     return repository.readWorkspaceFileSnapshot(tenantId, workspaceId, documents);
+    }
+   });
+   const {archiveReport} = await zip(candidate, target.workspaceKey, [
+    ['one.xml', people('ZIP.ONE','zip-first')], ['two.xml', people('ZIP.TWO','zip-second')],
+    ['local.xml', people('ZIP.LOCAL','ZIP-FIRST')], ['other.xml', people('ZIP.FOREIGN','EXTERNAL-ZIP')]
+   ]);
+   assert.deepEqual(archiveReport.entries.map(item => item.status), ['imported','imported','rejected','rejected']);
+   assert.deepEqual(archiveReport.entries.slice(2).map(item => item.errorCode),
+     ['source_package_testtakers_login_duplicate','source_package_testtakers_login_duplicate']);
+   assert.ok(reads.includes(other.workspaceId));
+   assert.ok(!reads.includes(target.workspaceId));
+  });
   await t.test('original downloads reuse only their own catalog until the next publication', async () => {
    const key = 'batched';
    const reads = [];

@@ -9,6 +9,8 @@ import { readStandaloneVeronaPlayerResourceId } from "./source/workspace-file-pr
 import { selectCurrentWorkspaceFiles } from "./workspace-file-catalog.js";
 import { readWorkspaceFileSnapshot } from "./workspace-file-snapshot.js";
 
+import type {WorkspaceUploadBatch} from './workspace-upload-batch.js';
+
 type SourceIdentityChecksDependencies = {
   repository: Pick<FirstSliceRepository,
     | "listSourcePackagesByWorkspace"
@@ -26,6 +28,7 @@ export function createSourceIdentityChecks(dependencies: SourceIdentityChecksDep
     sourcePackage: SourcePackage;
     excludedSourcePackageIds?: string[];
     nativeReport?: boolean;
+    batch?: WorkspaceUploadBatch;
   }): Promise<void> => {
     const incomingIdentities = collectTesttakersRosterIdentityValues(
       input.sourcePackage
@@ -42,7 +45,8 @@ export function createSourceIdentityChecks(dependencies: SourceIdentityChecksDep
     ).sort((left, right) => left.workspaceKey.localeCompare(right.workspaceKey));
     const workspaceSources = await Promise.all(
       tenantWorkspaces.map(async workspace => {
-        const {sourcePackages, activityEvents} = await readWorkspaceFileSnapshot(repository, workspace, 'identity-checks');
+        const {sourcePackages, activityEvents} = await input.batch?.identityFiles(workspace)
+          ?? await readWorkspaceFileSnapshot(repository, workspace, 'identity-checks');
         const sourcePackageById = new Map(
           sourcePackages.map(sourcePackage => [
             sourcePackage.sourcePackageId,
@@ -107,9 +111,9 @@ export function createSourceIdentityChecks(dependencies: SourceIdentityChecksDep
 
     const nativeDuplicates: OriginalRosterDuplicate[] = [];
     for (const { workspace, sourcePackage, physical } of workspaceSources.flat()) {
-      const existingIdentities = collectTesttakersRosterIdentityValues(
-        sourcePackage
-      );
+      const existingIdentities = input.batch
+        ? input.batch.readIdentities(sourcePackage)
+        : collectTesttakersRosterIdentityValues(sourcePackage);
       if (!existingIdentities) {
         continue;
       }

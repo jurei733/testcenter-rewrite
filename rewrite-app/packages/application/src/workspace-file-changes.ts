@@ -233,7 +233,7 @@ export function createWorkspaceFileChanges(options: WorkspaceFileChangesDependen
     const {awaitingUnit}=checkWorkspaceFileDependencies(sourcePackage,sourcePackages,activityEvents,
       {allowMissingCheckUnit:options.allowMissingCheckUnit===true,project:options.project});
     if (file.fileType==='Testtakers') await assertTenantTesttakersIdentitiesAvailable({
-      workspace,sourcePackage,nativeReport:authority!==undefined
+      workspace,sourcePackage,batch,nativeReport:authority!==undefined
     });
     const rosterOnly=isRosterOnlyWorkspaceFile(sourcePackage);
     // Store the validated file using the same revision reservation as a Unit.
