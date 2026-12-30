@@ -1,7 +1,7 @@
 import { ChangeDetectorRef,Component, inject, type OnInit } from '@angular/core';
 import { AsyncPipe } from '@angular/common';
 import type { AppError } from '../../../app.interfaces';
-import { TestControllerService } from '../../../test-controller';
+import { TestControllerService } from '../../../test-controller/services/test-controller.service';
 import { MainDataService } from '../../services/maindata/maindata.service';
 import { MAT_DIALOG_DATA, MatDialogActions, MatDialogContent, MatDialogTitle } from '@angular/material/dialog';
 import { distinctUntilChanged, Subscription } from 'rxjs';

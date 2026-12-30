@@ -903,11 +903,12 @@ export const createInMemoryFirstSliceRepository = (): FirstSliceRepository => {
     async getContentReleaseById(contentReleaseId) {
       return state.contentReleases.get(contentReleaseId) ?? null;
     },
-    async listContentReleasesByWorkspace(tenantId, workspaceId) {
+    async listContentReleasesByWorkspace(tenantId, workspaceId, status) {
       return Array.from(state.contentReleases.values()).filter(
         contentRelease =>
           contentRelease.tenantId === tenantId &&
-          contentRelease.workspaceId === workspaceId
+          contentRelease.workspaceId === workspaceId &&
+          (status === undefined || contentRelease.status === status)
       );
     },
     async getContentReleaseActivationRevision(tenantId, workspaceId) {
@@ -988,8 +989,9 @@ export const createInMemoryFirstSliceRepository = (): FirstSliceRepository => {
     async bindOriginalLoginGroup(input) {
       return bindOriginalLoginGroup(state, input);
     },
-    async listOriginalLoginBindingsByWorkspace(tenantId, workspaceId) {
-      return structuredClone(Array.from(state.originalLoginBindings.values()).filter(binding => binding.tenantId === tenantId && binding.workspaceId === workspaceId));
+    async listOriginalLoginBindingsByWorkspace(tenantId, workspaceId, loginKey) {
+      return structuredClone(Array.from(state.originalLoginBindings.values()).filter(binding => binding.tenantId === tenantId && binding.workspaceId === workspaceId &&
+          (loginKey === undefined || binding.loginKey === loginKey)));
     },
     async materializeOriginalStudyMonitor(actor, registration) {
       const scope = actor.tenantId + '::' + actor.workspaceId;
@@ -1051,9 +1053,10 @@ export const createInMemoryFirstSliceRepository = (): FirstSliceRepository => {
       assertOriginalPersonUnique(participantSession,Array.from(state.participantSessions.values()));
       state.participantSessions.set(participantSession.participantSessionId, structuredClone(participantSession));
     },
-    async listParticipantRosterEntriesByWorkspace(tenantId, workspaceId) {
+    async listParticipantRosterEntriesByWorkspace(tenantId, workspaceId, loginKey) {
       return Array.from(state.participantRosterEntries.values()).filter(
-        entry => entry.tenantId === tenantId && entry.workspaceId === workspaceId
+        entry => entry.tenantId === tenantId && entry.workspaceId === workspaceId &&
+          (loginKey === undefined || entry.loginKey === loginKey)
       );
     },
     async listOperationalLoginMigrationCandidatesByWorkspace(

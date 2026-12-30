@@ -256,14 +256,34 @@ await withOwnedNativeParticipantBrowser({scenario: 'native-simple-api-' + major,
       assert.deepEqual(proof.inserted, {focused: true, events: [['input', true]]});
       console.log('PASS official native Simple Player Verona ' + api + ' inserted text without keyup or blur');
 
-      // Reload from the browser while focus is still in the field. There is
-      // no menu click or navigation handshake to close the player's debounce.
+      // Record the real reload handshake without adding a wait between the edit
+      // and the browser command. Only the outgoing page can see both messages.
+      if (major === '6') {
+        await page.waitForFunction(() => !!navigator.serviceWorker.controller);
+        await page.evaluate(() => {
+          const notices = [];
+          navigator.serviceWorker.addEventListener('message', event => {
+            if (event.source === navigator.serviceWorker.controller &&
+                event.data?.type === 'testcenter-prepare-native-reload-v1') notices.push('reload');
+          });
+          window.addEventListener('message', event => {
+            if (event.source === document.querySelector('iframe.unitHost')?.contentWindow &&
+                event.data?.type === 'tcSimpleInputFlushed') notices.push('reported');
+          });
+          window.addEventListener('pagehide', () => sessionStorage.setItem('test-reload', notices.join(',')),
+            {once: true});
+        });
+      }
+      // Reload with focus still in the input, without a menu click or blur.
       await page.keyboard.insertText('β');
       await page.reload();
       await awaitUnit(1, firstLegend);
       proof.immediateReload = {displayed: await answerInput.inputValue(),
         stored: answerFrom((await readUnit()).dataParts)};
       assert.deepEqual(proof.immediateReload, {displayed: 'AΩβ', stored: 'AΩβ'});
+      if (major === '6') {
+        assert.equal(await page.evaluate(() => sessionStorage.getItem('test-reload')), 'reload,reported');
+      }
       console.log('PASS official native Simple Player Verona ' + api + ' focused edit survives immediate browser reload');
 
       if (major === '6') {

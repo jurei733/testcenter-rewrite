@@ -8,6 +8,7 @@ const heldAcks=new Map();
 // In the owned reload test, disconnect every client at the server as well.
 let disconnected = false;
 let stallNextRestore = false;
+let stalledAnswerPath;
 server.prependListener('connection', socket => {
   if (disconnected) socket.destroy();
 });
@@ -15,6 +16,16 @@ server.prependListener('connection', socket => {
 // acknowledge a command or commit a business effect behind the browser's back.
 server.on('request',(request,response)=>{
  const path=new URL(request.url,'http://owned.invalid').pathname;
+ // The browser has sent the edit. Stop before the API can persist it or
+ // acknowledge it, then let the test close the context while it is in flight.
+ if (request.method === 'PUT' && path === stalledAnswerPath) {
+  stalledAnswerPath = undefined;
+  request.once('end', () => process.send?.({nativeAnswerReceived: path}));
+  request.resume();
+  const cleanup = setTimeout(() => response.destroy(), 30000);
+  response.once('close', () => clearTimeout(cleanup));
+  return;
+ }
  if (stallNextRestore && request.method === 'GET' && path === '/session') {
   stallNextRestore = false;
   request.resume();
@@ -44,6 +55,10 @@ server.on('request',(request,response)=>{
   response.once('finish',()=>process.send?.({nativeWsPoll:{phase,path,status:response.statusCode}}));
 });
 process.on('message',message=>{
+ if (message?.nativeStallAnswer) {
+  stalledAnswerPath = message.nativeStallAnswer;
+  process.send?.({nativeAnswerReady: stalledAnswerPath});
+ }
  if (message?.nativeStallSession === true) {
   stallNextRestore = true;
   process.send?.({nativeStallReady: true});

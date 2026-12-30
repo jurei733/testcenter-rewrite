@@ -1,5 +1,5 @@
 import type {Pool,PoolClient} from 'pg';
-import {workspaceSnapshotDocumentIds,readOriginalPhysicalTesttakers,deriveOriginalWorkspaceContentType,repairedOriginalWorkspaceContentType,projectOriginalWorkspaceFile,type OriginalSystemCheckDirectorySnapshot,type WorkspaceSnapshotDocuments} from '@testcenter-rewrite-app/application';
+import {workspaceFileActivityTypes,workspaceSnapshotDocumentIds,readOriginalPhysicalTesttakers,deriveOriginalWorkspaceContentType,repairedOriginalWorkspaceContentType,projectOriginalWorkspaceFile,type OriginalSystemCheckDirectorySnapshot,type WorkspaceSnapshotDocuments} from '@testcenter-rewrite-app/application';
 import type {SourcePackage,WorkspaceActivityEvent} from '@testcenter-rewrite-app/domain';
 type Row=Record<string,unknown>;
 export type ContentMappers={source:(row:Row|undefined)=>SourcePackage|null;event:(row:Row|undefined)=>WorkspaceActivityEvent|null};
@@ -15,8 +15,7 @@ export async function readOriginalStudyMonitorFiles(db: PoolClient, map: Content
 
 export async function readWorkspaceFileSnapshot(db: PoolClient, map: ContentMappers,
  tenantId: string, workspaceId: string, documents: WorkspaceSnapshotDocuments | 'roster-history') {
- const eventFilter = documents === 'runtime' ? '' : `AND event_type IN ('source_package_created','source_package_replaced','source_package_assembled','source_package_deleted','workspace_file_removed',
-     'import_job_failed','import_job_completed')`;
+ const eventFilter = `AND event_type IN (${workspaceFileActivityTypes.map(type => `'${type}'`).join(',')})`;
  const catalog = {
   sourcePackages: (await db.query(`SELECT source_package_id,tenant_id,workspace_id,file_name,media_type,
    NULL AS content_structure_json,NULL AS source_document_text,status,uploaded_at FROM source_packages WHERE tenant_id=$1 AND workspace_id=$2`,[tenantId,workspaceId])).rows.map(map.source).filter(present),

@@ -1,6 +1,7 @@
 import type {AdminUser,ApplicationSettings} from '@testcenter-rewrite-app/domain';
 import {defaultApplicationSettings} from '@testcenter-rewrite-app/domain';
-import type {ApplicationSettingsPort,FirstSliceRepository} from './index.js';
+import type { ApplicationSettingsPort } from './ports/administration-contracts.js';
+import type { FirstSliceRepository } from './ports/repository-contracts.js';
 import type {OriginalAuthenticationPort} from './original-authentication.js';
 import type {OriginalApplicationAsset} from './original-application-asset.js';
 import {FirstSliceError} from './first-slice-error.js';
@@ -21,7 +22,15 @@ export type OriginalAssetPort={
   setAssignments(input:{token:string;body:unknown}):Promise<void>;
   file(input:{storedName:string}):ReturnType<FirstSliceRepository['getOriginalApplicationAssetByStoredName']>;
 };
-export function createOriginalAssetPort(input:{repository:FirstSliceRepository;settings:ApplicationSettingsPort;auth:OriginalAuthenticationPort;
+
+type AssetRepository = Pick<FirstSliceRepository,
+  'getAdminSessionByToken'
+  | 'getOriginalApplicationAssetByStoredName'
+  | 'getOriginalApplicationAssets'
+  | 'mutateApplicationSettings'
+>;
+
+export function createOriginalAssetPort(input:{repository: AssetRepository;settings:ApplicationSettingsPort;auth:OriginalAuthenticationPort;
   upload:(request:Parameters<ApplicationSettingsPort['uploadApplicationAsset']>[0])=>Promise<OriginalApplicationAsset>;
   admin:(token:string,root:boolean)=>Promise<AdminUser>;now:()=>string;id:()=>string}):OriginalAssetPort {
   return {

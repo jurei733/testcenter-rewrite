@@ -1,3 +1,4 @@
+import { resolveMonitorSuperState } from '@testcenter-rewrite-app/contracts';
 import type { TestSessionChange } from '../../common/test-session-change.interface';
 import {
   type Booklet,
@@ -52,46 +53,7 @@ export class TestSessionUtil {
   }
 
   private static getSuperState(session: TestSessionData): TestSessionSuperState {
-    const state = session.testState;
-
-    if (this.hasState(state, 'status', 'pending')) {
-      return 'pending';
-    }
-    if (this.hasState(state, 'status', 'locked')) {
-      return 'locked';
-    }
-    if (this.hasState(state, 'CONTROLLER', 'ERROR')) {
-      return 'error';
-    }
-    if (this.hasState(state, 'CONTROLLER', 'TERMINATED')) {
-      return 'controller_terminated';
-    }
-    if (this.hasState(state, 'CONTROLLER', 'TERMINATED_PAUSED')) {
-      return 'controller_terminated';
-    }
-    if (this.hasState(state, 'CONNECTION', 'LOST')) {
-      return 'connection_lost';
-    }
-    if (this.hasState(state, 'CONTROLLER', 'PAUSED')) {
-      return 'paused';
-    }
-    if (this.hasState(state, 'FOCUS', 'HAS_NOT')) {
-      return 'focus_lost';
-    }
-    if (TestSessionUtil.idleSinceMinutes(session) > 5) {
-      return 'idle';
-    }
-    if (this.hasState(state, 'CONNECTION', 'WEBSOCKET')) {
-      return 'connection_websocket';
-    }
-    if (this.hasState(state, 'CONNECTION', 'POLLING')) {
-      return 'connection_polling';
-    }
-    return 'ok';
-  }
-
-  private static idleSinceMinutes(testSession: TestSessionData): number {
-    return (Date.now() - testSession.timestamp * 1000) / (1000 * 60);
+    return resolveMonitorSuperState(session.testState, Date.now() - session.timestamp * 1000);
   }
 
   private static parseJsonState<T>(testStateObject: Record<string, string>, key: string): T | null {

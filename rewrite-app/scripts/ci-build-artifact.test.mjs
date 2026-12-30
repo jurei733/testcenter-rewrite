@@ -1,7 +1,8 @@
+import { fileDigests, serverModulePaths } from "./server-module-digests.mjs";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import test from "node:test";
 import { buildArtifact, buildRoots, validateArchivePaths, validateManifest } from "./ci-build-artifact.mjs";
 
@@ -50,3 +51,29 @@ test("a build containing a symlink cannot be restored", () => fixture(async ({ r
   await buildArtifact("pack", root, archive, commit);
   await assert.rejects(buildArtifact("restore", root, archive, commit), /link or special file/);
 }));
+
+test("server smoke evidence follows nested route files and both compiled copies of shared rows", async t => {
+  const app = await mkdtemp(join(tmpdir(), "smoke-evidence-"));
+  t.after(() => rm(app, { recursive: true, force: true }));
+  const files = [
+    "scripts/server-module-digests.mjs",
+    "apps/api/src/http/monitor.ts",
+    "apps/api/dist/apps/api/src/http/monitor.js",
+    "packages/store-shared/src/roster.ts",
+    "packages/sqlite-store/dist/packages/store-shared/src/roster.js",
+    "packages/postgres-store/dist/packages/store-shared/src/roster.js"
+  ];
+  for (const file of [...files, "apps/api/src/http/monitor.test.ts", "apps/api/src/integration/check.ts"]) {
+    await mkdir(dirname(join(app, file)), { recursive: true });
+    await writeFile(join(app, file), file);
+  }
+  const inputs = await serverModulePaths(app, ["apps/api", "packages/store-shared"]);
+  assert.deepEqual(inputs, files);
+  const original = await fileDigests(app, inputs);
+  assert.deepEqual(Object.keys(original), files);
+  const compiled = files.at(-1);
+  await writeFile(join(app, compiled), "changed");
+  assert.notEqual((await fileDigests(app, inputs))[compiled], original[compiled]);
+  await rm(join(app, compiled));
+  await assert.rejects(fileDigests(app, inputs), { code: "ENOENT" });
+});

@@ -55,10 +55,18 @@ export function repairedOriginalWorkspaceContentType(files:Files,cachedType:stri
  * row must not resurrect a Login removed from those files. Legacy explicit
  * roster imports have no physical-file lineage and retain their own adapter. */
 export function readOriginalPhysicalLoginMode(files:Files,loginKey:string,project:Project):{managed:boolean;mode:string|null}{
+ return physicalLoginMode(physicalLoginModes(files, project), loginKey);
+}
+
+export function physicalLoginMode(modes: Map<string, string | null> | null, loginKey: string) {
+ return {managed: modes !== null, mode: modes?.get(loginKey) ?? null};
+}
+
+export function physicalLoginModes(files: Files, project: Project): Map<string, string | null> | null {
  const managed=files.activityEvents.some(event=>event.eventType==='source_package_created'&&event.details.intakeMode==='workspace_file'&&
   typeof event.details.fileName==='string'&&event.details.fileName.startsWith('Testtakers/'));
- if(!managed)return{managed:false,mode:null};
- const matches:string[]=[];
+ if (!managed) return null;
+ const modes = new Map<string, string | null>();
  for(const source of selectOriginalPhysicalWorkspaceFiles(files).filter(row=>row.fileName.startsWith('Testtakers/'))){
   const text=project(source).sourceText;if(text===null||/<!DOCTYPE\b/i.test(text))continue;
   try{
@@ -66,10 +74,13 @@ export function readOriginalPhysicalLoginMode(files:Files,loginKey:string,projec
    if(invalid||root?.tagName!=='Testtakers')continue;
    for(const group of Array.from(root.childNodes).filter(node=>node.nodeType===1&&(node as Element).tagName==='Group') as Element[])
     for(const login of Array.from(group.childNodes).filter(node=>node.nodeType===1&&(node as Element).tagName==='Login') as Element[])
-     if(login.getAttribute('name')===loginKey)matches.push(login.getAttribute('mode')||'run-demo');
+    {
+     const name = login.getAttribute('name');
+     if (name !== null) modes.set(name, modes.has(name) ? null : login.getAttribute('mode') || 'run-demo');
+    }
   }catch{/* An unreadable current file cannot authenticate a retained row. */}
  }
- return{managed:true,mode:matches.length===1?matches[0]!:null};
+ return modes;
 }
 type Collection<Row>=Map<string,Row>|Record<string,Row>;
 const values=<Row>(rows:Collection<Row>)=>rows instanceof Map?[...rows.values()]:Object.values(rows);

@@ -260,8 +260,8 @@ for(const kind of kinds)test(`${kind}: real native Test creation is durable, sco
     await upload('player.html','<html><script type="application/ld+json">'+JSON.stringify({$schema:'https://raw.githubusercontent.com/verona-interfaces/metadata/master/verona-module-metadata.json',id:'owned-native-player',version:'1.2.3',specVersion:'6.0',metadataVersion:'2.0',type:'player',name:[{lang:'en',value:'Owned Player'}]})+'</script><main>Owned</main></html>','text/html');
     await upload('unit.xml',xml('Unit','<Metadata><Id>OWNED.NATIVE.UNIT</Id><Label>Owned Unit</Label></Metadata><Definition player="owned-native-player@1.2.3">Owned definition</Definition>'));
     await upload('assigned.xml',booklet('OWNED.ASSIGNED','Assigned',true));await upload('unassigned.xml',booklet(native.bookletName,labels.firstLabel));
-    const namesOwned=['owned-create','owned-other','owned-entry','owned-timer','owned-timer-http','owned-atomic','owned-review','owned-after-delete','owned-legacy','owned-cross-writer','owned-unit-native','owned-unit-peer','owned-unit-delivery','owned-test-delivery','owned-large-state'];
-    await services.workspaceAdminRead.importParticipantRoster({...scope,rosterText:xml('Testtakers','<Metadata/><Group id="Owned.Create" label="Owned create">'+namesOwned.map(name=>`<Login name="${name}" pw="${password}" mode="${name==='owned-review'?'run-review':'run-hot-return'}"><Booklet codes="Owned">OWNED.ASSIGNED</Booklet></Login>`).join('')+'</Group>')});
+    const namesOwned=['owned-create','owned-other','owned-entry','owned-timer','owned-timer-http','owned-atomic','owned-review','owned-simulation','owned-after-delete','owned-legacy','owned-cross-writer','owned-unit-native','owned-unit-peer','owned-unit-delivery','owned-test-delivery','owned-large-state'];
+    await services.workspaceAdminRead.importParticipantRoster({...scope,rosterText:xml('Testtakers','<Metadata/><Group id="Owned.Create" label="Owned create">'+namesOwned.map(name=>`<Login name="${name}" pw="${password}" mode="${name==='owned-review'?'run-review':name==='owned-simulation'?'run-simulation':'run-hot-return'}"><Booklet codes="Owned">OWNED.ASSIGNED</Booklet></Login>`).join('')+'</Group>')});
     const auth=async name=>{const login=await services.originalAuthentication.login({name,password});return{login,person:await services.originalAuthentication.person({loginToken:login.token,code:'Owned'})};};
     const main=await auth('owned-create'),other=await auth('owned-other');let number,run,nativeWorkspaceNumber;
     const owned=person=>repository.listTestRunsByParticipantSessionId(person.participantSession.participantSessionId);
@@ -673,6 +673,42 @@ for(const kind of kinds)test(`${kind}: real native Test creation is durable, sco
       assert.deepEqual(await clockService().enterTimer(input),expired);
       assert.equal((await clockService().read(read)).laststate.TESTLETS_TIMELEFT,'{"timed":1000}');
       await assert.rejects(clockService().enterTimer({...input,body:{...input.body,action:'reenter',previousStartedAt:expired.startedAt}}),denied(409));
+    });
+    await t.test('only a new simulation page renews a spent restricted clock', async () => {
+      for (const [login, reset] of [['owned-simulation', true], ['owned-timer', false]]) {
+        const {person} = await auth(login);
+        const testNumber = await services.originalTest.create({token:person.token, bookletName:'OWNED.ASSIGNED#page:clock'});
+        let clock = Date.now();
+        const api = createFirstSliceServices({repository, now:() => new Date(clock).toISOString(),
+          originalXmlSchemaValidator:validator, xmlSchemaProfile:'original-19'}).originalTest;
+        const read = {token:person.token, testNumber, nativeStateProtocol:'1'};
+        const initial = {...read, nativeConnectionPage:'1'};
+        const observe = () => api.enterTimer({...read, body:{unitAlias:'OWNED.NATIVE.UNIT'}});
+        const opened = await api.read(initial);
+        assert.equal(opened.mode, reset ? 'run-simulation' : 'run-hot-return');
+        const first = await observe();
+        clock = Date.parse(first.expiresAt) + 10;
+        const expired = await observe();
+        assert.equal(expired.status, 'expired');
+        await api.read(read);
+        assert.deepEqual(await observe(), expired, 'a state read cannot grant time');
+        const resumed = await api.read(initial);
+        assert.equal(resumed.firstStart, false);
+        assert.deepEqual(resumed.laststate, opened.laststate);
+        const next = await observe();
+        if (reset) {
+          assert.equal(next.status, 'running');
+          assert.equal(next.remainingMilliseconds, 60000);
+          assert.notEqual(next.startedAt, first.startedAt);
+          clock = Date.parse(next.startedAt) + 1000;
+          const again = await observe();
+          assert.equal(again.startedAt, next.startedAt);
+          assert.equal(again.expiresAt, next.expiresAt);
+          assert.ok(again.remainingMilliseconds > 58000 && again.remainingMilliseconds <= 59000);
+        } else {
+          assert.deepEqual(next, expired);
+        }
+      }
     });
     await t.test('an advisory Unit re-entry can renew an expired occurrence just once',async()=>{
       const {person}=await auth('owned-review');

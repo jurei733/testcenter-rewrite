@@ -1,3 +1,12 @@
+import {
+  type RuntimeEntryLink,
+  createRuntimeEntryLink,
+  runtimeEntryUrl,
+  parseEntryLinks,
+  entryLinkItems,
+  entryLinkCards,
+  createEntryLinksCsv
+} from "./runtime-entry-links";
 import { originalMonitorBookletErrorText } from "./original-monitor-booklet-errors";
 import { Injectable, inject } from "@angular/core";
 import { Router } from "@angular/router";
@@ -61,10 +70,7 @@ import { RewriteAppViewStateService } from "./rewrite-app-view-state.service";
 import { RewriteAppOperatorAccessService } from "./rewrite-app-operator-access.service";
 import { ApplicationSettingsService } from "./application-settings.service";
 import { ConfirmationDialogService } from "./confirmation-dialog.service";
-import {
-  buildParticipantEntryUrl,
-  participantSessionLinkRows
-} from "./participant-session-links";
+import { participantSessionLinkRows } from "./participant-session-links";
 
 type RuntimePlayerPreview = {
   hasRun: boolean;
@@ -81,14 +87,6 @@ type RuntimePlayerPreview = {
   canResume: boolean;
   canComplete: boolean;
   saveProgressLabel: string;
-};
-
-type RuntimeEntryLink = {
-  loginKey: string;
-  groupKey: string;
-  bookletKey: string;
-  displayName?: string;
-  url: string;
 };
 
 const participantGroupLabel = (
@@ -1044,78 +1042,11 @@ export class RuntimeViewFacade {
   }
 
   get entryLinkItems(): RecordCollectionItem[] {
-    return this.parseEntryLinksView().map(link => ({
-      headline: link.displayName || link.loginKey,
-      subline: link.displayName ? link.loginKey : link.url,
-      badges: [link.groupKey, link.bookletKey || "default booklet"],
-      rows: [
-        { label: "Login", value: link.loginKey },
-        { label: "Group", value: link.groupKey },
-        { label: "Booklet", value: link.bookletKey || "active release default" },
-        { label: "Display Name", value: link.displayName || "none" },
-        { label: "URL", value: link.url, href: link.url }
-      ],
-      selected: this.runtime.loginKey.trim() === link.loginKey,
-      actionLabel: "Use Entry Link",
-      actionPayload: {
-        loginKey: link.loginKey,
-        groupKey: link.groupKey,
-        bookletKey: link.bookletKey,
-        displayName: link.displayName ?? ""
-      },
-      actions: [
-        {
-          label: "Open Participant Entry",
-          payload: {
-            loginKey: link.loginKey,
-            groupKey: link.groupKey,
-            bookletKey: link.bookletKey,
-            displayName: link.displayName ?? "",
-            url: link.url
-          }
-        }
-      ]
-    }));
+    return entryLinkItems(this.parseEntryLinksView(), this.runtime);
   }
 
   get entryLinkCards(): SummaryCard[] {
-    const links = this.parseEntryLinksView();
-    const explicitBookletCount = links.filter(link => link.bookletKey.trim()).length;
-    const defaultBookletCount = Math.max(links.length - explicitBookletCount, 0);
-    const tenantKey = this.uiState.workspace.tenantKey.trim();
-    const workspaceKey = this.uiState.workspace.workspaceKey.trim();
-
-    return [
-      {
-        label: "Entry Links",
-        headline: String(links.length),
-        detail:
-          links.length > 0
-            ? "Participant start links are generated for this workspace."
-            : "Generate links from roster rows or saved roster entries."
-      },
-      {
-        label: "Scope",
-        headline: workspaceKey || "No workspace",
-        detail: tenantKey || "No tenant selected"
-      },
-      {
-        label: "Booklets",
-        headline: `${explicitBookletCount} explicit`,
-        detail:
-          defaultBookletCount > 0
-            ? `${defaultBookletCount} use the active release default.`
-            : "Every link carries an explicit booklet key."
-      },
-      {
-        label: "CSV",
-        headline: links.length > 0 ? "Ready" : "Not ready",
-        detail:
-          links.length > 0
-            ? "Preview and download contain the current link set."
-            : "CSV export will be populated after link generation."
-      }
-    ];
+    return entryLinkCards(this.parseEntryLinksView(), this.uiState.workspace);
   }
 
   get participantLaunchpadCards(): SummaryCard[] {
@@ -1514,7 +1445,7 @@ export class RuntimeViewFacade {
           bookletKey: entry.bookletKey ?? ""
         };
         const selectionBookletKey = entry.bookletKey ?? this.runtime.bookletKey.trim();
-        const entryUrl = this.buildParticipantEntryUrl(
+        const entryUrl = runtimeEntryUrl(
           this.uiState.workspace.tenantKey.trim(),
           this.uiState.workspace.workspaceKey.trim(),
           link
@@ -1796,7 +1727,7 @@ export class RuntimeViewFacade {
     if (links.length === 0) {
       return "Generate entry links to preview CSV.";
     }
-    return this.createEntryLinksCsv(links);
+    return createEntryLinksCsv(links);
   }
 
   get participantRunHistoryItems(): RecordCollectionItem[] {
@@ -4132,21 +4063,11 @@ export class RuntimeViewFacade {
     if (!this.canGenerateSavedRosterEntryLinks) {
       return;
     }
-    const links = this.parseParticipantRosterView().map(entry => ({
-      loginKey: entry.loginKey,
-      groupKey: entry.groupKey,
-      bookletKey: entry.bookletKey ?? "",
-      displayName: entry.displayName ?? "",
-      url: this.buildParticipantEntryUrl(
-        this.uiState.workspace.tenantKey.trim(),
-        this.uiState.workspace.workspaceKey.trim(),
-        {
-          loginKey: entry.loginKey,
-          groupKey: entry.groupKey,
-          bookletKey: entry.bookletKey ?? ""
-        }
-      )
-    }));
+    const links = this.parseParticipantRosterView().map(entry => createRuntimeEntryLink(
+      this.uiState.workspace.tenantKey.trim(),
+      this.uiState.workspace.workspaceKey.trim(),
+      entry
+    ));
     this.runtime.entryLinksView = JSON.stringify({ links }, null, 2);
     this.persistState();
     this.renderNow();
@@ -4167,7 +4088,7 @@ export class RuntimeViewFacade {
     downloadTextFile({
       filename: `${workspaceKey}-participant-entry-links.csv`,
       mediaType: "text/csv;charset=utf-8",
-      text: this.createEntryLinksCsv(links)
+      text: createEntryLinksCsv(links)
     });
   }
 
@@ -5309,18 +5230,7 @@ export class RuntimeViewFacade {
   private parseEntryRosterRows(): RuntimeEntryLink[] {
     const tenantKey = this.uiState.workspace.tenantKey.trim();
     const workspaceKey = this.uiState.workspace.workspaceKey.trim();
-    return this.parseEntryRosterRowsPreview().map(link => {
-      const entryLink = {
-        loginKey: link.loginKey,
-        groupKey: link.groupKey,
-        bookletKey: link.bookletKey ?? "",
-        displayName: link.displayName ?? ""
-      };
-      return {
-        ...entryLink,
-        url: this.buildParticipantEntryUrl(tenantKey, workspaceKey, entryLink)
-      };
-    });
+    return this.parseEntryRosterRowsPreview().map(entry => createRuntimeEntryLink(tenantKey, workspaceKey, entry));
   }
 
   private parseEntryRosterRowsPreview(): ParsedParticipantRosterEntry[] {
@@ -5342,10 +5252,7 @@ export class RuntimeViewFacade {
   }
 
   private parseEntryLinksView(): RuntimeEntryLink[] {
-    const payload = parseJsonDocument<{ links: RuntimeEntryLink[] }>(
-      this.runtime.entryLinksView
-    );
-    return Array.isArray(payload?.links) ? payload.links : [];
+    return parseEntryLinks(this.runtime.entryLinksView);
   }
 
   private parseParticipantRosterView(): ListParticipantRosterResponse["items"] {
@@ -5360,38 +5267,6 @@ export class RuntimeViewFacade {
       this.runtime.participantSessionsView
     );
     return Array.isArray(payload?.items) ? payload.items : [];
-  }
-
-  private buildParticipantEntryUrl(
-    tenantKey: string,
-    workspaceKey: string,
-    link: Omit<RuntimeEntryLink, "url">
-  ): string {
-    return buildParticipantEntryUrl({
-      tenantKey,
-      workspaceKey: workspaceKey || "demo-workspace",
-      loginKey: link.loginKey,
-      groupKey: link.groupKey,
-      bookletKey: link.bookletKey
-    });
-  }
-
-  private createEntryLinksCsv(links: RuntimeEntryLink[]): string {
-    const rows = [
-      ["loginKey", "groupKey", "bookletKey", "url", "displayName"],
-      ...links.map(link => [
-        link.loginKey,
-        link.groupKey,
-        link.bookletKey,
-        link.url,
-        link.displayName ?? ""
-      ])
-    ];
-    return rows.map(row => row.map(value => this.escapeCsvValue(value)).join(",")).join("\n");
-  }
-
-  private escapeCsvValue(value: string): string {
-    return `"${value.replace(/"/g, "\"\"")}"`;
   }
 
   private createUnitResponseItems(input: {

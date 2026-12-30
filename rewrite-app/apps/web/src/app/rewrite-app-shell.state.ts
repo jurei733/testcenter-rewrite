@@ -5,7 +5,25 @@ import type {
   AdminUserStatus
 } from "@testcenter-rewrite-app/domain";
 
-import type { ActivityFeedItem, SummaryCard } from "./rewrite-app-shell.types";
+export type AppView =
+  | "home"
+  | "workspace"
+  | "content"
+  | "runtime"
+  | "participant"
+  | "system-check"
+  | "ops";
+
+export type SummaryCard = {
+  label: string;
+  headline: string;
+  detail: string;
+};
+
+export type ActivityFeedItem = {
+  title: string;
+  detail: string;
+};
 
 export interface ShellOpsState {
   storageKind: string;

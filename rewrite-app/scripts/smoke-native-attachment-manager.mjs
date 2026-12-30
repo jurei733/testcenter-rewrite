@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {access,mkdtemp,mkdir,readFile,writeFile} from 'node:fs/promises';
+import {access,mkdtemp,mkdir,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {chromium} from 'playwright';
-import {PDFDocument} from 'pdf-lib';
+import {captureRoute,overviewRoute,overview,sidebar} from './attachment-manager-view.mjs';
+import {attachmentFileChecks} from './attachment-file-checks.mjs';
+import {attachmentCaptureSteps} from './attachment-capture-steps.mjs';
 import QRCode from 'qrcode';
 import {bindNativeSmokeServerOwner,stopNativeSmokeServer} from './native-monitor-smoke-io.mjs';
 import {raceWithSmokeDeadline} from './smoke-deadline.mjs';
@@ -28,12 +30,7 @@ const ownedGroup='experimental-attachment-owned';
 const manager={tenant:'demo-tenant',workspace:'owned-attachment',group:ownedGroup,label:'Eigene Gruppe Ω',person:'attach-own-person',login:'attach-own-manager'};
 const reader={tenant:manager.tenant,workspace:manager.workspace,group:'owned-attachment-read',label:'Lesegruppe Ω',person:'attach-reader-person',login:'attach-reader-monitor'};
 const foreign={tenant:'other-attachment-tenant',workspace:manager.workspace,group:ownedGroup,label:'Fremder Mandant Ω',person:'attach-foreign-person',login:'attach-foreign-manager'};
-const routeBase=target=>'/app/attachment-manager/'+encodeURIComponent(target.group);
-const overviewRoute=target=>routeBase(target)+'/attachment-overview';
-const captureRoute=target=>routeBase(target)+'/capture-image';
 const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
-const overview=view=>view.locator('app-native-attachment-overview');
-const sidebar=view=>overview(view).locator('mat-sidenav');
 const markers=[],errors=[];
 const mark=key=>{markers.push(key);console.log(`native_attachment_manager=${key}:passed`);};
 let server,browser,base,rootToken,page;
@@ -72,113 +69,28 @@ async function goOverview(view,target,fromStarter=false){
  assert.equal(await overview(view).locator('tr[mat-row]').count(),3);
  assert.deepEqual(new Set(await overview(view).locator('.attachment-person').allTextContents()),new Set([target.personLabel]));
 }
+// Each sortable header can start a smooth horizontal scroll. Finish it
+// before tabbing again or measuring the focused row for the wheel test.
+async function waitForTableScroll(viewport){
+ await viewport.evaluate(async node=>{
+  const deadline=performance.now()+2000;
+  let left=node.scrollLeft,stable=0;
+  while(stable<3){
+   await new Promise(resolve=>requestAnimationFrame(resolve));
+   if(performance.now()>deadline)throw new Error('Attachment table kept scrolling after Tab');
+   stable=node.scrollLeft===left?stable+1:0;
+   left=node.scrollLeft;
+  }
+ });
+}
 async function select(view,target,variable='own-photo'){
  await overview(view).locator('tr[mat-row]').filter({has:view.getByText(variable,{exact:true})}).getByRole('button',{name:target.personLabel,exact:true}).click();
  await sidebar(view).locator('tr').filter({hasText:'Variable:'}).getByText(variable,{exact:true}).waitFor();
 }
-async function verifyFile(target,fileId,token,expected){
- const reply=await native(pathFor(target.photo,'file')+'/'+encodeURIComponent(fileId),token);
- assert.match(reply.headers.get('cache-control'),/private, no-store/u);
- assert.equal(reply.headers.get('content-type'),'image/png');
- assert.deepEqual(Buffer.from(await reply.arrayBuffer()),expected);
- const persisted=storedFile(fileId);
- assert.equal(persisted?.media_type,'image/png');
- assert.deepEqual(Buffer.from(persisted.data_base64,'base64'),expected);
-}
-async function downloadFile(view,expected,fileName){
- const downloaded=view.waitForEvent('download');void downloaded.catch(()=>{});
- await sidebar(view).getByRole('link',{name:'Datei herunterladen',exact:true}).click();
- const file=await downloaded;
- if(fileName instanceof RegExp)assert.match(file.suggestedFilename(),fileName);
- else assert.equal(file.suggestedFilename(),fileName);
- assert.deepEqual(await readFile(await file.path()),expected);
-}
-async function verifyTemplate(view,token,item,all=false){
- const pending=onWire(view,'GET',all?'/attachments/pages':pathFor(item,'page'));
- const download=view.waitForEvent('download');void download.catch(()=>{});
- await sidebar(view).getByRole('button',{name:all?'Alle Seitenvorlagen herunterladen':'Seitenvorlage',exact:true}).click();
- const [reply,saved]=await Promise.all([pending,download]);
- assert.equal(reply.status(),200);assert.equal(reply.headers()['content-type'],'application/pdf');
- assert.match(reply.headers()['content-disposition'],all?/pages\.pdf/u:/pages\.zip/u);
- assert.match(reply.headers()['cache-control'],/private, no-store/u);
- assert.equal(new URL(reply.url()).searchParams.has('layout'),false);
- assert.equal(await reply.request().headerValue('AuthToken'),token);
- assert.equal(await reply.request().headerValue('Authorization'),null);
- assert.equal(saved.suggestedFilename(),'Anhänge.pdf');
- const bytes=await readFile(await saved.path());
- const pdf=await PDFDocument.load(bytes);assert.equal(pdf.getPageCount(),all?2:1);assert.equal(pdf.getCreator(),'IQB-Testcenter');
- await writeFile(join(artifacts,all?'all-templates.pdf':'selected-template.pdf'),bytes);
-}
-
-async function goCapture(view){
- await sidebar(view).getByRole('link',{name:'Seite aufnehmen',exact:true}).click();
- await view.waitForURL(url=>url.pathname===captureRoute(manager));
- await view.locator('#startAttachmentCameraButton').waitFor();
-}
-async function showOptions(view){
- const summary=view.getByText('Weitere Aufnahmeoptionen',{exact:true});
- if(!(await summary.evaluate(element=>element.parentElement.open)))await summary.click();
- await view.locator('#attachmentCaptureCode').waitFor();
-}
-async function resolveTarget(view,id,status){
- const pending=onWire(view,'GET','/attachment/'+encodeURIComponent(id)+'/data');
- await view.locator('#attachmentCaptureCode').fill(id);
- await view.locator('#resolveAttachmentCodeButton:enabled').click();
- assert.equal((await pending).status(),status);
-}
-async function scan(view,bytes,id){
- const pending=onWire(view,'GET','/attachment/'+encodeURIComponent(id)+'/data');
- await view.locator('#attachmentQrImageInput').setInputFiles({name:'owned-code.png',mimeType:'image/png',buffer:bytes});
- assert.equal((await pending).status(),200);
- await view.locator('#attachmentCaptureTarget').getByText(manager.personLabel,{exact:false}).waitFor();
- await view.locator('#attachmentQrImageInput:enabled').waitFor();
-}
-async function upload(view,token,item){
- const pending=onWire(view,'POST',pathFor(item,'file'));
- await view.locator('#uploadCapturedAttachmentButton:enabled').click();
- const reply=await pending;assert.equal(reply.status(),201);
- assert.equal(await reply.request().headerValue('AuthToken'),token);
- assert.match((await reply.request().headerValue('Content-Type'))??'',/^multipart\/form-data; boundary=/u);
- await view.getByText('Anhang hochgeladen.',{exact:true}).waitFor();
- assert.equal(await view.locator('#attachmentCapturePreview,#attachmentCaptureTarget').count(),0);
-}
-async function backToOverview(view){
- await view.locator('#backToAttachmentManager').click();
- await view.waitForURL(url=>url.pathname===overviewRoute(manager));
- await overview(view).locator('tr[mat-row]').last().waitFor();
-}
-async function waitForOwnedCamera(view){
- await view.waitForFunction(()=>{
-  const video=document.querySelector('#attachmentCaptureVideo');
-  return video?.videoWidth>0&&video.srcObject?.getVideoTracks().some(track=>track.readyState==='live');
- });
-}
-async function verifyEncodingTeardown(view,qr){
- await goCapture(view);await showOptions(view);await scan(view,qr,manager.photo.attachmentId);
- await view.locator('#startAttachmentCameraButton:enabled').click();await waitForOwnedCamera(view);
- const stream=await view.locator('#attachmentCaptureVideo').evaluateHandle(video=>video.srcObject);
- try{
-  await view.evaluate(()=>{
-   const canvas=document.querySelector('app-native-attachment-capture canvas');
-   const encode=canvas.toBlob;
-   canvas.toBlob=function(callback,...args){
-    encode.call(this,blob=>{
-     window.releaseOwnedAttachmentEncoding=()=>{
-      canvas.toBlob=encode;callback(blob);delete window.releaseOwnedAttachmentEncoding;
-     };
-    },...args);
-   };
-  });
-  await view.locator('#captureAttachmentFrameButton:enabled').click();
-  await view.waitForFunction(()=>typeof window.releaseOwnedAttachmentEncoding==='function');
-  await backToOverview(view);
-  assert.ok(await stream.evaluate(media=>media.getTracks().every(track=>track.readyState==='ended')));
-  await view.evaluate(()=>window.releaseOwnedAttachmentEncoding());
-  await goCapture(view);
-  assert.equal(await view.locator('#attachmentCaptureTarget,#attachmentCapturePreview').count(),0);
-  await backToOverview(view);
- }finally{await stream.dispose();}
-}
+const {verifyFile,downloadFile,verifyTemplate}=attachmentFileChecks({native,storedFile,artifacts});
+const {
+ goCapture,showOptions,resolveTarget,scan,upload,backToOverview,waitForOwnedCamera,verifyEncodingTeardown
+}=attachmentCaptureSteps(manager);
 
 try{
  const api=pathToFileURL(resolve('apps/api/dist/apps/api/src/index.js')).href;
@@ -382,14 +294,16 @@ try{
  const rowButton=overview(page).locator('tr[mat-row]').filter({has:page.getByText('own-photo',{exact:true})})
   .getByRole('button',{name:reader.personLabel,exact:true});
  await rowButton.waitFor();
+ const tableViewport=overview(page).locator('.adminbackground');
  for(let tab=0;tab<24&&!await rowButton.evaluate(node=>document.activeElement===node);tab++){
   await page.keyboard.press('Tab');
+  await waitForTableScroll(tableViewport);
  }
  assert.equal(await rowButton.evaluate(node=>document.activeElement===node),true);
- const tableViewport=overview(page).locator('.adminbackground');
  const tableBox=await tableViewport.boundingBox();
  const rowBox=await rowButton.boundingBox();
  assert.ok(tableBox&&rowBox&&rowBox.x>=tableBox.x);
+ assert.ok(rowBox.x+rowBox.width<=tableBox.x+tableBox.width);
  const initialX=await tableViewport.evaluate(node=>node.scrollLeft);
  const wheelDelta=Math.ceil(rowBox.x-tableBox.x+32);
  await page.mouse.move(tableBox.x+tableBox.width/2,tableBox.y+Math.min(150,tableBox.height/2));

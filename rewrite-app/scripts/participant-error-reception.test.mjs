@@ -42,7 +42,7 @@ const fixture=()=>{
   loadBookletAssets:()=>{calls.assets++;return assets.promise;},recordLoadedBookletAssets(){},
   shouldPreserveCurrentTextDraft:()=>false,syncCurrentRunState(value){calls.applied++;this.current=value;},
   syncRun(){},syncCurrentUnitResponse(){},reconcileOptimisticVeronaResponse(){},restorePersistentVeronaSave(){},
-  persistLoadCompleteLog(){},loadBookletAssetsInBackground(){},refreshParticipantReviewsInternal:async()=>{},
+  persistLoadCompleteLog(){},loadBookletAssetsInBackground(){},reviewActions:{refresh:async()=>{}},
   persistState(){},refreshFromParticipantEvents(){}
  });
  Object.defineProperty(host,"consoleRun",{get(){return this.current?.testRun ?? null;}});

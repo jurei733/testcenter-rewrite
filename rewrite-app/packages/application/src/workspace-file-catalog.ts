@@ -4,6 +4,7 @@ import type { SourcePackage, WorkspaceActivityEvent, SourcePackageStatus, Worksp
   WorkspaceCatalogFile, WorkspaceFileCatalog } from '@testcenter-rewrite-app/domain';
 
 const uploadHtmlMetadata = Symbol('uploadHtmlMetadata');
+const uploadXmlMetadata = Symbol('uploadXmlMetadata');
 
 export type WorkspaceCatalogInput = {
   sourcePackageId: string;
@@ -16,32 +17,34 @@ export type WorkspaceCatalogInput = {
   resourceIdentifier: string | null;
   sourceBytes?: Uint8Array;
   [uploadHtmlMetadata]?: ReturnType<typeof inspectOriginalHtmlResource>;
+  [uploadXmlMetadata]?: Map<boolean, ReturnType<typeof inspect>>;
 };
 
-/** Only the physical projections survive between member reservations of one
- * upload. Re-read all sources, status, events and dependency edges each time.
- * The exact document comparison also catches a concurrent in-place change. */
+/** Within one upload, parse a physical document once per inspection mode.
+ * Resolve dependencies against the current catalog for every reservation. */
 export function createWorkspaceUploadProjector(project: (source: SourcePackage) => WorkspaceCatalogInput) {
-  const resources = new Map<string, {
+  const projections = new Map<string, {
     document: string; mediaType: string; file: WorkspaceCatalogInput;
   }>();
   let bytesLeft = 128 * 1024 * 1024;
   return (source: SourcePackage): WorkspaceCatalogInput => {
     const {sourcePackageId, fileName, mediaType, sourceDocument} = source;
-    if (!sourceDocument || sourceDocument.length < 4096 || /\.xml$/i.test(fileName)) return project(source);
-    const cached = resources.get(sourcePackageId);
+    const xml = /\.xml$/i.test(fileName);
+    if (!sourceDocument || (!xml && sourceDocument.length < 4096)) return project(source);
+    const cached = projections.get(sourcePackageId);
     if (cached && cached.file.fileName === fileName && cached.mediaType === mediaType &&
         cached.file.status === source.status && cached.file.uploadedAt === source.uploadedAt &&
         cached.document === sourceDocument) return cached.file;
     const file = project(source);
     // Bound the retained strings (up to two bytes per character) and buffers.
     const size = 2 * (sourceDocument.length + (file.sourceText?.length ?? 0)) + (file.sourceBytes?.byteLength ?? 0);
-    if (file.fileType !== 'Resource' || size > bytesLeft) return file;
+    if ((!xml && file.fileType !== 'Resource') || size > bytesLeft) return file;
     bytesLeft -= size;
     if (/\.html$/i.test(fileName) && file.sourceText !== null) {
       file[uploadHtmlMetadata] = inspectOriginalHtmlResource(fileName, file.sourceText, file.sourceBytes);
     }
-    resources.set(sourcePackageId, {document: sourceDocument, mediaType, file: Object.freeze(file)});
+    if (xml) file[uploadXmlMetadata] = new Map();
+    projections.set(sourcePackageId, {document: sourceDocument, mediaType, file: Object.freeze(file)});
     return file;
   };
 }
@@ -191,11 +194,24 @@ function inspect(input: WorkspaceCatalogInput, nativeCatalogVersion?: NativeCata
   return { metadata, references, moduleId };
 }
 
+function inspectForCatalog(input: WorkspaceCatalogInput, version?: NativeCatalogVersion, literal = false) {
+  const cache = input[uploadXmlMetadata];
+  if (!cache || version) return inspect(input, version, literal);
+  let result = cache.get(literal);
+  if (!result) {
+    result = inspect(input, undefined, literal);
+    cache.set(literal, result);
+  }
+  // The catalog may annotate its own copy. References are resolved afresh
+  // against the available files and are never handed out directly.
+  return {...result, metadata: {...result.metadata}};
+}
+
 /** Lightweight complete current-file read model. Import status and validation
  * are not rewritten by this projection. Unresolved/ambiguous edges stay explicit.
  */
 export function buildWorkspaceFileCatalog(inputs: WorkspaceCatalogInput[], options: {requireDependencies?: boolean; nativeCatalogVersion?: NativeCatalogVersion; literalUnits?: ReadonlySet<string>} = {}): WorkspaceFileCatalog {
-  const inspected = inputs.map(input => ({ input, ...inspect(input, options.nativeCatalogVersion, options.literalUnits?.has(input.sourcePackageId)) }));
+  const inspected = inputs.map(input => ({ input, ...inspectForCatalog(input, options.nativeCatalogVersion, options.literalUnits?.has(input.sourcePackageId)) }));
   const index = new Map<string, Set<number>>();
   const key = (type: WorkspaceFileType, value: string) => JSON.stringify([type, sourceUpper(value)]);
   for (const [at, item] of inspected.entries()) {
@@ -255,7 +271,7 @@ export function workspaceFileReplacementIdentity(input: WorkspaceCatalogInput) {
     const parsed = input[uploadHtmlMetadata] ?? inspectOriginalHtmlResource(input.fileName,input.sourceText,input.sourceBytes);
     return{fileType:input.fileType,identifier:parsed.identifier,moduleId:parsed.moduleId,version:parsed.effectiveVersion,...(parsed.widgetModel ? {widgetModel:parsed.widgetModel} : {})};
   }
-  const {metadata, moduleId: inspectedModuleId} = inspect(input);
+  const {metadata, moduleId: inspectedModuleId} = inspectForCatalog(input);
   let moduleId = inspectedModuleId, identifier = metadata.identifier, version = '';
 
   return {fileType: input.fileType, identifier, moduleId, version};

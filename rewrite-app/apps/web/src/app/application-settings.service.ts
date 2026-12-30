@@ -5,7 +5,7 @@ import type {
   UpdateApplicationSettingsRequest,
   UpdateApplicationSettingsResponse
 } from "@testcenter-rewrite-app/contracts";
-import { productionApiRoutes } from "@testcenter-rewrite-app/contracts";
+import { productionApiRoutes } from "@testcenter-rewrite-app/contracts/api-routes";
 import {
   defaultApplicationSettings,
   type ApplicationAssetSlotName,

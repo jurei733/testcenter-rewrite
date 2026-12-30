@@ -438,14 +438,43 @@ self.addEventListener("sync", event => {
   }
 });
 
+// Reloading a live test can discard the last input message from its
+// sandboxed player. Fetch the shell immediately, but allow this document
+// to drain its own player queue before the browser replaces it.
+const prepareNativeReload = id => new Promise(resolve => {
+  let reply;
+  const finish = () => {
+    clearTimeout(deadline);
+    deadline = undefined;
+    reply?.close();
+    resolve();
+  };
+  // Bound both the client lookup and the wait for an older or silent page.
+  let deadline = setTimeout(finish, 150);
+  self.clients.get(id).then(client => {
+    if (deadline === undefined) return;
+    if (client?.type !== "window" || !client.url.startsWith(APP_SHELL_URL)) return finish();
+    const { port1, port2 } = new MessageChannel();
+    reply = port1;
+    reply.onmessage = finish;
+    client.postMessage({ type: "testcenter-prepare-native-reload-v1" }, [port2]);
+  }).catch(finish);
+});
+
 const serveNavigation = event => {
   const network = fetch(event.request);
   // Refresh independently of the network response returned to the browser.
   event.waitUntil(network.then(refreshShellAfterNavigation).catch(() => {}));
-  return network.catch(async () => {
+  const response = network.catch(async () => {
     const cachedShell = await (await caches.open(CACHE_NAME)).match(APP_SHELL_URL);
     return cachedShell ?? Response.error();
   });
+  const owner = event.replacesClientId || event.clientId;
+  const path = event.request.url.slice(APP_SHELL_URL.length);
+  const reload = event.request.cache === "no-cache" || event.request.cache === "reload";
+  if (!owner || !reload || !/^native-test\/[1-9]\d*(?:[/?]|$)/.test(path)) return response;
+  const ready = prepareNativeReload(owner).catch(() => {});
+  return Promise.all([response, ready]).then(([shell]) => shell);
 };
 
 const serveStaticAsset = async request => {

@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
+import {createCheckedWorkspaceRoots} from '../packages/application/dist/packages/application/src/workspace-upload-batch.js';
+import {createWorkspaceFileRuntime} from '../packages/application/dist/packages/application/src/workspace-file-runtime.js';
+import {projectOriginalWorkspaceFile} from '../packages/application/dist/packages/application/src/source/workspace-file-projection.js';
+import {workspaceZip} from './workspace-zip-fixture.mjs';
 import test from 'node:test';
 import {mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
@@ -25,6 +29,43 @@ const unit=body=>xml('Unit','LIVE.UNIT',`<Definition player="live-player@1.2.9">
 const booklet=id=>xml('Booklet',id,'<Units><Testlet id="TIMER"><Restrictions><TimeMax minutes="5" leave="allowed"/></Restrictions><Unit id="LIVE.UNIT" label="Live Unit"/></Testlet></Units>');
 const roster=ids=>xml('Testtakers','LIVE.PEOPLE','<Group id="owned" label="Owned"><Login name="live-person" mode="run-hot-return">'+ids.map(id=>'<Booklet>'+id+'</Booklet>').join('')+'</Login></Group>');
 
+test('an upload skips only proven roots and still validates the combined archive', async () => {
+ const scope = {tenantId:'tenant', workspaceId:'workspace'};
+ const sources = [
+  ['a.xml', booklet('ZIP.FIRST')], ['b.xml', booklet('ZIP.SECOND')],
+  ['u.xml', unit('Original')], ['player.html', player('Initial')]
+ ].map(([fileName, sourceDocument]) => ({
+  ...scope, fileName, sourcePackageId:fileName, sourceDocument, status:'accepted',
+  uploadedAt:'2026-10-19T00:00:00.000Z', contentStructure:null,
+  mediaType:fileName.endsWith('.html') ? 'text/html' : 'application/xml'
+ }));
+ const calls = [];
+ const runtime = createWorkspaceFileRuntime({
+  repository:{}, project:projectOriginalWorkspaceFile, compile(members) {
+   calls.push(members);
+   return {runtimeSnapshot:{bookletEntries:[]}, diagnostics:[], members:[], sourcePackage:members[0]};
+  }
+ });
+ const read = checked => runtime.read(scope, false, {sources:structuredClone(sources), activityEvents:[]}, checked);
+ const checked = createCheckedWorkspaceRoots();
+ await read();
+ assert.equal(calls.length, 3);
+ const [first, second, combined] = calls.splice(0);
+ assert.deepEqual(combined.map(s => s.fileName), ['a.xml','u.xml','player.html','b.xml']);
+ checked.add(first);
+ checked.add(second);
+ await read(checked);
+ assert.deepEqual(calls.splice(0), [combined]);
+ assert.equal(checked.has([first[0], ...first.slice(1).reverse()]), false);
+ for (const field of ['workspaceId','tenantId','sourcePackageId','mediaType','fileName','sourceDocument']) {
+  const changed = structuredClone(first);
+  changed[1][field] += '!';
+  assert.equal(checked.has(changed), false, field);
+ }
+ sources[2].sourceDocument = unit('Modified');
+ await read(checked);
+ assert.equal(calls.length, 3);
+});
 const kinds=process.env.FIRST_SLICE_STORE==='postgres'?['postgres']:['memory','file','sqlite'];
 for(const kind of kinds)test(kind+': Source files become live without manual activation and retain test identities across current definitions',async t=>{
  const folder=await mkdtemp(join(tmpdir(),'owned-live-files-'));
@@ -42,6 +83,127 @@ for(const kind of kinds)test(kind+': Source files become live without manual act
  const scope={tenantKey:tenant.tenantKey,workspaceKey:workspace.workspaceKey};
  const upload=(fileName,sourceDocument,mediaType='application/xml')=>services.contentIntake.uploadWorkspaceFile({...scope,fileName,sourceDocument,mediaType}).catch(error=>assert.fail(JSON.stringify({fileName,code:error.errorCode,details:error.details})));
  let parent,run,initialOrigin,protectedFields;
+ if (repository.getWorkspaceFileVersion) {
+  const zip = (target, key, members) => target.contentIntake.uploadWorkspaceFile({
+   tenantKey: tenant.tenantKey, workspaceKey: key, fileName: 'batch.zip', mediaType: 'application/zip',
+   sourceDocument: 'data:application/zip;base64,' + workspaceZip(members).toString('base64')
+  });
+  const forRepository = overrides => createFirstSliceServices({
+   repository: {...repository, ...overrides}, xmlSchemaProfile: 'original-19', originalXmlSchemaValidator
+  });
+  await t.test('a shuffled ZIP reuses its snapshot and preserves the per-file reports, dependencies and bytes', async () => {
+   const members = [
+    ['first.xml', booklet('ZIP.FIRST')], ['second.xml', booklet('ZIP.SECOND')],
+    ['unit.xml', unit('Exact ZIP definition Ω')], ['player.html', player('ZIP player')], ['bytes.bin', Buffer.from([0, 255, 19])]
+   ];
+   async function load(key, fast) {
+    await services.platform.createWorkspace({tenantKey: tenant.tenantKey, workspaceKey: key, displayName: key});
+    let snapshots = 0, unfiltered = 0;
+    const candidate = forRepository({
+     ...(!fast ? {getWorkspaceFileVersion: undefined} : {}),
+     async readWorkspaceFileSnapshot(...args) {
+      snapshots++;
+      return repository.readWorkspaceFileSnapshot(...args);
+     },
+     async listSourcePackagesByWorkspace(...args) {
+      unfiltered++;
+      return repository.listSourcePackagesByWorkspace(...args);
+     }
+    });
+    const {archiveReport} = await zip(candidate, key, members);
+    assert.equal(archiveReport.importedCount, members.length, JSON.stringify(archiveReport));
+    if (fast) {
+     assert.equal(unfiltered, 0);
+     assert.equal(snapshots, 2, 'One catalog for the batch, one for the resulting publication');
+    }
+    const {items} = await services.workspaceAdminRead.getWorkspaceFileCatalog({tenantKey: tenant.tenantKey, workspaceKey: key});
+    const names = new Map(items.map(item => [item.sourcePackageId, item.fileName]));
+    const files = await Promise.all(items.map(async ({sourcePackageId, uploadedAt, dependencies, ...file}) => ({
+     ...file, sourceDocument: (await repository.getSourcePackageById(sourcePackageId)).sourceDocument,
+     dependencies: dependencies.map(({sourcePackageId: id, ...edge}) => ({...edge, target: names.get(id)}))
+    })));
+    assert.equal(files.length, members.length);
+    return {files, report: {...archiveReport, entries: archiveReport.entries.map(({sourcePackageId, ...entry}) =>
+      ({...entry, target: names.get(sourcePackageId)}))}};
+   }
+   assert.deepEqual(await load('batched', true), await load('reference', false));
+  });
+  await t.test('roster checks reuse only the complete current workspace and reject local and external duplicates', async () => {
+   const people = (group, login) => xml('Testtakers','', '<Group id="' + group + '" label="Batch">' +
+    '<Login name="' + login + '" mode="monitor-study"/></Group>');
+   const make = key => services.platform.createWorkspace({tenantKey:tenant.tenantKey, workspaceKey:key, displayName:key});
+   const other = await make('other-logins');
+   const target = await make('zip-logins');
+   const source = await zip(services, other.workspaceKey, [['other.xml', people('ZIP.OTHER','external-zip')]]);
+   assert.equal(source.archiveReport.importedCount, 1);
+   const reads = [];
+   const candidate = forRepository({
+    async readWorkspaceFileSnapshot(tenantId, workspaceId, documents) {
+     if (documents === 'identity-checks') reads.push(workspaceId);
+     return repository.readWorkspaceFileSnapshot(tenantId, workspaceId, documents);
+    }
+   });
+   const {archiveReport} = await zip(candidate, target.workspaceKey, [
+    ['one.xml', people('ZIP.ONE','zip-first')], ['two.xml', people('ZIP.TWO','zip-second')],
+    ['local.xml', people('ZIP.LOCAL','ZIP-FIRST')], ['other.xml', people('ZIP.FOREIGN','EXTERNAL-ZIP')]
+   ]);
+   assert.deepEqual(archiveReport.entries.map(item => item.status), ['imported','imported','rejected','rejected']);
+   assert.deepEqual(archiveReport.entries.slice(2).map(item => item.errorCode),
+     ['source_package_testtakers_login_duplicate','source_package_testtakers_login_duplicate']);
+   assert.ok(reads.includes(other.workspaceId));
+   assert.ok(!reads.includes(target.workspaceId));
+  });
+  await t.test('original downloads reuse only their own catalog until the next publication', async () => {
+   const key = 'batched';
+   const reads = [];
+   const candidate = forRepository({
+    async readWorkspaceFileSnapshot(...args) {
+     reads.push(args[2]);
+     return repository.readWorkspaceFileSnapshot(...args);
+    },
+    async getContentReleaseActivationRevision() { assert.fail('an active live publication needs no activation'); },
+    async listContentReleasesByWorkspace(...args) {
+     assert.equal(args[2], 'active', 'no draft snapshots for a live publication');
+     return repository.listContentReleasesByWorkspace(...args);
+    }
+   });
+   const list = workspaceKey => candidate.workspaceAdminRead.getWorkspaceFileCatalog({
+    tenantKey: tenant.tenantKey, workspaceKey, original: {includeDependencies: false}
+   });
+   const original = await list(key);
+   const count = original.items.length;
+   assert.ok(count > 0);
+   original.items.splice(0);
+   assert.equal((await list(key)).items.length, count);
+   assert.deepEqual(reads, ['runtime']);
+   assert.equal((await list('reference')).items.length, count);
+   assert.deepEqual(reads, ['runtime', 'runtime']);
+   const {archiveReport} = await zip(candidate, key, [['alpha.txt', 'one'], ['beta.txt', 'two']]);
+   assert.equal(archiveReport.importedCount, 2);
+   assert.equal((await list(key)).items.length, count + 2);
+   assert.equal((await list('reference')).items.length, count);
+  });
+  await t.test('a competing catalog write rejects the stale reservation but keeps the committed prefix', async () => {
+   const key = 'concurrent-archive';
+   await services.platform.createWorkspace({tenantKey: tenant.tenantKey, workspaceKey: key, displayName: key});
+   const target = {tenantKey: tenant.tenantKey, workspaceKey: key};
+   let attempts = 0;
+   const candidate = forRepository({
+    async reserveWorkspaceFileUpload(input) {
+     if (++attempts === 2) {
+      await services.contentIntake.uploadWorkspaceFile({...target, fileName: 'peer.txt',
+        mediaType: 'text/plain', sourceDocument: 'other writer'});
+     }
+     return repository.reserveWorkspaceFileUpload(input);
+    }
+   });
+   await assert.rejects(zip(candidate, key, [['first.txt','one'], ['stale.txt','two'], ['last.txt','three']]),
+    error => error.statusCode === 409 && error.errorCode === 'workspace_file_upload_conflict');
+   assert.equal(attempts, 2);
+   const current = await services.workspaceAdminRead.getWorkspaceFileCatalog(target);
+   assert.deepEqual(current.items.map(file => file.fileName).sort(), ['Resource/first.txt', 'Resource/peer.txt']);
+  });
+ }
  await t.test('Source filename-derived Player IDs resolve through actual live publication and participant resources',async()=>{
   const fallbackScope={tenantKey:tenant.tenantKey,workspaceKey:'filename-player'};
   await services.platform.createWorkspace({...fallbackScope,displayName:'Owned filename Player'});
@@ -114,6 +276,56 @@ for(const kind of kinds)test(kind+': Source files become live without manual act
   assert.deepEqual(await repository.getContentReleaseById(initialOrigin.contentReleaseId),initialOrigin,'The live view must not rewrite the historical release artifact.');
   assert.equal((await repository.listContentReleasesByWorkspace(tenant.tenantId,workspace.workspaceId)).length,releaseCount);
   assert.equal((await repository.listImportJobsByWorkspace(tenant.tenantId,workspace.workspaceId)).length,beforeCount);
+ });
+ if (repository.getWorkspaceFileVersion) await t.test('a live read only fetches the requested document and observes a concurrent replacement', async () => {
+  const version = () => repository.getWorkspaceFileVersion(tenant.tenantId, workspace.workspaceId);
+  const stamp = await version();
+  assert.ok(stamp);
+  assert.equal(await repository.getWorkspaceFileVersion('another-tenant', workspace.workspaceId), null);
+  const other = kind === 'sqlite' ? createSqliteFirstSliceStorage(join(folder, 'owned.sqlite'))
+    : await createPostgresFirstSliceStorage(pg.toString());
+  try {
+   const writer = createFirstSliceServices({repository: other.repository, xmlSchemaProfile: 'original-19', originalXmlSchemaValidator});
+   let changed, reads = [], snapshots = [];
+   const reader = createFirstSliceServices({xmlSchemaProfile: 'original-19', originalXmlSchemaValidator, repository: {
+    ...repository,
+    async listSourcePackagesByWorkspace() { assert.fail('Unexpected full workspace read'); },
+    async readWorkspaceFileSnapshot(...args) {
+     snapshots.push(args[2]);
+     return repository.readWorkspaceFileSnapshot(...args);
+    },
+    async getSourcePackageById(id) {
+     const source = await repository.getSourcePackageById(id);
+     reads.push(source.fileName);
+     if (changed) {
+      const replacement = changed;
+      changed = undefined;
+      await writer.contentIntake.uploadWorkspaceFile({...scope, fileName: 'extra.txt', mediaType: 'text/plain', sourceDocument: replacement});
+     }
+     return source;
+    }
+   }});
+   const read = async () => Buffer.from((await reader.participantRuntime.getResource({
+    participantSessionId: parent.participantSessionId, resourcePath: 'extra.txt'
+   })).dataBase64, 'base64').toString();
+   assert.equal(await read(), ' exact resource two Ω\n');
+   snapshots = [];
+   reads = [];
+   await other.repository.saveWorkspaceActivityEvent({
+    activityEventId: randomUUID(), tenantId: tenant.tenantId, workspaceId: workspace.workspaceId,
+    subjectId: parent.participantSessionId, subjectType: 'participant_session', actorId: null,
+    eventType: 'participant_session_resumed', occurredAt: '2026-10-23T12:00:00.000Z', summary: 'Session resumed', details: {}
+   });
+   assert.equal(await version(), stamp, 'Participant activity does not change file membership');
+   assert.equal(await read(), ' exact resource two Ω\n');
+   assert.deepEqual(reads, ['Resource/extra.txt']);
+   assert.deepEqual(snapshots, []);
+   changed = 'new bytes from another connection';
+   assert.equal(await read(), 'new bytes from another connection');
+   assert.notEqual(await version(), stamp);
+   assert.equal(await read(), 'new bytes from another connection');
+   assert.deepEqual(await repository.getContentReleaseById(initialOrigin.contentReleaseId), initialOrigin);
+  } finally { await other.shutdown(); }
  });
  await t.test('a later Booklet joins the same workspace and the same participant session',async()=>{
   await upload('b.xml',booklet('LIVE.B'));await upload('people.xml',roster(['LIVE.A','LIVE.B']));

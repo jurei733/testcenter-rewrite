@@ -34,7 +34,7 @@ const fixture=(request=async()=>({currentRunState:state(run)}),execute=()=>asser
   activeControllerError:Object.assign(()=>error,{set:value=>{error=value;}}),participantErrorReceptionSuspended:false,
   participantEvents:{suspend(){calls.suspended++;},stop(){},start(){calls.started++;}},captureTimerLifecycleTransitions(){},syncParticipantHeaderVisibility(){},syncActiveBookletCustomTexts(){},
   recordLoadedBookletAssets(){},shouldPreserveCurrentTextDraft:()=>false,syncCurrentRunState(value){this.currentRunState=value;calls.applied++;},syncCurrentUnitResponse(){},
-  reconcileOptimisticVeronaResponse(){},restorePersistentVeronaSave(){},persistLoadCompleteLog(){},loadBookletAssetsInBackground(){},refreshParticipantReviewsInternal:async()=>{},persistState(){},
+  reconcileOptimisticVeronaResponse(){},restorePersistentVeronaSave(){},persistLoadCompleteLog(){},loadBookletAssetsInBackground(){},reviewActions:{refresh:async()=>{}},persistState(){},
   settleVeronaAutoSaveBeforeForegroundAction:async()=>{calls.drained++;return null;},saveCurrentDraftBeforeCompleteInternal:async()=>{calls.saved++;},
   veronaSaveBarriers:createParticipantSaveBarriers(),clearVeronaSaveBuffer(){},drainVeronaSaveQueue:async()=>{},ephemeralUnitResponses:new Map(),nativeConsoleCommandFailed(error){calls.failures.push(error);},commandReloadSequence:{update(){calls.reloads++;}},presentParticipantStarter(){calls.starter++;},replaceSelectedRunEntryLink:async()=>{},commandControllerState:null,remoteTerminalErrorRunId:null});
  return {host,calls};
@@ -655,4 +655,35 @@ test('a lost remote terminal timer reply retries its original interruption witho
  assert.equal(f.host.pendingControllerStatus,'TERMINATED');assert.equal(f.calls.drained,0);
  await f.host.applyReceivedParticipantCommand(command,new AbortController().signal,allocate);
  assert.deepEqual(packets[1],packets[0]);assert.equal(sequence,2);assert.equal(executions,1);assert.equal(f.calls.drained,1);
+});
+
+test('review refresh owns the selected session, run and unit after console state arrives', async () => {
+  const currentRunState = state(run);
+  const { host } = fixture(async label => label === 'Participant Controller'
+    ? { controllerContext: { participantSession: session, testRun: run } }
+    : { currentRunState });
+  const calls = [];
+  host.reviewActions.refresh = async (value, quiet, isCurrent) => {
+    calls.push({ value, quiet, isCurrent });
+  };
+
+  await host.refreshCurrentStateInternal(true);
+  assert.equal(calls.length, 1);
+  const [{ value, quiet, isCurrent }] = calls;
+  assert.equal(value, currentRunState);
+  assert.equal(quiet, true);
+  assert.equal(isCurrent(), true);
+
+  for (const [target, field] of [
+    [host.runtime, 'testRunId'],
+    [host.runtime, 'participantSessionId']
+  ]) {
+    const original = target[field];
+    target[field] = 'different';
+    assert.equal(isCurrent(), false, field);
+    target[field] = original;
+    assert.equal(isCurrent(), true);
+  }
+  host.currentRunState = { ...currentRunState, currentUnit: { unitKey: 'next' } };
+  assert.equal(isCurrent(), false);
 });

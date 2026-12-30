@@ -5,13 +5,13 @@ import ts from 'typescript';
 import * as core from '@angular/core';
 import {BehaviorSubject} from 'rxjs';
 import * as domain from '@testcenter-rewrite-app/domain';
-import * as contracts from '@testcenter-rewrite-app/contracts';
+import * as apiRoutes from '@testcenter-rewrite-app/contracts/api-routes';
 class Api{}class Session{}let bindings,effects,ApplicationSettingsService;
 function load(name){
  const code=ts.transpileModule(readFileSync(new URL('../apps/web/src/app/'+name,import.meta.url),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,experimentalDecorators:true}}).outputText;
  const exports={};new Function('exports','require',code)(exports,spec=>{
   if(spec==='@angular/core')return {...core,Injectable:()=>v=>v,inject:key=>{assert.ok(bindings.has(key));return bindings.get(key);},effect:fn=>{effects.push(fn);},untracked:fn=>fn()};
-  if(spec==='@testcenter-rewrite-app/domain')return domain;if(spec==='@testcenter-rewrite-app/contracts')return contracts;
+  if(spec==='@testcenter-rewrite-app/domain')return domain;if(spec==='@testcenter-rewrite-app/contracts/api-routes')return apiRoutes;
   if(spec==='rxjs')return {BehaviorSubject};
   if(spec.endsWith('rewrite-app-api.service'))return {RewriteAppApiService:Api};
   if(spec.endsWith('native-session.service'))return {NativeMonitorSessionService:Session};
@@ -98,7 +98,7 @@ test('a delayed public settings read cannot undo a newer title or maintenance no
   const newerSettings={...domain.defaultApplicationSettings,appTitle:'New title',globalWarningText:'Current notice',globalWarningExpiresAt:null};
   bindings.get(Api).send=async(method,path)=>{
    assert.equal(method,'GET');
-   assert.equal(path,contracts.productionApiRoutes.system.getApplicationSettings);
+   assert.equal(path,apiRoutes.productionApiRoutes.system.getApplicationSettings);
    if(++calls===1)return delayed.promise;
    return {payload:{applicationSettings:newerSettings}};
   };

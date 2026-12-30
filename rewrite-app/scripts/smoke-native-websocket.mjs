@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {spawn} from 'node:child_process';
-import {readFile,readdir,mkdir,mkdtemp,writeFile} from 'node:fs/promises';
+import {readdir,mkdir,mkdtemp,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {createHash} from 'node:crypto';
+import { fileDigests, serverModulePaths } from "./server-module-digests.mjs";
 import {chromium} from 'playwright';
 import {createNativeWebsocketFixture} from './native-websocket-fixture.mjs';
 import {stopNativeSmokeServer} from './native-monitor-smoke-io.mjs';
@@ -14,7 +14,10 @@ export async function runNativeWebsocketSmoke(out){
  await mkdir(out,{recursive:true});const app=fileURLToPath(new URL('..',import.meta.url)),file=join(await mkdtemp(join(tmpdir(),'owned-native-ws-store-')),'owned.sqlite');
  const paths=async root=>{let files=[];for(const entry of await readdir(join(app,root),{withFileTypes:true})){const next=root+'/'+entry.name;files.push(...(entry.isDirectory()?await paths(next):[next]));}return files;};
  const sources=[...await paths('apps/web/src'),'scripts/smoke-native-websocket.mjs','scripts/native-websocket-server.mjs','scripts/native-websocket-fixture.mjs','apps/api/src/native-broadcaster.ts','apps/api/src/index.ts','apps/api/dist/apps/api/src/native-broadcaster.js','apps/api/dist/apps/api/src/index.js','package-lock.json'];
- const hashSources=async()=>Object.fromEntries(await Promise.all(sources.map(async p=>[p,createHash('sha256').update(await readFile(join(app,p))).digest('hex')]))),sourceHashes=await hashSources();
+ const hashSources = async () => fileDigests(app, [
+   ...sources, ...await serverModulePaths(app, ["apps/api"])
+ ]);
+ const sourceHashes = await hashSources();
  const checks=[],errors=[],wire=[],frames=[],events=[];let server,browser,page,monitor;
  const mark=name=>{checks.push(name);console.log('native_websocket_ui='+name+':passed');reportSmokePhase(name);};
  try{

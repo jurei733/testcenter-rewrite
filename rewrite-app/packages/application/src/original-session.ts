@@ -1,7 +1,7 @@
 import {parseOriginalTestName} from './original-test.js';
 import {originalParticipantGroupKeysEqual} from './original-participant-group.js';
 import type {ParticipantBookletAssignment, ParticipantRosterEntry, ParticipantSession, TestRun} from '@testcenter-rewrite-app/domain';
-import type {FirstSliceRepository} from './index.js';
+import type { FirstSliceRepository } from './ports/repository-contracts.js';
 import type {OriginalAuthenticationPort, OriginalAuthenticationState} from './original-authentication.js';
 import {FirstSliceError} from './first-slice-error.js';
 import {isOriginalOperationalLogin,type OriginalOperationalDefinition} from './original-operational-login.js';
@@ -35,10 +35,17 @@ export type OriginalSessionPort = {
 
 export type CompleteOriginalStudyMonitorLogin = (entry: OriginalOperationalDefinition, groups: OriginalTestGroupMonitorAccess[]) => OriginalAccessSet;
 
+type SessionRepository = Pick<FirstSliceRepository,
+  'findOriginalSessionTokenByHash'
+  | 'listOriginalParticipantGroupsByWorkspace'
+  | 'listOriginalSessionTestFlags'
+  | 'listParticipantRosterEntriesByWorkspace'
+>;
+
 /** Participant-native AccessSet boundary. No release activation, Test creation,
  * password replay, guessed ownership, or private session IDs enter its reads. */
 export function createOriginalSessionPort(input: {
-  auth: OriginalAuthenticationPort; repository: FirstSliceRepository;
+  auth: OriginalAuthenticationPort; repository: SessionRepository;
   registerDependants: (person: ParticipantSession, completeStudyLogin: CompleteOriginalStudyMonitorLogin) => Promise<OriginalAccessSet | undefined>;
   assignments: (entry: ParticipantRosterEntry, code: string) => ParticipantBookletAssignment[];
   operational: (scope:{tenantId:string;workspaceId:string},loginKey:string)=>Promise<OriginalOperationalDefinition|null>;
@@ -65,7 +72,7 @@ export function createOriginalSessionPort(input: {
   const format = async (state: OriginalAuthenticationState, immediate: boolean, includeLoginMode = false): Promise<OriginalAccessSet> => {
     const person = state.kind === 'person' ? state.participantSession : null;
     const operational=person?await input.operational(person,person.originalLoginKey!):null;
-    const entry = operational ?? (person ? (await input.repository.listParticipantRosterEntriesByWorkspace(person.tenantId, person.workspaceId))
+    const entry = operational ?? (person ? (await input.repository.listParticipantRosterEntriesByWorkspace(person.tenantId, person.workspaceId, person.originalLoginKey))
       .find(row => row.originalLoginIdentity === true && row.loginKey === person.originalLoginKey) : null);
     if (person && !entry) throw new FirstSliceError(410, 'original_login_gone', 'The Original login is no longer available.');
     const login = state.kind === 'login' ? state.login : entry!;

@@ -70,11 +70,11 @@ for(const kind of kinds)test(kind+': persisted native Systemcheck mode follows a
    if(kind==='sqlite'){
     const update=control.prepare("UPDATE workspaces SET original_content_type='test' WHERE workspace_id IN (?, ?)");
     update.run(ids.workspaceId,unrelated.workspaceId);
-    control.exec('DELETE FROM schema_migrations WHERE version=86;');
+    control.exec('DELETE FROM schema_migrations WHERE version>=86;');
    }else if(kind==='postgres'){
     await control.query("UPDATE workspaces SET original_content_type='test' WHERE workspace_id IN ($1, $2)",
      [ids.workspaceId,unrelated.workspaceId]);
-    await control.query('DELETE FROM schema_migrations WHERE version=81');
+    await control.query('DELETE FROM schema_migrations WHERE version>=81');
    }else{
     const {writeFile}=await import('node:fs/promises');
     const document=JSON.parse(await readFile(file,'utf8'));

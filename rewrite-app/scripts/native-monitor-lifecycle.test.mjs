@@ -17,9 +17,17 @@ const cache=new Map(),bindings=new Map(),tokens=new Map();
 const token=name=>{if(!tokens.has(name))tokens.set(name,class{});return tokens.get(name);};
 const stubs=new Proxy({}, {get:(_,name)=>token(name)});
 const shared={...stubs,CustomtextService:token('CustomtextService'),CustomtextPipe:class{transform(text){return text;}},BookletParserService:class{}};
-const profileContractSource=readFileSync(new URL('../packages/contracts/src/original-monitor.ts',import.meta.url),'utf8');
-const profileContractJs=ts.transpileModule(profileContractSource,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ES2022}}).outputText;
-const profileContract=await import('data:text/javascript;base64,'+Buffer.from(profileContractJs).toString('base64'));
+async function loadMonitorContract(file) {
+  const source = readFileSync(new URL('../packages/contracts/src/' + file, import.meta.url), 'utf8');
+  const js = ts.transpileModule(source, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ES2022 }
+  }).outputText;
+  return import('data:text/javascript;base64,' + Buffer.from(js).toString('base64'));
+}
+const profileContract = {
+  ...await loadMonitorContract('original-monitor.ts'),
+  ...await loadMonitorContract('monitor-super-state.ts')
+};
 bindings.set(core.ViewContainerRef,{owned:'monitor view'});
 const angular={...core,Component:()=>value=>value,Injectable:()=>value=>value,ViewChild:()=>()=>{},inject:key=>{assert.ok(bindings.has(key),'Missing test dependency '+String(key));return bindings.get(key);}};
 function load(relative){
@@ -52,12 +60,19 @@ const {MessageService}=load('shared/services/message.service.ts');
 const settle=()=>new Promise(done=>setImmediate(done));
 const deferred=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b;});return {promise,resolve,reject};};
 const clock=t=>t.mock.timers.enable({apis:['setTimeout','setInterval','Date']});
-function transport(){
- const controller=new AbortController(),access={token:'owned'};
- const session={access:()=>access,accessSignal:controller.signal,text:async()=>''};
- session.monitorSnapshot=(path,signal,subscribeToken)=>session.text('GET',path,undefined,undefined,false,signal,subscribeToken);
- bindings.set(NativeMonitorSessionService,session);
- return {backend:new BackendService(),session,controller};
+function bindMonitorSession(controller) {
+  const access = {token: 'owned'};
+  const session = {access: () => access, accessSignal: controller.signal, text: async () => ''};
+  session.monitorSnapshot = (path, signal, subscribeToken) =>
+    session.text('GET', path, undefined, undefined, false, signal, subscribeToken);
+  bindings.set(NativeMonitorSessionService, session);
+  return session;
+}
+
+function transport() {
+  const controller = new AbortController();
+  const session = bindMonitorSession(controller);
+  return {backend: new BackendService(), session, controller};
 }
 const finishPlans=new WeakMap();
 function managerFixture(controller=new AbortController()){
@@ -74,6 +89,8 @@ function componentFixture(enableAutoCheckAll=true){
  const empty=()=>({allChecked:false,numberOfSessions:0,differentBooklets:0,differentBookletSpecies:0,pausedSessions:0,lockedSessions:0,bookletStateLabels:{}});
  const tsm={checked:[],refreshTimedGotoTargets:(_selection,targets)=>rx.of(targets),getGotoReopenLimit:()=>10,getGotoInheritedReopenIds:()=>[],testCommandGoto(selection,time,targets){gotos.push({selection,time,targets});return rx.of(true);},sessions$:new rx.BehaviorSubject([]),sessionsStats$:new rx.BehaviorSubject(empty()),checkedStats$:new rx.BehaviorSubject(empty()),commandResponses$:new rx.Subject(),checkingOptions:{enableAutoCheckAll},filterOptions:{},connect(group){connected.push(group);filtersAtConnect.push(Object.keys(this.filterOptions).filter(key=>this.filterOptions[key].selected));},disconnect(){},resetFilters(){this.filterOptions={quick:{selected:false,filter:{value:''}}};},refreshFilters(){},commandFinishEverything(){finishes++;return rx.of({commandType:'terminate',testIds:['1']});}};
  const filterDialog=new rx.Subject(),filterOpen=[];let filterCloses=0;const filterOverlay={open:(component,config)=>{filterOpen.push(config);return {afterClosed:()=>filterDialog,close:()=>{filterCloses++;}};}};
+ // A component case can run on its own or after another group has signed out.
+ bindMonitorSession(controller);
  const cts={getCustomText:()=>null};bindings.set(shared.CustomtextService,cts);
  bindings.set(token('MatDialog'),{open:()=>({afterClosed:()=>confirmations,close:()=>{finishCloses++;}})});const messages=new MessageService();
  const component=new GroupMonitorComponent({open:(_component,config)=>{gotoData=config.data;return {afterClosed:()=>gotoDialog,close:()=>{gotoCloses++;},componentRef:{changeDetectorRef:{detectChanges(){dialogRenders++;}}}};}}, {params,snapshot:{}},backend,tsm,{navigateByUrl:path=>{navigated.push(path);return Promise.resolve(true);}},cts,{getAccessObject:(_,group)=>({label:group})},filterOverlay,{},{showGroup:()=>()=>{}},messages);
@@ -934,4 +951,20 @@ for(const stage of ['snapshot','lock','terminate','cancel','unsubscribed'])test(
  f.manager.testCommandResume();assert.deepEqual(f.writes.at(-1),{type:'resume',args:[],ids:['1']});
  if(['terminate','cancel'].includes(stage))assert.deepEqual(f.writes.find(row=>row.type==='lock').ids,['1','2'],'finish-all still uses its independent complete snapshot');
  f.manager.disconnect();
+});
+
+test('native monitor keeps seconds, the strict idle boundary and controller priority', t => {
+  const { TestSessionUtil } = load('group-monitor/test-session/test-session.util.ts');
+  const now = Date.parse('2026-01-01T10:00:00Z');
+  t.mock.method(Date, 'now', () => now);
+  const state = (testState, ageMs = 0) => TestSessionUtil.analyzeTestSession(
+    { testState, timestamp: (now - ageMs) / 1000 }, { error: 'missing-file' }
+  ).state;
+
+  assert.equal(state({ CONNECTION: 'WEBSOCKET' }, 300_000), 'connection_websocket');
+  assert.equal(state({ CONNECTION: 'WEBSOCKET' }, 300_001), 'idle');
+  assert.equal(state({ CONNECTION: 'POLLING' }, NaN), 'connection_polling');
+  assert.equal(state({ CONTROLLER: 'PAUSED', CONNECTION: 'LOST' }), 'connection_lost');
+  assert.equal(state({ CONTROLLER: 'TERMINATED_PAUSED', CONNECTION: 'LOST' }), 'controller_terminated');
+  assert.equal(state({ status: 'pending', CONTROLLER: 'ERROR' }), 'pending');
 });

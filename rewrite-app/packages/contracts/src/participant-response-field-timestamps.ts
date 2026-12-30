@@ -89,3 +89,12 @@ export const readParticipantResponseFieldTimestamps = (value: string | null | un
   if (!record(parsed.unitState)) throw new RangeError("A timestamped Verona response requires a unit-state object.");
   return normalizeParticipantResponseFieldTimestamps(parsed.fieldTimestamps);
 };
+
+/**
+ * An absent answer part has no initial clock. Even a signed first timestamp
+ * is accepted. A tie keeps the stored content, including an explicit null.
+ * Unit state fields use a different starting clock of zero.
+ */
+export function keepStoredAnswerPart(stored: number | undefined, incoming: number): boolean {
+  return stored !== undefined && stored >= incoming;
+}

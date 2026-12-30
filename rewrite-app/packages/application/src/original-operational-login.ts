@@ -45,8 +45,12 @@ export function isOriginalOperationalLogin(login: OriginalNativeLogin): login is
   return login.originalOperationalMode === 'monitor-group' || login.originalOperationalMode === 'monitor-study' || login.originalOperationalMode === 'sys-check-login';
 }
 
+type OperationalLoginRepository = Pick<import('./index.js').FirstSliceRepository,
+  'listOriginalOperationalLoginsByWorkspace' | 'listOperationalLoginMigrationCandidatesByWorkspace'
+>;
+
 /** Only current private provenance can turn a public candidate into a native principal. */
-export async function findOriginalOperationalDefinition(repository: import('./index.js').FirstSliceRepository,
+export async function findOriginalOperationalDefinition(repository: OperationalLoginRepository,
   scope: {tenantId:string;workspaceId:string}, loginKey: string,
   normalizeBoundary: (value:string|null|undefined)=>string|null): Promise<{definition:OriginalOperationalDefinition;passwordHash:string|null}|null> {
   const privateRows=await repository.listOriginalOperationalLoginsByWorkspace(scope.tenantId,scope.workspaceId);

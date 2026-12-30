@@ -9,7 +9,7 @@ import {parseOriginalTestName} from './original-test.js';
 import {readOriginalPerson} from './original-test-access.js';
 import type {OriginalAuthenticationPort} from './original-authentication.js';
 import {assertOriginalStudyMonitorGroup, type OriginalMonitorRepository} from './original-monitor-store.js';
-import type {FirstSliceRepository} from './index.js';
+import type { FirstSliceRepository } from './ports/repository-contracts.js';
 import type {OriginalGroupResult} from '@testcenter-rewrite-app/contracts/original-group-results';
 import {projectOriginalGroupResults} from './original-group-results.js';
 import {parseOriginalWorkspaceNumber} from './original-workspace-administration.js';

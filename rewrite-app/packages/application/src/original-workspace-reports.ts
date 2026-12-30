@@ -1,7 +1,7 @@
 import type {AttachmentFile,OriginalLoginBinding,OriginalNativeUnit,ParticipantSession,ParticipantTestLog,TestRun} from '@testcenter-rewrite-app/domain';
 import {exactParticipantTestLogTimestamp,originalUnitLogIdPrefix,originalTestLogIdPrefix,originalTestStateLogIdPrefix} from '@testcenter-rewrite-app/domain';
 import {MAX_SELECTED_RESULT_GROUPS} from '@testcenter-rewrite-app/contracts/original-group-results';
-import type {FirstSliceRepository} from './index.js';
+import type { FirstSliceRepository } from './ports/repository-contracts.js';
 import type {OriginalPersonNumberRecord} from './original-person-number.js';
 import type {OriginalTestNumberRecord} from './original-test-number.js';
 import {selectOriginalPersonNumber} from './original-person-number.js';
@@ -248,7 +248,7 @@ export async function prepareOriginalWorkspaceReviewRows(input:{
     }
   };
 }
-export function createOriginalWorkspaceReportPort(input:{repository:FirstSliceRepository;workspace:(tenantKey:string,workspaceKey:string)=>Promise<Scope>;timeZone:string;
+export function createOriginalWorkspaceReportPort(input:{repository: Pick<FirstSliceRepository, 'getOriginalWorkspaceReportSnapshot'>;workspace:(tenantKey:string,workspaceKey:string)=>Promise<Scope>;timeZone:string;
   labels:ReviewLabelReader}){
   return {async read(request:{tenantKey:string;workspaceKey:string;type:'response'|'log'|'review';dataIds:string|string[]|null;accept:string;useNewVersion:boolean}):Promise<{body:string;contentType:string}>{
     if(request.dataIds===null)throw new FirstSliceError(500,'original_report_query_invalid','Internal error.');

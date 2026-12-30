@@ -1,16 +1,21 @@
-import type {AdminRoleAssignment,Tenant,Workspace} from '@testcenter-rewrite-app/domain';
-import type {FirstSliceRepository,AdminAuthPort} from './index.js';
+import type {Tenant,Workspace} from '@testcenter-rewrite-app/domain';
+import type { FirstSliceRepository } from './ports/repository-contracts.js';
+import type { AdminAuthPort } from './ports/administration-contracts.js';
 import type {OriginalWorkspaceNumberRecord} from './original-workspace-number.js';
 import type {OriginalTestSelection} from './original-test-deletion.js';
 import {FirstSliceError} from './first-slice-error.js';
 import {originalCommandInteger,originalCommandFloatString} from './original-command-codec.js';
 import {OriginalPhpNumber,OriginalPhpObject} from './original-test-log-json.js';
-import {originalOpaqueWorkspaceRole} from './original-workspace-role.js';
+import {
+  originalExplicitWorkspaceAccess,
+  originalOpaqueWorkspaceRole,
+  type OriginalWorkspaceAdministrationScope
+} from './original-workspace-role.js';
 import type {OriginalWorkspaceWriteAuthority} from './original-workspace-write.js';
 import {originalWorkspaceFileMutationBlocked} from './original-workspace-write.js';
 import {randomUUID} from 'node:crypto';
 
-export type OriginalWorkspaceAdministrationScope={tenantId:string;workspaceId:string;tenantKey:string;workspaceKey:string};
+export { originalExplicitWorkspaceAccess, type OriginalWorkspaceAdministrationScope } from './original-workspace-role.js';
 type WorkspaceLocator={token:string;workspacePathSegment:string};
 export type OriginalWorkspaceAdministrationPort={
   information(input:WorkspaceLocator):Promise<{id:string;name:string;role:'RO'|'RW'}>;
@@ -38,12 +43,18 @@ export function readOriginalWorkspaceAdministrationCollection(state:{originalWor
 export function parseOriginalWorkspaceNumber(reference:string):string|null {
   const value=originalCommandInteger(reference);return value>0n?value.toString():null;
 }
-export function originalExplicitWorkspaceAccess(roles:Array<Pick<AdminRoleAssignment,'adminUserId'|'role'|'tenantId'|'workspaceId'|'accessMode'>>,adminUserId:string,scope:OriginalWorkspaceAdministrationScope):'RO'|'RW'|null {
-  const selected=roles.filter(r=>r.adminUserId===adminUserId&&r.role==='workspace_admin'&&r.tenantId===scope.tenantId&&r.workspaceId===scope.workspaceId);
-  if(selected.some(r=>r.accessMode===undefined||r.accessMode==='read_write'))return 'RW';
-  return selected.some(r=>r.accessMode==='read_only')?'RO':null;
-}
-export function createOriginalWorkspaceAdministrationPort(input:{repository:FirstSliceRepository;now:()=>string;admin:(token:string)=>ReturnType<AdminAuthPort['getCurrentSession']>}):OriginalWorkspaceAdministrationPort {
+type WorkspaceAdministrationRepository = Pick<FirstSliceRepository,
+  'acquireOriginalWorkspaceFileMutation'
+  | 'deleteOriginalGroupResults'
+  | 'deleteOriginalSelectedTests'
+  | 'findOriginalWorkspaceAdministrationScope'
+  | 'getOrCreateOriginalWorkspaceNumber'
+  | 'getTenantByKey'
+  | 'getWorkspaceByScope'
+  | 'releaseOriginalWorkspaceFileMutation'
+>;
+
+export function createOriginalWorkspaceAdministrationPort(input:{repository: WorkspaceAdministrationRepository;now:()=>string;admin:(token:string)=>ReturnType<AdminAuthPort['getCurrentSession']>}):OriginalWorkspaceAdministrationPort {
   const port:OriginalWorkspaceAdministrationPort={async context(request){
     // Bridge the shell's canonical scope to its persisted native identity. Never
     // infer this association from labels, list order, or a JavaScript Number.

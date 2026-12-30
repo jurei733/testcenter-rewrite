@@ -4,13 +4,13 @@ import {readFileSync} from 'node:fs';
 import ts from 'typescript';
 import * as core from '@angular/core';
 import * as domain from '@testcenter-rewrite-app/domain';
-import * as contracts from '@testcenter-rewrite-app/contracts';
+import * as apiRoutes from '@testcenter-rewrite-app/contracts/api-routes';
 class Api{}class Session{}let bindings,effects;
 function load(name){
  const code=ts.transpileModule(readFileSync(new URL('../apps/web/src/app/'+name,import.meta.url),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,experimentalDecorators:true}}).outputText;
  const exports={};new Function('exports','require',code)(exports,spec=>{
   if(spec==='@angular/core')return {...core,Injectable:()=>v=>v,inject:key=>{assert.ok(bindings.has(key));return bindings.get(key);},effect:fn=>{effects.push(fn);},untracked:fn=>fn()};
-  if(spec==='@testcenter-rewrite-app/domain')return domain;if(spec==='@testcenter-rewrite-app/contracts')return contracts;
+  if(spec==='@testcenter-rewrite-app/domain')return domain;if(spec==='@testcenter-rewrite-app/contracts/api-routes')return apiRoutes;
   if(spec.endsWith('rewrite-app-api.service'))return {RewriteAppApiService:Api};
   if(spec.endsWith('native-session.service'))return {NativeMonitorSessionService:Session};
   if(spec.endsWith('application-settings.service'))return {ApplicationSettingsService};

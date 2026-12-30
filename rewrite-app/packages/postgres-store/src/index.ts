@@ -1,3 +1,9 @@
+import {workspaceFileVersionMigration, readWorkspaceFileVersion} from './workspace-file-version.js';
+import { testRunFromRow, booleanFlag } from "../../store-shared/src/test-run.js";
+import { rosterEntryFromRow } from "../../store-shared/src/participant-roster.js";
+import { mapParticipantSession } from "../../store-shared/src/participant-session.js";
+import { applicationSettingsFromRow } from "../../store-shared/src/application-settings.js";
+import { readJsonValue } from "../../store-shared/src/json-columns.js";
 import {commitOriginalStudyMonitorRegistrationAsync, recordOriginalStudyMonitorLegacyDeletion} from '@testcenter-rewrite-app/application';
 import type {OriginalNativeUnit} from '@testcenter-rewrite-app/domain';
 import {originalAttachmentHistoryProjector} from '@testcenter-rewrite-app/application';
@@ -7,7 +13,6 @@ import {guardOriginalWorkspaceWrite} from './original-workspace-write.js';
 import {originalWorkspaceFileMutationLifetimeMs,type OriginalWorkspaceWriteAuthority} from '@testcenter-rewrite-app/application';
 import {transactOriginalSystemCheck} from './original-system-check.js';
 import {originalApplicationAssetScope} from '@testcenter-rewrite-app/application';
-import {readOriginalAssetAssignmentLayers} from '@testcenter-rewrite-app/application';
 import {originalApplicationAssets} from './original-application-asset.js';
 import {deleteWorkspaceAggregateRows} from './workspace-aggregate-deletion.js';
 import {readOriginalWorkspaceReportSnapshot} from './original-workspace-reports.js';
@@ -295,72 +300,8 @@ const mapAdminAuditEvent = (row: Row | undefined): AdminAuditEvent | null =>
       }
     : null;
 
-const mapApplicationSettings = (
-  row: Row | undefined
-): ApplicationSettings | null =>
-  row
-    ? {
-        appTitle: String(row.app_title),
-        mainLogo:
-          row.main_logo == null ? "app-icon.svg" : String(row.main_logo),
-        themeName:
-          row.theme_name === "Sekundar" || row.theme_name === "Erwachsene"
-            ? row.theme_name
-            : "Primar",
-        introHtml: row.intro_html == null ? "" : String(row.intro_html),
-        legalNoticeHtml:
-          row.legal_notice_html == null
-            ? ""
-            : String(row.legal_notice_html),
-        privacyNotice:
-          row.privacy_notice == null ? "" : String(row.privacy_notice),
-        accessibilityNotice:
-          row.accessibility_notice == null
-            ? ""
-            : String(row.accessibility_notice),
-        customTexts: (() => {
-          try {
-            const parsed = JSON.parse(String(row.custom_texts_json ?? "{}"));
-            return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-              ? Object.fromEntries(
-                  Object.entries(parsed).filter(
-                    (entry): entry is [string, string] =>
-                      typeof entry[1] === "string"
-                  )
-                )
-              : {};
-          } catch {
-            return {};
-          }
-        })(),
-        assetAssignments: (() => {
-          try {
-            const parsed =
-              typeof row.asset_assignments_json === "string"
-                ? JSON.parse(row.asset_assignments_json)
-                : row.asset_assignments_json ?? {};
-            return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-              ? parsed as ApplicationSettings["assetAssignments"]
-              : {};
-          } catch {
-            return {};
-          }
-        })(),
-        globalWarningText:
-          row.global_warning_text == null
-            ? null
-            : String(row.global_warning_text),
-        globalWarningExpiresAt:
-          row.global_warning_expires_at == null
-            ? null
-            : String(row.global_warning_expires_at),
-        updatedAt: row.updated_at == null ? null : String(row.updated_at),
-        updatedByAdminUserId:
-          row.updated_by_admin_user_id == null
-            ? null
-            : String(row.updated_by_admin_user_id)
-      }
-    : null;
+const mapApplicationSettings = (row: Row | undefined): ApplicationSettings | null =>
+  applicationSettingsFromRow(row, readJsonValue);
 
 const mapApplicationAsset = (row: Row | undefined): ApplicationAsset | null =>
   row
@@ -451,331 +392,15 @@ const mapContentRelease = (row: Row | undefined): ContentRelease | null =>
       }
     : null;
 
-const mapParticipantSession = (row: Row | undefined): ParticipantSession | null =>
-  row
-    ? {
-        participantSessionId: String(row.participant_session_id),
-        tenantId: String(row.tenant_id),
-        workspaceId: String(row.workspace_id),
-        contentReleaseId: row.content_release_id === null ? null : String(row.content_release_id),
-        loginKey: String(row.login_key),
-        groupKey: String(row.group_key),
-        ...(row.original_login_key === null || row.original_login_key === undefined ? {} : {originalLoginKey:String(row.original_login_key)}),
-        ...(row.original_name_suffix === null || row.original_name_suffix === undefined ? {} : {originalNameSuffix:String(row.original_name_suffix)}),
-        ...(row.original_operational_mode == null ? {} : {originalOperationalMode: String(row.original_operational_mode) as NonNullable<ParticipantSession['originalOperationalMode']>}),
-        participantCode:
-          row.participant_code === null || row.participant_code === undefined
-            ? null
-            : String(row.participant_code),
-        executionMode:
-          row.execution_mode === null || row.execution_mode === undefined
-            ? undefined
-            : (String(row.execution_mode) as ParticipantSession["executionMode"]),
-        status: row.status as ParticipantSession["status"],
-        validUntil:
-          row.valid_until === null || row.valid_until === undefined
-            ? null
-            : String(row.valid_until),
-        createdAt: String(row.created_at)
-      }
-    : null;
+const mapParticipantRosterEntry = (row: Row | undefined): ParticipantRosterEntry | null =>
+  rosterEntryFromRow(row, readJsonValue);
 
-const mapParticipantRosterEntry = (
-  row: Row | undefined
-): ParticipantRosterEntry | null =>
-  row
-    ? (() => {
-        const parsedBookletKeys = (() => {
-          try {
-            const parsed = JSON.parse(String(row.booklet_keys_json ?? "[]"));
-            return Array.isArray(parsed)
-              ? [...new Set(parsed.filter(value => typeof value === "string" && value.trim()))]
-              : [];
-          } catch {
-            return [];
-          }
-        })() as string[];
-        const bookletStatePresets = (() => {
-          try {
-            const parsed = JSON.parse(
-              String(row.booklet_state_presets_json ?? "{}")
-            );
-            return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-              ? (parsed as NonNullable<ParticipantRosterEntry["bookletStatePresets"]>)
-              : {};
-          } catch {
-            return {};
-          }
-        })();
-        const bookletAssignments = (() => {
-          try {
-            const parsed = JSON.parse(
-              String(row.booklet_assignments_json ?? "[]")
-            );
-            return Array.isArray(parsed)
-              ? (parsed as NonNullable<ParticipantRosterEntry["bookletAssignments"]>)
-              : [];
-          } catch {
-            return [];
-          }
-        })();
-        const customTexts = (() => {
-          try {
-            const parsed =
-              typeof row.custom_texts_json === "string"
-                ? JSON.parse(row.custom_texts_json)
-                : row.custom_texts_json ?? {};
-            return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-              ? Object.fromEntries(
-                  Object.entries(parsed).filter(
-                    (entry): entry is [string, string] => typeof entry[1] === "string"
-                  )
-                )
-              : {};
-          } catch {
-            return {};
-          }
-        })();
-        const viewSettings = (() => {
-          try {
-            const parsed =
-              typeof row.view_settings_json === "string"
-                ? JSON.parse(row.view_settings_json)
-                : row.view_settings_json ?? {};
-            return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-              ? (parsed as NonNullable<ParticipantRosterEntry["viewSettings"]>)
-              : {};
-          } catch {
-            return {};
-          }
-        })();
-        const assetAssignments = (() => {
-          try {
-            const parsed =
-              typeof row.asset_assignments_json === "string"
-                ? JSON.parse(row.asset_assignments_json)
-                : row.asset_assignments_json ?? {};
-            return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-              ? Object.fromEntries(
-                  Object.entries(parsed).filter(
-                    (entry): entry is [string, string] =>
-                      typeof entry[1] === "string"
-                  )
-                )
-              : {};
-          } catch {
-            return {};
-          }
-        })();
-        return {
-          participantRosterEntryId: String(row.participant_roster_entry_id),
-          tenantId: String(row.tenant_id),
-          workspaceId: String(row.workspace_id),
-          loginKey: String(row.login_key),
-          executionMode:
-            row.execution_mode === null || row.execution_mode === undefined
-              ? undefined
-              : (String(row.execution_mode) as ParticipantRosterEntry["executionMode"]),
-          groupKey: String(row.group_key),
-          ...(row.original_login_identity ? {originalLoginIdentity:true as const} : {}),
-          ...(row.original_study_monitor_membership_json == null ? {} : {
-            originalStudyMonitorMembership: JSON.parse(String(row.original_study_monitor_membership_json))
-          }),
-          ...(row.group_label === null || row.group_label === undefined
-            ? {}
-            : { groupLabel: String(row.group_label) }),
-          bookletKey:
-            row.booklet_key === null || row.booklet_key === undefined
-              ? null
-              : String(row.booklet_key),
-          ...(parsedBookletKeys.length > 1
-            ? { bookletKeys: parsedBookletKeys }
-            : {}),
-          ...(Object.keys(bookletStatePresets).length > 0
-            ? { bookletStatePresets }
-            : {}),
-          ...(bookletAssignments.length > 0 ? { bookletAssignments } : {}),
-          displayName:
-            row.display_name === null || row.display_name === undefined
-              ? null
-              : String(row.display_name),
-          passwordRequired:
-            row.password_hash !== null && row.password_hash !== undefined,
-          validFrom:
-            row.valid_from === null || row.valid_from === undefined
-              ? null
-              : String(row.valid_from),
-          validTo:
-            row.valid_to === null || row.valid_to === undefined
-              ? null
-              : String(row.valid_to),
-          validForMinutes:
-            row.valid_for_minutes === null || row.valid_for_minutes === undefined
-              ? null
-              : Number(row.valid_for_minutes),
-          customTexts,
-          viewSettings,
-          ...(Object.keys(assetAssignments).length > 0
-            ? { assetAssignments }
-            : {}),
-          ...(row.original_asset_assignment_layers_json?{originalAssetAssignmentLayers:readOriginalAssetAssignmentLayers(JSON.parse(String(row.original_asset_assignment_layers_json)))}:{}),
-          importedAt: String(row.imported_at)
-        };
-      })()
-    : null;
-
-// Cast optional JSON metadata to text so JSON null remains distinct from SQL NULL.
 const testRunProjection = `test_runs.*, controller_entry_json::text AS controller_entry_json, controller_dispatches_json::text AS controller_dispatches_json, original_result_state_json::text AS original_result_state_json`;
 
+const testRunColumns = { readJson: readJsonValue, readFlag: booleanFlag };
+
 const mapTestRun = (row: Row | undefined): TestRun | null =>
-  row
-    ? {
-        ...(row.controller_entry_json == null ? {} : { controllerEntry: typeof row.controller_entry_json === "string" ? JSON.parse(row.controller_entry_json) : row.controller_entry_json as TestRun["controllerEntry"] }),
-        ...(row.original_test_state_json == null ? {} : {originalTestState:JSON.parse(String(row.original_test_state_json)) as NonNullable<TestRun['originalTestState']>}),
-        ...(row.original_result_state_json == null ? {} : { originalResultState: (typeof row.original_result_state_json === "string" ? JSON.parse(row.original_result_state_json) : row.original_result_state_json) as TestRun["originalResultState"] }),
-        ...(row.state_revision == null ? {} : { stateRevision: Number(row.state_revision) }),
-        ...(row.controller_dispatches_json == null ? {} : { controllerDispatches: (typeof row.controller_dispatches_json === "string" ? JSON.parse(row.controller_dispatches_json) : row.controller_dispatches_json) as TestRun["controllerDispatches"] }),
-        testRunId: String(row.test_run_id),
-        participantSessionId: String(row.participant_session_id),
-        tenantId: String(row.tenant_id),
-        workspaceId: String(row.workspace_id),
-        contentReleaseId: String(row.content_release_id),
-        bookletKey: String(row.booklet_key),
-        executionMode:
-          row.execution_mode === null || row.execution_mode === undefined
-            ? undefined
-            : (String(row.execution_mode) as TestRun["executionMode"]),
-        bookletAssignmentKey:
-          row.booklet_assignment_key === null ||
-          row.booklet_assignment_key === undefined
-            ? String(row.booklet_key)
-            : String(row.booklet_assignment_key),
-        status: row.status as TestRun["status"],
-        pauseSource:
-          row.pause_source === "monitor" || row.pause_source === "participant"
-            ? row.pause_source
-            : undefined,
-        locked:
-          row.locked === true || String(row.locked ?? "false") === "true",
-        currentUnitKey:
-          row.current_unit_key === null || row.current_unit_key === undefined
-            ? null
-            : String(row.current_unit_key),
-        unitResponses: JSON.parse(
-          String(row.unit_responses_json ?? "{}")
-        ) as Record<string, string>,
-        ...(() => {
-          const fields = JSON.parse(String(row.response_field_timestamps_json ?? "{}")) as NonNullable<TestRun["unitResponseFieldTimestamps"]>;
-          return Object.keys(fields).length ? { unitResponseFieldTimestamps: fields } : {};
-        })(),
-        ...(row.response_part_types_json == null ? {} : {
-          unitResponsePartTypes: JSON.parse(String(row.response_part_types_json)) as NonNullable<TestRun["unitResponsePartTypes"]>
-        }),
-        ...(() => {
-          const fields = JSON.parse(String(row.shared_parameter_timestamps_json ?? "{}")) as NonNullable<TestRun["sharedParameterTimestamps"]>;
-          return Object.keys(fields).length ? { sharedParameterTimestamps: fields } : {};
-        })(),
-        sharedParameters: (() => {
-          try {
-            const value = row.shared_parameters_json;
-            const parsed =
-              typeof value === "string" ? JSON.parse(value) : (value ?? []);
-            return Array.isArray(parsed)
-              ? (parsed as NonNullable<TestRun["sharedParameters"]>)
-              : [];
-          } catch {
-            return [];
-          }
-        })(),
-        presetBookletStates: (() => {
-          try {
-            const parsed = JSON.parse(
-              String(row.preset_booklet_states_json ?? "{}")
-            );
-            return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-              ? (parsed as NonNullable<TestRun["presetBookletStates"]>)
-              : {};
-          } catch {
-            return {};
-          }
-        })(),
-        bookletStates: (() => {
-          try {
-            const parsed = JSON.parse(String(row.booklet_states_json ?? "{}"));
-            return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-              ? (parsed as NonNullable<TestRun["bookletStates"]>)
-              : {};
-          } catch {
-            return {};
-          }
-        })(),
-        bookletStateOverrides: (() => {
-          try {
-            const parsed = JSON.parse(
-              String(row.booklet_state_overrides_json ?? "{}")
-            );
-            return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-              ? (parsed as NonNullable<TestRun["bookletStateOverrides"]>)
-              : {};
-          } catch {
-            return {};
-          }
-        })(),
-        unlockedTestletKeys: (() => {
-          try {
-            const parsed = JSON.parse(
-              String(row.unlocked_testlet_keys_json ?? "[]")
-            );
-            return Array.isArray(parsed)
-              ? parsed.filter(value => typeof value === "string")
-              : [];
-          } catch {
-            return [];
-          }
-        })(),
-        monitorNavigationUnlocked:
-          row.monitor_navigation_unlocked === true ||
-          String(row.monitor_navigation_unlocked ?? "false") === "true",
-        testletTimers: (() => {
-          try {
-            const parsed = JSON.parse(String(row.testlet_timers_json ?? "{}"));
-            return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-              ? (parsed as NonNullable<TestRun["testletTimers"]>)
-              : {};
-          } catch {
-            return {};
-          }
-        })(),
-        lockedTestletKeys: (() => {
-          try {
-            const parsed = JSON.parse(
-              String(row.locked_testlet_keys_json ?? "[]")
-            );
-            return Array.isArray(parsed)
-              ? parsed.filter(value => typeof value === "string")
-              : [];
-          } catch {
-            return [];
-          }
-        })(),
-        lockedUnitKeys: (() => {
-          try {
-            const parsed = JSON.parse(String(row.locked_unit_keys_json ?? "[]"));
-            return Array.isArray(parsed)
-              ? parsed.filter(value => typeof value === "string")
-              : [];
-          } catch {
-            return [];
-          }
-        })(),
-        createdAt: String(row.created_at),
-        updatedAt: String(row.updated_at),
-        completedAt:
-          row.completed_at === null || row.completed_at === undefined
-            ? null
-            : String(row.completed_at)
-      }
-    : null;
+  testRunFromRow(row, testRunColumns);
 
 const mapParticipantLoginAttempt = (
   row: Row | undefined
@@ -1805,7 +1430,8 @@ CREATE INDEX participant_access_credentials_token_hash ON participant_access_cre
 ,{version:80,name:'original_study_monitor_membership',sql:`
  ALTER TABLE participant_roster_entries ADD COLUMN original_study_monitor_membership_json TEXT;`}
  ,{version:81,name:'repair_original_workspace_content_type_after_failed_replacement',
-  sql:client=>repairOriginalWorkspaceContentTypes(client,{source:mapSourcePackage,event:mapWorkspaceActivityEvent})}
+  sql:client=>repairOriginalWorkspaceContentTypes(client,{source:mapSourcePackage,event:mapWorkspaceActivityEvent})},
+ {version:82,name:'workspace_file_versions',sql:workspaceFileVersionMigration}
 
 ];
 
@@ -2198,28 +1824,13 @@ const createRepositoryFromPool = (pool: Pool): FirstSliceRepository => {
         [assembledSourcePackage.tenantId, assembledSourcePackage.workspaceId]
       );
       await guardOriginalWorkspaceWrite(client, {...assembledSourcePackage, authority});
-      const sourcePackages = (
-        await client.query(
-          `SELECT source_package_id, tenant_id, workspace_id, file_name, media_type,
-                  content_structure_json, source_document_text, status, uploaded_at
-           FROM source_packages
-           WHERE tenant_id = $1 AND workspace_id = $2`,
-          [assembledSourcePackage.tenantId, assembledSourcePackage.workspaceId]
-        )
-      ).rows
-        .map(row => mapSourcePackage(row as Row))
-        .filter(Boolean) as SourcePackage[];
-      const activityEvents = (
-        await client.query(
-          `SELECT activity_event_id, tenant_id, workspace_id, event_type, actor_id,
-                  subject_type, subject_id, occurred_at, summary, details_json
-           FROM workspace_activity_events
-           WHERE tenant_id = $1 AND workspace_id = $2`,
-          [assembledSourcePackage.tenantId, assembledSourcePackage.workspaceId]
-        )
-      ).rows
-        .map(row => mapWorkspaceActivityEvent(row as Row))
-        .filter(Boolean) as WorkspaceActivityEvent[];
+      const {change} = input;
+      const revision = change ? await readWorkspaceFileVersion(client, assembledSourcePackage.tenantId, assembledSourcePackage.workspaceId, true)
+        : createWorkspaceSourcePackageReferenceRevision(await readOriginalWorkspaceContentFiles(client,
+          {source: mapSourcePackage, event: mapWorkspaceActivityEvent}, assembledSourcePackage.tenantId, assembledSourcePackage.workspaceId));
+      const matches = change ? revision === change.expected &&
+        input.expectedWorkspaceSourcePackageReferenceRevision === 'catalog:' + revision
+        : revision === input.expectedWorkspaceSourcePackageReferenceRevision;
       if (
         workspace.rowCount !== 1 ||
         assemblyActivityEvent.tenantId !== assembledSourcePackage.tenantId ||
@@ -2228,10 +1839,7 @@ const createRepositoryFromPool = (pool: Pool): FirstSliceRepository => {
         assemblyActivityEvent.eventType !== requiredEventType ||
         assemblyActivityEvent.subjectId !==
           assembledSourcePackage.sourcePackageId ||
-        createWorkspaceSourcePackageReferenceRevision({
-          sourcePackages,
-          activityEvents
-        }) !== input.expectedWorkspaceSourcePackageReferenceRevision
+        !matches
       ) {
         await client.query("ROLLBACK");
         return false;
@@ -2272,7 +1880,12 @@ const createRepositoryFromPool = (pool: Pool): FirstSliceRepository => {
           JSON.stringify(assemblyActivityEvent.details)
         ]
       );
-      await refreshOriginalWorkspaceContentType(client, {source:mapSourcePackage,event:mapWorkspaceActivityEvent}, assembledSourcePackage.tenantId, assembledSourcePackage.workspaceId);
+      // Adding a fresh non-roster file cannot remove or replace a Testtakers file.
+      if (!change || assembledSourcePackage.fileName.startsWith('Testtakers/')) {
+        await refreshOriginalWorkspaceContentType(client,
+          {source: mapSourcePackage, event: mapWorkspaceActivityEvent}, assembledSourcePackage.tenantId, assembledSourcePackage.workspaceId);
+      }
+      if (change) change.written = await readWorkspaceFileVersion(client, assembledSourcePackage.tenantId, assembledSourcePackage.workspaceId) ?? undefined;
       await guardOriginalWorkspaceWrite(client, {...assembledSourcePackage, authority});
       await client.query("COMMIT");
       return true;
@@ -2345,6 +1958,9 @@ const createRepositoryFromPool = (pool: Pool): FirstSliceRepository => {
   return {
     ...createOriginalCommandRepository(pool),
     ...createOriginalMonitorRepository(pool, {source: mapSourcePackage, event: mapWorkspaceActivityEvent}),
+    async getWorkspaceFileVersion(tenantId, workspaceId) {
+      return readWorkspaceFileVersion(pool, tenantId, workspaceId);
+    },
     async readWorkspaceFileSnapshot(tenantId, workspaceId, documents) {
       const client = await pool.connect();
       try {
@@ -3110,13 +2726,17 @@ const createRepositoryFromPool = (pool: Pool): FirstSliceRepository => {
         }
       );
     },
-    async mutateSourcePackageImport(mutation, authority) {
+    async mutateSourcePackageImport(mutation, authority, change) {
       const { source, job } = mutation.attempt;
       return withWorkspaceMutationLock(source.tenantId, source.workspaceId, async client => {
         const sourceScope = [source.tenantId, source.workspaceId, source.sourcePackageId] as const;
         const choice = mutation.kind === "complete" ? mutation.originalDependencyChoice : undefined;
         authority ??= choice?.authority;
         await guardOriginalWorkspaceWrite(client,{...source,authority});
+        // An already reserved dependency retains its original commit semantics.
+        // On an intervening edit, complete normally and discard the batch view.
+        const currentBatch = change && mutation.kind === 'complete' &&
+          await readWorkspaceFileVersion(client, source.tenantId, source.workspaceId, true) === change.expected;
         if (choice) {
           if (!choice.initialPublication) {
             const active = mapContentRelease((await client.query(`SELECT * FROM content_releases WHERE
@@ -3197,8 +2817,11 @@ const createRepositoryFromPool = (pool: Pool): FirstSliceRepository => {
           await client.query(`INSERT INTO workspace_activity_events (activity_event_id, tenant_id, workspace_id, event_type, actor_id, subject_type, subject_id, occurred_at, summary, details_json) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`, [event.activityEventId, event.tenantId, event.workspaceId, event.eventType, event.actorId, event.subjectType,
             event.subjectId, event.occurredAt, event.summary, JSON.stringify(event.details)]);
         }
-        await refreshOriginalWorkspaceContentType(client,
-          { source: mapSourcePackage, event: mapWorkspaceActivityEvent }, source.tenantId, source.workspaceId);
+        if (!currentBatch || source.fileName.startsWith('Testtakers/') || updated.fileName !== source.fileName) {
+          await refreshOriginalWorkspaceContentType(client,
+            { source: mapSourcePackage, event: mapWorkspaceActivityEvent }, source.tenantId, source.workspaceId);
+        }
+        if (currentBatch && change) change.written = await readWorkspaceFileVersion(client, source.tenantId, source.workspaceId) ?? undefined;
         await guardOriginalWorkspaceWrite(client,{...source,authority});
         return true;
       }, () => false);
@@ -3245,7 +2868,7 @@ const createRepositoryFromPool = (pool: Pool): FirstSliceRepository => {
       },()=>undefined);
     },
     reserveWorkspaceFileUpload: input => reserveSourcePackageWithActivity({assembledSourcePackage:input.sourcePackage,
-      assemblyActivityEvent:input.createdActivityEvent,
+      assemblyActivityEvent:input.createdActivityEvent, change:input.change,
       expectedWorkspaceSourcePackageReferenceRevision:input.expectedWorkspaceSourcePackageReferenceRevision}, 'source_package_created', input.authority),
     async reserveSourcePackageReplacement(input) {
       const { replacementSourcePackage, replacementActivityEvent } = input;
@@ -3562,12 +3185,14 @@ const createRepositoryFromPool = (pool: Pool): FirstSliceRepository => {
         mapContentRelease
       );
     },
-    async listContentReleasesByWorkspace(tenantId, workspaceId) {
+    async listContentReleasesByWorkspace(tenantId, workspaceId, status) {
+      const filter = status === undefined ? "" : " AND status = $3";
+      const params = status === undefined ? [tenantId, workspaceId] : [tenantId, workspaceId, status];
       return many(
         `SELECT content_release_id, tenant_id, workspace_id, import_job_id, release_label, runtime_snapshot_json, status, created_at, activated_at
          FROM content_releases
-         WHERE tenant_id = $1 AND workspace_id = $2`,
-        [tenantId, workspaceId],
+         WHERE tenant_id = $1 AND workspace_id = $2${filter}`,
+        params,
         mapContentRelease
       );
     },
@@ -3686,8 +3311,13 @@ const createRepositoryFromPool = (pool: Pool): FirstSliceRepository => {
     async bindOriginalLoginGroup(input) {
       return withWorkspaceMutationLock(input.tenantId, input.workspaceId, client => bindOriginalLoginGroup(client, input), () => null);
     },
-    async listOriginalLoginBindingsByWorkspace(tenantId,workspaceId) {
-      return (await pool.query("SELECT * FROM original_login_bindings WHERE tenant_id=$1 AND workspace_id=$2 ORDER BY login_key",[tenantId,workspaceId])).rows.map(mapOriginalLoginBinding);
+    async listOriginalLoginBindingsByWorkspace(tenantId, workspaceId, loginKey) {
+      const filter = loginKey === undefined ? "" : " AND login_key = $3";
+      const params = loginKey === undefined ? [tenantId, workspaceId] : [tenantId, workspaceId, loginKey];
+      const {rows} = await pool.query(
+        `SELECT * FROM original_login_bindings WHERE tenant_id = $1 AND workspace_id = $2${filter} ORDER BY login_key`, params
+      );
+      return rows.map(mapOriginalLoginBinding);
     },
     async ensureOriginalPersonCredential(input) {
       const client = await pool.connect();
@@ -3774,12 +3404,14 @@ const createRepositoryFromPool = (pool: Pool): FirstSliceRepository => {
       } catch (error) { if (native) await client!.query("ROLLBACK"); throw error; }
       finally { client?.release(); }
     },
-    async listParticipantRosterEntriesByWorkspace(tenantId, workspaceId) {
+    async listParticipantRosterEntriesByWorkspace(tenantId, workspaceId, loginKey) {
+      const filter = loginKey === undefined ? "" : " AND login_key = $3";
+      const params = loginKey === undefined ? [tenantId, workspaceId] : [tenantId, workspaceId, loginKey];
       return many(
         `SELECT participant_roster_entry_id, tenant_id, workspace_id, login_key, execution_mode, group_key, group_label, booklet_key, booklet_keys_json, booklet_state_presets_json, booklet_assignments_json, display_name, password_hash, valid_from, valid_to, valid_for_minutes, custom_texts_json, view_settings_json, asset_assignments_json, original_asset_assignment_layers_json, imported_at, original_login_identity, original_study_monitor_membership_json
          FROM participant_roster_entries
-         WHERE tenant_id = $1 AND workspace_id = $2`,
-        [tenantId, workspaceId],
+         WHERE tenant_id = $1 AND workspace_id = $2${filter}`,
+        params,
         mapParticipantRosterEntry
       );
     },

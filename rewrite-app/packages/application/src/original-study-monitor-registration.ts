@@ -1,7 +1,7 @@
 import {isDeepStrictEqual} from 'node:util';
 import type {OriginalAccessSet} from '@testcenter-rewrite-app/contracts/original-session';
 import type {ContentReleaseBookletEntry, OperationalLoginMigrationCandidate, ParticipantSession} from '@testcenter-rewrite-app/domain';
-import type {FirstSliceRepository} from './index.js';
+import type { FirstSliceRepository } from './ports/repository-contracts.js';
 import type {OriginalMonitorLogin, OriginalStudyMonitorFiles} from './original-monitor-store.js';
 import {FirstSliceError} from './first-slice-error.js';
 import {originalParticipantGroupKeysEqual} from './original-participant-group.js';
