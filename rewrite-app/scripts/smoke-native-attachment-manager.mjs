@@ -69,6 +69,20 @@ async function goOverview(view,target,fromStarter=false){
  assert.equal(await overview(view).locator('tr[mat-row]').count(),3);
  assert.deepEqual(new Set(await overview(view).locator('.attachment-person').allTextContents()),new Set([target.personLabel]));
 }
+// Each sortable header can start a smooth horizontal scroll. Finish it
+// before tabbing again or measuring the focused row for the wheel test.
+async function waitForTableScroll(viewport){
+ await viewport.evaluate(async node=>{
+  const deadline=performance.now()+2000;
+  let left=node.scrollLeft,stable=0;
+  while(stable<3){
+   await new Promise(resolve=>requestAnimationFrame(resolve));
+   if(performance.now()>deadline)throw new Error('Attachment table kept scrolling after Tab');
+   stable=node.scrollLeft===left?stable+1:0;
+   left=node.scrollLeft;
+  }
+ });
+}
 async function select(view,target,variable='own-photo'){
  await overview(view).locator('tr[mat-row]').filter({has:view.getByText(variable,{exact:true})}).getByRole('button',{name:target.personLabel,exact:true}).click();
  await sidebar(view).locator('tr').filter({hasText:'Variable:'}).getByText(variable,{exact:true}).waitFor();
@@ -280,31 +294,16 @@ try{
  const rowButton=overview(page).locator('tr[mat-row]').filter({has:page.getByText('own-photo',{exact:true})})
   .getByRole('button',{name:reader.personLabel,exact:true});
  await rowButton.waitFor();
+ const tableViewport=overview(page).locator('.adminbackground');
  for(let tab=0;tab<24&&!await rowButton.evaluate(node=>document.activeElement===node);tab++){
   await page.keyboard.press('Tab');
+  await waitForTableScroll(tableViewport);
  }
- assert.equal(await rowButton.evaluate(node=>document.activeElement===node),true);
- const tableViewport=overview(page).locator('.adminbackground');
- // Tabbing across the sortable headers can still be scrolling the table
- // when focus reaches the row. Measure before the wheel moves it again.
- await page.waitForFunction(async()=>{
-  const button=document.activeElement;
-  const viewport=button?.closest('app-native-attachment-overview .adminbackground');
-  if(!viewport||!button.matches('button.attachment-person'))return false;
-  const box=button.getBoundingClientRect();
-  const left=viewport.getBoundingClientRect().left+viewport.clientLeft;
-  if(box.left<left||box.right>left+viewport.clientWidth)return false;
-  const start=viewport.scrollLeft;
-  for(let frame=0;frame<3;frame++){
-   await new Promise(resolve=>requestAnimationFrame(resolve));
-   if(document.activeElement!==button||viewport.scrollLeft!==start)return false;
-  }
-  return true;
- },undefined,{timeout:2000});
  assert.equal(await rowButton.evaluate(node=>document.activeElement===node),true);
  const tableBox=await tableViewport.boundingBox();
  const rowBox=await rowButton.boundingBox();
  assert.ok(tableBox&&rowBox&&rowBox.x>=tableBox.x);
+ assert.ok(rowBox.x+rowBox.width<=tableBox.x+tableBox.width);
  const initialX=await tableViewport.evaluate(node=>node.scrollLeft);
  const wheelDelta=Math.ceil(rowBox.x-tableBox.x+32);
  await page.mouse.move(tableBox.x+tableBox.width/2,tableBox.y+Math.min(150,tableBox.height/2));
