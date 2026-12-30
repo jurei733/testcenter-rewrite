@@ -285,6 +285,23 @@ try{
  }
  assert.equal(await rowButton.evaluate(node=>document.activeElement===node),true);
  const tableViewport=overview(page).locator('.adminbackground');
+ // Tabbing across the sortable headers can still be scrolling the table
+ // when focus reaches the row. Measure before the wheel moves it again.
+ await page.waitForFunction(async()=>{
+  const button=document.activeElement;
+  const viewport=button?.closest('app-native-attachment-overview .adminbackground');
+  if(!viewport||!button.matches('button.attachment-person'))return false;
+  const box=button.getBoundingClientRect();
+  const left=viewport.getBoundingClientRect().left+viewport.clientLeft;
+  if(box.left<left||box.right>left+viewport.clientWidth)return false;
+  const start=viewport.scrollLeft;
+  for(let frame=0;frame<3;frame++){
+   await new Promise(resolve=>requestAnimationFrame(resolve));
+   if(document.activeElement!==button||viewport.scrollLeft!==start)return false;
+  }
+  return true;
+ },undefined,{timeout:2000});
+ assert.equal(await rowButton.evaluate(node=>document.activeElement===node),true);
  const tableBox=await tableViewport.boundingBox();
  const rowBox=await rowButton.boundingBox();
  assert.ok(tableBox&&rowBox&&rowBox.x>=tableBox.x);
