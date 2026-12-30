@@ -429,10 +429,10 @@ test('only the five verified Simple participant releases report their own delta 
     const end = doc.html.indexOf('\n  });', start);
     assert.ok(start >= 0 && end > start, version);
     const sent = [], parent = {postMessage: (m, origin) => {assert.equal(origin, '*'); sent.push(m);}};
-    let receive, delta = {unitState: {dataParts: {answers: 'last'}}};
+    let receive, snapshots = 0, delta = {unitState: {dataParts: {answers: 'last'}}};
     const install = new Function('window', 'Message', 'sessionId', doc.html.slice(start, end + 6));
     install({parent, addEventListener: (type, f) => {assert.equal(type, 'message'); receive = f;}},
-      {send: {_createStateMsg: () => delta, _send: msg => sent.push(msg)}}, 'current');
+      {send: {_createStateMsg: () => { snapshots++; return delta; }, _send: msg => sent.push(msg)}}, 'current');
     const request = {type: 'tcSimpleFlushInput', sessionId: 'current', requestId: 'request'};
     const reply = {type: 'tcSimpleInputFlushed', sessionId: 'current', requestId: 'request'};
     receive({source: {}, data: request});
@@ -445,6 +445,12 @@ test('only the five verified Simple participant releases report their own delta 
     delta = {};
     receive({source: parent, data: request});
     assert.deepEqual(sent.slice(2), [reply]);
+    // At re-entry the player may calculate a different status for an untouched
+    // field. A browser reload must drain the queue without taking a new snapshot.
+    delta = {playerState: {currentPage: '0'}, unitState: {dataParts: {answers: 'untouched'}}};
+    receive({source: parent, data: {...request, queuedOnly: true}});
+    assert.deepEqual(sent.slice(3), [reply], version);
+    assert.equal(snapshots, 2, version);
     for (const other of [await prepareNativePlayerHtml(source), (await prepareInlineSystemCheck(source)).html,
       (await prepareNativePlayerDocument(source + ' ')).html]) assert.doesNotMatch(other, /tcSimpleFlushInput/);
   }
@@ -1771,6 +1777,7 @@ test('a browser reload shares the active Simple input request without cancelling
   const f = pageBeforeUnit(t, true);
   const move = f.move();
   const request = f.sent.at(-1).data;
+  assert.notEqual(request.queuedOnly, true);
   const sent = f.sent.length;
   const reload = f.channel.prepareReload();
   assert.equal(f.sent.length, sent);
@@ -1780,6 +1787,7 @@ test('a browser reload shares the active Simple input request without cancelling
   assert.deepEqual(f.calls, ['flush', '2']);
   const next = f.channel.prepareReload();
   assert.equal(f.sent.length, sent + 1);
+  assert.equal(f.sent.at(-1).data.queuedOnly, true);
   f.channel.clear();
   assert.equal(await next, false);
   assert.equal(f.channel.prepareReload(), undefined);

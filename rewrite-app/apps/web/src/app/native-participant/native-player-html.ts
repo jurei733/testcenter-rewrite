@@ -170,12 +170,16 @@ function simpleParticipant(html: string): PreparedNativePlayerDocument {
   // Blurring a field and clicking Next can happen in the same browser task.
   // Reply on the same postMessage queue as the player's previous changes,
   // after letting the player report any delta still in its debounce window.
+  // A reload only needs the earlier messages from the input listener. A new
+  // snapshot after restoring a unit can change untouched fields and progress.
   const runtime = html.replace(simpleMessageBinding, `${simpleMessageBinding}
   window.addEventListener('message', event => {
     const request = event.data;
     if (event.source !== window.parent || !sessionId || request?.type !== 'tcSimpleFlushInput' ||
         request.sessionId !== sessionId || typeof request.requestId !== 'string') return;
+    if (!request.queuedOnly) {
 ${simpleReportDelta}
+    }
     window.parent.postMessage({type: 'tcSimpleInputFlushed', sessionId, requestId: request.requestId}, '*');
   });`);
   return {html: withSimpleTextInput(runtime), restoresAuthoredPageIds: true, flushSimpleInput: true};

@@ -21,15 +21,20 @@ export class NativePlayerChannel {
  prepareReload(): Promise<boolean> | undefined {
   // A reload during an ordinary navigation must not cancel its pending receipt.
   if (!this.ownedLease()?.flushSimpleInput) return;
-  return this.pending.input?.settled ?? this.prepareUnitMove();
+  return this.pending.input?.settled ?? this.requestInputReport('reload');
  }
  prepareUnitMove(): Promise<boolean> | undefined {
+  return this.requestInputReport('move');
+ }
+ private requestInputReport(reason: 'move' | 'reload'): Promise<boolean> | undefined {
   const page = this.pending.page?.settled;
   const lease = this.ownedLease();
   if (!lease?.flushSimpleInput || lease.state !== 'active') return page;
   const requestId = crypto.randomUUID();
   const input = this.expectReport(lease, 'input', requestId);
-  lease.frame.contentWindow!.postMessage({type: 'tcSimpleFlushInput', sessionId: lease.nonce, requestId}, '*');
+  lease.frame.contentWindow!.postMessage({
+   type: 'tcSimpleFlushInput', sessionId: lease.nonce, requestId, queuedOnly: reason === 'reload'
+  }, '*');
   return page ? Promise.all([page, input]).then(([a, b]) => a && b && this.isCurrent(lease)) : input;
  }
  // Some players debounce their state even after a host page command. Allow
