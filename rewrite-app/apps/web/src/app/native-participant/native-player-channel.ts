@@ -18,6 +18,11 @@ const types=new Set(['vopReadyNotification','vopStateChangedNotification','vopUn
 export class NativePlayerChannel {
  private lease:NativePlayerLease|undefined;
  private readonly pending: Partial<Record<'page' | 'input', PendingReport>> = {};
+ prepareReload(): Promise<boolean> | undefined {
+  // A reload during an ordinary navigation must not cancel its pending receipt.
+  if (!this.ownedLease()?.flushSimpleInput) return;
+  return this.pending.input?.settled ?? this.prepareUnitMove();
+ }
  prepareUnitMove(): Promise<boolean> | undefined {
   const page = this.pending.page?.settled;
   const lease = this.ownedLease();
