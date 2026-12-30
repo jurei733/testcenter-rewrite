@@ -441,23 +441,25 @@ self.addEventListener("sync", event => {
 // Reloading a live test can discard the last input message from its
 // sandboxed player. Fetch the shell immediately, but allow this document
 // to drain its own player queue before the browser replaces it.
-const prepareNativeReload = async (id) => {
-  const client = await self.clients.get(id);
-  if (client?.type !== "window" || !client.url.startsWith(APP_SHELL_URL)) return;
-  const { port1, port2 } = new MessageChannel();
-  let deadline;
-  try {
-    await new Promise(resolve => {
-      // An older page, a retired frame or a silent player must not block reload.
-      deadline = setTimeout(resolve, 150);
-      port1.onmessage = resolve;
-      client.postMessage({ type: "testcenter-prepare-native-reload-v1" }, [port2]);
-    });
-  } finally {
+const prepareNativeReload = id => new Promise(resolve => {
+  let reply;
+  const finish = () => {
     clearTimeout(deadline);
-    port1.close();
-  }
-};
+    deadline = undefined;
+    reply?.close();
+    resolve();
+  };
+  // Bound both the client lookup and the wait for an older or silent page.
+  let deadline = setTimeout(finish, 150);
+  self.clients.get(id).then(client => {
+    if (deadline === undefined) return;
+    if (client?.type !== "window" || !client.url.startsWith(APP_SHELL_URL)) return finish();
+    const { port1, port2 } = new MessageChannel();
+    reply = port1;
+    reply.onmessage = finish;
+    client.postMessage({ type: "testcenter-prepare-native-reload-v1" }, [port2]);
+  }).catch(finish);
+});
 
 const serveNavigation = event => {
   const network = fetch(event.request);
@@ -469,7 +471,8 @@ const serveNavigation = event => {
   });
   const owner = event.replacesClientId || event.clientId;
   const path = event.request.url.slice(APP_SHELL_URL.length);
-  if (!owner || !/^native-test\/[1-9]\d*(?:[/?]|$)/.test(path)) return response;
+  const reload = event.request.cache === "no-cache" || event.request.cache === "reload";
+  if (!owner || !reload || !/^native-test\/[1-9]\d*(?:[/?]|$)/.test(path)) return response;
   const ready = prepareNativeReload(owner).catch(() => {});
   return Promise.all([response, ready]).then(([shell]) => shell);
 };

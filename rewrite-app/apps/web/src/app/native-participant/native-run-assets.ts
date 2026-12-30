@@ -16,7 +16,7 @@ export function prepareNativeRunAssets(
   if (owner.aborted) return;
   try {
     const workers = navigator.serviceWorker;
-    if (!workers || !globalThis.performance?.getEntriesByType) return;
+    if (!workers) return;
     const base = new URL('./', document.baseURI).href;
     const scriptURL = new URL(script, base).href;
     workers.addEventListener('message', async event => {
@@ -33,6 +33,7 @@ export function prepareNativeRunAssets(
         port.close();
       }
     }, {signal: owner});
+    if (!globalThis.performance?.getEntriesByType) return;
     const prepare = () => {
       const worker = workers.controller;
       if (!worker || owner.aborted || worker.scriptURL !== scriptURL) return;

@@ -161,7 +161,7 @@ test("invalid background bearer metadata cannot discard an otherwise valid answe
 
 const shellScope = "https://testcenter.example/app/";
 
-const shellWorker = (fetch, access = () => {}) => {
+const shellWorker = (fetch, access = () => {}, clients) => {
   const listeners = new Map();
   const content = new Map();
   const cacheKey = input => typeof input === "string" ? input : input.url;
@@ -170,11 +170,11 @@ const shellWorker = (fetch, access = () => {}) => {
     put: async (input, value) => { access('put'); content.set(cacheKey(input), value.clone()); }
   };
   runInNewContext(source, {
-    URL, Response, fetch,
+    URL, Response, fetch, MessageChannel, setTimeout, clearTimeout,
     caches: { open: async () => { access('open'); return cache; }, match: cache.match },
     self: {
       location: { origin: new URL(shellScope).origin },
-      registration: { scope: shellScope },
+      registration: { scope: shellScope }, clients,
       addEventListener: (type, handle) => { listeners.set(type, handle); },
       skipWaiting() {}
     }
@@ -204,8 +204,8 @@ const shellWorker = (fetch, access = () => {}) => {
       }).finished;
       return replies;
     },
-    request: (path, mode = "navigate", destination = "document") =>
-      dispatch("fetch", { url: new URL(path, shellScope).href, method: "GET", mode, destination }),
+    request: (path, mode = "navigate", destination = "document", event, cache = "default") =>
+      dispatch("fetch", { url: new URL(path, shellScope).href, method: "GET", mode, destination, cache }, event),
     cached: path => cache.match(new URL(path, shellScope).href)
   };
 };
@@ -278,6 +278,71 @@ test('explicit participant reload refreshes unchanged shell assets and preserves
   version = 'restored';
   assert.deepEqual(await worker.refresh(), [true]);
   assert.equal(await (await worker.cached('styles-1.css')).text(), 'restored');
+});
+
+test("a native reload fetches immediately but leaves the current document alive until the player replies", async () => {
+  const calls = [];
+  let port;
+  let notified;
+  const message = new Promise(resolve => { notified = resolve; });
+  const worker = shellWorker(async request => {
+    calls.push(request.url);
+    return shellResponse(1);
+  }, undefined, {
+    async get(id) {
+      assert.equal(id, "old-client");
+      // A single-page application may still expose its original login URL.
+      return {
+        type: "window", url: shellScope + "native-start/login",
+        postMessage(data, ports) {
+          calls.push(data.type);
+          assert.deepEqual(Object.keys(data), ["type"]);
+          [port] = ports;
+          notified();
+        }
+      };
+    }
+  });
+  const run = worker.request("native-test/5/u/1", "navigate", "document", {
+    clientId: "old-client", resultingClientId: "new-client"
+  }, "no-cache");
+  let released = false;
+  void run.response.then(() => { released = true; });
+  await Promise.race([message, run.response]);
+  await tick();
+  assert.equal(calls[0], shellScope + "native-test/5/u/1");
+  assert.ok(calls.includes("testcenter-prepare-native-reload-v1"));
+  assert.equal(released, false);
+  port.postMessage(null);
+  port.close();
+  assert.equal(await (await run.response).text(), shellHtml(1));
+  await run.finished;
+});
+
+test("only the replaced test window participates and missing replies cannot strand navigation", async () => {
+  const seen = [];
+  const worker = shellWorker(async () => shellResponse(1), undefined, {
+    async get(id) {
+      seen.push(id);
+      if (id === "retired") throw Error("already closed");
+      if (id === "missing") return new Promise(() => {});
+      return {type: "window", url: id === "old" ? shellScope : shellScope.replace("/app/", "/other/"),
+        postMessage(_message, [port]) { seen.push("notify"); port.close(); }};
+    }
+  });
+  for (const [path, event, cache = "reload"] of [
+    ["native-test/1", {clientId: "old"}, "default"],
+    ["native-start/login", {clientId: "old"}], ["native-test/0", {clientId: "old"}],
+    ["native-test/1", {}], ["native-test/1", {clientId: "out-of-scope"}],
+    ["native-test/1", {clientId: "retired"}],
+    ["native-test/1", {clientId: "missing"}],
+    ["native-test/1", {clientId: "new", replacesClientId: "old"}]
+  ]) {
+    const run = worker.request(path, "navigate", "document", event, cache);
+    assert.equal((await run.response).status, 200);
+    await run.finished;
+  }
+  assert.deepEqual(seen, ["out-of-scope", "retired", "missing", "old", "notify"]);
 });
 
 test("an unchanged worker refreshes the canonical offline shell and its assets after navigation", { timeout: 5_000 }, async () => {
@@ -424,6 +489,33 @@ function runAssets(navigator, entries = []) {
   });
   return exports;
 }
+
+test("only the controlling app worker can request a player report during reload", async () => {
+  const workers = new EventTarget();
+  workers.controller = scriptWorker();
+  const {prepareNativeRunAssets: prepare} = runAssets({serviceWorker: workers});
+  const owner = new AbortController();
+  const calls = [];
+  let finish;
+  const reported = new Promise(resolve => {finish = resolve;});
+  prepare(script, owner.signal, () => { calls.push("report"); return reported; });
+  const port = {postMessage: value => calls.push(value), close: () => calls.push("closed")};
+  const notify = (source = workers.controller, ports = [port]) => workers.dispatchEvent(
+    Object.assign(new Event("message"), {source, ports, data: {type: "testcenter-prepare-native-reload-v1"}}));
+  notify(scriptWorker());
+  notify(workers.controller, []);
+  workers.controller = {scriptURL: base + "other.js"};
+  notify();
+  workers.controller = scriptWorker();
+  assert.deepEqual(calls, []);
+  notify();
+  assert.deepEqual(calls, ["report"]);
+  finish(true);
+  await tick();
+  owner.abort();
+  notify();
+  assert.deepEqual(calls, ["report", null, "closed"]);
+});
 
 test("first participant reload copies only unhandled build chunks in the application directory", () => {
   const { firstRunChunks } = runAssets({});

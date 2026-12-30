@@ -1767,6 +1767,29 @@ function inputReply(f, request, changes = {}, envelope = {}) {
   assert.equal(f.channel.receive(f.event(reply, envelope)), undefined);
 }
 
+test('a browser reload shares the active Simple input request without cancelling a unit switch', async t => {
+  const f = pageBeforeUnit(t, true);
+  const move = f.move();
+  const request = f.sent.at(-1).data;
+  const sent = f.sent.length;
+  const reload = f.channel.prepareReload();
+  assert.equal(f.sent.length, sent);
+  inputReply(f, request);
+  assert.equal(await reload, true);
+  assert.equal(await move, true);
+  assert.deepEqual(f.calls, ['flush', '2']);
+  const next = f.channel.prepareReload();
+  assert.equal(f.sent.length, sent + 1);
+  f.channel.clear();
+  assert.equal(await next, false);
+  assert.equal(f.channel.prepareReload(), undefined);
+  const other = playerChannel();
+  other.channel.beginReady(other.lease);
+  other.channel.completeReady(other.lease);
+  assert.equal(other.channel.prepareReload(), undefined);
+  assert.deepEqual(other.sent, []);
+});
+
 test('a Simple unit switch waits for the final input even if the click precedes its message', async t => {
   const f = pageBeforeUnit(t, true);
   const next = f.move();
